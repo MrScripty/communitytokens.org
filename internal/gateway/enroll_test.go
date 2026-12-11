@@ -22,6 +22,7 @@ type startJSON struct {
 	Command       string    `json:"command"`
 	Box           string    `json:"box"`
 	Taken         bool      `json:"taken"`
+	Proved        bool      `json:"proved"`
 }
 
 type statusJSON struct {
@@ -39,9 +40,11 @@ type statusJSON struct {
 }
 
 type confirmJSON struct {
-	Box      string `json:"box"`
-	OwnerKey string `json:"owner_key"`
-	Address  string `json:"address"`
+	Box          string `json:"box"`
+	OwnerKey     string `json:"owner_key"`
+	OwnerKeyKept bool   `json:"owner_key_kept"`
+	Message      string `json:"message"`
+	Address      string `json:"address"`
 }
 
 type tokenJSON struct {
@@ -61,13 +64,37 @@ func (e *gwEnv) invite() string {
 
 func (e *gwEnv) start(invite, box, display string) apiResp {
 	e.t.Helper()
-	return e.do("POST", "/api/enroll/start", map[string]string{"invite": invite, "box": box, "display_name": display})
+	return e.startWith(invite, box, display, "")
+}
+
+// startWith starts an enrollment, presenting ownerKey as proof of a taken name when it is set.
+func (e *gwEnv) startWith(invite, box, display, ownerKey string) apiResp {
+	e.t.Helper()
+	body := map[string]string{"invite": invite, "box": box, "display_name": display}
+	if ownerKey != "" {
+		body["owner_key"] = ownerKey
+	}
+	return e.do("POST", "/api/enroll/start", body)
 }
 
 func (e *gwEnv) redeem(code string, card *proto.Card) apiResp {
 	e.t.Helper()
-	return e.do("POST", "/api/enroll/redeem", map[string]any{"code": code, "card": card})
+	return e.redeemWith(code, card, "")
 }
+
+// redeemWith redeems a code, presenting boxToken as proof of a taken name when it is set.
+func (e *gwEnv) redeemWith(code string, card *proto.Card, boxToken string) apiResp {
+	e.t.Helper()
+	body := map[string]any{"code": code, "card": card}
+	if boxToken != "" {
+		body["box_token"] = boxToken
+	}
+	return e.do("POST", "/api/enroll/redeem", body)
+}
+
+// proof is what a re-enrollment of a taken name presents: the box's owner key at start, or the
+// agent's box token at redeem. The zero value presents nothing.
+type proof struct{ ownerKey, boxToken string }
 
 func (e *gwEnv) status(code, browser string) apiResp {
 	e.t.Helper()
@@ -87,19 +114,26 @@ func (e *gwEnv) token(code, redeem string) apiResp {
 type enrolled struct {
 	invite, code, browser, redeem, ownerKey, token string
 	started                                        startJSON
+	confirmed                                      confirmJSON
 }
 
 // begin starts and redeems an enrollment for box with card.
 func (e *gwEnv) begin(box string, card proto.Card, display string) enrolled {
 	e.t.Helper()
+	return e.beginWith(box, card, display, proof{})
+}
+
+// beginWith is begin with a proof of possession for a taken name.
+func (e *gwEnv) beginWith(box string, card proto.Card, display string, p proof) enrolled {
+	e.t.Helper()
 	var en enrolled
 	en.invite = e.invite()
-	e.start(en.invite, box, display).want(e.t, 200).decode(e.t, &en.started)
+	e.startWith(en.invite, box, display, p.ownerKey).want(e.t, 200).decode(e.t, &en.started)
 	en.code, en.browser = en.started.Code, en.started.BrowserSecret
 	var rd struct {
 		RedeemSecret string `json:"redeem_secret"`
 	}
-	e.redeem(en.code, &card).want(e.t, 200).decode(e.t, &rd)
+	e.redeemWith(en.code, &card, p.boxToken).want(e.t, 200).decode(e.t, &rd)
 	en.redeem = rd.RedeemSecret
 	return en
 }
@@ -107,10 +141,17 @@ func (e *gwEnv) begin(box string, card proto.Card, display string) enrolled {
 // enroll runs the whole enrollment for box with card: start, redeem, confirm, token.
 func (e *gwEnv) enroll(box string, card proto.Card, display string) enrolled {
 	e.t.Helper()
-	en := e.begin(box, card, display)
+	return e.enrollWith(box, card, display, proof{})
+}
+
+// enrollWith is enroll with a proof of possession for a taken name. On a re-enrollment Confirm
+// returns no owner key, so en.ownerKey stays empty and en.confirmed says the key was kept.
+func (e *gwEnv) enrollWith(box string, card proto.Card, display string, p proof) enrolled {
+	e.t.Helper()
+	en := e.beginWith(box, card, display, p)
 	var c confirmJSON
 	e.confirm(en.code, en.browser).want(e.t, 200).decode(e.t, &c)
-	en.ownerKey = c.OwnerKey
+	en.ownerKey, en.confirmed = c.OwnerKey, c
 	var tk tokenJSON
 	e.token(en.code, en.redeem).want(e.t, 200).decode(e.t, &tk)
 	if tk.Box != box || tk.Token == "" {
@@ -253,14 +294,14 @@ func TestEnrollExpires(t *testing.T) {
 	e.token(en.code, en.redeem).wantError(t, 410, "expired")
 
 	// Confirmed just in time: the agent has another 10 minutes to collect its token.
-	en = e.begin("sevslaptop", card, "")
+	en = e.begin("just-in-time", card, "")
 	fc.Advance(9 * time.Minute)
 	e.confirm(en.code, en.browser).want(t, 200)
 	fc.Advance(9 * time.Minute)
 	e.token(en.code, en.redeem).want(t, 200)
 
 	// Confirmed, token never collected within the window.
-	en = e.begin("sevslaptop", card, "")
+	en = e.begin("never-collected", card, "")
 	e.confirm(en.code, en.browser).want(t, 200)
 	fc.Advance(10 * time.Minute)
 	e.token(en.code, en.redeem).wantError(t, 410, "expired")
@@ -376,6 +417,8 @@ func TestBoxNameRules(t *testing.T) {
 	e.confirm(b.code, b.browser).wantError(t, 409, "box name is taken")
 }
 
+// TestMachineID: the machine id is informational (possession decides re-enrollment). It hashes
+// chip, memory and OS family, so a hostname change or an OS update keeps it.
 func TestMachineID(t *testing.T) {
 	base := testCard("sevs-mbp")
 	id := machineID(base)
@@ -383,6 +426,8 @@ func TestMachineID(t *testing.T) {
 		t.Fatalf("id %q", id)
 	}
 	same := []func(*proto.Card){
+		func(c *proto.Card) { c.Hostname = "renamed-mbp" },
+		func(c *proto.Card) { c.Hardware.OS = "macOS 26.2" },
 		func(c *proto.Card) { c.Hardware.GPU = "other" },
 		func(c *proto.Card) { c.Hardware.GPUCores = 32 },
 		func(c *proto.Card) { c.Hardware.Arch = "amd64" },
@@ -398,11 +443,9 @@ func TestMachineID(t *testing.T) {
 		}
 	}
 	differ := []func(*proto.Card){
-		func(c *proto.Card) { c.Hostname = "sevs-mbp-2" },
 		func(c *proto.Card) { c.Hardware.Chip = "Apple M4 Pro" },
 		func(c *proto.Card) { c.Hardware.MemoryGB = 64 },
-		func(c *proto.Card) { c.Hardware.OS = "macOS 26.2" },
-		func(c *proto.Card) { c.Hostname, c.Hardware.Chip = "sevs-mbpApple", "M4 Max" }, // no ambiguity at the seams
+		func(c *proto.Card) { c.Hardware.OS = "Ubuntu 24.04.1 LTS" },
 	}
 	for i, f := range differ {
 		c := testCard("sevs-mbp")
@@ -411,9 +454,24 @@ func TestMachineID(t *testing.T) {
 			t.Errorf("change %d kept the machine id", i)
 		}
 	}
+	a, b := testCard("x"), testCard("x")
+	a.Hardware.OS, b.Hardware.OS = "Ubuntu 24.04.1 LTS", "Ubuntu 24.04.2 LTS"
+	if machineID(a) != machineID(b) {
+		t.Error("a Linux point release changed the machine id")
+	}
 }
 
-func TestReenrollSameMachine(t *testing.T) {
+// chat sends one chat as key to box's agent a, answers it, and returns the status.
+func (e *gwEnv) chat(box, key string, a *fakeAgent) int {
+	e.t.Helper()
+	res := e.postAsync(box, key, chatBody("qwen4:35b-a3b", "q", true))
+	a.answer(a.nextReq().ID, "ok")
+	return recv(e.t, res).status
+}
+
+// TestReenrollWithBoxToken: the agent's current box token, presented at redeem, re-enrolls the
+// name. The box keeps its owner key unchanged and its totals, even after an OS update.
+func TestReenrollWithBoxToken(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	first := e.enroll("sevslaptop", card, "Sev's laptop")
@@ -423,73 +481,152 @@ func TestReenrollSameMachine(t *testing.T) {
 	e.insertUsage("sevslaptop", owner0.ID, 200, intp(10), intp(20))
 	e.insertUsage("sevslaptop", "k-consumer", 200, intp(1), intp(2))
 
-	// Same machine, new models and agent version.
+	// macOS updated since the first enrollment, and the producer shares another model.
 	again := testCard("sevs-mbp")
+	again.Hardware.OS = "macOS 26.2"
 	again.Models = append(again.Models, proto.Model{Name: "qwen2.5:0.5b"})
 	again.AgentVersion = "0.1.1"
-	second := e.begin("sevslaptop", again, "Sev's MacBook")
+	second := e.enrollWith("sevslaptop", again, "", proof{boxToken: first.token})
 	if !second.started.Taken {
 		t.Fatal("start did not say the name is taken")
 	}
-	var c confirmJSON
-	e.confirm(second.code, second.browser).want(t, 200).decode(t, &c)
-	select { // Confirm revokes the old token, so its connection ends now
+	if c := second.confirmed; c.OwnerKey != "" || !c.OwnerKeyKept || !strings.Contains(c.Message, "still works") {
+		t.Fatalf("confirm on re-enrollment %+v", c)
+	}
+	select { // Confirm voids the old token, so its connection ends now
 	case <-old.done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("old connection kept")
 	}
-	var tk tokenJSON
-	e.token(second.code, second.redeem).want(t, 200).decode(t, &tk)
-
 	box1, err := e.st.GetBox("sevslaptop")
 	if err != nil || !box1.CreatedAt.Equal(box0.CreatedAt) || box1.OwnerKeyID != box0.OwnerKeyID ||
-		box1.MachineID != box0.MachineID || box1.DisplayName != "Sev's MacBook" || !strings.Contains(box1.CardJSON, "qwen2.5:0.5b") {
+		box1.DisplayName != "Sev's laptop" || !strings.Contains(box1.CardJSON, "qwen2.5:0.5b") ||
+		box1.MachineID != machineID(again) || box1.TokenHash != hashSecret(second.token) {
 		t.Fatalf("box %+v %v (was %+v)", box1, err, box0)
 	}
-	owner1, err := e.st.KeyByHash(hashSecret(c.OwnerKey))
-	if err != nil || owner1.ID != owner0.ID || owner1.OwnerBox != "sevslaptop" || owner1.Label != c.OwnerKey[4:10] {
+	owner1, err := e.st.KeyByHash(hashSecret(first.ownerKey)) // the same secret still works
+	if err != nil || owner1 != owner0 {
 		t.Fatalf("owner key %+v %v (was %+v)", owner1, err, owner0)
 	}
-	if _, err := e.st.KeyByHash(hashSecret(first.ownerKey)); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("old owner key still works: %v", err)
+	var c cardJSON
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &c)
+	if c.Usage.Requests != 2 || c.Usage.Tokens != 33 || len(c.Models) != 2 {
+		t.Fatalf("card after re-enrolling %+v", c)
 	}
-	if rows, _ := e.st.ListUsage("sevslaptop"); len(rows) != 2 {
-		t.Fatalf("usage rows %d", len(rows))
-	}
-	var card1 cardJSON
-	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &card1)
-	if card1.Usage.Requests != 2 || len(card1.Models) != 2 {
-		t.Fatalf("card after re-enrolling %+v", card1)
-	}
-	if tk.Token == first.token {
+	if second.token == first.token {
 		t.Fatal("same box token issued again")
 	}
 	if _, resp, err := e.dialAgent(first.token); err == nil || resp == nil || resp.StatusCode != 401 {
 		t.Fatalf("old token: %v %v", resp, err)
 	}
-	a := e.connectCard("sevslaptop", tk.Token, true, &again)
+	a := e.connectCard("sevslaptop", second.token, true, &again)
+	if got := e.chat("sevslaptop", first.ownerKey, a); got != 200 {
+		t.Fatalf("owner key after re-enrolling: %d", got)
+	}
+}
 
-	// Re-enrolling with no display name keeps the one the box has.
-	third := e.enroll("sevslaptop", again, "")
+// TestReenrollWithOwnerKey: the box's owner key, presented by the browser at start, re-enrolls
+// the name; the agent needs no token (a new machine, or a lost config).
+func TestReenrollWithOwnerKey(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	first := e.enroll("sevslaptop", card, "Sev's laptop")
+	box0, _ := e.st.GetBox("sevslaptop")
+	moved := testCard("sevs-new-mbp") // another computer altogether
+	moved.Hardware.Chip, moved.Hardware.MemoryGB = "Apple M5 Max", 128
+	second := e.enrollWith("sevslaptop", moved, "Sev's new laptop", proof{ownerKey: first.ownerKey})
+	if !second.started.Taken || !second.started.Proved || !second.confirmed.OwnerKeyKept {
+		t.Fatalf("start %+v confirm %+v", second.started, second.confirmed)
+	}
+	box1, _ := e.st.GetBox("sevslaptop")
+	if box1.OwnerKeyID != box0.OwnerKeyID || !box1.CreatedAt.Equal(box0.CreatedAt) || box1.DisplayName != "Sev's new laptop" ||
+		box1.MachineID != machineID(moved) {
+		t.Fatalf("box %+v (was %+v)", box1, box0)
+	}
+	if k, err := e.st.KeyByHash(hashSecret(first.ownerKey)); err != nil || k.ID != box0.OwnerKeyID {
+		t.Fatalf("owner key %+v %v", k, err)
+	}
+	a := e.connectCard("sevslaptop", second.token, true, &moved)
+	if got := e.chat("sevslaptop", first.ownerKey, a); got != 200 {
+		t.Fatalf("owner key after re-enrolling: %d", got)
+	}
+}
+
+// TestReenrollNeedsPossession: the same reported hostname, chip, memory and OS prove nothing; a
+// wrong box token or owner key proves nothing either. Sev's agent stays connected and served.
+func TestReenrollNeedsPossession(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	sev := e.enroll("sevslaptop", card, "Sev's laptop")
+	a := e.connectCard("sevslaptop", sev.token, true, &card)
+	other := e.enroll("other-box", testCard("other-host"), "")
+	var consumer keyResp
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &consumer)
+	const rule = "ct-gateway admin release-name"
+
+	inv := e.invite()
+	var st startJSON
+	e.start(inv, "sevslaptop", "").want(t, 200).decode(t, &st)
+	if !st.Taken || st.Proved {
+		t.Fatalf("start %+v", st)
+	}
+	same := testCard("sevs-mbp") // every value the status page and the public card show
+	e.redeem(st.Code, &same).wantError(t, 409, rule)
+	for _, tok := range []string{"ctt_" + strings.Repeat("a", 52), other.token, consumer.Key, sev.ownerKey} {
+		e.redeemWith(st.Code, &same, tok).wantError(t, 409, rule)
+	}
+	for _, key := range []string{"ctk_" + strings.Repeat("a", 32), other.ownerKey, consumer.Key, sev.token} {
+		e.startWith(inv, "sevslaptop", "", key).wantError(t, 409, rule)
+	}
+	var s statusJSON
+	e.status(st.Code, st.BrowserSecret).want(t, 200).decode(t, &s)
+	if s.State != "waiting" {
+		t.Fatalf("status %+v", s)
+	}
+	e.confirm(st.Code, st.BrowserSecret).wantError(t, 409, "waiting")
+
 	select {
 	case <-a.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("connection on the replaced token kept")
+		t.Fatal("Sev's agent was disconnected")
+	case <-time.After(50 * time.Millisecond):
 	}
-	if b, _ := e.st.GetBox("sevslaptop"); b.DisplayName != "Sev's MacBook" || b.TokenHash != hashSecret(third.token) {
-		t.Fatalf("display name after an empty one: %+v", b)
+	if !e.hub.Online("sevslaptop") {
+		t.Fatal("Sev's box went offline")
 	}
-	// A new box with no display name shows its name.
-	e.enroll("plain-box", testCard("plain-host"), "")
-	if b, _ := e.st.GetBox("plain-box"); b.DisplayName != "plain-box" {
-		t.Fatalf("default display name %q", b.DisplayName)
+	if b, _ := e.st.GetBox("sevslaptop"); b.TokenHash != hashSecret(sev.token) {
+		t.Fatal("Sev's box token changed")
+	}
+	if got := e.chat("sevslaptop", sev.ownerKey, a); got != 200 {
+		t.Fatalf("Sev's owner key: %d", got)
+	}
+	if got := e.chat("sevslaptop", consumer.Key, a); got != 200 {
+		t.Fatalf("a consumer on Sev's box: %d", got)
 	}
 
-	// A different machine cannot take the name.
-	var st startJSON
-	e.start(e.invite(), "sevslaptop", "").want(t, 200).decode(t, &st)
-	moved := testCard("sevs-new-mbp")
-	e.redeem(st.Code, &moved).wantError(t, 409, "box name is taken")
+	// A disabled owner key proves nothing.
+	e.mustAdmin("disable-key", sev.confirmedKeyID(e))
+	e.startWith(e.invite(), "sevslaptop", "", sev.ownerKey).wantError(t, 409, rule)
+}
+
+func (en enrolled) confirmedKeyID(e *gwEnv) string {
+	e.t.Helper()
+	k, err := e.st.KeyByHash(hashSecret(en.ownerKey))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return k.ID
+}
+
+// TestProofBoundToBox: a proof is for the box it was shown against. If the name is released and
+// enrolled by someone else before Confirm, the old proof confirms nothing.
+func TestProofBoundToBox(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	sev := e.enroll("sevslaptop", card, "")
+	pending := e.beginWith("sevslaptop", card, "", proof{boxToken: sev.token})
+	e.mustAdmin("release-name", "sevslaptop")
+	e.enroll("sevslaptop", testCard("someone-else"), "")
+	e.confirm(pending.code, pending.browser).wantError(t, 409, "box name is taken")
 }
 
 // TestReleaseName: release-name deletes the box and its token and keeps its usage rows (ruling 10).
@@ -557,9 +694,9 @@ func TestHeartbeatDropsRevokedToken(t *testing.T) {
 	card := testCard("sevs-mbp")
 	en := e.enroll("sevslaptop", card, "")
 	a := e.connectCard("sevslaptop", en.token, true, &card)
-	again := e.begin("sevslaptop", card, "")
+	again := e.beginWith("sevslaptop", card, "", proof{boxToken: en.token})
 	key := newKey() // confirmed in the store directly, so nothing drops the connection at Confirm
-	if _, err := e.st.ConfirmEnrollment(store.Confirm{Code: hashSecret(again.code), MachineID: machineID(card),
+	if _, _, err := e.st.ConfirmEnrollment(store.Confirm{Code: hashSecret(again.code), MachineID: machineID(card),
 		OwnerKey:   store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: fc.Now()},
 		TokenUntil: fc.Now().Add(enrollTTL), Now: fc.Now()}); err != nil {
 		t.Fatal(err)

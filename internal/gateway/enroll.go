@@ -26,6 +26,11 @@ import (
 //
 // A waiting or redeemed enrollment past its time is expired. A code read off a projector is of no
 // use without the browser secret, and a stranger's redeem never reaches Confirm on the producer's page.
+//
+// A taken name is enrolled again only by whoever holds the box: its owner key, presented by the
+// browser at start, or its current box token, presented by the agent at redeem. The enrollment
+// records the owner key id of the box it proved, so Confirm accepts it only for that same box. The
+// card proves nothing: every value in it is reported by the agent and most are public.
 
 var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true}
 
@@ -42,11 +47,43 @@ func boxNameRule(name string) string {
 	return ""
 }
 
-// machineID identifies the computer behind a card: SHA-256 of its hostname, chip, memory and OS.
-// Re-enrolling a name from the machine with the same id keeps the box.
+// machineID describes the computer behind a card, for information only: SHA-256 of its chip,
+// memory and OS family, so a rename or an OS update keeps it. Possession decides re-enrollment.
 func machineID(c proto.Card) string {
-	b, _ := json.Marshal([]any{c.Hostname, c.Hardware.Chip, c.Hardware.MemoryGB, c.Hardware.OS})
+	b, _ := json.Marshal([]any{c.Hardware.Chip, c.Hardware.MemoryGB, osFamily(c.Hardware.OS)})
 	return hashSecret(string(b))
+}
+
+// osFamily is "macOS" or "Linux" (the agent reports "macOS 26.1", or Linux's PRETTY_NAME).
+func osFamily(os string) string {
+	switch {
+	case os == "":
+		return ""
+	case strings.HasPrefix(os, "macOS"):
+		return "macOS"
+	}
+	return "Linux"
+}
+
+// takenMessage answers an enrollment of a taken name that proved no possession.
+func takenMessage(box string) string {
+	return "box name is taken: enroll it again with its owner key, or from the agent that holds its box token; " +
+		"to free the name, the operator runs ct-gateway admin release-name " + box
+}
+
+// ownerKeyProves reports whether key is b's owner key and enabled. It looks the key up by its hash.
+func (g *Gateway) ownerKeyProves(b store.Box, key string) (bool, error) {
+	if key == "" || b.OwnerKeyID == "" {
+		return false, nil
+	}
+	k, err := g.st.KeyByHash(hashSecret(key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !k.Disabled && k.ID == b.OwnerKeyID, nil
 }
 
 // cardRule returns what a redeemed card lacks, or "".
@@ -70,6 +107,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		Invite      string `json:"invite"`
 		Box         string `json:"box"`
 		DisplayName string `json:"display_name"`
+		OwnerKey    string `json:"owner_key"` // proves possession of a taken name; optional
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
 		return
@@ -92,23 +130,37 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, rule)
 		return
 	}
-	_, err = g.st.GetBox(box)
-	taken := err == nil // only the machine that enrolled it can redeem; the page can say so now
+	b, err := g.st.GetBox(box)
+	taken := err == nil // the page can say so now; the agent may still prove possession at redeem
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		internalError(w, "enroll start", err)
 		return
+	}
+	var proof string
+	if taken && req.OwnerKey != "" {
+		ok, err := g.ownerKeyProves(b, req.OwnerKey)
+		if err != nil {
+			internalError(w, "enroll start", err)
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusConflict, takenMessage(box))
+			return
+		}
+		proof = b.OwnerKeyID
 	}
 	display := clip(req.DisplayName) // empty: Confirm keeps the box's own, or uses the name
 	code, browser := newSecret(""), newSecret(prefixSecret)
 	expires := time.Unix(g.now().Add(enrollTTL).Unix(), 0).UTC() // stored to the second
 	e := store.Enrollment{Code: hashSecret(code), Box: box, DisplayName: display, BrowserSecretHash: hashSecret(browser),
-		State: "waiting", ExpiresAt: expires, Invite: in.Code}
+		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof}
 	if err := g.st.InsertEnrollment(e); err != nil {
 		internalError(w, "enroll start", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": code, "browser_secret": browser, "expires_at": expires,
-		"command": "curl -fsSL " + g.baseURL() + "/install.sh | sh -s -- " + code, "box": box, "taken": taken})
+		"command": "curl -fsSL " + g.baseURL() + "/install.sh | sh -s -- " + code, "box": box, "taken": taken,
+		"proved": proof != ""})
 }
 
 // enrollment loads code's enrollment and marks it expired once its time has passed. When there is
@@ -136,8 +188,9 @@ func (g *Gateway) enrollment(w http.ResponseWriter, code string) (store.Enrollme
 
 func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Code string      `json:"code"`
-		Card *proto.Card `json:"card"`
+		Code     string      `json:"code"`
+		Card     *proto.Card `json:"card"`
+		BoxToken string      `json:"box_token"` // the agent's current token for this box; proves possession
 	}
 	if !decodeJSON(w, r, maxRedeemBody, &req) {
 		return
@@ -159,14 +212,20 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, rule)
 		return
 	}
-	// Another machine's redeem leaves the enrollment waiting, so it cannot spend the producer's code.
+	// A taken name needs proof of possession: from start (the owner key) or here (the box token).
+	// A redeem without it leaves the enrollment waiting, so it cannot spend the producer's code.
+	proof := e.Proof
 	b, err := g.st.GetBox(e.Box)
-	if err == nil && b.MachineID != machineID(*req.Card) {
-		writeError(w, http.StatusConflict, "box name is taken")
-		return
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
 		internalError(w, "enroll redeem", err)
+		return
+	case proof != "" && proof == b.OwnerKeyID:
+	case b.OwnerKeyID != "" && secretOK(req.BoxToken, b.TokenHash):
+		proof = b.OwnerKeyID
+	default:
+		writeError(w, http.StatusConflict, takenMessage(e.Box))
 		return
 	}
 	card, err := json.Marshal(req.Card)
@@ -175,7 +234,7 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redeem := newSecret(prefixSecret)
-	err = g.st.RedeemEnrollment(e.Code, hashSecret(redeem), string(card), g.now())
+	err = g.st.RedeemEnrollment(e.Code, hashSecret(redeem), string(card), proof, g.now())
 	if errors.Is(err, store.ErrStale) { // redeemed or expired since it was read
 		writeError(w, http.StatusConflict, "enrollment code already used")
 		return
@@ -258,11 +317,11 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	key := newKey()
 	owner := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r)}
-	ownerID, err := g.st.ConfirmEnrollment(store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
+	ownerID, issued, err := g.st.ConfirmEnrollment(store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
 		TokenUntil: now.Add(enrollTTL), Now: now})
 	switch {
-	case errors.Is(err, store.ErrNameTaken):
-		writeError(w, http.StatusConflict, "box name is taken")
+	case errors.Is(err, store.ErrNameTaken): // no proof for the box that holds the name now
+		writeError(w, http.StatusConflict, takenMessage(e.Box))
 		return
 	case errors.Is(err, store.ErrInviteUsed):
 		writeError(w, http.StatusConflict, "invite already used")
@@ -278,7 +337,12 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	// agent, goes now.
 	g.hub.drop(e.Box)
 	log.Printf("box %s: enrollment confirmed (owner key %s)", e.Box, ownerID)
-	writeJSON(w, http.StatusOK, map[string]string{"box": e.Box, "owner_key": key, "address": g.boxURL(e.Box)})
+	if !issued { // a re-enrollment: the box keeps its owner key, which is never shown again
+		writeJSON(w, http.StatusOK, map[string]any{"box": e.Box, "owner_key_kept": true,
+			"message": "This box keeps its owner key: the one you have still works.", "address": g.boxURL(e.Box)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"box": e.Box, "owner_key": key, "address": g.boxURL(e.Box)})
 }
 
 func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {

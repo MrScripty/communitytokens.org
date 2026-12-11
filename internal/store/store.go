@@ -51,6 +51,7 @@ CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 // columns added after the first schema, as (table, column, definition)
 var addedColumns = [][3]string{
 	{"enrollments", "invite", "TEXT NOT NULL DEFAULT ''"}, // SHA-256 of the invite the enrollment started with
+	{"enrollments", "proof", "TEXT NOT NULL DEFAULT ''"},  // owner key id of the taken box whose possession it proved
 	{"keys", "note", "TEXT NOT NULL DEFAULT ''"},          // the consumer's own label for the key; never shown publicly
 }
 
@@ -345,19 +346,21 @@ func (s *Store) GetInvite(code string) (Invite, error) {
 }
 
 // Enrollment is one enrollment code. Code, the secrets, the box token and Invite are SHA-256 hashes.
-// State is waiting, redeemed, confirmed or expired.
+// State is waiting, redeemed, confirmed or expired. Proof is the owner key id of the box whose
+// owner key or box token the enrollment presented; empty when it proved nothing.
 type Enrollment struct {
 	Code, Box, DisplayName              string
 	BrowserSecretHash, RedeemSecretHash string
 	MachineJSON, State                  string
 	ExpiresAt                           time.Time
 	BoxTokenHash, Invite                string
+	Proof                               string
 }
 
 func (s *Store) InsertEnrollment(e Enrollment) error {
 	_, err := s.db.Exec(`INSERT INTO enrollments(code,box,display_name,browser_secret_hash,redeem_secret_hash,
-machine_json,state,expires_at,box_token_hash,invite) VALUES(?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
-		e.BrowserSecretHash, e.RedeemSecretHash, e.MachineJSON, e.State, e.ExpiresAt.Unix(), e.BoxTokenHash, e.Invite)
+machine_json,state,expires_at,box_token_hash,invite,proof) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
+		e.BrowserSecretHash, e.RedeemSecretHash, e.MachineJSON, e.State, e.ExpiresAt.Unix(), e.BoxTokenHash, e.Invite, e.Proof)
 	return err
 }
 
@@ -365,8 +368,8 @@ func (s *Store) GetEnrollment(code string) (Enrollment, error) {
 	var e Enrollment
 	var exp int64
 	err := s.db.QueryRow(`SELECT code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
-expires_at,box_token_hash,invite FROM enrollments WHERE code=?`, code).Scan(&e.Code, &e.Box, &e.DisplayName,
-		&e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash, &e.Invite)
+expires_at,box_token_hash,invite,proof FROM enrollments WHERE code=?`, code).Scan(&e.Code, &e.Box, &e.DisplayName,
+		&e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash, &e.Invite, &e.Proof)
 	e.ExpiresAt = time.Unix(exp, 0).UTC()
 	return e, err
 }
@@ -385,10 +388,10 @@ func changed(res sql.Result, err error) error {
 }
 
 // RedeemEnrollment moves a waiting, unexpired enrollment to redeemed with the machine that redeemed
-// it. ErrStale otherwise.
-func (s *Store) RedeemEnrollment(code, redeemSecretHash, machineJSON string, now time.Time) error {
-	return changed(s.db.Exec(`UPDATE enrollments SET state='redeemed', redeem_secret_hash=?, machine_json=?
-WHERE code=? AND state='waiting' AND expires_at>?`, redeemSecretHash, machineJSON, code, now.Unix()))
+// it and the proof of possession it holds by now. ErrStale otherwise.
+func (s *Store) RedeemEnrollment(code, redeemSecretHash, machineJSON, proof string, now time.Time) error {
+	return changed(s.db.Exec(`UPDATE enrollments SET state='redeemed', redeem_secret_hash=?, machine_json=?, proof=?
+WHERE code=? AND state='waiting' AND expires_at>?`, redeemSecretHash, machineJSON, proof, code, now.Unix()))
 }
 
 // ExpireEnrollment marks a waiting or redeemed enrollment expired once its time has passed.
@@ -401,81 +404,90 @@ AND expires_at<=?`, code, now.Unix())
 // Confirm is what ConfirmEnrollment writes.
 type Confirm struct {
 	Code       string    // the enrollment code's hash
-	MachineID  string    // of the machine that redeemed it
-	OwnerKey   Key       // a new owner key; on re-enrollment its Hash and Label replace the existing owner key's
+	MachineID  string    // of the machine that redeemed it; informational
+	OwnerKey   Key       // a new owner key, used only when the box needs one
 	TokenUntil time.Time // the agent can collect its box token until then
 	Now        time.Time
 }
 
-// ConfirmEnrollment, in one transaction, uses the enrollment's invite, creates the box with its
-// owner key, and marks the enrollment confirmed. When the same machine enrolled the name before, it
-// keeps the box, its created time and its owner key id, gives that key the new secret, and clears
-// the box token until the agent collects a new one. An empty display name keeps the box's own, or
-// on a new box is the box name. It returns the owner key id. Errors: ErrStale
-// (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (another machine holds the name).
-func (s *Store) ConfirmEnrollment(c Confirm) (string, error) {
+// ConfirmEnrollment, in one transaction, uses the enrollment's invite and marks the enrollment
+// confirmed. For a free name it creates the box with c.OwnerKey as its owner key. For a taken name
+// the enrollment must have proved possession of that same box (its Proof is the box's owner key
+// id); the box keeps its created time, usage and owner key unchanged, takes the new card, and its
+// token is cleared until the agent collects a new one. An empty display name keeps the box's own,
+// or on a new box is the box name. It returns the owner key id and whether c.OwnerKey was issued.
+// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this box).
+func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer tx.Rollback()
-	var box, display, machine, invite, state string
+	var box, display, machine, invite, state, proof string
 	var exp int64
-	err = tx.QueryRow(`SELECT box,display_name,machine_json,invite,state,expires_at FROM enrollments WHERE code=?`,
-		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp)
+	err = tx.QueryRow(`SELECT box,display_name,machine_json,invite,state,expires_at,proof FROM enrollments WHERE code=?`,
+		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp, &proof)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if state != "redeemed" || exp <= c.Now.Unix() {
-		return "", ErrStale
+		return "", false, ErrStale
 	}
 	if err := changed(tx.Exec(`UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
 		if errors.Is(err, ErrStale) {
-			return "", ErrInviteUsed
+			return "", false, ErrInviteUsed
 		}
-		return "", err
+		return "", false, err
 	}
-	var machineID, ownerID string
-	err = tx.QueryRow(`SELECT machine_id,owner_key_id FROM boxes WHERE name=?`, box).Scan(&machineID, &ownerID)
 	k := c.OwnerKey
 	k.OwnerBox = box
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	var ownerID string
+	err = tx.QueryRow(`SELECT owner_key_id FROM boxes WHERE name=?`, box).Scan(&ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
 		if _, err := tx.Exec(insertKeySQL, keyArgs(k)...); err != nil {
-			return "", err
+			return "", false, err
 		}
-		ownerID = k.ID
 		if display == "" {
 			display = box
 		}
 		if _, err := tx.Exec(`INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at)
-VALUES(?,?,?,?,?,?)`, box, display, ownerID, c.MachineID, machine, c.Now.Unix()); err != nil {
-			return "", err
+VALUES(?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix()); err != nil {
+			return "", false, err
 		}
-	case err != nil:
-		return "", err
-	case machineID != c.MachineID:
-		return "", ErrNameTaken
-	default:
-		err := changed(tx.Exec(`UPDATE keys SET hash=?, label=?, owner_box=? WHERE id=?`, k.Hash, k.Label, box, ownerID))
-		if errors.Is(err, ErrStale) { // the owner key row is missing: issue a new one
-			if _, err := tx.Exec(insertKeySQL, keyArgs(k)...); err != nil {
-				return "", err
-			}
-			ownerID = k.ID
-		} else if err != nil {
-			return "", err
+		if err := markConfirmed(tx, c); err != nil {
+			return "", false, err
 		}
-		if _, err := tx.Exec(`UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
-owner_key_id=?, token_hash='' WHERE name=?`, display, display, machine, ownerID, box); err != nil {
-			return "", err
-		}
+		return k.ID, true, tx.Commit()
 	}
-	if err := changed(tx.Exec(`UPDATE enrollments SET state='confirmed', expires_at=? WHERE code=? AND state='redeemed'`,
-		c.TokenUntil.Unix(), c.Code)); err != nil {
-		return "", err
+	if err != nil {
+		return "", false, err
 	}
-	return ownerID, tx.Commit()
+	if proof == "" || proof != ownerID {
+		return "", false, ErrNameTaken
+	}
+	issued := false
+	var one int
+	if err := tx.QueryRow(`SELECT 1 FROM keys WHERE id=?`, ownerID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		if _, err := tx.Exec(insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
+			return "", false, err
+		}
+		ownerID, issued = k.ID, true
+	} else if err != nil {
+		return "", false, err
+	}
+	if _, err := tx.Exec(`UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
+machine_id=?, owner_key_id=?, token_hash='' WHERE name=?`, display, display, machine, c.MachineID, ownerID, box); err != nil {
+		return "", false, err
+	}
+	if err := markConfirmed(tx, c); err != nil {
+		return "", false, err
+	}
+	return ownerID, issued, tx.Commit()
+}
+
+func markConfirmed(tx *sql.Tx, c Confirm) error {
+	return changed(tx.Exec(`UPDATE enrollments SET state='confirmed', expires_at=? WHERE code=? AND state='redeemed'`,
+		c.TokenUntil.Unix(), c.Code))
 }
 
 // IssueBoxToken stores the hash of the box token for a confirmed enrollment, once, before the
