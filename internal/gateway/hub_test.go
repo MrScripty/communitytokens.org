@@ -84,7 +84,7 @@ type env struct {
 // from it and the queue wait and heartbeat run on it. tune changes hub limits before the server starts.
 func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 	if fc != nil {
 		now = fc.Now
 	}
-	h := NewHub(st, now)
+	h := NewHub(t.Context(), st, now)
 	if fc != nil {
 		h.After = fc.After
 	}
@@ -112,7 +112,7 @@ func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 
 func (e *env) addBox(name, token string) {
 	e.t.Helper()
-	if err := e.st.InsertBox(store.Box{Name: name, TokenHash: hashSecret(token), CreatedAt: time.Now()}); err != nil {
+	if err := e.st.InsertBox(e.t.Context(), store.Box{Name: name, TokenHash: hashSecret(token), CreatedAt: time.Now()}); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -120,7 +120,7 @@ func (e *env) addBox(name, token string) {
 func (e *env) addKey(id, secret, ownerBox string, disabled bool) {
 	e.t.Helper()
 	k := store.Key{ID: id, Hash: hashSecret(secret), OwnerBox: ownerBox, CreatedAt: time.Now(), Disabled: disabled}
-	if err := e.st.InsertKey(k); err != nil {
+	if err := e.st.InsertKey(e.t.Context(), k); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -547,7 +547,7 @@ func TestAgentDropEndsStreams(t *testing.T) {
 	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
 	expectError(t, e.post(box, "ctk_one", chatBody("m1", "q", true)), 503, "box offline")
 	waitFor(t, "disconnect recorded", func() bool {
-		cs, _ := e.st.ListConnections(box)
+		cs, _ := e.st.ListConnections(t.Context(), box)
 		return len(cs) == 1 && cs[0].DisconnectedAt != nil
 	})
 }
@@ -582,7 +582,7 @@ func TestHeartbeatOffline(t *testing.T) {
 			t.Fatal("connection not closed")
 		}
 		waitFor(t, "disconnect recorded", func() bool {
-			cs, _ := e.st.ListConnections(box)
+			cs, _ := e.st.ListConnections(t.Context(), box)
 			return len(cs) == 1 && cs[0].DisconnectedAt != nil &&
 				cs[0].DisconnectedAt.Sub(cs[0].ConnectedAt) == 45*time.Second
 		})
@@ -686,7 +686,7 @@ func TestHubClose(t *testing.T) {
 	if e.hub.Online(box) {
 		t.Fatal("box online after Close")
 	}
-	if cs, _ := e.st.ListConnections(box); len(cs) != 1 || cs[0].DisconnectedAt == nil {
+	if cs, _ := e.st.ListConnections(t.Context(), box); len(cs) != 1 || cs[0].DisconnectedAt == nil {
 		t.Fatalf("connections %+v", cs)
 	}
 	select {
@@ -705,7 +705,7 @@ func TestHubClose(t *testing.T) {
 func TestAgentAuthAndCard(t *testing.T) {
 	e := newEnv(t, nil)
 	e.addBox("sevslaptop", "tok")
-	if err := e.st.InsertBox(store.Box{Name: "test-off", TokenHash: hashSecret("tok-off"), CreatedAt: time.Now(), Disabled: true}); err != nil {
+	if err := e.st.InsertBox(e.t.Context(), store.Box{Name: "test-off", TokenHash: hashSecret("tok-off"), CreatedAt: time.Now(), Disabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, resp, err := e.dialAgent("wrong"); err == nil || resp == nil || resp.StatusCode != 401 {
@@ -716,7 +716,7 @@ func TestAgentAuthAndCard(t *testing.T) {
 	}
 	think := proto.Model{Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}
 	e.connect("sevslaptop", "tok", true, think)
-	b, err := e.st.GetBox("sevslaptop")
+	b, err := e.st.GetBox(t.Context(), "sevslaptop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,7 +730,7 @@ func TestAgentAuthAndCard(t *testing.T) {
 	if ms := e.hub.models("sevslaptop"); len(ms) != 1 || ms[0].Name != "qwen4:35b-a3b" {
 		t.Fatalf("models %+v", ms)
 	}
-	cs, _ := e.st.ListConnections("sevslaptop")
+	cs, _ := e.st.ListConnections(t.Context(), "sevslaptop")
 	if len(cs) != 1 || cs[0].DisconnectedAt != nil {
 		t.Fatalf("connections %+v", cs)
 	}

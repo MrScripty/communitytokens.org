@@ -145,7 +145,7 @@ func TestEndToEndStub(t *testing.T) {
 	}
 	// Both calls get the same timestamp on the hub's clock, and the store orders rows of one
 	// timestamp by their random ID, so the next call's row is found by ID, not by position.
-	streamed, err := s.st.ListUsage(box)
+	streamed, err := s.st.ListUsage(t.Context(), box)
 	if err != nil || len(streamed) != 1 {
 		t.Fatalf("ledger rows after the streamed call: %+v %v", streamed, err)
 	}
@@ -172,7 +172,7 @@ func TestEndToEndStub(t *testing.T) {
 	if reqs := eng.Requests(); len(reqs) != 2 || reqs[1].Path != "/api/chat" || !strings.Contains(string(reqs[1].Body), `"stream":false`) {
 		t.Errorf("engine got %+v", reqs)
 	}
-	rows, err := s.st.ListUsage(box)
+	rows, err := s.st.ListUsage(t.Context(), box)
 	i := slices.IndexFunc(rows, func(u store.Usage) bool { return u.ID != streamed[0].ID })
 	if err != nil || len(rows) != 2 || i < 0 || rows[i].Status != 200 || deref(rows[i].PromptTokens) != StubPromptTokens ||
 		deref(rows[i].CompletionTokens) != completion || rows[i].TTFTMS != nil {
@@ -180,7 +180,7 @@ func TestEndToEndStub(t *testing.T) {
 	}
 
 	// The card the gateway keeps says what its context figure is.
-	if sb, err := s.st.GetBox(box); err != nil || !strings.Contains(sb.CardJSON, `"ContextLength":1048576,"context_label":"model maximum"`) {
+	if sb, err := s.st.GetBox(t.Context(), box); err != nil || !strings.Contains(sb.CardJSON, `"ContextLength":1048576,"context_label":"model maximum"`) {
 		t.Errorf("card %s %v", sb.CardJSON, err)
 	}
 	if !s.hub.Online(box) || s.card(t, box).Status != "online" {
@@ -222,7 +222,7 @@ func TestEndToEndStub(t *testing.T) {
 	if st, _ := s.boxCall(t, box, http.MethodPost, "/v1/chat/completions", key, []byte(`{"model":"`+model+`"}`)); st != 503 {
 		t.Errorf("a call to the stopped box: %d, want 503", st)
 	}
-	conns, err := s.st.ListConnections(box)
+	conns, err := s.st.ListConnections(t.Context(), box)
 	if err != nil || len(conns) != 2 || conns[0].DisconnectedAt == nil || conns[1].DisconnectedAt == nil ||
 		!conns[0].DisconnectedAt.Equal(silent.Add(45*time.Second)) {
 		t.Errorf("connections %+v %v", conns, err)
@@ -278,7 +278,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		t.Fatalf("card models %+v", c.Models)
 	}
 	cm := c.Models[0]
-	sb, _ := s.st.GetBox(box)
+	sb, _ := s.st.GetBox(t.Context(), box)
 	t.Logf("card: %s, %s %s, %s, %d GB, %d GPU cores; model %s (%s, %s, context %d %s)", c.Status, c.Engine.Name, c.Engine.Version,
 		c.Hardware.Chip, c.Hardware.MemoryGB, c.Hardware.GPUCores, cm.Name, cm.Parameters, cm.Quantization, cm.ContextLength, wantLabel)
 	if c.Status != "online" || c.Engine.Name != "Ollama" || c.Engine.Version == "" || cm.Name != model ||
@@ -343,7 +343,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 
 	var rows []store.Usage
 	waitFor(t, "the ledger rows", 5*time.Second, func() bool { // written once each relay ends
-		rows, _ = s.st.ListUsage(box)
+		rows, _ = s.st.ListUsage(t.Context(), box)
 		return len(rows) == 2
 	})
 	// Rows within one second come back in id order, so each row is matched to a call by its counts.
@@ -374,7 +374,7 @@ func ollamaContext(t *testing.T, model string, show showFacts) (int, string) {
 	if show.numCtx > 0 {
 		return show.numCtx, "served"
 	}
-	resp, err := http.Get(ollamaURL + "/api/ps")
+	resp, err := fetch(t, http.MethodGet, ollamaURL+"/api/ps", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,11 +406,11 @@ type site struct {
 
 func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-chan time.Time) *site {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub(st, now)
+	hub := gateway.NewHub(t.Context(), st, now)
 	hub.After = after
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain
@@ -438,7 +438,7 @@ func (s *site) api(t *testing.T, method, path string, body any, hdr map[string]s
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, s.url+path, rd)
+	req, _ := http.NewRequestWithContext(t.Context(), method, s.url+path, rd)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -587,7 +587,7 @@ var confirmRE = regexp.MustCompile(`Confirmation code: ([0-9A-HJKMNP-TV-Z]{3}-[0
 func enroll(t *testing.T, s *site, server, box, model string, env agent.Env, out *lockedBuffer) string {
 	t.Helper()
 	var inv bytes.Buffer
-	if err := gateway.Admin(s.st, []string{"invite", "integration test"}, &inv); err != nil {
+	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "integration test"}, &inv); err != nil {
 		t.Fatal(err)
 	}
 	var start struct {
@@ -798,6 +798,7 @@ func (c *fakeClock) advanceWhenWaiting(t *testing.T, d time.Duration) {
 type link struct {
 	ln     net.Listener
 	target string
+	dial   context.Context // the test's, for each connection to the target
 	mu     sync.Mutex
 	open   chan struct{} // closed while traffic passes
 	conns  []net.Conn
@@ -805,11 +806,11 @@ type link struct {
 
 func newLink(t *testing.T, target string) *link {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &link{ln: ln, target: target, open: make(chan struct{})}
+	l := &link{ln: ln, target: target, dial: t.Context(), open: make(chan struct{})}
 	close(l.open)
 	go func() {
 		for {
@@ -832,10 +833,22 @@ func newLink(t *testing.T, target string) *link {
 	return l
 }
 
+// fetch sends one request on the test's context; a body is sent as JSON.
+func fetch(t *testing.T, method, url string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return http.DefaultClient.Do(req)
+}
+
 func (l *link) url() string { return "http://" + l.ln.Addr().String() }
 
 func (l *link) pipe(a net.Conn) {
-	b, err := net.Dial("tcp", l.target)
+	b, err := (&net.Dialer{}).DialContext(l.dial, "tcp", l.target)
 	if err != nil {
 		a.Close()
 		return
@@ -944,7 +957,7 @@ func ollamaShow(t *testing.T, model string) showFacts {
 			} `json:"details"`
 		} `json:"models"`
 	}
-	resp, err := http.Get(ollamaURL + "/api/tags")
+	resp, err := fetch(t, http.MethodGet, ollamaURL+"/api/tags", nil)
 	if err != nil {
 		t.Fatalf("Ollama: %v", err)
 	}
@@ -961,7 +974,7 @@ func ollamaShow(t *testing.T, model string) showFacts {
 		t.Fatalf("Ollama lacks %s: ollama pull %s", model, model)
 	}
 	b, _ := json.Marshal(map[string]string{"model": model})
-	resp, err = http.Post(ollamaURL+"/api/show", "application/json", bytes.NewReader(b))
+	resp, err = fetch(t, http.MethodPost, ollamaURL+"/api/show", bytes.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
 	}

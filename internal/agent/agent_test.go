@@ -438,7 +438,7 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		g.all = append(g.all, ws)
 		g.mu.Unlock()
 		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), done: make(chan struct{})}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		hello, err := c.c.Recv(ctx)
 		if err != nil || hello.T != "hello" {
@@ -451,7 +451,7 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 			return
 		}
 		g.conns <- c
-		c.read(g)
+		c.read(r.Context(), g)
 	}))
 	t.Cleanup(func() {
 		g.mu.Lock()
@@ -464,17 +464,17 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 	return g
 }
 
-func (c *gwConn) read(g *fakeGateway) {
+func (c *gwConn) read(ctx context.Context, g *fakeGateway) {
 	defer close(c.done)
 	for {
-		f, err := c.c.Recv(context.Background())
+		f, err := c.c.Recv(ctx)
 		if err != nil {
 			return
 		}
 		if f.T == "ping" {
 			c.pings.Add(1)
 			if !g.silent.Load() {
-				c.send(proto.Frame{T: "pong"})
+				c.sendOn(ctx, proto.Frame{T: "pong"})
 			}
 			continue
 		}
@@ -494,8 +494,10 @@ func (g *fakeGateway) next(t *testing.T) *gwConn {
 	return nil
 }
 
-func (c *gwConn) send(f proto.Frame) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (c *gwConn) send(f proto.Frame) { c.sendOn(c.t.Context(), f) }
+
+func (c *gwConn) sendOn(ctx context.Context, f proto.Frame) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	c.c.Send(ctx, f)
 }
@@ -1297,12 +1299,12 @@ type testGateway struct {
 }
 
 func newTestGateway(t *testing.T) *testGateway {
-	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	h := gateway.NewHub(st, nil)
+	h := gateway.NewHub(t.Context(), st, nil)
 	g := gateway.NewGateway(h, gateway.NewProxy(h))
 	tg := &testGateway{st: st}
 	tg.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1345,7 +1347,7 @@ func (g *testGateway) call(t *testing.T, method, path string, body any, hdr ...s
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, g.srv.URL+path, rd)
+	req, _ := http.NewRequestWithContext(t.Context(), method, g.srv.URL+path, rd)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -1364,7 +1366,7 @@ func (g *testGateway) call(t *testing.T, method, path string, body any, hdr ...s
 func (g *testGateway) invite(t *testing.T) string {
 	t.Helper()
 	var b bytes.Buffer
-	if err := gateway.Admin(g.st, []string{"invite", "agent test"}, &b); err != nil {
+	if err := gateway.Admin(t.Context(), g.st, []string{"invite", "agent test"}, &b); err != nil {
 		t.Fatal(err)
 	}
 	return strings.TrimSpace(b.String())
@@ -1571,7 +1573,7 @@ func TestReenrollSendsBoxToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := loadTestConfig(t, env)
-	box0, _ := gw.st.GetBox("sevslaptop")
+	box0, _ := gw.st.GetBox(t.Context(), "sevslaptop")
 
 	// The same computer again: its saved token proves the name.
 	out = &syncBuf{}
@@ -1595,7 +1597,7 @@ func TestReenrollSendsBoxToken(t *testing.T) {
 	if second.Token == first.Token || !strings.HasPrefix(second.Token, "ctt_") || second.Box != "sevslaptop" {
 		t.Fatalf("config after re-enrolling %+v", second)
 	}
-	if box1, _ := gw.st.GetBox("sevslaptop"); box1.OwnerKeyID != box0.OwnerKeyID {
+	if box1, _ := gw.st.GetBox(t.Context(), "sevslaptop"); box1.OwnerKeyID != box0.OwnerKeyID {
 		t.Fatal("the box lost its owner key")
 	}
 

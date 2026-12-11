@@ -40,7 +40,7 @@ func TestHandler(t *testing.T) {
 	}
 	for p, ct := range want {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if rec.Code != 200 || rec.Header().Get("Content-Type") != ct || rec.Body.Len() == 0 {
 			t.Errorf("%s: %d %q, %d bytes", p, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 			continue
@@ -50,7 +50,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("%s: no ETag", p)
 			continue
 		}
-		r := httptest.NewRequest("GET", p, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", p, nil)
 		r.Header.Set("If-None-Match", etag)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
@@ -58,7 +58,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("%s with its ETag: %d", p, rec.Code)
 		}
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("HEAD", p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "HEAD", p, nil))
 		if rec.Code != 200 {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
@@ -66,13 +66,13 @@ func TestHandler(t *testing.T) {
 	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/img/", "/img",
 		"/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if rec.Code != 404 {
 			t.Errorf("%s: %d", p, rec.Code)
 		}
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/", nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
 		t.Errorf("POST /: %d, Allow %q", rec.Code, rec.Header().Get("Allow"))
 	}
@@ -203,7 +203,7 @@ func TestAssetsEmbedded(t *testing.T) {
 		}
 		used[u] = true
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", u, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", u, nil))
 		if rec.Code != 200 {
 			t.Errorf("%s is named but answers %d", u, rec.Code)
 		}

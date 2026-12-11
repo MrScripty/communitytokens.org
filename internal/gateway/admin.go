@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request, so it applies without a restart.
 // It prints an invite to out and nothing else secret.
-func Admin(st *store.Store, args []string, out io.Writer) error {
+func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(AdminUsage)
 	}
@@ -41,7 +42,7 @@ func Admin(st *store.Store, args []string, out io.Writer) error {
 			return fmt.Errorf("invite needs a NOTE saying who it is for\n%s", AdminUsage)
 		}
 		inv := newSecret(prefixInvite)
-		if err := st.InsertInvite(hashSecret(inv), note); err != nil {
+		if err := st.InsertInvite(ctx, hashSecret(inv), note); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, inv)
@@ -54,7 +55,7 @@ func Admin(st *store.Store, args []string, out io.Writer) error {
 		if v == "" {
 			return fmt.Errorf("pause-keys takes on or off\n%s", AdminUsage)
 		}
-		if err := st.SetSetting(settingKeysPaused, v); err != nil {
+		if err := st.SetSetting(ctx, settingKeysPaused, v); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, map[string]string{"1": "key issuance paused", "0": "key issuance open"}[v])
@@ -67,7 +68,7 @@ func Admin(st *store.Store, args []string, out io.Writer) error {
 		if err != nil || n < 1 {
 			return fmt.Errorf("key-rate takes a whole number of keys, 1 or more (pause-keys on stops issuance)\n%s", AdminUsage)
 		}
-		if err := st.SetSetting(settingKeyRate, strconv.Itoa(n)); err != nil {
+		if err := st.SetSetting(ctx, settingKeyRate, strconv.Itoa(n)); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "%d keys an hour from one address\n", n)
@@ -76,7 +77,7 @@ func Admin(st *store.Store, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		k, err := st.DisableKey(a)
+		k, err := st.DisableKey(ctx, a)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("no key with id or label %s", a)
 		}
@@ -89,7 +90,7 @@ func Admin(st *store.Store, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := st.DisableBox(a); errors.Is(err, sql.ErrNoRows) {
+		if err := st.DisableBox(ctx, a); errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("no box %s", a)
 		} else if err != nil {
 			return err
@@ -100,7 +101,7 @@ func Admin(st *store.Store, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := st.ReleaseBox(a); errors.Is(err, sql.ErrNoRows) {
+		if err := st.ReleaseBox(ctx, a); errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("no box %s", a)
 		} else if err != nil {
 			return err

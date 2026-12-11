@@ -43,12 +43,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
+	ctx := context.Background()
 	var err error
 	switch os.Args[1] {
 	case "serve":
-		err = serve(os.Args[2:])
+		err = serve(ctx, os.Args[2:])
 	case "admin":
-		err = admin(os.Args[2:])
+		err = admin(ctx, os.Args[2:])
 	case "version", "--version":
 		fmt.Println(versionLine())
 		return
@@ -99,8 +100,8 @@ func parseServe(args []string) (serveConfig, error) {
 
 // newSite wires the hub, the box proxy and the gateway, with the landing page, the dashboard and
 // the messenger, for c on st.
-func newSite(st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, error) {
-	hub := gateway.NewHub(st, time.Now)
+func newSite(ctx context.Context, st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, error) {
+	hub := gateway.NewHub(ctx, st, time.Now)
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = c.domain
 	gw := gateway.NewGateway(hub, proxy)
@@ -118,28 +119,29 @@ func newSite(st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, er
 	return hub, gw, nil
 }
 
-func serve(args []string) error {
+func serve(ctx context.Context, args []string) error {
 	c, err := parseServe(args)
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(c.db)
+	st, err := store.Open(ctx, c.db)
 	if err != nil {
 		return err
 	}
-	hub, gw, err := newSite(st, c)
+	hub, gw, err := newSite(ctx, st, c)
 	if err != nil {
 		st.Close()
 		return err
 	}
 
-	pubLn, err := net.Listen("tcp", c.listen)
+	var lc net.ListenConfig
+	pubLn, err := lc.Listen(ctx, "tcp", c.listen)
 	if err != nil {
 		hub.Close()
 		st.Close()
 		return err
 	}
-	intLn, err := net.Listen("tcp", c.internalListen)
+	intLn, err := lc.Listen(ctx, "tcp", c.internalListen)
 	if err != nil {
 		pubLn.Close()
 		hub.Close()
@@ -152,11 +154,11 @@ func serve(args []string) error {
 	go func() { errc <- internal.Serve(intLn) }()
 	log.Printf("%s serving %s on %s, internal on %s", versionLine(), c.origin, pubLn.Addr(), intLn.Addr())
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	var serveErr error
 	select {
-	case <-ctx.Done():
+	case <-sigCtx.Done():
 		log.Printf("shutting down")
 	case serveErr = <-errc:
 		log.Printf("listener stopped: %v", serveErr)
@@ -164,7 +166,7 @@ func serve(args []string) error {
 	// Agents first: relays still running end with "box went offline" and write their ledger rows.
 	// Then the listeners wait for their handlers. Then the store, which nothing uses any more.
 	hub.Close()
-	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	for _, s := range []*http.Server{pub, internal} {
 		if err := s.Shutdown(sctx); err != nil {
@@ -184,7 +186,7 @@ func newServer(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 }
 
-func admin(args []string) error {
+func admin(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	db := fs.String("db", defaultDB, "SQLite database the gateway serves from")
 	fs.Usage = func() { fmt.Fprintln(fs.Output(), gateway.AdminUsage) }
@@ -194,10 +196,10 @@ func admin(args []string) error {
 	if _, err := os.Stat(*db); err != nil { // never create a fresh database from a mistyped path
 		return fmt.Errorf("no database at %s: %w", *db, err)
 	}
-	st, err := store.Open(*db)
+	st, err := store.Open(ctx, *db)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	return gateway.Admin(st, fs.Args(), os.Stdout)
+	return gateway.Admin(ctx, st, fs.Args(), os.Stdout)
 }

@@ -47,7 +47,7 @@ func TestOrigin(t *testing.T) {
 		t.Errorf("cards %+v", cards)
 	}
 
-	r := httptest.NewRequest("OPTIONS", "/v1/chat/completions", nil)
+	r := httptest.NewRequestWithContext(t.Context(), "OPTIONS", "/v1/chat/completions", nil)
 	r.Host = "sevslaptop.communitytokens.localhost:8080"
 	r.Header.Set("Origin", localOrigin)
 	got := e.serve(r)
@@ -56,7 +56,7 @@ func TestOrigin(t *testing.T) {
 	}
 
 	for _, path := range []string{"/", "/api/boxes"} {
-		r := httptest.NewRequest("GET", path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
 		r.Host = "communitytokens.localhost:8080"
 		got := e.serve(r)
 		if got.status != 200 {
@@ -85,7 +85,7 @@ func TestOriginDefault(t *testing.T) {
 	if !strings.HasPrefix(en.started.Command, "curl -fsSL https://communitytokens.org/install.sh | sh -s -- ") {
 		t.Errorf("command %q", en.started.Command)
 	}
-	r := httptest.NewRequest("GET", "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 	r.Host = "communitytokens.org"
 	got := e.serve(r)
 	if csp := got.hdr.Get("Content-Security-Policy"); csp != wantCSP("https://*.communitytokens.org") {
@@ -150,7 +150,7 @@ func TestLocalhostRouting(t *testing.T) {
 		{"other.localhost:8080", "/api/boxes", 404, "unknown box"},
 		{"communitytokens.org", "/api/boxes", 404, "unknown box"},
 	} {
-		r := httptest.NewRequest("GET", tc.path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", tc.path, nil)
 		r.Host = tc.host
 		got := e.serve(r)
 		if got.status != tc.status {
@@ -164,7 +164,7 @@ func TestLocalhostRouting(t *testing.T) {
 			t.Errorf("%s%s: %s", tc.host, tc.path, got.body)
 		}
 	}
-	r := httptest.NewRequest("GET", "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 	r.Host = "communitytokens.localhost:8080"
 	if got := e.serve(r); got.status != 200 || string(got.body) != "landing page" {
 		t.Errorf("site: %d %q", got.status, got.body)

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -121,11 +122,11 @@ func takenMessage(box string) string {
 }
 
 // ownerKeyProves reports whether key is b's owner key and enabled. It looks the key up by its hash.
-func (g *Gateway) ownerKeyProves(b store.Box, key string) (bool, error) {
+func (g *Gateway) ownerKeyProves(ctx context.Context, b store.Box, key string) (bool, error) {
 	if key == "" || b.OwnerKeyID == "" {
 		return false, nil
 	}
-	k, err := g.st.KeyByHash(hashSecret(key))
+	k, err := g.st.KeyByHash(ctx, hashSecret(key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -208,6 +209,7 @@ func locationOf(raw json.RawMessage) (*string, bool) {
 func normInvite(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
 func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var req struct {
 		Invite      string `json:"invite"`
 		Box         string `json:"box"`
@@ -222,7 +224,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	invite := normInvite(req.Invite)
-	in, err := g.st.GetInvite(hashSecret(invite))
+	in, err := g.st.GetInvite(sctx, hashSecret(invite))
 	switch {
 	case invite == "" || errors.Is(err, sql.ErrNoRows):
 		writeError(w, http.StatusForbidden, "invalid invite")
@@ -244,7 +246,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, locationRule)
 		return
 	}
-	b, err := g.st.GetBox(box)
+	b, err := g.st.GetBox(sctx, box)
 	taken := err == nil // the page can say so now; the agent may still prove possession at redeem
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		internalError(w, "enroll start", err)
@@ -252,7 +254,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	}
 	var proof string
 	if taken && req.OwnerKey != "" {
-		ok, err := g.ownerKeyProves(b, req.OwnerKey)
+		ok, err := g.ownerKeyProves(sctx, b, req.OwnerKey)
 		if err != nil {
 			internalError(w, "enroll start", err)
 			return
@@ -268,7 +270,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	expires := time.Unix(g.now().Add(enrollTTL).Unix(), 0).UTC() // stored to the second
 	e := store.Enrollment{Code: hashSecret(code), Box: box, DisplayName: display, BrowserSecretHash: hashSecret(browser),
 		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof, Location: location}
-	if err := g.st.InsertEnrollment(e); err != nil {
+	if err := g.st.InsertEnrollment(sctx, e); err != nil {
 		internalError(w, "enroll start", err)
 		return
 	}
@@ -279,8 +281,8 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 
 // enrollment loads code's enrollment and marks it expired once its time has passed. When there is
 // none it writes the error and returns false.
-func (g *Gateway) enrollment(w http.ResponseWriter, code string) (store.Enrollment, bool) {
-	e, err := g.st.GetEnrollment(hashSecret(code))
+func (g *Gateway) enrollment(ctx context.Context, w http.ResponseWriter, code string) (store.Enrollment, bool) {
+	e, err := g.st.GetEnrollment(ctx, hashSecret(code))
 	if code == "" || errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "unknown enrollment code")
 		return e, false
@@ -291,7 +293,7 @@ func (g *Gateway) enrollment(w http.ResponseWriter, code string) (store.Enrollme
 	}
 	now := g.now()
 	if (e.State == "waiting" || e.State == "redeemed") && now.Unix() >= e.ExpiresAt.Unix() {
-		if err := g.st.ExpireEnrollment(e.Code, now); err != nil {
+		if err := g.st.ExpireEnrollment(ctx, e.Code, now); err != nil {
 			internalError(w, "enrollment", err)
 			return e, false
 		}
@@ -301,6 +303,7 @@ func (g *Gateway) enrollment(w http.ResponseWriter, code string) (store.Enrollme
 }
 
 func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var req struct {
 		Code     string      `json:"code"`
 		Card     *proto.Card `json:"card"`
@@ -309,7 +312,7 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, maxRedeemBody, &req) {
 		return
 	}
-	e, ok := g.enrollment(w, req.Code)
+	e, ok := g.enrollment(sctx, w, req.Code)
 	if !ok {
 		return
 	}
@@ -329,7 +332,7 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 	// A taken name needs proof of possession: from start (the owner key) or here (the box token).
 	// A redeem without it leaves the enrollment waiting, so it cannot spend the producer's code.
 	proof := e.Proof
-	b, err := g.st.GetBox(e.Box)
+	b, err := g.st.GetBox(sctx, e.Box)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
@@ -348,7 +351,7 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redeem, confirm := newSecret(prefixSecret), newConfirmCode()
-	err = g.st.RedeemEnrollment(e.Code, hashSecret(redeem), hashSecret(confirm), string(card), proof, g.now())
+	err = g.st.RedeemEnrollment(sctx, e.Code, hashSecret(redeem), hashSecret(confirm), string(card), proof, g.now())
 	if errors.Is(err, store.ErrStale) { // redeemed or expired since it was read
 		writeError(w, http.StatusConflict, "enrollment code already used")
 		return
@@ -382,11 +385,12 @@ func polledCode(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func (g *Gateway) enrollStatus(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	code, ok := polledCode(w, r)
 	if !ok {
 		return
 	}
-	e, ok := g.enrollment(w, code)
+	e, ok := g.enrollment(sctx, w, code)
 	if !ok {
 		return
 	}
@@ -413,6 +417,7 @@ func (g *Gateway) enrollStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var req struct {
 		Code        string `json:"code"`
 		ConfirmCode string `json:"confirm_code"` // as the producer typed it from the agent's terminal
@@ -420,7 +425,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, maxJSONBody, &req) {
 		return
 	}
-	e, ok := g.enrollment(w, req.Code)
+	e, ok := g.enrollment(sctx, w, req.Code)
 	if !ok {
 		return
 	}
@@ -448,7 +453,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !secretOK(typed, e.ConfirmHash) { // constant time, over the hashes
-		expired, err := g.st.FailConfirm(e.Code, maxConfirmTries)
+		expired, err := g.st.FailConfirm(sctx, e.Code, maxConfirmTries)
 		if err != nil && !errors.Is(err, store.ErrStale) { // stale: confirmed or expired since it was read
 			internalError(w, "enroll confirm", err)
 			return
@@ -468,7 +473,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	key := newKey()
 	owner := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r)}
-	ownerID, issued, err := g.st.ConfirmEnrollment(store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
+	ownerID, issued, err := g.st.ConfirmEnrollment(sctx, store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
 		TokenUntil: now.Add(enrollTTL), Now: now})
 	switch {
 	case errors.Is(err, store.ErrNameTaken): // no proof for the box that holds the name now
@@ -497,11 +502,12 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	code, ok := polledCode(w, r)
 	if !ok {
 		return
 	}
-	e, ok := g.enrollment(w, code)
+	e, ok := g.enrollment(sctx, w, code)
 	if !ok {
 		return
 	}
@@ -525,7 +531,7 @@ func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := newSecret(prefixToken)
-	box, err := g.st.IssueBoxToken(e.Code, hashSecret(token), now)
+	box, err := g.st.IssueBoxToken(sctx, e.Code, hashSecret(token), now)
 	switch {
 	case errors.Is(err, store.ErrStale):
 		writeError(w, http.StatusGone, "box token already collected")

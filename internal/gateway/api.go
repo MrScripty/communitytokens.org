@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
@@ -60,8 +61,11 @@ type Gateway struct {
 	scheme, port string
 	donateURL    string // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
 
-	hub      *Hub
-	proxy    *Proxy
+	hub   *Hub
+	proxy *Proxy
+	// st takes each request's context without its cancellation: a store call takes milliseconds and
+	// runs to the end when the client leaves, so a write lands and a figure the cache keeps serves
+	// the next reader.
 	st       *store.Store
 	now      func() time.Time
 	mux      *http.ServeMux
@@ -220,6 +224,7 @@ func (g *Gateway) csp() string {
 // tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www and every
 // enrolled box name, 404 for anything else.
 func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain"))), ".")
 	apex := g.proxy.Domain
 	if d == apex || d == "www."+apex {
@@ -227,7 +232,7 @@ func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name, ok := strings.CutSuffix(d, "."+apex); ok && validBoxName(name) {
-		_, err := g.st.GetBox(name)
+		_, err := g.st.GetBox(sctx, name)
 		if err == nil {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -341,8 +346,8 @@ func clip(s string) string {
 }
 
 // keyRate is the per-address keys an hour, from the database so admin key-rate applies live.
-func (g *Gateway) keyRate() (int, error) {
-	v, err := g.st.Setting(settingKeyRate)
+func (g *Gateway) keyRate(ctx context.Context) (int, error) {
+	v, err := g.st.Setting(ctx, settingKeyRate)
 	if err != nil || v == "" {
 		return defaultKeyRate, err
 	}
@@ -356,6 +361,7 @@ func (g *Gateway) keyRate() (int, error) {
 // issueKey issues a consumer key once the consumer accepts the notice. Limits: admin pause-keys,
 // and key_rate keys an hour from one client address.
 func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var req struct {
 		Accept bool   `json:"accept"`
 		Label  string `json:"label"`
@@ -367,7 +373,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "accept the notice to get a key")
 		return
 	}
-	paused, err := g.st.Setting(settingKeysPaused)
+	paused, err := g.st.Setting(sctx, settingKeysPaused)
 	if err != nil {
 		internalError(w, "keys", err)
 		return
@@ -376,7 +382,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "key issuance is paused")
 		return
 	}
-	rate, err := g.keyRate()
+	rate, err := g.keyRate(sctx)
 	if err != nil {
 		internalError(w, "keys", err)
 		return
@@ -384,7 +390,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	key := newKey()
 	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r), Note: clip(req.Label)}
-	ok, err := g.st.InsertKeyLimited(k, now.Add(-time.Hour), rate)
+	ok, err := g.st.InsertKeyLimited(sctx, k, now.Add(-time.Hour), rate)
 	if err != nil {
 		internalError(w, "keys", err)
 		return
@@ -468,12 +474,12 @@ func modelsOf(ms []proto.Model) []modelView {
 func isTest(box string) bool { return strings.HasPrefix(box, "test-") }
 
 // cards returns the cards of the enabled boxes keep accepts, online first, then by name.
-func (g *Gateway) cards(keep func(store.Box) bool) ([]cardView, error) {
-	boxes, err := g.st.ListBoxes()
+func (g *Gateway) cards(ctx context.Context, keep func(store.Box) bool) ([]cardView, error) {
+	boxes, err := g.st.ListBoxes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	aggs, err := g.cardAggsAll()
+	aggs, err := g.cardAggsAll(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -500,8 +506,9 @@ func (g *Gateway) cards(keep func(store.Box) bool) ([]cardView, error) {
 // each request, and their ledger totals and connection histories through cardAggs, together, at
 // most once every 2 seconds.
 func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	withTest := includeTest(r)
-	cs, err := g.cards(func(b store.Box) bool { return withTest || !isTest(b.Name) })
+	cs, err := g.cards(sctx, func(b store.Box) bool { return withTest || !isTest(b.Name) })
 	if err != nil {
 		internalError(w, "cards", err)
 		return
@@ -542,7 +549,8 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats) cardVi
 // time, so what was declared, the models and the status are current, and its ledger totals and
 // connection history through cardAggs, at most once every 2 seconds.
 func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
-	b, err := g.st.GetBox(r.PathValue("name"))
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
+	b, err := g.st.GetBox(sctx, r.PathValue("name"))
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.Disabled) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
@@ -551,7 +559,7 @@ func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "card", err)
 		return
 	}
-	agg, err := g.cardAgg(b.Name)
+	agg, err := g.cardAgg(sctx, b.Name)
 	if err != nil {
 		internalError(w, "card", err)
 		return
@@ -596,7 +604,7 @@ type cardAgg struct {
 
 // cardAgg returns box's cached totals and connection history, reading them when they are older
 // than cardAggTTL.
-func (g *Gateway) cardAgg(box string) (cardAgg, error) {
+func (g *Gateway) cardAgg(ctx context.Context, box string) (cardAgg, error) {
 	c := &g.cardAggs
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -607,10 +615,10 @@ func (g *Gateway) cardAgg(box string) (cardAgg, error) {
 	}
 	a := cardAgg{at: now, online: g.hub.Online(box), seen: g.hub.lastSeen(box).UTC()}
 	var err error
-	if a.totals, err = g.st.BoxTotal(box); err != nil {
+	if a.totals, err = g.st.BoxTotal(ctx, box); err != nil {
 		return a, err
 	}
-	if a.conns, err = g.st.BoxConnStats(box, now); err != nil {
+	if a.conns, err = g.st.BoxConnStats(ctx, box, now); err != nil {
 		return a, err
 	}
 	if c.boxes == nil {
@@ -625,7 +633,7 @@ func (g *Gateway) cardAgg(box string) (cardAgg, error) {
 // cardAggsAll returns every box's totals and connection history, by box, reading them together
 // when they are older than cardAggTTL. The map it returns is never changed afterwards: a later
 // read makes a new one.
-func (g *Gateway) cardAggsAll() (map[string]cardAgg, error) {
+func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 	c := &g.cardAggs
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -633,11 +641,11 @@ func (g *Gateway) cardAggsAll() (map[string]cardAgg, error) {
 	if c.all != nil && !now.Before(c.allAt) && now.Sub(c.allAt) < cardAggTTL {
 		return c.all, nil
 	}
-	totals, err := g.st.BoxTotals()
+	totals, err := g.st.BoxTotals(ctx)
 	if err != nil {
 		return nil, err
 	}
-	conns, err := g.st.ConnectionStats(now)
+	conns, err := g.st.ConnectionStats(ctx, now)
 	if err != nil {
 		return nil, err
 	}
@@ -684,17 +692,18 @@ type ledgerRowView struct {
 // ledger serves the newest rows (limit, default 50) and totals per box. Every call has a row with
 // its status; totals count only 2xx rows. Test boxes only with include_test=1.
 func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	limit := defaultLedgerLimit
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
 		limit = min(n, maxLedgerLimit)
 	}
 	withTest := includeTest(r)
-	rows, err := g.st.LedgerRows(limit, withTest)
+	rows, err := g.st.LedgerRows(sctx, limit, withTest)
 	if err != nil {
 		internalError(w, "ledger", err)
 		return
 	}
-	totals, err := g.st.LedgerTotals(withTest)
+	totals, err := g.st.LedgerTotals(sctx, withTest)
 	if err != nil {
 		internalError(w, "ledger", err)
 		return
@@ -852,7 +861,8 @@ type minuteView struct {
 }
 
 func (g *Gateway) serveStats(w http.ResponseWriter, r *http.Request) {
-	b, err := g.statsBody()
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
+	b, err := g.statsBody(sctx)
 	if err != nil {
 		internalError(w, "stats", err)
 		return
@@ -864,7 +874,7 @@ func (g *Gateway) serveStats(w http.ResponseWriter, r *http.Request) {
 // statsBody returns the cached stats, computing them when the cache is older than statsTTL. The
 // lock is held while computing and released before the response is written, so a slow client
 // never holds up the others.
-func (g *Gateway) statsBody() ([]byte, error) {
+func (g *Gateway) statsBody(ctx context.Context) ([]byte, error) {
 	c := &g.stats
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -872,7 +882,7 @@ func (g *Gateway) statsBody() ([]byte, error) {
 	if c.body != nil && !now.Before(c.at) && now.Sub(c.at) < statsTTL {
 		return c.body, nil
 	}
-	v, err := g.computeStats(now)
+	v, err := g.computeStats(ctx, now)
 	if err != nil {
 		return nil, err
 	}
@@ -885,9 +895,9 @@ func (g *Gateway) statsBody() ([]byte, error) {
 	return c.body, nil
 }
 
-func (g *Gateway) computeStats(now time.Time) (statsView, error) {
+func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, error) {
 	v := statsView{Throughput: make([]minuteView, 60)}
-	boxes, err := g.st.ListBoxes()
+	boxes, err := g.st.ListBoxes(ctx)
 	if err != nil {
 		return v, err
 	}
@@ -921,10 +931,10 @@ func (g *Gateway) computeStats(now time.Time) (statsView, error) {
 	v.ModelsShared = len(models)
 
 	day := dayStart(now)
-	if v.KeysToday, err = g.st.CountEvents(store.EventKeyIssued, day); err != nil {
+	if v.KeysToday, err = g.st.CountEvents(ctx, store.EventKeyIssued, day); err != nil {
 		return v, err
 	}
-	today, err := g.st.LedgerTotalsSince(day, false)
+	today, err := g.st.LedgerTotalsSince(ctx, day, false)
 	if err != nil {
 		return v, err
 	}
@@ -934,7 +944,7 @@ func (g *Gateway) computeStats(now time.Time) (statsView, error) {
 			v.TokensToday += t.PromptTokens + t.CompletionTokens
 		}
 	}
-	all, err := g.st.LedgerTotals(false)
+	all, err := g.st.LedgerTotals(ctx, false)
 	if err != nil {
 		return v, err
 	}
@@ -948,7 +958,7 @@ func (g *Gateway) computeStats(now time.Time) (statsView, error) {
 	for i := range v.Throughput {
 		v.Throughput[i].Minute = first.Add(time.Duration(i) * time.Minute)
 	}
-	served, err := g.st.ServedSince(first)
+	served, err := g.st.ServedSince(ctx, first)
 	if err != nil {
 		return v, err
 	}
@@ -1018,6 +1028,7 @@ func tokensPerSecond(e store.Event) *float64 {
 // oldest first. next_after is the cursor for the next call: the last id returned when a full page
 // came back, otherwise the journal's end, past any events this page does not show.
 func (g *Gateway) activity(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	q := r.URL.Query()
 	limit := defaultEventLimit
 	if v := q.Get("limit"); v != "" {
@@ -1038,7 +1049,7 @@ func (g *Gateway) activity(w http.ResponseWriter, r *http.Request) {
 		}
 		after, newest = n, false
 	}
-	evs, end, err := g.st.Activity(after, limit, newest, g.now().Add(-boxEventsServed))
+	evs, end, err := g.st.Activity(sctx, after, limit, newest, g.now().Add(-boxEventsServed))
 	if err != nil {
 		internalError(w, "activity", err)
 		return

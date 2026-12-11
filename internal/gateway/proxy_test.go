@@ -241,7 +241,7 @@ func streamUsage(t *testing.T, box, field string, withUsage bool) store.Usage {
 		t.Fatal(err)
 	}
 	var rows []store.Usage
-	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(box); return len(rows) == 1 })
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 1 })
 	u := rows[0]
 	if u.Box != box || u.KeyID != "k1" || u.Model != "m1" || u.Status != 200 || !u.TS.Equal(start) {
 		t.Fatalf("row %+v", u)
@@ -294,7 +294,7 @@ func TestUsageFromJSON(t *testing.T) {
 		t.Fatalf("%d %q", r.status, r.body)
 	}
 	var rows []store.Usage
-	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(box); return len(rows) == 1 })
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 1 })
 	if u := rows[0]; ptr(u.PromptTokens) != 9 || ptr(u.CompletionTokens) != 3 || u.TTFTMS != nil || !u.Test {
 		t.Fatalf("row %+v", u)
 	}
@@ -389,7 +389,7 @@ func TestProxyErrors(t *testing.T) {
 	big := chatBody("m1", strings.Repeat("x", 1<<20), true)
 	expectError(t, e.post("test-errs", "ctk_one", big), 413, "request too large")
 
-	req, _ := http.NewRequest("OPTIONS", e.srv.URL+"/v1/chat/completions", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), "OPTIONS", e.srv.URL+"/v1/chat/completions", nil)
 	req.Header.Set("X-CT-Box", "test-errs")
 	req.Header.Set("Origin", "https://communitytokens.org")
 	req.Header.Set("Access-Control-Request-Method", "POST")
@@ -403,7 +403,7 @@ func TestProxyErrors(t *testing.T) {
 		t.Fatalf("preflight %d %v", resp.StatusCode, resp.Header)
 	}
 
-	req, _ = http.NewRequest("GET", e.srv.URL+"/api/pull", nil)
+	req, _ = http.NewRequestWithContext(t.Context(), "GET", e.srv.URL+"/api/pull", nil)
 	req.Header.Set("X-CT-Box", "test-errs")
 	req.Header.Set("Authorization", "Bearer ctk_one")
 	resp, err = http.DefaultClient.Do(req)
@@ -414,7 +414,7 @@ func TestProxyErrors(t *testing.T) {
 	if resp.StatusCode != 404 || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("other path %d %v", resp.StatusCode, resp.Header)
 	}
-	if rows, _ := e.st.ListUsage("test-errs"); len(rows) != 0 {
+	if rows, _ := e.st.ListUsage(t.Context(), "test-errs"); len(rows) != 0 {
 		t.Fatalf("rows for requests that never reached the box: %+v", rows)
 	}
 }
@@ -428,14 +428,14 @@ func TestBoxFromHost(t *testing.T) {
 		"a.b.communitytokens.org":            "",
 		"evilcommunitytokens.org":            "",
 	} {
-		r, _ := http.NewRequest("GET", "http://x/v1/models", nil)
+		r, _ := http.NewRequestWithContext(t.Context(), "GET", "http://x/v1/models", nil)
 		r.Host = host
 		r.Header.Set("X-CT-Box", "ignored")
 		if got := p.boxName(r); got != want {
 			t.Errorf("%s: got %q want %q", host, got, want)
 		}
 	}
-	r, _ := http.NewRequest("GET", "http://127.0.0.1:8080/v1/models", nil)
+	r, _ := http.NewRequestWithContext(t.Context(), "GET", "http://127.0.0.1:8080/v1/models", nil)
 	r.Header.Set("X-CT-Box", "test-box")
 	if got := p.boxName(r); got != "test-box" {
 		t.Errorf("X-CT-Box: got %q", got)
@@ -449,7 +449,7 @@ func (e *env) get(box, path, key string) result {
 }
 
 func (e *env) getResp(box, path, key string) (result, http.Header) {
-	req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+	req, _ := http.NewRequestWithContext(e.t.Context(), "GET", e.srv.URL+path, nil)
 	req.Header.Set("X-CT-Box", box)
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := http.DefaultClient.Do(req)
@@ -558,9 +558,9 @@ func TestModelsFromCard(t *testing.T) {
 			t.Fatalf("chat %d: %d", i, r.status)
 		}
 	}
-	waitFor(t, "ledger rows", func() bool { rows, _ := e.st.ListUsage(box); return len(rows) == 2 })
+	waitFor(t, "ledger rows", func() bool { rows, _ := e.st.ListUsage(t.Context(), box); return len(rows) == 2 })
 	time.Sleep(50 * time.Millisecond)
-	if rows, _ := e.st.ListUsage(box); len(rows) != 2 {
+	if rows, _ := e.st.ListUsage(t.Context(), box); len(rows) != 2 {
 		t.Fatalf("model list wrote a ledger row: %+v", rows)
 	}
 }

@@ -39,7 +39,7 @@ func TestChatHandler(t *testing.T) {
 		"/_/fonts/OFL-PixelifySans.txt": "text/plain; charset=utf-8",
 	} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if rec.Code != 200 || rec.Header().Get("Content-Type") != ct || rec.Body.Len() == 0 {
 			t.Errorf("%s: %d %q, %d bytes", p, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
 			continue
@@ -49,7 +49,7 @@ func TestChatHandler(t *testing.T) {
 			t.Errorf("%s: ETag %q, Cache-Control %q", p, etag, rec.Header().Get("Cache-Control"))
 			continue
 		}
-		r := httptest.NewRequest("GET", p, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", p, nil)
 		r.Header.Set("If-None-Match", etag)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
@@ -57,7 +57,7 @@ func TestChatHandler(t *testing.T) {
 			t.Errorf("%s with its ETag: %d", p, rec.Code)
 		}
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("HEAD", p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "HEAD", p, nil))
 		if rec.Code != 200 {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
@@ -66,13 +66,13 @@ func TestChatHandler(t *testing.T) {
 		"/_/fonts/", "/index.html", "/app.js", "/chat/messenger.js", "/_/chat/messenger.js", "/_/../web.go", "/messenger/",
 		"/_/messenger.js/", "/dashboard"} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if rec.Code != 404 {
 			t.Errorf("%s: %d", p, rec.Code)
 		}
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/", nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "POST", "/", nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
 		t.Errorf("POST /: %d, Allow %q", rec.Code, rec.Header().Get("Allow"))
 	}

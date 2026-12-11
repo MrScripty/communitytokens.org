@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -68,7 +69,7 @@ var addedColumns = [][3]string{
 // the admin CLI, a second process on the same file. _txlock=immediate makes a transaction take the
 // write lock at BEGIN, where busy_timeout applies, so it waits for the other process instead of
 // failing when a read inside it would later upgrade to a write.
-func Open(path string) (*Store, error) {
+func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
@@ -76,18 +77,18 @@ func Open(path string) (*Store, error) {
 	// One connection serialises this process's writes.
 	db.SetMaxOpenConns(1)
 	for _, q := range []string{"PRAGMA journal_mode=WAL", schema} {
-		if _, err := db.Exec(q); err != nil {
+		if _, err := db.ExecContext(ctx, q); err != nil {
 			db.Close()
 			return nil, err
 		}
 	}
 	for _, c := range addedColumns {
-		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
+		if err := addColumn(ctx, db, c[0], c[1], c[2]); err != nil {
 			db.Close()
 			return nil, err
 		}
 	}
-	if err := migrateEvents(db); err != nil {
+	if err := migrateEvents(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -95,8 +96,8 @@ func Open(path string) (*Store, error) {
 }
 
 // addColumn adds a column unless the table has it already.
-func addColumn(db *sql.DB, table, column, def string) error {
-	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+func addColumn(ctx context.Context, db *sql.DB, table, column, def string) error {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
 	if err != nil {
 		return err
 	}
@@ -118,7 +119,7 @@ func addColumn(db *sql.DB, table, column, def string) error {
 			return nil
 		}
 	}
-	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + def)
+	_, err = db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+def)
 	if err != nil && strings.Contains(err.Error(), "duplicate column name") {
 		return nil // the other process added it first
 	}
@@ -159,8 +160,8 @@ type Usage struct {
 	Test             bool
 }
 
-func (s *Store) InsertBox(b Box) error {
-	_, err := s.db.Exec(`INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
+func (s *Store) InsertBox(ctx context.Context, b Box) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
 location) VALUES(?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
 		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location)
 	return err
@@ -177,22 +178,22 @@ func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	return b, err
 }
 
-func (s *Store) GetBox(name string) (Box, error) {
-	return scanBox(s.db.QueryRow(`SELECT `+boxCols+` FROM boxes WHERE name=?`, name))
+func (s *Store) GetBox(ctx context.Context, name string) (Box, error) {
+	return scanBox(s.db.QueryRowContext(ctx, `SELECT `+boxCols+` FROM boxes WHERE name=?`, name))
 }
 
 // BoxByTokenHash returns the box whose agent token hashes to hash, or sql.ErrNoRows.
-func (s *Store) BoxByTokenHash(hash string) (Box, error) {
+func (s *Store) BoxByTokenHash(ctx context.Context, hash string) (Box, error) {
 	var name string
-	if err := s.db.QueryRow(`SELECT name FROM boxes WHERE token_hash=? AND token_hash<>''`, hash).Scan(&name); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT name FROM boxes WHERE token_hash=? AND token_hash<>''`, hash).Scan(&name); err != nil {
 		return Box{}, err
 	}
-	return s.GetBox(name)
+	return s.GetBox(ctx, name)
 }
 
 // SetBoxCard stores the latest card the box's agent sent.
-func (s *Store) SetBoxCard(name, cardJSON string) error {
-	_, err := s.db.Exec(`UPDATE boxes SET card_json=? WHERE name=?`, cardJSON, name)
+func (s *Store) SetBoxCard(ctx context.Context, name, cardJSON string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE boxes SET card_json=? WHERE name=?`, cardJSON, name)
 	return err
 }
 
@@ -205,17 +206,17 @@ type Connection struct {
 
 // OpenConnection records an agent connecting and returns the row id for CloseConnection. When the
 // box had no open connection, the journal records it going online.
-func (s *Store) OpenConnection(box string, at time.Time) (int64, error) {
-	tx, err := s.db.Begin()
+func (s *Store) OpenConnection(ctx context.Context, box string, at time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	open, err := openConnections(tx, box)
+	open, err := openConnections(ctx, tx, box)
 	if err != nil {
 		return 0, err
 	}
-	res, err := tx.Exec(`INSERT INTO connections(box,connected_at) VALUES(?,?)`, box, at.Unix())
+	res, err := tx.ExecContext(ctx, `INSERT INTO connections(box,connected_at) VALUES(?,?)`, box, at.Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -224,7 +225,7 @@ func (s *Store) OpenConnection(box string, at time.Time) (int64, error) {
 		return 0, err
 	}
 	if open == 0 {
-		if err := insertEvent(tx, at, EventBoxOnline, box, ""); err != nil {
+		if err := insertEvent(ctx, tx, at, EventBoxOnline, box, ""); err != nil {
 			return 0, err
 		}
 	}
@@ -234,14 +235,14 @@ func (s *Store) OpenConnection(box string, at time.Time) (int64, error) {
 // CloseConnection records the disconnect time of the row OpenConnection returned. When it was the
 // box's last open connection, the journal records the box going offline. An agent that reconnects
 // before its old connection is closed replaces it, and the box stays online throughout.
-func (s *Store) CloseConnection(id int64, at time.Time) error {
-	tx, err := s.db.Begin()
+func (s *Store) CloseConnection(ctx context.Context, id int64, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var box string
-	err = tx.QueryRow(`UPDATE connections SET disconnected_at=? WHERE rowid=? AND disconnected_at IS NULL RETURNING box`,
+	err = tx.QueryRowContext(ctx, `UPDATE connections SET disconnected_at=? WHERE rowid=? AND disconnected_at IS NULL RETURNING box`,
 		at.Unix(), id).Scan(&box)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -249,12 +250,12 @@ func (s *Store) CloseConnection(id int64, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	open, err := openConnections(tx, box)
+	open, err := openConnections(ctx, tx, box)
 	if err != nil {
 		return err
 	}
 	if open == 0 {
-		if err := insertEvent(tx, at, EventBoxOffline, box, ""); err != nil {
+		if err := insertEvent(ctx, tx, at, EventBoxOffline, box, ""); err != nil {
 			return err
 		}
 	}
@@ -263,13 +264,13 @@ func (s *Store) CloseConnection(id int64, at time.Time) error {
 
 // CloseOpenConnections closes every row still open; the gateway calls it at start, when no agent is
 // connected. The journal records each of those boxes going offline once.
-func (s *Store) CloseOpenConnections(at time.Time) error {
-	tx, err := s.db.Begin()
+func (s *Store) CloseOpenConnections(ctx context.Context, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL RETURNING box`, at.Unix())
+	rows, err := tx.QueryContext(ctx, `UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL RETURNING box`, at.Unix())
 	if err != nil {
 		return err
 	}
@@ -292,22 +293,22 @@ func (s *Store) CloseOpenConnections(at time.Time) error {
 	}
 	sort.Strings(boxes)
 	for _, box := range boxes {
-		if err := insertEvent(tx, at, EventBoxOffline, box, ""); err != nil {
+		if err := insertEvent(ctx, tx, at, EventBoxOffline, box, ""); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func openConnections(tx *sql.Tx, box string) (int, error) {
+func openConnections(ctx context.Context, tx *sql.Tx, box string) (int, error) {
 	var n int
-	err := tx.QueryRow(`SELECT COUNT(*) FROM connections WHERE box=? AND disconnected_at IS NULL`, box).Scan(&n)
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM connections WHERE box=? AND disconnected_at IS NULL`, box).Scan(&n)
 	return n, err
 }
 
 // ListConnections returns a box's connection periods oldest first.
-func (s *Store) ListConnections(box string) ([]Connection, error) {
-	rows, err := s.db.Query(`SELECT box,connected_at,disconnected_at FROM connections WHERE box=? ORDER BY connected_at, rowid`, box)
+func (s *Store) ListConnections(ctx context.Context, box string) ([]Connection, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT box,connected_at,disconnected_at FROM connections WHERE box=? ORDER BY connected_at, rowid`, box)
 	if err != nil {
 		return nil, err
 	}
@@ -336,52 +337,52 @@ func keyArgs(k Key) []any {
 	return []any{k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled, k.Note}
 }
 
-func (s *Store) InsertKey(k Key) error {
-	_, err := s.db.Exec(insertKeySQL, keyArgs(k)...)
+func (s *Store) InsertKey(ctx context.Context, k Key) error {
+	_, err := s.db.ExecContext(ctx, insertKeySQL, keyArgs(k)...)
 	return err
 }
 
-func (s *Store) GetKey(id string) (Key, error) {
+func (s *Store) GetKey(ctx context.Context, id string) (Key, error) {
 	var k Key
 	var created int64
-	err := s.db.QueryRow(`SELECT id,label,hash,owner_box,created_at,ip,disabled,note FROM keys WHERE id=?`, id).
+	err := s.db.QueryRowContext(ctx, `SELECT id,label,hash,owner_box,created_at,ip,disabled,note FROM keys WHERE id=?`, id).
 		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled, &k.Note)
 	k.CreatedAt = time.Unix(created, 0).UTC()
 	return k, err
 }
 
 // KeyByHash returns the key whose secret hashes to hash, or sql.ErrNoRows.
-func (s *Store) KeyByHash(hash string) (Key, error) {
+func (s *Store) KeyByHash(ctx context.Context, hash string) (Key, error) {
 	var id string
-	if err := s.db.QueryRow(`SELECT id FROM keys WHERE hash=?`, hash).Scan(&id); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT id FROM keys WHERE hash=?`, hash).Scan(&id); err != nil {
 		return Key{}, err
 	}
-	return s.GetKey(id)
+	return s.GetKey(ctx, id)
 }
 
 // InsertUsage writes one ledger row, and the journal records the call at the time it finished
 // (its start, TS, plus DurationMS).
-func (s *Store) InsertUsage(u Usage) error {
-	tx, err := s.db.Begin()
+func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test)
 VALUES(?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)
-	if err := insertEvent(tx, finished, EventCall, u.Box, u.ID); err != nil {
+	if err := insertEvent(ctx, tx, finished, EventCall, u.Box, u.ID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // ListUsage returns a box's usage rows oldest first.
-func (s *Store) ListUsage(box string) ([]Usage, error) {
-	rows, err := s.db.Query(`SELECT `+usageCols+` FROM usage u WHERE box=? ORDER BY ts, id`, box)
+func (s *Store) ListUsage(ctx context.Context, box string) ([]Usage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+usageCols+` FROM usage u WHERE box=? ORDER BY ts, id`, box)
 	if err != nil {
 		return nil, err
 	}
@@ -441,15 +442,15 @@ type Invite struct {
 	UsedAt     *time.Time
 }
 
-func (s *Store) InsertInvite(code, note string) error {
-	_, err := s.db.Exec(`INSERT INTO invites(code,note) VALUES(?,?)`, code, note)
+func (s *Store) InsertInvite(ctx context.Context, code, note string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO invites(code,note) VALUES(?,?)`, code, note)
 	return err
 }
 
-func (s *Store) GetInvite(code string) (Invite, error) {
+func (s *Store) GetInvite(ctx context.Context, code string) (Invite, error) {
 	var in Invite
 	var used sql.NullInt64
-	err := s.db.QueryRow(`SELECT code,note,used_at FROM invites WHERE code=?`, code).Scan(&in.Code, &in.Note, &used)
+	err := s.db.QueryRowContext(ctx, `SELECT code,note,used_at FROM invites WHERE code=?`, code).Scan(&in.Code, &in.Note, &used)
 	if used.Valid {
 		t := time.Unix(used.Int64, 0).UTC()
 		in.UsedAt = &t
@@ -476,19 +477,19 @@ type Enrollment struct {
 	Location                            *string
 }
 
-func (s *Store) InsertEnrollment(e Enrollment) error {
-	_, err := s.db.Exec(`INSERT INTO enrollments(code,box,display_name,browser_secret_hash,redeem_secret_hash,
+func (s *Store) InsertEnrollment(ctx context.Context, e Enrollment) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO enrollments(code,box,display_name,browser_secret_hash,redeem_secret_hash,
 machine_json,state,expires_at,box_token_hash,invite,proof,location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
 		e.BrowserSecretHash, e.RedeemSecretHash, e.MachineJSON, e.State, e.ExpiresAt.Unix(), e.BoxTokenHash, e.Invite, e.Proof,
 		nullString(e.Location))
 	return err
 }
 
-func (s *Store) GetEnrollment(code string) (Enrollment, error) {
+func (s *Store) GetEnrollment(ctx context.Context, code string) (Enrollment, error) {
 	var e Enrollment
 	var exp int64
 	var loc sql.NullString
-	err := s.db.QueryRow(`SELECT code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
+	err := s.db.QueryRowContext(ctx, `SELECT code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
 expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries,location FROM enrollments WHERE code=?`, code).Scan(&e.Code,
 		&e.Box, &e.DisplayName, &e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash,
 		&e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries, &loc)
@@ -521,8 +522,8 @@ func changed(res sql.Result, err error) error {
 
 // RedeemEnrollment moves a waiting, unexpired enrollment to redeemed with the machine that redeemed
 // it, the hash of its confirmation code and the proof of possession it holds by now. ErrStale otherwise.
-func (s *Store) RedeemEnrollment(code, redeemSecretHash, confirmHash, machineJSON, proof string, now time.Time) error {
-	return changed(s.db.Exec(`UPDATE enrollments SET state='redeemed', redeem_secret_hash=?, confirm_hash=?,
+func (s *Store) RedeemEnrollment(ctx context.Context, code, redeemSecretHash, confirmHash, machineJSON, proof string, now time.Time) error {
+	return changed(s.db.ExecContext(ctx, `UPDATE enrollments SET state='redeemed', redeem_secret_hash=?, confirm_hash=?,
 machine_json=?, proof=? WHERE code=? AND state='waiting' AND expires_at>?`, redeemSecretHash, confirmHash, machineJSON,
 		proof, code, now.Unix()))
 }
@@ -530,9 +531,9 @@ machine_json=?, proof=? WHERE code=? AND state='waiting' AND expires_at>?`, rede
 // FailConfirm counts one wrong confirmation code against a redeemed enrollment, in one statement,
 // and expires the enrollment at the max-th. It reports whether the enrollment is now expired.
 // ErrStale when the enrollment is no longer redeemed.
-func (s *Store) FailConfirm(code string, max int) (bool, error) {
+func (s *Store) FailConfirm(ctx context.Context, code string, max int) (bool, error) {
 	var state string
-	err := s.db.QueryRow(`UPDATE enrollments SET confirm_tries=confirm_tries+1,
+	err := s.db.QueryRowContext(ctx, `UPDATE enrollments SET confirm_tries=confirm_tries+1,
 state=CASE WHEN confirm_tries+1>=? THEN 'expired' ELSE state END
 WHERE code=? AND state='redeemed' RETURNING state`, max, code).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -542,8 +543,8 @@ WHERE code=? AND state='redeemed' RETURNING state`, max, code).Scan(&state)
 }
 
 // ExpireEnrollment marks a waiting or redeemed enrollment expired once its time has passed.
-func (s *Store) ExpireEnrollment(code string, now time.Time) error {
-	_, err := s.db.Exec(`UPDATE enrollments SET state='expired' WHERE code=? AND state IN ('waiting','redeemed')
+func (s *Store) ExpireEnrollment(ctx context.Context, code string, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE enrollments SET state='expired' WHERE code=? AND state IN ('waiting','redeemed')
 AND expires_at<=?`, code, now.Unix())
 	return err
 }
@@ -566,8 +567,8 @@ type Confirm struct {
 // or on a new box is the box name. The enrollment's location replaces the box's; a nil one keeps it
 // (none on a new box). It returns the owner key id and whether c.OwnerKey was issued.
 // Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this box).
-func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
-	tx, err := s.db.Begin()
+func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -575,7 +576,7 @@ func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 	var box, display, machine, invite, state, proof string
 	var exp int64
 	var loc sql.NullString
-	err = tx.QueryRow(`SELECT box,display_name,machine_json,invite,state,expires_at,proof,location FROM enrollments WHERE code=?`,
+	err = tx.QueryRowContext(ctx, `SELECT box,display_name,machine_json,invite,state,expires_at,proof,location FROM enrollments WHERE code=?`,
 		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp, &proof, &loc)
 	if err != nil {
 		return "", false, err
@@ -583,7 +584,7 @@ func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 	if state != "redeemed" || exp <= c.Now.Unix() {
 		return "", false, ErrStale
 	}
-	if err := changed(tx.Exec(`UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
+	if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
 		if errors.Is(err, ErrStale) {
 			return "", false, ErrInviteUsed
 		}
@@ -592,19 +593,19 @@ func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 	k := c.OwnerKey
 	k.OwnerBox = box
 	var ownerID string
-	err = tx.QueryRow(`SELECT owner_key_id FROM boxes WHERE name=?`, box).Scan(&ownerID)
+	err = tx.QueryRowContext(ctx, `SELECT owner_key_id FROM boxes WHERE name=?`, box).Scan(&ownerID)
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := tx.Exec(insertKeySQL, keyArgs(k)...); err != nil {
+		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil {
 			return "", false, err
 		}
 		if display == "" {
 			display = box
 		}
-		if _, err := tx.Exec(`INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at,enrollment,location)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at,enrollment,location)
 VALUES(?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix(), c.Code, loc.String); err != nil {
 			return "", false, err
 		}
-		if err := markConfirmed(tx, c); err != nil {
+		if err := markConfirmed(ctx, tx, c); err != nil {
 			return "", false, err
 		}
 		return k.ID, true, tx.Commit()
@@ -617,27 +618,27 @@ VALUES(?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix()
 	}
 	issued := false
 	var one int
-	if err := tx.QueryRow(`SELECT 1 FROM keys WHERE id=?`, ownerID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
-		if _, err := tx.Exec(insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM keys WHERE id=?`, ownerID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
 			return "", false, err
 		}
 		ownerID, issued = k.ID, true
 	} else if err != nil {
 		return "", false, err
 	}
-	if _, err := tx.Exec(`UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
+	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
 machine_id=?, owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,
 		machine, c.MachineID, ownerID, c.Code, loc, box); err != nil {
 		return "", false, err
 	}
-	if err := markConfirmed(tx, c); err != nil {
+	if err := markConfirmed(ctx, tx, c); err != nil {
 		return "", false, err
 	}
 	return ownerID, issued, tx.Commit()
 }
 
-func markConfirmed(tx *sql.Tx, c Confirm) error {
-	return changed(tx.Exec(`UPDATE enrollments SET state='confirmed', expires_at=? WHERE code=? AND state='redeemed'`,
+func markConfirmed(ctx context.Context, tx *sql.Tx, c Confirm) error {
+	return changed(tx.ExecContext(ctx, `UPDATE enrollments SET state='confirmed', expires_at=? WHERE code=? AND state='redeemed'`,
 		c.TokenUntil.Unix(), c.Code))
 }
 
@@ -646,14 +647,14 @@ func markConfirmed(tx *sql.Tx, c Confirm) error {
 // enrollment's Confirm, so an earlier Confirm never replaces the token of the machine serving the
 // name now. ErrStale when the token was collected already or the window has passed;
 // sql.ErrNoRows when the box was released or enrolled again since.
-func (s *Store) IssueBoxToken(code, tokenHash string, now time.Time) (string, error) {
-	tx, err := s.db.Begin()
+func (s *Store) IssueBoxToken(ctx context.Context, code, tokenHash string, now time.Time) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	var box string
-	err = tx.QueryRow(`SELECT box FROM enrollments WHERE code=? AND state='confirmed' AND box_token_hash='' AND expires_at>?`,
+	err = tx.QueryRowContext(ctx, `SELECT box FROM enrollments WHERE code=? AND state='confirmed' AND box_token_hash='' AND expires_at>?`,
 		code, now.Unix()).Scan(&box)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrStale
@@ -661,10 +662,10 @@ func (s *Store) IssueBoxToken(code, tokenHash string, now time.Time) (string, er
 	if err != nil {
 		return "", err
 	}
-	if _, err := tx.Exec(`UPDATE enrollments SET box_token_hash=? WHERE code=?`, tokenHash, code); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE enrollments SET box_token_hash=? WHERE code=?`, tokenHash, code); err != nil {
 		return "", err
 	}
-	if err := changed(tx.Exec(`UPDATE boxes SET token_hash=? WHERE name=? AND enrollment=?`, tokenHash, box, code)); err != nil {
+	if err := changed(tx.ExecContext(ctx, `UPDATE boxes SET token_hash=? WHERE name=? AND enrollment=?`, tokenHash, box, code)); err != nil {
 		if errors.Is(err, ErrStale) {
 			return "", sql.ErrNoRows
 		}
@@ -677,14 +678,14 @@ func (s *Store) IssueBoxToken(code, tokenHash string, now time.Time) (string, er
 // The count and the insert are one statement, so two requests cannot both pass the count. The
 // journal records an inserted key as issued, with neither its id nor its label. It reports whether
 // k was inserted.
-func (s *Store) InsertKeyLimited(k Key, since time.Time, max int) (bool, error) {
-	tx, err := s.db.Begin()
+func (s *Store) InsertKeyLimited(ctx context.Context, k Key, since time.Time, max int) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
-	res, err := tx.Exec(`INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
+	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
 SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
 	if err := changed(res, err); err != nil {
 		if errors.Is(err, ErrStale) {
@@ -692,18 +693,18 @@ SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box
 		}
 		return false, err
 	}
-	if err := insertEvent(tx, k.CreatedAt, EventKeyIssued, "", ""); err != nil {
+	if err := insertEvent(ctx, tx, k.CreatedAt, EventKeyIssued, "", ""); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
 }
 
 // DisableKey disables the key whose id is ref or, failing that, the one key whose label is ref.
-func (s *Store) DisableKey(ref string) (Key, error) {
-	k, err := s.GetKey(ref)
+func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
+	k, err := s.GetKey(ctx, ref)
 	if errors.Is(err, sql.ErrNoRows) {
 		var ids []string
-		rows, qerr := s.db.Query(`SELECT id FROM keys WHERE label=?`, ref)
+		rows, qerr := s.db.QueryContext(ctx, `SELECT id FROM keys WHERE label=?`, ref)
 		if qerr != nil {
 			return Key{}, qerr
 		}
@@ -720,7 +721,7 @@ func (s *Store) DisableKey(ref string) (Key, error) {
 		case 0:
 			return Key{}, sql.ErrNoRows
 		case 1:
-			k, err = s.GetKey(ids[0])
+			k, err = s.GetKey(ctx, ids[0])
 		default:
 			return Key{}, fmt.Errorf("label %s matches %d keys (%s); give the key id", ref, len(ids), strings.Join(ids, ", "))
 		}
@@ -728,7 +729,7 @@ func (s *Store) DisableKey(ref string) (Key, error) {
 	if err != nil {
 		return Key{}, err
 	}
-	if _, err := s.db.Exec(`UPDATE keys SET disabled=1 WHERE id=?`, k.ID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE keys SET disabled=1 WHERE id=?`, k.ID); err != nil {
 		return Key{}, err
 	}
 	k.Disabled = true
@@ -736,8 +737,8 @@ func (s *Store) DisableKey(ref string) (Key, error) {
 }
 
 // DisableBox disables a box: its agent is turned away and its card is hidden. sql.ErrNoRows if unknown.
-func (s *Store) DisableBox(name string) error {
-	err := changed(s.db.Exec(`UPDATE boxes SET disabled=1 WHERE name=?`, name))
+func (s *Store) DisableBox(ctx context.Context, name string) error {
+	err := changed(s.db.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name))
 	if errors.Is(err, ErrStale) {
 		return sql.ErrNoRows
 	}
@@ -748,44 +749,44 @@ func (s *Store) DisableBox(name string) error {
 // the ledger; its owner key loses owner priority and its connection history goes, with its online
 // and offline events. Every open enrollment for the name expires: waiting, redeemed, and confirmed
 // with its token uncollected. sql.ErrNoRows if unknown.
-func (s *Store) ReleaseBox(name string) error {
-	tx, err := s.db.Begin()
+func (s *Store) ReleaseBox(ctx context.Context, name string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := changed(tx.Exec(`DELETE FROM boxes WHERE name=?`, name)); err != nil {
+	if err := changed(tx.ExecContext(ctx, `DELETE FROM boxes WHERE name=?`, name)); err != nil {
 		if errors.Is(err, ErrStale) {
 			return sql.ErrNoRows
 		}
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE keys SET owner_box='' WHERE owner_box=?`, name); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE keys SET owner_box='' WHERE owner_box=?`, name); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM connections WHERE box=?`, name); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM connections WHERE box=?`, name); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM events WHERE box=? AND kind IN (?,?)`, name, EventBoxOnline, EventBoxOffline); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?)`, name, EventBoxOnline, EventBoxOffline); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE enrollments SET state='expired' WHERE box=? AND (state IN ('waiting','redeemed')
+	if _, err := tx.ExecContext(ctx, `UPDATE enrollments SET state='expired' WHERE box=? AND (state IN ('waiting','redeemed')
 OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) SetSetting(name, value string) error {
-	_, err := s.db.Exec(`INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`,
+func (s *Store) SetSetting(ctx context.Context, name, value string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`,
 		name, value)
 	return err
 }
 
 // Setting returns a setting's value, "" when it was never set.
-func (s *Store) Setting(name string) (string, error) {
+func (s *Store) Setting(ctx context.Context, name string) (string, error) {
 	var v string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE name=?`, name).Scan(&v)
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE name=?`, name).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -793,8 +794,8 @@ func (s *Store) Setting(name string) (string, error) {
 }
 
 // ListBoxes returns every box by name.
-func (s *Store) ListBoxes() ([]Box, error) {
-	rows, err := s.db.Query(`SELECT ` + boxCols + ` FROM boxes ORDER BY name`)
+func (s *Store) ListBoxes(ctx context.Context) ([]Box, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+boxCols+` FROM boxes ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -819,8 +820,8 @@ type Totals struct {
 
 // BoxTotals returns each box's totals since the box was created, so a released name's history
 // does not show on the card of the box that takes the name next.
-func (s *Store) BoxTotals() (map[string]Totals, error) {
-	rows, err := s.db.Query(`SELECT u.box, COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
+func (s *Store) BoxTotals(ctx context.Context) (map[string]Totals, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT u.box, COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
 FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at GROUP BY u.box`)
 	if err != nil {
 		return nil, err
@@ -839,14 +840,14 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 
 // LedgerTotals returns totals per box name over the whole ledger, most requests first. Test boxes
 // are left out unless includeTest.
-func (s *Store) LedgerTotals(includeTest bool) ([]Totals, error) {
-	return s.totals(sqlTotals, includeTest)
+func (s *Store) LedgerTotals(ctx context.Context, includeTest bool) ([]Totals, error) {
+	return s.totals(ctx, sqlTotals, includeTest)
 }
 
 // LedgerTotalsSince is LedgerTotals over the rows of calls that arrived at or after since; the
 // usage_ts index finds them.
-func (s *Store) LedgerTotalsSince(since time.Time, includeTest bool) ([]Totals, error) {
-	return s.totals(sqlTotalsSince, since.Unix(), includeTest)
+func (s *Store) LedgerTotalsSince(ctx context.Context, since time.Time, includeTest bool) ([]Totals, error) {
+	return s.totals(ctx, sqlTotalsSince, since.Unix(), includeTest)
 }
 
 const (
@@ -858,8 +859,8 @@ FROM usage WHERE status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER
 FROM usage INDEXED BY usage_ts WHERE ts>=? AND status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`
 )
 
-func (s *Store) totals(query string, args ...any) ([]Totals, error) {
-	rows, err := s.db.Query(query, args...)
+func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -882,8 +883,8 @@ type LedgerRow struct {
 }
 
 // LedgerRows returns the newest limit rows. Test rows are left out unless includeTest.
-func (s *Store) LedgerRows(limit int, includeTest bool) ([]LedgerRow, error) {
-	rows, err := s.db.Query(`SELECT `+usageCols+`, COALESCE(k.label,'') FROM usage u LEFT JOIN keys k ON k.id=u.key_id
+func (s *Store) LedgerRows(ctx context.Context, limit int, includeTest bool) ([]LedgerRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+usageCols+`, COALESCE(k.label,'') FROM usage u LEFT JOIN keys k ON k.id=u.key_id
 WHERE (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, limit)
 	if err != nil {
 		return nil, err
@@ -901,17 +902,17 @@ WHERE (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, li
 }
 
 // BoxTotal is BoxTotals for one box: its served rows since it was created, found by usage_box_ts.
-func (s *Store) BoxTotal(name string) (Totals, error) {
+func (s *Store) BoxTotal(ctx context.Context, name string) (Totals, error) {
 	t := Totals{Box: name}
-	err := s.db.QueryRow(sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens)
+	err := s.db.QueryRowContext(ctx, sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens)
 	return t, err
 }
 
 // BoxConnStats is ConnectionStats for one box, found by connections_box.
-func (s *Store) BoxConnStats(name string, now time.Time) (ConnStats, error) {
+func (s *Store) BoxConnStats(ctx context.Context, name string, now time.Time) (ConnStats, error) {
 	var secs int64
 	var last sql.NullInt64
-	if err := s.db.QueryRow(sqlBoxConnStats, now.Unix(), name).Scan(&secs, &last); err != nil {
+	if err := s.db.QueryRowContext(ctx, sqlBoxConnStats, now.Unix(), name).Scan(&secs, &last); err != nil {
 		return ConnStats{}, err
 	}
 	cs := ConnStats{Online: time.Duration(secs) * time.Second}
@@ -936,8 +937,8 @@ type ConnStats struct {
 }
 
 // ConnectionStats returns ConnStats for every box with connection rows.
-func (s *Store) ConnectionStats(now time.Time) (map[string]ConnStats, error) {
-	rows, err := s.db.Query(`SELECT box, SUM(COALESCE(disconnected_at, ?) - connected_at), MAX(disconnected_at)
+func (s *Store) ConnectionStats(ctx context.Context, now time.Time) (map[string]ConnStats, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT box, SUM(COALESCE(disconnected_at, ?) - connected_at), MAX(disconnected_at)
 FROM connections GROUP BY box`, now.Unix())
 	if err != nil {
 		return nil, err
@@ -993,23 +994,23 @@ CREATE INDEX events_kind_ts ON events(kind, ts);
 // migrateEvents creates the journal once and fills it from the rows the database already holds.
 // The transaction takes the write lock first, so a second process opening the database at the same
 // moment waits and then finds the table.
-func migrateEvents(db *sql.DB) error {
-	tx, err := db.Begin()
+func migrateEvents(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
 		return nil
 	}
-	if _, err := tx.Exec(eventsSchema); err != nil {
+	if _, err := tx.ExecContext(ctx, eventsSchema); err != nil {
 		return err
 	}
-	if err := backfillEvents(tx); err != nil {
+	if err := backfillEvents(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1017,7 +1018,7 @@ func migrateEvents(db *sql.DB) error {
 
 // backfillEvents writes the journal for rows from before it existed, oldest first, with the online
 // and offline rule live rows follow. Timestamps there are whole seconds.
-func backfillEvents(tx *sql.Tx) error {
+func backfillEvents(ctx context.Context, tx *sql.Tx) error {
 	type event struct {
 		ms             int64
 		kind, box, ref string
@@ -1028,7 +1029,7 @@ func backfillEvents(tx *sql.Tx) error {
 		delta int
 	}
 	edges := map[string][]edge{}
-	rows, err := tx.Query(`SELECT box, connected_at, disconnected_at FROM connections`)
+	rows, err := tx.QueryContext(ctx, `SELECT box, connected_at, disconnected_at FROM connections`)
 	if err != nil {
 		return err
 	}
@@ -1068,7 +1069,7 @@ func backfillEvents(tx *sql.Tx) error {
 		{`SELECT ts*1000+duration_ms, box, id FROM usage`, EventCall},
 		{`SELECT created_at*1000, '', '' FROM keys WHERE owner_box=''`, EventKeyIssued},
 	} {
-		rows, err := tx.Query(q.sql)
+		rows, err := tx.QueryContext(ctx, q.sql)
 		if err != nil {
 			return err
 		}
@@ -1097,15 +1098,15 @@ func backfillEvents(tx *sql.Tx) error {
 		return a.box+a.ref < b.box+b.ref
 	})
 	for _, e := range evs {
-		if _, err := tx.Exec(`INSERT INTO events(ts,kind,box,ref) VALUES(?,?,?,?)`, e.ms, e.kind, e.box, e.ref); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO events(ts,kind,box,ref) VALUES(?,?,?,?)`, e.ms, e.kind, e.box, e.ref); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func insertEvent(tx *sql.Tx, at time.Time, kind, box, ref string) error {
-	_, err := tx.Exec(`INSERT INTO events(ts,kind,box,ref) VALUES(?,?,?,?)`, at.UnixMilli(), kind, box, ref)
+func insertEvent(ctx context.Context, tx *sql.Tx, at time.Time, kind, box, ref string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO events(ts,kind,box,ref) VALUES(?,?,?,?)`, at.UnixMilli(), kind, box, ref)
 	return err
 }
 
@@ -1125,16 +1126,16 @@ type Event struct {
 // newest limit events; otherwise at most limit events after the id after. It also returns the
 // highest id in the journal when it read, hidden events included, so a reader can move its cursor
 // past events it is not shown.
-func (s *Store) Activity(after int64, limit int, newest bool, boxSince time.Time) ([]Event, int64, error) {
+func (s *Store) Activity(ctx context.Context, after int64, limit int, newest bool, boxSince time.Time) ([]Event, int64, error) {
 	var max int64
-	if err := s.db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
 		return nil, 0, err
 	}
 	query := sqlActivity + `ASC LIMIT ?`
 	if newest {
 		after, query = 0, sqlActivity+`DESC LIMIT ?`
 	}
-	rows, err := s.db.Query(query, after, max, boxSince.UnixMilli(), limit)
+	rows, err := s.db.QueryContext(ctx, query, after, max, boxSince.UnixMilli(), limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1168,9 +1169,9 @@ AND e.kind<>'key_issued' AND (e.kind NOT IN ('box_online','box_offline') OR e.ts
 ORDER BY e.id `
 
 // CountEvents counts the journal's events of kind at or after since.
-func (s *Store) CountEvents(kind string, since time.Time) (int, error) {
+func (s *Store) CountEvents(ctx context.Context, kind string, since time.Time) (int, error) {
 	var n int
-	err := s.db.QueryRow(sqlCountEvents, kind, since.UnixMilli()).Scan(&n)
+	err := s.db.QueryRowContext(ctx, sqlCountEvents, kind, since.UnixMilli()).Scan(&n)
 	return n, err
 }
 
@@ -1189,8 +1190,8 @@ type Served struct {
 
 // ServedSince returns the served calls, test rows left out, that finished at or after since, by
 // the journal's call time; the events_kind_ts index finds them.
-func (s *Store) ServedSince(since time.Time) ([]Served, error) {
-	rows, err := s.db.Query(sqlServedSince, EventCall, since.UnixMilli())
+func (s *Store) ServedSince(ctx context.Context, since time.Time) ([]Served, error) {
+	rows, err := s.db.QueryContext(ctx, sqlServedSince, EventCall, since.UnixMilli())
 	if err != nil {
 		return nil, err
 	}

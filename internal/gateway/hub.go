@@ -87,8 +87,9 @@ type waiter struct {
 	err   error
 }
 
-// NewHub returns a hub with the production limits. now is the clock for timestamps and timers.
-func NewHub(st *store.Store, now func() time.Time) *Hub {
+// NewHub returns a hub with the production limits. now is the clock for timestamps and timers; ctx
+// carries the startup write that closes stale connection rows.
+func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 	if now == nil {
 		now = time.Now
 	}
@@ -97,7 +98,7 @@ func NewHub(st *store.Store, now func() time.Time) *Hub {
 		SendTimeout: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{},
 		conns: map[*agentConn]struct{}{}}
 	// No agent is connected to a hub that is starting, so rows a previous run left open end now.
-	if err := st.CloseOpenConnections(now()); err != nil {
+	if err := st.CloseOpenConnections(ctx, now()); err != nil {
 		log.Printf("hub: closing stale connection rows: %v", err)
 	}
 	return h
@@ -195,13 +196,13 @@ func (h *Hub) models(box string) []proto.Model {
 	return nil
 }
 
-func (h *Hub) setCard(box string, c *proto.Card) {
+func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card) {
 	h.mu.Lock()
 	h.box(box).card = c
 	h.mu.Unlock()
 	b, err := json.Marshal(c)
 	if err == nil {
-		err = h.st.SetBoxCard(box, string(b))
+		err = h.st.SetBoxCard(ctx, box, string(b))
 	}
 	if err != nil {
 		log.Printf("box %s: saving card: %v", box, err)
@@ -209,9 +210,10 @@ func (h *Hub) setCard(box string, c *proto.Card) {
 }
 
 // send writes one frame with its own deadline, so a consumer going away never interrupts a write
-// (an interrupted write closes the websocket) and a stalled agent cannot block senders for long.
-func (h *Hub) send(ac *agentConn, f proto.Frame) error {
-	ctx, cancel := context.WithTimeout(context.Background(), h.SendTimeout)
+// (an interrupted write closes the websocket) and a stalled agent cannot block senders for long:
+// the frame takes ctx's values and none of its cancellation.
+func (h *Hub) send(ctx context.Context, ac *agentConn, f proto.Frame) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.SendTimeout)
 	defer cancel()
 	return ac.codec.Send(ctx, f)
 }
@@ -289,7 +291,11 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "box token required", http.StatusUnauthorized)
 		return
 	}
-	box, err := h.st.BoxByTokenHash(hashSecret(token))
+	// The connection's context ends when its reader does, whatever happens to the request: the
+	// connect and disconnect rows are written in full.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	box, err := h.st.BoxByTokenHash(ctx, hashSecret(token))
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "unknown box token", http.StatusUnauthorized)
 		return
@@ -333,8 +339,6 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 	}()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	hctx, hcancel := context.WithTimeout(ctx, helloTimeout)
 	hello, err := ac.codec.Recv(hctx)
 	hcancel()
@@ -342,13 +346,13 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		ws.Close(websocket.StatusPolicyViolation, "expected hello with a card")
 		return
 	}
-	h.setCard(box.Name, hello.Card)
-	if err := h.send(ac, proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}); err != nil {
+	h.setCard(ctx, box.Name, hello.Card)
+	if err := h.send(ctx, ac, proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}); err != nil {
 		return
 	}
 	connected := h.now()
 	ac.touch(connected)
-	connID, err := h.st.OpenConnection(box.Name, connected)
+	connID, err := h.st.OpenConnection(ctx, box.Name, connected)
 	if err != nil {
 		log.Printf("box %s: recording connect: %v", box.Name, err)
 	}
@@ -365,7 +369,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		h.wg.Add(1) // this handler's own count is held, so Close cannot be past Wait
 		go func() {
 			defer h.wg.Done()
-			h.heartbeat(ac)
+			h.heartbeat(context.WithoutCancel(ctx), ac) // it may outlast ctx by one check after the reader ends
 		}()
 	}
 
@@ -378,7 +382,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	ac.failAll(ErrWentOffline) // after the box shows offline, so a consumer who sees the error sees it offline
 	close(ac.done)
-	if err := h.st.CloseConnection(connID, h.now()); err != nil {
+	if err := h.st.CloseConnection(ctx, connID, h.now()); err != nil {
 		log.Printf("box %s: recording disconnect: %v", box.Name, err)
 	}
 	log.Printf("box %s: connection closed", box.Name)
@@ -398,13 +402,13 @@ func (h *Hub) read(ctx context.Context, ac *agentConn) {
 		case "ping":
 			if ac.pongPending.CompareAndSwap(false, true) {
 				go func() {
-					h.send(ac, proto.Frame{T: "pong"})
+					_ = h.send(ctx, ac, proto.Frame{T: "pong"}) // a failed write closes the websocket, which ends read
 					ac.pongPending.Store(false)
 				}()
 			}
 		case "hello":
 			if f.Card != nil {
-				h.setCard(ac.box, f.Card)
+				h.setCard(ctx, ac.box, f.Card)
 			}
 		}
 	}
@@ -413,7 +417,7 @@ func (h *Hub) read(ctx context.Context, ac *agentConn) {
 // heartbeat pings the agent every PingEvery and closes the connection once nothing has arrived
 // for OfflineAfter, or when the box has been disabled, released (admin release-name, from another
 // process) or given a new token by re-enrollment.
-func (h *Hub) heartbeat(ac *agentConn) {
+func (h *Hub) heartbeat(ctx context.Context, ac *agentConn) {
 	lastPing := h.now()
 	for {
 		wait := h.PingEvery
@@ -435,12 +439,12 @@ func (h *Hub) heartbeat(ac *agentConn) {
 			continue
 		}
 		lastPing = now
-		if b, err := h.st.GetBox(ac.box); errors.Is(err, sql.ErrNoRows) || err == nil && (b.Disabled || b.TokenHash != ac.tokenHash) {
+		if b, err := h.st.GetBox(ctx, ac.box); errors.Is(err, sql.ErrNoRows) || err == nil && (b.Disabled || b.TokenHash != ac.tokenHash) {
 			log.Printf("box %s: disabled, released or re-enrolled, closing", ac.box)
 			ac.ws.CloseNow()
 			return
 		}
-		if err := h.send(ac, proto.Frame{T: "ping"}); err != nil {
+		if err := h.send(ctx, ac, proto.Frame{T: "ping"}); err != nil {
 			ac.ws.CloseNow()
 			return
 		}
@@ -548,7 +552,7 @@ func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (
 	h.mu.Lock()
 	ac := h.boxes[box].conn
 	h.mu.Unlock()
-	s := &Stream{h: h, ac: ac, box: box, id: h.nextID.Add(1), notify: make(chan struct{}, 1)}
+	s := &Stream{h: h, ac: ac, box: box, id: h.nextID.Add(1), notify: make(chan struct{}, 1), ctx: context.WithoutCancel(ctx)}
 	if ac == nil || !ac.add(s) {
 		h.release(box)
 		return nil, ErrOffline
@@ -557,7 +561,7 @@ func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (
 	s.total = time.AfterFunc(h.Total, func() { s.finish(ErrTimeout, false) })
 	s.mu.Unlock()
 	req.T, req.ID = "req", s.id
-	if err := h.send(ac, req); err != nil {
+	if err := h.send(ctx, ac, req); err != nil {
 		s.finish(ErrWentOffline, true)
 		s.Close()
 		return nil, ErrWentOffline
@@ -599,6 +603,7 @@ type Stream struct {
 	ac  *agentConn
 	box string
 	id  uint64
+	ctx context.Context // the request's values, for the cancel frame Close sends
 
 	mu        sync.Mutex
 	head      *proto.Frame
@@ -709,7 +714,7 @@ func (s *Stream) Close() {
 		s.ac.remove(s.id)
 		s.h.release(s.box)
 		if cancel {
-			go s.h.send(s.ac, proto.Frame{T: "cancel", ID: s.id})
+			go func() { _ = s.h.send(s.ctx, s.ac, proto.Frame{T: "cancel", ID: s.id}) }() // a failed write closes the websocket
 		}
 	})
 }

@@ -15,7 +15,7 @@ import (
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,13 +47,13 @@ func TestServeFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openStore(t)
-	hub, gw, err := newSite(st, cfg)
+	hub, gw, err := newSite(t.Context(), st, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
 	serve := func(method, host, path, body string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		r.Host = host
 		if body != "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -82,7 +82,7 @@ func TestServeFlags(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := gateway.Admin(st, []string{"invite", "flag test"}, &out); err != nil {
+	if err := gateway.Admin(t.Context(), st, []string{"invite", "flag test"}, &out); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(map[string]string{"invite": strings.TrimSpace(out.String()), "box": "sevslaptop"})
@@ -95,7 +95,7 @@ func TestServeFlags(t *testing.T) {
 
 	for _, bad := range []string{"http://localhost:8080", "ftp://communitytokens.localhost", "communitytokens.localhost:8080"} {
 		cfg.origin = bad
-		if h, _, err := newSite(openStore(t), cfg); err == nil {
+		if h, _, err := newSite(t.Context(), openStore(t), cfg); err == nil {
 			h.Close()
 			t.Errorf("origin %q accepted", bad)
 		}
@@ -109,13 +109,13 @@ func TestDashboardPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub, gw, err := newSite(openStore(t), cfg)
+	hub, gw, err := newSite(t.Context(), openStore(t), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
 	get := func(host, path string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
 		r.Host = host
 		rec := httptest.NewRecorder()
 		gw.ServeHTTP(rec, r)
@@ -150,12 +150,12 @@ func TestDonateFlag(t *testing.T) {
 	if err != nil || cfg.donate != link {
 		t.Fatalf("flag %+v %v", cfg, err)
 	}
-	hub, gw, err := newSite(openStore(t), cfg)
+	hub, gw, err := newSite(t.Context(), openStore(t), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
-	r := httptest.NewRequest("GET", "/api/site", nil)
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/site", nil)
 	r.Host = "communitytokens.org"
 	rec := httptest.NewRecorder()
 	gw.ServeHTTP(rec, r)
@@ -164,7 +164,7 @@ func TestDonateFlag(t *testing.T) {
 	}
 	for _, bad := range []string{"https://example.org/donate", "http://buy.stripe.com/abc"} {
 		cfg.donate = bad
-		if h, _, err := newSite(openStore(t), cfg); err == nil {
+		if h, _, err := newSite(t.Context(), openStore(t), cfg); err == nil {
 			h.Close()
 			t.Errorf("donate URL %q accepted", bad)
 		}
@@ -176,7 +176,7 @@ func TestDonateFlag(t *testing.T) {
 		"https://buy.stripe.com/test_abc123?"} {
 		done := make(chan error, 1)
 		go func() {
-			done <- serve([]string{"--db", filepath.Join(t.TempDir(), "ct.db"), "--listen", "127.0.0.1:0",
+			done <- serve(t.Context(), []string{"--db", filepath.Join(t.TempDir(), "ct.db"), "--listen", "127.0.0.1:0",
 				"--internal-listen", "127.0.0.1:0", "--donate-url", bad})
 		}()
 		select {

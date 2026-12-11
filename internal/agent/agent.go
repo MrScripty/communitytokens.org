@@ -961,8 +961,11 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 // connection after Silence with no frame. When it returns, every engine call it started has been
 // aborted and has returned, so nothing keeps generating on this computer.
 func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
+	// Frames and reads take ctx's values without its cancellation: a stop closes the websocket
+	// cleanly (below), which ends the read, and an interrupted write would close it at once.
+	noCancel := context.WithoutCancel(ctx)
 	send := func(f proto.Frame) error {
-		c, cancel := context.WithTimeout(context.Background(), sendTimeout)
+		c, cancel := context.WithTimeout(noCancel, sendTimeout)
 		defer cancel()
 		return codec.Send(c, f)
 	}
@@ -1011,7 +1014,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 	var err error
 	for {
 		var f proto.Frame
-		if f, err = codec.Recv(context.Background()); err != nil {
+		if f, err = codec.Recv(noCancel); err != nil {
 			break
 		}
 		lastSeen.Store(r.env.Now().UnixNano())

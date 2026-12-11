@@ -10,49 +10,49 @@ import (
 
 func TestStoreMigratesAndInserts(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ct.db")
-	s, err := Open(path)
+	s, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Unix(1_800_000_000, 0).UTC()
 	box := Box{Name: "sevs-mac", DisplayName: "Sev's Mac", Description: "home box", OwnerKeyID: "k1",
 		TokenHash: "th", MachineID: "m1", CardJSON: `{"Hostname":"x"}`, CreatedAt: now}
-	if err := s.InsertBox(box); err != nil {
+	if err := s.InsertBox(t.Context(), box); err != nil {
 		t.Fatal(err)
 	}
 	key := Key{ID: "k1", Label: "owner", Hash: "kh", OwnerBox: "sevs-mac", CreatedAt: now, IP: "203.0.113.9"}
-	if err := s.InsertKey(key); err != nil {
+	if err := s.InsertKey(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
 	u := Usage{ID: "u1", TS: now, Box: "sevs-mac", KeyID: "k1", Model: "qwen2.5:0.5b",
 		DurationMS: 1200, Status: 200, Test: true}
-	if err := s.InsertUsage(u); err != nil {
+	if err := s.InsertUsage(t.Context(), u); err != nil {
 		t.Fatal(err)
 	}
 	u2 := u
 	u2.ID, u2.Test = "u2", false
 	p, c, f := 11, 22, 330
 	u2.PromptTokens, u2.CompletionTokens, u2.TTFTMS = &p, &c, &f
-	if err := s.InsertUsage(u2); err != nil {
+	if err := s.InsertUsage(t.Context(), u2); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
 
 	// reopen: migrations are idempotent and data persists
-	s, err = Open(path)
+	s, err = Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	gb, err := s.GetBox("sevs-mac")
+	gb, err := s.GetBox(t.Context(), "sevs-mac")
 	if err != nil || gb != box {
 		t.Fatalf("box %+v err %v", gb, err)
 	}
-	gk, err := s.GetKey("k1")
+	gk, err := s.GetKey(t.Context(), "k1")
 	if err != nil || gk != key {
 		t.Fatalf("key %+v err %v", gk, err)
 	}
-	us, err := s.ListUsage("sevs-mac")
+	us, err := s.ListUsage(t.Context(), "sevs-mac")
 	if err != nil || len(us) != 2 {
 		t.Fatalf("usage %+v err %v", us, err)
 	}
@@ -65,56 +65,56 @@ func TestStoreMigratesAndInserts(t *testing.T) {
 		t.Fatalf("values lost: %+v", g2)
 	}
 	var mode string
-	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+	if err := s.db.QueryRowContext(t.Context(), "PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal mode %q err %v", mode, err)
 	}
 }
 
 func TestLookupsCardsAndConnections(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "ct.db"))
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	now := time.Unix(1_800_000_000, 0).UTC()
-	if err := s.InsertBox(Box{Name: "sevslaptop", TokenHash: "tok-hash", CreatedAt: now}); err != nil {
+	if err := s.InsertBox(t.Context(), Box{Name: "sevslaptop", TokenHash: "tok-hash", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.InsertKey(Key{ID: "k1", Hash: "key-hash", OwnerBox: "sevslaptop", CreatedAt: now}); err != nil {
+	if err := s.InsertKey(t.Context(), Key{ID: "k1", Hash: "key-hash", OwnerBox: "sevslaptop", CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.BoxByTokenHash("tok-hash")
+	b, err := s.BoxByTokenHash(t.Context(), "tok-hash")
 	if err != nil || b.Name != "sevslaptop" {
 		t.Fatalf("box by token %+v %v", b, err)
 	}
-	if _, err := s.BoxByTokenHash("nope"); err != sql.ErrNoRows {
+	if _, err := s.BoxByTokenHash(t.Context(), "nope"); err != sql.ErrNoRows {
 		t.Fatalf("unknown token: %v", err)
 	}
-	k, err := s.KeyByHash("key-hash")
+	k, err := s.KeyByHash(t.Context(), "key-hash")
 	if err != nil || k.ID != "k1" || k.OwnerBox != "sevslaptop" {
 		t.Fatalf("key by hash %+v %v", k, err)
 	}
-	if _, err := s.KeyByHash("nope"); err != sql.ErrNoRows {
+	if _, err := s.KeyByHash(t.Context(), "nope"); err != sql.ErrNoRows {
 		t.Fatalf("unknown key: %v", err)
 	}
-	if err := s.SetBoxCard("sevslaptop", `{"Hostname":"m"}`); err != nil {
+	if err := s.SetBoxCard(t.Context(), "sevslaptop", `{"Hostname":"m"}`); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := s.GetBox("sevslaptop"); b.CardJSON != `{"Hostname":"m"}` {
+	if b, _ := s.GetBox(t.Context(), "sevslaptop"); b.CardJSON != `{"Hostname":"m"}` {
 		t.Fatalf("card %q", b.CardJSON)
 	}
 
-	id1, err := s.OpenConnection("sevslaptop", now)
+	id1, err := s.OpenConnection(t.Context(), "sevslaptop", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CloseConnection(id1, now.Add(time.Hour)); err != nil {
+	if err := s.CloseConnection(t.Context(), id1, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.OpenConnection("sevslaptop", now.Add(2*time.Hour)); err != nil {
+	if _, err := s.OpenConnection(t.Context(), "sevslaptop", now.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	cs, err := s.ListConnections("sevslaptop")
+	cs, err := s.ListConnections(t.Context(), "sevslaptop")
 	if err != nil || len(cs) != 2 {
 		t.Fatalf("connections %+v %v", cs, err)
 	}
@@ -122,10 +122,10 @@ func TestLookupsCardsAndConnections(t *testing.T) {
 		t.Fatalf("connections %+v", cs)
 	}
 	// A gateway restart closes rows its previous run left open.
-	if err := s.CloseOpenConnections(now.Add(3 * time.Hour)); err != nil {
+	if err := s.CloseOpenConnections(t.Context(), now.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	cs, _ = s.ListConnections("sevslaptop")
+	cs, _ = s.ListConnections(t.Context(), "sevslaptop")
 	if cs[1].DisconnectedAt == nil || !cs[1].DisconnectedAt.Equal(now.Add(3*time.Hour)) {
 		t.Fatalf("open row not closed: %+v", cs[1])
 	}
@@ -135,14 +135,14 @@ func TestLookupsCardsAndConnections(t *testing.T) {
 // give it among all boxes: served rows since the box was created, connected time with an open
 // connection counted to now, and the last disconnect.
 func TestOneBoxFigures(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "ct.db"))
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	for _, b := range []Box{{Name: "sevslaptop", CreatedAt: now}, {Name: "studio", CreatedAt: now}, {Name: "quiet", CreatedAt: now}} {
-		if err := s.InsertBox(b); err != nil {
+		if err := s.InsertBox(t.Context(), b); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -156,34 +156,34 @@ func TestOneBoxFigures(t *testing.T) {
 		{Box: "gone", TS: now, Status: 200, PromptTokens: &p},
 	} {
 		u.ID, u.KeyID, u.Model = "u"+string(rune('a'+i)), "k", "m"
-		if err := s.InsertUsage(u); err != nil {
+		if err := s.InsertUsage(t.Context(), u); err != nil {
 			t.Fatal(err)
 		}
 	}
-	id, err := s.OpenConnection("sevslaptop", now)
+	id, err := s.OpenConnection(t.Context(), "sevslaptop", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CloseConnection(id, now.Add(time.Hour)); err != nil {
+	if err := s.CloseConnection(t.Context(), id, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.OpenConnection("sevslaptop", now.Add(2*time.Hour)); err != nil {
+	if _, err := s.OpenConnection(t.Context(), "sevslaptop", now.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.OpenConnection("studio", now.Add(time.Hour)); err != nil {
+	if _, err := s.OpenConnection(t.Context(), "studio", now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	at := now.Add(3 * time.Hour)
-	all, err := s.BoxTotals()
+	all, err := s.BoxTotals(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	conns, err := s.ConnectionStats(at)
+	conns, err := s.ConnectionStats(t.Context(), at)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"sevslaptop", "studio", "quiet", "gone", "nobody"} {
-		tot, err := s.BoxTotal(name)
+		tot, err := s.BoxTotal(t.Context(), name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestOneBoxFigures(t *testing.T) {
 		if tot != want {
 			t.Errorf("%s: totals %+v, want %+v", name, tot, want)
 		}
-		cs, err := s.BoxConnStats(name, at)
+		cs, err := s.BoxConnStats(t.Context(), name, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -202,10 +202,10 @@ func TestOneBoxFigures(t *testing.T) {
 			t.Errorf("%s: connections %+v, want %+v", name, cs, w)
 		}
 	}
-	if tot, _ := s.BoxTotal("sevslaptop"); tot.Requests != 2 || tot.PromptTokens != 7 || tot.CompletionTokens != 11 {
+	if tot, _ := s.BoxTotal(t.Context(), "sevslaptop"); tot.Requests != 2 || tot.PromptTokens != 7 || tot.CompletionTokens != 11 {
 		t.Errorf("sevslaptop %+v", tot)
 	}
-	if cs, _ := s.BoxConnStats("sevslaptop", at); cs.Online != 2*time.Hour || cs.Disconnected == nil {
+	if cs, _ := s.BoxConnStats(t.Context(), "sevslaptop", at); cs.Online != 2*time.Hour || cs.Disconnected == nil {
 		t.Errorf("sevslaptop connections %+v", cs)
 	}
 }
@@ -214,12 +214,12 @@ func TestOneBoxFigures(t *testing.T) {
 // second process on the same file (the admin CLI) get them, not only the first connection.
 func TestDSNPragmas(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ct.db")
-	s, err := Open(path)
+	s, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	admin, err := Open(path) // the admin CLI is a second process on the same file
+	admin, err := Open(t.Context(), path) // the admin CLI is a second process on the same file
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,19 +252,19 @@ func TestDSNPragmas(t *testing.T) {
 }
 
 func TestSettings(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "ct.db"))
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, err := s.Setting("keys_paused"); err != nil || v != "" {
+	if v, err := s.Setting(t.Context(), "keys_paused"); err != nil || v != "" {
 		t.Fatalf("unset setting %q %v", v, err)
 	}
 	for _, v := range []string{"1", "0"} {
-		if err := s.SetSetting("keys_paused", v); err != nil {
+		if err := s.SetSetting(t.Context(), "keys_paused", v); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := s.Setting("keys_paused"); err != nil || got != v {
+		if got, err := s.Setting(t.Context(), "keys_paused"); err != nil || got != v {
 			t.Fatalf("setting %q %v, want %q", got, err, v)
 		}
 	}

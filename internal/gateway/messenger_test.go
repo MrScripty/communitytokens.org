@@ -134,7 +134,7 @@ func TestMessengerRouting(t *testing.T) {
 		if tc.xbox != "" {
 			what += " (X-CT-Box " + tc.xbox + ")"
 		}
-		r := httptest.NewRequest(tc.method, tc.path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
 		r.Host = tc.host
 		if tc.xbox != "" {
 			r.Header.Set("X-CT-Box", tc.xbox)
@@ -170,7 +170,7 @@ func TestMessengerWithoutChat(t *testing.T) {
 		{"communitytokens.org", "/messenger", 404},
 		{"communitytokens.org", "/_/messenger.js", 404},
 	} {
-		r := httptest.NewRequest("GET", tc.path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", tc.path, nil)
 		r.Host = tc.host
 		if got := e.serve(r); got.status != tc.status {
 			t.Errorf("%s%s: %d %s, want %d", tc.host, tc.path, got.status, got.body, tc.status)
@@ -204,7 +204,7 @@ func TestBoxStatus(t *testing.T) {
 
 	status := func(host string) (apiResp, boxStatusJSON) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "/_/status", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/_/status", nil)
 		r.Host = host
 		got := e.serve(r)
 		var v boxStatusJSON
@@ -216,7 +216,7 @@ func TestBoxStatus(t *testing.T) {
 	cardOf := func(name string) cardView {
 		t.Helper()
 		var c cardView
-		r := httptest.NewRequest("GET", "/api/boxes/"+name, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/boxes/"+name, nil)
 		r.Host = "communitytokens.org"
 		e.serve(r).want(t, 200).decode(t, &c)
 		return c
@@ -323,7 +323,7 @@ func TestBoxSite(t *testing.T) {
 		})
 		e.enroll("sevslaptop", testCard("sevs-mbp"), "")
 		get := func(method, host, path string) apiResp {
-			r := httptest.NewRequest(method, path, nil)
+			r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 			r.Host = host
 			return e.serve(r)
 		}
@@ -360,7 +360,7 @@ func TestBoxPageKeepsAPI(t *testing.T) {
 	e.addKey("key_consumer", "ctk_consumer", "", false)
 	a := e.connectCard("sevslaptop", en.token, true, &card)
 
-	req, err := http.NewRequest("POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(chatBody("qwen4:35b-a3b", "hi", true)))
+	req, err := http.NewRequestWithContext(t.Context(), "POST", e.srv.URL+"/v1/chat/completions", strings.NewReader(chatBody("qwen4:35b-a3b", "hi", true)))
 	if err != nil {
 		t.Fatal(err)
 	}

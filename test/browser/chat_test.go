@@ -100,11 +100,11 @@ type chatSite struct {
 
 func startChatSite(t *testing.T) *chatSite {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub(st, time.Now)
+	hub := gateway.NewHub(t.Context(), st, time.Now)
 	hub.PingEvery, hub.OfflineAfter, hub.MaxWaiting = 2*time.Second, chatOffline, 0
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = chatDomain
@@ -323,7 +323,7 @@ func chatPost(t *testing.T, s *chatSite, path string, body any, hdr map[string]s
 func chatEnroll(t *testing.T, s *chatSite, engineURL string, out *chatBuffer) agent.Env {
 	t.Helper()
 	var inv bytes.Buffer
-	if err := gateway.Admin(s.st, []string{"invite", "messenger test"}, &inv); err != nil {
+	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "messenger test"}, &inv); err != nil {
 		t.Fatal(err)
 	}
 	var st struct {

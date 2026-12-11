@@ -90,11 +90,11 @@ type site struct {
 
 func startSite(t *testing.T) *site {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub(st, time.Now)
+	hub := gateway.NewHub(t.Context(), st, time.Now)
 	hub.PingEvery, hub.OfflineAfter = 2*time.Second, offlineAfter
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain
@@ -195,7 +195,7 @@ func enrollOverHTTP(t *testing.T, s *site, name string) {
 func enrollOverHTTPAt(t *testing.T, s *site, name, location string) {
 	t.Helper()
 	var inv bytes.Buffer
-	if err := gateway.Admin(s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
+	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
 		t.Fatal(err)
 	}
 	post := func(path string, body any, hdr map[string]string, out any) {
@@ -565,7 +565,7 @@ func walk(t *testing.T, vp viewport) {
 	}
 	engineURL := stubEngineWith(t, firstToken)
 	var inv bytes.Buffer
-	if err := gateway.Admin(s.st, []string{"invite", "browser test"}, &inv); err != nil {
+	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test"}, &inv); err != nil {
 		t.Fatal(err)
 	}
 	invite := strings.TrimSpace(inv.String())
@@ -1087,7 +1087,7 @@ func walk(t *testing.T, vp viewport) {
 
 	// ---- A taken name: the page fills in the box's location and offers the owner key ----
 	inv.Reset()
-	if err := gateway.Admin(s.st, []string{"invite", "browser test, second"}, &inv); err != nil {
+	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, second"}, &inv); err != nil {
 		t.Fatal(err)
 	}
 	p.click("#share-another")

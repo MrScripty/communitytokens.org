@@ -12,7 +12,7 @@ import (
 func openTest(t *testing.T) (*Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "ct.db")
-	s, err := Open(path)
+	s, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func kinds(evs []Event) []string {
 // journal is every row of the events table, hidden or not, in id order, as "kind box".
 func journal(t *testing.T, s *Store) []string {
 	t.Helper()
-	rows, err := s.db.Query(`SELECT kind, box FROM events ORDER BY id`)
+	rows, err := s.db.QueryContext(t.Context(), `SELECT kind, box FROM events ORDER BY id`)
 	must(t, err)
 	defer rows.Close()
 	var out []string
@@ -61,45 +61,45 @@ func TestEventsJournal(t *testing.T) {
 	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
 	for _, b := range []Box{{Name: "sevslaptop", Location: "Vancouver"}, {Name: "studio"}, {Name: "test-e2e"}, {Name: "bad-box"}} {
 		b.CreatedAt = t0
-		must(t, s.InsertBox(b))
+		must(t, s.InsertBox(t.Context(), b))
 	}
 
-	c1, err := s.OpenConnection("sevslaptop", at(1250)) // online
+	c1, err := s.OpenConnection(t.Context(), "sevslaptop", at(1250)) // online
 	must(t, err)
-	c2, err := s.OpenConnection("sevslaptop", at(2000)) // the agent reconnected before the old one closed: still online
+	c2, err := s.OpenConnection(t.Context(), "sevslaptop", at(2000)) // the agent reconnected before the old one closed: still online
 	must(t, err)
-	must(t, s.CloseConnection(c1, at(3000))) // the replaced connection closes: still online
-	_, err = s.OpenConnection("test-e2e", at(3500))
+	must(t, s.CloseConnection(t.Context(), c1, at(3000))) // the replaced connection closes: still online
+	_, err = s.OpenConnection(t.Context(), "test-e2e", at(3500))
 	must(t, err)
-	bad, err := s.OpenConnection("bad-box", at(3600))
+	bad, err := s.OpenConnection(t.Context(), "bad-box", at(3600))
 	must(t, err)
-	must(t, s.CloseConnection(bad, at(3700)))
+	must(t, s.CloseConnection(t.Context(), bad, at(3700)))
 
-	ok, err := s.InsertKeyLimited(Key{ID: "kc1", Label: "abcdef", Hash: "hc1", CreatedAt: at(4000), IP: "203.0.113.5"}, at(4000).Add(-time.Hour), 1)
+	ok, err := s.InsertKeyLimited(t.Context(), Key{ID: "kc1", Label: "abcdef", Hash: "hc1", CreatedAt: at(4000), IP: "203.0.113.5"}, at(4000).Add(-time.Hour), 1)
 	if err != nil || !ok {
 		t.Fatalf("consumer key: %v %v", ok, err)
 	}
-	ok, err = s.InsertKeyLimited(Key{ID: "kc2", Label: "ghijkl", Hash: "hc2", CreatedAt: at(4100), IP: "203.0.113.5"}, at(4100).Add(-time.Hour), 1)
+	ok, err = s.InsertKeyLimited(t.Context(), Key{ID: "kc2", Label: "ghijkl", Hash: "hc2", CreatedAt: at(4100), IP: "203.0.113.5"}, at(4100).Add(-time.Hour), 1)
 	if err != nil || ok {
 		t.Fatalf("a refused key was inserted: %v %v", ok, err)
 	}
-	must(t, s.InsertKey(Key{ID: "ko", Label: "owner1", Hash: "ho", OwnerBox: "studio", CreatedAt: at(4200)})) // owner keys are not issued keys
+	must(t, s.InsertKey(t.Context(), Key{ID: "ko", Label: "owner1", Hash: "ho", OwnerBox: "studio", CreatedAt: at(4200)})) // owner keys are not issued keys
 
 	p, c, f := 10, 100, 500
-	must(t, s.InsertUsage(Usage{ID: "u1", TS: at(5300), Box: "sevslaptop", KeyID: "kc1", Model: "qwen4:35b-a3b",
+	must(t, s.InsertUsage(t.Context(), Usage{ID: "u1", TS: at(5300), Box: "sevslaptop", KeyID: "kc1", Model: "qwen4:35b-a3b",
 		PromptTokens: &p, CompletionTokens: &c, TTFTMS: &f, DurationMS: 2500, Status: 200}))
-	must(t, s.InsertUsage(Usage{ID: "u2", TS: at(8000), Box: "test-e2e", KeyID: "kc1", Model: "m", DurationMS: 10, Status: 200, Test: true}))
-	must(t, s.InsertUsage(Usage{ID: "u3", TS: at(9000), Box: "sevslaptop", KeyID: "kc1", Model: "qwen4:35b-a3b", DurationMS: 40, Status: 429}))
-	must(t, s.InsertUsage(Usage{ID: "u4", TS: at(9100), Box: "bad-box", KeyID: "kc1", Model: "m", DurationMS: 40, Status: 200}))
-	must(t, s.CloseConnection(c2, at(20000))) // the last connection closes: offline
-	must(t, s.DisableBox("bad-box"))
+	must(t, s.InsertUsage(t.Context(), Usage{ID: "u2", TS: at(8000), Box: "test-e2e", KeyID: "kc1", Model: "m", DurationMS: 10, Status: 200, Test: true}))
+	must(t, s.InsertUsage(t.Context(), Usage{ID: "u3", TS: at(9000), Box: "sevslaptop", KeyID: "kc1", Model: "qwen4:35b-a3b", DurationMS: 40, Status: 429}))
+	must(t, s.InsertUsage(t.Context(), Usage{ID: "u4", TS: at(9100), Box: "bad-box", KeyID: "kc1", Model: "m", DurationMS: 40, Status: 200}))
+	must(t, s.CloseConnection(t.Context(), c2, at(20000))) // the last connection closes: offline
+	must(t, s.DisableBox(t.Context(), "bad-box"))
 
 	// The journal holds every event, the key's included; Activity shows the visible boxes' only.
 	if got, want := journal(t, s), []string{"box_online sevslaptop", "box_online test-e2e", "box_online bad-box", "box_offline bad-box",
 		"key_issued ", "call sevslaptop", "call test-e2e", "call sevslaptop", "call bad-box", "box_offline sevslaptop"}; !slices.Equal(got, want) {
 		t.Fatalf("journal %q, want %q", got, want)
 	}
-	evs, max, err := s.Activity(0, 50, false, time.Time{})
+	evs, max, err := s.Activity(t.Context(), 0, 50, false, time.Time{})
 	must(t, err)
 	want := []string{"box_online sevslaptop", "call sevslaptop", "call sevslaptop", "box_offline sevslaptop"}
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -128,53 +128,53 @@ func TestEventsJournal(t *testing.T) {
 		t.Fatalf("offline %+v", e)
 	}
 
-	page, _, err := s.Activity(evs[0].ID, 2, false, time.Time{}) // the key's id lies between
+	page, _, err := s.Activity(t.Context(), evs[0].ID, 2, false, time.Time{}) // the key's id lies between
 	must(t, err)
 	if len(page) != 2 || page[0].ID != evs[1].ID || page[1].ID != evs[2].ID {
 		t.Fatalf("after %d limit 2: %+v", evs[0].ID, page)
 	}
-	newest, max2, err := s.Activity(0, 2, true, time.Time{})
+	newest, max2, err := s.Activity(t.Context(), 0, 2, true, time.Time{})
 	must(t, err)
 	if len(newest) != 2 || newest[0].ID != evs[2].ID || newest[1].ID != evs[3].ID || max2 != max {
 		t.Fatalf("newest 2: %+v (max %d)", newest, max2)
 	}
-	if rest, _, err := s.Activity(max, 50, false, time.Time{}); err != nil || len(rest) != 0 {
+	if rest, _, err := s.Activity(t.Context(), max, 50, false, time.Time{}); err != nil || len(rest) != 0 {
 		t.Fatalf("after the last id: %+v %v", rest, err)
 	}
 	// Online and offline events before boxSince are left out; calls are not.
-	recent, max3, err := s.Activity(0, 50, false, at(20000))
+	recent, max3, err := s.Activity(t.Context(), 0, 50, false, at(20000))
 	must(t, err)
 	if got := kinds(recent); !slices.Equal(got, want[1:]) || max3 != max {
 		t.Fatalf("box events since the offline: %q (max %d), want %q", got, max3, want[1:])
 	}
-	recent, _, err = s.Activity(0, 50, false, at(20001))
+	recent, _, err = s.Activity(t.Context(), 0, 50, false, at(20001))
 	must(t, err)
 	if got := kinds(recent); !slices.Equal(got, want[1:3]) {
 		t.Fatalf("box events since after the offline: %q, want %q", got, want[1:3])
 	}
-	if recent, _, err = s.Activity(0, 1, true, at(20001)); err != nil || len(recent) != 1 || recent[0].ID != evs[2].ID {
+	if recent, _, err = s.Activity(t.Context(), 0, 1, true, at(20001)); err != nil || len(recent) != 1 || recent[0].ID != evs[2].ID {
 		t.Fatalf("the newest since after the offline: %+v %v", recent, err)
 	}
 	// A hidden event at the tail: nothing to show, and max moves past it so a cursor can too.
-	must(t, s.InsertUsage(Usage{ID: "u5", TS: at(21000), Box: "test-e2e", KeyID: "kc1", Model: "m", DurationMS: 10, Status: 200, Test: true}))
-	if rest, m, err := s.Activity(max, 50, false, time.Time{}); err != nil || len(rest) != 0 || m != max+1 {
+	must(t, s.InsertUsage(t.Context(), Usage{ID: "u5", TS: at(21000), Box: "test-e2e", KeyID: "kc1", Model: "m", DurationMS: 10, Status: 200, Test: true}))
+	if rest, m, err := s.Activity(t.Context(), max, 50, false, time.Time{}); err != nil || len(rest) != 0 || m != max+1 {
 		t.Fatalf("after a hidden tail: %+v max %d %v, want none and %d", rest, m, err, max+1)
 	}
 
-	if n, err := s.CountEvents(EventKeyIssued, at(4000)); err != nil || n != 1 {
+	if n, err := s.CountEvents(t.Context(), EventKeyIssued, at(4000)); err != nil || n != 1 {
 		t.Fatalf("keys issued since the first: %d %v", n, err)
 	}
-	if n, err := s.CountEvents(EventKeyIssued, at(4001)); err != nil || n != 0 {
+	if n, err := s.CountEvents(t.Context(), EventKeyIssued, at(4001)); err != nil || n != 0 {
 		t.Fatalf("keys issued after it: %d %v", n, err)
 	}
 
 	// A gateway start closes the rows a previous run left open: one offline per box.
-	_, err = s.OpenConnection("studio", at(30000))
+	_, err = s.OpenConnection(t.Context(), "studio", at(30000))
 	must(t, err)
-	_, err = s.OpenConnection("studio", at(31000))
+	_, err = s.OpenConnection(t.Context(), "studio", at(31000))
 	must(t, err)
-	must(t, s.CloseOpenConnections(at(40000)))
-	evs, _, err = s.Activity(0, 50, false, time.Time{})
+	must(t, s.CloseOpenConnections(t.Context(), at(40000)))
+	evs, _, err = s.Activity(t.Context(), 0, 50, false, time.Time{})
 	must(t, err)
 	want = append(want, "box_online studio", "box_offline studio")
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -183,8 +183,8 @@ func TestEventsJournal(t *testing.T) {
 
 	// release-name deletes the box's connection history, so its online and offline events go;
 	// its calls stay in the ledger and in the journal.
-	must(t, s.ReleaseBox("sevslaptop"))
-	evs, _, err = s.Activity(0, 50, false, time.Time{})
+	must(t, s.ReleaseBox(t.Context(), "sevslaptop"))
+	evs, _, err = s.Activity(t.Context(), 0, 50, false, time.Time{})
 	must(t, err)
 	want = []string{"call sevslaptop", "call sevslaptop", "box_online studio", "box_offline studio"}
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -193,7 +193,7 @@ func TestEventsJournal(t *testing.T) {
 	if evs[0].Location != "" {
 		t.Fatalf("a released box keeps no location: %+v", evs[0])
 	}
-	if n, err := s.CountEvents(EventKeyIssued, at(0)); err != nil || n != 1 {
+	if n, err := s.CountEvents(t.Context(), EventKeyIssued, at(0)); err != nil || n != 1 {
 		t.Fatalf("keys issued after release: %d %v", n, err)
 	}
 }
@@ -226,12 +226,12 @@ func TestEventsBackfill(t *testing.T) {
 				n++
 			}
 		}
-		_, err := db.Exec(q, args[:n]...)
+		_, err := db.ExecContext(t.Context(), q, args[:n]...)
 		must(t, err)
 	}
 	db.Close()
 
-	s, err = Open(path)
+	s, err = Open(t.Context(), path)
 	must(t, err)
 	defer s.Close()
 	if got, want := journal(t, s), []string{"box_online test-e2e", "box_offline test-e2e", "box_online sevslaptop", "key_issued ",
@@ -239,10 +239,10 @@ func TestEventsBackfill(t *testing.T) {
 		t.Fatalf("backfilled journal %q, want %q", got, want)
 	}
 	sec := func(n int64) time.Time { return time.Unix(t0+n, 0).UTC() }
-	if n, err := s.CountEvents(EventKeyIssued, sec(15)); err != nil || n != 1 { // the consumer key; the owner key is not one
+	if n, err := s.CountEvents(t.Context(), EventKeyIssued, sec(15)); err != nil || n != 1 { // the consumer key; the owner key is not one
 		t.Fatalf("keys issued since 15: %d %v", n, err)
 	}
-	evs, _, err := s.Activity(0, 50, false, time.Time{})
+	evs, _, err := s.Activity(t.Context(), 0, 50, false, time.Time{})
 	must(t, err)
 	want := []string{"box_online sevslaptop", "call sevslaptop", "box_offline sevslaptop", "box_online sevslaptop"}
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -255,9 +255,9 @@ func TestEventsBackfill(t *testing.T) {
 	}
 	// Reopening backfills nothing twice.
 	s.Close()
-	s, err = Open(path)
+	s, err = Open(t.Context(), path)
 	must(t, err)
-	again, _, err := s.Activity(0, 50, false, time.Time{})
+	again, _, err := s.Activity(t.Context(), 0, 50, false, time.Time{})
 	must(t, err)
 	if len(again) != len(evs) {
 		t.Fatalf("reopen: %d events, want %d", len(again), len(evs))
@@ -269,29 +269,29 @@ func TestEventsBackfill(t *testing.T) {
 func TestBoxLocation(t *testing.T) {
 	s, _ := openTest(t)
 	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
-	must(t, s.InsertBox(Box{Name: "studio", Location: "North Vancouver", CreatedAt: now}))
-	if b, err := s.GetBox("studio"); err != nil || b.Location != "North Vancouver" {
+	must(t, s.InsertBox(t.Context(), Box{Name: "studio", Location: "North Vancouver", CreatedAt: now}))
+	if b, err := s.GetBox(t.Context(), "studio"); err != nil || b.Location != "North Vancouver" {
 		t.Fatalf("box %+v %v", b, err)
 	}
 	str := func(s string) *string { return &s }
 	confirm := func(code string, loc *string, proof string) {
 		t.Helper()
-		must(t, s.InsertInvite("inv-"+code, ""))
-		must(t, s.InsertEnrollment(Enrollment{Code: code, Box: "sevslaptop", State: "waiting", ExpiresAt: now.Add(time.Hour),
+		must(t, s.InsertInvite(t.Context(), "inv-"+code, ""))
+		must(t, s.InsertEnrollment(t.Context(), Enrollment{Code: code, Box: "sevslaptop", State: "waiting", ExpiresAt: now.Add(time.Hour),
 			Invite: "inv-" + code, Location: loc, Proof: proof}))
-		e, err := s.GetEnrollment(code)
+		e, err := s.GetEnrollment(t.Context(), code)
 		must(t, err)
 		if (e.Location == nil) != (loc == nil) || (loc != nil && *e.Location != *loc) {
 			t.Fatalf("enrollment location %v, want %v", e.Location, loc)
 		}
-		must(t, s.RedeemEnrollment(code, "rs", "ch", `{"Hostname":"h"}`, proof, now))
-		_, _, err = s.ConfirmEnrollment(Confirm{Code: code, OwnerKey: Key{ID: "k-" + code, Hash: "h-" + code, CreatedAt: now},
+		must(t, s.RedeemEnrollment(t.Context(), code, "rs", "ch", `{"Hostname":"h"}`, proof, now))
+		_, _, err = s.ConfirmEnrollment(t.Context(), Confirm{Code: code, OwnerKey: Key{ID: "k-" + code, Hash: "h-" + code, CreatedAt: now},
 			TokenUntil: now.Add(time.Hour), Now: now})
 		must(t, err)
 	}
 	loc := func() string {
 		t.Helper()
-		b, err := s.GetBox("sevslaptop")
+		b, err := s.GetBox(t.Context(), "sevslaptop")
 		must(t, err)
 		return b.Location
 	}
@@ -299,7 +299,7 @@ func TestBoxLocation(t *testing.T) {
 	if got := loc(); got != "Vancouver" {
 		t.Fatalf("new box: %q", got)
 	}
-	b, _ := s.GetBox("sevslaptop")
+	b, _ := s.GetBox(t.Context(), "sevslaptop")
 	confirm("c2", nil, b.OwnerKeyID)
 	if got := loc(); got != "Vancouver" {
 		t.Fatalf("re-enrolled without a location: %q, want it kept", got)
@@ -312,7 +312,7 @@ func TestBoxLocation(t *testing.T) {
 	if got := loc(); got != "" {
 		t.Fatalf("re-enrolled with an empty location: %q, want it cleared", got)
 	}
-	bs, err := s.ListBoxes()
+	bs, err := s.ListBoxes(t.Context())
 	must(t, err)
 	if len(bs) != 2 || bs[0].Name != "sevslaptop" || bs[1].Location != "North Vancouver" {
 		t.Fatalf("list %+v", bs)
@@ -336,7 +336,7 @@ func TestQueriesUseIndexes(t *testing.T) {
 		{"one box's totals", sqlBoxTotal, []any{"sevslaptop"}, "usage_box_ts"},
 		{"one box's connections", sqlBoxConnStats, []any{1, "sevslaptop"}, "connections_box"},
 	} {
-		rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+tc.query, tc.args...)
+		rows, err := s.db.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+tc.query, tc.args...)
 		must(t, err)
 		var plan []string
 		for rows.Next() {

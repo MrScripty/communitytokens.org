@@ -35,7 +35,7 @@ type gwEnv struct {
 func newGatewayEnv(t *testing.T, fc *fakeClock, tune ...func(*Gateway)) *gwEnv {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "ct.db")
-	st, err := store.Open(dbPath)
+	st, err := store.Open(t.Context(), dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func newGatewayEnv(t *testing.T, fc *fakeClock, tune ...func(*Gateway)) *gwEnv {
 	if fc != nil {
 		now = fc.Now
 	}
-	h := NewHub(st, now)
+	h := NewHub(t.Context(), st, now)
 	if fc != nil {
 		h.After = fc.After
 	}
@@ -106,7 +106,7 @@ func (e *gwEnv) do(method, path string, body any, hdr ...string) apiResp {
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, e.srv.URL+path, rd)
+	req, err := http.NewRequestWithContext(e.t.Context(), method, e.srv.URL+path, rd)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func (e *gwEnv) serve(r *http.Request) apiResp {
 // admin runs one admin command against the env's store, as the CLI does over SSH.
 func (e *gwEnv) admin(args ...string) (string, error) {
 	var out bytes.Buffer
-	err := Admin(e.st, args, &out)
+	err := Admin(e.t.Context(), e.st, args, &out)
 	return out.String(), err
 }
 
@@ -160,7 +160,7 @@ func (e *gwEnv) insertUsage(box, keyID string, status int, prompt, completion *i
 	e.t.Helper()
 	u := store.Usage{ID: newID(), TS: e.hub.now(), Box: box, KeyID: keyID, Model: "qwen4:35b-a3b", Status: status,
 		PromptTokens: prompt, CompletionTokens: completion, DurationMS: 900, Test: strings.HasPrefix(box, "test-")}
-	if err := e.st.InsertUsage(u); err != nil {
+	if err := e.st.InsertUsage(e.t.Context(), u); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -192,7 +192,7 @@ func TestKeyIssueLimits(t *testing.T) {
 		if !keyRE.MatchString(k.Key) || k.KeyID == "" || k.Label != k.Key[4:10] {
 			t.Fatalf("key %+v", k)
 		}
-		got, err := e.st.GetKey(k.KeyID)
+		got, err := e.st.GetKey(t.Context(), k.KeyID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +229,7 @@ func TestKeyIssueLimits(t *testing.T) {
 			t.Errorf("key-rate %q accepted", bad)
 		}
 	}
-	if v, _ := e.st.Setting("key_rate"); v != "8" {
+	if v, _ := e.st.Setting(t.Context(), "key_rate"); v != "8" {
 		t.Fatalf("a refused key-rate changed the setting to %q", v)
 	}
 
@@ -253,7 +253,7 @@ func TestClientIP(t *testing.T) {
 		{"[::1]:5555", "198.18.0.1, 2001:db8::1", "2001:db8::1"},
 		{"198.51.100.7:4444", "203.0.113.5", "198.51.100.7"},
 	} {
-		r := httptest.NewRequest("POST", "/api/keys", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/keys", nil)
 		r.RemoteAddr = tc.remote
 		if tc.xff != "" {
 			r.Header.Set("X-Forwarded-For", tc.xff)
@@ -266,7 +266,7 @@ func TestClientIP(t *testing.T) {
 	// From a non-loopback address a forged X-Forwarded-For does not reset the limit.
 	e := newGatewayEnv(t, nil)
 	for i := 0; i < 6; i++ {
-		r := httptest.NewRequest("POST", "/api/keys", strings.NewReader(`{"accept":true}`))
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/keys", strings.NewReader(`{"accept":true}`))
 		r.Header.Set("Content-Type", "application/json")
 		r.Host = "communitytokens.org"
 		r.RemoteAddr = "198.51.100.7:4444"
@@ -287,7 +287,7 @@ func (e *gwEnv) rows(table string) int {
 	}
 	defer db.Close()
 	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+	if err := db.QueryRowContext(e.t.Context(), `SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {
 		e.t.Fatal(err)
 	}
 	return n
@@ -301,7 +301,7 @@ func (e *gwEnv) exec(query string, args ...any) {
 		e.t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(query, args...); err != nil {
+	if _, err := db.ExecContext(e.t.Context(), query, args...); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -320,7 +320,7 @@ func TestPostsNeedJSON(t *testing.T) {
 	}
 	post := func(path, body, ct string) apiResp {
 		t.Helper()
-		req, err := http.NewRequest("POST", e.srv.URL+path, strings.NewReader(body))
+		req, err := http.NewRequestWithContext(t.Context(), "POST", e.srv.URL+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +360,7 @@ func TestClientAddrBehindCaddy(t *testing.T) {
 		if i < 5 {
 			var k keyResp
 			r.want(t, 200).decode(t, &k)
-			if got, _ := e.st.GetKey(k.KeyID); got.IP != client {
+			if got, _ := e.st.GetKey(t.Context(), k.KeyID); got.IP != client {
 				t.Fatalf("key stored under %q, want %q", got.IP, client)
 			}
 		} else {
@@ -500,7 +500,7 @@ func TestCardHoursAndLastSeen(t *testing.T) {
 	a.ws.CloseNow()
 	waitFor(t, "offline", func() bool { return !e.hub.Online("sevslaptop") })
 	waitFor(t, "disconnect recorded", func() bool {
-		cs, _ := e.st.ListConnections("sevslaptop")
+		cs, _ := e.st.ListConnections(t.Context(), "sevslaptop")
 		return len(cs) == 1 && cs[0].DisconnectedAt != nil
 	})
 	fc.Advance(time.Hour)
@@ -532,14 +532,14 @@ func TestLedgerTotalsExcludeTest(t *testing.T) {
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.addKey("k1", "ctk_abcdefsecret", "", false)
-	if err := e.st.InsertKey(store.Key{ID: "k2", Label: "qrstuv", Hash: "h2", CreatedAt: fc.Now()}); err != nil {
+	if err := e.st.InsertKey(e.t.Context(), store.Key{ID: "k2", Label: "qrstuv", Hash: "h2", CreatedAt: fc.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	k1, _ := e.st.GetKey("k1")
+	k1, _ := e.st.GetKey(t.Context(), "k1")
 	ttft := 300
 	u := store.Usage{ID: "u1", TS: fc.Now(), Box: "sevslaptop", KeyID: "k2", Model: "qwen4:35b-a3b",
 		PromptTokens: intp(10), CompletionTokens: intp(20), TTFTMS: &ttft, DurationMS: 1500, Status: 200}
-	if err := e.st.InsertUsage(u); err != nil {
+	if err := e.st.InsertUsage(e.t.Context(), u); err != nil {
 		t.Fatal(err)
 	}
 	fc.Advance(time.Second)
@@ -609,7 +609,7 @@ func TestTLSAsk(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
 	ask := func(domain string) int {
-		req, _ := http.NewRequest("GET", e.internal.URL+"/internal/tls-ask?domain="+domain, nil)
+		req, _ := http.NewRequestWithContext(t.Context(), "GET", e.internal.URL+"/internal/tls-ask?domain="+domain, nil)
 		return doReq(t, req).status
 	}
 	for domain, want := range map[string]int{
@@ -631,7 +631,7 @@ func TestTLSAsk(t *testing.T) {
 	// The public listener has no such route, on the apex or any other host.
 	e.do("GET", "/internal/tls-ask?domain=communitytokens.org", nil).want(t, 404)
 	for _, host := range []string{"communitytokens.org", "sevslaptop.communitytokens.org"} {
-		r := httptest.NewRequest("GET", "/internal/tls-ask?domain=communitytokens.org", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/tls-ask?domain=communitytokens.org", nil)
 		r.Host = host
 		if got := e.serve(r); got.status != 404 {
 			t.Errorf("public %s: %d %s", host, got.status, got.body)
@@ -659,7 +659,7 @@ func TestRouting(t *testing.T) {
 		{"sevslaptop.communitytokens.org", "/agent/connect", "", 404, "not found"},
 		{"evil.example", "/api/boxes", "", 404, "unknown box"},
 	} {
-		r := httptest.NewRequest("GET", tc.path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", tc.path, nil)
 		r.Host = tc.host
 		if tc.xbox != "" {
 			r.Header.Set("X-CT-Box", tc.xbox)
@@ -714,7 +714,7 @@ func TestDownloads(t *testing.T) {
 	e.do("GET", "/dl/SHA256SUMS", nil).want(t, 200)
 	for _, p := range []string{"/dl/..%2Fsecret.txt", "/dl/..%2fsecret.txt", "/dl/%2e%2e%2fsecret.txt", "/dl/link",
 		"/dl/sub", "/dl/.hidden", "/dl/missing", "/dl/", "/dl/sub%2f..%2f..%2fsecret.txt"} {
-		r := httptest.NewRequest("GET", p, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", p, nil)
 		r.Host = "communitytokens.org"
 		got := e.serve(r)
 		if got.status != 404 || bytes.Contains(got.body, []byte("the secret")) || bytes.Contains(got.body, []byte("hidden")) {
@@ -738,7 +738,7 @@ func TestAdminTakesEffect(t *testing.T) {
 	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &k1)
 	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &k2)
 
-	other, err := store.Open(e.dbPath)
+	other, err := store.Open(t.Context(), e.dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -746,7 +746,7 @@ func TestAdminTakesEffect(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		var out bytes.Buffer
-		if err := Admin(other, args, &out); err != nil {
+		if err := Admin(t.Context(), other, args, &out); err != nil {
 			t.Fatalf("admin %v: %v", args, err)
 		}
 		return out.String()
@@ -778,7 +778,7 @@ func TestAdminTakesEffect(t *testing.T) {
 	for _, args := range [][]string{{}, {"invite"}, {"pause-keys", "maybe"}, {"disable-key", "nope"},
 		{"disable-box", "nobody"}, {"release-name", "nobody"}, {"frobnicate"}} {
 		var out bytes.Buffer
-		if err := Admin(other, args, &out); err == nil {
+		if err := Admin(t.Context(), other, args, &out); err == nil {
 			t.Errorf("admin %v: no error", args)
 		}
 	}
@@ -794,7 +794,7 @@ func TestInternalRoutesNotProxied(t *testing.T) {
 		"127.0.0.1:8080", "nobody.communitytokens.org"} {
 		for _, path := range []string{"/internal/tls-ask?domain=sevslaptop.communitytokens.org", "/internal/tls-ask",
 			"/internal/", "/internal/anything"} {
-			r := httptest.NewRequest("GET", path, nil)
+			r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
 			r.Host = host
 			if got := e.serve(r); got.status != 404 {
 				t.Errorf("public %s%s: %d %q", host, path, got.status, got.body)
@@ -804,9 +804,9 @@ func TestInternalRoutesNotProxied(t *testing.T) {
 	if r := e.do("GET", "/", nil).want(t, 200); string(r.body) != "landing page" {
 		t.Fatalf("site %q", r.body)
 	}
-	req, _ := http.NewRequest("GET", e.internal.URL+"/internal/tls-ask?domain=sevslaptop.communitytokens.org", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", e.internal.URL+"/internal/tls-ask?domain=sevslaptop.communitytokens.org", nil)
 	doReq(t, req).want(t, 200)
-	req, _ = http.NewRequest("GET", e.internal.URL+"/api/boxes", nil)
+	req, _ = http.NewRequestWithContext(t.Context(), "GET", e.internal.URL+"/api/boxes", nil)
 	doReq(t, req).want(t, 404) // and the internal listener serves nothing else
 }
 

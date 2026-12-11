@@ -225,11 +225,11 @@ func TestEnrollHappyPath(t *testing.T) {
 		t.Fatalf("confirm %+v", c)
 	}
 	// Ruling 12: the owner key is issued at Confirm, for this box.
-	k, err := e.st.KeyByHash(hashSecret(c.OwnerKey))
+	k, err := e.st.KeyByHash(e.t.Context(), hashSecret(c.OwnerKey))
 	if err != nil || k.OwnerBox != "sevslaptop" || k.Label != c.OwnerKey[4:10] || k.Disabled {
 		t.Fatalf("owner key %+v %v", k, err)
 	}
-	b, err := e.st.GetBox("sevslaptop")
+	b, err := e.st.GetBox(t.Context(), "sevslaptop")
 	if err != nil || b.OwnerKeyID != k.ID || b.MachineID != machineID(card) || b.DisplayName != "Sev's laptop" || b.TokenHash != "" {
 		t.Fatalf("box %+v %v", b, err)
 	}
@@ -244,13 +244,13 @@ func TestEnrollHappyPath(t *testing.T) {
 	if tk.Box != "sevslaptop" || !strings.HasPrefix(tk.Token, "ctt_") {
 		t.Fatalf("token %+v", tk)
 	}
-	if b, _ := e.st.GetBox("sevslaptop"); b.TokenHash != hashSecret(tk.Token) {
+	if b, _ := e.st.GetBox(t.Context(), "sevslaptop"); b.TokenHash != hashSecret(tk.Token) {
 		t.Fatal("box token hash not stored")
 	}
 	e.token(st.Code, rd.RedeemSecret).wantError(t, 410, "already collected")
 	e.connectCard("sevslaptop", tk.Token, true, &card) // the box goes live with its token
 
-	in, err := e.st.GetInvite(hashSecret(inv))
+	in, err := e.st.GetInvite(t.Context(), hashSecret(inv))
 	if err != nil || in.UsedAt == nil {
 		t.Fatalf("invite %+v %v", in, err)
 	}
@@ -282,7 +282,7 @@ func TestEnrollNeedsBrowserSecret(t *testing.T) {
 	e.confirm(en.code, en.redeem).wantError(t, 403, "browser secret") // the agent's secret is not the browser's
 	e.do("GET", "/api/enroll/status", nil, "X-Enroll-Code", en.code).wantError(t, 403, "browser secret")
 	e.status(en.code, en.redeem).wantError(t, 403, "browser secret")
-	if b, err := e.st.GetBox("sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+	if b, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box created without Confirm: %+v %v", b, err)
 	}
 	e.token(en.code, en.redeem).want(t, 202)
@@ -328,7 +328,7 @@ func TestConfirmNeedsCode(t *testing.T) {
 	}
 	e.confirmWith(st.Code, st.BrowserSecret, otherCode(rd.ConfirmCode)).wantError(t, 403, "confirmation code does not match")
 	e.confirmWith(st.Code, "wrong", rd.ConfirmCode).wantError(t, 403, "browser secret") // the code alone is not enough
-	if _, err := e.st.GetBox("sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box created without the right code: %v", err)
 	}
 	// Typed by hand from the terminal's XXX-XXX: lowercase, a hyphen, spaces around it.
@@ -353,7 +353,7 @@ func TestConfirmNeedsCode(t *testing.T) {
 	}
 	e.confirmWith(en.code, en.browser, right).wantError(t, 410, "expired")
 	e.token(en.code, en.redeem).wantError(t, 410, "expired")
-	if _, err := e.st.GetBox("box-two"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "box-two"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box created after five wrong codes: %v", err)
 	}
 
@@ -478,7 +478,7 @@ func TestEnrollStates(t *testing.T) {
 	e.redeem(b.Code, &other).want(t, 200)
 	e.confirm(a.Code, a.BrowserSecret).want(t, 200)
 	e.confirm(b.Code, b.BrowserSecret).wantError(t, 409, "invite already used")
-	if _, err := e.st.GetBox("box-b"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "box-b"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box-b created: %v", err)
 	}
 }
@@ -595,8 +595,8 @@ func TestReenrollWithBoxToken(t *testing.T) {
 	card := testCard("sevs-mbp")
 	first := e.enroll("sevslaptop", card, "Sev's laptop")
 	old := e.connectCard("sevslaptop", first.token, true, &card)
-	box0, _ := e.st.GetBox("sevslaptop")
-	owner0, _ := e.st.KeyByHash(hashSecret(first.ownerKey))
+	box0, _ := e.st.GetBox(t.Context(), "sevslaptop")
+	owner0, _ := e.st.KeyByHash(e.t.Context(), hashSecret(first.ownerKey))
 	e.insertUsage("sevslaptop", owner0.ID, 200, intp(10), intp(20))
 	e.insertUsage("sevslaptop", "k-consumer", 200, intp(1), intp(2))
 
@@ -617,13 +617,13 @@ func TestReenrollWithBoxToken(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("old connection kept")
 	}
-	box1, err := e.st.GetBox("sevslaptop")
+	box1, err := e.st.GetBox(t.Context(), "sevslaptop")
 	if err != nil || !box1.CreatedAt.Equal(box0.CreatedAt) || box1.OwnerKeyID != box0.OwnerKeyID ||
 		box1.DisplayName != "Sev's laptop" || !strings.Contains(box1.CardJSON, "qwen2.5:0.5b") ||
 		box1.MachineID != machineID(again) || box1.TokenHash != hashSecret(second.token) {
 		t.Fatalf("box %+v %v (was %+v)", box1, err, box0)
 	}
-	owner1, err := e.st.KeyByHash(hashSecret(first.ownerKey)) // the same secret still works
+	owner1, err := e.st.KeyByHash(e.t.Context(), hashSecret(first.ownerKey)) // the same secret still works
 	if err != nil || owner1 != owner0 {
 		t.Fatalf("owner key %+v %v (was %+v)", owner1, err, owner0)
 	}
@@ -650,19 +650,19 @@ func TestReenrollWithOwnerKey(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	first := e.enroll("sevslaptop", card, "Sev's laptop")
-	box0, _ := e.st.GetBox("sevslaptop")
+	box0, _ := e.st.GetBox(t.Context(), "sevslaptop")
 	moved := testCard("sevs-new-mbp") // another computer altogether
 	moved.Hardware.Chip, moved.Hardware.MemoryGB = "Apple M5 Max", 128
 	second := e.enrollWith("sevslaptop", moved, "Sev's new laptop", proof{ownerKey: first.ownerKey})
 	if !second.started.Taken || !second.started.Proved || !second.confirmed.OwnerKeyKept {
 		t.Fatalf("start %+v confirm %+v", second.started, second.confirmed)
 	}
-	box1, _ := e.st.GetBox("sevslaptop")
+	box1, _ := e.st.GetBox(t.Context(), "sevslaptop")
 	if box1.OwnerKeyID != box0.OwnerKeyID || !box1.CreatedAt.Equal(box0.CreatedAt) || box1.DisplayName != "Sev's new laptop" ||
 		box1.MachineID != machineID(moved) {
 		t.Fatalf("box %+v (was %+v)", box1, box0)
 	}
-	if k, err := e.st.KeyByHash(hashSecret(first.ownerKey)); err != nil || k.ID != box0.OwnerKeyID {
+	if k, err := e.st.KeyByHash(e.t.Context(), hashSecret(first.ownerKey)); err != nil || k.ID != box0.OwnerKeyID {
 		t.Fatalf("owner key %+v %v", k, err)
 	}
 	a := e.connectCard("sevslaptop", second.token, true, &moved)
@@ -712,7 +712,7 @@ func TestReenrollNeedsPossession(t *testing.T) {
 	if !e.hub.Online("sevslaptop") {
 		t.Fatal("Sev's box went offline")
 	}
-	if b, _ := e.st.GetBox("sevslaptop"); b.TokenHash != hashSecret(sev.token) {
+	if b, _ := e.st.GetBox(t.Context(), "sevslaptop"); b.TokenHash != hashSecret(sev.token) {
 		t.Fatal("Sev's box token changed")
 	}
 	if got := e.chat("sevslaptop", sev.ownerKey, a); got != 200 {
@@ -729,7 +729,7 @@ func TestReenrollNeedsPossession(t *testing.T) {
 
 func (en enrolled) confirmedKeyID(e *gwEnv) string {
 	e.t.Helper()
-	k, err := e.st.KeyByHash(hashSecret(en.ownerKey))
+	k, err := e.st.KeyByHash(e.t.Context(), hashSecret(en.ownerKey))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -749,7 +749,7 @@ func TestProofBoundToBox(t *testing.T) {
 	e.confirm(pending.code, pending.browser).wantError(t, 410, "expired")
 	e.exec(`UPDATE enrollments SET state='redeemed' WHERE code=?`, hashSecret(pending.code))
 	e.confirm(pending.code, pending.browser).wantError(t, 409, "box name is taken")
-	if b, _ := e.st.GetBox("sevslaptop"); b.TokenHash != hashSecret(next.token) {
+	if b, _ := e.st.GetBox(t.Context(), "sevslaptop"); b.TokenHash != hashSecret(next.token) {
 		t.Fatal("the old proof changed the new box")
 	}
 }
@@ -761,24 +761,24 @@ func TestReleaseName(t *testing.T) {
 	card := testCard("sevs-mbp")
 	en := e.enroll("sevslaptop", card, "")
 	a := e.connectCard("sevslaptop", en.token, true, &card)
-	owner, _ := e.st.KeyByHash(hashSecret(en.ownerKey))
+	owner, _ := e.st.KeyByHash(e.t.Context(), hashSecret(en.ownerKey))
 	e.insertUsage("sevslaptop", owner.ID, 200, intp(10), intp(20))
 	e.insertUsage("sevslaptop", "k-consumer", 200, nil, nil)
 
 	e.mustAdmin("release-name", "sevslaptop")
-	if _, err := e.st.GetBox("sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box kept: %v", err)
 	}
-	if _, err := e.st.BoxByTokenHash(hashSecret(en.token)); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.BoxByTokenHash(t.Context(), hashSecret(en.token)); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("token kept: %v", err)
 	}
-	if rows, _ := e.st.ListUsage("sevslaptop"); len(rows) != 2 {
+	if rows, _ := e.st.ListUsage(t.Context(), "sevslaptop"); len(rows) != 2 {
 		t.Fatalf("usage rows %d", len(rows))
 	}
-	if k, _ := e.st.GetKey(owner.ID); k.OwnerBox != "" {
+	if k, _ := e.st.GetKey(t.Context(), owner.ID); k.OwnerBox != "" {
 		t.Fatalf("released owner key keeps owner priority: %+v", k)
 	}
-	if cs, _ := e.st.ListConnections("sevslaptop"); len(cs) != 0 {
+	if cs, _ := e.st.ListConnections(t.Context(), "sevslaptop"); len(cs) != 0 {
 		t.Fatalf("connection history kept: %+v", cs)
 	}
 	// The serving process drops the released box's agent at its next heartbeat.
@@ -789,14 +789,14 @@ func TestReleaseName(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("released box still connected")
 	}
-	req, _ := http.NewRequest("GET", e.internal.URL+"/internal/tls-ask?domain=sevslaptop.communitytokens.org", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), "GET", e.internal.URL+"/internal/tls-ask?domain=sevslaptop.communitytokens.org", nil)
 	if got := doReq(t, req).status; got != 404 {
 		t.Fatalf("tls-ask for a released name: %d", got)
 	}
 
 	// Another machine can now enroll the name; its card starts with no history.
 	next := e.enroll("sevslaptop", testCard("someone-else"), "")
-	k, err := e.st.KeyByHash(hashSecret(next.ownerKey))
+	k, err := e.st.KeyByHash(e.t.Context(), hashSecret(next.ownerKey))
 	if err != nil || k.ID == owner.ID || k.OwnerBox != "sevslaptop" {
 		t.Fatalf("new owner key %+v %v", k, err)
 	}
@@ -821,7 +821,7 @@ func TestHeartbeatDropsRevokedToken(t *testing.T) {
 	a := e.connectCard("sevslaptop", en.token, true, &card)
 	again := e.beginWith("sevslaptop", card, "", proof{boxToken: en.token})
 	key := newKey() // confirmed in the store directly, so nothing drops the connection at Confirm
-	if _, _, err := e.st.ConfirmEnrollment(store.Confirm{Code: hashSecret(again.code), MachineID: machineID(card),
+	if _, _, err := e.st.ConfirmEnrollment(t.Context(), store.Confirm{Code: hashSecret(again.code), MachineID: machineID(card),
 		OwnerKey:   store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: fc.Now()},
 		TokenUntil: fc.Now().Add(enrollTTL), Now: fc.Now()}); err != nil {
 		t.Fatal(err)
@@ -896,7 +896,7 @@ func TestTokenBoundToEnrollment(t *testing.T) {
 		b := e.enroll("sevslaptop", testCard("machine-b"), "")
 
 		e.token(a.code, a.redeem).want(t, 410)
-		if box, err := e.st.GetBox("sevslaptop"); err != nil || box.TokenHash != hashSecret(b.token) {
+		if box, err := e.st.GetBox(t.Context(), "sevslaptop"); err != nil || box.TokenHash != hashSecret(b.token) {
 			t.Fatalf("box %+v %v: B's token replaced", box, err)
 		}
 		cardB := testCard("machine-b")
@@ -915,7 +915,7 @@ func TestTokenBoundToEnrollment(t *testing.T) {
 		second := e.enrollWith("sevslaptop", card, "", proof{ownerKey: sev.ownerKey})
 
 		e.token(first.code, first.redeem).wantError(t, 410, "box released or enrolled again since Confirm")
-		if box, _ := e.st.GetBox("sevslaptop"); box.TokenHash != hashSecret(second.token) {
+		if box, _ := e.st.GetBox(t.Context(), "sevslaptop"); box.TokenHash != hashSecret(second.token) {
 			t.Fatal("the earlier Confirm replaced the box token")
 		}
 		e.connectCard("sevslaptop", second.token, true, &card)
@@ -947,7 +947,7 @@ func TestTokenBoundToEnrollment(t *testing.T) {
 		e.redeem(waiting.Code, &card).wantError(t, 410, "expired")
 		e.confirm(redeemed.code, redeemed.browser).wantError(t, 410, "expired")
 		e.token(confirmed.code, confirmed.redeem).wantError(t, 410, "expired")
-		if _, err := e.st.GetBox("sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("a released name came back: %v", err)
 		}
 		var s statusJSON

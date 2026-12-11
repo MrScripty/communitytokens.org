@@ -18,16 +18,16 @@ func TestMessengerPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openStore(t)
-	if err := st.InsertBox(store.Box{Name: "sevslaptop", TokenHash: "x", CreatedAt: time.Now()}); err != nil {
+	if err := st.InsertBox(t.Context(), store.Box{Name: "sevslaptop", TokenHash: "x", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	hub, gw, err := newSite(st, cfg)
+	hub, gw, err := newSite(t.Context(), st, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
 	get := func(host, path string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
 		r.Host = host
 		rec := httptest.NewRecorder()
 		gw.ServeHTTP(rec, r)

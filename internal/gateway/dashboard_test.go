@@ -31,12 +31,21 @@ var (
 
 func clockAt(t time.Time) *fakeClock { return &fakeClock{t: t} }
 
+// fetch sends one request on the test's context.
+func fetch(t *testing.T, method, url string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	if err != nil {
+		return nil, err
+	}
+	return http.DefaultClient.Do(req)
+}
+
 // usage writes a ledger row with a chosen start, duration and figures.
 func (e *gwEnv) usage(id, box string, ts time.Time, durMS, status int, prompt, completion, ttft *int) {
 	e.t.Helper()
 	u := store.Usage{ID: id, TS: ts, Box: box, KeyID: "k-dash", Model: "qwen4:35b-a3b", PromptTokens: prompt,
 		CompletionTokens: completion, TTFTMS: ttft, DurationMS: durMS, Status: status, Test: strings.HasPrefix(box, "test-")}
-	if err := e.st.InsertUsage(u); err != nil {
+	if err := e.st.InsertUsage(e.t.Context(), u); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -131,7 +140,7 @@ func TestStats(t *testing.T) {
 
 	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200)
 	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200)
-	if ok, err := e.st.InsertKeyLimited(store.Key{ID: "k-old", Label: "oldkey", Hash: "h-old", CreatedAt: demoDay.Add(-time.Second),
+	if ok, err := e.st.InsertKeyLimited(t.Context(), store.Key{ID: "k-old", Label: "oldkey", Hash: "h-old", CreatedAt: demoDay.Add(-time.Second),
 		IP: "198.51.100.1"}, demoDay.Add(-time.Hour), 5); !ok || err != nil {
 		t.Fatalf("yesterday's key: %v %v", ok, err)
 	}
@@ -237,7 +246,7 @@ func TestStatsCache(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := http.Get(e.srv.URL + "/api/stats")
+			resp, err := fetch(t, http.MethodGet, e.srv.URL+"/api/stats", nil)
 			if err != nil {
 				errs[i] = err
 				return
@@ -352,7 +361,7 @@ func TestCardCache(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := http.Get(e.srv.URL + "/api/boxes/sevslaptop")
+			resp, err := fetch(t, http.MethodGet, e.srv.URL+"/api/boxes/sevslaptop", nil)
 			if err != nil {
 				errs[i] = err
 				return
@@ -466,7 +475,7 @@ func TestCardListCache(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := http.Get(e.srv.URL + "/api/boxes")
+			resp, err := fetch(t, http.MethodGet, e.srv.URL+"/api/boxes", nil)
 			if err != nil {
 				errs[i] = err
 				return

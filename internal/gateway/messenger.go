@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,7 @@ func isMessengerPath(r *http.Request) bool {
 // boxPage serves the messenger on a box host: the page and its files from Chat, /_/status and
 // /_/site. A name that is not an enrolled box gets the Proxy's "unknown box".
 func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Content-Security-Policy", boxPageCSP)
@@ -45,7 +47,7 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}
-	b, err := g.st.GetBox(name)
+	b, err := g.st.GetBox(sctx, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return

@@ -48,7 +48,7 @@ type Proxy struct {
 	PerDay      int    // requests per key per 24 hours
 
 	hub *Hub
-	st  *store.Store
+	st  *store.Store // takes each request's context without its cancellation, as Gateway.st does
 	now func() time.Time
 
 	mu   sync.Mutex
@@ -138,6 +138,7 @@ func (p *Proxy) allow(id string, now time.Time) bool {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Proxy.st)
 	start := p.now()
 	hd := w.Header()
 	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
@@ -170,7 +171,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}
-	b, err := p.st.GetBox(box)
+	b, err := p.st.GetBox(sctx, box)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
@@ -188,7 +189,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if chat {
-			p.ledger(box, key.ID, "", start, http.StatusServiceUnavailable, nil)
+			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil)
 		}
 		return
 	}
@@ -214,7 +215,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Header: map[string]string{"Content-Type": "application/json"}}
 
 	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, req, start)
-	p.ledger(box, key.ID, model, start, status, m)
+	p.ledger(sctx, box, key.ID, model, start, status, m)
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
 	}
@@ -241,7 +242,7 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
 // come from the engine's usage report and stay NULL without one.
-func (p *Proxy) ledger(box, keyID, model string, start time.Time, status int, m *meter) {
+func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter) {
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
 		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-")}
 	if m != nil {
@@ -251,17 +252,18 @@ func (p *Proxy) ledger(box, keyID, model string, start time.Time, status int, m 
 			u.TTFTMS = &ttft
 		}
 	}
-	if err := p.st.InsertUsage(u); err != nil {
+	if err := p.st.InsertUsage(ctx, u); err != nil {
 		log.Printf("box %s: ledger: %v", box, err)
 	}
 }
 
 func (p *Proxy) key(r *http.Request) (store.Key, error) {
+	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Proxy.st)
 	tok, ok := bearer(r)
 	if !ok {
 		return store.Key{}, sql.ErrNoRows
 	}
-	k, err := p.st.KeyByHash(hashSecret(tok))
+	k, err := p.st.KeyByHash(sctx, hashSecret(tok))
 	if err == nil && k.Disabled {
 		err = sql.ErrNoRows
 	}
