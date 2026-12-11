@@ -96,6 +96,9 @@ by a push on the next line or after `;` (join them with `&&`), a push after
 `git checkout -- <path>` for a file), and a hook-running command after
 `git apply`, `git am`, `git reset --hard <rev>`, `git sparse-checkout` or an
 `xargs` or `find` writer in the same input (run them in separate calls).
+Gates Task G7 adds a commit or push after `git rm` or `git mv` of a path that
+is not written out, such as `git rm "$f" && git commit`, since the path may
+name a hook (write the path out, or run them in separate calls).
 
 ### Parked classes
 
@@ -111,6 +114,12 @@ each, with its backstop.
 | curl to api.github.com with a token found outside gh | CI on main, the deploy gate's ci-status check |
 | Two agents switching branches in one worktree between the hook and the command | pre-push |
 | cherry-pick, revert and rebase replays skipping commit-msg by git's design | CI's full-history secrets scan |
+| Hooks changed by a checkout, switch, pull, merge, rebase or cherry-pick that brings other `.githooks` files, before a hook-running command | CI ci-status, the deploy gate |
+| `set -a` followed by `printf -v` or `read`, which export a variable without an assignment the guard reads | CI ci-status, the deploy gate |
+| A `cd` that fails before `;`, so the next commands run in the folder the guard left (`cd /tmp/nowhere; rm .githooks/pre-commit; git commit -m x`) | CI ci-status, the deploy gate |
+| `tar` or `unzip` writing into `.githooks` | CI ci-status, the deploy gate |
+| A negated branch setter (`! git checkout -b x && git push -u origin HEAD`), counted as if it succeeded | pre-push refuses refs/heads/main; CI |
+| `git switch -t origin/main`, recorded as the branch `origin/main` where git names it `main` | pre-push refuses refs/heads/main; CI |
 
 ## Consequences
 

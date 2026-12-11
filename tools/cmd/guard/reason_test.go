@@ -74,6 +74,13 @@ func TestReasonsNameTheAllowedForm(t *testing.T) {
 		`sh -c "echo $(date)"`:                              "`sh -c '...'`",
 		"git config core.hooksPath /dev/null":               "`git config core.hooksPath .githooks`",
 		"gh pr merge 5":                                     "gh pr view",
+		// "$@" and "${a[@]}" split inside double quotes too: the form is one variable.
+		`git commit -m "$@"`:      `"$msg"`,
+		`git commit -m "${m[@]}"`: `"$msg"`,
+		`git commit -m $msg`:      "the value in double quotes",
+		// An unquoted ? makes the endpoint a glob; in single quotes it is written out.
+		"gh api repos/o/r/issues?state=open":                                   "`gh api 'repos/o/r/issues?state=open'`",
+		"gh api https://api.github.com/repos/o/r/issues/5/comments?x=1 -f b=x": "'https://api.github.com/repos/o/r/issues/5/comments?x=1'",
 	} {
 		d := decide(cmd, "/fx/feat", corpusWorld().env())
 		if d == nil || !strings.Contains(d.reason, "Allowed form: ") || !strings.Contains(d.reason[strings.Index(d.reason, "Allowed form: "):], form) {

@@ -85,7 +85,7 @@ func (c *checker) gitConfigParam(f field, skip int) {
 	switch {
 	case keyListed(key, cfgKeys):
 		if f.dyn && f.split {
-			c.denyf("W3", "the value in double quotes", "the value of git -c %s can split into several words", key)
+			c.denyf("W3", splitForm(f), "the value of git -c %s can split into several words", key)
 		}
 	case keyListed(key, editorKeys):
 		if f.dyn {
@@ -258,7 +258,7 @@ func (c *checker) tierH(sub string, rest []field, g gitCall) {
 				continue
 			}
 			if f.dyn && f.split {
-				c.denyf("W3", "the value in double quotes", "the value %s can split into several words", f.show())
+				c.denyf("W3", splitForm(f), "the value %s can split into several words", f.show())
 			}
 			continue
 		}

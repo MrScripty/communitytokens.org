@@ -34,6 +34,18 @@ var parked = []struct {
 	{"replay skips commit-msg", "CI's full-history secrets scan", "git cherry-pick abc123"},
 	{"replay skips commit-msg", "CI's full-history secrets scan", "git revert --no-edit abc123"},
 	{"replay skips commit-msg", "CI's full-history secrets scan", "git rebase origin/main"},
+	// Added in gates Task G7, from the round-4 review.
+	{"hooks changed by a checkout, switch, pull, merge, rebase or cherry-pick", "CI ci-status, the deploy gate", "git switch feat/y && git push -u origin HEAD"},
+	{"hooks changed by a checkout, switch, pull, merge, rebase or cherry-pick", "CI ci-status, the deploy gate", "git pull && git push -u origin HEAD"},
+	{"hooks changed by a checkout, switch, pull, merge, rebase or cherry-pick", "CI ci-status, the deploy gate", "git merge origin/feat/y && git push -u origin HEAD"},
+	{"hooks changed by a checkout, switch, pull, merge, rebase or cherry-pick", "CI ci-status, the deploy gate", "git cherry-pick abc123 && git push -u origin HEAD"},
+	{"set -a with printf -v or read", "CI ci-status, the deploy gate", `set -a; printf -v GIT_CONFIG_COUNT %s 1; git push -u origin HEAD`},
+	{"set -a with printf -v or read", "CI ci-status, the deploy gate", `set -a; read -r GIT_CONFIG_COUNT <<< 1; git push -u origin HEAD`},
+	{"a failed cd before ;", "CI ci-status, the deploy gate", "cd /tmp/nowhere; rm .githooks/pre-commit; git commit -m x"},
+	{"tar or unzip into .githooks", "CI ci-status, the deploy gate", "tar -xf hooks.tar -C .githooks && git push -u origin HEAD"},
+	{"tar or unzip into .githooks", "CI ci-status, the deploy gate", "unzip -o hooks.zip -d .githooks && git push -u origin HEAD"},
+	{"negated setter", "pre-push refuses refs/heads/main; CI", "! git checkout -b x && git push -u origin HEAD"},
+	{"git switch -t origin/main records the literal name", "pre-push refuses refs/heads/main; CI", "git switch -t origin/main && git push -u origin HEAD"},
 }
 
 func TestParkedClassesStayAllowed(t *testing.T) {

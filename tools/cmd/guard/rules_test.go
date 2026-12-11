@@ -559,6 +559,9 @@ func TestRuleG4(t *testing.T) {
 		{"git rm --cached", mk(func(*fakeRepo) {}), "git rm --cached .githooks/pre-commit && git commit -m x", ""},
 		{"git -C rm", mk(func(*fakeRepo) {}), "cd /tmp && git -C /fx/feat rm .githooks/pre-commit && git -C /fx/feat commit -m x", "G4"},
 		{"git rm from a subdirectory", mk(func(*fakeRepo) {}), "cd docs && git rm ../.githooks/pre-push && git push -u origin HEAD", "G4"},
+		// Accepted denials (ADR 0007): a path not written out may name a hook.
+		{"git rm of a variable path", mk(func(*fakeRepo) {}), `git rm "$f" && git commit -m x`, "G4"},
+		{"git mv of a variable path", mk(func(*fakeRepo) {}), `git mv "$f" docs/ && git push -u origin HEAD`, "G4"},
 		{"git mv into the hooks", mk(func(*fakeRepo) {}), "git mv x.sh .githooks/pre-commit && git commit -m x", "G4"},
 		{"git checkout path from the index", mk(func(*fakeRepo) {}), "git checkout -- .githooks && git commit -m x", "G4"},
 		{"git checkout the top from the index", mk(func(*fakeRepo) {}), "git checkout -- . && git commit -m x", ""},

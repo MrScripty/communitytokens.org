@@ -317,6 +317,74 @@ func (c *checker) partText(p syntax.WordPart, first, quoted, fromStart bool) (st
 	}
 }
 
+// splitForm is the allowed form for a value that can split. Double quotes keep
+// one word together, except "$@" and "${a[@]}", which split inside them too:
+// for those the form is one variable.
+func splitForm(f field) string {
+	if quotedArray(f.word) {
+		return `a single variable in double quotes, as in "$msg", or the text written out`
+	}
+	return "the value in double quotes"
+}
+
+// quotedArray reports whether w holds "$@" or "${a[@]}" inside double quotes.
+func quotedArray(w *syntax.Word) bool {
+	if w == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(w, func(n syntax.Node) bool {
+		dq, ok := n.(*syntax.DblQuoted)
+		if !ok {
+			return !found
+		}
+		for _, p := range dq.Parts {
+			pe, ok := p.(*syntax.ParamExp)
+			if !ok {
+				continue
+			}
+			if pe.Param != nil && pe.Param.Value == "@" {
+				found = true
+			}
+			if idx, ok := pe.Index.(*syntax.Word); ok && len(idx.Parts) == 1 {
+				if lit, ok := idx.Parts[0].(*syntax.Lit); ok && lit.Value == "@" {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// globbedLiteral returns the text of a word written out but for an unquoted
+// glob character, such as an endpoint with ?query, and whether w is one. The
+// text in single quotes is the word written out.
+func globbedLiteral(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", false
+	}
+	var b strings.Builder
+	glob := false
+	for _, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit:
+			if globIndex(p.Value) >= 0 {
+				glob = true
+			}
+			b.WriteString(unescape(p.Value, false))
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "", false
+			}
+			b.WriteString(p.Value)
+		default:
+			return "", false
+		}
+	}
+	return b.String(), glob && !strings.Contains(b.String(), "'")
+}
+
 // globIndex finds the first unescaped glob character in an unquoted literal.
 func globIndex(s string) int {
 	for i := 0; i < len(s); i++ {

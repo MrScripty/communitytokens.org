@@ -108,7 +108,7 @@ func (c *checker) ghAPI(args []field) {
 					return
 				}
 				if a.split {
-					c.denyf("W3", "the value in double quotes", "the value %s can split into several words", a.show())
+					c.denyf("W3", splitForm(a), "the value %s can split into several words", a.show())
 					return
 				}
 				switch name {
@@ -152,7 +152,7 @@ func (c *checker) ghAPI(args []field) {
 			return
 		}
 		if value.dyn && value.split {
-			c.denyf("W3", "the value in double quotes", "the value %s can split into several words", value.show())
+			c.denyf("W3", splitForm(value), "the value %s can split into several words", value.show())
 			return
 		}
 		switch name {
@@ -278,7 +278,10 @@ func (c *checker) apiWrite(verb, path, host string) {
 // HEAD and no field or input. Write endpoints are never dynamic (W3), and a
 // word that splits could carry -X and fields of its own.
 func (c *checker) dynamicEndpoint(ep field, verb string, fields []field, inputs int) {
-	const allowed = "the endpoint written out, as in `gh api repos/{owner}/{repo}/pulls/5/comments -f body=...`"
+	allowed := "the endpoint written out, as in `gh api repos/{owner}/{repo}/pulls/5/comments -f body=...`"
+	if text, ok := globbedLiteral(ep.word); ok { // an unquoted ? or * in an endpoint otherwise written out
+		allowed = "the endpoint in single quotes, `gh api '" + text + "'`"
+	}
 	switch {
 	case ep.split:
 		c.denyf("H4", allowed, "the gh api endpoint %s is not written out and can split into several words, which gh would read as a method, fields or a second endpoint", ep.show())
