@@ -1,0 +1,37 @@
+#!/bin/bash
+# Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
+# against the live database. Changes apply at once; the gateway needs no restart. An invite prints
+# here once: only its hash is stored.
+#
+# Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
+#   deploy/admin.sh invite "Sev's laptop"
+#   deploy/admin.sh key-rate 40
+#
+# SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key
+# ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts.
+# bash 3.2 (macOS) or later.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+ELASTIC_IP=
+SSH_USER=
+while IFS='=' read -r key value; do
+	case ${key} in
+	ELASTIC_IP | SSH_USER) printf -v "${key}" '%s' "${value}" ;;
+	*) ;;
+	esac
+done <"${here}/aws/infra.env"
+if [[ -z "${ELASTIC_IP}" || -z "${SSH_USER}" ]]; then
+	echo "admin.sh: deploy/aws/infra.env lacks ELASTIC_IP or SSH_USER" >&2
+	exit 1
+fi
+
+line="sudo -u ct /opt/ct/ct-gateway admin"
+for a in "$@"; do
+	printf -v quoted '%q' "${a}"
+	line="${line} ${quoted}"
+done
+# shellcheck disable=SC2029 # line is quoted for the remote shell above
+exec ssh -i "${CT_SSH_KEY:-${HOME}/.ssh/id_rsa}" -o IdentitiesOnly=yes -o BatchMode=yes \
+	-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${here}/aws/known_hosts" -o ConnectTimeout=10 \
+	"${SSH_USER}@${ELASTIC_IP}" "${line}"

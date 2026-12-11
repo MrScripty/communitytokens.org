@@ -1,0 +1,41 @@
+# Caddy in front of the gateway on the server, installed by deploy/deploy.sh as /etc/caddy/Caddyfile.
+# Caddy holds the certificates; the gateway listens on 127.0.0.1 only.
+{
+	# Reload through a socket only the caddy user and root can open.
+	admin unix//run/caddy/admin.sock
+
+	# Let's Encrypt, with no account email: no personal data goes to the certificate authority.
+	cert_issuer acme
+
+	# A box host gets its certificate on its first visit, and only for a name the gateway's
+	# internal listener answers 200 for: the apex, www and enrolled boxes.
+	on_demand_tls {
+		ask http://127.0.0.1:8081/internal/tls-ask
+	}
+
+	# UDP 443 is closed at the firewall, so HTTP/3 is not offered.
+	servers {
+		protocols h1 h2
+	}
+}
+
+communitytokens.org {
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+}
+
+# Try it calls boxes from the page's origin, so the site has one address.
+www.communitytokens.org {
+	redir https://communitytokens.org{uri} permanent
+}
+
+# Box hosts, <box>.communitytokens.org.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+}

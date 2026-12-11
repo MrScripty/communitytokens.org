@@ -1,0 +1,6 @@
+# Host keys of the gateway (ct-gateway, 35.183.74.165), checked on 2026-12-10 against the SSH host key
+# fingerprints cloud-init printed to the instance console (aws ec2 get-console-output). deploy.sh
+# connects only to a host holding one of these keys.
+35.183.74.165 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBGioXKgO0sv3txRqINc2Y25BYkbd8kiOoHkbAiIxUgKcjrJseHIZ30AjVY3Hnz7Fpn7KSLOjRY1mvyuNRCZMzMA=
+35.183.74.165 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBLzP8uIE3wwxZd5GNsRlj1LXtNRJ84nIqpNt5lMPCvO
+35.183.74.165 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDGMjkQNLUHzFRCYycNR7XzOGnL7oKsomW8OcRah+tngeUCHA0PhI6jEJvS13faT79SmWuWgYticmMtKEz7SCzJXJJC6FZg57V1hayw4eG/6o5LyDYiM+Q1w4fQMJTYraE6+PYhXvMQ2nVDGFauLejt5xignn71LUXJB74pyIld6eO09Tg2leIpbWnahv0nEH0O61IGvjo4zVOm5HrrzSFarzKIRaOljgjFzTsCi3byax3rLrM06JmtIHWKTwap7w6TtJ8jkWhvVgQVBUbaKFW5zUTxxouxDZgHWLUAevEWwyCapNRGi4ZfYkv4Iu/3084KRaEbkksxv/pFg2miOMYETRu/R1ROXCW2+9Ybq/JVstQiLg264nT2GB+IXrQddb+EyZaOjShSQrs97iJYS/7qoAPk3OAF1Fa80wBmdfFn+Rf5OCTnqcvqqQMH2FUVk6z6f4ZBAh44ATbpXtAGrkL0Sckwvx4lzDYadYFg3RoyAqlm5Bq19xggJfN4TR0mM+M=

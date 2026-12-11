@@ -1,0 +1,147 @@
+#!/bin/bash
+# Tests scripts/build.sh: every artefact for its platform, a SHA256SUMS that verifies, the version
+# and commit stamped into both binaries, other files in the output folder left alone, and the same
+# bytes from two builds in different folders.
+#
+# Usage: scripts/test/test_build.sh
+#   CT_TEST_CLEAN_CACHE=1 makes the second build use an empty Go build cache, so every package is
+#   compiled again (slower; proves the bytes do not depend on the cache).
+# bash 3.2 (macOS) or later.
+set -euo pipefail
+export LC_ALL=C
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/ct-build-test.XXXXXX")
+cleanup() {
+	chmod -R u+w "${work}" 2>/dev/null || true
+	rm -rf "${work}"
+}
+trap cleanup EXIT
+
+passed=0
+failed=0
+pass() {
+	printf 'ok    %s\n' "$1"
+	passed=$((passed + 1))
+}
+fail() {
+	printf 'FAIL  %s\n' "$1"
+	failed=$((failed + 1))
+}
+expect() { # expect NAME COMMAND...: pass when COMMAND succeeds
+	local name=$1
+	shift
+	if "$@"; then pass "${name}"; else fail "${name}"; fi
+}
+
+sha=$(git -C "${root}" rev-parse --short=7 HEAD)
+changes=$(git -C "${root}" status --porcelain)
+revision=${sha}
+if [[ -n "${changes}" ]]; then revision=${sha}-dirty; fi
+version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' "${root}/internal/agent/agent.go")
+printf 'expecting version %s, revision %s\n' "${version}" "${revision}"
+
+agents="ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64"
+want_files="SHA256SUMS ${agents} ct-gateway-linux-arm64 install.sh"
+
+build() { # build OUT LOG [ENV...]: run scripts/build.sh OUT with ENV, its output in LOG
+	local out=$1 logfile=$2
+	shift 2
+	if env "$@" "${root}/scripts/build.sh" "${out}" >"${logfile}" 2>&1; then
+		pass "build into ${out##*/}"
+	else
+		fail "build into ${out##*/}"
+		cat "${logfile}"
+		exit 1
+	fi
+}
+
+# A first build into a folder that already holds other files and a stale artefact.
+a=${work}/a
+mkdir -p "${a}/screenshots"
+printf 'keep\n' >"${a}/screenshots/page.png"
+printf 'stale\n' >"${a}/ct-agent-windows-amd64"
+build "${a}" "${work}/a.log" CT_UNUSED=1
+
+listing=
+shopt -s nullglob dotglob
+for f in "${a}"/*; do
+	if [[ "${f##*/}" != screenshots ]]; then listing="${listing}${f##*/} "; fi
+done
+shopt -u nullglob dotglob
+expect "artefacts are exactly: ${want_files}" test "${listing}" = "${want_files} "
+expect "other files in the output folder stay" test -f "${a}/screenshots/page.png"
+expect "a stale artefact is removed" test ! -e "${a}/ct-agent-windows-amd64"
+
+filetype() { # filetype FILE PATTERN: file(1) describes FILE with PATTERN (a grep -E pattern)
+	local desc
+	desc=$(file -b "$1")
+	if grep -Eq "$2" <<<"${desc}"; then return 0; fi
+	printf '      %s: %s\n' "${1##*/}" "${desc}"
+	return 1
+}
+expect "gateway is a static linux/arm64 ELF" filetype "${a}/ct-gateway-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+expect "linux/arm64 agent is a static ELF" filetype "${a}/ct-agent-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+expect "linux/amd64 agent is a static ELF" filetype "${a}/ct-agent-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
+expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit executable arm64'
+expect "darwin/amd64 agent is Mach-O x86_64" filetype "${a}/ct-agent-darwin-amd64" '^Mach-O 64-bit executable x86_64'
+expect "install.sh is deploy/install.sh" cmp -s "${a}/install.sh" "${root}/deploy/install.sh"
+
+sums_verify() { (cd "$1" && shasum -a 256 -c SHA256SUMS >/dev/null); }
+expect "SHA256SUMS verifies" sums_verify "${a}"
+summed=$(awk '{print $2}' "${a}/SHA256SUMS" | tr '\n' ' ')
+expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ct-gateway-linux-arm64 install.sh "
+
+# With -trimpath, go version -m leaves -ldflags out, so the stamped strings are looked for in the
+# binary itself; the native agent's `version` and the deploy's `ct-gateway version` read them back.
+stamped() { # stamped BINARY STRING...: each STRING is in BINARY, built with -trimpath and no CGO
+	local bin=$1 info s
+	shift
+	info=$(go version -m "${bin}")
+	for s in "build	-trimpath=true" "build	CGO_ENABLED=0"; do
+		if ! grep -Fq -- "${s}" <<<"${info}"; then
+			printf '      go version -m lacks %s\n' "${s}"
+			return 1
+		fi
+	done
+	for s in "$@"; do
+		if ! LC_ALL=C grep -aFq -- "${s}" "${bin}"; then
+			printf '      missing %s\n' "${s}"
+			return 1
+		fi
+	done
+}
+expect "gateway carries the version and revision" stamped "${a}/ct-gateway-linux-arm64" "${version}" "${revision}"
+for f in ${agents}; do
+	expect "${f} carries the version and revision" stamped "${a}/${f}" "${version}" "${revision}"
+done
+
+host_os=$(uname -s | tr '[:upper:]' '[:lower:]')
+host_arch=$(uname -m)
+case ${host_arch} in
+aarch64) host_arch=arm64 ;;
+x86_64) host_arch=amd64 ;;
+*) ;;
+esac
+native=${a}/ct-agent-${host_os}-${host_arch}
+if [[ -x "${native}" ]]; then
+	said=$("${native}" version)
+	expect "the native agent says: ct-agent ${version} (${revision})" test "${said}" = "ct-agent ${version} (${revision})"
+fi
+if [[ "${host_os}" = darwin ]] && command -v codesign >/dev/null; then
+	expect "darwin/arm64 agent carries a valid ad-hoc signature" codesign -v "${a}/ct-agent-darwin-arm64"
+fi
+
+# A second build into another folder: the same bytes.
+b=${work}/b
+if [[ "${CT_TEST_CLEAN_CACHE:-}" = 1 ]]; then
+	build "${b}" "${work}/b.log" "GOCACHE=${work}/gocache"
+else
+	build "${b}" "${work}/b.log" CT_UNUSED=1
+fi
+expect "a second build gives the same SHA256SUMS" cmp -s "${a}/SHA256SUMS" "${b}/SHA256SUMS"
+leftover=$(find "${a}" "${b}" -name '.build.*')
+expect "no staging folder is left behind" test -z "${leftover}"
+
+printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
+[[ "${failed}" -eq 0 ]]

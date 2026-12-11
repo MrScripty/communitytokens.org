@@ -56,7 +56,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage)
 		return 0
 	case "version", "--version":
-		fmt.Fprintln(stdout, "ct-agent", agent.Version)
+		fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
 	case "enroll", "run", "status":
 	default:

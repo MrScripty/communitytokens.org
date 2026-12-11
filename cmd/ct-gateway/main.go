@@ -28,7 +28,14 @@ const (
 const usage = `usage:
   ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
-  ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)`
+  ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
+  ct-gateway version`
+
+// version (the agent version it ships with) and revision (the commit) are stamped by
+// scripts/build.sh with -ldflags "-X main.version=... -X main.revision=...".
+var version, revision = "dev", "dev"
+
+func versionLine() string { return fmt.Sprintf("ct-gateway %s (%s)", version, revision) }
 
 func main() {
 	if len(os.Args) < 2 {
@@ -41,6 +48,9 @@ func main() {
 		err = serve(os.Args[2:])
 	case "admin":
 		err = admin(os.Args[2:])
+	case "version", "--version":
+		fmt.Println(versionLine())
+		return
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -131,7 +141,7 @@ func serve(args []string) error {
 	errc := make(chan error, 2)
 	go func() { errc <- pub.Serve(pubLn) }()
 	go func() { errc <- internal.Serve(intLn) }()
-	log.Printf("serving %s on %s, internal on %s", c.origin, pubLn.Addr(), intLn.Addr())
+	log.Printf("%s serving %s on %s, internal on %s", versionLine(), c.origin, pubLn.Addr(), intLn.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()

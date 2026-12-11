@@ -37,9 +37,13 @@ import (
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
-// Version is the agent version on the card. Release builds may set it with
-// -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=...".
-var Version = "0.1.0"
+// Version is the agent version on the card, and Revision the commit it was built from.
+// scripts/build.sh stamps both with
+// -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
+var (
+	Version  = "0.1.0"
+	Revision = "dev"
+)
 
 // DefaultServer is the gateway an agent enrolls with unless told otherwise.
 const DefaultServer = "https://communitytokens.org"

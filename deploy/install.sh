@@ -1,0 +1,122 @@
+#!/bin/sh
+# Installs ct-agent for this user, enrolls this computer with the code from the page, and starts
+# serving. The page at https://communitytokens.org gives the command:
+#
+#   curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE
+#
+# It downloads ct-agent for this system and SHA256SUMS into ~/.communitytokens/bin, checks the
+# agent against SHA256SUMS, then runs `ct-agent enroll CODE` and `ct-agent run`. It needs no
+# administrator rights and writes only inside ~/.communitytokens. To serve again later, run
+# ~/.communitytokens/bin/ct-agent run.
+#
+# CT_SERVER changes the server for local tests: https://HOST[:PORT], or http://127.0.0.1:PORT.
+#
+# Everything happens in main, called on the last line, so a download cut short runs nothing.
+
+set -eu
+
+fail() {
+	printf 'install.sh: %s\n' "$1" >&2
+	exit 1
+}
+
+main() {
+	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from https://communitytokens.org: it ends with the code."
+	fi
+	code=$1
+	case ${code} in
+	-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from https://communitytokens.org again." ;;
+	*) ;;
+	esac
+
+	server=${CT_SERVER:-https://communitytokens.org}
+	server=${server%/}
+	case ${server} in
+	https://*)
+		proto='=https'
+		hostport=${server#https://}
+		;;
+	http://127.0.0.1:*)
+		proto='=http'
+		hostport=${server#http://}
+		case ${hostport#127.0.0.1:} in
+		'' | *[!0-9]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
+		*) ;;
+		esac
+		;;
+	*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
+	esac
+	case ${hostport} in
+	'' | *[!A-Za-z0-9.:-]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
+	*) ;;
+	esac
+
+	system=$(uname -s)
+	machine=$(uname -m)
+	case ${system} in
+	Darwin) os=darwin ;;
+	Linux) os=linux ;;
+	*) fail "ct-agent runs on macOS and Linux; this system reports ${system}." ;;
+	esac
+	case ${machine} in
+	arm64 | aarch64) arch=arm64 ;;
+	x86_64 | amd64) arch=amd64 ;;
+	*) fail "ct-agent runs on arm64 and x86_64 processors; this one reports ${machine}." ;;
+	esac
+	if [ "${os}" = darwin ] && [ "${arch}" = amd64 ]; then
+		# A shell running under Rosetta on Apple silicon reports x86_64: install the native agent.
+		translated=$(sysctl -n sysctl.proc_translated 2>/dev/null || true)
+		if [ "${translated}" = 1 ]; then arch=arm64; fi
+	fi
+	file=ct-agent-${os}-${arch}
+
+	if [ -z "${HOME:-}" ]; then fail "HOME is not set, so there is no folder to install into."; fi
+	umask 077
+	dir=${HOME}/.communitytokens/bin
+	mkdir -p "${dir}"
+	tmp=$(mktemp -d "${dir}/.download.XXXXXX")
+	trap 'rm -rf "${tmp}"' EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+
+	if [ -t 2 ]; then progress=--progress-bar; else progress=--silent; fi
+	printf 'Downloading %s from %s\n' "${file}" "${server}"
+	curl --fail --silent --show-error --proto "${proto}" --tlsv1.2 --retry 2 \
+		--output "${tmp}/SHA256SUMS" "${server}/dl/SHA256SUMS"
+	curl --fail "${progress}" --show-error --proto "${proto}" --tlsv1.2 --retry 2 \
+		--output "${tmp}/${file}" "${server}/dl/${file}"
+
+	want=$(awk -v f="${file}" '$2 == f || $2 == "*" f { print $1 }' "${tmp}/SHA256SUMS")
+	case ${want} in
+	*[!0-9a-f]* | '') fail "SHA256SUMS lists no checksum for ${file}, so nothing was installed." ;;
+	*) ;;
+	esac
+	if [ "${#want}" -ne 64 ]; then fail "SHA256SUMS lists no checksum for ${file}, so nothing was installed."; fi
+	if command -v sha256sum >/dev/null 2>&1; then
+		got=$(sha256sum <"${tmp}/${file}")
+	elif command -v shasum >/dev/null 2>&1; then
+		got=$(shasum -a 256 <"${tmp}/${file}")
+	else
+		fail "found neither sha256sum nor shasum to check the download, so nothing was installed."
+	fi
+	got=${got%% *}
+	if [ "${got}" != "${want}" ]; then
+		fail "the downloaded ${file} does not match its checksum in SHA256SUMS, so nothing was installed or run."
+	fi
+
+	chmod 0755 "${tmp}/${file}"
+	mv -f "${tmp}/${file}" "${dir}/ct-agent"
+	mv -f "${tmp}/SHA256SUMS" "${dir}/SHA256SUMS"
+	rm -rf "${tmp}"
+	trap - EXIT INT TERM
+	printf 'Installed ct-agent in ~/.communitytokens/bin, checked against SHA256SUMS.\n\n'
+
+	# The agent reads answers from the terminal itself; its standard input stays off the pipe
+	# this script arrived on.
+	"${dir}/ct-agent" enroll "${code}" --server "${server}" </dev/null
+	printf '\nTo serve again later, run: ~/.communitytokens/bin/ct-agent run\n\n'
+	exec "${dir}/ct-agent" run </dev/null
+}
+
+main "$@"

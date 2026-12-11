@@ -100,3 +100,16 @@ func TestServeFlags(t *testing.T) {
 		}
 	}
 }
+
+// TestVersionLine: an unstamped build says dev; scripts/build.sh stamps the agent's version and
+// the commit with -ldflags -X main.version=... -X main.revision=....
+func TestVersionLine(t *testing.T) {
+	if got := versionLine(); got != "ct-gateway dev (dev)" {
+		t.Errorf("versionLine() = %q", got)
+	}
+	version, revision = "0.1.0", "1d2cb0d"
+	t.Cleanup(func() { version, revision = "dev", "dev" })
+	if got := versionLine(); got != "ct-gateway 0.1.0 (1d2cb0d)" {
+		t.Errorf("stamped versionLine() = %q", got)
+	}
+}
