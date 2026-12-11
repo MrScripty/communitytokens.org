@@ -1,11 +1,12 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
-# against the live database. Changes apply at once; the gateway needs no restart. An invite prints
-# here once: only its hash is stored.
+# against the live database. Changes apply at once, the answer cap within 2 seconds; the gateway
+# needs no restart. An invite prints here once: only its hash is stored.
 #
 # Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   deploy/admin.sh invite "Sev's laptop"
 #   deploy/admin.sh key-rate 40
+#   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 8192; 1024 until set)
 #
 # SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key
 # ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent

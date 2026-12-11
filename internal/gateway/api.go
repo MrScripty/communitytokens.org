@@ -43,6 +43,7 @@ const (
 
 	settingKeysPaused = "keys_paused" // "1" while admin pause-keys is on
 	settingKeyRate    = "key_rate"    // keys per address per hour, set by admin key-rate
+	settingMaxTokens  = "max_tokens"  // the answer cap, set by admin max-tokens (Proxy.maxTokens)
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
@@ -838,9 +839,21 @@ func checkDonateURL(link string) error {
 	return nil
 }
 
-// siteInfo gives the page the operator's settings: the donate link, "" when unset.
+// siteInfo gives the page the operator's settings: the donate link, "" when unset, and the answer
+// cap, which the messenger names when an answer stops at it.
 func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"donate_url": g.donateURL})
+	n, err := g.proxy.maxTokens(context.WithoutCancel(r.Context())) // store calls run to the end (Gateway.st)
+	if err != nil {
+		internalError(w, "max_tokens setting", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, siteView{DonateURL: g.donateURL, MaxTokens: n})
+}
+
+// siteView is /api/site, and /_/site on a box host.
+type siteView struct {
+	DonateURL string `json:"donate_url"`
+	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 1024 until it is set
 }
 
 // vancouverTZif is America/Vancouver from IANA tzdata 2026f (copied from a system zoneinfo

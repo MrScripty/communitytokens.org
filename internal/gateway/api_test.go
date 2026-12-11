@@ -854,10 +854,39 @@ func TestAdminOutputFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "broken pipe") || !strings.Contains(err.Error(), "make another") {
 		t.Errorf("invite with a failing writer: %v", err)
 	}
-	for _, args := range [][]string{{"pause-keys", "on"}, {"key-rate", "3"}} {
+	for _, args := range [][]string{{"pause-keys", "on"}, {"key-rate", "3"}, {"max-tokens", "2048"}} {
 		if err := Admin(t.Context(), st, args, failingWriter{}); err == nil || !strings.Contains(err.Error(), "broken pipe") {
 			t.Errorf("admin %v with a failing writer: %v", args, err)
 		}
+	}
+}
+
+// TestAdminMaxTokens: admin max-tokens N stores the answer cap, a whole number from 1 to 8192, and
+// prints "N tokens per answer"; anything else is refused with a message that names the range and
+// leaves the setting as it was. The usage lists the command.
+func TestAdminMaxTokens(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	if line := "\n  max-tokens N         cap each answer at N tokens, 1 to 8192 (default 1024)\n"; !strings.Contains(AdminUsage, line) {
+		t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)
+	}
+	for n, want := range map[string]string{"1": "1 token per answer\n", "8192": "8192 tokens per answer\n", "1024": "1024 tokens per answer\n"} {
+		if out := e.mustAdmin("max-tokens", n); out != want {
+			t.Errorf("max-tokens %s printed %q, want %q", n, out, want)
+		}
+		if v, _ := e.st.Setting(t.Context(), "max_tokens"); v != n {
+			t.Errorf("max-tokens %s stored %q", n, v)
+		}
+	}
+	e.mustAdmin("max-tokens", "2048")
+	for _, bad := range [][]string{{"0"}, {"8193"}, {"-1"}, {"1.5"}, {"2k"}, {"1e3"}, {"lots"}, {""}, {}, {"10", "20"},
+		{"99999999999999999999"}} {
+		out, err := e.admin(append([]string{"max-tokens"}, bad...)...)
+		if err == nil || !strings.Contains(err.Error(), "1 to 8192") || out != "" {
+			t.Errorf("max-tokens %q: %v, printed %q; want a refusal naming 1 to 8192", bad, err, out)
+		}
+	}
+	if v, _ := e.st.Setting(t.Context(), "max_tokens"); v != "2048" {
+		t.Errorf("a refused max-tokens changed the setting to %q", v)
 	}
 }
 

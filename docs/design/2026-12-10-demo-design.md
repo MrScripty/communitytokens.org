@@ -128,7 +128,7 @@ Three builders read this design on 2026-12-10 (workflow wf_bd6a4400-8f7). These 
 - **The producer's machine is protected:**
   - Two requests run on a box at once. Up to 20 more wait, for 90 seconds at most, and the page shows the queue length; after that the caller gets 429 "box busy". The audience at the meetup can try it, so a second producer's box (by invite) would halve the wait.
   - The producer's own key goes ahead of the queue.
-  - `max_tokens` is capped at 1,024 per request.
+  - `max_tokens` is capped at 1,024 per request. Since 11 December the cap is an admin setting (`ct-gateway admin max-tokens N`, 1 to 8,192), with 1,024 as the default.
   - Each address can get 5 keys an hour, and Sev's admin page can pause key issuance. The gateway keeps the address a key came from for that hour, then blanks it: each key issued, and each start, blanks the older ones.
 - **Enrollment has two clicks:**
   - The code lives 10 minutes.

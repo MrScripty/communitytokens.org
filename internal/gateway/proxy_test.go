@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +18,10 @@ import (
 
 func TestShapeRequest(t *testing.T) {
 	shared := []proto.Model{{Name: "m1"}, {Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}}
-	shape := func(t *testing.T, body string) map[string]any {
+	// shapeCap shapes body under an answer cap of maxTokens; shape under the default cap.
+	shapeCap := func(t *testing.T, body string, maxTokens int) map[string]any {
 		t.Helper()
-		out, model, err := ShapeRequest([]byte(body), shared)
+		out, model, err := ShapeRequest([]byte(body), shared, maxTokens)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,6 +34,54 @@ func TestShapeRequest(t *testing.T) {
 		}
 		return m
 	}
+	shape := func(t *testing.T, body string) map[string]any {
+		t.Helper()
+		return shapeCap(t, body, DefaultMaxTokens)
+	}
+	t.Run("default cap is 1024", func(t *testing.T) {
+		if DefaultMaxTokens != 1024 {
+			t.Fatalf("DefaultMaxTokens %d, want the demo spec's 1024", DefaultMaxTokens)
+		}
+	})
+	t.Run("a cap the admin set", func(t *testing.T) {
+		// The cap is admin max-tokens' setting: max_tokens and max_completion_tokens are held to it,
+		// a request with no limit gets it, and num_predict stays only from 1 to it.
+		for _, tc := range []struct {
+			cap  int
+			body string
+			key  string
+			want any // nil: removed
+		}{
+			{2048, `{"model":"m1","max_tokens":5000}`, "max_tokens", 2048.0},
+			{2048, `{"model":"m1"}`, "max_tokens", 2048.0},
+			{2048, `{"model":"m1","max_tokens":1500}`, "max_tokens", 1500.0},
+			{2048, `{"model":"m1","max_tokens":2048}`, "max_tokens", 2048.0},
+			{2048, `{"model":"m1","max_completion_tokens":9000}`, "max_completion_tokens", 2048.0},
+			{2048, `{"model":"m1","max_completion_tokens":1500}`, "max_completion_tokens", 1500.0},
+			{2048, `{"model":"m1","num_predict":2048}`, "num_predict", 2048.0},
+			{2048, `{"model":"m1","num_predict":2049}`, "num_predict", nil},
+			{100, `{"model":"m1","max_tokens":1024}`, "max_tokens", 100.0},
+			{100, `{"model":"m1"}`, "max_tokens", 100.0},
+			{100, `{"model":"m1","num_predict":500}`, "num_predict", nil},
+			{100, `{"model":"m1","num_predict":100}`, "num_predict", 100.0},
+			{8192, `{"model":"m1","max_tokens":8192}`, "max_tokens", 8192.0},
+			{8192, `{"model":"m1","max_tokens":9000}`, "max_tokens", 8192.0},
+			{8192, `{"model":"m1"}`, "max_tokens", 8192.0},
+			{1, `{"model":"m1","max_tokens":5}`, "max_tokens", 1.0},
+		} {
+			if got := shapeCap(t, tc.body, tc.cap)[tc.key]; got != tc.want {
+				t.Errorf("cap %d, %s: %s is %v, want %v", tc.cap, tc.body, tc.key, got, tc.want)
+			}
+		}
+		m := shapeCap(t, `{"model":"m1","options":{"num_predict":3000,"temperature":0.1}}`, 2048)
+		if opts, _ := m["options"].(map[string]any); opts["num_predict"] != nil || opts["temperature"] != 0.1 {
+			t.Errorf("cap 2048: options %v", m["options"])
+		}
+		m = shapeCap(t, `{"model":"m1","options":{"num_predict":2000}}`, 2048)
+		if opts, _ := m["options"].(map[string]any); opts["num_predict"] != 2000.0 {
+			t.Errorf("cap 2048: options %v", m["options"])
+		}
+	})
 	t.Run("max_tokens capped", func(t *testing.T) {
 		if m := shape(t, `{"model":"m1","max_tokens":5000,"messages":[]}`); m["max_tokens"] != 1024.0 {
 			t.Fatalf("%v", m["max_tokens"])
@@ -95,15 +145,15 @@ func TestShapeRequest(t *testing.T) {
 		}
 	})
 	t.Run("unshared model", func(t *testing.T) {
-		if _, _, err := ShapeRequest([]byte(`{"model":"llama3:70b"}`), shared); err == nil {
+		if _, _, err := ShapeRequest([]byte(`{"model":"llama3:70b"}`), shared, DefaultMaxTokens); err == nil {
 			t.Fatal("no error")
 		}
-		if _, _, err := ShapeRequest([]byte(`{"messages":[]}`), shared); err == nil {
+		if _, _, err := ShapeRequest([]byte(`{"messages":[]}`), shared, DefaultMaxTokens); err == nil {
 			t.Fatal("no error for a missing model")
 		}
 	})
 	t.Run("not JSON", func(t *testing.T) {
-		if _, _, err := ShapeRequest([]byte(`{"model":`), shared); err == nil {
+		if _, _, err := ShapeRequest([]byte(`{"model":`), shared, DefaultMaxTokens); err == nil {
 			t.Fatal("no error")
 		}
 	})
@@ -118,7 +168,7 @@ func TestShapeRequest(t *testing.T) {
 			`{"model":"m1","model":"m1"}`,
 			"{\"mod\\u0065l\":\"llama3:70b\",\"model\":\"m1\"}",
 		} {
-			_, _, err := ShapeRequest([]byte(body), shared)
+			_, _, err := ShapeRequest([]byte(body), shared, DefaultMaxTokens)
 			if err == nil || err.Error() != `request must name the model once, as "model"` {
 				t.Errorf("%s: %v", body, err)
 			}
@@ -126,7 +176,7 @@ func TestShapeRequest(t *testing.T) {
 	})
 	t.Run("over 1 MB", func(t *testing.T) {
 		big := `{"model":"m1","messages":[{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}]}`
-		if _, _, err := ShapeRequest([]byte(big), shared); !errors.Is(err, ErrTooLarge) {
+		if _, _, err := ShapeRequest([]byte(big), shared, DefaultMaxTokens); !errors.Is(err, ErrTooLarge) {
 			t.Fatalf("err %v", err)
 		}
 	})
@@ -167,7 +217,7 @@ func TestShapeRequest(t *testing.T) {
 			`{"model":"m1","Num_Predict":5000}`:                              `key "Num_Predict" must be spelled "num_predict"`,
 			`{"model":"m1","OPTIONS":{"num_predict":5000}}`:                  `key "OPTIONS" must be spelled "options"`,
 		} {
-			if _, _, err := ShapeRequest([]byte(body), shared); err == nil || err.Error() != want {
+			if _, _, err := ShapeRequest([]byte(body), shared, DefaultMaxTokens); err == nil || err.Error() != want {
 				t.Errorf("%s: %v, want %s", body, err, want)
 			}
 		}
@@ -678,5 +728,92 @@ func TestModelsFromCard(t *testing.T) {
 	pause(t.Context(), 50*time.Millisecond)
 	if rows, _ := e.st.ListUsage(t.Context(), box); len(rows) != 2 {
 		t.Fatalf("model list wrote a ledger row: %+v", rows)
+	}
+}
+
+// TestMaxTokensSetting: admin max-tokens changes the answer cap the serving gateway applies, with
+// no restart. The gateway reads the setting at most once in 2 seconds, so a chat completion adds no
+// database read of its own, and a change applies to the calls and the pages within those 2 seconds.
+// A value outside 1 to 8192 in the database counts as unset: the default, 1024.
+func TestMaxTokensSetting(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, func(g *Gateway) {
+		g.Chat = chat404
+		g.proxy.PerMinute = 1000 // every call here falls in one minute of the fake clock
+	})
+	card := testCard("sevs-mbp")
+	en := e.enroll("sevslaptop", card, "")
+	e.addKey("key_consumer", "ctk_consumer", "", false)
+	a := e.connectCard("sevslaptop", en.token, true, &card)
+
+	// sent is the max_tokens the agent gets for a call that asks for ask tokens (0: no limit).
+	sent := func(ask int) any {
+		t.Helper()
+		req := map[string]any{"model": "qwen4:35b-a3b", "messages": []map[string]string{{"role": "user", "content": "hi"}}}
+		if ask > 0 {
+			req["max_tokens"] = ask
+		}
+		b, _ := json.Marshal(req)
+		ch := e.postAsync("sevslaptop", "ctk_consumer", string(b))
+		f := a.nextReq()
+		a.answer(f.ID, "ok")
+		if r := recv(t, ch); r.status != 200 {
+			t.Fatalf("call: %d %s", r.status, r.body)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(f.Body, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got["max_tokens"]
+	}
+	// pages is max_tokens as /_/status on the box host and /api/site on the apex give it.
+	pages := func() (status, site any) {
+		t.Helper()
+		var v [2]map[string]any
+		for i, hp := range [][2]string{{"sevslaptop.communitytokens.org", "/_/status"}, {"communitytokens.org", "/api/site"}} {
+			r := httptest.NewRequestWithContext(t.Context(), "GET", hp[1], nil)
+			r.Host = hp[0]
+			e.serve(r).want(t, 200).decode(t, &v[i])
+		}
+		return v[0]["max_tokens"], v[1]["max_tokens"]
+	}
+	check := func(when string, capped float64) {
+		t.Helper()
+		for _, tc := range []struct {
+			ask  int
+			want float64
+		}{{0, capped}, {9000, capped}, {int(capped), capped}, {50, min(50, capped)}} {
+			if got := sent(tc.ask); got != tc.want {
+				t.Errorf("%s: a call asking for %d tokens went out with max_tokens %v, want %v", when, tc.ask, got, tc.want)
+			}
+		}
+		if status, site := pages(); status != capped || site != capped {
+			t.Errorf("%s: /_/status max_tokens %v, /api/site max_tokens %v, want %v", when, status, site, capped)
+		}
+	}
+
+	check("before any admin max-tokens", 1024)
+	if out := e.mustAdmin("max-tokens", "2048"); out != "2048 tokens per answer\n" {
+		t.Errorf("admin output %q", out)
+	}
+	check("at the moment of the change, read less than 2 s ago", 1024)
+	fc.Advance(2 * time.Second)
+	check("2 s after the change", 2048)
+
+	e.mustAdmin("max-tokens", "100")
+	fc.Advance(2 * time.Second)
+	check("2 s after max-tokens 100", 100)
+
+	for _, bad := range []string{"9000", "0", "lots", ""} {
+		if err := e.st.SetSetting(t.Context(), "max_tokens", bad); err != nil {
+			t.Fatal(err)
+		}
+		fc.Advance(2 * time.Second)
+		if got := sent(0); got != 1024.0 {
+			t.Errorf("setting %q: max_tokens %v, want the default 1024", bad, got)
+		}
+		if status, site := pages(); status != 1024.0 || site != 1024.0 {
+			t.Errorf("setting %q: /_/status %v, /api/site %v, want the default 1024", bad, status, site)
+		}
 	}
 }

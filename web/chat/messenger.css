@@ -417,6 +417,18 @@ label,
   font-weight: 700;
 }
 
+/* The line under an answer that stopped at the token limit, with its Continue button, and the
+   warning under an answer once a conversation nears the model's context. */
+.cutoff,
+.near {
+  margin: -0.25rem 0 0.7rem;
+  color: var(--ink);
+}
+
+.cutoff .btn {
+  margin-left: 0.4rem;
+}
+
 /* An answer's Markdown: paragraphs, headings as bold lines, lists and code. The first paragraph
    runs on from the speaker's name; a code block keeps its lines and scrolls sideways. */
 .text > p,

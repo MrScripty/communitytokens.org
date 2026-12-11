@@ -13,6 +13,7 @@ package browser
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -160,19 +161,31 @@ type chatEngine struct {
 	mu     sync.Mutex
 	reqs   []*chatEngineReq
 	canned map[string]chatCanned
+	numCtx int // the model's num_ctx in /api/show, which the card reports as served; none when 0
 }
 
 type chatCanned struct {
 	chunks  []string
 	stepped bool
+	// finish is the finish_reason of a last chunk after the content, none when "". prompt and
+	// completion are the usage report's counts, 21 and the number of chunks when 0; noUsage sends
+	// no usage report.
+	finish             string
+	prompt, completion int
+	noUsage            bool
 }
 
 // answer makes the engine answer msg with these chunks, one content delta each; when stepped, each
 // chunk after the first waits for the test to send on e.step.
 func (e *chatEngine) answer(msg string, stepped bool, chunks ...string) {
+	e.answerWith(msg, chatCanned{chunks: chunks, stepped: stepped})
+}
+
+// answerWith makes the engine answer msg as c says.
+func (e *chatEngine) answerWith(msg string, c chatCanned) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.canned[msg] = chatCanned{chunks: chunks, stepped: stepped}
+	e.canned[msg] = c
 }
 
 type chatEngineReq struct {
@@ -208,7 +221,14 @@ func startChatEngine(t *testing.T) *chatEngine {
 		_, _ = io.WriteString(w, `{"models":[{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}}]}`)
 	})
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]}`)
+		e.mu.Lock()
+		numCtx := e.numCtx
+		e.mu.Unlock()
+		params := ""
+		if numCtx > 0 { // the model's own num_ctx: the card shows it as the served context
+			params = fmt.Sprintf(`,"parameters":"num_ctx %d"`, numCtx)
+		}
+		_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]`+params+`}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		req := &chatEngineReq{auth: r.Header.Get("Authorization")}
@@ -256,7 +276,15 @@ func startChatEngine(t *testing.T) *chatEngine {
 				}
 				delta("content", chunk)
 			}
-			_, _ = fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":%d}}\n\n", len(canned.chunks))
+			if canned.finish != "" {
+				b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{},
+					"finish_reason": canned.finish}}})
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			}
+			if !canned.noUsage {
+				prompt, completion := cmp.Or(canned.prompt, 21), cmp.Or(canned.completion, len(canned.chunks))
+				_, _ = fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}\n\n", prompt, completion)
+			}
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}

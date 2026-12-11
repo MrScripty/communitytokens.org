@@ -185,6 +185,7 @@ type boxStatusJSON struct {
 	Slots       int    `json:"slots"`
 	InFlight    int    `json:"in_flight"`
 	Queue       int    `json:"queue"`
+	MaxTokens   int    `json:"max_tokens"`
 	Models      []struct {
 		Name          string `json:"name"`
 		Parameters    string `json:"parameters"`
@@ -195,7 +196,8 @@ type boxStatusJSON struct {
 }
 
 // TestBoxStatus: /_/status on a box host gives the card's status, slots, requests in flight,
-// queue and models, the same figures /api/boxes/{name} gives, and nothing private.
+// queue and models, the same figures /api/boxes/{name} gives, the answer cap (admin max-tokens),
+// and nothing private.
 func TestBoxStatus(t *testing.T) {
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	card := testCard("sevs-mbp")
@@ -235,7 +237,7 @@ func TestBoxStatus(t *testing.T) {
 	got.want(t, 200)
 	if v.Status != "offline" || v.Name != "sevslaptop" || v.DisplayName != "Studio laptop" || v.Slots != 2 ||
 		len(v.Models) != 1 || v.Models[0].Name != "qwen4:35b-a3b" || v.Models[0].ContextLength != 1048576 ||
-		v.Models[0].ContextLabel != "model maximum" {
+		v.Models[0].ContextLabel != "model maximum" || v.MaxTokens != 1024 {
 		t.Errorf("before connect: %s", got.body)
 	}
 	same("before connect", v, cardOf("sevslaptop"))
@@ -249,11 +251,13 @@ func TestBoxStatus(t *testing.T) {
 	for k := range raw {
 		keys = append(keys, k)
 	}
-	if len(raw) != 7 {
-		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, models", keys)
+	if len(raw) != 8 {
+		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models", keys)
 	}
+	// The answer cap's key is the one place "token" may appear.
+	public := strings.Replace(string(got.body), `"max_tokens":1024,`, "", 1)
 	for _, private := range []string{"sevs-mbp", "127.0.0.1", "11434", "think", "hostname", "owner", "token", "hash"} {
-		if strings.Contains(string(got.body), private) {
+		if strings.Contains(public, private) {
 			t.Errorf("status shows %q: %s", private, got.body)
 		}
 	}
@@ -296,13 +300,13 @@ func TestBoxStatus(t *testing.T) {
 		t.Errorf("test box: %d %s", got.status, got.body)
 	}
 	// A disabled box is offline with nothing of its card: no display name, models or calls, even
-	// with its agent still connected and a call in flight.
+	// with its agent still connected and a call in flight. The answer cap is the site's, so it stays.
 	a = e.connectCard("sevslaptop", en.token, true, &card)
 	held := e.postAsync("sevslaptop", "ctk_consumer", body)
 	heldID := a.nextReq().ID
 	e.mustAdmin("disable-box", "sevslaptop")
 	if got, v = status("sevslaptop.communitytokens.org"); got.status != 200 || v.Status != "offline" || v.Name != "sevslaptop" ||
-		v.DisplayName != "" || len(v.Models) != 0 || v.InFlight != 0 || v.Queue != 0 || v.Slots != 2 ||
+		v.DisplayName != "" || len(v.Models) != 0 || v.InFlight != 0 || v.Queue != 0 || v.Slots != 2 || v.MaxTokens != 1024 ||
 		!strings.Contains(string(got.body), `"display_name":""`) || !strings.Contains(string(got.body), `"models":[]`) {
 		t.Errorf("disabled box: %d %s", got.status, got.body)
 	}
@@ -313,7 +317,8 @@ func TestBoxStatus(t *testing.T) {
 }
 
 // TestBoxSite: /_/site on a box host gives the messenger there the site's settings, as /api/site
-// gives them on the apex: the donate link, "" when unset. The apex has no /_/site.
+// gives them on the apex: the donate link, "" when unset, and the answer cap. The apex has no
+// /_/site.
 func TestBoxSite(t *testing.T) {
 	const link = "https://donate.stripe.com/abc123"
 	for _, donate := range []string{"", link} {
@@ -330,9 +335,9 @@ func TestBoxSite(t *testing.T) {
 			return e.serve(r)
 		}
 		got := get("GET", "sevslaptop.communitytokens.org", "/_/site").want(t, 200)
-		var site map[string]string
+		var site map[string]any
 		got.decode(t, &site)
-		if len(site) != 1 || site["donate_url"] != donate {
+		if len(site) != 2 || site["donate_url"] != donate || site["max_tokens"] != 1024.0 {
 			t.Errorf("donate %q: %s", donate, got.body)
 		}
 		if ct, cc := got.hdr.Get("Content-Type"), got.hdr.Get("Cache-Control"); ct != "application/json" || cc != "no-store" {
