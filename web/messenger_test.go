@@ -218,7 +218,7 @@ func TestChatReadTimeout(t *testing.T) {
 // first-strong isolate characters in an option's text (ruling (f)).
 func TestChatBidiIsolation(t *testing.T) {
 	js := readChat(t, "messenger.js")
-	for _, want := range []string{`function isolated(`, `"⁨" + `, ` + "⁩"`, `function setParts(`, `document.createElement("bdi")`,
+	for _, want := range []string{`function isolated(`, `"\u2068" + `, ` + "\u2069"`, `function setParts(`, `document.createElement("bdi")`,
 		`BOX_RE.test(c.name)`} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %q", want)

@@ -27,8 +27,8 @@ func TestChatBidi(t *testing.T) {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
 	}
 	const (
-		display = "Sev's laptop (sevslaptop)‮"
-		place   = "‮Vancouver"
+		display = "Sev's laptop (sevslaptop)\u202e"
+		place   = "\u202eVancouver"
 		name    = "xyz"
 		model   = "m1"
 	)
@@ -66,7 +66,7 @@ func TestChatBidi(t *testing.T) {
 	// The site: the box picker's option.
 	p.open(origin + "/messenger")
 	p.wait("the box listed", `document.querySelector("#box-pick option")?.value === "`+name+`"`, 10*time.Second)
-	want := "⁨" + display + "⁩ (⁨" + name + "⁩) · ⁨" + place + "⁩"
+	want := "\u2068" + display + "\u2069 (\u2068" + name + "\u2069) · \u2068" + place + "\u2069"
 	if got := p.eval("the option", `document.querySelector("#box-pick option").textContent`); got != want {
 		t.Errorf("box option %q, want %q", got, want)
 	}

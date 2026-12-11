@@ -246,7 +246,7 @@
     }
 
     function isolated(text) {
-      return "⁨" + text + "⁩";
+      return "\u2068" + text + "\u2069";
     }
 
     function setData(target, name, value) {
