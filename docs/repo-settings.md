@@ -6,7 +6,7 @@ Settings for `economyofwisdom/communitytokens.org`, a private repository in an o
 
 | Setting | Before | Now |
 |---|---|---|
-| Merge commits | allowed | off |
+| Merge commits | allowed | allowed (off at first; allowed again on 2026-12-11 by Sev's decision, so a pull request can land every commit) |
 | Rebase merges | allowed | off |
 | Squash merges | allowed | allowed |
 | Squash commit title | `COMMIT_OR_PR_TITLE` | `PR_TITLE` |
@@ -55,7 +55,7 @@ gh api -X POST repos/economyofwisdom/communitytokens.org/rulesets --input - <<'J
   {"type":"pull_request","parameters":{"required_approving_review_count":0,
    "dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,
    "require_last_push_approval":false,"required_review_thread_resolution":false,
-   "allowed_merge_methods":["squash"]}}]}
+   "allowed_merge_methods":["squash","merge"]}}]}
 JSON
 ```
 

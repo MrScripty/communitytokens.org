@@ -78,17 +78,19 @@ your edits before you push.
 
 - Open a pull request into main with the template in
   `.github/pull_request_template.md`. Its title follows the commit subject
-  format, because the squash merge takes the title as its subject; the
+  format, because a squash merge takes the title as its subject; the
   commit-msg hook checks local commits only, so the title is yours to check.
+  A merge commit keeps each commit's own subject, so the commit-msg hook
+  covers those.
 - CI (`.github/workflows/ci.yml`) runs on every push to every branch, and the
   pull request shows the checks of its head commit. `ci-status` is the one
   summary check: it passes only when every gate job succeeded, counting a
   skipped `selftest` as success only when no gate file changed.
-- Sev merges, with a squash merge, once `ci-status` is green on the head
+- Sev merges, with a squash merge or a merge commit, once `ci-status` is green on the head
   commit. Agents open and update pull requests; the command guard denies them
   `gh pr merge`.
-- The repository settings that allow squash merges only and delete the
-  branch on merge are applied by `scripts/repo-settings.sh` and recorded in
+- The repository settings that allow squash merges and merge commits (rebase
+  merges stay off) and delete the branch on merge are applied by `scripts/repo-settings.sh` and recorded in
   `docs/repo-settings.md`. Branch protection and required checks wait for the
   nonprofit Team plan (ADR 0006).
 
