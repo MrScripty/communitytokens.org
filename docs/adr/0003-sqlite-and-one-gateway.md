@@ -30,8 +30,8 @@ the database, takes its pragmas through the connection string.
   never proxies to.
 - State lives in one SQLite file, `/var/lib/ct/ct.db`, through
   `modernc.org/sqlite`, a Go driver that needs no cgo, so every binary builds
-  with `CGO_ENABLED=0`. Gates Task G1 pinned v1.63.0 on build/gates;
-  build/demo pins v1.38.2 until Task G7 merges the branches.
+  with `CGO_ENABLED=0`. Gates Task G1 pinned v1.63.0, and Task G7 brought
+  build/demo to it when it merged the branches.
 - The store opens the file in WAL mode with a 5-second busy timeout and
   foreign keys on. One connection per process serialises that process's
   writes, and the admin CLI is a second process on the same file.

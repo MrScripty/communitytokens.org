@@ -10,8 +10,13 @@
 #
 # Before it touches the host, a deploy refuses: 2026-12-16 in Vancouver (the demo) without
 # --demo-day-override; a working tree with changes; a commit that no branch on origin contains, as
-# `git ls-remote` reports origin after a pruning fetch; a dist/ that fails its SHA256SUMS, holds
-# another install.sh, or was built from another commit.
+# `git ls-remote` reports origin after a pruning fetch; a commit without a ci-status check run, or
+# with one that is still running or did not succeed (the release gate: CI's ci-status check passes
+# only when every gate job passed, and gh reads the runs with a GET); a dist/ that fails its
+# SHA256SUMS, holds another install.sh, or was built from another commit. The check that the
+# commit is on origin/main comes after Sev merges the pull request to main; until then deploys come
+# from a green build/demo commit. A rollback reads no ci-status: it goes back to a release already
+# served.
 #
 # Then, over SSH with the host key pinned in deploy/aws/known_hosts, it uploads the release and
 # deploy/remote.sh and starts a deploy job on the host: a systemd unit detached from this SSH
@@ -37,6 +42,7 @@ set -euo pipefail
 
 readonly DEMO_DAY=2026-12-16
 readonly DOMAIN=communitytokens.org
+readonly REPO=economyofwisdom/communitytokens.org
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64"
 readonly REMOTE=/usr/local/lib/ct/deploy-remote.sh
 readonly JOBS=/var/lib/ct-deploy
@@ -160,9 +166,42 @@ origin_branch() {
 	return 1
 }
 
+# ci_green COMMIT: the release gate. COMMIT needs at least one ci-status check run, and every one of
+# them completed with success. gh reads them with a GET; filter=latest keeps the newest attempt of
+# each run, so a run that failed and then passed when re-run counts as passed. Says why it refuses.
+ci_green() {
+	local commit=$1 runs n=0 bad=0 status conclusion url
+	if ! command -v gh >/dev/null 2>&1; then
+		say "gh is not installed: the release gate reads ci-status with it"
+		return 1
+	fi
+	if ! runs=$(gh api "repos/${REPO}/commits/${commit}/check-runs?check_name=ci-status&filter=latest&per_page=100" \
+		--jq '.check_runs[] | "\(.status) \(.conclusion // "none") \(.html_url)"'); then
+		say "could not read the ci-status check runs of ${commit} with gh api"
+		return 1
+	fi
+	while read -r status conclusion url; do
+		if [[ -z "${status}" ]]; then continue; fi
+		n=$((n + 1))
+		if [[ "${status}" != completed || "${conclusion}" != success ]]; then
+			bad=$((bad + 1))
+			say "ci-status ${status}, ${conclusion}: ${url}"
+		fi
+	done <<<"${runs}"
+	if [[ "${n}" -eq 0 ]]; then
+		say "commit ${commit} has no ci-status check run: CI has not run on it yet"
+		return 1
+	fi
+	if [[ "${bad}" -gt 0 ]]; then
+		say "${bad} of ${n} ci-status runs on ${commit} did not succeed"
+		return 1
+	fi
+	say "ci-status succeeded on ${commit} (${n} of ${n} runs)"
+}
+
 rev=
 local_checks() { # sets rev
-	local changes branch found=0 version os arch said built f
+	local changes branch found=0 commit version os arch said built f
 	step "Checks on this computer"
 	cd "${root}"
 	changes=$(git status --porcelain)
@@ -174,6 +213,9 @@ local_checks() { # sets rev
 	2) die "could not fetch or list origin to check that ${rev} is pushed" ;;
 	*) die "commit ${rev} is on no branch of origin: push it first" ;;
 	esac
+	commit=$(git rev-parse HEAD)
+	ci_green "${commit}" ||
+		die "commit ${rev} has not passed CI: deploy a commit whose ci-status check runs all succeeded (definition of done, item 7)"
 
 	for f in ct-gateway-linux-arm64 ${AGENTS} install.sh SHA256SUMS BUILDINFO; do
 		[[ -f "${dist}/${f}" ]] || die "dist/${f} is missing: run scripts/build.sh"

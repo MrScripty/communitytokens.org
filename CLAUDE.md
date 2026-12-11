@@ -61,11 +61,11 @@ December 2026.
 - A decision made or reversed gets its ADR in the same pull request.
 - Keys, box tokens, invites and enrollment secrets stay out of files, commits,
   logs and chat. Examples write a key as `ctk_your_key`.
-- Production changes go through `deploy/deploy.sh`, from a pushed commit
-  whose `ci-status` check runs all succeeded (definition of done, item 7).
-  Gates Task G7 adds that check to `deploy.sh` before the freeze; until then,
-  check it by hand. Until Sev merges to main, deploys come from a green
-  build/demo commit, and the `origin/main` check is planned after that merge.
+- Production changes go through `deploy/deploy.sh`, which deploys only a
+  pushed commit whose `ci-status` check runs all succeeded (definition of
+  done, item 7): it reads them with a read-only `gh api` call. Until Sev
+  merges to main, deploys come from a green build/demo commit, and the
+  `origin/main` check is planned after that merge.
   On 16 December `deploy.sh` refuses without `--demo-day-override`, which only
   Sev passes.
   When SSH to the host fails because this computer's address changed, stop

@@ -67,16 +67,15 @@ holds the rulings made while building them.
   the live site, and opens or updates an issue when smoke fails.
 - Reviewer rules stay off: the repo has no required reviewers, CODEOWNERS or
   approval rules.
-- While the organization is on the Free plan, the release is the gate.
-  Before the freeze on Tuesday 15 December, `deploy/deploy.sh` will require
-  at least one `ci-status` check run on the deployed SHA and every
-  `ci-status` run on it successful, read with a read-only `gh api` call.
-  Gates Task G7 adds this when it merges the gates into build/demo
-  (planned). Until Sev merges the pull request to main, deploys come from a
-  green build/demo commit: requiring `origin/main` now would block every
-  deploy before the demo, so that check is planned for after the merge to
-  main. Today `deploy.sh` (on build/demo) refuses a dirty tree, a commit on
-  no branch of origin, and 16 December without `--demo-day-override`.
+- While the organization is on the Free plan, the release is the gate:
+  `deploy/deploy.sh` requires at least one `ci-status` check run on the
+  deployed SHA and every `ci-status` run on it successful, read with a
+  read-only `gh api` call (gates Task G7). Until Sev merges the pull request
+  to main, deploys come from a green build/demo commit: requiring
+  `origin/main` now would block every deploy before the demo, so that check
+  is planned for after the merge to main. `deploy.sh` also refuses a dirty
+  tree, a commit on no branch of origin, and 16 December without
+  `--demo-day-override`.
 - The repository settings the Free plan allows are planned in gates Task G6:
   squash merges only, with the pull request's title and body; delete the
   branch on merge; auto-merge off; GitHub-owned actions only, pinned by SHA;

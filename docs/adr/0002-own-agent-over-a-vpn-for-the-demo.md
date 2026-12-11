@@ -61,8 +61,9 @@ producer's enrollment is shown on a projector.
   text (definition of done, item 5); the producer's computer can read the
   prompts, and the landing page says so before it issues a key.
 - The relay protocol is ours: framing, cancel, heartbeat and reconnect are our
-  code and need our tests. Fuzz targets for the frame decoder and the request
-  and usage parsers are planned in gates Task G7.
+  code and need our tests. Fuzz targets cover the frame decoder, the model-key
+  check, the request shaper and the usage meter; the nightly runs each for
+  60 s.
 - The agent runs in the foreground, so closing its terminal takes the box
   offline, which the demo shows. A launchd or systemd user service comes
   after the demo (design, "After the demo").
