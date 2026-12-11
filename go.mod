@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/coder/websocket v1.8.14
-	modernc.org/sqlite v1.64.0
+	modernc.org/sqlite v1.63.0
 )
 
 require (
