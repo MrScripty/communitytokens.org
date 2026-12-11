@@ -95,7 +95,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	env := agent.Env{ConfigPath: *configPath, Out: stdout}
 	switch cmd {
 	case "enroll":
-		env.In = promptInput()
+		env.In = promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
 		err = agent.Enroll(ctx, env, pos[0], *server, *model)
 	case "run":
 		err = agent.Run(ctx, env)
@@ -128,15 +128,21 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// promptInput is where enroll reads the answer to "Share which model?": standard input when it is
-// a terminal, otherwise the terminal itself, since "curl ... | sh" leaves the rest of the script on
-// standard input. With no terminal at all, enroll shares model 1.
-func promptInput() io.Reader {
-	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-		return os.Stdin
-	}
-	if tty, err := os.Open("/dev/tty"); err == nil {
+// promptInput is where enroll reads the answer to "Share which model?": the terminal, which
+// openTTY opens, whatever standard input is. "curl ... | sh" leaves the rest of the script on
+// standard input, so install.sh runs enroll with standard input from /dev/null, a character device
+// that is no terminal. Without a terminal it is standard input when that is a character device
+// other than /dev/null, and otherwise nil: enroll then shares model 1.
+func promptInput(stdin *os.File, openTTY func() (*os.File, error)) io.Reader {
+	if tty, err := openTTY(); err == nil {
 		return tty
 	}
-	return nil
+	fi, err := stdin.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return nil
+	}
+	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, null) {
+		return nil
+	}
+	return stdin
 }
