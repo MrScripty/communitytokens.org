@@ -106,6 +106,7 @@ func TestWindowButtons(t *testing.T) {
 	}{
 		{"index.html", read(t, "index.html"), "/window-buttons.js", 6},
 		{"dashboard.html", read(t, "dashboard.html"), "/window-buttons.js", 11},
+		{"donate.html", read(t, "donate.html"), "/window-buttons.js", 2},
 		{"chat/messenger.html", readChat(t, "messenger.html"), "/_/window-buttons.js", 1},
 	} {
 		root := parsePage(t, pg.name, pg.html)

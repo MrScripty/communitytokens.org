@@ -592,10 +592,11 @@ func walk(t *testing.T, vp viewport) {
 	if donate != "" {
 		p.wait("Donate", `[...document.querySelectorAll("a[data-donate]")].every(a => !a.hidden && a.href === "`+donate+`") &&
 			!document.querySelector("[data-donate-line]").hidden`, 5*time.Second)
-		// Donate opens a new tab, so a secret this page holds in memory survives it.
-		if got := eval[[]string](p, "Donate's tab", `[...document.querySelectorAll("a[data-donate]")].map(a => a.target + " " + a.rel)`); len(got) != 2 ||
-			got[0] != "_blank noopener noreferrer" || got[1] != got[0] {
-			t.Errorf("Donate links open %q, want _blank noopener noreferrer twice", got)
+		// Donate opens a new tab, so a secret this page holds in memory survives it. The head button
+		// is a plain link to /donate and carries no data-donate; the footer line's link does.
+		if got := eval[[]string](p, "Donate's tab", `[...document.querySelectorAll("a[data-donate]")].map(a => a.target + " " + a.rel)`); len(got) != 1 ||
+			got[0] != "_blank noopener noreferrer" {
+			t.Errorf("Donate links open %q, want _blank noopener noreferrer once", got)
 		}
 	} else {
 		pause(t.Context(), 500*time.Millisecond) // /api/site has answered
