@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -273,5 +274,38 @@ func TestBoxLocation(t *testing.T) {
 	must(t, err)
 	if len(bs) != 2 || bs[0].Name != "sevslaptop" || bs[1].Location != "North Vancouver" {
 		t.Fatalf("list %+v", bs)
+	}
+}
+
+// TestQueriesUseIndexes: the dashboard's queries that select by time or id search an index; none
+// reads the whole usage or events table, however long the ledger grows.
+func TestQueriesUseIndexes(t *testing.T) {
+	s, _ := openTest(t)
+	for _, tc := range []struct {
+		name, query string
+		args        []any
+		want        string // the index the plan must search with
+	}{
+		{"today's totals", sqlTotalsSince, []any{1, 0}, "usage_ts"},
+		{"keys issued today", sqlCountEvents, []any{EventKeyIssued, 1}, "events_kind_ts"},
+		{"throughput", sqlServedSince, []any{EventCall, 1}, "events_kind_ts"},
+		{"activity after", sqlActivity + `ASC LIMIT ?`, []any{1, 9, 50}, "PRIMARY KEY"},
+		{"activity newest", sqlActivity + `DESC LIMIT ?`, []any{0, 9, 50}, "PRIMARY KEY"},
+	} {
+		rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+tc.query, tc.args...)
+		must(t, err)
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			must(t, rows.Scan(&id, &parent, &unused, &detail))
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		joined := strings.Join(plan, "; ")
+		if strings.Contains(joined, "SCAN usage") || strings.Contains(joined, "SCAN events") || strings.Contains(joined, "SCAN e ") ||
+			!strings.Contains(joined, tc.want) {
+			t.Errorf("%s: plan %q, want a search by %s", tc.name, joined, tc.want)
+		}
 	}
 }

@@ -840,18 +840,26 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 // LedgerTotals returns totals per box name over the whole ledger, most requests first. Test boxes
 // are left out unless includeTest.
 func (s *Store) LedgerTotals(includeTest bool) ([]Totals, error) {
-	return s.totals(`status BETWEEN 200 AND 299 AND (test=0 OR ?)`, includeTest)
+	return s.totals(sqlTotals, includeTest)
 }
 
 // LedgerTotalsSince is LedgerTotals over the rows of calls that arrived at or after since; the
 // usage_ts index finds them.
 func (s *Store) LedgerTotalsSince(since time.Time, includeTest bool) ([]Totals, error) {
-	return s.totals(`ts>=? AND status BETWEEN 200 AND 299 AND (test=0 OR ?)`, since.Unix(), includeTest)
+	return s.totals(sqlTotalsSince, since.Unix(), includeTest)
 }
 
-func (s *Store) totals(where string, args ...any) ([]Totals, error) {
-	rows, err := s.db.Query(`SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
-FROM usage WHERE `+where+` GROUP BY box ORDER BY COUNT(*) DESC, box`, args...)
+const (
+	sqlTotals = `SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
+FROM usage WHERE status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`
+	// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
+	// GROUP BY a sort, rather than searching usage_ts for today's rows.
+	sqlTotalsSince = `SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
+FROM usage INDEXED BY usage_ts WHERE ts>=? AND status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`
+)
+
+func (s *Store) totals(query string, args ...any) ([]Totals, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1091,15 +1099,11 @@ func (s *Store) Activity(after int64, limit int, newest bool) ([]Event, int64, e
 	if err := s.db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
 		return nil, 0, err
 	}
-	order := "ASC"
+	query := sqlActivity + `ASC LIMIT ?`
 	if newest {
-		after, order = 0, "DESC"
+		after, query = 0, sqlActivity+`DESC LIMIT ?`
 	}
-	rows, err := s.db.Query(`SELECT e.id, e.ts, e.kind, e.box, COALESCE(b.location,''), COALESCE(u.model,''),
-u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0)
-FROM events e LEFT JOIN boxes b ON b.name=e.box LEFT JOIN usage u ON e.kind='call' AND u.id=e.ref
-WHERE e.id>? AND e.id<=? AND substr(e.box,1,5)<>'test-' AND COALESCE(b.disabled,0)=0 AND COALESCE(u.test,0)=0
-ORDER BY e.id `+order+` LIMIT ?`, after, max, limit)
+	rows, err := s.db.Query(query, after, max, limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1125,12 +1129,23 @@ ORDER BY e.id `+order+` LIMIT ?`, after, max, limit)
 	return out, max, nil
 }
 
+const sqlActivity = `SELECT e.id, e.ts, e.kind, e.box, COALESCE(b.location,''), COALESCE(u.model,''),
+u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0)
+FROM events e LEFT JOIN boxes b ON b.name=e.box LEFT JOIN usage u ON e.kind='call' AND u.id=e.ref
+WHERE e.id>? AND e.id<=? AND substr(e.box,1,5)<>'test-' AND COALESCE(b.disabled,0)=0 AND COALESCE(u.test,0)=0
+ORDER BY e.id `
+
 // CountEvents counts the journal's events of kind at or after since.
 func (s *Store) CountEvents(kind string, since time.Time) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND ts>=?`, kind, since.UnixMilli()).Scan(&n)
+	err := s.db.QueryRow(sqlCountEvents, kind, since.UnixMilli()).Scan(&n)
 	return n, err
 }
+
+const sqlCountEvents = `SELECT COUNT(*) FROM events WHERE kind=? AND ts>=?`
+
+const sqlServedSince = `SELECT e.box, e.ts, u.completion_tokens FROM events e JOIN usage u ON u.id=e.ref
+WHERE e.kind=? AND e.ts>=? AND u.status BETWEEN 200 AND 299 AND u.test=0 ORDER BY e.id`
 
 // Served is one served call (status 2xx): its box, when it finished, and the completion tokens the
 // engine reported (nil without a report).
@@ -1143,8 +1158,7 @@ type Served struct {
 // ServedSince returns the served calls, test rows left out, that finished at or after since, by
 // the journal's call time; the events_kind_ts index finds them.
 func (s *Store) ServedSince(since time.Time) ([]Served, error) {
-	rows, err := s.db.Query(`SELECT e.box, e.ts, u.completion_tokens FROM events e JOIN usage u ON u.id=e.ref
-WHERE e.kind=? AND e.ts>=? AND u.status BETWEEN 200 AND 299 AND u.test=0 ORDER BY e.id`, EventCall, since.UnixMilli())
+	rows, err := s.db.Query(sqlServedSince, EventCall, since.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
