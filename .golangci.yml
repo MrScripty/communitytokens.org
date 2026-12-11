@@ -1,0 +1,169 @@
+# golangci-lint 2.15.0 configuration for communitytokens.org.
+#
+# Pre-demo set: the linters that find bugs, plus the gofmt and goimports
+# formatters. ./check.sh lint runs it once with GOOS=darwin and once with
+# GOOS=linux, with every reporting limit off (see check.sh). Findings that
+# existed when the gate landed are listed in docs/lint-baseline.md; the lint
+# stage fails on any finding outside that list. Task G7 brings the list to
+# zero and removes the comparison.
+#
+# A switched-off linter or check carries one of these reason codes:
+#   (a) contradicts another check
+#   (b) duplicates another check
+#   (c) rejects code that Go's API or idiom requires
+#   (d) needs project input that does not exist yet
+version: "2"
+
+run:
+  modules-download-mode: readonly
+  relative-path-mode: gomod
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - contextcheck
+    - depguard
+    - errcheck
+    - errorlint
+    - exhaustive
+    - forbidigo
+    - gosec
+    - govet
+    - nilerr
+    - noctx
+    - nolintlint
+    - rowserrcheck
+    - sloglint
+    - sqlclosecheck
+    - staticcheck
+    - usetesting
+
+  settings:
+    depguard:
+      rules:
+        # SQL lives in internal/store.
+        store:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/store/**"
+          deny:
+            - pkg: database/sql
+              desc: queries live in internal/store
+            - pkg: modernc.org/sqlite
+              desc: queries live in internal/store
+        # The agent runs nothing on a producer's machine beyond the hardware probes.
+        exec:
+          list-mode: lax
+          files:
+            - $all
+            - "!$test"
+            - "!**/internal/hw/**"
+            - "!**/test/**"
+          deny:
+            - pkg: os/exec
+              desc: only internal/hw runs commands
+        # Sockets belong to the relay protocol and its two ends.
+        websocket:
+          list-mode: lax
+          files:
+            - $all
+            - "!$test"
+            - "!**/internal/proto/**"
+            - "!**/internal/gateway/**"
+            - "!**/internal/agent/**"
+            - "!**/test/**"
+          deny:
+            - pkg: github.com/coder/websocket
+              desc: websockets live in proto, gateway and agent
+        # Test packages never reach a shipped binary.
+        prod:
+          list-mode: lax
+          files:
+            - $all
+            - "!$test"
+            - "!**/test/**"
+            - "!**/internal/testengine/**"
+            - "!**/internal/testnet/**"
+            - "!**/internal/testgate/**"
+          deny:
+            - pkg: net/http/httptest
+              desc: test code only
+            - pkg: testing
+              desc: test code only
+            - pkg: testing/synctest
+              desc: test code only
+            - pkg: testing/quick
+              desc: test code only
+
+    errcheck:
+      check-type-assertions: true
+
+    exhaustive:
+      check:
+        - switch
+        - mapliteral
+
+    forbidigo:
+      forbid:
+        - pattern: ^time\.Sleep$
+          msg: wait on a timer with a context, or on state the test can observe
+
+    gosec:
+      excludes:
+        # (b) G104 (unhandled errors) duplicates errcheck.
+        - G104
+
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+
+    sloglint:
+      forbidden-keys:
+        - prompt
+        - messages
+        - content
+        - key
+        - token
+        - secret
+        - invite
+
+# goimports runs with its defaults. The module's local-prefixes grouping would
+# rewrite internal/gateway/hub.go and hub_test.go, which this task leaves
+# alone; it lands with the 17 December switch below.
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+# Thursday 17 December: switch to the full set in one PR, recorded as a dated
+# row in the holes table. Keep these notes from the critique when that lands:
+#
+# formatters:
+#   settings:
+#     goimports:
+#       local-prefixes:
+#         - github.com/past5/communitytokens.org
+#
+# linters:
+#   default: all
+#   disable:
+#     # (c) tagliatelle: its findings are Ollama and OpenAI wire field names
+#     #     such as parameter_size and context_length, which the code must match.
+#     - tagliatelle
+#     # (c) testpackage: every test file is a white-box test, as in the
+#     #     standard library; the alternative rewrites hub_test.go behind
+#     #     export_test.go.
+#     - testpackage
+#   settings:
+#     gosec:
+#       excludes:
+#         # (b) G104 duplicates errcheck.
+#         - G104
+#
+# Fix the bulk findings one linter at a time with a build between them:
+# `golangci-lint run --fix` across every linter leaves code that does not
+# compile.

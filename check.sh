@@ -1,0 +1,688 @@
+#!/usr/bin/env bash
+# check.sh: the one definition of every gate for communitytokens.org.
+#
+# Usage:
+#   ./check.sh                  the default set; same as ./check.sh default
+#   ./check.sh <stage>...       named stages
+#   ./check.sh commit-msg FILE  the commit-msg hook's check
+#
+# Git hooks, CI and test.sh call these stages by name and define no gate of
+# their own. Several stages, or default, run in parallel once every pinned
+# tool is installed (one install at a time, so no two installs race). Each
+# stage writes its own log; the run prints one PASS or FAIL line per stage,
+# then the log of each failed stage, and exits non-zero if any failed.
+# CHECK_JOBS=1 runs them one after another. A single stage runs in the
+# foreground with its output unbuffered.
+#
+# default stages:
+#   fmt          gofmt and goimports report nothing
+#   hygiene      go.mod tidy and verified in both modules; core.hooksPath is
+#                .githooks (off CI); every //nolint and shellcheck directive
+#                gives a reason
+#   lint         golangci-lint (.golangci.yml) for GOOS=darwin and GOOS=linux,
+#                failing on findings outside docs/lint-baseline.md; shellcheck
+#                on every shell script; actionlint and action pins on workflows
+#   types        CGO_ENABLED=0 go build and go vet for four targets
+#   test         go test -race -shuffle=on with coverage; on macOS inside
+#                sandbox-exec, which refuses Ollama (11434), LM Studio (1234)
+#                and every non-loopback address; total coverage at or above
+#                scripts/coverage-floor
+#   secrets      gitleaks (.gitleaks.toml) on commits since origin/main, or
+#                since $BASE, and on the work tree
+#   vulns        govulncheck in source mode
+# other stages:
+#   budget       runs default twice; fails when the second run exceeds 60 s
+#   precommit    gitleaks on staged changes; gofmt on staged Go files
+#   commit-msg   subject format and length, no attribution lines, gitleaks
+#   setup        sets core.hooksPath to .githooks and installs every tool
+#   integration  go test ./test/integration/ (sandboxed on macOS)
+#   engine       the integration tests against the laptop's Ollama 0.40.21 or
+#                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose
+#   fuzz         each Fuzz target for ${FUZZTIME:-20s} (sandboxed on macOS)
+#   soak         go test -race -count=20 on internal/gateway (sandboxed on macOS)
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "${root}"
+
+DEFAULT_STAGES=(fmt hygiene lint types test secrets vulns)
+OTHER_STAGES=(budget precommit commit-msg setup integration engine fuzz soak)
+TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
+TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
+BUDGET_SECONDS=60
+OLLAMA_MIN=0.40.21
+COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
+# Outbound network for go test on macOS: loopback only, and never the local
+# engines' ports, so no test can reach the laptop's Ollama or LM Studio.
+SANDBOX_PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))(deny network-outbound (remote ip "localhost:11434") (remote ip "localhost:1234"))'
+GOLANGCI_RUN_FLAGS=(--config .golangci.yml --max-issues-per-linter=0 --max-same-issues=0
+  --uniq-by-line=false --show-stats=false --output.text.path=stdout
+  --output.text.print-issued-lines=false --output.text.colors=false
+  --tests=true --issues-exit-code=1 --allow-parallel-runners)
+GITLEAKS_FLAGS=(--config "${root}/.gitleaks.toml" --no-banner --no-color --redact --verbose
+  --exit-code 1 --ignore-gitleaks-allow --log-level warn)
+# A golangci-lint text finding: path:line[:col]: message (linter)
+GO_FINDING_RE='^[^:]+:[0-9]+(:[0-9]+)?: .* \([A-Za-z0-9_-]+\)$'
+# A shellcheck gcc finding: path:line:col: severity: message [SCnnnn]
+SH_FINDING_RE='^[^:]+:[0-9]+:[0-9]+: (note|style|info|warning|error): .* \[SC[0-9]+\]$'
+
+os=$(uname -s)
+stage=check
+status=0
+tmp=""
+files=()
+# Prefix for go test commands that must not reach the network: on macOS the
+# sandbox, elsewhere plain env (Linux CI has no engine on those ports).
+HERMETIC=(env)
+if [[ "${os}" = Darwin ]]; then HERMETIC=(sandbox-exec -p "${SANDBOX_PROFILE}" env GOPROXY=off); fi
+
+cleanup() {
+  if [[ -n "${tmp}" ]]; then rm -rf "${tmp}"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+usage() {
+  echo "usage: ./check.sh [default | <stage>... | commit-msg FILE]" >&2
+  echo "stages: ${DEFAULT_STAGES[*]} ${OTHER_STAGES[*]}" >&2
+  exit 2
+}
+
+die() {
+  echo "check.sh ${stage}: $*" >&2
+  exit 1
+}
+
+# problem <message>: records a failed check; the stage carries on and fails at the end.
+problem() {
+  echo "check.sh ${stage}: $*" >&2
+  status=1
+}
+
+# indent <text>, indent_file <file>: print to stderr, indented under a problem line.
+indent() {
+  local line
+  while IFS= read -r line; do printf '    %s\n' "${line}" >&2; done <<<"${1}"
+}
+indent_file() { sed 's/^/    /' "${1}" >&2; }
+
+make_tmp() {
+  if [[ -z "${tmp}" ]]; then tmp=$(mktemp -d "${TMPDIR:-/tmp}/check.XXXXXX"); fi
+}
+
+tool() { "${root}/scripts/tools.sh" path "${1}"; }
+
+install_tools() {
+  local t
+  for t in "${TOOLS[@]}"; do "${root}/scripts/tools.sh" install "${t}" >/dev/null; done
+}
+
+# ensure_go: puts the toolchain go.mod pins first on PATH and fails on any other.
+ensure_go() {
+  local want goroot have
+  want=$(awk '$1 == "toolchain" { print $2 }' go.mod)
+  [[ -n "${want}" ]] || die "go.mod has no toolchain line"
+  command -v go >/dev/null 2>&1 || die "go is not on PATH"
+  goroot=$(GOTOOLCHAIN="${want}" go env GOROOT)
+  PATH="${goroot}/bin:${PATH}"
+  export PATH GOTOOLCHAIN=local GOWORK=off
+  unset GOFLAGS
+  have=$(go env GOVERSION)
+  [[ "${have}" = "${want}" ]] || die "go is ${have}; go.mod pins ${want}"
+}
+
+# visible_files [pathspec...]: tracked and untracked files that git does not
+# ignore and that exist on disk, one per line.
+visible_files() {
+  local f
+  git ls-files -co --exclude-standard -- "$@" | sort -u | while IFS= read -r f; do
+    if [[ -f "${f}" ]]; then printf '%s\n' "${f}"; fi
+  done
+}
+
+# load_files [pathspec...]: sets the array files to visible_files' output.
+load_files() {
+  local f
+  files=()
+  visible_files "$@" >"${tmp}/file-list"
+  while IFS= read -r f; do files+=("${f}"); done <"${tmp}/file-list"
+}
+
+require_sandbox() {
+  if [[ "${os}" = Darwin ]] && ! command -v sandbox-exec >/dev/null 2>&1; then
+    die "sandbox-exec is missing; go test on macOS runs only inside it"
+  fi
+}
+
+# --- default stages -------------------------------------------------------
+
+stage_fmt() {
+  local gl out
+  gl=$(tool golangci-lint)
+  load_files '*.go'
+  if [[ "${#files[@]}" -gt 0 ]]; then
+    if ! out=$(gofmt -l "${files[@]}" 2>&1); then
+      problem "gofmt failed:"
+      indent "${out}"
+    elif [[ -n "${out}" ]]; then
+      problem "gofmt would reformat:"
+      indent "${out}"
+    fi
+  fi
+  if ! out=$("${gl}" fmt --config .golangci.yml --diff 2>&1); then
+    problem "gofmt or goimports would change these files:"
+    indent "${out}"
+  fi
+}
+
+stage_hygiene() {
+  local mod out hooks
+  for mod in . tools; do
+    if ! out=$(go -C "${mod}" mod tidy -diff 2>&1); then
+      problem "go mod tidy would change ${mod}/go.mod or go.sum:"
+      indent "${out}"
+    fi
+    if ! out=$(go -C "${mod}" mod verify 2>&1); then
+      problem "go mod verify failed in ${mod}:"
+      indent "${out}"
+    fi
+  done
+
+  if [[ "${GITHUB_ACTIONS:-}" != true && "${CI:-}" != true ]]; then
+    hooks=$(git config --get core.hooksPath || true)
+    if [[ "${hooks}" != .githooks ]]; then
+      problem "git config core.hooksPath is '${hooks}'; want .githooks (run ./check.sh setup)"
+    fi
+  fi
+
+  # Every //nolint names its linters and gives a reason: //nolint:errcheck // why.
+  load_files '*.go'
+  out=$(grep -n -E '//[[:space:]]*nolint' /dev/null ${files[@]+"${files[@]}"} |
+    grep -v -E '//nolint:[a-z0-9_-]+(,[a-z0-9_-]+)* // [^[:space:]]' || true)
+  if [[ -n "${out}" ]]; then
+    problem "nolint directives without a linter and a reason (//nolint:<linter> // <reason>):"
+    indent "${out}"
+  fi
+
+  # Every shellcheck disable directive gives a reason on its line or the comment line above.
+  load_files '*.sh' '.githooks/*'
+  out=$(awk '
+    FNR == 1 { prev = "" }
+    /^[[:space:]]*#[[:space:]]*shellcheck[[:space:]]+disable=/ {
+      same = ($0 ~ /disable=[^[:space:]]+[[:space:]]+#[[:space:]]*[^[:space:]]/)
+      above = (prev ~ /^[[:space:]]*#/ && prev !~ /^#!/ && prev !~ /shellcheck[[:space:]]+disable=/)
+      if (!same && !above) printf "%s:%d: %s\n", FILENAME, FNR, $0
+    }
+    { prev = $0 }' /dev/null ${files[@]+"${files[@]}"})
+  if [[ -n "${out}" ]]; then
+    problem "shellcheck directives without a reason:"
+    indent "${out}"
+  fi
+}
+
+stage_lint() {
+  local gl sc al
+  gl=$(tool golangci-lint)
+  sc=$(tool shellcheck)
+  al=$(tool actionlint)
+  : >"${tmp}/raw"
+  lint_go "${gl}"
+  lint_shell "${sc}"
+  if [[ "${status}" -eq 0 ]]; then lint_compare; fi
+  lint_workflows "${al}" "${sc}"
+}
+
+# lint_go: golangci-lint once per target OS, in parallel; findings go to ${tmp}/raw.
+lint_go() {
+  local gl=${1} out goos target pid_darwin pid_linux rc_darwin=0 rc_linux=0 rc
+  # The config file decides; no environment override may change the run.
+  out=$(compgen -e)
+  while IFS= read -r out; do
+    case "${out}" in GOLANGCI_*) unset "${out}" ;; *) ;; esac
+  done <<<"${out}"
+  export GOPACKAGESDRIVER=off
+
+  if ! out=$("${gl}" config verify --config .golangci.yml 2>&1); then
+    problem "golangci-lint config verify failed:"
+    indent "${out}"
+    return 0
+  fi
+
+  GOOS=darwin GOARCH=arm64 "${gl}" run "${GOLANGCI_RUN_FLAGS[@]}" ./... \
+    >"${tmp}/lint-darwin.out" 2>"${tmp}/lint-darwin.err" &
+  pid_darwin=$!
+  GOOS=linux GOARCH=amd64 "${gl}" run "${GOLANGCI_RUN_FLAGS[@]}" ./... \
+    >"${tmp}/lint-linux.out" 2>"${tmp}/lint-linux.err" &
+  pid_linux=$!
+  wait "${pid_darwin}" || rc_darwin=$?
+  wait "${pid_linux}" || rc_linux=$?
+  for goos in darwin linux; do
+    rc=${rc_darwin}
+    target=darwin/arm64
+    if [[ "${goos}" = linux ]]; then rc=${rc_linux} target=linux/amd64; fi
+    # Exit 1 means findings; anything else means golangci-lint did not finish.
+    if [[ "${rc}" -ne 0 && "${rc}" -ne 1 ]]; then
+      problem "golangci-lint failed for ${target} (exit ${rc}):"
+      indent_file "${tmp}/lint-${goos}.err"
+      indent_file "${tmp}/lint-${goos}.out"
+    fi
+  done
+  out=$(cat "${tmp}/lint-darwin.out" "${tmp}/lint-linux.out" | grep -v -E "${GO_FINDING_RE}" | grep -v '^$' || true)
+  if [[ -n "${out}" ]]; then
+    problem "golangci-lint printed lines that are not findings:"
+    indent "${out}"
+  fi
+  # The two platforms report a shared file's findings twice; keep one.
+  cat "${tmp}/lint-darwin.out" "${tmp}/lint-linux.out" | grep -E "${GO_FINDING_RE}" |
+    sort -u >>"${tmp}/raw" || true
+}
+
+# lint_shell: shellcheck on every shell script; findings go to ${tmp}/raw.
+lint_shell() {
+  local sc=${1} out rc=0
+  unset SHELLCHECK_OPTS
+  load_files '*.sh' '.githooks/*'
+  if [[ "${#files[@]}" -eq 0 ]]; then return 0; fi
+  "${sc}" --norc --enable=all --severity=style --external-sources --format=gcc "${files[@]}" \
+    >"${tmp}/shellcheck.out" 2>&1 || rc=$?
+  # Exit 1 means findings; anything else means shellcheck did not finish.
+  if [[ "${rc}" -ne 0 && "${rc}" -ne 1 ]]; then
+    problem "shellcheck failed (exit ${rc}):"
+    indent_file "${tmp}/shellcheck.out"
+    return 0
+  fi
+  out=$(grep -v -E "${SH_FINDING_RE}" "${tmp}/shellcheck.out" | grep -v '^$' || true)
+  if [[ -n "${out}" ]]; then
+    problem "shellcheck printed lines that are not findings:"
+    indent "${out}"
+  fi
+  grep -E "${SH_FINDING_RE}" "${tmp}/shellcheck.out" >>"${tmp}/raw" || true
+}
+
+# lint_compare: golangci-lint and shellcheck findings against the baseline in
+# docs/lint-baseline.md. A finding's key leaves out line and column, which move
+# with edits: "<linter> <path>: <message>" for Go, "shellcheck <path>:
+# <severity>: <message> [SCnnnn]" for shell. The stage fails when a key occurs
+# more often than the baseline lists it. Task G7 empties the baseline and
+# removes this comparison.
+lint_compare() {
+  local baseline=docs/lint-baseline.md total gone
+  sed -E \
+    -e 's/^([^:]+):[0-9]+:[0-9]+: ((note|style|info|warning|error): .* \[SC[0-9]+\])$/shellcheck \1: \2/' \
+    -e 's/^([^:]+):[0-9]+(:[0-9]+)?: (.*) \(([A-Za-z0-9_-]+)\)$/\4 \1: \3/' \
+    "${tmp}/raw" >"${tmp}/keys"
+  sort "${tmp}/keys" | uniq -c | sed -E 's/^ *([0-9]+) /\1 /' >"${tmp}/now"
+  paste -d '\t' "${tmp}/raw" "${tmp}/keys" >"${tmp}/pairs"
+
+  if ! grep -q '^<!-- lint-baseline:begin -->$' "${baseline}" 2>/dev/null; then
+    problem "${baseline} has no lint-baseline block"
+    return 0
+  fi
+  sed -n '/^<!-- lint-baseline:begin -->$/,/^<!-- lint-baseline:end -->$/p' "${baseline}" |
+    grep -E '^[0-9]+ ' >"${tmp}/base" || true
+
+  awk -F '\t' '
+    FILENAME == ARGV[1] { k = $0; sub(/^[0-9]+ /, "", k); base[k] = $1 + 0; next }
+    FILENAME == ARGV[2] { k = $0; sub(/^[0-9]+ /, "", k); if ($1 + 0 > base[k] + 0) over[k] = 1; next }
+    ($2 in over) { print $1 }
+  ' "${tmp}/base" "${tmp}/now" "${tmp}/pairs" >"${tmp}/new"
+
+  total=$(wc -l <"${tmp}/raw" | tr -d ' ')
+  gone=$(awk '
+    FILENAME == ARGV[1] { k = $0; sub(/^[0-9]+ /, "", k); base[k] = $1 + 0; next }
+    { k = $0; sub(/^[0-9]+ /, "", k); now[k] = $1 + 0 }
+    END { n = 0; for (k in base) if (base[k] > now[k] + 0) n += base[k] - now[k]; print n }
+  ' "${tmp}/base" "${tmp}/now")
+  if [[ -s "${tmp}/new" ]]; then
+    problem "findings not in ${baseline} (fix them; the baseline only shrinks):"
+    indent_file "${tmp}/new"
+  else
+    echo "check.sh lint: ${total} golangci-lint and shellcheck findings, all in ${baseline} (${gone} fixed since)"
+  fi
+}
+
+lint_workflows() {
+  local al=${1} sc=${2} out
+  load_files '.github/workflows/*.yml' '.github/workflows/*.yaml'
+  if [[ "${#files[@]}" -gt 0 ]]; then
+    if ! out=$("${al}" -no-color -oneline -shellcheck="${sc}" -pyflakes= "${files[@]}" 2>&1); then
+      problem "actionlint:"
+      indent "${out}"
+    fi
+  fi
+  # Every uses: names a GitHub-owned action (actions/ or github/) pinned to a
+  # 40-character commit SHA with its version in a comment, or a local ./ action.
+  load_files '.github/*.yml' '.github/*.yaml'
+  if [[ "${#files[@]}" -eq 0 ]]; then return 0; fi
+  out=$(awk '
+    /^[[:space:]]*(-[[:space:]]+)?uses:/ {
+      line = $0
+      sub(/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*/, "", line)
+      ref = line
+      sub(/[[:space:]].*$/, "", ref)
+      gsub(/["\047]/, "", ref)
+      if (ref ~ /^\.\//) next
+      at = index(ref, "@")
+      name = (at > 0) ? substr(ref, 1, at - 1) : ref
+      sha = (at > 0) ? substr(ref, at + 1) : ""
+      if (name !~ /^(actions|github)\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._\/-]+)?$/) {
+        printf "%s:%d: %s is not a GitHub-owned action (actions/ or github/)\n", FILENAME, FNR, ref
+      } else if (length(sha) != 40 || sha !~ /^[0-9a-f]+$/) {
+        printf "%s:%d: %s is not pinned to a 40-character commit SHA\n", FILENAME, FNR, ref
+      } else if (line !~ /[[:space:]]#[[:space:]]*[^[:space:]]/) {
+        printf "%s:%d: %s needs its version in a comment (# vX.Y.Z)\n", FILENAME, FNR, ref
+      }
+    }' "${files[@]}")
+  if [[ -n "${out}" ]]; then
+    problem "action references:"
+    indent "${out}"
+  fi
+}
+
+stage_types() {
+  local target goos goarch out
+  for target in "${TARGETS[@]}"; do
+    goos=${target%/*}
+    goarch=${target#*/}
+    if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go build ./... 2>&1); then
+      problem "go build failed for ${target}:"
+      indent "${out}"
+    fi
+    if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go vet ./... 2>&1); then
+      problem "go vet failed for ${target}:"
+      indent "${out}"
+    fi
+  done
+}
+
+stage_test() {
+  local floor total rc=0
+  floor=$(grep -v -E '^[[:space:]]*(#|$)' scripts/coverage-floor | head -n 1 || true)
+  [[ "${floor}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "scripts/coverage-floor holds no number"
+  require_sandbox
+  "${HERMETIC[@]}" go test -race -shuffle=on -count=1 -timeout=120s -coverprofile="${tmp}/cover.out" ./... || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    problem "go test failed (exit ${rc})"
+    return 0
+  fi
+  total=$(go tool cover -func="${tmp}/cover.out" | awk '$1 == "total:" { sub(/%$/, "", $NF); print $NF }')
+  if ! awk -v t="${total}" -v f="${floor}" 'BEGIN { exit !(t + 0 >= f + 0) }'; then
+    problem "total coverage ${total}% is below the floor of ${floor}% in scripts/coverage-floor"
+  else
+    echo "check.sh test: total coverage ${total}% (floor ${floor}%)"
+  fi
+}
+
+stage_secrets() {
+  local gk base="${BASE:-}" scope="the full history" out
+  gk=$(tool gitleaks)
+  if [[ -z "${base}" ]] && git rev-parse -q --verify origin/main >/dev/null; then
+    base=$(git merge-base origin/main HEAD)
+  fi
+  # Without origin/main or BASE the scan covers every commit.
+  set --
+  if [[ -n "${base}" ]]; then
+    set -- --log-opts="${base}..HEAD"
+    scope="commits since ${base:0:12}"
+  fi
+  if ! out=$("${gk}" git "${GITLEAKS_FLAGS[@]}" "$@" . 2>&1); then
+    problem "gitleaks found secrets in ${scope}:"
+    indent "${out}"
+  fi
+
+  # The work tree as git sees it: tracked and untracked files, ignored ones left out.
+  mkdir -p "${tmp}/tree"
+  visible_files >"${tmp}/files"
+  # COPYFILE_DISABLE keeps macOS tar from adding AppleDouble ._ files.
+  COPYFILE_DISABLE=1 tar -cf - -T "${tmp}/files" | tar -xf - -C "${tmp}/tree"
+  if ! out=$(cd "${tmp}/tree" && "${gk}" dir "${GITLEAKS_FLAGS[@]}" . 2>&1); then
+    problem "gitleaks found secrets in the work tree:"
+    indent "${out}"
+  fi
+}
+
+stage_vulns() {
+  local gv
+  gv=$(tool govulncheck)
+  "${gv}" ./... || problem "govulncheck reported vulnerabilities or failed"
+}
+
+# --- other stages ---------------------------------------------------------
+
+stage_budget() {
+  local i t0 t1 secs rc
+  for i in 1 2; do
+    rc=0
+    t0=$(date +%s)
+    "${root}/check.sh" default >"${tmp}/run-${i}.log" 2>&1 </dev/null || rc=$?
+    t1=$(date +%s)
+    secs=$((t1 - t0))
+    if [[ "${i}" -eq 1 ]]; then
+      echo "check.sh budget: warm-up run ${secs} s (exit ${rc})"
+      continue
+    fi
+    echo "check.sh budget: timed run ${secs} s (exit ${rc}; budget ${BUDGET_SECONDS} s)"
+    if [[ "${rc}" -ne 0 ]]; then
+      problem "the timed run of ./check.sh failed:"
+      indent_file "${tmp}/run-2.log"
+    fi
+    if [[ "${secs}" -gt "${BUDGET_SECONDS}" ]]; then
+      problem "the timed run took ${secs} s; the budget is ${BUDGET_SECONDS} s"
+    fi
+  done
+}
+
+stage_precommit() {
+  local gk out f
+  gk=$(tool gitleaks)
+  if ! out=$("${gk}" git "${GITLEAKS_FLAGS[@]}" --pre-commit --staged . 2>&1); then
+    problem "gitleaks found secrets in staged changes:"
+    indent "${out}"
+  fi
+  git diff --cached --name-only --diff-filter=ACMR -- '*.go' >"${tmp}/staged-go"
+  while IFS= read -r f; do
+    if ! out=$(git show ":${f}" | gofmt -l 2>&1); then
+      problem "gofmt cannot parse the staged ${f}:"
+      indent "${out}"
+    elif [[ -n "${out}" ]]; then
+      problem "the staged ${f} is not gofmt-formatted"
+    fi
+  done <"${tmp}/staged-go"
+}
+
+stage_commit_msg() {
+  local file=${1} gk msg subject re out
+  [[ -f "${file}" ]] || die "no such file: ${file}"
+  gk=$(tool gitleaks)
+  # Git strips comment lines and everything below the scissors line after this hook.
+  msg=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "${file}")
+  subject=$(awk 'NF { print; exit }' <<<"${msg}")
+  re="^(${COMMIT_TYPES})(\([a-z0-9-]+\))?: [^[:space:]]"
+  if [[ ! "${subject}" =~ ${re} ]]; then
+    problem "subject '${subject}' does not match <type>(<scope>)?: <summary> with type in ${COMMIT_TYPES//|/, }"
+  fi
+  if [[ "${#subject}" -gt 72 ]]; then
+    problem "subject is ${#subject} characters; the limit is 72"
+  fi
+  if grep -q -i -E '^[[:space:]]*co-authored-by:' <<<"${msg}"; then
+    problem "remove the Co-Authored-By line"
+  fi
+  if grep -q -i -E '^[^[:alnum:]]*generated with|claude\.ai/code' <<<"${msg}"; then
+    problem "remove the generated-with line or session link"
+  fi
+  if ! out=$("${gk}" stdin "${GITLEAKS_FLAGS[@]}" <<<"${msg}" 2>&1); then
+    problem "gitleaks found a secret in the message:"
+    indent "${out}"
+  fi
+}
+
+stage_setup() {
+  git config core.hooksPath .githooks
+  install_tools
+  echo "check.sh setup: core.hooksPath is .githooks; tools installed under .tools/"
+}
+
+stage_integration() {
+  if [[ ! -d test/integration ]]; then
+    problem "test/integration/ does not exist yet"
+    return 0
+  fi
+  require_sandbox
+  "${HERMETIC[@]}" go test -race -count=1 -timeout=300s ./test/integration/ || problem "integration tests failed"
+}
+
+stage_engine() {
+  local version
+  if [[ ! -d test/integration ]]; then
+    problem "test/integration/ does not exist yet"
+    return 0
+  fi
+  version=$(curl -fsS --max-time 5 http://127.0.0.1:11434/api/version |
+    sed -n 's/.*"version":"\([^"]*\)".*/\1/p' || true)
+  if ! awk -v have="${version}" -v want="${OLLAMA_MIN}" 'BEGIN {
+      n = split(have, h, "."); split(want, w, ".")
+      if (n < 3) exit 1
+      for (i = 1; i <= 3; i++) { if (h[i] + 0 > w[i] + 0) exit 0; if (h[i] + 0 < w[i] + 0) exit 1 }
+      exit 0 }'; then
+    problem "Ollama ${OLLAMA_MIN} or later must answer on 127.0.0.1:11434 (found '${version}')"
+    return 0
+  fi
+  echo "check.sh engine: Ollama ${version}"
+  CT_REAL_ENGINE=1 go test -count=1 -timeout=600s -v ./test/integration/ || problem "engine tests failed"
+}
+
+stage_fuzz() {
+  local pkg fuzz n=0
+  require_sandbox
+  go test -list '^Fuzz' ./... |
+    awk '/^Fuzz/ { names[n++] = $1; next } /^ok/ { for (i = 0; i < n; i++) print $2, names[i]; n = 0 }' \
+      >"${tmp}/fuzz"
+  while read -r pkg fuzz; do
+    n=$((n + 1))
+    echo "check.sh fuzz: ${pkg} ${fuzz} for ${FUZZTIME:-20s}"
+    "${HERMETIC[@]}" go test -run '^$' -fuzz "^${fuzz}\$" -fuzztime "${FUZZTIME:-20s}" "${pkg}" </dev/null ||
+      problem "${fuzz} in ${pkg} failed"
+  done <"${tmp}/fuzz"
+  if [[ "${n}" -eq 0 ]]; then problem "no Fuzz targets found"; fi
+}
+
+stage_soak() {
+  require_sandbox
+  "${HERMETIC[@]}" go test -race -shuffle=on -count=20 -timeout=25m ./internal/gateway/ || problem "soak failed"
+}
+
+# --- runner ---------------------------------------------------------------
+
+# run_one <stage> [arg]: runs one stage in this process and exits with its result.
+run_one() {
+  local t0 t1
+  stage=${1}
+  make_tmp
+  t0=$(date +%s)
+  case "${stage}" in
+    fmt) stage_fmt ;;
+    hygiene) stage_hygiene ;;
+    lint) stage_lint ;;
+    types) stage_types ;;
+    test) stage_test ;;
+    secrets) stage_secrets ;;
+    vulns) stage_vulns ;;
+    budget) stage_budget ;;
+    precommit) stage_precommit ;;
+    commit-msg) stage_commit_msg "${2}" ;;
+    setup) stage_setup ;;
+    integration) stage_integration ;;
+    engine) stage_engine ;;
+    fuzz) stage_fuzz ;;
+    soak) stage_soak ;;
+    *) usage ;;
+  esac
+  t1=$(date +%s)
+  if [[ "${status}" -ne 0 ]]; then
+    echo "check.sh ${stage}: failed ($((t1 - t0)) s)" >&2
+    exit 1
+  fi
+  echo "check.sh ${stage}: ok ($((t1 - t0)) s)"
+}
+
+# run_logged <stage>: runs a stage in a child process, output to its log.
+run_logged() {
+  local t0 t1 rc=0
+  t0=$(date +%s)
+  "${root}/check.sh" "${1}" >"${tmp}/${1}.log" 2>&1 </dev/null || rc=$?
+  t1=$(date +%s)
+  echo "${rc} $((t1 - t0))" >"${tmp}/${1}.status"
+}
+
+# run_many <stage>...: installs the tools, runs the stages (in parallel unless
+# CHECK_JOBS=1), prints PASS or FAIL per stage and the logs of failed stages.
+run_many() {
+  local s rc secs t0 t1 failed=() passed=0
+  install_tools
+  make_tmp
+  t0=$(date +%s)
+  for s in "$@"; do
+    if [[ "${CHECK_JOBS:-}" = 1 ]]; then
+      run_logged "${s}"
+    else
+      run_logged "${s}" &
+    fi
+  done
+  wait
+  t1=$(date +%s)
+  for s in "$@"; do
+    rc=1
+    secs="?"
+    if [[ -f "${tmp}/${s}.status" ]]; then read -r rc secs <"${tmp}/${s}.status"; fi
+    if [[ "${rc}" -eq 0 ]]; then
+      echo "PASS ${s} (${secs} s)"
+      passed=$((passed + 1))
+    else
+      echo "FAIL ${s} (${secs} s)"
+      failed+=("${s}")
+    fi
+  done
+  if [[ "${#failed[@]}" -eq 0 ]]; then
+    echo "check.sh: ${passed} stages passed in $((t1 - t0)) s (budget ${BUDGET_SECONDS} s)"
+    return 0
+  fi
+  for s in "${failed[@]}"; do
+    echo
+    echo "--- ${s} log ---"
+    cat "${tmp}/${s}.log"
+  done
+  echo
+  echo "check.sh: failed: ${failed[*]}"
+  exit 1
+}
+
+main() {
+  local s stages=()
+  if [[ $# -eq 0 ]]; then set -- default; fi
+  if [[ "${1}" = commit-msg ]]; then
+    [[ $# -eq 2 ]] || usage
+    ensure_go
+    run_one commit-msg "${2}"
+    return 0
+  fi
+  for s in "$@"; do
+    case " default ${DEFAULT_STAGES[*]} ${OTHER_STAGES[*]} " in
+      *" ${s} "*) ;;
+      *) usage ;;
+    esac
+    case "${s}" in
+      default) stages+=("${DEFAULT_STAGES[@]}") ;;
+      commit-msg) usage ;;
+      *) stages+=("${s}") ;;
+    esac
+  done
+  ensure_go
+  if [[ "${#stages[@]}" -eq 1 ]]; then
+    run_one "${stages[0]}"
+  else
+    run_many "${stages[@]}"
+  fi
+}
+
+main "$@"
