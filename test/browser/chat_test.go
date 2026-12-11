@@ -161,6 +161,7 @@ type chatEngine struct {
 	mu     sync.Mutex
 	reqs   []*chatEngineReq
 	canned map[string]chatCanned
+	numCtx int // the model's num_ctx in /api/show, which the card reports as served; none when 0
 }
 
 type chatCanned struct {
@@ -220,7 +221,14 @@ func startChatEngine(t *testing.T) *chatEngine {
 		_, _ = io.WriteString(w, `{"models":[{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}}]}`)
 	})
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]}`)
+		e.mu.Lock()
+		numCtx := e.numCtx
+		e.mu.Unlock()
+		params := ""
+		if numCtx > 0 { // the model's own num_ctx: the card shows it as the served context
+			params = fmt.Sprintf(`,"parameters":"num_ctx %d"`, numCtx)
+		}
+		_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]`+params+`}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		req := &chatEngineReq{auth: r.Header.Get("Authorization")}

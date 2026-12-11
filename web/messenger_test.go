@@ -230,7 +230,10 @@ func TestChatCopy(t *testing.T) {
 		`", first token in "`, `"Thinking."`, `" Clear the conversation to start again."`,
 		// An answer cut at the token limit, and the turn its Continue button sends.
 		`"This answer stopped at the "`, `"-token limit."`, `"This answer stopped at the token limit."`, `"Continue"`,
-		`"Continue from where you stopped."`} {
+		`"Continue from where you stopped."`,
+		// A conversation near the model's context.
+		`"This conversation is near the model's "`, `"-token context. The model may drop the oldest messages from what it reads. ` +
+			`Start a new conversation to keep every message in view."`} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %s", want)
 		}

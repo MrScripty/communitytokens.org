@@ -417,8 +417,10 @@ label,
   font-weight: 700;
 }
 
-/* The line under an answer that stopped at the token limit, and its Continue button. */
-.cutoff {
+/* The line under an answer that stopped at the token limit, with its Continue button, and the
+   warning under an answer once a conversation nears the model's context. */
+.cutoff,
+.near {
   margin: -0.25rem 0 0.7rem;
   color: var(--ink);
 }

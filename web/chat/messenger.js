@@ -110,7 +110,7 @@
       el.dataset.preset = p.id;
       el.hidden = p !== state.preset;
       ui.transcript.append(el);
-      convos[p.id] = { turns: [], el: el };
+      convos[p.id] = { turns: [], el: el, warned: false }; // warned: the context warning has shown
       hint(p);
     }
 
@@ -168,6 +168,14 @@
 
     function setBox(card, api) {
       const models = Array.isArray(card.models) ? card.models.map((m) => (m && typeof m.name === "string" ? m.name : "")).filter(Boolean) : [];
+      // Each model's context as the card gives it: the served figure, or the model's maximum when
+      // the engine does not say what it serves.
+      const contexts = new Map();
+      for (const m of Array.isArray(card.models) ? card.models : []) {
+        if (m && typeof m.name === "string" && Number.isInteger(m.context_length) && m.context_length > 0) {
+          contexts.set(m.name, m.context_length);
+        }
+      }
       if (capOf(card.max_tokens)) { // a box host's status; the site's cards carry none
         state.maxTokens = card.max_tokens;
       }
@@ -179,6 +187,7 @@
         in_flight: Number.isFinite(card.in_flight) ? card.in_flight : 0,
         queue: Number.isFinite(card.queue) ? card.queue : 0,
         models: models,
+        contexts: contexts,
         api: api,
       };
       state.checkFailed = "";
@@ -306,7 +315,7 @@
         if (r.status === 404) { // disabled or released since it was listed
           const b = state.box;
           setBox({ name: b.name, display_name: b.display_name, status: "offline", slots: b.slots, in_flight: 0, queue: 0,
-            models: b.models.map((n) => ({ name: n })) }, b.api);
+            models: b.models.map((n) => ({ name: n, context_length: b.contexts.get(n) })) }, b.api);
           return;
         }
         state.checkFailed = "Could not check " + name + ".";
@@ -888,6 +897,7 @@
       const box = state.box;
       const model = state.model;
       const cap = state.maxTokens; // the cap this answer runs under, as the page last heard it
+      const context = box.contexts.get(model) || 0; // the model's context, 0 when the card gives none
       const convo = convos[p.id];
       for (const b of convo.el.querySelectorAll(".cutoff button")) {
         b.remove(); // a new turn, Continue's own included, ends what the last answer's Continue offered
@@ -1006,6 +1016,14 @@
         if (finish === "length" || (cap > 0 && completion === cap)) {
           cutOff(p, cap);
         }
+        // Once per conversation, when what the model read and wrote reaches 80% of its context.
+        // Without the engine's usage report the page cannot tell, so it says nothing.
+        if (context > 0 && !convo.warned && usage && Number.isFinite(usage.prompt_tokens) && completion >= 0 &&
+          usage.prompt_tokens + completion >= 0.8 * context) {
+          convo.warned = true;
+          note(p, "near", "This conversation is near the model's " + num(context) +
+            "-token context. The model may drop the oldest messages from what it reads. Start a new conversation to keep every message in view.");
+        }
       }
       scrollDown(false);
       statusPoller.now();
@@ -1070,6 +1088,7 @@
         return;
       }
       convos[state.preset.id].turns = [];
+      convos[state.preset.id].warned = false; // a new conversation, warned afresh near the context
       hint(state.preset);
       ui.message.focus();
     });
