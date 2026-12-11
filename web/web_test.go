@@ -261,6 +261,33 @@ func TestCardIDsReserved(t *testing.T) {
 	}
 }
 
+// TestDashboardLandmarks: the dashboard's one <main> holds every window, the cards and the
+// ledger, and the header and footer stay outside it, so landmark navigation reaches the cards and
+// "Skip to the dashboard" lands on all of it (ruling (i)).
+func TestDashboardLandmarks(t *testing.T) {
+	dash := read(t, "dashboard.html")
+	if !strings.Contains(dash, `<a class="skip" href="#main">Skip to the dashboard</a>`) {
+		t.Error("the skip link does not go to #main")
+	}
+	m := regexp.MustCompile(`(?s)<main\b[^>]*\bid="main"[^>]*>(.*?)</main>`).FindAllStringSubmatch(dash, -1)
+	if len(m) != 1 || strings.Count(dash, "<main") != 1 {
+		t.Fatalf("dashboard.html has %d main elements with id main, want 1", len(m))
+	}
+	main := m[0][1]
+	for _, id := range []string{"stats-window", "network-window", "console-window", "activity-window", "throughput-window",
+		"load-window", "top-window", "mascots-window", "compute-you-can-use", "usage-ledger"} {
+		if !strings.Contains(main, `<section id="`+id+`"`) {
+			t.Errorf("#%s is outside <main>", id)
+		}
+	}
+	if strings.Contains(main, "<header") || strings.Contains(main, "<footer") {
+		t.Error("the page's header or footer is inside <main>")
+	}
+	if n := strings.Count(dash, "<section"); n != strings.Count(main, "<section") {
+		t.Errorf("%d sections, %d of them inside <main>", n, strings.Count(main, "<section"))
+	}
+}
+
 // TestCopyKeepsSecretsMasked: Copy sends a masked secret to the clipboard only. When the browser
 // refuses the write, the secret stays masked and the button says "Not copied"; only Show reveals
 // it (ruling (c)).

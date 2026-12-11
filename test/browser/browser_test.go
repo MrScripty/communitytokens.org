@@ -635,6 +635,14 @@ func walk(t *testing.T, vp viewport) {
 	}
 	checkPage(t, d)
 	checkTextSizes(t, d)
+	// Every window, the cards and the ledger sit in a landmark, and the one main holds all but
+	// the header and the footer: "Skip to the dashboard" and landmark navigation reach the cards.
+	if outside := eval[[]string](d, "landmarks", `[...document.querySelectorAll("section, .window")]
+		.filter(e => !e.closest("main, header, footer, template")).map(e => e.id || e.className)
+		.concat([...document.querySelectorAll("section")].filter(s => !s.closest("main")).map(s => "outside main: " + s.id))
+		.concat(document.querySelector('a.skip[href="#main"]') && document.querySelectorAll("main").length === 1 ? [] : ["skip link or main"])`); len(outside) > 0 {
+		t.Errorf("the dashboard's landmarks leave out %q", outside)
+	}
 	if !strings.Contains(strings.Join(eval[[]string](d, "fonts", `[...document.fonts].filter(f => f.status === "loaded").map(f => f.family)`), ","), "VT323") {
 		t.Error("the console font VT323 did not load")
 	}
@@ -1450,16 +1458,16 @@ func checkFits(t *testing.T, p *tab) {
 		const out = [];
 		const oneScreen = matchMedia("(min-width: 1700px) and (min-height: 1040px)").matches;
 		let fits = true;
-		for (const w of document.querySelectorAll(".dash-screen .window")) {
+		for (const w of document.querySelectorAll(".dash-head, .dash-grid .window")) {
 			const r = w.getBoundingClientRect();
 			if (r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5) fits = false;
 		}
-		for (const b of document.querySelectorAll(".dash-screen .window-body")) {
+		for (const b of document.querySelectorAll(".dash-head .window-body, .dash-grid .window-body")) {
 			if (b.closest("#console-window")) continue;
 			if (b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
 				out.push(b.parentElement.id + " body " + b.scrollWidth + "x" + b.scrollHeight + " in " + b.clientWidth + "x" + b.clientHeight);
 		}
-		for (const s of document.querySelectorAll(".dash-screen .titlebar h2, .dash-screen .titlebar .title, .stat-label, .stat-value")) {
+		for (const s of document.querySelectorAll(".dash-grid .titlebar h2, .dash-head .titlebar .title, .stat-label, .stat-value")) {
 			if (s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1) out.push("cut: " + s.textContent);
 		}
 		const net = document.querySelector("#net-svg").getBoundingClientRect();
@@ -1475,7 +1483,7 @@ func checkFits(t *testing.T, p *tab) {
 			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
 				out.push("network label outside the drawing: " + text.textContent);
 		}
-		const screen = document.querySelector(".dash-screen").getBoundingClientRect();
+		const screen = document.querySelector(".dash-grid").getBoundingClientRect(); // the first screen ends with the live windows
 		return { size: innerWidth + "x" + innerHeight, fits: fits, over: screen.bottom - innerHeight, problems: out,
 			info: (oneScreen ? "one-screen layout" : "scrolling layout") + ", windows end at " + Math.round(screen.bottom) + " of " + innerHeight +
 				", network " + Math.round(net.height) + " px, throughput " + Math.round(thr.height) + " px" };

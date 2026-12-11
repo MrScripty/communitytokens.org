@@ -19,7 +19,6 @@
 <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 
 <div class="dash">
-<div class="dash-screen">
 
 <header class="window dash-head">
   <div class="titlebar">
@@ -49,7 +48,9 @@
   </div>
 </header>
 
-<main id="main" class="dash-grid">
+<main id="main" class="dash-main">
+
+<div class="dash-grid">
 
 <section id="stats-window" class="window" aria-labelledby="stats-title">
   <div class="titlebar">
@@ -165,7 +166,6 @@
   </div>
 </section>
 
-</main>
 </div>
 
 <section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
@@ -215,6 +215,8 @@
     <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Token counts come from each engine's own report and are never estimated.</p>
   </div>
 </section>
+
+</main>
 
 <footer class="window site-foot">
   <div class="window-body">
