@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -127,5 +128,65 @@ func TestLookupsCardsAndConnections(t *testing.T) {
 	cs, _ = s.ListConnections("sevslaptop")
 	if cs[1].DisconnectedAt == nil || !cs[1].DisconnectedAt.Equal(now.Add(3*time.Hour)) {
 		t.Fatalf("open row not closed: %+v", cs[1])
+	}
+}
+
+// TestDSNPragmas: busy_timeout and foreign_keys are in the DSN, so every pooled connection and a
+// second process on the same file (the admin CLI) get them, not only the first connection.
+func TestDSNPragmas(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ct.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	admin, err := Open(path) // the admin CLI is a second process on the same file
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	for _, st := range []*Store{s, admin} {
+		st.db.SetMaxOpenConns(3)
+		ctx := context.Background()
+		var conns []*sql.Conn
+		for i := 0; i < 3; i++ { // held at once, so the pool opens three connections
+			c, err := st.db.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, c)
+		}
+		for i, c := range conns {
+			var busy, fk int
+			if err := c.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil {
+				t.Fatal(err)
+			}
+			if busy != 5000 || fk != 1 {
+				t.Errorf("connection %d: busy_timeout %d foreign_keys %d", i, busy, fk)
+			}
+			c.Close()
+		}
+	}
+}
+
+func TestSettings(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, err := s.Setting("keys_paused"); err != nil || v != "" {
+		t.Fatalf("unset setting %q %v", v, err)
+	}
+	for _, v := range []string{"1", "0"} {
+		if err := s.SetSetting("keys_paused", v); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Setting("keys_paused"); err != nil || got != v {
+			t.Fatalf("setting %q %v, want %q", got, err, v)
+		}
 	}
 }

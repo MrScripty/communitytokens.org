@@ -1,0 +1,772 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+// gwEnv runs the whole gateway: the public handler on srv (apex routes, /agent/connect and box
+// hosts) and the internal handler on its own server.
+type gwEnv struct {
+	*env
+	gw       *Gateway
+	internal *httptest.Server
+	dbPath   string
+}
+
+// newGatewayEnv starts a gateway on a fresh database. tune runs before the servers start, so it
+// may change the gateway and its hub (g.hub) without racing a request.
+func newGatewayEnv(t *testing.T, fc *fakeClock, tune ...func(*Gateway)) *gwEnv {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "ct.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Now
+	if fc != nil {
+		now = fc.Now
+	}
+	h := NewHub(st, now)
+	if fc != nil {
+		h.After = fc.After
+	}
+	p := NewProxy(h)
+	g := NewGateway(h, p)
+	for _, f := range tune {
+		f(g)
+	}
+	srv := httptest.NewServer(g)
+	t.Cleanup(srv.Close)
+	internal := httptest.NewServer(g.Internal())
+	t.Cleanup(internal.Close)
+	t.Cleanup(h.Close) // runs first
+	return &gwEnv{env: &env{t: t, st: st, hub: h, proxy: p, srv: srv, clock: fc}, gw: g, internal: internal, dbPath: dbPath}
+}
+
+type apiResp struct {
+	status int
+	body   []byte
+	hdr    http.Header
+}
+
+func (r apiResp) want(t *testing.T, status int) apiResp {
+	t.Helper()
+	if r.status != status {
+		t.Fatalf("got %d %s, want %d", r.status, r.body, status)
+	}
+	return r
+}
+
+func (r apiResp) decode(t *testing.T, v any) {
+	t.Helper()
+	if err := json.Unmarshal(r.body, v); err != nil {
+		t.Fatalf("decoding %s: %v", r.body, err)
+	}
+}
+
+// wantError checks the status and that the error message contains msg.
+func (r apiResp) wantError(t *testing.T, status int, msg string) {
+	t.Helper()
+	if r.status != status {
+		t.Fatalf("got %d %s, want %d %q", r.status, r.body, status, msg)
+	}
+	if got := errMessage(t, string(r.body)); !strings.Contains(got, msg) {
+		t.Fatalf("message %q does not name %q", got, msg)
+	}
+}
+
+// do sends one request to the public server; hdr is name, value pairs.
+func (e *gwEnv) do(method, path string, body any, hdr ...string) apiResp {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, e.srv.URL+path, rd)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	return doReq(e.t, req)
+}
+
+func doReq(t *testing.T, req *http.Request) apiResp {
+	t.Helper()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return apiResp{resp.StatusCode, b, resp.Header}
+}
+
+// serve calls the public handler in process, with Host and RemoteAddr under the test's control.
+func (e *gwEnv) serve(r *http.Request) apiResp {
+	rec := httptest.NewRecorder()
+	e.gw.ServeHTTP(rec, r)
+	return apiResp{rec.Code, rec.Body.Bytes(), rec.Header()}
+}
+
+// admin runs one admin command against the env's store, as the CLI does over SSH.
+func (e *gwEnv) admin(args ...string) (string, error) {
+	var out bytes.Buffer
+	err := Admin(e.st, args, &out)
+	return out.String(), err
+}
+
+func (e *gwEnv) mustAdmin(args ...string) string {
+	e.t.Helper()
+	out, err := e.admin(args...)
+	if err != nil {
+		e.t.Fatalf("admin %v: %v", args, err)
+	}
+	return out
+}
+
+func (e *gwEnv) insertUsage(box, keyID string, status int, prompt, completion *int) {
+	e.t.Helper()
+	u := store.Usage{ID: newID(), TS: e.hub.now(), Box: box, KeyID: keyID, Model: "qwen4:35b-a3b", Status: status,
+		PromptTokens: prompt, CompletionTokens: completion, DurationMS: 900, Test: strings.HasPrefix(box, "test-")}
+	if err := e.st.InsertUsage(u); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func intp(n int) *int { return &n }
+
+var keyRE = regexp.MustCompile(`^ctk_[a-z2-7]{32}$`)
+
+type keyResp struct {
+	Key   string `json:"key"`
+	KeyID string `json:"key_id"`
+	Label string `json:"label"`
+}
+
+func TestKeyIssueLimits(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	const addr = "203.0.113.5"
+	// Caddy appends the client's address last; the first entry is whatever the client sent.
+	xff := func(a string) []string { return []string{"X-Forwarded-For", "10.0.0.1, " + a} }
+
+	e.do("POST", "/api/keys", map[string]any{"label": "phone"}, xff(addr)...).wantError(t, 400, "accept")
+	e.do("POST", "/api/keys", map[string]any{"accept": false}, xff(addr)...).wantError(t, 400, "accept")
+	e.do("POST", "/api/keys", "not an object", xff(addr)...).want(t, 400)
+
+	for i := 0; i < 5; i++ {
+		var k keyResp
+		e.do("POST", "/api/keys", map[string]any{"accept": true, "label": "phone"}, xff(addr)...).want(t, 200).decode(t, &k)
+		if !keyRE.MatchString(k.Key) || k.KeyID == "" || k.Label != k.Key[4:10] {
+			t.Fatalf("key %+v", k)
+		}
+		got, err := e.st.GetKey(k.KeyID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Hash != hashSecret(k.Key) || got.Label != k.Key[4:10] || got.Note != "phone" || got.IP != addr ||
+			got.OwnerBox != "" || got.Disabled {
+			t.Fatalf("stored %+v", got)
+		}
+	}
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff(addr)...).wantError(t, 429, "5 keys an hour")
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff("198.51.100.7")...).want(t, 200)
+	fc.Advance(time.Hour)
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff(addr)...).want(t, 200)
+
+	e.mustAdmin("pause-keys", "on")
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff("192.0.2.44")...).wantError(t, 503, "paused")
+	e.mustAdmin("pause-keys", "off")
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff("192.0.2.44")...).want(t, 200)
+
+	// The meetup shares one venue address: key-rate raises the limit live, with no restart.
+	const venue = "198.51.100.200"
+	for i := 0; i < 5; i++ {
+		e.do("POST", "/api/keys", map[string]any{"accept": true}, xff(venue)...).want(t, 200)
+	}
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff(venue)...).wantError(t, 429, "5 keys an hour")
+	if out := e.mustAdmin("key-rate", "8"); !strings.Contains(out, "8") {
+		t.Fatalf("key-rate output %q", out)
+	}
+	for i := 0; i < 3; i++ {
+		e.do("POST", "/api/keys", map[string]any{"accept": true}, xff(venue)...).want(t, 200)
+	}
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff(venue)...).wantError(t, 429, "8 keys an hour")
+	for _, bad := range []string{"0", "-1", "lots", ""} {
+		if _, err := e.admin("key-rate", bad); err == nil {
+			t.Errorf("key-rate %q accepted", bad)
+		}
+	}
+	if v, _ := e.st.Setting("key_rate"); v != "8" {
+		t.Fatalf("a refused key-rate changed the setting to %q", v)
+	}
+
+	// A key works on a box straight away: it passes the key check and finds the box offline.
+	var k keyResp
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff("192.0.2.45")...).want(t, 200).decode(t, &k)
+	e.addBox("test-keys", "tok")
+	expectError(t, e.post("test-keys", k.Key, chatBody("m1", "q", true)), 503, "box offline")
+}
+
+// TestClientIP: the last X-Forwarded-For entry counts, and only on requests from loopback, which is
+// Caddy (ruling 8 as corrected).
+func TestClientIP(t *testing.T) {
+	for _, tc := range []struct{ remote, xff, want string }{
+		{"127.0.0.1:5555", "203.0.113.5", "203.0.113.5"},
+		{"127.0.0.1:5555", "198.18.0.1, 203.0.113.5", "203.0.113.5"},
+		{"127.0.0.1:5555", "198.18.0.1,203.0.113.9 ", "203.0.113.9"},
+		{"127.0.0.1:5555", "", "127.0.0.1"},
+		{"127.0.0.1:5555", "not an address", "127.0.0.1"},
+		{"127.0.0.1:5555", "203.0.113.5, not an address", "127.0.0.1"},
+		{"[::1]:5555", "198.18.0.1, 2001:db8::1", "2001:db8::1"},
+		{"198.51.100.7:4444", "203.0.113.5", "198.51.100.7"},
+	} {
+		r := httptest.NewRequest("POST", "/api/keys", nil)
+		r.RemoteAddr = tc.remote
+		if tc.xff != "" {
+			r.Header.Set("X-Forwarded-For", tc.xff)
+		}
+		if got := clientIP(r); got != tc.want {
+			t.Errorf("%s with %q: got %q want %q", tc.remote, tc.xff, got, tc.want)
+		}
+	}
+
+	// From a non-loopback address a forged X-Forwarded-For does not reset the limit.
+	e := newGatewayEnv(t, nil)
+	for i := 0; i < 6; i++ {
+		r := httptest.NewRequest("POST", "/api/keys", strings.NewReader(`{"accept":true}`))
+		r.Host = "communitytokens.org"
+		r.RemoteAddr = "198.51.100.7:4444"
+		r.Header.Set("X-Forwarded-For", "203.0.113."+string(rune('0'+i)))
+		resp := e.serve(r)
+		if want := map[bool]int{true: 200, false: 429}[i < 5]; resp.status != want {
+			t.Fatalf("key %d: %d %s", i+1, resp.status, resp.body)
+		}
+	}
+}
+
+// TestClientAddrBehindCaddy: behind Caddy a client can put any address first in X-Forwarded-For;
+// Caddy appends the address it saw last. A forged first entry neither evades the per-address
+// limit nor spends another address's keys.
+func TestClientAddrBehindCaddy(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	const client = "203.0.113.77"
+	for i := 0; i < 6; i++ {
+		forged := "198.18.0." + string(rune('1'+i)) // a new forged first entry every time
+		r := e.do("POST", "/api/keys", map[string]any{"accept": true}, "X-Forwarded-For", forged+", "+client)
+		if i < 5 {
+			var k keyResp
+			r.want(t, 200).decode(t, &k)
+			if got, _ := e.st.GetKey(k.KeyID); got.IP != client {
+				t.Fatalf("key stored under %q, want %q", got.IP, client)
+			}
+		} else {
+			r.wantError(t, 429, "keys an hour")
+		}
+	}
+	// The forged address's own quota is untouched.
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, "X-Forwarded-For", "198.18.0.1").want(t, 200)
+}
+
+func testCard(host string) proto.Card {
+	return proto.Card{Hostname: host,
+		Hardware: proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 26.1", Arch: "arm64"},
+		Engine:   proto.EngineInfo{Name: "ollama", Version: "0.40.21", BaseURL: "http://127.0.0.1:11434"},
+		Models: []proto.Model{{Name: "qwen4:35b-a3b", Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 1048576,
+			ThinkOff: json.RawMessage(`{"think":false}`)}},
+		AgentVersion: "0.1.0"}
+}
+
+type cardJSON struct {
+	Name        string     `json:"name"`
+	Address     string     `json:"address"`
+	APIBase     string     `json:"api_base"`
+	DisplayName string     `json:"display_name"`
+	Status      string     `json:"status"`
+	LastSeen    *time.Time `json:"last_seen"`
+	HoursOnline float64    `json:"hours_online"`
+	Queue       int        `json:"queue"`
+	InFlight    int        `json:"in_flight"`
+	Hardware    struct {
+		Chip     string `json:"chip"`
+		MemoryGB int    `json:"memory_gb"`
+		GPUCores int    `json:"gpu_cores"`
+		OS       string `json:"os"`
+	} `json:"hardware"`
+	Engine struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"engine"`
+	Models []struct {
+		Name          string `json:"name"`
+		Parameters    string `json:"parameters"`
+		Quantization  string `json:"quantization"`
+		ContextLength int    `json:"context_length"`
+	} `json:"models"`
+	Usage struct {
+		Requests         int   `json:"requests_served"`
+		PromptTokens     int64 `json:"prompt_tokens"`
+		CompletionTokens int64 `json:"completion_tokens"`
+		Tokens           int64 `json:"tokens_served"`
+	} `json:"usage"`
+	Test bool `json:"test"`
+}
+
+func TestCardsHideTestBoxes(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	sev := e.enroll("sevslaptop", card, "Sev's laptop")
+	e.enroll("test-e2e", testCard("ci-runner"), "")
+	e.enroll("aaa-offline", testCard("other-host"), "")
+	e.enroll("bad-box", testCard("bad-host"), "")
+	e.mustAdmin("disable-box", "bad-box")
+	e.connectCard("sevslaptop", sev.token, true, &card)
+
+	e.insertUsage("sevslaptop", "k1", 200, intp(10), intp(20))
+	e.insertUsage("sevslaptop", "k1", 200, intp(5), nil)
+	e.insertUsage("sevslaptop", "k1", 429, nil, nil)
+	e.insertUsage("sevslaptop", "k1", 503, nil, nil)
+	e.insertUsage("test-e2e", "k1", 200, intp(1), intp(2))
+
+	r := e.do("GET", "/api/boxes", nil).want(t, 200)
+	var cards []cardJSON
+	r.decode(t, &cards)
+	if len(cards) != 2 || cards[0].Name != "sevslaptop" || cards[1].Name != "aaa-offline" {
+		t.Fatalf("cards (online first, no test or disabled boxes): %s", r.body)
+	}
+	c := cards[0]
+	if c.Status != "online" || c.Address != "https://sevslaptop.communitytokens.org" ||
+		c.APIBase != "https://sevslaptop.communitytokens.org/v1" || c.DisplayName != "Sev's laptop" || c.LastSeen == nil {
+		t.Fatalf("box block %+v", c)
+	}
+	if c.Hardware.Chip != "Apple M4 Max" || c.Hardware.MemoryGB != 48 || c.Hardware.GPUCores != 40 || c.Hardware.OS != "macOS 26.1" ||
+		c.Engine.Name != "ollama" || c.Engine.Version != "0.40.21" {
+		t.Fatalf("detected blocks %+v", c)
+	}
+	if len(c.Models) != 1 || c.Models[0].Name != "qwen4:35b-a3b" || c.Models[0].Parameters != "56.8B" ||
+		c.Models[0].Quantization != "nvfp4" || c.Models[0].ContextLength != 1048576 {
+		t.Fatalf("models %+v", c.Models)
+	}
+	// Ruling 4: only 2xx rows count as served.
+	if c.Usage.Requests != 2 || c.Usage.PromptTokens != 15 || c.Usage.CompletionTokens != 20 || c.Usage.Tokens != 35 {
+		t.Fatalf("usage %+v", c.Usage)
+	}
+	if cards[1].Status != "offline" || cards[1].LastSeen != nil {
+		t.Fatalf("never connected %+v", cards[1])
+	}
+	// The public card leaves out the hostname (a machine id input), the engine URL and secrets.
+	for _, leak := range []string{"sevs-mbp", "hostname", "127.0.0.1", "think_off", "machine", "owner", sev.token,
+		sev.ownerKey, hashSecret(sev.token)} {
+		if bytes.Contains(r.body, []byte(leak)) {
+			t.Errorf("cards carry %q: %s", leak, r.body)
+		}
+	}
+
+	r = e.do("GET", "/api/boxes?include_test=1", nil).want(t, 200)
+	cards = nil
+	r.decode(t, &cards)
+	if len(cards) != 3 {
+		t.Fatalf("with test boxes: %s", r.body)
+	}
+	var tc cardJSON
+	e.do("GET", "/api/boxes/test-e2e", nil).want(t, 200).decode(t, &tc)
+	if tc.Name != "test-e2e" || !tc.Test || tc.Status != "offline" || tc.Usage.Requests != 1 {
+		t.Fatalf("test box by name %+v", tc)
+	}
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &tc)
+	if tc.Name != "sevslaptop" || tc.Test || tc.Status != "online" {
+		t.Fatalf("by name %+v", tc)
+	}
+	e.do("GET", "/api/boxes/nobody", nil).wantError(t, 404, "unknown box")
+	e.do("GET", "/api/boxes/bad-box", nil).wantError(t, 404, "unknown box")
+}
+
+func TestCardHoursAndLastSeen(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, func(g *Gateway) { g.hub.PingEvery = 0 })
+	card := testCard("sevs-mbp")
+	en := e.enroll("sevslaptop", card, "")
+	t0 := fc.Now()
+	a := e.connectCard("sevslaptop", en.token, true, &card)
+	fc.Advance(90 * time.Minute)
+	var c cardJSON
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &c)
+	if c.Status != "online" || c.HoursOnline != 1.5 || c.LastSeen == nil || !c.LastSeen.Equal(t0) {
+		t.Fatalf("online card %+v", c)
+	}
+	a.ws.CloseNow()
+	waitFor(t, "offline", func() bool { return !e.hub.Online("sevslaptop") })
+	waitFor(t, "disconnect recorded", func() bool {
+		cs, _ := e.st.ListConnections("sevslaptop")
+		return len(cs) == 1 && cs[0].DisconnectedAt != nil
+	})
+	fc.Advance(time.Hour)
+	c = cardJSON{}
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &c)
+	if c.Status != "offline" || c.HoursOnline != 1.5 || c.LastSeen == nil || !c.LastSeen.Equal(t0.Add(90*time.Minute)) {
+		t.Fatalf("offline card %+v", c)
+	}
+}
+
+type ledgerJSON struct {
+	Rows []map[string]any `json:"rows"`
+	// Totals: requests and tokens served, 2xx rows only.
+	Totals struct {
+		All   totalsJSON   `json:"all"`
+		Boxes []totalsJSON `json:"boxes"`
+	} `json:"totals"`
+}
+
+type totalsJSON struct {
+	Box              string `json:"box"`
+	Requests         int    `json:"requests_served"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	Tokens           int64  `json:"tokens_served"`
+}
+
+func TestLedgerTotalsExcludeTest(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	e.addKey("k1", "ctk_abcdefsecret", "", false)
+	if err := e.st.InsertKey(store.Key{ID: "k2", Label: "qrstuv", Hash: "h2", CreatedAt: fc.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	k1, _ := e.st.GetKey("k1")
+	ttft := 300
+	u := store.Usage{ID: "u1", TS: fc.Now(), Box: "sevslaptop", KeyID: "k2", Model: "qwen4:35b-a3b",
+		PromptTokens: intp(10), CompletionTokens: intp(20), TTFTMS: &ttft, DurationMS: 1500, Status: 200}
+	if err := e.st.InsertUsage(u); err != nil {
+		t.Fatal(err)
+	}
+	fc.Advance(time.Second)
+	e.insertUsage("sevslaptop", "k1", 200, nil, nil) // the engine reported no usage
+	fc.Advance(time.Second)
+	e.insertUsage("sevslaptop", "k1", 429, nil, nil)
+	fc.Advance(time.Second)
+	e.insertUsage("sevslaptop", "k1", 503, nil, nil)
+	fc.Advance(time.Second)
+	e.insertUsage("other", "k2", 200, intp(3), intp(4))
+	fc.Advance(time.Second)
+	e.insertUsage("test-e2e", "k2", 200, intp(100), intp(200))
+
+	var l ledgerJSON
+	r := e.do("GET", "/api/ledger", nil).want(t, 200)
+	r.decode(t, &l)
+	if len(l.Rows) != 5 {
+		t.Fatalf("rows without test boxes: %s", r.body)
+	}
+	if l.Rows[0]["box"] != "other" || l.Rows[4]["box"] != "sevslaptop" {
+		t.Fatalf("not newest first: %s", r.body)
+	}
+	first := l.Rows[4]
+	if first["key"] != "qrstuv" || first["model"] != "qwen4:35b-a3b" || first["prompt_tokens"] != 10.0 ||
+		first["completion_tokens"] != 20.0 || first["ttft_ms_including_queue"] != 300.0 || first["duration_ms"] != 1500.0 ||
+		first["status"] != 200.0 {
+		t.Fatalf("row %v", first)
+	}
+	if _, ok := first["ttft_ms"]; ok {
+		t.Fatalf("ttft must be labelled as including the queue: %v", first)
+	}
+	if _, ok := first["key_id"]; ok {
+		t.Fatalf("row carries the key id: %v", first)
+	}
+	if nul := l.Rows[3]; nul["prompt_tokens"] != nil || nul["completion_tokens"] != nil || nul["key"] != k1.Label {
+		t.Fatalf("missing usage must stay null: %v", nul)
+	}
+	if l.Rows[2]["status"] != 429.0 || l.Rows[1]["status"] != 503.0 {
+		t.Fatalf("every call is in the ledger, with its status: %s", r.body)
+	}
+	want := []totalsJSON{{"sevslaptop", 2, 10, 20, 30}, {"other", 1, 3, 4, 7}}
+	if len(l.Totals.Boxes) != 2 || l.Totals.Boxes[0] != want[0] || l.Totals.Boxes[1] != want[1] {
+		t.Fatalf("totals %+v", l.Totals.Boxes)
+	}
+	if l.Totals.All != (totalsJSON{"", 3, 13, 24, 37}) {
+		t.Fatalf("all %+v", l.Totals.All)
+	}
+
+	l = ledgerJSON{}
+	e.do("GET", "/api/ledger?limit=2", nil).want(t, 200).decode(t, &l)
+	if len(l.Rows) != 2 || l.Totals.All.Requests != 3 {
+		t.Fatalf("limit 2: %+v", l)
+	}
+	l = ledgerJSON{}
+	e.do("GET", "/api/ledger?include_test=1", nil).want(t, 200).decode(t, &l)
+	if len(l.Rows) != 6 || l.Rows[0]["box"] != "test-e2e" || l.Rows[0]["test"] != true || l.Totals.All.Requests != 4 {
+		t.Fatalf("include_test: %+v", l)
+	}
+	for _, q := range []string{"limit=0", "limit=-3", "limit=x", "limit=100000"} {
+		e.do("GET", "/api/ledger?"+q, nil).want(t, 200)
+	}
+}
+
+// TestTLSAsk: Caddy asks before it gets a certificate on demand; only the apex and enrolled boxes
+// get one. The route is on the internal listener only (ruling 7).
+func TestTLSAsk(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+	ask := func(domain string) int {
+		req, _ := http.NewRequest("GET", e.internal.URL+"/internal/tls-ask?domain="+domain, nil)
+		return doReq(t, req).status
+	}
+	for domain, want := range map[string]int{
+		"communitytokens.org":               200,
+		"www.communitytokens.org":           200,
+		"sevslaptop.communitytokens.org":    200,
+		"SevsLaptop.CommunityTokens.org":    200,
+		"nobody.communitytokens.org":        404,
+		"api.communitytokens.org":           404,
+		"a.sevslaptop.communitytokens.org":  404,
+		"sevslaptop.communitytokens.org.ru": 404,
+		"evil.example":                      404,
+		"":                                  404,
+	} {
+		if got := ask(domain); got != want {
+			t.Errorf("%q: got %d want %d", domain, got, want)
+		}
+	}
+	// The public listener has no such route, on the apex or any other host.
+	e.do("GET", "/internal/tls-ask?domain=communitytokens.org", nil).want(t, 404)
+	for _, host := range []string{"communitytokens.org", "sevslaptop.communitytokens.org"} {
+		r := httptest.NewRequest("GET", "/internal/tls-ask?domain=communitytokens.org", nil)
+		r.Host = host
+		if got := e.serve(r); got.status != 404 {
+			t.Errorf("public %s: %d %s", host, got.status, got.body)
+		}
+	}
+}
+
+// TestRouting: the apex (and www) gets the site's routes; every other host is a box (ruling 2).
+func TestRouting(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	for _, tc := range []struct {
+		host, path, xbox string
+		status           int
+		msg              string // error message, or "" for a JSON list
+	}{
+		{"communitytokens.org", "/api/boxes", "", 200, ""},
+		{"www.communitytokens.org", "/api/boxes", "", 200, ""},
+		{"CommunityTokens.org:443", "/api/boxes", "", 200, ""},
+		{"127.0.0.1:8080", "/api/boxes", "", 200, ""}, // local runs: an address without X-CT-Box is the apex
+		{"sevslaptop.communitytokens.org", "/api/boxes", "", 404, "not found"},
+		{"sevslaptop.communitytokens.org", "/v1/models", "", 401, "invalid key"},
+		{"127.0.0.1:8080", "/v1/models", "sevslaptop", 401, "invalid key"},
+		{"communitytokens.org", "/v1/models", "", 404, ""},
+		{"communitytokens.org", "/agent/connect", "", 401, ""},
+		{"sevslaptop.communitytokens.org", "/agent/connect", "", 404, "not found"},
+		{"evil.example", "/api/boxes", "", 404, "unknown box"},
+	} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.Host = tc.host
+		if tc.xbox != "" {
+			r.Header.Set("X-CT-Box", tc.xbox)
+		}
+		got := e.serve(r)
+		if got.status != tc.status {
+			t.Errorf("%s%s: got %d %s, want %d", tc.host, tc.path, got.status, got.body, tc.status)
+			continue
+		}
+		if tc.msg != "" && errMessage(t, string(got.body)) != tc.msg {
+			t.Errorf("%s%s: %s, want %q", tc.host, tc.path, got.body, tc.msg)
+		}
+		if tc.status == 200 && !bytes.HasPrefix(got.body, []byte("[")) {
+			t.Errorf("%s%s: %s", tc.host, tc.path, got.body)
+		}
+	}
+}
+
+// TestDownloads: /install.sh and /dl/{file} come from the --dl directory and nothing outside it
+// (ruling 3).
+func TestDownloads(t *testing.T) {
+	root := t.TempDir()
+	dl := filepath.Join(root, "dl")
+	write := func(path, body string) {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(dl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dl, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(dl, "install.sh"), "#!/bin/sh\nset -eu\n")
+	write(filepath.Join(dl, "ct-agent-darwin-arm64"), "\x7fELF-ish binary")
+	write(filepath.Join(dl, "SHA256SUMS"), "abc  ct-agent-darwin-arm64\n")
+	write(filepath.Join(dl, ".hidden"), "hidden")
+	write(filepath.Join(root, "secret.txt"), "the secret")
+	if err := os.Symlink(filepath.Join(root, "secret.txt"), filepath.Join(dl, "link")); err != nil {
+		t.Fatal(err)
+	}
+	e := newGatewayEnv(t, nil, func(g *Gateway) { g.DLDir = dl })
+
+	r := e.do("GET", "/install.sh", nil).want(t, 200)
+	if string(r.body) != "#!/bin/sh\nset -eu\n" || !strings.HasPrefix(r.hdr.Get("Content-Type"), "text/plain") {
+		t.Fatalf("install.sh %q %v", r.body, r.hdr)
+	}
+	if r := e.do("GET", "/dl/ct-agent-darwin-arm64", nil).want(t, 200); string(r.body) != "\x7fELF-ish binary" {
+		t.Fatalf("agent %q", r.body)
+	}
+	e.do("GET", "/dl/SHA256SUMS", nil).want(t, 200)
+	for _, p := range []string{"/dl/..%2Fsecret.txt", "/dl/..%2fsecret.txt", "/dl/%2e%2e%2fsecret.txt", "/dl/link",
+		"/dl/sub", "/dl/.hidden", "/dl/missing", "/dl/", "/dl/sub%2f..%2f..%2fsecret.txt"} {
+		r := httptest.NewRequest("GET", p, nil)
+		r.Host = "communitytokens.org"
+		got := e.serve(r)
+		if got.status != 404 || bytes.Contains(got.body, []byte("the secret")) || bytes.Contains(got.body, []byte("hidden")) {
+			t.Errorf("%s: %d %q", p, got.status, got.body)
+		}
+	}
+
+	bare := newGatewayEnv(t, nil) // no --dl directory
+	bare.do("GET", "/install.sh", nil).want(t, 404)
+	bare.do("GET", "/dl/ct-agent-darwin-arm64", nil).want(t, 404)
+}
+
+// TestAdminTakesEffect: the admin CLI is a second process on the same database; the serving
+// process reads pause, disabled keys and disabled boxes from it per request (rulings 1 and 9).
+func TestAdminTakesEffect(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	en := e.enroll("sevslaptop", card, "")
+	a := e.connectCard("sevslaptop", en.token, true, &card)
+	var k1, k2 keyResp
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &k1)
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &k2)
+
+	other, err := store.Open(e.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	run := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := Admin(other, args, &out); err != nil {
+			t.Fatalf("admin %v: %v", args, err)
+		}
+		return out.String()
+	}
+
+	res := e.postAsync("sevslaptop", k1.Key, chatBody("qwen4:35b-a3b", "q", true))
+	a.answer(a.nextReq().ID, "ok")
+	if r := recv(t, res); r.status != 200 {
+		t.Fatalf("before: %d %s", r.status, r.body)
+	}
+	run("disable-key", k1.KeyID)
+	expectError(t, e.post("sevslaptop", k1.Key, chatBody("qwen4:35b-a3b", "q", true)), 401, "invalid key")
+	run("disable-key", k2.Label) // by the label the ledger shows
+	expectError(t, e.post("sevslaptop", k2.Key, chatBody("qwen4:35b-a3b", "q", true)), 401, "invalid key")
+
+	run("pause-keys", "on")
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).wantError(t, 503, "paused")
+	run("pause-keys", "off")
+	var k3 keyResp
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &k3)
+
+	run("disable-box", "sevslaptop")
+	expectError(t, e.post("sevslaptop", k3.Key, chatBody("qwen4:35b-a3b", "q", true)), 503, "box offline")
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 404)
+	if r := e.do("GET", "/api/boxes", nil).want(t, 200); string(r.body) != "[]\n" {
+		t.Fatalf("cards %s", r.body)
+	}
+
+	for _, args := range [][]string{{}, {"invite"}, {"pause-keys", "maybe"}, {"disable-key", "nope"},
+		{"disable-box", "nobody"}, {"release-name", "nobody"}, {"frobnicate"}} {
+		var out bytes.Buffer
+		if err := Admin(other, args, &out); err == nil {
+			t.Errorf("admin %v: no error", args)
+		}
+	}
+}
+
+// TestInternalRoutesNotProxied: the public handler answers 404 for internal routes on every host,
+// even with a landing page that would answer any path (ruling 7).
+func TestInternalRoutesNotProxied(t *testing.T) {
+	catchAll := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("landing page")) })
+	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Site = catchAll })
+	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+	for _, host := range []string{"communitytokens.org", "www.communitytokens.org", "sevslaptop.communitytokens.org",
+		"127.0.0.1:8080", "nobody.communitytokens.org"} {
+		for _, path := range []string{"/internal/tls-ask?domain=sevslaptop.communitytokens.org", "/internal/tls-ask",
+			"/internal/", "/internal/anything"} {
+			r := httptest.NewRequest("GET", path, nil)
+			r.Host = host
+			if got := e.serve(r); got.status != 404 {
+				t.Errorf("public %s%s: %d %q", host, path, got.status, got.body)
+			}
+		}
+	}
+	if r := e.do("GET", "/", nil).want(t, 200); string(r.body) != "landing page" {
+		t.Fatalf("site %q", r.body)
+	}
+	req, _ := http.NewRequest("GET", e.internal.URL+"/internal/tls-ask?domain=sevslaptop.communitytokens.org", nil)
+	doReq(t, req).want(t, 200)
+	req, _ = http.NewRequest("GET", e.internal.URL+"/api/boxes", nil)
+	doReq(t, req).want(t, 404) // and the internal listener serves nothing else
+}
+
+// TestSecretPrefixes: each kind of secret carries its own prefix, so secret scanners recognise it.
+func TestSecretPrefixes(t *testing.T) {
+	b32 := `[a-z2-7]`
+	keyPat := regexp.MustCompile(`^ctk_` + b32 + `{32}$`)
+	secretPat := func(prefix string) *regexp.Regexp { return regexp.MustCompile(`^` + prefix + b32 + `{52}$`) }
+	e := newGatewayEnv(t, nil)
+
+	inv := e.invite()
+	if !secretPat("cti_").MatchString(inv) {
+		t.Errorf("invite %q", inv)
+	}
+	var st startJSON
+	e.start(inv, "sevslaptop", "").want(t, 200).decode(t, &st)
+	if !secretPat("cts_").MatchString(st.BrowserSecret) {
+		t.Errorf("browser secret %q", st.BrowserSecret)
+	}
+	card := testCard("sevs-mbp")
+	var rd struct {
+		RedeemSecret string `json:"redeem_secret"`
+	}
+	e.redeem(st.Code, &card).want(t, 200).decode(t, &rd)
+	if !secretPat("cts_").MatchString(rd.RedeemSecret) {
+		t.Errorf("redeem secret %q", rd.RedeemSecret)
+	}
+	var c confirmJSON
+	e.confirm(st.Code, st.BrowserSecret).want(t, 200).decode(t, &c)
+	if !keyPat.MatchString(c.OwnerKey) {
+		t.Errorf("owner key %q", c.OwnerKey)
+	}
+	var tk tokenJSON
+	e.token(st.Code, rd.RedeemSecret).want(t, 200).decode(t, &tk)
+	if !secretPat("ctt_").MatchString(tk.Token) {
+		t.Errorf("box token %q", tk.Token)
+	}
+	var k keyResp
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &k)
+	if !keyPat.MatchString(k.Key) {
+		t.Errorf("consumer key %q", k.Key)
+	}
+}

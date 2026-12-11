@@ -37,7 +37,8 @@ func validBoxName(s string) bool { return len(s) >= 3 && len(s) <= 32 && boxName
 
 // Proxy serves each box's OpenAI-compatible API at <box>.<Domain>: it checks the consumer's key
 // and limits, shapes the request, relays it through the hub, and writes one ledger row per chat
-// completion. Only GET /v1/models and POST /v1/chat/completions are served.
+// completion. Only GET /v1/models (answered from the box's card) and POST /v1/chat/completions
+// are served.
 type Proxy struct {
 	Domain      string // box hosts are <box>.<Domain>
 	AllowOrigin string // the landing page, which calls boxes from the browser
@@ -182,8 +183,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := proto.Frame{Method: r.Method, Path: r.URL.Path}
-	var model string
 	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if chat {
@@ -191,31 +190,51 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if chat {
-		body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "could not read the request body")
-			return
-		}
-		shaped, m, err := ShapeRequest(body, p.hub.models(box))
-		if errors.Is(err, ErrTooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, "request too large")
-			return
-		}
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		req.Body, req.Header, model = shaped, map[string]string{"Content-Type": "application/json"}, m
+	if !chat {
+		p.writeModels(w, box)
+		return
 	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not read the request body")
+		return
+	}
+	shaped, model, err := ShapeRequest(body, p.hub.models(box))
+	if errors.Is(err, ErrTooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req := proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
+		Header: map[string]string{"Content-Type": "application/json"}}
 
 	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, req, start)
-	if chat {
-		p.ledger(box, key.ID, model, start, status, m)
-	}
+	p.ledger(box, key.ID, model, start, status, m)
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
 	}
+}
+
+// writeModels answers GET /v1/models from the box's latest card: the shared models, in OpenAI's
+// shape. It sends nothing to the agent and takes no slot.
+func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
+	type model struct {
+		ID      string `json:"id"`
+		Object  string `json:"object"`
+		OwnedBy string `json:"owned_by"`
+	}
+	list := struct {
+		Object string  `json:"object"`
+		Data   []model `json:"data"`
+	}{Object: "list", Data: []model{}}
+	for _, m := range p.hub.models(box) {
+		list.Data = append(list.Data, model{ID: m.Name, Object: "model", OwnedBy: box})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(list)
 }
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts

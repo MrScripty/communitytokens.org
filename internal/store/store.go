@@ -3,6 +3,9 @@ package store
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -39,23 +42,75 @@ CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
 CREATE INDEX IF NOT EXISTS connections_box ON connections(box, connected_at);
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS keys_ip ON keys(ip, created_at);
+CREATE INDEX IF NOT EXISTS keys_label ON keys(label);
+CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 `
 
+// columns added after the first schema, as (table, column, definition)
+var addedColumns = [][3]string{
+	{"enrollments", "invite", "TEXT NOT NULL DEFAULT ''"}, // SHA-256 of the invite the enrollment started with
+	{"keys", "note", "TEXT NOT NULL DEFAULT ''"},          // the consumer's own label for the key; never shown publicly
+}
+
 // Open opens (creating if needed) the database at path and runs migrations.
+//
+// busy_timeout and foreign_keys are in the DSN, so every pooled connection gets them, and so does
+// the admin CLI, a second process on the same file. _txlock=immediate makes a transaction take the
+// write lock at BEGIN, where busy_timeout applies, so it waits for the other process instead of
+// failing when a read inside it would later upgrade to a write.
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
-	// One connection keeps per-connection PRAGMAs in force and serialises writes.
+	// One connection serialises this process's writes.
 	db.SetMaxOpenConns(1)
-	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=5000", schema} {
+	for _, q := range []string{"PRAGMA journal_mode=WAL", schema} {
 		if _, err := db.Exec(q); err != nil {
 			db.Close()
 			return nil, err
 		}
 	}
+	for _, c := range addedColumns {
+		if err := addColumn(db, c[0], c[1], c[2]); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
 	return &Store{db: db}, nil
+}
+
+// addColumn adds a column unless the table has it already.
+func addColumn(db *sql.DB, table, column, def string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	var have []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return err
+		}
+		have = append(have, n)
+	}
+	rows.Close() // before the ALTER: the pool holds one connection
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, n := range have {
+		if n == column {
+			return nil
+		}
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + def)
+	if err != nil && strings.Contains(err.Error(), "duplicate column name") {
+		return nil // the other process added it first
+	}
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -66,11 +121,14 @@ type Box struct {
 	Disabled                                                                   bool
 }
 
+// Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
+// Note is the consumer's own label, never shown publicly.
 type Key struct {
 	ID, Label, Hash, OwnerBox string
 	CreatedAt                 time.Time
 	IP                        string
 	Disabled                  bool
+	Note                      string
 }
 
 // Usage is one ledger row. Token counts and TTFTMS are nil when the engine did not report them.
@@ -172,17 +230,22 @@ func (s *Store) ListConnections(box string) ([]Connection, error) {
 	return out, rows.Err()
 }
 
+const insertKeySQL = `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note) VALUES(?,?,?,?,?,?,?,?)`
+
+func keyArgs(k Key) []any {
+	return []any{k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled, k.Note}
+}
+
 func (s *Store) InsertKey(k Key) error {
-	_, err := s.db.Exec(`INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled) VALUES(?,?,?,?,?,?,?)`,
-		k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled)
+	_, err := s.db.Exec(insertKeySQL, keyArgs(k)...)
 	return err
 }
 
 func (s *Store) GetKey(id string) (Key, error) {
 	var k Key
 	var created int64
-	err := s.db.QueryRow(`SELECT id,label,hash,owner_box,created_at,ip,disabled FROM keys WHERE id=?`, id).
-		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled)
+	err := s.db.QueryRow(`SELECT id,label,hash,owner_box,created_at,ip,disabled,note FROM keys WHERE id=?`, id).
+		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled, &k.Note)
 	k.CreatedAt = time.Unix(created, 0).UTC()
 	return k, err
 }
@@ -205,25 +268,36 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, null
 
 // ListUsage returns a box's usage rows oldest first.
 func (s *Store) ListUsage(box string) ([]Usage, error) {
-	rows, err := s.db.Query(`SELECT id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test
-FROM usage WHERE box=? ORDER BY ts, id`, box)
+	rows, err := s.db.Query(`SELECT `+usageCols+` FROM usage u WHERE box=? ORDER BY ts, id`, box)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Usage
 	for rows.Next() {
-		var u Usage
-		var ts int64
-		var p, c, f sql.NullInt64
-		if err := rows.Scan(&u.ID, &ts, &u.Box, &u.KeyID, &u.Model, &p, &c, &f, &u.DurationMS, &u.Status, &u.Test); err != nil {
+		u, err := scanUsage(rows)
+		if err != nil {
 			return nil, err
 		}
-		u.TS = time.Unix(ts, 0).UTC()
-		u.PromptTokens, u.CompletionTokens, u.TTFTMS = intPtr(p), intPtr(c), intPtr(f)
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+const usageCols = `u.id,u.ts,u.box,u.key_id,u.model,u.prompt_tokens,u.completion_tokens,u.ttft_ms,u.duration_ms,u.status,u.test`
+
+// scanUsage reads usageCols, then any extra columns into extra.
+func scanUsage(rows *sql.Rows, extra ...any) (Usage, error) {
+	var u Usage
+	var ts int64
+	var p, c, f sql.NullInt64
+	dest := append([]any{&u.ID, &ts, &u.Box, &u.KeyID, &u.Model, &p, &c, &f, &u.DurationMS, &u.Status, &u.Test}, extra...)
+	if err := rows.Scan(dest...); err != nil {
+		return u, err
+	}
+	u.TS = time.Unix(ts, 0).UTC()
+	u.PromptTokens, u.CompletionTokens, u.TTFTMS = intPtr(p), intPtr(c), intPtr(f)
+	return u, nil
 }
 
 func nullInt(p *int) any {
@@ -239,4 +313,423 @@ func intPtr(n sql.NullInt64) *int {
 	}
 	v := int(n.Int64)
 	return &v
+}
+
+// Errors from the enrollment and admin methods.
+var (
+	ErrNameTaken  = errors.New("box name is taken")
+	ErrInviteUsed = errors.New("invite already used")
+	ErrStale      = errors.New("enrollment is not in the state this step needs")
+)
+
+// Invite is one producer invite. Code is the SHA-256 of what the admin handed out.
+type Invite struct {
+	Code, Note string
+	UsedAt     *time.Time
+}
+
+func (s *Store) InsertInvite(code, note string) error {
+	_, err := s.db.Exec(`INSERT INTO invites(code,note) VALUES(?,?)`, code, note)
+	return err
+}
+
+func (s *Store) GetInvite(code string) (Invite, error) {
+	var in Invite
+	var used sql.NullInt64
+	err := s.db.QueryRow(`SELECT code,note,used_at FROM invites WHERE code=?`, code).Scan(&in.Code, &in.Note, &used)
+	if used.Valid {
+		t := time.Unix(used.Int64, 0).UTC()
+		in.UsedAt = &t
+	}
+	return in, err
+}
+
+// Enrollment is one enrollment code. Code, the secrets, the box token and Invite are SHA-256 hashes.
+// State is waiting, redeemed, confirmed or expired.
+type Enrollment struct {
+	Code, Box, DisplayName              string
+	BrowserSecretHash, RedeemSecretHash string
+	MachineJSON, State                  string
+	ExpiresAt                           time.Time
+	BoxTokenHash, Invite                string
+}
+
+func (s *Store) InsertEnrollment(e Enrollment) error {
+	_, err := s.db.Exec(`INSERT INTO enrollments(code,box,display_name,browser_secret_hash,redeem_secret_hash,
+machine_json,state,expires_at,box_token_hash,invite) VALUES(?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
+		e.BrowserSecretHash, e.RedeemSecretHash, e.MachineJSON, e.State, e.ExpiresAt.Unix(), e.BoxTokenHash, e.Invite)
+	return err
+}
+
+func (s *Store) GetEnrollment(code string) (Enrollment, error) {
+	var e Enrollment
+	var exp int64
+	err := s.db.QueryRow(`SELECT code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
+expires_at,box_token_hash,invite FROM enrollments WHERE code=?`, code).Scan(&e.Code, &e.Box, &e.DisplayName,
+		&e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash, &e.Invite)
+	e.ExpiresAt = time.Unix(exp, 0).UTC()
+	return e, err
+}
+
+// changed returns ErrStale when an update matched no row.
+func changed(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrStale
+	}
+	return nil
+}
+
+// RedeemEnrollment moves a waiting, unexpired enrollment to redeemed with the machine that redeemed
+// it. ErrStale otherwise.
+func (s *Store) RedeemEnrollment(code, redeemSecretHash, machineJSON string, now time.Time) error {
+	return changed(s.db.Exec(`UPDATE enrollments SET state='redeemed', redeem_secret_hash=?, machine_json=?
+WHERE code=? AND state='waiting' AND expires_at>?`, redeemSecretHash, machineJSON, code, now.Unix()))
+}
+
+// ExpireEnrollment marks a waiting or redeemed enrollment expired once its time has passed.
+func (s *Store) ExpireEnrollment(code string, now time.Time) error {
+	_, err := s.db.Exec(`UPDATE enrollments SET state='expired' WHERE code=? AND state IN ('waiting','redeemed')
+AND expires_at<=?`, code, now.Unix())
+	return err
+}
+
+// Confirm is what ConfirmEnrollment writes.
+type Confirm struct {
+	Code       string    // the enrollment code's hash
+	MachineID  string    // of the machine that redeemed it
+	OwnerKey   Key       // a new owner key; on re-enrollment its Hash and Label replace the existing owner key's
+	TokenUntil time.Time // the agent can collect its box token until then
+	Now        time.Time
+}
+
+// ConfirmEnrollment, in one transaction, uses the enrollment's invite, creates the box with its
+// owner key, and marks the enrollment confirmed. When the same machine enrolled the name before, it
+// keeps the box, its created time and its owner key id, gives that key the new secret, and clears
+// the box token until the agent collects a new one. An empty display name keeps the box's own, or
+// on a new box is the box name. It returns the owner key id. Errors: ErrStale
+// (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (another machine holds the name).
+func (s *Store) ConfirmEnrollment(c Confirm) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var box, display, machine, invite, state string
+	var exp int64
+	err = tx.QueryRow(`SELECT box,display_name,machine_json,invite,state,expires_at FROM enrollments WHERE code=?`,
+		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp)
+	if err != nil {
+		return "", err
+	}
+	if state != "redeemed" || exp <= c.Now.Unix() {
+		return "", ErrStale
+	}
+	if err := changed(tx.Exec(`UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
+		if errors.Is(err, ErrStale) {
+			return "", ErrInviteUsed
+		}
+		return "", err
+	}
+	var machineID, ownerID string
+	err = tx.QueryRow(`SELECT machine_id,owner_key_id FROM boxes WHERE name=?`, box).Scan(&machineID, &ownerID)
+	k := c.OwnerKey
+	k.OwnerBox = box
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := tx.Exec(insertKeySQL, keyArgs(k)...); err != nil {
+			return "", err
+		}
+		ownerID = k.ID
+		if display == "" {
+			display = box
+		}
+		if _, err := tx.Exec(`INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at)
+VALUES(?,?,?,?,?,?)`, box, display, ownerID, c.MachineID, machine, c.Now.Unix()); err != nil {
+			return "", err
+		}
+	case err != nil:
+		return "", err
+	case machineID != c.MachineID:
+		return "", ErrNameTaken
+	default:
+		err := changed(tx.Exec(`UPDATE keys SET hash=?, label=?, owner_box=? WHERE id=?`, k.Hash, k.Label, box, ownerID))
+		if errors.Is(err, ErrStale) { // the owner key row is missing: issue a new one
+			if _, err := tx.Exec(insertKeySQL, keyArgs(k)...); err != nil {
+				return "", err
+			}
+			ownerID = k.ID
+		} else if err != nil {
+			return "", err
+		}
+		if _, err := tx.Exec(`UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
+owner_key_id=?, token_hash='' WHERE name=?`, display, display, machine, ownerID, box); err != nil {
+			return "", err
+		}
+	}
+	if err := changed(tx.Exec(`UPDATE enrollments SET state='confirmed', expires_at=? WHERE code=? AND state='redeemed'`,
+		c.TokenUntil.Unix(), c.Code)); err != nil {
+		return "", err
+	}
+	return ownerID, tx.Commit()
+}
+
+// IssueBoxToken stores the hash of the box token for a confirmed enrollment, once, before the
+// enrollment's token window ends, and returns the box. ErrStale when the token was collected
+// already or the window has passed; sql.ErrNoRows when the box was released since.
+func (s *Store) IssueBoxToken(code, tokenHash string, now time.Time) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var box string
+	err = tx.QueryRow(`SELECT box FROM enrollments WHERE code=? AND state='confirmed' AND box_token_hash='' AND expires_at>?`,
+		code, now.Unix()).Scan(&box)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrStale
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`UPDATE enrollments SET box_token_hash=? WHERE code=?`, tokenHash, code); err != nil {
+		return "", err
+	}
+	if err := changed(tx.Exec(`UPDATE boxes SET token_hash=? WHERE name=?`, tokenHash, box)); err != nil {
+		if errors.Is(err, ErrStale) {
+			return "", sql.ErrNoRows
+		}
+		return "", err
+	}
+	return box, tx.Commit()
+}
+
+// InsertKeyLimited inserts the consumer key k unless max consumer keys came from k.IP after since.
+// It is one statement, so two requests cannot both pass the count. It reports whether k was inserted.
+func (s *Store) InsertKeyLimited(k Key, since time.Time, max int) (bool, error) {
+	args := append(keyArgs(k), k.IP, since.Unix(), max)
+	res, err := s.db.Exec(`INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
+SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
+	if err := changed(res, err); err != nil {
+		if errors.Is(err, ErrStale) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// DisableKey disables the key whose id is ref or, failing that, the one key whose label is ref.
+func (s *Store) DisableKey(ref string) (Key, error) {
+	k, err := s.GetKey(ref)
+	if errors.Is(err, sql.ErrNoRows) {
+		var ids []string
+		rows, qerr := s.db.Query(`SELECT id FROM keys WHERE label=?`, ref)
+		if qerr != nil {
+			return Key{}, qerr
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return Key{}, err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		switch len(ids) {
+		case 0:
+			return Key{}, sql.ErrNoRows
+		case 1:
+			k, err = s.GetKey(ids[0])
+		default:
+			return Key{}, fmt.Errorf("label %s matches %d keys (%s); give the key id", ref, len(ids), strings.Join(ids, ", "))
+		}
+	}
+	if err != nil {
+		return Key{}, err
+	}
+	if _, err := s.db.Exec(`UPDATE keys SET disabled=1 WHERE id=?`, k.ID); err != nil {
+		return Key{}, err
+	}
+	k.Disabled = true
+	return k, nil
+}
+
+// DisableBox disables a box: its agent is turned away and its card is hidden. sql.ErrNoRows if unknown.
+func (s *Store) DisableBox(name string) error {
+	err := changed(s.db.Exec(`UPDATE boxes SET disabled=1 WHERE name=?`, name))
+	if errors.Is(err, ErrStale) {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
+// ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
+// the ledger; its owner key loses owner priority and its connection history goes. sql.ErrNoRows if unknown.
+func (s *Store) ReleaseBox(name string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := changed(tx.Exec(`DELETE FROM boxes WHERE name=?`, name)); err != nil {
+		if errors.Is(err, ErrStale) {
+			return sql.ErrNoRows
+		}
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE keys SET owner_box='' WHERE owner_box=?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM connections WHERE box=?`, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetSetting(name, value string) error {
+	_, err := s.db.Exec(`INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value`,
+		name, value)
+	return err
+}
+
+// Setting returns a setting's value, "" when it was never set.
+func (s *Store) Setting(name string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE name=?`, name).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+// ListBoxes returns every box by name.
+func (s *Store) ListBoxes() ([]Box, error) {
+	rows, err := s.db.Query(`SELECT name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled
+FROM boxes ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Box
+	for rows.Next() {
+		var b Box
+		var created int64
+		if err := rows.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID,
+			&b.CardJSON, &created, &b.Disabled); err != nil {
+			return nil, err
+		}
+		b.CreatedAt = time.Unix(created, 0).UTC()
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// Totals counts a box's served requests (status 2xx) and the tokens its engine reported for them.
+type Totals struct {
+	Box                            string
+	Requests                       int
+	PromptTokens, CompletionTokens int64
+}
+
+// BoxTotals returns each box's totals since the box was created, so a released name's history
+// does not show on the card of the box that takes the name next.
+func (s *Store) BoxTotals() (map[string]Totals, error) {
+	rows, err := s.db.Query(`SELECT u.box, COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
+FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at GROUP BY u.box`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]Totals{}
+	for rows.Next() {
+		var t Totals
+		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens); err != nil {
+			return nil, err
+		}
+		out[t.Box] = t
+	}
+	return out, rows.Err()
+}
+
+// LedgerTotals returns totals per box name over the whole ledger, most requests first. Test boxes
+// are left out unless includeTest.
+func (s *Store) LedgerTotals(includeTest bool) ([]Totals, error) {
+	rows, err := s.db.Query(`SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
+FROM usage WHERE status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`, includeTest)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Totals
+	for rows.Next() {
+		var t Totals
+		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// LedgerRow is a usage row with its key's public label.
+type LedgerRow struct {
+	Usage
+	KeyLabel string
+}
+
+// LedgerRows returns the newest limit rows. Test rows are left out unless includeTest.
+func (s *Store) LedgerRows(limit int, includeTest bool) ([]LedgerRow, error) {
+	rows, err := s.db.Query(`SELECT `+usageCols+`, COALESCE(k.label,'') FROM usage u LEFT JOIN keys k ON k.id=u.key_id
+WHERE (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LedgerRow
+	for rows.Next() {
+		var r LedgerRow
+		if r.Usage, err = scanUsage(rows, &r.KeyLabel); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ConnStats sums a box's connection history.
+type ConnStats struct {
+	Online       time.Duration // connected time, an open connection counted to now
+	Disconnected *time.Time    // the last disconnect, nil if none
+}
+
+// ConnectionStats returns ConnStats for every box with connection rows.
+func (s *Store) ConnectionStats(now time.Time) (map[string]ConnStats, error) {
+	rows, err := s.db.Query(`SELECT box, SUM(COALESCE(disconnected_at, ?) - connected_at), MAX(disconnected_at)
+FROM connections GROUP BY box`, now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ConnStats{}
+	for rows.Next() {
+		var box string
+		var secs int64
+		var last sql.NullInt64
+		if err := rows.Scan(&box, &secs, &last); err != nil {
+			return nil, err
+		}
+		cs := ConnStats{Online: time.Duration(secs) * time.Second}
+		if last.Valid {
+			t := time.Unix(last.Int64, 0).UTC()
+			cs.Disconnected = &t
+		}
+		out[box] = cs
+	}
+	return out, rows.Err()
 }

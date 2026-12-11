@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -371,13 +372,13 @@ func (e *env) getResp(box, path, key string) (result, http.Header) {
 	return result{status: resp.StatusCode, body: string(b), err: err}, resp.Header
 }
 
-// TestModelsRelayed also pins which content types the agent may choose: only JSON and SSE are
+// TestRelayedContentTypes pins which content types the agent may choose: only JSON and SSE are
 // served on a box name, so an agent cannot serve a page from the Foundation's domain.
-func TestModelsRelayed(t *testing.T) {
+func TestRelayedContentTypes(t *testing.T) {
 	e := newEnv(t, nil)
-	e.addBox("test-models", "tok")
+	e.addBox("test-types", "tok")
 	e.addKey("k1", "ctk_one", "", false)
-	a := e.connect("test-models", "tok", true, m1)
+	a := e.connect("test-types", "tok", true, m1)
 	for _, tc := range []struct{ sent, served string }{
 		{"application/json", "application/json"},
 		{"Application/JSON; charset=utf-8", "Application/JSON; charset=utf-8"},
@@ -390,18 +391,24 @@ func TestModelsRelayed(t *testing.T) {
 		}
 		ch := make(chan out, 1)
 		go func() {
-			r, h := e.getResp("test-models", "/v1/models", "ctk_one")
-			ch <- out{r, h}
+			resp, err := http.DefaultClient.Do(e.newRequest(context.Background(), "test-types", "ctk_one", chatBody("m1", "q", false)))
+			if err != nil {
+				ch <- out{r: result{err: err}}
+				return
+			}
+			defer resp.Body.Close()
+			b, err := io.ReadAll(resp.Body)
+			ch <- out{result{status: resp.StatusCode, body: string(b), err: err}, resp.Header}
 		}()
 		f := a.nextReq()
-		if f.Method != "GET" || f.Path != "/v1/models" || len(f.Body) != 0 {
+		if f.Method != "POST" || f.Path != "/v1/chat/completions" {
 			t.Fatalf("relayed %+v", f)
 		}
 		head := proto.Frame{T: "head", ID: f.ID, Status: 200}
 		if tc.sent != "" {
 			head.Header = map[string]string{"Content-Type": tc.sent}
 		}
-		page := `<html><body>{"data":[{"id":"m1"}]}</body></html>`
+		page := `<html><body>{"choices":[]}</body></html>`
 		a.send(head, proto.Frame{T: "body", ID: f.ID, Body: []byte(page)}, proto.Frame{T: "end", ID: f.ID})
 		var o out
 		select {
@@ -419,7 +426,52 @@ func TestModelsRelayed(t *testing.T) {
 			t.Errorf("sent %q: no nosniff", tc.sent)
 		}
 	}
-	if rows, _ := e.st.ListUsage("test-models"); len(rows) != 0 {
-		t.Fatalf("model lists wrote ledger rows: %+v", rows)
+}
+
+// TestModelsFromCard: the gateway answers GET /v1/models from the box's latest card, listing the
+// shared models in OpenAI's shape. It needs a valid key, sends nothing to the agent, takes no slot
+// and writes no ledger row (ruling 6).
+func TestModelsFromCard(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-list"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, proto.Model{Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}, m1)
+
+	// Both slots busy with chats the agent has not answered.
+	var pending []<-chan result
+	var ids []uint64
+	for i := 0; i < 2; i++ {
+		pending = append(pending, e.postAsync(box, "ctk_one", chatBody("m1", "q", true)))
+		ids = append(ids, a.nextReq().ID)
+	}
+	r, h := e.getResp(box, "/v1/models", "ctk_one")
+	want := `{"object":"list","data":[{"id":"qwen4:35b-a3b","object":"model","owned_by":"test-list"},` +
+		`{"id":"m1","object":"model","owned_by":"test-list"}]}`
+	if r.status != 200 || strings.TrimSpace(r.body) != want {
+		t.Fatalf("models %d %s", r.status, r.body)
+	}
+	if h.Get("Content-Type") != "application/json" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers %v", h)
+	}
+	select {
+	case f := <-a.reqs:
+		t.Fatalf("model list relayed to the agent: %+v", f)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if n := e.hub.running(box); n != 2 {
+		t.Fatalf("running %d", n)
+	}
+	expectError(t, e.get(box, "/v1/models", "ctk_wrong"), 401, "invalid key")
+	for i, id := range ids {
+		a.answer(id, "ok")
+		if r := recv(t, pending[i]); r.status != 200 {
+			t.Fatalf("chat %d: %d", i, r.status)
+		}
+	}
+	waitFor(t, "ledger rows", func() bool { rows, _ := e.st.ListUsage(box); return len(rows) == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if rows, _ := e.st.ListUsage(box); len(rows) != 2 {
+		t.Fatalf("model list wrote a ledger row: %+v", rows)
 	}
 }
