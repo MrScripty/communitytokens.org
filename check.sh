@@ -45,17 +45,24 @@
 #                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose
 #   fuzz         each Fuzz target for ${FUZZTIME:-20s} (sandboxed on macOS)
 #   soak         go test -race -count=20 on internal/gateway (sandboxed on macOS)
+#   vulns-binary every main package built for each of the four targets, then
+#                govulncheck in binary mode on each binary
+#   smoke        read-only probes of the live site (CT_BASE, default
+#                https://communitytokens.org): / answers 200 over a certificate
+#                valid more than 14 days, /api/boxes answers JSON, /dashboard
+#                answers 200
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "${root}"
 
 DEFAULT_STAGES=(fmt hygiene lint types test secrets vulns)
-OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak)
+OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak vulns-binary smoke)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
 BUDGET_SECONDS=60
 OLLAMA_MIN=0.40.21
+SMOKE_CERT_DAYS=14
 COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
 # Outbound network for go test on macOS: loopback only, and never the local
 # engines' ports, so no test can reach the laptop's Ollama or LM Studio.
@@ -81,6 +88,7 @@ stage=check
 status=0
 tmp=""
 files=()
+smoke_ok=no
 # Prefix for go test commands that must not reach the network: on macOS the
 # sandbox, elsewhere plain env (Linux CI has no engine on those ports).
 HERMETIC=(env)
@@ -656,6 +664,99 @@ stage_soak() {
   "${HERMETIC[@]}" go test -race -shuffle=on -count=20 -timeout=25m ./internal/gateway/ || problem "soak failed"
 }
 
+# stage_vulns_binary: every main package of the root module, built for each
+# target as a release builds it (CGO_ENABLED=0, -trimpath), then govulncheck
+# in binary mode on each binary. No main package to build is a failure.
+stage_vulns_binary() {
+  local gv target goos goarch pkg name out n=0
+  gv=$(tool govulncheck)
+  if ! go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... >"${tmp}/packages" 2>"${tmp}/list.err"; then
+    problem "go list failed:"
+    indent_file "${tmp}/list.err"
+    return 0
+  fi
+  grep -v '^$' "${tmp}/packages" >"${tmp}/mains" || true
+  if [[ ! -s "${tmp}/mains" ]]; then
+    problem "no main packages to build"
+    return 0
+  fi
+  mkdir -p "${tmp}/bin"
+  for target in "${TARGETS[@]}"; do
+    goos=${target%/*}
+    goarch=${target#*/}
+    while IFS= read -r pkg; do
+      name=${pkg##*/}
+      if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go build -trimpath \
+        -o "${tmp}/bin/${name}-${goos}-${goarch}" "${pkg}" 2>&1); then
+        problem "go build failed for ${pkg} on ${target}:"
+        indent "${out}"
+        continue
+      fi
+      n=$((n + 1))
+      echo "check.sh vulns-binary: ${name} ${target}"
+      "${gv}" -mode=binary "${tmp}/bin/${name}-${goos}-${goarch}" </dev/null ||
+        problem "govulncheck reported vulnerabilities in ${name} for ${target}, or failed"
+    done <"${tmp}/mains"
+  done
+  echo "check.sh vulns-binary: ${n} binaries scanned"
+}
+
+# smoke_get <url> <type>: GETs the URL (curl checks the certificate chain and
+# name) and records a problem unless it answers 200 with a content type
+# starting with <type> (any type when empty). The body lands in ${tmp}/body;
+# smoke_ok says whether every check passed.
+smoke_get() {
+  local url=${1} want=${2} out code type
+  smoke_ok=no
+  : >"${tmp}/body"
+  if ! out=$(curl --silent --show-error --proto '=https' --max-time 20 --retry 2 \
+    --output "${tmp}/body" --write-out '%{http_code} %{content_type}' "${url}" 2>"${tmp}/curl.err"); then
+    problem "GET ${url} failed:"
+    indent_file "${tmp}/curl.err"
+    return 0
+  fi
+  read -r code type <<<"${out}"
+  echo "check.sh smoke: GET ${url}: ${code} ${type}"
+  if [[ "${code}" != 200 ]]; then
+    problem "GET ${url} answered ${code}; want 200"
+  elif [[ -n "${want}" && "${type}" != "${want}"* ]]; then
+    problem "GET ${url} answered ${type:-no content type}; want ${want}"
+  else
+    smoke_ok=yes
+  fi
+}
+
+# stage_smoke: read-only probes of the live site; it sends GETs and a TLS
+# handshake, nothing else.
+stage_smoke() {
+  local base=${CT_BASE:-https://communitytokens.org} hostport host port=443 out
+  [[ "${base}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
+    die "CT_BASE must be https://<host>[:<port>] with no path (got '${base}')"
+  command -v jq >/dev/null 2>&1 || die "jq is missing; the smoke stage reads JSON with it"
+  command -v openssl >/dev/null 2>&1 || die "openssl is missing; the smoke stage reads the certificate with it"
+  hostport=${base#https://}
+  host=${hostport%:*}
+  if [[ "${hostport}" == *:* ]]; then port=${hostport##*:}; fi
+
+  smoke_get "${base}/" ""
+  # The certificate the site serves stays valid for SMOKE_CERT_DAYS more days.
+  if ! out=$(openssl s_client -connect "${host}:${port}" -servername "${host}" </dev/null 2>/dev/null |
+    openssl x509 -noout -enddate -checkend $((SMOKE_CERT_DAYS * 86400)) 2>&1); then
+    problem "the certificate of ${host}:${port} expires within ${SMOKE_CERT_DAYS} days, or could not be read:"
+    indent "${out}"
+  else
+    echo "check.sh smoke: certificate ${out%%$'\n'*}, valid more than ${SMOKE_CERT_DAYS} days"
+  fi
+
+  smoke_get "${base}/api/boxes" application/json
+  if [[ "${smoke_ok}" = yes ]] && ! out=$(jq empty "${tmp}/body" 2>&1); then
+    problem "GET ${base}/api/boxes answered a body that is not JSON:"
+    indent "${out}"
+  fi
+
+  smoke_get "${base}/dashboard" ""
+}
+
 # --- runner ---------------------------------------------------------------
 
 # run_one <stage> [arg]: runs one stage in this process and exits with its result.
@@ -681,6 +782,8 @@ run_one() {
     engine) stage_engine ;;
     fuzz) stage_fuzz ;;
     soak) stage_soak ;;
+    vulns-binary) stage_vulns_binary ;;
+    smoke) stage_smoke ;;
     *) usage ;;
   esac
   t1=$(date +%s)

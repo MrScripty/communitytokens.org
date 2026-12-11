@@ -510,6 +510,61 @@ case_vulns_clean() {
   ok
 }
 
+case_vulns_binary_scans_each_target() {
+  case_name=vulns_binary_scans_each_target
+  reset_copy
+  printf 'package main\n\nfunc main() {}\n' | plant cmd/zzplanted/main.go
+  run_check vulns-binary
+  must_pass
+  must_show "zzplanted darwin/arm64"
+  must_show "zzplanted linux/arm64"
+  ok
+}
+
+case_vulns_binary_no_main_package() {
+  case_name=vulns_binary_no_main_package
+  reset_copy
+  local f
+  # Every main package of the root module becomes a library: nothing is left to build.
+  grep -rl --include='*.go' --exclude-dir=tools --exclude-dir=.git '^package main$' "${repo}" \
+    >"${work}/mains" || true
+  while IFS= read -r f; do
+    sed 's/^package main$/package notmain/' "${f}" >"${work}/edited.go"
+    cp "${work}/edited.go" "${f}"
+  done <"${work}/mains"
+  run_check vulns-binary
+  must_fail
+  must_show "no main packages to build"
+  ok
+}
+
+# --- smoke ----------------------------------------------------------------
+
+case_smoke_unreachable_site() {
+  case_name=smoke_unreachable_site
+  reset_copy
+  # Port 9 on loopback refuses the connection; no request leaves the machine.
+  export CT_BASE=https://127.0.0.1:9
+  run_check smoke
+  unset CT_BASE
+  must_fail
+  must_show "GET https://127.0.0.1:9/ failed"
+  must_show "GET https://127.0.0.1:9/api/boxes failed"
+  must_show "GET https://127.0.0.1:9/dashboard failed"
+  ok
+}
+
+case_smoke_base_must_be_https() {
+  case_name=smoke_base_must_be_https
+  reset_copy
+  export CT_BASE=http://127.0.0.1:9
+  run_check smoke
+  unset CT_BASE
+  must_fail
+  must_show "CT_BASE must be https://"
+  ok
+}
+
 # --- precommit ------------------------------------------------------------
 
 case_precommit_clean() {
@@ -614,6 +669,10 @@ main() {
   case_secrets_ci_full_history
   case_secrets_staged_token
   case_vulns_clean
+  case_vulns_binary_scans_each_target
+  case_vulns_binary_no_main_package
+  case_smoke_unreachable_site
+  case_smoke_base_must_be_https
   case_precommit_clean
   case_precommit_staged_token
   case_precommit_staged_unformatted_go
