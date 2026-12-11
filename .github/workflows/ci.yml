@@ -4,9 +4,15 @@
 # gate (deploy/deploy.sh) reads ci-status on the commit it deploys.
 #
 # It runs on a push to any branch and by hand; a pull request's branch is
-# already covered by its pushes. selftest (scripts/test/*.sh, about 11 billed
-# minutes) runs only when the push changes a gate file, as the changes job
-# decides; the nightly runs it every night.
+# already covered by its pushes. selftest (scripts/test/*.sh, about 4 to 11
+# billed minutes) runs on every push to main, and on another branch when the
+# branch's diff from its merge-base with origin/main touches a gate file
+# (./check.sh changed-gates); the nightly runs it every night.
+#
+# Steps run under bash (so actionlint runs shellcheck on them) and call
+# check.sh through env --default-signal=PIPE: the runner starts steps with
+# SIGPIPE ignored, and a writer whose reader exits early would print "Broken
+# pipe" where the laptop prints nothing.
 #
 # Go: the runner's preinstalled go switches to the toolchain go.mod pins
 # (check.sh ensure_go), downloaded through the module proxy and checked
@@ -23,59 +29,40 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # A newer push replaces a branch's run; every push to main keeps its own
-  # run, because the release gate reads its ci-status.
+  # On main each commit has a group of its own, so no run there is cancelled,
+  # running or pending: the release gate needs a ci-status on every commit
+  # it may deploy. On other branches a newer push cancels the older run.
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
   run:
-    # The runner starts steps with SIGPIPE ignored, so a pipe writer whose
-    # reader exits early prints "Broken pipe" instead of dying quietly. Steps
-    # restore the default, as on the laptop, so a stage behaves the same in both.
-    shell: env --default-signal=PIPE bash --noprofile --norc -eo pipefail {0}
+    shell: bash
 
 jobs:
-  # changes: gate=true when the push changes a gate file, measured against the
-  # branch's previous tip, or against the merge-base with origin/main for a
-  # new branch, a force push or a run by hand. Any doubt runs selftest.
+  # changes: gate=true when selftest must run (./check.sh changed-gates);
+  # true on any doubt, including a failure of the stage itself.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
-      gate: ${{ steps.diff.outputs.gate }}
+      gate: ${{ steps.gates.outputs.gate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge-base with origin/main needs the history of both.
           fetch-depth: 0
-      - name: did a gate file change?
-        id: diff
-        env:
-          BEFORE: ${{ github.event.before }}
+      - name: did the branch change a gate file?
+        id: gates
         run: |
-          gate_re='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml)$|^(scripts|\.githooks|\.claude|tools|\.github)/'
-          zeros='^0+$'
-          base=""
-          if [[ -n "${BEFORE}" && ! "${BEFORE}" =~ ${zeros} ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-            base=${BEFORE}
-            echo "base: the branch's previous tip ${base}"
-          elif base=$(git merge-base origin/main HEAD 2>/dev/null); then
-            echo "base: the merge-base with origin/main ${base}"
-          else
-            base=""
-          fi
-          gate=true
-          if [[ -z "${base}" ]]; then
-            echo "no base to compare with; selftest runs"
-          elif ! git diff --name-only "${base}" HEAD >"${RUNNER_TEMP}/changed"; then
-            echo "git diff failed; selftest runs"
-          elif grep -E "${gate_re}" "${RUNNER_TEMP}/changed" >"${RUNNER_TEMP}/gate-files"; then
-            echo "gate files changed:"
-            sed 's/^/  /' "${RUNNER_TEMP}/gate-files"
-          else
-            gate=false
-            echo "no gate file changed; selftest is skipped"
+          rc=0
+          env --default-signal=PIPE ./check.sh changed-gates >"${RUNNER_TEMP}/changed-gates" 2>&1 || rc=$?
+          cat "${RUNNER_TEMP}/changed-gates"
+          gate=$(grep -E '^gate=(true|false)$' "${RUNNER_TEMP}/changed-gates" | tail -n 1 | cut -d= -f2 || true)
+          if [[ "${rc}" -ne 0 || -z "${gate}" ]]; then
+            echo "changed-gates did not answer (exit ${rc}); selftest runs"
+            gate=true
           fi
           echo "gate=${gate}" >>"${GITHUB_OUTPUT}"
 
@@ -96,10 +83,10 @@ jobs:
           key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-${{ github.job }}-
       - name: fmt
-        run: ./check.sh fmt
+        run: env --default-signal=PIPE ./check.sh fmt
       - name: hygiene
         if: ${{ !cancelled() }}
-        run: ./check.sh hygiene
+        run: env --default-signal=PIPE ./check.sh hygiene
 
   lint:
     runs-on: ubuntu-24.04
@@ -118,7 +105,7 @@ jobs:
           key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-${{ github.job }}-
       - name: lint
-        run: ./check.sh lint
+        run: env --default-signal=PIPE ./check.sh lint
 
   types:
     runs-on: ubuntu-24.04
@@ -136,7 +123,7 @@ jobs:
           key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-${{ github.job }}-
       - name: types
-        run: ./check.sh types
+        run: env --default-signal=PIPE ./check.sh types
 
   test:
     runs-on: ubuntu-24.04
@@ -154,7 +141,7 @@ jobs:
           key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-${{ github.job }}-
       - name: test (race, shuffled, coverage floor)
-        run: ./check.sh test
+        run: env --default-signal=PIPE ./check.sh test
 
   secrets:
     runs-on: ubuntu-24.04
@@ -175,7 +162,7 @@ jobs:
       - name: secrets (full history)
         env:
           CI: "true"
-        run: ./check.sh secrets
+        run: env --default-signal=PIPE ./check.sh secrets
 
   vulns:
     runs-on: ubuntu-24.04
@@ -193,7 +180,7 @@ jobs:
           key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-${{ github.job }}-
       - name: vulns
-        run: ./check.sh vulns
+        run: env --default-signal=PIPE ./check.sh vulns
 
   selftest:
     needs: changes
@@ -214,7 +201,7 @@ jobs:
           key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-${{ github.job }}-
       - name: selftest (scripts/test/*.sh)
-        run: ./check.sh selftest
+        run: env --default-signal=PIPE ./check.sh selftest
 
   # ci-status passes only when every job it needs succeeded. The one exception
   # is selftest skipped because changes succeeded and found no gate file;

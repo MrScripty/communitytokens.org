@@ -574,6 +574,122 @@ case_vulns_binary_no_main_package() {
   ok
 }
 
+# --- changed-gates --------------------------------------------------------
+
+# want_gate <true|false>: changed-gates passes in the copy and prints gate=<want>.
+want_gate() {
+  run_check changed-gates
+  must_pass
+  must_show "gate=${1}"
+}
+
+# on_branch <name>: a new branch from base; leave_branch <name> returns to main.
+on_branch() { g switch -q -c "${1}" base; }
+leave_branch() {
+  g switch -q main
+  g branch -q -D "${1}"
+}
+
+commit_file() { # commit_file <path> <message>: plants a comment line in <path> and commits it
+  printf '# planted: %s\n' "${2}" >>"${repo}/${1}"
+  g add -- "${1}"
+  g commit -q -m "${2}"
+}
+
+case_changed_gates_main_always_runs() {
+  case_name=changed_gates_main_always_runs
+  reset_copy
+  commit_file docs/zz-note.md "docs: a note"
+  want_gate true
+  must_show "on main"
+  ok
+}
+
+case_changed_gates_first_push_of_a_branch() {
+  case_name=changed_gates_first_push_of_a_branch
+  reset_copy
+  on_branch zz-first
+  commit_file scripts/zz-helper.sh "build: a helper"
+  want_gate true
+  must_show "scripts/zz-helper.sh"
+  leave_branch zz-first
+  ok
+}
+
+case_changed_gates_non_gate_change() {
+  case_name=changed_gates_non_gate_change
+  reset_copy
+  on_branch zz-docs
+  commit_file docs/zz-note.md "docs: a note"
+  commit_file internal/proto/zz_note.go "feat: a note"
+  want_gate false
+  leave_branch zz-docs
+  ok
+}
+
+# A gate change, then a Go-only push: the branch's whole diff still holds the
+# gate change, whatever the first push's run concluded.
+case_changed_gates_several_commits() {
+  case_name=changed_gates_several_commits
+  reset_copy
+  on_branch zz-several
+  commit_file check.sh "build: edit the gates"
+  commit_file internal/proto/zz_note.go "feat: a note"
+  commit_file docs/zz-note.md "docs: a note"
+  want_gate true
+  must_show "check.sh"
+  leave_branch zz-several
+  ok
+}
+
+case_changed_gates_force_push() {
+  case_name=changed_gates_force_push
+  reset_copy
+  on_branch zz-force
+  commit_file .github/workflows/zz.yml "ci: a workflow"
+  # Rewritten tip: the old one is gone and the gate change stays.
+  printf 'more\n' >>"${repo}/docs/zz-note.md"
+  g add docs/zz-note.md
+  g commit -q --amend -m "ci: a workflow and a note"
+  want_gate true
+  must_show ".github/workflows/zz.yml"
+  # Rewritten again without the gate change.
+  g reset -q --hard base
+  commit_file docs/zz-note.md "docs: a note"
+  want_gate false
+  leave_branch zz-force
+  ok
+}
+
+case_changed_gates_rename_out_of_folder() {
+  case_name=changed_gates_rename_out_of_folder
+  reset_copy
+  on_branch zz-rename
+  g mv scripts/test/test_tools.sh docs/test_tools.sh
+  g commit -q -m "docs: move a test"
+  want_gate true
+  must_show "scripts/test/test_tools.sh"
+  leave_branch zz-rename
+  ok
+}
+
+case_changed_gates_doubt_runs_selftest() {
+  case_name=changed_gates_doubt_runs_selftest
+  reset_copy
+  on_branch zz-doubt
+  commit_file docs/zz-note.md "docs: a note"
+  g update-ref -d refs/remotes/origin/main
+  want_gate true
+  must_show "no merge-base with origin/main"
+  g update-ref refs/remotes/origin/main base
+  g switch -q --detach
+  want_gate true
+  must_show "HEAD is on no branch"
+  g switch -q zz-doubt
+  leave_branch zz-doubt
+  ok
+}
+
 # --- smoke ----------------------------------------------------------------
 
 case_smoke_unreachable_site() {
@@ -711,6 +827,13 @@ main() {
   case_vulns_binary_no_main_package
   case_smoke_unreachable_site
   case_smoke_base_must_be_https
+  case_changed_gates_main_always_runs
+  case_changed_gates_first_push_of_a_branch
+  case_changed_gates_non_gate_change
+  case_changed_gates_several_commits
+  case_changed_gates_force_push
+  case_changed_gates_rename_out_of_folder
+  case_changed_gates_doubt_runs_selftest
   case_precommit_clean
   case_precommit_staged_token
   case_precommit_staged_unformatted_go

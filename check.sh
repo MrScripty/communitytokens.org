@@ -51,8 +51,12 @@
 #                govulncheck in binary mode on each binary
 #   smoke        read-only probes of the live site (CT_BASE, default
 #                https://communitytokens.org): / answers 200 over a certificate
-#                valid more than 14 days, /api/boxes answers JSON, /dashboard
-#                answers 200
+#                valid more than 14 days, /api/boxes answers a JSON array,
+#                /dashboard answers 200
+#   changed-gates prints gate=true when CI must run selftest for HEAD: always
+#                on main, elsewhere when the diff from the merge-base with
+#                origin/main touches a gate file (GATE_FILES_RE); gate=true on
+#                any doubt. It reads git only and needs no Go toolchain.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -60,12 +64,15 @@ cd "${root}"
 
 DEFAULT_STAGES=(fmt hygiene lint types test secrets vulns)
 OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak secrets-history
-  vulns-binary smoke)
+  vulns-binary smoke changed-gates)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
 BUDGET_SECONDS=60
 OLLAMA_MIN=0.40.21
 SMOKE_CERT_DAYS=14
+SMOKE_TLS_SECONDS=20
+# Gate files: a change to any of them makes CI run selftest (changed-gates).
+GATE_FILES_RE='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml)$|^(scripts|\.githooks|\.claude|tools|\.github)/'
 COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
 # Outbound network for go test on macOS: loopback only, and never the local
 # engines' ports, so no test can reach the laptop's Ollama or LM Studio.
@@ -750,7 +757,7 @@ smoke_get() {
 # stage_smoke: read-only probes of the live site; it sends GETs and a TLS
 # handshake, nothing else.
 stage_smoke() {
-  local base=${CT_BASE:-https://communitytokens.org} hostport host port=443 out
+  local base=${CT_BASE:-https://communitytokens.org} hostport host port=443 out deadline
   [[ "${base}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
     die "CT_BASE must be https://<host>[:<port>] with no path (got '${base}')"
   command -v jq >/dev/null 2>&1 || die "jq is missing; the smoke stage reads JSON with it"
@@ -759,9 +766,20 @@ stage_smoke() {
   host=${hostport%:*}
   if [[ "${hostport}" == *:* ]]; then port=${hostport##*:}; fi
 
+  # The TLS handshake gets SMOKE_TLS_SECONDS, so a stalled server fails the
+  # stage: GNU timeout where it exists (Linux CI), else perl's alarm, which
+  # survives the exec (macOS ships no timeout).
+  if command -v timeout >/dev/null 2>&1; then
+    deadline=(timeout "${SMOKE_TLS_SECONDS}")
+  else
+    # shellcheck disable=SC2016 # the single-quoted text is perl, not shell
+    deadline=(perl -e 'alarm shift @ARGV; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n"' "${SMOKE_TLS_SECONDS}")
+  fi
+
   smoke_get "${base}/" ""
   # The certificate the site serves stays valid for SMOKE_CERT_DAYS more days.
-  if ! out=$(openssl s_client -connect "${host}:${port}" -servername "${host}" </dev/null 2>/dev/null |
+  if ! out=$("${deadline[@]}" openssl s_client -connect "${host}:${port}" \
+    -servername "${host}" </dev/null 2>/dev/null |
     openssl x509 -noout -enddate -checkend $((SMOKE_CERT_DAYS * 86400)) 2>&1); then
     problem "the certificate of ${host}:${port} expires within ${SMOKE_CERT_DAYS} days, or could not be read:"
     indent "${out}"
@@ -770,12 +788,45 @@ stage_smoke() {
   fi
 
   smoke_get "${base}/api/boxes" application/json
-  if [[ "${smoke_ok}" = yes ]] && ! out=$(jq empty "${tmp}/body" 2>&1); then
-    problem "GET ${base}/api/boxes answered a body that is not JSON:"
+  if [[ "${smoke_ok}" = yes ]] && ! out=$(jq -e 'type == "array"' "${tmp}/body" 2>&1); then
+    problem "GET ${base}/api/boxes answered a body that is not a JSON array:"
     indent "${out}"
   fi
 
   smoke_get "${base}/dashboard" ""
+}
+
+# stage_changed_gates: prints gate=true when CI must run selftest for HEAD.
+# On main selftest runs on every push. On any other branch it runs when the
+# diff from the merge-base with origin/main touches a gate file: the whole
+# branch counts, whatever an earlier run of it concluded. Renames count as a
+# deletion and an addition, so a gate file moved out of its folder counts.
+# Any doubt (no branch, no origin/main, a git or grep error) prints gate=true;
+# the stage itself never fails.
+stage_changed_gates() {
+  local branch base rc=0 gate=true
+  branch=$(git branch --show-current 2>/dev/null) || branch=""
+  if [[ -z "${branch}" ]]; then
+    echo "check.sh changed-gates: HEAD is on no branch; selftest runs"
+  elif [[ "${branch}" = main ]]; then
+    echo "check.sh changed-gates: on main, selftest runs on every push"
+  elif ! base=$(git merge-base origin/main HEAD 2>/dev/null); then
+    echo "check.sh changed-gates: no merge-base with origin/main; selftest runs"
+  elif ! git diff --no-renames --name-only "${base}" HEAD >"${tmp}/changed" 2>"${tmp}/diff.err"; then
+    echo "check.sh changed-gates: git diff failed; selftest runs"
+  else
+    grep -E "${GATE_FILES_RE}" "${tmp}/changed" >"${tmp}/gate-files" || rc=$?
+    if [[ "${rc}" -eq 0 ]]; then
+      echo "check.sh changed-gates: gate files changed on ${branch} since ${base:0:12}, its merge-base with origin/main:"
+      sed 's/^/    /' "${tmp}/gate-files"
+    elif [[ "${rc}" -eq 1 ]]; then
+      gate=false
+      echo "check.sh changed-gates: no gate file changed on ${branch} since ${base:0:12}; selftest can be skipped"
+    else
+      echo "check.sh changed-gates: grep failed (exit ${rc}); selftest runs"
+    fi
+  fi
+  echo "gate=${gate}"
 }
 
 # --- runner ---------------------------------------------------------------
@@ -806,6 +857,7 @@ run_one() {
     secrets-history) stage_secrets_history ;;
     vulns-binary) stage_vulns_binary ;;
     smoke) stage_smoke ;;
+    changed-gates) stage_changed_gates ;;
     *) usage ;;
   esac
   t1=$(date +%s)
@@ -874,6 +926,13 @@ main() {
     [[ $# -eq 2 ]] || usage
     ensure_go
     run_one commit-msg "${2}"
+    return 0
+  fi
+  # changed-gates reads git only, so it runs before ensure_go: CI's changes
+  # job asks it without fetching a Go toolchain.
+  if [[ "${1}" = changed-gates ]]; then
+    [[ $# -eq 1 ]] || usage
+    run_one changed-gates
     return 0
   fi
   for s in "$@"; do

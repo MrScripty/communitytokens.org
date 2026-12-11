@@ -4,9 +4,13 @@
 # on every main package built for each target, secrets-history scans every
 # branch and tag (CI scans only what the pushed commit reaches), selftest runs
 # scripts/test/*.sh (CI runs it only when a gate file changes), and smoke
-# probes the live site read-only. A smoke failure opens an issue, or comments
-# on the open one with the same title. GitHub mails scheduled-run failures to
-# whoever last edited the cron line.
+# probes the live site read-only. When smoke fails, the smoke-issue job opens
+# an issue, or comments on the open one with the same title; it is the only
+# job that may write issues, and it runs no repository code. GitHub mails
+# scheduled-run failures to whoever last edited the cron line.
+#
+# Steps run under bash (so actionlint runs shellcheck on them) and call
+# check.sh through env --default-signal=PIPE, as ci.yml explains.
 name: nightly
 
 on:
@@ -24,9 +28,7 @@ concurrency:
 
 defaults:
   run:
-    # The runner starts steps with SIGPIPE ignored; restore the default, as on
-    # the laptop (see ci.yml).
-    shell: env --default-signal=PIPE bash --noprofile --norc -eo pipefail {0}
+    shell: bash
 
 jobs:
   soak:
@@ -45,7 +47,7 @@ jobs:
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
       - name: soak (race, -count=20)
-        run: ./check.sh soak
+        run: env --default-signal=PIPE ./check.sh soak
 
   fuzz:
     runs-on: ubuntu-24.04
@@ -65,7 +67,7 @@ jobs:
       - name: fuzz (60 s per target)
         env:
           FUZZTIME: 60s
-        run: ./check.sh fuzz
+        run: env --default-signal=PIPE ./check.sh fuzz
       # A failing input lands in the package's testdata/fuzz/<target>/; commit
       # it there as a regression seed.
       - name: upload failing inputs
@@ -93,7 +95,7 @@ jobs:
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
       - name: govulncheck in binary mode on every target
-        run: ./check.sh vulns-binary
+        run: env --default-signal=PIPE ./check.sh vulns-binary
 
   secrets-history:
     runs-on: ubuntu-24.04
@@ -112,7 +114,7 @@ jobs:
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
       - name: gitleaks on every branch and tag
-        run: ./check.sh secrets-history
+        run: env --default-signal=PIPE ./check.sh secrets-history
 
   selftest:
     runs-on: ubuntu-24.04
@@ -131,14 +133,13 @@ jobs:
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
       - name: selftest (scripts/test/*.sh)
-        run: ./check.sh selftest
+        run: env --default-signal=PIPE ./check.sh selftest
 
   smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: write
+    outputs:
+      log: ${{ steps.log.outputs.log }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,20 +152,42 @@ jobs:
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
       - name: smoke (read-only probes of https://communitytokens.org)
-        run: ./check.sh smoke 2>&1 | tee "${RUNNER_TEMP}/smoke.log"
-      - name: open or update the smoke issue
+        # Below the job's limit, so the next step still runs when this one hangs.
+        timeout-minutes: 3
+        run: env --default-signal=PIPE ./check.sh smoke 2>&1 | tee "${RUNNER_TEMP}/smoke.log"
+      - name: keep the smoke output for the issue
+        id: log
         if: ${{ failure() }}
+        run: |
+          delimiter="smoke-log-$(openssl rand -hex 16)"
+          {
+            echo "log<<${delimiter}"
+            tail -n 40 "${RUNNER_TEMP}/smoke.log" || true
+            echo "${delimiter}"
+          } >>"${GITHUB_OUTPUT}"
+
+  # smoke-issue: the only job with issues: write. It checks out nothing,
+  # restores no cache and runs no repository code; the smoke output reaches it
+  # as a job output.
+  smoke-issue:
+    needs: smoke
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - name: open or update the smoke issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SMOKE_LOG: ${{ needs.smoke.outputs.log }}
         run: |
           title="Nightly smoke failed"
           {
             printf 'The nightly smoke of https://communitytokens.org failed: %s\n\n' "${RUN_URL}"
-            printf '```\n'
-            tail -n 40 "${RUNNER_TEMP}/smoke.log" || true
-            printf '```\n'
+            printf '~~~\n%s\n~~~\n' "${SMOKE_LOG:-the smoke step left no output; see the run}"
           } >"${RUNNER_TEMP}/issue.md"
           number=$(gh issue list --state open --limit 200 --json number,title |
             jq -r --arg t "${title}" 'map(select(.title == $t)) | .[0].number // empty')
