@@ -71,6 +71,7 @@ type Gateway struct {
 	now      func() time.Time
 	mux      *http.ServeMux
 	stats    statsCache
+	board    statsCache // the leaderboard, cached as the stats are
 	cardAggs cardAggCache
 }
 
@@ -101,6 +102,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/activity", g.activity)
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
+	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
 	m.HandleFunc("GET /api/site", g.siteInfo)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)

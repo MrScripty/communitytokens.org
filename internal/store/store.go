@@ -65,6 +65,7 @@ var addedColumns = [][3]string{
 	{"boxes", "enrollment", "TEXT NOT NULL DEFAULT ''"},            // hash of the enrollment code whose Confirm the box stands on
 	{"enrollments", "location", "TEXT"},                            // the location declared at start; NULL when none was given
 	{"boxes", "location", "TEXT NOT NULL DEFAULT ''"},              // the location its producer declared; "" when none
+	{"boxes", "title", "TEXT NOT NULL DEFAULT ''"},                 // the player class the admin set for the leaderboard; "" when none
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -165,7 +166,7 @@ type Box struct {
 	Name, DisplayName, Description, OwnerKeyID, TokenHash, MachineID, CardJSON string
 	CreatedAt                                                                  time.Time
 	Disabled                                                                   bool
-	Location                                                                   string
+	Location, Title                                                            string
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -199,13 +200,13 @@ location) VALUES(?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location)
+		&created, &b.Disabled, &b.Location, &b.Title)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -793,6 +794,40 @@ func (s *Store) DisableBox(ctx context.Context, name string) error {
 		return sql.ErrNoRows
 	}
 	return err
+}
+
+// SetBoxTitle sets the player class the leaderboard shows for a box in place of its badge's; ""
+// clears it. sql.ErrNoRows if unknown.
+func (s *Store) SetBoxTitle(ctx context.Context, name, title string) error {
+	err := changed(s.db.ExecContext(ctx, `UPDATE boxes SET title=? WHERE name=?`, title, name))
+	if errors.Is(err, ErrStale) {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
+// CountedTotal is what a box's counted calls served: how many, and the tokens their engines
+// reported (prompt plus completion).
+type CountedTotal struct {
+	Calls  int
+	Tokens int64
+}
+
+// CountedTotals returns CountedTotal for every box with a counted call, as CountedCalls counts
+// them: served (2xx), not test rows, made with a key other than the box's own owner key, and made
+// since the box was created.
+func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, error) {
+	out := map[string]CountedTotal{}
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var box string
+		var t CountedTotal
+		if err := rows.Scan(&box, &t.Calls, &t.Tokens); err != nil {
+			return err
+		}
+		out[box] = t
+		return nil
+	}, `SELECT e.box, COUNT(*), CAST(TOTAL(u.prompt_tokens)+TOTAL(u.completion_tokens) AS INTEGER) `+sqlCountedEveryBox+` GROUP BY e.box`)
+	return out, err
 }
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
@@ -1486,6 +1521,10 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 const (
 	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
 WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
+AND u.key_id<>b.owner_key_id AND u.ts>=b.created_at`
+	// sqlCountedEveryBox is sqlCounted for all boxes at once, with no box to bind.
+	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
+WHERE e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
 AND u.key_id<>b.owner_key_id AND u.ts>=b.created_at`
 	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
 	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`

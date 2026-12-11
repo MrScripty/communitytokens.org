@@ -41,6 +41,8 @@
   --purple: #5a1fa8;
   --teal: #006e6e;
   --gold: #f0c000;
+  --silver: #c8d0d8;
+  --bronze: #cd7f32;
   --pixel: "Pixelify Sans", Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --term: "VT323", ui-monospace, Menlo, Consolas, monospace;
@@ -2161,10 +2163,11 @@ td.none {
     grid-row: 1;
   }
   .dash-head nav ul {
-    gap: 0.4rem;
+    gap: 0.3rem;
   }
   .dash-head .button {
-    padding-inline: 0.6rem;
+    padding-inline: 0.4rem;
+    font-size: 1rem;
   }
   .dash-head .window-body > .donate-head img {
     height: 28px;
@@ -2174,6 +2177,9 @@ td.none {
 @media (min-width: 1200px) and (max-width: 1919px) {
   .dash-head .operator {
     font-size: 0.85em;
+  }
+  .dash-head .button {
+    font-size: 0.85rem;
   }
 }
 
@@ -2218,4 +2224,280 @@ td.none {
 
 .donate-mail {
   font-size: 1.25rem;
+}
+
+/* The leaderboard: a night screen in each window, rows in a grid, trophy marks drawn from borders
+   and fills. Colours name the night ground they sit on. */
+
+.lb-main {
+  display: grid;
+  gap: var(--gap);
+  min-width: 0;
+  align-items: start;
+}
+
+@media (min-width: 1000px) {
+  .lb-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .lb-hall {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .lb-top {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .lb-notice {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+.lb-screen {
+  background: var(--night);
+  color: var(--green);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  padding: clamp(0.7rem, 1.6vw, 1.2rem);
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.lb-site {
+  font-family: var(--pixel);
+  text-align: center;
+  color: var(--green);
+  /* on: --night */
+}
+
+.lb-title {
+  font-family: var(--pixel);
+  font-size: clamp(1.8rem, 4vw, 2.8rem);
+  text-align: center;
+  color: var(--gold);
+  /* on: --night */
+}
+
+.lb-sub {
+  font-family: var(--pixel);
+  font-size: 1.25rem;
+  text-align: center;
+  justify-self: center;
+  padding: 0.1rem 1.2rem;
+  background: var(--purple);
+  color: var(--white);
+}
+
+.lb-cols,
+.lb-row {
+  display: grid;
+  grid-template-columns: 2.4rem minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 0.2rem 0.9rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.lb-top .lb-cols,
+.lb-top .lb-row {
+  grid-template-columns: 2.2rem minmax(0, 1fr) 3.6rem 5.8rem 4.4rem;
+  gap: 0.2rem 0.5rem;
+}
+
+.lb-cols {
+  font-family: var(--pixel);
+  color: var(--dim);
+  border-bottom: 2px dashed var(--shade);
+  padding: 0 0.6rem 0.3rem;
+  /* on: --night */
+}
+
+.lb-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.lb-row {
+  border: 2px solid var(--dark);
+  border-left-width: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  color: var(--white);
+  /* on: --night */
+}
+
+.lb-rank {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  color: var(--green);
+  /* on: --night */
+}
+
+.lb-who {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--pixel);
+  font-size: 1.2rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lb-class {
+  font-family: var(--pixel);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lb-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+.lb-badges img {
+  width: 24px;
+  height: 24px;
+  max-width: none;
+}
+
+.lb-figure {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  text-align: right;
+  color: var(--green);
+  /* on: --night */
+}
+
+.lb-open {
+  color: var(--dim);
+  /* on: --night */
+}
+
+.place-gold {
+  border-color: var(--gold);
+}
+
+.place-silver {
+  border-color: var(--silver);
+}
+
+.place-bronze {
+  border-color: var(--bronze);
+}
+
+/* A trophy: a bowl over a stem and a base, each a block of the medal's colour. */
+
+.lb-mark {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.lb-mark::before {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  top: 0.05rem;
+  width: 1.1rem;
+  height: 0.85rem;
+  border-radius: 0 0 0.6rem 0.6rem;
+  /* no text */
+}
+
+.lb-mark::after {
+  content: "";
+  position: absolute;
+  left: 0.5rem;
+  top: 0.9rem;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-top: 0.3rem solid transparent;
+  /* no text */
+}
+
+.lb-mark.gold::before,
+.lb-mark.gold::after {
+  background: var(--gold);
+  /* no text */
+}
+
+.lb-mark.silver::before,
+.lb-mark.silver::after {
+  background: var(--silver);
+  /* no text */
+}
+
+.lb-mark.bronze::before,
+.lb-mark.bronze::after {
+  background: var(--bronze);
+  /* no text */
+}
+
+.lb-invite {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  text-align: center;
+  border-top: 2px dashed var(--shade);
+  padding-top: 0.8rem;
+}
+
+.lb-invite h3 {
+  color: var(--gold);
+  /* on: --night */
+}
+
+.lb-invite .buttons {
+  justify-content: center;
+}
+
+.lb-status {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  text-align: center;
+  color: var(--white);
+  /* on: --night */
+}
+
+.lb-empty {
+  color: var(--dim);
+  /* on: --night */
+}
+
+.lb-ask {
+  font-weight: 700;
+}
+
+@media (max-width: 699px) {
+  .lb-cols {
+    display: none;
+  }
+  .lb-row,
+  .lb-top .lb-row {
+    grid-template-columns: 2.4rem minmax(0, 1fr);
+  }
+  .lb-row > .lb-who,
+  .lb-row > .lb-class,
+  .lb-row > .lb-badges {
+    grid-column: 2;
+  }
+  .lb-badges {
+    justify-content: flex-start;
+  }
+  .lb-top .lb-row {
+    grid-template-columns: 2.4rem repeat(3, minmax(0, 1fr));
+  }
+  .lb-top .lb-row > .lb-who {
+    grid-column: 2 / -1;
+  }
+  .lb-top .lb-figure {
+    text-align: left;
+  }
 }
