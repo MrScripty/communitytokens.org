@@ -296,20 +296,17 @@ func (c *checker) eval(args []field) {
 
 func (c *checker) trap(args []field) {
 	i := 0
-	for i < len(args) && !args[i].dyn {
+	if i < len(args) && !args[i].dyn { // the first word: a listing option, --, a refused option, or the action
 		v := args[i].val
-		if v == "-l" || v == "-p" || v == "-P" {
+		switch {
+		case v == "-l" || v == "-p" || v == "-P":
 			return
-		}
-		if v == "--" {
+		case v == "--":
 			i++
-			break
-		}
-		if strings.HasPrefix(v, "-") && v != "-" {
+		case strings.HasPrefix(v, "-") && v != "-":
 			c.denyf("C5", "`trap '...' EXIT`", "trap option %s is not on the guard's list", v)
 			return
 		}
-		break
 	}
 	if i >= len(args) {
 		return
@@ -725,7 +722,7 @@ func (c *checker) runTarget(runner string, target []field, replace string) {
 			return
 		}
 		verbs, ok := ghReads[target[1].val]
-		if !ok || !(verbs["*"] || verbs[target[2].val]) {
+		if !ok || (!verbs["*"] && !verbs[target[2].val]) {
 			c.denyf("C7", "the gh command run directly", "%s into gh %s %s is not a read", runner, target[1].val, target[2].val)
 			return
 		}

@@ -14,7 +14,11 @@ func wordsOf(t *testing.T, src string) []*syntax.Word {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.Stmts[0].Cmd.(*syntax.CallExpr).Args
+	call, ok := f.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok {
+		t.Fatalf("%q is not a simple command", src)
+	}
+	return call.Args
 }
 
 // TestFieldsW2 pins the evaluator: quotes, escapes, $'...', braces with

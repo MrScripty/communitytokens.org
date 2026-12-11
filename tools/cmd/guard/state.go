@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
+	"os/exec" //nolint:depguard // the guard reads git's state; the exec rule keeps commands out of what producers run
 	"strings"
 	"time"
 )
@@ -58,7 +58,7 @@ func (r *gitReader) run(dir string, args ...string) (string, int, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: git, with the read-only arguments this file builds
 	cmd.Env = readerEnv()
 	cmd.Stdin = nil
 	out, err := cmd.Output()

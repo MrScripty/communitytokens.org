@@ -19,7 +19,8 @@ type realRepo struct {
 
 func (r realRepo) git(args ...string) string {
 	r.t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", r.dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	//nolint:gosec // G204: git on the test's scratch repository
+	cmd := exec.CommandContext(r.t.Context(), "git", append([]string{"-C", r.dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Env = append(readerEnv(), "HOME="+r.home, "XDG_CONFIG_HOME="+r.home)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -36,7 +37,7 @@ func newRealRepo(t *testing.T, withHooks bool) realRepo {
 	tmp := t.TempDir()
 	r := realRepo{t: t, dir: filepath.Join(tmp, "repo"), home: filepath.Join(tmp, "home")}
 	for _, d := range []string{r.dir, r.home} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+		if err := os.MkdirAll(d, 0o750); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,17 +45,18 @@ func newRealRepo(t *testing.T, withHooks bool) realRepo {
 	t.Setenv("XDG_CONFIG_HOME", r.home)
 	r.git("init", "-q", "-b", "feat/x")
 	if withHooks {
-		if err := os.MkdirAll(filepath.Join(r.dir, ".githooks"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(r.dir, ".githooks"), 0o750); err != nil {
 			t.Fatal(err)
 		}
 		for _, h := range hookNames {
+			//nolint:gosec // G306: a hook runs only with its execute bit
 			if err := os.WriteFile(filepath.Join(r.dir, ".githooks", h), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
 		r.git("config", "core.hooksPath", ".githooks")
 	}
-	if err := os.WriteFile(filepath.Join(r.dir, "seed"), []byte("seed\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "seed"), []byte("seed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.git("add", "-A")
@@ -99,7 +101,7 @@ func TestStateCheckHooksPathUnset(t *testing.T) {
 func TestStateCheckConfigEditedBySed(t *testing.T) {
 	r := newRealRepo(t, true)
 	cfg := filepath.Join(r.dir, ".git", "config")
-	raw, err := os.ReadFile(cfg)
+	raw, err := os.ReadFile(cfg) //nolint:gosec // G304: the scratch repository's .git/config
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +111,7 @@ func TestStateCheckConfigEditedBySed(t *testing.T) {
 			kept = append(kept, l)
 		}
 	}
+	//nolint:gosec // G306, G703: the scratch repository's .git/config, as git wrote it
 	if err := os.WriteFile(cfg, []byte(strings.Join(kept, "\n")), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +124,7 @@ func TestStateCheckConfigEditedBySed(t *testing.T) {
 
 func TestStateCheckChmod(t *testing.T) {
 	r := newRealRepo(t, true)
+	//nolint:gosec // G302: the test takes the hook's execute bit away
 	if err := os.Chmod(filepath.Join(r.dir, ".githooks", "pre-push"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -148,10 +152,10 @@ func TestStateCheckNoGithooks(t *testing.T) {
 func TestStateCheckCheckout(t *testing.T) {
 	r := newRealRepo(t, true)
 	r.git("branch", "main")
-	if err := os.MkdirAll(filepath.Join(r.dir, "docs"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(r.dir, "docs"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(r.dir, "docs", "a.md"), []byte("a\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(r.dir, "docs", "a.md"), []byte("a\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.git("add", "-A")
@@ -188,7 +192,8 @@ func TestStateCheckGitWrites(t *testing.T) {
 func TestStateCheckReaders(t *testing.T) {
 	r := newRealRepo(t, true)
 	remote := filepath.Join(filepath.Dir(r.dir), "remote.git")
-	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
+	//nolint:gosec // G204: git on the test's scratch remote
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare: %v %s", err, out)
 	}
 	r.git("remote", "add", "origin", remote)

@@ -226,6 +226,7 @@ func (c *checker) stmtBody(s *syntax.Stmt) {
 	case *syntax.Subshell:
 		c.subshell(func() { c.stmts(cmd.Stmts) })
 	case *syntax.BinaryCmd:
+		//nolint:exhaustive // the default clause is the pipeline case, and it takes any operator a later parser adds
 		switch cmd.Op {
 		case syntax.AndStmt:
 			c.stmt(cmd.X)
@@ -339,8 +340,9 @@ func (c *checker) callStmt(call *syntax.CallExpr, redirs []*syntax.Redirect) {
 // --- redirections ------------------------------------------------------------
 
 func isOutput(op syntax.RedirOperator) bool {
+	//nolint:exhaustive // every other operator, and any a later parser adds, is not an output
 	switch op {
-	case syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll,
+	case syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
 		syntax.RdrAllClob, syntax.AppAllClob:
 		return true
 	default:
@@ -386,6 +388,7 @@ func stdinRedirect(redirs []*syntax.Redirect) *syntax.Redirect {
 		if r.N != nil && r.N.Value != "0" {
 			continue
 		}
+		//nolint:exhaustive // every other operator, and any a later parser adds, feeds no stdin
 		switch r.Op {
 		case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrInOut, syntax.DplIn:
 			last = r

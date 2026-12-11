@@ -426,6 +426,7 @@ func heredocText(r *syntax.Redirect) (string, bool) {
 // stdinText returns what a here-document or here-string feeds a command,
 // when it is static.
 func (c *checker) stdinText(r *syntax.Redirect) (string, bool) {
+	//nolint:exhaustive // the default clause answers every other operator, and any a later parser adds, as not static
 	switch r.Op {
 	case syntax.Hdoc, syntax.DashHdoc:
 		if heredocQuoted(r.Word) {
