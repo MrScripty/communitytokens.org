@@ -51,7 +51,7 @@ sources=("${root}"/tools/cmd/guard/*.go "${root}/tools/go.mod" "${root}/tools/go
 sum=$(cat "${sources[@]}" | shasum -a 256)
 sum=${sum%% *}
 bin="${tools}/guard-${sum}"
-if [[ -d "${bin}" ]]; then fail "${bin} is a directory, not the guard binary; remove it"; fi
+if [[ -d "${bin}" ]]; then fail "${bin} is a directory where the guard binary belongs; remove it"; fi
 
 # smoke <binary>: sets works to 1 when the binary allows an empty command with
 # no output and denies a commit with --no-verify. (An empty or script-like file
