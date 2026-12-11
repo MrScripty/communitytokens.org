@@ -58,7 +58,7 @@ func TestBadgeImages(t *testing.T) {
 		}
 	}
 	// The pages and the other images still revalidate on each load.
-	for _, p := range []string{"/", "/dashboard", "/img/icons/globe-24.png", "/img/hero.png"} {
+	for _, p := range []string{"/", "/dashboard", "/badges", "/badges.js", "/img/icons/globe-24.png", "/img/hero.png"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {

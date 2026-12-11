@@ -5,16 +5,20 @@ import (
 	"database/sql" //nolint:depguard // rows and exec reach the database through a connection of their own, as a second process does
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -889,5 +893,310 @@ func TestContextLabels(t *testing.T) {
 		if got := modelsOf([]proto.Model{{Name: "m", ContextLength: 4096, ContextLabel: in}}); got[0].ContextLabel != want {
 			t.Errorf("%q: %q, want %q", in, got[0].ContextLabel, want)
 		}
+	}
+}
+
+// fieldsOf is the sorted keys of a decoded JSON object.
+func fieldsOf(m map[string]any) []string {
+	out := []string{}
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// cardBadges is the badges of the card named box in a /api/boxes list, decoded loosely; nil when
+// the list has no such card.
+func cardBadges(t *testing.T, body []byte, box string) []map[string]any {
+	t.Helper()
+	var cards []map[string]any
+	if err := json.Unmarshal(body, &cards); err != nil {
+		t.Fatalf("decoding %s: %v", body, err)
+	}
+	for _, c := range cards {
+		if c["name"] == box {
+			return badgesOf(t, c)
+		}
+	}
+	return nil
+}
+
+func badgesOf(t *testing.T, card map[string]any) []map[string]any {
+	t.Helper()
+	list, ok := card["badges"].([]any)
+	if !ok {
+		t.Fatalf("card %v: badges %#v is not a list", card["name"], card["badges"])
+	}
+	out := []map[string]any{}
+	for _, b := range list {
+		m, ok := b.(map[string]any)
+		if !ok {
+			t.Fatalf("card %v: badge %#v is not an object", card["name"], b)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// TestCardBadges: each card carries the badges its box holds, in award order, each as its id,
+// label, how it is earned, when it was awarded and its 1x and 2x images, on /api/boxes and on
+// /api/boxes/{name}. A revoked badge is left out, and so is an award of a badge the manifest no
+// longer lists. A box with none has an empty list, and a test box's card carries none, though the
+// rules award it. A new award shows once the card's cached figures are read again.
+func TestCardBadges(t *testing.T) {
+	fc := newFakeClock() // 2027: after the Genesis deadline
+	e := newGatewayEnv(t, fc, quietHub)
+	enrolled := fc.Now()
+	e.enroll("sevslaptop", testCard("sevs-mbp"), "") // GPU Contributor at Confirm
+	e.enroll("studio", noGPU("studio-host"), "")
+	e.enroll("test-e2e", testCard("ci-runner"), "") // GPU Contributor, on no card
+	wantHeld(t, e, "test-e2e", "gpu-contributor")
+	fc.Advance(time.Minute)
+	e.mustAdmin("award", "sevslaptop", "eow-founder", "first producer")
+	e.mustAdmin("award", "sevslaptop", "community-builder")
+	e.mustAdmin("revoke", "sevslaptop", "community-builder")
+	fc.Advance(time.Hour)
+	call := fc.Now().Add(-30 * time.Minute)
+	e.ledgerRow("c1", "sevslaptop", "k-consumer", call, 1500, 200, false)
+	e.hub.sweepBadges(t.Context())
+	e.exec(`INSERT INTO badge_awards(box,badge,awarded_at,source) VALUES('sevslaptop','retired-badge',?,'admin')`, enrolled.UnixMilli())
+
+	want := []struct {
+		id string
+		at time.Time
+	}{{"gpu-contributor", enrolled}, {"eow-founder", enrolled.Add(time.Minute)}, {"compute-provider", call.Add(1500 * time.Millisecond)}}
+	check := func(where string, got []map[string]any) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s: badges %v, want %d", where, got, len(want))
+		}
+		for i, w := range want {
+			b, _ := badges.Get(w.id)
+			g := got[i]
+			if f := fieldsOf(g); !slices.Equal(f, []string{"awarded_at", "how_earned", "id", "image", "image_2x", "label"}) {
+				t.Errorf("%s: badge %d fields %q", where, i, f)
+			}
+			if g["id"] != w.id || g["label"] != b.Label || g["how_earned"] != b.HowEarned ||
+				g["image"] != "/img/badges/"+w.id+".png" || g["image_2x"] != "/img/badges/"+w.id+"@2x.png" {
+				t.Errorf("%s: badge %d is %v, want %s", where, i, g, w.id)
+			}
+			if at, _ := g["awarded_at"].(string); at != w.at.UTC().Format(time.RFC3339Nano) {
+				t.Errorf("%s: %s awarded_at %q, want %s", where, w.id, at, w.at.UTC().Format(time.RFC3339Nano))
+			}
+		}
+	}
+	list := e.do("GET", "/api/boxes", nil).want(t, 200).body
+	check("/api/boxes", cardBadges(t, list, "sevslaptop"))
+	if got := cardBadges(t, list, "studio"); got == nil || len(got) != 0 {
+		t.Errorf("a box with no badges: %v, want an empty list", got)
+	}
+	if !bytes.Contains(list, []byte(`"badges":[]`)) {
+		t.Errorf("a box with no badges is not given an empty list: %s", list)
+	}
+	var one map[string]any
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &one)
+	check("/api/boxes/sevslaptop", badgesOf(t, one))
+
+	withTest := e.do("GET", "/api/boxes?include_test=1", nil).want(t, 200).body
+	if got := cardBadges(t, withTest, "test-e2e"); got == nil || len(got) != 0 {
+		t.Errorf("a test box's card in the list carries %v, want none", got)
+	}
+	e.do("GET", "/api/boxes/test-e2e", nil).want(t, 200).decode(t, &one)
+	if got := badgesOf(t, one); len(got) != 0 {
+		t.Errorf("a test box's own card carries %v, want none", got)
+	}
+	for _, leak := range []string{"first producer", "retired-badge", `"source"`, `"note"`, `"revoked`} {
+		if bytes.Contains(list, []byte(leak)) || bytes.Contains(withTest, []byte(leak)) {
+			t.Errorf("the cards carry %q", leak)
+		}
+	}
+
+	// A new award joins the cards once their figures are read again.
+	e.mustAdmin("award", "studio", "community-builder")
+	fc.Advance(cardAggTTL)
+	if got := cardBadges(t, e.do("GET", "/api/boxes", nil).want(t, 200).body, "studio"); len(got) != 1 || got[0]["id"] != "community-builder" {
+		t.Errorf("studio's badges after an award %v", got)
+	}
+	e.do("GET", "/api/boxes/studio", nil).want(t, 200).decode(t, &one)
+	if got := badgesOf(t, one); len(got) != 1 || got[0]["id"] != "community-builder" {
+		t.Errorf("studio's own card after an award %v", got)
+	}
+}
+
+// TestBadgesAPI: GET /api/badges lists the badge library in the manifest's order, each badge as
+// its id, label, kind, how it is earned and its 1x, 2x and 4x images, which web/ holds. It
+// carries nothing about any box, a test box's awards included, and is never cached.
+func TestBadgesAPI(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub)
+	e.enroll("test-e2e", testCard("ci-runner"), "")
+	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+	e.mustAdmin("award", "sevslaptop", "eow-founder", "first producer")
+	r := e.do("GET", "/api/badges", nil).want(t, 200)
+	if cc, ct := r.hdr.Get("Cache-Control"), r.hdr.Get("Content-Type"); cc != "no-store" || ct != "application/json" {
+		t.Errorf("Cache-Control %q, Content-Type %q", cc, ct)
+	}
+	var got []map[string]any
+	r.decode(t, &got)
+	all := badges.All()
+	if len(got) != len(all) {
+		t.Fatalf("%d badges, want %d: %s", len(got), len(all), r.body)
+	}
+	for i, b := range all {
+		g := got[i]
+		if f := fieldsOf(g); !slices.Equal(f, []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label"}) {
+			t.Errorf("badge %d fields %q", i, f)
+		}
+		images := map[string]string{"image": "/img/badges/" + b.ID + ".png", "image_2x": "/img/badges/" + b.ID + "@2x.png",
+			"image_4x": "/img/badges/" + b.ID + "@4x.png"}
+		if g["id"] != b.ID || g["label"] != b.Label || g["kind"] != b.Kind || g["how_earned"] != b.HowEarned {
+			t.Errorf("badge %d is %v, want %s", i, g, b.ID)
+		}
+		for k, p := range images {
+			if g[k] != p {
+				t.Errorf("%s %s %v, want %s", b.ID, k, g[k], p)
+			}
+			if _, err := os.Stat(filepath.Join("..", "..", "web", filepath.FromSlash(p))); err != nil {
+				t.Errorf("%s %s: %v", b.ID, k, err)
+			}
+		}
+	}
+	for _, leak := range []string{"test-e2e", "sevslaptop", "first producer", "awarded", "params"} {
+		if bytes.Contains(r.body, []byte(leak)) {
+			t.Errorf("/api/badges carries %q: %s", leak, r.body)
+		}
+	}
+	e.do("POST", "/api/badges", map[string]any{}).want(t, 404)
+}
+
+// TestActivityBadgeLine: each badge award is an activity event of kind badge_awarded: the box, the
+// badge's id and label, at the time the award carries, in id order among the other events, with no
+// location, note or source. A revoke takes the line away and an admin's restore brings a new one.
+// A test box's awards and a disabled box's are hidden, as their other events are, and so is an
+// award of a badge the manifest no longer lists; the cursor moves past them all.
+func TestActivityBadgeLine(t *testing.T) {
+	fc := clockAt(demoNow) // before the Genesis deadline
+	e := newGatewayEnv(t, fc, quietHub)
+	e.enrollLoc("sevslaptop", cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b"), strp("Vancouver"), "") // Genesis Member, GPU Contributor
+	e.enroll("test-e2e", cardWith("ci-runner", 8, 0, "m"), "")
+	e.enroll("bad-box", cardWith("bad-host", 8, 0, "m"), "")
+	e.mustAdmin("disable-box", "bad-box")
+	fc.Advance(time.Minute)
+	e.mustAdmin("award", "sevslaptop", "eow-founder", "first producer")
+	e.mustAdmin("award", "test-e2e", "community-builder")
+	e.mustAdmin("award", "bad-box", "community-builder")
+	e.exec(`INSERT INTO events(ts,kind,box,ref) VALUES(?,'badge_awarded','sevslaptop','retired-badge')`, fc.Now().UnixMilli())
+
+	type line struct {
+		badge string
+		at    time.Time
+	}
+	check := func(a activityJSON, want []line) {
+		t.Helper()
+		if len(a.Events) != len(want) {
+			t.Fatalf("events %q, want %d badge lines", evKinds(a.Events), len(want))
+		}
+		for i, w := range want {
+			ev := a.Events[i]
+			b, _ := badges.Get(w.badge)
+			if f := evFields(ev); !slices.Equal(f, []string{"badge", "box", "id", "kind", "label", "ts"}) {
+				t.Errorf("event %d fields %q", i, f)
+			}
+			if ev["kind"] != "badge_awarded" || ev["box"] != "sevslaptop" || ev["badge"] != w.badge || ev["label"] != b.Label ||
+				ev["ts"] != w.at.UTC().Format(time.RFC3339Nano) {
+				t.Errorf("event %d is %v, want %s at %v", i, ev, w.badge, w.at)
+			}
+			if i > 0 && evID(ev) <= evID(a.Events[i-1]) {
+				t.Errorf("event %d out of order: %v", i, ev)
+			}
+		}
+	}
+	a, body := e.activity("")
+	want := []line{{"genesis-member", demoNow}, {"gpu-contributor", demoNow}, {"eow-founder", demoNow.Add(time.Minute)}}
+	check(a, want)
+	if a.NextAfter <= evID(a.Events[2]) {
+		t.Errorf("next_after %d stops before the hidden events after id %d", a.NextAfter, evID(a.Events[2]))
+	}
+	end := a.NextAfter
+	for _, leak := range []string{"first producer", "test-e2e", "bad-box", "retired-badge", "Vancouver", `"source"`, `"note"`, "admin"} {
+		if bytes.Contains(body, []byte(leak)) {
+			t.Errorf("activity carries %q: %s", leak, body)
+		}
+	}
+	a, _ = e.activity("?after=" + strconv.FormatInt(evID(a.Events[1]), 10))
+	check(a, want[2:])
+	if a.NextAfter != end {
+		t.Errorf("after the GPU line: next_after %d, want %d", a.NextAfter, end)
+	}
+
+	e.mustAdmin("revoke", "sevslaptop", "eow-founder")
+	a, _ = e.activity("")
+	check(a, want[:2])
+	fc.Advance(time.Minute)
+	e.mustAdmin("award", "sevslaptop", "eow-founder")
+	a, _ = e.activity("")
+	check(a, append(want[:2:2], line{"eow-founder", demoNow.Add(2 * time.Minute)}))
+	if evID(a.Events[2]) <= end {
+		t.Errorf("the restore's line has id %d, not past the journal's end %d", evID(a.Events[2]), end)
+	}
+}
+
+// TestActivityHidesOldAwards: on a first start over a database with history, the sweep's awards
+// carry the times their rules were met, and the activity serves only those from the last 24
+// hours, as it serves box events: an award exactly 24 hours old is served and one a millisecond
+// older is not. The cards list every award, whatever its age, and calls stay in the activity
+// however old they are.
+func TestActivityHidesOldAwards(t *testing.T) {
+	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	fc := clockAt(now)
+	e := newGatewayEnv(t, fc, quietHub)
+	t0 := time.Date(2026, 12, 12, 18, 0, 0, 0, time.UTC) // 10:00 on 12 December in Vancouver
+	e.enrollAt("sevslaptop", testCard("sevs-mbp"), t0)   // Genesis Member and GPU Contributor at t0
+	e.ledgerRow("old", "sevslaptop", "k-consumer", t0.Add(time.Hour), 500, 200, false)
+	edge := now.Add(-boxEventsServed) // 17:00 on 16 December in Vancouver, in time for Genesis Member
+	e.enrollAt("edge", noGPU("edge-host"), edge)
+	t2 := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC) // 01:00 on 17 December in Vancouver, too late for it
+	e.enrollAt("studio", noGPU("studio-host"), t2)
+	e.ledgerRow("new", "studio", "k-consumer", t2.Add(time.Hour), 500, 200, false)
+
+	e.hub.StartBadgeSweep(t.Context())
+	waitFor(t, "the start sweep", func() bool {
+		return len(e.held("sevslaptop")) == 3 && len(e.held("edge")) == 1 && len(e.held("studio")) == 1
+	})
+	lines := func() ([]string, []string) {
+		a, _ := e.activity("")
+		var awards, calls []string
+		for _, ev := range a.Events {
+			switch ev["kind"] {
+			case "badge_awarded":
+				awards = append(awards, fmt.Sprintf("%s %s %s", ev["box"], ev["badge"], ev["ts"]))
+			case "call":
+				calls = append(calls, fmt.Sprintf("%s %s", ev["box"], ev["ts"]))
+			}
+		}
+		return awards, calls
+	}
+	wantAwards := []string{"edge genesis-member 2026-12-17T00:00:00Z", "studio compute-provider 2026-12-17T09:00:00.5Z"}
+	wantCalls := []string{"sevslaptop 2026-12-12T19:00:00.5Z", "studio 2026-12-17T09:00:00.5Z"}
+	awards, calls := lines()
+	if !slices.Equal(awards, wantAwards) || !slices.Equal(calls, wantCalls) {
+		t.Fatalf("awards %q and calls %q, want %q and %q", awards, calls, wantAwards, wantCalls)
+	}
+	var c map[string]any
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &c)
+	var ids []string
+	for _, b := range badgesOf(t, c) {
+		id, _ := b["id"].(string)
+		ids = append(ids, id)
+	}
+	if want := []string{"genesis-member", "gpu-contributor", "compute-provider"}; !slices.Equal(ids, want) {
+		t.Errorf("sevslaptop's card lists %q, want %q", ids, want)
+	}
+
+	fc.Advance(time.Millisecond)
+	awards, calls = lines()
+	if !slices.Equal(awards, wantAwards[1:]) || !slices.Equal(calls, wantCalls) {
+		t.Fatalf("a millisecond later: awards %q and calls %q, want %q and %q", awards, calls, wantAwards[1:], wantCalls)
 	}
 }

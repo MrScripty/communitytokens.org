@@ -203,6 +203,14 @@ func enrollOverHTTP(t *testing.T, s *site, name string) {
 // enrollOverHTTPAt is enrollOverHTTP with a declared location ("" declares none).
 func enrollOverHTTPAt(t *testing.T, s *site, name, location string) {
 	t.Helper()
+	enrollCardOverHTTP(t, s, name, location, proto.Card{Hostname: "other-" + name,
+		Hardware: proto.Hardware{Chip: "Apple M2", MemoryGB: 16, OS: "macOS 15.7.4"},
+		Engine:   proto.EngineInfo{Name: "Ollama", Version: "0.40.21"}, Models: []proto.Model{{Name: "qwen2.5:0.5b"}}})
+}
+
+// enrollCardOverHTTP is enrollOverHTTPAt with the card the agent would send.
+func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto.Card) {
+	t.Helper()
 	var inv bytes.Buffer
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
 		t.Fatal(err)
@@ -240,9 +248,7 @@ func enrollOverHTTPAt(t *testing.T, s *site, name, location string) {
 	var rd struct {
 		ConfirmCode string `json:"confirm_code"`
 	}
-	post("/api/enroll/redeem", map[string]any{"code": st.Code, "card": proto.Card{Hostname: "other-" + name,
-		Hardware: proto.Hardware{Chip: "Apple M2", MemoryGB: 16, OS: "macOS 15.7.4"},
-		Engine:   proto.EngineInfo{Name: "Ollama", Version: "0.40.21"}, Models: []proto.Model{{Name: "qwen2.5:0.5b"}}}}, nil, &rd)
+	post("/api/enroll/redeem", map[string]any{"code": st.Code, "card": card}, nil, &rd)
 	var cf map[string]any
 	post("/api/enroll/confirm", map[string]string{"code": st.Code, "confirm_code": rd.ConfirmCode},
 		map[string]string{"X-Browser-Secret": st.BrowserSecret}, &cf)
@@ -835,6 +841,19 @@ func walk(t *testing.T, vp viewport) {
 	checkIsolated(t, d, box, place)
 	card := "#box-" + box
 	d.wait("the card online", `document.querySelector("`+card+`")?.dataset.status === "online"`, 3*live)
+	// The badges the box holds from Confirm (GPU Contributor, as its card reports a GPU, and Genesis
+	// Member before the deadline) show on its card, in award order.
+	badgeRow := func() string {
+		var hashes []string
+		for _, id := range awardIDs(t, s, box) {
+			hashes = append(hashes, "#"+id)
+		}
+		return strings.Join(hashes, " ")
+	}
+	if held := badgeRow(); !strings.Contains(held, "#gpu-contributor") {
+		t.Errorf("%s holds %q after Confirm, want GPU Contributor among them", box, held)
+	}
+	d.wait("the badges on the card", `[...document.querySelectorAll("`+card+` .badge-row a")].map((a) => a.hash).join(" ") === `+jsString(badgeRow()), 3*live)
 	cardText := d.text(card)
 	for _, want := range []string{"Studio laptop", "Online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS 15.7.4",
 		"Ollama 0.40.21", model + " (56.8B, nvfp4, context 1,048,576, model maximum)", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
@@ -958,8 +977,15 @@ func walk(t *testing.T, vp viewport) {
 		document.querySelector('[data-stat="tokens_today"]').textContent === "32" &&
 		document.querySelector('[data-stat="tokens_all"]').textContent === "32" &&
 		document.querySelector('[data-stat="keys_today"]').textContent === "1"`, 3*live)
-	d.wait("the activity and top boxes", `document.querySelector("#activity li").textContent.endsWith(`+jsString(box+" served 32 tokens")+`) &&
+	// The consumer's call earns Compute Provider, whose line follows the call's.
+	d.wait("the activity and top boxes", `[...document.querySelectorAll("#activity li")].length >= 2 &&
+		document.querySelectorAll("#activity li")[0].textContent.endsWith(`+jsString(box+" received the Compute Provider badge")+`) &&
+		document.querySelectorAll("#activity li")[1].textContent.endsWith(`+jsString(box+" served 32 tokens")+`) &&
 		document.querySelector('#tops li[data-box="`+box+`"]')?.textContent === "1`+box+`32 tokens, 1 call"`, 3*live)
+	d.wait("Compute Provider on the card", `[...document.querySelectorAll("`+card+` .badge-row a")].map((a) => a.hash).join(" ") === `+jsString(badgeRow()), 3*live)
+	if held := badgeRow(); !strings.HasSuffix(held, "#compute-provider") {
+		t.Errorf("%s holds %q after the consumer's call, want Compute Provider last", box, held)
+	}
 	// Keys show only as a count: the gateway sends no event for a key, and the page names none.
 	if strings.Contains(d.text("#console-lines"), "key") || strings.Contains(d.text("#activity"), "key") {
 		t.Error("the console or the activity mentions a key")

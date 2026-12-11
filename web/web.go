@@ -1,7 +1,7 @@
-// Package web is the communitytokens.org landing page and dashboard, embedded in the gateway:
-// index.html, dashboard.html, their scripts and stylesheet, the pixel art, the icon library in
-// img/icons with its manifest icons.json, the 88×31 badges in img/badges that tools/cmd/badges
-// composes, and the self-hosted fonts with their licences.
+// Package web is the communitytokens.org landing page, dashboard and badges page, embedded in the
+// gateway: index.html, dashboard.html, badges.html, their scripts and stylesheet, the pixel art,
+// the icon library in img/icons with its manifest icons.json, the 88×31 badges in img/badges that
+// tools/cmd/badges composes, and the self-hosted fonts with their licences.
 package web
 
 import (
@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html common.js app.js dashboard.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/icons/* img/badges/*.png
+//go:embed index.html dashboard.html badges.html common.js app.js dashboard.js badges.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/icons/* img/badges/*.png
 var files embed.FS
 
 // badgeCache lets a browser keep a badge image for a week. Producers embed the badges on their
@@ -43,8 +43,8 @@ type file struct {
 	cache string
 }
 
-// Handler serves the landing page at /, the dashboard at /dashboard, and each other embedded file
-// at its own path; every other path is 404.
+// Handler serves the landing page at /, the dashboard at /dashboard, the badges page at /badges,
+// and each other embedded file at its own path; every other path is 404.
 // Each file carries an ETag, so a reload revalidates without downloading again.
 func Handler() http.Handler {
 	byPath := map[string]file{}
@@ -69,6 +69,8 @@ func Handler() http.Handler {
 			name = ""
 		case "dashboard.html":
 			name = "dashboard"
+		case "badges.html":
+			name = "badges"
 		}
 		byPath["/"+name] = f
 		return nil

@@ -116,10 +116,21 @@ Chosen for the awards (plan Task 3, 11 December 2026):
 - **The journal.** The events table's CHECK gains `badge_awarded`. SQLite changes a CHECK only by making the table again, so the first start rebuilds it with every row and id and keeps the highest id ever given. A second index, on box, kind and time, finds a box's calls in the order they finished. Award times are stored in milliseconds, as event times are. Activity leaves `badge_awarded` events out; the activity line, its age window and the badge id it needs belong to plan Task 4.
 - **Admin.** `badges NAME` lists every row in award order, as `id (rule|admin) awarded <UTC time>`, then `, revoked <UTC time>` and `: <note>` where they apply.
 
+Chosen for the display (plan Task 4, 11 December 2026):
+
+- **Cards.** `/api/boxes` and `/api/boxes/{name}` carry `badges`: id, label, how_earned, awarded_at, image and image_2x, in award order, revoked ones left out. They are read with the card's other whole-table figures, at most once every 2 seconds. A test box's card carries none, though the rules award test boxes as any other, and an award of a badge the manifest no longer lists is left out. The dashboard sets the row as the card's first fact at 88×31, the 2x file on dense screens, and hides it when the box holds none. Each badge links to `/badges?box=<name>#<id>`; its accessible name and tooltip read "Compute Provider. The box answered its first call (a 2xx ledger row). Awarded 11 December 2026."
+- **Recent Activity.** A `badge_awarded` event carries the box, the badge's id and its label; the note, the source and the location stay out. Its line reads "sevslaptop received the Compute Provider badge". The site's wording rules keep the word "earn" out of every file in web/ (`TestPageCopy`), so the line says received. Badge events keep the 24-hour window of box events and hide test and disabled boxes.
+- **`/api/badges`.** The library in manifest order: id, label, kind, how_earned, image, image_2x and image_4x. It names no box.
+- **`/badges`.** Two windows. Badges: each entry has its image at 176×62 (the 4x file on dense screens), its label, a "Rule badge" or "Foundation badge" tag, the how-earned sentence, and the embed code with Copy. Icon library: read from `icons.json`, grouped in this design's order, each master at 96 px with its alt text and id. Task 1 drew no skyline banner, so the page has none.
+- **Embed code.** `<a href="<site>/dashboard#<name>"><img src="<site>/img/badges/<id>.png" width="88" height="31" alt="<label>"></a>`, where `<site>` is the page's own origin: `https://communitytokens.org` in production, where www redirects. The link is `/dashboard#<name>`, the card address the agent prints and the dashboard scrolls to. The plan's `#box-<name>` is the card element's own id, which `scrollToCard` leaves to the browser, and the browser looks for it before the cards arrive, so that link opens the dashboard at the top. Without `?box=`, or with a value that is no box name, the code holds YOUR-BOX in its place.
+- **Nav.** The landing page's menu bar and the dashboard's buttons link to `/badges`.
+
 ## Calls made for Sev to check
 
 - The seven badges, the 100-call and 24-hour thresholds, and the Genesis deadline at the end of demo night.
 - Rule badges stay earned once earned; admins grant only admin badges.
 - A revoke takes the award's event out of the journal, so Recent Activity drops the line.
+- Recent Activity says "received the Compute Provider badge" where this design said "earned", under the rule that keeps "earn" off the site.
+- The embed code links to `/dashboard#<name>`, the address that reaches the card, where the plan wrote `#box-<name>`.
 - Wallet, coin and chain icons and the personal name badges wait for #1, #6 and #27.
 - GPU Contributor's layout. "Contributor" is 63 pixels wide in the label font, and the column beside the 24-pixel icon holds 57. The composer sets that line across the badge under the graphics card and lifts the card to the top of the face; the other six badges set both lines beside the icon. A label whose lines fit the column would match the rest.

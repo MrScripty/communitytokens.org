@@ -80,6 +80,29 @@ func (e *gwEnv) badgeEvents() []string {
 	return out
 }
 
+// enrollAt writes an enrollment from start to Confirm as the gateway did at now, straight into the
+// store, as a database with history holds it before the gateway starts. The owner key's id is
+// owner-<box>.
+func (e *gwEnv) enrollAt(box string, card proto.Card, now time.Time) {
+	e.t.Helper()
+	ctx := e.t.Context()
+	must := func(err error) {
+		e.t.Helper()
+		if err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	machine, err := json.Marshal(card)
+	must(err)
+	code := "code-" + box
+	must(e.st.InsertInvite(ctx, "inv-"+box, ""))
+	must(e.st.InsertEnrollment(ctx, store.Enrollment{Code: code, Box: box, State: "waiting", ExpiresAt: now.Add(enrollTTL), Invite: "inv-" + box}))
+	must(e.st.RedeemEnrollment(ctx, code, "rs", "ch", string(machine), "", now))
+	_, _, err = e.st.ConfirmEnrollment(ctx, store.Confirm{Code: code, OwnerKey: store.Key{ID: "owner-" + box, Hash: "h-" + box, CreatedAt: now},
+		TokenUntil: now.Add(enrollTTL), Now: now})
+	must(err)
+}
+
 func (e *gwEnv) ownerKeyID(box string) string {
 	e.t.Helper()
 	b, err := e.st.GetBox(e.t.Context(), box)
@@ -348,19 +371,6 @@ func TestBackfillTimes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// enroll writes an enrollment from start to Confirm as the gateway did, at now.
-	enroll := func(box string, card proto.Card, now time.Time) {
-		t.Helper()
-		machine, err := json.Marshal(card)
-		must(err)
-		code := "code-" + box
-		must(e.st.InsertInvite(ctx, "inv-"+box, ""))
-		must(e.st.InsertEnrollment(ctx, store.Enrollment{Code: code, Box: box, State: "waiting", ExpiresAt: now.Add(enrollTTL), Invite: "inv-" + box}))
-		must(e.st.RedeemEnrollment(ctx, code, "rs", "ch", string(machine), "", now))
-		_, _, err = e.st.ConfirmEnrollment(ctx, store.Confirm{Code: code, OwnerKey: store.Key{ID: "owner-" + box, Hash: "h-" + box, CreatedAt: now},
-			TokenUntil: now.Add(enrollTTL), Now: now})
-		must(err)
-	}
 	conn := func(box string, on, off time.Time) {
 		t.Helper()
 		id, err := e.st.OpenConnection(ctx, box, on)
@@ -368,7 +378,7 @@ func TestBackfillTimes(t *testing.T) {
 		must(e.st.CloseConnection(ctx, id, off))
 	}
 	t0 := time.Date(2026, 12, 12, 18, 0, 0, 0, time.UTC) // 10:00 on 12 December in Vancouver
-	enroll("sevslaptop", testCard("sevs-mbp"), t0)
+	e.enrollAt("sevslaptop", testCard("sevs-mbp"), t0)
 	conn("sevslaptop", t0.Add(time.Minute), t0.Add(13*time.Hour))  // 12 h 59 min
 	conn("sevslaptop", t0.Add(14*time.Hour), t0.Add(26*time.Hour)) // 12 h; the total reaches 24 h 11 h 1 min in
 	for i := range 3 {
@@ -379,7 +389,7 @@ func TestBackfillTimes(t *testing.T) {
 		e.ledgerRow(fmt.Sprintf("c%d", i), "sevslaptop", "k-consumer", t1.Add(time.Duration(i)*10*time.Second), 2000, 200, false)
 	}
 	t2 := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC) // 01:00 on 17 December in Vancouver
-	enroll("studio", noGPU("studio-host"), t2)
+	e.enrollAt("studio", noGPU("studio-host"), t2)
 	e.ledgerRow("s1", "studio", "k-consumer", t2.Add(time.Hour), 500, 200, false)
 	if got := e.badgeEvents(); len(got) != 0 {
 		t.Fatalf("badge events before the gateway started: %q", got)

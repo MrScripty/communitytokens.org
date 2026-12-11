@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -98,6 +99,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/activity", g.activity)
+	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/site", g.siteInfo)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
@@ -421,8 +423,42 @@ type cardView struct {
 	Engine       engineView   `json:"engine"`   // detected by the agent
 	Models       []modelView  `json:"models"`   // detected from the engine
 	AgentVersion string       `json:"agent_version"`
-	Usage        totalsView   `json:"usage"` // from the ledger: 2xx rows since the box was created
+	Usage        totalsView   `json:"usage"`  // from the ledger: 2xx rows since the box was created
+	Badges       []badgeView  `json:"badges"` // the badges the box holds, in award order; none on a test box's card
 	Test         bool         `json:"test"`
+}
+
+// badgeView is a badge a box holds, on its card: the badge, how it is earned, when it was
+// awarded, and its 88×31 image with the 2× beside it.
+type badgeView struct {
+	ID        string    `json:"id"`
+	Label     string    `json:"label"`
+	HowEarned string    `json:"how_earned"`
+	AwardedAt time.Time `json:"awarded_at"`
+	Image     string    `json:"image"`
+	Image2x   string    `json:"image_2x"`
+}
+
+// badgeImage is where web/ serves a badge's image at a scale: "" for 88×31, "@2x" or "@4x".
+func badgeImage(id, scale string) string { return "/img/badges/" + id + scale + ".png" }
+
+// badgeViews is the card's list of box's awards as: in their order, each badge the manifest still
+// lists. A test box's card lists none: the rules award test boxes as any other, and the pages show
+// none of them.
+func badgeViews(box string, as []store.Award) []badgeView {
+	out := []badgeView{}
+	if isTest(box) {
+		return out
+	}
+	for _, a := range as {
+		b, ok := badges.Get(a.Badge)
+		if !ok {
+			continue
+		}
+		out = append(out, badgeView{ID: b.ID, Label: b.Label, HowEarned: b.HowEarned, AwardedAt: a.AwardedAt.UTC(),
+			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x")})
+	}
+	return out
 }
 
 type hardwareView struct {
@@ -510,8 +546,8 @@ func (g *Gateway) cards(ctx context.Context, keep func(store.Box) bool) ([]cardV
 }
 
 // listCards serves the cards; test boxes only with include_test=1. The boxes' rows are read on
-// each request, and their ledger totals and connection histories through cardAggs, together, at
-// most once every 2 seconds.
+// each request, and their ledger totals, connection histories and badges through cardAggs,
+// together, at most once every 2 seconds.
 func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	withTest := includeTest(r)
@@ -524,9 +560,9 @@ func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
 }
 
 // cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
-// totals t and connection history cs; and from the hub, its status, its calls in flight and
-// waiting, and when it was last seen.
-func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats) cardView {
+// totals t, connection history cs and badge awards as; and from the hub, its status, its calls in
+// flight and waiting, and when it was last seen.
+func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []store.Award) cardView {
 	var c proto.Card
 	if b.CardJSON != "" {
 		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
@@ -538,7 +574,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats) cardVi
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-		AgentVersion: c.AgentVersion, Usage: totalsOf(t), Test: isTest(b.Name)}
+		AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	if g.hub.Online(b.Name) {
 		v.Status = "online"
@@ -553,8 +589,8 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats) cardVi
 }
 
 // getCard serves one box's card, a test box's too. It reads that box alone: its row by name each
-// time, so what was declared, the models and the status are current, and its ledger totals and
-// connection history through cardAggs, at most once every 2 seconds.
+// time, so what was declared, the models and the status are current, and its ledger totals,
+// connection history and badges through cardAggs, at most once every 2 seconds.
 func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	b, err := g.st.GetBox(sctx, r.PathValue("name"))
@@ -574,7 +610,8 @@ func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, g.card(b, agg))
 }
 
-// card is b's card from its row now and agg, its ledger totals and connection history as read.
+// card is b's card from its row now and agg, its ledger totals, connection history and badges as
+// read.
 func (g *Gateway) card(b store.Box, agg cardAgg) cardView {
 	cs := agg.conns
 	if agg.online && !g.hub.Online(b.Name) && !agg.seen.IsZero() {
@@ -583,15 +620,15 @@ func (g *Gateway) card(b store.Box, agg cardAgg) cardView {
 		seen := agg.seen
 		cs.Disconnected = &seen
 	}
-	return g.cardOf(b, agg.totals, cs)
+	return g.cardOf(b, agg.totals, cs, agg.awards)
 }
 
-// cardAggCache holds the parts of a card read from whole tables: a box's ledger totals and its
-// connection history. Requests wait on mu while one reads, so a room of phones on /messenger
-// polling one box, or of dashboards polling the list, reads them once every 2 seconds. One box's
-// are read alone for /api/boxes/{name}; entries older than that are dropped at each read, so the
-// map holds only boxes asked for in the last 2 seconds. Every box's are read together for
-// /api/boxes.
+// cardAggCache holds the parts of a card read from whole tables: a box's ledger totals, its
+// connection history and its badges. Requests wait on mu while one reads, so a room of phones on
+// /messenger polling one box, or of dashboards polling the list, reads them once every 2 seconds.
+// One box's are read alone for /api/boxes/{name}; entries older than that are dropped at each
+// read, so the map holds only boxes asked for in the last 2 seconds. Every box's are read together
+// for /api/boxes.
 type cardAggCache struct {
 	mu       sync.Mutex
 	boxes    map[string]cardAgg // one box's, for /api/boxes/{name}
@@ -605,12 +642,13 @@ type cardAgg struct {
 	at     time.Time
 	totals store.Totals
 	conns  store.ConnStats
-	online bool      // the box was online when this was read
-	seen   time.Time // and the hub had last heard from it then
+	awards []store.Award // live awards, in award order
+	online bool          // the box was online when this was read
+	seen   time.Time     // and the hub had last heard from it then
 }
 
-// cardAgg returns box's cached totals and connection history, reading them when they are older
-// than cardAggTTL.
+// cardAgg returns box's cached totals, connection history and awards, reading them when they are
+// older than cardAggTTL.
 func (g *Gateway) cardAgg(ctx context.Context, box string) (cardAgg, error) {
 	c := &g.cardAggs
 	c.mu.Lock()
@@ -628,6 +666,9 @@ func (g *Gateway) cardAgg(ctx context.Context, box string) (cardAgg, error) {
 	if a.conns, err = g.st.BoxConnStats(ctx, box, now); err != nil {
 		return a, err
 	}
+	if a.awards, err = g.st.Awards(ctx, box); err != nil {
+		return a, err
+	}
 	if c.boxes == nil {
 		c.boxes = map[string]cardAgg{}
 	}
@@ -637,9 +678,9 @@ func (g *Gateway) cardAgg(ctx context.Context, box string) (cardAgg, error) {
 	return a, nil
 }
 
-// cardAggsAll returns every box's totals and connection history, by box, reading them together
-// when they are older than cardAggTTL. The map it returns is never changed afterwards: a later
-// read makes a new one.
+// cardAggsAll returns every box's totals, connection history and awards, by box, reading them
+// together when they are older than cardAggTTL. The map it returns is never changed afterwards: a
+// later read makes a new one.
 func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 	c := &g.cardAggs
 	c.mu.Lock()
@@ -656,6 +697,10 @@ func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 	if err != nil {
 		return nil, err
 	}
+	awards, err := g.st.AwardsAll(ctx)
+	if err != nil {
+		return nil, err
+	}
 	all := map[string]cardAgg{}
 	for name, t := range totals {
 		a := all[name]
@@ -665,6 +710,11 @@ func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 	for name, cs := range conns { // an online box has an open connection, so every one is here
 		a := all[name]
 		a.conns = cs
+		all[name] = a
+	}
+	for name, as := range awards { // a box can hold badges with no call or connection, from Confirm or an admin
+		a := all[name]
+		a.awards = as
 		all[name] = a
 	}
 	for name, a := range all {
@@ -988,13 +1038,14 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 const boxEventsServed = 24 * time.Hour
 
 // Activity events. Every event has id, ts and kind; box events add the box and its declared
-// location; a call adds its usage row's figures. No event carries text. Keys issued are counted
-// in /api/stats and never served here: a key event's place between exactly timed neighbours, or
-// its arrival on the next poll, would tie the key to the person a projected console saw take it.
+// location; a call adds its usage row's figures; a badge award adds the box and the badge's id
+// and label from the manifest. No event carries prompt or answer text. Keys issued are counted in
+// /api/stats and never served here: a key event's place between exactly timed neighbours, or its
+// arrival on the next poll, would tie the key to the person a projected console saw take it.
 type eventView struct {
 	ID   int64     `json:"id"`
 	TS   time.Time `json:"ts"`
-	Kind string    `json:"kind"` // box_online, box_offline or call
+	Kind string    `json:"kind"` // box_online, box_offline, call or badge_awarded
 }
 
 type boxEventView struct {
@@ -1012,13 +1063,28 @@ type callEventView struct {
 	Status           int      `json:"status"`
 }
 
-func activityEvent(e store.Event) any {
+// badgeEventView is a badge award: the box and the badge it received. The award's note and who
+// granted it stay private.
+type badgeEventView struct {
+	eventView
+	Box   string `json:"box"`
+	Badge string `json:"badge"`
+	Label string `json:"label"`
+}
+
+// activityEvent is e as /api/activity serves it, and false for an award of a badge the manifest
+// no longer lists, which is not served.
+func activityEvent(e store.Event) (any, bool) {
 	base := eventView{ID: e.ID, TS: e.TS, Kind: e.Kind}
-	if e.Kind == store.EventCall {
+	switch e.Kind {
+	case store.EventCall:
 		return callEventView{boxEventView: boxEventView{base, e.Box, e.Location}, Model: e.Model, PromptTokens: e.PromptTokens,
-			CompletionTokens: e.CompletionTokens, TokensPerSecond: tokensPerSecond(e), Status: e.Status}
+			CompletionTokens: e.CompletionTokens, TokensPerSecond: tokensPerSecond(e), Status: e.Status}, true
+	case store.EventBadgeAwarded:
+		b, ok := badges.Get(e.Badge)
+		return badgeEventView{base, e.Box, b.ID, b.Label}, ok
 	}
-	return boxEventView{base, e.Box, e.Location}
+	return boxEventView{base, e.Box, e.Location}, true
 }
 
 // tokensPerSecond is completion_tokens / ((duration_ms - ttft_ms) / 1000) to one decimal, or nil
@@ -1070,7 +1136,32 @@ func (g *Gateway) activity(w http.ResponseWriter, r *http.Request) {
 		resp.NextAfter = evs[len(evs)-1].ID
 	}
 	for _, e := range evs {
-		resp.Events = append(resp.Events, activityEvent(e))
+		if v, ok := activityEvent(e); ok {
+			resp.Events = append(resp.Events, v)
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// libraryBadgeView is one badge of the library on /api/badges: what it is, whether a rule or the
+// Foundation awards it, how it is earned, and its image at 88×31, 2× and 4×.
+type libraryBadgeView struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Kind      string `json:"kind"` // rule or admin
+	HowEarned string `json:"how_earned"`
+	Image     string `json:"image"`
+	Image2x   string `json:"image_2x"`
+	Image4x   string `json:"image_4x"`
+}
+
+// badgeLibrary serves GET /api/badges: every badge in the manifest, in its order. It names no box.
+func (g *Gateway) badgeLibrary(w http.ResponseWriter, r *http.Request) {
+	all := badges.All()
+	out := make([]libraryBadgeView, 0, len(all))
+	for _, b := range all {
+		out = append(out, libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
+			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x")})
+	}
+	writeJSON(w, http.StatusOK, out)
 }

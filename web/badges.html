@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Badges · Community Tokens</title>
+<meta name="description" content="The badges a producer's box can hold, how each one is awarded, the code that shows one on another site, and the pixel icons they draw.">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
+<link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
+<script src="/badges.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the badges</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+
+<div class="page">
+
+<header class="window site-head">
+  <div class="titlebar">
+    <p class="title">CommunityTokens.org</p>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <a href="/" aria-label="Community Tokens home">
+      <picture>
+        <source type="image/webp" srcset="/img/logo.webp">
+        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
+      </picture>
+    </a>
+    <div>
+      <h1 class="wordmark">Badges</h1>
+      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    </div>
+    <nav class="menubar-wrap" aria-label="Pages">
+      <ul class="menubar">
+        <li><a href="/">Home</a></li>
+        <li><a href="/#share-your-computer">Share your computer</a></li>
+        <li><a href="/#get-an-api-key">Get an API key</a></li>
+        <li><a href="/dashboard">Dashboard</a></li>
+        <li><a href="/messenger">Messenger</a></li>
+        <li><a href="/badges" aria-current="page">Badges</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="page-main">
+
+<section id="badges-window" class="window" aria-labelledby="badges-title">
+  <div class="titlebar">
+    <h2 id="badges-title">Badges</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p class="lede">Badges mark what a producer's box has done, as the gateway records it. The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.</p>
+    <p id="embed-for" class="keyline"></p>
+    <p id="badges-error" class="message" role="status"></p>
+    <div id="badge-list" class="badge-list"></div>
+  </div>
+</section>
+
+<section id="icons-window" class="window" aria-labelledby="icons-title">
+  <div class="titlebar">
+    <h2 id="icons-title">Icon library</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p class="lede">The pixel icons the badges draw, by group. Each is 24 pixels square, shown here at four times its size.</p>
+    <p id="icons-error" class="message" role="status"></p>
+    <div id="icon-groups" class="icon-groups"></div>
+  </div>
+</section>
+
+</main>
+
+<footer class="window site-foot">
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
+      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
+    </picture>
+    <div class="foot-text">
+      <p class="label">An initiative under the Economy of Wisdom Foundation</p>
+      <p>© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a></p>
+      <p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    </div>
+  </div>
+</footer>
+
+</div>
+</body>
+</html>

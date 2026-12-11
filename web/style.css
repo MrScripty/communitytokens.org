@@ -1540,6 +1540,118 @@ pre.code code {
   gap: 0.6rem;
 }
 
+/* Badges on a card: 88x31 images, the 2x on dense screens, in a row that wraps */
+
+.badge-row {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.badge-row a {
+  display: block;
+}
+
+.badge-row img {
+  width: 88px;
+  height: 31px;
+  max-width: none;
+}
+
+/* The badges page: each badge with its code, then the icon library */
+
+.badge-list {
+  display: grid;
+  gap: var(--gap);
+}
+
+.badge-entry {
+  display: grid;
+  gap: 0.7rem 1.4rem;
+  align-items: start;
+  min-width: 0;
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: clamp(0.8rem, 1.6vw, 1.2rem);
+  scroll-margin-top: 0.75rem;
+}
+
+@media (min-width: 1000px) {
+  .badge-entry {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr);
+  }
+}
+
+/* The badge the address names, as a card's badge opens it */
+.badge-entry.chosen {
+  border: 3px solid var(--navy);
+}
+
+.badge-big {
+  width: 176px;
+  height: 62px;
+  max-width: none;
+}
+
+.badge-text,
+.embed {
+  display: grid;
+  gap: 0.4rem;
+  align-content: start;
+  min-width: 0;
+}
+
+/* Groups sit side by side while they fit, each tile a fixed width */
+.icon-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 1.2rem 1.6rem;
+}
+
+.icon-group {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.icon-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+}
+
+.icon-list li {
+  display: grid;
+  gap: 0.4rem;
+  align-content: start;
+  justify-items: start;
+  width: 13rem;
+  max-width: 100%;
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.8rem;
+}
+
+.icon-list img {
+  width: 96px;
+  height: 96px;
+  max-width: none;
+}
+
+.icon-id {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  line-height: 1.1;
+}
+
 /* Try it */
 
 .try {

@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js"}
+	pages   = []string{"index.html", "dashboard.html", "badges.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -25,9 +25,11 @@ func TestHandler(t *testing.T) {
 	want := map[string]string{
 		"/":                                    "text/html; charset=utf-8",
 		"/dashboard":                           "text/html; charset=utf-8",
+		"/badges":                              "text/html; charset=utf-8",
 		"/common.js":                           "text/javascript; charset=utf-8",
 		"/app.js":                              "text/javascript; charset=utf-8",
 		"/dashboard.js":                        "text/javascript; charset=utf-8",
+		"/badges.js":                           "text/javascript; charset=utf-8",
 		"/style.css":                           "text/css; charset=utf-8",
 		"/fonts/PixelifySans.ttf":              "font/ttf",
 		"/fonts/VT323-Regular.ttf":             "font/ttf",
@@ -70,7 +72,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -109,6 +111,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
 		"index.html":     {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`},
 		"dashboard.html": {`<script src="/common.js">`, `<script src="/dashboard.js">`},
+		"badges.html":    {`<script src="/common.js" defer>`, `<script src="/badges.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)
@@ -240,9 +243,11 @@ func TestAssetsEmbedded(t *testing.T) {
 			t.Errorf("%s is not the OFL", f)
 		}
 	}
-	for _, img := range regexp.MustCompile(`(?is)<img\b[^>]*>`).FindAllString(read(t, "index.html")+read(t, "dashboard.html"), -1) {
-		if !regexp.MustCompile(`\salt="[^"]+"`).MatchString(img) && !strings.Contains(img, `alt=""`) {
-			t.Errorf("image without alt text: %s", img)
+	for _, page := range pages {
+		for _, img := range regexp.MustCompile(`(?is)<img\b[^>]*>`).FindAllString(read(t, page), -1) {
+			if !regexp.MustCompile(`\salt="[^"]+"`).MatchString(img) && !strings.Contains(img, `alt=""`) {
+				t.Errorf("%s: image without alt text: %s", page, img)
+			}
 		}
 	}
 }
@@ -657,6 +662,7 @@ func TestPageCopy(t *testing.T) {
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
 		"Producers share a computer", "Consumers get a key and call it",
 		"The network relays each call to the producer's computer", "The ledger records every call as counts",
+		`<li><a href="/badges">Badges</a></li>`,
 	}, shared...) {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
@@ -685,9 +691,25 @@ func TestPageCopy(t *testing.T) {
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
 		"Try it on each card uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
+		`<li><a class="button" href="/badges">Badges</a></li>`,
+		`<div class="wide" data-f="badges-fact" hidden><dt>Badges</dt><dd><ul class="badge-row" data-f="badges"></ul></dd></div>`,
 	}, shared...) {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	// The badges page: the site's window style, the two windows its script fills, and the nav with
+	// this page marked.
+	for _, want := range append([]string{
+		"<title>Badges · Community Tokens</title>",
+		`<h1 class="wordmark">Badges</h1>`,
+		`<h2 id="badges-title">Badges</h2>`, `<h2 id="icons-title">Icon library</h2>`,
+		`<div id="badge-list" class="badge-list"></div>`, `<div id="icon-groups" class="icon-groups"></div>`,
+		`<li><a href="/badges" aria-current="page">Badges</a></li>`, `<li><a href="/dashboard">Dashboard</a></li>`,
+		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
+	}, shared...) {
+		if !strings.Contains(squash(read(t, "badges.html")), want) {
+			t.Errorf("badges.html lacks %q", want)
 		}
 	}
 	// House rules on every file; the IP and accuracy ruling on what people read.

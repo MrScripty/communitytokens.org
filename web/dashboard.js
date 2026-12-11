@@ -1,6 +1,7 @@
 // Community Compute Dashboard. Every figure on it comes from the gateway's API: /api/stats,
-// /api/boxes, /api/activity and /api/ledger. Every value goes into the page as text
-// (textContent); a key handed over in the address lives in this script's memory only.
+// /api/boxes (the cards and the badges each box holds), /api/activity and /api/ledger. Every
+// value goes into the page as text (textContent); a key handed over in the address lives in this
+// script's memory only.
 "use strict";
 
 (function () {
@@ -221,7 +222,7 @@ function main(handed, takeKey) {
 
   let cards = [];
   let firstCards = true;
-  const cardEls = new Map(); // box name -> {el, f, card, ctl, models}
+  const cardEls = new Map(); // box name -> {el, f, card, ctl, models, badges}
 
   async function pollBoxes() {
     const r = await call("GET", "/api/boxes");
@@ -952,6 +953,8 @@ function main(handed, takeKey) {
         const t = tokens(e);
         return [e.box + (t === null ? " served a call; its engine reported no token counts" : " served " + plural(t, "token", "tokens"))];
       }
+      case "badge_awarded":
+        return typeof e.label === "string" && e.label ? [e.box + " received the " + e.label + " badge"] : null;
     }
     return null;
   }
@@ -1027,7 +1030,7 @@ function main(handed, takeKey) {
     keyOnClick(f.chat,
       () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
       () => chatAddress() + "/");
-    const entry = { el: el, f: f, card: null, ctl: null, models: "" };
+    const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "" };
     f.try.addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (entry.ctl) {
@@ -1094,6 +1097,46 @@ function main(handed, takeKey) {
     return parts.join(", ");
   }
 
+  // A badge's id and its images as the gateway gives them; anything else is left off the card.
+  const BADGE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+  const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@2x)?\.png$/;
+
+  // awardedDay is the day a badge was awarded, as "11 December 2026", or "" when unknown.
+  function awardedDay(ts) {
+    const d = new Date(ts);
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+  }
+
+  // fillBadges shows a card's badges in award order at 88x31, the 2x image on dense screens. Each
+  // is a link to its entry on /badges, which writes the box's name into the embed code, and its
+  // name says the badge, its how_earned sentence and the day it was awarded.
+  function fillBadges(ul, name, list) {
+    const items = [];
+    for (const b of Array.isArray(list) ? list : []) {
+      if (!b || !BADGE_ID.test(b.id) || typeof b.label !== "string" || typeof b.how_earned !== "string" ||
+        !BADGE_IMG.test(b.image) || !BADGE_IMG.test(b.image_2x)) {
+        continue;
+      }
+      const day = awardedDay(b.awarded_at);
+      const said = b.label + ". " + b.how_earned + (day ? " Awarded " + day + "." : "");
+      const a = document.createElement("a");
+      a.href = "/badges?box=" + encodeURIComponent(name) + "#" + b.id;
+      a.setAttribute("aria-label", said);
+      a.title = said;
+      const img = document.createElement("img");
+      img.src = b.image;
+      img.srcset = b.image_2x + " 2x";
+      img.width = 88;
+      img.height = 31;
+      img.alt = "";
+      a.append(img);
+      const li = document.createElement("li");
+      li.append(a);
+      items.push(li);
+    }
+    ul.replaceChildren(...items);
+  }
+
   function fillModels(ul, models) {
     const items = [];
     for (const md of models || []) {
@@ -1129,6 +1172,13 @@ function main(handed, takeKey) {
     show(f["place-fact"], loc !== "");
     if (f.place.textContent !== loc) {
       f.place.replaceChildren(place(loc));
+    }
+    // The images are made again only when the badges change, so a refresh never reloads them.
+    const badgesKey = JSON.stringify(c.badges || []);
+    if (badgesKey !== entry.badges) {
+      entry.badges = badgesKey;
+      fillBadges(f.badges, c.name, c.badges);
+      show(f["badges-fact"], f.badges.childElementCount > 0);
     }
     setText(f.hardware, hardwareText(c.hardware) || "Not reported");
     setText(f.engine, engineText(c.engine) || "Not reported");

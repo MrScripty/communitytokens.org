@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -128,7 +129,8 @@ func TestAwardIdempotent(t *testing.T) {
 // TestBadgeEvent: each award writes one badge_awarded event, at its awarded_at to the millisecond,
 // in the same transaction; an award that changes nothing writes none. A revoke takes the event out
 // of the journal and a restore writes a new one. AwardsAll gives every box's live awards in award
-// order. Activity leaves badge events out.
+// order. Activity serves badge events with the badge id, in id order, under the window that box
+// events keep, and hides a test box's and a disabled box's.
 func TestBadgeEvent(t *testing.T) {
 	s, _ := openTest(t)
 	t0 := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
@@ -181,10 +183,46 @@ func TestBadgeEvent(t *testing.T) {
 		t.Fatalf("after the restore %q", got)
 	}
 
+	// Four awards and the restore; the revoked award's event is gone.
+	shown := func(evs []Event) []string {
+		var out []string
+		for _, e := range evs {
+			out = append(out, fmt.Sprintf("%d %s %s %s %s", e.ID, e.Kind, e.Box, e.Badge, e.TS.Format(time.RFC3339Nano)))
+		}
+		return out
+	}
 	evs, max, err := s.Activity(t.Context(), 0, 50, false, time.Time{})
 	must(t, err)
-	if len(evs) != 0 || max != 5 { // four awards and the restore; the revoked award's event is gone
-		t.Fatalf("activity %+v (max %d), want none shown and the cursor at 5", evs, max)
+	wantShown := []string{
+		"1 badge_awarded sevslaptop compute-provider 2026-12-17T03:00:01.5Z",
+		"2 badge_awarded sevslaptop genesis-member 2026-12-17T03:00:00Z",
+		"3 badge_awarded studio gpu-contributor 2026-12-17T03:00:02.25Z",
+		"5 badge_awarded sevslaptop eow-founder 2026-12-17T03:00:11Z",
+	}
+	if got := shown(evs); !slices.Equal(got, wantShown) || max != 5 {
+		t.Fatalf("activity %q (max %d), want %q and the cursor at 5", got, max, wantShown)
+	}
+	// Under the window box events keep: an award from before boxSince is left out, one at it stays.
+	evs, max, err = s.Activity(t.Context(), 0, 50, false, at(1500))
+	must(t, err)
+	if got := shown(evs); !slices.Equal(got, []string{wantShown[0], wantShown[2], wantShown[3]}) || max != 5 {
+		t.Fatalf("activity since 1.5 s %q (max %d)", got, max)
+	}
+	evs, _, err = s.Activity(t.Context(), 0, 50, false, at(1501))
+	must(t, err)
+	if got := shown(evs); !slices.Equal(got, wantShown[2:]) {
+		t.Fatalf("activity since 1.501 s %q", got)
+	}
+	// A test box's awards and a disabled box's are hidden; the cursor moves past them.
+	must(t, s.InsertBox(t.Context(), Box{Name: "test-e2e", CreatedAt: t0}))
+	if _, err := s.Award(t.Context(), Award{Box: "test-e2e", Badge: "gpu-contributor", AwardedAt: at(12000), Source: SourceRule}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, s.DisableBox(t.Context(), "studio"))
+	evs, max, err = s.Activity(t.Context(), 0, 50, false, time.Time{})
+	must(t, err)
+	if got := shown(evs); !slices.Equal(got, []string{wantShown[0], wantShown[1], wantShown[3]}) || max != 6 {
+		t.Fatalf("activity with a test box and a disabled box %q (max %d)", got, max)
 	}
 }
 

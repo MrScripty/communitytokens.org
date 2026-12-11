@@ -1006,7 +1006,8 @@ FROM connections GROUP BY box`, now.Unix())
 //   - badge_awarded for every badge award (badge_awards.awarded_at), and again when an admin
 //     award restores a revoked one; ref is the badge id. Its time is when the badge's rule was
 //     first met, which can be long before the row is written, so its place in id order can come
-//     after events with later times. A revoke deletes it; Activity leaves it out
+//     after events with later times. A revoke deletes it; Activity serves it under the window
+//     box_online and box_offline keep, so the awards a first start finds in old records stay out
 //
 // An agent that reconnects before the gateway has closed its old connection replaces it, and the
 // box stays online throughout, as the hub shows it; so neither event is recorded for that.
@@ -1209,20 +1210,21 @@ func insertEvent(ctx context.Context, tx *sql.Tx, at time.Time, kind, box, ref s
 
 // Event is one journal row as the public sees it. Location is the box's declared location now ("",
 // when none or the box was released). A call carries its usage row's figures; token counts and
-// TTFTMS are nil when the engine did not report them.
+// TTFTMS are nil when the engine did not report them. A badge award carries the badge's id in
+// Badge, "" for every other kind.
 type Event struct {
 	ID                                     int64
 	TS                                     time.Time
-	Kind, Box, Location, Model             string
+	Kind, Box, Location, Model, Badge      string
 	PromptTokens, CompletionTokens, TTFTMS *int
 	DurationMS, Status                     int
 }
 
-// Activity reads the journal without test boxes, disabled boxes, test rows, key_issued and
-// badge_awarded events, or box_online and box_offline events from before boxSince, oldest first. With newest it returns the
-// newest limit events; otherwise at most limit events after the id after. It also returns the
-// highest id in the journal when it read, hidden events included, so a reader can move its cursor
-// past events it is not shown.
+// Activity reads the journal without test boxes, disabled boxes, test rows, key_issued events, or
+// box_online, box_offline and badge_awarded events from before boxSince, oldest first. With newest
+// it returns the newest limit events; otherwise at most limit events after the id after. It also
+// returns the highest id in the journal when it read, hidden events included, so a reader can move
+// its cursor past events it is not shown.
 func (s *Store) Activity(ctx context.Context, after int64, limit int, newest bool, boxSince time.Time) ([]Event, int64, error) {
 	var max int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
@@ -1242,7 +1244,7 @@ func (s *Store) Activity(ctx context.Context, after int64, limit int, newest boo
 		var e Event
 		var ms int64
 		var p, c, f sql.NullInt64
-		if err := rows.Scan(&e.ID, &ms, &e.Kind, &e.Box, &e.Location, &e.Model, &p, &c, &f, &e.DurationMS, &e.Status); err != nil {
+		if err := rows.Scan(&e.ID, &ms, &e.Kind, &e.Box, &e.Location, &e.Model, &p, &c, &f, &e.DurationMS, &e.Status, &e.Badge); err != nil {
 			return nil, 0, err
 		}
 		e.TS = time.UnixMilli(ms).UTC()
@@ -1259,10 +1261,11 @@ func (s *Store) Activity(ctx context.Context, after int64, limit int, newest boo
 }
 
 const sqlActivity = `SELECT e.id, e.ts, e.kind, e.box, COALESCE(b.location,''), COALESCE(u.model,''),
-u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0)
+u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0),
+CASE WHEN e.kind='badge_awarded' THEN e.ref ELSE '' END
 FROM events e LEFT JOIN boxes b ON b.name=e.box LEFT JOIN usage u ON e.kind='call' AND u.id=e.ref
 WHERE e.id>? AND e.id<=? AND substr(e.box,1,5)<>'test-' AND COALESCE(b.disabled,0)=0 AND COALESCE(u.test,0)=0
-AND e.kind NOT IN ('key_issued','badge_awarded') AND (e.kind NOT IN ('box_online','box_offline') OR e.ts>=?)
+AND e.kind<>'key_issued' AND (e.kind NOT IN ('box_online','box_offline','badge_awarded') OR e.ts>=?)
 ORDER BY e.id `
 
 // CountEvents counts the journal's events of kind at or after since.
