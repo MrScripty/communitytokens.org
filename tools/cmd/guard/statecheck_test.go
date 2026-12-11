@@ -142,6 +142,47 @@ func TestStateCheckNoGithooks(t *testing.T) {
 	r.expect("no .githooks, rebase", "git rebase feat/x", "")
 }
 
+// TestStateCheckCheckout runs the round-4 branch rules on a real
+// repository: checkout switches only to a branch the reader sees, a path
+// restore keeps the branch, and only && carries a new branch.
+func TestStateCheckCheckout(t *testing.T) {
+	r := newRealRepo(t, true)
+	r.git("branch", "main")
+	if err := os.MkdirAll(filepath.Join(r.dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "docs", "a.md"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", "docs")
+	g := newGitReader()
+	if ok, err := g.LocalBranch(r.dir, "main"); err != nil || !ok {
+		t.Errorf("LocalBranch main: %v %v", ok, err)
+	}
+	if ok, err := g.LocalBranch(r.dir, "docs"); err != nil || ok {
+		t.Errorf("LocalBranch docs: %v %v", ok, err)
+	}
+	r.expect("checkout of a local branch", "git checkout main && git push origin HEAD", "G8")
+	r.expect("checkout of a directory", "git checkout docs && git push -u origin HEAD", "G8")
+	r.expect("checkout of the top", "git checkout . && git push -u origin HEAD", "")
+	r.expect("checkout of a path after --", "git checkout -- docs && git push -u origin HEAD", "")
+	r.expect("setter then newline", "git checkout -b feat/y\ngit push -u origin HEAD", "G8")
+	r.expect("setter then &&", "git checkout -b feat/y && git push -u origin HEAD", "")
+}
+
+// TestStateCheckGitWrites runs the round-4 G4 writes on a real repository,
+// whose temporary path resolves through a symlink on macOS.
+func TestStateCheckGitWrites(t *testing.T) {
+	r := newRealRepo(t, true)
+	r.expect("git rm of a hook", "git rm .githooks/pre-commit && git commit -m x", "G4")
+	r.expect("git mv of the hooks", "git mv .githooks hooks-off && git push -u origin HEAD", "G4")
+	r.expect("restore from the index", "git restore . && git commit -m x", "")
+	r.expect("restore from a revision", "git restore --source=HEAD~1 . && git commit -m x", "G4")
+	r.expect("find into the hooks", "find .githooks -type f -exec chmod -x {} + && git commit -m x", "G4")
+	r.expect("absolute path", "git rm "+filepath.Join(r.dir, ".githooks", "pre-push")+" && git push -u origin HEAD", "G4")
+}
+
 // TestStateCheckReaders exercises the push readers on a real remote: @{push},
 // remote.<r>.mirror, remote.<r>.push and a detached HEAD.
 func TestStateCheckReaders(t *testing.T) {

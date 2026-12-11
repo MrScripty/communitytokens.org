@@ -196,7 +196,10 @@ func (c *checker) dynamicField(w *syntax.Word) field {
 		f.suffix += suf[i]
 	}
 	for _, p := range parts {
-		if _, ok := p.(*syntax.DblQuoted); ok {
+		if dq, ok := p.(*syntax.DblQuoted); ok {
+			if multiWord(dq) {
+				f.split = true
+			}
 			continue
 		}
 		if _, whole := c.partText(p, false, false, true); !whole {
@@ -204,6 +207,49 @@ func (c *checker) dynamicField(w *syntax.Word) field {
 		}
 	}
 	return f
+}
+
+// multiWord reports an expansion that gives several words even inside
+// double quotes: "$@", "${@:2}", "${a[@]}", "${!a[@]}", "${!prefix@}" and
+// their forms with an operator. Command substitutions inside are one word.
+func multiWord(dq *syntax.DblQuoted) bool {
+	found := false
+	syntax.Walk(dq, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch n := n.(type) {
+		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
+			return false
+		case *syntax.ParamExp:
+			if arrayWords(n) {
+				found = true
+				return false
+			}
+		default:
+		}
+		return true
+	})
+	return found
+}
+
+func arrayWords(pe *syntax.ParamExp) bool {
+	if pe.Length {
+		return false // ${#a[@]} counts
+	}
+	if pe.Names == syntax.NamesPrefixWords {
+		return true
+	}
+	if pe.Excl && pe.Index == nil && pe.Names == 0 {
+		return true // ${!name}: name may hold @ or arr[@]
+	}
+	if pe.Param != nil && pe.Param.Value == "@" {
+		return true
+	}
+	if w, ok := pe.Index.(*syntax.Word); ok && w.Lit() == "@" {
+		return true
+	}
+	return false
 }
 
 // partText returns the static text of one word part: all of it when whole,

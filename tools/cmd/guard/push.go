@@ -177,6 +177,14 @@ func (c *checker) refspec(r string, del bool) (dest, bool) {
 	return d, true
 }
 
+// curUnknownWhy and curUnknownForm explain a G8 denial for an unknown
+// branch: what makes it unknown, and the forms that keep it known.
+const (
+	curUnknownWhy = "A branch command followed by ; or a newline may have failed, a checkout of a name that is not a local branch may have left HEAD anywhere, and a cd, condition, function or detached HEAD hides it; " +
+		"`git checkout -- <path>` restores a file and keeps the branch"
+	curUnknownForm = "`git switch <branch> && git push -u origin HEAD`, or `git push -u origin HEAD` from a feature branch in its own call"
+)
+
 func (c *checker) namedPush(remote string, dests []dest, force bool, leases []string, g gitCall) {
 	cur, fromInput, curOK := c.currentBranch(g)
 	rule := "G5"
@@ -187,7 +195,7 @@ func (c *checker) namedPush(remote string, dests []dest, force bool, leases []st
 	for _, d := range dests {
 		if d.head {
 			if !curOK {
-				c.deny("G8", "the current branch is not known here (a branch change, cd or condition earlier in the input, or a detached HEAD), so HEAD cannot be checked", pushForm+" in its own call")
+				c.deny("G8", "the current branch is not known here, so HEAD cannot be checked. "+curUnknownWhy, curUnknownForm)
 				return
 			}
 			if !isBranch(cur) {
@@ -199,7 +207,7 @@ func (c *checker) namedPush(remote string, dests []dest, force bool, leases []st
 		if d.forced || force {
 			needCur = true
 			if !curOK {
-				c.deny("G8", "the current branch is not known here, so a forced push cannot be checked", "`git push --force-with-lease origin HEAD` in its own call")
+				c.deny("G8", "the current branch is not known here, so a forced push cannot be checked. "+curUnknownWhy, "`git push --force-with-lease origin HEAD` in its own call")
 				return
 			}
 			if d.branch != cur {
@@ -238,7 +246,7 @@ func (c *checker) barePush(remote string, force bool, leases []string, g gitCall
 	cur, fromInput, ok := c.currentBranch(g)
 	switch {
 	case !ok:
-		c.deny("G8", "the current branch is not known here, so a push without a refspec cannot be checked", pushForm+" in its own call")
+		c.deny("G8", "the current branch is not known here, so a push without a refspec cannot be checked. "+curUnknownWhy, curUnknownForm)
 		return
 	case !isBranch(cur):
 		c.denyf("G6", pushForm, "a push without a refspec from %s is not allowed", cur)

@@ -144,36 +144,88 @@ func (c *checker) gitSub(sub string, rest []field, g gitCall) {
 // isNoVerify matches --no-verify and every abbreviation git accepts.
 func isNoVerify(s string) bool { return len(s) >= 6 && strings.HasPrefix("--no-verify", s) }
 
-var shortCluster = regexp.MustCompile(`^-[A-Za-z0-9]+$`)
-
-// nFlag reports -n before the first value letter of a short cluster.
+// nFlag reports -n before the first value letter of a short cluster. git
+// reads what follows a value letter as that option's value, so -nm'fix: x'
+// is -n -m 'fix: x' whatever the value holds; the walk stops at a value
+// letter or at a character git would refuse as a switch.
 func nFlag(s, valueLetters string) bool {
-	if !shortCluster.MatchString(s) {
+	if len(s) < 2 || s[0] != '-' || s[1] == '-' {
 		return false
 	}
-	for _, ch := range s[1:] {
-		if strings.ContainsRune(valueLetters, ch) {
-			return false
-		}
-		if ch == 'n' {
+	for i := 1; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case ch == 'n':
 			return true
+		case strings.IndexByte(valueLetters, ch) >= 0 || !isAlnum(ch):
+			return false
+		default:
 		}
 	}
 	return false
 }
 
-// noVerify is G3 over every static field of a hook-running subcommand.
+func isAlnum(ch byte) bool {
+	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9'
+}
+
+var shortCluster = regexp.MustCompile(`^-[A-Za-z0-9]+$`)
+
+// noVerify is G3 over every field of a hook-running subcommand: a static
+// field whole, a dynamic one by the static text it starts with. In an
+// option position the -n walk reads past the first value letter's glued
+// value; an option's separate value and a word after -- deny only as a
+// whole short cluster, since git does not read them as options.
 func (c *checker) noVerify(sub string, rest []field) {
 	letters, nRule := nValueLetters[sub]
+	t := tierHValues[sub]
+	value, afterDD := false, false
 	for _, f := range rest {
+		text := f.val
 		if f.dyn {
-			continue
+			text = f.prefix
 		}
-		if isNoVerify(f.val) || (nRule && nFlag(f.val, letters)) {
-			c.denyf("G3", "the same command without the hook skip; fix what the hook reports", "git %s %s skips the hooks", sub, f.val)
+		optPos := !value && !afterDD
+		hit := isNoVerify(text)
+		if nRule && !hit {
+			switch {
+			case optPos:
+				hit = nFlag(text, letters)
+			case !f.dyn:
+				hit = shortCluster.MatchString(text) && nFlag(text, letters)
+			default:
+			}
+		}
+		if hit {
+			c.denyf("G3", "the same command without the hook skip; fix what the hook reports", "git %s %s skips the hooks", sub, f.show())
 			return
 		}
+		value = false
+		if !optPos || f.dyn {
+			continue
+		}
+		switch {
+		case text == "--":
+			afterDD = true
+		case strings.HasPrefix(text, "--"):
+			name, _, hasEq := strings.Cut(text, "=")
+			value = !hasEq && t.long[name] == required
+		case len(text) > 1 && text[0] == '-':
+			value = takesNext(text, t)
+		default:
+		}
 	}
+}
+
+// takesNext reports a short cluster whose first value letter needs a value
+// and ends the cluster, so the next field is that value.
+func takesNext(cluster string, t optTable) bool {
+	for k := 1; k < len(cluster); k++ {
+		if kind := t.short[cluster[k]]; kind != noValue {
+			return kind == required && k+1 == len(cluster)
+		}
+	}
+	return false
 }
 
 func isPrefixOf(name, full string, minLen int) bool {
@@ -267,6 +319,11 @@ func (c *checker) tierH(sub string, rest []field, g gitCall) {
 		c.rebaseEffect(rest, operands, g)
 	}
 	c.hooksOn(g)
+	if sub == "am" && !hasAny(rest, "--quit") && !hasPrefixAny(rest, "--show-current-patch") {
+		// The patches can change any file, the hooks included, for the
+		// commands after it.
+		c.writes = append(c.writes, gateWrite{unresolved: true})
+	}
 }
 
 // dynamicHArg is W3 for a Tier H field that is not written out.
@@ -391,10 +448,10 @@ func (c *checker) tierF(sub string, rest []field, g gitCall) {
 			default:
 			}
 		}
-	case "checkout":
-		c.checkoutEffect(rest, g, "-b", "-B")
-	case "switch":
-		c.checkoutEffect(rest, g, "-c", "-C")
+	case "checkout", "switch":
+		c.checkoutEffect(sub, rest, g)
+	case "rm", "mv", "update-index", "restore", "stash", "apply", "reset", "sparse-checkout", "read-tree":
+		c.gitWrites(sub, rest, g)
 	case "branch":
 		c.branchEffect(rest, g)
 	case "symbolic-ref", "update-ref":
@@ -457,24 +514,45 @@ func (c *checker) currentBranch(g gitCall) (name string, fromInput, ok bool) {
 	return b, false, true
 }
 
-var checkoutFlags = set("-q", "--quiet", "-f", "--force", "-m", "--merge", "--progress", "--no-progress", "-t",
-	"--track", "--no-track", "--guess", "--no-guess", "--ignore-other-worktrees", "--recurse-submodules",
-	"--no-recurse-submodules")
+var (
+	checkoutFlags = set("-q", "--quiet", "-f", "--force", "-m", "--merge", "--progress", "--no-progress", "-t",
+		"--track", "--no-track", "--guess", "--no-guess", "--ignore-other-worktrees", "--recurse-submodules",
+		"--no-recurse-submodules", "--discard-changes")
+	// checkoutPathOpts make git checkout restore paths, never switch.
+	checkoutPathOpts = set("-p", "--patch", "--ours", "--theirs", "--overlay", "--no-overlay",
+		"--pathspec-file-nul", "--ignore-skip-worktree-bits")
+)
 
-func (c *checker) checkoutEffect(rest []field, g gitCall, newShort, newLong string) {
+// checkoutEffect is G8 for git checkout and git switch, and G4 for the paths
+// checkout restores. switch takes a branch; checkout switches only to a
+// branch the reader sees or one it creates with -b or -B, restores paths
+// otherwise, and leaves the branch unknown when it cannot tell which.
+func (c *checker) checkoutEffect(sub string, rest []field, g gitCall) {
+	newShort, newLong := "-b", "-B"
+	if sub == "switch" {
+		newShort, newLong = "-c", "-C"
+	}
 	var newName *field
-	var operands []field
-	other := false
+	var pre, post []field // operands before and after --
+	dd, other, pathMode := false, false, false
 	for i := 0; i < len(rest); i++ {
 		f := rest[i]
+		if dd {
+			post = append(post, f)
+			continue
+		}
 		if f.dyn {
-			operands = append(operands, f)
+			if strings.HasPrefix(f.prefix, "-") {
+				other = true
+			} else {
+				pre = append(pre, f)
+			}
 			continue
 		}
 		v := f.val
 		switch {
 		case v == "--":
-			return // paths: the branch stays
+			dd = true
 		case v == newShort || v == newLong:
 			if i+1 < len(rest) {
 				newName = &rest[i+1]
@@ -482,21 +560,378 @@ func (c *checker) checkoutEffect(rest []field, g gitCall, newShort, newLong stri
 			}
 		case (strings.HasPrefix(v, newShort) || strings.HasPrefix(v, newLong)) && len(v) > 2 && !strings.HasPrefix(v, "--"):
 			newName = &field{val: v[2:]}
-		case checkoutFlags[v] || strings.HasPrefix(v, "--track="):
+		case checkoutFlags[v] || strings.HasPrefix(v, "--track=") || strings.HasPrefix(v, "--conflict="):
+		case sub == "checkout" && (checkoutPathOpts[v] || strings.HasPrefix(v, "--pathspec-from-file")):
+			pathMode = true
+			if strings.HasPrefix(v, "--pathspec-from-file") {
+				c.writes = append(c.writes, gateWrite{unresolved: true})
+			}
 		case strings.HasPrefix(v, "-"):
 			other = true
 		default:
-			operands = append(operands, f)
+			pre = append(pre, f)
 		}
 	}
 	switch {
-	case newName != nil && !newName.dyn:
+	case newName != nil:
+		if newName.dyn || other || pathMode || len(pre) > 1 || len(post) > 0 {
+			c.moved(g)
+			return
+		}
 		c.setCur(g, newName.val)
-	case newName == nil && !other && len(operands) == 1 && !operands[0].dyn && operands[0].val != "-" && !strings.HasPrefix(operands[0].val, "@{"):
-		c.setCur(g, operands[0].val)
-	default:
-		c.moved(g)
+	case sub == "switch":
+		ops := append(append([]field(nil), pre...), post...)
+		switch {
+		case other || len(ops) > 1 || len(ops) == 1 && (ops[0].dyn || ops[0].val == "-" || strings.HasPrefix(ops[0].val, "@{")):
+			c.moved(g)
+		case len(ops) == 1:
+			c.setCur(g, ops[0].val) // switch succeeds only onto that branch
+		default:
+		}
+	case dd:
+		switch {
+		case len(pre) == 0: // git checkout -- <paths>: from the index
+			c.gitPaths(g, post, false)
+		case len(pre) == 1 && len(post) > 0: // git checkout <rev> -- <paths>
+			c.gitPaths(g, post, !isHeadRev(pre[0]))
+		case len(pre) == 1 && !other && !pathMode: // git checkout <name> --
+			c.checkoutSwitch(pre[0], g)
+			return
+		default:
+			c.moved(g)
+			return
+		}
+		if other {
+			c.moved(g)
+		}
+	case pathMode || len(pre) > 1: // git checkout --ours <paths>, git checkout <rev> <paths>
+		if len(pre) > 1 {
+			c.gitPaths(g, pre[1:], !isHeadRev(pre[0]))
+		}
+		c.gitPaths(g, pre[:min(1, len(pre))], false)
+		if other {
+			c.moved(g)
+		}
+	case len(pre) == 0:
+		if other {
+			c.moved(g)
+		}
+	default: // one operand
+		x := pre[0]
+		switch {
+		case other || x.dyn || x.val == "-" || strings.HasPrefix(x.val, "@{"):
+			c.gitPaths(g, pre, false)
+			c.moved(g)
+		case certainlyPath(x.val):
+			c.gitPaths(g, pre, false)
+		default:
+			c.gitPaths(g, pre, false)
+			c.checkoutSwitch(x, g)
+		}
 	}
+}
+
+// checkoutSwitch sets cur to a branch the reader sees; any other name may
+// be a tag, a commit, a remote branch or a path, so the branch is unknown.
+func (c *checker) checkoutSwitch(x field, g gitCall) {
+	if g.dirOK && !x.dyn {
+		if ok, err := c.env.repo.LocalBranch(g.dir, x.val); err == nil && ok {
+			c.setCur(g, x.val)
+			return
+		}
+	}
+	c.moved(g)
+}
+
+func isHeadRev(f field) bool { return !f.dyn && (f.val == "HEAD" || f.val == "@") }
+
+// certainlyPath reports an operand that cannot name a branch or a commit:
+// git check-ref-format refuses it and it holds none of git's revision
+// operators.
+func certainlyPath(s string) bool {
+	return !refNameOK(s) && !strings.ContainsAny(s, "^~:@")
+}
+
+// refNameOK applies git check-ref-format's rules to a branch name.
+func refNameOK(s string) bool {
+	if s == "" || s == "@" || strings.HasPrefix(s, "/") || strings.HasPrefix(s, "-") || strings.HasSuffix(s, "/") ||
+		strings.HasSuffix(s, ".") || strings.Contains(s, "..") || strings.Contains(s, "//") || strings.Contains(s, "@{") {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) {
+			return false
+		}
+	}
+	for _, part := range strings.Split(s, "/") {
+		if strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+// --- G4 gate writes through git ---------------------------------------------------
+
+// gitWrites records the work-tree writes of git rm, mv, update-index,
+// restore, stash, apply, reset, sparse-checkout and read-tree (G4). A path a
+// command names counts when it is or holds a hook or .git/config; a command
+// whose files the guard cannot list counts as an unresolved write.
+func (c *checker) gitWrites(sub string, rest []field, g gitCall) {
+	unresolved := func() { c.writes = append(c.writes, gateWrite{unresolved: true}) }
+	if hasPrefixAny(rest, "--pathspec-from-file") {
+		unresolved()
+		return
+	}
+	switch sub {
+	case "rm":
+		if !hasAny(rest, "--cached") {
+			c.gitPaths(g, nonOptions(rest), true)
+		}
+	case "mv":
+		c.gitPaths(g, nonOptions(rest), true)
+	case "update-index":
+		if hasAny(rest, "--stdin", "--index-info") {
+			unresolved()
+			return
+		}
+		c.gitPaths(g, nonOptions(rest), false)
+	case "restore":
+		c.restoreWrites(rest, g)
+	case "stash":
+		c.stashWrites(rest, g)
+	case "apply":
+		if hasAny(rest, "--apply") || !hasAny(rest, "--check", "--stat", "--numstat", "--summary", "--cached") {
+			unresolved()
+		}
+	case "reset":
+		if !hasAny(rest, "--hard", "--merge", "--keep") {
+			return
+		}
+		for _, f := range rest {
+			if !f.dyn && f.val == "--" {
+				break
+			}
+			if f.dyn || !strings.HasPrefix(f.val, "-") {
+				if !isHeadRev(f) {
+					unresolved() // the work tree becomes another revision's
+				}
+				return
+			}
+		}
+	case "sparse-checkout":
+		if op := firstOperand(rest); op != nil && (op.dyn || !set("list", "check-rules")[op.val]) {
+			unresolved()
+		}
+	case "read-tree":
+		if hasPrefixAny(rest, "-u") || hasAny(rest, "--reset") {
+			unresolved()
+		}
+	default:
+	}
+}
+
+func (c *checker) restoreWrites(rest []field, g gitCall) {
+	source := ""
+	staged, worktree := false, false
+	var paths []field
+	for i := 0; i < len(rest); i++ {
+		f := rest[i]
+		v := f.val
+		switch {
+		case f.dyn:
+			if strings.HasPrefix(f.prefix, "-s") || strings.HasPrefix(f.prefix, "--source") || strings.HasPrefix(f.prefix, "--sou") {
+				source = "?"
+				continue
+			}
+			paths = append(paths, f)
+		case v == "--":
+			paths = append(paths, rest[i+1:]...)
+			i = len(rest)
+		case v == "-s" || v == "--source":
+			if i+1 < len(rest) {
+				source = rest[i+1].show()
+				i++
+			}
+		case strings.HasPrefix(v, "--source="):
+			source = strings.TrimPrefix(v, "--source=")
+		case strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "--"):
+			for k := 1; k < len(v); k++ {
+				switch v[k] {
+				case 'S':
+					staged = true
+				case 'W':
+					worktree = true
+				case 's':
+					source = v[k+1:]
+					if source == "" && i+1 < len(rest) {
+						source = rest[i+1].show()
+						i++
+					}
+					k = len(v)
+				default:
+				}
+			}
+		case v == "--staged":
+			staged = true
+		case v == "--worktree":
+			worktree = true
+		case strings.HasPrefix(v, "-"):
+		default:
+			paths = append(paths, f)
+		}
+	}
+	if staged && !worktree {
+		return // the index only
+	}
+	c.gitPaths(g, paths, source != "" && source != "HEAD" && source != "@")
+}
+
+func (c *checker) stashWrites(rest []field, g gitCall) {
+	var paths []field
+	sub := ""
+	for i, f := range rest {
+		switch {
+		case !f.dyn && f.val == "--":
+			paths = append(paths, rest[i+1:]...)
+			c.gitPaths(g, paths, false)
+			return
+		case !f.dyn && strings.HasPrefix(f.val, "-"):
+		case sub == "" && !f.dyn:
+			sub = f.val
+			if sub == "branch" {
+				c.moved(g) // git stash branch checks out a new branch
+			}
+			if sub != "push" {
+				return // save takes a message; the other subcommands no paths
+			}
+		default:
+			paths = append(paths, f)
+		}
+	}
+	c.gitPaths(g, paths, false)
+}
+
+// gitPaths records pathspecs a git command writes, relative to where it
+// runs. tree is set when the command restores them from another revision,
+// so that a directory above the hooks counts as well.
+func (c *checker) gitPaths(g gitCall, paths []field, tree bool) {
+	for _, f := range paths {
+		if f.dyn {
+			if tree {
+				c.writes = append(c.writes, gateWrite{unresolved: true})
+			} else {
+				c.recordWrite(f)
+			}
+			continue
+		}
+		p := f.val
+		mentions := strings.Contains(p, "githooks") || strings.Contains(p, ".git/") || strings.HasSuffix(p, ".git")
+		switch {
+		case strings.HasPrefix(p, ":"): // pathspec magic: :(top), :(glob), :/
+			if mentions || tree {
+				c.writes = append(c.writes, gateWrite{unresolved: true})
+			}
+		case !filepath.IsAbs(p) && !g.dirOK:
+			if mentions || tree {
+				c.writes = append(c.writes, gateWrite{unresolved: true})
+			}
+		default:
+			abs := p
+			if !filepath.IsAbs(p) {
+				abs = filepath.Join(g.dir, p)
+			}
+			c.writes = append(c.writes, gateWrite{path: realPath(abs), tree: tree, glob: globIndex(p) >= 0})
+		}
+	}
+}
+
+// globMatch reports whether a pathspec glob matches p. In a pathspec * and
+// ? match / too, and a match on a directory covers what it holds.
+func globMatch(pattern, p string) bool {
+	var b strings.Builder
+	b.WriteString("(?i)^")
+	for i := 0; i < len(pattern); i++ {
+		switch ch := pattern[i]; ch {
+		case '*':
+			b.WriteString(".*")
+		case '?':
+			b.WriteString(".")
+		case '[':
+			j := strings.IndexByte(pattern[i+1:], ']')
+			if j < 0 {
+				b.WriteString(`\[`)
+				continue
+			}
+			class := pattern[i+1 : i+1+j]
+			if strings.HasPrefix(class, "!") {
+				class = "^" + class[1:]
+			}
+			b.WriteString("[" + strings.ReplaceAll(class, `\`, `\\`) + "]")
+			i += j + 1
+		case '\\':
+			if i+1 < len(pattern) {
+				i++
+				b.WriteString(regexp.QuoteMeta(pattern[i : i+1]))
+			}
+		default:
+			b.WriteString(regexp.QuoteMeta(string(ch)))
+		}
+	}
+	b.WriteString("(/.*)?$")
+	re, err := regexp.Compile(b.String())
+	return err != nil || re.MatchString(p)
+}
+
+func nonOptions(rest []field) []field {
+	var out []field
+	afterDD := false
+	for _, f := range rest {
+		switch {
+		case afterDD || f.dyn:
+			out = append(out, f)
+		case f.val == "--":
+			afterDD = true
+		case !strings.HasPrefix(f.val, "-"):
+			out = append(out, f)
+		default:
+		}
+	}
+	return out
+}
+
+func hasAny(rest []field, words ...string) bool {
+	for _, f := range rest {
+		if f.dyn {
+			continue
+		}
+		if f.val == "--" {
+			return false
+		}
+		for _, w := range words {
+			if f.val == w {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasPrefixAny(rest []field, prefixes ...string) bool {
+	for _, f := range rest {
+		if f.dyn {
+			continue
+		}
+		if f.val == "--" {
+			return false
+		}
+		for _, p := range prefixes {
+			if strings.HasPrefix(f.val, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *checker) branchEffect(rest []field, g gitCall) {
@@ -597,8 +1032,8 @@ func (c *checker) hooksOn(g gitCall) {
 	}
 	cfg := filepath.Join(top, ".git", "config")
 	for _, w := range c.writes {
-		if w.unresolved || under(w.path, hooksDir) || samePath(w.path, cfg) {
-			c.deny("G4", "an earlier command in this input writes the hooks or .git/config", "the write and the git command in separate calls, with the hooks left on")
+		if w.unresolved || w.hits(hooksDir, cfg) {
+			c.deny("G4", "an earlier command in this input writes, or may write, the hooks or .git/config", "the write and the git command in separate calls, with the hooks left on")
 			return
 		}
 	}
@@ -614,6 +1049,29 @@ func (c *checker) hooksOn(g gitCall) {
 			return
 		}
 	}
+}
+
+// hits reports whether a recorded write reaches the hooks or .git/config: a
+// path at or under them, a glob that matches them, or, for a tree write,
+// a directory that holds them.
+func (w gateWrite) hits(hooksDir, cfg string) bool {
+	if w.glob {
+		for _, p := range []string{hooksDir, cfg, filepath.Dir(cfg)} {
+			if globMatch(w.path, p) {
+				return true
+			}
+		}
+		for _, h := range hookNames {
+			if globMatch(w.path, filepath.Join(hooksDir, h)) {
+				return true
+			}
+		}
+		return false
+	}
+	if under(w.path, hooksDir) || samePath(w.path, cfg) {
+		return true
+	}
+	return w.tree && (under(hooksDir, w.path) || under(cfg, w.path))
 }
 
 func samePath(a, b string) bool { return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) }

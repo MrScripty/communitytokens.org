@@ -66,7 +66,19 @@ func TestFieldsW2(t *testing.T) {
 		{`x ma*`, "ma", "", true},
 		{`x <(echo)`, "", "", true},
 		{`x {a,b}$X`, "", "", true},
-		{`x "${x[@]}"`, "", "", false},
+		// Round-4 ruling: array expansions give several words even quoted.
+		{`x "${x[@]}"`, "", "", true},
+		{`x "$@"`, "", "", true},
+		{`x -m"${@:2}"`, "-m", "", true},
+		{`x "${!x[@]}"`, "", "", true},
+		{`x "${!pre@}"`, "", "", true},
+		{`x "${!name}"`, "", "", true},
+		{`x "${!pre*}"`, "", "", false},
+		{`x "${x:-$@}"`, "", "", true},
+		{`x "${x[*]}"`, "", "", false},
+		{`x "$*"`, "", "", false},
+		{`x "${#x[@]}"`, "", "", false},
+		{`x "$(echo "$@")"`, "", "", false},
 		{`x ~other/y`, "", "/y", false},
 	}
 	for _, d := range dynamic {

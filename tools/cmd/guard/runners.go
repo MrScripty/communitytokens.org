@@ -390,8 +390,12 @@ func (c *checker) source(args []field) {
 
 func (c *checker) find(args []field) {
 	var rest []field
+	writes := false // -delete, or an -exec that writes the files found
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if !a.dyn && a.val == "-delete" {
+			writes = true
+		}
 		if a.dyn || (a.val != "-exec" && a.val != "-execdir" && a.val != "-ok" && a.val != "-okdir") {
 			rest = append(rest, a)
 			continue
@@ -409,6 +413,9 @@ func (c *checker) find(args []field) {
 				c.deny("C6", "find -exec with {} as the command runs whatever file it finds", "")
 				return
 			}
+			if writesArgs(sub) && holdsFound(sub) {
+				writes = true
+			}
 			c.subshell(func() { c.exec(sub, nil) })
 			if c.err != nil {
 				return
@@ -416,8 +423,117 @@ func (c *checker) find(args []field) {
 		}
 		i = j
 	}
+	if writes {
+		c.findWrites(args)
+	}
 	c.triggerRule(rest)
 }
+
+func holdsFound(sub []field) bool {
+	for _, f := range sub[1:] {
+		if f.dyn || strings.Contains(f.val, "{}") {
+			return true
+		}
+	}
+	return false
+}
+
+// findWrites records find's start paths as tree writes when what it finds
+// is written (G4), unless a -name test leaves out every gate file.
+func (c *checker) findWrites(args []field) {
+	var roots []field
+	i := 0
+	for i < len(args) && !args[i].dyn && set("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x")[args[i].val] {
+		i++
+	}
+	for ; i < len(args); i++ {
+		a := args[i]
+		if !a.dyn && (strings.HasPrefix(a.val, "-") || a.val == "(" || a.val == "!") {
+			break
+		}
+		roots = append(roots, a)
+	}
+	if !findCanHitGate(args[i:]) {
+		return
+	}
+	if len(roots) == 0 {
+		roots = []field{{val: "."}}
+	}
+	for _, r := range roots {
+		if r.dyn {
+			c.writes = append(c.writes, gateWrite{unresolved: true})
+			continue
+		}
+		abs, known := c.resolve(r.val)
+		if !known {
+			c.writes = append(c.writes, gateWrite{unresolved: true})
+			continue
+		}
+		c.writes = append(c.writes, gateWrite{path: realPath(abs), tree: true})
+	}
+}
+
+// gateBaseNames are the names a find -name test would need to match to
+// reach the hooks or .git/config.
+var gateBaseNames = []string{".githooks", "pre-commit", "commit-msg", "pre-push", "config", ".git"}
+
+// findCanHitGate reports whether a find expression can select a gate file:
+// false only when a -name or -iname test, with no -o or ! to undo it,
+// matches none of them.
+func findCanHitGate(expr []field) bool {
+	for _, f := range expr {
+		if !f.dyn && set("-o", "-or", ",", "!", "-not")[f.val] {
+			return true
+		}
+	}
+	for i := 0; i+1 < len(expr); i++ {
+		t := expr[i]
+		if t.dyn || (t.val != "-name" && t.val != "-iname") || expr[i+1].dyn {
+			continue
+		}
+		hit := false
+		for _, n := range gateBaseNames {
+			if ok, err := filepath.Match(strings.ToLower(expr[i+1].val), n); err != nil || ok {
+				hit = true
+			}
+		}
+		if !hit {
+			return false
+		}
+	}
+	return true
+}
+
+// writesArgs reports a command that writes the files named in its
+// arguments: a gate writer, or git with a subcommand that writes the work
+// tree.
+func writesArgs(argv []field) bool {
+	if len(argv) == 0 || argv[0].dyn {
+		return false
+	}
+	base := strings.ToLower(baseName(argv[0].val))
+	switch {
+	case base == "sed" || base == "perl":
+		return inPlace(base, argv[1:])
+	case gateWriters[base]:
+		return true
+	case base == "git":
+		for _, f := range argv[1:] {
+			if f.dyn || !strings.HasPrefix(f.val, "-") {
+				return f.dyn || gitTreeWriters[f.val]
+			}
+		}
+	case strings.HasPrefix(base, "git-"):
+		return gitTreeWriters[strings.TrimPrefix(base, "git-")]
+	default:
+	}
+	return false
+}
+
+// gitTreeWriters are the git subcommands whose operands name files they
+// write in the work tree.
+var gitTreeWriters = set("rm", "mv", "checkout", "restore", "update-index", "stash", "apply", "reset",
+	"sparse-checkout", "read-tree", "am")
 
 func (c *checker) watch(args []field) {
 	execMode := false
@@ -578,6 +694,10 @@ func (c *checker) runTarget(runner string, target []field, replace string) {
 		c.denyf("C7", "", "the command %s runs is the replace string, so it is whatever arrives on stdin", runner)
 		return
 	}
+	if writesArgs(target) {
+		// The files come from stdin or :::, so any of them may be a gate file.
+		c.writes = append(c.writes, gateWrite{unresolved: true})
+	}
 	base := strings.ToLower(baseName(t.val))
 	switch {
 	case runners[base]:
@@ -680,17 +800,30 @@ func (c *checker) parallel(args []field) {
 // --- G4 gate writers -----------------------------------------------------------
 
 func (c *checker) gateWriter(base string, args []field) {
-	if base == "sed" || base == "perl" {
-		inPlace := false
-		for _, a := range args {
-			if !a.dyn && (strings.HasPrefix(a.val, "-i") || strings.HasPrefix(a.val, "--in-place") ||
-				(base == "perl" && strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.Contains(a.val, "i"))) {
-				inPlace = true
-			}
-		}
-		if !inPlace {
+	switch base {
+	case "sed", "perl":
+		if !inPlace(base, args) {
 			return
 		}
+	case "patch":
+		// patch reads the files to change from the patch itself.
+		for _, a := range args {
+			if !a.dyn && (a.val == "--dry-run" || a.val == "-C" || a.val == "--check") {
+				return
+			}
+		}
+		c.writes = append(c.writes, gateWrite{unresolved: true})
+		return
+	case "dd":
+		for _, a := range args {
+			if a.dyn && strings.HasPrefix(a.prefix, "of=") {
+				c.writes = append(c.writes, gateWrite{unresolved: true})
+			} else if !a.dyn && strings.HasPrefix(a.val, "of=") {
+				c.recordWrite(field{val: strings.TrimPrefix(a.val, "of=")})
+			}
+		}
+		return
+	default:
 	}
 	for _, a := range args {
 		if !a.dyn && strings.HasPrefix(a.val, "-") {
@@ -698,6 +831,16 @@ func (c *checker) gateWriter(base string, args []field) {
 		}
 		c.recordWrite(a)
 	}
+}
+
+func inPlace(base string, args []field) bool {
+	for _, a := range args {
+		if !a.dyn && (strings.HasPrefix(a.val, "-i") || strings.HasPrefix(a.val, "--in-place") ||
+			(base == "perl" && strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.Contains(a.val, "i"))) {
+			return true
+		}
+	}
+	return false
 }
 
 // recordWrite notes a path an earlier command writes, for G4.

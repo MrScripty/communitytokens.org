@@ -1,8 +1,8 @@
 package main
 
 // The guard's lists, transcribed from testdata/tables.txt (the round-3
-// contract, read from git 2.41.0 and gh 2.105.0 on the laptop). Each list is
-// named after its table there.
+// contract, read from git 2.41.0 and gh 2.105.0 on the laptop, with the
+// round-4 rulings noted in place). Each list is named after its table there.
 
 func set(words ...string) map[string]bool {
 	m := make(map[string]bool, len(words))
@@ -45,8 +45,11 @@ var nonexec = set("echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "cat",
 // not on NONEXEC in the tables; without them C8 would deny `set -- git` and
 // `read git` style lines for no gain.
 var quietBuiltins = set("true", "false", ":", "read", "shift", "unset", "wait", "exit", "return", "break",
-	"continue", "set", "getopts", "umask", "ulimit", "shopt", "jobs", "times", "dirs", "local", "export",
-	"declare", "typeset", "readonly", "let")
+	"continue", "set", "getopts", "umask", "ulimit", "shopt", "jobs", "times", "dirs", "let")
+
+// declBuiltins set variables from their arguments (E1), whether written as
+// themselves or reached through builtin, command or quoting.
+var declBuiltins = set("export", "declare", "typeset", "readonly", "local")
 
 var (
 	miseRunners = set("exec", "x", "run", "r", "watch", "w", "shell", "en", "activate")
@@ -261,8 +264,11 @@ const demoDayFlag = "--demo-day-override"
 
 var secretPaths = []string{".communitytokens/config.json", ".ssh/ct_release_ed25519"}
 
-// GATE_WRITERS (G4): commands whose operands count as writes.
-var gateWriters = set("chmod", "rm", "mv", "cp", "ln", "install", "tee", "truncate", "sed", "perl")
+// GATE_WRITERS (G4): commands whose operands count as writes. sed and perl
+// count with -i; patch counts as a write the guard cannot place; dd counts
+// its of= operand. The git subcommands are in gitWrites.
+var gateWriters = set("chmod", "rm", "mv", "cp", "ln", "install", "tee", "truncate", "sed", "perl",
+	"unlink", "shred", "rsync", "ditto", "patch", "dd")
 
 func splitFields(s string) []string {
 	var out []string

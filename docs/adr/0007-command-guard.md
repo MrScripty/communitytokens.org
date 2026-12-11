@@ -36,7 +36,8 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   `$'...'`, brace expansion) with mvdan.cc/sh's `expand` package. A word that
   needs runtime state is dynamic, and in git and `gh api` arguments a dynamic
   word passes only as a quoted option value, after `--`, or as a Tier H
-  operand with a written-out start.
+  operand with a written-out start. `"$@"`, `"${a[@]}"` and the other array
+  expansions count as splitting even inside double quotes.
 - Commands (C1 to C9). Names compare by basename, case-insensitively. Nine
   prefixes peel by exact grammars; bash, sh, zsh, dash and ksh are parsed
   through `-c`, scripts and quoted here-documents; other shells, `eval`,
@@ -44,26 +45,38 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   each have a rule; any other command that is not known to run nothing denies
   when an argument names git, gh or a shell. `--demo-day-override`,
   `sign-release.sh` and the release key and config paths deny.
-- Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist;
-  `BASH_ENV` and `ENV` take the script rule; editor and pager variables are
-  checked as commands.
+- Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist in every
+  assignment and declaration, including `export` and `declare` reached
+  through `builtin`, `command` or quoting, and a bare `export NAME`, whose
+  value the guard has not seen; `BASH_ENV` and `ENV` take the script rule;
+  editor and pager variables are checked as commands.
 - git (G1 to G9). Global options and `-c` keys follow lists. Subcommands are
   push, config, the hook-running Tier H and a Tier F list; aliases and
   unlisted subcommands deny. `--no-verify` and its abbreviations deny anywhere
-  in a hook-running command, and `-n` in commit and am clusters. Pushes name
+  in a hook-running command, and `-n` in commit and am clusters, glued
+  message included (`-nm'fix: x'`). Pushes name
   HEAD, HEAD:<branch> or <branch> on a remote name, to a branch that is not
   main, a ref path or a tag; a forced push updates only the current branch; a
   push without a refspec checks `@{push}`. The guard follows `cd`, `git -C`
-  and branch changes along the command, and reads the branch, `@{push}`,
-  `remote.<r>.push`, `remote.<r>.mirror`, `core.hooksPath` and the top level
-  from the repository. Before a hook-running command it checks that
+  and branch changes along the command, and reads the branch, the local
+  branches, `@{push}`, `remote.<r>.push`, `remote.<r>.mirror`,
+  `core.hooksPath` and the top level from the repository. A branch change
+  carries only across `&&`: after `;` or a newline it may have failed, so
+  the branch is unknown. `git checkout <name>` switches only to a local
+  branch the reader sees; a path restore keeps the branch, and any other
+  name leaves it unknown. Before a hook-running command it checks that
   `core.hooksPath` is `.githooks`, the three hooks are executable, and no
-  earlier command in the input wrote them or `.git/config`. `git config`
-  writes take listed keys and `core.hooksPath .githooks`.
+  earlier command in the input wrote them or `.git/config`, through a file
+  command, a redirect, `find` or `xargs`, or git itself (`rm`, `mv`,
+  `checkout` and `restore` with paths, `stash push`, `update-index`,
+  `apply`, `am`, `reset --hard` to another revision, `sparse-checkout`).
+  `git config` writes take listed keys and `core.hooksPath .githooks`.
 - gh (H1 to H7). `gh <group> <verb>` pairs follow a list. `gh api` takes exact
   flag spellings; reads pass; writes pass only for the pull request comment,
-  reply and review endpoints and issue comments; graphql mutations deny
-  (Phase B adds a review-thread mutation allowlist).
+  reply and review endpoints and issue comments, with the endpoint written
+  out; an endpoint that is not written out passes only on a plain read, as
+  one word with no method but GET or HEAD and no fields or input; graphql
+  mutations deny (Phase B adds a review-thread mutation allowlist).
 - Launcher (L1 to L4). The build ignores GOENV, GOOS and workspaces, stops
   after 100 s, prunes old binaries, and every launcher error exits 2 with one
   message.
@@ -76,7 +89,13 @@ refspecs such as `git push origin "$(git branch --show-current)"` (use
 quotes), tag pushes, `bash "$s"`, `"$cmd"`, `gh -R x pr ...` (put the flag
 after the verb), `gh workflow run`, `git commit -m --no-verify`, and `gh api`
 writes outside the listed endpoints. Repository settings changes through
-`gh api` therefore need Sev to run them.
+`gh api` therefore need Sev to run them. Round 4 adds: a `gh api` write with
+a variable in its endpoint (write the number out), a branch change followed
+by a push on the next line or after `;` (join them with `&&`), a push after
+`git checkout <name>` where the name is not a local branch (write
+`git checkout -- <path>` for a file), and a hook-running command after
+`git apply`, `git am`, `git reset --hard <rev>`, `git sparse-checkout` or an
+`xargs` or `find` writer in the same input (run them in separate calls).
 
 ### Parked classes
 

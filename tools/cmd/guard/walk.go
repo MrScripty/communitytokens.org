@@ -51,9 +51,14 @@ func (s state) clone() state {
 	return out
 }
 
-// gateWrite is a write to a path by an earlier command (GATE_WRITERS).
+// gateWrite is a write to a path by an earlier command (GATE_WRITERS and the
+// git commands that write the work tree). tree covers everything under
+// path; glob marks a pathspec pattern; unresolved is a write the guard
+// cannot place.
 type gateWrite struct {
 	path       string
+	tree       bool
+	glob       bool
 	unresolved bool
 }
 
@@ -169,12 +174,26 @@ func (c *checker) later(f func()) {
 
 // --- statements ------------------------------------------------------------
 
+// stmts runs a list whose statements are joined by ; or newlines. The next
+// statement runs whether or not the one before succeeded, so a branch a
+// statement set is unknown after it (G8); only && carries it forward. The
+// last statement's branch stays, since its status is the list's.
 func (c *checker) stmts(list []*syntax.Stmt) {
-	for _, s := range list {
+	for i, s := range list {
 		if c.err != nil {
 			return
 		}
+		if i == len(list)-1 {
+			c.stmt(s)
+			return
+		}
+		before := c.st.clone()
 		c.stmt(s)
+		for k, e := range c.st.cur {
+			if b, ok := before.cur[k]; e.known && (!ok || b != e) {
+				c.st.cur[k] = curEntry{}
+			}
+		}
 	}
 }
 
@@ -378,28 +397,97 @@ func stdinRedirect(redirs []*syntax.Redirect) *syntax.Redirect {
 
 // --- assignments (E1, E2) ----------------------------------------------------
 
+// declClause is E1 for export, declare, typeset, readonly and local written
+// as themselves; declArgs covers them reached through builtin, command or
+// quoting.
 func (c *checker) declClause(d *syntax.DeclClause) {
 	c.substitutions(d)
+	nameref := false
 	for _, as := range d.Args {
 		if c.err != nil {
 			return
 		}
-		if !as.Naked {
+		switch {
+		case !as.Naked:
+			if nameref && as.Name != nil {
+				target, ok := c.literal(as.Value)
+				c.namerefTarget(as.Name.Value, target, ok)
+			}
 			c.assign(as)
-			continue
-		}
-		if as.Name != nil || as.Value == nil {
-			continue
-		}
-		for _, f := range c.fieldsOf([]*syntax.Word{as.Value}) {
-			if f.dyn {
-				c.deny("E1", "a declare, export, local or readonly argument is not written out, so the variable it sets cannot be checked", "the assignment written out")
-				return
+		case as.Name != nil:
+			c.declField(field{val: as.Name.Value}, &nameref)
+		case as.Value != nil:
+			for _, f := range c.fieldsOf([]*syntax.Word{as.Value}) {
+				c.declField(f, &nameref)
+				if c.err != nil {
+					return
+				}
 			}
-			if name, val, ok := strings.Cut(f.val, "="); ok && validName(name) {
-				c.checkEnv(name, val, true)
-			}
+		default:
 		}
+	}
+}
+
+func (c *checker) declArgs(args []field) {
+	nameref := false
+	for _, f := range args {
+		c.declField(f, &nameref)
+		if c.err != nil {
+			return
+		}
+	}
+}
+
+// declField applies E1 to one argument of a declaration builtin. A name
+// with no value exports or keeps a value the guard has not seen (one set by
+// printf -v, read or ${NAME:=...}), so it is checked as not written out;
+// NAME+=value is too, since the result holds the old value.
+func (c *checker) declField(f field, nameref *bool) {
+	const what = "a declare, export, local or readonly argument is not written out, so the variable it sets cannot be checked"
+	if f.dyn {
+		name, _, hasEq := strings.Cut(f.prefix, "=")
+		name = strings.TrimSuffix(name, "+")
+		if !hasEq || !validName(name) || f.split || *nameref {
+			c.deny("E1", what, "the assignment written out")
+			return
+		}
+		c.checkEnv(name, "", false)
+		return
+	}
+	v := f.val
+	if strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+") {
+		if strings.HasPrefix(v, "-") && strings.Contains(v, "n") {
+			*nameref = true // declare -n: a name for another variable
+		}
+		return
+	}
+	name, val, hasEq := strings.Cut(v, "=")
+	appendOp := strings.HasSuffix(name, "+")
+	name = strings.TrimSuffix(name, "+")
+	if i := strings.IndexByte(name, '['); i > 0 {
+		if guardedVar(name[:i]) {
+			c.denyf("E1", "", "%s is set as an array", name[:i])
+		}
+		return
+	}
+	if !validName(name) {
+		return
+	}
+	if *nameref && hasEq {
+		c.namerefTarget(name, val, true)
+	}
+	if !hasEq || appendOp {
+		c.checkEnv(name, "", false)
+		return
+	}
+	c.checkEnv(name, val, true)
+}
+
+// namerefTarget is E1 for declare -n NAME=TARGET: assigning NAME sets
+// TARGET, so a guarded or unknown target denies.
+func (c *checker) namerefTarget(name, target string, static bool) {
+	if !static || guardedVar(target) {
+		c.denyf("E1", "the assignment written out", "%s is a name for %s, which the guard checks only where it is assigned by name", name, target)
 	}
 }
 
@@ -412,6 +500,10 @@ func (c *checker) assign(as *syntax.Assign) {
 		if guardedVar(name) {
 			c.denyf("E1", "", "%s is set as an array", name)
 		}
+		return
+	}
+	if as.Append {
+		c.checkEnv(name, "", false) // the result holds the old value
 		return
 	}
 	val, ok := c.literal(as.Value)
@@ -527,6 +619,8 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		c.parallel(rest)
 	case base == "cd" || base == "pushd" || base == "popd":
 		c.cd(base, rest)
+	case declBuiltins[base]:
+		c.declArgs(rest)
 	default:
 		if gateWriters[base] {
 			c.gateWriter(base, rest)

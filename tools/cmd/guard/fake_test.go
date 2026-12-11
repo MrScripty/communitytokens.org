@@ -18,6 +18,7 @@ type fakeRepo struct {
 	hooksPath  string
 	hooks      bool                   // .githooks with the three hooks, executable
 	hookMode   map[string]fs.FileMode // overrides per hook; 0 removes it
+	branches   []string               // local branches
 }
 
 // fakeWorld stands in for git and the file system.
@@ -85,6 +86,19 @@ func (w *fakeWorld) Toplevel(dir string) (string, error) {
 	return r.top, nil
 }
 
+func (w *fakeWorld) LocalBranch(dir, name string) (bool, error) {
+	r := w.find(dir)
+	if r == nil {
+		return false, errFake
+	}
+	for _, b := range r.branches {
+		if b == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 type fakeInfo struct {
 	name string
 	mode fs.FileMode
@@ -129,9 +143,15 @@ const fakeHome = "/fx/home"
 
 func (w *fakeWorld) env() *env { return &env{repo: w, stat: w.stat, home: fakeHome} }
 
+// repoOn is a repository on branch whose local branches are that branch,
+// main and feat/x.
 func repoOn(top, branch string) *fakeRepo {
+	branches := []string{"main", "feat/x"}
+	if branch != "main" && branch != "feat/x" {
+		branches = append(branches, branch)
+	}
 	return &fakeRepo{top: top, branch: branch, pushRef: "refs/remotes/origin/" + branch,
-		hooksPath: ".githooks", hooks: true}
+		hooksPath: ".githooks", hooks: true, branches: branches}
 }
 
 // corpusWorld holds the fixtures the probe rows ran against: a feature

@@ -18,6 +18,8 @@ type repoReader interface {
 	RemoteMirror(dir, remote string) (bool, error)
 	HooksPath(dir string) (string, error)
 	Toplevel(dir string) (string, error)
+	// LocalBranch reports whether refs/heads/<name> exists.
+	LocalBranch(dir, name string) (bool, error)
 }
 
 // gitReader runs git with no GIT_* variables from the hook's environment,
@@ -126,6 +128,20 @@ func (r *gitReader) RemoteMirror(dir, remote string) (bool, error) {
 
 func (r *gitReader) HooksPath(dir string) (string, error) {
 	return r.config(dir, "--get", "core.hooksPath")
+}
+
+func (r *gitReader) LocalBranch(dir, name string) (bool, error) {
+	_, code, err := r.run(dir, "show-ref", "--verify", "--quiet", "refs/heads/"+name)
+	switch {
+	case err != nil:
+		return false, err
+	case code == 0:
+		return true, nil
+	case code == 1:
+		return false, nil
+	default:
+		return false, errNotFound
+	}
 }
 
 // liveEnv is the guard's real outside world.

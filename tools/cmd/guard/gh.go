@@ -3,8 +3,6 @@ package main
 import (
 	"regexp"
 	"strings"
-
-	"mvdan.cc/sh/v3/syntax"
 )
 
 const ghForm = "`gh <group> <verb>` from the guard's list, such as gh pr view, gh pr create, gh pr comment or gh issue comment"
@@ -78,9 +76,7 @@ type apiWrite struct {
 
 const (
 	rSeg = `(\{owner\}|\{repo\}|[A-Za-z0-9_.-]+)`
-	nSeg = `([0-9]+|` + numSlot + `)`
-	// numSlot stands for one whole double-quoted parameter in a write path.
-	numSlot = "\x01N\x01"
+	nSeg = `([0-9]+)`
 )
 
 var apiWrites = []apiWrite{
@@ -196,7 +192,7 @@ func (c *checker) ghAPI(args []field) {
 	}
 	ep := endpoints[0]
 	if ep.dyn {
-		c.dynamicEndpoint(ep, verb, fields)
+		c.dynamicEndpoint(ep, verb, fields, inputs)
 		return
 	}
 	path, host := normalEndpoint(ep.val)
@@ -274,60 +270,22 @@ func (c *checker) apiWrite(verb, path, host string) {
 			return
 		}
 	}
-	c.denyf("H6", apiForm, "gh api %s %s is not on the guard's list of writes; merges, contents, refs, settings, issues and pulls are Sev's or go through gh pr and gh issue", verb, strings.ReplaceAll(path, numSlot, `"$var"`))
+	c.denyf("H6", apiForm, "gh api %s %s is not on the guard's list of writes; merges, contents, refs, settings, issues and pulls are Sev's or go through gh pr and gh issue", verb, path)
 }
 
-// dynamicEndpoint handles an endpoint that is not written out: a read
-// passes (H5), a write only with a whole "$N" in a numeric slot (H6).
-func (c *checker) dynamicEndpoint(ep field, verb string, fields []field) {
-	if verb == "GET" || verb == "HEAD" {
-		for _, f := range fields {
-			key := f.val
-			if f.dyn {
-				key = f.prefix
-			}
-			if strings.HasPrefix(key, "query=") {
-				c.deny("W3", "a gh api endpoint carrying a query is not written out, so it could be graphql", apiForm)
-				return
-			}
-		}
-		return
+// dynamicEndpoint is H4 for an endpoint that is not written out: it passes
+// only as one word on a read by every spelling, with no method but GET or
+// HEAD and no field or input. Write endpoints are never dynamic (W3), and a
+// word that splits could carry -X and fields of its own.
+func (c *checker) dynamicEndpoint(ep field, verb string, fields []field, inputs int) {
+	const allowed = "the endpoint written out, as in `gh api repos/{owner}/{repo}/pulls/5/comments -f body=...`"
+	switch {
+	case ep.split:
+		c.denyf("H4", allowed, "the gh api endpoint %s is not written out and can split into several words, which gh would read as a method, fields or a second endpoint", ep.show())
+	case verb != "GET" && verb != "HEAD", len(fields) > 0, inputs > 0:
+		c.denyf("H4", allowed, "the gh api endpoint %s is not written out, so it may only be a plain read with no method but GET or HEAD and no -f, -F or --input", ep.show())
+	default:
 	}
-	tmpl, ok := c.endpointTemplate(ep.word)
-	if !ok {
-		c.denyf("W3", apiForm, "the gh api write endpoint %s is not written out", ep.show())
-		return
-	}
-	path, host := normalEndpoint(tmpl)
-	if isGraphQL(path) {
-		c.deny("W3", "the gh api graphql endpoint is not written out", apiForm)
-		return
-	}
-	c.apiWrite(verb, path, host)
-}
-
-// endpointTemplate expands a write endpoint, replacing each whole
-// double-quoted parameter ("$PR", "${ID}") with numSlot.
-func (c *checker) endpointTemplate(w *syntax.Word) (string, bool) {
-	cp := &syntax.Word{}
-	for _, p := range w.Parts {
-		if dq, ok := p.(*syntax.DblQuoted); ok && len(dq.Parts) == 1 {
-			if pe, ok := dq.Parts[0].(*syntax.ParamExp); ok && pe.Param != nil && simpleParam(pe) {
-				cp.Parts = append(cp.Parts, &syntax.SglQuoted{Value: numSlot})
-				continue
-			}
-		}
-		cp.Parts = append(cp.Parts, p)
-	}
-	vals, ok := c.staticFields(cp)
-	if !ok || len(vals) != 1 {
-		return "", false
-	}
-	return vals[0], true
-}
-
-func simpleParam(pe *syntax.ParamExp) bool {
-	return !pe.Excl && !pe.Length && !pe.Width && pe.Index == nil && pe.Slice == nil && pe.Repl == nil && pe.Exp == nil && validName(pe.Param.Value)
 }
 
 // graphql is H7. Phase A denies every mutation.

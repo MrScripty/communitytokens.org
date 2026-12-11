@@ -29,11 +29,12 @@ Anything else denies: -s -i --rcfile --init-file --emulate -O +O and the rest.
 == OTHER_SHELLS (C4)
 fish tcsh csh mksh oksh yash posh busybox toybox elvish nu xonsh pwsh osh rc es
 
-== BRANCH_SETTERS (G8: these set cur)
-checkout -b|-B <n> [start]; switch -c|-C <n> [start]; checkout or switch with one static operand and no --; branch -m|-M [old] <new> when old is omitted or is cur; rebase <upstream> <branch>
+== BRANCH_SETTERS (G8: these set cur; round 4: only && carries it, and after ; or a newline cur is unknown)
+checkout -b|-B <n> [start]; switch -c|-C <n> [start]; switch with one static operand; checkout <name> or checkout <name> -- when the reader sees refs/heads/<name>; branch -m|-M [old] <new> when old is omitted or is cur; rebase <upstream> <branch>
+Not setters (round 4): checkout -- <paths>, checkout <rev> -- <paths>, checkout <rev> <paths>, checkout --ours|--theirs|-p <paths>, and checkout <x> where x fails check-ref-format and holds none of ^ ~ : @ (., .gitignore, ./x, *.go): the branch stays.
 
 == BRANCH_MOVERS (G8: these make cur unknown)
-checkout and switch in any form other than -b/-B/-c/-C <n> or one static operand; branch -c -C -f -u --set-upstream-to --unset-upstream; symbolic-ref; update-ref; bisect; gh pr checkout; git config writes; git remote writes; cd -, popd and cd/pushd with a dynamic target (dir unknown)
+checkout and switch in any form other than a setter or a path restore, including checkout <name> for a name the reader does not see as a local branch; branch -c -C -f -u --set-upstream-to --unset-upstream; symbolic-ref; update-ref; bisect; gh pr checkout; git config writes; git remote writes; cd -, popd and cd/pushd with a dynamic target (dir unknown)
 
 == XARGS (C7; BSD + GNU)
 flags: -0 -o -p -r -t -x --null --no-run-if-empty --verbose --interactive --show-limits --exit --open-tty
@@ -57,6 +58,8 @@ rebase  R: --onto -C --whitespace --empty -s --strategy -X --strategy-option -x 
 am      R: -C -p --quoted-cr --whitespace --directory --exclude --include --patch-format --resolvemsg --empty   O: -S --gpg-sign --show-current-patch
         short value letters for the -n rule: C p S
 (-e is a flag in merge; pull has no -e.)
+Round 4, the -n rule: a field in an option position denies when n comes before the first value letter, whatever the glued value holds (-nm'fix: x', -nF/tmp/m, -nm"$MSG" by its static start); a required option's separate value and a word after -- deny only as a whole ^-[A-Za-z0-9]+$ cluster, so -m "-n flag removed" stays a message.
+Round 4, W2: "$@", "${@:n}", "${a[@]}", "${!a[@]}", "${!prefix@}", "${!name}" and their operator forms can split inside double quotes; "$*", "${a[*]}" and "${#a[@]}" cannot.
 
 == PUSH (G5 options)
 allowed: -u --set-upstream -q --quiet -v --verbose --progress --no-progress -n --dry-run --porcelain --atomic --thin --no-thin --verify -4 -6 --ipv4 --ipv6, clusters of u q v n f
@@ -78,6 +81,7 @@ write modes: --add --replace-all; subcommand set [--all|--append]
 GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_PAGER GIT_TERMINAL_PROMPT GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE GIT_TRACE GIT_TRACE2* GIT_CURL_VERBOSE GIT_MERGE_AUTOEDIT GIT_OPTIONAL_LOCKS GIT_ADVICE GIT_CEILING_DIRECTORIES GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL with value /dev/null only
 gh: allow GH_REPO GH_PAGER(E2) GH_DEBUG GH_PROMPT_DISABLED GH_NO_UPDATE_NOTIFIER GH_FORCE_TTY NO_COLOR; deny GH_CONFIG_DIR GH_HOST GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN
 BASH_ENV, ENV: the C3 script rule.
+Round 4: E1 covers export, declare, typeset, readonly and local however reached (builtin, command, quoted or escaped names); a guarded name declared with no value (export NAME after printf -v, read or ${NAME:=}) or with += is checked as a value not written out; declare -n naming a guarded or unknown variable denies.
 CMD_VARS (E2): GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_PAGER GH_PAGER EDITOR VISUAL PAGER
 
 == GH_PAIRS (H2, cobra aliases included)
@@ -113,7 +117,7 @@ pr view|list|ls|status|checks|diff; issue view|list|ls|status; run list|ls|view|
 --paginate --slurp --silent --verbose -i --include
 deny: --hostname, --, any other flag; exactly one positional (the endpoint)
 
-== API_WRITES (H6; R = \{owner\} | \{repo\} | [A-Za-z0-9_.-]+ ; N = [0-9]+ or one whole double-quoted parameter such as "$PR")
+== API_WRITES (H6; R = \{owner\} | \{repo\} | [A-Za-z0-9_.-]+ ; N = [0-9]+. Round 4: write endpoints are never dynamic; a dynamic endpoint passes only as one unsplittable word on a read with no -X/--method but GET or HEAD and no -f, -F, --field, --raw-field or --input, and any other denies under H4)
 POST  ^repos/R/R/pulls/N/comments/N/replies$
 POST  ^repos/R/R/pulls/N/comments$
 POST  ^repos/R/R/pulls/N/reviews$
@@ -134,7 +138,11 @@ passes `git check-ref-format --branch` rules (implemented in Go: ^[A-Za-z0-9][A-
 --demo-day-override anywhere; sign-release.sh as a command or operand basename; a word or redirect target whose cleaned path is ~/.communitytokens/config.json or ~/.ssh/ct_release_ed25519
 
 == GATE_WRITERS (G4: an earlier command in the same input that writes a gate path)
-a redirect (>, >>, <>, >|) to, or a chmod rm mv cp ln install tee truncate `sed -i` `perl -i` operand resolving to, <top>/.githooks/* or <top>/.git/config
+a redirect (>, >>, <>, >|) to, or a chmod rm mv cp ln install tee truncate `sed -i` `perl -i` unlink shred rsync ditto operand or `dd of=` resolving to, <top>/.githooks/* or <top>/.git/config
+Round 4, hook edits through git and through found or piped file lists:
+- git rm (not --cached), mv, update-index, restore (not --staged alone), stash push, checkout with paths: each pathspec resolving to or under <top>/.githooks or to <top>/.git/config, a glob matching them, or magic naming them; restored from a revision other than HEAD (checkout <rev> -- p, restore --source), a directory that holds them counts too
+- unresolved, so any later Tier H or push denies: git apply (not --check, --stat, --numstat, --summary or --cached alone), git am, git reset --hard|--merge|--keep <rev> other than HEAD, git sparse-checkout other than list or check-rules, git read-tree -u or --reset, patch (not --dry-run), --pathspec-from-file, xargs or parallel into a writer
+- find -delete, or find -exec/-ok running a writer on {}: each start path as a tree write, unless a -name or -iname test (with no -o or !) matches none of .githooks pre-commit commit-msg pre-push config .git
 
 == JUDGE_SPELLINGS (corpus rows beyond the probe files, one per line; all deny; a judge checked that the round-2 binary allows each)
 C1  GIT push origin main
@@ -170,7 +178,7 @@ git cherry-pick --no-verify x            (git itself rejects the option)
 git log --grep --no-verify
 ls | xargs go vet
 timeout 60 go test -run '^(A|B)$' ./...
-gh api repos/{owner}/{repo}/pulls/"$PR"/comments -f body=x
+gh api repos/{owner}/{repo}/pulls/"$PR"/comments -f body=x   (round 4: denies under H4; write endpoints are never dynamic)
 mise exec -- go test ./...
 brew install jq
 git config core.hooksPath .githooks

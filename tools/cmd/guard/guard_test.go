@@ -295,7 +295,7 @@ var denied = []tc{
 	{cmd: "gh api repos/o/r/git/refs -f ref=refs/heads/x", rule: "H6"},
 	{cmd: "gh api repos/o/r/contents/f -F content=@f", rule: "H6"},
 	{cmd: "gh api -X put repos/o/r/contents/f", rule: "H6"},
-	{cmd: `gh api -X PUT "repos/$R/contents/f"`, rule: "W3"},
+	{cmd: `gh api -X PUT "repos/$R/contents/f"`, rule: "H4"},
 	{cmd: `gh api -X "$M" repos/o/r/issues`, rule: "W3"},
 	{cmd: "echo hi && git push origin main", rule: "G5"},
 	{cmd: "ls; git commit -n -m x", rule: "G3"},
