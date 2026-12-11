@@ -33,6 +33,7 @@ The stage enrollment is a re-enrollment: `sevslaptop` is enrolled from this lapt
 15. **Leave the agent running.** The warm-up's `ct-agent run` serves until the slot: the card stays online, the phone's messenger stays connected, and Ollama holds Qwen4 for the 2 hours the warm-up asked for. Beat 1 stops this run with Ctrl-C before the install command runs, so the command never meets an open run (a second run on the same box token stops at once with "already serving ...: stop it first", and with another model it can take the first run offline).
 16. **The form.** Chrome at https://communitytokens.org/#share-your-computer. Paste the stage invite into "Invite code", type `sevslaptop` in "Box name", `Sev's laptop` in "Display name" and `Vancouver` in "Location (optional)". Scroll until "Get the command" sits at the top of the window, so the four fields are above the view. "Get the command" then scrolls the page down to the command, and the invite stays off the projector.
 17. **Mirror.** Mirror the displays, optimized for the projector at 1920x1080, and check that the fields are still above the view. In the maximized window the dashboard has less than 1040 px of height, so its windows take their content's height and the page scrolls; the beats say where to scroll.
+18. **Window buttons.** On the projector use Maximize to enlarge a dashboard window (for example the network map or the console). Leave Minimize and Close alone on the dashboard during the demo, since they re-lay out its first screen; a reload restores every window.
 
 ## The three minutes
 
