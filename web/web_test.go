@@ -642,7 +642,9 @@ func TestPageCopy(t *testing.T) {
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
 		"Producers share a computer", "Consumers get a key and call it",
-		"The network relays each call to the producer's computer", "The ledger records every call as counts",
+		"The network relays each call to the producer's computer", ">The ledger counts the calls a box answered<",
+		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
+			`A public ledger counts the calls a box answered.">`,
 	}, shared...) {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
@@ -671,6 +673,7 @@ func TestPageCopy(t *testing.T) {
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
 		"Try it on each card uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
+		`<p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.`,
 	}, shared...) {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
@@ -702,6 +705,11 @@ func TestPageCopy(t *testing.T) {
 			if m := regexp.MustCompile(bad).FindString(text); m != "" {
 				t.Errorf("%s reads %q", page, m)
 			}
+		}
+		// Calls the gateway refuses (a rate limit, a disabled box, a body it cannot pass on) have no
+		// ledger row, so no page says the ledger counts every call (ruling (a)).
+		if m := regexp.MustCompile(`(?i)\bevery call\b`).FindString(read(t, page)); m != "" {
+			t.Errorf("%s says the ledger counts %q", page, m)
 		}
 	}
 }

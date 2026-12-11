@@ -92,8 +92,8 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
 ### 1:45 to 2:05 · Ledger row
 
 - **Do.** Scroll down past the cards to "Ledger".
-- **Dashboard.** "Every call to a box, as counts. Refreshed every 5 seconds." Under "Last 50 calls", the newest row: the time, sevslaptop, qwen4:35b-a3b, the key's six characters, prompt tokens, completion tokens, first token, duration and 200.
-- **Say.** "Every call is a row of counts: tokens in, tokens out, time to first token. The ledger keeps no prompt and no answer. The counts come from the engine's own report."
+- **Dashboard.** "The ledger counts the calls a box answered. Refreshed every 5 seconds." Under "Last 50 calls", the newest row: the time, sevslaptop, qwen4:35b-a3b, the key's six characters, prompt tokens, completion tokens, first token, duration and 200.
+- **Say.** "Each call my laptop answers is a row of counts: tokens in, tokens out, time to first token. The ledger keeps no prompt and no answer. The counts come from the engine's own report."
 - **Measured.** Rehearsal: the row was in the ledger 0.08 s after the answer ended (59 prompt and 17 completion tokens, first token 360 ms, duration 800 ms, status 200). The dashboard's ledger shows it at its next refresh, within 5 s.
 
 ### 2:05 to 2:35 · Invite the room
