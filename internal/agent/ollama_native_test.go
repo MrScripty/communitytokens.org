@@ -122,16 +122,14 @@ func streamed(t *testing.T, s string) (chunks []oaChunk, content string, done bo
 func TestNativeStreamed(t *testing.T) {
 	eng, c, out := nativeRun(t)
 	before := eng.hitList()
-	// Every field the translation drops, among them Ollama's own (options, keep_alive, format),
-	// the caller's thinking fields and a case variant of max_tokens, which Ollama would fold.
+	// Every field the translation carries, in each form it takes, and the fields the gateway adds:
+	// stream_options asking for usage, n of 1 and the card's "think": false. A null is left out.
 	body := `{"model":"qwen4:35b-a3b","stream":true,"messages":[
-{"role":"user","content":"first words","name":"sev"},
-{"role":"assistant","content":null,"tool_calls":[]},
+{"role":"user","content":"first words"},
+{"role":"assistant","content":null,"tool_calls":null},
 {"role":"user","content":[{"type":"text","text":"line one"},{"type":"text","text":"line two"}]}],
 "max_tokens":64,"max_completion_tokens":200,"temperature":0.2,"top_p":0.9,"seed":1,"stop":"END",
-"stream_options":{"include_usage":true},"think":true,"reasoning_effort":"high","n":1,"tools":[{"type":"function"}],
-"response_format":{"type":"json_object"},"frequency_penalty":0.5,"logprobs":true,"user":"u1",
-"options":{"num_ctx":999999,"num_predict":99999},"keep_alive":-1,"format":"json","MAX_TOKENS":5000}`
+"stream_options":{"include_usage":true},"think":false,"n":1,"tools":null}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
 
 	if after := eng.hitList()[len(before):]; !reflect.DeepEqual(after, []string{"POST /api/chat"}) {
@@ -323,8 +321,6 @@ func TestNativeRefusals(t *testing.T) {
 		{`{"model":"qwen4:35b-a3b","messages":"hi"}`, "messages must be a list of messages"},
 		{`{"model":"qwen4:35b-a3b","messages":[{"content":"hi"}]}`, "each message needs a role"},
 		{`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":7}]}`, "message content must be text or a list of text parts"},
-		{`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":[{"type":"text","text":"look"},` +
-			`{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`, "this model takes text only: send content as text or text parts"},
 		{`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":[{"type":"text"}]}]}`, "this model takes text only: send content as text or text parts"},
 		{`{"model":"qwen4:35b-a3b","stop":5,"messages":[{"role":"user","content":"hi"}]}`, "stop must be a string or a list of strings"},
 		{`{"model":"qwen4:35b-a3b","stream":"yes","messages":[{"role":"user","content":"hi"}]}`, "stream must be true or false"},
@@ -388,6 +384,71 @@ func TestNativeKeepAlive(t *testing.T) {
 				t.Errorf("the /v1 passthrough gained a keep_alive")
 			}
 		})
+	}
+}
+
+// TestNativeHandsOffWhatItCannotCarry: a request for a model served natively that carries a field
+// the native translation does not carry goes through the /v1 passthrough with its body unchanged,
+// so tools, a response format, the caller's thinking choice and log probabilities work as they do
+// for any other model on the box. "think": false is what the native chat sends, and stays native.
+func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
+	eng, c, out := nativeRun(t)
+	msg := `"messages":[{"role":"user","content":"hi"}]`
+	for i, extra := range []string{
+		`"tools":[{"type":"function","function":{"name":"weather","parameters":{"type":"object"}}}]`,
+		`"tool_choice":"auto"`,
+		`"response_format":{"type":"json_object"}`,
+		`"think":true`,
+		`"reasoning_effort":"high"`,
+		`"logprobs":true`,
+		`"top_logprobs":3`,
+		`"frequency_penalty":0.5`,
+		`"presence_penalty":0.5`,
+		`"user":"u1"`,
+		`"n":2`,
+		`"stream_options":{"include_usage":true,"include_obfuscation":false}`,
+		`"options":{"num_ctx":4096}`,
+		`"keep_alive":"1h"`,
+		`"format":"json"`,
+		`"num_predict":32`,
+	} {
+		body := `{"model":"qwen4:35b-a3b","stream":true,` + msg + `,` + extra + `}`
+		before := eng.hitList()
+		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", body)
+		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
+			t.Errorf("%s: the engine saw %q; head %+v", extra, after, a.head)
+			continue
+		}
+		eng.mu.Lock()
+		got := string(eng.bodies[len(eng.bodies)-1])
+		eng.mu.Unlock()
+		if got != body {
+			t.Errorf("%s: the engine got %s", extra, got)
+		}
+	}
+	// Messages too: a name, tool calls, a tool's answer and an image all go to /v1.
+	for i, m := range []string{
+		`{"role":"user","content":"hi","name":"sev"}`,
+		`{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"weather","arguments":"{}"}}]}`,
+		`{"role":"tool","tool_call_id":"c1","content":"sunny"}`,
+		`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}`,
+	} {
+		body := `{"model":"qwen4:35b-a3b","stream":false,"messages":[` + m + `]}`
+		before := eng.hitList()
+		c.do(uint64(100+i), "POST", "/v1/chat/completions", body)
+		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+			t.Errorf("%s: the engine saw %q", m, after)
+		}
+	}
+	waitOut(t, out, "request 1: qwen4:35b-a3b, through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request")
+
+	// What the native chat carries stays native.
+	for i, extra := range []string{`"think":false`, `"n":1`, `"stream_options":{"include_usage":true}`, `"tools":null`} {
+		before := eng.hitList()
+		c.do(uint64(200+i), "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","stream":true,`+msg+`,`+extra+`}`)
+		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
+			t.Errorf("%s: the engine saw %q", extra, after)
+		}
 	}
 }
 

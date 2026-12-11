@@ -1107,7 +1107,9 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 }
 
 // relay answers the gateway's requests from the engine at base, for the shared models only.
-// Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go).
+// Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go),
+// unless they carry a field that translation would drop (carriedNatively): those, and chats for
+// every other model, go to /v1/chat/completions unchanged.
 type relay struct {
 	base      string
 	client    *http.Client
@@ -1245,13 +1247,19 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
 		return
 	}
+	via := ""
 	if _, ok := rl.native[model]; ok {
-		rl.serveNative(ctx, send, req, body, model)
-		return
+		if carriedNatively(body) {
+			rl.serveNative(ctx, send, req, body, model)
+			return
+		}
+		// A field the native chat would drop: the body goes to /v1 as it came, with the model's
+		// thinking left on, so the field works as it does for every other model.
+		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request"
 	}
 	n := rl.seq.Add(1)
 	start := time.Now()
-	rl.say("request %d: %s", n, model)
+	rl.say("request %d: %s%s", n, model, via)
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+"/v1/chat/completions", bytes.NewReader(req.Body))
 	if err != nil {
 		reply(send, req.ID, http.StatusInternalServerError, "internal error")

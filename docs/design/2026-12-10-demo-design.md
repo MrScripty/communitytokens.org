@@ -25,6 +25,7 @@ A community token is "a piece of compute that is dedicated towards the community
     - Ollama's `qwen4:35b-a3b` (q4_K_M, 37 GB on disk) needs Ollama 0.40.21 or later (Q-35). The laptop has 0.40.19.
     - On 48 GB of unified memory the 4-bit build takes about 33 to 38 GiB for one to four requests at 32K to 64K context (Q-27).
     - Ollama has an open bug: a reply that stops without `</think>` comes back as thinking (#20230, Q-35). The demo runs with thinking off, and the conformance check tests it.
+    - Ollama 0.40.21's OpenAI-compatible API ignores `"think": false`, so the agent serves a model that thinks through Ollama's native chat with thinking off. A request carrying a field that translation cannot carry (tools, `response_format`, the caller's own `think` or `reasoning_effort`, `logprobs`, an image) goes to the OpenAI-compatible API unchanged, with thinking on.
     - LM Studio 1.2.6 with the MLX build is the fallback engine on macOS (Q-36).
 6. **Cards show what each machine is and offers, and whether it is online or offline.**
 7. **The code lives in the private repo past5/communitytokens.org.**

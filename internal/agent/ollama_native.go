@@ -60,12 +60,86 @@ type nativeMessage struct {
 	Content string `json:"content"`
 }
 
+// carriedNatively reports whether toNative carries every field of a chat completion body. It
+// carries model, messages, max_tokens, max_completion_tokens, temperature, top_p, seed, stop and
+// stream, and three fields only in the form the native chat gives anyway: stream_options asking
+// for usage alone (the native answer always reports it), n of 1, and "think": false (the gateway
+// adds it from the card when the caller sets neither think nor reasoning_effort). A message
+// carries a role and content: text, or text parts. A null counts as left out. Any other field,
+// tools, response_format, the caller's think or reasoning_effort and logprobs among them, or an
+// image part, is one the translation would drop, so relay.chat sends such a request through the
+// /v1 passthrough unchanged. A body toNative refuses as malformed counts as carried, so the caller
+// gets toNative's 400.
+func carriedNatively(body map[string]json.RawMessage) bool {
+	for k, v := range body {
+		if isNull(v) {
+			continue
+		}
+		switch k {
+		case "model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "seed", "stop", "stream":
+		case "stream_options":
+			var o map[string]json.RawMessage
+			if json.Unmarshal(v, &o) != nil {
+				return false
+			}
+			for ok := range o {
+				if ok != "include_usage" {
+					return false
+				}
+			}
+		case "n":
+			var n float64
+			if json.Unmarshal(v, &n) != nil || n != 1 {
+				return false
+			}
+		case "think":
+			var on bool
+			if json.Unmarshal(v, &on) != nil || on {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	var msgs []map[string]json.RawMessage
+	if json.Unmarshal(body["messages"], &msgs) != nil {
+		return true
+	}
+	for _, m := range msgs {
+		for k, v := range m {
+			switch {
+			case isNull(v), k == "role":
+			case k == "content":
+				var parts []map[string]json.RawMessage
+				if json.Unmarshal(v, &parts) != nil {
+					continue // text, or content toNative refuses
+				}
+				for _, p := range parts {
+					var typ string
+					_ = json.Unmarshal(p["type"], &typ)
+					if typ != "text" {
+						return false
+					}
+					for pk := range p {
+						if pk != "type" && pk != "text" {
+							return false
+						}
+					}
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // toNative translates an OpenAI chat completion body, already checked for a shared model named
-// once, into Ollama's native chat with thinking off and options.num_ctx set to numCtx. It keeps
-// the messages' roles and text (a content array's text parts joined with newlines), max_tokens or
+// once and for fields it does not carry (carriedNatively), into Ollama's native chat with
+// thinking off and options.num_ctx set to numCtx when it is above 0. It keeps the messages' roles
+// and text (a content array's text parts joined with newlines), max_tokens or
 // max_completion_tokens as options.num_predict (the smaller when both are set), temperature,
-// top_p, seed and stop as options, and stream. Every other field is dropped. The error is a
-// message for a 400.
+// top_p, seed and stop as options, and stream. The error is a message for a 400.
 func toNative(body map[string]json.RawMessage, model string, numCtx int) (nativeRequest, error) {
 	nr := nativeRequest{Model: model, Messages: []nativeMessage{}, Options: map[string]json.RawMessage{}}
 	var msgs []map[string]json.RawMessage
@@ -120,8 +194,9 @@ func toNative(body map[string]json.RawMessage, model string, numCtx int) (native
 }
 
 // messageText is a message's content as text: a string, nothing (null or absent), or a list of
-// parts whose text parts are joined with newlines. Other parts, images included, are refused
-// rather than dropped, so the model never answers about something it was not shown.
+// parts whose text parts are joined with newlines. A part that is not text is refused rather than
+// dropped, so the model never answers about something it was not shown; an image part never gets
+// here, since carriedNatively sends its request through the /v1 passthrough.
 func messageText(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 || isNull(raw) {
 		return "", nil
