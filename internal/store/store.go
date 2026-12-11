@@ -736,7 +736,8 @@ func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
 	return k, nil
 }
 
-// DisableBox disables a box: its agent is turned away and its card is hidden. sql.ErrNoRows if unknown.
+// DisableBox disables a box: its agent is turned away, and its card, ledger rows and activity are
+// hidden. sql.ErrNoRows if unknown.
 func (s *Store) DisableBox(ctx context.Context, name string) error {
 	err := changed(s.db.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name))
 	if errors.Is(err, ErrStale) {
@@ -838,8 +839,9 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 	return out, rows.Err()
 }
 
-// LedgerTotals returns totals per box name over the whole ledger, most requests first. Test boxes
-// are left out unless includeTest.
+// LedgerTotals returns totals per box name over the whole ledger, most requests first. Disabled
+// boxes are left out, as the activity feed leaves them out, and test boxes unless includeTest. A
+// released name's rows stay under its name.
 func (s *Store) LedgerTotals(ctx context.Context, includeTest bool) ([]Totals, error) {
 	return s.totals(ctx, sqlTotals, includeTest)
 }
@@ -856,14 +858,19 @@ func (s *Store) LedgerTotalsSince(ctx context.Context, since time.Time, includeT
 // above 10,000,000, so a sum is exact until a box has served about 900 million calls.
 const tokenSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.completion_tokens) AS INTEGER)`
 
+// shownBox keeps the usage rows (alias u) of boxes that are not disabled: a released name has no
+// box row, and its rows stay.
+const shownBox = `LEFT JOIN boxes b ON b.name=u.box WHERE COALESCE(b.disabled,0)=0`
+
 const (
 	sqlTotals = `SELECT u.box, COUNT(*), ` + tokenSums + `
-FROM usage u WHERE u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box ORDER BY COUNT(*) DESC, u.box`
+FROM usage u ` + shownBox + ` AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box
+ORDER BY COUNT(*) DESC, u.box`
 	// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
 	// GROUP BY a sort, rather than searching usage_ts for today's rows.
 	sqlTotalsSince = `SELECT u.box, COUNT(*), ` + tokenSums + `
-FROM usage u INDEXED BY usage_ts WHERE u.ts>=? AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box
-ORDER BY COUNT(*) DESC, u.box`
+FROM usage u INDEXED BY usage_ts ` + shownBox + ` AND u.ts>=? AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?)
+GROUP BY u.box ORDER BY COUNT(*) DESC, u.box`
 )
 
 func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals, error) {
@@ -889,10 +896,11 @@ type LedgerRow struct {
 	KeyLabel string
 }
 
-// LedgerRows returns the newest limit rows. Test rows are left out unless includeTest.
+// LedgerRows returns the newest limit rows. Rows of disabled boxes are left out, and test rows
+// unless includeTest.
 func (s *Store) LedgerRows(ctx context.Context, limit int, includeTest bool) ([]LedgerRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+usageCols+`, COALESCE(k.label,'') FROM usage u LEFT JOIN keys k ON k.id=u.key_id
-WHERE (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, limit)
+`+shownBox+` AND (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, limit)
 	if err != nil {
 		return nil, err
 	}
