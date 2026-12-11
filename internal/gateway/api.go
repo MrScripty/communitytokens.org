@@ -437,6 +437,7 @@ type modelView struct {
 	Parameters    string `json:"parameters"`
 	Quantization  string `json:"quantization"`
 	ContextLength int    `json:"context_length"`
+	ContextLabel  string `json:"context_label"` // "served" or "model maximum"; empty from an agent older than 8b
 }
 
 // totalsView counts served requests (2xx rows) and the tokens the engine reported for them.
@@ -460,7 +461,12 @@ func hardwareOf(h proto.Hardware) hardwareView {
 func modelsOf(ms []proto.Model) []modelView {
 	out := make([]modelView, 0, len(ms))
 	for _, m := range ms {
-		out = append(out, modelView{Name: m.Name, Parameters: m.Parameters, Quantization: m.Quantization, ContextLength: m.ContextLength})
+		label := m.ContextLabel
+		if label != "served" && label != "model maximum" { // the agent's two words, nothing else on the page
+			label = ""
+		}
+		out = append(out, modelView{Name: m.Name, Parameters: m.Parameters, Quantization: m.Quantization,
+			ContextLength: m.ContextLength, ContextLabel: label})
 	}
 	return out
 }

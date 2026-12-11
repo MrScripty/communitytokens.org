@@ -141,7 +141,8 @@ func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
 			"usage":    map[string]any{"requests_served": 10 + i, "tokens_served": 123456 - 9000*i},
 			"hardware": map[string]any{"chip": "Apple M2", "memory_gb": 16, "gpu_cores": 10, "os": "macOS 15.7.4"},
 			"engine":   map[string]any{"name": "Ollama", "version": "0.40.21"},
-			"models":   []any{map[string]any{"name": "qwen2.5:0.5b", "parameters": "494.03M", "quantization": "Q4_K_M", "context_length": 32768}},
+			"models": []any{map[string]any{"name": "qwen2.5:0.5b", "parameters": "494.03M", "quantization": "Q4_K_M", "context_length": 32768,
+				"context_label": "served"}},
 		})
 	}
 	return out
@@ -204,6 +205,9 @@ func TestNetworkLabels(t *testing.T) {
 					time.Sleep(300 * time.Millisecond) // the lists fit their windows on the next frame
 					checkSqueeze(t, p, n)
 					checkNetwork(t, p, boxes)
+					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "494.03M, Q4_K_M, context 32,768 (served)") {
+						t.Errorf("card %q lacks the served context", txt)
+					}
 					checkPage(t, p)
 					checkFits(t, p)
 					checkTextSizes(t, p)

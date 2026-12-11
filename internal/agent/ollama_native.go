@@ -15,6 +15,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
@@ -24,6 +25,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -33,6 +35,11 @@ import (
 // nativeMaxTokens is the answer length when a request carries no usable max_tokens. The gateway
 // always sets one, at most its cap of 1024; this keeps an unshaped request from running unbounded.
 const nativeMaxTokens = 1024
+
+// nativeDefaultCtx is the context the agent asks Ollama for when the model sets no num_ctx of its
+// own: the one Ollama 0.40.21 served Qwen4 with when nothing asked (/api/ps, 2026-12-11). Asking
+// for it on every call keeps the context the card reports whatever loaded the model first.
+const nativeDefaultCtx = 32768
 
 // nativeRequest is the body of Ollama's POST /api/chat. The agent writes every key itself, so no
 // key a caller sent reaches the engine, in any spelling.
@@ -50,11 +57,12 @@ type nativeMessage struct {
 }
 
 // toNative translates an OpenAI chat completion body, already checked for a shared model named
-// once, into Ollama's native chat with thinking off. It keeps the messages' roles and text (a
-// content array's text parts joined with newlines), max_tokens or max_completion_tokens as
-// options.num_predict (the smaller when both are set), temperature, top_p, seed and stop as
-// options, and stream. Every other field is dropped. The error is a message for a 400.
-func toNative(body map[string]json.RawMessage, model string) (nativeRequest, error) {
+// once, into Ollama's native chat with thinking off and options.num_ctx set to numCtx. It keeps
+// the messages' roles and text (a content array's text parts joined with newlines), max_tokens or
+// max_completion_tokens as options.num_predict (the smaller when both are set), temperature,
+// top_p, seed and stop as options, and stream. Every other field is dropped. The error is a
+// message for a 400.
+func toNative(body map[string]json.RawMessage, model string, numCtx int) (nativeRequest, error) {
 	nr := nativeRequest{Model: model, Messages: []nativeMessage{}, Options: map[string]json.RawMessage{}}
 	var msgs []map[string]json.RawMessage
 	if err := json.Unmarshal(body["messages"], &msgs); err != nil || len(msgs) == 0 {
@@ -81,6 +89,9 @@ func toNative(body map[string]json.RawMessage, model string) (nativeRequest, err
 		n = nativeMaxTokens
 	}
 	nr.Options["num_predict"] = json.RawMessage(fmt.Sprint(n))
+	if numCtx > 0 {
+		nr.Options["num_ctx"] = json.RawMessage(fmt.Sprint(numCtx))
+	}
 	for _, k := range []string{"temperature", "top_p", "seed"} {
 		if v, ok := body[k]; ok && !isNull(v) {
 			nr.Options[k] = v
@@ -148,11 +159,22 @@ type nativeChunk struct {
 		Content  string `json:"content"`
 		Thinking string `json:"thinking"`
 	} `json:"message"`
-	Done            bool            `json:"done"`
-	DoneReason      string          `json:"done_reason"`
-	PromptEvalCount int             `json:"prompt_eval_count"`
-	EvalCount       int             `json:"eval_count"`
+	Done       bool   `json:"done"`
+	DoneReason string `json:"done_reason"`
+	// The token counts, nil when the done line leaves them out: then the answer carries no usage
+	// report and the ledger stores none.
+	PromptEvalCount *int            `json:"prompt_eval_count"`
+	EvalCount       *int            `json:"eval_count"`
 	Error           json.RawMessage `json:"error"`
+}
+
+// usage is the OpenAI usage report from the done line's counts, nil without both.
+func (c *nativeChunk) usage() map[string]int {
+	if c.PromptEvalCount == nil || c.EvalCount == nil {
+		return nil
+	}
+	p, n := *c.PromptEvalCount, *c.EvalCount
+	return map[string]int{"prompt_tokens": p, "completion_tokens": n, "total_tokens": p + n}
 }
 
 // errorText is Ollama's error: a string, or an object with a message.
@@ -273,18 +295,18 @@ func (o *openAIStream) finish(reason string) []byte {
 		"finish_reason": reason}}})
 }
 
-func (o *openAIStream) usage(prompt, completion int) []byte {
-	return o.event(map[string]any{"choices": []any{},
-		"usage": map[string]int{"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}})
+func (o *openAIStream) usage(u map[string]int) []byte {
+	return o.event(map[string]any{"choices": []any{}, "usage": u})
 }
 
-// nativeModels names the shared models the relay serves through /api/chat: on Ollama, those
-// whose card turns thinking off.
-func nativeModels(info proto.EngineInfo, shared []proto.Model) map[string]bool {
-	out := map[string]bool{}
+// nativeModels names the shared models the relay serves through /api/chat, on Ollama those whose
+// card turns thinking off, each with the num_ctx the agent asks for: the model's own (numCtx,
+// from /api/show) or nativeDefaultCtx.
+func nativeModels(info proto.EngineInfo, shared []proto.Model, numCtx map[string]int) map[string]int {
+	out := map[string]int{}
 	for _, m := range shared {
 		if info.Name == "Ollama" && len(m.ThinkOff) > 0 {
-			out[m.Name] = true
+			out[m.Name] = cmp.Or(numCtx[m.Name], nativeDefaultCtx)
 		}
 	}
 	return out
@@ -292,25 +314,38 @@ func nativeModels(info proto.EngineInfo, shared []proto.Model) map[string]bool {
 
 // servesNativeChat asks the engine at base, within wait, whether it serves Ollama's native chat:
 // POST /api/chat with no model. Ollama 0.40.21 answers 400 {"error":"model is required"} and
-// loads nothing; a server without native chat answers 404 in plain text.
-func servesNativeChat(ctx context.Context, client *http.Client, base string, wait time.Duration) bool {
+// loads nothing; a server without native chat answers 404 in plain text. The error says the
+// engine gave no answer: it closed the connection, or said nothing within wait.
+func servesNativeChat(ctx context.Context, client *http.Client, base string, wait time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/chat", strings.NewReader("{}"))
 	if err != nil {
-		return false
+		return false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer resp.Body.Close()
 	var e struct {
 		Error json.RawMessage `json:"error"`
 	}
 	return resp.StatusCode >= 400 && resp.StatusCode < 500 &&
-		json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e) == nil && errorText(e.Error) != ""
+		json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&e) == nil && errorText(e.Error) != "", nil
+}
+
+// noAnswer says in a few words why a check got no answer.
+func noAnswer(err error, wait time.Duration) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "within " + wait.String()
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return "(" + err.Error() + ")"
 }
 
 // serveNative serves a chat completion through Ollama's /api/chat with thinking off. The
@@ -319,7 +354,7 @@ func servesNativeChat(ctx context.Context, client *http.Client, base string, wai
 // engine's work when ctx ends.
 func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, req proto.Frame,
 	body map[string]json.RawMessage, model string) {
-	nr, err := toNative(body, model)
+	nr, err := toNative(body, model, rl.native[model])
 	if err != nil {
 		reply(send, req.ID, http.StatusBadRequest, err.Error())
 		return
@@ -343,7 +378,9 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 	done := func(status int, c *nativeChunk) {
 		tokens := ""
 		if c != nil {
-			tokens = fmt.Sprintf(", %d prompt + %d completion tokens", c.PromptEvalCount, c.EvalCount)
+			if u := c.usage(); u != nil {
+				tokens = fmt.Sprintf(", %d prompt + %d completion tokens", u["prompt_tokens"], u["completion_tokens"])
+			}
 		}
 		rl.say("request %d done: %d%s, %.1f s", n, status, tokens, time.Since(start).Seconds())
 	}
@@ -407,11 +444,13 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 		if c.Message.Thinking != "" {
 			msg["reasoning"] = c.Message.Thinking
 		}
-		b, _ := json.Marshal(map[string]any{"id": out.id, "object": "chat.completion", "created": out.created, "model": model,
+		whole := map[string]any{"id": out.id, "object": "chat.completion", "created": out.created, "model": model,
 			"system_fingerprint": "fp_ollama",
-			"choices":            []any{map[string]any{"index": 0, "message": msg, "finish_reason": finishReason(c.DoneReason)}},
-			"usage": map[string]int{"prompt_tokens": c.PromptEvalCount, "completion_tokens": c.EvalCount,
-				"total_tokens": c.PromptEvalCount + c.EvalCount}})
+			"choices":            []any{map[string]any{"index": 0, "message": msg, "finish_reason": finishReason(c.DoneReason)}}}
+		if u := c.usage(); u != nil {
+			whole["usage"] = u
+		}
+		b, _ := json.Marshal(whole)
 		jsonHead.Status = http.StatusOK
 		if frames(jsonHead, proto.Frame{T: "body", ID: req.ID, Body: b}, proto.Frame{T: "end", ID: req.ID}) {
 			done(http.StatusOK, &c)
@@ -452,8 +491,13 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 				if !out.role && !sendBody(out.delta("", "")) { // an empty answer still names its role
 					return
 				}
-				if sendBody(out.finish(finishReason(c.DoneReason))) && sendBody(out.usage(c.PromptEvalCount, c.EvalCount)) &&
-					sendBody([]byte("data: [DONE]\n\n")) && frames(proto.Frame{T: "end", ID: req.ID}) {
+				if !sendBody(out.finish(finishReason(c.DoneReason))) {
+					return
+				}
+				if u := c.usage(); u != nil && !sendBody(out.usage(u)) {
+					return
+				}
+				if sendBody([]byte("data: [DONE]\n\n")) && frames(proto.Frame{T: "end", ID: req.ID}) {
 					done(http.StatusOK, &c)
 				}
 				return

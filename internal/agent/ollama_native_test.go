@@ -1,11 +1,19 @@
 package agent
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 )
@@ -132,7 +140,7 @@ func TestNativeStreamed(t *testing.T) {
 			map[string]any{"role": "user", "content": "first words"},
 			map[string]any{"role": "assistant", "content": ""},
 			map[string]any{"role": "user", "content": "line one\nline two"}},
-		"options": map[string]any{"num_predict": 64.0, "temperature": 0.2, "top_p": 0.9, "seed": 1.0, "stop": []any{"END"}}}
+		"options": map[string]any{"num_predict": 64.0, "num_ctx": 32768.0, "temperature": 0.2, "top_p": 0.9, "seed": 1.0, "stop": []any{"END"}}}
 	if got := eng.lastBody(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Ollama got %v\nwant %v", got, want)
 	}
@@ -333,7 +341,8 @@ func TestNativeRefusals(t *testing.T) {
 	}
 	// null where a value may be left out is left out; a list of stops goes as it is.
 	c.do(51, "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","temperature":null,"stream":null,"stop":["a","b"],"messages":[{"role":"user","content":"hi"}]}`)
-	if got := eng.lastBody(t); got["stream"] != false || !reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "stop": []any{"a", "b"}}) {
+	if got := eng.lastBody(t); got["stream"] != false ||
+		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "num_ctx": 32768.0, "stop": []any{"a", "b"}}) {
 		t.Fatalf("Ollama got %v", got)
 	}
 }
@@ -400,15 +409,19 @@ func TestAnswerStart(t *testing.T) {
 
 // TestNativeOnlyForOllama: ThinkOff on a card from another engine does not switch to /api/chat.
 func TestNativeOnlyForOllama(t *testing.T) {
-	rl := &relay{native: map[string]bool{}}
 	for _, tc := range []struct {
 		engine string
 		off    string
-		want   bool
-	}{{"Ollama", `{"think":false}`, true}, {"Ollama", ``, false}, {"LM Studio", `{"think":false}`, false}} {
-		rl.native = nativeModels(proto.EngineInfo{Name: tc.engine}, []proto.Model{{Name: "m", ThinkOff: json.RawMessage(tc.off)}})
-		if rl.native["m"] != tc.want {
-			t.Errorf("%s %s: native %v", tc.engine, tc.off, rl.native["m"])
+		numCtx int
+		want   int // 0: not native
+	}{
+		{"Ollama", `{"think":false}`, 0, 32768}, {"Ollama", `{"think":false}`, 8192, 8192},
+		{"Ollama", ``, 8192, 0}, {"LM Studio", `{"think":false}`, 0, 0},
+	} {
+		got := nativeModels(proto.EngineInfo{Name: tc.engine}, []proto.Model{{Name: "m", ThinkOff: json.RawMessage(tc.off)}},
+			map[string]int{"m": tc.numCtx})
+		if n, ok := got["m"]; n != tc.want || ok != (tc.want > 0) {
+			t.Errorf("%s %s num_ctx %d: %v", tc.engine, tc.off, tc.numCtx, got)
 		}
 	}
 }
@@ -441,6 +454,9 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 		t.Fatalf("card models %+v", ms)
 	}
 	waitOut(t, out2, "qwen4:35b-a3b: Ollama at "+eng2.srv.URL+" does not serve its native chat, so thinking stays on")
+	if m := c2.hello.Card.Models[0]; m.ContextLength != 1048576 || m.ContextLabel != "model maximum" {
+		t.Fatalf("a model that falls back keeps its detected context: %+v", m)
+	}
 	before := eng2.hitList()
 	a := c2.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
 	if after := eng2.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
@@ -448,5 +464,195 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 	}
 	if strings.Contains(out2.String(), "thinking off") {
 		t.Fatalf("output:\n%s", out2)
+	}
+}
+
+// TestNativeServedContext: on the native path the agent asks for num_ctx itself (the model's own
+// num_ctx parameter, else 32768) and the card reports that context as served, whatever /api/ps
+// says about what is loaded now.
+func TestNativeServedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		numCtx, psCtx int32
+		want          int
+	}{
+		{"no num_ctx, not loaded", 0, 0, 32768},
+		{"no num_ctx, loaded at another size", 0, 4096, 32768},
+		{"num_ctx set", 8192, 0, 8192},
+		{"num_ctx set, loaded at another size", 8192, 4096, 8192},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			eng.numCtx.Store(tc.numCtx)
+			eng.psCtx.Store(tc.psCtx)
+			env, _ := newTestEnv(t, "")
+			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
+			startRun(t, env)
+			c := gw.next(t)
+			ms := c.hello.Card.Models
+			if len(ms) != 2 || ms[0].ContextLength != tc.want || ms[0].ContextLabel != "served" {
+				t.Fatalf("Qwen4 on the card: %+v", ms)
+			}
+			if ms[1].ContextLength != 4096 || ms[1].ContextLabel != "served" { // qwen2.5: detected from /api/ps
+				t.Fatalf("qwen2.5 on the card: %+v", ms[1])
+			}
+			c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
+			if n := eng.lastBody(t)["options"].(map[string]any)["num_ctx"]; n != float64(tc.want) {
+				t.Fatalf("num_ctx %v, want %d", n, tc.want)
+			}
+		})
+	}
+}
+
+// TestNativeCheckRetries: a start check that gets no answer is asked again once, after a pause;
+// a second failure keeps thinking on and says why, in words that match what happened.
+func TestNativeCheckRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		drops, slow  int32
+		native       bool
+		lines        []string
+		checksWanted int32
+	}{
+		{"dropped once", 1, 0, true, []string{"the native chat check got no answer from Ollama at ", "; asking again in 1s",
+			"qwen4:35b-a3b: thinking off, through Ollama's native chat"}, 2},
+		{"slow twice", 0, 2, false, []string{"the native chat check got no answer from Ollama at ",
+			"qwen4:35b-a3b: Ollama at %s did not answer the native chat check within 200ms, so thinking stays on"}, 2},
+		{"dropped twice", 2, 0, false, []string{
+			"qwen4:35b-a3b: Ollama at %s did not answer the native chat check (", "), so thinking stays on"}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			eng.checkDrops.Store(tc.drops)
+			eng.checkSlow.Store(tc.slow)
+			env, out := newTestEnv(t, "")
+			env.ShowWait = 200 * time.Millisecond
+			var waits []time.Duration
+			var mu sync.Mutex
+			env.Sleep = func(ctx context.Context, d time.Duration) error {
+				mu.Lock()
+				waits = append(waits, d)
+				mu.Unlock()
+				return ctx.Err()
+			}
+			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+			startRun(t, env)
+			c := gw.next(t)
+			for _, l := range tc.lines {
+				if strings.Contains(l, "%s") {
+					l = fmt.Sprintf(l, eng.srv.URL)
+				}
+				waitOut(t, out, l)
+			}
+			if n := eng.checks.Load(); n != tc.checksWanted {
+				t.Fatalf("%d checks", n)
+			}
+			mu.Lock()
+			if len(waits) == 0 || waits[0] != time.Second {
+				t.Errorf("waits %v", waits)
+			}
+			mu.Unlock()
+			m := c.hello.Card.Models[0]
+			if tc.native != (m.ContextLabel == "served") || (!tc.native && m.ContextLength != 1048576) {
+				t.Fatalf("card %+v", m)
+			}
+			before := eng.hitList()
+			c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
+			want := "POST /v1/chat/completions"
+			if tc.native {
+				want = "POST /api/chat"
+			}
+			if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{want}) {
+				t.Fatalf("the engine saw %q", after)
+			}
+		})
+	}
+}
+
+// TestNativeNoCounts: a done line without its token counts gives no usage report, so the gateway
+// stores none, rather than zero.
+func TestNativeNoCounts(t *testing.T) {
+	_, c, out := nativeRun(t)
+	a := c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "nocounts", true))
+	chunks, content, done := streamed(t, a.body())
+	if content != "tok0 tok1 tok2 " || !done || a.last.T != "end" {
+		t.Fatalf("content %q done %v last %+v", content, done, a.last)
+	}
+	for _, ch := range chunks {
+		if ch.Usage != nil || strings.Contains(a.body(), `"usage"`) {
+			t.Fatalf("a usage report the engine never gave: %s", a.body())
+		}
+	}
+	if f := chunks[len(chunks)-1].Choices; len(f) != 1 || f[0].FinishReason == nil || *f[0].FinishReason != "stop" {
+		t.Fatalf("last chunk %s", a.body())
+	}
+	a = c.do(2, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "nocounts", false))
+	var r map[string]json.RawMessage
+	if json.Unmarshal([]byte(a.body()), &r) != nil || r["choices"] == nil {
+		t.Fatalf("%s", a.body())
+	}
+	if _, ok := r["usage"]; ok {
+		t.Fatalf("a usage report the engine never gave: %s", a.body())
+	}
+	waitOut(t, out, "request 2 done: 200, ")
+	if strings.Contains(out.String(), "prompt +") {
+		t.Fatalf("counts printed that the engine never gave:\n%s", out)
+	}
+}
+
+// TestNativeLines: answer lines cut across writes, inside a character too, and a line longer
+// than the 32 KiB read buffer arrive whole; text beyond ASCII passes both ways unchanged.
+func TestNativeLines(t *testing.T) {
+	eng, c, _ := nativeRun(t)
+	const text = "Café 日本語 🌲 <b>&</b>"
+	for i, first := range []string{"unicode", "halves"} {
+		a := c.do(uint64(i+1), "POST", "/v1/chat/completions",
+			`{"model":"qwen4:35b-a3b","stream":true,"messages":[{"role":"user","content":"`+first+`"},{"role":"user","content":"`+text+` \u2028"}]}`)
+		_, content, done := streamed(t, a.body())
+		if content != text || !done {
+			t.Errorf("%s: content %q done %v", first, content, done)
+		}
+		msgs := eng.lastBody(t)["messages"].([]any)
+		if got := msgs[1].(map[string]any)["content"]; got != text+" \u2028" {
+			t.Errorf("%s: the engine got %q", first, got)
+		}
+	}
+	a := c.do(3, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "wide", true))
+	if _, content, done := streamed(t, a.body()); content != strings.Repeat("wide ", 8<<10)+"end" || !done {
+		t.Errorf("wide: %d characters, done %v", len(content), done)
+	}
+}
+
+// TestReadLine: one line at a time, whole however the reads cut it, up to the limit.
+func TestReadLine(t *testing.T) {
+	long := strings.Repeat("x", 40<<10)
+	for _, tc := range []struct {
+		name  string
+		r     io.Reader
+		limit int
+		want  []string
+		err   error
+	}{
+		{"one byte per read", iotest.OneByteReader(strings.NewReader("ab\r\ncd\nef")), 100, []string{"ab", "cd", "ef"}, io.EOF},
+		{"half per read", iotest.HalfReader(strings.NewReader("Café 日本語\n🌲\n")), 100, []string{"Café 日本語", "🌲"}, io.EOF},
+		{"longer than the buffer", strings.NewReader(long + "\nnext\n"), 64 << 10, []string{long, "next"}, io.EOF},
+		{"over the limit", strings.NewReader(long + "\n"), 32 << 10, nil, errLineTooLong},
+	} {
+		rd := bufio.NewReaderSize(tc.r, chunkSize)
+		var got []string
+		var err error
+		for {
+			var line []byte
+			line, err = readLine(rd, tc.limit)
+			if len(line) > 0 {
+				got = append(got, string(line))
+			}
+			if err != nil {
+				break
+			}
+		}
+		if !slices.Equal(got, tc.want) || !errors.Is(err, tc.err) {
+			t.Errorf("%s: %d lines of %d bytes in all, err %v; want %d lines", tc.name, len(got), len(strings.Join(got, "")), err, len(tc.want))
+		}
 	}
 }
