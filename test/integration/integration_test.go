@@ -143,6 +143,12 @@ func TestEndToEndStub(t *testing.T) {
 			t.Errorf("the ledger holds %q", secret)
 		}
 	}
+	// Both calls get the same timestamp on the hub's clock, and the store orders rows of one
+	// timestamp by their random ID, so the next call's row is found by ID, not by position.
+	streamed, err := s.st.ListUsage(box)
+	if err != nil || len(streamed) != 1 {
+		t.Fatalf("ledger rows after the streamed call: %+v %v", streamed, err)
+	}
 
 	// Not streamed: one chat.completion body, whose usage the gateway reads for the ledger.
 	st, b := s.boxCall(t, box, http.MethodPost, "/v1/chat/completions", key,
@@ -167,8 +173,9 @@ func TestEndToEndStub(t *testing.T) {
 		t.Errorf("engine got %+v", reqs)
 	}
 	rows, err := s.st.ListUsage(box)
-	if err != nil || len(rows) != 2 || rows[1].Status != 200 || deref(rows[1].PromptTokens) != StubPromptTokens ||
-		deref(rows[1].CompletionTokens) != completion || rows[1].TTFTMS != nil {
+	i := slices.IndexFunc(rows, func(u store.Usage) bool { return u.ID != streamed[0].ID })
+	if err != nil || len(rows) != 2 || i < 0 || rows[i].Status != 200 || deref(rows[i].PromptTokens) != StubPromptTokens ||
+		deref(rows[i].CompletionTokens) != completion || rows[i].TTFTMS != nil {
 		t.Errorf("ledger rows %+v %v", rows, err)
 	}
 
