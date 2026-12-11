@@ -335,10 +335,13 @@ func apiError(status int, body []byte) error {
 	return fmt.Errorf("the gateway answered %d", status)
 }
 
-// thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, so the
-// gateway turns thinking off on calls that do not ask for it (Qwen4 answers in about a second
-// without it and in 17 s with it). Otherwise nil. read is false when Ollama's /api/show failed or
-// took longer than wait: then nobody knows whether the model thinks, and the caller says so.
+// thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, which the
+// gateway merges into calls that set neither think nor reasoning_effort. Otherwise nil. Ollama
+// 0.40.21's /v1/chat/completions ignores think: probed on 2026-12-11, Qwen4 still reasons, in the
+// reply's reasoning field, as with no field at all. reasoning_effort "none" does turn thinking off
+// there, but Qwen4 then writes its reasoning into the answer. read is false when Ollama's
+// /api/show failed or took longer than wait: then nobody knows whether the model thinks, and the
+// caller says so.
 func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
 	wait time.Duration) (off json.RawMessage, read bool) {
 	if info.Name != "Ollama" {

@@ -110,11 +110,17 @@ func (c *Codec) Send(ctx context.Context, f Frame) error {
 
 // Recv reads the next frame. Only one goroutine should call it at a time.
 func (c *Codec) Recv(ctx context.Context) (Frame, error) {
-	var f Frame
 	_, b, err := c.conn.Read(ctx)
 	if err != nil {
-		return f, err
+		return Frame{}, err
 	}
-	err = json.Unmarshal(b, &f)
+	return DecodeFrame(b)
+}
+
+// DecodeFrame decodes one websocket message. The other side may run modified code, so the message
+// is untrusted: a malformed one is an error, and the receiver closes the connection.
+func DecodeFrame(b []byte) (Frame, error) {
+	var f Frame
+	err := json.Unmarshal(b, &f)
 	return f, err
 }

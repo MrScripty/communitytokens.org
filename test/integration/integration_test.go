@@ -1,0 +1,913 @@
+package integration
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/agent"
+	"github.com/past5/communitytokens.org/internal/gateway"
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+const domain = "communitytokens.localhost"
+
+// TestEndToEndStub: a producer enrolls a computer, a consumer gets a key and streams an answer
+// through the box host, the ledger holds the call's counts and the card reads Online. A network
+// that goes silent takes the box offline 45 s later on the hub's clock, not a second sooner;
+// stopping the agent takes it offline at once.
+func TestEndToEndStub(t *testing.T) {
+	const box, model = "studio", "qwen4:35b-a3b"
+	clock := newFakeClock()
+	s := startSite(t, clock.Now, clock.After)
+	eng := NewStubEngine(engineFixture(t, "ollama-tags.json"), map[string][]byte{
+		"qwen4:35b-a3b": engineFixture(t, "ollama-show-qwen4-35b-a3b.json"),
+		"qwen2.5:0.5b":  engineFixture(t, "ollama-show-qwen2.5-0.5b.json"),
+	})
+	t.Cleanup(eng.Close)
+	eng.Reasoning = []string{"A short ", "poem."}
+	link := newLink(t, s.addr)
+
+	out := &lockedBuffer{}
+	env := agent.Env{
+		ConfigPath: filepath.Join(t.TempDir(), "config.json"),
+		Out:        out,
+		EngineURL:  eng.URL,
+		Hardware: func(context.Context) (proto.Hardware, error) {
+			return proto.Hardware{Chip: "Apple M4 Pro", MemoryGB: 48, GPU: "Apple M4 Pro", GPUCores: 20, OS: "macOS 15.7.4", Arch: "arm64"}, nil
+		},
+		Hostname:  func() string { return "studio-mbp" },
+		PollEvery: 100 * time.Millisecond,
+		PingEvery: time.Hour, // the agent stays quiet, so only the hub's clock decides when the box goes offline
+		Silence:   time.Hour,
+	}
+	ownerKey := enroll(t, s, link.url(), box, model, env, out)
+	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(ownerKey) {
+		t.Fatalf("owner key %q", ownerKey)
+	}
+	stopAgent := runAgent(t, env)
+	waitFor(t, "the box online", 10*time.Second, func() bool { return s.hub.Online(box) })
+
+	c := s.card(t, box)
+	if c.Status != "online" || c.DisplayName != "Integration "+box || c.Location != "Vancouver" ||
+		c.Hardware.Chip != "Apple M4 Pro" || c.Hardware.MemoryGB != 48 || c.Engine.Name != "Ollama" || c.Engine.Version != "0.40.21" {
+		t.Errorf("card %+v", c)
+	}
+	// What Ollama 0.40.21 reports for Qwen4's MLX build, from the captured /api/tags and /api/show.
+	if len(c.Models) != 1 || c.Models[0] != (cardModel{Name: model, Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 1048576}) {
+		t.Errorf("card models %+v", c.Models)
+	}
+
+	key := s.issueKey(t)
+	var models struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if st, body := s.boxCall(t, box, http.MethodGet, "/v1/models", key, nil); st != 200 || json.Unmarshal(body, &models) != nil ||
+		len(models.Data) != 1 || models.Data[0].ID != model {
+		t.Errorf("/v1/models: %d %s", st, body)
+	}
+	for body, want := range map[string]string{
+		`{"model":"qwen2.5:0.5b","messages":[]}`:                                    "model not shared: qwen2.5:0.5b",
+		"{\"model\":\"qwen4:35b-a3b\",\"max_tokens\":3,\"max_to\u212aens\":100000}": "key \"max_to\u212aens\" must be spelled \"max_tokens\"",
+	} {
+		st, b := s.boxCall(t, box, http.MethodPost, "/v1/chat/completions", key, []byte(body))
+		var e struct {
+			Error struct{ Message string } `json:"error"`
+		}
+		if json.Unmarshal(b, &e); st != 400 || e.Error.Message != want {
+			t.Errorf("%s: %d %s, want 400 %q", body, st, b, want)
+		}
+	}
+	if n := len(eng.Requests()); n != 0 {
+		t.Fatalf("refused calls reached the engine: %d", n)
+	}
+
+	res := streamChat(t, s, box, key, map[string]any{"model": model, "stream": true,
+		"messages": []map[string]string{{"role": "user", "content": "Write a two-line poem about sharing a laptop."}}})
+	if res.content != strings.Join(StubAnswer, "") || res.reasoning != "A short poem." || !res.done || res.finish != "stop" {
+		t.Errorf("answer %q, reasoning %q, done %v, finish %q", res.content, res.reasoning, res.done, res.finish)
+	}
+	completion := len(eng.Reasoning) + len(StubAnswer)
+	if res.usage == nil || res.usage.PromptTokens != StubPromptTokens || res.usage.CompletionTokens != completion {
+		t.Errorf("usage %+v", res.usage)
+	}
+
+	// The engine got the shaped request: the cap, the usage report, thinking off for a model whose
+	// /api/show lists thinking, and never the consumer's key.
+	reqs := eng.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("engine got %d requests", len(reqs))
+	}
+	var shaped map[string]any
+	json.Unmarshal(reqs[0].Body, &shaped)
+	if shaped["model"] != model || shaped["max_tokens"] != 1024.0 || shaped["think"] != false || !includesUsage(shaped) {
+		t.Errorf("engine got %s", reqs[0].Body)
+	}
+	if a := reqs[0].Header.Get("Authorization"); a != "" || strings.Contains(string(reqs[0].Body), key) {
+		t.Errorf("the consumer's key reached the engine: %q", a)
+	}
+
+	row := s.ledgerRow(t, box)
+	if row.Model != model || row.Key != key[4:10] || row.Status != 200 || deref(row.PromptTokens) != StubPromptTokens ||
+		deref(row.CompletionTokens) != completion || row.TTFTMS == nil {
+		t.Errorf("ledger row %+v", row)
+	}
+	for _, secret := range []string{key, ownerKey, "A short", "neighbour"} {
+		if strings.Contains(s.ledgerJSON(t), secret) {
+			t.Errorf("the ledger holds %q", secret)
+		}
+	}
+	if !s.hub.Online(box) || s.card(t, box).Status != "online" {
+		t.Fatal("box not online after the call")
+	}
+
+	// The network goes silent: the agent sends nothing and closes nothing. The hub pings every
+	// 15 s on its clock and gives up 45 s after it last heard from the agent.
+	link.freeze()
+	time.Sleep(200 * time.Millisecond) // frames already past the link land first
+	silent := clock.Now()
+	for _, step := range []time.Duration{15 * time.Second, 15 * time.Second, 14 * time.Second} {
+		clock.advanceWhenWaiting(t, step)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !s.hub.Online(box) || s.card(t, box).Status != "online" {
+		t.Fatalf("offline after %v of silence", clock.Now().Sub(silent))
+	}
+	clock.advanceWhenWaiting(t, time.Second)
+	waitFor(t, "the box offline", 5*time.Second, func() bool { return !s.hub.Online(box) })
+	if c := s.card(t, box); c.Status != "offline" {
+		t.Errorf("card status %q after %v of silence", c.Status, clock.Now().Sub(silent))
+	}
+	t.Logf("offline after %v of silence on the hub's clock", clock.Now().Sub(silent))
+
+	// The network comes back: the agent finds its connection gone and connects again.
+	link.thaw()
+	waitFor(t, "the box online again", 10*time.Second, func() bool { return s.hub.Online(box) })
+
+	// The producer stops the agent: offline at once, with no time passing on the hub's clock.
+	stopped := clock.Now()
+	if err := stopAgent(); err != nil {
+		t.Errorf("run: %v", err)
+	}
+	waitFor(t, "the box offline after stop", 5*time.Second, func() bool { return !s.hub.Online(box) })
+	if c := s.card(t, box); c.Status != "offline" || clock.Now() != stopped {
+		t.Errorf("card %q, hub clock moved %v", c.Status, clock.Now().Sub(stopped))
+	}
+	if st, _ := s.boxCall(t, box, http.MethodPost, "/v1/chat/completions", key, []byte(`{"model":"`+model+`"}`)); st != 503 {
+		t.Errorf("a call to the stopped box: %d, want 503", st)
+	}
+	conns, err := s.st.ListConnections(box)
+	if err != nil || len(conns) != 2 || conns[0].DisconnectedAt == nil || conns[1].DisconnectedAt == nil ||
+		!conns[0].DisconnectedAt.Equal(silent.Add(45*time.Second)) {
+		t.Errorf("connections %+v %v", conns, err)
+	}
+	for _, line := range []string{"connected: " + box + " is online", "request 1: " + model, "stopped: " + box + " is offline"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("agent output lacks %q:\n%s", line, out)
+		}
+	}
+	if strings.Contains(out.String(), "neighbour") || strings.Contains(out.String(), "poem") {
+		t.Errorf("agent output holds prompt or answer text:\n%s", out)
+	}
+}
+
+// TestEndToEndOllama runs the same path against the laptop's Ollama, once per model. A relay in
+// front of Ollama records what the engine received. Only with CT_REAL_ENGINE=1:
+//
+//	CT_REAL_ENGINE=1 go test ./test/integration/ -run Ollama -v
+func TestEndToEndOllama(t *testing.T) {
+	if os.Getenv("CT_REAL_ENGINE") != "1" {
+		t.Skip("set CT_REAL_ENGINE=1 to run against Ollama at 127.0.0.1:11434")
+	}
+	for _, c := range []struct {
+		model, box string
+		maxTokens  int
+	}{
+		{"qwen2.5:0.5b", "laptop-small", 16},
+		{"qwen4:35b-a3b", "laptop-qwen4", 256}, // Qwen4 reasons first on /v1 whatever the request asks, within max_tokens
+	} {
+		t.Run(c.model, func(t *testing.T) { ollamaRun(t, c.model, c.box, c.maxTokens) })
+	}
+}
+
+const ollamaURL = "http://127.0.0.1:11434"
+
+func ollamaRun(t *testing.T, model, box string, maxTokens int) {
+	show := ollamaShow(t, model)
+	rec := newRecorder(t, ollamaURL)
+	s := startSite(t, time.Now, time.After)
+	out := &lockedBuffer{}
+	env := agent.Env{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Out: out, EngineURL: rec.url, PollEvery: 200 * time.Millisecond}
+	enroll(t, s, s.url, box, model, env, out)
+	stopAgent := runAgent(t, env)
+	waitFor(t, "the box online", 30*time.Second, func() bool { return s.hub.Online(box) })
+
+	c := s.card(t, box)
+	if len(c.Models) != 1 {
+		t.Fatalf("card models %+v", c.Models)
+	}
+	cm := c.Models[0]
+	t.Logf("card: %s, %s %s, %s, %d GB, %d GPU cores; model %s (%s, %s, context %d)", c.Status, c.Engine.Name, c.Engine.Version,
+		c.Hardware.Chip, c.Hardware.MemoryGB, c.Hardware.GPUCores, cm.Name, cm.Parameters, cm.Quantization, cm.ContextLength)
+	if c.Status != "online" || c.Engine.Name != "Ollama" || c.Engine.Version == "" || cm.Name != model ||
+		cm.Parameters != show.parameters || cm.Quantization != show.quantization || cm.ContextLength != show.contextLength {
+		t.Errorf("card %+v, Ollama's /api/show says %+v", c, show)
+	}
+
+	key := s.issueKey(t)
+	res := streamChat(t, s, box, key, map[string]any{"model": model, "stream": true, "max_tokens": maxTokens,
+		"temperature": 0, "seed": 1,
+		"messages": []map[string]string{{"role": "user", "content": "What is the capital of France? Answer with one word."}}})
+	t.Logf("answer %q (finish %s), %d characters of reasoning", res.content, res.finish, len(res.reasoning))
+	if !strings.Contains(strings.ToLower(res.content), "paris") || !res.done {
+		t.Errorf("answer %q, reasoning %q, finish %q, done %v", res.content, res.reasoning, res.finish, res.done)
+	}
+	if res.usage == nil || res.usage.CompletionTokens < 1 || res.usage.CompletionTokens > maxTokens {
+		t.Fatalf("usage %+v", res.usage)
+	}
+	gen := res.total - res.firstToken
+	t.Logf("timings: first token %.2f s, first answer token %.2f s, all %.2f s; %d prompt + %d completion tokens; "+
+		"%.1f completion tokens/s after the first token; Ollama's own figure %.1f tokens/s",
+		res.firstToken.Seconds(), res.firstContent.Seconds(), res.total.Seconds(), res.usage.PromptTokens,
+		res.usage.CompletionTokens, float64(res.usage.CompletionTokens-1)/gen.Seconds(), res.predictedPerSecond)
+
+	bodies := rec.chats()
+	if len(bodies) != 1 {
+		t.Fatalf("Ollama got %d chat requests", len(bodies))
+	}
+	var shaped map[string]any
+	json.Unmarshal(bodies[0].Body, &shaped)
+	_, think := shaped["think"]
+	thinks := false
+	for _, capability := range show.capabilities {
+		thinks = thinks || capability == "thinking"
+	}
+	if shaped["max_tokens"] != float64(maxTokens) || !includesUsage(shaped) ||
+		think != thinks || (thinks && shaped["think"] != false) || bodies[0].Header.Get("Authorization") != "" {
+		t.Errorf("Ollama got %s (Authorization %q)", bodies[0].Body, bodies[0].Header.Get("Authorization"))
+	}
+	t.Logf("Ollama received: %s", bodies[0].Body)
+
+	row := s.ledgerRow(t, box)
+	if row.Status != 200 || deref(row.PromptTokens) != res.usage.PromptTokens || deref(row.CompletionTokens) != res.usage.CompletionTokens ||
+		row.TTFTMS == nil {
+		t.Errorf("ledger row %+v", row)
+	}
+	t.Logf("ledger: first token %d ms, %d ms in all, from arrival at the gateway", deref(row.TTFTMS), row.DurationMS)
+
+	if err := stopAgent(); err != nil {
+		t.Errorf("run: %v", err)
+	}
+	waitFor(t, "the box offline after stop", 5*time.Second, func() bool { return !s.hub.Online(box) })
+	t.Logf("agent output:\n%s", out)
+}
+
+// site is a gateway on a temporary database and a free port, as
+// `ct-gateway serve --domain communitytokens.localhost --origin http://communitytokens.localhost:<port>` runs.
+type site struct {
+	url  string // http://127.0.0.1:<port>: the agent and the API calls use it
+	addr string // 127.0.0.1:<port>
+	port string
+	st   *store.Store
+	hub  *gateway.Hub
+}
+
+func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-chan time.Time) *site {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := gateway.NewHub(st, now)
+	hub.After = after
+	proxy := gateway.NewProxy(hub)
+	proxy.Domain = domain
+	gw := gateway.NewGateway(hub, proxy)
+	srv := httptest.NewUnstartedServer(gw)
+	port := strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port)
+	if err := gw.SetOrigin("http://" + domain + ":" + port); err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	t.Cleanup(func() {
+		hub.Close()
+		srv.CloseClientConnections()
+		srv.Close()
+		st.Close()
+	})
+	return &site{url: srv.URL, addr: srv.Listener.Addr().String(), port: port, st: st, hub: hub}
+}
+
+// api calls the site's API and decodes a 200 answer into out.
+func (s *site) api(t *testing.T, method, path string, body any, hdr map[string]string, out any) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, s.url+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, b)
+	}
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, path, err, b)
+		}
+	}
+}
+
+// boxRequest is a request to <box>.<domain>:<port>, as a browser or an OpenAI client sends it.
+func (s *site) boxRequest(ctx context.Context, box, method, path, key string, body []byte) *http.Request {
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, _ := http.NewRequestWithContext(ctx, method, s.url+path, rd)
+	req.Host = box + "." + domain + ":" + s.port
+	req.Header.Set("Authorization", "Bearer "+key)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req
+}
+
+func (s *site) boxCall(t *testing.T, box, method, path, key string, body []byte) (int, []byte) {
+	t.Helper()
+	resp, err := http.DefaultClient.Do(s.boxRequest(context.Background(), box, method, path, key, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+func (s *site) issueKey(t *testing.T) string {
+	t.Helper()
+	var k struct {
+		Key string `json:"key"`
+	}
+	s.api(t, http.MethodPost, "/api/keys", map[string]any{"accept": true, "label": "integration"}, nil, &k)
+	return k.Key
+}
+
+type cardModel struct {
+	Name          string `json:"name"`
+	Parameters    string `json:"parameters"`
+	Quantization  string `json:"quantization"`
+	ContextLength int    `json:"context_length"`
+}
+
+type cardView struct {
+	Status      string `json:"status"`
+	DisplayName string `json:"display_name"`
+	Location    string `json:"location"`
+	Hardware    struct {
+		Chip     string `json:"chip"`
+		MemoryGB int    `json:"memory_gb"`
+		GPUCores int    `json:"gpu_cores"`
+	} `json:"hardware"`
+	Engine struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"engine"`
+	Models []cardModel `json:"models"`
+}
+
+func (s *site) card(t *testing.T, box string) cardView {
+	t.Helper()
+	var c cardView
+	s.api(t, http.MethodGet, "/api/boxes/"+box, nil, nil, &c)
+	return c
+}
+
+type ledgerRow struct {
+	Box              string `json:"box"`
+	Model            string `json:"model"`
+	Key              string `json:"key"`
+	PromptTokens     *int   `json:"prompt_tokens"`
+	CompletionTokens *int   `json:"completion_tokens"`
+	TTFTMS           *int   `json:"ttft_ms_including_queue"`
+	DurationMS       int    `json:"duration_ms"`
+	Status           int    `json:"status"`
+}
+
+func (s *site) ledgerJSON(t *testing.T) string {
+	t.Helper()
+	var raw json.RawMessage
+	s.api(t, http.MethodGet, "/api/ledger", nil, nil, &raw)
+	return string(raw)
+}
+
+// ledgerRow returns box's one ledger row.
+func (s *site) ledgerRow(t *testing.T, box string) ledgerRow {
+	t.Helper()
+	var led struct {
+		Rows []ledgerRow `json:"rows"`
+	}
+	var rows []ledgerRow
+	waitFor(t, "the ledger row", 5*time.Second, func() bool { // written once the relay ends
+		s.api(t, http.MethodGet, "/api/ledger", nil, nil, &led)
+		rows = rows[:0]
+		for _, r := range led.Rows {
+			if r.Box == box {
+				rows = append(rows, r)
+			}
+		}
+		return len(rows) > 0
+	})
+	if len(rows) != 1 {
+		t.Fatalf("ledger rows for %s: %+v", box, rows)
+	}
+	return rows[0]
+}
+
+// includesUsage reports whether a shaped request asks the engine for its usage report.
+func includesUsage(shaped map[string]any) bool {
+	so, _ := shaped["stream_options"].(map[string]any)
+	return so["include_usage"] == true
+}
+
+func deref(p *int) int {
+	if p == nil {
+		return -1
+	}
+	return *p
+}
+
+var confirmRE = regexp.MustCompile(`Confirmation code: ([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3})`)
+
+// enroll walks enrollment as the page and the agent do: an invite, start, the agent's enroll with
+// the code, the confirmation code it prints typed at Confirm. It returns the owner key.
+func enroll(t *testing.T, s *site, server, box, model string, env agent.Env, out *lockedBuffer) string {
+	t.Helper()
+	var inv bytes.Buffer
+	if err := gateway.Admin(s.st, []string{"invite", "integration test"}, &inv); err != nil {
+		t.Fatal(err)
+	}
+	var start struct {
+		Code          string `json:"code"`
+		BrowserSecret string `json:"browser_secret"`
+	}
+	s.api(t, http.MethodPost, "/api/enroll/start", map[string]string{"invite": strings.TrimSpace(inv.String()), "box": box,
+		"display_name": "Integration " + box, "location": "Vancouver"}, nil, &start)
+	done := make(chan error, 1)
+	go func() { done <- agent.Enroll(context.Background(), env, start.Code, server, model) }()
+	var code string
+	waitFor(t, "the confirmation code", 15*time.Second, func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("enroll ended before Confirm: %v\n%s", err, out)
+		default:
+		}
+		if m := confirmRE.FindStringSubmatch(out.String()); m != nil {
+			code = m[1]
+		}
+		return code != ""
+	})
+	var conf struct {
+		OwnerKey string `json:"owner_key"`
+	}
+	s.api(t, http.MethodPost, "/api/enroll/confirm", map[string]string{"code": start.Code, "confirm_code": code},
+		map[string]string{"X-Browser-Secret": start.BrowserSecret}, &conf)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("enroll: %v\n%s", err, out)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatalf("enroll did not end after Confirm:\n%s", out)
+	}
+	return conf.OwnerKey
+}
+
+// runAgent starts ct-agent run; the returned stop ends it, as Ctrl-C does, and returns its error.
+func runAgent(t *testing.T, env agent.Env) (stop func() error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- agent.Run(ctx, env) }()
+	var once sync.Once
+	var err error
+	stop = func() error {
+		once.Do(func() {
+			cancel()
+			select {
+			case err = <-done:
+			case <-time.After(15 * time.Second):
+				err = fmt.Errorf("run did not stop within 15 s")
+			}
+		})
+		return err
+	}
+	t.Cleanup(func() { stop() })
+	return stop
+}
+
+type chatResult struct {
+	content, reasoning, finish string
+	done                       bool
+	usage                      *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+	}
+	predictedPerSecond              float64 // Ollama's own timings, when it sends them
+	firstToken, firstContent, total time.Duration
+}
+
+// streamChat sends a streamed chat completion to box's host and reads the answer as an OpenAI
+// client does.
+func streamChat(t *testing.T, s *site, box, key string, body map[string]any) chatResult {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	start := time.Now()
+	resp, err := http.DefaultClient.Do(s.boxRequest(context.Background(), box, http.MethodPost, "/v1/chat/completions", key, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		msg, _ := io.ReadAll(resp.Body)
+		t.Fatalf("chat: %d %s %s", resp.StatusCode, resp.Header.Get("Content-Type"), msg)
+	}
+	var res chatResult
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		if data == "[DONE]" {
+			res.done = true
+			continue
+		}
+		var c struct {
+			Choices []struct {
+				Delta struct {
+					Content          string `json:"content"`
+					Reasoning        string `json:"reasoning"`
+					ReasoningContent string `json:"reasoning_content"`
+				} `json:"delta"`
+				FinishReason *string `json:"finish_reason"`
+			} `json:"choices"`
+			Usage   json.RawMessage `json:"usage"`
+			Timings *struct {
+				PredictedPerSecond float64 `json:"predicted_per_second"`
+			} `json:"timings"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(data), &c); err != nil {
+			t.Fatalf("chunk %q: %v", data, err)
+		}
+		if c.Error != nil {
+			t.Fatalf("stream error: %s", c.Error.Message)
+		}
+		for _, ch := range c.Choices {
+			r := ch.Delta.Reasoning + ch.Delta.ReasoningContent
+			if (ch.Delta.Content != "" || r != "") && res.firstToken == 0 {
+				res.firstToken = time.Since(start)
+			}
+			if ch.Delta.Content != "" && res.firstContent == 0 {
+				res.firstContent = time.Since(start)
+			}
+			res.content += ch.Delta.Content
+			res.reasoning += r
+			if ch.FinishReason != nil {
+				res.finish = *ch.FinishReason
+			}
+		}
+		if len(c.Usage) > 0 && string(c.Usage) != "null" {
+			json.Unmarshal(c.Usage, &res.usage)
+		}
+		if c.Timings != nil {
+			res.predictedPerSecond = c.Timings.PredictedPerSecond
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	res.total = time.Since(start)
+	return res
+}
+
+// fakeClock is the hub's clock in TestEndToEndStub: its timestamps and the heartbeat move only
+// when the test advances it.
+type fakeClock struct {
+	mu     sync.Mutex
+	t      time.Time
+	timers []fakeTimer
+}
+
+type fakeTimer struct {
+	at time.Time
+	ch chan time.Time
+}
+
+func newFakeClock() *fakeClock { return &fakeClock{t: time.Date(2026, 12, 16, 19, 0, 0, 0, time.UTC)} }
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) After(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	if d <= 0 {
+		ch <- c.t
+		return ch
+	}
+	c.timers = append(c.timers, fakeTimer{c.t.Add(d), ch})
+	return ch
+}
+
+// advanceWhenWaiting moves the clock by d once the heartbeat waits on it, firing timers now due.
+func (c *fakeClock) advanceWhenWaiting(t *testing.T, d time.Duration) {
+	t.Helper()
+	waitFor(t, "the heartbeat's timer", 5*time.Second, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.timers) > 0
+	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+	keep := c.timers[:0]
+	for _, tm := range c.timers {
+		if tm.at.After(c.t) {
+			keep = append(keep, tm)
+		} else {
+			tm.ch <- c.t
+		}
+	}
+	c.timers = keep
+}
+
+// link relays TCP from the agent to the gateway. Frozen, nothing passes either way, a closed
+// connection included, as when a network drops without a word.
+type link struct {
+	ln     net.Listener
+	target string
+	mu     sync.Mutex
+	open   chan struct{} // closed while traffic passes
+	conns  []net.Conn
+}
+
+func newLink(t *testing.T, target string) *link {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &link{ln: ln, target: target, open: make(chan struct{})}
+	close(l.open)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go l.pipe(c)
+		}
+	}()
+	t.Cleanup(func() {
+		l.thaw()
+		ln.Close()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, c := range l.conns {
+			c.Close()
+		}
+	})
+	return l
+}
+
+func (l *link) url() string { return "http://" + l.ln.Addr().String() }
+
+func (l *link) pipe(a net.Conn) {
+	b, err := net.Dial("tcp", l.target)
+	if err != nil {
+		a.Close()
+		return
+	}
+	l.mu.Lock()
+	l.conns = append(l.conns, a, b)
+	l.mu.Unlock()
+	go l.copy(b, a)
+	l.copy(a, b)
+}
+
+func (l *link) copy(dst, src net.Conn) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		l.mu.Lock()
+		open := l.open
+		l.mu.Unlock()
+		<-open
+		if n > 0 {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				break
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	dst.Close()
+	src.Close()
+}
+
+func (l *link) freeze() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	select {
+	case <-l.open:
+		l.open = make(chan struct{})
+	default:
+	}
+}
+
+func (l *link) thaw() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	select {
+	case <-l.open:
+	default:
+		close(l.open)
+	}
+}
+
+// recorder relays the agent's engine calls to Ollama and keeps each chat completion as Ollama
+// received it.
+type recorder struct {
+	url string
+	mu  sync.Mutex
+	got []StubRequest
+}
+
+func newRecorder(t *testing.T, target string) *recorder {
+	t.Helper()
+	u, _ := url.Parse(target)
+	rp := httputil.NewSingleHostReverseProxy(u)
+	rp.FlushInterval = -1
+	r := &recorder{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost && req.URL.Path == "/v1/chat/completions" {
+			b, _ := io.ReadAll(req.Body)
+			req.Body = io.NopCloser(bytes.NewReader(b))
+			r.mu.Lock()
+			r.got = append(r.got, StubRequest{Header: req.Header.Clone(), Body: b})
+			r.mu.Unlock()
+		}
+		rp.ServeHTTP(w, req)
+	}))
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+	})
+	r.url = srv.URL
+	return r
+}
+
+func (r *recorder) chats() []StubRequest {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]StubRequest(nil), r.got...)
+}
+
+type showFacts struct {
+	parameters, quantization string
+	contextLength            int
+	capabilities             []string
+}
+
+// ollamaShow reads what Ollama says about model, straight from Ollama, for the card to match.
+func ollamaShow(t *testing.T, model string) showFacts {
+	t.Helper()
+	var tags struct {
+		Models []struct {
+			Name    string `json:"name"`
+			Details struct {
+				ParameterSize     string `json:"parameter_size"`
+				QuantizationLevel string `json:"quantization_level"`
+			} `json:"details"`
+		} `json:"models"`
+	}
+	resp, err := http.Get(ollamaURL + "/api/tags")
+	if err != nil {
+		t.Fatalf("Ollama: %v", err)
+	}
+	json.NewDecoder(resp.Body).Decode(&tags)
+	resp.Body.Close()
+	var f showFacts
+	found := false
+	for _, m := range tags.Models {
+		if m.Name == model {
+			found, f.parameters, f.quantization = true, m.Details.ParameterSize, m.Details.QuantizationLevel
+		}
+	}
+	if !found {
+		t.Fatalf("Ollama lacks %s: ollama pull %s", model, model)
+	}
+	b, _ := json.Marshal(map[string]string{"model": model})
+	resp, err = http.Post(ollamaURL+"/api/show", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var show struct {
+		Details struct {
+			ParameterSize     string `json:"parameter_size"`
+			QuantizationLevel string `json:"quantization_level"`
+		} `json:"details"`
+		ModelInfo    map[string]any `json:"model_info"`
+		Capabilities []string       `json:"capabilities"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&show); err != nil {
+		t.Fatal(err)
+	}
+	if f.parameters == "" {
+		f.parameters = show.Details.ParameterSize
+	}
+	if f.quantization == "" {
+		f.quantization = show.Details.QuantizationLevel
+	}
+	arch, _ := show.ModelInfo["general.architecture"].(string)
+	n, _ := show.ModelInfo[arch+".context_length"].(float64)
+	f.contextLength, f.capabilities = int(n), show.Capabilities
+	return f
+}
+
+func engineFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "internal", "engine", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func waitFor(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(d); !cond(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %v waiting for %s", d, what)
+		}
+	}
+}
+
+// lockedBuffer collects the agent's output, which its goroutines write.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
