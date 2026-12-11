@@ -6,9 +6,11 @@
 // docs/demo/diagram.py at print size. The markdown is read as written: "# " is the title, the first
 // paragraph the lede, "## " a section, "- " a bullet, "|" rows a table; **bold** and `code` inline.
 //
-// Run from the repo root with the docx package (v9) on NODE_PATH:
+// Built with docx 9.16.2 (npm), the version docs/demo/package.json pins, on Node 22. Install it
+// outside the repo and run from the repo root with it on NODE_PATH:
 //   python3 docs/demo/diagram.py
-//   NODE_PATH=/path/to/node_modules node docs/demo/build_explainer.js
+//   npm install --prefix "$TMPDIR/ct-docx" docx@9.16.2
+//   NODE_PATH="$TMPDIR/ct-docx/node_modules" node docs/demo/build_explainer.js
 // Check the page count with LibreOffice:
 //   soffice --headless --convert-to pdf --outdir /tmp docs/demo/explainer.docx
 

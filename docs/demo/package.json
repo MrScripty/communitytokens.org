@@ -1,0 +1,8 @@
+{
+  "name": "communitytokens-demo-explainer",
+  "private": true,
+  "description": "Builds docs/demo/explainer.docx with build_explainer.js; install outside the repo, see that file",
+  "dependencies": {
+    "docx": "9.16.2"
+  }
+}

@@ -3,7 +3,8 @@ chart in docs/demo/explainer.md, for the one-page DOCX.
 
 The figure is drawn at its print size (7.2 x 2.49 inches at 300 dpi) so the labels print at 7 to 8.5
 points. DejaVu Sans ships with matplotlib, and the PNG carries no timestamp or version, so the same
-matplotlib draws the same bytes:
+matplotlib draws the same bytes. The committed PNG was drawn with matplotlib 3.10.3 on Python
+3.13.3; another matplotlib version can differ in its bytes:
 
     python3 docs/demo/diagram.py
 """
@@ -61,7 +62,7 @@ ax.text(9.335, 3.5, "Producer's computer: opens no port", ha="center", va="cente
         fontsize=7.0, style="italic")
 
 box(0.98, 2.55, 1.9, 1.15, "Consumer", ["phone, laptop", "or code,", "with a key"])
-box(4.5, 2.55, 3.0, 1.45, "Gateway", ["one server in Canada,", "answers box.communitytokens.org,",
+box(4.5, 2.55, 3.0, 1.45, "Gateway", ["one server in Canada,", "answers every box's name,",
                                     "checks the key and limits,", "relays the call"])
 box(9.335, 2.55, 2.6, 0.85, "ct-agent", ["holds the box token,", "relays to the engine"])
 box(9.335, 0.6, 2.6, 0.85, "Ollama or LM Studio", ["serves the shared model"])

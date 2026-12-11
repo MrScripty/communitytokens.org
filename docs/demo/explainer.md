@@ -5,7 +5,7 @@ Community Tokens shares the computers people already have. A producer connects a
 ```mermaid
 flowchart LR
   consumer["Consumer<br/>phone, laptop or code, with a key"]
-  gateway["Gateway<br/>one server in Canada, answers box.communitytokens.org,<br/>checks the key and limits, relays the call"]
+  gateway["Gateway<br/>one server in Canada, answers every box's name,<br/>checks the key and limits, relays the call"]
   ledger["Ledger<br/>one row of counts per call, no prompt or answer text"]
   dashboard["Dashboard<br/>cards, ledger, live console"]
   subgraph producer["Producer's computer: opens no port"]
