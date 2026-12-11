@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,12 +80,17 @@ func do(ctx context.Context, method, url string, body io.Reader, out any) error 
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// detectOllama reads the version, the model list and each model's /api/show. A field neither
+// /api/tags nor /api/show gives stays empty: the card shows only what the engine says.
 func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
 	var ver struct {
 		Version string `json:"version"`
 	}
 	if err := get(ctx, base, "/api/version", &ver); err != nil {
 		return proto.EngineInfo{}, nil, err
+	}
+	if ver.Version == "" { // some other server on Ollama's port
+		return proto.EngineInfo{}, nil, errors.New("no version in the /api/version reply")
 	}
 	var tags struct {
 		Models []struct {
@@ -106,32 +113,93 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 			Quantization:  t.Details.QuantizationLevel,
 			ContextLength: t.Details.ContextLength,
 		}
-		if n := showContext(ctx, base, t.Name); n > 0 {
-			m.ContextLength = n
+		if show, ok := showModel(ctx, base, t.Name); ok {
+			// /api/tags leaves these empty for some builds (Qwen4's MLX nvfp4 on 0.40.21); /api/show has them.
+			if n := contextLength(show.ModelInfo); n > 0 {
+				m.ContextLength = n
+			}
+			if m.Parameters == "" {
+				m.Parameters = show.Details.ParameterSize
+			}
+			if m.Parameters == "" {
+				m.Parameters = parameterCount(show.ModelInfo)
+			}
+			if m.Quantization == "" {
+				m.Quantization = show.Details.QuantizationLevel
+			}
 		}
 		models = append(models, m)
 	}
 	return proto.EngineInfo{Name: "Ollama", Version: ver.Version, BaseURL: base}, models, nil
 }
 
-// showContext asks /api/show for the model's context length (the "<arch>.context_length" key).
-// It returns 0 when the call fails or the key is absent.
-func showContext(ctx context.Context, base, name string) int {
+type ollamaShow struct {
+	Details struct {
+		ParameterSize     string `json:"parameter_size"`
+		QuantizationLevel string `json:"quantization_level"`
+	} `json:"details"`
+	ModelInfo map[string]json.RawMessage `json:"model_info"`
+}
+
+// showModel asks /api/show about one model. ok is false when the call fails.
+func showModel(ctx context.Context, base, name string) (ollamaShow, bool) {
 	reqBody, _ := json.Marshal(map[string]string{"model": name})
-	var show struct {
-		ModelInfo map[string]any `json:"model_info"`
+	var show ollamaShow
+	err := do(ctx, http.MethodPost, base+"/api/show", strings.NewReader(string(reqBody)), &show)
+	return show, err == nil
+}
+
+// contextLength reads model_info's "<general.architecture>.context_length". Without an
+// architecture it takes a context_length key only when there is exactly one; otherwise 0.
+func contextLength(mi map[string]json.RawMessage) int {
+	var arch string
+	if json.Unmarshal(mi["general.architecture"], &arch) == nil && arch != "" {
+		return wholeNumber(mi[arch+".context_length"])
 	}
-	if err := do(ctx, http.MethodPost, base+"/api/show", strings.NewReader(string(reqBody)), &show); err != nil {
-		return 0
-	}
-	for k, v := range show.ModelInfo {
+	n, found := 0, 0
+	for k, v := range mi {
 		if strings.HasSuffix(k, ".context_length") {
-			if f, ok := v.(float64); ok {
-				return int(f)
-			}
+			n, found = wholeNumber(v), found+1
 		}
 	}
-	return 0
+	if found != 1 {
+		return 0
+	}
+	return n
+}
+
+// wholeNumber is raw as a positive int, or 0 when it is anything else.
+func wholeNumber(raw json.RawMessage) int {
+	var n int64
+	if json.Unmarshal(raw, &n) != nil || n <= 0 || n > math.MaxInt32 {
+		return 0
+	}
+	return int(n)
+}
+
+// parameterCount writes model_info's general.parameter_count as Ollama writes parameter_size:
+// 56.8B, 494.03M, 135K. "" when there is no positive whole count.
+func parameterCount(mi map[string]json.RawMessage) string {
+	var n uint64
+	if json.Unmarshal(mi["general.parameter_count"], &n) != nil || n == 0 {
+		return ""
+	}
+	whole := func(f float64) bool { return f == math.Floor(f) }
+	switch f := float64(n); {
+	case n >= 1e9:
+		if f /= 1e9; whole(f) {
+			return fmt.Sprintf("%.0fB", f)
+		}
+		return fmt.Sprintf("%.1fB", f)
+	case n >= 1e6:
+		if f /= 1e6; whole(f) {
+			return fmt.Sprintf("%.0fM", f)
+		}
+		return fmt.Sprintf("%.2fM", f)
+	case n >= 1e3:
+		return fmt.Sprintf("%.0fK", f/1e3)
+	}
+	return strconv.FormatUint(n, 10)
 }
 
 func detectLMStudio(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
