@@ -151,6 +151,18 @@ run_check "${work}/badjson"
 if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT default workflow permissions: UNREADABLE"* ]]; then pass; else fail "jq failure: rc ${rc}: ${out}"; fi
 
 # check.sh's repo-settings stage, with and without REPO_SETTINGS_ALLOW_UNREADABLE.
+# check.sh asks go for the pinned toolchain before any stage; a fake go answers
+# with the version go.mod pins, so the test needs no toolchain download.
+want=$(awk '$1 == "toolchain" { print $2 }' "${here}/../../go.mod")
+cat >"${work}/bin/go" <<GOFAKE
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "env GOROOT") echo "${work}/goroot" ;;
+  "env GOVERSION") echo "${want}" ;;
+  *) exit 1 ;;
+esac
+GOFAKE
+chmod +x "${work}/bin/go"
 run_stage() {
   local fix=$1 allow=$2
   rc=0
