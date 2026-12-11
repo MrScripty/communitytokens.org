@@ -56,7 +56,7 @@ type Hub struct {
 	QueueWait    time.Duration // longest wait for a slot
 	PingEvery    time.Duration // heartbeat interval; 0 turns the heartbeat off
 	OfflineAfter time.Duration // silence after which a box is offline and its connection closes
-	FirstByte    time.Duration // longest wait for the response head after the request is relayed
+	FirstByte    time.Duration // longest wait for the first body frame after the request is relayed
 	Total        time.Duration // longest request, counted from when it is relayed
 	SendTimeout  time.Duration // deadline for each frame written to an agent
 	// After fires after d on the hub's clock. It drives the queue wait and the heartbeat, so tests
@@ -67,8 +67,11 @@ type Hub struct {
 	now    func() time.Time
 	nextID atomic.Uint64
 
-	mu    sync.Mutex
-	boxes map[string]*boxState
+	mu     sync.Mutex
+	boxes  map[string]*boxState
+	conns  map[*agentConn]struct{} // every accepted agent connection, before and after hello
+	closed bool
+	wg     sync.WaitGroup // ServeAgent handlers and heartbeats
 }
 
 type boxState struct {
@@ -91,12 +94,30 @@ func NewHub(st *store.Store, now func() time.Time) *Hub {
 	}
 	h := &Hub{Slots: 2, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
 		OfflineAfter: 45 * time.Second, FirstByte: 120 * time.Second, Total: 10 * time.Minute,
-		SendTimeout: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{}}
+		SendTimeout: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{},
+		conns: map[*agentConn]struct{}{}}
 	// No agent is connected to a hub that is starting, so rows a previous run left open end now.
 	if err := st.CloseOpenConnections(now()); err != nil {
 		log.Printf("hub: closing stale connection rows: %v", err)
 	}
 	return h
+}
+
+// Close closes every agent connection and waits until each ServeAgent and heartbeat has
+// returned, so their last ledger and connection writes are done. Requests still relaying end
+// with "box went offline"; agents that connect afterwards get 503. It is the gateway's shutdown hook.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	h.closed = true
+	conns := make([]*agentConn, 0, len(h.conns))
+	for ac := range h.conns {
+		conns = append(conns, ac)
+	}
+	h.mu.Unlock()
+	for _, ac := range conns {
+		ac.ws.CloseNow()
+	}
+	h.wg.Wait()
 }
 
 // hashSecret is how box tokens and consumer keys are stored: hex SHA-256.
@@ -281,6 +302,15 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "box disabled", http.StatusForbidden)
 		return
 	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		http.Error(w, "gateway shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	h.wg.Add(1)
+	h.mu.Unlock()
+	defer h.wg.Done()
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return // Accept has written the response
@@ -289,6 +319,18 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(agentReadLimit)
 	ac := &agentConn{box: box.Name, ws: ws, codec: proto.NewCodec(ws), done: make(chan struct{}),
 		streams: map[uint64]*Stream{}}
+	h.mu.Lock()
+	if h.closed { // Close ran between the check above and here
+		h.mu.Unlock()
+		return
+	}
+	h.conns[ac] = struct{}{}
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.conns, ac)
+		h.mu.Unlock()
+	}()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -319,7 +361,11 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("box %s: online", box.Name)
 	if h.PingEvery > 0 {
-		go h.heartbeat(ac)
+		h.wg.Add(1) // this handler's own count is held, so Close cannot be past Wait
+		go func() {
+			defer h.wg.Done()
+			h.heartbeat(ac)
+		}()
 	}
 
 	h.read(ctx, ac)
@@ -487,10 +533,12 @@ func (h *Hub) release(name string) {
 	b.running--
 }
 
-// Do relays req to box's agent and returns once the response head arrives. It waits for a slot
-// first (owner requests ahead of consumers). Errors: ErrOffline, ErrBusy, ErrWentOffline,
-// ErrTimeout (no head within FirstByte), *AgentError, or ctx's error. The caller reads the body
-// with Next and must Close the stream.
+// Do relays req to box's agent and returns once the response head and its first body frame have
+// arrived, or the response has ended. It waits for a slot first (owner requests ahead of
+// consumers). Errors: ErrOffline, ErrBusy, ErrWentOffline, ErrTimeout (no body within FirstByte,
+// even after a head), *AgentError, or ctx's error. Nothing has reached the consumer when Do fails,
+// so the proxy can still answer with an error status. The caller reads the body with Next and
+// must Close the stream.
 func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (*Stream, error) {
 	if err := h.acquire(ctx, box, owner); err != nil {
 		return nil, err
@@ -516,9 +564,9 @@ func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (
 	defer firstByte.Stop()
 	for {
 		s.mu.Lock()
-		head, done, err := s.head, s.done, s.err
+		head, body, done, err := s.head, len(s.chunks) > 0, s.done, s.err
 		s.mu.Unlock()
-		if head != nil {
+		if head != nil && (body || done && err == nil) {
 			s.Head = *head
 			return s, nil
 		}

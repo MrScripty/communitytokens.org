@@ -49,6 +49,23 @@ func TestShapeRequest(t *testing.T) {
 			t.Fatalf("%v", m["max_tokens"])
 		}
 	})
+	t.Run("num_predict above the cap removed", func(t *testing.T) {
+		m := shape(t, `{"model":"m1","num_predict":5000,"options":{"num_predict":5000,"temperature":0.1}}`)
+		opts, _ := m["options"].(map[string]any)
+		if _, ok := m["num_predict"]; ok || opts["num_predict"] != nil || opts["temperature"] != 0.1 {
+			t.Fatalf("%v", m)
+		}
+		m = shape(t, `{"model":"m1","num_predict":-1,"options":{"num_predict":-2}}`) // Ollama's unlimited values
+		opts, _ = m["options"].(map[string]any)
+		if _, ok := m["num_predict"]; ok || opts["num_predict"] != nil {
+			t.Fatalf("%v", m)
+		}
+		m = shape(t, `{"model":"m1","num_predict":500,"options":{"num_predict":1024}}`)
+		opts, _ = m["options"].(map[string]any)
+		if m["num_predict"] != 500.0 || opts["num_predict"] != 1024.0 {
+			t.Fatalf("within the cap: %v", m)
+		}
+	})
 	t.Run("n forced to 1", func(t *testing.T) {
 		if m := shape(t, `{"model":"m1","n":3}`); m["n"] != 1.0 {
 			t.Fatalf("%v", m["n"])
@@ -246,10 +263,15 @@ func TestKeyLimits(t *testing.T) {
 	e.addKey("k2", "ctk_off", "", true)
 	body := chatBody("m1", "q", true)
 
+	for i := 1; i <= 25; i++ { // model lists do not count toward the limits
+		expectError(t, e.get(box, "/v1/models", "ctk_one"), 503, "box offline")
+	}
 	for i := 1; i <= 20; i++ {
 		expectError(t, e.post(box, "ctk_one", body), 503, "box offline")
 	}
 	expectError(t, e.post(box, "ctk_one", body), 429, "rate limit")
+	expectError(t, e.get(box, "/v1/models", "ctk_one"), 503, "box offline")
+	expectError(t, e.get(box, "/v1/models", "ctk_off"), 401, "invalid key")
 	for w := 1; w < 10; w++ { // nine more minutes of 20 make 200 in the day
 		fc.Advance(61 * time.Second)
 		for i := 1; i <= 20; i++ {
@@ -299,8 +321,8 @@ func TestProxyErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 404 {
-		t.Fatalf("other path %d", resp.StatusCode)
+	if resp.StatusCode != 404 || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("other path %d %v", resp.StatusCode, resp.Header)
 	}
 	if rows, _ := e.st.ListUsage("test-errs"); len(rows) != 0 {
 		t.Fatalf("rows for requests that never reached the box: %+v", rows)
@@ -330,32 +352,74 @@ func TestBoxFromHost(t *testing.T) {
 	}
 }
 
+// get sends one GET with the box header and reads the whole response.
+func (e *env) get(box, path, key string) result {
+	r, _ := e.getResp(box, path, key)
+	return r
+}
+
+func (e *env) getResp(box, path, key string) (result, http.Header) {
+	req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+	req.Header.Set("X-CT-Box", box)
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return result{err: err}, nil
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	return result{status: resp.StatusCode, body: string(b), err: err}, resp.Header
+}
+
+// TestModelsRelayed also pins which content types the agent may choose: only JSON and SSE are
+// served on a box name, so an agent cannot serve a page from the Foundation's domain.
 func TestModelsRelayed(t *testing.T) {
 	e := newEnv(t, nil)
 	e.addBox("test-models", "tok")
 	e.addKey("k1", "ctk_one", "", false)
 	a := e.connect("test-models", "tok", true, m1)
-	ch := make(chan result, 1)
-	go func() {
-		req, _ := http.NewRequest("GET", e.srv.URL+"/v1/models", nil)
-		req.Header.Set("X-CT-Box", "test-models")
-		req.Header.Set("Authorization", "Bearer ctk_one")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			ch <- result{err: err}
-			return
+	for _, tc := range []struct{ sent, served string }{
+		{"application/json", "application/json"},
+		{"Application/JSON; charset=utf-8", "Application/JSON; charset=utf-8"},
+		{"text/html; charset=utf-8", "application/json"},
+		{"", "application/json"},
+	} {
+		type out struct {
+			r result
+			h http.Header
 		}
-		b, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		ch <- result{status: resp.StatusCode, body: string(b)}
-	}()
-	f := a.nextReq()
-	if f.Method != "GET" || f.Path != "/v1/models" || len(f.Body) != 0 {
-		t.Fatalf("relayed %+v", f)
+		ch := make(chan out, 1)
+		go func() {
+			r, h := e.getResp("test-models", "/v1/models", "ctk_one")
+			ch <- out{r, h}
+		}()
+		f := a.nextReq()
+		if f.Method != "GET" || f.Path != "/v1/models" || len(f.Body) != 0 {
+			t.Fatalf("relayed %+v", f)
+		}
+		head := proto.Frame{T: "head", ID: f.ID, Status: 200}
+		if tc.sent != "" {
+			head.Header = map[string]string{"Content-Type": tc.sent}
+		}
+		page := `<html><body>{"data":[{"id":"m1"}]}</body></html>`
+		a.send(head, proto.Frame{T: "body", ID: f.ID, Body: []byte(page)}, proto.Frame{T: "end", ID: f.ID})
+		var o out
+		select {
+		case o = <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no response")
+		}
+		if o.r.status != 200 || o.r.body != page {
+			t.Fatalf("%q: %d %q", tc.sent, o.r.status, o.r.body)
+		}
+		if got := o.h.Get("Content-Type"); got != tc.served {
+			t.Errorf("sent %q: served %q, want %q", tc.sent, got, tc.served)
+		}
+		if o.h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("sent %q: no nosniff", tc.sent)
+		}
 	}
-	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
-		proto.Frame{T: "body", ID: f.ID, Body: []byte(`{"data":[{"id":"m1"}]}`)}, proto.Frame{T: "end", ID: f.ID})
-	if r := recv(t, ch); r.status != 200 || r.body != `{"data":[{"id":"m1"}]}` {
-		t.Fatalf("%d %q", r.status, r.body)
+	if rows, _ := e.st.ListUsage("test-models"); len(rows) != 0 {
+		t.Fatalf("model lists wrote ledger rows: %+v", rows)
 	}
 }

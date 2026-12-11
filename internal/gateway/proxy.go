@@ -140,6 +140,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
 	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	hd.Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -162,7 +163,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid key")
 		return
 	}
-	if !p.allow(key.ID, start) {
+	if chat && !p.allow(key.ID, start) { // model lists do not count toward the limits
 		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}
@@ -268,13 +269,18 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner 
 	if status < 200 || status > 599 {
 		status = http.StatusBadGateway
 	}
-	m := &meter{now: p.now}
+	// The agent may serve only JSON or SSE on a box name; anything else, HTML included, goes out
+	// as JSON, so a modified agent cannot serve a page from the Foundation's domain.
+	ct := "application/json"
 	for k, v := range s.Head.Header {
 		if http.CanonicalHeaderKey(k) == "Content-Type" {
-			w.Header().Set("Content-Type", v)
-			m.sse = strings.HasPrefix(strings.ToLower(v), "text/event-stream")
+			if mt := mediaType(v); mt == "application/json" || mt == "text/event-stream" {
+				ct = v
+			}
 		}
 	}
+	w.Header().Set("Content-Type", ct)
+	m := &meter{now: p.now, sse: mediaType(ct) == "text/event-stream"}
 	if m.sse {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
@@ -309,6 +315,12 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner 
 			flusher.Flush()
 		}
 	}
+}
+
+// mediaType returns a Content-Type's media type, lowercased, without parameters.
+func mediaType(v string) string {
+	mt, _, _ := strings.Cut(v, ";")
+	return strings.ToLower(strings.TrimSpace(mt))
 }
 
 const maxLine = MaxBody // longest SSE line or JSON body the meter reads; longer ones are skipped
@@ -421,7 +433,8 @@ func newID() string {
 }
 
 // ShapeRequest applies the box limits to a chat completion body: it requires a shared model,
-// caps max_tokens (and max_completion_tokens) at MaxTokens, forces n to 1, asks a stream for its
+// caps max_tokens (and max_completion_tokens) at MaxTokens, removes Ollama's num_predict (top
+// level or in options) unless it is from 1 to MaxTokens, forces n to 1, asks a stream for its
 // usage, and merges the model's ThinkOff fields when the caller sets neither think nor
 // reasoning_effort. It returns the new body and the model.
 func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
@@ -449,6 +462,17 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	req["max_tokens"] = capTokens(req["max_tokens"])
 	if raw, ok := req["max_completion_tokens"]; ok {
 		req["max_completion_tokens"] = capTokens(raw)
+	}
+	if raw, ok := req["num_predict"]; ok && !withinCap(raw) {
+		delete(req, "num_predict")
+	}
+	var opts map[string]json.RawMessage
+	if json.Unmarshal(req["options"], &opts) == nil && opts != nil {
+		if raw, ok := opts["num_predict"]; ok && !withinCap(raw) {
+			delete(opts, "num_predict")
+			b, _ := json.Marshal(opts)
+			req["options"] = b
+		}
 	}
 	if _, ok := req["n"]; ok {
 		req["n"] = json.RawMessage("1")
@@ -480,10 +504,16 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	return out, model, err
 }
 
-// capTokens keeps a whole number from 1 to MaxTokens and replaces anything else with MaxTokens.
-func capTokens(raw json.RawMessage) json.RawMessage {
+// withinCap reports whether raw is a whole number from 1 to MaxTokens. Ollama reads -1 and -2 as
+// no limit, so those fall outside it too.
+func withinCap(raw json.RawMessage) bool {
 	var n float64
-	if json.Unmarshal(raw, &n) == nil && n >= 1 && n <= MaxTokens && n == math.Trunc(n) {
+	return json.Unmarshal(raw, &n) == nil && n >= 1 && n <= MaxTokens && n == math.Trunc(n)
+}
+
+// capTokens keeps a value within the cap and replaces anything else with MaxTokens.
+func capTokens(raw json.RawMessage) json.RawMessage {
+	if withinCap(raw) {
 		return raw
 	}
 	return json.RawMessage(fmt.Sprint(MaxTokens))

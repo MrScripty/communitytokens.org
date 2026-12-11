@@ -106,6 +106,7 @@ func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 	mux.Handle("/", p)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	t.Cleanup(h.Close) // runs first: agents gone, so proxy handlers end and srv.Close can return
 	return &env{t: t, st: st, hub: h, proxy: p, srv: srv, clock: fc}
 }
 
@@ -605,30 +606,94 @@ func TestHeartbeatOffline(t *testing.T) {
 }
 
 func TestFirstByteTimeout(t *testing.T) {
-	e := newEnv(t, nil, func(h *Hub) { h.FirstByte = 200 * time.Millisecond })
-	const box = "test-firstbyte"
+	for _, tc := range []struct {
+		name string
+		head bool // the agent sends head, then nothing
+	}{{"no head", false}, {"head only", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, nil, func(h *Hub) { h.FirstByte = 200 * time.Millisecond })
+			const box = "test-firstbyte"
+			e.addBox(box, "tok")
+			e.addKey("k1", "ctk_one", "", false)
+			a := e.connect(box, "tok", true, m1)
+
+			res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+			f := a.nextReq()
+			if tc.head {
+				a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}})
+			}
+			expectError(t, recv(t, res), 504, "box timed out")
+			select {
+			case id := <-a.cancels:
+				if id != f.ID {
+					t.Fatalf("cancel %d want %d", id, f.ID)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("agent saw no cancel")
+			}
+			waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+
+			// Late frames for the timed-out request are dropped and the box keeps serving.
+			a.send(proto.Frame{T: "head", ID: f.ID, Status: 200}, proto.Frame{T: "body", ID: f.ID, Body: []byte("late")})
+			res = e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+			a.answer(a.nextReq().ID, "ok")
+			if r := recv(t, res); r.status != 200 || strings.Contains(r.body, "late") {
+				t.Fatalf("after timeout: %d %q", r.status, r.body)
+			}
+			// A response that ends with no body is complete, not a timeout.
+			res = e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
+			g := a.nextReq()
+			a.send(proto.Frame{T: "head", ID: g.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
+				proto.Frame{T: "end", ID: g.ID})
+			if r := recv(t, res); r.status != 200 || r.body != "" {
+				t.Fatalf("empty body: %d %q", r.status, r.body)
+			}
+		})
+	}
+}
+
+func TestHubClose(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-close"
 	e.addBox(box, "tok")
+	e.addBox("test-hello", "tok-hello")
 	e.addKey("k1", "ctk_one", "", false)
 	a := e.connect(box, "tok", true, m1)
-
 	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
-	f := a.nextReq() // the agent never sends head
-	expectError(t, recv(t, res), 504, "box timed out")
-	select {
-	case id := <-a.cancels:
-		if id != f.ID {
-			t.Fatalf("cancel %d want %d", id, f.ID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("agent saw no cancel")
+	f := a.nextReq()
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
+		proto.Frame{T: "body", ID: f.ID, Body: []byte(`data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n")})
+	// A second agent has connected and not yet said hello; Close must not wait out its hello timeout.
+	silent, _, err := e.dialAgent("tok-hello")
+	if err != nil {
+		t.Fatal(err)
 	}
-	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
-	// A late head for the timed-out request is dropped and the box keeps serving.
-	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200})
-	res = e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
-	a.answer(a.nextReq().ID, "ok")
-	if r := recv(t, res); r.status != 200 {
-		t.Fatalf("after timeout: %d %q", r.status, r.body)
+	defer silent.CloseNow()
+
+	closed := make(chan struct{})
+	go func() { e.hub.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	// Close has waited for ServeAgent, so the disconnect is on record already.
+	if e.hub.Online(box) {
+		t.Fatal("box online after Close")
+	}
+	if cs, _ := e.st.ListConnections(box); len(cs) != 1 || cs[0].DisconnectedAt == nil {
+		t.Fatalf("connections %+v", cs)
+	}
+	select {
+	case <-a.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent connection not closed")
+	}
+	if r := recv(t, res); !strings.Contains(r.body, `"box went offline"`) {
+		t.Fatalf("stream: %q", r.body)
+	}
+	if _, resp, err := e.dialAgent("tok"); err == nil || resp == nil || resp.StatusCode != 503 {
+		t.Fatalf("connect after Close: %v %v", resp, err)
 	}
 }
 
