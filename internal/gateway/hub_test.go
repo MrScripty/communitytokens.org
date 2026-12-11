@@ -235,7 +235,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(2 * time.Millisecond)
+		pause(t.Context(), 2*time.Millisecond)
 	}
 }
 
@@ -534,7 +534,7 @@ func TestAgentDropEndsStreams(t *testing.T) {
 	first := `data: {"choices":[{"delta":{"content":"Hi"}}]}` + "\n\n"
 	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
 		proto.Frame{T: "body", ID: f.ID, Body: []byte(first)})
-	time.Sleep(50 * time.Millisecond)
+	pause(t.Context(), 50*time.Millisecond)
 	_ = a.ws.CloseNow()
 
 	r := recv(t, res)
@@ -571,7 +571,7 @@ func TestHeartbeatOffline(t *testing.T) {
 		}
 		waitFor(t, "heartbeat timer", func() bool { return fc.Pending() == 1 })
 		fc.Advance(14 * time.Second)
-		time.Sleep(50 * time.Millisecond)
+		pause(t.Context(), 50*time.Millisecond)
 		if !e.hub.Online(box) {
 			t.Fatal("offline before 45 s")
 		}
@@ -762,5 +762,15 @@ func TestReconnectReplacesConnection(t *testing.T) {
 	fresh.answer(fresh.nextReq().ID, "ok")
 	if r := recv(t, res); r.status != 200 {
 		t.Fatalf("on the new connection: %d %q", r.status, r.body)
+	}
+}
+
+// pause waits d on a timer, or less when ctx ends first.
+func pause(ctx context.Context, d time.Duration) {
+	tm := time.NewTimer(d)
+	defer tm.Stop()
+	select {
+	case <-tm.C:
+	case <-ctx.Done():
 	}
 }

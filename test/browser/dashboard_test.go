@@ -205,7 +205,7 @@ func TestNetworkLabels(t *testing.T) {
 					p.wait(fmt.Sprintf("%d boxes on the network", n), `document.fonts.status === "loaded" &&
 						document.querySelectorAll('#net-svg .node[data-status="online"]').length === `+strconv.Itoa(n)+` &&
 						document.querySelector("#dash-status").textContent.startsWith("Live")`, 10*time.Second)
-					time.Sleep(300 * time.Millisecond) // the lists fit their windows on the next frame
+					pause(t.Context(), 300*time.Millisecond) // the lists fit their windows on the next frame
 					checkSqueeze(t, p, n)
 					checkNetwork(t, p, boxes)
 					checkPage(t, p)

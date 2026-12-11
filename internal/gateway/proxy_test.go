@@ -560,7 +560,7 @@ func TestModelsFromCard(t *testing.T) {
 		}
 	}
 	waitFor(t, "ledger rows", func() bool { rows, _ := e.st.ListUsage(t.Context(), box); return len(rows) == 2 })
-	time.Sleep(50 * time.Millisecond)
+	pause(t.Context(), 50*time.Millisecond)
 	if rows, _ := e.st.ListUsage(t.Context(), box); len(rows) != 2 {
 		t.Fatalf("model list wrote a ledger row: %+v", rows)
 	}

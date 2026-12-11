@@ -50,7 +50,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(5 * time.Millisecond)
+		pause(t.Context(), 5*time.Millisecond)
 	}
 }
 
@@ -1683,7 +1683,7 @@ func TestReenrollWhileRunning(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("run did not take the new token:\n%s", runOut)
 		}
-		time.Sleep(20 * time.Millisecond)
+		pause(t.Context(), 20*time.Millisecond)
 	}
 	waitFor(t, "box online again", func() bool { return cardStatus() == "online" })
 	_, kb := gw.call(t, "POST", "/api/keys", map[string]any{"accept": true})
@@ -1702,5 +1702,15 @@ func TestStatusNotEnrolled(t *testing.T) {
 	err := Status(context.Background(), env)
 	if err == nil || !strings.Contains(out.String(), "Not enrolled") || !strings.Contains(out.String(), env.ConfigPath) {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+// pause waits d on a timer, or less when ctx ends first.
+func pause(ctx context.Context, d time.Duration) {
+	tm := time.NewTimer(d)
+	defer tm.Stop()
+	select {
+	case <-tm.C:
+	case <-ctx.Done():
 	}
 }

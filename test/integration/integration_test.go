@@ -191,12 +191,12 @@ func TestEndToEndStub(t *testing.T) {
 	// The network goes silent: the agent sends nothing and closes nothing. The hub pings every
 	// 15 s on its clock and gives up 45 s after it last heard from the agent.
 	link.freeze()
-	time.Sleep(200 * time.Millisecond) // frames already past the link land first
+	pause(t.Context(), 200*time.Millisecond) // frames already past the link land first
 	silent := clock.Now()
 	for _, step := range []time.Duration{15 * time.Second, 15 * time.Second, 14 * time.Second} {
 		clock.advanceWhenWaiting(t, step)
 	}
-	time.Sleep(200 * time.Millisecond)
+	pause(t.Context(), 200*time.Millisecond)
 	if !s.hub.Online(box) || s.card(t, box).Status != "online" {
 		t.Fatalf("offline after %v of silence", clock.Now().Sub(silent))
 	}
@@ -1024,7 +1024,7 @@ func engineFixture(t *testing.T, name string) []byte {
 
 func waitFor(t *testing.T, what string, d time.Duration, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(d); !cond(); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(d); !cond(); pause(t.Context(), 20*time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out after %v waiting for %s", d, what)
 		}
@@ -1047,4 +1047,14 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// pause waits d on a timer, or less when ctx ends first.
+func pause(ctx context.Context, d time.Duration) {
+	tm := time.NewTimer(d)
+	defer tm.Stop()
+	select {
+	case <-tm.C:
+	case <-ctx.Done():
+	}
 }

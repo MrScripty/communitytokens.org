@@ -411,7 +411,7 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
 			break
 		}
-		time.Sleep(100 * time.Millisecond)
+		pause(p.t.Context(), 100*time.Millisecond)
 	}
 	if err != nil {
 		// The screen as it stood, to see why.
@@ -593,7 +593,7 @@ func walk(t *testing.T, vp viewport) {
 		p.wait("Donate", `[...document.querySelectorAll("a[data-donate]")].every(a => !a.hidden && a.href === "`+donate+`") &&
 			!document.querySelector("[data-donate-line]").hidden`, 5*time.Second)
 	} else {
-		time.Sleep(500 * time.Millisecond) // /api/site has answered
+		pause(t.Context(), 500*time.Millisecond) // /api/site has answered
 		if !eval[bool](p, "Donate hidden", `[...document.querySelectorAll("[data-donate], [data-donate-line]")].every(e => e.getClientRects().length === 0)`) {
 			t.Error("Donate shows without a donate URL")
 		}
@@ -711,7 +711,7 @@ func walk(t *testing.T, vp viewport) {
 	go func() { enrolled <- agent.Enroll(context.Background(), env, code, s.server, model) }()
 	confirmRE := regexp.MustCompile(`Confirmation code: ([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3})`)
 	var confirmCode string
-	for deadline := time.Now().Add(10 * time.Second); confirmCode == ""; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); confirmCode == ""; pause(t.Context(), 100*time.Millisecond) {
 		if m := confirmRE.FindStringSubmatch(out.String()); m != nil {
 			confirmCode = m[1]
 		} else if time.Now().After(deadline) {
@@ -991,13 +991,13 @@ func walk(t *testing.T, vp viewport) {
 			name := fmt.Sprintf("%dx%d", sz[0], sz[1])
 			d.do("resize to "+name, chromedp.EmulateViewport(sz[0], sz[1], chromedp.EmulateScale(1)))
 			d.wait("the layout at "+name, `window.innerWidth === `+strconv.FormatInt(sz[0], 10)+` && window.innerHeight === `+strconv.FormatInt(sz[1], 10), 5*time.Second)
-			time.Sleep(300 * time.Millisecond) // the drawings lay out again on the next frame
+			pause(t.Context(), 300*time.Millisecond) // the drawings lay out again on the next frame
 			checkFits(t, d)
 			d.snap("screen-"+name, "")
 		}
 		d.do("back to "+vp.name, chromedp.EmulateViewport(vp.width, vp.height, chromedp.EmulateScale(vp.scale)))
 		d.wait("the layout at "+vp.name, `window.innerWidth === 1920 && window.innerHeight === 1080`, 5*time.Second)
-		time.Sleep(300 * time.Millisecond)
+		pause(t.Context(), 300*time.Millisecond)
 		checkFits(t, d)
 
 		const live, stale, waiting = "Live: the figures refresh every 2 seconds.", "Cannot reach the server. The figures may be out of date.",
@@ -1175,7 +1175,7 @@ func walk(t *testing.T, vp viewport) {
 	p.do("leave the landing page", chromedp.Navigate("about:blank"))
 	p.do("follow the agent's card address", chromedp.Navigate(s.origin+"/#"+box))
 	arrived := false
-	for deadline := time.Now().Add(10 * time.Second); !arrived && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); !arrived && time.Now().Before(deadline); pause(t.Context(), 200*time.Millisecond) {
 		ok, err := chromedp.Run(p.ctx, chromedp.Evaluate[bool](`location.pathname === "/dashboard" && location.hash === "#`+box+`" &&
 			document.querySelector("`+card+`") !== null && Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`))
 		arrived = err == nil && ok
@@ -1229,7 +1229,7 @@ func intercept(p *tab) *interceptor {
 		in.mu.Unlock()
 		if delay > 0 {
 			go func(id fetch.RequestID) {
-				time.Sleep(delay)
+				pause(p.t.Context(), delay)
 				in.release(id)
 			}(e.RequestID)
 		}
@@ -1280,7 +1280,7 @@ func (in *interceptor) stop() {
 func statuses(p *tab, d time.Duration) []string {
 	p.t.Helper()
 	var seen []string
-	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(d); time.Now().Before(end); pause(p.t.Context(), 100*time.Millisecond) {
 		got := eval[string](p, "status line", `document.querySelector("#dash-status").textContent`)
 		if !slices.Contains(seen, got) {
 			seen = append(seen, got)
@@ -1487,5 +1487,15 @@ func checkNames(t *testing.T, p *tab) {
 		.map(el => el.outerHTML.slice(0, 80))`))
 	if len(unnamed) > 0 {
 		t.Errorf("controls without a name: %q", unnamed)
+	}
+}
+
+// pause waits d on a timer, or less when ctx ends first.
+func pause(ctx context.Context, d time.Duration) {
+	tm := time.NewTimer(d)
+	defer tm.Stop()
+	select {
+	case <-tm.C:
+	case <-ctx.Done():
 	}
 }

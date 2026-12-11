@@ -230,7 +230,7 @@ func startChatEngine(t *testing.T) *chatEngine {
 			w.Header().Set("Content-Type", "text/event-stream")
 			for _, r := range []string{"The user ", "asks for ", "a design. "} {
 				delta("reasoning", r)
-				time.Sleep(every)
+				pause(t.Context(), every)
 			}
 			select {
 			case <-e.thought:
@@ -357,7 +357,7 @@ func chatEnroll(t *testing.T, s *chatSite, engineURL string, out *chatBuffer) ag
 	go func() { enrolled <- agent.Enroll(context.Background(), env, st.Code, s.server, chatModel) }()
 	confirmRE := regexp.MustCompile(`Confirmation code: ([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3})`)
 	var confirm string
-	for deadline := time.Now().Add(10 * time.Second); confirm == ""; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); confirm == ""; pause(t.Context(), 100*time.Millisecond) {
 		if m := confirmRE.FindStringSubmatch(out.String()); m != nil {
 			confirm = m[1]
 		} else if time.Now().After(deadline) {
@@ -783,7 +783,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 				.observe(document.querySelector(sel), { subtree: true, childList: true, characterData: true, attributes: true });
 		}`))
 	polls := statusPolls()
-	time.Sleep(4500 * time.Millisecond)
+	pause(t.Context(), 4500*time.Millisecond)
 	if n := statusPolls() - polls; n < 2 {
 		t.Errorf("%d status polls in 4.5 s, want 2 or more", n)
 	}
@@ -865,9 +865,9 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		if time.Now().After(deadline) {
 			t.Fatal("the engine's request did not end after Stop")
 		}
-		time.Sleep(50 * time.Millisecond)
+		pause(t.Context(), 50*time.Millisecond)
 	}
-	time.Sleep(600 * time.Millisecond)
+	pause(t.Context(), 600*time.Millisecond)
 	if now := p.eval("stopped answer", `[...`+jsConvo+`.querySelectorAll(".them .text")].pop().textContent`); now != stoppedAt {
 		t.Errorf("the answer grew after Stop: %d then %d characters", len(stoppedAt), len(now))
 	}
