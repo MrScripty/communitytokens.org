@@ -398,6 +398,48 @@ case_test_coverage_floor() {
   ok
 }
 
+case_test_keeps_live_variables_out() {
+  case_name=test_keeps_live_variables_out
+  reset_copy
+  # A caller's CT_LIVE would start the live walk against production; CT_REAL_ENGINE and
+  # CT_BROWSER would reach the laptop's engine and Chrome. No stage inherits them.
+  plant internal/proto/zz_planted_env_test.go <<'EOF'
+package proto
+
+import (
+	"os"
+	"testing"
+)
+
+func TestPlantedEnv(t *testing.T) {
+	for _, v := range []string{"CT_LIVE", "CT_REAL_ENGINE", "CT_BROWSER"} {
+		if s, ok := os.LookupEnv(v); ok {
+			t.Errorf("%s=%q reached the test stage", v, s)
+		}
+	}
+}
+EOF
+  CT_LIVE=1 CT_REAL_ENGINE=1 CT_BROWSER=1 run_check test
+  must_pass
+  ok
+}
+
+# --- engine ---------------------------------------------------------------
+
+case_engine_needs_an_engine_test() {
+  case_name=engine_needs_an_engine_test
+  reset_copy
+  # A stub curl answers the version probe, so the stage reaches go test; a pattern that matches
+  # no engine test must fail, since a pass would say the engine was tested when nothing ran.
+  mkdir -p "${work}/stubbin"
+  printf '#!/bin/sh\necho %s\n' "'{\"version\":\"0.40.21\"}'" >"${work}/stubbin/curl"
+  chmod 755 "${work}/stubbin/curl"
+  PATH="${work}/stubbin:${PATH}" CT_ENGINE_RUN=NoSuchEngineTest run_check engine
+  must_fail
+  must_show "no engine test ran"
+  ok
+}
+
 # --- secrets --------------------------------------------------------------
 
 # The secrets stage feeds each fixture to its rule; these cases break that proof.
@@ -825,6 +867,8 @@ main() {
   case_test_clean_and_sandboxed
   case_test_failing_test
   case_test_coverage_floor
+  case_test_keeps_live_variables_out
+  case_engine_needs_an_engine_test
   case_secrets_clean
   case_secrets_fixture_rule_stops_firing
   case_secrets_fixture_missing
