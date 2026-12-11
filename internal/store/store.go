@@ -92,7 +92,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	for _, migrate := range []func(context.Context, *sql.DB) error{migrateEvents, migrateEventKinds} {
+	for _, migrate := range []func(context.Context, *sql.DB) error{migrateEvents, migrateEventKinds, migrateEventIndexes} {
 		if err := migrate(ctx, db); err != nil {
 			_ = db.Close()
 			return nil, err
@@ -998,8 +998,9 @@ FROM connections GROUP BY box`, now.Unix())
 //
 //   - box_online when a box with no open connection opens one (connections.connected_at)
 //   - box_offline when a box's last open connection closes (connections.disconnected_at)
-//   - call for every usage row, at the time the call finished (usage.ts plus duration_ms); ref is
-//     the usage row's id, and the call's figures are read from that row
+//   - call for every usage row, at the time the call finished: its start plus duration_ms, to the
+//     millisecond (usage.ts keeps the start in whole seconds); ref is the usage row's id, and the
+//     call's figures are read from that row. The badge rules count calls by this time
 //   - key_issued for every consumer key (keys.created_at), with neither its id nor its label; it
 //     is counted (keys issued today) and never served: Activity leaves it out
 //   - badge_awarded for every badge award (badge_awards.awarded_at), and again when an admin
@@ -1017,18 +1018,22 @@ const (
 	EventBadgeAwarded = "badge_awarded"
 )
 
-// eventsTable and eventsIndex make the journal; its CHECK lists every kind above.
-const (
-	eventsTable = `CREATE TABLE events (
+// eventsTable makes the journal; its CHECK lists every kind above.
+const eventsTable = `CREATE TABLE events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('box_online','box_offline','call','key_issued','badge_awarded')),
   box TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '')`
-	eventsIndex = `CREATE INDEX events_kind_ts ON events(kind, ts)`
-)
 
-// migrateEvents creates the journal once and fills it from the rows the database already holds.
-// The transaction takes the write lock first, so a second process opening the database at the same
-// moment waits and then finds the table.
+// eventsIndexes are the journal's indexes: events_kind_ts finds the events of a kind by time, and
+// events_box_kind_ts one box's events of a kind by time, as the badge rules read its calls.
+var eventsIndexes = []string{
+	`CREATE INDEX IF NOT EXISTS events_kind_ts ON events(kind, ts)`,
+	`CREATE INDEX IF NOT EXISTS events_box_kind_ts ON events(box, kind, ts)`,
+}
+
+// migrateEvents creates the journal once and fills it from the rows the database already holds;
+// migrateEventIndexes then makes its indexes. The transaction takes the write lock first, so a
+// second process opening the database at the same moment waits and then finds the table.
 func migrateEvents(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1042,10 +1047,8 @@ func migrateEvents(ctx context.Context, db *sql.DB) error {
 	if n > 0 {
 		return nil
 	}
-	for _, q := range []string{eventsTable, eventsIndex} {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return err
-		}
+	if _, err := tx.ExecContext(ctx, eventsTable); err != nil {
+		return err
 	}
 	if err := backfillEvents(ctx, tx); err != nil {
 		return err
@@ -1056,8 +1059,9 @@ func migrateEvents(ctx context.Context, db *sql.DB) error {
 // migrateEventKinds rebuilds a journal whose CHECK predates badge_awarded with eventsTable's.
 // SQLite changes a CHECK only by making the table again, so the rows move to a new table with
 // their ids, and the AUTOINCREMENT counter keeps the highest id ever given: a reader whose cursor
-// passed ids that release-name deleted still sees every new event. The write lock is taken at
-// BEGIN, so a second process opening the database waits and then finds the table rebuilt.
+// passed ids that release-name deleted still sees every new event. Dropping the old table drops
+// its indexes, and migrateEventIndexes makes them again. The write lock is taken at BEGIN, so a
+// second process opening the database waits and then finds the table rebuilt.
 func migrateEventKinds(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1081,7 +1085,6 @@ func migrateEventKinds(ctx context.Context, db *sql.DB) error {
 		`INSERT INTO events_new(id,ts,kind,box,ref) SELECT id,ts,kind,box,ref FROM events ORDER BY id`,
 		`DROP TABLE events`,
 		`ALTER TABLE events_new RENAME TO events`,
-		eventsIndex,
 	} {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
@@ -1098,6 +1101,23 @@ func migrateEventKinds(ctx context.Context, db *sql.DB) error {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name,seq) VALUES('events',?)`, seq.Int64); err != nil {
 				return err
 			}
+		}
+	}
+	return tx.Commit()
+}
+
+// migrateEventIndexes makes each of eventsIndexes the journal lacks: all of them after
+// migrateEvents or migrateEventKinds has made the table, and events_box_kind_ts on a journal made
+// before that index was added.
+func migrateEventIndexes(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range eventsIndexes {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
@@ -1415,13 +1435,17 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 
 // The calls that count toward a box's rule badges: served (2xx), not test rows, made with a key
 // other than the box's own owner key, and made since the box was created, so a released name's
-// calls count for nothing on the box that takes the name next. Each is ordered by when it finished,
-// its start plus its duration, in Unix milliseconds; usage_box_ts finds the box's rows.
+// calls count for nothing on the box that takes the name next. Each goes by the journal's time for
+// it, when it finished, in Unix milliseconds. The ledger keeps a call's start in whole seconds; the
+// journal has the start plus the duration to the millisecond, and for calls from before it began
+// the whole-second start plus the duration, as far as the records show. events_box_kind_ts finds
+// the box's calls in that order.
 const (
-	sqlCounted = `FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200 AND 299 AND u.test=0
+	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
+WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
 AND u.key_id<>b.owner_key_id AND u.ts>=b.created_at`
-	sqlCountedCalls   = `SELECT COUNT(*), MIN(u.ts*1000+u.duration_ms) ` + sqlCounted
-	sqlNthCountedCall = `SELECT u.ts*1000+u.duration_ms AS finished ` + sqlCounted + ` ORDER BY finished, u.id LIMIT 1 OFFSET ?`
+	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
+	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`
 )
 
 // CountedCalls counts the calls that count toward box's rule badges, and returns when the n-th and

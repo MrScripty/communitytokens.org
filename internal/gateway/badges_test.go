@@ -171,7 +171,9 @@ func TestRulesIgnoreOwnerAndTestCalls(t *testing.T) {
 
 // TestComputeProviderTime: Compute Provider is awarded through the proxy when a consumer's call is
 // served, at the moment the first counted call finished (its start plus its duration), which is
-// also the journal's time for that call. The owner's earlier call does not count.
+// also the journal's time for that call. The call starts 900 ms into a second, which the ledger's
+// whole-second start leaves out, and finishes in the next second. The owner's earlier call does
+// not count.
 func TestComputeProviderTime(t *testing.T) {
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
@@ -187,23 +189,21 @@ func TestComputeProviderTime(t *testing.T) {
 	}
 	wantHeld(t, e, "sevslaptop")
 
-	fc.Advance(time.Minute)
+	fc.Advance(time.Minute + 900*time.Millisecond)
 	start := fc.Now()
 	res := e.postAsync("sevslaptop", k.Key, chatBody("qwen4:35b-a3b", "q", true))
 	req := a.nextReq()
-	fc.Advance(1500 * time.Millisecond)
+	fc.Advance(200 * time.Millisecond)
 	a.answer(req.ID, "ok")
 	if r := recv(t, res); r.status != 200 {
 		t.Fatalf("consumer call: %d %s", r.status, r.body)
 	}
+	finished := start.Add(200 * time.Millisecond)
 	waitFor(t, "Compute Provider", func() bool { return !e.awardedAt("sevslaptop", "compute-provider").IsZero() })
-	wantAt(t, e, "sevslaptop", "compute-provider", start.Add(1500*time.Millisecond))
-	rows, err := e.st.ListUsage(t.Context(), "sevslaptop")
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("ledger %+v %v", rows, err)
-	}
-	if u := rows[1]; !u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond).Equal(start.Add(1500 * time.Millisecond)) {
-		t.Fatalf("the consumer's row %+v does not finish at %v", u, start.Add(1500*time.Millisecond))
+	wantAt(t, e, "sevslaptop", "compute-provider", finished)
+	served, err := e.st.ServedSince(t.Context(), start)
+	if err != nil || len(served) != 1 || !served[0].Finished.Equal(finished) {
+		t.Fatalf("the journal's calls since %v: %+v %v, want the consumer's at %v", start, served, err, finished)
 	}
 }
 

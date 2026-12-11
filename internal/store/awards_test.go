@@ -217,8 +217,9 @@ func TestReleaseDropsAwardRows(t *testing.T) {
 }
 
 // TestBadgeEventsMigration: a journal from before badge events gets a table whose kinds include
-// badge_awarded, with every row, its id and its index kept, and ids that go on rising from the
-// highest ever given, a deleted tail's included. Opening again changes nothing.
+// badge_awarded, with every row, its id and its indexes kept, events_box_kind_ts added, and ids
+// that go on rising from the highest ever given, a deleted tail's included. Opening again changes
+// nothing. A journal whose kinds include badge_awarded but which lacks events_box_kind_ts gets it.
 func TestBadgeEventsMigration(t *testing.T) {
 	s, path := openTest(t)
 	_ = s.Close()
@@ -243,6 +244,14 @@ func TestBadgeEventsMigration(t *testing.T) {
 	}
 	_ = db.Close()
 
+	wantIndexes := func(s *Store) {
+		t.Helper()
+		var idx []string
+		must(t, scanRows(t.Context(), s.db, scanString(&idx), `SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='events' ORDER BY name`))
+		if !slices.Equal(idx, []string{"events_box_kind_ts", "events_kind_ts"}) {
+			t.Fatalf("indexes %q", idx)
+		}
+	}
 	for range 2 {
 		s, err = Open(t.Context(), path)
 		must(t, err)
@@ -251,11 +260,7 @@ func TestBadgeEventsMigration(t *testing.T) {
 		if !strings.Contains(ddl, "'badge_awarded'") {
 			t.Fatalf("events table %s", ddl)
 		}
-		var idx []string
-		must(t, scanRows(t.Context(), s.db, scanString(&idx), `SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='events' ORDER BY name`))
-		if !slices.Equal(idx, []string{"events_kind_ts"}) {
-			t.Fatalf("indexes %q", idx)
-		}
+		wantIndexes(s)
 		var ids []string
 		must(t, scanRows(t.Context(), s.db, scanString(&ids), `SELECT id||' '||kind FROM events WHERE kind<>'badge_awarded' ORDER BY id`))
 		if !slices.Equal(ids, []string{"1 box_online", "2 call", "5 box_offline"}) {
@@ -263,9 +268,16 @@ func TestBadgeEventsMigration(t *testing.T) {
 		}
 		_ = s.Close()
 	}
+	db, err = sql.Open("sqlite", path)
+	must(t, err)
+	if _, err := db.ExecContext(t.Context(), `DROP INDEX events_box_kind_ts`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
 	s, err = Open(t.Context(), path)
 	must(t, err)
 	defer func() { _ = s.Close() }()
+	wantIndexes(s)
 	if ok, err := s.Award(t.Context(), Award{Box: "sevslaptop", Badge: "network-node", AwardedAt: time.UnixMilli(6000), Source: SourceRule}); err != nil || !ok {
 		t.Fatalf("award after the migration: %v %v", ok, err)
 	}
@@ -316,6 +328,36 @@ func TestNetworkOnlineSeconds(t *testing.T) {
 		must(t, err)
 		if secs != tc.secs || (at == nil) != tc.at.IsZero() || (at != nil && !at.Equal(tc.at)) {
 			t.Errorf("threshold %v at %v: %v s, reached %v; want %v s, reached %v", tc.threshold, tc.now, secs, at, tc.secs, tc.at)
+		}
+	}
+}
+
+// TestCountedCallsFinishTimes: counted calls go in the order they finished, at the journal's time
+// for each, to the millisecond. The ledger keeps a call's start in whole seconds, so it cannot
+// tell that a call that started 900 ms into a second and ran 200 ms finished after one that
+// started on the second and ran 500 ms.
+func TestCountedCallsFinishTimes(t *testing.T) {
+	s, _ := openTest(t)
+	t0 := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
+	must(t, s.InsertBox(t.Context(), Box{Name: "sevslaptop", OwnerKeyID: "k-owner", CreatedAt: t0}))
+	for _, u := range []Usage{
+		{ID: "late", TS: t0.Add(900 * time.Millisecond), DurationMS: 200}, // finished at t0+1.1 s
+		{ID: "early", TS: t0, DurationMS: 500},                            // finished at t0+0.5 s
+	} {
+		u.Box, u.KeyID, u.Status = "sevslaptop", "k-consumer", 200
+		must(t, s.InsertUsage(t.Context(), u))
+	}
+	for _, tc := range []struct {
+		n          int
+		nth, first time.Time
+	}{
+		{1, t0.Add(500 * time.Millisecond), t0.Add(500 * time.Millisecond)},
+		{2, t0.Add(1100 * time.Millisecond), t0.Add(500 * time.Millisecond)},
+	} {
+		count, nth, first, err := s.CountedCalls(t.Context(), "sevslaptop", tc.n)
+		must(t, err)
+		if count != 2 || nth == nil || first == nil || !nth.Equal(tc.nth) || !first.Equal(tc.first) {
+			t.Errorf("n=%d: count %d, n-th %v, first %v; want 2, %v, %v", tc.n, count, nth, first, tc.nth, tc.first)
 		}
 	}
 }
