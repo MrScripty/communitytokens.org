@@ -203,7 +203,7 @@ func enrollOverHTTPAt(t *testing.T, s *site, name, location string) {
 	post := func(path string, body any, hdr map[string]string, out any) {
 		t.Helper()
 		b, _ := json.Marshal(body)
-		req, _ := http.NewRequest("POST", s.server+path, bytes.NewReader(b))
+		req, _ := http.NewRequestWithContext(t.Context(), "POST", s.server+path, bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
 		for k, v := range hdr {
 			req.Header.Set(k, v)
@@ -1048,7 +1048,7 @@ func walk(t *testing.T, vp viewport) {
 
 	// A call from somewhere else, as a phone in the room makes it: the dashboard shows it within
 	// 6 s through its own polling.
-	req, _ := http.NewRequest("POST", s.server+"/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","stream":true,"messages":[{"role":"user","content":"Hello"}]}`))
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", s.server+"/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","stream":true,"messages":[{"role":"user","content":"Hello"}]}`))
 	req.Host = box + "." + domain
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
@@ -1127,7 +1127,12 @@ func walk(t *testing.T, vp viewport) {
 	redeem, _ := json.Marshal(map[string]any{"code": code, "card": proto.Card{Hostname: "studio-mbp",
 		Hardware: proto.Hardware{Chip: "Apple M4 Pro", MemoryGB: 48, OS: "macOS 15.7.4"},
 		Engine:   proto.EngineInfo{Name: "Ollama", Version: "0.40.21"}, Models: []proto.Model{{Name: model}}}})
-	resp, err = http.Post(s.server+"/api/enroll/redeem", "application/json", bytes.NewReader(redeem))
+	redeemReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.server+"/api/enroll/redeem", bytes.NewReader(redeem))
+	if err != nil {
+		t.Fatal(err)
+	}
+	redeemReq.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(redeemReq)
 	if err != nil {
 		t.Fatal(err)
 	}

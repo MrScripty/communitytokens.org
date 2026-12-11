@@ -298,7 +298,7 @@ func (b *chatBuffer) String() string {
 func chatPost(t *testing.T, s *chatSite, path string, body any, hdr map[string]string, out any) {
 	t.Helper()
 	b, _ := json.Marshal(body)
-	req, _ := http.NewRequest("POST", s.server+path, bytes.NewReader(b))
+	req, _ := http.NewRequestWithContext(t.Context(), "POST", s.server+path, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range hdr {
 		req.Header.Set(k, v)
@@ -947,7 +947,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	for i := 0; i < 2; i++ {
 		go func() {
 			b, _ := json.Marshal(map[string]any{"model": chatModel, "stream": true, "messages": []map[string]string{{"role": "user", "content": "hold"}}})
-			req, _ := http.NewRequest("POST", s.server+"/v1/chat/completions", bytes.NewReader(b))
+			req, _ := http.NewRequestWithContext(t.Context(), "POST", s.server+"/v1/chat/completions", bytes.NewReader(b))
 			req.Header.Set("X-CT-Box", chatBox)
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+key)
