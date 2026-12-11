@@ -460,7 +460,29 @@ func totalsOf(t store.Totals) totalsView {
 		CompletionTokens: t.CompletionTokens, Tokens: t.PromptTokens + t.CompletionTokens}
 }
 
+// The largest hardware figures a card may report. The agent reads memory from the system and GPU
+// cores from macOS (80 on the largest Apple chip); a figure past these came from a modified agent.
+const (
+	maxMemoryGB = 16384 // 16 TB
+	maxGPUCores = 1024
+)
+
+// plausibleHardware is h with a memory or GPU core figure outside 1 to its maximum set to 0, which
+// the pages show blank and the shared totals add as nothing.
+func plausibleHardware(h proto.Hardware) proto.Hardware {
+	if h.MemoryGB < 0 || h.MemoryGB > maxMemoryGB {
+		h.MemoryGB = 0
+	}
+	if h.GPUCores < 0 || h.GPUCores > maxGPUCores {
+		h.GPUCores = 0
+	}
+	return h
+}
+
+// hardwareOf is the card's hardware block. A card stored before the hub checked its figures, or
+// the machine an enrollment redeemed with, is held to plausibleHardware here too.
 func hardwareOf(h proto.Hardware) hardwareView {
+	h = plausibleHardware(h)
 	return hardwareView{Chip: h.Chip, MemoryGB: h.MemoryGB, GPU: h.GPU, GPUCores: h.GPUCores, OS: h.OS, Arch: h.Arch}
 }
 
@@ -928,8 +950,9 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 				log.Printf("box %s: card: %v", b.Name, err)
 			}
 		}
-		v.MemoryGBShared += c.Hardware.MemoryGB
-		v.GPUCoresShared += c.Hardware.GPUCores
+		hw := plausibleHardware(c.Hardware)
+		v.MemoryGBShared += hw.MemoryGB
+		v.GPUCoresShared += hw.GPUCores
 		for _, m := range c.Models {
 			models[m.Name] = true
 		}

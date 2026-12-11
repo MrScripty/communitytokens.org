@@ -58,6 +58,7 @@ type Hub struct {
 	FirstByte    time.Duration // longest wait for the first body frame after the request is relayed
 	Total        time.Duration // longest request, counted from when it is relayed
 	SendTimeout  time.Duration // deadline for each frame written to an agent
+	CardEvery    time.Duration // a hello after a connection's first replaces the box's card at most this often
 	// After fires after d on the hub's clock. It drives the queue wait and the heartbeat, so tests
 	// can pair it with the now func passed to NewHub.
 	After func(d time.Duration) <-chan time.Time
@@ -76,6 +77,7 @@ type Hub struct {
 type boxState struct {
 	conn    *agentConn // nil while offline
 	card    *proto.Card
+	cardAt  time.Time // when card last replaced the box's card
 	running int
 	waiting []*waiter // owners first, then arrival order
 }
@@ -94,7 +96,7 @@ func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 	}
 	h := &Hub{Slots: 2, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
 		OfflineAfter: 45 * time.Second, FirstByte: 120 * time.Second, Total: 10 * time.Minute,
-		SendTimeout: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{},
+		SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{},
 		conns: map[*agentConn]struct{}{}}
 	// No agent is connected to a hub that is starting, so rows a previous run left open end now.
 	if err := st.CloseOpenConnections(ctx, now()); err != nil {
@@ -195,13 +197,26 @@ func (h *Hub) models(box string) []proto.Model {
 	return nil
 }
 
-func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card) {
+// setCard makes c box's card, in the hub and in the database, with its hardware figures held to
+// what a computer can have (plausibleHardware). The hello that opens a connection always sets the
+// card (opening is true); a later hello sets it only CardEvery or more after the box's card was
+// last set, and is dropped otherwise, so an agent cannot keep the one database connection busy
+// writing cards.
+func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bool) {
+	card := *c
+	card.Hardware = plausibleHardware(card.Hardware)
+	now := h.now()
 	h.mu.Lock()
-	h.box(box).card = c
+	b := h.box(box)
+	if !opening && !b.cardAt.IsZero() && now.Sub(b.cardAt) < h.CardEvery {
+		h.mu.Unlock()
+		return
+	}
+	b.card, b.cardAt = &card, now
 	h.mu.Unlock()
-	b, err := json.Marshal(c)
+	js, err := json.Marshal(&card)
 	if err == nil {
-		err = h.st.SetBoxCard(ctx, box, string(b))
+		err = h.st.SetBoxCard(ctx, box, string(js))
 	}
 	if err != nil {
 		log.Printf("box %s: saving card: %v", box, err)
@@ -345,7 +360,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusPolicyViolation, "expected hello with a card")
 		return
 	}
-	h.setCard(ctx, box.Name, hello.Card)
+	h.setCard(ctx, box.Name, hello.Card, true)
 	if err := h.send(ctx, ac, proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}); err != nil {
 		return
 	}
@@ -405,9 +420,9 @@ func (h *Hub) read(ctx context.Context, ac *agentConn) {
 					ac.pongPending.Store(false)
 				}()
 			}
-		case "hello":
+		case "hello": // a later hello: setCard drops it within CardEvery of the last card
 			if f.Card != nil {
-				h.setCard(ctx, ac.box, f.Card)
+				h.setCard(ctx, ac.box, f.Card, false)
 			}
 		}
 	}

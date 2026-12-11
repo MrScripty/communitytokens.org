@@ -124,6 +124,41 @@ type statsJSON struct {
 	} `json:"throughput"`
 }
 
+// TestHardwareFiguresPlausible: memory and GPU cores a card reports count only within a range a
+// computer can have; outside it the card shows none (0, which the pages show blank) and the
+// shared totals leave it out. A modified agent cannot put a billion gigabytes, or a negative
+// figure, on the projected dashboard.
+func TestHardwareFiguresPlausible(t *testing.T) {
+	fc := clockAt(demoNow)
+	e := newGatewayEnv(t, fc, quietHub)
+	e.online("sevslaptop", cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b"))
+	e.online("boaster", cardWith("boast-host", 1_000_000_000, 1<<40, "m1"))
+	e.online("sinker", cardWith("sink-host", -64, -40, "m2"))
+	var s statsJSON
+	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
+	if s.MemoryGBShared != 48 || s.GPUCoresShared != 40 {
+		t.Errorf("shared memory %d GB, %d GPU cores; want 48 and 40", s.MemoryGBShared, s.GPUCoresShared)
+	}
+	for box, want := range map[string][2]int{"sevslaptop": {48, 40}, "boaster": {0, 0}, "sinker": {0, 0}} {
+		var c cardJSON
+		e.do("GET", "/api/boxes/"+box, nil).want(t, 200).decode(t, &c)
+		if got := [2]int{c.Hardware.MemoryGB, c.Hardware.GPUCores}; got != want {
+			t.Errorf("%s: card memory and cores %v, want %v", box, got, want)
+		}
+		b, err := e.st.GetBox(t.Context(), box)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored proto.Card
+		if err := json.Unmarshal([]byte(b.CardJSON), &stored); err != nil {
+			t.Fatal(err)
+		}
+		if got := [2]int{stored.Hardware.MemoryGB, stored.Hardware.GPUCores}; got != want {
+			t.Errorf("%s: stored memory and cores %v, want %v", box, got, want)
+		}
+	}
+}
+
 // TestStats: every figure is counted from the database and the hub: boxes and what their cards
 // detected, keys issued and calls served today in Vancouver, tokens the engines reported for 2xx
 // calls, and the last 60 minutes by the minute each call finished. Test boxes and disabled boxes

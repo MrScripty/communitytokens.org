@@ -774,6 +774,53 @@ func TestReconnectReplacesConnection(t *testing.T) {
 	}
 }
 
+// TestHelloCardWrites: a hello after the one that opens the connection replaces the box's card
+// at most once every CardEvery; one sooner is dropped, so an agent sending hellos without pause
+// cannot keep the database busy writing cards.
+func TestHelloCardWrites(t *testing.T) {
+	fc := newFakeClock()
+	e := newEnv(t, fc)
+	const box = "test-hellos"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+	stored := func() string {
+		b, err := e.st.GetBox(t.Context(), box)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c proto.Card
+		_ = json.Unmarshal([]byte(b.CardJSON), &c)
+		return c.Hostname
+	}
+	models := func() string {
+		ms := e.hub.models(box)
+		if len(ms) != 1 {
+			return fmt.Sprint(ms)
+		}
+		return ms[0].Name
+	}
+
+	// Hellos right after the first, then an answer: the hub reads frames in order, so by the time
+	// the answer arrives it has read every hello.
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+	f := a.nextReq()
+	for i := range 50 {
+		a.send(proto.Frame{T: "hello", Card: &proto.Card{Hostname: fmt.Sprintf("spam-%d", i), Models: []proto.Model{{Name: "m2"}}}})
+	}
+	a.answer(f.ID, "ok")
+	if r := recv(t, res); r.status != 200 {
+		t.Fatalf("answer: %d %q", r.status, r.body)
+	}
+	if got, want := stored()+" "+models(), box+"-host m1"; got != want {
+		t.Fatalf("after hellos within %v: card %s, want %s", e.hub.CardEvery, got, want)
+	}
+
+	fc.Advance(e.hub.CardEvery)
+	a.send(proto.Frame{T: "hello", Card: &proto.Card{Hostname: "later", Models: []proto.Model{{Name: "m3"}}}})
+	waitFor(t, "the later card", func() bool { return stored() == "later" && models() == "m3" })
+}
+
 // pause waits d on a timer, or less when ctx ends first.
 func pause(ctx context.Context, d time.Duration) {
 	tm := time.NewTimer(d)

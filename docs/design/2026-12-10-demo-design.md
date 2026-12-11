@@ -104,7 +104,7 @@ One row per call: time, box, model, the consumer key's short label, prompt and c
 | Models | name, parameters, quantization, context length | detected from the engine |
 | Usage | requests served, tokens served | the ledger |
 
-Each block says whether it was declared or detected.
+Each block says whether it was declared or detected. A memory figure above 16 TB, or a GPU core count above 1,024, is no computer's: the card shows it blank and the shared totals leave it out. After the hello that opens a connection, the gateway takes a new card from the agent at most once every 10 seconds.
 
 ### Online and offline
 
