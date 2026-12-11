@@ -1,0 +1,69 @@
+package store
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestStoreMigratesAndInserts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ct.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0).UTC()
+	box := Box{Name: "sevs-mac", DisplayName: "Sev's Mac", Description: "home box", OwnerKeyID: "k1",
+		TokenHash: "th", MachineID: "m1", CardJSON: `{"Hostname":"x"}`, CreatedAt: now}
+	if err := s.InsertBox(box); err != nil {
+		t.Fatal(err)
+	}
+	key := Key{ID: "k1", Label: "owner", Hash: "kh", OwnerBox: "sevs-mac", CreatedAt: now, IP: "203.0.113.9"}
+	if err := s.InsertKey(key); err != nil {
+		t.Fatal(err)
+	}
+	u := Usage{ID: "u1", TS: now, Box: "sevs-mac", KeyID: "k1", Model: "qwen2.5:0.5b",
+		DurationMS: 1200, Status: 200, Test: true}
+	if err := s.InsertUsage(u); err != nil {
+		t.Fatal(err)
+	}
+	u2 := u
+	u2.ID, u2.Test = "u2", false
+	p, c, f := 11, 22, 330
+	u2.PromptTokens, u2.CompletionTokens, u2.TTFTMS = &p, &c, &f
+	if err := s.InsertUsage(u2); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// reopen: migrations are idempotent and data persists
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gb, err := s.GetBox("sevs-mac")
+	if err != nil || gb != box {
+		t.Fatalf("box %+v err %v", gb, err)
+	}
+	gk, err := s.GetKey("k1")
+	if err != nil || gk != key {
+		t.Fatalf("key %+v err %v", gk, err)
+	}
+	us, err := s.ListUsage("sevs-mac")
+	if err != nil || len(us) != 2 {
+		t.Fatalf("usage %+v err %v", us, err)
+	}
+	g1 := us[0]
+	if g1.ID != "u1" || g1.PromptTokens != nil || g1.CompletionTokens != nil || g1.TTFTMS != nil || !g1.Test {
+		t.Fatalf("NULLs not preserved: %+v", g1)
+	}
+	g2 := us[1]
+	if g2.Test || g2.PromptTokens == nil || *g2.PromptTokens != 11 || *g2.CompletionTokens != 22 || *g2.TTFTMS != 330 {
+		t.Fatalf("values lost: %+v", g2)
+	}
+	var mode string
+	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("journal mode %q err %v", mode, err)
+	}
+}
