@@ -665,6 +665,60 @@ func TestHeartbeatOffline(t *testing.T) {
 	})
 }
 
+// TestTotalTimeout: a request ends Total after it was relayed (10 minutes in production), however
+// steadily its answer streams: an engine that never finishes cannot hold one of the box's slots.
+// The consumer gets the answer so far and "box timed out", the ledger records 504, and the agent
+// is told to cancel.
+func TestTotalTimeout(t *testing.T) {
+	if h := NewHub(t.Context(), newEnv(t, nil).st, nil); h.Total != 10*time.Minute {
+		t.Fatalf("production total %v, want 10m", h.Total)
+	}
+	e := newEnv(t, nil, func(h *Hub) { h.Total = 300 * time.Millisecond })
+	const box = "test-total"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+	f := a.nextReq()
+	start := time.Now()
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}})
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { // a token every 20 ms, never the end
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			a.send(proto.Frame{T: "body", ID: f.ID, Body: []byte(`data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n")})
+		}
+	}()
+	r := recv(t, res)
+	if d := time.Since(start); d < 300*time.Millisecond || d > 3*time.Second {
+		t.Errorf("ended after %v, want about 300ms", d)
+	}
+	if r.status != 200 || !strings.Contains(r.body, `"content":"x"`) ||
+		!strings.HasSuffix(r.body, `data: {"error":{"message":"box timed out"}}`+"\n\n") {
+		t.Fatalf("got %d %q", r.status, r.body)
+	}
+	select {
+	case id := <-a.cancels:
+		if id != f.ID {
+			t.Fatalf("cancel for %d, want %d", id, f.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("agent saw no cancel")
+	}
+	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+	var rows []store.Usage
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 1 })
+	if rows[0].Status != 504 {
+		t.Fatalf("ledger status %d, want 504", rows[0].Status)
+	}
+}
+
 func TestFirstByteTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name string
