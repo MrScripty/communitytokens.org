@@ -189,6 +189,54 @@ func TestChatKey(t *testing.T) {
 	}
 }
 
+// TestChatReadTimeout: every poll (the box's status, the chosen card, the list of boxes, the
+// site's settings) goes through getJSON, which aborts a read that has not finished in
+// READ_TIMEOUT, so a dead connection shows as a failed check (ruling (e)). The answer's own fetch
+// is not cut short: Stop ends it.
+func TestChatReadTimeout(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	body := regexp.MustCompile(`(?s)\n    async function getJSON\(url\) \{\n.*?\n    \}\n`).FindString(js)
+	if body == "" {
+		t.Fatal("messenger.js has no getJSON")
+	}
+	for _, want := range []string{"new AbortController()", "setTimeout(() => ctl.abort(), READ_TIMEOUT)", "signal: ctl.signal", "clearTimeout("} {
+		if !strings.Contains(body, want) {
+			t.Errorf("getJSON lacks %q", want)
+		}
+	}
+	if !strings.Contains(js, "const READ_TIMEOUT = 5000;") {
+		t.Error("messenger.js has no 5 s READ_TIMEOUT")
+	}
+	if n := strings.Count(js, "fetch("); n != 2 {
+		t.Errorf("messenger.js calls fetch %d times, want 2: getJSON and the answer", n)
+	}
+}
+
+// TestChatBidiIsolation: a display name and a location are the producer's free text (the gateway
+// only trims them), so they can hold right-to-left letters or bidi controls. The messenger shows
+// each one, and the box name and model beside it, isolated: a <bdi> through setParts, or
+// first-strong isolate characters in an option's text (ruling (f)).
+func TestChatBidiIsolation(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{`function isolated(`, `"\u2068" + `, ` + "\u2069"`, `function setParts(`, `document.createElement("bdi")`,
+		`BOX_RE.test(c.name)`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, m := range regexp.MustCompile(`[^\n]*\.(display_name|location)\b[^\n]*`).FindAllString(js, -1) {
+		switch {
+		case strings.Contains(m, "location.") || strings.Contains(m, "location:") || strings.Contains(m, "// bidi:"):
+		case regexp.MustCompile(`^\s*(setBox\(\{ name: b\.name, )?display_name: (String\(card\.display_name \|\| ""\)|b\.display_name),`).MatchString(m),
+			regexp.MustCompile(`^\s*if \(c\.location\) \{$`).MatchString(m):
+			// the box's fields, copied as data, and a test of whether there is a location
+		case strings.Contains(m, "isolated(") || strings.Contains(m, "{ iso: "):
+		default:
+			t.Errorf("a display name or location is shown unisolated: %s", strings.TrimSpace(m))
+		}
+	}
+}
+
 // TestChatCopy: the window, the four contacts with their exact system messages and avatars, the
 // footer and operator line; none of the left-out marks; the house rules on every file.
 func TestChatCopy(t *testing.T) {
@@ -232,10 +280,11 @@ func TestChatCopy(t *testing.T) {
 			t.Errorf("messenger.js lacks %s", want)
 		}
 	}
-	// The Donate line, in the landing page's words, hidden until the site gives a payment link.
+	// The Donate line, in the landing page's words, hidden until the site gives a payment link. The
+	// link opens a new tab, so the key and the conversation in this one stay (ruling (g)).
 	donate := regexp.MustCompile(`<p\b[^>]*\bdata-donate-line\b[^>]*>.*?</p>`).FindString(text)
-	if donate != `<p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit `+
-		`society, so it does not issue tax receipts.</p>` {
+	if donate != `<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · `+
+		`The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>` {
 		t.Errorf("donate line %q", donate)
 	}
 	if i := strings.Index(text, `<footer class="foot">`); i < 0 || !strings.Contains(text[i:], "data-donate-line") {

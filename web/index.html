@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Community Tokens</title>
-<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. A public ledger counts every call.">
+<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. A public ledger counts the calls a box answered.">
 <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
@@ -58,7 +58,7 @@
       <a class="button" href="#get-an-api-key">Get an API key</a>
       <a class="button" href="/dashboard">Open the dashboard</a>
       <a class="button" href="/messenger">Open the messenger</a>
-      <a class="button go" data-donate hidden>Donate</a>
+      <a class="button go" data-donate target="_blank" rel="noopener noreferrer" hidden>Donate</a>
     </div>
     <div class="mascots">
       <picture><source type="image/webp" srcset="/img/bunny.webp"><img src="/img/bunny.png" width="280" height="280" alt="Pixel bunny mascot"></picture>
@@ -104,7 +104,7 @@
       </li>
       <li>
         <picture><source type="image/webp" srcset="/img/step-ledger.webp"><img src="/img/step-ledger.png" width="256" height="256" alt="Pixel ledger scroll with a tick on every line"></picture>
-        <h3>The ledger records every call as counts</h3>
+        <h3>The ledger counts the calls a box answered</h3>
         <p>A row holds the box, the model, tokens in and out, time to first token and duration, and no prompt or answer text.</p>
       </li>
     </ol>
@@ -124,7 +124,10 @@
         <div class="fields four">
           <div class="field">
             <label for="invite">Invite code</label>
-            <input id="invite" name="invite" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            <div class="secret-field">
+              <input id="invite" name="invite" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+              <button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>
+            </div>
           </div>
           <div class="field">
             <label for="box">Box name</label>
@@ -251,7 +254,7 @@
           <button type="button" class="copy" data-copy="key-value" aria-label="Copy the key">Copy</button>
         </div>
         <p class="warn">Save it now: the page shows it once.</p>
-        <p>Use it in this browser. Each link carries the key in the address, and the page it opens keeps it in memory only.</p>
+        <p>Use it in this browser. Each link below carries the key in its address, and the browser's history keeps that address. On a shared computer, use a private window or a fresh browser profile.</p>
         <div class="link-row">
           <a class="button go" href="/dashboard" id="key-dashboard">Try it on the dashboard</a>
           <a class="button" href="/messenger" id="key-messenger">Open the messenger</a>
@@ -283,7 +286,7 @@
       <img src="/img/hall.png" width="1536" height="1024" alt="Pixel art: people of all ages at shared computers in a community hall at night, the computers linked by green lines">
     </picture>
     <div class="centre-text">
-      <p>Community Tokens shares the computers people already have. The Compute Community Centre for the People is the next step: a community centre with a compute room inside it, proposed by the Economy of Wisdom Foundation.</p>
+      <p>Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute Community Centre for the People: a community centre with a compute room inside it.</p>
       <p><a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a></p>
     </div>
   </div>
@@ -300,7 +303,7 @@
     <div class="foot-text">
       <p class="label">An initiative under the Economy of Wisdom Foundation</p>
       <p>© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
     </div>
   </div>
 </footer>

@@ -918,7 +918,7 @@
    "GitHub secret scanning, push protection and CodeQL code scanning. On a user-owned private repo they need organisation plans (Secret Protection, Code Security). gitleaks in three hooks plus CI, and gosec plus staticcheck, cover that ground.",
    "A schema/ module with generated boundary types, plumbcheck, idcheck, envgen and envcheck. The two binaries share internal/proto in one module, depguard confines websocket, database/sql and os/exec to their packages, and CT reads flags, with no .env secrets.",
    "The reference's per-module test runner and go.work. CT is one shipped module, and the tools module runs through go -C. test.sh exists as Sev asked, but as a list of check.sh stages so it cannot drift.",
-   "Mutation testing. It is slow, and the ledger counts tokens with no money. Revisit when ledger rows feed credits or Sigil.bot receipts.",
+   "Mutation testing. It is slow, and the ledger counts tokens with no money. Revisit when ledger rows feed credits or signed receipts.",
    "The seed timeline-equality test (TestASeedRepeatsItsRun). CT's randomness is small. Seeds are logged and replay through CT_SEED.",
    "The Responsible-person column in the language table and the one-deployable-per-PR rule. One developer, and both binaries share internal/proto, so the rule becomes one plan task per PR.",
    "macOS CI runners. They cost ten times the Linux minutes on a private repo. darwin targets are cross-built and vetted on Linux, and darwin-only tests run in the laptop's ./check.sh.",

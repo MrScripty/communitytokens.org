@@ -66,6 +66,41 @@ func (h *statusHold) open() {
 	}
 }
 
+// TestChatStatusTimeout: a status poll that never answers, as over a phone's dead Wi-Fi, ends at
+// the read timeout, so the status bar stops saying "Connected" over old figures; it says so again
+// once the box answers (ruling (e)).
+func TestChatStatusTimeout(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	h := &statusHold{held: make(chan struct{}, 1)}
+	t.Cleanup(h.open)
+	s := startChatSiteWith(t, h.wrap)
+	_, p := chatBoxHost(t, chatViewport{name: "timeout-390x844", width: 390, height: 844, scale: 2, mobile: true}, s)
+	const status = `document.querySelector("#status")`
+	p.wait("the slots", `document.querySelector("#load").textContent === "0 of 2 slots in use, 0 waiting"`, 5*time.Second)
+	h.hold()
+	select {
+	case <-h.held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no status poll within 5 s")
+	}
+	held := time.Now()
+	if p.waitOr("the status bar to give up on the held poll", status+`.textContent === "Could not check the box." && `+
+		status+`.dataset.state !== "online" && document.querySelector("#load").textContent === ""`, 8*time.Second) {
+		t.Logf("the status bar gave up %.1f s after the poll was held", time.Since(held).Seconds())
+	} else {
+		t.Errorf("8 s after a status poll stopped answering the status bar reads %q, %q", p.text("#status"), p.text("#load"))
+	}
+	h.open()
+	p.wait("connected again", status+`.textContent === "Connected to Community Compute"`, 10*time.Second)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, pr := range p.problems {
+		t.Error(pr)
+	}
+}
+
 // TestChatSlotsAfterAnswer: when an answer ends while a status poll is on its way, the slot count
 // still catches up at once, without waiting the 2 s to the next poll. The poll left before the
 // box freed the slot, so it brings back "1 of 2".

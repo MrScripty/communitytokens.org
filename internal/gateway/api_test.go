@@ -580,7 +580,7 @@ func TestLedgerTotalsExcludeTest(t *testing.T) {
 		t.Fatalf("missing usage must stay null: %v", nul)
 	}
 	if l.Rows[2]["status"] != 429.0 || l.Rows[1]["status"] != 503.0 {
-		t.Fatalf("every call is in the ledger, with its status: %s", r.body)
+		t.Fatalf("a relayed 429 and an offline 503 keep their rows and statuses: %s", r.body)
 	}
 	want := []totalsJSON{{"sevslaptop", 2, 10, 20, 30}, {"other", 1, 3, 4, 7}}
 	if len(l.Totals.Boxes) != 2 || l.Totals.Boxes[0] != want[0] || l.Totals.Boxes[1] != want[1] {

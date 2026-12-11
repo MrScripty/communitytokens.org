@@ -94,7 +94,7 @@ Also on the Team plan: add the ruleset rows to the `rows` list in `scripts/repo-
 
 The nightly job `repo-settings` runs `./check.sh repo-settings`, which runs `scripts/repo-settings.sh check` with the workflow's `GITHUB_TOKEN` (`contents: read`). That token has no administration permission, so GitHub answers HTTP 403 `Resource not accessible by integration` on the Actions, Dependabot and immutable-release endpoints, and may leave the merge fields out of the repository read. The merge rows come from the repository read, so a token that cannot read them has checked nothing: a 403 on them, or a null or missing field anywhere, is drift and fails the job. The script exits 3 when it found no drift, every merge row read, and only the Actions, Dependabot or immutable-release settings were unreadable. With `REPO_SETTINGS_ALLOW_UNREADABLE=1`, which the job sets, the stage then prints the limitation and passes. Any drift in a setting it could read, or any other API failure, fails the job. Everywhere else exit 3 fails.
 
-The full read runs on a laptop with Sev's `gh` login: `./check.sh repo-settings`. Run it after each settings change and weekly. No secret or token is added to the repository for the nightly job.
+The full read runs on a laptop with Sev's `gh` login: `./check.sh repo-settings`. Run it after each settings change and weekly. The nightly job needs no secret or token added to the repository.
 
 The job could not be dispatched before this branch reaches `main`, because `workflow_dispatch` needs the workflow file on the default branch. Its first scheduled run after the merge is the first live test.
 

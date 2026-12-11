@@ -3,12 +3,16 @@
 // message sent with the conversation to a model on a box. The conversation stays in this tab.
 //
 // This script runs in the head, before the page is drawn: a key in the address (#k=<key>, from
-// the site's key panel or a card's Chat link) is read, taken out of the address with
-// history.replaceState, and kept in this function's memory only.
+// the site's key panel or a card's Chat link) is read, taken out of the address bar with
+// history.replaceState, and kept in this function's memory. The browser recorded the keyed address
+// in its history as the page opened, and keeps it (ledger ruling 7e); the key panel tells people
+// on a shared computer to use a private window or a fresh profile.
 "use strict";
 
 (function () {
   const KEY_RE = /^ctk_[a-z2-7]{32}$/;
+  // A box name, as the gateway accepts it: lowercase letters, digits and hyphens.
+  const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
   // A Stripe payment link, as the gateway's --donate-url accepts it.
   const DONATE_RE = /^https:\/\/(buy|donate)\.stripe\.com\/[A-Za-z0-9_\/-]+$/;
   // An engine's error for a conversation longer than the model's context: llama.cpp's server
@@ -57,6 +61,9 @@
   const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
   const STATUS_EVERY = 2000; // the status bar
   const BOXES_EVERY = 10000; // the site's list of online boxes
+  // A poll that has not finished by then counts as failed, so a dead connection (a phone moving
+  // off the venue's Wi-Fi) shows in the status bar within seconds instead of old figures.
+  const READ_TIMEOUT = 5000;
 
   document.addEventListener("DOMContentLoaded", start);
 
@@ -196,22 +203,50 @@
       showRuns();
     });
 
-    function runsText() {
+    // runsParts is the line under each contact: the box and model it runs on.
+    function runsParts() {
       if (!state.box) {
-        return ON_SITE ? "Choose a box above." : "Checking the box.";
+        return [ON_SITE ? "Choose a box above." : "Checking the box."];
       }
       if (!state.model) {
-        return "on " + state.box.name + ", which lists no model yet";
+        return ["on ", { iso: state.box.name }, ", which lists no model yet"];
       }
-      return "on " + state.box.name + " · " + state.model;
+      return ["on ", { iso: state.box.name }, " · ", { iso: state.model }];
     }
 
-    // setText and setData write only a change, so a poll that finds the box as it was leaves the
-    // page alone: a selection stays, and a screen reader does not hear the status again.
+    // setText, setParts and setData write only a change, so a poll that finds the box as it was
+    // leaves the page alone: a selection stays, and a screen reader does not hear the status again.
     function setText(target, text) {
       if (target.textContent !== text) {
         target.textContent = text;
       }
+    }
+
+    // A display name, a location and a model come from the producer, and the gateway only trims
+    // them, so they can hold right-to-left letters or bidi controls such as U+202E. Each goes into
+    // the page isolated, never joined unisolated with the words around it, so it cannot reorder
+    // them: setParts puts each { iso: text } part in a <bdi>, and isolated() wraps it in
+    // first-strong isolate characters for an option's text, which holds no elements. A box name
+    // passes BOX_RE (the site's list keeps no other) and is isolated beside them all the same.
+    const written = new WeakMap(); // element -> the parts setParts last wrote into it
+    function setParts(target, parts) {
+      const sig = JSON.stringify(parts);
+      if (written.get(target) === sig) {
+        return;
+      }
+      written.set(target, sig);
+      target.replaceChildren(...parts.map((part) => {
+        if (typeof part === "string") {
+          return document.createTextNode(part);
+        }
+        const b = document.createElement("bdi");
+        b.textContent = part.iso;
+        return b;
+      }));
+    }
+
+    function isolated(text) {
+      return "\u2068" + text + "\u2069";
     }
 
     function setData(target, name, value) {
@@ -221,46 +256,58 @@
     }
 
     function showRuns() {
-      const text = runsText();
+      const parts = runsParts();
       for (const el of ui.contacts.querySelectorAll("[data-f=runs]")) {
-        setText(el, text);
+        setParts(el, parts);
       }
-      setText(ui.chatRuns, text);
+      setParts(ui.chatRuns, parts);
       setData(ui.contacts, "status", state.box ? state.box.status : "offline");
       if (!ON_SITE && state.box) {
-        setText(ui.boxName, state.box.display_name ? state.box.display_name + " (" + state.box.name + ")" : state.box.name);
+        const b = state.box;
+        setParts(ui.boxName, b.display_name ? [{ iso: b.display_name }, " (", { iso: b.name }, ")"] : [{ iso: b.name }]);
       }
     }
 
     function showStatus() {
       const b = state.box;
-      let text;
+      let parts;
       let st = "checking";
       if (state.checkFailed) {
-        text = state.checkFailed;
+        parts = [state.checkFailed];
       } else if (!b) {
-        text = ON_SITE ? (state.boxesLoaded ? "No box online yet." : "Looking for boxes.") : "Checking the box.";
+        parts = [ON_SITE ? (state.boxesLoaded ? "Waiting for a box to come online." : "Looking for boxes.") : "Checking the box."];
       } else if (b.status === "online") {
-        text = "Connected to Community Compute";
+        parts = ["Connected to Community Compute"];
         st = "online";
       } else {
-        text = b.name + " is offline";
+        parts = [{ iso: b.name }, " is offline"];
         st = "offline";
       }
-      setText(ui.status, text);
+      setParts(ui.status, parts);
       setData(ui.status, "state", st);
       setText(ui.load, st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "");
     }
 
+    // getJSON reads one of the site's answers. It throws when the server cannot be reached or has
+    // not answered, body included, within READ_TIMEOUT; each caller shows that as a failed check.
     async function getJSON(url) {
-      const res = await fetch(url, { cache: "no-store" });
-      let data = null;
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), READ_TIMEOUT);
       try {
-        data = await res.json();
-      } catch (e) {
-        data = null;
+        const res = await fetch(url, { cache: "no-store", signal: ctl.signal });
+        let data = null;
+        try {
+          data = await res.json(); // the same signal bounds the body
+        } catch (e) {
+          if (ctl.signal.aborted) {
+            throw e;
+          }
+          data = null;
+        }
+        return { ok: res.ok, status: res.status, data: data };
+      } finally {
+        clearTimeout(timer);
       }
-      return { ok: res.ok, status: res.status, data: data };
     }
 
     // A box host: its own status, same origin.
@@ -313,7 +360,7 @@
         if (!r.ok || !Array.isArray(r.data)) {
           throw new Error("boxes");
         }
-        state.boxes = r.data.filter((c) => c && c.status === "online" && !c.test && typeof c.name === "string");
+        state.boxes = r.data.filter((c) => c && c.status === "online" && !c.test && typeof c.name === "string" && BOX_RE.test(c.name));
         state.boxesLoaded = true;
       } catch (e) {
         if (!state.box) {
@@ -329,10 +376,11 @@
       showStatus();
     }
 
+    // boxLabel is a box's option in the picker: each of its producer strings isolated.
     function boxLabel(c) {
-      let s = c.display_name ? c.display_name + " (" + c.name + ")" : c.name;
+      let s = c.display_name ? isolated(c.display_name) + " (" + isolated(c.name) + ")" : isolated(c.name);
       if (c.location) {
-        s += " · " + c.location;
+        s += " · " + isolated(c.location);
       }
       return s;
     }
@@ -350,7 +398,7 @@
       ui.boxPick.replaceChildren(...list.map((c) => option(c.name, boxLabel(c))));
       ui.boxPick.disabled = list.length === 0;
       if (list.length === 0) {
-        ui.boxPick.append(option("", "No box online yet"));
+        ui.boxPick.append(option("", "Waiting for a box"));
       }
       if (state.box) {
         ui.boxPick.value = state.box.name;

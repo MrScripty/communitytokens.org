@@ -1,12 +1,12 @@
 # Community Tokens: how it works
 
-Community Tokens shares the computers people already have. A producer connects a computer that serves a local model, anyone with a free key can call it, and a public ledger counts every call.
+Community Tokens shares the computers people already have. A producer connects a computer that serves a local model, anyone with a free key can call it, and a public ledger counts the calls a box answered.
 
 ```mermaid
 flowchart LR
   consumer["Consumer<br/>phone, laptop or code, with a key"]
   gateway["Gateway<br/>one server in Canada, answers every box's name,<br/>checks the key and limits, relays the call"]
-  ledger["Ledger<br/>one row of counts per call, no prompt or answer text"]
+  ledger["Ledger<br/>one row per answered call, no prompt or answer text"]
   dashboard["Dashboard<br/>cards, ledger, live console"]
   subgraph producer["Producer's computer: opens no port"]
     agent["ct-agent<br/>holds the box token, relays to the engine"]
@@ -30,7 +30,7 @@ It installs ct-agent without administrator rights, checks it against the publish
 
 ## Consumers
 
-Anyone can get a key on the landing page after accepting a notice: the producer's own computer processes each prompt and can read it. A key allows 20 calls a minute and 200 a day. Each box serves an OpenAI-compatible API at `https://<box>.communitytokens.org/v1`, so curl, an OpenAI SDK, the dashboard's Try it and the Public AI Messenger all call it.
+Anyone can get a key on the landing page after accepting a notice: the producer's own computer processes each prompt and can read it. A key allows 20 calls a minute and 200 a day. Each box serves an OpenAI-compatible API at `https://<box>.communitytokens.org/v1`, so curl, an OpenAI SDK, the dashboard's Try it and the Public AI Messenger all call it. The site's key links carry the key in the address, and the browser's history keeps it. On a shared computer, use a private window or a fresh browser profile.
 
 ## The network
 
@@ -41,7 +41,7 @@ Anyone can get a key on the landing page after accepting a notice: the producer'
 
 ## The ledger
 
-Each call is one row: time, box, model, the key's first six characters after `ctk_`, prompt and completion tokens, time to first token, duration and status. Token counts come from the engine's own report; when it reports none, the row holds NULL. The gateway relays prompts and answers and writes only their counts.
+Each call a box answers is one row, and so is a call to an offline box: time, box, model, the key's first six characters after `ctk_`, prompt and completion tokens, time to first token, duration and status. A call the gateway refuses first, over a key's limit or for a model the box does not share, gets no row. Token counts come from the engine's own report; when it reports none, the row holds NULL. The gateway relays prompts and answers and writes only their counts.
 
 ## The cards and the dashboard
 
@@ -53,4 +53,4 @@ communitytokens.org/dashboard shows a card for each box, with its status, the lo
 |---|---|
 | Producer's computer | The engine and its model; ct-agent, with the box token in `~/.communitytokens/config.json` (mode 0600) |
 | Gateway | Caddy for HTTPS; ct-gateway for the pages, keys, relay and the ledger in SQLite |
-| Consumer's device | curl, an OpenAI SDK or a browser, which holds the key in memory only |
+| Consumer's device | curl, an OpenAI SDK or a browser, which holds the key in the open page |

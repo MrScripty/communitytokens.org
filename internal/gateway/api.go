@@ -717,8 +717,10 @@ type ledgerRowView struct {
 	Test             bool      `json:"test"`
 }
 
-// ledger serves the newest rows (limit, default 50) and totals per box. Every call has a row with
-// its status; totals count only 2xx rows. Test boxes only with include_test=1.
+// ledger serves the newest rows (limit, default 50) and totals per box. Every call a box answered,
+// and every call to an offline box, has a row with its status; a call the proxy refuses before
+// that (rate limit, disabled box, a body it cannot pass on) has none. Totals count only 2xx rows.
+// Test boxes only with include_test=1.
 func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	limit := defaultLedgerLimit

@@ -4,8 +4,8 @@ First run the tests: `./check.sh`
 
 Producers share a computer's local language model through `ct-agent`, which
 dials out to the gateway; consumers call `<box>.communitytokens.org` with a
-key; a public ledger counts every call. One Go module, plus the tools module
-in `tools/`, which holds the command guard. The repo is
+key; a public ledger counts the calls a box answered. One Go module, plus the
+tools module in `tools/`, which holds the command guard. The repo is
 `economyofwisdom/communitytokens.org`, private. The demo is on Wednesday 16
 December 2026.
 

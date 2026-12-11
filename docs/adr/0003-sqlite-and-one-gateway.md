@@ -33,7 +33,7 @@ the database, takes its pragmas through the connection string.
   with `CGO_ENABLED=0`. Gates Task G1 pinned v1.63.0, and Task G7 brought
   build/demo to it when it merged the branches.
 - The store opens the file in WAL mode with a 5-second busy timeout and
-  foreign keys on. One connection per process serialises that process's
+  foreign keys on. One connection per process serializes that process's
   writes, and the admin CLI is a second process on the same file.
 - Migrations only add: tables and indexes are created when missing, and new
   columns arrive with defaults (`addedColumns` in `internal/store/store.go`).
@@ -51,7 +51,7 @@ the database, takes its pragmas through the connection string.
 - The host is a single point of failure. While it restarts or stops, every
   box shows offline and calls fail; agents reconnect by themselves when it
   returns.
-- Growth means a larger instance; writes stay serialised within a process.
+- Growth means a larger instance; writes stay serialized within a process.
 - Backups sit on the same volume as the database until the nightly copy to S3
   with a restore test, which comes after the demo (design, "After the demo").
 - A migration that renames or drops a column breaks rollback and needs its own

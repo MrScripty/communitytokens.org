@@ -1,11 +1,15 @@
 // Community Compute Dashboard. Every figure on it comes from the gateway's API: /api/stats,
 // /api/boxes, /api/activity and /api/ledger. Every value goes into the page as text
-// (textContent); a key handed over in the address lives in this script's memory only.
+// (textContent); a key handed over in the address lives in this script's memory, and the browser's
+// history keeps the address it came in (ledger ruling 7e).
 "use strict";
 
 (function () {
-  // takeKey takes a key handed over as #k=<key> into memory and removes it from the address,
-  // so it stays out of the history and off the screen. "" when the fragment holds none.
+  // takeKey takes a key handed over as #k=<key> into memory and removes it from the address bar,
+  // so it stays off the screen and out of a link copied from the bar. The browser recorded the
+  // keyed address in its history as the page opened, and keeps it there: on a shared computer a
+  // private window or a fresh profile keeps the key from the next person. "" when the fragment
+  // holds none.
   function takeKey() {
     const m = /^#k=([^&]*)$/.exec(location.hash);
     if (!m) {

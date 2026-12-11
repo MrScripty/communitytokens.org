@@ -1,6 +1,6 @@
 // Community Tokens landing page: share a computer, get a key. Every value from the API goes into
-// the page as text (textContent); secrets live in this script's memory only and leave it only in
-// API headers, or in the fragment of a link the person follows.
+// the page as text (textContent); secrets live in this script's memory and leave it only in API
+// headers, or in the fragment of a link the person follows, which the browser's history keeps.
 "use strict";
 
 (function () {
@@ -58,6 +58,16 @@
   });
   $("invite").addEventListener("input", () => $("invite").removeAttribute("aria-invalid"));
 
+  // The invite is masked like a password, since the form may be on a projector and anyone who
+  // reads an invite can enroll with it. Show shows it while it is typed; Get the command, and
+  // starting again, mask it.
+  function showInvite(on) {
+    $("invite").type = on ? "text" : "password";
+    $("invite-show").setAttribute("aria-pressed", on ? "true" : "false");
+    $("invite-show").textContent = on ? "Hide" : "Show";
+  }
+  $("invite-show").addEventListener("click", () => showInvite($("invite-show").getAttribute("aria-pressed") !== "true"));
+
   function clearEnrollment() {
     statusPoller.stop();
     en.code = "";
@@ -79,6 +89,7 @@
 
   $("enroll-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    showInvite(false);
     const msg = $("start-message");
     const invite = $("invite").value.trim();
     const box = boxInput.value.trim().toLowerCase();
@@ -346,11 +357,13 @@
 
   $("start-again").addEventListener("click", () => {
     clearEnrollment();
+    showInvite(false);
     $("invite").focus();
   });
 
   $("share-another").addEventListener("click", () => {
     clearEnrollment();
+    showInvite(false);
     $("invite").value = "";
     $("invite").focus();
   });
@@ -368,7 +381,8 @@
   });
 
   // The two links carry the key in the fragment, which never reaches a server, and only while
-  // they are followed; each page takes the key from it and removes it.
+  // they are followed; each page takes the key from it and removes it from the address bar. The
+  // browser's history keeps the keyed address (ledger ruling 7e), which the panel says.
   keyOnClick($("key-dashboard"), () => (consumerKey ? "/dashboard#k=" + encodeURIComponent(consumerKey) : ""));
   keyOnClick($("key-messenger"), () => (consumerKey ? "/messenger#k=" + encodeURIComponent(consumerKey) : ""));
 

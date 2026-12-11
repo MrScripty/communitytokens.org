@@ -1,5 +1,6 @@
 // Community Tokens: helpers both pages share. Every value from the API goes into the page as
-// text (textContent); secrets live in script memory only and leave it only in API headers.
+// text (textContent); secrets live in script memory and leave it in API headers, and a consumer
+// key also in the fragment of a link the person follows (keyOnClick).
 "use strict";
 
 window.CT = (function () {
@@ -180,6 +181,11 @@ window.CT = (function () {
   function forgetSecret(id) {
     secrets.delete(id);
     revealSecret(id, false);
+    for (const b of document.querySelectorAll("button.copy")) {
+      if (b.dataset.copy === id) {
+        copyLabel(b, "Copy", "", true);
+      }
+    }
   }
 
   function revealSecret(id, on) {
@@ -192,7 +198,26 @@ window.CT = (function () {
     }
   }
 
-  // Copy buttons copy the text of the element their data-copy names.
+  // copyLabel sets a Copy button's label and says msg to a screen reader. The label goes back to
+  // Copy after 2 seconds unless keep is set.
+  const copyTimers = new WeakMap();
+  function copyLabel(btn, label, msg, keep) {
+    window.clearTimeout(copyTimers.get(btn));
+    btn.textContent = label;
+    if (msg) {
+      announce(msg);
+    }
+    if (!keep) {
+      copyTimers.set(btn, window.setTimeout(() => {
+        btn.textContent = "Copy";
+      }, 2000));
+    }
+  }
+
+  // Copy buttons copy the text of the element their data-copy names. A masked secret goes only
+  // to the clipboard: when the browser refuses the write (the page lost focus, a permission was
+  // denied), the secret stays masked and unselected, and the button says "Not copied" until it is
+  // pressed again, since a projector may be showing the page. Show stays the person's own choice.
   document.addEventListener("click", (ev) => {
     const btn = ev.target instanceof Element ? ev.target.closest("button.copy") : null;
     if (!btn || !btn.dataset.copy) {
@@ -202,17 +227,15 @@ window.CT = (function () {
     if (!src) {
       return;
     }
-    const text = secrets.has(src.id) ? secrets.get(src.id) : src.textContent;
+    const secret = secrets.has(src.id);
+    const text = secret ? secrets.get(src.id) : src.textContent;
     const done = (ok) => {
-      btn.textContent = ok ? "Copied" : "Selected";
-      announce(ok ? "Copied." : "Selected. Copy it with your keyboard.");
-      window.setTimeout(() => {
-        btn.textContent = "Copy";
-      }, 2000);
+      copyLabel(btn, ok ? "Copied" : "Selected", ok ? "Copied." : "Selected. Copy it with your keyboard.", false);
     };
     const select = () => {
-      if (secrets.has(src.id)) {
-        revealSecret(src.id, true); // there is no other way to copy it here
+      if (secret) {
+        copyLabel(btn, "Not copied", "Not copied: the browser refused the clipboard. To copy it by hand, press Show first.", true);
+        return;
       }
       const range = document.createRange();
       range.selectNodeContents(src);
@@ -230,7 +253,8 @@ window.CT = (function () {
 
   // keyOnClick gives a link its key only while it is followed (click, middle click, Enter): the
   // link shows its plain address on hover and in the status bar, and the page it opens takes the
-  // key from the fragment and removes it. keyed() returns the address with the key, or "". The
+  // key from the fragment and removes it from the address bar. The browser's history keeps the
+  // keyed address it opened. keyed() returns the address with the key, or "". The
   // plain address is plain() when given, else the link's address as it stands now, taken once; it
   // is never read back from the link, which may hold the keyed address for that moment.
   function keyOnClick(a, keyed, plain) {

@@ -592,6 +592,11 @@ func walk(t *testing.T, vp viewport) {
 	if donate != "" {
 		p.wait("Donate", `[...document.querySelectorAll("a[data-donate]")].every(a => !a.hidden && a.href === "`+donate+`") &&
 			!document.querySelector("[data-donate-line]").hidden`, 5*time.Second)
+		// Donate opens a new tab, so a secret this page holds in memory survives it.
+		if got := eval[[]string](p, "Donate's tab", `[...document.querySelectorAll("a[data-donate]")].map(a => a.target + " " + a.rel)`); len(got) != 2 ||
+			got[0] != "_blank noopener noreferrer" || got[1] != got[0] {
+			t.Errorf("Donate links open %q, want _blank noopener noreferrer twice", got)
+		}
 	} else {
 		pause(t.Context(), 500*time.Millisecond) // /api/site has answered
 		if !eval[bool](p, "Donate hidden", `[...document.querySelectorAll("[data-donate], [data-donate-line]")].every(e => e.getClientRects().length === 0)`) {
@@ -630,11 +635,20 @@ func walk(t *testing.T, vp viewport) {
 	}
 	checkPage(t, d)
 	checkTextSizes(t, d)
+	// Every window, the cards and the ledger sit in a landmark, and the one main holds all but
+	// the header and the footer: "Skip to the dashboard" and landmark navigation reach the cards.
+	if outside := eval[[]string](d, "landmarks", `[...document.querySelectorAll("section, .window")]
+		.filter(e => !e.closest("main, header, footer, template")).map(e => e.id || e.className)
+		.concat([...document.querySelectorAll("section")].filter(s => !s.closest("main")).map(s => "outside main: " + s.id))
+		.concat(document.querySelector('a.skip[href="#main"]') && document.querySelectorAll("main").length === 1 ? [] : ["skip link or main"])`); len(outside) > 0 {
+		t.Errorf("the dashboard's landmarks leave out %q", outside)
+	}
 	if !strings.Contains(strings.Join(eval[[]string](d, "fonts", `[...document.fonts].filter(f => f.status === "loaded").map(f => f.family)`), ","), "VT323") {
 		t.Error("the console font VT323 did not load")
 	}
-	for sel, want := range map[string]string{"#net-empty": "No boxes online yet.", "#load-empty": "No boxes online yet.",
-		"#activity-empty": "No activity yet.", "#top-empty": "No calls served yet.", "#console-empty": "Waiting for the first event.",
+	for sel, want := range map[string]string{"#net-empty": "Waiting for a box to come online.", "#load-empty": "Waiting for a box to come online.",
+		"#activity-empty": "Events appear here as boxes come online and serve calls.", "#top-empty": "A box appears here once it serves a call.",
+		"#console-empty":             "Waiting for the first event.",
 		`[data-stat="boxes_online"]`: "0", `[data-stat="calls_today"]`: "0", "#thr-now": "0"} {
 		if got := d.text(sel); got != want {
 			t.Errorf("empty dashboard %s %q, want %q", sel, got, want)
@@ -676,12 +690,31 @@ func walk(t *testing.T, vp viewport) {
 	}
 
 	// ---- Producer: invite, box, display name and location; the command; the agent runs it ----
+	// The invite is masked like a password; Show shows it and Hide masks it again, and the
+	// command masks it whatever Show said, since the form may be scrolled back into view.
+	const inviteState = `[document.querySelector("#invite").type, document.querySelector("#invite-show")?.getAttribute("aria-pressed"),
+		document.querySelector("#invite-show")?.textContent].join(" ")`
 	p.typeInto("#invite", invite)
+	if got := eval[string](p, "the invite field", inviteState); got != "password false Show" {
+		t.Errorf("invite field %q, want password false Show", got)
+	}
+	if eval[bool](p, "the Show button", `document.querySelector("#invite-show") !== null`) {
+		p.click("#invite-show")
+		if got := eval[string](p, "the invite shown", inviteState); got != "text true Hide" {
+			t.Errorf("invite field after Show %q, want text true Hide", got)
+		}
+		if got := run(p, "the invite's value", chromedp.Value(chromedp.CSS("#invite"))); got != invite {
+			t.Error("Show changed the invite")
+		}
+	}
 	p.typeInto("#box", box)
 	p.typeInto("#display-name", "Studio laptop")
 	p.do("type the location", chromedp.SetValue(chromedp.CSS("#location"), place))
 	p.click("#start-button")
 	p.wait("the command", `!document.querySelector("#enroll-command").hidden && document.querySelector("#command").textContent !== ""`, 10*time.Second)
+	if got := eval[string](p, "the invite after Get the command", inviteState); got != "password false Show" {
+		t.Errorf("invite field after Get the command %q, want password false Show", got)
+	}
 	command := p.text("#command")
 	prefix := "curl -fsSL " + s.origin + "/install.sh | sh -s -- "
 	code, ok := strings.CutPrefix(command, prefix)
@@ -766,6 +799,23 @@ func walk(t *testing.T, vp viewport) {
 	if got := p.text("#owner-key-value"); strings.Contains(got, copied[4:]) {
 		t.Error("Copy showed the owner key")
 	}
+	// A clipboard that refuses the write (the page lost focus, a denied permission) leaves the key
+	// masked and unselected: the button says it did not copy, and only Show shows the key.
+	p.wait("the Copy button back", `document.querySelector("#owner-key-once button.copy").textContent === "Copy"`, 5*time.Second)
+	p.do("refuse the clipboard", chromedp.Evaluate[chromedp.Void](
+		`(navigator.clipboard.writeText = () => Promise.reject(new DOMException("refused", "NotAllowedError")), undefined)`))
+	p.click(`#owner-key-once button.copy`)
+	p.wait("the refused copy", `document.querySelector("#owner-key-once button.copy").textContent !== "Copy"`, 5*time.Second)
+	if got := p.text("#owner-key-once button.copy"); got != "Not copied" {
+		t.Errorf("after a refused copy the button reads %q, want Not copied", got)
+	}
+	if got := p.text("#owner-key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
+		t.Errorf("a refused copy put the owner key on the screen: %q", got)
+	}
+	if got := eval[string](p, "selection", `String(getSelection())`); got != "" {
+		t.Errorf("a refused copy selected %q", got)
+	}
+	p.do("restore the clipboard", chromedp.Evaluate[chromedp.Void](`(delete navigator.clipboard.writeText, undefined)`))
 	p.snap("box-live", "#enroll-live")
 	p.snap("box-live-viewport", "")
 	checkCode(t, p)
@@ -842,6 +892,10 @@ func walk(t *testing.T, vp viewport) {
 		if !strings.Contains(cardText, want) {
 			t.Errorf("card %q lacks %q", cardText, want)
 		}
+	}
+	// The title is the producer's declared display name, tagged as the other declared fields are.
+	if got := d.text(card + " .card-title"); got != "Studio laptop declared" {
+		t.Errorf("card title %q, want Studio laptop with its declared tag", got)
 	}
 	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
 		t.Errorf("Chat link without a key %q, want %q", got.Value, boxURL+"/")
@@ -1408,16 +1462,16 @@ func checkFits(t *testing.T, p *tab) {
 		const out = [];
 		const oneScreen = matchMedia("(min-width: 1700px) and (min-height: 1040px)").matches;
 		let fits = true;
-		for (const w of document.querySelectorAll(".dash-screen .window")) {
+		for (const w of document.querySelectorAll(".dash-head, .dash-grid .window")) {
 			const r = w.getBoundingClientRect();
 			if (r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5) fits = false;
 		}
-		for (const b of document.querySelectorAll(".dash-screen .window-body")) {
+		for (const b of document.querySelectorAll(".dash-head .window-body, .dash-grid .window-body")) {
 			if (b.closest("#console-window")) continue;
 			if (b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
 				out.push(b.parentElement.id + " body " + b.scrollWidth + "x" + b.scrollHeight + " in " + b.clientWidth + "x" + b.clientHeight);
 		}
-		for (const s of document.querySelectorAll(".dash-screen .titlebar h2, .dash-screen .titlebar .title, .stat-label, .stat-value")) {
+		for (const s of document.querySelectorAll(".dash-grid .titlebar h2, .dash-head .titlebar .title, .stat-label, .stat-value")) {
 			if (s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1) out.push("cut: " + s.textContent);
 		}
 		const net = document.querySelector("#net-svg").getBoundingClientRect();
@@ -1433,7 +1487,7 @@ func checkFits(t *testing.T, p *tab) {
 			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
 				out.push("network label outside the drawing: " + text.textContent);
 		}
-		const screen = document.querySelector(".dash-screen").getBoundingClientRect();
+		const screen = document.querySelector(".dash-grid").getBoundingClientRect(); // the first screen ends with the live windows
 		return { size: innerWidth + "x" + innerHeight, fits: fits, over: screen.bottom - innerHeight, problems: out,
 			info: (oneScreen ? "one-screen layout" : "scrolling layout") + ", windows end at " + Math.round(screen.bottom) + " of " + innerHeight +
 				", network " + Math.round(net.height) + " px, throughput " + Math.round(thr.height) + " px" };

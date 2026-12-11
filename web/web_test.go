@@ -247,8 +247,65 @@ func TestCardIDsReserved(t *testing.T) {
 	if !strings.Contains(read(t, "dashboard.js"), `el.id = "box-" + name;`) {
 		t.Error("cards do not take the box- prefix")
 	}
+	// The card's title is the producer's display name, so it carries the declared tag the other
+	// declared fields carry, its text isolated in a <bdi> (ruling (n)).
+	if want := `<h3 class="card-title"><bdi data-f="title"></bdi> <span class="src">declared</span></h3>`; !strings.Contains(read(t, "dashboard.html"), want) {
+		t.Errorf("dashboard.html lacks %q", want)
+	}
 	if !regexp.MustCompile(`<input id="owner-key" type="password"`).MatchString(read(t, "index.html")) {
 		t.Error("the owner key field is not a password field")
+	}
+	// The invite code is masked too, with a Show button beside it: the form is on the projector
+	// when a producer scrolls back to it, and anyone who reads the invite can enroll with it.
+	html := squash(read(t, "index.html"))
+	for _, want := range []string{`<input id="invite" name="invite" type="password"`,
+		`<button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+}
+
+// TestDashboardLandmarks: the dashboard's one <main> holds every window, the cards and the
+// ledger, and the header and footer stay outside it, so landmark navigation reaches the cards and
+// "Skip to the dashboard" lands on all of it (ruling (i)).
+func TestDashboardLandmarks(t *testing.T) {
+	dash := read(t, "dashboard.html")
+	if !strings.Contains(dash, `<a class="skip" href="#main">Skip to the dashboard</a>`) {
+		t.Error("the skip link does not go to #main")
+	}
+	m := regexp.MustCompile(`(?s)<main\b[^>]*\bid="main"[^>]*>(.*?)</main>`).FindAllStringSubmatch(dash, -1)
+	if len(m) != 1 || strings.Count(dash, "<main") != 1 {
+		t.Fatalf("dashboard.html has %d main elements with id main, want 1", len(m))
+	}
+	main := m[0][1]
+	for _, id := range []string{"stats-window", "network-window", "console-window", "activity-window", "throughput-window",
+		"load-window", "top-window", "mascots-window", "compute-you-can-use", "usage-ledger"} {
+		if !strings.Contains(main, `<section id="`+id+`"`) {
+			t.Errorf("#%s is outside <main>", id)
+		}
+	}
+	if strings.Contains(main, "<header") || strings.Contains(main, "<footer") {
+		t.Error("the page's header or footer is inside <main>")
+	}
+	if n := strings.Count(dash, "<section"); n != strings.Count(main, "<section") {
+		t.Errorf("%d sections, %d of them inside <main>", n, strings.Count(main, "<section"))
+	}
+}
+
+// TestCopyKeepsSecretsMasked: Copy sends a masked secret to the clipboard only. When the browser
+// refuses the write, the secret stays masked and the button says "Not copied"; only Show reveals
+// it (ruling (c)).
+func TestCopyKeepsSecretsMasked(t *testing.T) {
+	handler := regexp.MustCompile(`(?s)\n  // Copy buttons copy .*?\n  \}\);\n`).FindString(read(t, "common.js"))
+	if handler == "" {
+		t.Fatal("common.js has no Copy handler")
+	}
+	if strings.Contains(handler, "revealSecret") {
+		t.Error("the Copy handler reveals a masked secret")
+	}
+	if !strings.Contains(handler, `"Not copied"`) {
+		t.Error(`the Copy handler does not say "Not copied" when the clipboard refuses a secret`)
 	}
 }
 
@@ -291,6 +348,21 @@ func TestKeyHandOff(t *testing.T) {
 		}
 		if !strings.Contains(js, "keyOnClick(") {
 			t.Errorf("%s does not use keyOnClick", name)
+		}
+	}
+	// The browser records the keyed address in its history before a page can strip it (ledger
+	// ruling 7e keeps the hand-off), so the page says so and the code never claims otherwise.
+	if want := "Each link below carries the key in its address, and the browser's history keeps that address. " +
+		"On a shared computer, use a private window or a fresh browser profile."; !strings.Contains(squash(read(t, "index.html")), want) {
+		t.Errorf("index.html lacks %q", want)
+	}
+	files := map[string]string{"index.html": read(t, "index.html"), "chat/messenger.js": readChat(t, "messenger.js")}
+	for _, name := range scripts {
+		files[name] = read(t, name)
+	}
+	for name, s := range files {
+		if m := regexp.MustCompile(`(?i)\b(key|it) stays out of the history|memory only`).FindString(s); m != "" {
+			t.Errorf("%s says the key stays %q; the browser's history keeps the keyed address", name, m)
 		}
 	}
 }
@@ -614,7 +686,8 @@ func TestPageCopy(t *testing.T) {
 		"An initiative under the Economy of Wisdom Foundation",
 		`© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a>`,
 		`<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">`,
-		"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
+		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
+			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
 		`<link rel="stylesheet" href="/style.css">`,
 		`<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">`,
 		`<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">`,
@@ -626,10 +699,11 @@ func TestPageCopy(t *testing.T) {
 		"Community Compute. Community Access. Community Empowerment.",
 		"By the People. For the People.",
 		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
-		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`, ">Donate<",
+		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
+		`<a class="button go" data-donate target="_blank" rel="noopener noreferrer" hidden>Donate</a>`,
 		">How it works<", ">Share your computer<", ">Get an API key<", ">The Compute Community Centre for the People<",
-		"Community Tokens shares the computers people already have. The Compute Community Centre for the People is the next step: " +
-			"a community centre with a compute room inside it, proposed by the Economy of Wisdom Foundation.",
+		"Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute " +
+			"Community Centre for the People: a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
 		"Your prompts are processed on the producer's own computer, which can read them. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
@@ -642,7 +716,9 @@ func TestPageCopy(t *testing.T) {
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
 		"Producers share a computer", "Consumers get a key and call it",
-		"The network relays each call to the producer's computer", "The ledger records every call as counts",
+		"The network relays each call to the producer's computer", ">The ledger counts the calls a box answered<",
+		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
+			`A public ledger counts the calls a box answered.">`,
 	}, shared...) {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
@@ -665,12 +741,17 @@ func TestPageCopy(t *testing.T) {
 		">Global Compute Network<", ">Community Stats<", ">Network Throughput<", ">Recent Activity<", ">Live Console<",
 		">Compute Load<", ">Top boxes<", ">Compute you can use<", ">Ledger<",
 		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
-		"No boxes online yet.", `<p id="net-places">Places are as each producer declared them.</p>`,
+		`<span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span>`,
+		`<p id="load-empty" class="empty">Waiting for a box to come online.</p>`,
+		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
+		`<p id="top-empty" class="empty">A box appears here once it serves a call.</p>`,
+		`<p id="net-places">Places are as each producer declared them.</p>`,
 		"Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
 		"Community Tokens served today", "Community Tokens served, all time",
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
 		"Try it on each card uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
+		`<p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.`,
 	}, shared...) {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
@@ -702,6 +783,33 @@ func TestPageCopy(t *testing.T) {
 			if m := regexp.MustCompile(bad).FindString(text); m != "" {
 				t.Errorf("%s reads %q", page, m)
 			}
+		}
+		// Calls the gateway refuses (a rate limit, a disabled box, a body it cannot pass on) have no
+		// ledger row, so no page says the ledger counts every call (ruling (a)).
+		if m := regexp.MustCompile(`(?i)\bevery call\b`).FindString(read(t, page)); m != "" {
+			t.Errorf("%s says the ledger counts %q", page, m)
+		}
+	}
+}
+
+// TestSentenceOpeners: the house rules have a sentence open with something other than Nothing, No
+// or Never, and the pages promise nothing ahead ("the next step"). Checked on what people read:
+// the pages' text and the strings the scripts write (ruling (h)).
+func TestSentenceOpeners(t *testing.T) {
+	files := map[string]string{"chat/messenger.html": readChat(t, "messenger.html"), "chat/messenger.js": readChat(t, "messenger.js")}
+	for _, f := range append(append([]string{}, pages...), scripts...) {
+		files[f] = read(t, f)
+	}
+	opener := regexp.MustCompile(`(>|"|[.!?:] )\s*(No|Nothing|Never)\b[^<"\n]*`)
+	for name, s := range files {
+		if strings.HasSuffix(name, ".js") { // comments are for the code's readers
+			s = regexp.MustCompile(`(?m)^\s*//.*$|\s// .*$`).ReplaceAllString(s, "")
+		}
+		for _, m := range opener.FindAllString(s, -1) {
+			t.Errorf("%s: a sentence opens with No, Nothing or Never: %q", name, m)
+		}
+		if m := regexp.MustCompile(`(?i)\bnext step\b`).FindString(s); m != "" {
+			t.Errorf("%s promises %q", name, m)
 		}
 	}
 }

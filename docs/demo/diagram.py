@@ -66,7 +66,7 @@ box(4.5, 2.55, 3.0, 1.45, "Gateway", ["one server in Canada,", "answers every bo
                                     "checks the key and limits,", "relays the call"])
 box(9.335, 2.55, 2.6, 0.85, "ct-agent", ["holds the box token,", "relays to the engine"])
 box(9.335, 0.6, 2.6, 0.85, "Ollama or LM Studio", ["serves the shared model"])
-box(4.5, 0.6, 3.0, 0.85, "Ledger", ["one row of counts per call,", "no prompt or answer text"])
+box(4.5, 0.6, 3.0, 0.85, "Ledger", ["one row per answered call,", "no prompt or answer text"])
 box(0.98, 0.6, 1.9, 0.85, "Dashboard", ["cards, ledger,", "live console"])
 
 # Consumer to gateway, and the call's path down the agent's own connection, in red.

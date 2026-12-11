@@ -594,15 +594,16 @@ func (p *chatTab) waitOr(what, predicate string, d time.Duration) bool {
 }
 
 // checkDonate waits for the footer's Donate line, which the page shows once the site gives it the
-// payment link, and checks its words and link.
+// payment link, and checks its words and link. The link opens a new tab, so the key and the
+// conversation this tab holds in memory survive it.
 func (p *chatTab) checkDonate(where string) {
 	p.t.Helper()
 	if !p.waitOr("the Donate line "+where, `!document.querySelector("[data-donate-line]").hidden`, 5*time.Second) {
 		return
 	}
 	got := p.eval("the Donate line", `(() => { const l = document.querySelector("[data-donate-line]"), a = l.querySelector("a[data-donate]");
-		return [a.getAttribute("href"), a.hidden, l.closest("footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
-	if want := chatDonate + " | false | true | " + chatDonateLine; got != want {
+		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
+	if want := chatDonate + " | _blank | noopener noreferrer | false | true | " + chatDonateLine; got != want {
 		p.t.Errorf("Donate line %s %q, want %q", where, got, want)
 	}
 }
@@ -1045,7 +1046,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		document.querySelector("#key-ask").hidden && document.querySelector("#model-pick").value === "`+chatModel+`"`) {
 		t.Error("the site's messenger does not offer the box and model, or lost the key")
 	}
-	if got := p.text("#box-pick option"); got != "Studio laptop ("+chatBox+") · Vancouver" {
+	if got := p.text("#box-pick option"); got != "\u2068Studio laptop\u2069 (\u2068"+chatBox+"\u2069) · \u2068Vancouver\u2069" {
 		t.Errorf("box option %q", got)
 	}
 	p.checkDonate("on the site")
