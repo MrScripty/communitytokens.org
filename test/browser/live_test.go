@@ -105,11 +105,24 @@ func TestLiveWalk(t *testing.T) {
 	w.secret(confirm)
 	tCode := time.Since(tStart)
 	w.terminal("terminal-confirmation-code", agentOut.String(), 4000, "Producer's terminal: the agent installs, lists the models and prints a confirmation code")
+	// With no terminal in its session, the agent cannot ask and shares the model listed first.
+	first := regexp.MustCompile(`(?m)^  1\. (\S+): `).FindStringSubmatch(agentOut.String())
+	if first == nil {
+		t.Fatalf("the agent listed no models:\n%s", w.masked(agentOut.String()))
+	}
+	if want := "Share which model? [1] 1 (no terminal to ask)\nSharing " + first[1] + "."; !strings.Contains(agentOut.String(), want) {
+		t.Errorf("the agent's model question: want %q in\n%s", want, w.masked(agentOut.String()))
+	}
 
 	w.wait(p, "the machine summary", `!document.querySelector("#enroll-machine").hidden`, 20*time.Second)
 	tMachine := time.Since(tStart)
 	facts := p.text("#machine-facts")
 	t.Logf("machine summary: %s", strings.Join(strings.Fields(facts), " "))
+	// The model's details end with its context and what that figure is, inside one pair of brackets.
+	if !regexp.MustCompile(regexp.QuoteMeta(first[1])+` \([^()]*, context [0-9,]+, (served|model maximum)\)`).MatchString(facts) ||
+		strings.Contains(facts, "))") {
+		t.Errorf("machine summary's model line is not in the form %q", first[1]+" (..., context N, served|model maximum)")
+	}
 	w.shot(p, "machine", "#enroll-machine", 3000, "Producer: the page shows the computer that ran the command")
 	p.typeInto("#confirm-code", confirm)
 	w.shot(p, "confirm-typed", "#enroll-machine", 2000, "Producer: type the confirmation code, then Confirm")
