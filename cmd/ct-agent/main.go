@@ -1,7 +1,7 @@
 // Command ct-agent shares a model on this computer through communitytokens.org.
 //
 //	ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]
-//	ct-agent run [--config PATH]
+//	ct-agent run [--keep-alive DURATION] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
 
@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"slices"
 	"syscall"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/agent"
 )
@@ -23,16 +24,20 @@ const usage = `ct-agent shares a model on this computer through communitytokens.
 
 Usage:
   ct-agent enroll CODE [--server URL] [--model NAME]   enroll this computer with the code from the page
-  ct-agent run                                         serve the box until Ctrl-C
+  ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; Ollama keeps the model
+                                                       loaded DURATION after each call (default 30m)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
 Each command takes --config PATH (default ~/.communitytokens/config.json).
 `
 
+// runAgent serves the box; tests stand in for it.
+var runAgent = agent.Run
+
 var synopsis = map[string]string{
 	"enroll": "ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]",
-	"run":    "ct-agent run [--config PATH]",
+	"run":    "ct-agent run [--keep-alive DURATION] [--config PATH]",
 	"status": "ct-agent status [--config PATH]",
 }
 
@@ -75,6 +80,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
 		fs.StringVar(model, "model", "", "the `model` to share; without it ct-agent lists the engine's models and asks")
 	}
+	keepAlive := new(time.Duration)
+	if cmd == "run" {
+		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
+			"how long Ollama keeps the shared model loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting")
+	}
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
 		fs.PrintDefaults()
@@ -86,13 +96,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
+	if *keepAlive < 0 {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: --keep-alive must be 0 or more, such as 30m or 2h\n")
+		fs.Usage()
+		return 2
+	}
 	want := map[string]int{"enroll": 1, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
 	}
 
-	env := agent.Env{ConfigPath: *configPath, Out: stdout}
+	env := agent.Env{ConfigPath: *configPath, Out: stdout, KeepAlive: *keepAlive}
 	switch cmd {
 	case "enroll":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
@@ -100,7 +115,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = agent.Enroll(ctx, env, pos[0], *server, *model)
 		done()
 	case "run":
-		err = agent.Run(ctx, env)
+		err = runAgent(ctx, env)
 	case "status":
 		err = agent.Status(ctx, env)
 		if errors.Is(err, agent.ErrNotEnrolled) {

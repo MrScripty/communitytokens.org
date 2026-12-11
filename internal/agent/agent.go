@@ -46,6 +46,11 @@ var (
 // DefaultServer is the gateway an agent enrolls with unless told otherwise.
 const DefaultServer = "https://communitytokens.org"
 
+// DefaultKeepAlive is how long run asks Ollama to keep a shared model loaded after each call, so
+// a box that sits idle between calls answers without loading the model again (about 11 s for
+// Qwen4). Ollama's own default is 5 minutes.
+const DefaultKeepAlive = 30 * time.Minute
+
 const (
 	enrollWait     = 10 * time.Minute // an enrollment's life: Confirm comes within it
 	maxBackoff     = 30 * time.Second
@@ -149,6 +154,10 @@ type Env struct {
 	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
 	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
 	Now        func() time.Time
+	// KeepAlive is how long Ollama keeps a model served through its native chat loaded after each
+	// call. 0 sends none, which leaves Ollama's own setting; ct-agent run passes DefaultKeepAlive
+	// unless --keep-alive says otherwise.
+	KeepAlive time.Duration
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -766,7 +775,8 @@ func Run(ctx context.Context, env Env) error {
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
-	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx), say: r.say}
+	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
+		keepAlive: env.KeepAlive, say: r.say}
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
 	}
@@ -786,6 +796,8 @@ func Run(ctx context.Context, env Env) error {
 			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
 			delete(r.relay.native, m.Name)
 		}
+		_, native = r.relay.native[m.Name]
+		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
 	}
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
 	r.say("%s: connecting to %s", cfg.Box, server)
@@ -1075,12 +1087,13 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 // relay answers the gateway's requests from the engine at base, for the shared models only.
 // Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go).
 type relay struct {
-	base   string
-	client *http.Client
-	shared map[string]bool
-	native map[string]int // model: the num_ctx its calls ask for
-	say    func(format string, args ...any)
-	seq    atomic.Int64
+	base      string
+	client    *http.Client
+	shared    map[string]bool
+	native    map[string]int // model: the num_ctx its calls ask for
+	keepAlive time.Duration  // sent with each native chat; 0 sends none
+	say       func(format string, args ...any)
+	seq       atomic.Int64
 }
 
 func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {

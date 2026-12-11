@@ -60,6 +60,7 @@ func TestEndToEndStub(t *testing.T) {
 		PollEvery: 100 * time.Millisecond,
 		PingEvery: time.Hour, // the agent stays quiet, so only the hub's clock decides when the box goes offline
 		Silence:   time.Hour,
+		KeepAlive: agent.DefaultKeepAlive,
 	}
 	ownerKey := enroll(t, s, link.url(), box, model, env, out)
 	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(ownerKey) {
@@ -128,7 +129,7 @@ func TestEndToEndStub(t *testing.T) {
 	}
 	var native map[string]any
 	_ = json.Unmarshal(reqs[0].Body, &native)
-	if want := map[string]any{"model": model, "stream": true, "think": false,
+	if want := map[string]any{"model": model, "stream": true, "think": false, "keep_alive": "30m0s",
 		"messages": []any{map[string]any{"role": "user", "content": prompt}},
 		"options":  map[string]any{"num_predict": 1024.0, "num_ctx": 32768.0}}; !reflect.DeepEqual(native, want) {
 		t.Errorf("engine got %s", reqs[0].Body)
@@ -253,6 +254,7 @@ func TestEndToEndStub(t *testing.T) {
 		t.Errorf("connections %+v %v", conns, err)
 	}
 	for _, line := range []string{"connected: " + box + " is online", model + ": thinking off, through Ollama's native chat",
+		model + ": Ollama keeps it loaded for 30 minutes after each call",
 		"request 1: " + model, "request 1 done: 200, 21 prompt + 11 completion tokens", "stopped: " + box + " is offline"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("agent output lacks %q:\n%s", line, out)
@@ -292,7 +294,8 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 	rec := newRecorder(t, ollamaURL)
 	s := startSite(t, time.Now, time.After)
 	out := &lockedBuffer{}
-	env := agent.Env{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Out: out, EngineURL: rec.url, PollEvery: 200 * time.Millisecond}
+	env := agent.Env{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Out: out, EngineURL: rec.url, PollEvery: 200 * time.Millisecond,
+		KeepAlive: agent.DefaultKeepAlive}
 	enroll(t, s, s.url, box, model, env, out)
 	wantCtx, wantLabel := ollamaContext(t, model, show, slices.Contains(show.capabilities, "thinking"))
 	stopAgent := runAgent(t, env)
@@ -353,7 +356,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		var got map[string]any
 		_ = json.Unmarshal(b.Body, &got)
 		if thinks {
-			want := map[string]any{"model": model, "stream": true, "think": false,
+			want := map[string]any{"model": model, "stream": true, "think": false, "keep_alive": "30m0s",
 				"messages": []any{map[string]any{"role": "user", "content": "What is the capital of France? Answer with one word."}},
 				"options": map[string]any{"num_predict": float64(maxTokens), "num_ctx": float64(wantCtx), "temperature": 0.0,
 					"seed": 1.0}}

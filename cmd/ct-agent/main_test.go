@@ -11,6 +11,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/agent"
 )
 
 // TestPromptInput: enroll asks "Share which model?" on the terminal whenever there is one, and
@@ -85,6 +88,53 @@ func TestParseArgs(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(pos, []string{"CODE"}) || *server != "http://127.0.0.1:8080" || *model != "qwen4:35b-a3b" {
 			t.Errorf("%q: pos %q server %q model %q err %v", args, pos, *server, *model, err)
 		}
+	}
+}
+
+// TestKeepAliveFlag: run takes --keep-alive as a Go duration, 30m when it is left out; 0 reaches
+// the agent as 0, which leaves Ollama's own setting. A value that is no duration, or below 0, stops
+// run before it starts, with the flag's usage.
+func TestKeepAliveFlag(t *testing.T) {
+	var got []time.Duration
+	runAgent = func(_ context.Context, env agent.Env) error {
+		got = append(got, env.KeepAlive)
+		return nil
+	}
+	t.Cleanup(func() { runAgent = agent.Run })
+	config := filepath.Join(t.TempDir(), "config.json")
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		want   time.Duration // what the agent got, when it ran
+		errOut string
+	}{
+		{[]string{"run", "--config", config}, 0, 30 * time.Minute, ""},
+		{[]string{"run", "--keep-alive", "2h", "--config", config}, 0, 2 * time.Hour, ""},
+		{[]string{"run", "--keep-alive=90s", "--config", config}, 0, 90 * time.Second, ""},
+		{[]string{"run", "--keep-alive", "0", "--config", config}, 0, 0, ""},
+		{[]string{"run", "--keep-alive", "30", "--config", config}, 2, 0, `invalid value "30" for flag -keep-alive`},
+		{[]string{"run", "--keep-alive", "half an hour", "--config", config}, 2, 0, `invalid value "half an hour" for flag -keep-alive`},
+		{[]string{"run", "--keep-alive", "-5m", "--config", config}, 2, 0, "--keep-alive must be 0 or more, such as 30m or 2h"},
+		{[]string{"run", "--keep-alive"}, 2, 0, "flag needs an argument: -keep-alive"},
+		{[]string{"status", "--keep-alive", "2h"}, 2, 0, "flag provided but not defined: -keep-alive"},
+	} {
+		got = nil
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), tc.args, &out, &errOut)
+		ran := code == 0
+		if code != tc.code || !strings.Contains(errOut.String(), tc.errOut) || (ran && !reflect.DeepEqual(got, []time.Duration{tc.want})) ||
+			(!ran && got != nil) {
+			t.Errorf("%q: exit %d, agent got %v\nstderr %q", tc.args, code, got, errOut.String())
+		}
+		if tc.code == 2 && tc.args[0] == "run" && !strings.Contains(errOut.String(), "Usage: ct-agent run") {
+			t.Errorf("%q: no usage line in %q", tc.args, errOut.String())
+		}
+	}
+	var out bytes.Buffer
+	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--config PATH]") ||
+		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") {
+		t.Errorf("run --help: exit %d\n%s", code, out.String())
 	}
 }
 

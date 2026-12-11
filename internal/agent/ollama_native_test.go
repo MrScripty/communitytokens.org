@@ -19,11 +19,13 @@ import (
 )
 
 // nativeRun starts the agent sharing Qwen4, whose card turns thinking off, and qwen2.5, whose
-// does not. It returns the engine, the gateway's side of the connection and the agent's output.
+// does not, with the default keep-alive. It returns the engine, the gateway's side of the
+// connection and the agent's output.
 func nativeRun(t *testing.T) (*stubEngine, *gwConn, *syncBuf) {
 	t.Helper()
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")
+	env.KeepAlive = DefaultKeepAlive
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
 	startRun(t, env)
 	c := gw.next(t)
@@ -135,7 +137,7 @@ func TestNativeStreamed(t *testing.T) {
 	if after := eng.hitList()[len(before):]; !reflect.DeepEqual(after, []string{"POST /api/chat"}) {
 		t.Fatalf("the engine saw %q", after)
 	}
-	want := map[string]any{"model": "qwen4:35b-a3b", "stream": true, "think": false,
+	want := map[string]any{"model": "qwen4:35b-a3b", "stream": true, "think": false, "keep_alive": "30m0s",
 		"messages": []any{
 			map[string]any{"role": "user", "content": "first words"},
 			map[string]any{"role": "assistant", "content": ""},
@@ -341,9 +343,50 @@ func TestNativeRefusals(t *testing.T) {
 	}
 	// null where a value may be left out is left out; a list of stops goes as it is.
 	c.do(51, "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","temperature":null,"stream":null,"stop":["a","b"],"messages":[{"role":"user","content":"hi"}]}`)
-	if got := eng.lastBody(t); got["stream"] != false ||
+	if got := eng.lastBody(t); got["stream"] != false || got["keep_alive"] != "30m0s" ||
 		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "num_ctx": 32768.0, "stop": []any{"a", "b"}}) {
 		t.Fatalf("Ollama got %v", got)
+	}
+}
+
+// TestNativeKeepAlive: every native chat asks Ollama to keep the model loaded for the keep-alive,
+// in the form Ollama's /api/chat reads (a Go duration string), and the start lines say for how
+// long. A keep-alive of 0 sends none, which leaves Ollama's own setting. A model on the /v1 path
+// gets no keep-alive, and the start lines say it cannot be set there.
+func TestNativeKeepAlive(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		keepAlive time.Duration
+		want      any // keep_alive in the body; nil when absent
+		line      string
+	}{
+		{"default", DefaultKeepAlive, "30m0s", "qwen4:35b-a3b: Ollama keeps it loaded for 30 minutes after each call"},
+		{"two hours", 2 * time.Hour, "2h0m0s", "qwen4:35b-a3b: Ollama keeps it loaded for 2 hours after each call"},
+		{"ninety seconds", 90 * time.Second, "1m30s", "qwen4:35b-a3b: Ollama keeps it loaded for 90 seconds after each call"},
+		{"zero", 0, nil, "qwen4:35b-a3b: Ollama's own setting decides how long it stays loaded after each call"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			env, out := newTestEnv(t, "")
+			env.KeepAlive = tc.keepAlive
+			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
+			startRun(t, env)
+			c := gw.next(t)
+			waitOut(t, out, tc.line+"\n")
+			waitOut(t, out, "qwen2.5:0.5b: keep-alive cannot be set on Ollama's OpenAI-compatible API, "+
+				"so Ollama's own setting decides how long it stays loaded\n")
+			for i, stream := range []bool{true, false} {
+				c.do(uint64(i+1), "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", stream))
+				got, ok := eng.lastBody(t)["keep_alive"]
+				if got != tc.want || ok != (tc.want != nil) {
+					t.Errorf("stream %v: keep_alive %#v (present %v), want %#v", stream, got, ok, tc.want)
+				}
+			}
+			c.do(3, "POST", "/v1/chat/completions", chatJSON("qwen2.5:0.5b", "hi", true))
+			if _, ok := eng.lastBody(t)["keep_alive"]; ok {
+				t.Errorf("the /v1 passthrough gained a keep_alive")
+			}
+		})
 	}
 }
 

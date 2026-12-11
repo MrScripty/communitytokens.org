@@ -49,6 +49,9 @@ type nativeRequest struct {
 	Stream   bool                       `json:"stream"`
 	Think    bool                       `json:"think"`
 	Options  map[string]json.RawMessage `json:"options"`
+	// KeepAlive is how long Ollama keeps the model loaded after this call, as a Go duration
+	// string, which /api/chat parses with time.ParseDuration; "" leaves Ollama's own setting.
+	KeepAlive string `json:"keep_alive,omitempty"`
 }
 
 type nativeMessage struct {
@@ -312,6 +315,37 @@ func nativeModels(info proto.EngineInfo, shared []proto.Model, numCtx map[string
 	return out
 }
 
+// loadedFor is run's start line on how long the engine keeps a shared model loaded after each
+// call: the keep-alive the agent sends with every native chat, Ollama's own setting when that is
+// 0, and the engine's own setting on the /v1 path, which carries no keep-alive from the agent.
+func loadedFor(engineName string, native bool, keepAlive time.Duration) string {
+	switch {
+	case !native:
+		return "keep-alive cannot be set on " + engineName + "'s OpenAI-compatible API, so " + engineName +
+			"'s own setting decides how long it stays loaded"
+	case keepAlive > 0:
+		return engineName + " keeps it loaded for " + spoken(keepAlive) + " after each call"
+	default:
+		return engineName + "'s own setting decides how long it stays loaded after each call"
+	}
+}
+
+// spoken writes a duration as a person says it: 30 minutes, 2 hours, 90 seconds.
+func spoken(d time.Duration) string {
+	for _, u := range []struct {
+		d    time.Duration
+		name string
+	}{{time.Hour, "hour"}, {time.Minute, "minute"}, {time.Second, "second"}} {
+		if d%u.d == 0 {
+			if n := int64(d / u.d); n != 1 {
+				return fmt.Sprintf("%d %ss", n, u.name)
+			}
+			return "1 " + u.name
+		}
+	}
+	return d.String()
+}
+
 // servesNativeChat asks the engine at base, within wait, whether it serves Ollama's native chat:
 // POST /api/chat with no model. Ollama 0.40.21 answers 400 {"error":"model is required"} and
 // loads nothing; a server without native chat answers 404 in plain text. The error says the
@@ -358,6 +392,9 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 	if err != nil {
 		reply(send, req.ID, http.StatusBadRequest, err.Error())
 		return
+	}
+	if rl.keepAlive > 0 {
+		nr.KeepAlive = rl.keepAlive.String()
 	}
 	n := rl.seq.Add(1)
 	start := time.Now()

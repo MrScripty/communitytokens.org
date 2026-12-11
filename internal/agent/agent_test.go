@@ -726,6 +726,7 @@ func TestRejectsUnsharedModel(t *testing.T) {
 func TestOnlyAllowedPaths(t *testing.T) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, _ := newTestEnv(t, "")
+	env.KeepAlive = DefaultKeepAlive
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
 	startRun(t, env)
 	c := gw.next(t)
@@ -741,6 +742,11 @@ func TestOnlyAllowedPaths(t *testing.T) {
 	if a := c.do(2, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", false)); a.head.Status != 200 ||
 		!strings.Contains(a.body(), "tok0 tok1 tok2") {
 		t.Fatalf("chat: %+v %q", a.head, a.body())
+	}
+	if got := eng.lastBody(t); !reflect.DeepEqual(got, map[string]any{"model": "qwen4:35b-a3b", "stream": false, "think": false,
+		"keep_alive": "30m0s", "messages": []any{map[string]any{"role": "user", "content": "hi"}},
+		"options": map[string]any{"num_predict": 64.0, "num_ctx": 32768.0}}) {
+		t.Fatalf("Ollama got %v", got)
 	}
 	id := uint64(3)
 	for _, r := range [][2]string{
