@@ -110,7 +110,9 @@ func TestLiveWalk(t *testing.T) {
 	if first == nil {
 		t.Fatalf("the agent listed no models:\n%s", w.masked(agentOut.String()))
 	}
-	if want := "Share which model? [1] 1 (no terminal to ask)\nSharing " + first[1] + "."; !strings.Contains(agentOut.String(), want) {
+	// From the release after 81f05ce, the Sharing line names the context the card reports.
+	if want := regexp.MustCompile(`Share which model\? \[1\] 1 \(no terminal to ask\)\nSharing ` + regexp.QuoteMeta(first[1]) +
+		`(: context \d+ \((served|model maximum)\))?\.\n`); !want.MatchString(agentOut.String()) {
 		t.Errorf("the agent's model question: want %q in\n%s", want, w.masked(agentOut.String()))
 	}
 

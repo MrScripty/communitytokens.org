@@ -1565,7 +1565,7 @@ func TestEnrollFlow(t *testing.T) {
 		"  2. qwen2.5:0.5b: 494.03M, Q4_K_M, context 4096 (served)\n", // loaded, per the stub's /api/ps
 		"Share which model? [1] ",
 		"Type a number from 1 to 2, or press Enter for 1.\n",
-		"Sharing qwen4:35b-a3b.\n",
+		"Sharing qwen4:35b-a3b: context 32768 (served).\n", // the context its native calls ask for
 		"Type it on the page and press Confirm.\n",
 		"Waiting for Confirm on the page (up to 10 minutes).\n",
 		"Enrolled sevslaptop.\n",
@@ -1633,6 +1633,91 @@ func TestEnrollFlow(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	waitFor(t, "box offline", func() bool { return cardStatus() == "offline" })
+}
+
+// TestEnrollServedContext: the card enroll sends, which the Confirm page shows, reports the context
+// the first hello reports, whether or not the model is loaded: for a model served through Ollama's
+// native chat, the num_ctx every call asks for (the model's own, else 32768), "served"; for one the
+// native chat cannot serve, the context detection found. The terminal's Sharing line says the same.
+func TestEnrollServedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		numCtx, psCtx int32
+		plain         bool // the engine serves no native chat
+		model         string
+		ctx           int
+		label         string
+	}{
+		{"Qwen4 not loaded", 0, 0, false, "qwen4:35b-a3b", 32768, "served"},
+		{"Qwen4 loaded", 0, 32768, false, "qwen4:35b-a3b", 32768, "served"},
+		{"Qwen4 loaded at another size", 0, 4096, false, "qwen4:35b-a3b", 32768, "served"},
+		{"Qwen4 with its own num_ctx", 8192, 0, false, "qwen4:35b-a3b", 8192, "served"},
+		{"no native chat", 0, 0, true, "qwen4:35b-a3b", 1048576, "model maximum"},
+		{"a model that does not think", 0, 0, false, "qwen2.5:0.5b", 4096, "served"}, // loaded, per the stub's /api/ps
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newTestGateway(t)
+			eng.numCtx.Store(tc.numCtx)
+			eng.psCtx.Store(tc.psCtx)
+			eng.plain.Store(tc.plain)
+			env, out := newTestEnv(t, eng.srv.URL)
+			s := gw.start(t, "sevslaptop")
+			errc := enrollAsync(env, s.Code, gw.srv.URL, tc.model)
+			want := fmt.Sprintf("%s %d %s", tc.model, tc.ctx, tc.label)
+			waitOut(t, out, "Confirmation code: ")
+			var card proto.Card
+			if err := json.Unmarshal(gw.lastRedeem(t)["card"], &card); err != nil || len(card.Models) != 1 {
+				t.Fatalf("redeemed card %s: %v", gw.lastRedeem(t)["card"], err)
+			}
+			if m := card.Models[0]; fmt.Sprintf("%s %d %s", m.Name, m.ContextLength, m.ContextLabel) != want {
+				t.Errorf("enroll's card: %+v, want %s", m, want)
+			}
+			// What the Confirm page shows.
+			_, b := gw.call(t, "GET", "/api/enroll/status", nil, "X-Enroll-Code", s.Code, "X-Browser-Secret", s.BrowserSecret)
+			var st struct {
+				Machine struct {
+					Models []struct {
+						Name          string `json:"name"`
+						ContextLength int    `json:"context_length"`
+						ContextLabel  string `json:"context_label"`
+					} `json:"models"`
+				} `json:"machine"`
+			}
+			if json.Unmarshal(b, &st) != nil || len(st.Machine.Models) != 1 {
+				t.Fatalf("enroll status %s", b)
+			}
+			if m := st.Machine.Models[0]; fmt.Sprintf("%s %d %s", m.Name, m.ContextLength, m.ContextLabel) != want {
+				t.Errorf("the Confirm page's model: %+v, want %s", m, want)
+			}
+			gw.confirmFromOutput(t, out, s)
+			if err := wait(t, errc); err != nil {
+				t.Fatalf("enroll: %v\n%s", err, out)
+			}
+			if line := fmt.Sprintf("Sharing %s: context %d (%s).\n", tc.model, tc.ctx, tc.label); !strings.Contains(out.String(), line) {
+				t.Errorf("output lacks %q:\n%s", line, out)
+			}
+			// The first hello's card, as the dashboard shows it once the box is online.
+			startRun(t, env)
+			var boxCard struct {
+				Status string `json:"status"`
+				Models []struct {
+					Name          string `json:"name"`
+					ContextLength int    `json:"context_length"`
+					ContextLabel  string `json:"context_label"`
+				} `json:"models"`
+			}
+			waitFor(t, "box online", func() bool {
+				_, b := gw.call(t, "GET", "/api/boxes/sevslaptop", nil)
+				return json.Unmarshal(b, &boxCard) == nil && boxCard.Status == "online"
+			})
+			if len(boxCard.Models) != 1 {
+				t.Fatalf("card models %+v", boxCard.Models)
+			}
+			if m := boxCard.Models[0]; fmt.Sprintf("%s %d %s", m.Name, m.ContextLength, m.ContextLabel) != want {
+				t.Errorf("the hello's card: %+v, want %s", m, want)
+			}
+		})
+	}
 }
 
 // TestReenrollSendsBoxToken: enrolling a taken name again from the computer that holds its box

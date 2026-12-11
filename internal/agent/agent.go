@@ -403,19 +403,24 @@ func engineLine(info proto.EngineInfo) string {
 	return s + " at " + info.BaseURL
 }
 
+// contextText is "context N (label)", "context N" without a label, or "" without a context.
+func contextText(m proto.Model) string {
+	if m.ContextLength <= 0 {
+		return ""
+	}
+	c := fmt.Sprintf("context %d", m.ContextLength)
+	if m.ContextLabel != "" {
+		c += " (" + m.ContextLabel + ")"
+	}
+	return c
+}
+
 func modelLine(m proto.Model) string {
 	var parts []string
-	for _, s := range []string{m.Parameters, m.Quantization} {
+	for _, s := range []string{m.Parameters, m.Quantization, contextText(m)} {
 		if s != "" {
 			parts = append(parts, s)
 		}
-	}
-	if m.ContextLength > 0 {
-		c := fmt.Sprintf("context %d", m.ContextLength)
-		if m.ContextLabel != "" {
-			c += " (" + m.ContextLabel + ")"
-		}
-		parts = append(parts, c)
 	}
 	if len(parts) == 0 {
 		return m.Name
@@ -550,11 +555,25 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	shared := models[i]
+	client := engineClient()
 	var read bool
-	if shared.ThinkOff, _, read = thinkOff(ctx, engineClient(), info, shared.Name, env.ShowWait); !read {
+	var numCtx int
+	if shared.ThinkOff, numCtx, read = thinkOff(ctx, client, info, shared.Name, env.ShowWait); !read {
 		env.printf("Could not read %s's details; thinking stays on.\n", shared.Name)
 	}
-	env.printf("Sharing %s.\n", shared.Name)
+	// The card reports the context run's first hello will: a model served through Ollama's native
+	// chat gets the num_ctx every call asks for, whatever Ollama has loaded now.
+	if n, ok := nativeModels(info, []proto.Model{shared}, map[string]int{shared.Name: numCtx})[shared.Name]; ok {
+		say := func(format string, args ...any) { env.printf(format+"\n", args...) }
+		if served, _ := nativeChat(ctx, env, say, client, info, info.BaseURL); served {
+			shared.ContextLength, shared.ContextLabel = n, engine.ContextServed
+		}
+	}
+	if c := contextText(shared); c != "" {
+		env.printf("Sharing %s: %s.\n", shared.Name, c)
+	} else {
+		env.printf("Sharing %s.\n", shared.Name)
+	}
 
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: []proto.Model{shared}, AgentVersion: Version}
 	body := map[string]any{"code": code, "card": card}
@@ -783,7 +802,7 @@ func Run(ctx context.Context, env Env) error {
 	r.say("engine: %s", engineLine(info))
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
-		served, why = r.nativeChat(ctx, client, info, base)
+		served, why = nativeChat(ctx, env, r.say, client, info, base)
 	}
 	for i, m := range shared {
 		n, native := r.relay.native[m.Name]
@@ -805,13 +824,15 @@ func Run(ctx context.Context, env Env) error {
 }
 
 // nativeChat asks the engine whether it serves Ollama's native chat, once more after a second when
-// the first check gets no answer. why says what stopped it otherwise.
-func (r *runner) nativeChat(ctx context.Context, client *http.Client, info proto.EngineInfo, base string) (served bool, why string) {
-	wait := r.env.ShowWait
+// the first check gets no answer, which say reports. why says what stopped it otherwise. Run and
+// enroll both ask, so the enrollment card and the first hello report the same context.
+func nativeChat(ctx context.Context, env Env, say func(format string, args ...any), client *http.Client,
+	info proto.EngineInfo, base string) (served bool, why string) {
+	wait := env.ShowWait
 	served, err := servesNativeChat(ctx, client, base, wait)
 	if err != nil && ctx.Err() == nil {
-		r.say("the native chat check got no answer from %s at %s %s; asking again in 1s", info.Name, base, noAnswer(err, wait))
-		if r.env.Sleep(ctx, time.Second) == nil {
+		say("the native chat check got no answer from %s at %s %s; asking again in 1s", info.Name, base, noAnswer(err, wait))
+		if env.Sleep(ctx, time.Second) == nil {
 			served, err = servesNativeChat(ctx, client, base, wait)
 		}
 	}

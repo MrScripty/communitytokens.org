@@ -12,7 +12,7 @@ The stage enrollment is a re-enrollment: `sevslaptop` is enrolled from this lapt
 2. **Invites.** Make two, one for the stage and a spare:
    `deploy/admin.sh invite "Sev stage 16 Dec"` and `deploy/admin.sh invite "Sev spare 16 Dec"`.
    Each prints once (the gateway keeps only its hash), so copy each into the password manager as it prints. Confirm uses one invite per enrollment, a re-enrollment included.
-3. **Agent release and qwen4's number.** `curl -s https://communitytokens.org/dl/SHA256SUMS | grep darwin-arm64` shows a hash starting `2565b43b` for release 81f05ce; a later release shows its own. From 81f05ce on, the install command asks "Share which model? [1]" at the terminal, under a numbered list of Ollama's models. `ollama list` shows them in the same order, newest first; qwen4:35b-a3b's place in it is the number Sev types (1 on 11 December). A pull changes the order, so read the number again after one.
+3. **Agent release and qwen4's number.** `curl -s https://communitytokens.org/dl/SHA256SUMS | grep darwin-arm64` shows a hash starting `2565b43b` for release 81f05ce; a later release shows its own. From 81f05ce on, the install command asks "Share which model? [1]" at the terminal, under a numbered list of Ollama's models. The agent numbers them in the order Ollama's `/api/tags` returns them and sorts nothing itself; Ollama returns them by last change, newest first, and `ollama list` prints the same order (on 11 December: qwen4:35b-a3b, qwen3:8b, qwen2.5:0.5b). qwen4:35b-a3b's place in `ollama list` is the number Sev types (1 on 11 December). A pull changes the order, so read the number again after one.
 4. **The name on the Confirm page.** `scutil --get LocalHostName` prints `MacBook-Pro`, which the page shows as "Computer". To show another name, change it in System Settings > General > Sharing > Local hostname.
 5. **Keep Qwen4 in memory.** Ollama unloads a model 5 minutes after its last call unless the call sets another time; in the rehearsal, `/api/ps` showed `expires_at` five minutes after each call. `ct-agent run` sets one on every call: `--keep-alive` takes a duration, 30m when left out, and the agent prints "qwen4:35b-a3b: Ollama keeps it loaded for 30 minutes after each call" as it starts. The warm-up in step 12 sets 2 hours, so Qwen4 stays loaded if the slot starts late; the stage's `ct-agent run` keeps the 30-minute default. Check the agent first: `~/.communitytokens/bin/ct-agent run --help` lists `-keep-alive`. If it does not (an agent from release 81f05ce or earlier), run `launchctl setenv OLLAMA_KEEP_ALIVE 2h`, then quit Ollama from its menu-bar icon and open it again. That setting reaches the Ollama app only, and a restart of the laptop clears it.
 
@@ -55,13 +55,13 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
     2. qwen3:8b: 8.2B, Q4_K_M, context 40960 (model maximum)
     3. qwen2.5:0.5b: 494.03M, Q4_K_M, context 32768 (model maximum)
   Share which model? [1] 1
-  Sharing qwen4:35b-a3b.
+  Sharing qwen4:35b-a3b: context 32768 (served).
 
   Confirmation code: XXX-XXX
   Type it on the page and press Confirm.
   Waiting for Confirm on the page (up to 10 minutes).
   ```
-  With Qwen4 out of memory, its line reads "context 1048576 (model maximum)" instead.
+  With Qwen4 out of memory, its line in the list reads "context 1048576 (model maximum)" instead: the list shows what Ollama reports. The Sharing line and the Confirm page show the context the agent asks Ollama for on every call, 32768, loaded or not.
 - **Say.** "My laptop runs Qwen4 in Ollama. One command shares it: no administrator rights, and my laptop opens no port. It dials out to the network. The name is taken because I enrolled this laptop earlier."
 - **Measured.** Rehearsal: command to question 2.04 s, to confirmation code 2.34 s, machine on the page 4.07 s after the command started. Live rerun: 2.27 s and 3.81 s.
 
