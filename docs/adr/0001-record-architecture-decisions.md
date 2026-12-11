@@ -11,7 +11,7 @@ Decisions on communitytokens.org live in three places so far: the designs in
 each plan run's ledger, `.superpowers/sdd/<date>-<plan>/progress.md`. Git
 ignores the ledgers, so a ruling lives in the worktree that made it and goes
 when that worktree goes. A later session that meets a choice in the code, such
-as the agent dialling out or a lint baseline that only shrinks, cannot find
+as the agent dialling out or a coverage floor that only rises, cannot find
 why it was made or what it gave up, and may undo it.
 
 The gates design (`docs/design/2026-12-10-gates-design.json`, the gate "ADRs,

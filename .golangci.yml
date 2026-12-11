@@ -1,11 +1,9 @@
 # golangci-lint 2.15.0 configuration for communitytokens.org.
 #
 # Pre-demo set: the linters that find bugs, plus the gofmt and goimports
-# formatters. ./check.sh lint runs it once with GOOS=darwin and once with
-# GOOS=linux, with every reporting limit off (see check.sh). Findings that
-# existed when the gate landed are listed in docs/lint-baseline.md; the lint
-# stage fails on any finding outside that list. Task G7 brings the list to
-# zero and removes the comparison.
+# formatters. ./check.sh lint runs it on the root module and on the tools
+# module, each once with GOOS=darwin and once with GOOS=linux, with every
+# reporting limit off (see check.sh), and fails on any finding.
 #
 # A switched-off linter or check carries one of these reason codes:
 #   (a) contradicts another check

@@ -40,8 +40,9 @@ holds the rulings made while building them.
   unless it fixes a security issue; Dependabot proposes updates weekly under
   the same cooldown.
 - Lint runs the pre-demo set of bug-finding linters in `.golangci.yml` for
-  GOOS=darwin and GOOS=linux. Findings older than the gate are listed in
-  `docs/lint-baseline.md`, which only shrinks; gates Task G7 empties it.
+  GOOS=darwin and GOOS=linux, on the root module and the tools module, and
+  fails on any finding. Gates Task G7 fixed the findings older than the gate
+  on 11 December 2026 and removed their baseline.
   `default: all` lands on Thursday 17 December in one pull request.
 - Tests run with `-race` and `-shuffle=on`. On macOS they run inside
   `sandbox-exec`, which refuses Ollama's port 11434, LM Studio's port 1234 and
@@ -99,8 +100,7 @@ holds the rulings made while building them.
   2,000 a month.
 - `selftest`, the tests of the gate scripts themselves, runs on gate changes,
   on every push to main and every night, and skips other pushes.
-- The known holes in the command guard are listed in ADR 0007; the lint
-  baseline's hole is stated in `docs/lint-baseline.md`.
+- The known holes in the command guard are listed in ADR 0007.
 
 ## Options turned down
 

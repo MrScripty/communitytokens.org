@@ -19,11 +19,11 @@
 #   hygiene      go.mod tidy and verified in both modules; core.hooksPath is
 #                .githooks (off CI); every //nolint and shellcheck directive
 #                gives a reason
-#   lint         golangci-lint (.golangci.yml) for GOOS=darwin and GOOS=linux
-#                and shellcheck on every shell script, whose findings must match
-#                docs/lint-baseline.md exactly; actionlint and action pins on
-#                workflows
-#   types        CGO_ENABLED=0 go build and go vet for four targets
+#   lint         golangci-lint (.golangci.yml) on both modules for GOOS=darwin
+#                and GOOS=linux, and shellcheck on every shell script; any
+#                finding fails; actionlint and action pins on workflows
+#   types        CGO_ENABLED=0 go build and go vet on both modules for four
+#                targets
 #   test         go test -race -shuffle=on with coverage, then the tools module's tests; on macOS inside
 #                sandbox-exec, which refuses Ollama (11434), LM Studio (1234)
 #                and every non-loopback address; total coverage at or above
@@ -32,7 +32,7 @@
 #                (.gitleaks.toml) on every commit reachable from HEAD when
 #                CI=true, otherwise on commits since origin/main; on staged
 #                changes; on the work tree
-#   vulns        govulncheck in source mode
+#   vulns        govulncheck in source mode on both modules
 # other stages:
 #   budget       runs default twice; fails when the second run exceeds 60 s
 #   precommit    gitleaks on staged changes; gofmt on staged Go files
@@ -87,7 +87,7 @@ COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
 # Outbound network for go test on macOS: loopback only, and never the local
 # engines' ports, so no test can reach the laptop's Ollama or LM Studio.
 SANDBOX_PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))(deny network-outbound (remote ip "localhost:11434") (remote ip "localhost:1234"))'
-GOLANGCI_RUN_FLAGS=(--config .golangci.yml --max-issues-per-linter=0 --max-same-issues=0
+GOLANGCI_RUN_FLAGS=(--config "${root}/.golangci.yml" --max-issues-per-linter=0 --max-same-issues=0
   --uniq-by-line=false --show-stats=false --output.text.path=stdout
   --output.text.print-issued-lines=false --output.text.colors=false
   --tests=true --issues-exit-code=1 --allow-parallel-runners)
@@ -267,13 +267,17 @@ stage_lint() {
   : >"${tmp}/raw"
   lint_go "${gl}"
   lint_shell "${sc}"
-  if [[ "${status}" -eq 0 ]]; then lint_compare; fi
+  lint_report
   lint_workflows "${al}" "${sc}"
 }
 
-# lint_go: golangci-lint once per target OS, in parallel; findings go to ${tmp}/raw.
+# LINT_RUNS: golangci-lint runs once per module and target: <module dir>:<GOOS>/<GOARCH>.
+LINT_RUNS=(.:darwin/arm64 .:linux/amd64 tools:darwin/arm64 tools:linux/amd64)
+
+# lint_go: golangci-lint for each of LINT_RUNS, in parallel; findings go to
+# ${tmp}/raw with paths from the repository root.
 lint_go() {
-  local gl=${1} out goos target pid_darwin pid_linux rc_darwin=0 rc_linux=0 rc
+  local gl=${1} out run mod target i rc pids=()
   # The config file decides; no environment override may change the run.
   out=$(compgen -e)
   while IFS= read -r out; do
@@ -287,33 +291,36 @@ lint_go() {
     return 0
   fi
 
-  GOOS=darwin GOARCH=arm64 "${gl}" run "${GOLANGCI_RUN_FLAGS[@]}" ./... \
-    >"${tmp}/lint-darwin.out" 2>"${tmp}/lint-darwin.err" &
-  pid_darwin=$!
-  GOOS=linux GOARCH=amd64 "${gl}" run "${GOLANGCI_RUN_FLAGS[@]}" ./... \
-    >"${tmp}/lint-linux.out" 2>"${tmp}/lint-linux.err" &
-  pid_linux=$!
-  wait "${pid_darwin}" || rc_darwin=$?
-  wait "${pid_linux}" || rc_linux=$?
-  for goos in darwin linux; do
-    rc=${rc_darwin}
-    target=darwin/arm64
-    if [[ "${goos}" = linux ]]; then rc=${rc_linux} target=linux/amd64; fi
+  for i in "${!LINT_RUNS[@]}"; do
+    run=${LINT_RUNS[${i}]}
+    mod=${run%%:*}
+    target=${run#*:}
+    (cd "${mod}" && GOOS=${target%/*} GOARCH=${target#*/} "${gl}" run "${GOLANGCI_RUN_FLAGS[@]}" ./...) \
+      >"${tmp}/lint-${i}.out" 2>"${tmp}/lint-${i}.err" &
+    pids+=("$!")
+  done
+  for i in "${!LINT_RUNS[@]}"; do
+    run=${LINT_RUNS[${i}]}
+    mod=${run%%:*}
+    rc=0
+    wait "${pids[${i}]}" || rc=$?
     # Exit 1 means findings; anything else means golangci-lint did not finish.
     if [[ "${rc}" -ne 0 && "${rc}" -ne 1 ]]; then
-      problem "golangci-lint failed for ${target} (exit ${rc}):"
-      indent_file "${tmp}/lint-${goos}.err"
-      indent_file "${tmp}/lint-${goos}.out"
+      problem "golangci-lint failed in ${mod} for ${run#*:} (exit ${rc}):"
+      indent_file "${tmp}/lint-${i}.err"
+      indent_file "${tmp}/lint-${i}.out"
     fi
+    out=$(grep -v -E "${GO_FINDING_RE}" "${tmp}/lint-${i}.out" | grep -v '^$' || true)
+    if [[ -n "${out}" ]]; then
+      problem "golangci-lint printed lines that are not findings in ${mod} for ${run#*:}:"
+      indent "${out}"
+    fi
+    # Paths are relative to the module; the tools module's gain its folder.
+    grep -E "${GO_FINDING_RE}" "${tmp}/lint-${i}.out" |
+      if [[ "${mod}" = . ]]; then cat; else sed "s#^#${mod}/#"; fi >>"${tmp}/found" || true
   done
-  out=$(cat "${tmp}/lint-darwin.out" "${tmp}/lint-linux.out" | grep -v -E "${GO_FINDING_RE}" | grep -v '^$' || true)
-  if [[ -n "${out}" ]]; then
-    problem "golangci-lint printed lines that are not findings:"
-    indent "${out}"
-  fi
   # The two platforms report a shared file's findings twice; keep one.
-  cat "${tmp}/lint-darwin.out" "${tmp}/lint-linux.out" | grep -E "${GO_FINDING_RE}" |
-    sort -u >>"${tmp}/raw" || true
+  if [[ -f "${tmp}/found" ]]; then sort -u "${tmp}/found" >>"${tmp}/raw"; fi
 }
 
 # lint_shell: shellcheck on every shell script; findings go to ${tmp}/raw.
@@ -338,53 +345,17 @@ lint_shell() {
   grep -E "${SH_FINDING_RE}" "${tmp}/shellcheck.out" >>"${tmp}/raw" || true
 }
 
-# lint_compare: golangci-lint and shellcheck findings against the baseline in
-# docs/lint-baseline.md. A finding's key leaves out line and column, which move
-# with edits: "<linter> <path>: <message>" for Go, "shellcheck <path>:
-# <severity>: <message> [SCnnnn]" for shell. Each key must occur exactly as
-# often as the baseline lists it: more is a new finding; fewer is a fix whose
-# headroom would let the next such finding through, so the baseline must drop.
-# Task G7 empties the baseline and removes this comparison.
-lint_compare() {
-  local baseline=docs/lint-baseline.md total
-  sed -E \
-    -e 's/^([^:]+):[0-9]+:[0-9]+: ((note|style|info|warning|error): .* \[SC[0-9]+\])$/shellcheck \1: \2/' \
-    -e 's/^([^:]+):[0-9]+(:[0-9]+)?: (.*) \(([A-Za-z0-9_-]+)\)$/\4 \1: \3/' \
-    "${tmp}/raw" >"${tmp}/keys"
-  sort "${tmp}/keys" | uniq -c | sed -E 's/^ *([0-9]+) /\1 /' >"${tmp}/now"
-  paste -d '\t' "${tmp}/raw" "${tmp}/keys" >"${tmp}/pairs"
-
-  if ! grep -q '^<!-- lint-baseline:begin -->$' "${baseline}" 2>/dev/null; then
-    problem "${baseline} has no lint-baseline block"
-    return 0
-  fi
-  sed -n '/^<!-- lint-baseline:begin -->$/,/^<!-- lint-baseline:end -->$/p' "${baseline}" |
-    grep -E '^[0-9]+ ' >"${tmp}/base" || true
-
-  awk -F '\t' '
-    FILENAME == ARGV[1] { k = $0; sub(/^[0-9]+ /, "", k); base[k] = $1 + 0; next }
-    FILENAME == ARGV[2] { k = $0; sub(/^[0-9]+ /, "", k); if ($1 + 0 > base[k] + 0) over[k] = 1; next }
-    ($2 in over) { print $1 }
-  ' "${tmp}/base" "${tmp}/now" "${tmp}/pairs" >"${tmp}/new"
-
-  # Keys found less often than listed, with the count their line must drop to.
-  awk '
-    FILENAME == ARGV[1] { k = $0; sub(/^[0-9]+ /, "", k); base[k] = $1 + 0; next }
-    { k = $0; sub(/^[0-9]+ /, "", k); now[k] = $1 + 0 }
-    END { for (k in base) if (now[k] + 0 < base[k]) printf "%d %s\n", now[k] + 0, k }
-  ' "${tmp}/base" "${tmp}/now" | sort >"${tmp}/stale"
-
+# lint_report: every golangci-lint and shellcheck finding fails the stage. A
+# finding is fixed in the code; a //nolint or # shellcheck disable= names its
+# rule and gives a reason (hygiene checks the reason is there).
+lint_report() {
+  local total
   total=$(wc -l <"${tmp}/raw" | tr -d ' ')
-  if [[ -s "${tmp}/new" ]]; then
-    problem "findings not in ${baseline} (fix them; the baseline only shrinks):"
-    indent_file "${tmp}/new"
-  fi
-  if [[ -s "${tmp}/stale" ]]; then
-    problem "stale baseline: these findings are fixed; lower each line in ${baseline} to the count shown (delete it at 0):"
-    indent_file "${tmp}/stale"
-  fi
-  if [[ ! -s "${tmp}/new" && ! -s "${tmp}/stale" ]]; then
-    echo "check.sh lint: ${total} golangci-lint and shellcheck findings, matching ${baseline}"
+  if [[ "${total}" -gt 0 ]]; then
+    problem "${total} golangci-lint and shellcheck findings; fix each in the code:"
+    indent_file "${tmp}/raw"
+  else
+    echo "check.sh lint: no golangci-lint or shellcheck findings"
   fi
 }
 
@@ -427,18 +398,20 @@ lint_workflows() {
 }
 
 stage_types() {
-  local target goos goarch out
-  for target in "${TARGETS[@]}"; do
-    goos=${target%/*}
-    goarch=${target#*/}
-    if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go build ./... 2>&1); then
-      problem "go build failed for ${target}:"
-      indent "${out}"
-    fi
-    if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go vet ./... 2>&1); then
-      problem "go vet failed for ${target}:"
-      indent "${out}"
-    fi
+  local target goos goarch mod out
+  for mod in . tools; do
+    for target in "${TARGETS[@]}"; do
+      goos=${target%/*}
+      goarch=${target#*/}
+      if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go -C "${mod}" build ./... 2>&1); then
+        problem "go build failed in ${mod} for ${target}:"
+        indent "${out}"
+      fi
+      if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go -C "${mod}" vet ./... 2>&1); then
+        problem "go vet failed in ${mod} for ${target}:"
+        indent "${out}"
+      fi
+    done
   done
 }
 
@@ -551,9 +524,11 @@ secret_fixtures() {
 }
 
 stage_vulns() {
-  local gv
+  local gv mod
   gv=$(tool govulncheck)
-  "${gv}" ./... || problem "govulncheck reported vulnerabilities or failed"
+  for mod in . tools; do
+    (cd "${mod}" && "${gv}" ./...) || problem "govulncheck reported vulnerabilities in ${mod}, or failed"
+  done
 }
 
 # --- other stages ---------------------------------------------------------

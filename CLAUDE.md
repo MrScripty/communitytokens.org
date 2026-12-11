@@ -22,8 +22,7 @@ December 2026.
 | Ledgers | `.superpowers/sdd/<date>-<plan>/progress.md` in the worktree that runs the plan: its rulings, task by task. Git ignores them, so a pull request quotes the ruling it rests on |
 | Decisions | `docs/adr/`, in the shape ADR 0001 sets |
 | Branches, commits, merges, flaky tests, the freeze | `CONTRIBUTING.md` |
-| Lint findings older than the gate | `docs/lint-baseline.md` |
-| Deploys | `deploy/` (`deploy.sh`, `install.sh`, the Caddyfile and the units are on build/demo until gates Task G7 merges the branches) |
+| Deploys | `deploy/`: `deploy.sh`, `install.sh`, the Caddyfile and the units |
 
 ## Rules
 
@@ -31,7 +30,7 @@ December 2026.
   line. It runs the seven default stages (fmt, hygiene, lint, types, test,
   secrets, vulns) within 60 seconds on a warm run and exits non-zero on any
   failure. `./check.sh <stage>` runs one stage; `./test.sh` adds selftest,
-  integration, engine, fuzz and soak.
+  integration, browser, engine, fuzz and soak.
 - Work in a worktree of your own on a `<type>/<slug>` branch:
   `git worktree add ../ct-<topic> -b <type>/<slug> origin/main` (or from the
   branch the plan names), then `./check.sh setup` once. Leave the main
@@ -52,7 +51,7 @@ December 2026.
   laptop's Ollama.
 - Fix lint findings in the code. A `//nolint` names its linter and a reason
   (`//nolint:errcheck // <reason>`), and a `# shellcheck disable=` gives one.
-  `docs/lint-baseline.md` only shrinks.
+  The lint stage fails on any finding.
 - A flaky test gets its cause fixed the same day, or goes into quarantine
   with its seed and an issue (`CONTRIBUTING.md`).
 - The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`

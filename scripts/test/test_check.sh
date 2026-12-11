@@ -215,19 +215,15 @@ case_lint_new_go_finding() {
   ok
 }
 
-case_lint_stale_baseline() {
-  case_name=lint_stale_baseline
+case_lint_tools_finding() {
+  case_name=lint_tools_finding
   reset_copy
-  # A fix that leaves its baseline count in place would let the next finding
-  # with the same key through, so a count above the findings fails.
-  sed 's/^1 staticcheck /2 staticcheck /' "${repo}/docs/lint-baseline.md" >"${work}/baseline"
-  awk '{ print } /^<!-- lint-baseline:begin -->$/ { print "1 errcheck internal/proto/frame.go: planted stale key" }' \
-    "${work}/baseline" >"${repo}/docs/lint-baseline.md"
+  # The tools module (the guard) is a module of its own; ./... at the root skips it.
+  printf 'package main\n\nimport "os"\n\nfunc plantedLint() {\n\tos.Remove("x")\n}\n' | plant tools/cmd/guard/zz_planted.go
   run_check lint
   must_fail
-  must_show "stale baseline"
-  must_show "1 staticcheck internal/gateway/proxy.go"
-  must_show "0 errcheck internal/proto/frame.go: planted stale key"
+  must_show "tools/cmd/guard/zz_planted.go:6"
+  must_show "errcheck"
   ok
 }
 
@@ -303,6 +299,18 @@ case_types_linux_only_error() {
   must_fail
   must_show "zz_planted_linux.go"
   must_show "linux/amd64"
+  ok
+}
+
+case_types_tools_vet() {
+  case_name=types_tools_vet
+  reset_copy
+  printf 'package main\n\nimport "fmt"\n\nfunc plantedVet() string {\n\treturn fmt.Sprintf("%%d", "x")\n}\n' |
+    plant tools/cmd/guard/zz_planted.go
+  run_check types
+  must_fail
+  must_show "go vet failed in tools"
+  must_show "zz_planted.go"
   ok
 }
 
@@ -800,7 +808,7 @@ main() {
   case_hygiene_hooks_path_unset
   case_lint_clean
   case_lint_new_go_finding
-  case_lint_stale_baseline
+  case_lint_tools_finding
   case_lint_nolint_without_reason
   case_lint_shellcheck_finding
   case_lint_unpinned_action
@@ -808,6 +816,7 @@ main() {
   case_lint_pinned_action
   case_types_clean
   case_types_linux_only_error
+  case_types_tools_vet
   case_test_clean_and_sandboxed
   case_test_failing_test
   case_test_coverage_floor

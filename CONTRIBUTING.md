@@ -99,8 +99,6 @@ and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/` and
 `.github/`. A change to any of them makes CI run `selftest`, and the pull
 request's Gate changes section says what changed and why.
 
-- `docs/lint-baseline.md` only shrinks: a fix lowers its count in the same
-  change.
 - `scripts/coverage-floor` rises as coverage grows; lowering it needs an ADR.
 
 ## Decisions
