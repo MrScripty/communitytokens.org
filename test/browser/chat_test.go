@@ -100,6 +100,12 @@ type chatSite struct {
 
 func startChatSite(t *testing.T) *chatSite {
 	t.Helper()
+	return startChatSiteWith(t, nil)
+}
+
+// startChatSiteWith is startChatSite with the gateway's handler inside wrap, when wrap is not nil.
+func startChatSiteWith(t *testing.T, wrap func(http.Handler) http.Handler) *chatSite {
+	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +120,11 @@ func startChatSite(t *testing.T) *chatSite {
 	if err := gw.SetDonateURL(chatDonate); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewUnstartedServer(gw)
+	var h http.Handler = gw
+	if wrap != nil {
+		h = wrap(gw)
+	}
+	srv := httptest.NewUnstartedServer(h)
 	addr, ok := srv.Listener.Addr().(*net.TCPAddr)
 	if !ok {
 		t.Fatalf("listener address %v is not TCP", srv.Listener.Addr())

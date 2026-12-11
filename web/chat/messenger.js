@@ -1020,22 +1020,30 @@
 
     // ---- Polling ----
 
+    // poller runs fn every so often while the page is in view; now runs it at once. A now that
+    // comes while fn runs runs it again as soon as fn ends: the answer in flight may have left
+    // before what now is for, such as a slot freed when an answer ends.
     function poller(fn, every) {
       let timer = 0;
       let running = false;
+      let again = false;
       const tick = async () => {
         clearTimeout(timer);
         if (running) {
+          again = true;
           return;
         }
-        if (!document.hidden) {
-          running = true;
-          try {
-            await fn();
-          } finally {
-            running = false;
+        do {
+          again = false;
+          if (!document.hidden) {
+            running = true;
+            try {
+              await fn();
+            } finally {
+              running = false;
+            }
           }
-        }
+        } while (again);
         timer = setTimeout(tick, every);
       };
       document.addEventListener("visibilitychange", () => {
