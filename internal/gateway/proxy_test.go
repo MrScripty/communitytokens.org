@@ -436,6 +436,9 @@ func TestLedgerWhenTheConsumerLeaves(t *testing.T) {
 			if tc.afterDone {
 				a.send(proto.Frame{T: "body", ID: f.ID, Body: []byte("data: [DONE]\n\n")}, proto.Frame{T: "end", ID: f.ID})
 				readTo("[DONE]")
+				// The relay frees the box's slot once it has taken the end frame; leaving after that is
+				// leaving after the answer ended, whichever frame the hub read first.
+				waitFor(t, "the relay to take the end frame", func() bool { return e.hub.running(box) == 0 })
 			}
 			cancel() // the consumer goes away
 			_ = resp.Body.Close()
