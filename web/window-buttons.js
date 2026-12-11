@@ -18,7 +18,9 @@
   const all = []; // every wired window, in page order
   let maxed = null; // the maximized window, or null
   let behind = []; // what was made inert behind it
+  let held = null; // the page's scroll when the window was maximized
   let bar = null; // the taskbar, made when first needed
+  let first = null; // the window or taskbar button the latest series of clicks began on, or null
   const NEAR_END = 48; // px: a scroll box this close to its end is at its end (see keepScrolls)
 
   // control reports whether a press on el belongs to a control, which a double-click on the
@@ -59,6 +61,26 @@
       }
     });
     all.push(w);
+  }
+
+  // A double-click on a window or taskbar button acts once. After the first click the window may
+  // stand somewhere else, and the next window's button may have moved under the pointer, so the
+  // rest of the series does nothing: its presses move neither the focus nor the selection, and its
+  // clicks reach nothing. A press of Enter or Space makes a click of detail 0.
+  document.addEventListener("mousedown", (e) => {
+    if (e.detail <= 1) {
+      first = e.target instanceof Element ? e.target.closest(".titlebar button, .taskbar button") : null;
+    } else if (first) {
+      e.preventDefault();
+    }
+  }, true);
+  for (const type of ["click", "dblclick"]) {
+    document.addEventListener(type, (e) => {
+      if (e.detail > 1 && first) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   // Escape restores the maximized window, wherever the focus is.
@@ -131,6 +153,10 @@
 
   function maximize(w) {
     maxed = w;
+    // A maximized window leaves the page's flow, so a page scrolled near its end gets shorter and
+    // the browser scrolls it up to its new end, out of sight behind the window. unmax puts the
+    // page's scroll back.
+    held = { x: scrollX, y: scrollY };
     w.win.classList.add("is-max");
     root.classList.add("has-max");
     w.max.setAttribute("aria-label", "Restore " + w.name);
@@ -155,6 +181,10 @@
       el.inert = false;
     }
     behind = [];
+    if (scrollX !== held.x || scrollY !== held.y) {
+      window.scrollTo({ left: held.x, top: held.y, behavior: "instant" });
+    }
+    held = null;
   }
 
   // A scroll box loses its place while its window is hidden, and its end moves when the window is

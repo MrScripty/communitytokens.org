@@ -171,6 +171,23 @@ func (w *wbPage) dblclick(what, expr string) {
 	w.do(what, chromedp.MouseClickXY(x, y), chromedp.MouseClickXY(x, y, chromedp.ClickCount(2)))
 }
 
+// pressHere clicks the element expr names, or double-clicks it when twice is set, where it stands
+// on the screen: the page stays where it is. The element must be on the screen.
+func (w *wbPage) pressHere(what, expr string, twice bool) {
+	w.t.Helper()
+	var xy []float64
+	got := w.get(what, `(() => { const r = (`+expr+`).getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+		return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight ? [x, y] : "off the screen at " + Math.round(x) + ", " + Math.round(y); })()`)
+	if err := json.Unmarshal([]byte(got), &xy); err != nil || len(xy) != 2 {
+		w.t.Fatalf("%s: %s: %s (%v)", w.name, what, got, err)
+	}
+	steps := []chromedp.Action[chromedp.Void]{chromedp.MouseClickXY(xy[0], xy[1])}
+	if twice {
+		steps = append(steps, chromedp.MouseClickXY(xy[0], xy[1], chromedp.ClickCount(2)))
+	}
+	w.do(what, steps...)
+}
+
 func (w *wbPage) key(what, k string) {
 	w.t.Helper()
 	w.do(what, chromedp.KeyEvent(k))
@@ -401,9 +418,11 @@ func (w *wbPage) maximizeWalk(name string, scrolls bool) {
 	n := jsString(name)
 	glyph := `getComputedStyle(WB.face(` + n + `, "max"), "::before").content + getComputedStyle(WB.face(` + n + `, "max"), "::after").content`
 	normalGlyph := w.get("the Maximize glyph", glyph)
-	w.click("maximize "+name, btn(name, "max"))
-	w.waitState(name, "max")
+	x, y := w.point("maximize "+name, btn(name, "max"))
 	sy := w.get("page scroll", `String(scrollY)`)
+	w.do("maximize "+name, chromedp.MouseClickXY(x, y))
+	w.waitState(name, "max")
+	w.expect("the page's scroll behind the maximized window", `String(scrollY)`, sy)
 	w.expect("the button's label", btn(name, "max")+`.getAttribute("aria-label")`, "Restore "+name)
 	if w.get("the Restore glyph", glyph) == normalGlyph {
 		w.t.Errorf("%s: maximized, %s's button keeps the Maximize glyph", w.name, name)
@@ -442,6 +461,100 @@ func (w *wbPage) maximizeWalk(name string, scrolls bool) {
 	w.dblclick("double-click "+name+"'s title bar again", `WB.title(WB.win(`+n+`))`)
 	w.waitState(name, "normal")
 	w.expect("text selected by the double-clicks", `String(getSelection())`, "")
+}
+
+// maximizeAtEnd maximizes a window with the page scrolled to its end, where the page is shorter
+// without the window in it, and restores it with Escape, the Restore button and a double-click on
+// its title bar. While the window is maximized the browser scrolls the shorter page behind it up
+// to its new end, out of sight; once restored, the page is back where it was and the window where
+// it stood on the screen. Minimize and Close on the maximized window leave the page scrolled where
+// they leave it from a normal window.
+func (w *wbPage) maximizeAtEnd(name string) {
+	w.t.Helper()
+	n := jsString(name)
+	const (
+		toEnd  = `(scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }), "")`
+		scroll = `String(Math.round(scrollY))`
+	)
+	place := `(() => { const r = WB.win(` + n + `).querySelector(":scope > .titlebar").getBoundingClientRect();
+		return "page at " + Math.round(scrollY) + ", title bar at " + Math.round(r.top); })()`
+	title := `WB.title(WB.win(` + n + `))`
+	for _, how := range []string{"Escape", "Restore", "a double-click"} {
+		w.get("scroll to the end", toEnd)
+		before := w.get("the window's place", place)
+		if how == "a double-click" {
+			w.pressHere("double-click "+name+"'s title bar", title, true)
+		} else {
+			w.pressHere("maximize "+name, btn(name, "max"), false)
+		}
+		w.waitState(name, "max")
+		switch how {
+		case "Escape":
+			w.key("Escape", kb.Escape)
+		case "Restore":
+			w.pressHere("restore "+name, btn(name, "max"), false)
+		default:
+			w.pressHere("double-click "+name+"'s title bar again", title, true)
+		}
+		w.waitState(name, "normal")
+		w.expect(name+"'s place at the page's end, restored with "+how, place, before)
+	}
+	for _, kind := range []string{"min", "close"} {
+		want := map[string]string{"min": "min", "close": "closed"}[kind]
+		w.get("scroll to the end", toEnd)
+		w.pressHere(kind+" "+name, btn(name, kind), false)
+		w.waitState(name, want)
+		direct := w.get("the page's scroll", scroll)
+		w.click("the taskbar's "+name, `WB.task(`+n+`)`)
+		w.waitState(name, "normal")
+		w.get("scroll to the end", toEnd)
+		w.pressHere("maximize "+name, btn(name, "max"), false)
+		w.waitState(name, "max")
+		w.pressHere(kind+" maximized "+name, btn(name, kind), false)
+		w.waitState(name, want)
+		w.expect("the page's scroll after "+kind+" on maximized "+name+" at the page's end", scroll, direct)
+		w.click("the taskbar's "+name, `WB.task(`+n+`)`)
+		w.waitState(name, "normal")
+	}
+}
+
+// doubleClickWalk double-clicks each kind of window button, as a reader used to double-clicking
+// might, and each acts once and keeps the focus where one click puts it. b stands under a, so b's
+// Close button moves up under the pointer when a closes: Close takes a off the page and leaves b
+// open. b's taskbar button moves under the pointer when a's goes: a's brings a back and leaves b
+// closed. Minimize leaves a rolled up. Maximize leaves the site head maximized; its Restore button
+// comes up under the pointer on the dashboard and on a phone.
+func (w *wbPage) doubleClickWalk(a, b, head string) {
+	w.t.Helper()
+	w.dblclick("double-click Close on "+a, btn(a, "close"))
+	w.waitState(a, "closed")
+	w.expect("the state of "+b+" after a double-click on Close on "+a, `WB.state(`+jsString(b)+`)`, "normal")
+	w.expectTasks(a)
+	w.expectFocus("button:" + a)
+	w.click("close "+b, btn(b, "close"))
+	w.waitState(b, "closed")
+	w.expectTasks(a, b)
+	w.dblclick("double-click the taskbar's "+a, `WB.task(`+jsString(a)+`)`)
+	w.waitState(a, "normal")
+	w.expect("the state of "+b+" after a double-click on the taskbar's "+a, `WB.state(`+jsString(b)+`)`, "closed")
+	w.expectTasks(b)
+	w.expectFocus(w.titleOf(a))
+	w.click("the taskbar's "+b, `WB.task(`+jsString(b)+`)`)
+	w.waitState(b, "normal")
+	w.expectTasks()
+
+	w.dblclick("double-click Minimize on "+a, btn(a, "min"))
+	w.waitState(a, "min")
+	w.expect("the state of "+a+" after a double-click on Minimize", `WB.state(`+jsString(a)+`)`, "min")
+	w.expectFocus("button:Minimize " + a)
+	w.click("minimize "+a+" again", btn(a, "min"))
+	w.waitState(a, "normal")
+
+	w.dblclick("double-click Maximize on "+head, btn(head, "max"))
+	w.waitState(head, "max")
+	w.expect("the state of "+head+" after a double-click on Maximize", `WB.state(`+jsString(head)+`)`, "max")
+	w.key("Escape", kb.Escape)
+	w.waitState(head, "normal")
 }
 
 // keyboardWalk tabs from a window's title to each button and presses it with Enter and Space;
@@ -567,12 +680,15 @@ func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.checkChrome(6, siteFace)
 	w.checkMotion()
 	head, art, how, share, key := "CommunityTokens.org", "Community Compute", "How it works", "Share your computer", "Get an API key"
+	centre := "The Compute Community Centre for the People"
 	w.checkFocusRing(how)
 	w.minimizeWalk(head)
 	w.minimizeWalk(share)
 	w.closeWalk(how, key)
 	w.maximizeWalk(head, false)
 	w.maximizeWalk(how, w.mobile)
+	w.maximizeAtEnd(centre)
+	w.doubleClickWalk(how, share, head)
 	w.click("maximize "+art, btn(art, "max"))
 	w.waitState(art, "max")
 	p.snap("art-maximized", "")
@@ -698,14 +814,26 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 
 	w.maximizeWalk(head, false)
 	w.maximizeWalk(net, false)
+	w.maximizeAtEnd(ledger)
 	w.minimizeWalk(stats)
 	w.closeWalk(cards, ledger)
+	// The windows stand in one column on a phone; on the projector the last two do.
+	if w.mobile {
+		w.doubleClickWalk(stats, net, head)
+	} else {
+		w.doubleClickWalk(cards, ledger, head)
+	}
 	w.keyboardWalk(top)
 	if w.mobile {
 		w.taskbarWalk(head, stats, net, consoleW, thr, top)
 	} else {
 		w.taskbarWalk(consoleW, cards, ledger)
 	}
+	// The dashboard fits its lists to their windows in the animation frame after a window changes
+	// state, and a list fitted while its window was rolled up or closed keeps every item until
+	// then. Headless Chrome can run that frame after the checks, so two frames draw first.
+	w.do("two frames", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`,
+		chromedp.EvalAwaitPromise))
 	checkPage(t, p)
 	checkFits(t, p)
 }
