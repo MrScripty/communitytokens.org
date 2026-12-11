@@ -30,6 +30,11 @@ g() {
 
 fail_case() {
   echo "FAIL ${case_name}: $*"
+  # A Go test that failed inside the copy: its lines and the shuffle seed, which the
+  # tail below can cut off when the run logs a lot.
+  grep -E -A 20 -e '^ *--- FAIL' "${out}" | sed 's/^/    /' || true
+  grep -E -e '-test\.shuffle [0-9]+' "${out}" | sed 's/^/    /' || true
+  echo "    (last 60 lines of the stage's output:)"
   sed 's/^/    /' "${out}" | tail -n 60
   exit 1
 }
