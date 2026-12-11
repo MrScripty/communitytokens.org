@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# commit-msg: runs the commit-msg stage of check.sh on the message file.
+set -euo pipefail
+top=$(git rev-parse --show-toplevel)
+cd "${top}"
+exec ./check.sh commit-msg "${1}"
