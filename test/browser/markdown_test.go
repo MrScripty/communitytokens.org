@@ -24,7 +24,18 @@ import (
 // new tab with a key in its address, connected.
 func chatBoxHost(t *testing.T, vp chatViewport, s *chatSite) (*chatEngine, *chatTab) {
 	t.Helper()
+	eng, p, _ := chatBoxHostWith(t, vp, s, nil)
+	return eng, p
+}
+
+// chatBoxHostWith is chatBoxHost that runs tune on the stub engine before the agent enrolls, when
+// tune is not nil, and also returns the consumer key the tab holds.
+func chatBoxHostWith(t *testing.T, vp chatViewport, s *chatSite, tune func(*chatEngine)) (*chatEngine, *chatTab, string) {
+	t.Helper()
 	eng := startChatEngine(t)
+	if tune != nil {
+		tune(eng)
+	}
 	out := &chatBuffer{}
 	env := chatEnroll(t, s, eng.url, out)
 	runCtx, stopAgent := context.WithCancel(context.Background())
@@ -47,7 +58,7 @@ func chatBoxHost(t *testing.T, vp chatViewport, s *chatSite) (*chatEngine, *chat
 	p.open(s.boxOrigin + "/#k=" + k.Key)
 	p.wait("connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to Community Compute"`,
 		10*time.Second)
-	return eng, p
+	return eng, p, k.Key
 }
 
 // jsAnswerTree is the last answer's DOM in short: an element as tag[.class][(start=N)][children],

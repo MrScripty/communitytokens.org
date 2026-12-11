@@ -13,6 +13,7 @@ package browser
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -165,14 +166,25 @@ type chatEngine struct {
 type chatCanned struct {
 	chunks  []string
 	stepped bool
+	// finish is the finish_reason of a last chunk after the content, none when "". prompt and
+	// completion are the usage report's counts, 21 and the number of chunks when 0; noUsage sends
+	// no usage report.
+	finish             string
+	prompt, completion int
+	noUsage            bool
 }
 
 // answer makes the engine answer msg with these chunks, one content delta each; when stepped, each
 // chunk after the first waits for the test to send on e.step.
 func (e *chatEngine) answer(msg string, stepped bool, chunks ...string) {
+	e.answerWith(msg, chatCanned{chunks: chunks, stepped: stepped})
+}
+
+// answerWith makes the engine answer msg as c says.
+func (e *chatEngine) answerWith(msg string, c chatCanned) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.canned[msg] = chatCanned{chunks: chunks, stepped: stepped}
+	e.canned[msg] = c
 }
 
 type chatEngineReq struct {
@@ -256,7 +268,15 @@ func startChatEngine(t *testing.T) *chatEngine {
 				}
 				delta("content", chunk)
 			}
-			_, _ = fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":%d}}\n\n", len(canned.chunks))
+			if canned.finish != "" {
+				b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{},
+					"finish_reason": canned.finish}}})
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			}
+			if !canned.noUsage {
+				prompt, completion := cmp.Or(canned.prompt, 21), cmp.Or(canned.completion, len(canned.chunks))
+				_, _ = fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":%d,\"completion_tokens\":%d}}\n\n", prompt, completion)
+			}
 			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		}

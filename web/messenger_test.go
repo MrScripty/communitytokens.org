@@ -227,7 +227,10 @@ func TestChatCopy(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`"Connected to Community Compute"`, `" is offline"`, `" prompt and "`, `" completion tokens"`,
-		`", first token in "`, `"Thinking."`, `" Clear the conversation to start again."`} {
+		`", first token in "`, `"Thinking."`, `" Clear the conversation to start again."`,
+		// An answer cut at the token limit, and the turn its Continue button sends.
+		`"This answer stopped at the "`, `"-token limit."`, `"This answer stopped at the token limit."`, `"Continue"`,
+		`"Continue from where you stopped."`} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %s", want)
 		}

@@ -56,7 +56,8 @@
 
   const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
   const STATUS_EVERY = 2000; // the status bar
-  const BOXES_EVERY = 10000; // the site's list of online boxes
+  const BOXES_EVERY = 10000; // the site's list of online boxes, and its settings
+  const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
 
   document.addEventListener("DOMContentLoaded", start);
 
@@ -98,6 +99,7 @@
       boxSig: null,
       preset: PRESETS[0],
       busy: null, // {ctl, preset} while an answer streams
+      maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
     };
 
     // One conversation per contact: the turns sent as history, and the lines on the screen.
@@ -159,8 +161,16 @@
 
     // ---- Box, model and status ----
 
+    // capOf is an answer cap a status or the site's settings gave, or 0 when it gave none.
+    function capOf(v) {
+      return Number.isInteger(v) && v > 0 ? v : 0;
+    }
+
     function setBox(card, api) {
       const models = Array.isArray(card.models) ? card.models.map((m) => (m && typeof m.name === "string" ? m.name : "")).filter(Boolean) : [];
+      if (capOf(card.max_tokens)) { // a box host's status; the site's cards carry none
+        state.maxTokens = card.max_tokens;
+      }
       state.box = {
         name: String(card.name || ""),
         display_name: String(card.display_name || ""),
@@ -833,14 +843,34 @@
       ui.send.disabled = busy;
       ui.stop.disabled = !busy;
       ui.clear.disabled = busy && state.busy.preset === state.preset;
+      for (const b of ui.transcript.querySelectorAll(".cutoff button")) {
+        b.disabled = busy; // the page sends one message at a time
+      }
     }
 
-    async function send() {
+    // cutOff puts the line under an answer that stopped at the token limit, cap (0 when the page
+    // has not heard it), with a Continue button that asks the model to go on. The button goes once
+    // it is used or another message is sent in the conversation; the line stays.
+    function cutOff(p, cap) {
+      const n = el("p", "cutoff");
+      const b = el("button", "btn", "Continue");
+      b.type = "button";
+      b.addEventListener("click", () => send(CONTINUE));
+      n.append(el("span", "", cap ? "This answer stopped at the " + num(cap) + "-token limit." : "This answer stopped at the token limit."),
+        " ", b);
+      convos[p.id].el.append(n);
+      scrollDown(false);
+    }
+
+    // send sends the message typed in the box, or asked when it is given (Continue's turn), which
+    // leaves what is typed in the box as it is.
+    async function send(asked) {
       if (state.busy) {
         return;
       }
       const p = state.preset;
-      const text = ui.message.value.trim();
+      const typed = asked === undefined;
+      const text = typed ? ui.message.value.trim() : asked;
       if (!text) {
         ui.message.focus();
         return;
@@ -857,10 +887,16 @@
       ui.keyNote.textContent = "";
       const box = state.box;
       const model = state.model;
+      const cap = state.maxTokens; // the cap this answer runs under, as the page last heard it
       const convo = convos[p.id];
+      for (const b of convo.el.querySelectorAll(".cutoff button")) {
+        b.remove(); // a new turn, Continue's own included, ends what the last answer's Continue offered
+      }
       const messages = [{ role: "system", content: p.system }].concat(convo.turns, [{ role: "user", content: text }]);
       line(p, "You", "you").textContent = text;
-      ui.message.value = "";
+      if (typed) {
+        ui.message.value = "";
+      }
       scrollDown(true);
       const waiting = note(p, "meta", "Waiting for " + box.name + ".");
       const ctl = new AbortController();
@@ -871,6 +907,7 @@
       const t0 = performance.now();
       let first = 0;
       let usage = null;
+      let finish = ""; // the engine's finish_reason; "length" when the answer stopped at the cap
       let failure = "";
       let answer = "";
       let answerEl = null;
@@ -880,6 +917,9 @@
           return;
         }
         const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
+        if (ch && typeof ch.finish_reason === "string" && ch.finish_reason) {
+          finish = ch.finish_reason;
+        }
         const delta = ch && (ch.delta || ch.message);
         if (delta) {
           const content = typeof delta.content === "string" ? delta.content : "";
@@ -962,6 +1002,10 @@
           meta += ", first token in " + secs(first - t0);
         }
         note(p, "meta", meta);
+        const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
+        if (finish === "length" || (cap > 0 && completion === cap)) {
+          cutOff(p, cap);
+        }
       }
       scrollDown(false);
       statusPoller.now();
@@ -1009,7 +1053,7 @@
       }
     }
 
-    ui.send.addEventListener("click", send);
+    ui.send.addEventListener("click", () => send());
     ui.message.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
         e.preventDefault();
@@ -1068,13 +1112,20 @@
 
     // ---- Donate ----
 
-    // siteInfo asks once for the site's settings and shows the footer's Donate line only for a
-    // Stripe payment link. A box host asks its own /_/site, since the site answers no other origin.
+    // siteInfo asks for the site's settings and shows the footer's Donate line only for a Stripe
+    // payment link. A box host asks its own /_/site once, since the site answers no other origin,
+    // and takes the answer cap from its status. The site asks /api/site every 10 seconds and takes
+    // the answer cap from it, since an admin can change the cap while the page is open.
     async function siteInfo() {
       let link = "";
       try {
         const r = await getJSON(ON_SITE ? "/api/site" : "/_/site");
-        link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
+        if (r.ok && r.data) {
+          link = typeof r.data.donate_url === "string" ? r.data.donate_url : "";
+          if (ON_SITE && capOf(r.data.max_tokens)) {
+            state.maxTokens = r.data.max_tokens;
+          }
+        }
       } catch (e) {
         return;
       }
@@ -1093,13 +1144,14 @@
     if (ON_SITE) {
       ui.boxPickWrap.hidden = false;
       poller(listBoxes, BOXES_EVERY).now();
+      poller(siteInfo, BOXES_EVERY).now();
     } else {
       ui.boxFixed.hidden = false;
+      siteInfo();
     }
     statusPoller.now();
     choosePreset(state.preset.id);
     showStatus();
-    siteInfo();
   }
 
   // siteOrigin is the site's address: this page's own on the site, or a box host's without its
