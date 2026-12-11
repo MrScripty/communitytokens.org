@@ -339,6 +339,34 @@ func TestNoKeyEvents(t *testing.T) {
 	}
 }
 
+// TestActivityPoll: the activity poll keeps its own pace and never waits for the cards; a box that
+// comes online before its card arrives gets its hardware on its line later. Recent Activity's
+// buffer takes only events it has a line for, so other events cannot push those out.
+func TestActivityPoll(t *testing.T) {
+	dash := read(t, "dashboard.js")
+	body := func(name string) string {
+		return regexp.MustCompile(`(?s)\n  async function ` + name + `\(\) \{\n.*?\n  \}\n`).FindString(dash)
+	}
+	activity, boxes := body("pollActivity"), body("pollBoxes")
+	if activity == "" || boxes == "" {
+		t.Fatal("dashboard.js has no pollActivity or no pollBoxes")
+	}
+	if strings.Contains(activity, "pollBoxes(") {
+		t.Error("pollActivity waits for pollBoxes")
+	}
+	if strings.Contains(boxes, "activityPoller") {
+		t.Error("pollBoxes starts the activity poller, so activity waits for the first cards")
+	}
+	for _, want := range []string{"boxesPoller.now();", "hw.dataset.pending = e.box;", `"#console-lines .hw[data-pending]"`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	if !regexp.MustCompile(`if \(recentText\(e\)\) \{\s*recent\.push\(e\);\s*\}`).MatchString(activity) {
+		t.Error("events Recent Activity has no line for enter its buffer")
+	}
+}
+
 // TestNoMadeUpFigures: a figure the API did not give shows as a dash, never as a 0 the page made.
 func TestNoMadeUpFigures(t *testing.T) {
 	dash := read(t, "dashboard.js")
@@ -637,7 +665,8 @@ func TestPageCopy(t *testing.T) {
 		">Global Compute Network<", ">Community Stats<", ">Network Throughput<", ">Recent Activity<", ">Live Console<",
 		">Compute Load<", ">Top boxes<", ">Compute you can use<", ">Ledger<",
 		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
-		"No boxes online yet.", "Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
+		"No boxes online yet.", `<p id="net-places">Places are as each producer declared them.</p>`,
+		"Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
 		"Community Tokens served today", "Community Tokens served, all time",
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
 		"Try it on each card uses your key until you close the page.",
