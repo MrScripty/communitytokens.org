@@ -36,12 +36,12 @@ Anyone can get a key on the landing page after accepting a notice: the producer'
 
 - **Box subdomains.** Every `<box>.communitytokens.org` points at the gateway, one server in Canada (AWS, ca-central-1), which holds an HTTPS certificate for the name, checks each call's key and limits, sends the call down that box's connection and writes the ledger.
 - **The agent dials out.** ct-agent keeps one outbound WebSocket to the gateway over HTTPS 443 and passes the engine only the model list and chat completions for the shared model. The producer's computer opens no port, and its home address appears in no DNS record.
-- **Limits.** A box runs two calls at once. Up to 20 more wait for up to 90 seconds, then get "box busy". Answers stop at 1,024 tokens.
+- **Limits.** A box runs two calls at once. Up to 20 more wait for up to 90 seconds, then get "box busy". The answer cap is a setting, 1,024 tokens unless set otherwise.
 - **Online and offline.** A box goes offline when its connection closes or after 45 seconds of silence.
 
 ## The ledger
 
-Each call a box answers is one row, and so is a call to an offline box: time, box, model, the key's first six characters after `ctk_`, prompt and completion tokens, time to first token, duration and status. A call the gateway refuses first, over a key's limit or for a model the box does not share, gets no row. Token counts come from the engine's own report; when it reports none, the row holds NULL. The gateway relays prompts and answers and writes only their counts.
+Each call a box answers is one row, and so is a call to an offline box: time, box, model, the key's first six characters after `ctk_`, prompt and completion tokens, time to first token, duration and status. A call the gateway refuses first, over a key's limit or for an unshared model, gets no row. Token counts come from the engine's report, or are NULL when it gives none. The gateway writes no prompt or answer text.
 
 ## The cards and the dashboard
 
