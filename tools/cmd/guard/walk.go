@@ -654,7 +654,22 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		if c.nonExec(base, rest) {
 			return
 		}
+		if runners[base] {
+			c.runnerOperands(base, rest)
+		}
 		c.triggerRule(rest)
+	}
+}
+
+// runnerOperands is C8 for a command on the runners list: it runs a command
+// line made of its operands, so each must be written out for C8 to read.
+func (c *checker) runnerOperands(base string, args []field) {
+	for _, a := range args {
+		if a.dyn {
+			c.denyf("C8", "the command run directly, without the wrapper, with its arguments written out",
+				"%s runs a command, and its argument %s is not written out, so the guard cannot tell what runs", base, a.show())
+			return
+		}
 	}
 }
 

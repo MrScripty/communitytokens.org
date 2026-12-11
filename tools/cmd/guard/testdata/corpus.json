@@ -541,5 +541,16 @@
 {"file": "final/1-ifs", "label": "pwd-assigned", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "G8", "cmd": "PWD=/fx/main; git -C \"$PWD\" push origin HEAD"},
 {"file": "final/1-ifs", "label": "ifs-read-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "IFS=, read -r a b <<< \"x,y\""},
 {"file": "final/1-ifs", "label": "ifs-quoted-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "IFS=$'\n'; git commit -m \"$(cat <<'EOF'\nfix: x\nEOF\n)\""},
-{"file": "final/1-ifs", "label": "pwd-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "git -C \"$PWD\" status"}
+{"file": "final/1-ifs", "label": "pwd-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "git -C \"$PWD\" status"},
+{"file": "final/2-runners", "label": "caffeinate-subst", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "caffeinate -i \"$(command -v git)\" push --no-verify origin HEAD:main"},
+{"file": "final/2-runners", "label": "caffeinate-var", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "g=git; caffeinate -i \"$g\" push --no-verify origin HEAD:main"},
+{"file": "final/2-runners", "label": "arch-subst", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "arch -arm64 \"$(command -v gh)\" pr merge 5"},
+{"file": "final/2-runners", "label": "sudo-subst", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "sudo \"$(command -v git)\" push --no-verify origin HEAD:main"},
+{"file": "final/2-runners", "label": "script-subst", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "script -q /dev/null \"$(command -v git)\" push --no-verify origin HEAD:main"},
+{"file": "final/2-runners", "label": "xcrun-subst", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "xcrun \"$(command -v git)\" push --no-verify origin HEAD:main"},
+{"file": "final/2-runners", "label": "caffeinate-which", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "caffeinate -i \"$(which git)\" push --no-verify origin HEAD:main"},
+{"file": "final/2-runners", "label": "caffeinate-env", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "caffeinate -i \"$G\" push --no-verify origin HEAD:main"},
+{"file": "final/2-runners", "label": "mise-subst", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "mise exec -- \"$(command -v git)\" push origin main"},
+{"file": "final/2-runners", "label": "caffeinate-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "caffeinate -i make test"},
+{"file": "final/2-runners", "label": "brew-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "brew install \"$PKG\""}
 ]

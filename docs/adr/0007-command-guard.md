@@ -48,7 +48,10 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   through `-c`, scripts and quoted here-documents; other shells, `eval`,
   `trap`, `alias`, `source`, `find -exec`, `watch`, `xargs` and `parallel`
   each have a rule; any other command that is not known to run nothing denies
-  when an argument names git, gh or a shell. `--demo-day-override`,
+  when an argument names git, gh or a shell, and a command that runs a
+  command line from its arguments (sudo, caffeinate, arch, script, xcrun and
+  the rest of the runners list) denies when an argument is not written out.
+  `--demo-day-override`,
   `sign-release.sh` and the release key and config paths deny.
 - Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist in every
   assignment and declaration, including `export` and `declare` reached
@@ -104,6 +107,9 @@ by a push on the next line or after `;` (join them with `&&`), a push after
 Gates Task G7 adds a commit or push after `git rm` or `git mv` of a path that
 is not written out, such as `git rm "$f" && git commit`, since the path may
 name a hook (write the path out, or run them in separate calls).
+The final review adds: a runner with an argument that is not written out,
+such as `sudo "$(command -v make)" install` or `docker build -t "$tag" .`
+(write the argument out, or run the command without the wrapper).
 
 ### Parked classes
 
