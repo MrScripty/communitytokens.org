@@ -832,10 +832,56 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 	// The dashboard fits its lists to their windows in the animation frame after a window changes
 	// state, and a list fitted while its window was rolled up or closed keeps every item until
 	// then. Headless Chrome can run that frame after the checks, so two frames draw first.
-	w.do("two frames", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`,
-		chromedp.EvalAwaitPromise))
+	w.twoFrames()
 	checkPage(t, p)
 	checkFits(t, p)
+	if !w.mobile {
+		clearOfTaskbar(t, p, w)
+	}
+}
+
+func (w *wbPage) twoFrames() {
+	w.t.Helper()
+	w.do("two frames", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`,
+		chromedp.EvalAwaitPromise))
+}
+
+// clearOfTaskbar checks the dashboard's first screen while the taskbar shows, on screens near the
+// projector's. With the Ledger, below the first screen, closed, every live window ends above the
+// taskbar as checkFits reads it, with nothing cut off; with the bottom row rolled up as well, its
+// title bars end above the taskbar too.
+func clearOfTaskbar(t *testing.T, p *tab, w *wbPage) {
+	t.Helper()
+	ledger := "Ledger"
+	row := []string{"Network Throughput", "Compute Load", "Top boxes", "Powered by People"}
+	resize := func(width, height int64) {
+		name := fmt.Sprintf("%dx%d", width, height)
+		w.do("resize to "+name, chromedp.EmulateViewport(width, height, chromedp.EmulateScale(p.vp.scale)))
+		w.wait("the layout at "+name, `innerWidth === `+strconv.FormatInt(width, 10)+` && innerHeight === `+strconv.FormatInt(height, 10), 5*time.Second)
+		pause(t.Context(), 300*time.Millisecond) // the drawings lay out again on the next frame
+		w.twoFrames()
+	}
+	w.click("close "+ledger, btn(ledger, "close"))
+	w.waitState(ledger, "closed")
+	for _, sz := range [][2]int64{{1920, 1080}, {1903, 1080}, {1800, 1080}, {2560, 1440}, {1920, 1040}, {1700, 1040}} {
+		resize(sz[0], sz[1])
+		checkFits(t, p)
+	}
+	resize(w.width, w.height)
+	checkFits(t, p)
+	p.snap("taskbar-first-screen", "")
+	for _, n := range row {
+		w.click("minimize "+n, btn(n, "min"))
+		w.waitState(n, "min")
+	}
+	w.twoFrames()
+	checkFits(t, p)
+	p.snap("taskbar-bottom-row-rolled-up", "")
+	for _, n := range append(row, ledger) {
+		w.click("the taskbar's "+n, `WB.task(`+jsString(n)+`)`)
+		w.waitState(n, "normal")
+	}
+	w.expectTasks()
 }
 
 // callsFrom is n served calls, oldest first, with ids from id, spread over the boxes.
@@ -854,8 +900,9 @@ func callsFrom(id, n int, boxes []standIn) []map[string]any {
 // follows new calls while it is at its end, and after each button it is at its end when its window
 // shows and follows the next call: a console too short to scroll, rolled up or maximized while
 // calls arrive; a console at its end, maximized and restored with calls arriving between or none;
-// and a maximized console one line short of its end when Escape restores it. A console a reader
-// scrolled up 200 px comes back where it was.
+// a maximized console one line short of its end when Escape restores it; and a console at its end
+// while another window brings the taskbar and takes it away. A console a reader scrolled up 200 px
+// comes back where it was.
 func TestWindowScrolls(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -976,6 +1023,19 @@ func TestWindowScrolls(t *testing.T) {
 	at("restored one line short of its end", 0)
 	arrive(1)
 	at("the next call after it came back", 0)
+
+	// A console at its end while another window's button brings the taskbar and takes it away:
+	// the first screen makes room for the taskbar, and the console changes height with it.
+	open(40)
+	w.click("close Ledger", btn("Ledger", "close"))
+	w.waitState("Ledger", "closed")
+	at("at its end when the taskbar came", 0)
+	w.click("the taskbar's Ledger", `WB.task("Ledger")`)
+	w.waitState("Ledger", "normal")
+	w.expectTasks()
+	at("at its end when the taskbar went", 0)
+	arrive(1)
+	at("the next call after the taskbar went", 0)
 	p.finish(&site{port: f.port})
 }
 

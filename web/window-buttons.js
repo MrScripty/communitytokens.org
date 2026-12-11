@@ -142,10 +142,11 @@
     if (s === "max") {
       maximize(w);
     }
+    // The taskbar comes or goes first: the dashboard's first screen changes size with it.
+    task(w, hide);
     if (!hide) {
       putScrolls(w);
     }
-    task(w, hide);
     // A drawing sized to its window (the dashboard's map and charts) redraws on resize; a window
     // that changes size while the screen does not says so the same way.
     window.dispatchEvent(new Event("resize"));

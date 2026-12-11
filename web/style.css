@@ -1844,9 +1844,10 @@ td.none {
 /* On a 1920x1080 projector the live windows fill the first screen; the cards and the ledger
    follow. The bottom row takes the height its content needs (the throughput chart, the mascots),
    and the network row gives way, down to a floor that keeps its drawing at least 160 px high.
-   Where even that does not fit, the screen grows and the page scrolls: nothing is cut off. Below
-   about 1040 px of height, or on a narrower screen, every window takes the height its content
-   needs. Last in the file, so these win over the rules above. */
+   Where even that does not fit, the screen grows and the page scrolls: nothing is cut off. While
+   the taskbar shows, the screen ends above it. Below about 1040 px of height, or on a narrower
+   screen, every window takes the height its content needs. Last in the file, so these win over
+   the rules above. */
 @media (min-width: 1700px) and (min-height: 1040px) {
   .dash-grid {
     grid-template-rows: auto minmax(18rem, 1fr) auto;
@@ -1882,5 +1883,17 @@ td.none {
   #load-window .window-body,
   #top-window .window-body {
     contain: size;
+  }
+  /* The taskbar takes its height from the foot of the screen. To make room, the window bodies
+     under the head trade 1.1rem of padding above and below for 0.5rem, and the network row's
+     floor falls by the same 1.2rem, so the drawing keeps the height it has at the floor. */
+  html.has-taskbar .dash-screen {
+    min-height: calc(100vh - 24px - var(--taskbar));
+  }
+  html.has-taskbar .dash-grid {
+    grid-template-rows: auto minmax(16.8rem, 1fr) auto;
+  }
+  html.has-taskbar .dash-grid > .window:not(.is-max) > .window-body {
+    padding-block: 0.5rem;
   }
 }
