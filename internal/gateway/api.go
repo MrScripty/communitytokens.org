@@ -332,7 +332,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool
 
 // internalError logs what failed (never a secret: callers pass store errors) and answers 500.
 func internalError(w http.ResponseWriter, what string, err error) {
-	log.Printf("%s: %v", what, err)
+	log.Printf("%s: %v", what, err) //nolint:gosec // G706: what is the caller's constant and err a store error, never request text
 	writeError(w, http.StatusInternalServerError, "internal error")
 }
 

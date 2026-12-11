@@ -110,7 +110,7 @@ func TestSetOrigin(t *testing.T) {
 			t.Errorf("SetOrigin(%q) accepted", bad)
 		}
 	}
-	for in, want := range map[string]string{
+	for in, want := range map[string]string{ //nolint:gosec // G101: origins on communitytokens.org, no credential
 		"https://communitytokens.org":       "https://communitytokens.org",
 		"HTTPS://CommunityTokens.org:443/":  "https://communitytokens.org",
 		"http://communitytokens.org:80":     "http://communitytokens.org",

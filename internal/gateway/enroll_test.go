@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -259,7 +260,7 @@ func TestEnrollHappyPath(t *testing.T) {
 	// Only hashes are stored: no secret appears anywhere in the database files.
 	var dbBytes []byte
 	for _, suffix := range []string{"", "-wal"} {
-		b, err := os.ReadFile(e.dbPath + suffix)
+		b, err := os.ReadFile(filepath.Clean(e.dbPath + suffix))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatal(err)
 		}

@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"slices"
 	"testing"
@@ -122,7 +123,7 @@ func (c *meterClock) now() time.Time { c.t = c.t.Add(time.Millisecond); return c
 //	go test ./internal/gateway/ -run '^$' -fuzz FuzzMeter -fuzztime 20s
 func FuzzMeter(f *testing.F) {
 	for _, name := range []string{"sse-qwen2.5-0.5b.txt", "sse-qwen4-35b-a3b.txt"} {
-		b, err := os.ReadFile("testdata/" + name)
+		b, err := fs.ReadFile(os.DirFS("testdata"), name)
 		if err != nil {
 			f.Fatal(err)
 		}
@@ -170,7 +171,7 @@ func sameCount(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil ||
 // reasoning chunk.
 func TestMeterCapturedStreams(t *testing.T) {
 	for name, want := range map[string][2]int{"sse-qwen2.5-0.5b.txt": {33, 6}, "sse-qwen4-35b-a3b.txt": {26, 28}} {
-		b, err := os.ReadFile("testdata/" + name)
+		b, err := fs.ReadFile(os.DirFS("testdata"), name)
 		if err != nil {
 			t.Fatal(err)
 		}

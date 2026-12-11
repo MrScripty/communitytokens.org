@@ -15,7 +15,7 @@ import (
 // the process ends, so one configuration is served by one process at a time. The file holds the
 // holder's process id: when the lock is taken, lockRun returns errLocked and that id.
 func lockRun(path string) (release func(), holder string, err error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: path is the lock beside the producer's own configuration file
 	if err != nil {
 		return nil, "", err
 	}

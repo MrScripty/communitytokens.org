@@ -684,14 +684,14 @@ func TestDownloads(t *testing.T) {
 	root := t.TempDir()
 	dl := filepath.Join(root, "dl")
 	write := func(path, body string) {
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(dl, 0o755); err != nil {
+	if err := os.Mkdir(dl, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(dl, "sub"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(dl, "sub"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	write(filepath.Join(dl, "install.sh"), "#!/bin/sh\nset -eu\n")

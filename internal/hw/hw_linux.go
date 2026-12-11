@@ -25,7 +25,7 @@ func Detect(ctx context.Context) (proto.Hardware, error) {
 	}
 	var smi []byte
 	if p, err := exec.LookPath("nvidia-smi"); err == nil {
-		smi, _ = exec.CommandContext(ctx, p, "--query-gpu=name,memory.total", "--format=csv,noheader").Output()
+		smi, _ = exec.CommandContext(ctx, p, "--query-gpu=name,memory.total", "--format=csv,noheader").Output() //nolint:gosec // G204: p is nvidia-smi as exec.LookPath found it
 	}
 	h := ParseLinux(string(cpu), string(mem), string(smi))
 	h.OS = "Linux"

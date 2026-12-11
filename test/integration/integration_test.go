@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -87,7 +88,7 @@ func TestEndToEndStub(t *testing.T) {
 		len(models.Data) != 1 || models.Data[0].ID != model {
 		t.Errorf("/v1/models: %d %s", st, body)
 	}
-	for body, want := range map[string]string{
+	for body, want := range map[string]string{ //nolint:gosec // G101: request bodies naming the max_tokens field, no credential
 		`{"model":"qwen2.5:0.5b","messages":[]}`:                                    "model not shared: qwen2.5:0.5b",
 		"{\"model\":\"qwen4:35b-a3b\",\"max_tokens\":3,\"max_to\u212aens\":100000}": "key \"max_to\u212aens\" must be spelled \"max_tokens\"",
 	} {
@@ -1014,7 +1015,7 @@ func ollamaShow(t *testing.T, model string) showFacts {
 
 func engineFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("..", "..", "internal", "engine", "testdata", name))
+	b, err := fs.ReadFile(os.DirFS(filepath.Join("..", "..", "internal", "engine", "testdata")), name)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -88,7 +88,7 @@ func DefaultConfigPath() (string, error) {
 // LoadConfig reads the configuration at path. ErrNotEnrolled (wrapped) when there is none.
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: path is the producer's own configuration file, from --config or the default
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, fmt.Errorf("%w: no configuration at %s; run the command from communitytokens.org to enroll this computer",
 			ErrNotEnrolled, path)

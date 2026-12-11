@@ -154,7 +154,7 @@ func TestShapeRequest(t *testing.T) {
 		// sign folds to k, the long s to s), the last one winning. The re-encoded map sorts a
 		// non-ASCII variant after the key the gateway set, so Ollama read the variant (probed on
 		// 0.40.21: max_tokens 3 followed by a Kelvin-sign variant of 40 generated 40 tokens).
-		for body, want := range map[string]string{
+		for body, want := range map[string]string{ //nolint:gosec // G101: request bodies naming the max_tokens field, no credential
 			`{"model":"m1","MAX_TOKENS":100000}`:                             `key "MAX_TOKENS" must be spelled "max_tokens"`,
 			"{\"model\":\"m1\",\"max_to\\u212aens\":100000}":                 "key \"max_to\u212aens\" must be spelled \"max_tokens\"",
 			"{\"model\":\"m1\",\"max_tokens\":3,\"max_to\u212aens\":100000}": "key \"max_to\u212aens\" must be spelled \"max_tokens\"",

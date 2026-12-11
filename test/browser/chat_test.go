@@ -591,7 +591,7 @@ func (p *chatTab) snap(name, sel string) {
 	}
 	b := chatRun(p, "screenshot "+name, a)
 	path := filepath.Join(p.dir, fmt.Sprintf("chat-%s-%02d-%s.png", p.vp.name, p.shot, name))
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	if err := os.WriteFile(path, b, 0o600); err != nil {
 		p.t.Fatal(err)
 	}
 	p.t.Logf("screenshot %s", path)
@@ -616,7 +616,7 @@ func newChatTab(t *testing.T, vp chatViewport) *chatTab {
 	ctx, cancelT := context.WithTimeout(ctx, 4*time.Minute)
 	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, "chat-"+vp.name+"-*.png"))

@@ -418,7 +418,7 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 		if b, serr := chromedp.Run(p.ctx, chromedp.CaptureScreenshot()); serr == nil {
 			name := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(what), "-"), "-")
 			path := filepath.Join(p.dir, fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name))
-			if os.WriteFile(path, b, 0o644) == nil {
+			if os.WriteFile(path, b, 0o600) == nil {
 				p.t.Logf("screenshot %s", path)
 			}
 		}
@@ -442,7 +442,7 @@ func (p *tab) snap(name, sel string) {
 		prefix += "-" + p.name
 	}
 	path := filepath.Join(p.dir, fmt.Sprintf("%s-%02d-%s.png", prefix, p.shot, name))
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	if err := os.WriteFile(path, b, 0o600); err != nil {
 		p.t.Fatal(err)
 	}
 	p.t.Logf("screenshot %s", path)
@@ -474,7 +474,7 @@ func newTab(t *testing.T, vp viewport) *tab {
 	ctx, cancelT := context.WithTimeout(ctx, 5*time.Minute)
 	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, vp.name+"-*.png"))

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -365,8 +366,8 @@ func TestSlotsAndQueue(t *testing.T) {
 	waitFor(t, "slots free", func() bool { return e.hub.running(box) == 0 && e.hub.Queue(box) == 0 })
 }
 
-func keyID(i int) string     { return "k" + string(rune('a'+i)) }
-func keySecret(i int) string { return "ctk_secret_" + string(rune('a'+i)) }
+func keyID(i int) string     { return fmt.Sprintf("k%c", 'a'+i) }
+func keySecret(i int) string { return fmt.Sprintf("ctk_secret_%c", 'a'+i) }
 
 func TestOwnerFirst(t *testing.T) {
 	e := newEnv(t, nil)

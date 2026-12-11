@@ -804,7 +804,7 @@ func TestEnrollLocation(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	const rule = "location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods"
 	for _, bad := range []any{"Vancouver, BC", "V6B 1A1", "Vancouver!", "<b>Vancouver</b>", "Van\ncouver", "Van\tcouver",
-		"Van​couver", "‮Vancouver", "Vancouver \U0001F642", strings.Repeat("a", 41), strings.Repeat("é", 41),
+		"Van\u200bcouver", "\u202eVancouver", "Vancouver \U0001F642", strings.Repeat("a", 41), strings.Repeat("é", 41),
 		"https://evil.example", "Vancouver_BC",
 		// Punctuation with no letter.
 		".", "...", "-", "'", "’", "- . -", "’’",

@@ -12,7 +12,7 @@ import (
 )
 
 func run(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	out, err := exec.CommandContext(ctx, name, args...).Output() //nolint:gosec // G204: callers pass the fixed probes below (sysctl, system_profiler, sw_vers)
 	return string(out), err
 }
 

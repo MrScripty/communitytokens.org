@@ -177,7 +177,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("box %s: %v", box, err)
+		log.Printf("box %s: %v", box, err) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -253,7 +253,7 @@ func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time
 		}
 	}
 	if err := p.st.InsertUsage(ctx, u); err != nil {
-		log.Printf("box %s: ledger: %v", box, err)
+		log.Printf("box %s: ledger: %v", box, err) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
 	}
 }
 
@@ -331,6 +331,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner 
 			return statusOf(err), m, false
 		}
 		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
+		//nolint:gosec // G705: the body goes out as JSON or an event stream with nosniff, never HTML (above)
 		if _, err := w.Write(chunk); err != nil {
 			return statusOf(context.Canceled), m, false
 		}
