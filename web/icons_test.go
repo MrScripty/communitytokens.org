@@ -42,9 +42,9 @@ var (
 		"status": true, "people": true, "data": true, "tools": true, "marks": true}
 	iconID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	// iconGrounds are the style.css colours a master is set on: the page grounds (white, grey,
-	// cobalt, navy, night) and the badge themes (cobalt, black, purple, teal, gold). A master shows
-	// on each as drawn, with no recolouring by the composer.
-	iconGrounds = []string{"white", "grey", "cobalt", "navy", "night", "black", "purple", "teal", "gold"}
+	// cobalt, navy, night) and the badge faces (cobalt, black, purple, teal). Gold draws a badge's
+	// frame and no face. A master shows on each as drawn, with no recolouring by the composer.
+	iconGrounds = []string{"white", "grey", "cobalt", "navy", "night", "black", "purple", "teal"}
 )
 
 // A master shows on a ground when at least iconShows of its opaque pixels reach 3:1 against it,

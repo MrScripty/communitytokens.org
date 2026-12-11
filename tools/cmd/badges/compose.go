@@ -50,6 +50,26 @@ var (
 	}{{"", 1}, {"@2x", 2}, {"@4x", 4}}
 )
 
+// A theme is how a badge draws the theme its manifest entry names, in style.css colours: the face,
+// and the frame's inner ring along the top and left, then along the bottom and right. Cobalt,
+// purple, teal and black fill the face inside the grey bevel. Gold follows EoW Founder on Ryan's
+// sheet, a black face inside a gold frame, so the gold stays bright and the label stays white.
+type theme struct {
+	face  string
+	inner [2]string
+}
+
+var (
+	bevel  = [2]string{"light", "shade"}
+	themes = map[string]theme{
+		"cobalt": {"cobalt", bevel},
+		"purple": {"purple", bevel},
+		"teal":   {"teal", bevel},
+		"black":  {"black", bevel},
+		"gold":   {"black", [2]string{"gold", "gold"}},
+	}
+)
+
 // badge is what the composer reads from the manifest; internal/badges reads the rest and checks
 // the whole entry.
 type badge struct {
@@ -324,15 +344,19 @@ func inkRows(m *image.NRGBA) (first, last int) {
 	return first, last
 }
 
-// draw composes a badge at 1x: Windows 98's raised bevel (white over black outside, light over
-// shade inside), the face in the theme's colour, the icon master as drawn, and the label.
+// draw composes a badge at 1x: Windows 98's raised bevel (white over black outside, the theme's
+// inner ring inside), the theme's face, the icon master as drawn, and the label.
 func (in *inputs) draw(b badge) (*image.NRGBA, error) {
 	l, err := in.layout(b)
 	if err != nil {
 		return nil, err
 	}
+	th, ok := themes[b.Theme]
+	if !ok {
+		return nil, fmt.Errorf("%s: the composer has no theme %q", b.ID, b.Theme)
+	}
 	colours := map[string]color.NRGBA{}
-	for _, name := range []string{"white", "light", "shade", "black", textColour, b.Theme} {
+	for _, name := range []string{"white", "black", textColour, th.face, th.inner[0], th.inner[1]} {
 		c, ok := in.palette[name]
 		if !ok {
 			return nil, fmt.Errorf("%s: %s :root names no --%s", b.ID, stylePath, name)
@@ -347,12 +371,12 @@ func (in *inputs) draw(b badge) (*image.NRGBA, error) {
 			}
 		}
 	}
-	for ring, c := range [][2]string{{"white", "black"}, {"light", "shade"}} {
+	for ring, c := range [][2]string{{"white", "black"}, th.inner} {
 		r := m.Rect.Inset(ring)
 		fill(r, colours[c[1]])                                                  // bottom and right
 		fill(image.Rect(r.Min.X, r.Min.Y, r.Max.X-1, r.Max.Y-1), colours[c[0]]) // top and left
 	}
-	fill(l.inner, colours[b.Theme])
+	fill(l.inner, colours[th.face])
 	master := in.masters[b.Icon]
 	for y := range iconSize {
 		for x := range iconSize {

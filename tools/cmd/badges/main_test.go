@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -102,7 +103,7 @@ func TestComposeDeterministic(t *testing.T) {
 }
 
 // TestLabelCrisp: each label is set from the font's own pixels, so its mask holds no partial
-// alpha, and on the 1x badge every pixel of the label's box is the theme fill or the text colour.
+// alpha, and on the 1x badge every pixel of the label's box is the theme's face or the text colour.
 func TestLabelCrisp(t *testing.T) {
 	in, err := load(repo)
 	if err != nil {
@@ -117,7 +118,7 @@ func TestLabelCrisp(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", b.ID, err)
 		}
-		fill, text := in.palette[b.Theme], in.palette[textColour]
+		fill, text := in.palette[themes[b.Theme].face], in.palette[textColour]
 		ink := 0
 		for _, line := range l.lines {
 			mask := line.mask
@@ -237,21 +238,37 @@ func TestFontGrid(t *testing.T) {
 	}
 }
 
-// TestThemes: each badge's theme is a colour style.css names; the label reads on it at 4.5:1
-// (WCAG 2.2 AA), and a tenth of the icon's pixels reach 3:1 against it, the rule
+// TestThemes: each badge's theme is one the composer draws, in colours style.css names; the label
+// reads on its face at 4.5:1 (WCAG 2.2 AA), a frame drawn in the theme's colour reaches 3:1
+// against the face, and a tenth of the icon's pixels reach 3:1 against the face, the rule
 // web/icons_test.go holds the masters to.
 func TestThemes(t *testing.T) {
 	in, err := load(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
+	for name, th := range themes {
+		for _, c := range []string{th.face, th.inner[0], th.inner[1]} {
+			if _, ok := in.palette[c]; !ok {
+				t.Errorf("theme %s: style.css :root names no --%s", name, c)
+			}
+		}
+		for _, c := range th.inner {
+			if c != bevel[0] && c != bevel[1] {
+				if r := contrast(in.palette[c], in.palette[th.face]); r < 3 {
+					t.Errorf("theme %s: the frame's --%s on the face is %.2f:1", name, c, r)
+				}
+			}
+		}
+	}
 	text := in.palette[textColour]
 	for _, b := range in.badges {
-		fill, ok := in.palette[b.Theme]
+		th, ok := themes[b.Theme]
 		if !ok {
-			t.Errorf("%s: theme %q is not a colour in style.css :root", b.ID, b.Theme)
+			t.Errorf("%s: theme %q is not one the composer draws", b.ID, b.Theme)
 			continue
 		}
+		fill := in.palette[th.face]
 		if r := contrast(text, fill); r < 4.5 {
 			t.Errorf("%s: the label on %s is %.2f:1", b.ID, b.Theme, r)
 		}
@@ -271,6 +288,118 @@ func TestThemes(t *testing.T) {
 			t.Errorf("%s: %d of the icon's %d pixels reach 3:1 on %s", b.ID, shows, opaque, b.Theme)
 		}
 	}
+}
+
+// sheet is Ryan's badge sheet as the composer follows it: each badge's face colour, and the colour
+// of the frame's inner ring where the sheet draws the frame in the theme's colour. EoW Founder is a
+// black face inside a gold frame; the other six keep the grey bevel, light over shade.
+var sheet = map[string]struct{ face, ring string }{
+	"compute-provider":    {face: "teal"},
+	"genesis-member":      {face: "black"},
+	"gpu-contributor":     {face: "teal"},
+	"network-node":        {face: "purple"},
+	"public-ai-supporter": {face: "cobalt"},
+	"eow-founder":         {face: "black", ring: "gold"},
+	"community-builder":   {face: "purple"},
+}
+
+// The sheet's gold: the gold pixels of EoW Founder's frame average (217,172,36), hue 45 degrees
+// and lightness 50 per cent. --gold keeps within goldHueSlack degrees and goldLightSlack of it, so
+// the badge reads gold beside the sheet; a gold darkened for a white label turns brown.
+const (
+	sheetGoldHue, sheetGoldLight = 45.0, 0.50
+	goldHueSlack, goldLightSlack = 10.0, 0.10
+)
+
+// TestSheet: every badge draws its face and frame in the colours Ryan's sheet gives it, and
+// --gold is the sheet's gold.
+func TestSheet(t *testing.T) {
+	in, err := load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range in.badges {
+		want, ok := sheet[b.ID]
+		if !ok {
+			t.Errorf("%s is not on the sheet", b.ID)
+			continue
+		}
+		m, err := in.draw(b)
+		if err != nil {
+			t.Fatalf("%s: %v", b.ID, err)
+		}
+		if got := mostCommon(m, face); got != in.palette[want.face] {
+			t.Errorf("%s: the face is %v, want --%s %v", b.ID, got, want.face, in.palette[want.face])
+		}
+		top, bottom := "light", "shade"
+		if want.ring != "" {
+			top, bottom = want.ring, want.ring
+		}
+		if fault := ringFault(m, in.palette, top, bottom); fault != "" {
+			t.Errorf("%s: %s", b.ID, fault)
+		}
+	}
+	h, l := hueLight(in.palette["gold"])
+	if math.Abs(h-sheetGoldHue) > goldHueSlack || math.Abs(l-sheetGoldLight) > goldLightSlack {
+		t.Errorf("--gold is hue %.0f, lightness %.0f%%; the sheet's gold is hue %.0f, lightness %.0f%%",
+			h, 100*l, sheetGoldHue, 100*sheetGoldLight)
+	}
+}
+
+// ringFault names the first pixel of the frame's inner ring that is not top's colour along the top
+// and left or bottom's along the bottom and right; it is empty when the ring is drawn so.
+func ringFault(m *image.NRGBA, palette map[string]color.NRGBA, top, bottom string) string {
+	ring := m.Rect.Inset(1)
+	for y := ring.Min.Y; y < ring.Max.Y; y++ {
+		for x := ring.Min.X; x < ring.Max.X; x++ {
+			if image.Pt(x, y).In(ring.Inset(1)) {
+				continue
+			}
+			name := top
+			if x == ring.Max.X-1 || y == ring.Max.Y-1 {
+				name = bottom
+			}
+			if c := m.NRGBAAt(x, y); c != palette[name] {
+				return fmt.Sprintf("the frame's inner ring at (%d,%d) is %v, want --%s", x, y, c, name)
+			}
+		}
+	}
+	return ""
+}
+
+// mostCommon is the colour that covers most of r in m.
+func mostCommon(m *image.NRGBA, r image.Rectangle) color.NRGBA {
+	count := map[color.NRGBA]int{}
+	var best color.NRGBA
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			c := m.NRGBAAt(x, y)
+			count[c]++
+			if count[c] > count[best] {
+				best = c
+			}
+		}
+	}
+	return best
+}
+
+// hueLight is a colour's hue in degrees and its HSL lightness from 0 to 1.
+func hueLight(c color.NRGBA) (hue, light float64) {
+	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
+	hi, lo := max(r, g, b), min(r, g, b)
+	light = (hi + lo) / 2
+	d := hi - lo
+	switch {
+	case d == 0:
+		return 0, light
+	case hi == r:
+		hue = math.Mod((g-b)/d, 6)
+	case hi == g:
+		hue = (b-r)/d + 2
+	default:
+		hue = (r-g)/d + 4
+	}
+	return math.Mod(60*hue+360, 360), light
 }
 
 // TestRun: the command writes the 21 files under the root it is given, and fails with a message

@@ -49,8 +49,8 @@ three or four of the art's.
 A reviewer looks at every master at 1×, 4× and 8× on white, grey, cobalt and night, beside the
 source. Each master shows on light and dark grounds as drawn: its own fill inside a black outline.
 `TestIconManifest` in `web/icons_test.go` requires a tenth of its opaque pixels at 3:1 or more
-against each of white, grey, cobalt, navy, night and black, and against the badge themes purple,
-teal and gold.
+against each of white, grey, cobalt, navy, night and black, and against the badge faces purple
+and teal.
 A master that does not read is redrawn by hand on the source's lines, as 24 rows of 24 letters
 under `redraw` in `prompts.json`. The letters name the palette: `K` black, `W` white, `G` grey,
 `L` light, `D` dim, `S` shade, `R` dark, `M` muted, `C` cobalt, `N` navy, `T` night, `E` green,
