@@ -1,6 +1,6 @@
 // Package web is the communitytokens.org landing page and dashboard, embedded in the gateway:
-// index.html, dashboard.html, their scripts and stylesheet, the pixel art, and the self-hosted
-// fonts with their licences.
+// index.html, dashboard.html, their scripts and stylesheet, the pixel art, the icon library in
+// img/icons with its manifest icons.json, and the self-hosted fonts with their licences.
 package web
 
 import (
@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html common.js app.js dashboard.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg
+//go:embed index.html dashboard.html common.js app.js dashboard.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/icons/*
 var files embed.FS
 
 var types = map[string]string{
@@ -27,6 +27,7 @@ var types = map[string]string{
 	".png":  "image/png",
 	".webp": "image/webp",
 	".txt":  "text/plain; charset=utf-8",
+	".json": "application/json",
 }
 
 type file struct {

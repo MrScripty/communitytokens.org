@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"io/fs"
 	"math"
 	"net/http"
@@ -37,6 +38,9 @@ func TestHandler(t *testing.T) {
 		"/img/apple-touch-icon.png":   "image/png",
 		"/img/hero.webp":              "image/webp",
 		"/img/hero.png":               "image/png",
+		"/img/icons/icons.json":       "application/json",
+		"/img/icons/globe-24.png":     "image/png",
+		"/img/icons/globe.webp":       "image/webp",
 	}
 	for p, ct := range want {
 		rec := httptest.NewRecorder()
@@ -63,7 +67,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/img/", "/img",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -172,7 +176,8 @@ func TestNoThirdPartyRequests(t *testing.T) {
 }
 
 // TestAssetsEmbedded: every file a page, the stylesheet or a script names is compiled in and
-// served, and every image and font compiled in is used by one of them.
+// served, and every image and font compiled in is used by one of them or listed in the icon
+// library's manifest (TestIconManifest checks that list).
 func TestAssetsEmbedded(t *testing.T) {
 	h := Handler()
 	var refs []string
@@ -207,6 +212,9 @@ func TestAssetsEmbedded(t *testing.T) {
 		if rec.Code != 200 {
 			t.Errorf("%s is named but answers %d", u, rec.Code)
 		}
+	}
+	for _, name := range iconFiles(t) {
+		used["/"+name] = true
 	}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -677,31 +685,64 @@ func TestPageCopy(t *testing.T) {
 		}
 	}
 	// House rules on every file; the IP and accuracy ruling on what people read.
-	filler := regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
 	all := map[string]string{"style.css": read(t, "style.css")}
 	for _, f := range append(append([]string{}, pages...), scripts...) {
 		all[f] = read(t, f)
 	}
 	for name, s := range all {
-		if strings.ContainsRune(s, '—') {
-			t.Errorf("%s has an em dash", name)
-		}
-		if m := filler.FindAllString(s, -1); m != nil {
-			t.Errorf("%s has filler words %q", name, m)
-		}
-		for _, bad := range []string{`(?i)\bearn`, `(?i)immutable`, `(?i)\bcoins?\b`, `(?i)wallet`, `\bWindows\b`, `(?i)internet explorer`,
-			`(?i)my computer`, `(?i)space invader`, `\bCTK\b`, `(?i)\bcountries\b`} {
-			if m := regexp.MustCompile(bad).FindString(s); m != "" {
-				t.Errorf("%s has %q", name, m)
-			}
+		for _, fault := range fileFaults(s) {
+			t.Errorf("%s has %s", name, fault)
 		}
 	}
 	for _, page := range pages {
-		text := visible(read(t, page))
-		for _, bad := range []string{`(?i)\bcenter\b`, `(?i)\bcolor\b`, `(?i)\bneighbor`, `(?i)\blicense\b`, `(?i)\breal\b`, `(?i)\bbehavior\b`} {
-			if m := regexp.MustCompile(bad).FindString(text); m != "" {
-				t.Errorf("%s reads %q", page, m)
-			}
+		for _, fault := range readerFaults(visible(read(t, page))) {
+			t.Errorf("%s reads %s", page, fault)
 		}
 	}
+}
+
+var (
+	fillerWords = regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
+	// offLimits are the words the IP and accuracy ruling keeps out of every file.
+	offLimits = regexps(`(?i)\bearn`, `(?i)immutable`, `(?i)\bcoins?\b`, `(?i)wallet`, `\bWindows\b`, `(?i)internet explorer`,
+		`(?i)my computer`, `(?i)space invader`, `\bCTK\b`, `(?i)\bcountries\b`)
+	// readerWords are the United States spellings and the empty qualifier kept out of what people read.
+	readerWords = regexps(`(?i)\bcenter\b`, `(?i)\bcolor\b`, `(?i)\bneighbor`, `(?i)\blicense\b`, `(?i)\breal\b`, `(?i)\bbehavior\b`)
+)
+
+func regexps(patterns ...string) []*regexp.Regexp {
+	res := make([]*regexp.Regexp, len(patterns))
+	for i, p := range patterns {
+		res[i] = regexp.MustCompile(p)
+	}
+	return res
+}
+
+// fileFaults lists what the house rules find in any file of the site: an em dash, filler words,
+// and the words the IP and accuracy ruling keeps out.
+func fileFaults(s string) []string {
+	var faults []string
+	if strings.ContainsRune(s, '—') {
+		faults = append(faults, "an em dash")
+	}
+	if m := fillerWords.FindAllString(s, -1); m != nil {
+		faults = append(faults, fmt.Sprintf("filler words %q", m))
+	}
+	for _, re := range offLimits {
+		if m := re.FindString(s); m != "" {
+			faults = append(faults, strconv.Quote(m))
+		}
+	}
+	return faults
+}
+
+// readerFaults lists what the spelling and wording rules find in text a reader sees.
+func readerFaults(text string) []string {
+	var faults []string
+	for _, re := range readerWords {
+		if m := re.FindString(text); m != "" {
+			faults = append(faults, strconv.Quote(m))
+		}
+	}
+	return faults
 }
