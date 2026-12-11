@@ -615,6 +615,20 @@ func walk(t *testing.T, vp viewport) {
 			t.Errorf("headline lines wrap at %s: %q", vp.name, wrapped)
 		}
 	}
+	// The invite request button sits inside the share window and fits its width.
+	if got := eval[string](p, "invite request", `(() => {
+		const w = document.querySelector("#share-your-computer");
+		const a = w && w.querySelector('a.button[href^="mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request"]');
+		if (!a) return "missing";
+		const r = a.getBoundingClientRect(), b = w.getBoundingClientRect();
+		if (r.width === 0 || r.height === 0) return "hidden";
+		if (r.left < b.left || r.right > b.right) return "overflows the share window";
+		if (a.scrollWidth > a.clientWidth) return "text overflows the button";
+		if (document.documentElement.scrollWidth > window.innerWidth) return "page scrolls sideways";
+		return a.textContent.trim();
+	})()`); got != "Request an invite code" {
+		t.Errorf("invite request button at %s: %s", vp.name, got)
+	}
 	p.snap("page-top", "")
 	p.snap("header", "header.site-head")
 	p.snap("hero", "section.hero")

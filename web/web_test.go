@@ -141,7 +141,9 @@ func TestNoThirdPartyRequests(t *testing.T) {
 			tag, rest, name, val := strings.ToLower(m[1]), m[2], m[3], m[4]
 			for _, u := range strings.Split(val, ",") {
 				u = strings.Fields(strings.TrimSpace(u) + " x")[0]
-				if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "#") {
+				// The invite request opens the reader's mail program and loads nothing.
+				if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "#") ||
+					tag == "a" && strings.HasPrefix(u, "mailto:sev@economyofwisdom.com?subject=") {
 					continue
 				}
 				external := tag == "a" && name == "href" || tag == "link" && strings.Contains(rest, `rel="license"`)
