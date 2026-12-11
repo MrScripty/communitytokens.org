@@ -30,7 +30,10 @@
 # session that holds the host's deploy lock for its whole life. The job runs setup (sqlite3, the
 # users ct and caddy, folders, the pinned Caddy, both units, the Caddyfile; each only when missing
 # or changed) and release (SQLite backup, a new folder in /opt/ct-releases, the previous release
-# recorded, an atomic switch of /opt/ct, restart, health checks, a switch back on failure). deploy.sh
+# recorded, an atomic switch of /opt/ct, restart, health checks, a switch back on failure). The
+# units and Caddyfile go back with the release: a job that fails before its release is healthy, the
+# switch back included, puts back the ones the old release ran under, and a rollback puts back the
+# ones of the release it returns to (deploy/remote.sh). deploy.sh
 # prints the job's log as it runs. A Ctrl-C here or a dropped connection leaves the job to finish on
 # the host; --follow JOB prints its log again. Last, deploy.sh checks the site from here and starts
 # a rollback job when that fails.
