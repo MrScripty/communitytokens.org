@@ -92,6 +92,12 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	// Addresses older than the key limit's window, from before keys forgot them or left by a run
+	// that stopped since its last issue: each start, the serving gateway's included, blanks them.
+	if err := forgetKeyAddresses(ctx, db, time.Now().Add(-KeyRateWindow)); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -684,22 +690,41 @@ func (s *Store) IssueBoxToken(ctx context.Context, code, tokenHash string, now t
 	return box, tx.Commit()
 }
 
+// KeyRateWindow is the time the per-address key limit counts back over, and so the time a key
+// keeps the address it was requested from: past it, nothing reads the address, and it is blanked.
+const KeyRateWindow = time.Hour
+
+// execer is a *sql.DB or a *sql.Tx.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// forgetKeyAddresses blanks the address of every key created at or before before.
+func forgetKeyAddresses(ctx context.Context, q execer, before time.Time) error {
+	_, err := q.ExecContext(ctx, `UPDATE keys SET ip='' WHERE ip<>'' AND created_at<=?`, before.Unix())
+	return err
+}
+
 // InsertKeyLimited inserts the consumer key k unless max consumer keys came from k.IP after since.
 // The count and the insert are one statement, so two requests cannot both pass the count. The
-// journal records an inserted key as issued, with neither its id nor its label. It reports whether
-// k was inserted.
+// journal records an inserted key as issued, with neither its id nor its label. Inserted or not,
+// every key created at or before since loses its address, which the limit no longer counts. It
+// reports whether k was inserted.
 func (s *Store) InsertKeyLimited(ctx context.Context, k Key, since time.Time, max int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := forgetKeyAddresses(ctx, tx, since); err != nil {
+		return false, err
+	}
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
 	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
 SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
 	if err := changed(res, err); err != nil {
 		if errors.Is(err, ErrStale) {
-			return false, nil
+			return false, tx.Commit() // the addresses blanked above stay blank
 		}
 		return false, err
 	}

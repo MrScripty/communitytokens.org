@@ -358,7 +358,8 @@ func (g *Gateway) keyRate(ctx context.Context) (int, error) {
 }
 
 // issueKey issues a consumer key once the consumer accepts the notice. Limits: admin pause-keys,
-// and key_rate keys an hour from one client address.
+// and key_rate keys an hour from one client address. The key keeps that address for the hour the
+// limit counts, and the store blanks it after.
 func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var req struct {
@@ -389,7 +390,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	key := newKey()
 	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r), Note: clip(req.Label)}
-	ok, err := g.st.InsertKeyLimited(sctx, k, now.Add(-time.Hour), rate)
+	ok, err := g.st.InsertKeyLimited(sctx, k, now.Add(-store.KeyRateWindow), rate)
 	if err != nil {
 		internalError(w, "keys", err)
 		return
