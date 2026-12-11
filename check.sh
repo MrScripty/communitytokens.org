@@ -35,7 +35,8 @@
 #   vulns        govulncheck in source mode on both modules
 # other stages:
 #   budget       runs default twice; fails when the second run exceeds 60 s (the
-#                nightly workflow runs it every night)
+#                nightly workflow runs it every night with
+#                CHECK_BUDGET_SECONDS=120 on its slower 2-vCPU runner)
 #   precommit    gitleaks on staged changes; gofmt on staged Go files
 #   commit-msg   subject format and length (git's own "Merge " and 'Revert "'
 #                subjects pass), no attribution lines, gitleaks
@@ -81,7 +82,7 @@ OTHER_STAGES=(budget precommit commit-msg setup selftest integration browser eng
   vulns-binary smoke repo-settings changed-gates)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
-BUDGET_SECONDS=60
+BUDGET_SECONDS="${CHECK_BUDGET_SECONDS:-60}"
 OLLAMA_MIN=0.40.21
 # The test the engine stage exists for: one subtest per model on the laptop's Ollama.
 ENGINE_TEST=TestEndToEndOllama

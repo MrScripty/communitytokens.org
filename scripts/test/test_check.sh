@@ -684,7 +684,8 @@ case_budget_runs_in_ci() {
       fail_case "${j##*/} lets a failed budget pass"
     fi
   done <<<"${jobs}"
-  grep -q -x 'BUDGET_SECONDS=60' "${repo}/check.sh" || fail_case "check.sh's budget is not 60 s"
+  grep -q -x 'BUDGET_SECONDS="\${CHECK_BUDGET_SECONDS:-60}"' "${repo}/check.sh" || fail_case "check.sh's budget is not 60 s by default"
+  grep -q 'CHECK_BUDGET_SECONDS: "120"' "${repo}/.github/workflows/nightly.yml" || fail_case "the nightly budget job does not set 120 s"
   ok
 }
 

@@ -138,13 +138,14 @@ jobs:
         run: env --default-signal=PIPE ./check.sh selftest
 
   # budget: ./check.sh budget runs the default stages twice on this runner and
-  # fails when the second, warm run takes longer than 60 s. It runs here, once
-  # a night, rather than on every push: ci-status does not need it, because a
-  # timing on shared runners can fail a commit for good (a failed ci-status
-  # attempt refuses its commit), and each run costs about four minutes of the
-  # Free plan's allowance. The runner has fewer cores than the laptop the
-  # budget is set for, so a failure here means: run ./check.sh budget on the
-  # laptop and paste its lines in the pull request that fixes the cause.
+  # fails when the second, warm run takes longer than the budget. The 60 s
+  # target is for the laptop; this 2-vCPU runner is slower, so CI enforces
+  # 120 s and prints the measured time. The job runs once a night and stays off
+  # the push path: a timing on shared runners can fail a commit for good (a
+  # failed ci-status attempt refuses its commit), and each run costs about four
+  # minutes of the Free plan's allowance. A failure here means: run
+  # ./check.sh budget on the laptop and paste its lines in the pull request
+  # that fixes the cause.
   budget:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -163,7 +164,9 @@ jobs:
             ~/.cache/golangci-lint
           key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
-      - name: budget (the warm default run within 60 s)
+      - name: budget (the warm default run within 120 s on this runner)
+        env:
+          CHECK_BUDGET_SECONDS: "120"
         run: env --default-signal=PIPE ./check.sh budget
 
   smoke:
