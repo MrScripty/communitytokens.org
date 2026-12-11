@@ -1,4 +1,10 @@
 {
+  "permissions": {
+    "deny": [
+      "Read(~/.communitytokens/**)",
+      "Read(~/.ssh/ct_release_ed25519*)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {

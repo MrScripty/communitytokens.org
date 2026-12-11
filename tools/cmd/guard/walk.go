@@ -531,6 +531,10 @@ func (c *checker) assign(as *syntax.Assign) {
 		return
 	}
 	val, ok := c.literal(as.Value)
+	if !ok && mentionsSecret(wordSource(as.Value)) {
+		c.deny("C9", "the release key and ~/.communitytokens are Sev's to read", "")
+		return
+	}
 	c.checkEnv(name, val, ok)
 }
 
@@ -547,6 +551,13 @@ func guardedVar(name string) bool {
 // is not written out.
 func (c *checker) checkEnv(name, val string, static bool) {
 	c.noteSet(name)
+	if static {
+		// d=~/.communitytokens; cat "$d/config.json" reads it through d.
+		c.secretPath(field{val: val})
+		if c.err != nil {
+			return
+		}
+	}
 	if cmdVars[name] {
 		if !static {
 			c.denyf("E2", "", "%s is set to a command that is not written out", name)
@@ -838,7 +849,20 @@ func triggerCandidates(v string) []string {
 // gateWords is C9 for every command: the demo-day override and the two
 // secret paths.
 func (c *checker) gateWords(args []field) {
+	recursive := false
+	if len(args) > 0 && !args[0].dyn {
+		base := strings.ToLower(baseName(args[0].val))
+		recursive = recursiveReader(base, args[1:])
+		// rg, ag and grep -r search the current directory when no path is
+		// given.
+		if recursive && (base == "rg" || base == "ag" || base == "ack" || strings.HasSuffix(base, "grep")) && c.st.dirOK {
+			c.secretRead(field{val: c.st.dir}, true)
+		}
+	}
 	for _, a := range args {
+		if c.err != nil {
+			return
+		}
 		text := a.val
 		if a.dyn {
 			text = a.prefix
@@ -847,36 +871,149 @@ func (c *checker) gateWords(args []field) {
 			c.deny("C9", "--demo-day-override is Sev's to pass", "")
 			return
 		}
-		c.secretPath(a)
-		if c.err != nil {
+		c.secretRead(a, recursive)
+	}
+}
+
+// recursiveReader reports a command that reads every file under a
+// directory operand: rg, ag, ack, tar, zip, rsync and ditto, grep -r, cp -r
+// and scp -r, and find with -exec or -ok.
+func recursiveReader(base string, args []field) bool {
+	switch base {
+	case "rg", "ag", "ack", "tar", "zip", "rsync", "ditto":
+		return true
+	case "grep", "egrep", "fgrep", "cp", "scp":
+	case "find":
+		for _, a := range args {
+			if !a.dyn && (a.val == "-exec" || a.val == "-execdir" || a.val == "-ok" || a.val == "-okdir") {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+	for _, a := range args {
+		switch {
+		case a.dyn:
+		case a.val == "--":
+			return false
+		case a.val == "--recursive" || a.val == "--dereference-recursive" || a.val == "--directories=recurse":
+			return true
+		case strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.ContainsAny(a.val[1:], "rRa"):
+			return true
+		default:
+		}
+	}
+	return false
+}
+
+// secretPath is C9 for one word that a command reads or writes.
+func (c *checker) secretPath(f field) { c.secretRead(f, false) }
+
+// secretRead is C9: a word that names ~/.communitytokens or anything in
+// it, or the release key under any name it starts (the .pub key aside),
+// whether written out, a glob that can match them, or a path that is not
+// written out but holds their names. recursive is set for a command that
+// reads a whole directory, which then denies on a directory that holds
+// them too.
+func (c *checker) secretRead(f field, recursive bool) {
+	const what = "the release key and ~/.communitytokens are Sev's to read"
+	if f.dyn {
+		pat, ok := c.globPattern(f.word)
+		if (ok && c.secretPattern(pat, recursive)) || (!ok && mentionsSecret(f.prefix+" "+f.suffix)) {
+			c.deny("C9", what, "")
+		}
+		return
+	}
+	cands := []string{f.val}
+	if _, v, ok := strings.Cut(f.val, "="); ok {
+		cands = append(cands, v) // --file=PATH, if=PATH
+	}
+	for _, p := range cands {
+		if strings.HasPrefix(p, "~/") {
+			if c.changed["HOME"] {
+				if mentionsSecret(p) {
+					c.deny("C9", what, "")
+					return
+				}
+				continue
+			}
+			p = c.env.home + p[1:]
+		}
+		abs, known := c.resolve(p)
+		if (known && c.secretPattern(escapeGlob(abs), recursive)) || (!known && mentionsSecret(p)) {
+			c.deny("C9", what, "")
 			return
 		}
 	}
 }
 
-func (c *checker) secretPath(f field) {
-	if f.dyn {
-		return
+func mentionsSecret(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, ".communitytokens") || strings.Contains(s, "ct_release_ed25519")
+}
+
+// secretPattern reports whether an absolute path pattern can name the
+// secret directory or anything in it, or the release key; with recursive,
+// a directory above either counts too. Segments compare as bash globs do,
+// case-insensitively, as the file system does.
+func (c *checker) secretPattern(pat string, recursive bool) bool {
+	segs := splitPath(pat)
+	dir := splitPath(escapeGlob(filepath.Join(c.env.home, ".communitytokens")))
+	key := splitPath(escapeGlob(filepath.Join(c.env.home, ".ssh", "ct_release_ed25519")))
+	prefix := func(target []string, n int) bool {
+		for i := 0; i < n; i++ {
+			if !segMatch(segs[i], unescape(target[i], false)) {
+				return false
+			}
+		}
+		return true
 	}
-	cands := []string{f.val}
-	if strings.HasPrefix(f.val, "-") {
-		if _, v, ok := strings.Cut(f.val, "="); ok {
-			cands = append(cands, v)
+	if len(segs) >= len(dir) && prefix(dir, len(dir)) {
+		return true
+	}
+	if len(segs) == len(key) && prefix(key, len(key)-1) {
+		last := segs[len(segs)-1]
+		if globIndex(last) >= 0 {
+			if segMatch(last, "ct_release_ed25519") {
+				return true
+			}
+		} else if l := strings.ToLower(unescape(last, false)); strings.HasPrefix(l, "ct_release_ed25519") && l != "ct_release_ed25519.pub" {
+			return true
 		}
 	}
-	for _, p := range cands {
-		if strings.HasPrefix(p, "~/") {
-			p = c.env.home + p[1:]
-		}
-		abs, known := c.resolve(p)
-		for _, s := range secretPaths {
-			target := filepath.Join(c.env.home, s)
-			if (known && strings.EqualFold(abs, target)) || (!known && strings.EqualFold(filepath.Base(p), "ct_release_ed25519")) {
-				c.deny("C9", "the release key and ~/.communitytokens/config.json are Sev's to read", "")
-				return
+	if recursive {
+		for _, target := range [][]string{dir, key} {
+			if len(segs) < len(target) && prefix(target, len(segs)) {
+				return true
 			}
 		}
 	}
+	return false
+}
+
+func splitPath(p string) []string {
+	var out []string
+	for _, s := range strings.Split(p, "/") {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// segMatch matches one path segment pattern against a name as bash does:
+// a leading dot only by a written dot.
+func segMatch(pattern, name string) bool {
+	if globIndex(pattern) < 0 {
+		return strings.EqualFold(unescape(pattern, false), name)
+	}
+	if strings.HasPrefix(name, ".") && !strings.HasPrefix(pattern, ".") {
+		return false
+	}
+	ok, err := filepath.Match(strings.ToLower(pattern), strings.ToLower(name))
+	return err != nil || ok
 }
 
 // resolve joins p to the current directory; known is false when the

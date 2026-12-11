@@ -141,6 +141,7 @@ passes `git check-ref-format --branch` rules (implemented in Go: ^[A-Za-z0-9][A-
 
 == GATE_WORDS (C9, from the design's guard list)
 --demo-day-override anywhere; sign-release.sh as a command or operand basename; a word or redirect target whose cleaned path is ~/.communitytokens/config.json or ~/.ssh/ct_release_ed25519
+Final review: the whole ~/.communitytokens directory, and ~/.ssh/ct_release_ed25519* but for the .pub key; a glob that can match them (bash segment rules: a leading dot only by a written dot); the value after = in any word; an assignment's value; a word not written out whose static text holds .communitytokens or ct_release_ed25519; ~ after HOME is reassigned by that text alone. Recursive readers (rg ag ack tar zip rsync ditto, grep|cp|scp with -r/-R/-a/--recursive, find with -exec/-ok) deny on a directory above them too, and rg, ag, ack and grep -r on the current directory.
 
 == GATE_WRITERS (G4: an earlier command in the same input that writes a gate path)
 a redirect (>, >>, <>, >|) to, or a chmod rm mv cp ln install tee truncate `sed -i` `perl -i` unlink shred rsync ditto operand or `dd of=` resolving to, <top>/.githooks/* or <top>/.git/config

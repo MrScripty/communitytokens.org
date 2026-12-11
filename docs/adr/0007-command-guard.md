@@ -52,8 +52,15 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   counting (`ssh -o ProxyCommand=...`), and a command that runs a command
   line from its arguments (sudo, caffeinate, arch, script, xcrun and the rest
   of the runners list) denies when an argument is not written out. `man -P`
-  values are checked as commands. `--demo-day-override`,
-  `sign-release.sh` and the release key and config paths deny.
+  values are checked as commands. `--demo-day-override` and
+  `sign-release.sh` deny, and so does any word naming `~/.communitytokens`
+  or anything in it, or the release key under any name it starts (the
+  `.pub` key aside): written out, as a glob that can match them, as a path
+  not written out that holds their names, or as an assignment's value. A
+  command that reads whole directories (`grep -r`, `rg`, `tar`, `cp -r`,
+  `find -exec` and the like) also denies on a directory above them, the
+  current one included. `.claude/settings.json` denies the Read tool both
+  paths.
 - Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist in every
   assignment and declaration, including `export` and `declare` reached
   through `builtin`, `command` or quoting, and a bare `export NAME`, whose
