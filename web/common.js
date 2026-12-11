@@ -21,9 +21,9 @@ window.CT = (function () {
     }
   }
 
-  // say writes a message; an error shows in the error colour.
+  // say writes a message, only when it changed; an error shows in the error colour.
   function say(el, text, isError) {
-    el.textContent = text;
+    setText(el, text);
     el.classList.toggle("error", !!isError);
   }
 
@@ -57,8 +57,14 @@ window.CT = (function () {
     return data && data.error && typeof data.error.message === "string" ? data.error.message : "";
   }
 
+  // A read that has not finished by then counts as failed, so a stalled connection cannot leave a
+  // page showing old figures as current. Writes (enrollment, keys) are never cut short.
+  const GET_TIMEOUT = 5000;
+  const late = (e) => !!e && (e.name === "TimeoutError" || e.name === "AbortError");
+  const LATE = "The server did not answer in time. Check the connection and try again.";
+
   // call sends one request to the site's own API and returns {ok, status, data, message}. A status
-  // of 0 means the server could not be reached.
+  // of 0 means the server could not be reached or did not answer in time.
   async function call(method, path, opts) {
     const o = opts || {};
     const init = { method: method, headers: Object.assign({}, o.headers), cache: "no-store" };
@@ -66,16 +72,22 @@ window.CT = (function () {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(o.body);
     }
+    if (method === "GET" && typeof AbortSignal.timeout === "function") {
+      init.signal = AbortSignal.timeout(GET_TIMEOUT);
+    }
     let res;
     try {
       res = await fetch(path, init);
     } catch (e) {
-      return { ok: false, status: 0, data: null, message: "Cannot reach the server. Check the connection and try again." };
+      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again." };
     }
     let data = null;
     try {
-      data = await res.json();
+      data = await res.json(); // the same signal bounds the body
     } catch (e) {
+      if (late(e)) {
+        return { ok: false, status: 0, data: null, message: LATE };
+      }
       data = null;
     }
     let message = errorOf(data);
@@ -216,6 +228,23 @@ window.CT = (function () {
     }
   });
 
+  // keyOnClick gives a link its key only while it is followed (click, middle click, Enter): the
+  // link shows its plain address on hover and in the status bar, and the page it opens takes the
+  // key from the fragment and removes it. keyed() returns the address with the key, or "".
+  function keyOnClick(a, keyed) {
+    const follow = () => {
+      const href = keyed();
+      if (!href) {
+        return;
+      }
+      const plain = a.getAttribute("href");
+      a.setAttribute("href", href);
+      window.setTimeout(() => a.setAttribute("href", plain), 0);
+    };
+    a.addEventListener("click", follow);
+    a.addEventListener("auxclick", follow);
+  }
+
   // siteInfo asks once for the site's settings and shows Donate only when a payment link is set.
   async function siteInfo() {
     const r = await call("GET", "/api/site");
@@ -234,6 +263,6 @@ window.CT = (function () {
 
   return {
     $, num, BOX_RE, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
-    setSecret, forgetSecret, revealSecret, siteInfo,
+    setSecret, forgetSecret, revealSecret, keyOnClick, siteInfo,
   };
 })();

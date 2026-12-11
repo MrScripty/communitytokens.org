@@ -58,13 +58,13 @@
   </div>
   <div class="window-body">
     <ul class="stat-tiles">
-      <li><span class="stat-label">Boxes online</span><span class="stat-value"><span data-stat="boxes_online"></span> <span class="stat-of" data-stat="boxes_total_text"></span></span></li>
-      <li><span class="stat-label">Memory shared</span><span class="stat-value" data-stat="memory_gb_shared"></span></li>
-      <li><span class="stat-label">GPU cores shared</span><span class="stat-value" data-stat="gpu_cores_shared"></span></li>
-      <li><span class="stat-label">Keys issued today</span><span class="stat-value" data-stat="keys_today"></span></li>
-      <li><span class="stat-label">Calls today</span><span class="stat-value" data-stat="calls_today"></span></li>
-      <li><span class="stat-label">Community Tokens served today</span><span class="stat-value" data-stat="tokens_today"></span></li>
-      <li><span class="stat-label">Community Tokens served, all time</span><span class="stat-value" data-stat="tokens_all"></span></li>
+      <li><span class="stat-label">Boxes online</span><span class="stat-value"><span data-stat="boxes_online">–</span> <span class="stat-of" data-stat="boxes_total_text"></span></span></li>
+      <li><span class="stat-label">Memory shared</span><span class="stat-value" data-stat="memory_gb_shared">–</span></li>
+      <li><span class="stat-label">GPU cores shared</span><span class="stat-value" data-stat="gpu_cores_shared">–</span></li>
+      <li><span class="stat-label">Keys issued today</span><span class="stat-value" data-stat="keys_today">–</span></li>
+      <li><span class="stat-label">Calls today</span><span class="stat-value" data-stat="calls_today">–</span></li>
+      <li><span class="stat-label">Community Tokens served today</span><span class="stat-value" data-stat="tokens_today">–</span></li>
+      <li><span class="stat-label">Community Tokens served, all time</span><span class="stat-value" data-stat="tokens_all">–</span></li>
     </ul>
   </div>
 </section>
@@ -121,7 +121,7 @@
       <svg id="thr-svg" role="img" aria-labelledby="throughput-title thr-summary"></svg>
       <p class="thr-axis" aria-hidden="true"><span>60 minutes ago</span><span>now</span></p>
     </div>
-    <p>Completion tokens per minute, last 60 minutes. This minute: <span id="thr-now" class="label"></span>. Peak: <span id="thr-peak" class="label"></span>.</p>
+    <p>Completion tokens per minute, last 60 minutes.<span id="thr-figures" hidden> This minute: <span id="thr-now" class="label"></span>. Peak: <span id="thr-peak" class="label"></span>.</span></p>
     <p id="thr-summary" class="visually-hidden"></p>
   </div>
 </section>

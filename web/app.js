@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, forgetSecret, revealSecret } = CT;
+  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, forgetSecret, revealSecret, keyOnClick } = CT;
   // Card values are the producer's to set. Only these shapes go into a shell or Python example.
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
@@ -367,6 +367,11 @@
     }
   });
 
+  // The two links carry the key in the fragment, which never reaches a server, and only while
+  // they are followed; each page takes the key from it and removes it.
+  keyOnClick($("key-dashboard"), () => (consumerKey ? "/dashboard#k=" + encodeURIComponent(consumerKey) : ""));
+  keyOnClick($("key-messenger"), () => (consumerKey ? "/messenger#k=" + encodeURIComponent(consumerKey) : ""));
+
   $("key-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const msg = $("key-message");
@@ -387,9 +392,6 @@
     say(msg, "");
     consumerKey = r.data.key;
     $("key-value").textContent = consumerKey;
-    // The fragment never reaches a server; each page takes the key from it and removes it.
-    $("key-dashboard").setAttribute("href", "/dashboard#k=" + encodeURIComponent(consumerKey));
-    $("key-messenger").setAttribute("href", "/messenger#k=" + encodeURIComponent(consumerKey));
     btn.textContent = "Get another key";
     await pollCards(); // the examples name the first online box
     renderExamples();

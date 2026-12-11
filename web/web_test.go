@@ -284,6 +284,41 @@ func TestKeyHandOff(t *testing.T) {
 	if !strings.Contains(dash, `"/#k=" + `) {
 		t.Error("a card's Chat link does not carry the key")
 	}
+	// The key joins a link's address only while the link is followed, so hovering shows no key.
+	for name, js := range map[string]string{"app.js": app, "dashboard.js": dash} {
+		if m := regexp.MustCompile(`setAttribute\("href",[^)]*#k=`).FindString(js); m != "" {
+			t.Errorf("%s writes a key into a link's address: %s", name, m)
+		}
+		if !strings.Contains(js, "keyOnClick(") {
+			t.Errorf("%s does not use keyOnClick", name)
+		}
+	}
+}
+
+// TestStaleFigures: a read that hangs ends after GET_TIMEOUT, and the dashboard's status line
+// stops saying "Live" when a poll has not succeeded for STALE_AFTER, written only when it changes.
+func TestStaleFigures(t *testing.T) {
+	common, dash := read(t, "common.js"), read(t, "dashboard.js")
+	if !regexp.MustCompile(`if \(method === "GET" && typeof AbortSignal\.timeout === "function"\) \{\s*init\.signal = AbortSignal\.timeout\(GET_TIMEOUT\);`).MatchString(common) ||
+		!strings.Contains(common, "const GET_TIMEOUT = 5000;") {
+		t.Error("call() puts no timeout on reads")
+	}
+	for _, want := range []string{"const STALE_AFTER = 6000;", "window.setInterval(", `setText(el, stale ?`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+}
+
+// TestNoMadeUpFigures: a figure the API did not give shows as a dash, never as a 0 the page made.
+func TestNoMadeUpFigures(t *testing.T) {
+	dash := read(t, "dashboard.js")
+	if m := regexp.MustCompile(`\|\| 0\b`).FindAllString(dash, -1); m != nil {
+		t.Errorf("dashboard.js turns a missing figure into 0 (%d places)", len(m))
+	}
+	if !strings.Contains(squash(read(t, "dashboard.html")), `Completion tokens per minute, last 60 minutes.<span id="thr-figures" hidden> This minute:`) {
+		t.Error("the throughput caption shows its figures before the API gives them")
+	}
 }
 
 // TestBidiIsolation: a declared location can hold right-to-left letters, so every place that

@@ -33,6 +33,7 @@ import (
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/fetch"
 	cdplog "github.com/chromedp/cdproto/log"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
@@ -652,6 +653,11 @@ func walk(t *testing.T, vp viewport) {
 		t.Error("a box name took over a page element's id")
 	}
 	checkIsolated(t, d, "live-console", rtl)
+	for _, name := range []string{"card-template", "live-console"} {
+		if got := d.text("#box-" + name + " [data-f=hours]"); got != "\u2013" {
+			t.Errorf("%s never connected: time online %q, want a dash", name, got)
+		}
+	}
 
 	// ---- Producer: invite, box, display name and location; the command; the agent runs it ----
 	p.typeInto("#invite", invite)
@@ -824,6 +830,9 @@ func walk(t *testing.T, vp viewport) {
 	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
 		t.Errorf("Chat link without a key %q, want %q", got.Value, boxURL+"/")
 	}
+	if got := followed(d, card+" [data-f=chat]"); got != boxURL+"/" {
+		t.Errorf("Chat followed without a key goes to %q, want %q", got, boxURL+"/")
+	}
 	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
 	checkFits(t, d)
 	d.snap("screen-online", "")
@@ -856,10 +865,16 @@ func walk(t *testing.T, vp viewport) {
 			t.Errorf("Python example %q lacks %q", python, want)
 		}
 	}
-	for id, want := range map[string]string{"#key-dashboard": "/dashboard#k=" + key, "#key-messenger": "/messenger#k=" + key} {
-		if got := run(p, id, chromedp.AttributeValue(chromedp.CSS(id), "href")); got.Value != want {
-			t.Errorf("%s href %q, want %q", id, got.Value, want)
+	followedKey := map[string]string{}
+	for id, plain := range map[string]string{"#key-dashboard": "/dashboard", "#key-messenger": "/messenger"} {
+		if got := run(p, id, chromedp.AttributeValue(chromedp.CSS(id), "href")); got.Value != plain {
+			t.Errorf("%s shows %q on hover, want %q", id, got.Value, plain)
 		}
+		followedKey[id] = followed(p, id)
+		if want := s.origin + plain + "#k=" + key; followedKey[id] != want {
+			t.Errorf("%s followed goes to %q, want %q", id, followedKey[id], want)
+		}
+		p.wait(id+" plain again", `document.querySelector("`+id+`").getAttribute("href") === "`+plain+`"`, 2*time.Second)
 	}
 	p.snap("key-issued", "#get-an-api-key")
 	checkCode(t, p)
@@ -867,7 +882,7 @@ func walk(t *testing.T, vp viewport) {
 	// The dashboard opened from the key's link: the key leaves the address before the first paint.
 	// (Leaving first makes it a full load, as following the link from the landing page is.)
 	d.do("leave the dashboard", chromedp.Navigate("about:blank"))
-	d.do("open the dashboard with the key", chromedp.Navigate(s.origin+"/dashboard#k="+key))
+	d.do("open the dashboard with the key", chromedp.Navigate(followedKey["#key-dashboard"]))
 	d.wait("the dashboard with a key", `document.querySelector("`+card+`")?.dataset.status === "online" && !document.querySelector("#key-held").hidden`, 10*time.Second)
 	if got := eval[string](d, "address", `location.href`); strings.Contains(got, key) || strings.Contains(got, "#") {
 		t.Errorf("the address still holds the key: %q", got)
@@ -878,8 +893,11 @@ func walk(t *testing.T, vp viewport) {
 	if got := eval[int](d, "history", `history.length`); got < 1 {
 		t.Errorf("history length %d", got)
 	}
-	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/#k="+key {
-		t.Errorf("Chat link %q, want %q", got.Value, boxURL+"/#k="+key)
+	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
+		t.Errorf("Chat link shows %q on hover with a key held, want %q", got.Value, boxURL+"/")
+	}
+	if got := followed(d, card+" [data-f=chat]"); got != boxURL+"/#k="+key {
+		t.Errorf("Chat followed goes to %q, want %q", got, boxURL+"/#k="+key)
 	}
 	if got := d.text(card + " [data-f=note]"); got != "" {
 		t.Errorf("card note with a key %q", got)
@@ -942,6 +960,63 @@ func walk(t *testing.T, vp viewport) {
 	checkFits(t, d)
 	checkTextSizes(t, d)
 	d.snap("screen-after-call", "")
+	if !vp.mobile {
+		// Screens near the projector's: one screen where the windows fit (at least 1040 px high and
+		// 1700 wide), the page scrolling elsewhere; never a window cut off or a drawing squashed.
+		for _, sz := range [][2]int64{{1920, 1040}, {1920, 960}, {1512, 860}, {1512, 1080}, {2560, 1440}} {
+			name := fmt.Sprintf("%dx%d", sz[0], sz[1])
+			d.do("resize to "+name, chromedp.EmulateViewport(sz[0], sz[1], chromedp.EmulateScale(1)))
+			d.wait("the layout at "+name, `window.innerWidth === `+strconv.FormatInt(sz[0], 10)+` && window.innerHeight === `+strconv.FormatInt(sz[1], 10), 5*time.Second)
+			time.Sleep(300 * time.Millisecond) // the drawings lay out again on the next frame
+			checkFits(t, d)
+			d.snap("screen-"+name, "")
+		}
+		d.do("back to "+vp.name, chromedp.EmulateViewport(vp.width, vp.height, chromedp.EmulateScale(vp.scale)))
+		d.wait("the layout at "+vp.name, `window.innerWidth === 1920 && window.innerHeight === 1080`, 5*time.Second)
+		time.Sleep(300 * time.Millisecond)
+		checkFits(t, d)
+
+		// Polls that hang (stats, boxes and activity all stalled, so only the read timeout and the
+		// watchdog can notice): the status line stops saying Live within about 6 s, and says it
+		// again once the figures come back.
+		var mu sync.Mutex
+		var paused []fetch.RequestID
+		if err := chromedp.Listen(d.ctx, func(ev any) {
+			if e, ok := ev.(*fetch.EventRequestPaused); ok {
+				mu.Lock()
+				paused = append(paused, e.RequestID)
+				mu.Unlock()
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		d.do("stall the live polls", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+			_, err := cdp.Call(ctx, tg, fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{
+				{URLPattern: "*/api/stats*"}, {URLPattern: "*/api/boxes*"}, {URLPattern: "*/api/activity*"}}})
+			return err
+		}))
+		stalled := time.Now()
+		d.wait("the status line to say the figures are stale", `document.querySelector("#dash-status").textContent === "Cannot reach the server. The figures may be out of date." &&
+			document.querySelector("#dash-status").classList.contains("error")`, 9*time.Second)
+		took := time.Since(stalled)
+		t.Logf("status line stale %.1f s after the live polls stopped answering", took.Seconds())
+		if took > 8*time.Second { // 6 s without a success, a 1 s watchdog tick, 1 s of slack
+			t.Errorf("the status line said Live for %.1f s over stalled figures", took.Seconds())
+		}
+		d.snap("status-stale", "header.dash-head")
+		d.do("release the live polls", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+			mu.Lock()
+			ids := append([]fetch.RequestID(nil), paused...)
+			mu.Unlock()
+			for _, id := range ids {
+				cdp.Call(ctx, tg, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: id}) // the page may have given up on it
+			}
+			_, err := cdp.Call(ctx, tg, fetch.Disable, cdp.Empty{})
+			return err
+		}))
+		d.wait("the status line Live again", `document.querySelector("#dash-status").textContent === "Live: the figures refresh every 2 seconds." &&
+			!document.querySelector("#dash-status").classList.contains("error")`, 8*time.Second)
+	}
 	for _, w := range []string{"stats", "console", "activity", "throughput", "top"} {
 		d.snap(w+"-after-call", "#"+w+"-window")
 	}
@@ -1079,6 +1154,19 @@ func walk(t *testing.T, vp viewport) {
 	d.finish(s)
 }
 
+// followed clicks the link sel and returns the address it would have gone to, after the page's
+// own click handlers ran; the navigation itself is stopped.
+func followed(p *tab, sel string) string {
+	p.t.Helper()
+	return eval[string](p, "follow "+sel, `(() => {
+		const a = document.querySelector(`+jsString(sel)+`);
+		let to = "";
+		document.addEventListener("click", (e) => { to = a.href; e.preventDefault(); }, { once: true });
+		a.click();
+		return to;
+	})()`)
+}
+
 // jsString quotes s for a JavaScript expression.
 func jsString(s string) string {
 	b, _ := json.Marshal(s)
@@ -1175,19 +1263,26 @@ func checkTextSizes(t *testing.T, p *tab) {
 	}
 }
 
-// checkFits checks that at 1920x1080 the dashboard's live windows fill one screen: every window
-// ends inside the viewport and nothing in one is cut off. The console scrolls by design.
+// checkFits checks the dashboard's live windows on a wide screen. Where the one-screen layout applies
+// (at least 1700x1040, which a 1920x1080 projector must meet) every window ends inside the viewport;
+// everywhere, nothing in a window is cut off or drawn over (the console scrolls by design), the two
+// drawings keep their height, and every label in the network stays inside it.
 func checkFits(t *testing.T, p *tab) {
 	t.Helper()
-	if p.vp.width < 1920 {
+	if p.vp.mobile {
 		return
 	}
 	cut := run(p, "one screen", chromedp.Evaluate[[]string](`(() => {
 		window.scrollTo(0, 0);
 		const out = [];
-		for (const w of document.querySelectorAll(".dash-screen .window")) {
-			const r = w.getBoundingClientRect();
-			if (r.bottom > window.innerHeight + 0.5 || r.right > window.innerWidth + 0.5) out.push(w.id + " ends at " + r.right + "x" + r.bottom);
+		const oneScreen = matchMedia("(min-width: 1700px) and (min-height: 1040px)").matches;
+		const size = innerWidth + "x" + innerHeight;
+		if (size === "1920x1080" && !oneScreen) out.push("1920x1080 does not get the one-screen layout");
+		if (oneScreen) {
+			for (const w of document.querySelectorAll(".dash-screen .window")) {
+				const r = w.getBoundingClientRect();
+				if (r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5) out.push(w.id + " ends at " + r.right + "x" + r.bottom);
+			}
 		}
 		for (const b of document.querySelectorAll(".dash-screen .window-body")) {
 			if (b.closest("#console-window")) continue;
@@ -1195,12 +1290,25 @@ func checkFits(t *testing.T, p *tab) {
 				out.push(b.parentElement.id + " body " + b.scrollWidth + "x" + b.scrollHeight + " in " + b.clientWidth + "x" + b.clientHeight);
 		}
 		for (const s of document.querySelectorAll(".dash-screen .titlebar h2, .dash-screen .titlebar .title, .stat-label, .stat-value")) {
-			if (s.scrollWidth > s.clientWidth + 1) out.push("cut: " + s.textContent);
+			if (s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1) out.push("cut: " + s.textContent);
 		}
-		return out;
+		const net = document.querySelector("#net-svg").getBoundingClientRect();
+		const thr = document.querySelector("#thr-svg").getBoundingClientRect();
+		if (net.height < 160) out.push("network drawing " + net.height + " px high");
+		if (thr.height < 48) out.push("throughput drawing " + thr.height + " px high");
+		const axis = document.querySelector(".thr-axis").getBoundingClientRect();
+		const caption = document.querySelector(".thr").nextElementSibling.getBoundingClientRect();
+		if (axis.bottom > caption.top + 0.5) out.push("the throughput axis runs into its caption");
+		for (const text of document.querySelectorAll("#net-svg text")) {
+			if (!text.textContent) continue;
+			const r = text.getBoundingClientRect();
+			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
+				out.push("network label outside the drawing: " + text.textContent);
+		}
+		return out.map((o) => size + ": " + o);
 	})()`))
 	if len(cut) > 0 {
-		t.Errorf("the dashboard does not fit one 1920x1080 screen: %q", cut)
+		t.Errorf("the dashboard cuts something off: %q", cut)
 	}
 }
 

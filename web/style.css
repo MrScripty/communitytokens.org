@@ -346,7 +346,7 @@ a {
 
 .wordmark {
   font-family: var(--pixel);
-  font-weight: 600;
+  font-weight: 500;
   font-size: clamp(1.55rem, 4.4vw, 3.6rem);
   line-height: 1.05;
   overflow-wrap: anywhere;
@@ -433,7 +433,7 @@ a {
 /* Each of the headline's three lines stays on one line on a 1920 projector. */
 .hero h1 {
   font-size: clamp(1.9rem, 2.5vw, 2.45rem);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.2;
   color: var(--white);
   /* on: --cobalt */
@@ -905,7 +905,7 @@ pre.code code {
 
 .dash-head h1 {
   font-size: clamp(1.4rem, 1.9vw, 1.9rem);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dash-head .button {
@@ -986,7 +986,7 @@ pre.code code {
       "stats stats stats stats"
       "net net console activity"
       "thr load top mascots";
-    grid-template-rows: auto minmax(0, 1.3fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
   }
   #stats-window {
     grid-area: stats;
@@ -1011,6 +1011,15 @@ pre.code code {
   }
   #mascots-window {
     grid-area: mascots;
+  }
+  /* The console fills its row; its lines scroll inside it and never set the row's height. */
+  #console-window .window-body {
+    grid-template-rows: minmax(0, 1fr);
+    align-content: stretch;
+  }
+  .console {
+    contain: size;
+    max-height: none;
   }
 }
 
@@ -1662,9 +1671,14 @@ td.none {
   }
 }
 
-/* On a projector the live windows fill the first screen; the cards and the ledger follow.
-   Last in the file, so these win over the rules above. */
-@media (min-width: 1200px) and (min-height: 800px) {
+/* On a 1920x1080 projector the live windows fill the first screen; the cards and the ledger
+   follow. Below about 1040 px of height, or on a narrower screen, the windows take the height their
+   content needs and the page scrolls: a fixed screen there would cut them off. Last in the file,
+   so these win over the rules above. */
+@media (min-width: 1700px) and (min-height: 1040px) {
+  .dash-grid {
+    grid-template-rows: auto minmax(0, 1.3fr) minmax(0, 1fr);
+  }
   .dash-screen {
     height: calc(100vh - 24px);
     display: grid;

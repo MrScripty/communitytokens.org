@@ -28,7 +28,7 @@
 
 function main(handed, takeKey) {
   let consumerKey = handed;
-  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller } = CT;
+  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, keyOnClick } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
   const CONSOLE_MAX = 200;
@@ -40,7 +40,9 @@ function main(handed, takeKey) {
   const SVG_NS = $("net-svg").namespaceURI;
 
   const finite = (v) => typeof v === "number" && Number.isFinite(v);
-  const n = (v) => (finite(v) ? num(v) : "");
+  // A figure the API did not give shows as a dash, never as 0 or a guess.
+  const DASH = "–";
+  const n = (v) => (finite(v) ? num(v) : DASH);
 
   // place returns a <bdi> holding a declared location, so right-to-left letters in it cannot
   // reorder the rest of the line.
@@ -67,20 +69,46 @@ function main(handed, takeKey) {
 
   // ---- Health of the live figures ----
 
+  // The status line says "Live" only while stats, boxes and activity each answered within the last
+  // STALE_AFTER ms. A poll that fails says so at once; a poll that hangs is cut off by call()'s
+  // timeout, and the watchdog below flips the line even before that.
+  const STALE_AFTER = 6000;
   const failing = new Set();
+  const lastOK = {};
+  function resetClock() {
+    const now = performance.now();
+    for (const name of ["stats", "boxes", "activity"]) {
+      lastOK[name] = now;
+    }
+  }
+  resetClock();
   function health(name, ok) {
     if (ok) {
       failing.delete(name);
+      lastOK[name] = performance.now();
     } else {
       failing.add(name);
     }
-    const el = $("dash-status");
-    if (failing.size) {
-      say(el, "Cannot reach the server. The figures may be out of date.", true);
-    } else {
-      say(el, "Live: the figures refresh every 2 seconds.");
-    }
+    showHealth();
   }
+  function showHealth() {
+    const now = performance.now();
+    const stale = failing.size > 0 || Object.keys(lastOK).some((name) => now - lastOK[name] > STALE_AFTER);
+    const el = $("dash-status");
+    setText(el, stale ? "Cannot reach the server. The figures may be out of date." : "Live: the figures refresh every 2 seconds.");
+    el.classList.toggle("error", stale);
+  }
+  window.setInterval(() => {
+    if (!document.hidden) {
+      showHealth();
+    }
+  }, 1000);
+  // Polls sleep while the tab is hidden; their clocks start again when it shows.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      resetClock();
+    }
+  });
 
   // ---- Community Stats and Network Throughput ----
 
@@ -101,7 +129,7 @@ function main(handed, takeKey) {
     const s = r.data;
     stat("boxes_online", n(s.boxes_online));
     stat("boxes_total_text", finite(s.boxes_total) ? "of " + num(s.boxes_total) + " enrolled" : "");
-    stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : "");
+    stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
     stat("gpu_cores_shared", n(s.gpu_cores_shared));
     stat("keys_today", n(s.keys_today));
     stat("calls_today", n(s.calls_today));
@@ -148,8 +176,9 @@ function main(handed, takeKey) {
     });
     svg.replaceChildren(...parts);
     const last = values.length ? values[values.length - 1] : null;
-    setText($("thr-now"), last === null ? "" : num(last));
-    setText($("thr-peak"), values.length ? num(peak) : "");
+    show("thr-figures", values.length > 0);
+    setText($("thr-now"), n(last));
+    setText($("thr-peak"), num(peak));
     setText($("thr-summary"), values.length
       ? "Bars for " + values.length + " minutes. This minute: " + n(last) + " completion tokens. Peak: " + num(peak) + "."
       : "");
@@ -171,7 +200,7 @@ function main(handed, takeKey) {
       say(err, r.status === 0 ? "Cannot reach the server. These cards may be out of date." : r.message || "The cards did not load.", true);
       return;
     }
-    err.textContent = "";
+    setText(err, "");
     cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
     renderNetwork();
     renderLoad();
@@ -415,7 +444,7 @@ function main(handed, takeKey) {
         meter.className = "slots";
         meter.setAttribute("aria-hidden", "true");
         for (let i = 0; i < c.slots; i++) {
-          meter.append(span(i < (c.in_flight || 0) ? "slot used" : "slot", ""));
+          meter.append(span(finite(c.in_flight) && i < c.in_flight ? "slot used" : "slot", ""));
         }
         row.append(meter);
       }
@@ -440,7 +469,8 @@ function main(handed, takeKey) {
       li.dataset.box = c.name;
       const body = document.createElement("div");
       body.append(span("label", c.name), document.createElement("br"),
-        span("", plural(c.usage.tokens_served, "token", "tokens") + ", " + plural(c.usage.requests_served || 0, "call", "calls")));
+        span("", plural(c.usage.tokens_served, "token", "tokens") + ", " +
+          (finite(c.usage.requests_served) ? plural(c.usage.requests_served, "call", "calls") : DASH + " calls")));
       li.append(span("rank", String(i + 1)), body);
       return li;
     }));
@@ -657,6 +687,10 @@ function main(handed, takeKey) {
     f.send.setAttribute("aria-label", "Send the prompt to " + name);
     f.answer.setAttribute("aria-label", "Answer from " + name);
     f.chat.setAttribute("aria-label", "Chat with " + name);
+    keyOnClick(f.chat, () => {
+      const c = entry.card;
+      return consumerKey && c && SAFE_ADDR.test(c.address || "") ? c.address + "/#k=" + encodeURIComponent(consumerKey) : "";
+    });
     const entry = { el: el, f: f, card: null, ctl: null, models: "" };
     f.try.addEventListener("submit", (ev) => {
       ev.preventDefault();
@@ -669,8 +703,14 @@ function main(handed, takeKey) {
     return entry;
   }
 
-  function hoursText(h) {
-    if (!h || h <= 0) {
+  // hoursText reads hours_online, which the gateway rounds to a hundredth of an hour. A box that
+  // never connected, or a card without the figure, shows a dash.
+  function hoursText(c) {
+    const h = c.hours_online;
+    if (!finite(h) || (c.status !== "online" && !c.last_seen)) {
+      return DASH;
+    }
+    if (h <= 0) {
       return "Under a minute";
     }
     if (h < 1) {
@@ -772,16 +812,18 @@ function main(handed, takeKey) {
         f.model.value = keep;
       }
     }
-    setText(f.hours, hoursText(c.hours_online));
+    setText(f.hours, hoursText(c));
     const u = c.usage || {};
-    setText(f.served, plural(u.requests_served || 0, "request", "requests") + ", " + plural(u.tokens_served || 0, "token", "tokens"));
-    setText(f.queue, n(c.queue) + " waiting, " + n(c.in_flight) + " running");
+    setText(f.served, finite(u.requests_served) && finite(u.tokens_served)
+      ? plural(u.requests_served, "request", "requests") + ", " + plural(u.tokens_served, "token", "tokens")
+      : DASH);
+    setText(f.queue, finite(c.queue) && finite(c.in_flight) ? num(c.queue) + " waiting, " + num(c.in_flight) + " running" : DASH);
     setText(f.address, c.api_base || "");
-    // Chat opens the box's messenger; the key, when this page holds one, goes in the fragment.
+    // Chat opens the box's messenger. Its plain address shows on hover; the key, when this page
+    // holds one, joins the fragment only as the link is followed (see makeCard).
     if (SAFE_ADDR.test(c.address || "")) {
-      const href = c.address + (consumerKey ? "/#k=" + encodeURIComponent(consumerKey) : "/");
-      if (f.chat.getAttribute("href") !== href) {
-        f.chat.setAttribute("href", href);
+      if (f.chat.getAttribute("href") !== c.address + "/") {
+        f.chat.setAttribute("href", c.address + "/");
       }
       show(f.chat, true);
     } else {
@@ -1007,10 +1049,10 @@ function main(handed, takeKey) {
     }
     tr.append(
       head,
-      cell("td", num(t.requests_served || 0), "Requests", "num"),
-      cell("td", num(t.prompt_tokens || 0), "Prompt tokens", "num"),
-      cell("td", num(t.completion_tokens || 0), "Completion tokens", "num"),
-      cell("td", num(t.tokens_served || 0), "Tokens", "num")
+      cell("td", n(t.requests_served), "Requests", "num"),
+      cell("td", n(t.prompt_tokens), "Prompt tokens", "num"),
+      cell("td", n(t.completion_tokens), "Completion tokens", "num"),
+      cell("td", n(t.tokens_served), "Tokens", "num")
     );
     return tr;
   }
@@ -1045,7 +1087,7 @@ function main(handed, takeKey) {
         cell("td", count(r.prompt_tokens), "Prompt tokens", "num" + (r.prompt_tokens == null ? " none" : "")),
         cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
         cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
-        cell("td", secs(r.duration_ms || 0), "Duration", "num"),
+        cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
         cell("td", String(r.status), "Status", "num" + (ok ? "" : " failed"))
       );
       return tr;
@@ -1067,7 +1109,7 @@ function main(handed, takeKey) {
       say(err, r.status === 0 ? "Cannot reach the server. The ledger may be out of date." : r.message || "The ledger did not load.", true);
       return;
     }
-    err.textContent = "";
+    setText(err, "");
     renderLedger(r.data);
     $("ledger-updated").textContent = "Updated " + clock(new Date()) + ".";
   }
