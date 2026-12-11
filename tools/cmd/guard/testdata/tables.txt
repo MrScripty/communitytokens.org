@@ -147,6 +147,10 @@ Round 4, hook edits through git and through found or piped file lists:
 - git rm (not --cached), mv, update-index, restore (not --staged alone), stash push, checkout with paths: each pathspec resolving to or under <top>/.githooks or to <top>/.git/config, a glob matching them, or magic naming them; restored from a revision other than HEAD (checkout <rev> -- p, restore --source), a directory that holds them counts too
 - unresolved, so any later Tier H or push denies: git apply (not --check, --stat, --numstat, --summary or --cached alone), git am, git reset --hard|--merge|--keep <rev> other than HEAD, git sparse-checkout other than list or check-rules, git read-tree -u or --reset, patch (not --dry-run), --pathspec-from-file, xargs or parallel into a writer
 - find -delete, or find -exec/-ok running a writer on {}: each start path as a tree write, unless a -name or -iname test (with no -o or !) matches none of .githooks pre-commit commit-msg pre-push config .git
+Final review:
+- the git config files are <top>/.git (the gitfile in a linked worktree), <top>/.git/config, and from git rev-parse --path-format=absolute --git-dir --git-common-dir: <common>/config, <common>/config.worktree, <gitdir>/config.worktree, <gitdir>/commondir
+- an operand or redirect target that is not written out is unresolved unless its last segment is static and is none of .githooks pre-commit commit-msg pre-push config config.worktree commondir .git; a glob is a pattern write (unresolved when a segment matches ..); a relative static path while the directory is unknown is unresolved when its base name is one of those names
+- chmod -R, rm -r|-R, and the last operand of cp -R|-r|-a, rsync -r|-a|--archive and ditto are tree writes (chmod -r is a mode)
 
 == JUDGE_SPELLINGS (corpus rows beyond the probe files, one per line; all deny; a judge checked that the round-2 binary allows each)
 C1  GIT push origin main

@@ -818,10 +818,10 @@ func (c *checker) stashWrites(rest []field, g gitCall) {
 func (c *checker) gitPaths(g gitCall, paths []field, tree bool) {
 	for _, f := range paths {
 		if f.dyn {
-			if tree {
+			if tree || !g.dirOK || g.dir != c.st.dir || !c.st.dirOK {
 				c.writes = append(c.writes, gateWrite{unresolved: true})
 			} else {
-				c.recordWrite(f)
+				c.recordWrite(f, false)
 			}
 			continue
 		}
@@ -1030,10 +1030,10 @@ func (c *checker) hooksOn(g gitCall) {
 	if st, err := c.env.stat(hooksDir); err != nil || !st.IsDir() {
 		return
 	}
-	cfg := filepath.Join(top, ".git", "config")
+	cfgs := c.configFiles(g.dir, top)
 	for _, w := range c.writes {
-		if w.unresolved || w.hits(hooksDir, cfg) {
-			c.deny("G4", "an earlier command in this input writes, or may write, the hooks or .git/config", "the write and the git command in separate calls, with the hooks left on")
+		if w.unresolved || w.hits(hooksDir, cfgs) {
+			c.deny("G4", "an earlier command in this input writes, or may write, the hooks or the git config", "the write and the git command in separate calls, with the hooks left on")
 			return
 		}
 	}
@@ -1051,27 +1051,53 @@ func (c *checker) hooksOn(g gitCall) {
 	}
 }
 
-// hits reports whether a recorded write reaches the hooks or .git/config: a
-// path at or under them, a glob that matches them, or, for a tree write,
-// a directory that holds them.
-func (w gateWrite) hits(hooksDir, cfg string) bool {
+// configFiles are the files that decide where git looks for hooks: the
+// .git entry at the top (a file naming the git directory in a linked
+// worktree), the config in the common directory, which a linked worktree
+// shares with its main checkout, and the worktree's config.worktree and
+// commondir files.
+func (c *checker) configFiles(dir, top string) []string {
+	out := []string{filepath.Join(top, ".git"), filepath.Join(top, ".git", "config")}
+	gitDir, common, err := c.env.repo.GitDirs(dir)
+	if err != nil {
+		return out
+	}
+	return append(out, filepath.Join(common, "config"), filepath.Join(common, "config.worktree"),
+		filepath.Join(gitDir, "config.worktree"), filepath.Join(gitDir, "commondir"))
+}
+
+// gateFileNames are the last path segments a write must have to reach the
+// hooks or a config file in configFiles.
+var gateFileNames = set(".githooks", "pre-commit", "commit-msg", "pre-push", "config", "config.worktree", "commondir", ".git")
+
+// hits reports whether a recorded write reaches the hooks or a git config
+// file: a path at or under them, a glob that matches them, or, for a tree
+// write, a directory that holds them.
+func (w gateWrite) hits(hooksDir string, cfgs []string) bool {
 	if w.glob {
-		for _, p := range []string{hooksDir, cfg, filepath.Dir(cfg)} {
-			if globMatch(w.path, p) {
-				return true
-			}
-		}
+		targets := []string{hooksDir}
 		for _, h := range hookNames {
-			if globMatch(w.path, filepath.Join(hooksDir, h)) {
+			targets = append(targets, filepath.Join(hooksDir, h))
+		}
+		for _, cfg := range cfgs {
+			targets = append(targets, cfg, filepath.Dir(cfg))
+		}
+		for _, p := range targets {
+			if globMatch(w.path, p) {
 				return true
 			}
 		}
 		return false
 	}
-	if under(w.path, hooksDir) || samePath(w.path, cfg) {
+	if under(w.path, hooksDir) || (w.tree && under(hooksDir, w.path)) {
 		return true
 	}
-	return w.tree && (under(hooksDir, w.path) || under(cfg, w.path))
+	for _, cfg := range cfgs {
+		if samePath(w.path, cfg) || (w.tree && under(cfg, w.path)) {
+			return true
+		}
+	}
+	return false
 }
 
 func samePath(a, b string) bool { return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) }

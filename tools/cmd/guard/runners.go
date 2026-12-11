@@ -816,18 +816,52 @@ func (c *checker) gateWriter(base string, args []field) {
 			if a.dyn && strings.HasPrefix(a.prefix, "of=") {
 				c.writes = append(c.writes, gateWrite{unresolved: true})
 			} else if !a.dyn && strings.HasPrefix(a.val, "of=") {
-				c.recordWrite(field{val: strings.TrimPrefix(a.val, "of=")})
+				c.recordWrite(field{val: strings.TrimPrefix(a.val, "of=")}, false)
 			}
 		}
 		return
 	default:
 	}
+	var operands []field
 	for _, a := range args {
 		if !a.dyn && strings.HasPrefix(a.val, "-") {
 			continue
 		}
-		c.recordWrite(a)
+		operands = append(operands, a)
 	}
+	recursive := recursiveWrite(base, args)
+	for i, a := range operands {
+		// chmod -R and rm -r reach everything under each operand; cp, rsync
+		// and ditto copy a tree into the last one.
+		tree := recursive && (base == "chmod" || base == "rm" || i == len(operands)-1)
+		c.recordWrite(a, tree)
+	}
+}
+
+// recursiveWrite reports a gate writer that writes whole trees: chmod -R,
+// rm -r, cp -R or -a, rsync -r or -a, and ditto. chmod's -r is a mode.
+func recursiveWrite(base string, args []field) bool {
+	switch base {
+	case "ditto":
+		return true
+	case "chmod", "rm", "cp", "rsync":
+	default:
+		return false
+	}
+	letters := map[string]string{"chmod": "R", "rm": "rR", "cp": "rRa", "rsync": "ra"}[base]
+	for _, a := range args {
+		switch {
+		case a.dyn:
+		case a.val == "--":
+			return false
+		case a.val == "--recursive" || (a.val == "--archive" && base == "rsync"):
+			return true
+		case strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.ContainsAny(a.val[1:], letters):
+			return true
+		default:
+		}
+	}
+	return false
 }
 
 func inPlace(base string, args []field) bool {
@@ -840,23 +874,129 @@ func inPlace(base string, args []field) bool {
 	return false
 }
 
-// recordWrite notes a path an earlier command writes, for G4.
-func (c *checker) recordWrite(f field) {
+// recordWrite notes a path an earlier command writes, for G4; tree is set
+// when the command writes everything under it. A glob is kept as a pattern.
+// A path that is not written out counts as a write the guard cannot place
+// unless its static last segment names a file that is neither a hook nor a
+// git config file.
+func (c *checker) recordWrite(f field, tree bool) {
 	if f.dyn {
-		text := f.prefix + " " + f.suffix
-		if strings.Contains(text, "githooks") || strings.Contains(text, ".git") {
+		if pat, ok := c.globPattern(f.word); ok {
+			if globDotDot(pat) {
+				c.writes = append(c.writes, gateWrite{unresolved: true})
+				return
+			}
+			c.writes = append(c.writes, gateWrite{path: realPath(pat), glob: true, tree: tree})
+			return
+		}
+		if tree || mayNameFile(f, gateFileNames) || mentionsGate(f.prefix+" "+f.suffix) {
 			c.writes = append(c.writes, gateWrite{unresolved: true})
 		}
 		return
 	}
 	abs, known := c.resolve(f.val)
 	if !known {
-		if strings.Contains(f.val, "githooks") || strings.Contains(f.val, ".git") {
+		if tree || gateFileNames[strings.ToLower(baseName(f.val))] || mentionsGate(f.val) {
 			c.writes = append(c.writes, gateWrite{unresolved: true})
 		}
 		return
 	}
-	c.writes = append(c.writes, gateWrite{path: realPath(abs)})
+	c.writes = append(c.writes, gateWrite{path: realPath(abs), tree: tree})
+}
+
+func mentionsGate(s string) bool {
+	return strings.Contains(s, "githooks") || strings.Contains(s, ".git")
+}
+
+// mayNameFile reports whether a path that is not written out may end in one
+// of names (lower case): true unless its last segment is static and absent
+// from names.
+func mayNameFile(f field, names map[string]bool) bool {
+	if f.split {
+		return true
+	}
+	i := strings.LastIndex(f.suffix, "/")
+	if i < 0 {
+		return true
+	}
+	last := strings.ToLower(f.suffix[i+1:])
+	return last == "" || last == "." || last == ".." || names[last]
+}
+
+// globPattern returns the absolute pattern a word globs, every other part of
+// it written out: quoted text and static expansions with their glob
+// characters escaped, ~ as the home directory. ok is false when the word
+// holds no glob or needs other runtime state.
+func (c *checker) globPattern(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", false
+	}
+	var b strings.Builder
+	glob := false
+	for i, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit:
+			v := p.Value
+			if i == 0 && strings.HasPrefix(v, "~") {
+				if c.changed["HOME"] || (v != "~" && !strings.HasPrefix(v, "~/")) {
+					return "", false
+				}
+				b.WriteString(escapeGlob(c.env.home))
+				v = v[1:]
+			}
+			if globIndex(v) >= 0 {
+				glob = true
+			}
+			b.WriteString(v)
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return "", false
+			}
+			b.WriteString(escapeGlob(p.Value))
+		default:
+			vals, ok := c.staticFields(&syntax.Word{Parts: []syntax.WordPart{p}})
+			if !ok || len(vals) != 1 {
+				return "", false
+			}
+			b.WriteString(escapeGlob(vals[0]))
+		}
+	}
+	if !glob {
+		return "", false
+	}
+	pat := b.String()
+	if !strings.HasPrefix(pat, "/") {
+		if !c.st.dirOK {
+			return "", false
+		}
+		pat = c.st.dir + "/" + pat
+	}
+	return filepath.Clean(pat), true
+}
+
+func escapeGlob(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`*?[\`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// globDotDot reports a pattern with a glob segment that matches "..", which
+// bash 3.2 lets .* match, so the path may climb out of where it starts.
+func globDotDot(pat string) bool {
+	for _, seg := range strings.Split(pat, "/") {
+		if globIndex(seg) < 0 {
+			continue
+		}
+		if ok, err := filepath.Match(seg, ".."); err != nil || ok {
+			return true
+		}
+	}
+	return false
 }
 
 // realPath resolves symlinks in the longest existing parent of p, so that

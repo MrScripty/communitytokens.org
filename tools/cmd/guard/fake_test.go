@@ -19,6 +19,25 @@ type fakeRepo struct {
 	hooks      bool                   // .githooks with the three hooks, executable
 	hookMode   map[string]fs.FileMode // overrides per hook; 0 removes it
 	branches   []string               // local branches
+	// gitDir and commonDir are what git rev-parse --git-dir and
+	// --git-common-dir answer; "" means top/.git, a main checkout.
+	gitDir    string
+	commonDir string
+}
+
+func (w *fakeWorld) GitDirs(dir string) (gitDir, commonDir string, err error) {
+	r := w.find(dir)
+	if r == nil {
+		return "", "", errFake
+	}
+	gitDir, commonDir = r.gitDir, r.commonDir
+	if gitDir == "" {
+		gitDir = filepath.Join(r.top, ".git")
+	}
+	if commonDir == "" {
+		commonDir = gitDir
+	}
+	return gitDir, commonDir, nil
 }
 
 // fakeWorld stands in for git and the file system.

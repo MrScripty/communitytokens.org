@@ -187,6 +187,24 @@ func TestStateCheckGitWrites(t *testing.T) {
 	r.expect("absolute path", "git rm "+filepath.Join(r.dir, ".githooks", "pre-push")+" && git push -u origin HEAD", "G4")
 }
 
+// TestStateCheckLinkedWorktree runs G4 in a linked worktree, where .git is a
+// file and git reads the config in the common directory (final review,
+// finding 4).
+func TestStateCheckLinkedWorktree(t *testing.T) {
+	r := newRealRepo(t, true)
+	wt := filepath.Join(filepath.Dir(r.dir), "wt")
+	r.git("worktree", "add", "-q", "-b", "feat/wt", wt)
+	w := realRepo{t: t, dir: wt, home: r.home}
+	common := w.git("rev-parse", "--path-format=absolute", "--git-common-dir")
+	w.expect("hooks on in the worktree", "git commit -m x", "")
+	w.expect("common config edited in the same input", "sed -i '' /hooksPath/d "+filepath.Join(common, "config")+" && git commit -m x", "G4")
+	w.expect("common config through rev-parse", `sed -i '' /hooksPath/d "$(git rev-parse --git-common-dir)/config" && git commit -m x`, "G4")
+	w.expect("gitfile rewritten", "echo 'gitdir: /tmp/x' > .git && git commit -m x", "G4")
+	if g, c, err := newGitReader().GitDirs(wt); err != nil || c != common || !strings.HasPrefix(g, common+"/worktrees/") {
+		t.Errorf("GitDirs: %q %q %v", g, c, err)
+	}
+}
+
 // TestStateCheckReaders exercises the push readers on a real remote: @{push},
 // remote.<r>.mirror, remote.<r>.push and a detached HEAD.
 func TestStateCheckReaders(t *testing.T) {

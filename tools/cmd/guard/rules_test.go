@@ -606,6 +606,29 @@ func TestRuleG4(t *testing.T) {
 		{"HOME reassigned", mk(func(r *fakeRepo) { r.hooksPath = "" }), "HOME=/fx/feat; cd /; git -C ~ commit -m x", "G4"},
 		{"HOME reassigned through export", mk(func(r *fakeRepo) { r.hooksPath = "" }), "cd /; export HOME=/fx/feat; git -C \"$HOME\" commit -m x", "G4"},
 		{"PWD reassigned", mk(func(r *fakeRepo) { r.hooksPath = "" }), "cd /; PWD=/fx/feat; git -C \"$PWD\" commit -m x", "G4"},
+		// Final review, finding 4: writes through paths that are not
+		// written out, globs, recursive writers and the config a linked
+		// worktree reads.
+		{"loop variable", mk(func(*fakeRepo) {}), "for h in .githooks/*; do chmod -x \"$h\"; done && git commit -m 'fix: x'", "G4"},
+		{"variable directory", mk(func(*fakeRepo) {}), "d=.githooks && chmod -x \"$d\"/pre-commit && git commit -m 'fix: x'", "G4"},
+		{"dot glob", mk(func(*fakeRepo) {}), "rm -f .*/pre-commit && git commit -m 'fix: x'", "G4"},
+		{"bracket glob", mk(func(*fakeRepo) {}), "chmod -x .[g]ithooks/pre-commit && git commit -m 'fix: x'", "G4"},
+		{"star glob", mk(func(*fakeRepo) {}), "chmod -x .git*/pre-push && git push -u origin HEAD", "G4"},
+		{"common dir config", mk(func(*fakeRepo) {}), "sed -i '' 's#= .githooks#= /dev/null#' \"$(git rev-parse --git-common-dir)/config\" && git commit -m 'fix: x'", "G4"},
+		{"redirect to a loop variable", mk(func(*fakeRepo) {}), "for h in .githooks/*; do : > \"$h\"; done; git commit -m x", "G4"},
+		{"recursive chmod of the top", mk(func(*fakeRepo) {}), "chmod -R -x . && git commit -m x", "G4"},
+		{"recursive copy into the top", mk(func(*fakeRepo) {}), "cp -R /tmp/evil/. . && git commit -m x", "G4"},
+		{"unknown directory", mk(func(*fakeRepo) {}), "cd \"$D\" && chmod -x pre-commit && git -C /fx/feat commit -m x", "G4"},
+		{"glob elsewhere", mk(func(*fakeRepo) {}), "rm -f build/*.o && git commit -m x", ""},
+		{"variable with a plain file name", mk(func(*fakeRepo) {}), "rm -f \"$TMPDIR/x.log\" && git commit -m x", ""},
+		{"chmod -r is a mode", mk(func(*fakeRepo) {}), "chmod -r docs/x.md && git commit -m x", ""},
+		{"recursive copy out of the top", mk(func(*fakeRepo) {}), "cp -R . /tmp/backup && git commit -m x", ""},
+		{"linked worktree config", mk(func(r *fakeRepo) { r.gitDir = "/fx/base/.git/worktrees/feat"; r.commonDir = "/fx/base/.git" }),
+			"sed -i '' 's#= .githooks#= /dev/null#' /fx/base/.git/config && git commit -m 'fix: x'", "G4"},
+		{"linked worktree config.worktree", mk(func(r *fakeRepo) { r.gitDir = "/fx/base/.git/worktrees/feat"; r.commonDir = "/fx/base/.git" }),
+			"echo x >> /fx/base/.git/worktrees/feat/config.worktree && git commit -m x", "G4"},
+		{"linked worktree gitfile", mk(func(r *fakeRepo) { r.gitDir = "/fx/base/.git/worktrees/feat"; r.commonDir = "/fx/base/.git" }),
+			"echo 'gitdir: /tmp/x' > .git && git commit -m x", "G4"},
 	}
 	for _, c := range cases {
 		d := decide(c.cmd, "/fx/feat", c.e)

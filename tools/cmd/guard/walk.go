@@ -384,7 +384,7 @@ func (c *checker) redirectEffects(redirs []*syntax.Redirect) {
 				if r.Op == syntax.DplOut && !f.dyn && isFD(f.val) {
 					continue
 				}
-				c.recordWrite(f)
+				c.recordWrite(f, false)
 				c.secretPath(f)
 			}
 		case r.Op == syntax.RdrIn:

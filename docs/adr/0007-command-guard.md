@@ -76,10 +76,16 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   branch the reader sees; a path restore keeps the branch, and any other
   name leaves it unknown. Before a hook-running command it checks that
   `core.hooksPath` is `.githooks`, the three hooks are executable, and no
-  earlier command in the input wrote them or `.git/config`, through a file
-  command, a redirect, `find` or `xargs`, or git itself (`rm`, `mv`,
-  `checkout` and `restore` with paths, `stash push`, `update-index`,
-  `apply`, `am`, `reset --hard` to another revision, `sparse-checkout`).
+  earlier command in the input wrote them or a git config file (the `.git`
+  entry at the top, `.git/config`, and in a linked worktree the common
+  directory's `config` and the worktree's `config.worktree` and
+  `commondir`), through a file command, a redirect, `find` or `xargs`, or
+  git itself (`rm`, `mv`, `checkout` and `restore` with paths, `stash push`,
+  `update-index`, `apply`, `am`, `reset --hard` to another revision,
+  `sparse-checkout`). A path that is not written out counts unless its last
+  segment is written out and names neither; a glob counts when it can match
+  them, or when a segment can match `..`; `chmod -R`, `rm -r` and a
+  recursive copy reach everything under their path.
   `git config` writes take listed keys and `core.hooksPath .githooks`.
 - gh (H1 to H7). `gh <group> <verb>` pairs follow a list. `gh api` takes exact
   flag spellings; reads pass; writes pass only for the pull request comment,
@@ -111,7 +117,10 @@ is not written out, such as `git rm "$f" && git commit`, since the path may
 name a hook (write the path out, or run them in separate calls).
 The final review adds: a runner with an argument that is not written out,
 such as `sudo "$(command -v make)" install` or `docker build -t "$tag" .`
-(write the argument out, or run the command without the wrapper).
+(write the argument out, or run the command without the wrapper), and a
+commit or push after a file command or redirect whose path is not written
+out, such as `printf x > "$tmp" && git commit -F "$tmp"` (write the path
+out, or run them in separate calls).
 
 ### Parked classes
 
