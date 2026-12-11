@@ -46,9 +46,10 @@ var (
 // DefaultServer is the gateway an agent enrolls with unless told otherwise.
 const DefaultServer = "https://communitytokens.org"
 
-// DefaultKeepAlive is how long run asks Ollama to keep a shared model loaded after each call, so
-// a box that sits idle between calls answers without loading the model again (about 11 s for
-// Qwen4). Ollama's own default is 5 minutes.
+// DefaultKeepAlive is how long run asks Ollama to keep a shared model served through its native
+// chat loaded after each call, so a box that sits idle between calls answers without loading the
+// model again (about 11 s for Qwen4). Ollama's own default is 5 minutes. The /v1 passthrough
+// carries no keep-alive, so other models keep the engine's own setting.
 const DefaultKeepAlive = 30 * time.Minute
 
 const (
