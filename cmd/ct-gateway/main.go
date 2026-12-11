@@ -1,0 +1,203 @@
+// Command ct-gateway runs the Community Tokens gateway (serve) and changes its database from the
+// server's shell (admin).
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/gateway"
+	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
+)
+
+const (
+	defaultDB       = "/var/lib/ct/ct.db"
+	shutdownTimeout = 15 * time.Second
+)
+
+const usage = `usage:
+  ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
+                   [--domain communitytokens.org] [--origin https://communitytokens.org]
+                   [--donate-url https://buy.stripe.com/...]
+  ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
+  ct-gateway version`
+
+// version (the agent version it ships with) and revision (the commit) are stamped by
+// scripts/build.sh with -ldflags "-X main.version=... -X main.revision=...".
+var version, revision = "dev", "dev"
+
+func versionLine() string { return fmt.Sprintf("ct-gateway %s (%s)", version, revision) }
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "serve":
+		err = serve(os.Args[2:])
+	case "admin":
+		err = admin(os.Args[2:])
+	case "version", "--version":
+		fmt.Println(versionLine())
+		return
+	case "help", "-h", "--help":
+		fmt.Println(usage)
+		return
+	default:
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ct-gateway:", err)
+		os.Exit(1)
+	}
+}
+
+type serveConfig struct {
+	db, listen, internalListen, dl, domain, origin, donate string
+}
+
+// parseServe reads serve's flags. --origin defaults to https://<domain>.
+func parseServe(args []string) (serveConfig, error) {
+	var c serveConfig
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.StringVar(&c.db, "db", defaultDB, "SQLite database")
+	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "public listener, behind Caddy")
+	fs.StringVar(&c.internalListen, "internal-listen", "127.0.0.1:8081", "internal listener: Caddy's on-demand TLS ask")
+	fs.StringVar(&c.dl, "dl", "", "directory holding install.sh and the agent binaries")
+	fs.StringVar(&c.domain, "domain", "communitytokens.org", "apex domain; boxes are <box>.<domain>")
+	fs.StringVar(&c.origin, "origin", "", "the site's public URL, scheme://<domain>[:port]; boxes get the same scheme and port\n"+
+		"(default https://<domain>; for a local run: --domain communitytokens.localhost --origin http://communitytokens.localhost:8080)")
+	fs.StringVar(&c.donate, "donate-url", "", "Stripe payment link for the page's Donate, https://buy.stripe.com/... or\n"+
+		"https://donate.stripe.com/...; unset, the page shows none")
+	if err := fs.Parse(args); err != nil {
+		return c, err
+	}
+	if fs.NArg() > 0 {
+		return c, fmt.Errorf("serve takes no arguments, got %q", fs.Args())
+	}
+	if c.origin == "" {
+		c.origin = "https://" + c.domain
+	}
+	return c, nil
+}
+
+// newSite wires the hub, the box proxy and the gateway, with the landing page, the dashboard and
+// the messenger, for c on st.
+func newSite(st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, error) {
+	hub := gateway.NewHub(st, time.Now)
+	proxy := gateway.NewProxy(hub)
+	proxy.Domain = c.domain
+	gw := gateway.NewGateway(hub, proxy)
+	if err := gw.SetOrigin(c.origin); err != nil {
+		hub.Close()
+		return nil, nil, err
+	}
+	if err := gw.SetDonateURL(c.donate); err != nil {
+		hub.Close()
+		return nil, nil, err
+	}
+	gw.DLDir = c.dl
+	gw.Site = web.Handler()
+	gw.Chat = web.Chat()
+	return hub, gw, nil
+}
+
+func serve(args []string) error {
+	c, err := parseServe(args)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(c.db)
+	if err != nil {
+		return err
+	}
+	hub, gw, err := newSite(st, c)
+	if err != nil {
+		st.Close()
+		return err
+	}
+
+	pubLn, err := net.Listen("tcp", c.listen)
+	if err != nil {
+		hub.Close()
+		st.Close()
+		return err
+	}
+	intLn, err := net.Listen("tcp", c.internalListen)
+	if err != nil {
+		pubLn.Close()
+		hub.Close()
+		st.Close()
+		return err
+	}
+	pub, internal := newServer(gw), newServer(gw.Internal())
+	errc := make(chan error, 2)
+	go func() { errc <- pub.Serve(pubLn) }()
+	go func() { errc <- internal.Serve(intLn) }()
+	log.Printf("%s serving %s on %s, internal on %s", versionLine(), c.origin, pubLn.Addr(), intLn.Addr())
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	var serveErr error
+	select {
+	case <-ctx.Done():
+		log.Printf("shutting down")
+	case serveErr = <-errc:
+		log.Printf("listener stopped: %v", serveErr)
+	}
+	// Agents first: relays still running end with "box went offline" and write their ledger rows.
+	// Then the listeners wait for their handlers. Then the store, which nothing uses any more.
+	hub.Close()
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	for _, s := range []*http.Server{pub, internal} {
+		if err := s.Shutdown(sctx); err != nil {
+			log.Printf("shutdown: %v", err)
+			s.Close()
+		}
+	}
+	if err := st.Close(); err != nil {
+		log.Printf("closing the database: %v", err)
+	}
+	log.Printf("stopped")
+	return serveErr
+}
+
+// newServer leaves WriteTimeout at zero: a relayed answer streams for up to 10 minutes.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+}
+
+func admin(args []string) error {
+	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
+	db := fs.String("db", defaultDB, "SQLite database the gateway serves from")
+	fs.Usage = func() { fmt.Fprintln(fs.Output(), gateway.AdminUsage) }
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if _, err := os.Stat(*db); err != nil { // never create a fresh database from a mistyped path
+		return fmt.Errorf("no database at %s: %w", *db, err)
+	}
+	st, err := store.Open(*db)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return gateway.Admin(st, fs.Args(), os.Stdout)
+}

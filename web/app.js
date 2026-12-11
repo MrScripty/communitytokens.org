@@ -1,0 +1,459 @@
+// Community Tokens landing page: share a computer, get a key. Every value from the API goes into
+// the page as text (textContent); secrets live in this script's memory only and leave it only in
+// API headers, or in the fragment of a link the person follows.
+"use strict";
+
+(function () {
+  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, forgetSecret, revealSecret, keyOnClick } = CT;
+  // Card values are the producer's to set. Only these shapes go into a shell or Python example.
+  const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
+  const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
+  const STATUS_EVERY = 2000;
+  const CARDS_EVERY = 5000;
+
+  // The agent prints the site's address with #<box>. Cards live on the dashboard, so a box name
+  // in the fragment that names nothing on this page goes there.
+  function followBox() {
+    let name = "";
+    try {
+      name = decodeURIComponent(location.hash.slice(1));
+    } catch (e) {
+      return;
+    }
+    if (BOX_RE.test(name) && !document.getElementById(name)) {
+      location.replace("/dashboard#" + name);
+    }
+  }
+  followBox();
+  window.addEventListener("hashchange", followBox);
+
+  // showCommand writes the install command with its code in a span of its own, so a wide screen
+  // breaks the line before the code and never inside "--". Copy reads the text unchanged.
+  function showCommand(command) {
+    const el = $("command");
+    const i = command.lastIndexOf(" ");
+    const code = document.createElement("span");
+    code.className = "cmd-code";
+    code.textContent = command.slice(i + 1);
+    el.replaceChildren(document.createTextNode(command.slice(0, i + 1)), code);
+  }
+
+  $("owner-key-show").addEventListener("click", () => {
+    revealSecret("owner-key-value", $("owner-key-show").getAttribute("aria-pressed") !== "true");
+  });
+
+  const siteHost = location.host.replace(/^www\./, "");
+  $("site-host").textContent = siteHost;
+
+  // ---- Share your computer ----
+
+  const en = { code: "", secret: "", state: "", invite: "", box: "", display: "", lastMessage: "" };
+  const statusPoller = poller(pollStatus, STATUS_EVERY);
+
+  const boxInput = $("box");
+  boxInput.addEventListener("input", () => {
+    const v = boxInput.value.trim().toLowerCase();
+    $("boxname-preview").textContent = v || "yourbox";
+    boxInput.removeAttribute("aria-invalid");
+  });
+  $("invite").addEventListener("input", () => $("invite").removeAttribute("aria-invalid"));
+
+  function clearEnrollment() {
+    statusPoller.stop();
+    en.code = "";
+    en.secret = "";
+    en.state = "";
+    en.lastMessage = "";
+    for (const id of ["enroll-command", "enroll-machine", "enroll-expired", "enroll-live", "taken", "proved", "owner-key-once", "owner-key-kept"]) {
+      show(id, false);
+    }
+    for (const id of ["command", "waiting-status", "confirm-message", "owner-message", "expired-message", "owner-key-value", "live-address", "live-api"]) {
+      $(id).textContent = "";
+    }
+    $("machine-facts").replaceChildren();
+    forgetSecret("owner-key-value");
+    $("confirm-code").value = "";
+    $("owner-key").value = "";
+    $("confirm-button").disabled = false;
+  }
+
+  $("enroll-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const msg = $("start-message");
+    const invite = $("invite").value.trim();
+    const box = boxInput.value.trim().toLowerCase();
+    const display = $("display-name").value.trim();
+    if (!invite) {
+      say(msg, "Enter your invite code.", true);
+      $("invite").setAttribute("aria-invalid", "true");
+      $("invite").focus();
+      return;
+    }
+    if (box.length < 3 || box.length > 32 || !BOX_RE.test(box)) {
+      say(msg, "A box name has 3 to 32 lowercase letters, digits and hyphens, and starts and ends with a letter or digit.", true);
+      boxInput.setAttribute("aria-invalid", "true");
+      boxInput.focus();
+      return;
+    }
+    boxInput.value = box;
+    await start({ invite: invite, box: box, display: display }, "");
+  });
+
+  $("owner-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const key = $("owner-key").value.trim();
+    if (!key) {
+      say($("owner-message"), "Enter the box's owner key.", true);
+      $("owner-key").focus();
+      return;
+    }
+    await start({ invite: en.invite, box: en.box, display: en.display }, key);
+  });
+
+  // start begins an enrollment. A declared location goes with it when the field holds one. With
+  // the owner key the field's value always goes: prefilled from the box it keeps the box's
+  // location, emptied it clears it. Without a location the gateway keeps a re-enrolled box's.
+  async function start(f, ownerKey) {
+    const msg = ownerKey ? $("owner-message") : $("start-message");
+    const buttons = [$("start-button"), $("owner-button")];
+    buttons.forEach((b) => (b.disabled = true));
+    say(msg, "Starting.");
+    const body = { invite: f.invite, box: f.box, display_name: f.display };
+    const place = $("location").value.trim();
+    if (ownerKey || place) {
+      body.location = place;
+    }
+    if (ownerKey) {
+      body.owner_key = ownerKey;
+    }
+    const r = await call("POST", "/api/enroll/start", { body: body });
+    buttons.forEach((b) => (b.disabled = false));
+    if (!r.ok || !r.data || !r.data.code || !r.data.browser_secret) {
+      say(msg, r.message || "The server's answer lacks a code.", true);
+      return;
+    }
+    clearEnrollment();
+    say($("start-message"), "");
+    en.invite = f.invite;
+    en.box = f.box;
+    en.display = f.display;
+    en.code = r.data.code;
+    en.secret = r.data.browser_secret;
+    en.state = "waiting";
+    showCommand(r.data.command);
+    const taken = r.data.taken && !r.data.proved;
+    show("taken", taken);
+    show("proved", !!r.data.proved);
+    $("waiting-status").textContent = "Checking every 2 seconds.";
+    show("enroll-command", true);
+    reveal($("enroll-command"), $("command-title"));
+    statusPoller.start();
+    if (taken && !place) {
+      prefillLocation(f.box);
+    }
+  }
+
+  // prefillLocation shows a taken box's declared location, so the owner key keeps it unless the
+  // producer changes the field.
+  async function prefillLocation(box) {
+    const r = await call("GET", "/api/boxes/" + encodeURIComponent(box));
+    if (r.ok && r.data && typeof r.data.location === "string" && !$("location").value.trim() && en.box === box) {
+      $("location").value = r.data.location;
+    }
+  }
+
+  async function pollStatus() {
+    const code = en.code;
+    if (!code) {
+      return;
+    }
+    // The code goes in a header, which Caddy keeps out of its logs, never in the URL.
+    const r = await call("GET", "/api/enroll/status", {
+      headers: { "X-Enroll-Code": code, "X-Browser-Secret": en.secret },
+    });
+    if (code !== en.code) {
+      return; // a new enrollment started meanwhile
+    }
+    const waiting = $("waiting-status");
+    if (!r.ok) {
+      if (r.status === 404 || r.status === 410) {
+        expire(r.message);
+      } else {
+        say(waiting, r.status === 0 ? "Cannot reach the server. Trying again." : r.message, true);
+      }
+      return;
+    }
+    const s = r.data || {};
+    if (s.state === "waiting") {
+      const until = s.expires_at ? new Date(s.expires_at) : null;
+      say(waiting, "Checking every 2 seconds." + (until ? " The code works until " + clock(until) + "." : ""));
+    } else if (s.state === "redeemed") {
+      if (en.state !== "redeemed") {
+        en.state = "redeemed";
+        say(waiting, "Your computer ran the command.");
+        renderMachine(s.machine || {});
+        show("enroll-machine", true);
+        reveal($("enroll-machine"), $("confirm-code"));
+      }
+    } else if (s.state === "expired") {
+      expire(en.lastMessage || "This code has expired.");
+    } else if (s.state === "confirmed") {
+      statusPoller.stop();
+    }
+  }
+
+  function fact(dl, label, value) {
+    if (value === "" || value === undefined || value === null) {
+      return;
+    }
+    const div = document.createElement("div");
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = label;
+    if (value instanceof Node) {
+      dd.append(value);
+    } else {
+      dd.textContent = String(value);
+    }
+    div.append(dt, dd);
+    dl.append(div);
+  }
+
+  function modelDetail(m) {
+    const parts = [];
+    if (m.parameters) {
+      parts.push(m.parameters);
+    }
+    if (m.quantization) {
+      parts.push(m.quantization);
+    }
+    if (m.context_length) {
+      parts.push("context " + num(m.context_length));
+    }
+    return parts.join(", ");
+  }
+
+  function modelList(models) {
+    const ul = document.createElement("ul");
+    ul.className = "models";
+    for (const m of models || []) {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = m.name || "";
+      li.append(name);
+      const d = modelDetail(m);
+      if (d) {
+        const detail = document.createElement("span");
+        detail.textContent = " (" + d + ")";
+        li.append(detail);
+      }
+      ul.append(li);
+    }
+    return ul;
+  }
+
+  function renderMachine(m) {
+    const dl = $("machine-facts");
+    dl.replaceChildren();
+    const h = m.hardware || {};
+    const e = m.engine;
+    fact(dl, "Computer", m.hostname);
+    fact(dl, "Chip", h.chip);
+    fact(dl, "Memory", h.memory_gb ? num(h.memory_gb) + " GB" : "");
+    fact(dl, "GPU cores", h.gpu_cores ? num(h.gpu_cores) : "");
+    fact(dl, "System", [h.os, h.arch].filter(Boolean).join(", "));
+    fact(dl, "Engine", e ? [e.name, e.version].filter(Boolean).join(" ") : "");
+    if (m.models && m.models.length) {
+      fact(dl, m.models.length === 1 ? "Model shared" : "Models shared", modelList(m.models));
+    }
+  }
+
+  $("confirm-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const msg = $("confirm-message");
+    const input = $("confirm-code");
+    const typed = input.value.trim();
+    if (!typed) {
+      say(msg, "Type the confirmation code from your terminal first.", true);
+      input.focus();
+      return;
+    }
+    const code = en.code;
+    if (!code) {
+      return;
+    }
+    const btn = $("confirm-button");
+    btn.disabled = true;
+    say(msg, "Checking the code.");
+    const r = await call("POST", "/api/enroll/confirm", {
+      body: { code: code, confirm_code: typed },
+      headers: { "X-Browser-Secret": en.secret },
+    });
+    btn.disabled = false;
+    if (code !== en.code) {
+      return; // the producer started again meanwhile; this answer is for the old code
+    }
+    if (r.ok && r.data) {
+      live(r.data);
+      return;
+    }
+    if (r.status === 410) {
+      expire(r.message);
+      return;
+    }
+    say(msg, r.message, true);
+    en.lastMessage = r.message;
+    input.select();
+    statusPoller.now(); // the fifth wrong code expires the enrollment; the status shows it
+  });
+
+  function live(d) {
+    statusPoller.stop();
+    en.code = "";
+    en.secret = "";
+    en.state = "confirmed";
+    show("enroll-command", false);
+    show("enroll-machine", false);
+    $("live-address").textContent = d.address || "";
+    $("live-api").textContent = d.address ? d.address + "/v1" : "";
+    if (d.owner_key) {
+      setSecret("owner-key-value", d.owner_key);
+      show("owner-key-once", true);
+      show("owner-key-kept", false);
+    } else {
+      $("owner-key-kept").textContent = d.message || "";
+      show("owner-key-kept", !!d.message);
+      show("owner-key-once", false);
+    }
+    if (typeof d.box === "string" && BOX_RE.test(d.box)) {
+      $("live-card-link").setAttribute("href", "/dashboard#" + d.box);
+    }
+    show("enroll-live", true);
+    reveal($("enroll-live"), $("live-title"));
+  }
+
+  function expire(message) {
+    statusPoller.stop();
+    en.code = "";
+    en.secret = "";
+    en.state = "expired";
+    show("enroll-command", false);
+    show("enroll-machine", false);
+    say($("expired-message"), message || "This code has expired.", true);
+    show("enroll-expired", true);
+    reveal($("enroll-expired"), $("start-again"));
+  }
+
+  $("start-again").addEventListener("click", () => {
+    clearEnrollment();
+    $("invite").focus();
+  });
+
+  $("share-another").addEventListener("click", () => {
+    clearEnrollment();
+    $("invite").value = "";
+    $("invite").focus();
+  });
+
+  // ---- Get an API key ----
+
+  let consumerKey = "";
+  let cards = [];
+  const cardsPoller = poller(pollCards, CARDS_EVERY);
+
+  $("accept").addEventListener("change", () => {
+    if ($("accept").checked) {
+      say($("key-message"), "");
+    }
+  });
+
+  // The two links carry the key in the fragment, which never reaches a server, and only while
+  // they are followed; each page takes the key from it and removes it.
+  keyOnClick($("key-dashboard"), () => (consumerKey ? "/dashboard#k=" + encodeURIComponent(consumerKey) : ""));
+  keyOnClick($("key-messenger"), () => (consumerKey ? "/messenger#k=" + encodeURIComponent(consumerKey) : ""));
+
+  $("key-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const msg = $("key-message");
+    if (!$("accept").checked) {
+      say(msg, "Tick the box to accept the notice first.", true);
+      $("accept").focus();
+      return;
+    }
+    const btn = $("key-button");
+    btn.disabled = true;
+    say(msg, "Getting a key.");
+    const r = await call("POST", "/api/keys", { body: { accept: true, label: $("key-label").value.trim() } });
+    btn.disabled = false;
+    if (!r.ok || !r.data || !r.data.key) {
+      say(msg, r.message || "The server's answer lacks a key.", true);
+      return;
+    }
+    say(msg, "");
+    consumerKey = r.data.key;
+    $("key-value").textContent = consumerKey;
+    btn.textContent = "Get another key";
+    await pollCards(); // the examples name the first online box
+    renderExamples();
+    show("key-result", true);
+    reveal($("key-result"), $("key-result-title"));
+    cardsPoller.start();
+  });
+
+  // The examples call the first online box; its card is read only while a key is shown.
+  async function pollCards() {
+    const r = await call("GET", "/api/boxes");
+    if (r.ok && Array.isArray(r.data)) {
+      cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
+      renderExamples();
+    }
+  }
+
+  function renderExamples() {
+    if (!consumerKey) {
+      return;
+    }
+    const card = cards.find((c) => c.status === "online") || cards[0];
+    let base = location.protocol + "//BOX." + siteHost + "/v1";
+    let model = "MODEL";
+    if (card && SAFE_BASE.test(card.api_base || "")) {
+      base = card.api_base;
+      const m = (card.models || []).find((x) => SAFE_MODEL.test(x.name || ""));
+      if (m) {
+        model = m.name;
+      }
+    }
+    setText(
+      $("example-note"),
+      card
+        ? "The examples call " + card.name + (card.status === "online" ? ", which is online." : ", which is offline right now.")
+        : "Replace BOX and MODEL with a box and model from a card on the dashboard."
+    );
+    setText($("example-curl"),
+      "curl " + base + "/chat/completions \\\n" +
+      '  -H "Authorization: Bearer ' + consumerKey + '" \\\n' +
+      '  -H "Content-Type: application/json" \\\n' +
+      "  -d '{\n" +
+      '    "model": "' + model + '",\n' +
+      '    "messages": [{"role": "user", "content": "Hello"}],\n' +
+      '    "stream": true\n' +
+      "  }'");
+    setText($("example-python"),
+      "from openai import OpenAI\n\n" +
+      "client = OpenAI(\n" +
+      '    base_url="' + base + '",\n' +
+      '    api_key="' + consumerKey + '",\n' +
+      ")\n" +
+      "stream = client.chat.completions.create(\n" +
+      '    model="' + model + '",\n' +
+      '    messages=[{"role": "user", "content": "Hello"}],\n' +
+      "    stream=True,\n" +
+      ")\n" +
+      "for chunk in stream:\n" +
+      "    if chunk.choices and chunk.choices[0].delta.content:\n" +
+      '        print(chunk.choices[0].delta.content, end="", flush=True)\n' +
+      "print()");
+  }
+
+  CT.siteInfo();
+})();

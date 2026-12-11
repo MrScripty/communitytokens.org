@@ -1,0 +1,707 @@
+package web
+
+import (
+	"io/fs"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+var (
+	pages   = []string{"index.html", "dashboard.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js"}
+)
+
+// TestHandler: the pages and their files are served by name with their types; nothing else is.
+func TestHandler(t *testing.T) {
+	h := Handler()
+	want := map[string]string{
+		"/":                           "text/html; charset=utf-8",
+		"/dashboard":                  "text/html; charset=utf-8",
+		"/common.js":                  "text/javascript; charset=utf-8",
+		"/app.js":                     "text/javascript; charset=utf-8",
+		"/dashboard.js":               "text/javascript; charset=utf-8",
+		"/style.css":                  "text/css; charset=utf-8",
+		"/fonts/PixelifySans.ttf":     "font/ttf",
+		"/fonts/VT323-Regular.ttf":    "font/ttf",
+		"/fonts/OFL-PixelifySans.txt": "text/plain; charset=utf-8",
+		"/fonts/OFL-VT323.txt":        "text/plain; charset=utf-8",
+		"/img/stars.svg":              "image/svg+xml",
+		"/img/favicon-32.png":         "image/png",
+		"/img/apple-touch-icon.png":   "image/png",
+		"/img/hero.webp":              "image/webp",
+		"/img/hero.png":               "image/png",
+	}
+	for p, ct := range want {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != ct || rec.Body.Len() == 0 {
+			t.Errorf("%s: %d %q, %d bytes", p, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+			continue
+		}
+		etag := rec.Header().Get("ETag")
+		if etag == "" {
+			t.Errorf("%s: no ETag", p)
+			continue
+		}
+		r := httptest.NewRequest("GET", p, nil)
+		r.Header.Set("If-None-Match", etag)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotModified {
+			t.Errorf("%s with its ETag: %d", p, rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("HEAD", p, nil))
+		if rec.Code != 200 {
+			t.Errorf("HEAD %s: %d", p, rec.Code)
+		}
+	}
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/img/", "/img",
+		"/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 404 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST /: %d, Allow %q", rec.Code, rec.Header().Get("Allow"))
+	}
+}
+
+func read(t *testing.T, name string) string {
+	t.Helper()
+	b, err := fs.ReadFile(files, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// links are the only addresses on another site a page may carry: anchors a reader follows. The
+// browser loads nothing from them (a <link rel="license"> is not fetched).
+var links = map[string]bool{
+	"https://economyofwisdom.org/compute-community-centre/": true,
+	"https://creativecommons.org/licenses/by-nc-nd/4.0/":    true,
+}
+
+// TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
+// inline script, style or handler; their scripts write API values as text and keep secrets in
+// memory (rulings T6-1, T6-2). The dashboard's scripts run in the head, so it can take a key from
+// the address before the first paint.
+func TestPageKeepsToCSP(t *testing.T) {
+	wantScripts := map[string][]string{
+		"index.html":     {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`},
+		"dashboard.html": {`<script src="/common.js">`, `<script src="/dashboard.js">`},
+	}
+	for _, page := range pages {
+		html := read(t, page)
+		for _, re := range []string{`<style`, `\sstyle\s*=`, `\son[a-z]+\s*=`, `javascript:`} {
+			if m := regexp.MustCompile(`(?i)` + re).FindString(html); m != "" {
+				t.Errorf("%s has %q", page, m)
+			}
+		}
+		if regexp.MustCompile(`(?is)<script\b[^>]*>\s*[^<\s]`).MatchString(html) {
+			t.Errorf("%s has an inline script", page)
+		}
+		got := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
+		if strings.Join(got, " ") != strings.Join(wantScripts[page], " ") {
+			t.Errorf("%s scripts %q, want %q", page, got, wantScripts[page])
+		}
+	}
+	for _, name := range scripts {
+		js := read(t, name)
+		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
+			"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
+			"document.cookie", "http://", "https://", "indexedDB"} {
+			if strings.Contains(js, bad) {
+				t.Errorf("%s uses %q", name, bad)
+			}
+		}
+	}
+}
+
+// TestNoThirdPartyRequests: everything a page loads (scripts, styles, fonts, images, icons) comes
+// from the site itself; the only addresses elsewhere are the two links a reader may follow.
+func TestNoThirdPartyRequests(t *testing.T) {
+	attr := regexp.MustCompile(`(?is)<([a-z]+)\b([^>]*?)\s(src|srcset|href)="([^"]*)"`)
+	for _, page := range pages {
+		html := read(t, page)
+		for _, m := range attr.FindAllStringSubmatch(html, -1) {
+			tag, rest, name, val := strings.ToLower(m[1]), m[2], m[3], m[4]
+			for _, u := range strings.Split(val, ",") {
+				u = strings.Fields(strings.TrimSpace(u) + " x")[0]
+				if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "#") {
+					continue
+				}
+				external := tag == "a" && name == "href" || tag == "link" && strings.Contains(rest, `rel="license"`)
+				if !external || !links[u] {
+					t.Errorf("%s: <%s %s=%q> leaves the site", page, tag, name, u)
+				}
+			}
+		}
+		for _, m := range regexp.MustCompile(`https?://[^"\s<]*`).FindAllString(html, -1) {
+			if !links[m] {
+				t.Errorf("%s names %q", page, m)
+			}
+		}
+	}
+	css := read(t, "style.css")
+	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
+		if u := strings.Trim(m[1], `"' `); !strings.HasPrefix(u, "/fonts/") && !strings.HasPrefix(u, "/img/") {
+			t.Errorf("style.css loads %q", u)
+		}
+	}
+	for _, bad := range []string{"@import", "http://", "https://"} {
+		if strings.Contains(css, bad) {
+			t.Errorf("style.css has %q", bad)
+		}
+	}
+	if strings.Contains(read(t, "img/stars.svg"), "href") {
+		t.Error("stars.svg refers to another file")
+	}
+}
+
+// TestAssetsEmbedded: every file a page, the stylesheet or a script names is compiled in and
+// served, and every image and font compiled in is used by one of them.
+func TestAssetsEmbedded(t *testing.T) {
+	h := Handler()
+	var refs []string
+	attr := regexp.MustCompile(`(?is)\s(?:src|srcset|href)="(/[^"]*)"`)
+	for _, page := range pages {
+		for _, m := range attr.FindAllStringSubmatch(read(t, page), -1) {
+			for _, u := range strings.Split(m[1], ",") {
+				refs = append(refs, strings.Fields(strings.TrimSpace(u) + " x")[0])
+			}
+		}
+	}
+	for _, m := range regexp.MustCompile(`url\("?(/[^")]*)"?\)`).FindAllStringSubmatch(read(t, "style.css"), -1) {
+		refs = append(refs, m[1])
+	}
+	for _, name := range scripts {
+		for _, m := range regexp.MustCompile(`"(/(?:img|fonts)/[^"]+)"`).FindAllStringSubmatch(read(t, name), -1) {
+			refs = append(refs, m[1])
+		}
+	}
+	used := map[string]bool{}
+	for _, u := range refs {
+		u = strings.SplitN(strings.SplitN(u, "#", 2)[0], "?", 2)[0]
+		if u == "/" || u == "/dashboard" {
+			continue
+		}
+		if !strings.HasPrefix(u, "/img/") && !strings.HasPrefix(u, "/fonts/") && path.Ext(u) == "" {
+			continue // a page link handled elsewhere, such as /messenger
+		}
+		used[u] = true
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", u, nil))
+		if rec.Code != 200 {
+			t.Errorf("%s is named but answers %d", u, rec.Code)
+		}
+	}
+	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if (strings.HasPrefix(name, "img/") || strings.HasPrefix(name, "fonts/")) && path.Ext(name) != ".txt" && !used["/"+name] {
+			t.Errorf("%s is compiled in but no page, stylesheet or script uses it", name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The font licences ship beside the fonts.
+	for _, f := range []string{"fonts/OFL-PixelifySans.txt", "fonts/OFL-VT323.txt"} {
+		if !strings.Contains(read(t, f), "SIL Open Font License, Version 1.1") {
+			t.Errorf("%s is not the OFL", f)
+		}
+	}
+	for _, img := range regexp.MustCompile(`(?is)<img\b[^>]*>`).FindAllString(read(t, "index.html")+read(t, "dashboard.html"), -1) {
+		if !regexp.MustCompile(`\salt="[^"]+"`).MatchString(img) && !strings.Contains(img, `alt=""`) {
+			t.Errorf("image without alt text: %s", img)
+		}
+	}
+}
+
+// TestCardIDsReserved: cards take the ids "box-<name>", so no page element may have an id that
+// starts with "box-", or a producer could name a box after it and take it over. The owner key
+// field is a password field, so a projector never shows a typed owner key.
+func TestCardIDsReserved(t *testing.T) {
+	for _, page := range pages {
+		for _, m := range regexp.MustCompile(`\sid="([^"]*)"`).FindAllStringSubmatch(read(t, page), -1) {
+			if strings.HasPrefix(m[1], "box-") {
+				t.Errorf("%s: id %q starts with box-, which cards use", page, m[1])
+			}
+		}
+	}
+	if !strings.Contains(read(t, "dashboard.js"), `el.id = "box-" + name;`) {
+		t.Error("cards do not take the box- prefix")
+	}
+	if !regexp.MustCompile(`<input id="owner-key" type="password"`).MatchString(read(t, "index.html")) {
+		t.Error("the owner key field is not a password field")
+	}
+}
+
+// TestEnrollCodeNotInURL: the status poll sends the enrollment code in the X-Enroll-Code header,
+// which Caddy deletes from its logs; the gateway refuses ?code= with 400.
+func TestEnrollCodeNotInURL(t *testing.T) {
+	js := read(t, "app.js")
+	if strings.Contains(js, "code=") {
+		t.Error("app.js puts a code in a URL")
+	}
+	if !regexp.MustCompile(`call\("GET", "/api/enroll/status", \{\s*headers: \{ "X-Enroll-Code": code, "X-Browser-Secret": en.secret \}`).
+		MatchString(js) {
+		t.Error("the status poll does not send the code in X-Enroll-Code")
+	}
+}
+
+// TestKeyHandOff: the key goes to the messenger and the dashboard in the fragment, which never
+// reaches a server, and the dashboard removes it from the address before anything is drawn.
+func TestKeyHandOff(t *testing.T) {
+	app, dash := read(t, "app.js"), read(t, "dashboard.js")
+	for _, want := range []string{`"/messenger#k=" + `, `"/dashboard#k=" + `} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	i, j := strings.Index(dash, "history.replaceState"), strings.Index(dash, `"DOMContentLoaded"`)
+	if i < 0 || j < 0 || i > j {
+		t.Error("dashboard.js does not strip #k= before the page is built")
+	}
+	if !regexp.MustCompile(`(?m)^  const handed = takeKey\(\);\n  document\.addEventListener\("DOMContentLoaded"`).MatchString(dash) {
+		t.Error("dashboard.js does not take the key as it loads, before the body exists")
+	}
+	if !strings.Contains(dash, `"/#k=" + `) {
+		t.Error("a card's Chat link does not carry the key")
+	}
+	// The key joins a link's address only while the link is followed, so hovering shows no key.
+	for name, js := range map[string]string{"app.js": app, "dashboard.js": dash} {
+		if m := regexp.MustCompile(`setAttribute\("href",[^)]*#k=`).FindString(js); m != "" {
+			t.Errorf("%s writes a key into a link's address: %s", name, m)
+		}
+		if !strings.Contains(js, "keyOnClick(") {
+			t.Errorf("%s does not use keyOnClick", name)
+		}
+	}
+}
+
+// TestStaleFigures: a read that hangs ends after GET_TIMEOUT, and the dashboard's status line
+// stops saying "Live" when a poll has not succeeded for STALE_AFTER, written only when it changes.
+func TestStaleFigures(t *testing.T) {
+	common, dash := read(t, "common.js"), read(t, "dashboard.js")
+	if !regexp.MustCompile(`if \(method === "GET" && typeof AbortSignal\.timeout === "function"\) \{\s*init\.signal = AbortSignal\.timeout\(GET_TIMEOUT\);`).MatchString(common) ||
+		!strings.Contains(common, "const GET_TIMEOUT = 5000;") {
+		t.Error("call() puts no timeout on reads")
+	}
+	for _, want := range []string{"window.setInterval(", `setText(el, stale ?`, `"Waiting for the first figures."`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	// A slow answer that arrives in time must not flip the line: the stale limit is longer than a
+	// poll's pause plus the read timeout.
+	figure := func(src, re string) int {
+		m := regexp.MustCompile(re).FindStringSubmatch(src)
+		if m == nil {
+			t.Fatalf("no %s", re)
+		}
+		v, _ := strconv.Atoi(m[1])
+		return v
+	}
+	stale, every, timeout := figure(dash, `const STALE_AFTER = (\d+);`), figure(dash, `const EVERY = (\d+);`), figure(common, `const GET_TIMEOUT = (\d+);`)
+	if stale <= every+timeout {
+		t.Errorf("STALE_AFTER %d ms is not longer than a poll's pause %d ms plus the read timeout %d ms", stale, every, timeout)
+	}
+	// keyOnClick puts the plain address back from what it was given, never from the link itself.
+	follow := regexp.MustCompile(`(?s)const follow = \(\) => \{.*?a\.addEventListener\("click"`).FindString(common)
+	if follow == "" || strings.Contains(follow, "getAttribute") {
+		t.Error("keyOnClick reads the plain address back from the link")
+	}
+}
+
+// TestNoKeyEvents: keys show on the dashboard only as the day's count; the page writes no line
+// for a key, so a projected console cannot tie a key to a person.
+func TestNoKeyEvents(t *testing.T) {
+	for _, bad := range []string{"key_issued", "key issued", "A key was issued"} {
+		if strings.Contains(read(t, "dashboard.js"), bad) {
+			t.Errorf("dashboard.js has %q", bad)
+		}
+	}
+}
+
+// TestActivityPoll: the activity poll keeps its own pace and never waits for the cards; a box that
+// comes online before its card arrives gets its hardware on its line later. Recent Activity's
+// buffer takes only events it has a line for, so other events cannot push those out.
+func TestActivityPoll(t *testing.T) {
+	dash := read(t, "dashboard.js")
+	body := func(name string) string {
+		return regexp.MustCompile(`(?s)\n  async function ` + name + `\(\) \{\n.*?\n  \}\n`).FindString(dash)
+	}
+	activity, boxes := body("pollActivity"), body("pollBoxes")
+	if activity == "" || boxes == "" {
+		t.Fatal("dashboard.js has no pollActivity or no pollBoxes")
+	}
+	if strings.Contains(activity, "pollBoxes(") {
+		t.Error("pollActivity waits for pollBoxes")
+	}
+	if strings.Contains(boxes, "activityPoller") {
+		t.Error("pollBoxes starts the activity poller, so activity waits for the first cards")
+	}
+	for _, want := range []string{"boxesPoller.now();", "hw.dataset.pending = e.box;", `"#console-lines .hw[data-pending]"`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	if !regexp.MustCompile(`if \(recentText\(e\)\) \{\s*recent\.push\(e\);\s*\}`).MatchString(activity) {
+		t.Error("events Recent Activity has no line for enter its buffer")
+	}
+}
+
+// TestNoMadeUpFigures: a figure the API did not give shows as a dash, never as a 0 the page made.
+func TestNoMadeUpFigures(t *testing.T) {
+	dash := read(t, "dashboard.js")
+	if m := regexp.MustCompile(`\|\| 0\b`).FindAllString(dash, -1); m != nil {
+		t.Errorf("dashboard.js turns a missing figure into 0 (%d places)", len(m))
+	}
+	if !strings.Contains(squash(read(t, "dashboard.html")), `<p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>`) {
+		t.Error("the throughput figures do not start as dashes")
+	}
+	for _, want := range []string{`values.some((v) => v !== null) ? num(peak) : DASH`, `finite(r.status) ? String(r.status) : DASH`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+}
+
+// TestBidiIsolation: a declared location can hold right-to-left letters, so every place that
+// shows one isolates it: a <bdi> in the page, first-strong isolate characters in SVG text.
+func TestBidiIsolation(t *testing.T) {
+	dash := read(t, "dashboard.js")
+	for _, want := range []string{`function place(`, `document.createElement("bdi")`, `"\u2068" + `, ` + "\u2069"`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	// Every use of a location goes through place() or isolated().
+	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash, -1) {
+		if !strings.Contains(m, "place(") && !strings.Contains(m, "isolated(") && !strings.Contains(m, "// bidi:") &&
+			!strings.Contains(m, "location.hash") && !strings.Contains(m, "location.pathname") && !strings.Contains(m, "location.replace") {
+			t.Errorf("a location is used outside place() or isolated(): %s", strings.TrimSpace(m))
+		}
+	}
+}
+
+// TestWindowChrome: the title-bar buttons are drawings: hidden from assistive technology, never
+// focusable or clickable.
+func TestWindowChrome(t *testing.T) {
+	for _, page := range pages {
+		html := read(t, page)
+		bars := regexp.MustCompile(`(?s)<span class="title-buttons"[^>]*>.*?</span>\s*</span>`).FindAllString(html, -1)
+		if len(bars) == 0 {
+			t.Errorf("%s has no window title buttons", page)
+		}
+		for _, b := range bars {
+			if !strings.Contains(b, `aria-hidden="true"`) || regexp.MustCompile(`<(button|a|input)\b|tabindex`).MatchString(b) {
+				t.Errorf("%s: title buttons are not decoration: %s", page, b)
+			}
+		}
+	}
+	css := read(t, "style.css")
+	if !regexp.MustCompile(`\.title-buttons\s*\{[^}]*pointer-events:\s*none`).MatchString(css) {
+		t.Error("the title buttons take clicks")
+	}
+}
+
+// TestNoShadowsOrMotionUnasked: windows are drawn with borders only, and every animation sits
+// inside prefers-reduced-motion: no-preference.
+func TestNoShadowsOrMotionUnasked(t *testing.T) {
+	css := read(t, "style.css")
+	for _, bad := range []string{"box-shadow", "text-shadow", "gradient(", "drop-shadow"} {
+		if strings.Contains(css, bad) {
+			t.Errorf("style.css has %q", bad)
+		}
+	}
+	outside := regexp.MustCompile(`(?s)@media \(prefers-reduced-motion: no-preference\) \{.*?\n\}\n`).ReplaceAllString(css, "")
+	for _, m := range regexp.MustCompile(`(?m)^\s*(animation|animation-name|scroll-behavior|transition)\s*:.*$`).FindAllString(outside, -1) {
+		if !strings.Contains(m, "none") && !strings.Contains(m, "auto") {
+			t.Errorf("motion outside prefers-reduced-motion: no-preference: %s", strings.TrimSpace(m))
+		}
+	}
+	if !strings.Contains(read(t, "dashboard.js"), `matchMedia("(prefers-reduced-motion: reduce)")`) {
+		t.Error("the console scrolls without asking about reduced motion")
+	}
+}
+
+// TestContrast: every rule that sets a text colour (color, or fill under an "on:" note) names its
+// ground, by its own background or by an "on: --a --b" note, and each pair reaches WCAG AA, 4.5:1.
+// A rule that sets a background either sets a text colour too or says "no text".
+func TestContrast(t *testing.T) {
+	css := read(t, "style.css")
+	vars := map[string]string{}
+	root := regexp.MustCompile(`(?s):root\s*\{(.*?)\}`).FindStringSubmatch(css)
+	if root == nil {
+		t.Fatal("no :root")
+	}
+	for _, m := range regexp.MustCompile(`(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{3,6})\s*;`).FindAllStringSubmatch(root[1], -1) {
+		vars[m[1]] = m[2]
+	}
+	colour := func(v string) (string, bool) {
+		v = strings.TrimSpace(v)
+		if m := regexp.MustCompile(`^var\((--[a-z0-9-]+)\)`).FindStringSubmatch(v); m != nil {
+			c, ok := vars[m[1]]
+			return c, ok
+		}
+		if m := regexp.MustCompile(`^#[0-9a-fA-F]{3,6}\b`).FindString(v); m != "" {
+			return m, true
+		}
+		return "", false
+	}
+	pairs := 0
+	seen := map[string]bool{}
+	rules := regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1)
+	for _, r := range rules {
+		sel := strings.TrimSpace(regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(r[1], ""))
+		if strings.HasPrefix(sel, "@font-face") || sel == ":root" {
+			continue
+		}
+		body := r[2]
+		note := regexp.MustCompile(`/\*\s*on:([^*]*)\*/`).FindStringSubmatch(body)
+		noText := strings.Contains(body, "/* no text */")
+		decl := map[string]string{}
+		for _, d := range strings.Split(regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(body, ""), ";") {
+			if k, v, ok := strings.Cut(d, ":"); ok {
+				decl[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+		}
+		var grounds []string
+		bg, hasBG := decl["background-color"]
+		if !hasBG {
+			bg, hasBG = decl["background"]
+		}
+		if hasBG {
+			if c, ok := colour(bg); ok {
+				grounds = append(grounds, c)
+			} else if !strings.HasPrefix(bg, "transparent") && !strings.HasPrefix(bg, "none") && !strings.HasPrefix(bg, "inherit") {
+				t.Errorf("%s: background %q is not a colour from :root", sel, bg)
+			}
+		}
+		if note != nil {
+			for _, v := range strings.Fields(note[1]) {
+				c, ok := vars[v]
+				if !ok {
+					t.Errorf("%s: on: %s is not in :root", sel, v)
+					continue
+				}
+				grounds = append(grounds, c)
+			}
+		}
+		text, hasText := decl["color"]
+		if !hasText && note != nil {
+			text, hasText = decl["fill"]
+		}
+		if hasText && (text == "inherit" || text == "currentColor" || text == "transparent") {
+			hasText = false
+		}
+		if !hasText {
+			if len(grounds) > 0 && note == nil && !noText {
+				t.Errorf("%s sets a background and no text colour; add one or say /* no text */", sel)
+			}
+			continue
+		}
+		fg, ok := colour(text)
+		if !ok {
+			t.Errorf("%s: colour %q is not a colour from :root", sel, text)
+			continue
+		}
+		if len(grounds) == 0 {
+			t.Errorf("%s sets color %s on no named ground; add a background or /* on: --x */", sel, text)
+			continue
+		}
+		for _, g := range grounds {
+			ratio := contrast(fg, g)
+			pairs++
+			seen[fg+" on "+g] = true
+			if ratio < 4.5 {
+				t.Errorf("%s: %s on %s is %.2f:1, under 4.5:1", sel, fg, g, ratio)
+			}
+		}
+	}
+	if pairs < 20 {
+		t.Errorf("only %d text pairs checked; the stylesheet should name more", pairs)
+	}
+	var list []string
+	for p := range seen {
+		list = append(list, p)
+	}
+	sort.Strings(list)
+	for _, p := range list {
+		parts := strings.Split(p, " on ")
+		t.Logf("%s %.2f:1", p, contrast(parts[0], parts[1]))
+	}
+	// The look's fixed pairs, as ruled: green text only on cobalt or dark grounds, dark text on green.
+	for _, c := range []struct{ fg, bg string }{
+		{"#39ff14", "#0033cc"}, {"#ffffff", "#0033cc"}, {"#000000", "#39ff14"}, {"#000000", "#c0c0c0"}, {"#ffffff", "#000080"},
+	} {
+		if r := contrast(c.fg, c.bg); r < 4.5 {
+			t.Errorf("%s on %s is %.2f:1", c.fg, c.bg, r)
+		}
+	}
+	if r := contrast("#39ff14", "#c0c0c0"); r >= 4.5 {
+		t.Errorf("green on grey computes %.2f:1; the formula is wrong", r)
+	}
+}
+
+func luminance(hex string) float64 {
+	h := strings.TrimPrefix(hex, "#")
+	if len(h) == 3 {
+		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
+	}
+	ch := func(s string) float64 {
+		v, _ := strconv.ParseUint(s, 16, 8)
+		c := float64(v) / 255
+		if c <= 0.04045 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*ch(h[0:2]) + 0.7152*ch(h[2:4]) + 0.0722*ch(h[4:6])
+}
+
+func contrast(a, b string) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+func TestContrastFormula(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want float64
+	}{{"#000000", "#ffffff", 21}, {"#ffffff", "#ffffff", 1}, {"#777777", "#ffffff", 4.48}} {
+		if got := contrast(c.a, c.b); math.Abs(got-c.want) > 0.01 {
+			t.Errorf("contrast(%s, %s) = %.3f, want %.2f", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func squash(s string) string { return regexp.MustCompile(`\s+`).ReplaceAllString(s, " ") }
+
+// visible is a page's text with the tags taken out, for the spelling and wording checks.
+func visible(html string) string {
+	html = regexp.MustCompile(`(?is)<(script|template)\b.*?</(script|template)>`).ReplaceAllString(html, " ")
+	return squash(regexp.MustCompile(`(?s)<[^>]*>`).ReplaceAllString(html, " "))
+}
+
+// TestPageCopy: the brief's sections and wording, the exact notice and operator line, and the house
+// rules on every file.
+func TestPageCopy(t *testing.T) {
+	html, dash := squash(read(t, "index.html")), squash(read(t, "dashboard.html"))
+	shared := []string{
+		`lang="en-CA"`,
+		"Community Tokens, an initiative under the Economy of Wisdom Foundation",
+		"An initiative under the Economy of Wisdom Foundation",
+		`© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a>`,
+		`<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">`,
+		"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
+		`<link rel="stylesheet" href="/style.css">`,
+		`<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">`,
+		`<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">`,
+		`alt="Economy of Wisdom Foundation logo"`,
+		">CommunityTokens.org<",
+	}
+	for _, want := range append([]string{
+		"<title>Community Tokens</title>",
+		"Community Compute. Community Access. Community Empowerment.",
+		"By the People. For the People.",
+		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
+		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`, ">Donate<",
+		">How it works<", ">Share your computer<", ">Get an API key<", ">The Compute Community Centre for the People<",
+		"Community Tokens shares the computers people already have. The Compute Community Centre for the People is the next step: " +
+			"a community centre with a compute room inside it, proposed by the Economy of Wisdom Foundation.",
+		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
+		"Your prompts are processed on the producer's own computer, which can read them. " +
+			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
+			"logged as counts, never as text.",
+		"Waiting for your computer", "Your box is live",
+		"This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key.",
+		"Type the confirmation code your terminal shows",
+		"Save it now: it lets your own calls go first and proves you own this box",
+		`<label for="location">Location (optional)</label>`,
+		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
+		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
+		"Producers share a computer", "Consumers get a key and call it",
+		"The network relays each call to the producer's computer", "The ledger records every call as counts",
+	}, shared...) {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	// The headline, verbatim (Sev's and Ryan's words), one line each, in the page's one h1.
+	h1 := regexp.MustCompile(`(?s)<h1\b[^>]*>(.*?)</h1>`).FindAllStringSubmatch(html, -1)
+	var lines []string
+	if len(h1) == 1 {
+		for _, l := range regexp.MustCompile(`<span class="line">((?:[^<]|<span class="year">[^<]*</span>)*)</span>`).FindAllStringSubmatch(h1[0][1], -1) {
+			lines = append(lines, strings.TrimSpace(visible(l[1])))
+		}
+	}
+	if want := []string{"1999: The People Shared Music.", "2026: The People Share Compute.", "The Next Frontier: Community-Powered Intelligence."}; strings.Join(lines, "|") != strings.Join(want, "|") {
+		t.Errorf("headline lines %q, want %q", lines, want)
+	}
+	for _, want := range append([]string{
+		"<title>Community Compute Dashboard</title>",
+		">Community Compute Dashboard<",
+		">Global Compute Network<", ">Community Stats<", ">Network Throughput<", ">Recent Activity<", ">Live Console<",
+		">Compute Load<", ">Top boxes<", ">Compute you can use<", ">Ledger<",
+		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
+		"No boxes online yet.", `<p id="net-places">Places are as each producer declared them.</p>`,
+		"Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
+		"Community Tokens served today", "Community Tokens served, all time",
+		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
+		"Try it on each card uses your key until you close the page.",
+		`<a href="/#get-an-api-key">`,
+	}, shared...) {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	// House rules on every file; the IP and accuracy ruling on what people read.
+	filler := regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
+	all := map[string]string{"style.css": read(t, "style.css")}
+	for _, f := range append(append([]string{}, pages...), scripts...) {
+		all[f] = read(t, f)
+	}
+	for name, s := range all {
+		if strings.ContainsRune(s, '—') {
+			t.Errorf("%s has an em dash", name)
+		}
+		if m := filler.FindAllString(s, -1); m != nil {
+			t.Errorf("%s has filler words %q", name, m)
+		}
+		for _, bad := range []string{`(?i)\bearn`, `(?i)immutable`, `(?i)\bcoins?\b`, `(?i)wallet`, `\bWindows\b`, `(?i)internet explorer`,
+			`(?i)my computer`, `(?i)space invader`, `\bCTK\b`, `(?i)\bcountries\b`} {
+			if m := regexp.MustCompile(bad).FindString(s); m != "" {
+				t.Errorf("%s has %q", name, m)
+			}
+		}
+	}
+	for _, page := range pages {
+		text := visible(read(t, page))
+		for _, bad := range []string{`(?i)\bcenter\b`, `(?i)\bcolor\b`, `(?i)\bneighbor`, `(?i)\blicense\b`, `(?i)\breal\b`, `(?i)\bbehavior\b`} {
+			if m := regexp.MustCompile(bad).FindString(text); m != "" {
+				t.Errorf("%s reads %q", page, m)
+			}
+		}
+	}
+}

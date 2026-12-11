@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,20 @@ const (
 // Detect probes Ollama, then LM Studio, on their default loopback ports.
 func Detect(ctx context.Context) (proto.EngineInfo, []proto.Model, error) {
 	return detect(ctx, OllamaURL, LMStudioURL)
+}
+
+// DetectAt probes base, the engine address a producer's agent was enrolled with, as Ollama and
+// then as LM Studio.
+func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
+	info, models, oerr := detectOllama(ctx, base)
+	if oerr == nil {
+		return info, models, nil
+	}
+	info, models, lerr := detectLMStudio(ctx, base)
+	if lerr == nil {
+		return info, models, nil
+	}
+	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%v); as LM Studio (%v)", base, oerr, lerr)
 }
 
 func detect(ctx context.Context, ollamaURL, lmURL string) (proto.EngineInfo, []proto.Model, error) {
@@ -64,12 +80,17 @@ func do(ctx context.Context, method, url string, body io.Reader, out any) error 
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+// detectOllama reads the version, the model list and each model's /api/show. A field neither
+// /api/tags nor /api/show gives stays empty: the card shows only what the engine says.
 func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
 	var ver struct {
 		Version string `json:"version"`
 	}
 	if err := get(ctx, base, "/api/version", &ver); err != nil {
 		return proto.EngineInfo{}, nil, err
+	}
+	if ver.Version == "" { // some other server on Ollama's port
+		return proto.EngineInfo{}, nil, errors.New("no version in the /api/version reply")
 	}
 	var tags struct {
 		Models []struct {
@@ -84,6 +105,7 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 	if err := get(ctx, base, "/api/tags", &tags); err != nil {
 		return proto.EngineInfo{}, nil, err
 	}
+	loaded := loadedContexts(ctx, base)
 	models := make([]proto.Model, 0, len(tags.Models))
 	for _, t := range tags.Models {
 		m := proto.Model{
@@ -92,32 +114,154 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 			Quantization:  t.Details.QuantizationLevel,
 			ContextLength: t.Details.ContextLength,
 		}
-		if n := showContext(ctx, base, t.Name); n > 0 {
-			m.ContextLength = n
+		served := 0
+		if show, ok := showModel(ctx, base, t.Name); ok {
+			// /api/tags leaves these empty for some builds (Qwen4's MLX nvfp4 on 0.40.21); /api/show has them.
+			if n := contextLength(show.ModelInfo); n > 0 {
+				m.ContextLength = n
+			}
+			if m.Parameters == "" {
+				m.Parameters = show.Details.ParameterSize
+			}
+			if m.Parameters == "" {
+				m.Parameters = parameterCount(show.ModelInfo)
+			}
+			if m.Quantization == "" {
+				m.Quantization = show.Details.QuantizationLevel
+			}
+			served = numCtx(show.Parameters)
+		}
+		if served == 0 {
+			served = loaded[t.Name]
+		}
+		switch {
+		case served > 0:
+			m.ContextLength, m.ContextLabel = served, ContextServed
+		case m.ContextLength > 0:
+			m.ContextLabel = ContextMaximum
 		}
 		models = append(models, m)
 	}
 	return proto.EngineInfo{Name: "Ollama", Version: ver.Version, BaseURL: base}, models, nil
 }
 
-// showContext asks /api/show for the model's context length (the "<arch>.context_length" key).
-// It returns 0 when the call fails or the key is absent.
-func showContext(ctx context.Context, base, name string) int {
-	reqBody, _ := json.Marshal(map[string]string{"model": name})
-	var show struct {
-		ModelInfo map[string]any `json:"model_info"`
+// The labels of a model's ContextLength.
+const (
+	ContextServed  = "served"        // the context Ollama serves the model with
+	ContextMaximum = "model maximum" // the longest context the model takes; Ollama may serve less
+)
+
+// loadedContexts reads /api/ps: the context each loaded model was loaded with, by name and by
+// model. Empty when Ollama does not say (an older Ollama, or nothing loaded).
+func loadedContexts(ctx context.Context, base string) map[string]int {
+	var ps struct {
+		Models []struct {
+			Name          string          `json:"name"`
+			Model         string          `json:"model"`
+			ContextLength json.RawMessage `json:"context_length"`
+		} `json:"models"`
 	}
-	if err := do(ctx, http.MethodPost, base+"/api/show", strings.NewReader(string(reqBody)), &show); err != nil {
-		return 0
+	out := map[string]int{}
+	if get(ctx, base, "/api/ps", &ps) != nil {
+		return out
 	}
-	for k, v := range show.ModelInfo {
-		if strings.HasSuffix(k, ".context_length") {
-			if f, ok := v.(float64); ok {
-				return int(f)
+	for _, m := range ps.Models {
+		if n := wholeNumber(m.ContextLength); n > 0 {
+			for _, name := range []string{m.Model, m.Name} {
+				if name != "" {
+					out[name] = n
+				}
 			}
 		}
 	}
-	return 0
+	return out
+}
+
+// numCtx reads num_ctx from /api/show's parameters, which Ollama writes one per line as
+// "name<spaces>value"; the last one wins, as Ollama applies them. 0 when it is not set.
+func numCtx(params string) int {
+	n := 0
+	for _, line := range strings.Split(params, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && f[0] == "num_ctx" {
+			v, err := strconv.Atoi(f[1])
+			if err != nil || v <= 0 {
+				v = 0
+			}
+			n = v
+		}
+	}
+	return n
+}
+
+type ollamaShow struct {
+	Details struct {
+		ParameterSize     string `json:"parameter_size"`
+		QuantizationLevel string `json:"quantization_level"`
+	} `json:"details"`
+	ModelInfo  map[string]json.RawMessage `json:"model_info"`
+	Parameters string                     `json:"parameters"`
+}
+
+// showModel asks /api/show about one model. ok is false when the call fails.
+func showModel(ctx context.Context, base, name string) (ollamaShow, bool) {
+	reqBody, _ := json.Marshal(map[string]string{"model": name})
+	var show ollamaShow
+	err := do(ctx, http.MethodPost, base+"/api/show", strings.NewReader(string(reqBody)), &show)
+	return show, err == nil
+}
+
+// contextLength reads model_info's "<general.architecture>.context_length". Without an
+// architecture it takes a context_length key only when there is exactly one; otherwise 0.
+func contextLength(mi map[string]json.RawMessage) int {
+	var arch string
+	if json.Unmarshal(mi["general.architecture"], &arch) == nil && arch != "" {
+		return wholeNumber(mi[arch+".context_length"])
+	}
+	n, found := 0, 0
+	for k, v := range mi {
+		if strings.HasSuffix(k, ".context_length") {
+			n, found = wholeNumber(v), found+1
+		}
+	}
+	if found != 1 {
+		return 0
+	}
+	return n
+}
+
+// wholeNumber is raw as a positive int, or 0 when it is anything else.
+func wholeNumber(raw json.RawMessage) int {
+	var n int64
+	if json.Unmarshal(raw, &n) != nil || n <= 0 || n > math.MaxInt32 {
+		return 0
+	}
+	return int(n)
+}
+
+// parameterCount writes model_info's general.parameter_count as Ollama writes parameter_size:
+// 56.8B, 494.03M, 135K. "" when there is no positive whole count.
+func parameterCount(mi map[string]json.RawMessage) string {
+	var n uint64
+	if json.Unmarshal(mi["general.parameter_count"], &n) != nil || n == 0 {
+		return ""
+	}
+	whole := func(f float64) bool { return f == math.Floor(f) }
+	switch f := float64(n); {
+	case n >= 1e9:
+		if f /= 1e9; whole(f) {
+			return fmt.Sprintf("%.0fB", f)
+		}
+		return fmt.Sprintf("%.1fB", f)
+	case n >= 1e6:
+		if f /= 1e6; whole(f) {
+			return fmt.Sprintf("%.0fM", f)
+		}
+		return fmt.Sprintf("%.2fM", f)
+	case n >= 1e3:
+		return fmt.Sprintf("%.0fK", f/1e3)
+	}
+	return strconv.FormatUint(n, 10)
 }
 
 func detectLMStudio(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {

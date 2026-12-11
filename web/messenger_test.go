@@ -1,0 +1,284 @@
+package web
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func readChat(t *testing.T, name string) string {
+	t.Helper()
+	b, err := fs.ReadFile(chatFiles, "chat/"+name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestChatHandler: the messenger page at / (a box host) and /messenger (the site), its files at
+// /_/<name> with their types and ETags; nothing else.
+func TestChatHandler(t *testing.T) {
+	h := Chat()
+	for p, ct := range map[string]string{
+		"/":                             "text/html; charset=utf-8",
+		"/messenger":                    "text/html; charset=utf-8",
+		"/_/messenger.js":               "text/javascript; charset=utf-8",
+		"/_/messenger.css":              "text/css; charset=utf-8",
+		"/_/img/bunny-128.png":          "image/png",
+		"/_/img/bear-128.png":           "image/png",
+		"/_/img/critter-128.png":        "image/png",
+		"/_/img/logo-128.png":           "image/png",
+		"/_/img/logo-32.png":            "image/png",
+		"/_/fonts/PixelifySans.ttf":     "font/ttf",
+		"/_/fonts/OFL-PixelifySans.txt": "text/plain; charset=utf-8",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 200 || rec.Header().Get("Content-Type") != ct || rec.Body.Len() == 0 {
+			t.Errorf("%s: %d %q, %d bytes", p, rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+			continue
+		}
+		etag := rec.Header().Get("ETag")
+		if etag == "" || rec.Header().Get("Cache-Control") == "" {
+			t.Errorf("%s: ETag %q, Cache-Control %q", p, etag, rec.Header().Get("Cache-Control"))
+			continue
+		}
+		r := httptest.NewRequest("GET", p, nil)
+		r.Header.Set("If-None-Match", etag)
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotModified {
+			t.Errorf("%s with its ETag: %d", p, rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("HEAD", p, nil))
+		if rec.Code != 200 {
+			t.Errorf("HEAD %s: %d", p, rec.Code)
+		}
+	}
+	for _, p := range []string{"/messenger.html", "/_/messenger.html", "/_/", "/_", "/_/status", "/_/img/", "/_/img",
+		"/_/fonts/", "/index.html", "/app.js", "/chat/messenger.js", "/_/chat/messenger.js", "/_/../web.go", "/messenger/",
+		"/_/messenger.js/", "/dashboard"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 404 {
+			t.Errorf("%s: %d", p, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST /: %d, Allow %q", rec.Code, rec.Header().Get("Allow"))
+	}
+}
+
+// TestChatFilesUsed: every embedded messenger file is used by the page, its script or its
+// stylesheet, and every file they name is embedded.
+func TestChatFilesUsed(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	all := html + js + css
+	err := fs.WalkDir(chatFiles, "chat", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel := strings.TrimPrefix(name, "chat/")
+		if rel == "messenger.html" {
+			return nil
+		}
+		if !strings.Contains(all, "/_/"+rel) {
+			t.Errorf("%s is embedded and never used", name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`/_/[A-Za-z0-9./-]+`).FindAllString(all, -1) {
+		if m == "/_/status" || m == "/_/site" { // the gateway's answers on a box host
+			continue
+		}
+		if _, err := fs.Stat(chatFiles, "chat/"+strings.TrimPrefix(m, "/_/")); err != nil {
+			t.Errorf("%s is named and not embedded", m)
+		}
+	}
+}
+
+// TestChatKeepsToCSP: the page runs under script-src 'self' and style-src 'self' with no form
+// submission: no inline script, style or handler, one script from /_/, no form; values go in as
+// text; nothing is kept in storage or written to the console; nothing loads from another site.
+func TestChatKeepsToCSP(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, re := range []string{`<style`, `\sstyle\s*=`, `\son[a-z]+\s*=`, `javascript:`, `<form\b`, `<iframe\b`, `<base\b`} {
+		if m := regexp.MustCompile(`(?i)` + re).FindString(html); m != "" {
+			t.Errorf("messenger.html has %q", m)
+		}
+	}
+	if regexp.MustCompile(`(?is)<script\b[^>]*>\s*[^<\s]`).MatchString(html) {
+		t.Error("messenger.html has an inline script")
+	}
+	// The only addresses on another site are the licence's links, which load nothing.
+	for _, m := range regexp.MustCompile(`https?://[^"'\s<>]+`).FindAllString(html, -1) {
+		if m != "https://creativecommons.org/licenses/by-nc-nd/4.0/" {
+			t.Errorf("messenger.html names %q", m)
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?i)<(?:img|script|link)\b[^>]*>`).FindAllString(html, -1) {
+		if strings.Contains(m, "rel=\"license\"") {
+			continue
+		}
+		if src := regexp.MustCompile(`(?:src|href)="([^"]*)"`).FindStringSubmatch(m); src == nil || !strings.HasPrefix(src[1], "/_/") {
+			t.Errorf("%s loads from outside /_/", m)
+		}
+	}
+	scripts := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
+	if len(scripts) != 1 || scripts[0] != `<script src="/_/messenger.js">` {
+		t.Errorf("scripts %q, want one, /_/messenger.js, neither deferred nor async", scripts)
+	}
+	head, _, ok := strings.Cut(html, "</head>")
+	if !ok || !strings.Contains(head, `src="/_/messenger.js"`) {
+		t.Error("the script is not in the head, so it would run after the body is drawn")
+	}
+	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
+		"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
+		"indexedDB", "document.cookie", "console.", "http://", "https://", "setTimeout(\"", "location.href =", "location.assign",
+		"window.open", "postMessage", "sendBeacon", "caches."} {
+		if strings.Contains(js, bad) {
+			t.Errorf("messenger.js uses %q", bad)
+		}
+	}
+	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
+		if u := strings.Trim(m[1], `"' `); !strings.HasPrefix(u, "/_/fonts/") && !strings.HasPrefix(u, "/_/img/") {
+			t.Errorf("messenger.css loads %q", u)
+		}
+	}
+	for _, bad := range []string{"@import", "http://", "https://", "box-shadow", "gradient("} {
+		if strings.Contains(css, bad) {
+			t.Errorf("messenger.css has %q", bad)
+		}
+	}
+}
+
+// TestChatKey: the key comes from #k=, which the script strips with history.replaceState as soon
+// as it runs (in the head, before the body is drawn) and keeps in a variable; otherwise a
+// password field with autocomplete off takes it.
+func TestChatKey(t *testing.T) {
+	html, js := readChat(t, "messenger.html"), readChat(t, "messenger.js")
+	top, _, ok := strings.Cut(js, `document.addEventListener("DOMContentLoaded"`)
+	if !ok {
+		t.Fatal("messenger.js does not wait for DOMContentLoaded")
+	}
+	for _, want := range []string{`location.hash`, `"#k="`, `history.replaceState(`} {
+		if !strings.Contains(top, want) {
+			t.Errorf("messenger.js reads the key after the page is drawn: %q is not before DOMContentLoaded", want)
+		}
+	}
+	field := regexp.MustCompile(`<input\b[^>]*\bid="key"[^>]*>`).FindString(html)
+	for _, want := range []string{`type="password"`, `autocomplete="off"`} {
+		if !strings.Contains(field, want) {
+			t.Errorf("key field %q lacks %s", field, want)
+		}
+	}
+	if !strings.Contains(html, `id="get-key"`) || !strings.Contains(js, `"/#get-an-api-key"`) {
+		t.Error("no link to get a key on the site")
+	}
+}
+
+// TestChatCopy: the window, the four contacts with their exact system messages and avatars, the
+// footer and operator line; none of the left-out marks; the house rules on every file.
+func TestChatCopy(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	text := regexp.MustCompile(`\s+`).ReplaceAllString(html, " ")
+	for _, want := range []string{
+		"<title>Public AI Messenger</title>", `lang="en-CA"`, ">Public AI Messenger<",
+		"Public AI. By the People. For the People.",
+		"Community Tokens, an initiative under the Economy of Wisdom Foundation",
+		"© 2026 Economy of Wisdom Foundation",
+		`<a rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">Licensed under CC BY-NC-ND 4.0</a>`,
+		`<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">`,
+		"Do not send personal or confidential information.",
+		"Clear conversation", ">Send<", ">Stop<",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, c := range []struct{ name, avatar, system string }{
+		{"Creative Assistant", "bunny-128.png",
+			"You are a creative assistant: help with ideas, design and storytelling. Keep answers short and friendly."},
+		{"Engineering Assistant", "bear-128.png",
+			"You are an engineering assistant: help with systems, infrastructure and scale. Be precise and brief."},
+		{"Coding Assistant", "critter-128.png",
+			"You are a coding assistant: help write, debug and explain code. Prefer short, working examples."},
+		{"Research Assistant", "logo-128.png",
+			"You are a research assistant: help explore questions and summarize what is known, and say when you are unsure."},
+	} {
+		if !strings.Contains(js, `"`+c.system+`"`) {
+			t.Errorf("messenger.js lacks the %s system message %q", c.name, c.system)
+		}
+		if !regexp.MustCompile(`<button[^>]*class="contact"[^>]*>\s*<img src="/_/img/` + regexp.QuoteMeta(c.avatar) +
+			`"[^>]*>\s*<span class="contact-name">` + c.name + `</span>`).MatchString(html) {
+			t.Errorf("messenger.html has no %s contact with %s", c.name, c.avatar)
+		}
+	}
+	for _, want := range []string{`"Connected to Community Compute"`, `" is offline"`, `" prompt and "`, `" completion tokens"`,
+		`", first token in "`, `"Thinking."`, `" Clear the conversation to start again."`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %s", want)
+		}
+	}
+	// The Donate line, in the landing page's words, hidden until the site gives a payment link.
+	donate := regexp.MustCompile(`<p\b[^>]*\bdata-donate-line\b[^>]*>.*?</p>`).FindString(text)
+	if donate != `<p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit `+
+		`society, so it does not issue tax receipts.</p>` {
+		t.Errorf("donate line %q", donate)
+	}
+	if i := strings.Index(text, `<footer class="foot">`); i < 0 || !strings.Contains(text[i:], "data-donate-line") {
+		t.Error("the donate line is not in the footer")
+	}
+	for _, want := range []string{`"/api/site"`, `"/_/site"`, `DONATE_RE.test(`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %s", want)
+		}
+	}
+	leftOut := regexp.MustCompile(`(?i)\b(harrison|churchill|icq|msn|windows|microsoft|wallet|coins?|earn|earned|immutable|` +
+		`recycle bin|start menu|xp|invaders?)\b`)
+	if m := leftOut.FindAllString(html+js+css, -1); m != nil {
+		t.Errorf("the messenger has %q", m)
+	}
+	filler := regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
+	for name, s := range map[string]string{"messenger.html": html, "messenger.js": js, "messenger.css": css} {
+		if strings.ContainsRune(s, '—') {
+			t.Errorf("%s has an em dash", name)
+		}
+		if m := filler.FindAllString(s, -1); m != nil {
+			t.Errorf("%s has filler words %q", name, m)
+		}
+	}
+}
+
+// TestChatFont: Pixelify Sans and its licence are the files at google/fonts commit
+// 0bedc6c6c759146230b4ccf176ae6e2054dd5ea2, ofl/pixelifysans/PixelifySans[wght].ttf and OFL.txt
+// (git blobs 2d7eb388ee499fbcf3e992723ec409c095640104 and 6aa5bfbae9e8654b83e5fff942b9540830403022), unchanged.
+func TestChatFont(t *testing.T) {
+	for name, want := range map[string]string{
+		"fonts/PixelifySans.ttf":     "9ba86cd010a4de309d263ceff8e8044092c9db7efda869620cb9ff1c4389e8a5",
+		"fonts/OFL-PixelifySans.txt": "b66ba46f511a851ab09998b5a5a9fdbb102545a3864cb993095e1745996873a7",
+	} {
+		sum := sha256.Sum256([]byte(readChat(t, name)))
+		if got := hex.EncodeToString(sum[:]); got != want {
+			t.Errorf("%s: sha256 %s, want %s", name, got, want)
+		}
+	}
+	if !strings.Contains(readChat(t, "fonts/OFL-PixelifySans.txt"), "SIL OPEN FONT LICENSE Version 1.1") {
+		t.Error("the licence is not the OFL")
+	}
+	if path.Ext("PixelifySans.ttf") != ".ttf" || chatTypes[".ttf"] != "font/ttf" {
+		t.Error("the font's type")
+	}
+}

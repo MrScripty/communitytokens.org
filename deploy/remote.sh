@@ -1,0 +1,554 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2310 # functions used in conditions return their status explicitly
+# The server side of deploy/deploy.sh, run as root on the gateway host (Ubuntu 24.04, arm64).
+# deploy.sh uploads it with each release; a deploy installs it as /usr/local/lib/ct/deploy-remote.sh
+# for status, rollback and following a job by hand.
+#
+# Deploys and rollbacks run as jobs: a transient systemd unit, ct-deploy-ID, detached from the SSH
+# session that started it, writing its log to /var/lib/ct-deploy/ID/log and its exit status to
+# /var/lib/ct-deploy/ID/exit. A job holds the deploy lock (flock on /run/ct-deploy.lock) for its
+# whole life, so a Ctrl-C on the operator's side or a dropped connection leaves it to finish: the
+# health verdict, and a switch back to the previous release when the checks fail.
+#
+#   remote.sh start DIR REV     move the uploaded DIR into a job folder and start a deploy job;
+#                               prints the job id
+#   remote.sh start-rollback EXPECTED
+#                               start a rollback job, when /opt/ct is the release EXPECTED (a full
+#                               path in /opt/ct-releases); prints the job id
+#   remote.sh follow ID         print the job's log until the job ends; exit with its status
+#   remote.sh status            releases, backups, the lock, recent jobs, services, versions, ports
+#
+# A deploy job runs setup (sqlite3, the users ct and caddy, folders, the pinned Caddy, both units and
+# the Caddyfile from the job folder, each only when missing or changed), then release (check the
+# folder against SHA256SUMS, BUILDINFO and the gateway's revision, back up the database, install a
+# new release, record the previous one, switch /opt/ct, restart, check health; on failure switch
+# back and restart), and writes the release it made live to the job folder's `release` file. A
+# rollback job checks /opt/ct is still EXPECTED, backs up the database, switches /opt/ct to the
+# previous release, records the release it left, restarts and checks health.
+#
+# Each switch is two renames, the /opt/ct link and the PREVIOUS file. A job killed between them
+# leaves the first done, so the order is chosen for that case: a forward switch records PREVIOUS
+# first, a switch back or rollback moves /opt/ct first (scripts/test/test_remote_switch.sh).
+set -euo pipefail
+export LC_ALL=C
+
+readonly CADDY_VERSION=2.11.9
+# caddy_2.11.9_linux_arm64.tar.gz from github.com/caddyserver/caddy/releases/tag/v2.11.9: the
+# SHA-256 is the release asset's digest on GitHub, the SHA-512 its line in the release's
+# caddy_2.11.9_checksums.txt. Both must match before the binary is installed.
+readonly CADDY_SHA256=5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165
+readonly CADDY_SHA512=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0
+readonly DOMAIN=communitytokens.org
+readonly LOCK=/run/ct-deploy.lock
+readonly OWNER=/run/ct-deploy.owner
+readonly JOBS=/var/lib/ct-deploy
+readonly KEEP_JOBS=20
+RELEASES=/opt/ct-releases # plain variables, so scripts/test/test_remote_switch.sh can move them
+CURRENT=/opt/ct
+PREVIOUS=${RELEASES}/PREVIOUS
+readonly STATE=/var/lib/ct
+readonly DB=${STATE}/ct.db
+readonly BACKUPS=${STATE}/backups
+readonly KEEP_RELEASES=5
+readonly KEEP_BACKUPS=20
+readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64"
+
+say() { printf '  %s\n' "$*"; }
+die() {
+	printf 'remote.sh: %s\n' "$*" >&2
+	exit 1
+}
+utc() { date -u +%Y%m%dT%H%M%SZ; }
+
+retry() { # retry SECONDS COMMAND...: run COMMAND each second until it succeeds; the last try's error shows
+	local seconds=$1 i
+	shift
+	for ((i = 1; i < seconds; i++)); do
+		if "$@" 2>/dev/null; then return 0; fi
+		sleep 1
+	done
+	"$@"
+}
+
+write_state() { # write_state FILE VALUE: replace FILE through a rename, never half written
+	printf '%s\n' "$2" >"$1.new"
+	mv -f "$1.new" "$1"
+}
+
+lock_is_free() { flock -n "${LOCK}" true; }
+
+refuse_if_locked() {
+	local holder
+	if lock_is_free; then return 0; fi
+	holder=$(cat "${OWNER}" 2>/dev/null || true)
+	die "another job holds the deploy lock (${holder:-unknown}); see remote.sh status"
+}
+
+take_lock() { # take_lock WHO: hold the deploy lock on fd 9 until this process ends
+	local holder
+	exec 9<>"${LOCK}"
+	if ! flock -n 9; then
+		holder=$(cat "${OWNER}" 2>/dev/null || true)
+		die "another job holds the deploy lock (${holder:-unknown}); it is released when that job ends"
+	fi
+	write_state "${OWNER}" "$1, pid $$"
+	say "took the deploy lock ${LOCK}"
+}
+
+prune_jobs() { # keep the newest job folders; a job without a verdict stays
+	local i
+	local -a all
+	shopt -s nullglob
+	all=("${JOBS}"/2*) # named by UTC time, so the glob lists them oldest first
+	shopt -u nullglob
+	for ((i = 0; i < ${#all[@]} - KEEP_JOBS; i++)); do
+		if [[ -f "${all[i]}/exit" ]]; then rm -rf "${all[i]}"; fi
+	done
+}
+
+launch() { # launch ID DIR KIND [REV]: DIR becomes the job folder and the job starts, detached
+	local id=$1 dir=$2 job=${JOBS}/$1
+	shift 2
+	install -d -m 0700 -o root -g root "${JOBS}"
+	[[ ! -e "${job}" ]] || die "job ${id} exists already"
+	mv -T "${dir}" "${job}"
+	chown -R root:root "${job}"
+	chmod 0700 "${job}"
+	: >"${job}/log"
+	systemd-run --quiet --collect --unit="ct-deploy-${id}" --description="Community Tokens deploy job ${id}" \
+		--property="StandardOutput=append:${job}/log" --property="StandardError=append:${job}/log" \
+		/bin/bash "${job}/remote.sh" job "${id}" "$@"
+	prune_jobs
+	printf '%s\n' "${id}"
+}
+
+start() { # start DIR REV
+	local dir=$1 rev=$2 id
+	[[ "${rev}" =~ ^[0-9a-f]{7}$ ]] || die "revision ${rev} is not a 7-character commit"
+	[[ -f "${dir}/remote.sh" ]] || die "${dir} holds no remote.sh"
+	refuse_if_locked
+	id=$(utc)-${rev}
+	launch "${id}" "${dir}" deploy "${rev}"
+}
+
+current_is() { # current_is EXPECTED: /opt/ct links to EXPECTED, or die naming both
+	local current
+	current=$(readlink "${CURRENT}" || true)
+	[[ "${current}" = "$1" ]] ||
+		die "the current release is ${current:-none} where the rollback expected $1; nothing done"
+}
+
+start_rollback() { # start_rollback EXPECTED
+	local expected=$1 tmp id
+	[[ "${expected}" = "${RELEASES}"/2* && "${expected}" != */../* ]] || die "${expected} is not a release in ${RELEASES}"
+	current_is "${expected}"
+	refuse_if_locked
+	tmp=$(mktemp -d)
+	install -m 0700 "${BASH_SOURCE[0]}" "${tmp}/remote.sh"
+	id=$(utc)-rollback
+	launch "${id}" "${tmp}" rollback "${expected}"
+}
+
+follow() { # follow ID: print the job's log until the job ends; exit with its status
+	local id=$1 job pid status
+	[[ "${id}" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z0-9]+$ ]] || die "${id} is not a job id"
+	job=${JOBS}/${id}
+	[[ -f "${job}/log" ]] || die "there is no job ${id}"
+	pid=$(systemctl show --property MainPID --value "ct-deploy-${id}.service" 2>/dev/null || true)
+	if [[ "${pid}" =~ ^[1-9][0-9]*$ ]]; then
+		tail -n +1 -f --pid="${pid}" "${job}/log"
+	else
+		cat "${job}/log"
+	fi
+	for _ in 1 2 3 4 5; do
+		if [[ -f "${job}/exit" ]]; then break; fi
+		sleep 1
+	done
+	[[ -f "${job}/exit" ]] || die "job ${id} ended without a verdict; its log is ${job}/log"
+	status=$(cat "${job}/exit")
+	exit "${status}"
+}
+
+job_dir=
+finish() { # finish STATUS: write the verdict where follow reads it, and drop the uploaded files
+	local status=$1
+	trap - EXIT
+	if [[ "${status}" = 0 ]]; then say "verdict: success"; else say "verdict: failed (exit ${status})"; fi
+	find "${job_dir}" -maxdepth 1 -type f ! -name log ! -name exit ! -name remote.sh ! -name release -delete 2>/dev/null || true
+	write_state "${job_dir}/exit" "${status}"
+	exit "${status}"
+}
+
+job() { # job ID KIND [REV]: the body of the unit ct-deploy-ID
+	local id=$1 kind=$2 started
+	job_dir=${JOBS}/${id}
+	trap 'finish "$?"' EXIT
+	trap 'exit 129' HUP
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	started=$(date -u +%FT%TZ)
+	say "job ${id}: ${kind}, started ${started}"
+	take_lock "job ${id} (${kind}) since ${started}"
+	case ${kind} in
+	deploy)
+		[[ $# -eq 3 ]] || die "usage: remote.sh job ID deploy REV"
+		setup "${job_dir}"
+		release "${job_dir}" "$3"
+		;;
+	rollback)
+		[[ $# -eq 3 ]] || die "usage: remote.sh job ID rollback EXPECTED"
+		rollback "$3"
+		;;
+	*) die "unknown job kind ${kind}" ;;
+	esac
+}
+
+put_changed=0
+put() { # put SRC DEST MODE: install SRC as DEST, owned by root, when they differ; sets put_changed
+	put_changed=0
+	if [[ -f "$2" ]] && cmp -s "$1" "$2"; then return 0; fi
+	install -m "$3" -o root -g root "$1" "$2"
+	put_changed=1
+	say "installed $2"
+}
+
+as_caddy() {
+	runuser -u caddy -- env XDG_DATA_HOME=/var/lib XDG_CONFIG_HOME=/var/lib/caddy/config /usr/local/bin/caddy "$@"
+}
+
+ensure_user() { # ensure_user NAME HOME: a system user and group with no login
+	if id -u "$1" >/dev/null 2>&1; then return 0; fi
+	useradd --system --user-group --home-dir "$2" --no-create-home --shell /usr/sbin/nologin "$1"
+	say "created the system user $1"
+}
+
+caddy_changed=0
+install_caddy() {
+	local have='' tmp url
+	caddy_changed=0
+	if [[ -x /usr/local/bin/caddy ]]; then have=$(/usr/local/bin/caddy version 2>/dev/null || true); fi
+	if [[ "${have}" = "v${CADDY_VERSION} "* ]]; then
+		say "caddy v${CADDY_VERSION} is installed"
+		return 0
+	fi
+	tmp=$(mktemp -d)
+	url=https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_arm64.tar.gz
+	curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "${tmp}/caddy.tar.gz" "${url}"
+	if ! printf '%s  %s\n' "${CADDY_SHA256}" "${tmp}/caddy.tar.gz" | sha256sum --check --quiet --strict -; then
+		rm -rf "${tmp}"
+		die "the Caddy download does not match the pinned SHA-256; nothing installed"
+	fi
+	if ! printf '%s  %s\n' "${CADDY_SHA512}" "${tmp}/caddy.tar.gz" | sha512sum --check --quiet --strict -; then
+		rm -rf "${tmp}"
+		die "the Caddy download does not match the release's SHA-512; nothing installed"
+	fi
+	tar -xzf "${tmp}/caddy.tar.gz" -C "${tmp}" caddy
+	install -m 0755 -o root -g root "${tmp}/caddy" /usr/local/bin/caddy
+	rm -rf "${tmp}"
+	have=$(/usr/local/bin/caddy version)
+	say "installed caddy ${have%% *} in /usr/local/bin, checked against the pinned SHA-256 and SHA-512"
+	caddy_changed=1
+}
+
+setup() {
+	local dir=$1 machine units_changed=0 caddyfile_changed=0 caddy_unit_changed=0 errors
+	machine=$(uname -m)
+	[[ "${machine}" = aarch64 ]] || die "this host is ${machine}; the gateway build is linux/arm64"
+
+	if ! command -v sqlite3 >/dev/null; then
+		DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -qq -o DPkg::Lock::Timeout=120 update
+		DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -qq -o DPkg::Lock::Timeout=120 install -y sqlite3 >/dev/null
+		say "installed sqlite3 (database backups)"
+	fi
+	ensure_user ct "${STATE}"
+	ensure_user caddy /var/lib/caddy
+	install -d -m 0755 -o root -g root "${RELEASES}" /etc/caddy /usr/local/lib/ct
+	install -d -m 0700 -o ct -g ct "${STATE}" "${BACKUPS}"
+	install -d -m 0700 -o caddy -g caddy /var/lib/caddy
+	install_caddy
+
+	put "${dir}/remote.sh" /usr/local/lib/ct/deploy-remote.sh 0755
+	put "${dir}/ct-gateway.service" /etc/systemd/system/ct-gateway.service 0644
+	units_changed=${put_changed}
+	put "${dir}/caddy.service" /etc/systemd/system/caddy.service 0644
+	caddy_unit_changed=${put_changed}
+	if [[ "$((units_changed + caddy_unit_changed))" -gt 0 ]]; then systemctl daemon-reload; fi
+	if ! errors=$(systemd-analyze verify /etc/systemd/system/caddy.service 2>&1); then
+		die "systemd-analyze verify caddy.service: ${errors}"
+	fi
+	say "systemd-analyze verify caddy.service: clean"
+
+	# The Caddyfile is validated by Caddy, as the caddy user, before it replaces the running one.
+	install -m 0644 -o root -g root "${dir}/Caddyfile" /etc/caddy/Caddyfile.new
+	if ! errors=$(as_caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile 2>&1); then
+		rm -f /etc/caddy/Caddyfile.new
+		die "the Caddyfile does not validate: ${errors}"
+	fi
+	if cmp -s /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile; then
+		rm -f /etc/caddy/Caddyfile.new
+	else
+		mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
+		caddyfile_changed=1
+		say "installed /etc/caddy/Caddyfile (validated)"
+	fi
+
+	systemctl enable --quiet caddy.service ct-gateway.service
+	if [[ "$((caddy_changed + caddy_unit_changed))" -gt 0 ]]; then
+		systemctl restart caddy.service
+		say "restarted caddy"
+	elif [[ "${caddyfile_changed}" = 1 ]]; then
+		if systemctl reload caddy.service; then say "reloaded caddy"; else
+			systemctl restart caddy.service
+			say "restarted caddy (reload failed)"
+		fi
+	elif ! systemctl is-active --quiet caddy.service; then
+		systemctl start caddy.service
+		say "started caddy"
+	else
+		say "caddy is running with this Caddyfile"
+	fi
+}
+
+backup() { # backup REV: copy the database with SQLite's online backup, then check the copy
+	local rev=$1 file check
+	if [[ ! -f "${DB}" ]]; then
+		say "no database yet, so nothing to back up"
+		return 0
+	fi
+	file=${BACKUPS}/ct-$(utc)-before-${rev}.db
+	runuser -u ct -- sqlite3 "${DB}" ".timeout 10000" ".backup '${file}'"
+	chmod 0600 "${file}"
+	check=$(runuser -u ct -- sqlite3 "${file}" "PRAGMA integrity_check;")
+	[[ "${check}" = ok ]] || die "the backup ${file} fails its integrity check (${check}); nothing switched"
+	say "backed up the database to ${file} (integrity check ok)"
+	last_backup=${file}
+}
+
+switch() { # switch RELEASE: point /opt/ct at RELEASE in one rename
+	ln -sfn "$1" "${CURRENT}.new"
+	mv -T "${CURRENT}.new" "${CURRENT}"
+	say "switched ${CURRENT} to $1"
+}
+
+# The three switches. Killed between their two renames:
+forward_switch() { # forward_switch RELEASE LEAVING: /opt/ct stays on LEAVING, which PREVIOUS names
+	if [[ -n "$2" ]]; then write_state "${PREVIOUS}" "$2"; fi
+	switch "$1"
+}
+switch_back() { # switch_back RELEASE OLD_PREVIOUS: /opt/ct is back on RELEASE; PREVIOUS names it too
+	switch "$1"
+	if [[ -n "$2" ]]; then write_state "${PREVIOUS}" "$2"; else rm -f "${PREVIOUS}"; fi
+}
+rollback_switch() { # rollback_switch TARGET LEAVING: the rollback has happened; PREVIOUS names TARGET
+	switch "$1"
+	write_state "${PREVIOUS}" "$2"
+}
+
+restart_gateway() { # clears a failed state first, so a crash loop never blocks the restart
+	systemctl reset-failed ct-gateway.service 2>/dev/null || true
+	systemctl restart ct-gateway.service
+	say "restarted ct-gateway"
+}
+
+gateway_answers() { curl -fsS -o /dev/null --max-time 5 -H "Host: ${DOMAIN}" http://127.0.0.1:8080/api/boxes; }
+caddy_answers() { curl -fsS -o /dev/null --max-time 5 --resolve "${DOMAIN}:443:127.0.0.1" "https://${DOMAIN}/api/boxes"; }
+
+healthy() { # healthy RELEASE: ct-gateway runs RELEASE's binary and answers, directly and through Caddy
+	local rel=$1 pid exe later errors
+	if ! retry 30 systemctl is-active --quiet ct-gateway.service; then
+		say "ct-gateway is not active"
+		journalctl -u ct-gateway.service -n 20 --no-pager || true
+		return 1
+	fi
+	pid=$(systemctl show --property MainPID --value ct-gateway.service)
+	exe=$(readlink "/proc/${pid}/exe" || true)
+	if [[ "${exe}" != "${rel}/ct-gateway" ]]; then
+		say "ct-gateway runs ${exe:-nothing}, expected ${rel}/ct-gateway"
+		return 1
+	fi
+	sleep 3
+	later=$(systemctl show --property MainPID --value ct-gateway.service)
+	if [[ "${later}" != "${pid}" ]]; then
+		say "ct-gateway restarted on its own (pid ${pid}, then ${later})"
+		journalctl -u ct-gateway.service -n 20 --no-pager || true
+		return 1
+	fi
+	say "ct-gateway is active, pid ${pid}, running ${exe}"
+	if ! errors=$(systemd-analyze verify /etc/systemd/system/ct-gateway.service 2>&1); then
+		say "systemd-analyze verify ct-gateway.service: ${errors}"
+		return 1
+	fi
+	say "systemd-analyze verify ct-gateway.service: clean"
+	if ! retry 20 gateway_answers; then
+		say "the gateway does not answer /api/boxes on 127.0.0.1:8080"
+		return 1
+	fi
+	say "the gateway answers /api/boxes on 127.0.0.1:8080"
+	if ! retry 120 caddy_answers; then
+		say "Caddy does not answer https://${DOMAIN}/api/boxes on this host"
+		return 1
+	fi
+	say "Caddy answers https://${DOMAIN}/api/boxes on this host, with a certificate curl accepts"
+}
+
+prune() { # keep the newest releases (and the current and previous ones) and backups
+	local current previous r i
+	local -a all
+	current=$(readlink "${CURRENT}" || true)
+	previous=$(cat "${PREVIOUS}" 2>/dev/null || true)
+	shopt -s nullglob
+	all=("${RELEASES}"/2*) # named by UTC time, so the glob lists them oldest first
+	for ((i = 0; i < ${#all[@]} - KEEP_RELEASES; i++)); do
+		r=${all[i]}
+		if [[ "${r}" = "${current}" || "${r}" = "${previous}" ]]; then continue; fi
+		rm -rf "${r}"
+		say "removed the old release ${r}"
+	done
+	all=("${BACKUPS}"/ct-*.db)
+	shopt -u nullglob
+	for ((i = 0; i < ${#all[@]} - KEEP_BACKUPS; i++)); do
+		rm -f "${all[i]}"
+		say "removed the old backup ${all[i]}"
+	done
+}
+
+last_backup=
+release() {
+	local dir=$1 rev=$2 said name rel prev old_previous f now built goversion
+	[[ "${rev}" =~ ^[0-9a-f]{7}$ ]] || die "revision ${rev} is not a 7-character commit"
+	cd "${dir}"
+	sha256sum --check --quiet --strict SHA256SUMS || die "the uploaded files do not match SHA256SUMS; nothing switched"
+	for f in ct-gateway-linux-arm64 ${AGENTS} install.sh; do
+		grep -q "  ${f}\$" SHA256SUMS || die "SHA256SUMS does not list ${f}; nothing switched"
+	done
+	said=$(./ct-gateway-linux-arm64 version)
+	[[ "${said}" = "ct-gateway "*" (${rev})" ]] || die "the uploaded gateway says '${said}' where revision ${rev} was expected; nothing switched"
+	say "the upload matches SHA256SUMS; the gateway says: ${said}"
+	[[ -f BUILDINFO ]] || die "the upload has no BUILDINFO; nothing switched"
+	built=$(sed -n 's/^revision //p' BUILDINFO)
+	[[ "${built}" = "${rev}" ]] || die "BUILDINFO names revision ${built:-none} where ${rev} was expected; nothing switched"
+	goversion=$(grep '^go version ' BUILDINFO || true)
+	[[ -n "${goversion}" ]] || die "BUILDINFO has no go version line; nothing switched"
+	say "built with ${goversion}"
+
+	name=$(utc)-${rev}
+	rel=${RELEASES}/${name}
+	install -d -m 0755 -o root -g root "${rel}" "${rel}/dl"
+	install -m 0755 -o root -g root ct-gateway-linux-arm64 "${rel}/ct-gateway"
+	for f in ${AGENTS} install.sh SHA256SUMS; do install -m 0644 -o root -g root "${f}" "${rel}/dl/${f}"; done
+	now=$(date -u +%FT%TZ)
+	printf 'revision %s\ninstalled %s\n%s\n%s\n' "${rev}" "${now}" "${said}" "${goversion}" >"${rel}/RELEASE"
+	say "installed the release ${rel}"
+	cd /
+
+	prev=$(readlink "${CURRENT}" || true)
+	old_previous=$(cat "${PREVIOUS}" 2>/dev/null || true)
+	backup "${rev}"
+	forward_switch "${rel}" "${prev}"
+	restart_gateway
+	if healthy "${rel}"; then
+		prune
+		write_state "${dir}/release" "${rel}"
+		say "release ${name} is live; previous release: ${prev:-none}; database backup: ${last_backup:-none}"
+		return 0
+	fi
+	if [[ -z "${prev}" ]]; then die "the health check failed, and there is no previous release to go back to"; fi
+	say "the health check failed: switching back to ${prev}"
+	switch_back "${prev}" "${old_previous}"
+	restart_gateway
+	rm -rf "${rel}"
+	if healthy "${prev}"; then die "the health check failed; rolled back to ${prev} and removed ${rel}"; fi
+	die "the health check failed, and failed again after rolling back to ${prev}"
+}
+
+rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to the previous release
+	local expected=$1 current previous
+	current_is "${expected}"
+	current=${expected}
+	previous=$(cat "${PREVIOUS}" 2>/dev/null || true)
+	[[ -n "${previous}" && -x "${previous}/ct-gateway" ]] || die "there is no previous release to roll back to"
+	[[ "${previous}" != "${current}" ]] || die "the previous release is the current one, ${current}; nothing to roll back to"
+	backup rollback
+	rollback_switch "${previous}" "${current}"
+	restart_gateway
+	healthy "${previous}" || die "the previous release ${previous} is not healthy either"
+	say "rolled back to ${previous}; ${current} is now the previous release, so a second rollback returns to it"
+}
+
+status() {
+	local current previous gateway caddy gateway_state caddy_state holder j verdict first
+	local -a jobs
+	current=$(readlink "${CURRENT}" || true)
+	previous=$(cat "${PREVIOUS}" 2>/dev/null || true)
+	gateway=$("${CURRENT}/ct-gateway" version 2>/dev/null || true)
+	caddy=$(/usr/local/bin/caddy version 2>/dev/null || true)
+	printf 'current release:  %s\nprevious release: %s\ngateway:          %s\ncaddy:            %s\n' \
+		"${current:-none}" "${previous:-none}" "${gateway:-none}" "${caddy%% *}"
+	gateway_state=$(systemctl is-active ct-gateway.service || true)
+	caddy_state=$(systemctl is-active caddy.service || true)
+	printf 'services:         ct-gateway %s, caddy %s\n' "${gateway_state}" "${caddy_state}"
+	if lock_is_free; then
+		printf 'deploy lock:      free\n'
+	else
+		holder=$(cat "${OWNER}" 2>/dev/null || true)
+		printf 'deploy lock:      held by %s\n' "${holder:-unknown}"
+	fi
+	printf 'recent jobs:\n'
+	shopt -s nullglob
+	jobs=("${JOBS}"/2*)
+	shopt -u nullglob
+	first=$((${#jobs[@]} > 5 ? ${#jobs[@]} - 5 : 0))
+	for j in "${jobs[@]:first}"; do
+		if [[ -f "${j}/exit" ]]; then
+			verdict=$(cat "${j}/exit")
+			if [[ "${verdict}" = 0 ]]; then verdict=success; else verdict="failed (exit ${verdict})"; fi
+		elif systemctl is-active --quiet "ct-deploy-${j##*/}.service"; then
+			verdict=running
+		else
+			verdict="ended without a verdict"
+		fi
+		printf '  %s: %s (log %s/log)\n' "${j##*/}" "${verdict}" "${j}"
+	done
+	printf 'releases:\n'
+	find "${RELEASES}" -mindepth 1 -maxdepth 1 -type d -name '2*' | sort | sed 's/^/  /'
+	printf 'backups:\n'
+	find "${BACKUPS}" -mindepth 1 -maxdepth 1 -type f -name 'ct-*.db' | sort | sed 's/^/  /'
+	printf 'listening:\n'
+	ss -Htlnp | sed 's/^/  /'
+}
+
+main() {
+	local uid cmd
+	umask 022
+	cd /
+	uid=$(id -u)
+	[[ "${uid}" = 0 ]] || die "run as root (sudo)"
+	cmd=${1:-}
+	case ${cmd} in
+	start)
+		[[ $# -eq 3 ]] || die "usage: remote.sh start DIR REV"
+		start "$2" "$3"
+		;;
+	start-rollback)
+		[[ $# -eq 2 ]] || die "usage: remote.sh start-rollback EXPECTED"
+		start_rollback "$2"
+		;;
+	follow)
+		[[ $# -eq 2 ]] || die "usage: remote.sh follow ID"
+		follow "$2"
+		;;
+	job)
+		[[ $# -ge 3 ]] || die "usage: remote.sh job ID KIND [ARG]"
+		shift
+		job "$@"
+		;;
+	status)
+		[[ $# -eq 1 ]] || die "usage: remote.sh status"
+		status
+		;;
+	*) die "usage: remote.sh start DIR REV | start-rollback EXPECTED | follow ID | status" ;;
+	esac
+}
+
+# Run when executed; scripts/test/test_remote_switch.sh sources this file for its functions.
+if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then main "$@"; fi

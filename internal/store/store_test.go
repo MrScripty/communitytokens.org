@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"testing"
@@ -127,5 +128,144 @@ func TestLookupsCardsAndConnections(t *testing.T) {
 	cs, _ = s.ListConnections("sevslaptop")
 	if cs[1].DisconnectedAt == nil || !cs[1].DisconnectedAt.Equal(now.Add(3*time.Hour)) {
 		t.Fatalf("open row not closed: %+v", cs[1])
+	}
+}
+
+// TestOneBoxFigures: BoxTotal and BoxConnStats give one box what BoxTotals and ConnectionStats
+// give it among all boxes: served rows since the box was created, connected time with an open
+// connection counted to now, and the last disconnect.
+func TestOneBoxFigures(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Unix(1_800_000_000, 0).UTC()
+	for _, b := range []Box{{Name: "sevslaptop", CreatedAt: now}, {Name: "studio", CreatedAt: now}, {Name: "quiet", CreatedAt: now}} {
+		if err := s.InsertBox(b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, c := 7, 11
+	for i, u := range []Usage{
+		{Box: "sevslaptop", TS: now.Add(-time.Second), Status: 200, PromptTokens: &p}, // before the box was created
+		{Box: "sevslaptop", TS: now, Status: 200, PromptTokens: &p, CompletionTokens: &c},
+		{Box: "sevslaptop", TS: now.Add(time.Minute), Status: 200}, // no usage report
+		{Box: "sevslaptop", TS: now.Add(time.Minute), Status: 429},
+		{Box: "studio", TS: now.Add(time.Hour), Status: 204, CompletionTokens: &c},
+		{Box: "gone", TS: now, Status: 200, PromptTokens: &p},
+	} {
+		u.ID, u.KeyID, u.Model = "u"+string(rune('a'+i)), "k", "m"
+		if err := s.InsertUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := s.OpenConnection("sevslaptop", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseConnection(id, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OpenConnection("sevslaptop", now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OpenConnection("studio", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(3 * time.Hour)
+	all, err := s.BoxTotals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns, err := s.ConnectionStats(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sevslaptop", "studio", "quiet", "gone", "nobody"} {
+		tot, err := s.BoxTotal(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := all[name]
+		want.Box = name
+		if tot != want {
+			t.Errorf("%s: totals %+v, want %+v", name, tot, want)
+		}
+		cs, err := s.BoxConnStats(name, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := conns[name]
+		if cs.Online != w.Online || (cs.Disconnected == nil) != (w.Disconnected == nil) ||
+			(cs.Disconnected != nil && !cs.Disconnected.Equal(*w.Disconnected)) {
+			t.Errorf("%s: connections %+v, want %+v", name, cs, w)
+		}
+	}
+	if tot, _ := s.BoxTotal("sevslaptop"); tot.Requests != 2 || tot.PromptTokens != 7 || tot.CompletionTokens != 11 {
+		t.Errorf("sevslaptop %+v", tot)
+	}
+	if cs, _ := s.BoxConnStats("sevslaptop", at); cs.Online != 2*time.Hour || cs.Disconnected == nil {
+		t.Errorf("sevslaptop connections %+v", cs)
+	}
+}
+
+// TestDSNPragmas: busy_timeout and foreign_keys are in the DSN, so every pooled connection and a
+// second process on the same file (the admin CLI) get them, not only the first connection.
+func TestDSNPragmas(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ct.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	admin, err := Open(path) // the admin CLI is a second process on the same file
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	for _, st := range []*Store{s, admin} {
+		st.db.SetMaxOpenConns(3)
+		ctx := context.Background()
+		var conns []*sql.Conn
+		for i := 0; i < 3; i++ { // held at once, so the pool opens three connections
+			c, err := st.db.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conns = append(conns, c)
+		}
+		for i, c := range conns {
+			var busy, fk int
+			if err := c.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busy); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil {
+				t.Fatal(err)
+			}
+			if busy != 5000 || fk != 1 {
+				t.Errorf("connection %d: busy_timeout %d foreign_keys %d", i, busy, fk)
+			}
+			c.Close()
+		}
+	}
+}
+
+func TestSettings(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, err := s.Setting("keys_paused"); err != nil || v != "" {
+		t.Fatalf("unset setting %q %v", v, err)
+	}
+	for _, v := range []string{"1", "0"} {
+		if err := s.SetSetting("keys_paused", v); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Setting("keys_paused"); err != nil || got != v {
+			t.Fatalf("setting %q %v, want %q", got, err, v)
+		}
 	}
 }

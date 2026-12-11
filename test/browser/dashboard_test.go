@@ -1,0 +1,412 @@
+package browser
+
+// The dashboard against a stand-in API: any number of boxes, and answers held or slowed on
+// purpose, without running an agent per box. The pages are the embedded ones (web.Handler()).
+//
+//	cd test/browser && CT_BROWSER=1 go test -v -count=1 -run 'TestNetworkLabels|TestActivityFeed' ./...
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+
+	"github.com/past5/communitytokens.org/web"
+)
+
+// A box on the stand-in network: its name and its declared place ("" declares none).
+type standIn struct{ name, place string }
+
+// longest holds the longest box name allowed (32 characters) and the longest place (40), then
+// right-to-left places; typical holds names like the ones producers chose in rehearsal.
+var (
+	longest = []standIn{
+		{"strathcona-community-hub-tower-2", "Saint-Jean-sur-Richelieu"},
+		{"kitsilano-library-desk", "Llanfairpwllgwyngyll-gogerychwyrndrobwll"},
+		{"sevslaptop", "Vancouver"},
+		{"eastvan-studio-mini", "East Vancouver"},
+		{"northshore-den", "القاهرة"},
+		{"burnaby-lab-tower", "North Vancouver"},
+		{"richmond-garage", "Richmond"},
+		{"surrey-makerspace", "תל אביב"},
+	}
+	typical = []standIn{
+		{"sevslaptop", "Vancouver"},
+		{"eastvan-studio-mini", "East Vancouver"},
+		{"kitsilano-library-desk", "Kitsilano"},
+		{"strathcona-hub", "Strathcona"},
+		{"burnaby-lab-tower", "Burnaby"},
+		{"richmond-garage", "Richmond"},
+		{"northshore-den", "North Vancouver"},
+		{"surrey-makerspace", "Surrey"},
+	}
+)
+
+// fakeAPI answers the dashboard's API from what a test sets, and serves the pages from web.Handler().
+type fakeAPI struct {
+	port int
+
+	mu         sync.Mutex
+	boxes      []standIn
+	events     []map[string]any
+	boxesDelay time.Duration // how long /api/boxes takes to answer
+	activityAt []time.Time   // when each /api/activity request arrived
+}
+
+func startFakeAPI(t *testing.T) *fakeAPI {
+	t.Helper()
+	f := &fakeAPI{}
+	site := web.Handler()
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			site.ServeHTTP(w, r)
+			return
+		}
+		f.mu.Lock()
+		boxes, events, delay := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), f.boxesDelay
+		if r.URL.Path == "/api/activity" {
+			f.activityAt = append(f.activityAt, time.Now())
+		}
+		f.mu.Unlock()
+		var body any
+		switch r.URL.Path {
+		case "/api/boxes":
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+			body = f.cards(boxes)
+		case "/api/stats":
+			body = f.stats(boxes)
+		case "/api/activity":
+			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
+			list := []map[string]any{}
+			next := after
+			for _, e := range events {
+				if id := e["id"].(int); id > after {
+					list = append(list, e)
+					next = max(next, id)
+				}
+			}
+			body = map[string]any{"events": list, "next_after": next}
+		case "/api/ledger":
+			body = map[string]any{"rows": []any{}, "totals": map[string]any{"boxes": []any{}, "all": map[string]any{}}}
+		case "/api/site":
+			body = map[string]any{"donate_url": ""}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(body)
+	}))
+	f.port = srv.Listener.Addr().(*net.TCPAddr).Port
+	srv.Start()
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+	})
+	return f
+}
+
+// origin is the page's address: the .localhost domain, as the walk's gateway uses it.
+func (f *fakeAPI) origin() string { return "http://" + domain + ":" + strconv.Itoa(f.port) }
+
+// set puts boxes on the network, all online, and events in the activity journal.
+func (f *fakeAPI) set(boxes []standIn, events []map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.boxes, f.events = boxes, events
+}
+
+func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
+	out := []map[string]any{}
+	for i, b := range boxes {
+		out = append(out, map[string]any{
+			"name": b.name, "display_name": b.name, "status": "online", "location": b.place,
+			"address": f.origin(), "api_base": "http://" + b.name + "." + domain + ":" + strconv.Itoa(f.port) + "/v1",
+			"slots": 2, "in_flight": i % 3, "queue": i % 2, "hours_online": 1.5, "last_seen": time.Now().UTC().Format(time.RFC3339),
+			"usage":    map[string]any{"requests_served": 10 + i, "tokens_served": 123456 - 9000*i},
+			"hardware": map[string]any{"chip": "Apple M2", "memory_gb": 16, "gpu_cores": 10, "os": "macOS 15.7.4"},
+			"engine":   map[string]any{"name": "Ollama", "version": "0.40.21"},
+			"models":   []any{map[string]any{"name": "qwen2.5:0.5b", "parameters": "494.03M", "quantization": "Q4_K_M", "context_length": 32768}},
+		})
+	}
+	return out
+}
+
+func (f *fakeAPI) stats(boxes []standIn) map[string]any {
+	now := time.Now().UTC().Truncate(time.Minute)
+	thr := []any{}
+	for i := range 60 {
+		thr = append(thr, map[string]any{"minute": now.Add(time.Duration(i-59) * time.Minute).Format(time.RFC3339), "completion_tokens": 1000 + 97*i, "calls": 3})
+	}
+	return map[string]any{"boxes_online": len(boxes), "boxes_total": len(boxes), "memory_gb_shared": 16 * len(boxes),
+		"gpu_cores_shared": 10 * len(boxes), "models_shared": 1, "keys_today": 12, "calls_today": 345, "tokens_today": 123456,
+		"tokens_all": 9876543, "throughput": thr}
+}
+
+// callEvents is one served call per box, oldest first, ids from 1.
+func callEvents(boxes []standIn) []map[string]any {
+	var out []map[string]any
+	for i, b := range boxes {
+		out = append(out, map[string]any{"id": i + 1, "ts": time.Now().UTC().Add(time.Duration(i-len(boxes)) * time.Second).Format(time.RFC3339),
+			"kind": "call", "box": b.name, "location": b.place, "model": "qwen2.5:0.5b", "prompt_tokens": 21, "completion_tokens": 1100 + i,
+			"tokens_per_second": 47.7, "status": 200})
+	}
+	return out
+}
+
+// TestNetworkLabels puts 3, 5 and 8 online boxes on the network, with the longest names and places
+// a producer can declare and with typical ones, on the projector (1920x1080), a laptop (1512x860)
+// and two phones (390x844 and 412x915), where the audience may open the dashboard. No label,
+// computer, the gateway or its label may overlap another, every one stays inside the drawing, and
+// every declared place shows: on its label, or in the line under the drawing, or counted there as
+// on the cards below. The drawing keeps its height through a layout at an odd width, and on a
+// phone stays under 600 px high.
+func TestNetworkLabels(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	for _, vp := range []viewport{
+		{name: "network-1920x1080", width: 1920, height: 1080, scale: 1},
+		{name: "network-1512x860", width: 1512, height: 860, scale: 1},
+		{name: "network-390x844", width: 390, height: 844, scale: 2, mobile: true},
+		{name: "network-412x915", width: 412, height: 915, scale: 2.625, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.name = "dash" // screenshots network-<size>-dash-NN-<step>.png
+			for _, set := range []struct {
+				name  string
+				boxes []standIn
+			}{{"longest", longest}, {"typical", typical}} {
+				for _, n := range []int{3, 5, 8} {
+					boxes := set.boxes[:n]
+					f.set(boxes, callEvents(boxes))
+					p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+					p.wait(fmt.Sprintf("%d boxes on the network", n), `document.fonts.status === "loaded" &&
+						document.querySelectorAll('#net-svg .node[data-status="online"]').length === `+strconv.Itoa(n)+` &&
+						document.querySelector("#dash-status").textContent.startsWith("Live")`, 10*time.Second)
+					time.Sleep(300 * time.Millisecond) // the lists fit their windows on the next frame
+					checkSqueeze(t, p, n)
+					checkNetwork(t, p, boxes)
+					checkPage(t, p)
+					checkFits(t, p)
+					checkTextSizes(t, p)
+					if !vp.mobile { // a phone's screen shows the page's header
+						p.snap(fmt.Sprintf("%s-%d-screen", set.name, n), "")
+					}
+					p.snap(fmt.Sprintf("%s-%d-network", set.name, n), "#network-window")
+				}
+			}
+			p.finish(&site{port: f.port})
+		})
+	}
+}
+
+// checkSqueeze narrows the drawing's box to 65 px for one layout and widens it again, as a page
+// that is still settling can: the drawing must come back to the height it had. An SVG that took
+// its height from its own viewBox kept the narrow layout's proportions at full width (it stuck at
+// 1839 px high on a phone once).
+func checkSqueeze(t *testing.T, p *tab, n int) {
+	t.Helper()
+	got := run(p, "squeeze the drawing", chromedp.Evaluate[[]float64](`(async () => {
+		const net = document.getElementById("net");
+		const svg = document.getElementById("net-svg");
+		const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+		const before = svg.getBoundingClientRect().height;
+		net.style.width = "65px";
+		window.dispatchEvent(new Event("resize"));
+		await frames();
+		net.style.width = "";
+		for (let i = 0; i < 2; i++) {
+			window.dispatchEvent(new Event("resize"));
+			await frames();
+		}
+		return [before, svg.getBoundingClientRect().height];
+	})()`, chromedp.EvalAwaitPromise))
+	if len(got) != 2 || got[1] < got[0]-1 || got[1] > got[0]+1 {
+		t.Errorf("%dx%d, %d boxes: the drawing was %v px high, then after a layout 65 px wide %v px", p.vp.width, p.vp.height, n, got[0], got[1])
+	}
+}
+
+// checkNetwork checks the drawing's geometry and that every declared place shows somewhere.
+func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
+	t.Helper()
+	var r struct {
+		Height   float64 // the drawing's
+		Problems []string
+		Labels   map[string]string // box name -> the label's text
+		Line     string            // the line under the drawing
+		Isolated []string          // each place in that line, and whether it is isolated
+	}
+	got := eval[string](p, "the network's geometry", `JSON.stringify((() => {
+		const R = (el) => el.getBoundingClientRect();
+		const svg = document.querySelector("#net-svg");
+		const d = R(svg);
+		const items = [];
+		const gw = svg.querySelector(".gateway");
+		items.push({ what: "the gateway", r: R(gw.querySelector("image")) });
+		items.push({ what: "the Gateway label", r: R(gw.querySelector("text")) });
+		for (const t of svg.querySelectorAll(":scope > text")) {
+			if (t.textContent) items.push({ what: "the note " + JSON.stringify(t.textContent), r: R(t) });
+		}
+		const labels = {};
+		for (const g of svg.querySelectorAll(".node")) {
+			items.push({ what: g.dataset.box + "'s computer", r: R(g.querySelector(".pc")) });
+			const t = g.querySelector("text");
+			labels[g.dataset.box] = t.textContent;
+			if (t.textContent) items.push({ what: g.dataset.box + "'s label " + JSON.stringify(t.textContent), r: R(t) });
+		}
+		const problems = [];
+		for (const it of items) {
+			const r = it.r;
+			if (r.left < d.left - 0.5 || r.right > d.right + 0.5 || r.top < d.top - 0.5 || r.bottom > d.bottom + 0.5)
+				problems.push(it.what + " is outside the drawing");
+		}
+		for (let i = 0; i < items.length; i++) {
+			for (let j = i + 1; j < items.length; j++) {
+				const a = items[i].r, b = items[j].r;
+				if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5)
+					problems.push(items[i].what + " overlaps " + items[j].what);
+			}
+		}
+		const line = document.querySelector("#net-places");
+		return { height: d.height, problems: problems, labels: labels, line: line ? line.textContent : "no line under the drawing",
+			isolated: line ? [...line.querySelectorAll("bdi")].map((b) => b.textContent + "|" + getComputedStyle(b).unicodeBidi) : [] };
+	})())`)
+	if err := json.Unmarshal([]byte(got), &r); err != nil {
+		t.Fatal(err)
+	}
+	size := eval[string](p, "size", `innerWidth + "x" + innerHeight`)
+	for _, pr := range r.Problems {
+		t.Errorf("%s, %d boxes: %s", size, len(boxes), pr)
+	}
+	if p.vp.mobile && (r.Height < 160 || r.Height >= 600) {
+		t.Errorf("%s, %d boxes: the drawing is %.0f px high on a phone, want 160 to 600", size, len(boxes), r.Height)
+	}
+	more := 0
+	if m := regexp.MustCompile(`; (\d+) more on the cards\.$`).FindStringSubmatch(r.Line); m != nil {
+		more, _ = strconv.Atoi(m[1])
+	}
+	missing := 0
+	for _, b := range boxes {
+		label, ok := r.Labels[b.name]
+		switch {
+		case !ok:
+			t.Errorf("%s: %s is not on the network", size, b.name)
+		case label == "":
+			t.Errorf("%s, %d boxes: %s has no label", size, len(boxes), b.name)
+		case !strings.HasPrefix(label, b.name) && !(strings.HasSuffix(label, "…") && strings.HasPrefix(b.name, strings.TrimSuffix(label, "…"))):
+			t.Errorf("%s: %s's label reads %q", size, b.name, label)
+		}
+		if b.place == "" || netLabel(b.name, b.place).MatchString(label) {
+			continue
+		}
+		if label != b.name && !strings.HasSuffix(label, "…") {
+			t.Errorf("%s: %s's label %q holds part of its place", size, b.name, label)
+		}
+		if !strings.Contains(r.Line, b.name+" · "+b.place) {
+			missing++
+		}
+	}
+	if r.Line == "Declared places are on the cards." {
+		more = missing
+	}
+	if missing != more {
+		t.Errorf("%s, %d boxes: places on neither a label nor the line under the drawing: %d; the line counts %d more: %q",
+			size, len(boxes), missing, more, r.Line)
+	}
+	for _, iso := range r.Isolated {
+		if !strings.HasSuffix(iso, "|isolate") {
+			t.Errorf("%s: a place under the drawing is not isolated: %q", size, iso)
+		}
+	}
+	// How long the page takes to lay the drawing out again, as on a resize.
+	took := run(p, "layout time", chromedp.Evaluate[float64](`new Promise((done) => {
+		let t0 = 0;
+		requestAnimationFrame(() => { t0 = performance.now(); });
+		window.dispatchEvent(new Event("resize"));
+		requestAnimationFrame(() => done(performance.now() - t0));
+	})`, chromedp.EvalAwaitPromise))
+	t.Logf("%s, %d boxes (drawing %.0f px high, laid out in %.0f ms): labels %q; under the drawing %q", size, len(boxes), r.Height, took, r.Labels, r.Line)
+}
+
+// TestActivityFeed checks the activity poll on its own. Recent Activity keeps the newest events
+// it has a line for, whatever else the journal sends. And a box that comes online while /api/boxes
+// is slow gets its console line at the activity poll's own pace; the hardware joins the line when
+// the box's card arrives.
+func TestActivityFeed(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	at := func(sec int) string {
+		return time.Now().UTC().Add(time.Duration(sec) * time.Second).Format(time.RFC3339)
+	}
+	events := []map[string]any{
+		{"id": 1, "ts": at(-60), "kind": "box_online", "box": "sevslaptop", "location": "Vancouver"},
+		{"id": 2, "ts": at(-50), "kind": "call", "box": "sevslaptop", "location": "Vancouver", "model": "qwen2.5:0.5b",
+			"prompt_tokens": 21, "completion_tokens": 11, "tokens_per_second": 17.7, "status": 200},
+	}
+	// Newer events Recent Activity has no line for: key counts, which this gateway still sends,
+	// and a kind a later gateway might add.
+	for id := 3; id <= 8; id++ {
+		events = append(events, map[string]any{"id": id, "ts": at(-40 + id), "kind": "key_issued"})
+	}
+	events = append(events, map[string]any{"id": 9, "ts": at(-30), "kind": "box_renamed", "box": "sevslaptop"})
+	f.set(typical[:2], events)
+
+	p := newTab(t, viewport{name: "activity-1920x1080", width: 1920, height: 1080, scale: 1})
+	p.name = "dash"
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("Live", `document.querySelector("#dash-status").textContent.startsWith("Live") &&
+		[...document.querySelectorAll("#console-lines .line")].length === 2`, 10*time.Second)
+	recent := eval[[]string](p, "recent activity", `[...document.querySelectorAll("#activity li")].map((li) => li.textContent)`)
+	if len(recent) != 2 || !strings.HasSuffix(recent[0], "sevslaptop served 32 tokens") || !strings.HasSuffix(recent[1], "sevslaptop · Vancouver came online") {
+		t.Errorf("Recent Activity reads %q, want the call and the box coming online", recent)
+	}
+	p.snap("recent-activity", "#activity-window")
+
+	// A new box comes online while every /api/boxes answer takes 4.5 s.
+	f.mu.Lock()
+	f.boxesDelay = 4500 * time.Millisecond
+	f.boxes = append(f.boxes, standIn{"burnaby-lab-tower", "Burnaby"})
+	f.events = append(f.events, map[string]any{"id": 10, "ts": at(0), "kind": "box_online", "box": "burnaby-lab-tower", "location": "Burnaby"})
+	published := time.Now()
+	f.mu.Unlock()
+	line := `[...document.querySelectorAll("#console-lines .line")].map((l) => l.textContent).find((l) => l.includes("burnaby-lab-tower · Burnaby connected")) || ""`
+	p.wait("the console line while the cards are slow", line, 4*time.Second)
+	t.Logf("console line %.1f s after the box came online, with /api/boxes answering in 4.5 s", time.Since(published).Seconds())
+	p.wait("the hardware on the line", `(`+line+`).endsWith("burnaby-lab-tower · Burnaby connected (Apple M2, 16 GB)")`, 9*time.Second)
+	t.Logf("hardware on the line %.1f s after the box came online", time.Since(published).Seconds())
+	f.mu.Lock()
+	var gap time.Duration
+	for i := 1; i < len(f.activityAt); i++ {
+		if f.activityAt[i].After(published) {
+			gap = max(gap, f.activityAt[i].Sub(f.activityAt[i-1]))
+		}
+	}
+	f.boxesDelay = 0
+	f.mu.Unlock()
+	t.Logf("longest pause between activity polls while /api/boxes was slow: %.1f s", gap.Seconds())
+	if gap > 3500*time.Millisecond { // the 2 s pause, the answer and slack
+		t.Errorf("the activity poll paused %.1f s while /api/boxes was slow; it waited for the cards", gap.Seconds())
+	}
+	p.snap("console-hardware", "#console-window")
+	p.finish(&site{port: f.port})
+}

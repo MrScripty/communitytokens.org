@@ -219,6 +219,7 @@ func (h *Hub) send(ac *agentConn, f proto.Frame) error {
 // agentConn is one agent's websocket.
 type agentConn struct {
 	box         string
+	tokenHash   string // the box token it authenticated with
 	ws          *websocket.Conn
 	codec       *proto.Codec
 	done        chan struct{} // closed when the connection has ended
@@ -317,7 +318,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(agentReadLimit)
-	ac := &agentConn{box: box.Name, ws: ws, codec: proto.NewCodec(ws), done: make(chan struct{}),
+	ac := &agentConn{box: box.Name, tokenHash: box.TokenHash, ws: ws, codec: proto.NewCodec(ws), done: make(chan struct{}),
 		streams: map[uint64]*Stream{}}
 	h.mu.Lock()
 	if h.closed { // Close ran between the check above and here
@@ -410,7 +411,8 @@ func (h *Hub) read(ctx context.Context, ac *agentConn) {
 }
 
 // heartbeat pings the agent every PingEvery and closes the connection once nothing has arrived
-// for OfflineAfter, or when the box has been disabled.
+// for OfflineAfter, or when the box has been disabled, released (admin release-name, from another
+// process) or given a new token by re-enrollment.
 func (h *Hub) heartbeat(ac *agentConn) {
 	lastPing := h.now()
 	for {
@@ -433,8 +435,8 @@ func (h *Hub) heartbeat(ac *agentConn) {
 			continue
 		}
 		lastPing = now
-		if b, err := h.st.GetBox(ac.box); err == nil && b.Disabled {
-			log.Printf("box %s: disabled, closing", ac.box)
+		if b, err := h.st.GetBox(ac.box); errors.Is(err, sql.ErrNoRows) || err == nil && (b.Disabled || b.TokenHash != ac.tokenHash) {
+			log.Printf("box %s: disabled, released or re-enrolled, closing", ac.box)
 			ac.ws.CloseNow()
 			return
 		}

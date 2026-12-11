@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -105,6 +106,23 @@ func TestShapeRequest(t *testing.T) {
 			t.Fatal("no error")
 		}
 	})
+	t.Run("model named once", func(t *testing.T) {
+		// The decoded map keeps "model" and drops or ignores the rest, so without this check a
+		// second spelling reaches the agent, and a duplicate collapses to whichever came last.
+		for _, body := range []string{
+			`{"model":"m1","Model":"llama3:70b"}`,
+			`{"MODEL":"llama3:70b","model":"m1"}`,
+			`{"Model":"m1"}`,
+			`{"model":"llama3:70b","model":"m1"}`,
+			`{"model":"m1","model":"m1"}`,
+			"{\"mod\\u0065l\":\"llama3:70b\",\"model\":\"m1\"}",
+		} {
+			_, _, err := ShapeRequest([]byte(body), shared)
+			if err == nil || err.Error() != `request must name the model once, as "model"` {
+				t.Errorf("%s: %v", body, err)
+			}
+		}
+	})
 	t.Run("over 1 MB", func(t *testing.T) {
 		big := `{"model":"m1","messages":[{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}]}`
 		if _, _, err := ShapeRequest([]byte(big), shared); !errors.Is(err, ErrTooLarge) {
@@ -128,6 +146,34 @@ func TestShapeRequest(t *testing.T) {
 	t.Run("caller think kept", func(t *testing.T) {
 		if m := shape(t, `{"model":"qwen4:35b-a3b","think":true}`); m["think"] != true {
 			t.Fatalf("%v", m)
+		}
+	})
+	t.Run("keys the gateway sets spelled exactly", func(t *testing.T) {
+		// Ollama decodes keys as Go does: without regard to case, with Unicode folding (the Kelvin
+		// sign folds to k, the long s to s), the last one winning. The re-encoded map sorts a
+		// non-ASCII variant after the key the gateway set, so Ollama read the variant (probed on
+		// 0.40.21: max_tokens 3 followed by a Kelvin-sign variant of 40 generated 40 tokens).
+		for body, want := range map[string]string{
+			`{"model":"m1","MAX_TOKENS":100000}`:                             `key "MAX_TOKENS" must be spelled "max_tokens"`,
+			"{\"model\":\"m1\",\"max_to\\u212aens\":100000}":                 "key \"max_to\u212aens\" must be spelled \"max_tokens\"",
+			"{\"model\":\"m1\",\"max_tokens\":3,\"max_to\u212aens\":100000}": "key \"max_to\u212aens\" must be spelled \"max_tokens\"",
+			"{\"model\":\"m1\",\"max_completion_to\u212aens\":100000}":       "key \"max_completion_to\u212aens\" must be spelled \"max_completion_tokens\"",
+			"{\"model\":\"m1\",\"stream\":true,\"\u017ftream_options\":{}}":  "key \"\u017ftream_options\" must be spelled \"stream_options\"",
+			`{"model":"m1","STREAM":true}`:                                   `key "STREAM" must be spelled "stream"`,
+			`{"model":"m1","N":5}`:                                           `key "N" must be spelled "n"`,
+			`{"model":"qwen4:35b-a3b","Think":true}`:                         `key "Think" must be spelled "think"`,
+			`{"model":"qwen4:35b-a3b","Reasoning_Effort":"none"}`:            `key "Reasoning_Effort" must be spelled "reasoning_effort"`,
+			`{"model":"m1","Num_Predict":5000}`:                              `key "Num_Predict" must be spelled "num_predict"`,
+			`{"model":"m1","OPTIONS":{"num_predict":5000}}`:                  `key "OPTIONS" must be spelled "options"`,
+		} {
+			if _, _, err := ShapeRequest([]byte(body), shared); err == nil || err.Error() != want {
+				t.Errorf("%s: %v, want %s", body, err, want)
+			}
+		}
+		// include_usage is forced on, so its variants inside stream_options are dropped.
+		m := shape(t, "{\"model\":\"m1\",\"stream\":true,\"stream_options\":{\"include_u\u017fage\":false,\"INCLUDE_USAGE\":false,\"x\":1}}")
+		if so, _ := m["stream_options"].(map[string]any); len(so) != 2 || so["include_usage"] != true || so["x"] != 1.0 {
+			t.Fatalf("%v", m["stream_options"])
 		}
 	})
 }
@@ -288,6 +334,50 @@ func TestKeyLimits(t *testing.T) {
 	expectError(t, e.post(box, "", body), 401, "invalid key")
 }
 
+// TestModelKeyBeforeQueue: the gateway refuses a body that names its model in a second spelling or
+// twice before the request takes a slot or a place in the queue, so with both slots busy it still
+// answers at once, and the agent never sees it.
+func TestModelKeyBeforeQueue(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-model-key"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1, proto.Model{Name: "m2"})
+	busy := []<-chan result{e.postAsync(box, "ctk_one", chatBody("m1", "a", true)), e.postAsync(box, "ctk_one", chatBody("m1", "b", true))}
+	held := []uint64{a.nextReq().ID, a.nextReq().ID} // both slots taken, unanswered
+
+	for _, body := range []string{
+		`{"model":"m1","Model":"m2","messages":[]}`,
+		`{"MODEL":"m2","model":"m1"}`,
+		`{"Model":"m1"}`,
+		`{"model":"m2","model":"m1"}`,
+	} {
+		ch := e.postAsync(box, "ctk_one", body)
+		select {
+		case r := <-ch:
+			expectError(t, r, 400, `request must name the model once, as "model"`)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s waited for a slot", body)
+		}
+	}
+	if q := e.hub.Queue(box); q != 0 {
+		t.Fatalf("queue %d", q)
+	}
+	select {
+	case f := <-a.reqs:
+		t.Fatalf("the agent got %s", f.Body)
+	case <-time.After(50 * time.Millisecond):
+	}
+	for _, id := range held {
+		a.answer(id, "done")
+	}
+	for i, ch := range busy {
+		if r := recv(t, ch); r.status != 200 {
+			t.Fatalf("held request %d: %d %s", i, r.status, r.body)
+		}
+	}
+}
+
 func TestProxyErrors(t *testing.T) {
 	e := newEnv(t, nil)
 	e.addBox("test-errs", "tok")
@@ -371,13 +461,13 @@ func (e *env) getResp(box, path, key string) (result, http.Header) {
 	return result{status: resp.StatusCode, body: string(b), err: err}, resp.Header
 }
 
-// TestModelsRelayed also pins which content types the agent may choose: only JSON and SSE are
+// TestRelayedContentTypes pins which content types the agent may choose: only JSON and SSE are
 // served on a box name, so an agent cannot serve a page from the Foundation's domain.
-func TestModelsRelayed(t *testing.T) {
+func TestRelayedContentTypes(t *testing.T) {
 	e := newEnv(t, nil)
-	e.addBox("test-models", "tok")
+	e.addBox("test-types", "tok")
 	e.addKey("k1", "ctk_one", "", false)
-	a := e.connect("test-models", "tok", true, m1)
+	a := e.connect("test-types", "tok", true, m1)
 	for _, tc := range []struct{ sent, served string }{
 		{"application/json", "application/json"},
 		{"Application/JSON; charset=utf-8", "Application/JSON; charset=utf-8"},
@@ -390,18 +480,24 @@ func TestModelsRelayed(t *testing.T) {
 		}
 		ch := make(chan out, 1)
 		go func() {
-			r, h := e.getResp("test-models", "/v1/models", "ctk_one")
-			ch <- out{r, h}
+			resp, err := http.DefaultClient.Do(e.newRequest(context.Background(), "test-types", "ctk_one", chatBody("m1", "q", false)))
+			if err != nil {
+				ch <- out{r: result{err: err}}
+				return
+			}
+			defer resp.Body.Close()
+			b, err := io.ReadAll(resp.Body)
+			ch <- out{result{status: resp.StatusCode, body: string(b), err: err}, resp.Header}
 		}()
 		f := a.nextReq()
-		if f.Method != "GET" || f.Path != "/v1/models" || len(f.Body) != 0 {
+		if f.Method != "POST" || f.Path != "/v1/chat/completions" {
 			t.Fatalf("relayed %+v", f)
 		}
 		head := proto.Frame{T: "head", ID: f.ID, Status: 200}
 		if tc.sent != "" {
 			head.Header = map[string]string{"Content-Type": tc.sent}
 		}
-		page := `<html><body>{"data":[{"id":"m1"}]}</body></html>`
+		page := `<html><body>{"choices":[]}</body></html>`
 		a.send(head, proto.Frame{T: "body", ID: f.ID, Body: []byte(page)}, proto.Frame{T: "end", ID: f.ID})
 		var o out
 		select {
@@ -419,7 +515,52 @@ func TestModelsRelayed(t *testing.T) {
 			t.Errorf("sent %q: no nosniff", tc.sent)
 		}
 	}
-	if rows, _ := e.st.ListUsage("test-models"); len(rows) != 0 {
-		t.Fatalf("model lists wrote ledger rows: %+v", rows)
+}
+
+// TestModelsFromCard: the gateway answers GET /v1/models from the box's latest card, listing the
+// shared models in OpenAI's shape. It needs a valid key, sends nothing to the agent, takes no slot
+// and writes no ledger row (ruling 6).
+func TestModelsFromCard(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-list"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, proto.Model{Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}, m1)
+
+	// Both slots busy with chats the agent has not answered.
+	var pending []<-chan result
+	var ids []uint64
+	for i := 0; i < 2; i++ {
+		pending = append(pending, e.postAsync(box, "ctk_one", chatBody("m1", "q", true)))
+		ids = append(ids, a.nextReq().ID)
+	}
+	r, h := e.getResp(box, "/v1/models", "ctk_one")
+	want := `{"object":"list","data":[{"id":"qwen4:35b-a3b","object":"model","owned_by":"test-list"},` +
+		`{"id":"m1","object":"model","owned_by":"test-list"}]}`
+	if r.status != 200 || strings.TrimSpace(r.body) != want {
+		t.Fatalf("models %d %s", r.status, r.body)
+	}
+	if h.Get("Content-Type") != "application/json" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers %v", h)
+	}
+	select {
+	case f := <-a.reqs:
+		t.Fatalf("model list relayed to the agent: %+v", f)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if n := e.hub.running(box); n != 2 {
+		t.Fatalf("running %d", n)
+	}
+	expectError(t, e.get(box, "/v1/models", "ctk_wrong"), 401, "invalid key")
+	for i, id := range ids {
+		a.answer(id, "ok")
+		if r := recv(t, pending[i]); r.status != 200 {
+			t.Fatalf("chat %d: %d", i, r.status)
+		}
+	}
+	waitFor(t, "ledger rows", func() bool { rows, _ := e.st.ListUsage(box); return len(rows) == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if rows, _ := e.st.ListUsage(box); len(rows) != 2 {
+		t.Fatalf("model list wrote a ledger row: %+v", rows)
 	}
 }

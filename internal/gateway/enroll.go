@@ -1,0 +1,554 @@
+package gateway
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+// Enrollment ties a producer's agent to a box in five steps:
+//
+//  1. start (browser, with an invite): a single-use code for the install command, and a browser
+//     secret only the page that started enrollment holds. State waiting, for 10 minutes.
+//  2. redeem (agent, with the code and its machine's card): a redeem secret and a six-character
+//     confirmation code, both only for the agent; the agent prints the code. State redeemed.
+//  3. status (browser secret): the page shows the machine that redeemed the code.
+//  4. confirm (browser secret and the confirmation code, typed by the producer): the box and its
+//     owner key exist, the owner key is shown once, and the invite is used. State confirmed; the
+//     agent has 10 more minutes to collect its token. The fifth wrong confirmation code expires
+//     the enrollment.
+//  5. token (redeem secret): 202 until confirmed, then the box token, once, and only while the
+//     box still stands on this enrollment's Confirm.
+//
+// Status and token are polls, so they carry the code in the X-Enroll-Code header, never the URL.
+//
+// A waiting or redeemed enrollment past its time is expired. A code read off a projector is of no
+// use without the browser secret. A stranger who redeems it first, even with a copy of the
+// producer's card, gets the confirmation code; the producer's own agent then gets 409 and prints
+// none, so the producer has no code to type and the stranger's agent never goes live.
+//
+// A taken name is enrolled again only by whoever holds the box: its owner key, presented by the
+// browser at start, or its current box token, presented by the agent at redeem. The enrollment
+// records the owner key id of the box it proved, so Confirm accepts it only for that same box. The
+// card proves nothing: every value in it is reported by the agent and most are public.
+
+var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true}
+
+// Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
+// as XXX-XXX and typed on the page.
+const (
+	confirmAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // no I, L, O, U
+	confirmLen      = 6
+	maxConfirmTries = 5 // the fifth wrong code expires the enrollment
+)
+
+// newConfirmCode is confirmLen characters from crypto/rand. 256 is a multiple of 32, so taking
+// five bits of each byte keeps every character equally likely.
+func newConfirmCode() string {
+	b := make([]byte, confirmLen)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand does not fail on supported systems
+	}
+	for i := range b {
+		b[i] = confirmAlphabet[b[i]&31]
+	}
+	return string(b)
+}
+
+// normConfirm reads a typed confirmation code as Crockford base32 does: case, hyphens and spaces
+// ignored, O read as 0, I and L as 1.
+func normConfirm(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		switch {
+		case r == '-' || unicode.IsSpace(r):
+		case r == 'O':
+			b.WriteByte('0')
+		case r == 'I' || r == 'L':
+			b.WriteByte('1')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// boxNameRule returns the rule a proposed box name breaks, or "" when it is allowed.
+func boxNameRule(name string) string {
+	switch {
+	case len(name) < 3 || len(name) > 32:
+		return "box name must be 3 to 32 characters"
+	case !boxNameRE.MatchString(name):
+		return "box name must use only lowercase letters, digits and hyphens, and start and end with a letter or digit"
+	case reservedNames[name]:
+		return "box name is reserved"
+	}
+	return ""
+}
+
+// machineID describes the computer behind a card, for information only: SHA-256 of its chip,
+// memory and OS family, so a rename or an OS update keeps it. Possession decides re-enrollment.
+func machineID(c proto.Card) string {
+	b, _ := json.Marshal([]any{c.Hardware.Chip, c.Hardware.MemoryGB, osFamily(c.Hardware.OS)})
+	return hashSecret(string(b))
+}
+
+// osFamily is "macOS" or "Linux" (the agent reports "macOS 26.1", or Linux's PRETTY_NAME).
+func osFamily(os string) string {
+	switch {
+	case os == "":
+		return ""
+	case strings.HasPrefix(os, "macOS"):
+		return "macOS"
+	}
+	return "Linux"
+}
+
+// takenMessage answers an enrollment of a taken name that proved no possession.
+func takenMessage(box string) string {
+	return "box name is taken: enroll it again with its owner key, or from the agent that holds its box token; " +
+		"to free the name, the operator runs ct-gateway admin release-name " + box
+}
+
+// ownerKeyProves reports whether key is b's owner key and enabled. It looks the key up by its hash.
+func (g *Gateway) ownerKeyProves(b store.Box, key string) (bool, error) {
+	if key == "" || b.OwnerKeyID == "" {
+		return false, nil
+	}
+	k, err := g.st.KeyByHash(hashSecret(key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !k.Disabled && k.ID == b.OwnerKeyID, nil
+}
+
+// cardRule returns what a redeemed card lacks, or "".
+func cardRule(c *proto.Card) string {
+	switch {
+	case c == nil:
+		return "card is required"
+	case strings.TrimSpace(c.Hostname) == "":
+		return "card needs the computer's hostname"
+	case len(c.Models) == 0:
+		return "card must list at least one shared model"
+	}
+	return ""
+}
+
+// A box's location is declared by its producer at start, for the dashboard's network panel.
+const (
+	maxLocation  = 40
+	maxMarks     = 4 // marks in a row after a letter: Indic, Hebrew and Vietnamese need 2 or 3
+	locationRule = "location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods"
+)
+
+// blankLetters are the Hangul fillers: letters (category Lo) that draw nothing.
+var blankLetters = map[rune]bool{'\u115f': true, '\u1160': true, '\u3164': true, '\uffa0': true}
+
+// cleanLocation trims a declared location and checks it: at most maxLocation characters, each a
+// letter in any script but the Hangul fillers, a space, a hyphen, an apostrophe (' or ’) or a
+// period, with up to maxMarks marks after a letter (the vowel signs and viramas of Indic scripts,
+// Hebrew points, a decomposed accent), and at least one letter. More marks would stack over the
+// text around them in the network panel's drawing. "" declares none.
+func cleanLocation(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > maxLocation {
+		return "", false
+	}
+	letters, marks, inLetter := 0, 0, false
+	for _, r := range s {
+		switch {
+		case blankLetters[r]:
+			return "", false
+		case unicode.IsLetter(r):
+			letters++
+			marks, inLetter = 0, true
+		case unicode.Is(unicode.M, r):
+			marks++
+			if !inLetter || marks > maxMarks {
+				return "", false
+			}
+		case strings.ContainsRune(" -'’.", r):
+			inLetter = false
+		default:
+			return "", false
+		}
+	}
+	return s, s == "" || letters > 0
+}
+
+// locationOf reads the location field of a start request: nil when the field is absent, and
+// false when it is present and is not a string (null included) or breaks the rule.
+func locationOf(raw json.RawMessage) (*string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	var s string
+	if string(raw) == "null" || json.Unmarshal(raw, &s) != nil {
+		return nil, false
+	}
+	l, ok := cleanLocation(s)
+	return &l, ok
+}
+
+// normInvite forgives an invite typed by hand: spaces around it and capitals.
+func normInvite(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Invite      string `json:"invite"`
+		Box         string `json:"box"`
+		DisplayName string `json:"display_name"`
+		OwnerKey    string `json:"owner_key"` // proves possession of a taken name; optional
+		// Location is where the box is, as the producer declares it; optional. Confirm stores it on
+		// the box; absent keeps a re-enrolled box's own, "" clears it. Read raw, so a value that
+		// is not a string gets the location rule rather than the decoder's message.
+		Location json.RawMessage `json:"location"`
+	}
+	if !decodeJSON(w, r, maxJSONBody, &req) {
+		return
+	}
+	invite := normInvite(req.Invite)
+	in, err := g.st.GetInvite(hashSecret(invite))
+	switch {
+	case invite == "" || errors.Is(err, sql.ErrNoRows):
+		writeError(w, http.StatusForbidden, "invalid invite")
+		return
+	case err != nil:
+		internalError(w, "enroll start", err)
+		return
+	case in.UsedAt != nil:
+		writeError(w, http.StatusForbidden, "invite already used")
+		return
+	}
+	box := strings.TrimSpace(req.Box)
+	if rule := boxNameRule(box); rule != "" {
+		writeError(w, http.StatusBadRequest, rule)
+		return
+	}
+	location, ok := locationOf(req.Location)
+	if !ok {
+		writeError(w, http.StatusBadRequest, locationRule)
+		return
+	}
+	b, err := g.st.GetBox(box)
+	taken := err == nil // the page can say so now; the agent may still prove possession at redeem
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		internalError(w, "enroll start", err)
+		return
+	}
+	var proof string
+	if taken && req.OwnerKey != "" {
+		ok, err := g.ownerKeyProves(b, req.OwnerKey)
+		if err != nil {
+			internalError(w, "enroll start", err)
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusConflict, takenMessage(box))
+			return
+		}
+		proof = b.OwnerKeyID
+	}
+	display := clip(req.DisplayName) // empty: Confirm keeps the box's own, or uses the name
+	code, browser := newSecret(""), newSecret(prefixSecret)
+	expires := time.Unix(g.now().Add(enrollTTL).Unix(), 0).UTC() // stored to the second
+	e := store.Enrollment{Code: hashSecret(code), Box: box, DisplayName: display, BrowserSecretHash: hashSecret(browser),
+		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof, Location: location}
+	if err := g.st.InsertEnrollment(e); err != nil {
+		internalError(w, "enroll start", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": code, "browser_secret": browser, "expires_at": expires,
+		"command": "curl -fsSL " + g.baseURL() + "/install.sh | sh -s -- " + code, "box": box, "taken": taken,
+		"proved": proof != ""})
+}
+
+// enrollment loads code's enrollment and marks it expired once its time has passed. When there is
+// none it writes the error and returns false.
+func (g *Gateway) enrollment(w http.ResponseWriter, code string) (store.Enrollment, bool) {
+	e, err := g.st.GetEnrollment(hashSecret(code))
+	if code == "" || errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "unknown enrollment code")
+		return e, false
+	}
+	if err != nil {
+		internalError(w, "enrollment", err)
+		return e, false
+	}
+	now := g.now()
+	if (e.State == "waiting" || e.State == "redeemed") && now.Unix() >= e.ExpiresAt.Unix() {
+		if err := g.st.ExpireEnrollment(e.Code, now); err != nil {
+			internalError(w, "enrollment", err)
+			return e, false
+		}
+		e.State = "expired"
+	}
+	return e, true
+}
+
+func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code     string      `json:"code"`
+		Card     *proto.Card `json:"card"`
+		BoxToken string      `json:"box_token"` // the agent's current token for this box; proves possession
+	}
+	if !decodeJSON(w, r, maxRedeemBody, &req) {
+		return
+	}
+	e, ok := g.enrollment(w, req.Code)
+	if !ok {
+		return
+	}
+	switch e.State {
+	case "waiting":
+	case "expired":
+		writeError(w, http.StatusGone, "enrollment code expired")
+		return
+	default:
+		writeError(w, http.StatusConflict, "enrollment code already used")
+		return
+	}
+	if rule := cardRule(req.Card); rule != "" {
+		writeError(w, http.StatusBadRequest, rule)
+		return
+	}
+	// A taken name needs proof of possession: from start (the owner key) or here (the box token).
+	// A redeem without it leaves the enrollment waiting, so it cannot spend the producer's code.
+	proof := e.Proof
+	b, err := g.st.GetBox(e.Box)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		internalError(w, "enroll redeem", err)
+		return
+	case proof != "" && proof == b.OwnerKeyID:
+	case b.OwnerKeyID != "" && secretOK(req.BoxToken, b.TokenHash):
+		proof = b.OwnerKeyID
+	default:
+		writeError(w, http.StatusConflict, takenMessage(e.Box))
+		return
+	}
+	card, err := json.Marshal(req.Card)
+	if err != nil {
+		internalError(w, "enroll redeem", err)
+		return
+	}
+	redeem, confirm := newSecret(prefixSecret), newConfirmCode()
+	err = g.st.RedeemEnrollment(e.Code, hashSecret(redeem), hashSecret(confirm), string(card), proof, g.now())
+	if errors.Is(err, store.ErrStale) { // redeemed or expired since it was read
+		writeError(w, http.StatusConflict, "enrollment code already used")
+		return
+	}
+	if err != nil {
+		internalError(w, "enroll redeem", err)
+		return
+	}
+	// The confirmation code goes only to the agent, which prints it; never logged, stored as a hash.
+	writeJSON(w, http.StatusOK, map[string]string{"redeem_secret": redeem, "box": e.Box, "confirm_code": confirm})
+}
+
+// machineView is the machine that redeemed a code, shown only to the browser that started it.
+type machineView struct {
+	Hostname     string       `json:"hostname"`
+	Hardware     hardwareView `json:"hardware"`
+	Engine       engineView   `json:"engine"`
+	Models       []modelView  `json:"models"`
+	AgentVersion string       `json:"agent_version"`
+}
+
+// polledCode is the enrollment code a status or token poll sends in the X-Enroll-Code header,
+// which Caddy deletes from its logs. The old ?code= form is refused (400) before any lookup, since
+// a URL lands in access logs whole. On a refusal it writes the error and returns false.
+func polledCode(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if r.URL.Query().Has("code") {
+		writeError(w, http.StatusBadRequest, "send the enrollment code in the X-Enroll-Code header")
+		return "", false
+	}
+	return r.Header.Get("X-Enroll-Code"), true
+}
+
+func (g *Gateway) enrollStatus(w http.ResponseWriter, r *http.Request) {
+	code, ok := polledCode(w, r)
+	if !ok {
+		return
+	}
+	e, ok := g.enrollment(w, code)
+	if !ok {
+		return
+	}
+	if !secretOK(r.Header.Get("X-Browser-Secret"), e.BrowserSecretHash) {
+		writeError(w, http.StatusForbidden, "wrong or missing browser secret")
+		return
+	}
+	resp := struct {
+		State     string       `json:"state"`
+		Box       string       `json:"box"`
+		ExpiresAt time.Time    `json:"expires_at"`
+		Machine   *machineView `json:"machine"`
+	}{State: e.State, Box: e.Box, ExpiresAt: e.ExpiresAt}
+	if e.MachineJSON != "" {
+		var c proto.Card
+		if err := json.Unmarshal([]byte(e.MachineJSON), &c); err != nil {
+			internalError(w, "enroll status", err)
+			return
+		}
+		resp.Machine = &machineView{Hostname: c.Hostname, Hardware: hardwareOf(c.Hardware),
+			Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models), AgentVersion: c.AgentVersion}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code        string `json:"code"`
+		ConfirmCode string `json:"confirm_code"` // as the producer typed it from the agent's terminal
+	}
+	if !decodeJSON(w, r, maxJSONBody, &req) {
+		return
+	}
+	e, ok := g.enrollment(w, req.Code)
+	if !ok {
+		return
+	}
+	if !secretOK(r.Header.Get("X-Browser-Secret"), e.BrowserSecretHash) {
+		writeError(w, http.StatusForbidden, "wrong or missing browser secret")
+		return
+	}
+	switch e.State {
+	case "redeemed":
+	case "expired":
+		writeError(w, http.StatusGone, "enrollment code expired")
+		return
+	case "waiting":
+		writeError(w, http.StatusConflict, "waiting for the computer to run the command")
+		return
+	default:
+		writeError(w, http.StatusConflict, "already confirmed")
+		return
+	}
+	// Only the browser that started enrollment gets this far, so only it spends the five tries. An
+	// empty code cannot match and teaches nothing, so it is not counted.
+	typed := normConfirm(req.ConfirmCode)
+	if typed == "" {
+		writeError(w, http.StatusForbidden, "confirmation code is required: type the code ct-agent printed")
+		return
+	}
+	if !secretOK(typed, e.ConfirmHash) { // constant time, over the hashes
+		expired, err := g.st.FailConfirm(e.Code, maxConfirmTries)
+		if err != nil && !errors.Is(err, store.ErrStale) { // stale: confirmed or expired since it was read
+			internalError(w, "enroll confirm", err)
+			return
+		}
+		msg := "confirmation code does not match"
+		if expired {
+			msg += ": that was the fifth wrong code, so this enrollment has expired; start again"
+		}
+		writeError(w, http.StatusForbidden, msg)
+		return
+	}
+	var c proto.Card
+	if err := json.Unmarshal([]byte(e.MachineJSON), &c); err != nil {
+		internalError(w, "enroll confirm", err)
+		return
+	}
+	now := g.now()
+	key := newKey()
+	owner := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r)}
+	ownerID, issued, err := g.st.ConfirmEnrollment(store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
+		TokenUntil: now.Add(enrollTTL), Now: now})
+	switch {
+	case errors.Is(err, store.ErrNameTaken): // no proof for the box that holds the name now
+		writeError(w, http.StatusConflict, takenMessage(e.Box))
+		return
+	case errors.Is(err, store.ErrInviteUsed):
+		writeError(w, http.StatusConflict, "invite already used")
+		return
+	case errors.Is(err, store.ErrStale): // confirmed or expired since it was read
+		writeError(w, http.StatusConflict, "enrollment code expired or already confirmed")
+		return
+	case err != nil:
+		internalError(w, "enroll confirm", err)
+		return
+	}
+	// The box's old token is void: an agent still connected with it, or a released name's previous
+	// agent, goes now.
+	g.hub.drop(e.Box)
+	log.Printf("box %s: enrollment confirmed (owner key %s)", e.Box, ownerID)
+	if !issued { // a re-enrollment: the box keeps its owner key, which is never shown again
+		writeJSON(w, http.StatusOK, map[string]any{"box": e.Box, "owner_key_kept": true,
+			"message": "This box keeps its owner key: the one you have still works.", "address": g.boxURL(e.Box)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"box": e.Box, "owner_key": key, "address": g.boxURL(e.Box)})
+}
+
+func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
+	code, ok := polledCode(w, r)
+	if !ok {
+		return
+	}
+	e, ok := g.enrollment(w, code)
+	if !ok {
+		return
+	}
+	if !secretOK(r.Header.Get("X-Redeem-Secret"), e.RedeemSecretHash) {
+		writeError(w, http.StatusForbidden, "wrong or missing redeem secret")
+		return
+	}
+	now := g.now()
+	switch {
+	case e.State == "redeemed":
+		writeJSON(w, http.StatusAccepted, map[string]string{"state": e.State})
+		return
+	case e.State == "expired":
+		writeError(w, http.StatusGone, "enrollment code expired")
+		return
+	case e.BoxTokenHash != "":
+		writeError(w, http.StatusGone, "box token already collected")
+		return
+	case now.Unix() >= e.ExpiresAt.Unix():
+		writeError(w, http.StatusGone, "enrollment code expired")
+		return
+	}
+	token := newSecret(prefixToken)
+	box, err := g.st.IssueBoxToken(e.Code, hashSecret(token), now)
+	switch {
+	case errors.Is(err, store.ErrStale):
+		writeError(w, http.StatusGone, "box token already collected")
+		return
+	case errors.Is(err, sql.ErrNoRows): // the box no longer stands on this enrollment's Confirm
+		writeError(w, http.StatusGone, "box released or enrolled again since Confirm")
+		return
+	case err != nil:
+		internalError(w, "enroll token", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"box": box, "token": token})
+}
+
+// drop closes box's agent connection, if one is up.
+func (h *Hub) drop(box string) {
+	h.mu.Lock()
+	var ac *agentConn
+	if b := h.boxes[box]; b != nil {
+		ac = b.conn
+	}
+	h.mu.Unlock()
+	if ac != nil {
+		ac.ws.CloseNow()
+	}
+}

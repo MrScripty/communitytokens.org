@@ -1,0 +1,1057 @@
+package gateway
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	_ "embed"
+	"encoding/base32"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"maps"
+	"math"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+const (
+	enrollTTL          = 10 * time.Minute // an enrollment code's life, and the box token window after Confirm
+	defaultKeyRate     = 5                // consumer keys per client address per hour, until admin key-rate
+	maxJSONBody        = 64 << 10
+	maxRedeemBody      = 1 << 20 // a redeem carries the machine's card
+	maxNote            = 64      // runes kept of a display name or key label
+	defaultLedgerLimit = 50
+	maxLedgerLimit     = 500
+	defaultEventLimit  = 50
+	maxEventLimit      = 200
+	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
+	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
+
+	settingKeysPaused = "keys_paused" // "1" while admin pause-keys is on
+	settingKeyRate    = "key_rate"    // keys per address per hour, set by admin key-rate
+)
+
+// Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
+// site: the enrollment and key APIs, cards, the ledger, downloads, the landing page, the messenger
+// at /messenger and /agent/connect. Every other host is a box: GET / and /_/* are its messenger
+// page (messenger.go), and everything else is served by the Proxy. Internal routes are served only
+// by Internal, on a separate listener.
+type Gateway struct {
+	Site  http.Handler // the landing page; nil answers 404
+	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404
+	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
+
+	// scheme and port of the site's public URL, set by SetOrigin: the site is
+	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
+	scheme, port string
+	donateURL    string // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
+
+	hub      *Hub
+	proxy    *Proxy
+	st       *store.Store
+	now      func() time.Time
+	mux      *http.ServeMux
+	stats    statsCache
+	cardAggs cardAggCache
+}
+
+// statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
+// 2-second window computes once however many dashboards ask.
+type statsCache struct {
+	mu       sync.Mutex
+	at       time.Time
+	body     []byte
+	computed int // computations so far, for tests
+}
+
+// NewGateway returns the gateway for h and p, sharing their store, clock and domain.
+func NewGateway(h *Hub, p *Proxy) *Gateway {
+	g := &Gateway{hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux()}
+	m := g.mux
+	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
+	m.HandleFunc("POST /api/enroll/redeem", g.enrollRedeem)
+	m.HandleFunc("GET /api/enroll/status", g.enrollStatus)
+	m.HandleFunc("POST /api/enroll/confirm", g.enrollConfirm)
+	m.HandleFunc("GET /api/enroll/token", g.enrollToken)
+	m.HandleFunc("POST /api/keys", g.issueKey)
+	m.HandleFunc("GET /api/boxes", g.listCards)
+	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
+	m.HandleFunc("GET /api/ledger", g.ledger)
+	m.HandleFunc("GET /api/stats", g.serveStats)
+	m.HandleFunc("GET /api/activity", g.activity)
+	m.HandleFunc("GET /api/site", g.siteInfo)
+	m.HandleFunc("GET /messenger", g.messenger)
+	m.HandleFunc("GET /_/", g.messenger)
+	m.HandleFunc("GET /install.sh", g.installScript)
+	m.HandleFunc("GET /dl/{file}", g.download)
+	m.HandleFunc("/agent/connect", h.ServeAgent)
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not found") })
+	m.HandleFunc("/internal/", http.NotFound) // never the site's, whatever the site serves
+	m.HandleFunc("/", g.site)
+	return g
+}
+
+func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !g.isApex(r) {
+		if g.Chat != nil && isMessengerPath(r) {
+			g.boxPage(w, r)
+			return
+		}
+		g.proxy.ServeHTTP(w, r)
+		return
+	}
+	hd := w.Header()
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Content-Security-Policy", g.csp())
+	hd.Set("Referrer-Policy", "no-referrer")
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		w.Header().Set("Cache-Control", "no-store") // responses carry secrets shown once
+	}
+	g.mux.ServeHTTP(w, r)
+}
+
+// Internal is the handler for the internal listener (127.0.0.1:8081): Caddy's on-demand TLS ask.
+// Caddy's proxied requests also arrive from 127.0.0.1, so this never shares the public listener.
+func (g *Gateway) Internal() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /internal/tls-ask", g.tlsAsk)
+	return m
+}
+
+// isApex reports whether r is for the site: the apex domain or www. For local runs, an IP address
+// or localhost is the site too, unless X-CT-Box names a box.
+func (g *Gateway) isApex(r *http.Request) bool {
+	host := strings.ToLower(r.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	if d := g.proxy.Domain; host == d || host == "www."+d {
+		return true
+	}
+	return (net.ParseIP(host) != nil || host == "localhost") && r.Header.Get("X-CT-Box") == ""
+}
+
+func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
+	if g.Site == nil {
+		http.NotFound(w, r)
+		return
+	}
+	g.Site.ServeHTTP(w, r)
+}
+
+// SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional
+// port, as `ct-gateway serve --origin` gives it. Boxes are then served at
+// scheme://<box>.<domain>[:port]; the install command, the boxes' allowed origin and the page's
+// connect-src follow. A default port is dropped, as a browser's Origin header drops it.
+func (g *Gateway) SetOrigin(origin string) error {
+	bad := func(why string) error { return fmt.Errorf("origin %q: %s", origin, why) }
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil {
+		return bad(err.Error())
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return bad("must start with https:// or http://")
+	}
+	if u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return bad("must be scheme://host[:port] with nothing after it")
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host != g.proxy.Domain {
+		return bad("its host must be the domain, " + g.proxy.Domain)
+	}
+	port := u.Port()
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return bad("port must be a number from 1 to 65535")
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return bad("port must be a number from 1 to 65535")
+	}
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	g.scheme, g.port = scheme, port
+	g.proxy.AllowOrigin = g.baseURL()
+	return nil
+}
+
+// hostURL is scheme://host[:port] on the site's scheme and port.
+func (g *Gateway) hostURL(host string) string {
+	scheme := g.scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	if g.port != "" {
+		host = net.JoinHostPort(host, g.port)
+	}
+	return scheme + "://" + host
+}
+
+// baseURL is the site's public URL, used in the install command.
+func (g *Gateway) baseURL() string { return g.hostURL(g.proxy.Domain) }
+
+// boxURL is a box's public URL; its API is at boxURL + "/v1".
+func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.proxy.Domain) }
+
+// csp is the site's Content-Security-Policy: every resource from the site itself, and calls to
+// the boxes, which the page's Try it makes from the browser.
+func (g *Gateway) csp() string {
+	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self' " + g.hostURL("*."+g.proxy.Domain) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+}
+
+// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www and every
+// enrolled box name, 404 for anything else.
+func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
+	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain"))), ".")
+	apex := g.proxy.Domain
+	if d == apex || d == "www."+apex {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if name, ok := strings.CutSuffix(d, "."+apex); ok && validBoxName(name) {
+		_, err := g.st.GetBox(name)
+		if err == nil {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("tls-ask: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNotFound)
+}
+
+// clientIP is the address a request came from. Behind Caddy (a request from loopback) it is the
+// last X-Forwarded-For entry, the one Caddy appended; a client can forge the entries before it.
+// From anywhere else X-Forwarded-For is ignored.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			entries := strings.Split(xff, ",")
+			if fwd := net.ParseIP(strings.TrimSpace(entries[len(entries)-1])); fwd != nil {
+				return fwd.String()
+			}
+		}
+	}
+	return host
+}
+
+// Secrets are random bytes in lowercase base32 behind a prefix secret scanners can recognise.
+const (
+	prefixKey    = "ctk_" // consumer and owner keys
+	prefixToken  = "ctt_" // box tokens
+	prefixSecret = "cts_" // enrollment browser and redeem secrets
+	prefixInvite = "cti_" // producer invites
+)
+
+var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+func randomB32(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand does not fail on supported systems
+	}
+	return strings.ToLower(b32.EncodeToString(b))
+}
+
+// newSecret is 32 random bytes (52 characters) behind prefix; an enrollment code has no prefix.
+func newSecret(prefix string) string { return prefix + randomB32(32) }
+
+// newKey is ctk_ plus 32 base32 characters (20 random bytes). Its label is the 6 after ctk_.
+func newKey() string { return prefixKey + randomB32(20) }
+
+func keyLabel(key string) string { return key[len(prefixKey) : len(prefixKey)+6] }
+
+func newKeyID() string { return "key_" + randomB32(10) }
+
+// secretOK compares a presented secret with a stored hash in constant time.
+func secretOK(presented, storedHash string) bool {
+	if presented == "" || storedHash == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(hashSecret(presented)), []byte(storedHash)) == 1
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+// decodeJSON reads a JSON body of at most limit bytes into v, or writes the error and returns false.
+// Every state-changing apex POST reads its body here, so each one takes only Content-Type
+// application/json (415 otherwise): another site's page can send a text/plain, form or multipart
+// body without the browser asking first, while a JSON one needs a CORS preflight, which the apex
+// never grants.
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
+	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v)
+	var tooBig *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooBig):
+		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "request body must be a JSON object")
+	default:
+		return true
+	}
+	return false
+}
+
+// internalError logs what failed (never a secret: callers pass store errors) and answers 500.
+func internalError(w http.ResponseWriter, what string, err error) {
+	log.Printf("%s: %v", what, err)
+	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+// clip trims s and keeps at most maxNote runes.
+func clip(s string) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > maxNote {
+		s = string(r[:maxNote])
+	}
+	return s
+}
+
+// keyRate is the per-address keys an hour, from the database so admin key-rate applies live.
+func (g *Gateway) keyRate() (int, error) {
+	v, err := g.st.Setting(settingKeyRate)
+	if err != nil || v == "" {
+		return defaultKeyRate, err
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return defaultKeyRate, nil
+	}
+	return n, nil
+}
+
+// issueKey issues a consumer key once the consumer accepts the notice. Limits: admin pause-keys,
+// and key_rate keys an hour from one client address.
+func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Accept bool   `json:"accept"`
+		Label  string `json:"label"`
+	}
+	if !decodeJSON(w, r, maxJSONBody, &req) {
+		return
+	}
+	if !req.Accept {
+		writeError(w, http.StatusBadRequest, "accept the notice to get a key")
+		return
+	}
+	paused, err := g.st.Setting(settingKeysPaused)
+	if err != nil {
+		internalError(w, "keys", err)
+		return
+	}
+	if paused == "1" {
+		writeError(w, http.StatusServiceUnavailable, "key issuance is paused")
+		return
+	}
+	rate, err := g.keyRate()
+	if err != nil {
+		internalError(w, "keys", err)
+		return
+	}
+	now := g.now()
+	key := newKey()
+	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r), Note: clip(req.Label)}
+	ok, err := g.st.InsertKeyLimited(k, now.Add(-time.Hour), rate)
+	if err != nil {
+		internalError(w, "keys", err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusTooManyRequests, "key limit reached: "+strconv.Itoa(rate)+" keys an hour from one address")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"key": key, "key_id": k.ID, "label": k.Label})
+}
+
+// Card JSON. The hostname (a machine id input), the engine's URL and ThinkOff stay private.
+type cardView struct {
+	Name         string       `json:"name"`
+	Address      string       `json:"address"`
+	APIBase      string       `json:"api_base"`
+	DisplayName  string       `json:"display_name"` // declared by the producer
+	Description  string       `json:"description"`  // declared by the producer
+	Status       string       `json:"status"`       // online or offline
+	LastSeen     *time.Time   `json:"last_seen"`
+	HoursOnline  float64      `json:"hours_online"`
+	Queue        int          `json:"queue"`
+	InFlight     int          `json:"in_flight"`
+	Location     string       `json:"location"` // declared by the producer at enrollment; "" when none
+	Slots        int          `json:"slots"`    // requests the box serves at once; in_flight of slots are in use
+	Hardware     hardwareView `json:"hardware"` // detected by the agent
+	Engine       engineView   `json:"engine"`   // detected by the agent
+	Models       []modelView  `json:"models"`   // detected from the engine
+	AgentVersion string       `json:"agent_version"`
+	Usage        totalsView   `json:"usage"` // from the ledger: 2xx rows since the box was created
+	Test         bool         `json:"test"`
+}
+
+type hardwareView struct {
+	Chip     string `json:"chip"`
+	MemoryGB int    `json:"memory_gb"`
+	GPU      string `json:"gpu"`
+	GPUCores int    `json:"gpu_cores"`
+	OS       string `json:"os"`
+	Arch     string `json:"arch"`
+}
+
+type engineView struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type modelView struct {
+	Name          string `json:"name"`
+	Parameters    string `json:"parameters"`
+	Quantization  string `json:"quantization"`
+	ContextLength int    `json:"context_length"`
+}
+
+// totalsView counts served requests (2xx rows) and the tokens the engine reported for them.
+type totalsView struct {
+	Box              string `json:"box,omitempty"`
+	Requests         int    `json:"requests_served"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	Tokens           int64  `json:"tokens_served"`
+}
+
+func totalsOf(t store.Totals) totalsView {
+	return totalsView{Box: t.Box, Requests: t.Requests, PromptTokens: t.PromptTokens,
+		CompletionTokens: t.CompletionTokens, Tokens: t.PromptTokens + t.CompletionTokens}
+}
+
+func hardwareOf(h proto.Hardware) hardwareView {
+	return hardwareView{Chip: h.Chip, MemoryGB: h.MemoryGB, GPU: h.GPU, GPUCores: h.GPUCores, OS: h.OS, Arch: h.Arch}
+}
+
+func modelsOf(ms []proto.Model) []modelView {
+	out := make([]modelView, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, modelView{Name: m.Name, Parameters: m.Parameters, Quantization: m.Quantization, ContextLength: m.ContextLength})
+	}
+	return out
+}
+
+func isTest(box string) bool { return strings.HasPrefix(box, "test-") }
+
+// cards returns the cards of the enabled boxes keep accepts, online first, then by name.
+func (g *Gateway) cards(keep func(store.Box) bool) ([]cardView, error) {
+	boxes, err := g.st.ListBoxes()
+	if err != nil {
+		return nil, err
+	}
+	aggs, err := g.cardAggsAll()
+	if err != nil {
+		return nil, err
+	}
+	out := []cardView{}
+	for _, b := range boxes {
+		if b.Disabled || !keep(b) {
+			continue
+		}
+		out = append(out, g.card(b, aggs[b.Name])) // a box enrolled since the read has none yet
+	}
+	slices.SortStableFunc(out, func(a, b cardView) int {
+		if (a.Status == "online") != (b.Status == "online") {
+			if a.Status == "online" {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out, nil
+}
+
+// listCards serves the cards; test boxes only with include_test=1. The boxes' rows are read on
+// each request, and their ledger totals and connection histories through cardAggs, together, at
+// most once every 2 seconds.
+func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
+	withTest := includeTest(r)
+	cs, err := g.cards(func(b store.Box) bool { return withTest || !isTest(b.Name) })
+	if err != nil {
+		internalError(w, "cards", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cs)
+}
+
+// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
+// totals t and connection history cs; and from the hub, its status, its calls in flight and
+// waiting, and when it was last seen.
+func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats) cardView {
+	var c proto.Card
+	if b.CardJSON != "" {
+		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
+			log.Printf("box %s: card: %v", b.Name, err)
+		}
+	}
+	v := cardView{Name: b.Name, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
+		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.Slots, Status: "offline",
+		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
+		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
+		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
+		AgentVersion: c.AgentVersion, Usage: totalsOf(t), Test: isTest(b.Name)}
+	v.Usage.Box = ""
+	if g.hub.Online(b.Name) {
+		v.Status = "online"
+		if seen := g.hub.lastSeen(b.Name); !seen.IsZero() {
+			seen = seen.UTC()
+			v.LastSeen = &seen
+		}
+	} else {
+		v.LastSeen = cs.Disconnected
+	}
+	return v
+}
+
+// getCard serves one box's card, a test box's too. It reads that box alone: its row by name each
+// time, so what was declared, the models and the status are current, and its ledger totals and
+// connection history through cardAggs, at most once every 2 seconds.
+func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
+	b, err := g.st.GetBox(r.PathValue("name"))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.Disabled) {
+		writeError(w, http.StatusNotFound, "unknown box")
+		return
+	}
+	if err != nil {
+		internalError(w, "card", err)
+		return
+	}
+	agg, err := g.cardAgg(b.Name)
+	if err != nil {
+		internalError(w, "card", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, g.card(b, agg))
+}
+
+// card is b's card from its row now and agg, its ledger totals and connection history as read.
+func (g *Gateway) card(b store.Box, agg cardAgg) cardView {
+	cs := agg.conns
+	if agg.online && !g.hub.Online(b.Name) && !agg.seen.IsZero() {
+		// Gone since the history was read, which has no disconnect yet: last seen at the
+		// heartbeat the hub had then.
+		seen := agg.seen
+		cs.Disconnected = &seen
+	}
+	return g.cardOf(b, agg.totals, cs)
+}
+
+// cardAggCache holds the parts of a card read from whole tables: a box's ledger totals and its
+// connection history. Requests wait on mu while one reads, so a room of phones on /messenger
+// polling one box, or of dashboards polling the list, reads them once every 2 seconds. One box's
+// are read alone for /api/boxes/{name}; entries older than that are dropped at each read, so the
+// map holds only boxes asked for in the last 2 seconds. Every box's are read together for
+// /api/boxes.
+type cardAggCache struct {
+	mu       sync.Mutex
+	boxes    map[string]cardAgg // one box's, for /api/boxes/{name}
+	computed int                // one-box reads so far, for tests
+	all      map[string]cardAgg // every box's, for /api/boxes
+	allAt    time.Time          // when all was read
+	allReads int                // every-box reads so far, for tests
+}
+
+type cardAgg struct {
+	at     time.Time
+	totals store.Totals
+	conns  store.ConnStats
+	online bool      // the box was online when this was read
+	seen   time.Time // and the hub had last heard from it then
+}
+
+// cardAgg returns box's cached totals and connection history, reading them when they are older
+// than cardAggTTL.
+func (g *Gateway) cardAgg(box string) (cardAgg, error) {
+	c := &g.cardAggs
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := g.now()
+	fresh := func(a cardAgg) bool { return !now.Before(a.at) && now.Sub(a.at) < cardAggTTL }
+	if a, ok := c.boxes[box]; ok && fresh(a) {
+		return a, nil
+	}
+	a := cardAgg{at: now, online: g.hub.Online(box), seen: g.hub.lastSeen(box).UTC()}
+	var err error
+	if a.totals, err = g.st.BoxTotal(box); err != nil {
+		return a, err
+	}
+	if a.conns, err = g.st.BoxConnStats(box, now); err != nil {
+		return a, err
+	}
+	if c.boxes == nil {
+		c.boxes = map[string]cardAgg{}
+	}
+	maps.DeleteFunc(c.boxes, func(_ string, old cardAgg) bool { return !fresh(old) })
+	c.boxes[box] = a
+	c.computed++
+	return a, nil
+}
+
+// cardAggsAll returns every box's totals and connection history, by box, reading them together
+// when they are older than cardAggTTL. The map it returns is never changed afterwards: a later
+// read makes a new one.
+func (g *Gateway) cardAggsAll() (map[string]cardAgg, error) {
+	c := &g.cardAggs
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := g.now()
+	if c.all != nil && !now.Before(c.allAt) && now.Sub(c.allAt) < cardAggTTL {
+		return c.all, nil
+	}
+	totals, err := g.st.BoxTotals()
+	if err != nil {
+		return nil, err
+	}
+	conns, err := g.st.ConnectionStats(now)
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]cardAgg{}
+	for name, t := range totals {
+		a := all[name]
+		a.totals = t
+		all[name] = a
+	}
+	for name, cs := range conns { // an online box has an open connection, so every one is here
+		a := all[name]
+		a.conns = cs
+		all[name] = a
+	}
+	for name, a := range all {
+		a.at, a.online, a.seen = now, g.hub.Online(name), g.hub.lastSeen(name).UTC()
+		all[name] = a
+	}
+	c.all, c.allAt = all, now
+	c.allReads++
+	return all, nil
+}
+
+func includeTest(r *http.Request) bool {
+	v := r.URL.Query().Get("include_test")
+	return v == "1" || v == "true"
+}
+
+// ledgerRowView is one public ledger row: counts and timings, never text, and the key's label.
+type ledgerRowView struct {
+	ID               string    `json:"id"`
+	TS               time.Time `json:"ts"`
+	Box              string    `json:"box"`
+	Model            string    `json:"model"`
+	Key              string    `json:"key"`
+	PromptTokens     *int      `json:"prompt_tokens"`
+	CompletionTokens *int      `json:"completion_tokens"`
+	TTFTMS           *int      `json:"ttft_ms_including_queue"` // from arrival at the gateway
+	DurationMS       int       `json:"duration_ms"`
+	Status           int       `json:"status"`
+	Test             bool      `json:"test"`
+}
+
+// ledger serves the newest rows (limit, default 50) and totals per box. Every call has a row with
+// its status; totals count only 2xx rows. Test boxes only with include_test=1.
+func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
+	limit := defaultLedgerLimit
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, maxLedgerLimit)
+	}
+	withTest := includeTest(r)
+	rows, err := g.st.LedgerRows(limit, withTest)
+	if err != nil {
+		internalError(w, "ledger", err)
+		return
+	}
+	totals, err := g.st.LedgerTotals(withTest)
+	if err != nil {
+		internalError(w, "ledger", err)
+		return
+	}
+	var resp struct {
+		Rows   []ledgerRowView `json:"rows"`
+		Totals struct {
+			All   totalsView   `json:"all"`
+			Boxes []totalsView `json:"boxes"`
+		} `json:"totals"`
+	}
+	resp.Rows = make([]ledgerRowView, 0, len(rows))
+	for _, u := range rows {
+		resp.Rows = append(resp.Rows, ledgerRowView{ID: u.ID, TS: u.TS, Box: u.Box, Model: u.Model, Key: u.KeyLabel,
+			PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TTFTMS: u.TTFTMS,
+			DurationMS: u.DurationMS, Status: u.Status, Test: u.Test})
+	}
+	resp.Totals.Boxes = make([]totalsView, 0, len(totals))
+	var all store.Totals
+	for _, t := range totals {
+		resp.Totals.Boxes = append(resp.Totals.Boxes, totalsOf(t))
+		all.Requests += t.Requests
+		all.PromptTokens += t.PromptTokens
+		all.CompletionTokens += t.CompletionTokens
+	}
+	resp.Totals.All = totalsOf(all)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+var dlName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+func (g *Gateway) installScript(w http.ResponseWriter, r *http.Request) {
+	g.serveFile(w, r, "install.sh")
+}
+
+func (g *Gateway) download(w http.ResponseWriter, r *http.Request) {
+	g.serveFile(w, r, r.PathValue("file"))
+}
+
+// serveFile serves one regular file from DLDir. The name is one path element (the mux hands over
+// "../x" for /dl/..%2Fx, so it is checked here), and os.Root refuses anything, symlinks included,
+// that resolves outside the directory.
+func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string) {
+	if g.DLDir == "" || !dlName.MatchString(name) {
+		http.NotFound(w, r)
+		return
+	}
+	root, err := os.OpenRoot(g.DLDir)
+	if err != nil {
+		log.Printf("downloads: %v", err)
+		http.NotFound(w, r)
+		return
+	}
+	defer root.Close()
+	f, err := root.Open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	ct := "application/octet-stream"
+	if strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".txt") || name == "SHA256SUMS" {
+		ct = "text/plain; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", ct)
+	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// SetDonateURL sets the Stripe payment link GET /api/site gives the page, as `ct-gateway serve
+// --donate-url` passes it; "" leaves the page without a Donate link.
+func (g *Gateway) SetDonateURL(link string) error {
+	if link != "" {
+		if err := checkDonateURL(link); err != nil {
+			return err
+		}
+	}
+	g.donateURL = link
+	return nil
+}
+
+// donateLink is the pages' DONATE_RE (web/chat/messenger.js, and 7d's common.js): https, the host
+// buy.stripe.com or donate.stripe.com, and a path of letters, digits, _, - and /. The gateway takes
+// exactly the links a page will show.
+var donateLink = regexp.MustCompile(`^https://(buy|donate)\.stripe\.com/[A-Za-z0-9_/-]+$`)
+
+// checkDonateURL accepts a Stripe payment link only, as donateLink describes it. A query string or
+// a fragment is refused with its own message: it would ride on every visitor's link (a prefilled
+// email, a reference), so the link goes up as Stripe gives it.
+func checkDonateURL(link string) error {
+	if strings.ContainsAny(link, "?#") {
+		return fmt.Errorf("donate URL %q: must have no query string or fragment (nothing from ? or #)", link)
+	}
+	if !donateLink.MatchString(link) {
+		return fmt.Errorf("donate URL %q: must be a Stripe payment link, https://buy.stripe.com/... or https://donate.stripe.com/...", link)
+	}
+	return nil
+}
+
+// siteInfo gives the page the operator's settings: the donate link, "" when unset.
+func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"donate_url": g.donateURL})
+}
+
+// vancouverTZif is America/Vancouver from IANA tzdata 2026f (copied from a system zoneinfo
+// directory; SHA-256 e182e20e...7bed31), where British Columbia keeps UTC-7 all year from
+// 1 November 2026. The Go toolchain's own copy (2025a) and an older tzdata package on the server
+// still have PST in winter, which would start "today" an hour late.
+//
+//go:embed vancouver.tzif
+var vancouverTZif []byte
+
+// vancouver is where the dashboard's "today" is counted.
+var vancouver = func() *time.Location {
+	l, err := time.LoadLocationFromTZData("America/Vancouver", vancouverTZif)
+	if err != nil {
+		panic(err) // the data is compiled in
+	}
+	return l
+}()
+
+// dayStart is the start of t's day in Vancouver.
+func dayStart(t time.Time) time.Time {
+	l := t.In(vancouver)
+	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, vancouver).UTC()
+}
+
+// statsView is /api/stats: counted from the database and the hub, never estimated. Boxes and what
+// they share come from the cards of the boxes online now. Keys are consumer keys issued. Calls and
+// tokens count served calls (2xx) and the tokens their engines reported (prompt plus completion);
+// "today" is since midnight in Vancouver, by when the call arrived. Throughput is the last 60
+// minutes, oldest first, by the minute each served call finished; the last minute is the current
+// one, still filling. Test boxes and disabled boxes are left out of every figure.
+type statsView struct {
+	BoxesOnline    int          `json:"boxes_online"`
+	BoxesTotal     int          `json:"boxes_total"`
+	MemoryGBShared int          `json:"memory_gb_shared"`
+	GPUCoresShared int          `json:"gpu_cores_shared"`
+	ModelsShared   int          `json:"models_shared"` // distinct model names
+	KeysToday      int          `json:"keys_today"`
+	CallsToday     int          `json:"calls_today"`
+	TokensToday    int64        `json:"tokens_today"`
+	TokensAll      int64        `json:"tokens_all"`
+	Throughput     []minuteView `json:"throughput"`
+}
+
+type minuteView struct {
+	Minute           time.Time `json:"minute"` // the minute's start, UTC
+	CompletionTokens int64     `json:"completion_tokens"`
+	Calls            int       `json:"calls"`
+}
+
+func (g *Gateway) serveStats(w http.ResponseWriter, r *http.Request) {
+	b, err := g.statsBody()
+	if err != nil {
+		internalError(w, "stats", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(b)
+}
+
+// statsBody returns the cached stats, computing them when the cache is older than statsTTL. The
+// lock is held while computing and released before the response is written, so a slow client
+// never holds up the others.
+func (g *Gateway) statsBody() ([]byte, error) {
+	c := &g.stats
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := g.now()
+	if c.body != nil && !now.Before(c.at) && now.Sub(c.at) < statsTTL {
+		return c.body, nil
+	}
+	v, err := g.computeStats(now)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	c.body, c.at = append(b, '\n'), now
+	c.computed++
+	return c.body, nil
+}
+
+func (g *Gateway) computeStats(now time.Time) (statsView, error) {
+	v := statsView{Throughput: make([]minuteView, 60)}
+	boxes, err := g.st.ListBoxes()
+	if err != nil {
+		return v, err
+	}
+	disabled := map[string]bool{}
+	models := map[string]bool{}
+	for _, b := range boxes {
+		if b.Disabled {
+			disabled[b.Name] = true
+		}
+		if b.Disabled || isTest(b.Name) {
+			continue
+		}
+		v.BoxesTotal++
+		if !g.hub.Online(b.Name) {
+			continue
+		}
+		v.BoxesOnline++
+		var c proto.Card
+		if b.CardJSON != "" {
+			if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
+				log.Printf("box %s: card: %v", b.Name, err)
+			}
+		}
+		v.MemoryGBShared += c.Hardware.MemoryGB
+		v.GPUCoresShared += c.Hardware.GPUCores
+		for _, m := range c.Models {
+			models[m.Name] = true
+		}
+	}
+	hidden := func(box string) bool { return isTest(box) || disabled[box] }
+	v.ModelsShared = len(models)
+
+	day := dayStart(now)
+	if v.KeysToday, err = g.st.CountEvents(store.EventKeyIssued, day); err != nil {
+		return v, err
+	}
+	today, err := g.st.LedgerTotalsSince(day, false)
+	if err != nil {
+		return v, err
+	}
+	for _, t := range today {
+		if !hidden(t.Box) {
+			v.CallsToday += t.Requests
+			v.TokensToday += t.PromptTokens + t.CompletionTokens
+		}
+	}
+	all, err := g.st.LedgerTotals(false)
+	if err != nil {
+		return v, err
+	}
+	for _, t := range all {
+		if !hidden(t.Box) {
+			v.TokensAll += t.PromptTokens + t.CompletionTokens
+		}
+	}
+
+	first := now.UTC().Truncate(time.Minute).Add(-time.Duration(len(v.Throughput)-1) * time.Minute)
+	for i := range v.Throughput {
+		v.Throughput[i].Minute = first.Add(time.Duration(i) * time.Minute)
+	}
+	served, err := g.st.ServedSince(first)
+	if err != nil {
+		return v, err
+	}
+	for _, s := range served {
+		i := int(s.Finished.Sub(first) / time.Minute)
+		if hidden(s.Box) || i < 0 || i >= len(v.Throughput) {
+			continue
+		}
+		v.Throughput[i].Calls++
+		if s.CompletionTokens != nil {
+			v.Throughput[i].CompletionTokens += int64(*s.CompletionTokens)
+		}
+	}
+	return v, nil
+}
+
+// boxEventsServed is how long /api/activity serves a box_online or box_offline event, so the
+// journal publishes no producer's schedule.
+const boxEventsServed = 24 * time.Hour
+
+// Activity events. Every event has id, ts and kind; box events add the box and its declared
+// location; a call adds its usage row's figures. No event carries text. Keys issued are counted
+// in /api/stats and never served here: a key event's place between exactly timed neighbours, or
+// its arrival on the next poll, would tie the key to the person a projected console saw take it.
+type eventView struct {
+	ID   int64     `json:"id"`
+	TS   time.Time `json:"ts"`
+	Kind string    `json:"kind"` // box_online, box_offline or call
+}
+
+type boxEventView struct {
+	eventView
+	Box      string `json:"box"`
+	Location string `json:"location"`
+}
+
+type callEventView struct {
+	boxEventView
+	Model            string   `json:"model"`
+	PromptTokens     *int     `json:"prompt_tokens"`     // null without the engine's usage report
+	CompletionTokens *int     `json:"completion_tokens"` // null without the engine's usage report
+	TokensPerSecond  *float64 `json:"tokens_per_second"` // completion tokens over the time after the first byte; null when unknown
+	Status           int      `json:"status"`
+}
+
+func activityEvent(e store.Event) any {
+	base := eventView{ID: e.ID, TS: e.TS, Kind: e.Kind}
+	if e.Kind == store.EventCall {
+		return callEventView{boxEventView: boxEventView{base, e.Box, e.Location}, Model: e.Model, PromptTokens: e.PromptTokens,
+			CompletionTokens: e.CompletionTokens, TokensPerSecond: tokensPerSecond(e), Status: e.Status}
+	}
+	return boxEventView{base, e.Box, e.Location}
+}
+
+// tokensPerSecond is completion_tokens / ((duration_ms - ttft_ms) / 1000) to one decimal, or nil
+// when either count is unknown or no time passed after the first byte.
+func tokensPerSecond(e store.Event) *float64 {
+	if e.CompletionTokens == nil || e.TTFTMS == nil || e.DurationMS-*e.TTFTMS <= 0 {
+		return nil
+	}
+	v := math.Round(float64(*e.CompletionTokens)*10000/float64(e.DurationMS-*e.TTFTMS)) / 10
+	return &v
+}
+
+// activity serves the journal: GET /api/activity?after=<id>&limit=<1 to 200, default 50>. With
+// after, the events after that id, oldest first, at most limit; without it, the newest limit,
+// oldest first. next_after is the cursor for the next call: the last id returned when a full page
+// came back, otherwise the journal's end, past any events this page does not show.
+func (g *Gateway) activity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := defaultEventLimit
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxEventLimit {
+			writeError(w, http.StatusBadRequest, "limit must be 1 to 200")
+			return
+		}
+		limit = n
+	}
+	var after int64
+	newest := true
+	if v := q.Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "after must be an event id: a whole number, 0 or more")
+			return
+		}
+		after, newest = n, false
+	}
+	evs, end, err := g.st.Activity(after, limit, newest, g.now().Add(-boxEventsServed))
+	if err != nil {
+		internalError(w, "activity", err)
+		return
+	}
+	resp := struct {
+		Events    []any `json:"events"`
+		NextAfter int64 `json:"next_after"`
+	}{Events: make([]any, 0, len(evs)), NextAfter: end}
+	if !newest && len(evs) == limit {
+		resp.NextAfter = evs[len(evs)-1].ID
+	}
+	for _, e := range evs {
+		resp.Events = append(resp.Events, activityEvent(e))
+	}
+	writeJSON(w, http.StatusOK, resp)
+}

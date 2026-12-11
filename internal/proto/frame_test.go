@@ -128,3 +128,31 @@ func TestFrameWireKeys(t *testing.T) {
 		t.Fatalf("ping: %s", b)
 	}
 }
+
+// TestModelKeyOnce: the gateway and the agent both refuse a chat body that names its model in a
+// second spelling or twice. Ollama decodes keys without regard to case and keeps the last value,
+// while both check the exact key "model", so either could run a model the check never saw.
+func TestModelKeyOnce(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"model":"qwen2.5:0.5b","messages":[]}`:               true,
+		`{"messages":[],"model":"qwen2.5:0.5b","stream":true}`: true,
+		`{"messages":[]}`: true, // no model: the caller's own check answers
+		`{}`:              true,
+		`{"models":"x","model_name":"y","model":"qwen2.5:0.5b"}`:       true, // other keys that start with model
+		`{"options":{"Model":"x","model":"y"},"model":"qwen2.5:0.5b"}`: true, // nested keys are not the model
+		`{"model":"qwen2.5:0.5b","Model":"llama3.2:3b"}`:               false,
+		`{"MODEL":"llama3.2:3b","model":"qwen2.5:0.5b"}`:               false,
+		`{"model":"qwen2.5:0.5b","mODEL":"llama3.2:3b"}`:               false,
+		`{"Model":"qwen2.5:0.5b","messages":[]}`:                       false,
+		`{"model":"llama3.2:3b","model":"qwen2.5:0.5b"}`:               false,
+		`{"model":"qwen2.5:0.5b","model":"qwen2.5:0.5b"}`:              false,
+		"{\"mod\\u0065l\":\"llama3.2:3b\",\"model\":\"qwen2.5:0.5b\"}": false, // an escaped spelling is the same key
+		`["model"]`: false,
+		`not json`:  false,
+		`{"model":`: false,
+	} {
+		if got := ModelKeyOnce([]byte(body)); got != ok {
+			t.Errorf("ModelKeyOnce(%s) = %v, want %v", body, got, ok)
+		}
+	}
+}
