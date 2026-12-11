@@ -1862,12 +1862,12 @@ func TestReenrollSendsBoxToken(t *testing.T) {
 	}
 }
 
-// TestReenrollWhileRunning: against the real gateway, running the install command again in another
-// terminal while run is open, with production's waits on both sides, and sharing another model
-// this time. Confirm drops run's connection and voids its token; enroll saves the new token and
-// model at its next poll, up to 2 s later; install.sh's own run then finds the open run serving
-// the box and exits cleanly. The open run reconnects after 1 s, is refused, waits 2 s, reads the
-// file, takes the new token and model, and serves the box again with the new model.
+// TestReenrollWhileRunning: against the gateway's own handlers, running the install command again
+// in another terminal while run is open, with production's waits on both sides, and sharing
+// another model this time. Confirm drops run's connection and voids its token; enroll saves the
+// new token and model at its next poll, up to 2 s later; install.sh's own run then finds the open
+// run serving the box and exits cleanly. The open run reconnects after 1 s, is refused, waits
+// 2 s, reads the file, takes the new token and model, and serves the box again with the new model.
 func TestReenrollWhileRunning(t *testing.T) {
 	eng, gw := newStubEngine(t), newTestGateway(t)
 	env, out := newTestEnv(t, eng.srv.URL)
