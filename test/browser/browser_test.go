@@ -766,6 +766,23 @@ func walk(t *testing.T, vp viewport) {
 	if got := p.text("#owner-key-value"); strings.Contains(got, copied[4:]) {
 		t.Error("Copy showed the owner key")
 	}
+	// A clipboard that refuses the write (the page lost focus, a denied permission) leaves the key
+	// masked and unselected: the button says it did not copy, and only Show shows the key.
+	p.wait("the Copy button back", `document.querySelector("#owner-key-once button.copy").textContent === "Copy"`, 5*time.Second)
+	p.do("refuse the clipboard", chromedp.Evaluate[chromedp.Void](
+		`(navigator.clipboard.writeText = () => Promise.reject(new DOMException("refused", "NotAllowedError")), undefined)`))
+	p.click(`#owner-key-once button.copy`)
+	p.wait("the refused copy", `document.querySelector("#owner-key-once button.copy").textContent !== "Copy"`, 5*time.Second)
+	if got := p.text("#owner-key-once button.copy"); got != "Not copied" {
+		t.Errorf("after a refused copy the button reads %q, want Not copied", got)
+	}
+	if got := p.text("#owner-key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
+		t.Errorf("a refused copy put the owner key on the screen: %q", got)
+	}
+	if got := eval[string](p, "selection", `String(getSelection())`); got != "" {
+		t.Errorf("a refused copy selected %q", got)
+	}
+	p.do("restore the clipboard", chromedp.Evaluate[chromedp.Void](`(delete navigator.clipboard.writeText, undefined)`))
 	p.snap("box-live", "#enroll-live")
 	p.snap("box-live-viewport", "")
 	checkCode(t, p)

@@ -252,6 +252,22 @@ func TestCardIDsReserved(t *testing.T) {
 	}
 }
 
+// TestCopyKeepsSecretsMasked: Copy sends a masked secret to the clipboard only. When the browser
+// refuses the write, the secret stays masked and the button says "Not copied"; only Show reveals
+// it (ruling (c)).
+func TestCopyKeepsSecretsMasked(t *testing.T) {
+	handler := regexp.MustCompile(`(?s)\n  // Copy buttons copy .*?\n  \}\);\n`).FindString(read(t, "common.js"))
+	if handler == "" {
+		t.Fatal("common.js has no Copy handler")
+	}
+	if strings.Contains(handler, "revealSecret") {
+		t.Error("the Copy handler reveals a masked secret")
+	}
+	if !strings.Contains(handler, `"Not copied"`) {
+		t.Error(`the Copy handler does not say "Not copied" when the clipboard refuses a secret`)
+	}
+}
+
 // TestEnrollCodeNotInURL: the status poll sends the enrollment code in the X-Enroll-Code header,
 // which Caddy deletes from its logs; the gateway refuses ?code= with 400.
 func TestEnrollCodeNotInURL(t *testing.T) {
