@@ -1,5 +1,5 @@
-// Package web is the communitytokens.org landing page, dashboard, badges page and donation page,
-// embedded in the gateway: index.html, dashboard.html, badges.html, donate.html, their scripts and
+// Package web is the communitytokens.org landing page, dashboard, badges page, leaderboard and donation page,
+// embedded in the gateway: index.html, dashboard.html, badges.html, leaderboard.html, donate.html, their scripts and
 // stylesheet, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
 // badges in img/badges that tools/cmd/badges composes, and the self-hosted fonts with their
 // licences. window-buttons.js, which wires every window's title-bar buttons, is served here and by
@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html common.js app.js dashboard.js badges.js donate.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html common.js app.js dashboard.js badges.js donate.js leaderboard.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png
 var files embed.FS
 
 // badgeCache lets a browser keep a badge image for a week. Producers embed the badges on their
@@ -51,7 +51,7 @@ func newFile(body []byte, ctype string) file {
 	return file{body: body, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
 }
 
-// Handler serves the landing page at /, the dashboard at /dashboard, the badges page at /badges,
+// Handler serves the landing page at /, the dashboard at /dashboard, the badges page at /badges, the leaderboard at /leaderboard,
 // the donation page at /donate, and each other embedded file at its own path; every other path is 404.
 // Each file carries an ETag, so a reload revalidates without downloading again.
 func Handler() http.Handler {
@@ -78,6 +78,8 @@ func Handler() http.Handler {
 			name = "dashboard"
 		case "badges.html":
 			name = "badges"
+		case "leaderboard.html":
+			name = "leaderboard"
 		case "donate.html":
 			name = "donate"
 		}

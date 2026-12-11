@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "window-buttons.js"}
+	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "leaderboard.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -26,6 +26,8 @@ func TestHandler(t *testing.T) {
 		"/":                                    "text/html; charset=utf-8",
 		"/dashboard":                           "text/html; charset=utf-8",
 		"/badges":                              "text/html; charset=utf-8",
+		"/leaderboard":                         "text/html; charset=utf-8",
+		"/leaderboard.js":                      "text/javascript; charset=utf-8",
 		"/donate":                              "text/html; charset=utf-8",
 		"/donate.js":                           "text/javascript; charset=utf-8",
 		"/window-buttons.js":                   "text/javascript; charset=utf-8",
@@ -75,7 +77,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/donate.html", "/donate/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -113,10 +115,11 @@ var links = map[string]bool{
 // the address before the first paint.
 func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
-		"index.html":     {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"dashboard.html": {`<script src="/common.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
-		"badges.html":    {`<script src="/common.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"donate.html":    {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"index.html":       {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"dashboard.html":   {`<script src="/common.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
+		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)
@@ -791,6 +794,34 @@ func TestPageCopy(t *testing.T) {
 	}, shared...) {
 		if !strings.Contains(squash(read(t, "badges.html")), want) {
 			t.Errorf("badges.html lacks %q", want)
+		}
+	}
+	// The leaderboard: the head like the other pages', the two windows its script fills, the
+	// invitation, the notice, and the nav with this page marked.
+	for _, want := range append([]string{
+		"<title>Community Leaderboard · Community Tokens</title>",
+		`<h1 class="wordmark">Community Leaderboard</h1>`,
+		`<h2 id="hall-title">Community Leaderboard</h2>`, `<h2 id="contrib-title">Top Contributors</h2>`,
+		`<h2 id="new-player-title">New Player Detected</h2>`,
+		">Hall of Fame<", ">Founding Players<", ">Insert compute to join<", "Your community needs you.",
+		`<a class="button go" href="/#share-your-computer">Share your computer</a>`,
+		`<a class="button" href="/#get-an-api-key">Get an API key</a>`,
+		"Ready to power the future? Your GPU could help build Public AI.",
+		`<a class="button go" href="/#share-your-computer">Yes!</a>`, `<a class="button" href="/#how-it-works">Tell me more</a>`,
+		`<p id="lb-status" class="lb-status">`, `<ol id="hall-rows" class="lb-rows">`, `<ol id="contrib-rows" class="lb-rows">`,
+		`<li><a href="/leaderboard" aria-current="page">Leaderboard</a></li>`, `<li><a href="/badges">Badges</a></li>`,
+		`<li><a href="/dashboard">Dashboard</a></li>`,
+	}, shared...) {
+		if !strings.Contains(squash(read(t, "leaderboard.html")), want) {
+			t.Errorf("leaderboard.html lacks %q", want)
+		}
+	}
+	// Every page's nav leads to the leaderboard.
+	for page, want := range map[string]string{"index.html": `<li><a href="/leaderboard">Leaderboard</a></li>`,
+		"donate.html": `<li><a href="/leaderboard">Leaderboard</a></li>`, "badges.html": `<li><a href="/leaderboard">Leaderboard</a></li>`,
+		"dashboard.html": `<li><a class="button" href="/leaderboard">Leaderboard</a></li>`} {
+		if !strings.Contains(squash(read(t, page)), want) {
+			t.Errorf("%s lacks %q", page, want)
 		}
 	}
 	// House rules on every file; the IP and accuracy ruling on what people read.

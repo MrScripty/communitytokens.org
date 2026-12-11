@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/store"
@@ -24,7 +26,9 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
   award NAME BADGE [NOTE]  grant an admin badge (eow-founder or community-builder), or restore one revoked
   revoke NAME BADGE        revoke a box's badge; the rules leave a revoked badge revoked
-  badges NAME              list a box's badges, revoked ones marked`
+  badges NAME              list a box's badges, revoked ones marked
+  title BOX "TEXT"         set the player class the leaderboard shows for a box, at most 24 characters
+  title BOX --clear        remove the title, so the class comes from the box's badges`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request (the answer cap at most once in 2
@@ -210,6 +214,33 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			list.WriteString("\n")
 		}
 		return done("%s", list.String())
+	case "title":
+		if len(rest) < 2 {
+			return fmt.Errorf("title needs a BOX and its TEXT, or --clear\n%s", AdminUsage)
+		}
+		box, text := strings.TrimSpace(rest[0]), strings.TrimSpace(strings.Join(rest[1:], " "))
+		clearing := len(rest) == 2 && rest[1] == "--clear"
+		if clearing {
+			text = ""
+		}
+		if text == "" && !clearing {
+			return fmt.Errorf("title needs the TEXT, or --clear\n%s", AdminUsage)
+		}
+		if n := utf8.RuneCountInString(text); n > maxTitle {
+			return fmt.Errorf("a title is at most %d characters, and this one has %d", maxTitle, n)
+		}
+		if strings.ContainsFunc(text, unicode.IsControl) {
+			return errors.New("a title holds no control characters")
+		}
+		if err := st.SetBoxTitle(ctx, box, text); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", box)
+		} else if err != nil {
+			return err
+		}
+		if clearing {
+			return done("box %s title cleared\n", box)
+		}
+		return done("box %s titled %s\n", box, text)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}
