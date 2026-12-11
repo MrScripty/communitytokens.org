@@ -49,13 +49,13 @@ guard_json() {
   jq -n --arg c "${1}" --arg d "${work}/feat" '{tool_name:"Bash",cwd:$d,tool_input:{command:$c}}'
 }
 
-# launch <launcher> <command> [PATH]: runs the launcher on a hook input and
-# sets l_rc, l_out and l_err.
+# launch <launcher> <command> [PATH [VAR=value]]: runs the launcher on a hook
+# input and sets l_rc, l_out and l_err.
 launch() {
   local json
   json=$(guard_json "${2}")
   l_rc=0
-  printf '%s' "${json}" | env PATH="${3:-${PATH}}" "${1}" >"${work}/out" 2>"${work}/err" || l_rc=$?
+  printf '%s' "${json}" | env PATH="${3:-${PATH}}" ${4:+"${4}"} "${1}" >"${work}/out" 2>"${work}/err" || l_rc=$?
   l_out=$(cat "${work}/out")
   l_err=$(cat "${work}/err")
 }
@@ -76,6 +76,37 @@ if [[ "${l_rc}" -eq 0 ]]; then pass; else fail "the launcher should build a copy
 printf 'package main\n\nfunc broken( {\n' >"${broken}/tools/cmd/guard/zz_broken.go"
 launch "${broken}/.claude/hooks/guard-bash.sh" 'git status'
 if [[ "${l_rc}" -eq 2 && -n "${l_err}" && -z "${l_out}" ]]; then pass; else fail "a broken build should exit 2 with a reason (rc ${l_rc}): ${l_err}"; fi
+
+# The environment cannot steer the build: GOOS=linux still yields a working guard.
+rm -f "${broken}/tools/cmd/guard/zz_broken.go"
+rm -rf "${broken}/.tools"
+launch "${broken}/.claude/hooks/guard-bash.sh" 'git push origin main' "${PATH}" GOOS=linux
+decision=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"${l_out:-null}" 2>/dev/null || true)
+if [[ "${l_rc}" -eq 0 && "${decision}" == deny ]]; then pass; else fail "GOOS=linux should still build a working guard (rc ${l_rc}): ${l_out} ${l_err}"; fi
+launch "${broken}/.claude/hooks/guard-bash.sh" 'git push origin main'
+decision=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"${l_out:-null}" 2>/dev/null || true)
+if [[ "${l_rc}" -eq 0 && "${decision}" == deny ]]; then pass; else fail "the cached guard built under GOOS=linux should work (rc ${l_rc}): ${l_out} ${l_err}"; fi
+
+# A planted bad .tools/guard-<hash> is rebuilt, never run: wrong platform
+# (not a binary), not executable, empty. A denial must still come out.
+cached=$(find "${broken}/.tools" -name 'guard-[0-9a-f]*' -type f | head -n 1)
+for plant in 'garbage' 'notexec' 'empty'; do
+  case "${plant}" in
+    garbage) printf 'MZ not a native binary\n' >"${cached}"; chmod +x "${cached}" ;;
+    notexec) chmod -x "${cached}" ;;
+    empty) : >"${cached}"; chmod +x "${cached}" ;;
+    *) ;;
+  esac
+  launch "${broken}/.claude/hooks/guard-bash.sh" 'git push origin main'
+  decision=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"${l_out:-null}" 2>/dev/null || true)
+  if [[ "${l_rc}" -eq 0 && "${decision}" == deny ]]; then
+    pass
+  elif [[ "${l_rc}" -eq 2 ]]; then
+    pass
+  else
+    fail "a planted ${plant} guard binary must be rebuilt or exit 2, never exit ${l_rc} without a denial: ${l_out} ${l_err}"
+  fi
+done
 
 # No go on PATH: exit 2.
 nogo="${work}/nogo"

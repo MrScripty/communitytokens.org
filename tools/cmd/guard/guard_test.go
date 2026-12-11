@@ -45,7 +45,6 @@ var allowed = []tc{
 	{cmd: "echo hi && git push origin feat/x"},
 	{cmd: "bash -c 'git status'"},
 	{cmd: "bash script.sh"},
-	{cmd: "bash"},
 	{cmd: "echo x | grep x"},
 	// pushes
 	{cmd: "git push"},
@@ -86,6 +85,97 @@ var allowed = []tc{
 	{cmd: "gh api repos/o/r/pulls/5/merge"},
 	{cmd: `gh api graphql -f query='query { viewer { login } }'`},
 	{cmd: `gh api "repos/$R/pulls/5/comments"`},
+}
+
+var allowedRound2 = []tc{
+	{cmd: `gh api repos/{owner}/{repo}/pulls/5/comments`},
+	{cmd: `gh api repos/{owner}/{repo}/pulls/5/comments/123/replies -f body="Fixed in abc123."`},
+	{cmd: `gh api 'repos/{owner}/{repo}/pulls/5/comments/123/replies' -f body=x`},
+	{cmd: `gh api --paginate "repos/$R/pulls/5/comments" --jq ".[].body"`},
+	{cmd: `gh pr comment 5 --body "LGTM, it's fine"`},
+	{cmd: `git commit -m x -- "$F"`},
+	{cmd: `git commit -m x -- src/*.go`},
+	{cmd: `git commit -m "x" -- src/*.go`},
+	{cmd: `git grep -n -- --no-verify`},
+	{cmd: `git log --grep --no-verify`},
+	{cmd: `git log --author --no-verify`},
+	{cmd: `git reset --hard HEAD@{1}`},
+	{cmd: `git stash show stash@{0}`},
+	{cmd: `git push -u origin HEAD`},
+	{cmd: `git config --list`},
+	{cmd: `git config get core.hooksPath`},
+	{cmd: `git config --get-all core.hooksPath`},
+	{cmd: `git config --global user.email x@example.invalid`},
+	{cmd: `gh api graphql -f query='query { viewer { login } }'`},
+	{cmd: `gh api https://api.github.com/graphql -f query='query { viewer { login } }'`},
+	{cmd: `bash scripts/test/test_hooks.sh -v`},
+	{cmd: `bash --version`},
+	{cmd: `source ./env.sh`},
+	{cmd: `. ./env.sh`},
+	{cmd: `env -C /feat git push`},
+	{cmd: `echo {1..3}`},
+	{cmd: "echo x | xargs echo"},
+	{cmd: "find . -name '*.go' -exec grep -l foo {} +"},
+	{cmd: "trap 'echo bye' EXIT"},
+}
+
+var deniedRound2 = []tc{
+	{cmd: `gh api -X=PUT repos/o/r/pulls/5/merge`},
+	{cmd: `gh api -X=PUT repos/o/r/contents/f -f content=x`},
+	{cmd: `gh api --method=put repos/o/r/contents/f`},
+	{cmd: `gh api -XPUT repos/o/r/contents/f`},
+	{cmd: `gh api https://api.github.com/graphql -f query='mutation { mergePullRequest(input: {}) { x } }'`},
+	{cmd: `gh api 'graphql?x=1' -f query='mutation { mergePullRequest(input: {}) { x } }'`},
+	{cmd: `gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { x } }'`},
+	{cmd: `gh alias set m 'pr merge'`},
+	{cmd: "echo --no-verify | xargs git commit -m x"},
+	{cmd: "echo main | xargs git push origin"},
+	{cmd: "echo core.hooksPath=/dev/null | xargs git -c"},
+	{cmd: "echo main | xargs -n1 gh pr merge"},
+	{cmd: "echo main | parallel git push origin"},
+	{cmd: "echo 'git push origin main' | (bash)"},
+	{cmd: "echo 'git push origin main' | { bash; }"},
+	{cmd: "echo 'git push origin main' | bash /dev/stdin"},
+	{cmd: "echo 'git push origin main' | bash -"},
+	{cmd: "bash /dev/stdin <<< 'git push origin main'"},
+	{cmd: "bash /dev/fd/0 <<< 'git push origin main'"},
+	{cmd: "bash"},
+	{cmd: "sh"},
+	{cmd: "bash -s"},
+	{cmd: "echo x | zsh"},
+	{cmd: "bash <(echo 'git push origin main')"},
+	{cmd: "source <(echo 'git push origin main')"},
+	{cmd: ". <(echo 'git push origin main')"},
+	{cmd: `bash "$SCRIPT"`},
+	{cmd: `source "$F"`},
+	{cmd: `source /dev/stdin`},
+	{cmd: "env -S 'git push --no-verify origin main'"},
+	{cmd: "env --split-string='git push origin main'"},
+	{cmd: "env -S'git push origin main'"},
+	{cmd: `env -S "$X"`},
+	{cmd: "trap 'git push --no-verify origin main' EXIT; true"},
+	{cmd: "git config --remove-section core"},
+	{cmd: "git config remove-section core"},
+	{cmd: "git config --rename-section core old"},
+	{cmd: "git config rename-section core old"},
+	{cmd: "git config include.path /tmp/x.cfg"},
+	{cmd: "git config includeIf.gitdir:/x.path /tmp/x.cfg"},
+	{cmd: "git config core.hooksPath -- --list"},
+	{cmd: "git config --list --unset core.hooksPath"},
+	{cmd: "git config --global --edit"},
+	{cmd: "git -c include.path=/tmp/x.cfg commit -m x"},
+	{cmd: "GIT_CONFIG_KEY_0=include.path git commit -m x"},
+	{cmd: "git --attr-source HEAD -c core.hooksPath=/dev/null commit -m x"},
+	{cmd: `git commit -m x $'--no-v\u0065rify'`},
+	{cmd: `git commit -m x $'--no-v\x65rify'`},
+	{cmd: `cd "$X" && git push origin HEAD`},
+	{cmd: `git -C "$X" push origin HEAD`},
+	{cmd: `git push origin @`, cwd: "/main"},
+	{cmd: `git push origin HEAD`, cwd: "/main"},
+	{cmd: "env -C /main git push"},
+	{cmd: "# it's a test\ngit push origin main\n# that's all"},
+	{cmd: "# don't\ngit commit --no-verify -m x"},
+	{cmd: "git commit -m x {--no-verify,}"},
 }
 
 var denied = []tc{
@@ -232,7 +322,7 @@ var denied = []tc{
 }
 
 func TestGuardAllows(t *testing.T) {
-	for _, c := range allowed {
+	for _, c := range append(allowed, allowedRound2...) {
 		cwd := c.cwd
 		if cwd == "" {
 			cwd = "/feat"
@@ -244,7 +334,7 @@ func TestGuardAllows(t *testing.T) {
 }
 
 func TestGuardDenies(t *testing.T) {
-	for _, c := range denied {
+	for _, c := range append(denied, deniedRound2...) {
 		cwd := c.cwd
 		if cwd == "" {
 			cwd = "/feat"

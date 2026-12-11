@@ -23,12 +23,6 @@ type arg struct {
 	prefix string
 }
 
-type stmtInfo struct {
-	piped       bool
-	stdinRedir  bool
-	parentStdin bool
-}
-
 type denial struct{ reason string }
 
 func (d denial) Error() string { return d.reason }
@@ -38,7 +32,6 @@ func (d denial) Error() string { return d.reason }
 type checker struct {
 	dir        string
 	dirUnknown bool
-	stdin      bool
 	branchOf   func(dir string) string
 	depth      int
 	err        *denial
@@ -76,32 +69,11 @@ func (c *checker) parse(src string) {
 }
 
 func (c *checker) walk(file *syntax.File) {
-	info := map[*syntax.CallExpr]stmtInfo{}
 	syntax.Walk(file, func(n syntax.Node) bool {
 		if c.err != nil {
 			return false
 		}
 		switch n := n.(type) {
-		case *syntax.BinaryCmd:
-			if n.Op == syntax.Pipe || n.Op == syntax.PipeAll {
-				if call, ok := n.Y.Cmd.(*syntax.CallExpr); ok {
-					si := info[call]
-					si.piped = true
-					info[call] = si
-				}
-			}
-		case *syntax.Stmt:
-			if call, ok := n.Cmd.(*syntax.CallExpr); ok {
-				si := info[call]
-				for _, r := range n.Redirs {
-					switch r.Op {
-					case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
-						si.stdinRedir = true
-					default:
-					}
-				}
-				info[call] = si
-			}
 		case *syntax.DeclClause:
 			for _, as := range n.Args {
 				c.checkAssign(as)
@@ -110,9 +82,7 @@ func (c *checker) walk(file *syntax.File) {
 			for _, as := range n.Assigns {
 				c.checkAssign(as)
 			}
-			si := info[n]
-			si.parentStdin = c.stdin
-			c.command(toArgs(n.Args), si)
+			c.command(toArgs(n.Args))
 		default:
 		}
 		return c.err == nil
@@ -194,13 +164,20 @@ func evalLit(sb *strings.Builder, v string, quoted bool) bool {
 			}
 			continue
 		}
-		if !quoted && strings.ContainsRune("*?[{", rune(ch)) {
+		if !quoted && strings.ContainsRune("*?[", rune(ch)) {
+			return false
+		}
+		if !quoted && ch == '{' && braceExpansionRE.MatchString(v[i:]) {
 			return false
 		}
 		sb.WriteByte(ch)
 	}
 	return true
 }
+
+// braceExpansionRE matches the start of a bash brace expansion such as {a,b}
+// or {1..3}; gh's {owner} and {repo} placeholders and HEAD@{1} are literal.
+var braceExpansionRE = regexp.MustCompile(`^\{[^{}\s]*(,|\.\.)[^{}\s]*\}`)
 
 // ansiC decodes the body of a $'...' string.
 func ansiC(s string) string {
@@ -233,14 +210,29 @@ func ansiC(s string) string {
 			for j < len(s) && j < i+3 && isHex(s[j]) {
 				j++
 			}
-			sb.WriteByte(parseNum(s[i+1:j], 16))
+			sb.WriteByte(byte(parseNum(s[i+1:j], 16)))
+			i = j - 1
+		case 'u', 'U':
+			limit := 4
+			if s[i] == 'U' {
+				limit = 8
+			}
+			j := i + 1
+			for j < len(s) && j < i+1+limit && isHex(s[j]) {
+				j++
+			}
+			if j == i+1 {
+				sb.WriteString(`\` + string(s[i]))
+			} else {
+				sb.WriteRune(rune(parseNum(s[i+1:j], 16)))
+			}
 			i = j - 1
 		case '0', '1', '2', '3', '4', '5', '6', '7':
 			j := i
 			for j < len(s) && j < i+3 && s[j] >= '0' && s[j] <= '7' {
 				j++
 			}
-			sb.WriteByte(parseNum(s[i:j], 8))
+			sb.WriteByte(byte(parseNum(s[i:j], 8)))
 			i = j - 1
 		default:
 			sb.WriteByte(s[i])
@@ -253,7 +245,7 @@ func isHex(b byte) bool {
 	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
 }
 
-func parseNum(s string, base int) byte {
+func parseNum(s string, base int) int {
 	n := 0
 	for i := 0; i < len(s); i++ {
 		d := int(s[i] - '0')
@@ -264,7 +256,7 @@ func parseNum(s string, base int) byte {
 		}
 		n = n*base + d
 	}
-	return byte(n)
+	return n
 }
 
 // --- environment ---------------------------------------------------------
@@ -287,6 +279,8 @@ func (c *checker) checkEnv(name string, v arg) {
 		c.deny("setting core.hooksPath through %s would turn the git hooks off", name)
 	case strings.Contains(strings.ToLower(v.val), "alias."):
 		c.deny("defining a git alias through %s is not allowed", name)
+	case strings.Contains(strings.ToLower(v.val), "include"):
+		c.deny("setting include.path or includeIf through %s is not allowed", name)
 	default:
 	}
 }
@@ -334,7 +328,15 @@ var wrapperOpts = map[string]map[string]bool{
 
 var dynamicTriggers = map[string]bool{"push": true, "commit": true, "merge": true, "config": true, "pr": true, "api": true, "pull": true}
 
-func (c *checker) command(args []arg, info stmtInfo) {
+func (c *checker) command(args []arg) {
+	dir, unknown := c.dir, c.dirUnknown
+	restore := false
+	defer func() {
+		// env -C changes the directory for this command only.
+		if restore {
+			c.dir, c.dirUnknown = dir, unknown
+		}
+	}()
 	for len(args) > 0 && c.err == nil {
 		first := args[0]
 		if first.dyn {
@@ -347,7 +349,19 @@ func (c *checker) command(args []arg, info stmtInfo) {
 			return
 		}
 		base := path.Base(first.val)
+		if base == "xargs" || base == "parallel" {
+			// They append words read from stdin, so a git or gh command they run cannot be checked.
+			for _, a := range args[1:] {
+				if a.dyn || path.Base(a.val) == "git" || path.Base(a.val) == "gh" {
+					c.deny("%s runs git or gh with arguments read from stdin, which cannot be checked; run the command directly", base)
+					return
+				}
+			}
+		}
 		if opts, ok := wrapperOpts[base]; ok {
+			if base == "env" {
+				restore = true
+			}
 			args = c.peel(base, args[1:], opts)
 			continue
 		}
@@ -357,9 +371,13 @@ func (c *checker) command(args []arg, info stmtInfo) {
 		case base == "gh":
 			c.gh(args[1:])
 		case shells[base]:
-			c.shell(args[1:], info)
+			c.shell(args[1:])
+		case base == "source" || base == ".":
+			c.source(args[1:])
 		case base == "eval":
 			c.eval(args[1:])
+		case base == "trap":
+			c.trap(args[1:])
 		case base == "cd" || base == "pushd":
 			c.cd(args[1:])
 		default:
@@ -384,6 +402,12 @@ func (c *checker) peel(name string, args []arg, withValue map[string]bool) []arg
 			args = args[1:]
 			continue
 		}
+		if name == "env" {
+			if rest, handled := c.envOption(a, args); handled {
+				args = rest
+				continue
+			}
+		}
 		if strings.HasPrefix(a.val, "-") && len(a.val) > 1 {
 			if withValue[a.val] && len(args) > 1 {
 				args = args[2:]
@@ -398,6 +422,48 @@ func (c *checker) peel(name string, args []arg, withValue map[string]bool) []arg
 		args = args[1:] // the duration
 	}
 	return args
+}
+
+// envOption handles env's -S/--split-string (its value is a command line) and
+// -C/--chdir (the directory the command runs in).
+func (c *checker) envOption(a arg, args []arg) ([]arg, bool) {
+	v := a.val
+	value := func() (arg, []arg, bool) {
+		switch {
+		case v == "-S" || v == "--split-string" || v == "-C" || v == "--chdir":
+			if len(args) < 2 {
+				return arg{}, args[1:], false
+			}
+			return args[1], args[2:], true
+		case strings.HasPrefix(v, "--split-string=") || strings.HasPrefix(v, "--chdir="):
+			_, val, _ := strings.Cut(v, "=")
+			return arg{val: val}, args[1:], true
+		case strings.HasPrefix(v, "-S") && len(v) > 2 && !strings.HasPrefix(v, "--"):
+			return arg{val: v[2:]}, args[1:], true
+		case strings.HasPrefix(v, "-C") && len(v) > 2 && !strings.HasPrefix(v, "--"):
+			return arg{val: v[2:]}, args[1:], true
+		default:
+			return arg{}, nil, false
+		}
+	}
+	val, rest, ok := value()
+	if !ok {
+		return nil, false
+	}
+	if strings.HasPrefix(v, "-S") || strings.HasPrefix(v, "--split-string") {
+		if val.dyn {
+			c.deny("env -S runs a command line that is not written out; write it out")
+		} else {
+			c.parse(val.val)
+		}
+		return rest, true
+	}
+	if val.dyn {
+		c.dirUnknown = true
+	} else {
+		c.dir = joinDir(c.dir, val.val)
+	}
+	return rest, true
 }
 
 func (c *checker) cd(args []arg) {
@@ -421,8 +487,8 @@ func joinDir(base, rel string) string {
 
 // --- shells and eval -------------------------------------------------------
 
-func (c *checker) shell(args []arg, info stmtInfo) {
-	sawC, sawS := false, false
+func (c *checker) shell(args []arg) {
+	sawC, sawS, info := false, false, false
 	i := 0
 loop:
 	for i < len(args) {
@@ -435,6 +501,9 @@ loop:
 		case v == "--":
 			i++
 			break loop
+		case v == "--version" || v == "--help":
+			info = true
+			i++
 		case v == "-o" || v == "+o" || v == "-O" || v == "+O":
 			i += 2
 		case strings.HasPrefix(v, "--"):
@@ -459,18 +528,46 @@ loop:
 			c.deny("a shell runs a command string that is not written out; write the command out")
 			return
 		}
-		saved := c.stdin
-		c.stdin = c.stdin || info.piped || info.stdinRedir
 		c.parse(args[i].val)
-		c.stdin = saved
 		return
 	}
-	if i < len(args) && !sawS {
-		return // a script file
+	if info {
+		return
 	}
-	if info.piped || info.stdinRedir || info.parentStdin {
-		c.deny("a shell reads commands from stdin, so they cannot be checked")
+	if sawS || i >= len(args) {
+		c.deny("a shell reads commands from stdin, so they cannot be checked; give it a script file or -c with the command written out")
+		return
 	}
+	c.scriptOperand(args[i])
+}
+
+// scriptOperand denies a script that is not a plain file written out.
+func (c *checker) scriptOperand(a arg) {
+	switch {
+	case a.dyn:
+		c.deny("a shell or source reads a script that is not written out; write the file name out")
+	case a.val == "-" || a.val == "/dev/stdin" || strings.HasPrefix(a.val, "/dev/fd/") || strings.HasPrefix(a.val, "/proc/self/fd/"):
+		c.deny("a shell or source reads a script from stdin, so it cannot be checked")
+	default:
+	}
+}
+
+func (c *checker) source(args []arg) {
+	if len(args) == 0 {
+		return
+	}
+	c.scriptOperand(args[0])
+}
+
+func (c *checker) trap(args []arg) {
+	if len(args) == 0 || (!args[0].dyn && strings.HasPrefix(args[0].val, "-")) {
+		return
+	}
+	if args[0].dyn {
+		c.deny("trap runs a command string that is not written out; write it out")
+		return
+	}
+	c.parse(args[0].val)
 }
 
 func (c *checker) eval(args []arg) {
@@ -503,6 +600,8 @@ func (c *checker) checkGitConfigKV(kv arg) {
 		c.deny("setting core.hooksPath would turn the git hooks off")
 	case strings.HasPrefix(key, "alias."):
 		c.deny("defining a git alias is not allowed; write the git command out")
+	case strings.HasPrefix(key, "include.") || strings.HasPrefix(key, "includeif."):
+		c.deny("setting include.path or includeIf is not allowed; an included file can set core.hooksPath")
 	default:
 	}
 }
@@ -540,7 +639,7 @@ func (c *checker) git(args []arg) {
 				dir = joinDir(dir, args[i+1].val)
 			}
 			i += 2
-		case v == "--git-dir" || v == "--work-tree" || v == "--namespace" || v == "--super-prefix":
+		case v == "--git-dir" || v == "--work-tree" || v == "--namespace" || v == "--super-prefix" || v == "--attr-source":
 			unknown = true
 			i += 2
 		case strings.HasPrefix(v, "--git-dir=") || strings.HasPrefix(v, "--work-tree="):
@@ -564,12 +663,36 @@ func (c *checker) gitSub(sub string, rest []arg, dir string, unknown bool) {
 	case "config":
 		c.gitConfig(rest)
 	default:
-		for _, a := range rest {
-			if !a.dyn && noVerify(a.val) {
-				c.deny("--no-verify is not allowed on git %s; fix what the hook reports", sub)
-				return
-			}
+		c.scanNoVerify(sub, rest)
+	}
+}
+
+// valueOpts take the next word as a value, so that word is not an option.
+var valueOpts = map[string]bool{
+	"--grep": true, "--author": true, "--committer": true, "-S": true, "-G": true, "-e": true,
+	"-m": true, "--message": true, "-F": true, "--file": true, "--format": true, "--pretty": true,
+	"--since": true, "--until": true, "--after": true, "--before": true,
+}
+
+// scanNoVerify denies --no-verify (and abbreviations) in an option position.
+func (c *checker) scanNoVerify(sub string, rest []arg) {
+	skip := false
+	for _, a := range rest {
+		if skip {
+			skip = false
+			continue
 		}
+		if a.dyn {
+			continue
+		}
+		if a.val == "--" {
+			return
+		}
+		if noVerify(a.val) {
+			c.deny("--no-verify is not allowed on git %s; fix what the hook reports", sub)
+			return
+		}
+		skip = valueOpts[a.val]
 	}
 }
 
@@ -612,6 +735,9 @@ func (c *checker) commit(rest []arg) {
 		if skip {
 			skip = false
 			continue
+		}
+		if !a.dyn && a.val == "--" {
+			return // what follows are paths, not options
 		}
 		w := a.val
 		if a.dyn {
@@ -665,18 +791,52 @@ var readConfigFlags = map[string]bool{
 	"-l": true, "--list": true,
 }
 
+var configValueOpts = map[string]bool{"-f": true, "--file": true, "--blob": true, "--default": true, "--type": true}
+
+// gitConfig denies what turns the hooks off or hides a bypass: core.hooksPath,
+// aliases, include.path and includeIf, and any section removal or rename. A
+// call is allowed through unchecked only when it is unambiguously a read.
 func (c *checker) gitConfig(rest []arg) {
-	read := false
 	for _, a := range rest {
 		if a.dyn {
 			c.deny("git config is given an unexpanded argument; core.hooksPath and aliases cannot be ruled out")
 			return
 		}
-		if readConfigFlags[a.val] {
+	}
+	read := false
+	var operands []string
+	skip := false
+	afterDD := false
+	for _, a := range rest {
+		w := a.val
+		switch {
+		case skip:
+			skip = false
+		case afterDD:
+			operands = append(operands, w)
+		case w == "--":
+			afterDD = true
+		case readConfigFlags[w]:
 			read = true
+		case configValueOpts[w]:
+			skip = true
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+		default:
+			operands = append(operands, w)
 		}
 	}
-	if read {
+	if len(operands) > 0 && (operands[0] == "get" || operands[0] == "list") {
+		read = true
+		operands = operands[1:]
+	}
+	for _, a := range rest {
+		for _, p := range []string{"--unset", "--add", "--replace", "--remove", "--rename", "--edit"} {
+			if strings.HasPrefix(a.val, p) {
+				read = false
+			}
+		}
+	}
+	if read && !afterDD && len(operands) <= 2 {
 		return
 	}
 	for _, a := range rest {
@@ -687,6 +847,15 @@ func (c *checker) gitConfig(rest []arg) {
 			return
 		case strings.HasPrefix(key, "alias."):
 			c.deny("defining a git alias is not allowed; write the git command out")
+			return
+		case strings.HasPrefix(key, "include.") || strings.HasPrefix(key, "includeif."):
+			c.deny("setting include.path or includeIf is not allowed; an included file can set core.hooksPath")
+			return
+		case key == "--remove-section" || key == "--rename-section" || key == "remove-section" || key == "rename-section":
+			c.deny("removing or renaming a git config section can clear core.hooksPath and is not allowed")
+			return
+		case key == "-e" || key == "--edit" || key == "edit":
+			c.deny("editing git config by hand is not allowed")
 			return
 		default:
 		}
@@ -751,7 +920,11 @@ func (c *checker) push(rest []arg, dir string, unknown bool) {
 			dest = r[i+1:]
 		}
 		dest = strings.TrimPrefix(dest, "refs/heads/")
-		if dest == "HEAD" {
+		if dest == "HEAD" || dest == "@" {
+			if cur == "" {
+				c.deny("git push of HEAD from a branch that cannot be determined counts as a push to main; write the branch out")
+				return
+			}
 			dest = cur
 		}
 		if dest == "main" {
@@ -803,6 +976,9 @@ func (c *checker) gh(args []arg) {
 				if pos[0] == "pr" && pos[1] == "merge" {
 					c.deny("gh pr merge is not allowed; merging is the operator's decision")
 				}
+				if pos[0] == "alias" && (pos[1] == "set" || pos[1] == "import") {
+					c.deny("defining a gh alias is not allowed; write the gh command out")
+				}
 				return
 			}
 		}
@@ -815,15 +991,27 @@ var (
 )
 
 func protectedAPIPath(p string) bool {
-	p = strings.TrimPrefix(p, "/")
-	if i := strings.IndexAny(p, "?#"); i >= 0 {
-		p = p[:i]
-	}
+	p = normalAPIPath(p)
 	return strings.Contains(p, "contents/") || strings.HasSuffix(p, "/contents") ||
 		strings.Contains(p, "git/refs") || pullMergeRE.MatchString(p) || mergesRE.MatchString(p)
 }
 
-var graphqlWrites = []string{"mergePullRequest", "updateRef", "createCommitOnBranch", "mergeBranch"}
+var graphqlWrites = []string{"mergePullRequest", "updateRef", "createCommitOnBranch", "mergeBranch", "enablePullRequestAutoMerge"}
+
+// normalAPIPath drops a scheme and host, the leading slash and any query.
+func normalAPIPath(p string) string {
+	if _, after, ok := strings.Cut(p, "://"); ok {
+		if _, rest, ok := strings.Cut(after, "/"); ok {
+			p = rest
+		} else {
+			p = ""
+		}
+	}
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	return strings.Trim(p, "/")
+}
 
 func (c *checker) ghAPI(args []arg) {
 	var method arg
@@ -866,7 +1054,7 @@ func (c *checker) ghAPI(args []arg) {
 		case strings.HasPrefix(w, "--method="):
 			method = arg{val: strings.TrimPrefix(w, "--method=")}
 		case strings.HasPrefix(w, "-X") && len(w) > 2:
-			method = arg{val: w[2:]}
+			method = arg{val: strings.TrimPrefix(w[2:], "=")}
 		case w == "-f" || w == "-F" || w == "--field" || w == "--raw-field":
 			skip = "field"
 		case strings.HasPrefix(w, "--field=") || strings.HasPrefix(w, "--raw-field="):
@@ -895,7 +1083,7 @@ func (c *checker) ghAPI(args []arg) {
 		c.deny("gh api has a method that is not written out; write it out")
 		return
 	}
-	if pathSet && !path.dyn && strings.TrimPrefix(path.val, "/") == "graphql" {
+	if pathSet && !path.dyn && normalAPIPath(path.val) == "graphql" {
 		for _, q := range queries {
 			_, v, _ := strings.Cut(q.val, "=")
 			if q.dyn || strings.HasPrefix(v, "@") {
