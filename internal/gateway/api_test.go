@@ -24,6 +24,9 @@ type gwEnv struct {
 	gw       *Gateway
 	internal *httptest.Server
 	dbPath   string
+	// confirmCodes holds the confirmation code each redeem returned, by enrollment code, so
+	// confirm can type it as the producer does.
+	confirmCodes map[string]string
 }
 
 // newGatewayEnv starts a gateway on a fresh database. tune runs before the servers start, so it
@@ -54,7 +57,8 @@ func newGatewayEnv(t *testing.T, fc *fakeClock, tune ...func(*Gateway)) *gwEnv {
 	internal := httptest.NewServer(g.Internal())
 	t.Cleanup(internal.Close)
 	t.Cleanup(h.Close) // runs first
-	return &gwEnv{env: &env{t: t, st: st, hub: h, proxy: p, srv: srv, clock: fc}, gw: g, internal: internal, dbPath: dbPath}
+	return &gwEnv{env: &env{t: t, st: st, hub: h, proxy: p, srv: srv, clock: fc}, gw: g, internal: internal, dbPath: dbPath,
+		confirmCodes: map[string]string{}}
 }
 
 type apiResp struct {

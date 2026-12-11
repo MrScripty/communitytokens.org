@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
@@ -17,15 +19,19 @@ import (
 //
 //  1. start (browser, with an invite): a single-use code for the install command, and a browser
 //     secret only the page that started enrollment holds. State waiting, for 10 minutes.
-//  2. redeem (agent, with the code and its machine's card): a redeem secret only the agent holds.
-//     State redeemed.
+//  2. redeem (agent, with the code and its machine's card): a redeem secret and a six-character
+//     confirmation code, both only for the agent; the agent prints the code. State redeemed.
 //  3. status (browser secret): the page shows the machine that redeemed the code.
-//  4. confirm (browser secret): the box and its owner key exist, the owner key is shown once, and
-//     the invite is used. State confirmed; the agent has 10 more minutes to collect its token.
+//  4. confirm (browser secret and the confirmation code, typed by the producer): the box and its
+//     owner key exist, the owner key is shown once, and the invite is used. State confirmed; the
+//     agent has 10 more minutes to collect its token. The fifth wrong confirmation code expires
+//     the enrollment.
 //  5. token (redeem secret): 202 until confirmed, then the box token, once.
 //
 // A waiting or redeemed enrollment past its time is expired. A code read off a projector is of no
-// use without the browser secret, and a stranger's redeem never reaches Confirm on the producer's page.
+// use without the browser secret. A stranger who redeems it first, even with a copy of the
+// producer's card, gets the confirmation code; the producer's own agent then gets 409 and prints
+// none, so the producer has no code to type and the stranger's agent never goes live.
 //
 // A taken name is enrolled again only by whoever holds the box: its owner key, presented by the
 // browser at start, or its current box token, presented by the agent at redeem. The enrollment
@@ -33,6 +39,45 @@ import (
 // card proves nothing: every value in it is reported by the agent and most are public.
 
 var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true}
+
+// Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
+// as XXX-XXX and typed on the page.
+const (
+	confirmAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // no I, L, O, U
+	confirmLen      = 6
+	maxConfirmTries = 5 // the fifth wrong code expires the enrollment
+)
+
+// newConfirmCode is confirmLen characters from crypto/rand. 256 is a multiple of 32, so taking
+// five bits of each byte keeps every character equally likely.
+func newConfirmCode() string {
+	b := make([]byte, confirmLen)
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand does not fail on supported systems
+	}
+	for i := range b {
+		b[i] = confirmAlphabet[b[i]&31]
+	}
+	return string(b)
+}
+
+// normConfirm reads a typed confirmation code as Crockford base32 does: case, hyphens and spaces
+// ignored, O read as 0, I and L as 1.
+func normConfirm(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		switch {
+		case r == '-' || unicode.IsSpace(r):
+		case r == 'O':
+			b.WriteByte('0')
+		case r == 'I' || r == 'L':
+			b.WriteByte('1')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
 
 // boxNameRule returns the rule a proposed box name breaks, or "" when it is allowed.
 func boxNameRule(name string) string {
@@ -233,8 +278,8 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "enroll redeem", err)
 		return
 	}
-	redeem := newSecret(prefixSecret)
-	err = g.st.RedeemEnrollment(e.Code, hashSecret(redeem), string(card), proof, g.now())
+	redeem, confirm := newSecret(prefixSecret), newConfirmCode()
+	err = g.st.RedeemEnrollment(e.Code, hashSecret(redeem), hashSecret(confirm), string(card), proof, g.now())
 	if errors.Is(err, store.ErrStale) { // redeemed or expired since it was read
 		writeError(w, http.StatusConflict, "enrollment code already used")
 		return
@@ -243,7 +288,8 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "enroll redeem", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"redeem_secret": redeem, "box": e.Box})
+	// The confirmation code goes only to the agent, which prints it; never logged, stored as a hash.
+	writeJSON(w, http.StatusOK, map[string]string{"redeem_secret": redeem, "box": e.Box, "confirm_code": confirm})
 }
 
 // machineView is the machine that redeemed a code, shown only to the browser that started it.
@@ -284,7 +330,8 @@ func (g *Gateway) enrollStatus(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Code string `json:"code"`
+		Code        string `json:"code"`
+		ConfirmCode string `json:"confirm_code"` // as the producer typed it from the agent's terminal
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
 		return
@@ -307,6 +354,26 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 		writeError(w, http.StatusConflict, "already confirmed")
+		return
+	}
+	// Only the browser that started enrollment gets this far, so only it spends the five tries. An
+	// empty code cannot match and teaches nothing, so it is not counted.
+	typed := normConfirm(req.ConfirmCode)
+	if typed == "" {
+		writeError(w, http.StatusForbidden, "confirmation code is required: type the code ct-agent printed")
+		return
+	}
+	if !secretOK(typed, e.ConfirmHash) { // constant time, over the hashes
+		expired, err := g.st.FailConfirm(e.Code, maxConfirmTries)
+		if err != nil && !errors.Is(err, store.ErrStale) { // stale: confirmed or expired since it was read
+			internalError(w, "enroll confirm", err)
+			return
+		}
+		msg := "confirmation code does not match"
+		if expired {
+			msg += ": that was the fifth wrong code, so this enrollment has expired; start again"
+		}
+		writeError(w, http.StatusForbidden, msg)
 		return
 	}
 	var c proto.Card

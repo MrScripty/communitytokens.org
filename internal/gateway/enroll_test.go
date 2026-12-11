@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,15 @@ func (e *gwEnv) redeemWith(code string, card *proto.Card, boxToken string) apiRe
 	if boxToken != "" {
 		body["box_token"] = boxToken
 	}
-	return e.do("POST", "/api/enroll/redeem", body)
+	r := e.do("POST", "/api/enroll/redeem", body)
+	if r.status == 200 {
+		var rd struct {
+			ConfirmCode string `json:"confirm_code"`
+		}
+		r.decode(e.t, &rd)
+		e.confirmCodes[code] = rd.ConfirmCode
+	}
+	return r
 }
 
 // proof is what a re-enrollment of a taken name presents: the box's owner key at start, or the
@@ -101,9 +110,17 @@ func (e *gwEnv) status(code, browser string) apiResp {
 	return e.do("GET", "/api/enroll/status?code="+url.QueryEscape(code), nil, "X-Browser-Secret", browser)
 }
 
+// confirm presses Confirm with the confirmation code the agent got at redeem.
 func (e *gwEnv) confirm(code, browser string) apiResp {
 	e.t.Helper()
-	return e.do("POST", "/api/enroll/confirm", map[string]string{"code": code}, "X-Browser-Secret", browser)
+	return e.confirmWith(code, browser, e.confirmCodes[code])
+}
+
+// confirmWith presses Confirm with confirmCode as typed.
+func (e *gwEnv) confirmWith(code, browser, confirmCode string) apiResp {
+	e.t.Helper()
+	return e.do("POST", "/api/enroll/confirm", map[string]string{"code": code, "confirm_code": confirmCode},
+		"X-Browser-Secret", browser)
 }
 
 func (e *gwEnv) token(code, redeem string) apiResp {
@@ -247,7 +264,8 @@ func TestEnrollHappyPath(t *testing.T) {
 		dbBytes = append(dbBytes, b...)
 	}
 	for name, secret := range map[string]string{"invite": inv, "code": st.Code, "browser secret": st.BrowserSecret,
-		"redeem secret": rd.RedeemSecret, "owner key": c.OwnerKey, "box token": tk.Token} {
+		"redeem secret": rd.RedeemSecret, "owner key": c.OwnerKey, "box token": tk.Token,
+		"confirmation code": e.confirmCodes[st.Code]} {
 		if bytes.Contains(dbBytes, []byte(secret)) || bytes.Contains(dbBytes, []byte(strings.ToUpper(secret))) {
 			t.Errorf("%s stored in plain text", name)
 		}
@@ -267,6 +285,105 @@ func TestEnrollNeedsBrowserSecret(t *testing.T) {
 	}
 	e.token(en.code, en.redeem).want(t, 202)
 	e.confirm(en.code, en.browser).want(t, 200)
+}
+
+var confirmCodeRE = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{6}$`) // Crockford base32: no I, L, O, U
+
+// otherCode is a well-formed confirmation code that is not c.
+func otherCode(c string) string {
+	if c[0] == '7' {
+		return "8" + c[1:]
+	}
+	return "7" + c[1:]
+}
+
+// TestConfirmNeedsCode: Confirm needs the code the agent printed after its redeem. A stranger who
+// reads the enrollment code off a projector and redeems it first with a copy of the producer's
+// card holds that code; the producer does not, so the producer's Confirm cannot go live for the
+// stranger's agent.
+func TestConfirmNeedsCode(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	var st startJSON
+	e.start(e.invite(), "sevslaptop", "").want(t, 200).decode(t, &st)
+	var rd struct {
+		RedeemSecret string `json:"redeem_secret"`
+		ConfirmCode  string `json:"confirm_code"`
+	}
+	e.redeem(st.Code, &card).want(t, 200).decode(t, &rd)
+	if !confirmCodeRE.MatchString(rd.ConfirmCode) {
+		t.Fatalf("confirmation code %q", rd.ConfirmCode)
+	}
+	if s := e.status(st.Code, st.BrowserSecret).want(t, 200); bytes.Contains(s.body, []byte(rd.ConfirmCode)) {
+		t.Fatal("the page's status shows the confirmation code")
+	}
+
+	// A missing code is refused and does not count toward the five tries.
+	for i := 0; i < 6; i++ {
+		e.do("POST", "/api/enroll/confirm", map[string]string{"code": st.Code}, "X-Browser-Secret", st.BrowserSecret).
+			wantError(t, 403, "confirmation code")
+		e.confirmWith(st.Code, st.BrowserSecret, " - ").wantError(t, 403, "confirmation code")
+	}
+	e.confirmWith(st.Code, st.BrowserSecret, otherCode(rd.ConfirmCode)).wantError(t, 403, "confirmation code does not match")
+	e.confirmWith(st.Code, "wrong", rd.ConfirmCode).wantError(t, 403, "browser secret") // the code alone is not enough
+	if _, err := e.st.GetBox("sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("box created without the right code: %v", err)
+	}
+	// Typed by hand from the terminal's XXX-XXX: lowercase, a hyphen, spaces around it.
+	typed := " " + strings.ToLower(rd.ConfirmCode[:3]) + "-" + strings.ToLower(rd.ConfirmCode[3:]) + " "
+	var c confirmJSON
+	e.confirmWith(st.Code, st.BrowserSecret, typed).want(t, 200).decode(t, &c)
+	if c.Box != "sevslaptop" || c.OwnerKey == "" {
+		t.Fatalf("confirm %+v", c)
+	}
+	e.token(st.Code, rd.RedeemSecret).want(t, 200)
+
+	// Five wrong codes expire the enrollment; after that even the right code gets 410.
+	en := e.begin("box-two", testCard("host-two"), "")
+	right := e.confirmCodes[en.code]
+	for i := 1; i <= 5; i++ {
+		e.confirmWith(en.code, en.browser, otherCode(right)).wantError(t, 403, "confirmation code does not match")
+		var s statusJSON
+		e.status(en.code, en.browser).want(t, 200).decode(t, &s)
+		if want := map[bool]string{true: "expired", false: "redeemed"}[i == 5]; s.State != want {
+			t.Fatalf("after %d wrong codes: state %q, want %q", i, s.State, want)
+		}
+	}
+	e.confirmWith(en.code, en.browser, right).wantError(t, 410, "expired")
+	e.token(en.code, en.redeem).wantError(t, 410, "expired")
+	if _, err := e.st.GetBox("box-two"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("box created after five wrong codes: %v", err)
+	}
+
+	// Four wrong codes leave the fifth try to the right code.
+	en = e.begin("box-three", testCard("host-three"), "")
+	right = e.confirmCodes[en.code]
+	for i := 0; i < 4; i++ {
+		e.confirmWith(en.code, en.browser, otherCode(right)).wantError(t, 403, "does not match")
+	}
+	e.confirmWith(en.code, en.browser, right).want(t, 200)
+}
+
+// TestConfirmCodeForm: codes use the Crockford alphabet, and Confirm reads them as Crockford does.
+func TestConfirmCodeForm(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 2000; i++ {
+		c := newConfirmCode()
+		if !confirmCodeRE.MatchString(c) {
+			t.Fatalf("code %q", c)
+		}
+		seen[c] = true
+	}
+	if len(seen) < 1990 {
+		t.Fatalf("%d distinct codes in 2000", len(seen))
+	}
+	// Case, hyphens and spaces are ignored; O reads as 0, I and L as 1.
+	for in, want := range map[string]string{"AB0-1CD": "AB01CD", " ab0 1cd ": "AB01CD", "abo-icd": "AB01CD",
+		"ABO-LCD": "AB01CD", "--": "", "": ""} {
+		if got := normConfirm(in); got != want {
+			t.Errorf("normConfirm(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
 
 func TestEnrollExpires(t *testing.T) {

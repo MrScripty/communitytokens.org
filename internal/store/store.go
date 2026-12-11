@@ -50,9 +50,11 @@ CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 
 // columns added after the first schema, as (table, column, definition)
 var addedColumns = [][3]string{
-	{"enrollments", "invite", "TEXT NOT NULL DEFAULT ''"}, // SHA-256 of the invite the enrollment started with
-	{"enrollments", "proof", "TEXT NOT NULL DEFAULT ''"},  // owner key id of the taken box whose possession it proved
-	{"keys", "note", "TEXT NOT NULL DEFAULT ''"},          // the consumer's own label for the key; never shown publicly
+	{"enrollments", "invite", "TEXT NOT NULL DEFAULT ''"},          // SHA-256 of the invite the enrollment started with
+	{"enrollments", "proof", "TEXT NOT NULL DEFAULT ''"},           // owner key id of the taken box whose possession it proved
+	{"enrollments", "confirm_hash", "TEXT NOT NULL DEFAULT ''"},    // SHA-256 of the confirmation code redeem returned
+	{"enrollments", "confirm_tries", "INTEGER NOT NULL DEFAULT 0"}, // wrong confirmation codes typed at Confirm
+	{"keys", "note", "TEXT NOT NULL DEFAULT ''"},                   // the consumer's own label for the key; never shown publicly
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -345,9 +347,11 @@ func (s *Store) GetInvite(code string) (Invite, error) {
 	return in, err
 }
 
-// Enrollment is one enrollment code. Code, the secrets, the box token and Invite are SHA-256 hashes.
-// State is waiting, redeemed, confirmed or expired. Proof is the owner key id of the box whose
-// owner key or box token the enrollment presented; empty when it proved nothing.
+// Enrollment is one enrollment code. Code, the secrets, the box token, Invite and ConfirmHash are
+// SHA-256 hashes. State is waiting, redeemed, confirmed or expired. Proof is the owner key id of the
+// box whose owner key or box token the enrollment presented; empty when it proved nothing.
+// ConfirmHash is the hash of the confirmation code redeem returned to the agent; ConfirmTries counts
+// the wrong codes typed at Confirm.
 type Enrollment struct {
 	Code, Box, DisplayName              string
 	BrowserSecretHash, RedeemSecretHash string
@@ -355,6 +359,8 @@ type Enrollment struct {
 	ExpiresAt                           time.Time
 	BoxTokenHash, Invite                string
 	Proof                               string
+	ConfirmHash                         string
+	ConfirmTries                        int
 }
 
 func (s *Store) InsertEnrollment(e Enrollment) error {
@@ -368,8 +374,9 @@ func (s *Store) GetEnrollment(code string) (Enrollment, error) {
 	var e Enrollment
 	var exp int64
 	err := s.db.QueryRow(`SELECT code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
-expires_at,box_token_hash,invite,proof FROM enrollments WHERE code=?`, code).Scan(&e.Code, &e.Box, &e.DisplayName,
-		&e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash, &e.Invite, &e.Proof)
+expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries FROM enrollments WHERE code=?`, code).Scan(&e.Code,
+		&e.Box, &e.DisplayName, &e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash,
+		&e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries)
 	e.ExpiresAt = time.Unix(exp, 0).UTC()
 	return e, err
 }
@@ -388,10 +395,25 @@ func changed(res sql.Result, err error) error {
 }
 
 // RedeemEnrollment moves a waiting, unexpired enrollment to redeemed with the machine that redeemed
-// it and the proof of possession it holds by now. ErrStale otherwise.
-func (s *Store) RedeemEnrollment(code, redeemSecretHash, machineJSON, proof string, now time.Time) error {
-	return changed(s.db.Exec(`UPDATE enrollments SET state='redeemed', redeem_secret_hash=?, machine_json=?, proof=?
-WHERE code=? AND state='waiting' AND expires_at>?`, redeemSecretHash, machineJSON, proof, code, now.Unix()))
+// it, the hash of its confirmation code and the proof of possession it holds by now. ErrStale otherwise.
+func (s *Store) RedeemEnrollment(code, redeemSecretHash, confirmHash, machineJSON, proof string, now time.Time) error {
+	return changed(s.db.Exec(`UPDATE enrollments SET state='redeemed', redeem_secret_hash=?, confirm_hash=?,
+machine_json=?, proof=? WHERE code=? AND state='waiting' AND expires_at>?`, redeemSecretHash, confirmHash, machineJSON,
+		proof, code, now.Unix()))
+}
+
+// FailConfirm counts one wrong confirmation code against a redeemed enrollment, in one statement,
+// and expires the enrollment at the max-th. It reports whether the enrollment is now expired.
+// ErrStale when the enrollment is no longer redeemed.
+func (s *Store) FailConfirm(code string, max int) (bool, error) {
+	var state string
+	err := s.db.QueryRow(`UPDATE enrollments SET confirm_tries=confirm_tries+1,
+state=CASE WHEN confirm_tries+1>=? THEN 'expired' ELSE state END
+WHERE code=? AND state='redeemed' RETURNING state`, max, code).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrStale
+	}
+	return state == "expired", err
 }
 
 // ExpireEnrollment marks a waiting or redeemed enrollment expired once its time has passed.
