@@ -870,6 +870,131 @@ func (c *checker) gateWriter(base string, args []field) {
 	}
 }
 
+// --- G4 and C9: writes by option ----------------------------------------------
+
+// optionWriter is G4 and C9 for commands outside GATE_WRITERS that write
+// files: the NONEXEC ones whose options write (sort -o, base64 -o, gofmt,
+// goimports and shfmt -w, yq -i, uniq and xxd with an output operand, sed's
+// w command) and any command the guard does not know, whose written-out
+// arguments may name a file it writes (curl -o, go build -o, an editor).
+// An unknown command's argument counts for G4 only when it names the hooks
+// or a git config file, and for C9 when it names the guard's own files.
+func (c *checker) optionWriter(base string, args []field) {
+	targets, known := optionTargets(base, args)
+	if known {
+		for _, f := range targets {
+			c.guardWrite(f, false)
+			c.recordWrite(f, false)
+		}
+		return
+	}
+	if nonexec[base] || quietBuiltins[base] {
+		return
+	}
+	for _, f := range unknownTargets(args) {
+		if c.err != nil {
+			return
+		}
+		if f.dyn {
+			if strings.Contains(strings.ToLower(f.prefix+" "+f.suffix), ".claude/") {
+				c.deny("C9", "the guard's hook files and the Claude Code settings are Sev's to change", "")
+			}
+			continue
+		}
+		if abs, ok := c.resolve(f.val); (ok && guardFile(abs) && !strings.HasSuffix(abs, "/.claude")) || mentionsGuardFile(f.val) {
+			c.deny("C9", "the guard's hook files and the Claude Code settings are Sev's to change", "")
+			return
+		}
+		l := strings.ToLower(f.val)
+		if strings.Contains(l, ".githooks") || strings.Contains(l, ".git/config") || strings.Contains(l, "config.worktree") {
+			c.recordWrite(f, false)
+		}
+	}
+}
+
+func mentionsGuardFile(s string) bool {
+	l := strings.ToLower(s)
+	return strings.Contains(l, ".claude/hooks") || strings.Contains(l, ".claude/settings")
+}
+
+// unknownTargets are an unknown command's arguments, the value after = in
+// each, and the value glued to a short option (-oFILE).
+func unknownTargets(args []field) []field {
+	var out []field
+	for _, a := range args {
+		out = append(out, a)
+		if a.dyn {
+			continue
+		}
+		if _, v, ok := strings.Cut(a.val, "="); ok && v != "" {
+			out = append(out, field{val: v})
+		}
+		if len(a.val) > 2 && a.val[0] == '-' && a.val[1] != '-' {
+			out = append(out, field{val: a.val[2:]})
+		}
+	}
+	return out
+}
+
+// optionTargets returns the files a NONEXEC command writes through its
+// options; known is false for a command not handled here.
+func optionTargets(base string, args []field) (targets []field, known bool) {
+	var operands []field
+	for _, a := range args {
+		if a.dyn || !strings.HasPrefix(a.val, "-") || a.val == "-" {
+			operands = append(operands, a)
+		}
+	}
+	switch base {
+	case "sort", "base64":
+		for i, a := range args {
+			switch {
+			case a.dyn:
+			case (a.val == "-o" || a.val == "--output") && i+1 < len(args):
+				targets = append(targets, args[i+1])
+			case strings.HasPrefix(a.val, "--output="):
+				targets = append(targets, field{val: strings.TrimPrefix(a.val, "--output=")})
+			case strings.HasPrefix(a.val, "-o") && len(a.val) > 2:
+				targets = append(targets, field{val: a.val[2:]})
+			default:
+			}
+		}
+		return targets, true
+	case "gofmt", "goimports", "shfmt", "yq":
+		flag := map[string]string{"gofmt": "-w", "goimports": "-w", "shfmt": "-w", "yq": "-i"}[base]
+		for _, a := range args {
+			if !a.dyn && (a.val == flag || (base == "yq" && a.val == "--inplace") || (base == "shfmt" && a.val == "--write")) {
+				return operands, true
+			}
+		}
+		return nil, true
+	case "uniq", "xxd":
+		if len(operands) > 1 {
+			targets = append(targets, operands[1])
+		}
+		return targets, true
+	case "sed":
+		if inPlace(base, args) {
+			return nil, true // gateWriter has them
+		}
+		for _, a := range args {
+			if a.dyn {
+				continue
+			}
+			for _, m := range sedWriteRE.FindAllStringSubmatch(a.val, -1) {
+				targets = append(targets, field{val: strings.TrimSpace(m[1] + m[2])})
+			}
+		}
+		return targets, true
+	default:
+		return nil, false
+	}
+}
+
+// sedWriteRE finds sed's w and W commands and the s///w flag with their
+// file: at the start of a command, after an address, or after s's flags.
+var sedWriteRE = regexp.MustCompile(`(?:^|[;{}\n]|[0-9$/])\s*[wW]\s+([^;}\n]+)|/[gpiIeEmM0-9]*w\s+([^;}\n]+)`)
+
 // --- C9 the guard's own files ------------------------------------------------
 
 // guardFileNames are the last segments a path needs to reach a file

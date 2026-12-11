@@ -753,7 +753,10 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		if gateWriters[base] {
 			c.gateWriter(base, rest)
 		}
-		if c.nonExec(base, rest) {
+		if !gateWriters[base] || base == "sed" {
+			c.optionWriter(base, rest) // sed writes through w too
+		}
+		if c.err != nil || c.nonExec(base, rest) {
 			return
 		}
 		if runners[base] {

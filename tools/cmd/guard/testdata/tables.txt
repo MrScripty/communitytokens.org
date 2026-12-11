@@ -155,6 +155,7 @@ Final review:
 - the git config files are <top>/.git (the gitfile in a linked worktree), <top>/.git/config, and from git rev-parse --path-format=absolute --git-dir --git-common-dir: <common>/config, <common>/config.worktree, <gitdir>/config.worktree, <gitdir>/commondir
 - an operand or redirect target that is not written out is unresolved unless its last segment is static and is none of .githooks pre-commit commit-msg pre-push config config.worktree commondir .git; a glob is a pattern write (unresolved when a segment matches ..); a relative static path while the directory is unknown is unresolved when its base name is one of those names
 - chmod -R, rm -r|-R, and the last operand of cp -R|-r|-a, rsync -r|-a|--archive and ditto are tree writes (chmod -r is a mode)
+- writes by option, for G4 and the C9 guard files: sort and base64 -o|-oFILE|--output[=]FILE; gofmt, goimports and shfmt -w (shfmt --write) and yq -i|--inplace: every operand; uniq and xxd: the second operand; sed (in place or not): the file of each w or W command and s///w flag. Any other command outside NONEXEC: each written-out argument, the value after =, and the value glued to a short option count for C9 when they name .claude/hooks or .claude/settings (a bare .claude aside), and for G4 when they name .githooks, .git/config or config.worktree
 
 == JUDGE_SPELLINGS (corpus rows beyond the probe files, one per line; all deny; a judge checked that the round-2 binary allows each)
 C1  GIT push origin main

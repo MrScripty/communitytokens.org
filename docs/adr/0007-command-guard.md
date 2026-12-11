@@ -73,7 +73,11 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   path, a `find` writer that can reach them, and a recursive writer (`rm
   -r`, `chmod -R`, a recursive copy) on a directory that holds them. A path
   that is not written out denies when it holds `.claude`, or when the input
-  names `.claude` and the path may end in one of those names.
+  names `.claude` and the path may end in one of those names. Writes by
+  option count too: `sort -o`, `base64 -o`, `gofmt`, `goimports` and
+  `shfmt -w`, `yq -i`, the output operand of `uniq` and `xxd`, sed's `w`
+  command, and any written-out argument of a command the guard does not
+  know (`curl -o`, `go build -o`, an editor) that names those files.
 - Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist in every
   assignment and declaration, including `export` and `declare` reached
   through `builtin`, `command` or quoting, and a bare `export NAME`, whose
@@ -112,7 +116,10 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   `sparse-checkout`). A path that is not written out counts unless its last
   segment is written out and names neither; a glob counts when it can match
   them, or when a segment can match `..`; `chmod -R`, `rm -r` and a
-  recursive copy reach everything under their path.
+  recursive copy reach everything under their path. The writes by option
+  listed under C9 count here as well, and so does an unknown command's
+  written-out argument that names `.githooks`, `.git/config` or
+  `config.worktree` (`tar -C .githooks`, `curl -o .githooks/pre-commit`).
   `git config` writes take listed keys and `core.hooksPath .githooks`.
 - gh (H1 to H7). `gh <group> <verb>` pairs follow a list. `gh auth status`
   denies `-t` and `--show-token` in every spelling, and `gh config get` a key
@@ -174,7 +181,7 @@ each, with its backstop.
 | Hooks changed by a checkout, switch, pull, merge, rebase or cherry-pick that brings other `.githooks` files, before a hook-running command | CI ci-status, the deploy gate |
 | `set -a` followed by `printf -v` or `read`, which export a variable without an assignment the guard reads | CI ci-status, the deploy gate |
 | A `cd` that fails before `;`, so the next commands run in the folder the guard left (`cd /tmp/nowhere; rm .githooks/pre-commit; git commit -m x`) | CI ci-status, the deploy gate |
-| `tar` or `unzip` writing into `.githooks` | CI ci-status, the deploy gate |
+| `tar` or `unzip` extracting an archive whose entries name `.githooks` files, with no `.githooks` target written out | CI ci-status, the deploy gate |
 | A negated branch setter (`! git checkout -b x && git push -u origin HEAD`), counted as if it succeeded | pre-push refuses refs/heads/main; CI |
 | `git switch -t origin/main`, recorded as the branch `origin/main` where git names it `main` | pre-push refuses refs/heads/main; CI |
 

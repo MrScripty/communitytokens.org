@@ -48,8 +48,11 @@ var parked = []struct {
 	{"set -a with printf -v or read", "CI ci-status, the deploy gate", `set -a; printf -v GIT_CONFIG_COUNT %s 1; git push -u origin HEAD`},
 	{"set -a with printf -v or read", "CI ci-status, the deploy gate", `set -a; read -r GIT_CONFIG_COUNT <<< 1; git push -u origin HEAD`},
 	{"a failed cd before ;", "CI ci-status, the deploy gate", "cd /tmp/nowhere; rm .githooks/pre-commit; git commit -m x"},
-	{"tar or unzip into .githooks", "CI ci-status, the deploy gate", "tar -xf hooks.tar -C .githooks && git push -u origin HEAD"},
-	{"tar or unzip into .githooks", "CI ci-status, the deploy gate", "unzip -o hooks.zip -d .githooks && git push -u origin HEAD"},
+	// Final review: a written-out .githooks target (tar -C .githooks, unzip
+	// -d .githooks) now counts for G4; an archive whose entries name the
+	// hooks stays parked.
+	{"tar or unzip with entries in .githooks", "CI ci-status, the deploy gate", "tar -xf hooks.tar && git push -u origin HEAD"},
+	{"tar or unzip with entries in .githooks", "CI ci-status, the deploy gate", "unzip -o hooks.zip && git push -u origin HEAD"},
 	{"negated setter", "pre-push refuses refs/heads/main; CI", "! git checkout -b x && git push -u origin HEAD"},
 	{"git switch -t origin/main records the literal name", "pre-push refuses refs/heads/main; CI", "git switch -t origin/main && git push -u origin HEAD"},
 	// Added in the final review, beside C9's guard-file rule.
