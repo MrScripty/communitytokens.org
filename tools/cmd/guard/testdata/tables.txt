@@ -60,6 +60,7 @@ am      R: -C -p --quoted-cr --whitespace --directory --exclude --include --patc
 (-e is a flag in merge; pull has no -e.)
 Round 4, the -n rule: a field in an option position denies when n comes before the first value letter, whatever the glued value holds (-nm'fix: x', -nF/tmp/m, -nm"$MSG" by its static start); a required option's separate value and a word after -- deny only as a whole ^-[A-Za-z0-9]+$ cluster, so -m "-n flag removed" stays a message.
 Round 4, W2: "$@", "${@:n}", "${a[@]}", "${!a[@]}", "${!prefix@}", "${!name}" and their operator forms can split inside double quotes; "$*", "${a[*]}" and "${#a[@]}" cannot.
+Final review, W2: $IFS is dynamic everywhere; an input that assigns IFS, HOME or PWD anywhere (assignment, declaration, for, read, printf -v, getopts, mapfile, unset, ${NAME:=}, arithmetic) is read with that variable unknown from its start, and after an IFS assignment every unquoted expansion is dynamic.
 
 == PUSH (G5 options)
 allowed: -u --set-upstream -q --quiet -v --verbose --progress --no-progress -n --dry-run --porcelain --atomic --thin --no-thin --verify -4 -6 --ipv4 --ipv6, clusters of u q v n f

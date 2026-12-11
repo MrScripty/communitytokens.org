@@ -37,7 +37,12 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   needs runtime state is dynamic, and in git and `gh api` arguments a dynamic
   word passes only as a quoted option value, after `--`, or as a Tier H
   operand with a written-out start. `"$@"`, `"${a[@]}"` and the other array
-  expansions count as splitting even inside double quotes.
+  expansions count as splitting even inside double quotes. The guard answers
+  IFS, HOME and PWD itself, so `$IFS` is dynamic everywhere, and an input
+  that assigns IFS, HOME or PWD anywhere (an assignment, a declaration, a for
+  loop, `read`, `printf -v`, `${NAME:=...}` or arithmetic) is read with that
+  variable unknown from its start: after an IFS assignment every unquoted
+  expansion is dynamic, since bash splits it on the new value.
 - Commands (C1 to C9). Names compare by basename, case-insensitively. Nine
   prefixes peel by exact grammars; bash, sh, zsh, dash and ksh are parsed
   through `-c`, scripts and quoted here-documents; other shells, `eval`,

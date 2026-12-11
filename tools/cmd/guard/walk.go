@@ -69,13 +69,31 @@ type checker struct {
 	fnDepth int
 	writes  []gateWrite
 	err     *denial
+	// changed holds the trackedVars the input assigns anywhere (W2).
+	changed map[string]bool
 }
 
-// decide returns the denial for command, or nil when it may run.
+// decide returns the denial for command, or nil when it may run. An input
+// that assigns IFS, HOME or PWD is read a second time with them unknown from
+// the start, since code read before the assignment (a function body, a trap,
+// an eval) may run after it.
 func decide(command, cwd string, e *env) *denial {
-	c := &checker{env: e, st: state{dir: filepath.Clean(cwd), dirOK: cwd != "", cur: map[string]curEntry{}}}
+	c := newChecker(cwd, e, nil)
 	c.parse(command)
-	return c.err
+	if c.err != nil || len(c.changed) == 0 {
+		return c.err
+	}
+	again := newChecker(cwd, e, c.changed)
+	again.parse(command)
+	return again.err
+}
+
+func newChecker(cwd string, e *env, changed map[string]bool) *checker {
+	c := &checker{env: e, st: state{dir: filepath.Clean(cwd), dirOK: cwd != "", cur: map[string]curEntry{}}, changed: map[string]bool{}}
+	for k := range changed {
+		c.changed[k] = true
+	}
+	return c
 }
 
 // deny records the first denial: rule ID, what was refused, the allowed
@@ -117,6 +135,7 @@ func (c *checker) parse(src string) {
 		c.denyf("W1", "", "the command could not be parsed as bash (%v)", err)
 		return
 	}
+	c.scanSets(file)
 	c.depth++
 	c.stmts(file.Stmts)
 	c.depth--
@@ -468,6 +487,7 @@ func (c *checker) declField(f field, nameref *bool) {
 	appendOp := strings.HasSuffix(name, "+")
 	name = strings.TrimSuffix(name, "+")
 	if i := strings.IndexByte(name, '['); i > 0 {
+		c.noteSet(name[:i]) // IFS[0]=x sets IFS
 		if guardedVar(name[:i]) {
 			c.denyf("E1", "", "%s is set as an array", name[:i])
 		}
@@ -489,6 +509,7 @@ func (c *checker) declField(f field, nameref *bool) {
 // namerefTarget is E1 for declare -n NAME=TARGET: assigning NAME sets
 // TARGET, so a guarded or unknown target denies.
 func (c *checker) namerefTarget(name, target string, static bool) {
+	c.noteSet(target)
 	if !static || guardedVar(target) {
 		c.denyf("E1", "the assignment written out", "%s is a name for %s, which the guard checks only where it is assigned by name", name, target)
 	}
@@ -525,6 +546,7 @@ func guardedVar(name string) bool {
 // checkEnv applies E1 and E2 to NAME=VALUE; static is false when the value
 // is not written out.
 func (c *checker) checkEnv(name, val string, static bool) {
+	c.noteSet(name)
 	if cmdVars[name] {
 		if !static {
 			c.denyf("E2", "", "%s is set to a command that is not written out", name)
@@ -584,6 +606,7 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		return
 	}
 	rest := args[1:]
+	c.builtinSets(base, rest)
 	if base == "sign-release.sh" {
 		c.deny("C9", "sign-release.sh is Sev's to run", "")
 		return
@@ -791,7 +814,7 @@ func (c *checker) cd(base string, args []field) {
 		i++
 	}
 	if i >= len(args) {
-		if base == "cd" {
+		if base == "cd" && !c.changed["HOME"] {
 			c.st.dir, c.st.dirOK = c.env.home, true
 		} else {
 			c.st.dirOK = false

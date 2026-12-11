@@ -600,6 +600,12 @@ func TestRuleG4(t *testing.T) {
 		{"patch", mk(func(*fakeRepo) {}), "patch -p1 < x.diff && git commit -m x", "G4"},
 		{"patch --dry-run", mk(func(*fakeRepo) {}), "patch --dry-run -p1 < x.diff && git commit -m x", ""},
 		{"write after the commit", mk(func(*fakeRepo) {}), "git commit -m x && git rm .githooks/pre-commit", ""},
+		// Final review, finding 1: a reassigned HOME or PWD is not the
+		// directory the guard knows, so git -C ~ and git -C "$PWD" run
+		// somewhere it cannot check.
+		{"HOME reassigned", mk(func(r *fakeRepo) { r.hooksPath = "" }), "HOME=/fx/feat; cd /; git -C ~ commit -m x", "G4"},
+		{"HOME reassigned through export", mk(func(r *fakeRepo) { r.hooksPath = "" }), "cd /; export HOME=/fx/feat; git -C \"$HOME\" commit -m x", "G4"},
+		{"PWD reassigned", mk(func(r *fakeRepo) { r.hooksPath = "" }), "cd /; PWD=/fx/feat; git -C \"$PWD\" commit -m x", "G4"},
 	}
 	for _, c := range cases {
 		d := decide(c.cmd, "/fx/feat", c.e)
