@@ -97,16 +97,17 @@ release: list ls view download
 workflow: list ls view
 search: any verb
 label: list ls create
-auth: status (deny -t, --show-token)
+auth: status (deny -t, --show-token, --show-token=<any>, a cluster holding t, any argument not written out)
 secret: list ls
 variable: list ls get
 ruleset: list ls view check
 cache: list ls
-config: get list
+config: get list (final review: get denies a key holding "token", any case, and any argument not written out)
 alias: list
 extension: list
 browse (no verb)
 standalone: gh --version, gh version, gh status, gh help ...
+help: --help anywhere after the verb allows; -h too, except under auth and config, where -h is --hostname
 
 == GH_READS (C7: the read-only subset of GH_PAIRS an xargs or parallel target may use)
 pr view|list|ls|status|checks|diff; issue view|list|ls|status; run list|ls|view|watch|download; repo view|list|ls|read-file|read-dir; release list|ls|view|download; workflow list|ls|view; search *; label list|ls; secret list|ls; variable list|ls|get; ruleset list|ls|view|check; cache list|ls; config get|list; alias list; extension list. gh api is never an xargs target.

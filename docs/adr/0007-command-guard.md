@@ -87,7 +87,11 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   them, or when a segment can match `..`; `chmod -R`, `rm -r` and a
   recursive copy reach everything under their path.
   `git config` writes take listed keys and `core.hooksPath .githooks`.
-- gh (H1 to H7). `gh <group> <verb>` pairs follow a list. `gh api` takes exact
+- gh (H1 to H7). `gh <group> <verb>` pairs follow a list. `gh auth status`
+  denies `-t` and `--show-token` in every spelling, and `gh config get` a key
+  holding `token`, each with any argument that is not written out; `-h`
+  counts as help except under auth and config, where it names a host
+  (`gh auth token -h github.com`). `gh api` takes exact
   flag spellings; reads pass; writes pass only for the pull request comment,
   reply and review endpoints and issue comments, with the endpoint written
   out; an endpoint that is not written out passes only on a plain read, as
