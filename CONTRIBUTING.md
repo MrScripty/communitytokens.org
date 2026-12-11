@@ -1,0 +1,148 @@
+# Contributing to communitytokens.org
+
+Sev develops this repo alone, with Claude Code agents. The repo has no reviewer
+rules, by his choice: the gates in `check.sh`, the hooks and CI carry the
+checks (ADR 0006). Agents also follow `CLAUDE.md`.
+
+## Set up a worktree
+
+Several sessions share the repo, so each piece of work gets its own worktree
+beside the main checkout, which stays on main:
+
+```sh
+git fetch origin
+git worktree add ../ct-<topic> -b <type>/<slug> origin/main
+cd ../ct-<topic>
+./check.sh setup
+```
+
+`./check.sh setup` points `core.hooksPath` at `.githooks` and installs the
+pinned tools into `.tools/`. It needs `go` on the PATH; `check.sh` switches to
+the toolchain `go.mod` pins (go1.27.5).
+
+## Branches
+
+Name a branch `<type>/<slug>`:
+
+- `<type>` is one of the commit types below: feat, fix, test, docs, build,
+  ci, deploy, refactor, chore.
+- `<slug>` is a few lower-case words joined by hyphens.
+
+Examples from this repo: `build/gates`, `build/demo`, `build/dashboard`.
+
+The shape is a convention. The pre-push hook refuses `refs/heads/main`, and
+the command guard lets an agent push `HEAD` or a named branch other than main,
+master, a ref path or a tag-like name such as `v1.2`; a `<type>/<slug>` name
+passes both. Push a new branch with `git push -u origin HEAD`.
+
+## Commits
+
+The commit-msg hook runs `./check.sh commit-msg`, which reads the message as
+git will keep it (comment lines and everything below the scissors line
+removed) and checks:
+
+- The subject, the first non-empty line, reads `<type>: <summary>` or
+  `<type>(<scope>): <summary>`.
+- `<type>` is one of feat, fix, test, docs, build, ci, deploy, refactor,
+  chore.
+- `<scope>` is lower-case letters, digits and hyphens.
+- One space follows the colon, and the summary starts with a character other
+  than a space.
+- The subject is at most 72 characters.
+- Git's own subjects pass as written: `Merge ...` and `Revert "..."`.
+  `fixup!` and `squash!` subjects fail today.
+- The message holds no `Co-Authored-By:` line, no "Generated with" line and
+  no claude.ai/code link.
+- gitleaks finds no secret in the message.
+
+Write the summary in lower case, as what the system now does:
+`build: pin go 1.27.5 and every gate tool`,
+`ci: diff gates against the merge-base, keep shellcheck on`. Dependabot's
+titles, `build(deps): ...` and `ci(deps): ...`, follow the same format.
+
+The pre-commit hook runs `./check.sh precommit`: gitleaks on the staged
+changes and gofmt on the staged Go files.
+
+## Hooks stay on
+
+Commit and push without `--no-verify`. When a hook fails, read the error, fix
+the cause and run it again; after two failed attempts at the same problem,
+stop and ask Sev. CI runs the default stages on every push, whatever happened
+on the laptop.
+
+pre-push refuses main, and when the push sends commits it runs
+`./check.sh default` on the working tree as it stands, so commit or stash
+your edits before you push.
+
+## Pull requests and merges
+
+- Open a pull request into main with the template in
+  `.github/pull_request_template.md`. Its title follows the commit subject
+  format, because the squash merge takes the title as its subject; the
+  commit-msg hook checks local commits only, so the title is yours to check.
+- CI (`.github/workflows/ci.yml`) runs on every push to every branch, and the
+  pull request shows the checks of its head commit. `ci-status` is the one
+  summary check: it passes only when every gate job succeeded, counting a
+  skipped `selftest` as success only when no gate file changed.
+- Sev merges, with a squash merge, once `ci-status` is green on the head
+  commit. Agents open and update pull requests; the command guard denies them
+  `gh pr merge`.
+- The repository settings that allow squash merges only and delete the
+  branch on merge are planned in gates Task G6. Branch protection and
+  required checks wait for the nonprofit Team plan (ADR 0006).
+
+## Gate changes
+
+The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`
+and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/` and
+`.github/`. A change to any of them makes CI run `selftest`, and the pull
+request's Gate changes section says what changed and why.
+
+- `docs/lint-baseline.md` only shrinks: a fix lowers its count in the same
+  change.
+- `scripts/coverage-floor` rises as coverage grows; lowering it needs an ADR.
+
+## Decisions
+
+Decisions go in `docs/adr/`, in the shape ADR 0001 sets, in the pull request
+that makes them. A decision that reverses an earlier one supersedes its
+record.
+
+## Flaky tests
+
+`./check.sh test` runs `go test -race -shuffle=on -count=1`, and the nightly
+soak runs the gateway's tests 20 times. A failing run prints its order as
+`-test.shuffle <seed>`, and `go test -race -count=1 -shuffle=<seed> <package>`
+replays that order for the whole package.
+
+A test that fails some of the time gets its cause fixed the same day. When
+that cannot happen the same day, quarantine it:
+
+1. Open an issue with the test's name, the seed, the command that replays it
+   and the failure output.
+2. Skip the test with a message naming both:
+   `t.Skip("flaky: #<issue>, seed <seed>")`.
+3. Fix the cause from the issue, and remove the skip in the same change.
+
+Retry loops in tests, and reruns until a run passes, are out.
+
+## The change freeze and demo day
+
+The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.
+
+- From Tuesday 15 December 2026 at 18:00 Pacific, main and build/demo take
+  only fixes for findings from the rehearsal, each with a green
+  `ci-status`; on main each arrives through a pull request. Other changes
+  land after the demo; the post-demo plan starts on Thursday 17 December.
+- On 16 December, Vancouver time, `deploy/deploy.sh` refuses deploys and
+  rollbacks unless Sev passes `--demo-day-override` in his own terminal.
+  `--status` and `--follow` work on any day. The command guard denies the
+  flag to agents.
+- `deploy/deploy.sh` is on build/demo until gates Task G7 merges the
+  branches. Its check that a commit is on `origin/main` with a green
+  `ci-status` is planned before the freeze (definition of done, item 7).
+
+## Writing
+
+Docs, commit messages, pull requests and every word on the site follow the
+house prose rules in `CLAUDE.md`.
