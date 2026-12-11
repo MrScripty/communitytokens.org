@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -78,7 +77,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 			return err
 		}
 		k, err := st.DisableKey(ctx, a)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, store.ErrNoRows) {
 			return fmt.Errorf("no key with id or label %s", a)
 		}
 		if err != nil {
@@ -90,7 +89,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		if err != nil {
 			return err
 		}
-		if err := st.DisableBox(ctx, a); errors.Is(err, sql.ErrNoRows) {
+		if err := st.DisableBox(ctx, a); errors.Is(err, store.ErrNoRows) {
 			return fmt.Errorf("no box %s", a)
 		} else if err != nil {
 			return err
@@ -101,7 +100,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		if err != nil {
 			return err
 		}
-		if err := st.ReleaseBox(ctx, a); errors.Is(err, sql.ErrNoRows) {
+		if err := st.ReleaseBox(ctx, a); errors.Is(err, store.ErrNoRows) {
 			return fmt.Errorf("no box %s", a)
 		} else if err != nil {
 			return err

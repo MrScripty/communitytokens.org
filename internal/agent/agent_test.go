@@ -1148,7 +1148,7 @@ func TestRereadsTokenOn401(t *testing.T) {
 				waitOut(t, out, env.ConfigPath+" has a new box token; connecting with it")
 				wantSleeps = wantSleeps[:2+tc.saveAt]
 				cancel()
-				_ = <-errc // run ends with the cancelled context's error
+				t.Logf("run after cancel: %v", <-errc)
 			case tc.stop:
 				select {
 				case err := <-errc:

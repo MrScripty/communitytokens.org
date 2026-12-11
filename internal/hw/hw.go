@@ -2,10 +2,15 @@
 package hw
 
 import (
+	"context"
 	"encoding/json"
 	"math"
+	"os"
+	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 )
@@ -75,5 +80,20 @@ func ParseLinux(cpuinfo, meminfo, nvidiaSMI string) proto.Hardware {
 		name, _, _ := strings.Cut(first, ",")
 		h.GPU = strings.TrimSpace(name)
 	}
+	return h
+}
+
+// Hostname is the computer's name: on macOS its LocalHostName, which the Sharing settings show.
+func Hostname() string {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "scutil", "--get", "LocalHostName").Output(); err == nil {
+			if h := strings.TrimSpace(string(out)); h != "" {
+				return h
+			}
+		}
+	}
+	h, _ := os.Hostname()
 	return h
 }

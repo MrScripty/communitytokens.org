@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -127,7 +126,7 @@ func (g *Gateway) ownerKeyProves(ctx context.Context, b store.Box, key string) (
 		return false, nil
 	}
 	k, err := g.st.KeyByHash(ctx, hashSecret(key))
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
@@ -226,7 +225,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	invite := normInvite(req.Invite)
 	in, err := g.st.GetInvite(sctx, hashSecret(invite))
 	switch {
-	case invite == "" || errors.Is(err, sql.ErrNoRows):
+	case invite == "" || errors.Is(err, store.ErrNoRows):
 		writeError(w, http.StatusForbidden, "invalid invite")
 		return
 	case err != nil:
@@ -248,7 +247,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	}
 	b, err := g.st.GetBox(sctx, box)
 	taken := err == nil // the page can say so now; the agent may still prove possession at redeem
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, store.ErrNoRows) {
 		internalError(w, "enroll start", err)
 		return
 	}
@@ -283,7 +282,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 // none it writes the error and returns false.
 func (g *Gateway) enrollment(ctx context.Context, w http.ResponseWriter, code string) (store.Enrollment, bool) {
 	e, err := g.st.GetEnrollment(ctx, hashSecret(code))
-	if code == "" || errors.Is(err, sql.ErrNoRows) {
+	if code == "" || errors.Is(err, store.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "unknown enrollment code")
 		return e, false
 	}
@@ -334,7 +333,7 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 	proof := e.Proof
 	b, err := g.st.GetBox(sctx, e.Box)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, store.ErrNoRows):
 	case err != nil:
 		internalError(w, "enroll redeem", err)
 		return
@@ -536,7 +535,7 @@ func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrStale):
 		writeError(w, http.StatusGone, "box token already collected")
 		return
-	case errors.Is(err, sql.ErrNoRows): // the box no longer stands on this enrollment's Confirm
+	case errors.Is(err, store.ErrNoRows): // the box no longer stands on this enrollment's Confirm
 		writeError(w, http.StatusGone, "box released or enrolled again since Confirm")
 		return
 	case err != nil:

@@ -2,7 +2,7 @@ package gateway
 
 import (
 	"bytes"
-	"database/sql"
+	"database/sql" //nolint:depguard // rows and exec reach the database through a connection of their own, as a second process does
 	"encoding/json"
 	"io"
 	"net/http"

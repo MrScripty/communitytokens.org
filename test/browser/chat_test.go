@@ -228,9 +228,9 @@ func startChatEngine(t *testing.T) *chatEngine {
 			return
 		case strings.Contains(last, "ponder"):
 			w.Header().Set("Content-Type", "text/event-stream")
-			for _, r := range []string{"The user ", "asks for ", "a design. "} {
-				delta("reasoning", r)
-				pause(t.Context(), every)
+			for _, part := range []string{"The user ", "asks for ", "a design. "} {
+				delta("reasoning", part)
+				pause(context.WithoutCancel(r.Context()), every) // paced whether or not the page stays
 			}
 			select {
 			case <-e.thought:

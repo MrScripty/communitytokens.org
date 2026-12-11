@@ -5,7 +5,6 @@ package gateway
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -296,7 +295,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
 	box, err := h.st.BoxByTokenHash(ctx, hashSecret(token))
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNoRows) {
 		http.Error(w, "unknown box token", http.StatusUnauthorized)
 		return
 	}
@@ -439,7 +438,7 @@ func (h *Hub) heartbeat(ctx context.Context, ac *agentConn) {
 			continue
 		}
 		lastPing = now
-		if b, err := h.st.GetBox(ctx, ac.box); errors.Is(err, sql.ErrNoRows) || err == nil && (b.Disabled || b.TokenHash != ac.tokenHash) {
+		if b, err := h.st.GetBox(ctx, ac.box); errors.Is(err, store.ErrNoRows) || err == nil && (b.Disabled || b.TokenHash != ac.tokenHash) {
 			log.Printf("box %s: disabled, released or re-enrolled, closing", ac.box)
 			_ = ac.ws.CloseNow()
 			return

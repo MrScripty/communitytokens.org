@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"database/sql"
 	"errors"
 	"net/http"
 	"net/url"
@@ -283,7 +282,7 @@ func TestEnrollNeedsBrowserSecret(t *testing.T) {
 	e.confirm(en.code, en.redeem).wantError(t, 403, "browser secret") // the agent's secret is not the browser's
 	e.do("GET", "/api/enroll/status", nil, "X-Enroll-Code", en.code).wantError(t, 403, "browser secret")
 	e.status(en.code, en.redeem).wantError(t, 403, "browser secret")
-	if b, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+	if b, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, store.ErrNoRows) {
 		t.Fatalf("box created without Confirm: %+v %v", b, err)
 	}
 	e.token(en.code, en.redeem).want(t, 202)
@@ -329,7 +328,7 @@ func TestConfirmNeedsCode(t *testing.T) {
 	}
 	e.confirmWith(st.Code, st.BrowserSecret, otherCode(rd.ConfirmCode)).wantError(t, 403, "confirmation code does not match")
 	e.confirmWith(st.Code, "wrong", rd.ConfirmCode).wantError(t, 403, "browser secret") // the code alone is not enough
-	if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, store.ErrNoRows) {
 		t.Fatalf("box created without the right code: %v", err)
 	}
 	// Typed by hand from the terminal's XXX-XXX: lowercase, a hyphen, spaces around it.
@@ -354,7 +353,7 @@ func TestConfirmNeedsCode(t *testing.T) {
 	}
 	e.confirmWith(en.code, en.browser, right).wantError(t, 410, "expired")
 	e.token(en.code, en.redeem).wantError(t, 410, "expired")
-	if _, err := e.st.GetBox(t.Context(), "box-two"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "box-two"); !errors.Is(err, store.ErrNoRows) {
 		t.Fatalf("box created after five wrong codes: %v", err)
 	}
 
@@ -479,7 +478,7 @@ func TestEnrollStates(t *testing.T) {
 	e.redeem(b.Code, &other).want(t, 200)
 	e.confirm(a.Code, a.BrowserSecret).want(t, 200)
 	e.confirm(b.Code, b.BrowserSecret).wantError(t, 409, "invite already used")
-	if _, err := e.st.GetBox(t.Context(), "box-b"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "box-b"); !errors.Is(err, store.ErrNoRows) {
 		t.Fatalf("box-b created: %v", err)
 	}
 }
@@ -636,8 +635,8 @@ func TestReenrollWithBoxToken(t *testing.T) {
 	if second.token == first.token {
 		t.Fatal("same box token issued again")
 	}
-	if _, resp, err := e.dialAgent(first.token); err == nil || resp == nil || resp.StatusCode != 401 {
-		t.Fatalf("old token: %v %v", resp, err)
+	if _, status, err := e.dialAgent(first.token); err == nil || status != 401 {
+		t.Fatalf("old token: status %d %v", status, err)
 	}
 	a := e.connectCard("sevslaptop", second.token, true, &again)
 	if got := e.chat("sevslaptop", first.ownerKey, a); got != 200 {
@@ -767,10 +766,10 @@ func TestReleaseName(t *testing.T) {
 	e.insertUsage("sevslaptop", "k-consumer", 200, nil, nil)
 
 	e.mustAdmin("release-name", "sevslaptop")
-	if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, store.ErrNoRows) {
 		t.Fatalf("box kept: %v", err)
 	}
-	if _, err := e.st.BoxByTokenHash(t.Context(), hashSecret(en.token)); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := e.st.BoxByTokenHash(t.Context(), hashSecret(en.token)); !errors.Is(err, store.ErrNoRows) {
 		t.Fatalf("token kept: %v", err)
 	}
 	if rows, _ := e.st.ListUsage(t.Context(), "sevslaptop"); len(rows) != 2 {
@@ -948,7 +947,7 @@ func TestTokenBoundToEnrollment(t *testing.T) {
 		e.redeem(waiting.Code, &card).wantError(t, 410, "expired")
 		e.confirm(redeemed.code, redeemed.browser).wantError(t, 410, "expired")
 		e.token(confirmed.code, confirmed.redeem).wantError(t, 410, "expired")
-		if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+		if _, err := e.st.GetBox(t.Context(), "sevslaptop"); !errors.Is(err, store.ErrNoRows) {
 			t.Fatalf("a released name came back: %v", err)
 		}
 		var s statusJSON

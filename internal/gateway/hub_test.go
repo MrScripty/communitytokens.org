@@ -137,13 +137,20 @@ type fakeAgent struct {
 	answerPings bool
 }
 
-func (e *env) dialAgent(token string) (*websocket.Conn, *http.Response, error) {
+// dialAgent dials /agent/connect with token. status is the HTTP status of a refused dial, 0 when
+// no response came.
+func (e *env) dialAgent(token string) (ws *websocket.Conn, status int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+token)
-	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/agent/connect",
+	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
+	ws, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/agent/connect",
 		&websocket.DialOptions{HTTPHeader: h})
+	if resp != nil {
+		status = resp.StatusCode
+	}
+	return ws, status, err
 }
 
 // connect dials the hub as box's agent, says hello with models, and waits until the box is online.
@@ -486,6 +493,7 @@ func TestCancelFreesSlot(t *testing.T) {
 	defer cancel()
 	respCh := make(chan *http.Response, 1)
 	go func() {
+		//nolint:bodyclose // the test closes it once it comes through respCh
 		resp, err := http.DefaultClient.Do(e.newRequest(ctx, box, "ctk_one", chatBody("m1", "q", true)))
 		if err == nil {
 			respCh <- resp
@@ -500,6 +508,7 @@ func TestCancelFreesSlot(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no response head")
 	}
+	defer func() { _ = resp.Body.Close() }()
 	line, err := bufio.NewReader(resp.Body).ReadString('\n')
 	if err != nil || !strings.Contains(line, "Hi") {
 		t.Fatalf("first line %q %v", line, err)
@@ -698,8 +707,8 @@ func TestHubClose(t *testing.T) {
 	if r := recv(t, res); !strings.Contains(r.body, `"box went offline"`) {
 		t.Fatalf("stream: %q", r.body)
 	}
-	if _, resp, err := e.dialAgent("tok"); err == nil || resp == nil || resp.StatusCode != 503 {
-		t.Fatalf("connect after Close: %v %v", resp, err)
+	if _, status, err := e.dialAgent("tok"); err == nil || status != 503 {
+		t.Fatalf("connect after Close: status %d %v", status, err)
 	}
 }
 
@@ -709,11 +718,11 @@ func TestAgentAuthAndCard(t *testing.T) {
 	if err := e.st.InsertBox(e.t.Context(), store.Box{Name: "test-off", TokenHash: hashSecret("tok-off"), CreatedAt: time.Now(), Disabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, resp, err := e.dialAgent("wrong"); err == nil || resp == nil || resp.StatusCode != 401 {
-		t.Fatalf("bad token: %v %v", resp, err)
+	if _, status, err := e.dialAgent("wrong"); err == nil || status != 401 {
+		t.Fatalf("bad token: status %d %v", status, err)
 	}
-	if _, resp, err := e.dialAgent("tok-off"); err == nil || resp == nil || resp.StatusCode != 403 {
-		t.Fatalf("disabled box: %v %v", resp, err)
+	if _, status, err := e.dialAgent("tok-off"); err == nil || status != 403 {
+		t.Fatalf("disabled box: status %d %v", status, err)
 	}
 	think := proto.Model{Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}
 	e.connect("sevslaptop", "tok", true, think)

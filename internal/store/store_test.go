@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -87,14 +88,14 @@ func TestLookupsCardsAndConnections(t *testing.T) {
 	if err != nil || b.Name != "sevslaptop" {
 		t.Fatalf("box by token %+v %v", b, err)
 	}
-	if _, err := s.BoxByTokenHash(t.Context(), "nope"); err != sql.ErrNoRows {
+	if _, err := s.BoxByTokenHash(t.Context(), "nope"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("unknown token: %v", err)
 	}
 	k, err := s.KeyByHash(t.Context(), "key-hash")
 	if err != nil || k.ID != "k1" || k.OwnerBox != "sevslaptop" {
 		t.Fatalf("key by hash %+v %v", k, err)
 	}
-	if _, err := s.KeyByHash(t.Context(), "nope"); err != sql.ErrNoRows {
+	if _, err := s.KeyByHash(t.Context(), "nope"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("unknown key: %v", err)
 	}
 	if err := s.SetBoxCard(t.Context(), "sevslaptop", `{"Hostname":"m"}`); err != nil {

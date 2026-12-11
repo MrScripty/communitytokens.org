@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -48,7 +47,7 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := g.st.GetBox(sctx, name)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}

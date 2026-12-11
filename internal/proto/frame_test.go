@@ -30,6 +30,7 @@ func pair(t *testing.T) (client, server *Codec) {
 	t.Cleanup(ts.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
 	cc, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http"), nil)
 	if err != nil {
 		t.Fatal(err)

@@ -191,6 +191,7 @@ func streamUsage(t *testing.T, box, field string, withUsage bool) store.Usage {
 
 	resCh := make(chan *http.Response, 1)
 	go func() {
+		//nolint:bodyclose // the test closes it once it comes through resCh
 		resp, err := http.DefaultClient.Do(e.newRequest(t.Context(), box, "ctk_one", chatBody("m1", "q", true)))
 		if err == nil {
 			resCh <- resp

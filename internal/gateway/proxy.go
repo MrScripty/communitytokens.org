@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -155,13 +154,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chat := r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions"
-	if !chat && !(r.Method == http.MethodGet && r.URL.Path == "/v1/models") {
+	if !chat && (r.Method != http.MethodGet || r.URL.Path != "/v1/models") {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	key, err := p.key(r)
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNoRows) {
 			log.Printf("key lookup: %v", err)
 		}
 		writeError(w, http.StatusUnauthorized, "invalid key")
@@ -172,7 +171,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := p.st.GetBox(sctx, box)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, store.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}
@@ -261,11 +260,11 @@ func (p *Proxy) key(r *http.Request) (store.Key, error) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Proxy.st)
 	tok, ok := bearer(r)
 	if !ok {
-		return store.Key{}, sql.ErrNoRows
+		return store.Key{}, store.ErrNoRows
 	}
 	k, err := p.st.KeyByHash(sctx, hashSecret(tok))
 	if err == nil && k.Disabled {
-		err = sql.ErrNoRows
+		err = store.ErrNoRows
 	}
 	return k, err
 }
@@ -314,7 +313,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner 
 	}
 	for {
 		chunk, err := s.Next(ctx)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return status, m, false
 		}
 		if err != nil {

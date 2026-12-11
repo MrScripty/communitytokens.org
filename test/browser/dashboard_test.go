@@ -315,7 +315,7 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 			t.Errorf("%s: %s is not on the network", size, b.name)
 		case label == "":
 			t.Errorf("%s, %d boxes: %s has no label", size, len(boxes), b.name)
-		case !strings.HasPrefix(label, b.name) && !(strings.HasSuffix(label, "…") && strings.HasPrefix(b.name, strings.TrimSuffix(label, "…"))):
+		case !strings.HasPrefix(label, b.name) && (!strings.HasSuffix(label, "…") || !strings.HasPrefix(b.name, strings.TrimSuffix(label, "…"))):
 			t.Errorf("%s: %s's label reads %q", size, b.name, label)
 		}
 		if b.place == "" || netLabel(b.name, b.place).MatchString(label) {

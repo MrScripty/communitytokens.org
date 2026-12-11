@@ -95,23 +95,43 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// addColumn adds a column unless the table has it already.
-func addColumn(ctx context.Context, db *sql.DB, table, column, def string) error {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info(?)`, table)
+// querier is a *sql.DB or a *sql.Tx.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// scanRows runs query and calls scan once for each row. The rows are closed when it returns, so
+// the caller's next statement gets the connection: the pool and a transaction each hold one.
+func scanRows(ctx context.Context, q querier, scan func(*sql.Rows) error, query string, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
-	var have []string
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			_ = rows.Close()
+		if err := scan(rows); err != nil {
 			return err
 		}
-		have = append(have, n)
 	}
-	_ = rows.Close() // before the ALTER: the pool holds one connection
-	if err := rows.Err(); err != nil {
+	return rows.Err()
+}
+
+// scanString returns a scan for scanRows that appends each row's one text column to out.
+func scanString(out *[]string) func(*sql.Rows) error {
+	return func(rows *sql.Rows) error {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return err
+		}
+		*out = append(*out, s)
+		return nil
+	}
+}
+
+// addColumn adds a column unless the table has it already.
+func addColumn(ctx context.Context, db *sql.DB, table, column, def string) error {
+	var have []string
+	if err := scanRows(ctx, db, scanString(&have), `SELECT name FROM pragma_table_info(?)`, table); err != nil {
 		return err
 	}
 	for _, n := range have {
@@ -119,7 +139,7 @@ func addColumn(ctx context.Context, db *sql.DB, table, column, def string) error
 			return nil
 		}
 	}
-	_, err = db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+def)
+	_, err := db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+def)
 	if err != nil && strings.Contains(err.Error(), "duplicate column name") {
 		return nil // the other process added it first
 	}
@@ -270,28 +290,14 @@ func (s *Store) CloseOpenConnections(ctx context.Context, at time.Time) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, `UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL RETURNING box`, at.Unix())
+	var boxes []string
+	err = scanRows(ctx, tx, scanString(&boxes),
+		`UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL RETURNING box`, at.Unix())
 	if err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	var boxes []string
-	for rows.Next() {
-		var box string
-		if err := rows.Scan(&box); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if !seen[box] {
-			seen[box] = true
-			boxes = append(boxes, box)
-		}
-	}
-	_ = rows.Close() // before the inserts: the transaction holds one connection
-	if err := rows.Err(); err != nil {
-		return err
-	}
 	sort.Strings(boxes)
+	boxes = slices.Compact(boxes) // one event per box
 	for _, box := range boxes {
 		if err := insertEvent(ctx, tx, at, EventBoxOffline, box, ""); err != nil {
 			return err
@@ -428,6 +434,10 @@ func intPtr(n sql.NullInt64) *int {
 	v := int(n.Int64)
 	return &v
 }
+
+// ErrNoRows is database/sql's error for a lookup that finds nothing, so that callers outside the
+// store need not import database/sql.
+var ErrNoRows = sql.ErrNoRows
 
 // Errors from the enrollment and admin methods.
 var (
@@ -704,19 +714,9 @@ func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
 	k, err := s.GetKey(ctx, ref)
 	if errors.Is(err, sql.ErrNoRows) {
 		var ids []string
-		rows, qerr := s.db.QueryContext(ctx, `SELECT id FROM keys WHERE label=?`, ref)
-		if qerr != nil {
+		if qerr := scanRows(ctx, s.db, scanString(&ids), `SELECT id FROM keys WHERE label=?`, ref); qerr != nil {
 			return Key{}, qerr
 		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				_ = rows.Close()
-				return Key{}, err
-			}
-			ids = append(ids, id)
-		}
-		_ = rows.Close()
 		switch len(ids) {
 		case 0:
 			return Key{}, sql.ErrNoRows
@@ -1029,25 +1029,20 @@ func backfillEvents(ctx context.Context, tx *sql.Tx) error {
 		delta int
 	}
 	edges := map[string][]edge{}
-	rows, err := tx.QueryContext(ctx, `SELECT box, connected_at, disconnected_at FROM connections`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
+	err := scanRows(ctx, tx, func(rows *sql.Rows) error {
 		var box string
 		var on int64
 		var off sql.NullInt64
 		if err := rows.Scan(&box, &on, &off); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		edges[box] = append(edges[box], edge{on, +1})
 		if off.Valid {
 			edges[box] = append(edges[box], edge{off.Int64, -1})
 		}
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT box, connected_at, disconnected_at FROM connections`)
+	if err != nil {
 		return err
 	}
 	for box, es := range edges {
@@ -1069,20 +1064,15 @@ func backfillEvents(ctx context.Context, tx *sql.Tx) error {
 		{`SELECT ts*1000+duration_ms, box, id FROM usage`, EventCall},
 		{`SELECT created_at*1000, '', '' FROM keys WHERE owner_box=''`, EventKeyIssued},
 	} {
-		rows, err := tx.QueryContext(ctx, q.sql)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
+		err := scanRows(ctx, tx, func(rows *sql.Rows) error {
 			e := event{kind: q.kind}
 			if err := rows.Scan(&e.ms, &e.box, &e.ref); err != nil {
-				_ = rows.Close()
 				return err
 			}
 			evs = append(evs, e)
-		}
-		_ = rows.Close()
-		if err := rows.Err(); err != nil {
+			return nil
+		}, q.sql)
+		if err != nil {
 			return err
 		}
 	}

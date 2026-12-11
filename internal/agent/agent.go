@@ -20,9 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,7 +170,7 @@ func (e Env) withDefaults() (Env, error) {
 		e.Hardware = hw.Detect
 	}
 	if e.Hostname == nil {
-		e.Hostname = hostname
+		e.Hostname = hw.Hostname
 	}
 	if e.Sleep == nil {
 		e.Sleep = sleep
@@ -220,21 +218,6 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
-}
-
-// hostname is the computer's name: on macOS its LocalHostName, which the Sharing settings show.
-func hostname() string {
-	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(ctx, "scutil", "--get", "LocalHostName").Output(); err == nil {
-			if h := strings.TrimSpace(string(out)); h != "" {
-				return h
-			}
-		}
-	}
-	h, _ := os.Hostname()
-	return h
 }
 
 func loopbackHost(h string) bool {
@@ -528,7 +511,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		info, models, err = engine.Detect(ctx)
 	}
 	if err != nil {
-		return fmt.Errorf("%v: start Ollama or LM Studio and run the command again", err)
+		return fmt.Errorf("%w: start Ollama or LM Studio and run the command again", err)
 	}
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return err
@@ -755,7 +738,7 @@ func Run(ctx context.Context, env Env) error {
 	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
 	info, models, err := engine.DetectAt(ctx, base)
 	if err != nil {
-		return fmt.Errorf("%v: start the engine and run ct-agent run again", err)
+		return fmt.Errorf("%w: start the engine and run ct-agent run again", err)
 	}
 	info.BaseURL = base
 	client := engineClient()
@@ -821,7 +804,7 @@ func (r *runner) loop(ctx context.Context) error {
 		welcomedAt, err := r.session(ctx)
 		if ctx.Err() != nil {
 			r.say("stopped: %s is offline", r.cfg.Box)
-			return nil
+			return nil //nolint:nilerr // a stop (ctx ended) is a clean exit
 		}
 		var fatal *fatalError
 		if errors.As(err, &fatal) {
@@ -849,7 +832,7 @@ func (r *runner) loop(ctx context.Context) error {
 		}
 		if err := r.env.Sleep(ctx, delay); err != nil || ctx.Err() != nil {
 			r.say("stopped: %s is offline", r.cfg.Box)
-			return nil
+			return nil //nolint:nilerr // a stop during the wait is a clean exit
 		}
 		if refused {
 			if err := r.reload(ctx); errors.Is(err, errStopped) {
@@ -919,6 +902,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 		wsURL = "ws://" + strings.TrimPrefix(r.server, "http://") + "/agent/connect"
 	}
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
 	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{
 		"Authorization": {"Bearer " + r.cfg.Token}, "User-Agent": {"ct-agent/" + Version}}})
 	cancel()

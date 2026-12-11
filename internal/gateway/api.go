@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"database/sql"
 	_ "embed"
 	"encoding/base32"
 	"encoding/json"
@@ -237,7 +236,7 @@ func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, store.ErrNoRows) {
 			log.Printf("tls-ask: %v", err)
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -351,11 +350,10 @@ func (g *Gateway) keyRate(ctx context.Context) (int, error) {
 	if err != nil || v == "" {
 		return defaultKeyRate, err
 	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 {
-		return defaultKeyRate, nil
+	if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+		return n, nil
 	}
-	return n, nil
+	return defaultKeyRate, nil // a value that is not a whole number of 1 or more counts as unset
 }
 
 // issueKey issues a consumer key once the consumer accepts the notice. Limits: admin pause-keys,
@@ -551,7 +549,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats) cardVi
 func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	b, err := g.st.GetBox(sctx, r.PathValue("name"))
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.Disabled) {
+	if errors.Is(err, store.ErrNoRows) || (err == nil && b.Disabled) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}
@@ -802,6 +800,7 @@ func checkDonateURL(link string) error {
 		return fmt.Errorf("donate URL %q: must have no query string or fragment (nothing from ? or #)", link)
 	}
 	if !donateLink.MatchString(link) {
+		//nolint:staticcheck // ST1005: the message ends with the link shape the operator types, dots included
 		return fmt.Errorf("donate URL %q: must be a Stripe payment link, https://buy.stripe.com/... or https://donate.stripe.com/...", link)
 	}
 	return nil

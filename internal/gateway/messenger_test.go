@@ -369,6 +369,7 @@ func TestBoxPageKeepsAPI(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer ctk_consumer")
 	done := make(chan *http.Response, 1)
 	go func() {
+		//nolint:bodyclose // the test closes it once it comes through done
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Error(err)

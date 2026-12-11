@@ -38,7 +38,7 @@ func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model
 	if lerr == nil {
 		return info, models, nil
 	}
-	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%v); as LM Studio (%v)", base, oerr, lerr)
+	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%w); as LM Studio (%w)", base, oerr, lerr)
 }
 
 func detect(ctx context.Context, ollamaURL, lmURL string) (proto.EngineInfo, []proto.Model, error) {
@@ -50,7 +50,7 @@ func detect(ctx context.Context, ollamaURL, lmURL string) (proto.EngineInfo, []p
 	if lerr == nil {
 		return info, models, nil
 	}
-	return proto.EngineInfo{}, nil, fmt.Errorf("no local engine found: Ollama at %s (%v); LM Studio at %s (%v)",
+	return proto.EngineInfo{}, nil, fmt.Errorf("no local engine found: Ollama at %s (%w); LM Studio at %s (%w)",
 		strings.TrimPrefix(ollamaURL, "http://"), oerr, strings.TrimPrefix(lmURL, "http://"), lerr)
 }
 

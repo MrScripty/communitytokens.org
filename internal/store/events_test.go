@@ -336,16 +336,16 @@ func TestQueriesUseIndexes(t *testing.T) {
 		{"one box's totals", sqlBoxTotal, []any{"sevslaptop"}, "usage_box_ts"},
 		{"one box's connections", sqlBoxConnStats, []any{1, "sevslaptop"}, "connections_box"},
 	} {
-		rows, err := s.db.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+tc.query, tc.args...)
-		must(t, err)
 		var plan []string
-		for rows.Next() {
+		must(t, scanRows(t.Context(), s.db, func(rows *sql.Rows) error {
 			var id, parent, unused int
 			var detail string
-			must(t, rows.Scan(&id, &parent, &unused, &detail))
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				return err
+			}
 			plan = append(plan, detail)
-		}
-		_ = rows.Close()
+			return nil
+		}, `EXPLAIN QUERY PLAN `+tc.query, tc.args...))
 		joined := strings.Join(plan, "; ")
 		if strings.Contains(joined, "SCAN usage") || strings.Contains(joined, "SCAN events") || strings.Contains(joined, "SCAN e ") ||
 			!strings.Contains(joined, tc.want) {
