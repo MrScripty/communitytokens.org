@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +53,28 @@ func guardHook(t *testing.T, s claudeSettings) (matcher, command string) {
 	}
 	t.Fatal(".claude/settings.json has no PreToolUse hook running guard-bash.sh")
 	return "", ""
+}
+
+// TestSettingsGuardCoversShellTools: the guard's matcher, a regular
+// expression over the tool name, takes every tool that runs a shell
+// command: Bash, and Monitor, whose command runs in the same shell (final
+// review, finding 8).
+func TestSettingsGuardCoversShellTools(t *testing.T) {
+	matcher, _ := guardHook(t, loadSettings(t))
+	re, err := regexp.Compile("^(?:" + matcher + ")$")
+	if err != nil {
+		t.Fatalf("matcher %q: %v", matcher, err)
+	}
+	for _, tool := range []string{"Bash", "Monitor"} {
+		if !re.MatchString(tool) {
+			t.Errorf("the guard's matcher %q does not take the %s tool", matcher, tool)
+		}
+	}
+	for _, tool := range []string{"Edit", "Write", "Read"} {
+		if re.MatchString(tool) {
+			t.Errorf("the guard's matcher %q takes the %s tool, which runs no shell command", matcher, tool)
+		}
+	}
 }
 
 // TestSettingsGuardFailsClosed runs the hook command as Claude Code does,

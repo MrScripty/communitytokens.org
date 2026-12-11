@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook for the Bash tool: a thin launcher for the Go guard in
+# PreToolUse hook for the Bash and Monitor tools: a thin launcher for the Go guard in
 # tools/cmd/guard, which parses the command as bash and decides. The binary is
 # built into .tools/guard-<hash of its sources> when missing, within a
 # deadline, and smoke-run before every use (an empty command must be allowed

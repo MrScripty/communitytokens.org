@@ -6,9 +6,12 @@ Proposed
 
 ## Context
 
-Agents run shell commands through Claude Code's Bash tool. A PreToolUse hook
-(`.claude/hooks/guard-bash.sh`, which builds and runs `tools/cmd/guard`) reads
-each command before it runs. Two rounds of a denylist guard each closed the
+Agents run shell commands through Claude Code's Bash tool, and through its
+Monitor tool, whose command runs in the same shell. A PreToolUse hook with
+the matcher `Bash|Monitor` (`.claude/hooks/guard-bash.sh`, which builds and
+runs `tools/cmd/guard`) reads each command before it runs; a Monitor that
+opens a WebSocket runs no shell and passes, and any other tool that reaches
+the guard denies. Two rounds of a denylist guard each closed the
 reported bypasses and each review found new spellings of the same kind:
 clustered `gh api` flags, quoted brace expansion, abbreviated `git config`
 options, `xargs` into a wrapper, value options hiding `--no-verify`. A list of
