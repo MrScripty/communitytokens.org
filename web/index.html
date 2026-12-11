@@ -5,50 +5,105 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Community Tokens</title>
 <meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. A public ledger counts every call.">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
 <link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the page</a>
 <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 
-<header class="hero">
-  <div class="wrap">
-    <h1>Community Tokens</h1>
-    <p class="tagline">Community Compute. Community Access. Community Empowerment.</p>
-    <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
-    <nav aria-label="Sections">
-      <ul class="nav">
+<div class="page">
+
+<header class="window site-head">
+  <div class="titlebar">
+    <p class="title">CommunityTokens.org</p>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/logo.webp">
+      <img class="logo" src="/img/logo.png" width="280" height="280" alt="Community Tokens logo: a pixel computer whose screen shows a green token">
+    </picture>
+    <div>
+      <p class="wordmark">CommunityTokens.org</p>
+      <p class="tagline">Community Compute. Community Access. Community Empowerment.</p>
+      <p class="people">By the People. For the People.</p>
+      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    </div>
+    <nav class="menubar-wrap" aria-label="Sections">
+      <ul class="menubar">
         <li><a href="#how-it-works">How it works</a></li>
         <li><a href="#share-your-computer">Share your computer</a></li>
-        <li><a href="#compute-you-can-use">Compute you can use</a></li>
         <li><a href="#get-an-api-key">Get an API key</a></li>
-        <li><a href="#usage-ledger">Ledger</a></li>
+        <li><a href="/dashboard">Dashboard</a></li>
+        <li><a href="/messenger">Messenger</a></li>
       </ul>
     </nav>
   </div>
 </header>
 
-<main id="main">
+<main id="main" class="page-main">
 
-<section id="how-it-works" class="band surface" aria-labelledby="how-title">
-  <div class="wrap">
+<section class="hero" aria-labelledby="hero-title">
+  <h1 id="hero-title"><span class="line"><span class="year">1999:</span> The People Shared Music.</span> <span class="line"><span class="year">2026:</span> The People Share Compute.</span> <span class="line">The Next Frontier: Community-Powered Intelligence.</span></h1>
+  <div class="hero-side">
+    <div class="buttons">
+      <a class="button go" href="#share-your-computer">Join the Community</a>
+      <a class="button" href="#get-an-api-key">Get an API key</a>
+      <a class="button" href="/dashboard">Open the dashboard</a>
+      <a class="button" href="/messenger">Open the messenger</a>
+      <a class="button go" data-donate hidden>Donate</a>
+    </div>
+    <div class="mascots">
+      <picture><source type="image/webp" srcset="/img/bunny.webp"><img src="/img/bunny.png" width="280" height="280" alt="Pixel bunny mascot"></picture>
+      <picture><source type="image/webp" srcset="/img/bear.webp"><img src="/img/bear.png" width="280" height="280" alt="Pixel bear mascot"></picture>
+      <picture><source type="image/webp" srcset="/img/critter.webp"><img src="/img/critter.png" width="280" height="280" alt="Pixel critter mascot: a green seed with a blue leaf"></picture>
+    </div>
+  </div>
+  <div class="window hero-art">
+    <div class="titlebar">
+      <p class="title">Community Compute</p>
+      <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    </div>
+    <div class="window-body">
+      <picture>
+        <source type="image/webp" srcset="/img/hero.webp">
+        <img src="/img/hero.png" width="1536" height="1024" alt="Pixel art: five home computers linked by green lines to a glowing globe, under a starry sky beside a city skyline on the water">
+      </picture>
+    </div>
+  </div>
+</section>
+
+<section id="how-it-works" class="window" aria-labelledby="how-title">
+  <div class="titlebar">
     <h2 id="how-title">How it works</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
     <ol class="steps">
       <li>
+        <picture><source type="image/webp" srcset="/img/step-share.webp"><img src="/img/step-share.png" width="256" height="256" alt="Pixel computer with a heart above it, holding its power plug"></picture>
         <h3>Producers share a computer</h3>
         <p>A producer runs one command on a computer that serves a local model. The computer connects out to the network and opens no port.</p>
       </li>
       <li>
+        <picture><source type="image/webp" srcset="/img/step-key.webp"><img src="/img/step-key.png" width="256" height="256" alt="Pixel key beside a flip phone"></picture>
         <h3>Consumers get a key and call it</h3>
-        <p>Anyone can get a key on this page and call a box from code, or from the Try it box on its card.</p>
+        <p>Anyone can get a key on this page and call a box from code, from Try it on the dashboard, or from the messenger.</p>
       </li>
       <li>
+        <picture><source type="image/webp" srcset="/img/step-relay.webp"><img src="/img/step-relay.png" width="256" height="256" alt="Pixel computer, relay and phone joined by a green line"></picture>
         <h3>The network relays each call to the producer's computer</h3>
         <p>The gateway checks the key and its limits, then passes the call down the connection the producer's computer opened.</p>
       </li>
       <li>
+        <picture><source type="image/webp" srcset="/img/step-ledger.webp"><img src="/img/step-ledger.png" width="256" height="256" alt="Pixel ledger scroll with a tick on every line"></picture>
         <h3>The ledger records every call as counts</h3>
         <p>A row holds the box, the model, tokens in and out, time to first token and duration, and no prompt or answer text.</p>
       </li>
@@ -56,14 +111,17 @@
   </div>
 </section>
 
-<section id="share-your-computer" class="band" aria-labelledby="share-title">
-  <div class="wrap">
+<section id="share-your-computer" class="window" aria-labelledby="share-title">
+  <div class="titlebar">
     <h2 id="share-title">Share your computer</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
     <p class="lede">Connect a computer that serves a local model. You need an invite code.</p>
 
     <div class="flow">
       <form id="enroll-form" class="panel" novalidate>
-        <div class="fields three">
+        <div class="fields four">
           <div class="field">
             <label for="invite">Invite code</label>
             <input id="invite" name="invite" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
@@ -78,9 +136,14 @@
             <input id="display-name" name="display_name" type="text" autocomplete="off" maxlength="64" aria-describedby="display-hint">
             <p class="hint" id="display-hint">The title of your card.</p>
           </div>
+          <div class="field">
+            <label for="location">Location (optional)</label>
+            <input id="location" name="location" type="text" autocomplete="off" maxlength="40" dir="auto" aria-describedby="location-hint">
+            <p class="hint" id="location-hint">A city, shown on your card and the network map as you declare it. Up to 40 letters, spaces, hyphens, apostrophes and periods.</p>
+          </div>
         </div>
         <div class="actions">
-          <button type="submit" id="start-button">Get the command</button>
+          <button type="submit" class="go" id="start-button">Get the command</button>
           <p id="start-message" class="message" role="status"></p>
         </div>
       </form>
@@ -100,7 +163,7 @@
               <label for="owner-key">Owner key</label>
               <input id="owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
             </div>
-            <button type="submit" class="secondary" id="owner-button">Use the owner key</button>
+            <button type="submit" id="owner-button">Use the owner key</button>
           </form>
           <p id="owner-message" class="message" role="status"></p>
         </div>
@@ -108,7 +171,7 @@
 
         <div class="waiting">
           <h3><span class="pulse" aria-hidden="true"></span>Waiting for your computer</h3>
-          <p id="waiting-status" role="status"></p>
+          <p id="waiting-status" class="hint" role="status"></p>
         </div>
       </div>
 
@@ -120,7 +183,7 @@
           <p class="hint" id="confirm-hint">Type the confirmation code your terminal shows, then press Confirm. Confirm only if this is your computer.</p>
           <div class="confirm-row">
             <input id="confirm-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" aria-describedby="confirm-hint">
-            <button type="submit" id="confirm-button">Confirm</button>
+            <button type="submit" class="go" id="confirm-button">Confirm</button>
           </div>
         </form>
         <p id="confirm-message" class="message" role="status"></p>
@@ -134,41 +197,34 @@
       <div id="enroll-live" class="panel step live" hidden>
         <h3 id="live-title" tabindex="-1">Your box is live</h3>
         <dl class="facts">
-          <div class="fact wide"><dt>Address</dt><dd class="copyable"><code id="live-address" class="code"></code><button type="button" class="copy" data-copy="live-address" aria-label="Copy the address">Copy</button></dd></div>
-          <div class="fact wide"><dt>API address</dt><dd class="copyable"><code id="live-api" class="code"></code><button type="button" class="copy" data-copy="live-api" aria-label="Copy the API address">Copy</button></dd></div>
+          <div class="wide"><dt>Address</dt><dd class="copyable"><code id="live-address" class="code"></code><button type="button" class="copy" data-copy="live-address" aria-label="Copy the address">Copy</button></dd></div>
+          <div class="wide"><dt>API address</dt><dd class="copyable"><code id="live-api" class="code"></code><button type="button" class="copy" data-copy="live-api" aria-label="Copy the API address">Copy</button></dd></div>
         </dl>
         <div id="owner-key-once" class="once" hidden>
           <p class="label">Owner key</p>
           <div class="copyable">
             <code id="owner-key-value" class="code"></code>
             <div class="copy-actions">
-              <button type="button" class="secondary" id="owner-key-show" aria-pressed="false" aria-controls="owner-key-value">Show</button>
+              <button type="button" id="owner-key-show" aria-pressed="false" aria-controls="owner-key-value">Show</button>
               <button type="button" class="copy" data-copy="owner-key-value" aria-label="Copy the owner key">Copy</button>
             </div>
           </div>
           <p class="warn">Save it now: it lets your own calls go first and proves you own this box. The page shows it once.</p>
         </div>
         <p id="owner-key-kept" class="note" hidden></p>
-        <p>Your card is in <a id="live-card-link" href="#compute-you-can-use">Compute you can use</a>. It turns online when the agent connects.</p>
-        <button type="button" id="share-another" class="secondary">Share another computer</button>
+        <p>Your card is on <a id="live-card-link" href="/dashboard">the dashboard</a>. It turns online when the agent connects.</p>
+        <button type="button" id="share-another">Share another computer</button>
       </div>
     </div>
   </div>
 </section>
 
-<section id="compute-you-can-use" class="band surface" aria-labelledby="compute-title">
-  <div class="wrap">
-    <h2 id="compute-title">Compute you can use</h2>
-    <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 5 seconds.</p>
-    <p id="cards-error" class="message" role="status"></p>
-    <p id="cards-empty" class="empty" hidden>A card appears here when a producer shares a computer.</p>
-    <div id="cards" class="cards"></div>
-  </div>
-</section>
-
-<section id="get-an-api-key" class="band" aria-labelledby="key-title">
-  <div class="wrap">
+<section id="get-an-api-key" class="window" aria-labelledby="key-title">
+  <div class="titlebar">
     <h2 id="key-title">Get an API key</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
     <div class="flow">
       <form id="key-form" class="panel" novalidate>
         <p id="notice" class="notice">Your prompts are processed on the producer's own computer, which can read them. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.</p>
@@ -179,10 +235,10 @@
         <div class="field narrow">
           <label for="key-label">Label (optional)</label>
           <input id="key-label" type="text" maxlength="64" autocomplete="off" aria-describedby="key-label-hint">
-          <p class="hint" id="key-label-hint">A note for yourself, such as the device you use. It stays on the server; the page and the ledger show the key's first six characters after ctk_.</p>
+          <p class="hint" id="key-label-hint">A note for yourself, such as the device you use. It stays on the server; the dashboard's ledger shows the key's first six characters after ctk_.</p>
         </div>
         <div class="actions">
-          <button type="submit" id="key-button">Get a key</button>
+          <button type="submit" class="go" id="key-button">Get a key</button>
           <p id="key-message" class="message" role="status"></p>
         </div>
         <p class="hint">Each key allows 20 calls a minute and 200 a day.</p>
@@ -194,7 +250,12 @@
           <code id="key-value" class="code"></code>
           <button type="button" class="copy" data-copy="key-value" aria-label="Copy the key">Copy</button>
         </div>
-        <p class="warn">Save it now: the page shows it once. Try it on each card uses this key until you close the page.</p>
+        <p class="warn">Save it now: the page shows it once.</p>
+        <p>Use it in this browser. Each link carries the key in the address, and the page it opens keeps it in memory only.</p>
+        <div class="link-row">
+          <a class="button go" href="/dashboard" id="key-dashboard">Try it on the dashboard</a>
+          <a class="button" href="/messenger" id="key-messenger">Open the messenger</a>
+        </div>
         <p id="example-note" class="hint"></p>
         <h4>curl</h4>
         <div class="copyable">
@@ -211,80 +272,39 @@
   </div>
 </section>
 
-<section id="usage-ledger" class="band surface" aria-labelledby="ledger-title">
-  <div class="wrap">
-    <h2 id="ledger-title">Ledger</h2>
-    <p class="lede">Every call to a box, as counts. Refreshed every 5 seconds.<span id="ledger-updated" class="updated"></span></p>
-    <p id="ledger-error" class="message" role="status"></p>
-
-    <h3 id="totals-title">Totals per box</h3>
-    <div class="table-wrap" role="region" aria-labelledby="totals-title" tabindex="0">
-      <table id="totals" class="stack">
-        <thead>
-          <tr><th scope="col">Box</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">Tokens</th></tr>
-        </thead>
-        <tbody id="totals-body"></tbody>
-        <tfoot id="totals-foot"></tfoot>
-      </table>
+<section id="compute-community-centre" class="window centre" aria-labelledby="centre-title">
+  <div class="titlebar">
+    <h2 id="centre-title">The Compute Community Centre for the People</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/hall.webp">
+      <img src="/img/hall.png" width="1536" height="1024" alt="Pixel art: people of all ages at shared computers in a community hall at night, the computers linked by green lines">
+    </picture>
+    <div class="centre-text">
+      <p>Community Tokens shares the computers people already have. The Compute Community Centre for the People is the next step: a community centre with a compute room inside it, proposed by the Economy of Wisdom Foundation.</p>
+      <p><a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a></p>
     </div>
-
-    <h3 id="rows-title">Last 50 calls</h3>
-    <div class="table-wrap" role="region" aria-labelledby="rows-title" tabindex="0">
-      <table id="rows" class="stack">
-        <thead>
-          <tr><th scope="col">Time</th><th scope="col">Box</th><th scope="col">Model</th><th scope="col">Key</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">First token</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Status</th></tr>
-        </thead>
-        <tbody id="rows-body"></tbody>
-      </table>
-    </div>
-    <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Token counts come from each engine's own report and are never estimated.</p>
   </div>
 </section>
 
 </main>
 
-<footer class="site-footer">
-  <p>An initiative under the Economy of Wisdom Foundation</p>
+<footer class="window site-foot">
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
+      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
+    </picture>
+    <div class="foot-text">
+      <p class="label">An initiative under the Economy of Wisdom Foundation</p>
+      <p>© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a></p>
+      <p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    </div>
+  </div>
 </footer>
 
-<template id="card-template">
-  <article class="card">
-    <header class="card-head">
-      <div class="card-titles">
-        <h3 class="card-title" data-f="title"></h3>
-        <p class="card-box" data-f="box"></p>
-      </div>
-      <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
-    </header>
-    <p class="card-desc" data-f="description"></p>
-    <p class="card-seen" data-f="seen"></p>
-    <dl class="facts">
-      <div class="fact"><dt>Hardware <span class="src">detected</span></dt><dd data-f="hardware"></dd></div>
-      <div class="fact"><dt>Engine <span class="src">detected</span></dt><dd data-f="engine"></dd></div>
-      <div class="fact wide"><dt>Models <span class="src">detected</span></dt><dd><ul class="models" data-f="models"></ul></dd></div>
-      <div class="fact"><dt>Time online</dt><dd data-f="hours"></dd></div>
-      <div class="fact"><dt>Served <span class="src">ledger</span></dt><dd data-f="served"></dd></div>
-      <div class="fact"><dt>Queue</dt><dd data-f="queue"></dd></div>
-      <div class="fact wide"><dt>API address</dt><dd class="copyable"><code class="code" data-f="address"></code><button type="button" class="copy" data-f="copy">Copy</button></dd></div>
-    </dl>
-    <form class="try" data-f="try" novalidate>
-      <h4>Try it</h4>
-      <div class="try-fields">
-        <div class="field grow">
-          <label data-f="prompt-label">Prompt</label>
-          <textarea data-f="prompt" rows="2">Write two lines about sharing a computer with your neighbours.</textarea>
-        </div>
-        <div class="field">
-          <label data-f="model-label">Model</label>
-          <select data-f="model"></select>
-        </div>
-        <button type="submit" data-f="send">Send</button>
-      </div>
-      <p class="hint" data-f="note"></p>
-      <div class="answer" data-f="answer" hidden></div>
-      <p class="try-meta" data-f="meta" role="status"></p>
-    </form>
-  </article>
-</template>
+</div>
 </body>
 </html>

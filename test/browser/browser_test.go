@@ -1,12 +1,14 @@
-// Package browser walks the landing page in headless Chrome against a real gateway, a real agent
-// and a stub engine, all in this process: the producer enrolls a computer, a consumer gets a key
-// and calls it, the ledger shows the call, and the card turns offline when the agent stops.
+// Package browser walks the landing page and the Community Compute Dashboard in headless Chrome
+// against a real gateway, a real agent and a stub engine, all in this process. One tab is the
+// landing page, where a producer enrolls a computer and a consumer gets a key; a second tab is the
+// dashboard, as the projector shows it, where the box comes online, the consumer calls it, the
+// console, throughput, stats and ledger show the call, and the box goes grey when the agent stops.
 //
 // It runs only with CT_BROWSER=1, since it starts Chrome:
 //
 //	cd test/browser && CT_BROWSER=1 go test -v -count=1 ./...
 //
-// Screenshots of every section and step go to dist/screenshots/ at the repository root.
+// Screenshots of every window and step go to dist/screenshots/ at the repository root.
 package browser
 
 import (
@@ -49,7 +51,10 @@ const (
 	box          = "sevslaptop"
 	model        = "qwen4:35b-a3b"
 	offlineAfter = 8 * time.Second // the hub's, shortened from 45 s; above one page refresh
-	refresh      = 5 * time.Second // the page's card and ledger refresh
+	refresh      = 5 * time.Second // the ledger's refresh
+	live         = 2 * time.Second // the dashboard's stats, boxes and activity refresh
+	firstToken   = 3500 * time.Millisecond
+	donateURL    = "https://donate.stripe.com/test_ctdemo"
 )
 
 type viewport struct {
@@ -78,6 +83,7 @@ type site struct {
 	port           int
 	st             *store.Store
 	hub            *gateway.Hub
+	gw             *gateway.Gateway
 }
 
 func startSite(t *testing.T) *site {
@@ -105,12 +111,19 @@ func startSite(t *testing.T) *site {
 		srv.Close()
 		st.Close()
 	})
-	return &site{origin: origin, server: srv.URL, port: port, st: st, hub: hub}
+	return &site{origin: origin, server: srv.URL, port: port, st: st, hub: hub, gw: gw}
 }
 
 // stubEngine answers Ollama's detection calls and streams a short chat completion with a usage
 // report. It exists only in this test.
 func stubEngine(t *testing.T) string {
+	t.Helper()
+	return stubEngineWith(t, 0)
+}
+
+// stubEngineWith is stubEngine with a wait before a streamed answer's first token, so a page can
+// see the box busy while a call is in flight.
+func stubEngineWith(t *testing.T, wait time.Duration) string {
 	t.Helper()
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +154,12 @@ func stubEngine(t *testing.T) string {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		f := w.(http.Flusher)
+		f.Flush()
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(wait):
+		}
 		for _, word := range words {
 			select {
 			case <-r.Context().Done():
@@ -166,6 +185,12 @@ func stubEngine(t *testing.T) string {
 // enrollOverHTTP enrolls a box through the API as an agent and a browser would, with no agent
 // left running: the box exists and is offline.
 func enrollOverHTTP(t *testing.T, s *site, name string) {
+	t.Helper()
+	enrollOverHTTPAt(t, s, name, "")
+}
+
+// enrollOverHTTPAt is enrollOverHTTP with a declared location ("" declares none).
+func enrollOverHTTPAt(t *testing.T, s *site, name, location string) {
 	t.Helper()
 	var inv bytes.Buffer
 	if err := gateway.Admin(s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
@@ -196,7 +221,11 @@ func enrollOverHTTP(t *testing.T, s *site, name string) {
 		Code          string `json:"code"`
 		BrowserSecret string `json:"browser_secret"`
 	}
-	post("/api/enroll/start", map[string]string{"invite": strings.TrimSpace(inv.String()), "box": name}, nil, &st)
+	start := map[string]string{"invite": strings.TrimSpace(inv.String()), "box": name}
+	if location != "" {
+		start["location"] = location
+	}
+	post("/api/enroll/start", start, nil, &st)
 	var rd struct {
 		ConfirmCode string `json:"confirm_code"`
 	}
@@ -233,6 +262,7 @@ type tab struct {
 	vp   viewport
 	dir  string
 	shot int
+	name string // the screenshot prefix after the size; "" for the first tab
 
 	mu       sync.Mutex
 	problems []string
@@ -352,12 +382,35 @@ func (p *tab) text(sel string) string {
 	return strings.TrimSpace(run(p, "text of "+sel, chromedp.TextContent(chromedp.CSS(sel))))
 }
 
+// eval runs a JavaScript expression and returns its value.
+func eval[T any](p *tab, what, js string) T {
+	p.t.Helper()
+	return run(p, what, chromedp.Evaluate[T](js))
+}
+
 // wait polls a JavaScript predicate until it is true, for at most d.
 func (p *tab) wait(what, predicate string, d time.Duration) {
 	p.t.Helper()
-	_, err := chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
-		chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(d)))
+	deadline := time.Now().Add(d)
+	var err error
+	for {
+		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
+			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
+		// A page that has just loaded can drop the context the poll started in; poll again.
+		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	if err != nil {
+		// The screen as it stood, to see why.
+		if b, serr := chromedp.Run(p.ctx, chromedp.CaptureScreenshot()); serr == nil {
+			name := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(what), "-"), "-")
+			path := filepath.Join(p.dir, fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name))
+			if os.WriteFile(path, b, 0o644) == nil {
+				p.t.Logf("screenshot %s", path)
+			}
+		}
 		p.t.Fatalf("waiting %v for %s: %v", d, what, err)
 	}
 }
@@ -373,7 +426,11 @@ func (p *tab) snap(name, sel string) {
 		a = chromedp.Screenshot(chromedp.CSS(sel))
 	}
 	b := run(p, "screenshot "+name, a)
-	path := filepath.Join(p.dir, fmt.Sprintf("%s-%02d-%s.png", p.vp.name, p.shot, name))
+	prefix := p.vp.name
+	if p.name != "" {
+		prefix += "-" + p.name
+	}
+	path := filepath.Join(p.dir, fmt.Sprintf("%s-%02d-%s.png", prefix, p.shot, name))
 	if err := os.WriteFile(path, b, 0o644); err != nil {
 		p.t.Fatal(err)
 	}
@@ -397,7 +454,7 @@ func newTab(t *testing.T, vp viewport) *tab {
 	t.Cleanup(cancel)
 	ctx, cancel := chromedp.NewContext(actx)
 	t.Cleanup(cancel)
-	ctx, cancelT := context.WithTimeout(ctx, 3*time.Minute)
+	ctx, cancelT := context.WithTimeout(ctx, 5*time.Minute)
 	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -411,66 +468,196 @@ func newTab(t *testing.T, vp viewport) *tab {
 	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
 		t.Fatal(err)
 	}
+	p.setUp()
+	return p
+}
+
+// openTab opens a second tab in the same browser, as the projector's dashboard beside the
+// producer's landing page. Its screenshots are named <size>-<name>-NN-<step>.png.
+func (p *tab) openTab(name string) *tab {
+	p.t.Helper()
+	ctx, cancel := chromedp.NewContext(p.ctx)
+	p.t.Cleanup(cancel)
+	q := &tab{t: p.t, ctx: ctx, vp: p.vp, dir: p.dir, name: name}
+	if err := chromedp.Do(ctx); err != nil {
+		p.t.Fatal(err)
+	}
+	q.setUp()
+	return q
+}
+
+// setUp listens to the tab and emulates the viewport, reduced motion and a focused page.
+func (p *tab) setUp() {
 	p.listen()
-	vopts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.scale)}
-	if vp.mobile {
+	vopts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(p.vp.scale)}
+	if p.vp.mobile {
 		vopts = append(vopts, chromedp.EmulateMobile, chromedp.EmulateTouch)
 	}
-	p.do("emulate", chromedp.EmulateViewport(vp.width, vp.height, vopts...),
+	p.do("emulate", chromedp.EmulateViewport(p.vp.width, p.vp.height, vopts...),
 		chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
 			// Steady screenshots, and a check that the page honours the setting.
-			_, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
-				Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "reduce"}}})
-			if err != nil {
+			if err := setMotion(ctx, tg, "reduce"); err != nil {
+				return err
+			}
+			// Both tabs stay focused and visible, as two windows side by side would.
+			if _, err := cdp.Call(ctx, tg, emulation.SetFocusEmulationEnabled, emulation.SetFocusEmulationEnabledParams{Enabled: true}); err != nil {
 				return err
 			}
 			// CSP violations also reach the page as events; count them in case the log misses one.
-			_, err = cdp.Call(ctx, tg, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+			_, err := cdp.Call(ctx, tg, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{
+				// The address as it stands when the body element appears: before it, nothing of the
+				// page can be drawn.
 				Source: `window.__csp = []; document.addEventListener("securitypolicyviolation",
-					(e) => window.__csp.push(e.violatedDirective + " " + e.blockedURI));`})
+					(e) => window.__csp.push(e.violatedDirective + " " + e.blockedURI));
+					new MutationObserver((m, o) => { if (document.body) { window.__hashAtBody = location.hash; o.disconnect(); } })
+						.observe(document, { childList: true, subtree: true });`})
 			return err
 		}))
-	return p
+}
+
+func setMotion(ctx context.Context, tg *chromedp.Target, value string) error {
+	_, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+		Features: []*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: value}}})
+	return err
+}
+
+// finish fails the test on every problem the tab recorded and on any request to another site.
+func (p *tab) finish(s *site) {
+	p.t.Helper()
+	csp := eval[[]string](p, "CSP violations", `window.__csp || []`)
+	for _, v := range csp {
+		p.fail("CSP violation: %s", v)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, u := range p.urls {
+		pu, err := url.Parse(u)
+		if err != nil || pu.Scheme == "data" {
+			continue
+		}
+		if h := pu.Host; h != domain+":"+strconv.Itoa(s.port) && h != box+"."+domain+":"+strconv.Itoa(s.port) {
+			p.problems = append(p.problems, "request to another site: "+u)
+		}
+	}
+	for _, pr := range p.problems {
+		p.t.Error(pr)
+	}
+	p.t.Logf("%s tab: %d requests, all to %s and %s", map[bool]string{true: "dashboard", false: "landing"}[p.name != ""],
+		len(p.urls), domain, box+"."+domain)
 }
 
 func walk(t *testing.T, vp viewport) {
 	s := startSite(t)
-	engineURL := stubEngine(t)
+	// The projector run shows Donate with a Stripe test link; the phone run shows the page without it.
+	donate := ""
+	if !vp.mobile {
+		donate = donateURL
+		if err := s.gw.SetDonateURL(donate); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The phone run declares a right-to-left location, which must not reorder the lines it is on.
+	place := "Vancouver"
+	if vp.mobile {
+		place = "תל אביב"
+	}
+	engineURL := stubEngineWith(t, firstToken)
 	var inv bytes.Buffer
 	if err := gateway.Admin(s.st, []string{"invite", "browser test"}, &inv); err != nil {
 		t.Fatal(err)
 	}
 	invite := strings.TrimSpace(inv.String())
 
+	// ---- The landing page ----
 	p := newTab(t, vp)
 	p.do("open the page", chromedp.Navigate(s.origin+"/"))
-	p.wait("fonts and first refresh", `document.fonts.status === "loaded" && document.querySelector("#rows-body tr") !== null`, 10*time.Second)
+	p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
+	if donate != "" {
+		p.wait("Donate", `[...document.querySelectorAll("a[data-donate]")].every(a => !a.hidden && a.href === "`+donate+`") &&
+			!document.querySelector("[data-donate-line]").hidden`, 5*time.Second)
+	} else {
+		time.Sleep(500 * time.Millisecond) // /api/site has answered
+		if !eval[bool](p, "Donate hidden", `[...document.querySelectorAll("[data-donate], [data-donate-line]")].every(e => e.getClientRects().length === 0)`) {
+			t.Error("Donate shows without a donate URL")
+		}
+	}
 	checkPage(t, p)
+	checkTextSizes(t, p)
+	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1 .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
+		"1999: The People Shared Music.|2026: The People Share Compute.|The Next Frontier: Community-Powered Intelligence." {
+		t.Errorf("headline %q", got)
+	}
+	if !vp.mobile { // the three lines read as three lines on the projector
+		if wrapped := eval[[]string](p, "headline lines", `[...document.querySelectorAll("h1 .line")]
+			.filter(l => l.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
+			t.Errorf("headline lines wrap at %s: %q", vp.name, wrapped)
+		}
+	}
 	p.snap("page-top", "")
-	p.snap("header", "header.hero")
+	p.snap("header", "header.site-head")
+	p.snap("hero", "section.hero")
 	p.snap("how-it-works", "#how-it-works")
 	p.snap("share-form", "#share-your-computer")
-	p.snap("compute-empty", "#compute-you-can-use")
 	p.snap("get-an-api-key", "#get-an-api-key")
-	p.snap("ledger-empty", "#usage-ledger")
+	p.snap("centre", "#compute-community-centre")
 	p.snap("footer", "footer")
 
-	// Boxes named after page elements: a card must never take a page element's id, or a producer
-	// could break key issuance (#accept) or every new card (#card-template) for everyone.
-	for _, name := range []string{"accept", "card-template"} {
-		enrollOverHTTP(t, s, name)
+	// ---- The dashboard, empty ----
+	d := p.openTab("dash")
+	d.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
+	d.wait("the first figures", `document.fonts.status === "loaded" && document.querySelector('[data-stat="tokens_all"]').textContent === "0" &&
+		document.querySelector("#rows-body tr") !== null && document.querySelector("#thr-svg rect") !== null &&
+		document.querySelector("#dash-status").textContent.startsWith("Live")`, 10*time.Second)
+	if vis := eval[[]string](p, "visibility", `[document.visibilityState]`); vis[0] != "visible" {
+		t.Fatalf("the landing tab is %s with the dashboard open; its polls would stop", vis[0])
 	}
-	p.wait("the two offline cards", `document.querySelector("#box-accept") && document.querySelector("#box-card-template")`, 2*refresh)
-	if ok := run(p, "page ids intact", chromedp.Evaluate[bool](`document.querySelectorAll('[id="accept"]').length === 1 &&
-		document.getElementById("accept").type === "checkbox" &&
-		document.getElementById("card-template").tagName === "TEMPLATE"`)); !ok {
+	checkPage(t, d)
+	checkTextSizes(t, d)
+	if !strings.Contains(strings.Join(eval[[]string](d, "fonts", `[...document.fonts].filter(f => f.status === "loaded").map(f => f.family)`), ","), "VT323") {
+		t.Error("the console font VT323 did not load")
+	}
+	for sel, want := range map[string]string{"#net-empty": "No boxes online yet.", "#load-empty": "No boxes online yet.",
+		"#activity-empty": "No activity yet.", "#top-empty": "No calls served yet.", "#console-empty": "Waiting for the first event.",
+		`[data-stat="boxes_online"]`: "0", `[data-stat="calls_today"]`: "0", "#thr-now": "0"} {
+		if got := d.text(sel); got != want {
+			t.Errorf("empty dashboard %s %q, want %q", sel, got, want)
+		}
+	}
+	checkFits(t, d)
+	d.snap("screen-empty", "")
+	for _, w := range []string{"stats", "network", "console", "activity", "throughput", "load", "top", "mascots"} {
+		d.snap(w+"-empty", "#"+w+"-window")
+	}
+	d.snap("compute-empty", "#compute-you-can-use")
+	d.snap("ledger-empty", "#usage-ledger")
+	d.snap("footer", "footer")
+
+	// Boxes named after dashboard elements: a card must never take a page element's id. The second
+	// declares a right-to-left location, which every place shows isolated.
+	// A test box (a name starting test-) is enrolled first and must stay off every panel.
+	rtl := "القاهرة"
+	enrollOverHTTPAt(t, s, "test-hidden", "Vancouver")
+	enrollOverHTTPAt(t, s, "card-template", "")
+	enrollOverHTTPAt(t, s, "live-console", rtl)
+	d.wait("the two offline cards", `document.querySelector("#box-card-template") && document.querySelector("#box-live-console") &&
+		document.querySelector('[data-stat="boxes_total_text"]').textContent === "of 2 enrolled"`, 2*live)
+	if shown := eval[[]string](d, "test box", `[...document.querySelectorAll('[data-box="test-hidden"], #box-test-hidden, #rows-body tr, #totals-body tr')]
+		.filter(e => e.matches('[data-box], [id^="box-"]') || e.textContent.includes("test-hidden")).map(e => e.outerHTML.slice(0, 60))
+		.concat(document.body.textContent.includes("test-hidden") ? ["page text"] : [])`); len(shown) > 0 {
+		t.Errorf("the test box shows on the dashboard: %q", shown)
+	}
+	if !eval[bool](d, "page ids intact", `document.querySelectorAll('[id="live-console"]').length === 1 &&
+		document.getElementById("live-console").classList.contains("console") &&
+		document.getElementById("card-template").tagName === "TEMPLATE"`) {
 		t.Error("a box name took over a page element's id")
 	}
+	checkIsolated(t, d, "live-console", rtl)
 
-	// Producer: invite, box name and display name; the command; the agent runs it.
+	// ---- Producer: invite, box, display name and location; the command; the agent runs it ----
 	p.typeInto("#invite", invite)
 	p.typeInto("#box", box)
 	p.typeInto("#display-name", "Studio laptop")
+	p.do("type the location", chromedp.SetValue(chromedp.CSS("#location"), place))
 	p.click("#start-button")
 	p.wait("the command", `!document.querySelector("#enroll-command").hidden && document.querySelector("#command").textContent !== ""`, 10*time.Second)
 	command := p.text("#command")
@@ -579,6 +766,9 @@ func walk(t *testing.T, vp viewport) {
 	if !strings.Contains(p.text("#enroll-live"), "Save it now: it lets your own calls go first and proves you own this box") {
 		t.Error("the owner key lacks its warning")
 	}
+	if got := run(p, "card link", chromedp.AttributeValue(chromedp.CSS("#live-card-link"), "href")); got.Value != "/dashboard#"+box {
+		t.Errorf("card link %q", got.Value)
+	}
 
 	select {
 	case err := <-enrolled:
@@ -600,22 +790,51 @@ func walk(t *testing.T, vp viewport) {
 		<-ran
 	})
 
+	// ---- The dashboard sees the box come online ----
+	node := `#net-svg .node[data-box="` + box + `"]`
+	connected := time.Now()
+	d.wait("the node online", `document.querySelector('`+node+`')?.getAttribute("data-status") === "online"`, 3*live)
+	t.Logf("node online on the dashboard %.1f s after the agent started", time.Since(connected).Seconds())
+	if got := eval[string](d, "node label", `document.querySelector('`+node+` text').textContent`); !netLabel(box, place).MatchString(got) {
+		t.Errorf("node label %q, want %q", got, box+" · "+place)
+	}
+	d.wait("the stats", `document.querySelector('[data-stat="boxes_online"]').textContent === "1"`, 3*live)
+	for stat, want := range map[string]string{"memory_gb_shared": "48 GB", "gpu_cores_shared": "20", "boxes_total_text": "of 3 enrolled"} {
+		if got := d.text(`[data-stat="` + stat + `"]`); got != want {
+			t.Errorf("stat %s %q, want %q", stat, got, want)
+		}
+	}
+	online := box + " · " + place + " connected (Apple M4 Pro, 48 GB)"
+	d.wait("the console line", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.endsWith(`+jsString(online)+`))`, 3*live)
+	d.wait("the activity line", `document.querySelector("#activity li").textContent.endsWith(`+jsString(box+" · "+place+" came online")+`)`, 3*live)
+	if got := d.text(`#loads li[data-box="` + box + `"]`); got != box+"0 of 2 slots in use, 0 waiting" {
+		t.Errorf("compute load %q", got)
+	}
+	checkIsolated(t, d, box, place)
 	card := "#box-" + box
-	p.wait("the card online", `document.querySelector("`+card+`")?.dataset.status === "online"`, 2*refresh)
-	cardText := p.text(card)
-	for _, want := range []string{"Studio laptop", "Online", "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS 15.7.4", "Ollama 0.40.21",
-		model, "56.8B, nvfp4, context 1,048,576", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens"} {
+	d.wait("the card online", `document.querySelector("`+card+`")?.dataset.status === "online"`, 3*live)
+	cardText := d.text(card)
+	for _, want := range []string{"Studio laptop", "Online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS 15.7.4",
+		"Ollama 0.40.21", model, "56.8B, nvfp4, context 1,048,576", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
+		"Get an API key on the home page to try this box."} {
 		if !strings.Contains(cardText, want) {
 			t.Errorf("card %q lacks %q", cardText, want)
 		}
 	}
-	p.snap("card-online", card)
-	p.snap("compute-online", "#compute-you-can-use")
-	// The agent prints https://<site>/#<box>: the page follows that to the card.
-	p.do("follow #"+box, chromedp.Evaluate[chromedp.Void](`location.hash = "#`+box+`"`))
-	p.wait("the card scrolled to the top", `Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`, 5*time.Second)
+	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
+		t.Errorf("Chat link without a key %q, want %q", got.Value, boxURL+"/")
+	}
+	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
+	checkFits(t, d)
+	d.snap("screen-online", "")
+	d.snap("network-online", "#network-window")
+	d.snap("console-online", "#console-window")
+	d.snap("card-online", card)
+	// The agent prints https://<site>/#<box>: the dashboard follows that to the card.
+	d.do("follow #"+box, chromedp.Evaluate[chromedp.Void](`location.hash = "#`+box+`"`))
+	d.wait("the card scrolled to the top", `Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`, 5*time.Second)
 
-	// Consumer: accept the notice, get a key, call the box from the card, find the ledger row.
+	// ---- Consumer: accept the notice, get a key, hand it to the dashboard ----
 	p.click("#key-button")
 	p.wait("the notice reminder", `document.querySelector("#key-message").textContent.includes("accept the notice")`, 5*time.Second)
 	p.click("#accept")
@@ -637,63 +856,157 @@ func walk(t *testing.T, vp viewport) {
 			t.Errorf("Python example %q lacks %q", python, want)
 		}
 	}
+	for id, want := range map[string]string{"#key-dashboard": "/dashboard#k=" + key, "#key-messenger": "/messenger#k=" + key} {
+		if got := run(p, id, chromedp.AttributeValue(chromedp.CSS(id), "href")); got.Value != want {
+			t.Errorf("%s href %q, want %q", id, got.Value, want)
+		}
+	}
 	p.snap("key-issued", "#get-an-api-key")
 	checkCode(t, p)
 
-	p.click(card + " button[type=submit]")
-	p.wait("the streamed answer", `document.querySelector("`+card+` [data-f=meta]").textContent.includes("completion tokens")`, 15*time.Second)
-	answer := p.text(card + " [data-f=answer]")
-	if answer != "Two screens glow on one street,\na neighbour's laptop answers mine." {
+	// The dashboard opened from the key's link: the key leaves the address before the first paint.
+	// (Leaving first makes it a full load, as following the link from the landing page is.)
+	d.do("leave the dashboard", chromedp.Navigate("about:blank"))
+	d.do("open the dashboard with the key", chromedp.Navigate(s.origin+"/dashboard#k="+key))
+	d.wait("the dashboard with a key", `document.querySelector("`+card+`")?.dataset.status === "online" && !document.querySelector("#key-held").hidden`, 10*time.Second)
+	if got := eval[string](d, "address", `location.href`); strings.Contains(got, key) || strings.Contains(got, "#") {
+		t.Errorf("the address still holds the key: %q", got)
+	}
+	if got := eval[string](d, "address at the body", `window.__hashAtBody`); strings.Contains(got, "k=") {
+		t.Errorf("the address held the key when the page body began: %q", got)
+	}
+	if got := eval[int](d, "history", `history.length`); got < 1 {
+		t.Errorf("history length %d", got)
+	}
+	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/#k="+key {
+		t.Errorf("Chat link %q, want %q", got.Value, boxURL+"/#k="+key)
+	}
+	if got := d.text(card + " [data-f=note]"); got != "" {
+		t.Errorf("card note with a key %q", got)
+	}
+
+	// Try it from the card. While the call is in flight the node pulses (without motion here,
+	// since the page is asked for reduced motion) and Compute Load counts the slot.
+	d.click(card + " button[type=submit]")
+	d.wait("the node serving", `document.querySelector('`+node+`').classList.contains("serving")`, firstToken)
+	if got := d.text(`#loads li[data-box="` + box + `"]`); got != box+"1 of 2 slots in use, 0 waiting" {
+		t.Errorf("compute load while serving %q", got)
+	}
+	still := eval[string](d, "pulse with reduced motion", `getComputedStyle(document.querySelector('`+node+` .screen')).animationName`)
+	d.do("allow motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "no-preference") }))
+	moving := eval[string](d, "pulse with motion", `getComputedStyle(document.querySelector('`+node+` .screen')).animationName`)
+	d.do("reduce motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "reduce") }))
+	if still != "none" || moving != "blink" {
+		t.Errorf("pulse animation %q with reduced motion, %q without; want none and blink", still, moving)
+	}
+	d.snap("network-serving", "#network-window")
+	d.snap("load-serving", "#load-window")
+	d.wait("the streamed answer", `document.querySelector("`+card+` [data-f=meta]").textContent.includes("completion tokens")`, 15*time.Second)
+	answered := time.Now()
+	if answer := d.text(card + " [data-f=answer]"); answer != "Two screens glow on one street,\na neighbour's laptop answers mine." {
 		t.Errorf("answer %q", answer)
 	}
-	meta := p.text(card + " [data-f=meta]")
-	if !regexp.MustCompile(`^21 prompt and 11 completion tokens, first token in \d+\.\d\d s, \d+\.\d\d s in all\.$`).MatchString(meta) {
+	if meta := d.text(card + " [data-f=meta]"); !regexp.MustCompile(`^21 prompt and 11 completion tokens, first token in \d+\.\d\d s, \d+\.\d\d s in all\.$`).MatchString(meta) {
 		t.Errorf("Try it summary %q", meta)
 	}
-	p.snap("try-it", card)
-
-	p.wait("the ledger row", `[...document.querySelectorAll("#rows-body tr")].some(r => r.textContent.includes("`+box+`") && r.textContent.includes("200"))`, 10*time.Second)
-	row := p.text("#rows-body tr")
+	callLine := "call finished " + box + " " + model + " 32 tokens"
+	d.wait("the console line and throughput", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.includes(`+jsString(callLine)+`)) &&
+		[...document.querySelectorAll("#thr-svg rect")].reduce((a, r) => a + Number(r.dataset.tokens || 0), 0) === 11`, 6*time.Second)
+	t.Logf("console line and throughput %.1f s after Try it finished", time.Since(answered).Seconds())
+	if !eval[bool](d, "console scrolled", `(() => { const c = document.querySelector("#live-console"); return c.scrollTop + c.clientHeight >= c.scrollHeight - 2; })()`) {
+		t.Error("the console did not scroll to its last line")
+	}
+	d.wait("the stats after the call", `document.querySelector('[data-stat="calls_today"]').textContent === "1" &&
+		document.querySelector('[data-stat="tokens_today"]').textContent === "32" &&
+		document.querySelector('[data-stat="tokens_all"]').textContent === "32" &&
+		document.querySelector('[data-stat="keys_today"]').textContent === "1"`, 3*live)
+	d.wait("the activity and top boxes", `document.querySelector("#activity li").textContent.endsWith(`+jsString(box+" served 32 tokens")+`) &&
+		document.querySelector('#tops li[data-box="`+box+`"]')?.textContent === "1`+box+`32 tokens, 1 call"`, 3*live)
+	if !strings.Contains(d.text("#console-lines"), "key issued") || !strings.Contains(d.text("#activity"), "A key was issued") {
+		t.Error("the key's issue is not in the console and the activity")
+	}
+	d.snap("try-it", card)
+	d.wait("the ledger row", `[...document.querySelectorAll("#rows-body tr")].some(r => r.textContent.includes("`+box+`") && r.textContent.includes("200"))`, 2*refresh)
+	row := d.text("#rows-body tr")
 	for _, want := range []string{box, model, key[4:10], "21", "11", "200"} {
 		if !strings.Contains(row, want) {
 			t.Errorf("ledger row %q lacks %q", row, want)
 		}
 	}
-	if totals := p.text("#totals-body"); !strings.Contains(totals, box) || !strings.Contains(totals, "32") {
+	if totals := d.text("#totals-body"); !strings.Contains(totals, box) || !strings.Contains(totals, "32") {
 		t.Errorf("ledger totals %q", totals)
 	}
-	p.snap("ledger-row", "#usage-ledger")
-	p.wait("the card's count", `document.querySelector("`+card+` [data-f=served]").textContent === "1 request, 32 tokens"`, 2*refresh)
+	d.wait("the card's count", `document.querySelector("`+card+` [data-f=served]").textContent === "1 request, 32 tokens"`, 3*live)
+	d.snap("ledger-row", "#usage-ledger")
+	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
+	checkFits(t, d)
+	checkTextSizes(t, d)
+	d.snap("screen-after-call", "")
+	for _, w := range []string{"stats", "console", "activity", "throughput", "top"} {
+		d.snap(w+"-after-call", "#"+w+"-window")
+	}
 
-	// Stop the agent: the card turns offline, and a call gets the gateway's "box offline".
+	// A call from somewhere else, as a phone in the room makes it: the dashboard shows it within
+	// 6 s through its own polling.
+	req, _ := http.NewRequest("POST", s.server+"/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","stream":true,"messages":[{"role":"user","content":"Hello"}]}`))
+	req.Host = box + "." + domain
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("call from elsewhere: %d", resp.StatusCode)
+	}
+	elsewhere := time.Now()
+	d.wait("the second call on the dashboard", `[...document.querySelectorAll("#console-lines .line")].filter(l => l.textContent.includes(`+jsString(callLine)+`)).length === 2 &&
+		[...document.querySelectorAll("#thr-svg rect")].reduce((a, r) => a + Number(r.dataset.tokens || 0), 0) === 22`, 6*time.Second)
+	t.Logf("a call from elsewhere on the console and throughput %.1f s after it finished", time.Since(elsewhere).Seconds())
+
+	// ---- Stop the agent: the node turns grey, the card offline, and a call gets "box offline" ----
 	stopped := time.Now()
 	stopAgent()
 	<-ran
 	if runErr != nil {
 		t.Errorf("run: %v", runErr)
 	}
-	p.wait("the card offline", `document.querySelector("`+card+`")?.dataset.status === "offline"`, offlineAfter)
-	t.Logf("card offline on the page %.1f s after the agent stopped", time.Since(stopped).Seconds())
-	if got := p.text(card + " .status"); got != "Offline" {
+	d.wait("the node offline", `document.querySelector('`+node+`')?.getAttribute("data-status") === "offline"`, offlineAfter)
+	t.Logf("node grey on the dashboard %.1f s after the agent stopped", time.Since(stopped).Seconds())
+	if got := eval[string](d, "screen colour", `getComputedStyle(document.querySelector('`+node+` .screen')).fill`); got != "rgb(64, 64, 64)" {
+		t.Errorf("offline screen fill %q, want grey rgb(64, 64, 64)", got)
+	}
+	d.wait("the card offline", `document.querySelector("`+card+`")?.dataset.status === "offline"`, 3*live)
+	if got := d.text(card + " .status"); got != "Offline" {
 		t.Errorf("status label %q", got)
 	}
-	p.expect("/v1/chat/completions", 503)
-	p.click(card + " button[type=submit]")
-	p.wait("the offline message", `document.querySelector("`+card+` [data-f=meta]").textContent === "box offline"`, 10*time.Second)
-	p.snap("card-offline", card)
+	d.wait("the offline line", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.endsWith(`+jsString(box+" · "+place+" offline")+`)) &&
+		document.querySelector('[data-stat="boxes_online"]').textContent === "0" && !document.querySelector("#net-empty").hidden`, 3*live)
+	d.expect("/v1/chat/completions", 503)
+	d.click(card + " button[type=submit]")
+	d.wait("the offline message", `document.querySelector("`+card+` [data-f=meta]").textContent === "box offline"`, 10*time.Second)
+	d.wait("the refused call in the console", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.includes(`+jsString("call ended "+box)+`) && l.textContent.endsWith("status 503"))`, 3*live)
+	d.snap("card-offline", card)
+	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
+	d.snap("screen-offline", "")
+	d.snap("network-offline", "#network-window")
 
-	// A taken name: the page offers the owner key, which proves the box at start.
+	// ---- A taken name: the page fills in the box's location and offers the owner key ----
 	inv.Reset()
 	if err := gateway.Admin(s.st, []string{"invite", "browser test, second"}, &inv); err != nil {
 		t.Fatal(err)
 	}
 	p.click("#share-another")
+	p.do("empty the location", chromedp.Evaluate[chromedp.Void](`document.querySelector("#location").value = ""`))
 	p.typeInto("#invite", strings.TrimSpace(inv.String()))
 	p.click("#start-button")
 	p.wait("the taken note", `!document.querySelector("#taken").hidden`, 10*time.Second)
 	if got := p.text("#taken .note"); got != "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." {
 		t.Errorf("taken note %q", got)
 	}
+	p.wait("the location filled in", `document.querySelector("#location").value === `+jsString(place), 5*time.Second)
 	if typ := run(p, "owner key field type", chromedp.AttributeValue(chromedp.CSS("#owner-key"), "type")); typ.Value != "password" {
 		t.Errorf("owner key field type %q", typ.Value)
 	}
@@ -714,7 +1027,7 @@ func walk(t *testing.T, vp viewport) {
 	redeem, _ := json.Marshal(map[string]any{"code": code, "card": proto.Card{Hostname: "studio-mbp",
 		Hardware: proto.Hardware{Chip: "Apple M4 Pro", MemoryGB: 48, OS: "macOS 15.7.4"},
 		Engine:   proto.EngineInfo{Name: "Ollama", Version: "0.40.21"}, Models: []proto.Model{{Name: model}}}})
-	resp, err := http.Post(s.server+"/api/enroll/redeem", "application/json", bytes.NewReader(redeem))
+	resp, err = http.Post(s.server+"/api/enroll/redeem", "application/json", bytes.NewReader(redeem))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -739,31 +1052,71 @@ func walk(t *testing.T, vp viewport) {
 	p.wait("the form again", `document.querySelector("#enroll-expired").hidden && document.querySelector("#enroll-machine").hidden`, 5*time.Second)
 
 	p.snap("page-full", "body")
-	checkNames(t, p)
-	checkCode(t, p)
+	d.snap("page-full", "body")
+	for _, tb := range []*tab{p, d} {
+		checkNames(t, tb)
+		checkCode(t, tb)
+	}
+
+	// The agent's printed card address, #<box> on the landing page, goes to the dashboard. The
+	// page moves on by itself, so the check is retried across the navigation.
+	p.do("leave the landing page", chromedp.Navigate("about:blank"))
+	p.do("follow the agent's card address", chromedp.Navigate(s.origin+"/#"+box))
+	arrived := false
+	for deadline := time.Now().Add(10 * time.Second); !arrived && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		ok, err := chromedp.Run(p.ctx, chromedp.Evaluate[bool](`location.pathname === "/dashboard" && location.hash === "#`+box+`" &&
+			document.querySelector("`+card+`") !== null && Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`))
+		arrived = err == nil && ok
+	}
+	if !arrived {
+		t.Error("the agent's card address on the landing page did not reach the card on the dashboard")
+	}
 
 	if !strings.Contains(out.String(), "stopped: "+box+" is offline") {
 		t.Errorf("agent output lacks the stop line:\n%s", out.String())
 	}
-	csp := run(p, "CSP violations", chromedp.Evaluate[[]string](`window.__csp`))
-	for _, v := range csp {
-		p.fail("CSP violation: %s", v)
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, u := range p.urls {
-		pu, err := url.Parse(u)
-		if err != nil || pu.Scheme == "data" {
-			continue
+	p.finish(s)
+	d.finish(s)
+}
+
+// jsString quotes s for a JavaScript expression.
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// netLabel matches a network node's label: the box name, then " · " and the declared location
+// inside first-strong isolates, on one line or (a narrow drawing) on two.
+func netLabel(name, place string) *regexp.Regexp {
+	return regexp.MustCompile("^" + regexp.QuoteMeta(name) + " ?\u00b7 \u2068" + regexp.QuoteMeta(place) + "\u2069$")
+}
+
+// checkIsolated checks that a box's declared location is isolated wherever the dashboard shows
+// it: inside first-strong isolates in the network label, and in a <bdi> on its card and in the
+// console and activity lines that name it.
+func checkIsolated(t *testing.T, p *tab, name, place string) {
+	t.Helper()
+	got := eval[[]string](p, "isolated "+name, `(() => {
+		const out = [];
+		const label = document.querySelector('#net-svg .node[data-box="`+name+`"] text');
+		out.push(label ? label.textContent : "no node");
+		const card = document.querySelector("#box-`+name+` [data-f=place] bdi");
+		out.push(card ? card.textContent + "|" + getComputedStyle(card).unicodeBidi : "no card bdi");
+		for (const line of document.querySelectorAll("#console-lines .line, #activity li")) {
+			if (!line.textContent.includes(`+jsString(name+" · ")+`)) continue;
+			const b = line.querySelector("bdi");
+			out.push(b ? b.textContent + "|" + getComputedStyle(b).unicodeBidi : "line without bdi: " + line.textContent);
 		}
-		if h := pu.Host; h != domain+":"+strconv.Itoa(s.port) && h != box+"."+domain+":"+strconv.Itoa(s.port) {
-			p.problems = append(p.problems, "request to another site: "+u)
+		return out;
+	})()`)
+	if len(got) < 2 || !netLabel(name, place).MatchString(got[0]) || got[1] != place+"|isolate" {
+		t.Errorf("%s: location shown as %q, want the label %q and %q first", name, got, netLabel(name, place), place+"|isolate")
+	}
+	for _, g := range got[min(2, len(got)):] {
+		if g != place+"|isolate" {
+			t.Errorf("%s: a line shows the location as %q", name, g)
 		}
 	}
-	for _, pr := range p.problems {
-		t.Error(pr)
-	}
-	t.Logf("%d requests, all to %s and %s", len(p.urls), domain, box+"."+domain)
 }
 
 // checkPage checks the layout rules the screenshots cannot prove: the fonts are the self-hosted
@@ -773,16 +1126,10 @@ func checkPage(t *testing.T, p *tab) {
 	t.Helper()
 	fonts := run(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, "") + " " + f.style)`))
-	for _, want := range []string{"Instrument Sans normal", "Instrument Serif normal", "Instrument Serif italic"} {
-		if !strings.Contains(strings.Join(fonts, ","), want) {
-			t.Errorf("fonts loaded %q, want %q", fonts, want)
-		}
+	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans normal") {
+		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
 	}
 	size := run(p, "body font size", chromedp.Evaluate[float64](`parseFloat(getComputedStyle(document.body).fontSize)`))
-	h1 := run(p, "h1 weight", chromedp.Evaluate[string](`getComputedStyle(document.querySelector("h1")).fontWeight`))
-	if h1 != "400" {
-		t.Errorf("h1 font-weight %s: Instrument Serif is set at one weight", h1)
-	}
 	if p.vp.width >= 1920 && size < 20 {
 		t.Errorf("body text %.1f px at %d wide, want at least 20", size, p.vp.width)
 	}
@@ -794,15 +1141,67 @@ func checkPage(t *testing.T, p *tab) {
 		if over > 0 {
 			t.Errorf("the page scrolls sideways by %.0f px on a phone", over)
 		}
+		// A phone widens its layout viewport to fit content that is too wide, and then nothing
+		// scrolls sideways; the width says so.
+		if w := run(p, "layout width", chromedp.Evaluate[int64](`window.innerWidth`)); w != p.vp.width {
+			t.Errorf("the page lays out %d px wide on a %d px phone: something is too wide", w, p.vp.width)
+		}
 		cols := run(p, "grid columns", chromedp.Evaluate[[]string](
-			`[".cards", ".steps", ".fields"].map(s => getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
+			`[".cards", ".steps", ".fields", ".hero", ".dash-grid", ".centre .window-body"].filter(s => document.querySelector(s))
+				.map(s => s + ": " + getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
 		for _, c := range cols {
-			if strings.Contains(strings.TrimSpace(c), " ") {
-				t.Errorf("a grid has more than one column on a phone: %q", cols)
+			if _, v, _ := strings.Cut(c, ": "); strings.Contains(strings.TrimSpace(v), " ") {
+				t.Errorf("a grid has more than one column on a phone: %q", c)
 			}
 		}
 	}
 	checkNames(t, p)
+}
+
+// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px.
+func checkTextSizes(t *testing.T, p *tab) {
+	t.Helper()
+	if p.vp.width < 1920 {
+		return
+	}
+	small := run(p, "text sizes", chromedp.Evaluate[[]string](`[...document.querySelectorAll("body *")]
+		.filter(el => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()))
+		.filter(el => el.getClientRects().length && !el.closest(".visually-hidden, [hidden], template, .skip"))
+		.map(el => [el, parseFloat(getComputedStyle(el).fontSize)])
+		.filter(([, size]) => size < 20)
+		.map(([el, size]) => el.tagName.toLowerCase() + "." + (el.className.baseVal ?? el.className) + " " + JSON.stringify(el.textContent.trim().slice(0, 30)) + " " + size + "px")`))
+	if len(small) > 0 {
+		t.Errorf("text under 20 px at %d wide: %q", p.vp.width, small)
+	}
+}
+
+// checkFits checks that at 1920x1080 the dashboard's live windows fill one screen: every window
+// ends inside the viewport and nothing in one is cut off. The console scrolls by design.
+func checkFits(t *testing.T, p *tab) {
+	t.Helper()
+	if p.vp.width < 1920 {
+		return
+	}
+	cut := run(p, "one screen", chromedp.Evaluate[[]string](`(() => {
+		window.scrollTo(0, 0);
+		const out = [];
+		for (const w of document.querySelectorAll(".dash-screen .window")) {
+			const r = w.getBoundingClientRect();
+			if (r.bottom > window.innerHeight + 0.5 || r.right > window.innerWidth + 0.5) out.push(w.id + " ends at " + r.right + "x" + r.bottom);
+		}
+		for (const b of document.querySelectorAll(".dash-screen .window-body")) {
+			if (b.closest("#console-window")) continue;
+			if (b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
+				out.push(b.parentElement.id + " body " + b.scrollWidth + "x" + b.scrollHeight + " in " + b.clientWidth + "x" + b.clientHeight);
+		}
+		for (const s of document.querySelectorAll(".dash-screen .titlebar h2, .dash-screen .titlebar .title, .stat-label, .stat-value")) {
+			if (s.scrollWidth > s.clientWidth + 1) out.push("cut: " + s.textContent);
+		}
+		return out;
+	})()`))
+	if len(cut) > 0 {
+		t.Errorf("the dashboard does not fit one 1920x1080 screen: %q", cut)
+	}
 }
 
 // checkCode checks what the room reads: at 1920 wide the command, keys, addresses and examples
@@ -810,14 +1209,14 @@ func checkPage(t *testing.T, p *tab) {
 func checkCode(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.width >= 1920 {
-		small := run(p, "code sizes", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code")]
+		small := run(p, "code sizes", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .console")]
 			.map(el => [el.id || el.className, parseFloat(getComputedStyle(el).fontSize)])
 			.filter(([, size]) => size < 20).map(([id, size]) => id + " " + size + "px")`))
 		if len(small) > 0 {
 			t.Errorf("code under 20 px at %d wide: %q", p.vp.width, small)
 		}
 	}
-	cut := run(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .table-wrap, .answer")]
+	cut := run(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .table-wrap, .answer, .console")]
 		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1)
 		.map(el => (el.id || el.className) + " " + el.scrollWidth + ">" + el.clientWidth)
 		.concat(document.documentElement.scrollWidth > window.innerWidth ? ["page " + document.documentElement.scrollWidth] : [])`))
