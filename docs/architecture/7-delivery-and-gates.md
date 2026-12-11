@@ -13,7 +13,7 @@ flowchart TB
   author["Sev or a Claude Code agent<br/>own worktree, type/slug branch"]
 
   subgraph laptop ["Laptop: worktree and hooks"]
-    guard["Command guard<br/>checks each Bash call an agent makes"]
+    guard["Command guard<br/>checks each Bash and Monitor call an agent makes"]
     stopcheck["Stop and SubagentStop hooks<br/>block a stop once on a failure"]
     precommit["pre-commit hook<br/>check.sh precommit"]
     commitmsg["commit-msg hook<br/>check.sh commit-msg"]
@@ -44,7 +44,7 @@ flowchart TB
     live["https://communitytokens.org"]
   end
 
-  author -->|"Bash calls"| guard
+  author -->|"Bash and Monitor calls"| guard
   author -->|"agent stops"| stopcheck
   stopcheck -.->|"runs"| defaultrun
   author -->|"git commit"| precommit
@@ -78,26 +78,26 @@ flowchart TB
 
 | Step | What happens | What holds it | Where |
 |---|---|---|---|
-| 1 | Work starts in a worktree of its own on a `<type>/<slug>` branch from `origin/main`; `./check.sh setup` turns the git hooks on and installs the pinned tools | convention; `setup` sets `core.hooksPath` to `.githooks` | `CONTRIBUTING.md:12-21`, `check.sh:620-624` |
-| 2 | Every Bash command an agent runs passes the command guard first | Claude Code PreToolUse hook, matcher `Bash` | `.claude/settings.json:3-14`, `.claude/hooks/guard-bash.sh`, `tools/cmd/guard/` |
-| 3 | When an agent stops with changes in the tree, `./check.sh default` runs, and a failure blocks the stop once | Stop and SubagentStop hooks | `.claude/settings.json:15-36`, `.claude/hooks/stop-check.sh:20-39` |
+| 1 | Work starts in a worktree of its own on a `<type>/<slug>` branch from `origin/main`; `./check.sh setup` turns the git hooks on and installs the pinned tools | convention; `setup` sets `core.hooksPath` to `.githooks` | `CONTRIBUTING.md:12-21`, `check.sh:628-632` |
+| 2 | Every Bash command and every Monitor command an agent runs passes the command guard first. The hook command ends `|| exit 2`, so a launcher that is missing or not executable (sh exits 127 or 126) blocks the call as well, and the hook fails closed. A Monitor that opens a WebSocket runs no shell command and passes. The settings also deny agents reading `~/.communitytokens/**` and the release key `~/.ssh/ct_release_ed25519*` | Claude Code PreToolUse hook, matcher `Bash\|Monitor`; `permissions.deny` | `.claude/settings.json:2-22`, `.claude/hooks/guard-bash.sh:1-12`, `tools/cmd/guard/main.go:1-5`, `:29-32`, `:66-80` |
+| 3 | When an agent stops with changes in the tree, `./check.sh default` runs, and a failure blocks the stop once | Stop and SubagentStop hooks | `.claude/settings.json:21-42`, `.claude/hooks/stop-check.sh:20-39` |
 | 4 | `git commit` runs `check.sh precommit`, then `check.sh commit-msg` | `.githooks/pre-commit`, `.githooks/commit-msg` | `.githooks/pre-commit:6`, `.githooks/commit-msg:6` |
-| 5 | `git push -u origin HEAD`: the pre-push hook refuses any update to `main`, and runs `./check.sh default` when the push sends commits | `.githooks/pre-push`; guard rules G3 (`--no-verify`), G4 (hooks on) and G5 to G8 (push forms) | `.githooks/pre-push:11-18`, `tools/cmd/guard/git.go:200`, `tools/cmd/guard/git.go:1013-1052`, `tools/cmd/guard/push.go:17-44` |
+| 5 | `git push -u origin HEAD`: the pre-push hook refuses any update to `main`, and runs `./check.sh default` when the push sends commits | `.githooks/pre-push`; guard rules G3 (`--no-verify`), G4 (hooks on) and G5 to G8 (push forms) | `.githooks/pre-push:11-18`, `tools/cmd/guard/git.go:200`, `tools/cmd/guard/git.go:1048-1087`, `tools/cmd/guard/push.go:17-44` |
 | 6 | The push starts the `ci` workflow: eight gate jobs and `ci-status` | GitHub Actions | `.github/workflows/ci.yml:23-26`, `.github/workflows/ci.yml:42-224` |
-| 7 | A pull request into `main`; Sev squash-merges once `ci-status` is green on the head commit | Sev's practice; repository settings allow squash merges only; guard rule H2 denies agents `gh pr merge` | `CONTRIBUTING.md:79-93`, `scripts/repo-settings.sh:36-42`, `tools/cmd/guard/tables.go:203`, `tools/cmd/guard/gh.go:54-56` |
+| 7 | A pull request into `main`; Sev squash-merges once `ci-status` is green on the head commit | Sev's practice; repository settings allow squash merges only; guard rule H2 denies agents `gh pr merge` | `CONTRIBUTING.md:79-93`, `scripts/repo-settings.sh:36-42`, `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
 | 8 | A release is built on the laptop into `dist/` | `scripts/build.sh` | `scripts/build.sh:28-74` |
-| 9 | `deploy/deploy.sh` runs the release gate, deploys over SSH and checks the site from the laptop | the release gate | `deploy/deploy.sh:178-259`, `deploy/deploy.sh:389-401` |
-| 10 | Every night a second workflow runs the slow stages, probes the live site and compares the repository settings with their wanted values | GitHub Actions | `.github/workflows/nightly.yml:17-21`, `.github/workflows/nightly.yml:35-220` |
+| 9 | `deploy/deploy.sh` runs the release gate, deploys over SSH and checks the site from the laptop | the release gate | `deploy/deploy.sh:209-295`, `deploy/deploy.sh:425-437` |
+| 10 | Every night a second workflow runs the slow stages, probes the live site and compares the repository settings with their wanted values | GitHub Actions | `.github/workflows/nightly.yml:18-22`, `.github/workflows/nightly.yml:36-253` |
 
-The organization is on GitHub's Free plan, where branch protection and rulesets answer HTTP 403, so GitHub itself would accept a direct push to `main` or a merge with a failing `ci-status` (`docs/repo-settings.md:26-38`, `docs/adr/0006-gates-and-the-free-plan.md:17-20`). Three things hold those rules: the pre-push hook and the command guard refuse a push to `main` from the laptop, Sev merges only on a green `ci-status`, and the release gate refuses to deploy a commit without one (`docs/adr/0006-gates-and-the-free-plan.md:70-78`).
+The organization is on GitHub's Free plan, where branch protection and rulesets answer HTTP 403, so GitHub itself would accept a direct push to `main` or a merge with a failing `ci-status` (`docs/repo-settings.md:26-38`, `docs/adr/0006-gates-and-the-free-plan.md:17-20`). Three things hold those rules: the pre-push hook and the command guard refuse a push to `main` from the laptop, Sev merges only on a green `ci-status`, and the release gate refuses to deploy a commit without one (`docs/adr/0006-gates-and-the-free-plan.md:72-80`).
 
-Production today comes from green `build/demo` commits (`CLAUDE.md:64-68`). The release gate accepts a pushed commit on any branch of origin, `main` or another (`deploy/deploy.sh:157-171`, `deploy/deploy.sh:230-235`).
+Production today comes from green `build/demo` commits (`CLAUDE.md:70-79`). The release gate needs the commit on `origin/main`. Until the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, a commit on `origin/build/demo` passes too, and a commit on any other branch never does; the rule tightens by itself when the pull request that carries the line merges to `main` (`deploy/deploy.sh:10-22`, `:53-57`, `:167-201`, `:254-271`).
 
 ## check.sh: one definition of every gate
 
-`check.sh` holds the logic of every check. The git hooks, both workflows, `test.sh` and the Stop hook call its stages by name and add none of their own (`check.sh:2`, `check.sh:9-10`, `.github/workflows/ci.yml:1-4`, `test.sh:7`). Before every stage but `changed-gates`, it switches to the Go toolchain `go.mod` pins and refuses any other; `changed-gates` reads git only and runs first, so CI's `changes` job needs no Go toolchain (`check.sh:170-181`, `check.sh:960`, `check.sh:964-970`, `check.sh:982`).
+`check.sh` holds the logic of every check. The git hooks, both workflows, `test.sh` and the Stop hook call its stages by name and add none of their own (`check.sh:2`, `check.sh:9-10`, `.github/workflows/ci.yml:1-4`, `test.sh:7`). Before every stage but `changed-gates`, it switches to the Go toolchain `go.mod` pins and refuses any other; `changed-gates` reads git only and runs first, so CI's `changes` job needs no Go toolchain (`check.sh:178-189`, `check.sh:968`, `check.sh:972-978`, `check.sh:990`).
 
-With no argument, `./check.sh` installs the pinned tools one at a time, runs the seven default stages in parallel, prints `PASS` or `FAIL` for each, and ends with `check.sh: 7 stages passed in N s (budget 60 s)`, or with `check.sh: failed: <stages>` and exit 1 (`check.sh:78`, `check.sh:915-953`). The `budget` stage is the one that fails a warm run over 60 seconds (`check.sh:546-567`).
+With no argument, `./check.sh` installs the pinned tools one at a time, runs the seven default stages in parallel, prints `PASS` or `FAIL` for each, and ends with `check.sh: 7 stages passed in N s (budget 60 s)`, or with `check.sh: failed: <stages>` and exit 1 (`check.sh:80`, `check.sh:923-961`). The `budget` stage is the one that fails a warm run over the budget: 60 seconds on the laptop, or the number of seconds `CHECK_BUDGET_SECONDS` names, which the nightly workflow sets to 120 for its slower 2-vCPU runner (`check.sh:36-40`, `check.sh:85`, `check.sh:554-575`).
 
 ### The seven default stages
 
@@ -105,37 +105,37 @@ They run from `./check.sh`, the pre-push hook, the Stop and SubagentStop hooks, 
 
 | Stage | What it checks | Line |
 |---|---|---|
-| fmt | `gofmt -l` on every visible Go file, then `golangci-lint fmt --diff` (gofmt and goimports) | `check.sh:208-225` |
-| hygiene | `go mod tidy -diff` and `go mod verify` in the root and `tools` modules; off CI, `core.hooksPath` must be `.githooks`; every `//nolint` names its linter and a reason; every `# shellcheck disable=` gives a reason | `check.sh:227-270` |
-| lint | `golangci-lint config verify`, then golangci-lint with the 17 linters in `.golangci.yml` for darwin/arm64 and linux/amd64 in both modules; shellcheck on every shell script and hook; actionlint on every workflow; every `uses:` must be an `actions/` or `github/` action pinned to a 40-character SHA, or a local action; any finding fails | `check.sh:272-408`, `.golangci.yml:20-39` |
-| types | `go build` and `go vet` in both modules for darwin/arm64, darwin/amd64, linux/amd64 and linux/arm64: 8 builds and 8 vets | `check.sh:82`, `check.sh:410-426` |
-| test | `go test -race -shuffle=on -count=1` in both modules; root-module coverage at or above `scripts/coverage-floor` (78.8); on macOS inside `sandbox-exec`, which allows loopback only and refuses the Ollama (11434) and LM Studio (1234) ports | `check.sh:94`, `check.sh:122-125`, `check.sh:428-449`, `scripts/coverage-floor:6` |
-| secrets | each fake token in `testdata/secrets/` must fire its gitleaks rule; then gitleaks on commits (since the merge-base with `origin/main` on the laptop, every commit reachable from HEAD in CI), on staged changes and on the visible work tree | `check.sh:451-490`, `check.sh:506-534` |
-| vulns | `govulncheck ./...` in both modules | `check.sh:536-542` |
+| fmt | `gofmt -l` on every visible Go file, then `golangci-lint fmt --diff` (gofmt and goimports) | `check.sh:216-233` |
+| hygiene | `go mod tidy -diff` and `go mod verify` in the root and `tools` modules; off CI, `core.hooksPath` must be `.githooks`; every `//nolint` names its linter and a reason; every `# shellcheck disable=` gives a reason | `check.sh:235-278` |
+| lint | `golangci-lint config verify`, then golangci-lint with the 17 linters in `.golangci.yml` for darwin/arm64 and linux/amd64 in both modules; shellcheck on every shell script and hook; actionlint on every workflow; every `uses:` must be an `actions/` or `github/` action pinned to a 40-character SHA, or a local action; any finding fails | `check.sh:280-416`, `.golangci.yml:20-39` |
+| types | `go build` and `go vet` in both modules for darwin/arm64, darwin/amd64, linux/amd64 and linux/arm64: 8 builds and 8 vets | `check.sh:84`, `check.sh:418-434` |
+| test | `go test -race -shuffle=on -count=1` in both modules; root-module coverage at or above `scripts/coverage-floor` (78.8); on macOS inside `sandbox-exec`, which allows loopback only and refuses the Ollama (11434) and LM Studio (1234) ports | `check.sh:99`, `check.sh:130-133`, `check.sh:436-457`, `scripts/coverage-floor:6` |
+| secrets | each fake token in `testdata/secrets/` must fire its gitleaks rule; then gitleaks on commits (since the merge-base with `origin/main` on the laptop, every commit reachable from HEAD in CI), on staged changes and on the visible work tree | `check.sh:459-498`, `check.sh:514-542` |
+| vulns | `govulncheck ./...` in both modules | `check.sh:544-550` |
 
-Tests that need a flag skip without it, and `check.sh` unsets all three flags at start: browser tests need `CT_BROWSER=1`, `TestEndToEndOllama` needs `CT_REAL_ENGINE=1`, and `TestLiveWalk` needs `CT_LIVE=1` (`check.sh:111-114`, `test/browser/browser_test.go:72-73`, `test/integration/integration_test.go:274-276`, `test/browser/live_test.go:48-49`).
+Tests that need a flag skip without it, and `check.sh` unsets all three flags at start, and the three test hooks of `scripts/tools.sh` (`TOOLS_LOCK`, `TOOLS_DIR`, `TOOLS_PLATFORM`), which would name another lock, tools folder or platform and so pick the binaries the gates run: browser tests need `CT_BROWSER=1`, `TestEndToEndOllama` needs `CT_REAL_ENGINE=1`, and `TestLiveWalk` needs `CT_LIVE=1` (`check.sh:116-119`, `test/browser/browser_test.go:72-73`, `test/integration/integration_test.go:275-277`, `test/browser/live_test.go:48-49`).
 
 ### The other fifteen stages
 
 | Stage | What it checks | Runs from | Line |
 |---|---|---|---|
-| precommit | gitleaks on staged changes; each staged Go file, read from the index, through `gofmt -l` | `.githooks/pre-commit` | `check.sh:569-585` |
-| commit-msg | the subject reads `type: text` or `type(scope): text` with a listed type, at most 72 characters (subjects starting `Merge ` or `Revert "` pass); refuses a `Co-Authored-By:` line, a "generated with" line and `claude.ai/code`; gitleaks on the message | `.githooks/commit-msg` | `check.sh:91`, `check.sh:587-618` |
-| changed-gates | prints `gate=true` when the branch changed a gate file since its merge-base with `origin/main`, on `main`, and on any doubt; `gate=false` otherwise; never fails | CI job `changes` | `check.sh:90`, `check.sh:837-861` |
-| selftest | the nine `scripts/test/*.sh` scripts that test the gates themselves: `check.sh`, the hooks, `tools.sh`, `repo-settings.sh`, the deploy gate, the build, the installer, the host switch and Caddy's log filter | CI when `gate=true`, nightly, `test.sh` | `check.sh:626-639`, `scripts/test/` |
-| integration | `go test -race ./test/integration/`, inside the sandbox | `test.sh` | `check.sh:641-648` |
-| browser | headless Chrome tests in `./test/browser/`, inside the sandbox | `test.sh` | `check.sh:650-654` |
-| engine | needs Ollama 0.40.21 or later at `127.0.0.1:11434`; at least one `TestEndToEndOllama` subtest must pass; runs outside the sandbox on purpose | `test.sh` | `check.sh:84-86`, `check.sh:656-686` |
-| fuzz | every `Fuzz` target, four today, for `FUZZTIME` each (20 s by default) | nightly (60 s), `test.sh` | `check.sh:688-701`, `internal/proto/fuzz_test.go:15,62`, `internal/gateway/fuzz_test.go:22,124` |
-| soak | the gateway package's tests 20 times with `-race -shuffle=on`, 25-minute limit | nightly, `test.sh` | `check.sh:703-706` |
-| secrets-history | gitleaks over every branch and tag the clone holds | nightly | `check.sh:494-501` |
-| vulns-binary | builds each main package for the four targets and runs `govulncheck -mode=binary` on each binary | nightly | `check.sh:711-743` |
-| smoke | the live site: `GET /` answers 200, the certificate stays valid more than 14 days, `GET /api/boxes` answers a JSON array, `GET /dashboard` answers 200 | nightly | `check.sh:87-88`, `check.sh:772-810` |
-| repo-settings | `scripts/repo-settings.sh check`: 17 GitHub settings against their wanted values | nightly | `check.sh:814-828`, `scripts/repo-settings.sh:36-52` |
-| budget | runs `./check.sh default` twice; fails when the second run fails or takes over 60 s | by hand | `check.sh:83`, `check.sh:546-567` |
-| setup | sets `core.hooksPath` to `.githooks` and installs the five pinned tools | once per worktree | `check.sh:81`, `check.sh:620-624` |
+| precommit | gitleaks on staged changes; each staged Go file, read from the index, through `gofmt -l` | `.githooks/pre-commit` | `check.sh:577-593` |
+| commit-msg | the subject reads `type: text` or `type(scope): text` with a listed type, at most 72 characters (subjects starting `Merge ` or `Revert "` pass); refuses a `Co-Authored-By:` line, a "generated with" line and `claude.ai/code`; gitleaks on the message | `.githooks/commit-msg` | `check.sh:96`, `check.sh:595-626` |
+| changed-gates | prints `gate=true` when the branch changed a gate file since its merge-base with `origin/main`, on `main`, and on any doubt; `gate=false` otherwise; never fails | CI job `changes` | `check.sh:91-95`, `check.sh:845-869` |
+| selftest | the nine `scripts/test/*.sh` scripts that test the gates themselves: `check.sh`, the hooks, `tools.sh`, `repo-settings.sh`, the deploy gate, the build, the installer, the host switch and Caddy's log filter | CI when `gate=true`, nightly, `test.sh` | `check.sh:634-647`, `scripts/test/` |
+| integration | `go test -race ./test/integration/`, inside the sandbox | `test.sh` | `check.sh:649-656` |
+| browser | headless Chrome tests in `./test/browser/`, inside the sandbox | `test.sh` | `check.sh:658-662` |
+| engine | needs Ollama 0.40.21 or later at `127.0.0.1:11434`; at least one `TestEndToEndOllama` subtest must pass; runs outside the sandbox on purpose | `test.sh` | `check.sh:86-88`, `check.sh:664-694` |
+| fuzz | every `Fuzz` target, four today, for `FUZZTIME` each (20 s by default) | nightly (60 s), `test.sh` | `check.sh:696-709`, `internal/proto/fuzz_test.go:15,62`, `internal/gateway/fuzz_test.go:22,124` |
+| soak | the gateway package's tests 20 times with `-race -shuffle=on`, 25-minute limit | nightly, `test.sh` | `check.sh:711-714` |
+| secrets-history | gitleaks over every branch and tag the clone holds | nightly | `check.sh:502-509` |
+| vulns-binary | builds each main package for the four targets and runs `govulncheck -mode=binary` on each binary | nightly | `check.sh:719-751` |
+| smoke | the live site: `GET /` answers 200, the certificate stays valid more than 14 days, `GET /api/boxes` answers a JSON array, `GET /dashboard` answers 200 | nightly | `check.sh:89-90`, `check.sh:780-818` |
+| repo-settings | `scripts/repo-settings.sh check`: 17 GitHub settings against their wanted values | nightly | `check.sh:822-836`, `scripts/repo-settings.sh:36-52` |
+| budget | runs `./check.sh default` twice; fails when the second run fails or takes over the budget, 60 s by default | by hand at 60 s; nightly at 120 s | `check.sh:36-40`, `check.sh:85`, `check.sh:554-575` |
+| setup | sets `core.hooksPath` to `.githooks` and installs the five pinned tools | once per worktree | `check.sh:83`, `check.sh:628-632` |
 
-The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml` and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/` and `.github/` (`check.sh:90`). A change to one makes CI run `selftest`.
+The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`, `go.mod`, `internal/agent/agent.go` (its `Version` line is read by `scripts/build.sh` and `deploy/deploy.sh`) and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and `testdata/secrets/`, which are the files a `scripts/test/*.sh` tests or reads (`check.sh:91-95`). A change to one makes CI run `selftest`.
 
 `test.sh` runs `default`, `selftest`, `integration`, `browser`, `engine`, `fuzz` and `soak` in turn, each as a separate `./check.sh <stage>` call, and ends with `test.sh: 7 stages passed in N s` (`test.sh:14-27`).
 
@@ -149,17 +149,17 @@ The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml` and 
 | fmt-hygiene | | 10 min | `./check.sh fmt`, then `./check.sh hygiene`, which runs even when fmt fails (`if: !cancelled()`) | `ci.yml:69-89` |
 | lint | | 10 min | `./check.sh lint` | `ci.yml:91-108` |
 | types | | 10 min | `./check.sh types` | `ci.yml:110-126` |
-| test | | 10 min | `./check.sh test`; on Linux it runs without the macOS sandbox | `ci.yml:128-144`, `check.sh:124` |
+| test | | 10 min | `./check.sh test`; on Linux it runs without the macOS sandbox | `ci.yml:128-144`, `check.sh:132` |
 | secrets | | 5 min | `./check.sh secrets` with `CI=true` on the full history | `ci.yml:146-165` |
 | vulns | | 10 min | `./check.sh vulns` | `ci.yml:167-183` |
 | selftest | changes | 20 min | `./check.sh selftest`, only when `gate` is `true` | `ci.yml:185-204` |
 | ci-status | all eight above; runs always | 3 min | `jq` over the results of every needed job | `ci.yml:206-224` |
 
-`ci-status` is the one summary check. It passes when every job it needs succeeded, with one exception: `selftest` skipped because `changes` succeeded and found no gate file (`.github/workflows/ci.yml:206-224`). The release gate reads this check on the commit it deploys (`deploy/deploy.sh:184`).
+`ci-status` is the one summary check. It passes when every job it needs succeeded, with one exception: `selftest` skipped because `changes` succeeded and found no gate file (`.github/workflows/ci.yml:206-224`). The release gate reads this check on the commit it deploys (`deploy/deploy.sh:215`).
 
 ## Review and merge
 
-Sev develops the repository alone with Claude Code agents and has set no reviewer rules, by his choice; the gates, the hooks and CI carry the checks (`CONTRIBUTING.md:3-5`, `docs/adr/0006-gates-and-the-free-plan.md:68-69`).
+Sev develops the repository alone with Claude Code agents and has set no reviewer rules, by his choice; the gates, the hooks and CI carry the checks (`CONTRIBUTING.md:3-5`, `docs/adr/0006-gates-and-the-free-plan.md:70-71`).
 
 | Rule | What holds it | Where |
 |---|---|---|
@@ -167,13 +167,13 @@ Sev develops the repository alone with Claude Code agents and has set no reviewe
 | The pull request lists the eight definition-of-done items, the gate files it changes and why, and Evidence: the runners' own summary lines and the `ci-status` link | the template; the author ticks each box or writes `n/a` with a reason | `.github/pull_request_template.md:1-24`, `docs/definition-of-done.md:3` |
 | A change to a gate file or to `internal/gateway/hub.go`, `proxy.go` or `enroll.go` gets a fresh agent, with no part in the change, to run the new tests on the base and on the head | the template's Verify it yourself section | `.github/pull_request_template.md:26-28` |
 | Sev merges, with a squash merge, once `ci-status` is green on the head commit | Sev's practice | `CONTRIBUTING.md:87-89`, `docs/repo-settings.md:38` |
-| Agents are denied `gh pr merge` | guard rule H2: the pair is off the guard's list | `tools/cmd/guard/tables.go:203`, `tools/cmd/guard/gh.go:54-56` |
-| Squash merges only, with the pull request's title and body; the branch is deleted on merge; auto-merge is off | repository settings, compared every night | `scripts/repo-settings.sh:36-42`, `.github/workflows/nightly.yml:177-189` |
-| Lowering the coverage floor needs an ADR | written rule | `CONTRIBUTING.md:102`, `scripts/coverage-floor:1-5` |
+| Agents are denied `gh pr merge` | guard rule H2: the pair is off the guard's list | `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
+| Squash merges only, with the pull request's title and body; the branch is deleted on merge; auto-merge is off | repository settings, compared every night | `scripts/repo-settings.sh:36-42`, `.github/workflows/nightly.yml:210-222` |
+| Lowering the coverage floor needs an ADR | written rule | `CONTRIBUTING.md:107`, `scripts/coverage-floor:1-5` |
 
 ## The release gate in deploy.sh
 
-`deploy/deploy.sh` runs on the operator's laptop. In deploy mode it makes every check below before it opens an SSH connection, and stops at the first refusal (`deploy/deploy.sh:364`, `deploy/deploy.sh:389-394`).
+`deploy/deploy.sh` runs on the operator's laptop. In deploy mode it makes every check below before it opens an SSH connection, and stops at the first refusal (`deploy/deploy.sh:400`, `deploy/deploy.sh:425-430`).
 
 ```mermaid
 sequenceDiagram
@@ -190,7 +190,7 @@ sequenceDiagram
   dep->>dep: refuse a working tree with changes
   dep->>origin: git fetch --prune, then git ls-remote --heads
   origin-->>dep: every branch head
-  dep->>dep: refuse unless a branch head contains HEAD
+  dep->>dep: refuse unless HEAD is on origin/main, or on origin/build/demo<br/>while origin/main's deploy.sh lacks the gate line
   dep->>api: GET check runs named ci-status, every attempt
   api-->>dep: status and conclusion of each attempt
   dep->>dep: refuse with none, or with any attempt short of completed and success
@@ -215,23 +215,23 @@ sequenceDiagram
 
 | # | Check | Refuses when | Line |
 |---|---|---|---|
-| 1 | Host address | `deploy/aws/infra.env`, read as text and left unexecuted, lacks a valid `ELASTIC_IP` or `SSH_USER` | `deploy/deploy.sh:66-80`, `deploy/deploy.sh:364` |
-| 2 | Demo day | today in America/Vancouver is 2026-12-16 and `--demo-day-override` is absent; guard rule C9 denies the flag to agents | `deploy/deploy.sh:47`, `deploy/deploy.sh:82-89`, `deploy/deploy.sh:390`, `tools/cmd/guard/tables.go:263` |
-| 3 | Clean tree | `git status --porcelain` shows any change | `deploy/deploy.sh:227-228` |
-| 4 | Pushed | after `git fetch --prune`, no branch head from `git ls-remote --heads origin` contains HEAD, or origin cannot be reached | `deploy/deploy.sh:157-171`, `deploy/deploy.sh:230-235` |
-| 5 | ci-status | `gh` is missing; the paginated GET of check runs named `ci-status` with `filter=all` fails or returns none; or any attempt, a re-run included, ends short of `completed` with `success` | `deploy/deploy.sh:178-204` |
-| 6 | Workflow runs | the paginated GET of workflow runs for the commit fails, or any run is still queued or in progress | `deploy/deploy.sh:205-218` |
-| 7 | Files | any of the eight files in `dist/` is missing | `deploy/deploy.sh:240-242` |
-| 8 | Checksums | `shasum -a 256 --check SHA256SUMS` fails in `dist/` | `deploy/deploy.sh:243` |
-| 9 | Installer | `dist/install.sh` differs from `deploy/install.sh` | `deploy/deploy.sh:244` |
-| 10 | Revision | `BUILDINFO` names a revision other than HEAD, so a build from a changed tree (stamped `-dirty`) fails here | `deploy/deploy.sh:245-246`, `scripts/build.sh:28-30` |
-| 11 | Agent version | this laptop's `dist/ct-agent-<os>-<arch> version` prints another version or revision | `deploy/deploy.sh:247-258` |
+| 1 | Host address | `deploy/aws/infra.env`, read as text and left unexecuted, lacks a valid `ELASTIC_IP` or `SSH_USER` | `deploy/deploy.sh:76-90`, `deploy/deploy.sh:400` |
+| 2 | Demo day | today in America/Vancouver is 2026-12-16 and `--demo-day-override` is absent; guard rule C9 denies the flag to agents | `deploy/deploy.sh:53`, `deploy/deploy.sh:92-99`, `deploy/deploy.sh:426`, `tools/cmd/guard/tables.go:274` |
+| 3 | Clean tree | `git status --porcelain` shows any change | `deploy/deploy.sh:258-259` |
+| 4 | On the gate's branch | after `git fetch --prune`, HEAD is on no branch the gate accepts, or origin cannot be reached. The gate reads `main` and `build/demo` from `git ls-remote --heads origin`, and a local ref counts for nothing. Once the `deploy.sh` on `origin/main` holds the exact line `readonly RELEASE_GATE=origin-main`, only `origin/main` is accepted; until then `origin/main` or `origin/build/demo` is; another branch never is | `deploy/deploy.sh:53-57`, `deploy/deploy.sh:167-201`, `deploy/deploy.sh:254-271` |
+| 5 | ci-status | `gh` is missing; the paginated GET of check runs named `ci-status` with `filter=all` fails or returns none; or any attempt, a re-run included, ends short of `completed` with `success` | `deploy/deploy.sh:209-235` |
+| 6 | Workflow runs | the paginated GET of workflow runs for the commit fails, or any run is still queued or in progress | `deploy/deploy.sh:236-249` |
+| 7 | Files | any of the eight files in `dist/` is missing | `deploy/deploy.sh:276-278` |
+| 8 | Checksums | `shasum -a 256 --check SHA256SUMS` fails in `dist/` | `deploy/deploy.sh:279` |
+| 9 | Installer | `dist/install.sh` differs from `deploy/install.sh` | `deploy/deploy.sh:280` |
+| 10 | Revision | `BUILDINFO` names a revision other than HEAD, so a build from a changed tree (stamped `-dirty`) fails here | `deploy/deploy.sh:281-282`, `scripts/build.sh:28-30` |
+| 11 | Agent version | this laptop's `dist/ct-agent-<os>-<arch> version` prints another version or revision | `deploy/deploy.sh:283-294` |
 
-A failed or cancelled `ci-status` attempt refuses its commit for good, a re-run's pass included, and the way out is a new commit. A `workflow_dispatch` on a branch's commit cancels the push run still going on it, which counts the same way (`deploy/deploy.sh:21-23`, `.github/workflows/ci.yml:31-36`). Both reads are GETs made with the operator's own `gh` login (`deploy/deploy.sh:184`, `deploy/deploy.sh:205`).
+A failed or cancelled `ci-status` attempt refuses its commit for good, a re-run's pass included, and the way out is a new commit. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; `CONTRIBUTING.md`, "When CI cannot run", gives the way back (`deploy/deploy.sh:21-23`, `docs/adr/0006-gates-and-the-free-plan.md`). A `workflow_dispatch` on a branch's commit cancels the push run still going on it, which counts the same way (`deploy/deploy.sh:24-26`, `.github/workflows/ci.yml:31-36`). Both reads are GETs made with the operator's own `gh` login (`deploy/deploy.sh:215`, `deploy/deploy.sh:236`).
 
-Once the gate passes, `deploy.sh` opens one SSH connection with the host key pinned in `deploy/aws/known_hosts` and agent and port forwarding off (`deploy/deploy.sh:97-108`). When SSH fails, it prints this laptop's public address and stops, leaving the security group as it is (`deploy/deploy.sh:134-142`). It uploads twelve files, eight from `dist/` and four from `deploy/`, and starts a deploy job that runs on the host detached from the SSH session and holds the host's deploy lock (`deploy/deploy.sh:262-282`, `deploy/remote.sh:87-96`, `deploy/remote.sh:109-132`). The job installs the release in a new folder, backs up the SQLite database, switches `/opt/ct` to it, restarts `ct-gateway` and runs six health checks; on a failed check it switches back to the previous release when there is one (`deploy/remote.sh:356-392`, `deploy/remote.sh:418-461`). Back on the laptop, `deploy.sh` asks `https://communitytokens.org/api/boxes` up to 30 times, 2 s apart, then compares the served `/install.sh` and `/dl/SHA256SUMS` byte for byte with `dist/`; a failure starts a rollback job (`deploy/deploy.sh:306-338`, `deploy/deploy.sh:395-398`). [4-deployment.md](4-deployment.md) walks the host side step by step.
+Once the gate passes, `deploy.sh` opens one SSH connection with the host key pinned in `deploy/aws/known_hosts` and agent and port forwarding off (`deploy/deploy.sh:107-118`). When SSH fails, it prints this laptop's public address and stops, leaving the security group as it is (`deploy/deploy.sh:144-152`). It uploads twelve files, eight from `dist/` and four from `deploy/`, and starts a deploy job that runs on the host detached from the SSH session and holds the host's deploy lock (`deploy/deploy.sh:298-318`, `deploy/remote.sh:98-107`, `deploy/remote.sh:120-143`). The job installs the release in a new folder, backs up the SQLite database, switches `/opt/ct` to it, restarts `ct-gateway` and runs six health checks; on a failed check it switches back to the previous release, and puts back the units and Caddyfile it replaced, when there is one (`deploy/remote.sh:421-457`, `deploy/remote.sh:483-540`). Back on the laptop, `deploy.sh` asks `https://communitytokens.org/api/boxes` up to 30 times, 2 s apart, then compares the served `/install.sh` and `/dl/SHA256SUMS` byte for byte with `dist/`; a failure starts a rollback job (`deploy/deploy.sh:342-374`, `deploy/deploy.sh:431-434`). [4-deployment.md](4-deployment.md) walks the host side step by step.
 
-`deploy/deploy.sh --rollback` reads no `ci-status`: it returns `/opt/ct` to the release served before (`deploy/deploy.sh:19-20`, `deploy/deploy.sh:379-388`).
+`deploy/deploy.sh --rollback` reads no `ci-status`: it returns `/opt/ct` to the release served before (`deploy/deploy.sh:19-20`, `deploy/deploy.sh:415-424`).
 
 Two live checks sit outside every gate script and run by hand: `test/e2e/e2e.sh` enrolls the hidden test box `test-e2e` on the live site and ends with `E2E PASS`, and `TestLiveWalk` walks the onboarding in headless Chrome with `CT_LIVE=1` (`test/e2e/e2e.sh:2-19`, `test/browser/live_test.go:25-49`).
 
@@ -247,6 +247,7 @@ flowchart LR
     vulnsbin["vulns-binary<br/>govulncheck on built binaries"]
     sechist["secrets-history<br/>every branch and tag"]
     selftestn["selftest<br/>the nine gate tests"]
+    budget["budget<br/>warm default run, 120 s"]
     smoke["smoke<br/>read-only probes"]
     reposet["repo-settings<br/>17 settings against wanted values"]
     smokeissue["smoke-issue<br/>runs when smoke fails"]
@@ -262,6 +263,7 @@ flowchart LR
   cron --> vulnsbin
   cron --> sechist
   cron --> selftestn
+  cron --> budget
   cron --> smoke
   cron --> reposet
   smoke -->|"GET /, /api/boxes, /dashboard and a TLS handshake"| live
@@ -272,42 +274,43 @@ flowchart LR
 
   classDef ext fill:#e8e8e8,stroke:#6b6b6b,color:#1c1c1c
   classDef store fill:#f3ead8,stroke:#9a7b3c,color:#1c1c1c
-  class cron,soak,fuzz,vulnsbin,sechist,selftestn,smoke,reposet,smokeissue,live,restapi ext
+  class cron,soak,fuzz,vulnsbin,sechist,selftestn,budget,smoke,reposet,smokeissue,live,restapi ext
   class issue,inputs store
 ```
 
-`.github/workflows/nightly.yml` runs at 10:17 UTC every day (cron `17 10 * * *`) and by hand. Its token reads contents only. `smoke-issue` sets a permissions block of its own that names `issues: write` alone and replaces the workflow's for that job, and the job checks out nothing. Runs share one concurrency group per ref, and a new run waits for the one in progress (`.github/workflows/nightly.yml:17-28`, `.github/workflows/nightly.yml:191-200`). Line references in this table are to `.github/workflows/nightly.yml`.
+`.github/workflows/nightly.yml` runs at 10:17 UTC every day (cron `17 10 * * *`) and by hand. Its token reads contents only. `smoke-issue` sets a permissions block of its own that names `issues: write` alone and replaces the workflow's for that job, and the job checks out nothing. Runs share one concurrency group per ref, and a new run waits for the one in progress (`.github/workflows/nightly.yml:18-29`, `.github/workflows/nightly.yml:224-233`). Line references in this table are to `.github/workflows/nightly.yml`.
 
 | Job | Needs | Time limit | Runs | Line |
 |---|---|---|---|---|
-| soak | | 30 min | `./check.sh soak` | `nightly.yml:35-51` |
-| fuzz | | 30 min | `./check.sh fuzz` with `FUZZTIME=60s`; on failure uploads `**/testdata/fuzz/**` as the artifact `fuzz-inputs`, kept 14 days | `nightly.yml:53-81` |
-| vulns-binary | | 15 min | `./check.sh vulns-binary` | `nightly.yml:83-99` |
-| secrets-history | | 5 min | `./check.sh secrets-history` on the full history | `nightly.yml:101-118` |
-| selftest | | 20 min | `./check.sh selftest`, every night whatever changed | `nightly.yml:120-137` |
-| smoke | | 5 min (step 3 min) | `./check.sh smoke`; on failure the last 40 lines become the job's output | `nightly.yml:139-168` |
-| repo-settings | | 5 min | `./check.sh repo-settings` with the workflow token and `REPO_SETTINGS_ALLOW_UNREADABLE=1`, so a setting the token cannot read passes when nothing readable has drifted | `nightly.yml:177-189`, `check.sh:814-828` |
-| smoke-issue | smoke | 3 min | when smoke fails, comments on the open issue titled "Nightly smoke failed" or opens it; checks out and runs no repository code | `nightly.yml:191-220` |
+| soak | | 30 min | `./check.sh soak` | `nightly.yml:36-52` |
+| fuzz | | 30 min | `./check.sh fuzz` with `FUZZTIME=60s`; on failure uploads `**/testdata/fuzz/**` as the artifact `fuzz-inputs`, kept 14 days | `nightly.yml:54-82` |
+| vulns-binary | | 15 min | `./check.sh vulns-binary` | `nightly.yml:84-100` |
+| secrets-history | | 5 min | `./check.sh secrets-history` on the full history | `nightly.yml:102-119` |
+| selftest | | 20 min | `./check.sh selftest`, every night whatever changed | `nightly.yml:121-138` |
+| budget | | 15 min | `./check.sh budget` with `CHECK_BUDGET_SECONDS=120`: the default stages twice, and the warm run must finish within 120 s on the 2-vCPU runner (the laptop's target is 60 s). It stays off `ci-status`, since a timing on shared runners could refuse a commit for good and each run bills about four minutes of the Free plan's allowance. A failure means running `./check.sh budget` on the laptop and pasting its lines in the pull request that fixes the cause | `nightly.yml:140-170` |
+| smoke | | 5 min (step 3 min) | `./check.sh smoke`; on failure the last 40 lines become the job's output | `nightly.yml:172-201` |
+| repo-settings | | 5 min | `./check.sh repo-settings` with the workflow token and `REPO_SETTINGS_ALLOW_UNREADABLE=1`, so a setting the token cannot read passes when nothing readable has drifted | `nightly.yml:210-222`, `check.sh:822-836` |
+| smoke-issue | smoke | 3 min | when smoke fails, comments on the open issue titled "Nightly smoke failed" or opens it; checks out and runs no repository code | `nightly.yml:224-253` |
 
 ## Pinned tools
 
-A row in `scripts/tools.lock` is the only way a tool binary reaches a gate (`scripts/tools.lock:2`). `scripts/tools.sh` downloads over HTTPS, refuses an archive whose SHA-256 differs from its row, installs into `.tools/<tool>-<version>/`, and hashes the binary again on every use (`scripts/tools.sh:67-108`, `scripts/tools.sh:123-137`). Rows exist for darwin-arm64 and linux-amd64; another platform stops with "no lock row" (`scripts/tools.sh:125`).
+A row in `scripts/tools.lock` is the only way a tool binary reaches a gate (`scripts/tools.lock:2`). `scripts/tools.sh` downloads over HTTPS, refuses an archive whose SHA-256 differs from its row, installs into `.tools/<tool>-<version>/`, and hashes the binary again on every use (`scripts/tools.sh:68-109`, `scripts/tools.sh:124-138`). Rows exist for darwin-arm64 and linux-amd64; another platform stops with "no lock row" (`scripts/tools.sh:126`).
 
 | Tool | Version | Pinned in | How the pin is checked | Line |
 |---|---|---|---|---|
-| Go toolchain | go1.27.5 | `go.mod`, `tools/go.mod` | `check.sh` and `scripts/build.sh` refuse any other toolchain | `go.mod:5`, `tools/go.mod:5`, `check.sh:170-181`, `scripts/build.sh:32-42` |
+| Go toolchain | go1.27.5 | `go.mod`, `tools/go.mod` | `check.sh` and `scripts/build.sh` refuse any other toolchain | `go.mod:5`, `tools/go.mod:5`, `check.sh:178-189`, `scripts/build.sh:32-42` |
 | golangci-lint | 2.15.0 | `scripts/tools.lock` | SHA-256 of the archive, then of the binary on every use | `scripts/tools.lock:10-11` |
 | gitleaks | 8.30.1 | `scripts/tools.lock` | same | `scripts/tools.lock:12-13` |
 | shellcheck | 0.11.0 | `scripts/tools.lock` | same | `scripts/tools.lock:14-15` |
 | actionlint | 1.7.12 | `scripts/tools.lock` | same | `scripts/tools.lock:16-17` |
-| govulncheck | v1.10.0 | `tools/go.mod`, named by a go-module row in `scripts/tools.lock` | `go.sum`; built with `-mod=readonly` from the tools module | `scripts/tools.lock:18`, `tools/go.mod:17`, `scripts/tools.sh:110-120` |
+| govulncheck | v1.10.0 | `tools/go.mod`, named by a go-module row in `scripts/tools.lock` | `go.sum`; built with `-mod=readonly` from the tools module | `scripts/tools.lock:18`, `tools/go.mod:17`, `scripts/tools.sh:111-121` |
 | Caddy, for one selftest | 2.11.9 | `scripts/tools.lock` | SHA-256; used only by `scripts/test/test_caddy_logs.sh` | `scripts/tools.lock:6-8`, `scripts/tools.lock:19-20` |
-| Caddy on the host | 2.11.9, linux-arm64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh:35-40`, `deploy/remote.sh:235-241` |
-| actions/checkout | v7.0.1 | both workflows, by 40-character SHA | the lint stage refuses an unpinned or third-party action, and the repository setting requires SHA pinning | `.github/workflows/ci.yml:51`, `check.sh:372-408`, `scripts/repo-settings.sh:44` |
+| Caddy on the host | 2.11.9, linux-arm64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh:41-46`, `deploy/remote.sh:296-302` |
+| actions/checkout | v7.0.1 | both workflows, by 40-character SHA | the lint stage refuses an unpinned or third-party action, and the repository setting requires SHA pinning | `.github/workflows/ci.yml:51`, `check.sh:380-416`, `scripts/repo-settings.sh:44` |
 | actions/cache | v6.1.0 | both workflows, by SHA | same | `.github/workflows/ci.yml:76` |
-| actions/upload-artifact | v7.0.2 | `nightly.yml`, by SHA | same | `.github/workflows/nightly.yml:76` |
+| actions/upload-artifact | v7.0.2 | `nightly.yml`, by SHA | same | `.github/workflows/nightly.yml:77` |
 
-Dependabot proposes Go module updates (root and `tools`) and GitHub Actions updates every Monday at 06:00 America/Vancouver, once a release is 14 days old; security updates skip the wait. Minor and patch updates arrive grouped, each major alone, at most three open pull requests per ecosystem (`.github/dependabot.yml:1-43`). The binaries in `scripts/tools.lock` stay outside Dependabot and move by hand (`.github/dependabot.yml:5-6`). ADR 0006 sets the same 14-day wait for them; we haven't found code that checks a release's age (`docs/adr/0006-gates-and-the-free-plan.md:39-41`).
+Dependabot proposes Go module updates (root and `tools`) and GitHub Actions updates every Monday at 06:00 America/Vancouver, once a release is 14 days old; security updates skip the wait. Minor and patch updates arrive grouped, each major alone, at most three open pull requests per ecosystem (`.github/dependabot.yml:1-43`). The binaries in `scripts/tools.lock` stay outside Dependabot and move by hand (`.github/dependabot.yml:5-6`). ADR 0006 sets the same 14-day wait for them; we haven't found code that checks a release's age (`docs/adr/0006-gates-and-the-free-plan.md:41-43`).
 
 ## Decisions on record
 
@@ -330,12 +333,10 @@ The tables above describe the code. These documents read differently in places.
 
 | Document | What it says | What the code does | Code |
 |---|---|---|---|
-| `CLAUDE.md:64-68`, `CONTRIBUTING.md:145-147`, the `deploy/deploy.sh:18-19` comment | deploys come from a green `build/demo` commit | the gate accepts a pushed commit on any branch of origin | `deploy/deploy.sh:157-171`, `deploy/deploy.sh:230-235` |
-| `docs/definition-of-done.md:24` | the gate refuses a dirty tree, an unpushed commit, and a missing or unsuccessful `ci-status` | it also refuses while any workflow run on the commit is queued or in progress | `deploy/deploy.sh:205-218` |
+| `docs/definition-of-done.md:24` | the gate refuses a dirty tree, an unpushed commit, and a missing or unsuccessful `ci-status` | it also refuses while any workflow run on the commit is queued or in progress | `deploy/deploy.sh:236-249` |
 | `deploy/deploy.sh:15-16` | `ci-status` passes only when every gate job passed | it also passes with `selftest` skipped when no gate file changed | `.github/workflows/ci.yml:206-224` |
-| `docs/adr/0006-gates-and-the-free-plan.md:65-67` | the nightly runs soak, fuzz, vulns-binary, secrets-history, selftest and smoke | it also runs `repo-settings` | `.github/workflows/nightly.yml:177-189` |
-| `docs/repo-settings.md:24` | four GitHub-owned actions are pinned by SHA | the workflows use three: `actions/checkout`, `actions/cache`, `actions/upload-artifact` | `.github/workflows/ci.yml`, `.github/workflows/nightly.yml` |
-| `CLAUDE.md:45-46` | workflow runs are Sev's | the guard allows agents `gh run rerun` and denies `gh workflow run` | `tools/cmd/guard/tables.go:205`, `tools/cmd/guard/tables.go:208`, `tools/cmd/guard/gh.go:54-56` |
+| `docs/adr/0006-gates-and-the-free-plan.md:67-69` | the nightly runs soak, fuzz, vulns-binary, secrets-history, selftest, budget and smoke | it also runs `repo-settings` | `.github/workflows/nightly.yml:210-222` |
+| `CLAUDE.md:48-49` | workflow runs are Sev's | the guard allows agents `gh run rerun` and denies `gh workflow run` | `tools/cmd/guard/tables.go:216`, `tools/cmd/guard/tables.go:219`, `tools/cmd/guard/gh.go:56-58` |
 
 ## Source of truth
 

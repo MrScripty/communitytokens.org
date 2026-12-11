@@ -7,11 +7,11 @@ Community Tokens, an initiative under the Economy of Wisdom Foundation, runs the
 ## How the agent reaches the network
 
 1. **Outbound only.** We haven't found a listening socket in the agent's code: a search of its five packages (`cmd/ct-agent`, `internal/agent`, `internal/engine`, `internal/hw`, `internal/proto`) for `net.Listen`, `ListenAndServe` and `http.Serve` outside the tests comes back empty. Every connection the agent makes, it opens itself.
-2. **One WebSocket.** `ct-agent run` dials `wss://<server host>/agent/connect` within 15 s, with two headers: `Authorization: Bearer <box token>` and `User-Agent: ct-agent/<version>` (`internal/agent/agent.go:960-968`). Caddy on the AWS host terminates TLS and passes the connection to the gateway on `127.0.0.1:8080` with `flush_interval -1` (`deploy/Caddyfile:38-42`, `:50-57`); the gateway serves the route at `/agent/connect` (`internal/gateway/api.go:104`).
-3. **Hello, then chat requests come down.** The agent's first frame is `hello` with its card; it waits for `welcome` (`agent.go:984-996`). From then on the gateway sends each consumer chat call, `POST /v1/chat/completions`, down the same connection as a `req` frame (`internal/gateway/proxy.go:156`, `:213-216`, `:277`; `internal/gateway/hub.go:562`; `agent.go:1075-1091`). A consumer's `GET /v1/models` stops at the gateway: it answers from the shared models on the box's latest card, takes no slot and sends the agent nothing (`internal/gateway/proxy.go:195-197`, `:223-239`; `internal/gateway/hub.go:188-196`).
-4. **The engine on the same computer.** The agent checks each request against its allowlist (`agent.go:1120-1130`), then calls the engine through a client whose dialer refuses any address that is not a loopback IP, with no proxy and no redirects (`agent.go:273-285`).
-5. **The answer goes back up.** The agent streams the engine's answer up the same connection as `head`, then `body` frames of up to 32 KiB as the bytes arrive, then `end` (`agent.go:1266-1295`). Frames are JSON text messages (`internal/proto/frame.go:105-114`).
-6. **Plain HTTPS for setup.** Besides the WebSocket, `enroll` and `status` make ordinary HTTPS calls to the gateway's API (`agent.go:288-315`, `:583`, `:620-655`, `:694`).
+2. **One WebSocket.** `ct-agent run` dials `wss://<server host>/agent/connect` within 15 s, with two headers: `Authorization: Bearer <box token>` and `User-Agent: ct-agent/<version>` (`internal/agent/agent.go:1019-1027`). Caddy on the AWS host terminates TLS and passes the connection to the gateway on `127.0.0.1:8080` with `flush_interval -1` (`deploy/Caddyfile:38-42`, `:50-58`); the gateway serves the route at `/agent/connect` (`internal/gateway/api.go:105`).
+3. **Hello, then chat requests come down.** The agent's first frame is `hello` with its card; it waits for `welcome` (`agent.go:1043-1055`). From then on the gateway sends each consumer chat call, `POST /v1/chat/completions`, down the same connection as a `req` frame (`internal/gateway/proxy.go:194`, `:257-260`, `:321`; `internal/gateway/hub.go:577`; `agent.go:1134-1150`). A consumer's `GET /v1/models` stops at the gateway: it answers from the shared models on the box's latest card, takes no slot and sends the agent nothing (`internal/gateway/proxy.go:233-235`, `:267-283`; `internal/gateway/hub.go:190-198`).
+4. **The engine on the same computer.** The agent checks each request against its allowlist (`agent.go:1181-1191`), then calls the engine through a client whose dialer refuses any address that is not a loopback IP, with no proxy and no redirects (`agent.go:274-286`).
+5. **The answer goes back up.** The agent streams the engine's answer up the same connection as `head`, then `body` frames of up to 32 KiB as the bytes arrive, then `end` (`agent.go:1333-1362`). Frames are JSON text messages (`internal/proto/frame.go:105-114`).
+6. **Plain HTTPS for setup.** Besides the WebSocket, `enroll` and `status` make ordinary HTTPS calls to the gateway's API (`agent.go:289-316`, `:578`, `:615-650`, `:689`).
 
 ## Component diagram
 
@@ -27,7 +27,7 @@ flowchart LR
         cli["CLI commands<br/>enroll, run, status,<br/>version, help"]
         enroll["Enroll<br/>trades the code<br/>for a box token"]
         status["Status<br/>box, engine and<br/>box status"]
-        runloop["Run loop and connection<br/>lock, start-up, hello,<br/>heartbeat, reconnect,<br/>one goroutine per request"]
+        runloop["Run loop and connection<br/>lock, start-up, hello,<br/>heartbeat, reconnect,<br/>new enrollment, one<br/>goroutine per request"]
       end
       subgraph setup["Setup parts"]
         checks["Address checks<br/>checkServer,<br/>checkEngineURL"]
@@ -49,7 +49,7 @@ flowchart LR
     engine["Engine<br/>Ollama at 127.0.0.1:11434<br/>or LM Studio at 127.0.0.1:1234"]
     osinfo["Operating system probes<br/>sysctl, system_profiler,<br/>sw_vers, scutil, /proc,<br/>/etc/os-release, nvidia-smi"]
     cfg[("config.json<br/>holds the box token,<br/>a secret")]
-    lockfile[("config.json.lock<br/>holder's process id")]
+    lockfile[("config.json.lock<br/>holder's process id<br/>and box")]
   end
 
   subgraph aws["communitytokens.org on AWS"]
@@ -67,7 +67,7 @@ flowchart LR
   runloop --> checks
   enroll --> edetect
   status --> edetect
-  runloop -->|"once per run"| edetect
+  runloop -->|"at start, and again when a<br/>new enrollment changes the<br/>models or the address"| edetect
   enroll --> hwdetect
   runloop --> hwdetect
   enroll -->|"reads, saves"| store
@@ -76,15 +76,15 @@ flowchart LR
   runloop -->|"takes"| lock
   enroll -->|"redeem, token polls"| apiclient
   status -->|"box status"| apiclient
-  enroll -->|"/api/show, native check"| eclient
+  enroll -->|"/api/show"| eclient
   runloop -->|"/api/show, native check"| eclient
 
   runloop -->|"dials, 15 s"| ws
   runloop -->|"hello, ping, pong,<br/>reads frames"| codec
   codec -->|"text messages"| ws
   runloop -->|"each req frame"| allow
-  allow -->|"model list, other chats"| pass
-  allow -->|"native model chat"| native
+  allow -->|"model list, other chats,<br/>chats with fields the<br/>native chat drops"| pass
+  allow -->|"native model chat that<br/>the native chat can carry"| native
   allow -->|"refusals"| codec
   pass -->|"/v1/models,<br/>/v1/chat/completions"| eclient
   native -->|"/api/chat"| eclient
@@ -113,72 +113,72 @@ flowchart LR
 
 | Box | What it does | Code |
 |---|---|---|
-| CLI commands | Reads the command and its flags, turns Ctrl-C and SIGTERM into a cancelled context, and calls Enroll, Run or Status | `cmd/ct-agent/main.go:44-130` |
-| Enroll | Detects the engine and the hardware, asks which model to share, redeems the code, prints the confirmation code, polls for the box token, saves the config | `internal/agent/agent.go:502-655` |
-| Status | Prints the saved box, server, API address, shared models, the engine's state and the box's status on the gateway | `internal/agent/agent.go:659-709` |
-| Run loop and connection | Loads the config, takes the lock, detects the engine once, builds the card, dials, sends `hello`, serves frames, pings every 15 s, reconnects with backoff, rereads the config after a refused token | `internal/agent/agent.go:733-1106` |
-| Address checks | `checkServer` accepts `https`, or `http` to a loopback host; `checkEngineURL` accepts `http` to a loopback IP and refuses host names, `localhost` included | `internal/agent/agent.go:232-269` |
-| Gateway API client | `Env.call` through an `http.Client` with a 30 s timeout and no redirects; sets `User-Agent: ct-agent/<version>`; reads at most 1 MiB of an answer | `internal/agent/agent.go:175-177`, `:219`, `:288-328` |
-| WebSocket client | `websocket.Dial` from `github.com/coder/websocket` v1.8.14 with the two headers; read limit 4 MiB | `go.mod:10`; `internal/agent/agent.go:964-982` |
-| Frame codec | `proto.Codec`: `Send` writes one JSON text message under a mutex, so frames from many goroutines stay whole; `Recv` decodes one, and a malformed message ends the connection | `internal/proto/frame.go:97-131`; `internal/agent/agent.go:1061-1062` |
-| Request allowlist | Matches the frame's method and path exactly; for chat, checks the body is a JSON object, names the model once as `model`, and names a shared model | `internal/agent/agent.go:1120-1130`, `:1224-1250`; `internal/proto/frame.go:67-95` |
-| Ollama passthrough | Model list cut to the shared models; chat body forwarded byte for byte to the engine's `/v1/chat/completions`, answer streamed back in reads of up to 32 KiB; serves LM Studio the same way | `internal/agent/agent.go:1147-1210`, `:1251-1298` |
-| Native chat translation | For an Ollama model whose card turns thinking off: rebuilds the body for Ollama's `/api/chat` with `think: false`, then turns Ollama's answer back into OpenAI chat completion JSON or server-sent events | `internal/agent/ollama_native.go:62-146`, `:305-316`, `:349-371`, `:389-551` |
-| Engine client | `engineClient`: its dialer refuses any address that is not a loopback IP; `Proxy: nil`; no redirects; 5 s dial timeout | `internal/agent/agent.go:271-285` |
+| CLI commands | Reads the command and its flags, turns Ctrl-C and SIGTERM into a cancelled context, and calls Enroll, Run or Status | `cmd/ct-agent/main.go:45-133` |
+| Enroll | Detects the engine and the hardware, asks which model to share, redeems the code, prints the confirmation code, polls for the box token, saves the config | `internal/agent/agent.go:503-650` |
+| Status | Prints the saved box, server, API address, shared models, the engine's state and the box's status on the gateway | `internal/agent/agent.go:654-704` |
+| Run loop and connection | Loads the config, takes the lock, detects the engine at start and builds the card (`prepare`), dials, sends `hello`, serves frames, pings every 15 s, reconnects with backoff, rereads the config after a refused token and takes a new enrollment for the same box from it (`reload`, which reads the engine again when the models or the engine address changed) | `internal/agent/agent.go:728-1165` |
+| Address checks | `checkServer` accepts `https`, or `http` to a loopback host; `checkEngineURL` accepts `http` to a loopback IP and refuses host names, `localhost` included | `internal/agent/agent.go:233-270` |
+| Gateway API client | `Env.call` through an `http.Client` with a 30 s timeout and no redirects; sets `User-Agent: ct-agent/<version>`; reads at most 1 MiB of an answer | `internal/agent/agent.go:176-178`, `:220`, `:289-329` |
+| WebSocket client | `websocket.Dial` from `github.com/coder/websocket` v1.8.14 with the two headers; read limit 4 MiB | `go.mod:10`; `internal/agent/agent.go:1023-1041` |
+| Frame codec | `proto.Codec`: `Send` writes one JSON text message under a mutex, so frames from many goroutines stay whole; `Recv` decodes one, and a malformed message ends the connection | `internal/proto/frame.go:97-131`; `internal/agent/agent.go:1120-1121` |
+| Request allowlist | Matches the frame's method and path exactly; for chat, checks the body is a JSON object, names the model once as `model`, and names a shared model | `internal/agent/agent.go:1181-1191`, `:1285-1317`; `internal/proto/frame.go:67-95` |
+| Ollama passthrough | Model list cut to the shared models; chat body forwarded byte for byte to the engine's `/v1/chat/completions`, answer streamed back in reads of up to 32 KiB; serves LM Studio the same way, and a native model's chat whose body holds a field the native chat would drop | `internal/agent/agent.go:1208-1271`, `:1308-1317`, `:1318-1365` |
+| Native chat translation | For an Ollama model whose card turns thinking off, when the body holds only fields the native chat carries (`carriedNatively`): rebuilds the body for Ollama's `/api/chat` with `think: false`, then turns Ollama's answer back into OpenAI chat completion JSON or server-sent events | `internal/agent/ollama_native.go:132-217`, `:399-414`, `:447-469`, `:487-649` |
+| Engine client | `engineClient`: its dialer refuses any address that is not a loopback IP; `Proxy: nil`; no redirects; 5 s dial timeout | `internal/agent/agent.go:272-286` |
 | Engine detection | `engine.Detect` tries Ollama at `127.0.0.1:11434`, then LM Studio at `127.0.0.1:1234`; `engine.DetectAt` tries one saved address as each; every call has its own 2 s timeout | `internal/engine/engine.go:19-81`, `:85-146`, `:267-284` |
 | Hardware detection | `hw.Detect` reads chip, memory, GPU, OS and architecture on macOS or Linux, and refuses other systems; `hw.Hostname` reads the computer's name | `internal/hw/hw_darwin.go:19-38`; `internal/hw/hw_linux.go:16-41`; `internal/hw/hw_other.go:12-15`; `internal/hw/hw.go:86-99` |
-| Config store | Finds the default path, reads the file, writes it through a temporary file renamed into place | `internal/agent/agent.go:72-139` |
-| Run lock | Takes an exclusive, non-blocking `flock` on `<config>.lock` on macOS and Linux | `internal/agent/lock_unix.go:14-34`; `internal/agent/lock_other.go:1-6` |
+| Config store | Finds the default path, reads the file, writes it through a temporary file renamed into place | `internal/agent/agent.go:73-140` |
+| Run lock | Takes an exclusive, non-blocking `flock` on `<config>.lock` on macOS and Linux, and writes the holder's process id and box into it | `internal/agent/lock_unix.go:14-35`; `internal/agent/lock_other.go:1-6` |
 | Engine | Ollama or LM Studio, at the addresses detection probes | `internal/engine/engine.go:20-21` |
 | Operating system probes | `sysctl`, `system_profiler`, `sw_vers` and `scutil` on macOS; `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` and `nvidia-smi` on Linux | `internal/hw/hw_darwin.go:21-36`; `internal/hw/hw_linux.go:18-39`; `internal/hw/hw.go:91` |
-| config.json | The settings file | `internal/agent/agent.go:82-89` |
-| config.json.lock | The run lock's file | `internal/agent/agent.go:754`; `internal/agent/lock_unix.go:18` |
+| config.json | The settings file | `internal/agent/agent.go:83-90` |
+| config.json.lock | The run lock's file | `internal/agent/agent.go:750`; `internal/agent/lock_unix.go:19` |
 | Caddy | Terminates TLS for `communitytokens.org` and the box hosts | `deploy/Caddyfile:38-42`, `:50-57` |
-| ct-gateway | Serves the enrollment and box routes and accepts the agent's WebSocket | `internal/gateway/api.go:89-104`; `internal/gateway/hub.go:284-388` |
+| ct-gateway | Serves the enrollment and box routes and accepts the agent's WebSocket | `internal/gateway/api.go:90-105`; `internal/gateway/hub.go:299-403` |
 
 ### Where each arrow comes from
 
 | From | To | What passes | Code |
 |---|---|---|---|
-| Producer | CLI commands | `ct-agent enroll CODE`, `run`, `status`, `version`, `help` | `cmd/ct-agent/main.go:53-70` |
-| CLI commands | Enroll, Status, Run loop | the command | `cmd/ct-agent/main.go:111-124` |
-| Enroll | Address checks | server and engine address | `internal/agent/agent.go:510`, `:531` |
-| Status | Address checks | engine address | `internal/agent/agent.go:677` |
-| Run loop | Address checks | saved server and engine address | `internal/agent/agent.go:742-748` |
-| Enroll | Engine detection | `engine.Detect` | `internal/agent/agent.go:526` |
-| Status | Engine detection | `engine.DetectAt` | `internal/agent/agent.go:679` |
-| Run loop | Engine detection | `engine.DetectAt`, once per run | `internal/agent/agent.go:768` |
-| Enroll | Hardware detection | `hw.Detect`, `hw.Hostname` | `internal/agent/agent.go:537-541` |
-| Run loop | Hardware detection | `hw.Detect`, `hw.Hostname` | `internal/agent/agent.go:793`, `:821` |
-| Enroll | Gateway API client | redeem, then token polls every 2 s | `internal/agent/agent.go:583`, `:620-655` |
-| Status | Gateway API client | `GET /api/boxes/{box}` | `internal/agent/agent.go:694` |
-| Enroll | Config store | reads an old token, saves the new config | `internal/agent/agent.go:580`, `:605-606` |
-| Status | Config store | reads | `internal/agent/agent.go:664` |
-| Run loop | Config store | reads at start and after a refused token | `internal/agent/agent.go:738`, `:920`, `:927` |
-| Run loop | Run lock | takes before serving | `internal/agent/agent.go:754-766` |
-| Enroll, Run loop | Engine client | `/api/show`, native chat check | `internal/agent/agent.go:558-571`, `:773`, `:785`, `:805`; `internal/agent/ollama_native.go:353-371` |
-| Run loop | WebSocket client | dials within 15 s | `internal/agent/agent.go:964-968` |
-| Run loop | Frame codec | `hello`, `ping`, `pong`; reads every frame | `internal/agent/agent.go:985-988`, `:1043`, `:1071`, `:1061` |
+| Producer | CLI commands | `ct-agent enroll CODE`, `run`, `status`, `version`, `help` | `cmd/ct-agent/main.go:54-71` |
+| CLI commands | Enroll, Status, Run loop | the command | `cmd/ct-agent/main.go:114-127` |
+| Enroll | Address checks | server and engine address | `internal/agent/agent.go:511`, `:532` |
+| Status | Address checks | engine address | `internal/agent/agent.go:672` |
+| Run loop | Address checks | saved server and engine address | `internal/agent/agent.go:737-743` |
+| Enroll | Engine detection | `engine.Detect` | `internal/agent/agent.go:527` |
+| Status | Engine detection | `engine.DetectAt` | `internal/agent/agent.go:674` |
+| Run loop | Engine detection | `engine.DetectAt`, at start and again for a new enrollment that changes the models or the engine address | `internal/agent/agent.go:808`, `:995` |
+| Enroll | Hardware detection | `hw.Detect`, `hw.Hostname` | `internal/agent/agent.go:538-542` |
+| Run loop | Hardware detection | `hw.Detect`, `hw.Hostname` | `internal/agent/agent.go:832`, `:867` |
+| Enroll | Gateway API client | redeem, then token polls every 2 s | `internal/agent/agent.go:578`, `:615-650` |
+| Status | Gateway API client | `GET /api/boxes/{box}` | `internal/agent/agent.go:689` |
+| Enroll | Config store | reads an old token, saves the new config | `internal/agent/agent.go:575`, `:600-601` |
+| Status | Config store | reads | `internal/agent/agent.go:659` |
+| Run loop | Config store | reads at start and after a refused token | `internal/agent/agent.go:733`, `:966`, `:973` |
+| Run loop | Run lock | takes before serving, naming the box in the lock file | `internal/agent/agent.go:750-758` |
+| Enroll, Run loop | Engine client | `/api/show`; the native chat check, in `run` only | `internal/agent/agent.go:559-566`, `:813`, `:824`, `:848`; `internal/agent/ollama_native.go:451-469` |
+| Run loop | WebSocket client | dials within 15 s | `internal/agent/agent.go:1023-1027` |
+| Run loop | Frame codec | `hello`, `ping`, `pong`; reads every frame | `internal/agent/agent.go:1044-1047`, `:1102`, `:1130`, `:1120` |
 | Frame codec | WebSocket client | one frame per text message | `internal/proto/frame.go:106-123` |
-| Run loop | Request allowlist | each `req` frame, in its own goroutine | `internal/agent/agent.go:1075-1091` |
-| Request allowlist | Ollama passthrough | model list; chat for other shared models | `internal/agent/agent.go:1122-1125`, `:1251` |
-| Request allowlist | Native chat translation | chat for a native model | `internal/agent/agent.go:1247-1249` |
-| Request allowlist | Frame codec | refusals as `head`, `body`, `end` | `internal/agent/agent.go:1128`, `:1133-1144`, `:1226-1246` |
-| Ollama passthrough | Engine client | `GET /v1/models`, `POST /v1/chat/completions` | `internal/agent/agent.go:1150-1155`, `:1254-1260` |
-| Native chat translation | Engine client | `POST /api/chat` | `internal/agent/ollama_native.go:403-409` |
-| Ollama passthrough, Native chat translation | Frame codec | `head`, `body`, `end` or `error` | `internal/agent/agent.go:1011-1015`, `:1177-1185`, `:1219`, `:1266-1295`; `internal/agent/ollama_native.go:424-541` |
-| Engine client | Engine | HTTP on a loopback address | `internal/agent/agent.go:273-285` |
+| Run loop | Request allowlist | each `req` frame, in its own goroutine | `internal/agent/agent.go:1134-1150` |
+| Request allowlist | Ollama passthrough | model list; chat for other shared models, and for a native model whose body holds a field the native chat drops | `internal/agent/agent.go:1183-1186`, `:1318` |
+| Request allowlist | Native chat translation | chat for a native model, when the native chat carries every field of the body | `internal/agent/agent.go:1309-1311` |
+| Request allowlist | Frame codec | refusals as `head`, `body`, `end` | `internal/agent/agent.go:1189`, `:1194-1205`, `:1287-1307` |
+| Ollama passthrough | Engine client | `GET /v1/models`, `POST /v1/chat/completions` | `internal/agent/agent.go:1211-1216`, `:1321-1327` |
+| Native chat translation | Engine client | `POST /api/chat` | `internal/agent/ollama_native.go:501-507` |
+| Ollama passthrough, Native chat translation | Frame codec | `head`, `body`, `end` or `error` | `internal/agent/agent.go:1070-1074`, `:1238-1246`, `:1280`, `:1333-1362`; `internal/agent/ollama_native.go:522-639` |
+| Engine client | Engine | HTTP on a loopback address | `internal/agent/agent.go:274-286` |
 | Engine detection | Engine | `/api/version`, `/api/tags`, `/api/ps`, `/api/show`, or LM Studio's `/v1/models` | `internal/engine/engine.go:89`, `:105`, `:165`, `:210`, `:273` |
 | Hardware detection | Operating system probes | runs or reads | `internal/hw/hw_darwin.go:21-31`; `internal/hw/hw_linux.go:18-32`; `internal/hw/hw.go:91` |
-| Config store | config.json | reads and writes | `internal/agent/agent.go:94`, `:110-138` |
-| Run lock | config.json.lock | `flock`, writes the process id | `internal/agent/lock_unix.go:18-32` |
-| Gateway API client | Caddy | HTTPS | `internal/agent/agent.go:308`; `deploy/Caddyfile:38-42` |
-| WebSocket client | Caddy | `wss /agent/connect` with the box token | `internal/agent/agent.go:960-967` |
+| Config store | config.json | reads and writes | `internal/agent/agent.go:95`, `:111-139` |
+| Run lock | config.json.lock | `flock`, writes the process id | `internal/agent/lock_unix.go:19-33` |
+| Gateway API client | Caddy | HTTPS | `internal/agent/agent.go:309`; `deploy/Caddyfile:38-42` |
+| WebSocket client | Caddy | `wss /agent/connect` with the box token | `internal/agent/agent.go:1019-1026` |
 | Caddy | ct-gateway | `reverse_proxy 127.0.0.1:8080`, `flush_interval -1` | `deploy/Caddyfile:39-40`, `:54-55` |
 
 ## What the allowlist passes to the engine
 
-Every request from the gateway goes through these checks before the engine sees it. Red boxes are answers the agent writes itself; the engine never receives those requests. The gateway sends `POST /v1/chat/completions` alone, so the dotted `GET /v1/models` branch is agent code the gateway never reaches: the gateway answers a consumer's model list itself and sends the agent nothing for it (`internal/gateway/proxy.go:195-197`, `:213-214`, `:223-224`).
+Every request from the gateway goes through these checks before the engine sees it. Red boxes are answers the agent writes itself; the engine never receives those requests. The gateway sends `POST /v1/chat/completions` alone, so the dotted `GET /v1/models` branch is agent code the gateway never reaches: the gateway answers a consumer's model list itself and sends the agent nothing for it (`internal/gateway/proxy.go:233-235`, `:257-258`, `:267-268`).
 
 ```mermaid
 flowchart TB
@@ -191,6 +191,7 @@ flowchart TB
   named{"model named?"}
   shared{"model is shared?"}
   nat{"model in the native map?"}
+  carried{"body holds only fields<br/>the native chat carries?"}
   fwd["Engine POST /v1/chat/completions<br/>body forwarded byte for byte"]
   tr["Translate for Ollama /api/chat<br/>think false, listed fields only"]
   api["Engine POST /api/chat"]
@@ -214,7 +215,9 @@ flowchart TB
   shared -->|"no"| r400d
   shared -->|"yes"| nat
   nat -->|"no"| fwd
-  nat -->|"yes"| tr
+  nat -->|"yes"| carried
+  carried -->|"yes"| tr
+  carried -->|"no: tools, response_format,<br/>think, images and the like"| fwd
   tr -->|"refused"| r400e
   tr -->|"translated"| api
   list -.-> eng
@@ -229,18 +232,20 @@ flowchart TB
 
 | Method and path in the `req` frame | Engine call | Conditions | Code |
 |---|---|---|---|
-| `GET /v1/models`, which the gateway never sends | `GET <engine>/v1/models` | The answer keeps only entries whose `id` is a shared model; other fields stay | `internal/agent/agent.go:1122-1123`, `:1147-1210`; `internal/gateway/proxy.go:195-197` |
-| `POST /v1/chat/completions`, model in the native map | `POST <engine>/api/chat`, body rebuilt | Body is a JSON object; `model` appears once, spelled `model`; the model is non-empty and shared | `internal/agent/agent.go:1224-1250`; `internal/agent/ollama_native.go:389-409` |
-| `POST /v1/chat/completions`, other shared models | `POST <engine>/v1/chat/completions`, body byte for byte, `Content-Type: application/json` | Same checks | `internal/agent/agent.go:1251-1260` |
-| Anything else | none | Prints `refused "<m>" "<p>": only the model list and chat completions are shared`; answers 404 `not found` | `internal/agent/agent.go:1126-1128` |
+| `GET /v1/models`, which the gateway never sends | `GET <engine>/v1/models` | The answer keeps only entries whose `id` is a shared model; other fields stay | `internal/agent/agent.go:1183-1184`, `:1208-1271`; `internal/gateway/proxy.go:233-235` |
+| `POST /v1/chat/completions`, model in the native map | `POST <engine>/api/chat`, body rebuilt | Body is a JSON object; `model` appears once, spelled `model`; the model is non-empty and shared; every field of the body is one the native chat carries (`carriedNatively`) | `internal/agent/agent.go:1285-1317`; `internal/agent/ollama_native.go:487-507` |
+| `POST /v1/chat/completions`, other shared models | `POST <engine>/v1/chat/completions`, body byte for byte, `Content-Type: application/json` | Same checks; a native model's chat comes here when its body holds a field the native chat drops, and the agent prints `request N: <model>, through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request` | `internal/agent/agent.go:1318-1327` |
+| Anything else | none | Prints `refused "<m>" "<p>": only the model list and chat completions are shared`; answers 404 `not found` | `internal/agent/agent.go:1187-1189` |
 
-The agent reads `id`, `m`, `p` and `b` of a `req` frame and ignores `h` (`internal/agent/agent.go:1120-1130`, `:1224-1254`). The exact refusal messages are in `internal/agent/agent.go:1226-1246`; `request must name the model once, as "model"` is the full text of the second.
+The agent reads `id`, `m`, `p` and `b` of a `req` frame and ignores `h` (`internal/agent/agent.go:1181-1191`, `:1285-1321`). The exact refusal messages are in `internal/agent/agent.go:1287-1307`; `request must name the model once, as "model"` is the full text of the second.
 
 ### Which models take the native path
 
-An Ollama model goes native when Ollama's `/api/show` lists the capability `thinking`, which puts `think_off: {"think":false}` on its card (`internal/agent/agent.go:337-366`; `internal/agent/ollama_native.go:308-316`). When `run` starts with at least one native model, the agent asks the engine once whether it serves native chat: `POST /api/chat` with the body `{}`, which names no model, within 5 s (`internal/agent/agent.go:803-806`; `internal/agent/ollama_native.go:353-371`). A 4xx answer whose JSON body carries an `error` text counts as "native chat served". When the engine gives no answer, a closed connection or silence for 5 s, the agent asks once more after 1 s (`internal/agent/agent.go:832-838`). Any other answer gets no second check. The one result applies to every native model at once: unless the check counts as served, every native model leaves the native map and uses the passthrough (`internal/agent/agent.go:807-817`, `:839-845`). `enroll` asks the same question to set the context on its card (`internal/agent/agent.go:566-571`). LM Studio models always use the passthrough (`internal/agent/ollama_native.go:311`; `internal/agent/agent.go:339-341`). A comment records why the native path exists: in the Ollama version the team tested (0.40.21), `/v1/chat/completions` ignored `{"think":false}` while `/api/chat` honoured `"think": false` (`internal/agent/ollama_native.go:3-13`).
+An Ollama model goes native when Ollama's `/api/show` lists the capability `thinking`, which puts `think_off: {"think":false}` on its card (`internal/agent/agent.go:338-367`; `internal/agent/ollama_native.go:406-414`). When `run` starts with at least one native model, the agent asks the engine once whether it serves native chat: `POST /api/chat` with the body `{}`, which names no model, within 5 s (`internal/agent/agent.go:846-849`; `internal/agent/ollama_native.go:451-469`). A 4xx answer whose JSON body carries an `error` text counts as "native chat served". When the engine gives no answer, a closed connection or silence for 5 s, the agent asks once more after 1 s (`internal/agent/agent.go:876-882`). Any other answer gets no second check. The one result applies to every native model at once: unless the check counts as served, every native model leaves the native map and uses the passthrough (`internal/agent/agent.go:850-863`, `:883-889`). `enroll` asks no such question: its card's context is the figure engine detection read, the Modelfile's `num_ctx` or `/api/ps` for a model already loaded, else the model's maximum, which is also what `run`'s first `hello` carries (`internal/agent/agent.go:563-572`, `:850-859`). LM Studio models always use the passthrough (`internal/agent/ollama_native.go:409`; `internal/agent/agent.go:340-342`). A comment records why the native path exists: in the Ollama version the team tested (0.40.21), `/v1/chat/completions` ignored `{"think":false}` while `/api/chat` honoured `"think": false` (`internal/agent/ollama_native.go:3-13`).
 
-The translation writes every key of the native body itself: `model`, each message's `role` and text content, `stream`, `think: false`, `options` (`num_predict` from the smaller valid `max_tokens` or `max_completion_tokens`, else 1024; `num_ctx` from the model's own setting, else 32768; `temperature`, `top_p`, `seed`, `stop` when present) and `keep_alive` from `--keep-alive` (`internal/agent/ollama_native.go:37-119`, `:396-398`). Other caller keys are dropped. A message part other than text, an image for example, is refused with 400 (`internal/agent/ollama_native.go:121-146`).
+The translation writes every key of the native body itself: `model`, each message's `role` and text content, `stream`, `think: false`, `options` (`num_predict` from the smaller valid `max_tokens` or `max_completion_tokens`, else 1024; `num_ctx` only when the model's own Modelfile sets one, and none otherwise, which leaves the size to Ollama, since a larger figure would reload the model with a bigger cache than the computer may hold; `temperature`, `top_p`, `seed`, `stop` when present) and `keep_alive` from `--keep-alive` (`internal/agent/ollama_native.go:38-189`, `:494-496`). Other caller keys are dropped. A message part other than text, an image for example, is refused with 400 (`internal/agent/ollama_native.go:191-217`).
+
+A chat for a native model takes this path only when its body holds nothing the translation would drop. `carriedNatively` accepts `model`, `messages`, `max_tokens`, `max_completion_tokens`, `temperature`, `top_p`, `seed`, `stop` and `stream`; three more fields in the form the native chat gives anyway (`stream_options` asking for usage alone, `n` of 1 and `think: false`, which the gateway adds from the card when the caller sets neither `think` nor `reasoning_effort`); and messages made of a role and text or text parts. A null counts as left out. Any other field, such as `tools`, `response_format`, a `think` or `reasoning_effort` the caller set or `logprobs`, or an image part, sends the request through the passthrough unchanged, with the model's thinking left on (`internal/agent/ollama_native.go:58-130`; `internal/agent/agent.go:1308-1317`). A body the translation refuses as malformed counts as carried, so the caller gets the translation's 400. Qwen-family models sometimes open an answer with a stray `</think>` or an empty `<think></think>` block; the agent strips both, and the space after them, and passes a thinking block with words in it through (`internal/agent/ollama_native.go:288-342`).
 
 ## One chat request inside the agent
 
@@ -283,15 +288,15 @@ sequenceDiagram
 
 | Step | Code |
 |---|---|
-| 1 to 3: frame read, goroutine started, context stored by `id`; a reused `id` cancels the older request | `internal/agent/agent.go:1059-1091` |
-| 4: allowlist | `internal/agent/agent.go:1120-1130`, `:1224-1250` |
-| 5 to 7: engine call through the loopback-only client, and the engine's answer | `internal/agent/agent.go:1254-1265`, `:273-285`; `internal/agent/ollama_native.go:403-414` |
-| 8 to 13: `head`, `body` reads of up to 32 KiB, `end`; each write has a 10 s timeout and the codec's mutex | `internal/agent/agent.go:1011-1015`, `:1266-1295`; `internal/proto/frame.go:106-114` |
-| Native note: `head` 200 `text/event-stream`, one `body` per event, `data: [DONE]`, `end` | `internal/agent/ollama_native.go:498-539` |
-| 14 to 17, cancel: the gateway sends it when it closes a stream the agent is still working on | `internal/gateway/hub.go:698-718`; `internal/agent/agent.go:1092-1098`, `:1265` |
-| An engine failure sends an `error` frame instead, unless the request was cancelled | `internal/agent/agent.go:1212-1220` |
+| 1 to 3: frame read, goroutine started, context stored by `id`; a reused `id` cancels the older request | `internal/agent/agent.go:1118-1150` |
+| 4: allowlist | `internal/agent/agent.go:1181-1191`, `:1285-1317` |
+| 5 to 7: engine call through the loopback-only client, and the engine's answer | `internal/agent/agent.go:1321-1332`, `:274-286`; `internal/agent/ollama_native.go:501-512` |
+| 8 to 13: `head`, `body` reads of up to 32 KiB, `end`; each write has a 10 s timeout and the codec's mutex | `internal/agent/agent.go:1070-1074`, `:1333-1362`; `internal/proto/frame.go:106-114` |
+| Native note: `head` 200 `text/event-stream`, one `body` per event, `data: [DONE]`, `end` | `internal/agent/ollama_native.go:596-637` |
+| 14 to 17, cancel: the gateway sends it when it closes a stream the agent is still working on | `internal/gateway/hub.go:713-733`; `internal/agent/agent.go:1151-1157`, `:1332` |
+| An engine failure sends an `error` frame instead, unless the request was cancelled | `internal/agent/agent.go:1273-1281` |
 
-Each request runs in its own goroutine; the agent sets no limit of its own on how many run at once, and the gateway's two slots per box bound them (`internal/agent/agent.go:1083-1091`; `internal/gateway/hub.go:95`). The agent prints model names, status codes, token counts and timings for each request; prompt and answer text stay off its output (`internal/agent/agent.go:1149`, `:1253`, `:1297`; `internal/agent/ollama_native.go:401`, `:422`).
+Each request runs in its own goroutine; the agent sets no limit of its own on how many run at once, and the gateway's two slots per box bound them (`internal/agent/agent.go:1142-1150`; `internal/gateway/hub.go:97`). The agent prints model names, status codes, token counts and timings for each request; prompt and answer text stay off its output (`internal/agent/agent.go:1210`, `:1320`, `:1364`; `internal/agent/ollama_native.go:499`, `:520`).
 
 ## Frames the agent sends and reads
 
@@ -299,95 +304,97 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 
 | Type | Direction | Carries | Agent code |
 |---|---|---|---|
-| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version | `internal/agent/agent.go:821`, `:985` |
-| `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:988-996` |
-| `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1075-1091`; `internal/gateway/proxy.go:213-214` |
-| `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1266-1270`; `internal/agent/ollama_native.go:433`, `:498` |
-| `body` | agent to gateway | `id`, `b` | `internal/agent/agent.go:1280`; `internal/agent/ollama_native.go:501` |
-| `end` | agent to gateway | `id` | `internal/agent/agent.go:1293`; `internal/agent/ollama_native.go:537` |
-| `error` | agent to gateway | `id`, `e`: `engine unavailable`, `engine stopped mid-answer`, or `engine sent an answer ct-agent cannot read` | `internal/agent/agent.go:1219`; `internal/agent/ollama_native.go:508`, `:547` |
-| `cancel` | gateway to agent | `id` | `internal/agent/agent.go:1092-1098` |
-| `ping` | both ways | `t` | `internal/agent/agent.go:1043`, `:1066` |
-| `pong` | both ways | `t` | `internal/agent/agent.go:1071` |
+| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version | `internal/agent/agent.go:867`, `:1044` |
+| `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:1047-1055` |
+| `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1134-1150`; `internal/gateway/proxy.go:257-258` |
+| `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1333-1337`; `internal/agent/ollama_native.go:531`, `:596` |
+| `body` | agent to gateway | `id`, `b` | `internal/agent/agent.go:1347`; `internal/agent/ollama_native.go:599` |
+| `end` | agent to gateway | `id` | `internal/agent/agent.go:1360`; `internal/agent/ollama_native.go:635` |
+| `error` | agent to gateway | `id`, `e`: `engine unavailable`, `engine stopped mid-answer`, or `engine sent an answer ct-agent cannot read` | `internal/agent/agent.go:1280`; `internal/agent/ollama_native.go:606`, `:645` |
+| `cancel` | gateway to agent | `id` | `internal/agent/agent.go:1151-1157` |
+| `ping` | both ways | `t` | `internal/agent/agent.go:1102`, `:1125` |
+| `pong` | both ways | `t` | `internal/agent/agent.go:1130` |
 
-The card holds no secret (`internal/proto/frame.go:28-65`). Frame types the agent does not handle are ignored (`internal/agent/agent.go:1065-1099`).
+The card holds no secret (`internal/proto/frame.go:28-65`). Frame types the agent does not handle are ignored (`internal/agent/agent.go:1124-1158`).
 
 ## Commands and flags
 
-`cmd/ct-agent/main.go` reads the command from the first argument (`cmd/ct-agent/main.go:50`, `:58`). Flags may come before or after the positional argument: `enroll CODE --model NAME` and `enroll --model NAME CODE` both work (`cmd/ct-agent/main.go:132-146`). The installer runs `ct-agent enroll "<code>" --server "<server>"`, then `exec ct-agent run`, both with standard input from `/dev/null` (`deploy/install.sh:117`, `:119`); [4-deployment.md](4-deployment.md) covers the installer.
+`cmd/ct-agent/main.go` reads the command from the first argument (`cmd/ct-agent/main.go:51`, `:59`). Flags may come before or after the positional argument: `enroll CODE --model NAME` and `enroll --model NAME CODE` both work (`cmd/ct-agent/main.go:135-149`). The installer runs `ct-agent enroll "<code>" --server "<server>"`, then `exec ct-agent run`, both with standard input from `/dev/null` (`deploy/install.sh:118`, `:120`); [4-deployment.md](4-deployment.md) covers the installer.
 
 | Command | Positional arguments | Flags | What it does | Network calls | Code |
 |---|---|---|---|---|---|
-| `enroll CODE` | exactly 1 | `--config`, `--server`, `--model` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go:39`, `:104`, `:112-116`; `internal/agent/agent.go:502-655` |
-| `run` | none | `--config`, `--keep-alive` | Serves the box until Ctrl-C | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:40`, `:104`, `:117-118`; `internal/agent/agent.go:733-1106` |
-| `status` | none | `--config` | Prints the box, server, API address, shared models, engine and the box's status on the gateway | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go:41`, `:104`, `:119-123`; `internal/agent/agent.go:659-709` |
-| `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:63-65` |
-| `help`, `-h`, `-help`, `--help` | | | Prints the usage text to standard output | none | `cmd/ct-agent/main.go:60-62` |
-| (no command) | | | Prints the usage text to standard error, exit 2 | none | `cmd/ct-agent/main.go:54-57` |
-| anything else | | | Prints `ct-agent: unknown command "<x>"` and the usage text, exit 2 | none | `cmd/ct-agent/main.go:66-70` |
+| `enroll CODE` | exactly 1 | `--config`, `--server`, `--model` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go:40`, `:107`, `:115-119`; `internal/agent/agent.go:503-650` |
+| `run` | none | `--config`, `--keep-alive` | Serves the box until Ctrl-C | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:41`, `:107`, `:120-121`; `internal/agent/agent.go:728-1165` |
+| `status` | none | `--config` | Prints the box, server, API address, shared models, engine and the box's status on the gateway | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go:42`, `:107`, `:122-126`; `internal/agent/agent.go:654-704` |
+| `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:64-66` |
+| `help`, `-h`, `-help`, `--help` | | | Prints the usage text to standard output | none | `cmd/ct-agent/main.go:61-63` |
+| (no command) | | | Prints the usage text to standard error, exit 2 | none | `cmd/ct-agent/main.go:55-58` |
+| anything else | | | Prints `ct-agent: unknown command "<x>"` and the usage text, exit 2 | none | `cmd/ct-agent/main.go:67-71` |
 
 | Flag | Commands | Default | Meaning | Code |
 |---|---|---|---|---|
-| `--config PATH` | enroll, run, status | `~/.communitytokens/config.json` | The settings file | `cmd/ct-agent/main.go:77`; `internal/agent/agent.go:82-89`, `:164-170` |
-| `--server URL` | enroll | `https://communitytokens.org` | The gateway's address: `https`, or `http` to a loopback host; no user, query, fragment, or path other than `/` | `cmd/ct-agent/main.go:80`; `internal/agent/agent.go:47`, `:242-255` |
-| `--model NAME` | enroll | empty | The model to share, by exact name; without it enroll lists the engine's models and asks `Share which model? [1]` | `cmd/ct-agent/main.go:81`; `internal/agent/agent.go:459-492` |
-| `--keep-alive DURATION` | run | `30m` | How long Ollama keeps a natively served model loaded after each call; `0` sends none and leaves Ollama's own setting; a negative value exits 2 | `cmd/ct-agent/main.go:84-87`, `:99-103`; `internal/agent/agent.go:52`; `internal/agent/ollama_native.go:396-398` |
-| `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:74-76`, `:88-95` |
+| `--config PATH` | enroll, run, status | `~/.communitytokens/config.json` | The settings file | `cmd/ct-agent/main.go:78`; `internal/agent/agent.go:83-90`, `:165-171` |
+| `--server URL` | enroll | `https://communitytokens.org` | The gateway's address: `https`, or `http` to a loopback host; no user, query, fragment, or path other than `/` | `cmd/ct-agent/main.go:81`; `internal/agent/agent.go:47`, `:243-256` |
+| `--model NAME` | enroll | empty | The model to share, by exact name; without it enroll lists the engine's models and asks `Share which model? [1]` | `cmd/ct-agent/main.go:82`; `internal/agent/agent.go:460-493` |
+| `--keep-alive DURATION` | run | `30m` | How long Ollama keeps a natively served model loaded after each call; `0` sends none and leaves Ollama's own setting; models on the passthrough keep the engine's own setting, and the start lines say which is which; a negative value exits 2 | `cmd/ct-agent/main.go:85-90`, `:102-106`; `internal/agent/agent.go:53`; `internal/agent/ollama_native.go:494-496` |
+| `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:75-77`, `:91-98` |
 
 A flag given to a command that does not define it fails with `flag provided but not defined`, exit 2 (`cmd/ct-agent/main_test.go:119`).
 
 | Case | Exit code | Code |
 |---|---|---|
-| Success, help, version | 0 | `cmd/ct-agent/main.go:61-65`, `:129` |
-| Ctrl-C or SIGTERM during `run`: the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:45-49`; `internal/agent/agent.go:865-868`, `:1049-1056` |
-| A second Ctrl-C | ends the program at once | `cmd/ct-agent/main.go:46-49` |
-| Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive | 2 | `cmd/ct-agent/main.go:56`, `:69`, `:97`, `:102`, `:107` |
-| `status` with no configuration | 1 | `cmd/ct-agent/main.go:121-123` |
-| Any other error from enroll, run or status, printed as `ct-agent: <error>` | 1 | `cmd/ct-agent/main.go:125-128` |
+| Success, help, version | 0 | `cmd/ct-agent/main.go:62-66`, `:132` |
+| Ctrl-C or SIGTERM during `run`: the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:46-50`; `internal/agent/agent.go:909-912`, `:1108-1115` |
+| A second Ctrl-C | ends the program at once | `cmd/ct-agent/main.go:47-50` |
+| Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive | 2 | `cmd/ct-agent/main.go:57`, `:70`, `:100`, `:105`, `:110` |
+| `status` with no configuration | 1 | `cmd/ct-agent/main.go:124-126` |
+| Any other error from enroll, run or status, printed as `ct-agent: <error>` | 1 | `cmd/ct-agent/main.go:128-131` |
 
 ## The configuration file
 
 | Property | Value | Code |
 |---|---|---|
-| Default path | `~/.communitytokens/config.json` | `internal/agent/agent.go:82-89` |
-| Override | `--config PATH` | `cmd/ct-agent/main.go:77` |
-| File mode | `0600`, set on the temporary file before anything is written | `internal/agent/agent.go:119-126` |
-| Folder mode | `0700` when the folder is created | `internal/agent/agent.go:111-114` |
-| Write method | JSON with two-space indent and a trailing newline, written to `.config-*.json` in the same folder, synced to disk, then renamed over the target | `internal/agent/agent.go:115-138` |
-| Written by | `enroll`, after the producer presses Confirm | `internal/agent/agent.go:601-608` |
-| Read by | `run` at start and after a refused token; `status`; `enroll`, to find an old token for the same server | `internal/agent/agent.go:738`, `:920`, `:927`, `:664`, `:580` |
-| Missing file | `not enrolled: no configuration at <path>; run the command from communitytokens.org to enroll this computer` | `internal/agent/agent.go:95-98` |
-| Incomplete file | `run` refuses one with an empty `box`, `token` or `models` | `internal/agent/agent.go:749-751` |
+| Default path | `~/.communitytokens/config.json` | `internal/agent/agent.go:83-90` |
+| Override | `--config PATH` | `cmd/ct-agent/main.go:78` |
+| File mode | `0600`, set on the temporary file before anything is written | `internal/agent/agent.go:120-127` |
+| Folder mode | `0700` when the folder is created | `internal/agent/agent.go:112-115` |
+| Write method | JSON with two-space indent and a trailing newline, written to `.config-*.json` in the same folder, synced to disk, then renamed over the target | `internal/agent/agent.go:116-139` |
+| Written by | `enroll`, after the producer presses Confirm | `internal/agent/agent.go:596-603` |
+| Read by | `run` at start and after a refused token; `status`; `enroll`, to find an old token for the same server | `internal/agent/agent.go:733`, `:966`, `:973`, `:659`, `:575` |
+| Missing file | `not enrolled: no configuration at <path>; run the command from communitytokens.org to enroll this computer` | `internal/agent/agent.go:96-99` |
+| Incomplete file | `run` refuses one with an empty `box`, `token` or `models` | `internal/agent/agent.go:744-746` |
 
 | JSON key | Type | Secret | Meaning | Code |
 |---|---|---|---|---|
-| `server` | string | no | The gateway's address, as `scheme://host[:port]` | `internal/agent/agent.go:75`, `:605` |
-| `box` | string | no | The box name the gateway assigned | `internal/agent/agent.go:76`, `:605` |
-| `token` | string | **yes: the box token.** It lets this computer serve the box, and the agent never prints it | Sent as `Authorization: Bearer` on the WebSocket dial, and as `box_token` at a later redeem to the same server | `internal/agent/agent.go:73-77`, `:580-582`, `:967` |
-| `models` | list of strings | no | The shared model names; enroll writes one | `internal/agent/agent.go:78`, `:605` |
-| `engine_base_url` | string | no | The engine address enroll found, such as `http://127.0.0.1:11434` | `internal/agent/agent.go:79`, `:605` |
+| `server` | string | no | The gateway's address, as `scheme://host[:port]` | `internal/agent/agent.go:76`, `:600` |
+| `box` | string | no | The box name the gateway assigned | `internal/agent/agent.go:77`, `:600` |
+| `token` | string | **yes: the box token.** It lets this computer serve the box, and the agent never prints it | Sent as `Authorization: Bearer` on the WebSocket dial, and as `box_token` at a later redeem to the same server | `internal/agent/agent.go:74-78`, `:575-577`, `:1026` |
+| `models` | list of strings | no | The shared model names; enroll writes one | `internal/agent/agent.go:79`, `:600` |
+| `engine_base_url` | string | no | The engine address enroll found, such as `http://127.0.0.1:11434` | `internal/agent/agent.go:80`, `:600` |
 
-`status` and `enroll` print the config path and the box name; the token stays off the screen (`internal/agent/agent.go:612`, `:673-707`).
+`status` and `enroll` print the config path and the box name; the token stays off the screen (`internal/agent/agent.go:607`, `:668-702`).
 
 ### The run lock file
 
 | Property | Value | Code |
 |---|---|---|
-| Path | `<config path>.lock` | `internal/agent/agent.go:754` |
-| Mode | `0600`, created when missing | `internal/agent/lock_unix.go:18` |
-| Lock | `flock` exclusive and non-blocking, held until `run` returns or the process ends | `internal/agent/lock_unix.go:22`, `:33` |
-| Contents | The holder's process id | `internal/agent/lock_unix.go:30-32` |
-| Taken already | `another ct-agent run (process <pid>) is already serving <box> from <path>: stop it first, since two runs on one box token knock each other offline` | `internal/agent/agent.go:755-762` |
+| Path | `<config path>.lock` | `internal/agent/agent.go:750` |
+| Mode | `0600`, created when missing | `internal/agent/lock_unix.go:19` |
+| Lock | `flock` exclusive and non-blocking, held until `run` returns or the process ends | `internal/agent/lock_unix.go:23`, `:34` |
+| Contents | The holder's process id and box name, as `PID BOX`; a reader takes up to 128 bytes | `internal/agent/lock_unix.go:31-33` |
+| Taken already, for the same box | `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here`, and the run returns success, so a second install command ends with exit 0 while the open run reads the new enrollment (`reload`) | `internal/agent/agent.go:750-753`, `:773-792` |
+| Taken already, for another box | `another ct-agent run (process <pid>) is serving <old box> from <path>, which now names <box>: stop it, then run ct-agent run again` | `internal/agent/agent.go:786-788` |
+| Taken already, with no box in the lock | The older text: `another ct-agent run (process <pid>) is already serving <box> from <path>: stop it first, since two runs on one box token knock each other offline`; the lock file of an agent older than this change names no box | `internal/agent/agent.go:790-791` |
 | Platforms | macOS and Linux; a build for another system takes no lock | `internal/agent/lock_unix.go:1`; `internal/agent/lock_other.go:1-6` |
 
 ### Secrets the agent handles
 
 | Item | Marker | Where it lives | How it travels | Code |
 |---|---|---|---|---|
-| Box token | **secret** | `token` in the config file, mode 0600 | `Authorization: Bearer` header on the WebSocket dial; `box_token` in the redeem body when the saved config is for the same server | `internal/agent/agent.go:580-582`, `:966-967` |
-| Enrollment code (`CODE`) | **secret** | Command-line argument | `code` in the redeem JSON body; `X-Enroll-Code` header on each token poll, kept out of the URL | `cmd/ct-agent/main.go:115`; `internal/agent/agent.go:579`, `:617-623` |
-| Redeem secret | **secret** | Memory only, from the redeem answer | `X-Redeem-Secret` header on each token poll | `internal/agent/agent.go:590-594`, `:623` |
-| Confirmation code | sensitive, short-lived | Printed as `XXX-XXX` for the producer to type on the page | Screen only | `internal/agent/agent.go:449-455`, `:597` |
+| Box token | **secret** | `token` in the config file, mode 0600 | `Authorization: Bearer` header on the WebSocket dial; `box_token` in the redeem body when the saved config is for the same server | `internal/agent/agent.go:575-577`, `:1025-1026` |
+| Enrollment code (`CODE`) | **secret** | Command-line argument | `code` in the redeem JSON body; `X-Enroll-Code` header on each token poll, kept out of the URL | `cmd/ct-agent/main.go:118`; `internal/agent/agent.go:574`, `:612-618` |
+| Redeem secret | **secret** | Memory only, from the redeem answer | `X-Redeem-Secret` header on each token poll | `internal/agent/agent.go:585-589`, `:618` |
+| Confirmation code | sensitive, short-lived | Printed as `XXX-XXX` for the producer to type on the page | Screen only | `internal/agent/agent.go:450-456`, `:592` |
 
 Caddy's log filter deletes `Authorization`, `X-Redeem-Secret`, `X-Enroll-Code` and a `code` query parameter from logged requests (`deploy/Caddyfile:21-35`). [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers the whole system's secrets.
 
@@ -395,26 +402,25 @@ Caddy's log filter deletes `Authorization`, `X-Redeem-Secret`, `X-Enroll-Code` a
 
 | Name | Value | Meaning | Code |
 |---|---|---|---|
-| `dialTimeout` | 15 s | WebSocket dial | `internal/agent/agent.go:58`, `:964` |
-| `welcomeTimeout` | 10 s | Send `hello` and receive `welcome` | `internal/agent/agent.go:59`, `:984` |
-| `sendTimeout` | 10 s | Each frame write while serving | `internal/agent/agent.go:60`, `:1011-1015` |
-| `PingEvery` | 15 s | Heartbeat `ping` | `internal/agent/agent.go:190-192`, `:1028-1048` |
-| `Silence` | 45 s | A gateway silent this long is treated as gone; the check runs at each heartbeat, so the close comes 45 to 60 s after the last frame | `internal/agent/agent.go:193-195`, `:1038-1042` |
-| Reconnect delay | 1 s, doubling to a ceiling of 30 s | Resets to 1 s only after a connection that was welcomed and lasted 15 s | `internal/agent/agent.go:56`, `:66`, `:875-887` |
-| `readLimit` | 4 MiB | Largest WebSocket message read | `internal/agent/agent.go:57`, `:982` |
-| `apiTimeout` | 30 s | Each gateway API call | `internal/agent/agent.go:61`, `:176` |
-| `maxAPIBody` | 1 MiB | Gateway API answer read cap | `internal/agent/agent.go:62`, `:313` |
-| `chunkSize` | 32 KiB | Passthrough read buffer, native reader buffer | `internal/agent/agent.go:65`, `:1275`; `internal/agent/ollama_native.go:502` |
-| `maxEngineJSON` | 4 MiB | Read cap on engine JSON the agent parses: an `/api/show` answer, the model list (a branch the gateway does not reach), a native error answer, and a native non-streamed answer, which past the cap gets 502 `engine sent an answer ct-agent cannot read`. On the passthrough it limits the token meter's copy of a JSON answer; the passthrough forwards the whole answer whatever its size | `internal/agent/agent.go:63`, `:359`, `:1161`, `:1275-1284`, `:1318-1322`; `internal/agent/ollama_native.go:436`, `:461-470` |
-| `maxSSELine` | 1 MiB | Longest line of a native stream; a longer line ends the answer with an `error` frame, `engine stopped mid-answer`. On the passthrough the token meter drops an unfinished line past this size; the passthrough forwards the stream whatever its line length | `internal/agent/agent.go:64`, `:1275-1284`, `:1334-1336`; `internal/agent/ollama_native.go:504`, `:543-548`, `:557-564` |
-| `ShowWait` | 5 s | `/api/show` and the native chat check | `internal/agent/agent.go:196-198` |
-| Engine dial timeout | 5 s | Engine client connect | `internal/agent/agent.go:274` |
+| `dialTimeout` | 15 s | WebSocket dial | `internal/agent/agent.go:59`, `:1023` |
+| `welcomeTimeout` | 10 s | Send `hello` and receive `welcome` | `internal/agent/agent.go:60`, `:1043` |
+| `sendTimeout` | 10 s | Each frame write while serving | `internal/agent/agent.go:61`, `:1070-1074` |
+| `PingEvery` | 15 s | Heartbeat `ping` | `internal/agent/agent.go:191-193`, `:1087-1107` |
+| `Silence` | 45 s | A gateway silent this long is treated as gone; the check runs at each heartbeat, so the close comes 45 to 60 s after the last frame | `internal/agent/agent.go:194-196`, `:1097-1101` |
+| Reconnect delay | 1 s, doubling to a ceiling of 30 s | Resets to 1 s only after a connection that was welcomed and lasted 15 s | `internal/agent/agent.go:57`, `:67`, `:919-931` |
+| `readLimit` | 4 MiB | Largest WebSocket message read | `internal/agent/agent.go:58`, `:1041` |
+| `apiTimeout` | 30 s | Each gateway API call | `internal/agent/agent.go:62`, `:177` |
+| `maxAPIBody` | 1 MiB | Gateway API answer read cap | `internal/agent/agent.go:63`, `:314` |
+| `chunkSize` | 32 KiB | Passthrough read buffer, native reader buffer | `internal/agent/agent.go:66`, `:1342`; `internal/agent/ollama_native.go:600` |
+| `maxEngineJSON` | 4 MiB | Read cap on engine JSON the agent parses: an `/api/show` answer, the model list (a branch the gateway does not reach), a native error answer, and a native non-streamed answer, which past the cap gets 502 `engine sent an answer ct-agent cannot read`. On the passthrough it limits the token meter's copy of a JSON answer; the passthrough forwards the whole answer whatever its size | `internal/agent/agent.go:64`, `:360`, `:1222`, `:1342-1351`, `:1385-1389`; `internal/agent/ollama_native.go:534`, `:559-568` |
+| `maxSSELine` | 1 MiB | Longest line of a native stream; a longer line ends the answer with an `error` frame, `engine stopped mid-answer`. On the passthrough the token meter drops an unfinished line past this size; the passthrough forwards the stream whatever its line length | `internal/agent/agent.go:65`, `:1342-1351`, `:1401-1403`; `internal/agent/ollama_native.go:602`, `:641-646`, `:655-662` |
+| `ShowWait` | 5 s | `/api/show` and the native chat check | `internal/agent/agent.go:197-199` |
+| Engine dial timeout | 5 s | Engine client connect | `internal/agent/agent.go:275` |
 | `probeTimeout` | 2 s | Each engine detection call | `internal/engine/engine.go:22`, `:63` |
-| `PollEvery` | 2 s | Token polls during enroll | `internal/agent/agent.go:187-189` |
-| `enrollWait` | 10 minutes | Token polling deadline | `internal/agent/agent.go:55`, `:621` |
-| `nativeMaxTokens` | 1024 | `num_predict` when the request has no usable maximum | `internal/agent/ollama_native.go:37` |
-| `nativeDefaultCtx` | 32768 | `num_ctx` when the model sets none | `internal/agent/ollama_native.go:42` |
-| `DefaultKeepAlive` | 30 minutes | `run`'s default `--keep-alive` | `internal/agent/agent.go:52` |
+| `PollEvery` | 2 s | Token polls during enroll | `internal/agent/agent.go:188-190` |
+| `enrollWait` | 10 minutes | Token polling deadline | `internal/agent/agent.go:56`, `:616` |
+| `nativeMaxTokens` | 1024 | `num_predict` when the request has no usable maximum; the gateway sets one, at most its answer cap | `internal/agent/ollama_native.go:38` |
+| `DefaultKeepAlive` | 30 minutes | `run`'s default `--keep-alive` | `internal/agent/agent.go:53` |
 
 ## Where the messages and the code differ
 
@@ -422,9 +428,9 @@ The code decides in each case.
 
 | Message or comment says | Code does | Code |
 |---|---|---|
-| A missing model "is not shared until it is back" | The engine is detected once per `run`, so a model that comes back stays unshared until `run` starts again | `internal/agent/agent.go:780` against `:768`, `:775-801` |
-| The engine must be "on 127.0.0.1" | Both the address check and the dialer accept any loopback IP: `127.0.0.0/8` and `::1` | `internal/agent/agent.go:263`, `:276` |
-| The package comment says Run relays the two calls to the engine | For a native model the engine receives `POST /api/chat`. The agent accepts the two listed routes, and the gateway sends it the chat route alone, since it answers `GET /v1/models` itself | `internal/agent/agent.go:4-6` against `internal/agent/ollama_native.go:403` and `internal/gateway/proxy.go:195-197` |
+| A missing model "is not shared until it is back" | The engine is read at start, and again when a new enrollment changes the models or the engine address, so a model that comes back stays unshared until `run` starts again or such an enrollment arrives | `internal/agent/agent.go:819` against `:808`, `:814-844` |
+| The engine must be "on 127.0.0.1" | Both the address check and the dialer accept any loopback IP: `127.0.0.0/8` and `::1` | `internal/agent/agent.go:264`, `:277` |
+| The package comment says Run relays the two calls to the engine | For a native model the engine receives `POST /api/chat`. The agent accepts the two listed routes, and the gateway sends it the chat route alone, since it answers `GET /v1/models` itself | `internal/agent/agent.go:4-6` against `internal/agent/ollama_native.go:501` and `internal/gateway/proxy.go:233-235` |
 
 ## Source of truth
 

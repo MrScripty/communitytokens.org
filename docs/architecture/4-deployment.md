@@ -88,37 +88,37 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | Elastic IP `35.183.74.165` | allocated once, associated with `--allow-reassociation` on every run | `deploy/aws/create-infra.sh:61-68`; `deploy/aws/infra.env:4-5` |
 | Two A records, TTL 300 | `communitytokens.org` and `*.communitytokens.org`, both `UPSERT` to the Elastic IP | `deploy/aws/create-infra.sh:71-78`; `deploy/aws/infra.env:6` |
 | `caddy.service`, user `caddy`, ports 80 and 443 | `User=caddy`; `CAP_NET_BIND_SERVICE` is its one capability | `deploy/caddy.service:12-15`, `:27-29` |
-| Caddy 2.11.9 | pinned version, installed as `/usr/local/bin/caddy` | `deploy/remote.sh:35`, `:246` |
+| Caddy 2.11.9 | pinned version, installed as `/usr/local/bin/caddy` | `deploy/remote.sh:41`, `:307` |
 | `ct-gateway.service`, user `ct`, two listeners | `ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl` | `deploy/ct-gateway.service:13-15`; `cmd/ct-gateway/main.go:81-82` |
 | Caddy to `127.0.0.1:8080` | `reverse_proxy 127.0.0.1:8080` with `flush_interval -1` for the apex and every box host | `deploy/Caddyfile:38-42`, `:49-57` |
-| Caddy to `127.0.0.1:8081` | `on_demand_tls { ask http://127.0.0.1:8081/internal/tls-ask }` | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:130-136` |
+| Caddy to `127.0.0.1:8081` | `on_demand_tls { ask http://127.0.0.1:8081/internal/tls-ask }` | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:131-137` |
 | Caddy to Let's Encrypt | `cert_issuer acme`, no account email | `deploy/Caddyfile:7-8` |
-| `/var/lib/caddy` | Caddy's state folder, mode 0700, holds certificates and ACME account keys | `deploy/caddy.service:2-3`, `:22-23`; `deploy/remote.sh:267` |
+| `/var/lib/caddy` | Caddy's state folder, mode 0700, holds certificates and ACME account keys | `deploy/caddy.service:2-3`, `:22-23`; `deploy/remote.sh:328` |
 | `/var/lib/ct/ct.db` | the gateway's `--db` flag and its default | `deploy/ct-gateway.service:15`; `cmd/ct-gateway/main.go:24` |
-| `/var/lib/ct/backups`, copied from `ct.db` | the deploy job runs SQLite's online backup as user `ct` before each switch | `deploy/remote.sh:51`, `:312-325`, `:446` |
+| `/var/lib/ct/backups`, copied from `ct.db` | the deploy job runs SQLite's online backup as user `ct` before each switch | `deploy/remote.sh:62`, `:377-390`, `:513` |
 | sshd on TCP 22 | comes from the Ubuntu image; the repository opens the port in the security group and pins the host keys | `deploy/aws/create-infra.sh:41`; `deploy/aws/known_hosts:1-6` |
-| ct-agent dials `wss://communitytokens.org/agent/connect` | default server `https://communitytokens.org`; header `Authorization: Bearer` with the box token | `internal/agent/agent.go:46-47`, `:955-967` |
-| Gateway accepts the agent | route `/agent/connect` to `Hub.ServeAgent`, which looks the box up by the token's hash | `internal/gateway/api.go:104`; `internal/gateway/hub.go:284-297` |
-| Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per chat completion | `internal/gateway/proxy.go:39-42` |
-| ct-agent to Ollama on loopback | Ollama at `http://127.0.0.1:11434`; the engine client dials loopback addresses only | `internal/engine/engine.go:19-27`; `internal/agent/agent.go:271-285` |
-| `~/.communitytokens/config.json`, mode 0600 | what enroll saves and run reads, the box token included | `internal/agent/agent.go:72-77`, `:108` |
-| Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:97-103`; `deploy/aws/infra.env:7` |
-| Operator to GitHub | two paginated `gh api` GETs, the release gate | `deploy/deploy.sh:184`, `:205` |
+| ct-agent dials `wss://communitytokens.org/agent/connect` | default server `https://communitytokens.org`; header `Authorization: Bearer` with the box token | `internal/agent/agent.go:46-47`, `:1014-1026` |
+| Gateway accepts the agent | route `/agent/connect` to `Hub.ServeAgent`, which looks the box up by the token's hash | `internal/gateway/api.go:105`; `internal/gateway/hub.go:299-312` |
+| Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per chat completion | `internal/gateway/proxy.go:43-46` |
+| ct-agent to Ollama on loopback | Ollama at `http://127.0.0.1:11434`; the engine client dials loopback addresses only | `internal/engine/engine.go:19-27`; `internal/agent/agent.go:272-286` |
+| `~/.communitytokens/config.json`, mode 0600 | what enroll saves and run reads, the box token included | `internal/agent/agent.go:73-78`, `:109` |
+| Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:107-113`; `deploy/aws/infra.env:7` |
+| Operator to GitHub | two paginated `gh api` GETs, the release gate | `deploy/deploy.sh:215`, `:236` |
 
 ## How a producer's laptop reaches the network
 
-ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:195-198`, `:222-224`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:277`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:298`).
+ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:233-236`, `:266-268`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:321`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:298`).
 
 | Step | What happens | Source |
 |---|---|---|
-| 1 | The installer puts ct-agent in `~/.communitytokens/bin` after checking it against `SHA256SUMS` from the site; it needs no administrator rights | `deploy/install.sh:2-10`, `:74-113` |
+| 1 | The installer puts ct-agent in `~/.communitytokens/bin` after checking it against `SHA256SUMS` from the site; it needs no administrator rights | `deploy/install.sh:2-10`, `:75-114` |
 | 2 | ct-agent finds the engine: Ollama at `127.0.0.1:11434`, then LM Studio at `127.0.0.1:1234` | `internal/engine/engine.go:19-28` |
-| 3 | ct-agent accepts an engine address only as `http://` to a loopback IP address, any of `127.0.0.0/8` or `::1`; host names are refused, `localhost` included | `internal/agent/agent.go:257-269` |
-| 4 | ct-agent dials `wss://communitytokens.org/agent/connect` on TCP 443, with a 15 second dial timeout, sending the box token as `Authorization: Bearer` | `internal/agent/agent.go:58`, `:955-967` |
+| 3 | ct-agent accepts an engine address only as `http://` to a loopback IP address, any of `127.0.0.0/8` or `::1`; host names are refused, `localhost` included | `internal/agent/agent.go:258-270` |
+| 4 | ct-agent dials `wss://communitytokens.org/agent/connect` on TCP 443, with a 15 second dial timeout, sending the box token as `Authorization: Bearer` | `internal/agent/agent.go:59`, `:1014-1026` |
 | 5 | DNS answers with the Elastic IP; the security group admits TCP 443; Caddy ends TLS with the apex certificate and passes the connection to `127.0.0.1:8080` | `deploy/aws/create-infra.sh:40`, `:74`; `deploy/Caddyfile:38-42` |
-| 6 | The gateway's hub accepts the WebSocket and looks the box up by the hash of its token | `internal/gateway/api.go:104`; `internal/gateway/hub.go:284-297` |
-| 7 | A consumer calls `<box>.communitytokens.org/v1`. The gateway answers `GET /v1/models` from the box's card and relays `POST /v1/chat/completions` through the hub down the agent's WebSocket | `internal/gateway/api.go:111-118`; `internal/gateway/proxy.go:39-42` |
-| 8 | ct-agent relays those calls, for the shared models only, to the engine on a loopback address; its HTTP client dials loopback addresses only, follows no redirect and uses no proxy | `internal/agent/agent.go:1-6`, `:271-285` |
+| 6 | The gateway's hub accepts the WebSocket and looks the box up by the hash of its token | `internal/gateway/api.go:105`; `internal/gateway/hub.go:299-312` |
+| 7 | A consumer calls `<box>.communitytokens.org/v1`. The gateway answers `GET /v1/models` from the box's card and relays `POST /v1/chat/completions` through the hub down the agent's WebSocket | `internal/gateway/api.go:112-119`; `internal/gateway/proxy.go:43-46` |
+| 8 | ct-agent relays those calls, for the shared models only, to the engine on a loopback address; its HTTP client dials loopback addresses only, follows no redirect and uses no proxy | `internal/agent/agent.go:1-6`, `:272-286` |
 | 9 | The engine's answer goes back up the same WebSocket to the gateway, then through Caddy to the consumer; Caddy's `flush_interval -1` passes streamed parts on as they arrive | `deploy/Caddyfile:39-41`, `:54-56` |
 
 [5-dynamic-chat-call.md](5-dynamic-chat-call.md) follows one chat call through every hop, and [3-components-agent.md](3-components-agent.md) shows the agent's parts.
@@ -148,7 +148,7 @@ ct-agent opens the connection, and each consumer chat call reaches the laptop ba
 | TCP 443 | anywhere, IPv4 and IPv6 | Caddy: the site, every box, the agent WebSocket, downloads | `deploy/aws/create-infra.sh:40` |
 | TCP 22 | the operator's single address, a /32 range, read from `https://checkip.amazonaws.com` when the script ran | sshd, for `deploy.sh` and `admin.sh` | `deploy/aws/create-infra.sh:21`, `:41` |
 
-UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only when it creates the group, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops and tells the operator to report and leave the group as it is (`deploy/aws/create-infra.sh:34-42`; `deploy/deploy.sh:134-140`).
+UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only when it creates the group, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops and tells the operator to report and leave the group as it is (`deploy/aws/create-infra.sh:34-42`; `deploy/deploy.sh:144-150`).
 
 ### DNS
 
@@ -176,7 +176,7 @@ flowchart TB
         end
         subgraph relfiles [Releases, owned by root]
             optct["/opt/ct<br/>link to the current release"]
-            relfolder["/opt/ct-releases/UTC-REV<br/>ct-gateway, dl/, RELEASE"]
+            relfolder["/opt/ct-releases/UTC-REV<br/>ct-gateway, dl/, config/, RELEASE"]
             prevfile["/opt/ct-releases/PREVIOUS<br/>path of the release before"]
         end
         subgraph statefiles [Gateway state, owned by ct, mode 0700]
@@ -188,7 +188,7 @@ flowchart TB
             cfile["/etc/caddy/Caddyfile"]
             cdata[("/var/lib/caddy<br/>owned by caddy, mode 0700")]
         end
-        jobdir[("/var/lib/ct-deploy/ID<br/>log, exit, remote.sh, release")]
+        jobdir[("/var/lib/ct-deploy/ID<br/>log, exit, remote.sh, release, before/")]
     end
 
     internet --> caddysvc
@@ -201,7 +201,7 @@ flowchart TB
     gwsvc -->|"reads and writes"| db
     opssh -->|"sudo remote.sh start"| jobsvc
     jobsvc -->|"log and verdict"| jobdir
-    jobsvc -->|"setup installs"| cfile
+    jobsvc -->|"setup saves the installed one to before/, then installs"| cfile
     jobsvc -->|"sqlite3 .backup as user ct"| bak
     jobsvc -->|"new folder, PREVIOUS, then the link"| optct
     jobsvc -->|"writes"| prevfile
@@ -217,10 +217,10 @@ flowchart TB
 
 | User | Created by | Runs | Source |
 |---|---|---|---|
-| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash` and `admin.sh` runs `sudo -u ct` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:99-103`, `:274`; `deploy/admin.sh:30-39` |
-| `root` | | `remote.sh` and every deploy or rollback job | `deploy/remote.sh:3`, `:118-120` |
-| `ct` | `useradd --system --user-group --home-dir /var/lib/ct --no-create-home --shell /usr/sbin/nologin` | `ct-gateway.service`, the SQLite backups, `ct-gateway admin` | `deploy/remote.sh:219-223`, `:263`, `:319`; `deploy/ct-gateway.service:13-14`; `deploy/admin.sh:30` |
-| `caddy` | the same `useradd` form, home `/var/lib/caddy` | `caddy.service`, and Caddyfile validation during setup | `deploy/remote.sh:215-217`, `:264`; `deploy/caddy.service:12-13` |
+| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash` and `admin.sh` runs `sudo -u ct` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:109-113`, `:310`; `deploy/admin.sh:31-40` |
+| `root` | | `remote.sh` and every deploy or rollback job | `deploy/remote.sh:3`, `:129-131` |
+| `ct` | `useradd --system --user-group --home-dir /var/lib/ct --no-create-home --shell /usr/sbin/nologin` | `ct-gateway.service`, the SQLite backups, `ct-gateway admin` | `deploy/remote.sh:280-284`, `:324`, `:384`; `deploy/ct-gateway.service:13-14`; `deploy/admin.sh:31` |
+| `caddy` | the same `useradd` form, home `/var/lib/caddy` | `caddy.service`, and Caddyfile validation during setup | `deploy/remote.sh:276-278`, `:325`; `deploy/caddy.service:12-13` |
 
 ### systemd units
 
@@ -228,43 +228,43 @@ flowchart TB
 |---|---|---|---|---|---|
 | `caddy.service` | caddy | `/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile` | on failure, after 5 s | one capability, `CAP_NET_BIND_SERVICE`; `ProtectSystem=strict`; state in `/var/lib/caddy` at mode 0700; reload through `/run/caddy/admin.sock` | `deploy/caddy.service:11-29`, `:32`; `deploy/Caddyfile:4-5` |
 | `ct-gateway.service` | ct | `/opt/ct/ct-gateway serve` with the flags above | always, after 2 s, with no start limit | no capabilities; writable path `/var/lib/ct` only; `IPAddressDeny=any` with `IPAddressAllow=localhost`; binds `tcp:8080` and `tcp:8081` only; 20 s to stop, of which the gateway uses up to 15 s for requests in flight | `deploy/ct-gateway.service:9-25`, `:38-40`, `:57-63`; `cmd/ct-gateway/main.go:25` |
-| `ct-deploy-ID.service` | root | `/bin/bash /var/lib/ct-deploy/ID/remote.sh job ID KIND`, through `systemd-run --collect` | none; removed when it ends | detached from the SSH session, so a dropped connection leaves the job to finish | `deploy/remote.sh:7-11`, `:109-123` |
+| `ct-deploy-ID.service` | root | `/bin/bash /var/lib/ct-deploy/ID/remote.sh job ID KIND`, through `systemd-run --collect` | none; removed when it ends | detached from the SSH session, so a dropped connection leaves the job to finish | `deploy/remote.sh:7-11`, `:120-134` |
 
-Both long-running units are enabled on every deploy (`deploy/remote.sh:295`). Their logs go to the systemd journal; Caddy keeps no access log, and its log filter deletes the headers and query parameter that carry keys, tokens and enrollment codes (`deploy/Caddyfile:21-35`; `deploy/caddy.service:3`). [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers the hardening line by line.
+Both long-running units are enabled on every deploy (`deploy/remote.sh:360`). Their logs go to the systemd journal; Caddy keeps no access log, and its log filter deletes the headers and query parameter that carry keys, tokens and enrollment codes (`deploy/Caddyfile:21-35`; `deploy/caddy.service:3`). [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers the hardening line by line.
 
 ### Listening ports
 
 | Listener | Process | Who connects | Source |
 |---|---|---|---|
-| TCP 80 and 443, every address | Caddy | the internet, and the deploy health check run as root on `127.0.0.1:443` | `deploy/caddy.service:27-29`; `deploy/aws/create-infra.sh:39-40`; `deploy/remote.sh:354`, `:387` |
-| `127.0.0.1:8080` | ct-gateway, public listener | Caddy, and the deploy health check run as root | `deploy/ct-gateway.service:15`; `deploy/Caddyfile:39`, `:54`; `deploy/remote.sh:353` |
-| `127.0.0.1:8081` | ct-gateway, internal listener, one route: `GET /internal/tls-ask` | Caddy, before it gets a box certificate | `deploy/ct-gateway.service:15`; `internal/gateway/api.go:130-136` |
+| TCP 80 and 443, every address | Caddy | the internet, and the deploy health check run as root on `127.0.0.1:443` | `deploy/caddy.service:27-29`; `deploy/aws/create-infra.sh:39-40`; `deploy/remote.sh:419`, `:452` |
+| `127.0.0.1:8080` | ct-gateway, public listener | Caddy, and the deploy health check run as root | `deploy/ct-gateway.service:15`; `deploy/Caddyfile:39`, `:54`; `deploy/remote.sh:418` |
+| `127.0.0.1:8081` | ct-gateway, internal listener, one route: `GET /internal/tls-ask` | Caddy, before it gets a box certificate | `deploy/ct-gateway.service:15`; `internal/gateway/api.go:131-137` |
 | unix `/run/caddy/admin.sock` | Caddy admin API | `caddy reload` from systemd | `deploy/Caddyfile:5`; `deploy/caddy.service:16`, `:24-25` |
 | TCP 22 | sshd from the Ubuntu image | the operator's computer | `deploy/aws/create-infra.sh:41` |
 
-The TLS approval route, `GET /internal/tls-ask`, is served on the internal listener alone (`internal/gateway/api.go:130-136`). On the public listener, the apex answers 404 for every URL path under `/internal/` (`internal/gateway/api.go:106`); a request to a box host goes to the box proxy, which answers `OPTIONS` on any path with 204 and every other request under `/internal/` with 404 (`internal/gateway/api.go:111-118`; `internal/gateway/proxy.go:147-159`).
+The TLS approval route, `GET /internal/tls-ask`, is served on the internal listener alone (`internal/gateway/api.go:131-137`). On the public listener, the apex answers 404 for every URL path under `/internal/` (`internal/gateway/api.go:107`); a request to a box host goes to the box proxy, which answers `OPTIONS` on any path with 204 and every other request under `/internal/` with 404 (`internal/gateway/api.go:112-119`; `internal/gateway/proxy.go:185-197`).
 
 ### Connections out of the host
 
 | From | To | When | Source |
 |---|---|---|---|
 | Caddy | Let's Encrypt, over HTTPS | to get and renew certificates | `deploy/Caddyfile:7-8` |
-| Deploy job | `github.com`, Caddy's release download | only when the installed Caddy is another version; the download must match a pinned SHA-256 and SHA-512 before it is installed | `deploy/remote.sh:229-246` |
-| Deploy job | the Ubuntu package mirrors set in the image | only when `sqlite3` is missing | `deploy/remote.sh:258-262` |
+| Deploy job | `github.com`, Caddy's release download | only when the installed Caddy is another version; the download must match a pinned SHA-256 and SHA-512 before it is installed | `deploy/remote.sh:290-307` |
+| Deploy job | the Ubuntu package mirrors set in the image | only when `sqlite3` is missing | `deploy/remote.sh:319-323` |
 | ct-gateway | localhost only | always: agents and consumers come to it | `deploy/ct-gateway.service:57-60` |
 
 ## The producer laptop
 
 | What | Where | Source |
 |---|---|---|
-| Install command | `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, given by the enrollment page | `deploy/install.sh:3-5`; `internal/gateway/enroll.go:276-278` |
-| Downloads | the URL paths `/install.sh`, `/dl/SHA256SUMS` and `/dl/ct-agent-OS-ARCH` on the gateway, over HTTPS with TLS 1.2 or later | `deploy/install.sh:83-88`; `internal/gateway/api.go:102-103` |
-| Platforms | macOS or Linux, arm64 or amd64; under Rosetta the installer picks arm64 | `deploy/install.sh:55-72` |
-| Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with `SHA256SUMS` beside it | `deploy/install.sh:76`, `:108-110` |
-| Configuration | `~/.communitytokens/config.json`, mode 0600, holds the box token | `internal/agent/agent.go:72-77`, `:82-88`, `:108` |
+| Install command | `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, given by the enrollment page. When a `ct-agent run` already serves this computer's box, the run the installer starts says so and exits 0, and the open run takes the new enrollment | `deploy/install.sh:3-5`; `internal/gateway/enroll.go:276-278` |
+| Downloads | the URL paths `/install.sh`, `/dl/SHA256SUMS` and `/dl/ct-agent-OS-ARCH` on the gateway, over HTTPS with TLS 1.2 or later | `deploy/install.sh:84-89`; `internal/gateway/api.go:103-104` |
+| Platforms | macOS or Linux, arm64 or amd64; under Rosetta the installer picks arm64 | `deploy/install.sh:56-73` |
+| Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with `SHA256SUMS` beside it | `deploy/install.sh:77`, `:109-111` |
+| Configuration | `~/.communitytokens/config.json`, mode 0600, holds the box token | `internal/agent/agent.go:73-78`, `:83-89`, `:109` |
 | Engine | Ollama on `127.0.0.1:11434`, else LM Studio on `127.0.0.1:1234` | `internal/engine/engine.go:19-28` |
-| Outbound connection | one WebSocket to `wss://communitytokens.org/agent/connect` | `internal/agent/agent.go:955-967` |
-| Serve again later | `~/.communitytokens/bin/ct-agent run` | `deploy/install.sh:118-119`; `cmd/ct-agent/main.go:25-27` |
+| Outbound connection | one WebSocket to `wss://communitytokens.org/agent/connect` | `internal/agent/agent.go:1014-1026` |
+| Serve again later | `~/.communitytokens/bin/ct-agent run` | `deploy/install.sh:119-120`; `cmd/ct-agent/main.go:25-27` |
 
 ## Shipping a new version
 
@@ -286,7 +286,7 @@ sequenceDiagram
     ds->>ds: read infra.env, refuse on 2026-12-16 without the override flag
     ds->>ds: working tree clean, REV is the 7-character commit
     ds->>gh: git fetch --prune, git ls-remote --heads
-    gh-->>ds: a branch on origin contains HEAD
+    gh-->>ds: HEAD is on origin/main, or on origin/build/demo until origin/main's deploy.sh holds the gate line
     ds->>gh: GET check runs named ci-status, every attempt
     gh-->>ds: every attempt completed with success
     ds->>gh: GET workflow runs for the commit
@@ -299,14 +299,14 @@ sequenceDiagram
     sh-->>ds: job ID
     ds->>sh: remote.sh follow ID prints the job log
     job->>job: flock /run/ct-deploy.lock for the whole job
-    job->>job: setup, users, pinned Caddy, units, validated Caddyfile
+    job->>job: setup, users, pinned Caddy, save the installed units and Caddyfile to before/,<br/>then units and validated Caddyfile
     job->>job: check the upload, install /opt/ct-releases/UTC-REV
     job->>db: sqlite3 .backup, then integrity_check must answer ok
     job->>job: write PREVIOUS, then switch the /opt/ct link
     job->>gw: systemctl reset-failed, then restart
     job->>gw: health check, six steps
     alt healthy
-        job->>job: prune releases and backups, write the release file
+        job->>job: prune releases and backups, write the release file<br/>(the new units and Caddyfile stay, and the release keeps them in config/)
         job-->>ds: verdict success
         ds->>site: GET /api/boxes, up to 30 tries
         ds->>site: GET /install.sh and /dl/SHA256SUMS, compare bytes with dist
@@ -315,17 +315,18 @@ sequenceDiagram
             ds->>sh: remote.sh status, printed for the operator
         else site checks fail
             ds->>sh: start-rollback from the release this deploy made live
-            sh->>job: rollback job, lock, backup, link to PREVIOUS, restart, health check
+            sh->>job: rollback job, lock, backup, link to PREVIOUS, put back that release's config/, restart, health check
             ds-->>op: the site failed its checks from this computer
         end
     else unhealthy, with a release before
-        job->>job: switch /opt/ct back, restore PREVIOUS
+        job->>job: switch /opt/ct back, restore PREVIOUS,<br/>put back the units and Caddyfile from before/
         job->>gw: systemctl reset-failed, then restart
         job->>job: delete the new release
         job->>gw: health check the old release
         job-->>ds: verdict failed
         ds-->>op: deploy job failed on the host
     else unhealthy on a first deploy
+        job->>job: put back the units and Caddyfile from before/, those that existed
         job-->>ds: verdict failed, the new release stays linked
         ds-->>op: deploy job failed on the host
     end
@@ -335,37 +336,37 @@ sequenceDiagram
 
 | Stage | Where | Stops when | Source |
 |---|---|---|---|
-| Host address | operator | `infra.env` lacks a dotted `ELASTIC_IP` or a valid `SSH_USER`; the file is read as `KEY=VALUE` lines, and only those two keys are taken | `deploy/deploy.sh:66-80` |
-| Demo-day refusal | operator | the Vancouver date is 2026-12-16 and `--demo-day-override` is absent | `deploy/deploy.sh:47`, `:82-89`, `:390` |
-| Clean and pushed | operator | the working tree has changes; no branch on origin contains HEAD after a pruning fetch | `deploy/deploy.sh:157-171`, `:227-235` |
-| Release gate | operator | `gh` is missing; zero `ci-status` check runs; any attempt not completed with success; any workflow run for the commit still queued or in progress | `deploy/deploy.sh:173-220`, `:236-238` |
-| Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh`; `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:240-258` |
-| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:97-103`, `:134-140` |
-| Upload and start | host | the revision is not 7 hex characters; the staging folder holds no `remote.sh`; the lock is held | `deploy/deploy.sh:266-279`; `deploy/remote.sh:125-132` |
-| Lock | host job | another job holds `/run/ct-deploy.lock`; the job keeps the lock until it ends | `deploy/remote.sh:87-96`, `:191` |
-| Setup | host job | the host is other than `aarch64`; the Caddy download fails either pinned checksum; `systemd-analyze verify caddy.service` complains; the Caddyfile fails `caddy validate` | `deploy/remote.sh:253-310` |
-| Release check | host job | the upload fails `sha256sum --check --strict`; the gateway's version line names another revision; `BUILDINFO` is missing or names another revision | `deploy/remote.sh:416-432` |
-| Backup | host job | the copy fails `PRAGMA integrity_check`, and the job stops before the switch. With no database yet, the backup is skipped | `deploy/remote.sh:312-325`, `:446` |
-| Switch | host job | the forward switch writes `PREVIOUS` first, then replaces `/opt/ct` in one rename | `deploy/remote.sh:327-337`, `:447` |
-| Health check | host job | any of the six checks below fails. With a release before, the job switches back, restarts the gateway, deletes the new release, checks the old one, and fails either way. On a first deploy, with no release before, it stops with an error and leaves the new release linked | `deploy/remote.sh:449-461` |
-| Site checks | operator | `GET /api/boxes` fails 30 tries; `GET /install.sh` or `GET /dl/SHA256SUMS` answers bytes other than the file in `dist/`: deploy.sh starts a rollback job | `deploy/deploy.sh:306-338`, `:395-398` |
+| Host address | operator | `infra.env` lacks a dotted `ELASTIC_IP` or a valid `SSH_USER`; the file is read as `KEY=VALUE` lines, and only those two keys are taken | `deploy/deploy.sh:76-90` |
+| Demo-day refusal | operator | the Vancouver date is 2026-12-16 and `--demo-day-override` is absent | `deploy/deploy.sh:53`, `:92-99`, `:426` |
+| Clean and on the gate's branch | operator | the working tree has changes; HEAD is on no branch the gate accepts after a pruning fetch. Once the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, only `origin/main` counts; until then `origin/main` or `origin/build/demo` does, and no other branch ever does | `deploy/deploy.sh:10-22`, `:53-57`, `:167-201`, `:254-271` |
+| Release gate | operator | `gh` is missing; zero `ci-status` check runs; any attempt not completed with success; any workflow run for the commit still queued or in progress. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; CONTRIBUTING.md, "When CI cannot run", gives the way back | `deploy/deploy.sh:204-251`, `:272-274`, `:21-23` |
+| Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh`; `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:276-294` |
+| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:107-113`, `:144-150` |
+| Upload and start | host | the revision is not 7 hex characters; the staging folder holds no `remote.sh`; the lock is held | `deploy/deploy.sh:302-315`; `deploy/remote.sh:136-143` |
+| Lock | host job | another job holds `/run/ct-deploy.lock`; the job keeps the lock until it ends | `deploy/remote.sh:98-107`, `:207` |
+| Setup | host job | the host is other than `aarch64`; the Caddy download fails either pinned checksum; `systemd-analyze verify caddy.service` complains; the Caddyfile fails `caddy validate`. Before it installs either unit or the Caddyfile, setup copies the installed ones into the job folder's `before/` | `deploy/remote.sh:324-375`, `:237-244`, `:332-335` |
+| Release check | host job | the upload fails `sha256sum --check --strict`; the gateway's version line names another revision; `BUILDINFO` is missing or names another revision | `deploy/remote.sh:481-497` |
+| Backup | host job | the copy fails `PRAGMA integrity_check`, and the job stops before the switch. With no database yet, the backup is skipped | `deploy/remote.sh:377-390`, `:513` |
+| Switch | host job | the forward switch writes `PREVIOUS` first, then replaces `/opt/ct` in one rename | `deploy/remote.sh:392-402`, `:514` |
+| Health check | host job | any of the six checks below fails. With a release before, the job switches back, puts back the units and Caddyfile from `before/`, restarts the gateway, deletes the new release, checks the old one, and fails either way. A job that fails before its release is healthy puts those units and Caddyfile back as it ends (`finish`), so the old release never runs under a unit or Caddyfile made for the new one. On a first deploy, with no release before, it stops with an error and leaves the new release linked | `deploy/remote.sh:184-193`, `:246-275`, `:516-540` |
+| Site checks | operator | `GET /api/boxes` fails 30 tries; `GET /install.sh` or `GET /dl/SHA256SUMS` answers bytes other than the file in `dist/`: deploy.sh starts a rollback job | `deploy/deploy.sh:342-374`, `:431-434` |
 
 ### Health check on the host
 
-`retry N` runs a check up to N times, one second apart (`deploy/remote.sh:63-71`).
+`retry N` runs a check up to N times, one second apart (`deploy/remote.sh:74-82`).
 
 | Order | Check | Limit | Source |
 |---|---|---|---|
-| 1 | `systemctl is-active ct-gateway.service`; on failure, the last 20 journal lines | 30 tries | `deploy/remote.sh:358-362` |
-| 2 | the running process is the new release's `ct-gateway` | | `deploy/remote.sh:363-368` |
-| 3 | the process id is the same 3 seconds later, so the gateway is not restarting in a loop | 3 s | `deploy/remote.sh:369-375` |
-| 4 | `systemd-analyze verify ct-gateway.service` is clean | | `deploy/remote.sh:377-381` |
-| 5 | `http://127.0.0.1:8080/api/boxes` answers, with `Host: communitytokens.org` | 20 tries, 5 s each | `deploy/remote.sh:353`, `:382-386` |
-| 6 | `https://communitytokens.org/api/boxes` answers through Caddy on `127.0.0.1:443` with a certificate curl accepts | 120 tries, 5 s each | `deploy/remote.sh:354`, `:387-391` |
+| 1 | `systemctl is-active ct-gateway.service`; on failure, the last 20 journal lines | 30 tries | `deploy/remote.sh:423-427` |
+| 2 | the running process is the new release's `ct-gateway` | | `deploy/remote.sh:428-433` |
+| 3 | the process id is the same 3 seconds later, so the gateway is not restarting in a loop | 3 s | `deploy/remote.sh:434-440` |
+| 4 | `systemd-analyze verify ct-gateway.service` is clean | | `deploy/remote.sh:442-446` |
+| 5 | `http://127.0.0.1:8080/api/boxes` answers, with `Host: communitytokens.org` | 20 tries, 5 s each | `deploy/remote.sh:418`, `:447-451` |
+| 6 | `https://communitytokens.org/api/boxes` answers through Caddy on `127.0.0.1:443` with a certificate curl accepts | 120 tries, 5 s each | `deploy/remote.sh:419`, `:452-456` |
 
 ### Rolling back by hand
 
-`deploy/deploy.sh --rollback` reads the release `/opt/ct` names, uploads this checkout's `remote.sh`, and starts a rollback job that expects to leave that release (`deploy/deploy.sh:284-304`, `:379-387`). The host refuses when `/opt/ct` has moved on, so a late rollback leaves a later deploy in place (`deploy/remote.sh:134-150`). The job takes the lock, backs up the database as `ct-UTC-before-rollback.db`, points `/opt/ct` at the release in `PREVIOUS`, records the release it left in `PREVIOUS` so a second rollback returns to it, restarts and runs the same health check (`deploy/remote.sh:464-476`). The demo-day refusal applies here too; `--status` and `--follow JOB` run on any day (`deploy/deploy.sh:35-39`, `:366-380`).
+`deploy/deploy.sh --rollback` reads the release `/opt/ct` names, uploads this checkout's `remote.sh`, and starts a rollback job that expects to leave that release (`deploy/deploy.sh:320-340`, `:415-423`). The host refuses when `/opt/ct` has moved on, so a late rollback leaves a later deploy in place (`deploy/remote.sh:145-161`). The job takes the lock, backs up the database as `ct-UTC-before-rollback.db`, points `/opt/ct` at the release in `PREVIOUS`, records the release it left in `PREVIOUS` so a second rollback returns to it, puts back the units and Caddyfile that release kept in its `config/` (when it has one), restarts and runs the same health check (`deploy/remote.sh:543-556`). The demo-day refusal applies here too; `--status` and `--follow JOB` run on any day (`deploy/deploy.sh:41-45`, `:402-416`).
 
 Both deploy and rollback switch binaries and leave the database file in place. We haven't found code that restores a backup (a search of `deploy/` and `scripts/build.sh` for "restore" finds none).
 
@@ -373,43 +374,44 @@ Both deploy and rollback switch binaries and leave the database file in place. W
 
 | Path | Owner, mode | What it holds | Written by | Source |
 |---|---|---|---|---|
-| `/opt/ct` | root, link | the current release; replaced by a new link and one rename | the switch | `deploy/remote.sh:47`, `:327-331` |
-| `/opt/ct-releases/` | root, 0755 | one folder per release | setup | `deploy/remote.sh:46`, `:265` |
-| `/opt/ct-releases/UTC-REV/ct-gateway` | root, 0755 | the gateway binary, from `ct-gateway-linux-arm64` | release | `deploy/remote.sh:434-437` |
-| `/opt/ct-releases/UTC-REV/dl/` | root, 0755; files 0644 | the four agent binaries, `install.sh` and `SHA256SUMS`, served at the URL paths `/install.sh` and `/dl/` | release | `deploy/remote.sh:54`, `:436-438`; `deploy/ct-gateway.service:15` |
-| `/opt/ct-releases/UTC-REV/RELEASE` | root | revision, install time, the gateway's version line, the Go version line | release | `deploy/remote.sh:439-440` |
-| `/opt/ct-releases/PREVIOUS` | root | the full path of the release before the current one | the three switches | `deploy/remote.sh:48`, `:333-345` |
-| `/var/lib/ct/` | ct, 0700 | gateway state, the one path the gateway may write | setup | `deploy/remote.sh:49`, `:266`; `deploy/ct-gateway.service:24-25` |
-| `/var/lib/ct/ct.db` | ct | the SQLite database: boxes, keys and the ledger, with secrets stored as hashes | the gateway | `deploy/remote.sh:50`; `deploy/ct-gateway.service:15`; `deploy/admin.sh:2-4` |
-| `/var/lib/ct/backups/ct-UTC-before-REV.db` | ct, 0600 in a 0700 folder | a copy taken before each deploy, or before each rollback with `rollback` in the name | the deploy job | `deploy/remote.sh:51`, `:318-320`, `:446`, `:471` |
-| `/usr/local/bin/caddy` | root, 0755 | Caddy 2.11.9 for linux/arm64 | setup | `deploy/remote.sh:35`, `:246` |
-| `/etc/caddy/Caddyfile` | root, 0644 | from `deploy/Caddyfile`, validated first as `Caddyfile.new` | setup | `deploy/remote.sh:281-293` |
-| `/var/lib/caddy/` | caddy, 0700 | certificates and ACME account keys | Caddy | `deploy/remote.sh:267`; `deploy/caddy.service:2-3`, `:22-23` |
+| `/opt/ct` | root, link | the current release; replaced by a new link and one rename | the switch | `deploy/remote.sh:53`, `:392-396` |
+| `/opt/ct-releases/` | root, 0755 | one folder per release | setup | `deploy/remote.sh:52`, `:326` |
+| `/opt/ct-releases/UTC-REV/ct-gateway` | root, 0755 | the gateway binary, from `ct-gateway-linux-arm64` | release | `deploy/remote.sh:499-502` |
+| `/opt/ct-releases/UTC-REV/dl/` | root, 0755; files 0644 | the four agent binaries, `install.sh` and `SHA256SUMS`, served at the URL paths `/install.sh` and `/dl/` | release | `deploy/remote.sh:65`, `:501-503`; `deploy/ct-gateway.service:15` |
+| `/opt/ct-releases/UTC-REV/config/` | root, 0755; files 0644 | the two units and the Caddyfile this release runs under, which a rollback to it puts back. A release made before releases kept `config/` gets the units and Caddyfile it ran under, from the next deploy's `before/` | release | `deploy/remote.sh:230-235`, `:503-506`, `:517-528` |
+| `/opt/ct-releases/UTC-REV/RELEASE` | root | revision, install time, the gateway's version line, the Go version line | release | `deploy/remote.sh:506-507` |
+| `/opt/ct-releases/PREVIOUS` | root | the full path of the release before the current one | the three switches | `deploy/remote.sh:54`, `:398-410` |
+| `/var/lib/ct/` | ct, 0700 | gateway state, the one path the gateway may write | setup | `deploy/remote.sh:60`, `:327`; `deploy/ct-gateway.service:24-25` |
+| `/var/lib/ct/ct.db` | ct | the SQLite database: boxes, keys and the ledger, with secrets stored as hashes | the gateway | `deploy/remote.sh:61`; `deploy/ct-gateway.service:15`; `deploy/admin.sh:2-4` |
+| `/var/lib/ct/backups/ct-UTC-before-REV.db` | ct, 0600 in a 0700 folder | a copy taken before each deploy, or before each rollback with `rollback` in the name | the deploy job | `deploy/remote.sh:62`, `:383-385`, `:513`, `:550` |
+| `/usr/local/bin/caddy` | root, 0755 | Caddy 2.11.9 for linux/arm64 | setup | `deploy/remote.sh:41`, `:307` |
+| `/etc/caddy/Caddyfile` | root, 0644 | from `deploy/Caddyfile`, validated first as `Caddyfile.new` | setup | `deploy/remote.sh:346-358` |
+| `/var/lib/caddy/` | caddy, 0700 | certificates and ACME account keys | Caddy | `deploy/remote.sh:328`; `deploy/caddy.service:2-3`, `:22-23` |
 | `/run/caddy/admin.sock` | caddy, folder 0700 | Caddy's admin socket, used for reloads | Caddy | `deploy/Caddyfile:5`; `deploy/caddy.service:24-25` |
-| `/etc/systemd/system/ct-gateway.service` | root, 0644 | from `deploy/ct-gateway.service` | setup, when it changed | `deploy/remote.sh:271` |
-| `/etc/systemd/system/caddy.service` | root, 0644 | from `deploy/caddy.service` | setup, when it changed | `deploy/remote.sh:273` |
-| `/usr/local/lib/ct/deploy-remote.sh` | root, 0755 | the installed `remote.sh`, which `deploy.sh --status` runs | setup, when it changed | `deploy/remote.sh:270`; `deploy/deploy.sh:51`, `:371` |
-| `/var/lib/ct-deploy/ID/` | root, 0700 | one job: `log`, `exit`, `remote.sh`, `release`; the uploaded files are deleted when the job ends | launch and finish | `deploy/remote.sh:109-117`, `:172-180` |
-| `/run/ct-deploy.lock` | root | the deploy lock, taken with `flock` | the job | `deploy/remote.sh:42`, `:87-96` |
-| `/run/ct-deploy.owner` | root | which job holds the lock, since when, and its process id | the job | `deploy/remote.sh:43`, `:94` |
-| `/tmp/ct-deploy.XXXXXX` | ubuntu | the upload staging folder, moved into the job folder at start | deploy.sh | `deploy/deploy.sh:266`; `deploy/remote.sh:114` |
+| `/etc/systemd/system/ct-gateway.service` | root, 0644 | from `deploy/ct-gateway.service` | setup, when it changed | `deploy/remote.sh:336` |
+| `/etc/systemd/system/caddy.service` | root, 0644 | from `deploy/caddy.service` | setup, when it changed | `deploy/remote.sh:338` |
+| `/usr/local/lib/ct/deploy-remote.sh` | root, 0755 | the installed `remote.sh`, which `deploy.sh --status` runs | setup, when it changed | `deploy/remote.sh:331`; `deploy/deploy.sh:61`, `:407` |
+| `/var/lib/ct-deploy/ID/` | root, 0700 | one job: `log`, `exit`, `remote.sh`, `release`, and `before/`, the units and Caddyfile installed when setup began; the uploaded files are deleted when the job ends | launch and finish | `deploy/remote.sh:120-128`, `:183-196` |
+| `/run/ct-deploy.lock` | root | the deploy lock, taken with `flock` | the job | `deploy/remote.sh:48`, `:98-107` |
+| `/run/ct-deploy.owner` | root | which job holds the lock, since when, and its process id | the job | `deploy/remote.sh:49`, `:105` |
+| `/tmp/ct-deploy.XXXXXX` | ubuntu | the upload staging folder, moved into the job folder at start | deploy.sh | `deploy/deploy.sh:302`; `deploy/remote.sh:125` |
 
 ### What is kept
 
 | What | Kept | When pruned | Source |
 |---|---|---|---|
-| Releases | the newest 5, plus the current and previous ones wherever they fall | after a healthy deploy | `deploy/remote.sh:52`, `:394-406`, `:449-450` |
-| Database backups | the newest 20 | after a healthy deploy | `deploy/remote.sh:53`, `:407-412` |
-| Job folders | the newest 20; a folder without a verdict stays | each time a job starts | `deploy/remote.sh:45`, `:98-107`, `:121` |
+| Releases | the newest 5, plus the current and previous ones wherever they fall | after a healthy deploy | `deploy/remote.sh:63`, `:459-471`, `:516-527` |
+| Database backups | the newest 20 | after a healthy deploy | `deploy/remote.sh:64`, `:472-477` |
+| Job folders | the newest 20; a folder without a verdict stays | each time a job starts | `deploy/remote.sh:50`, `:109-118`, `:132` |
 
 ## Set outside the repository
 
 These parts of the running system come from the Ubuntu image, AWS or Caddy's defaults; the repository does not configure them.
 
-- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:99-103`, `:274`; `deploy/admin.sh:30-39`).
+- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:109-113`, `:310`; `deploy/admin.sh:31-40`).
 - Outbound rules on the security group: `create-infra.sh` sets none, so the group keeps the rule AWS gives a new group (`deploy/aws/create-infra.sh:34-42`).
 - Caddy's redirect from HTTP on port 80 to HTTPS and its ACME challenge type are Caddy defaults; the Caddyfile sets neither (`deploy/Caddyfile:1-57`).
-- The Ubuntu package mirrors are the image's apt configuration (`deploy/remote.sh:258-262`).
+- The Ubuntu package mirrors are the image's apt configuration (`deploy/remote.sh:319-323`).
 
 ## Source of truth
 
