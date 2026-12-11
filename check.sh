@@ -46,7 +46,9 @@
 #                in-process gateway, agent and stub engine (sandboxed on macOS);
 #                the test stage runs the same tests skipped
 #   engine       the integration tests against the laptop's Ollama 0.40.21 or
-#                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose
+#                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose;
+#                CT_ENGINE_RUN narrows them with a go test -run pattern, as in
+#                CT_ENGINE_RUN='/qwen2\.5' for the small model alone
 #   fuzz         each Fuzz target for ${FUZZTIME:-20s} (sandboxed on macOS)
 #   soak         go test -race -count=20 on internal/gateway (sandboxed on macOS)
 #   secrets-history gitleaks on every commit of every branch and tag (the
@@ -660,7 +662,7 @@ stage_engine() {
     return 0
   fi
   echo "check.sh engine: Ollama ${version}"
-  CT_REAL_ENGINE=1 go test -count=1 -timeout=600s -v ./test/integration/ || problem "engine tests failed"
+  CT_REAL_ENGINE=1 go test -count=1 -timeout=600s -v -run "${CT_ENGINE_RUN:-.}" ./test/integration/ || problem "engine tests failed"
 }
 
 stage_fuzz() {
