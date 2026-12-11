@@ -338,8 +338,9 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		seen = append(seen, res)
 	}
 
-	// For a model that thinks, run first asks Ollama, with no model, whether it serves its native
-	// chat; that check is not a chat.
+	// For a model that thinks, enroll and then run each ask Ollama once, with no model, whether it
+	// serves its native chat (enroll so its card reports the context run's will); a check is not a
+	// chat. The recorder sees both, since enroll goes through it too.
 	var bodies []StubRequest
 	checks := 0
 	for _, b := range rec.chats() {
@@ -349,7 +350,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		}
 		bodies = append(bodies, b)
 	}
-	if len(bodies) != 2 || (thinks && checks != 1) || (!thinks && checks != 0) {
+	if len(bodies) != 2 || (thinks && checks != 2) || (!thinks && checks != 0) {
 		t.Fatalf("Ollama got %d chat requests and %d checks", len(bodies), checks)
 	}
 	for _, b := range bodies {

@@ -461,10 +461,13 @@
     // *italic*, `inline code`, fenced code blocks, bulleted and numbered lists, and headings as
     // bold lines. A link shows its text, then its address in brackets, as text. Every element comes
     // from createElement and every piece of the answer goes in as text, so nothing in an answer is
-    // read as markup. An unclosed ** or fence shows as typed until it closes; anything else outside
-    // the subset shows as typed.
-    function render(target, text) {
-      target.replaceChildren(...blocks(text.replace(/\r\n?/g, "\n"), 0));
+    // read as markup. An unclosed ** or fence shows as typed until it closes; once the answer has
+    // ended (ended is set: done, an error or Stop), an open fence runs to the end as code, since no
+    // closing fence can come. Anything else outside the subset shows as typed. The one attribute
+    // besides class is start on a numbered list that begins past 1, set as a number from parseInt
+    // of at most 9 digits, so no text from the answer reaches it.
+    function render(target, text, ended) {
+      target.replaceChildren(...blocks(text.replace(/\r\n?/g, "\n"), 0, ended));
     }
 
     const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
@@ -527,7 +530,7 @@
     }
 
     // blocks turns Markdown text into paragraphs, headings, code blocks and lists.
-    function blocks(text, depth) {
+    function blocks(text, depth, ended) {
       const lines = text.split("\n");
       const out = [];
       let para = [];
@@ -543,10 +546,16 @@
         const f = fence(line);
         if (f) {
           flush();
-          const end = fenceEnd(lines, i, f[2]);
-          if (end < 0) { // open: as typed until it closes
+          let end = fenceEnd(lines, i, f[2]);
+          if (end < 0 && !ended) { // open: as typed until it closes
             out.push(el("p", "", lines.slice(i).join("\n")));
             return out;
+          }
+          if (end < 0) { // open when the answer ended: code to the end, without trailing blank lines
+            end = lines.length;
+            while (end > i + 1 && !lines[end - 1].trim()) {
+              end--;
+            }
           }
           const pre = el("pre", "code");
           pre.append(el("code", "", lines.slice(i + 1, end).map((l) => dedent(l, width(f[1]))).join("\n")));
@@ -572,7 +581,7 @@
         // A bulleted list, or a numbered one from 1, may start under a paragraph line.
         if (m && (!para.length || !ordered(m[2]) || parseInt(m[2], 10) === 1)) {
           flush();
-          const [list, next] = items(lines, i, depth);
+          const [list, next] = items(lines, i, depth, ended);
           out.push(list);
           i = next;
           continue;
@@ -587,7 +596,7 @@
     // items reads the list that starts at lines[i] and returns it with the index after it. An
     // item holds the lines indented to its text, a list marker indented past its own, and lines
     // that carry on its paragraph; a blank line ends the list unless an item of it follows.
-    function items(lines, i, depth) {
+    function items(lines, i, depth, ended) {
       const first = ITEM_RE.exec(lines[i]);
       const numbered = ordered(first[2]);
       const base = width(first[1]);
@@ -628,7 +637,7 @@
           break;
         }
         const li = el("li");
-        const parts = blocks(body.join("\n"), depth + 1);
+        const parts = blocks(body.join("\n"), depth + 1, ended);
         if (parts.length && parts[0].tagName === "P") { // the item's first paragraph sits in the item itself
           li.append(...parts.shift().childNodes);
         }
@@ -925,6 +934,9 @@
         }
       }
       const stopped = ctl.signal.aborted;
+      if (answerEl) { // the answer has ended, done, cut short or stopped: a fence still open is code
+        render(answerEl, answer, true);
+      }
       waiting.remove();
       state.busy = null;
       convo.el.removeAttribute("aria-busy");

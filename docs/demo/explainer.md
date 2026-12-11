@@ -45,7 +45,7 @@ Each call is one row: time, box, model, the key's first six characters after `ct
 
 ## The cards and the dashboard
 
-communitytokens.org/dashboard shows a card for each box, with its status, the location its producer declared, the hardware, engine, model and served context the agent detected, and the calls and tokens the ledger counted. Around the cards sit the community totals, a network map, a live console of calls and the ledger's last 50 calls.
+communitytokens.org/dashboard shows a card for each box, with its status, the location its producer declared, the hardware, engine and model the agent detected, the context the agent serves the model with, and the calls and tokens the ledger counted. Around the cards sit the community totals, a network map, a live console of calls and the ledger's last 50 calls.
 
 ## What runs where
 

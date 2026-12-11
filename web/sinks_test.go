@@ -11,6 +11,17 @@ import (
 
 // htmlSinks are the ways a script can turn a string into markup or code. The pages build every
 // node with createElement and put text in with textContent, so none of them appears in web/.
+//
+// The check reads .js files line by line, by name. It misses a sink reached by a name built at
+// run time (el["inner" + "HTML"]), an event handler set as an attribute (setAttribute("onclick",
+// ...)), setTimeout or setInterval given a string, a sink written across two lines, script in an
+// .html file, and an href or src set from an answer's text. What covers those: the
+// Content-Security-Policy with script-src 'self' and no 'unsafe-inline' or 'unsafe-eval' on both
+// pages (boxPageCSP, internal/gateway/messenger.go:23, and Gateway.csp, internal/gateway/api.go:219),
+// which blocks inline handlers, string timers and eval; the browser test's allowlist of the
+// answer's elements and attributes (test/browser/markdown_test.go), which an a or img from an
+// answer fails; TestChatKeepsToCSP's checks of messenger.html and messenger.js; and ourScripts
+// below, which keeps a script from joining web/ unread.
 var htmlSinks = regexp.MustCompile(`\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bDOMParser\b|` +
 	`\bdocument\s*\.\s*write(ln)?\b|\bcreateContextualFragment\b|\bsetHTMLUnsafe\b|\bparseHTMLUnsafe\b|\bsrcdoc\b|` +
 	`\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b|\bimport\s*\(`)

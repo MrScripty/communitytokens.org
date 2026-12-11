@@ -129,7 +129,9 @@ func markdownWalk(t *testing.T, vp chatViewport) {
 	p.snap("transcript", "#transcript")
 
 	// 2. Markup and a script address in an answer stay text: no element outside the subset, no
-	// attribute but class, and the characters as the model sent them.
+	// attribute but class, and the characters as the model sent them. The one exception is start
+	// on a numbered list that begins past 1: the renderer sets it as a number, from parseInt of at
+	// most 9 digits, so no text from the answer can reach it.
 	const inject = "Try some markup."
 	eng.answer(inject, false,
 		`<img src=x onerror="window.__xss=1"> <script>window.__xss=2</script> [x](javascript:window.__xss=3) `+
@@ -181,6 +183,23 @@ func markdownWalk(t *testing.T, vp chatViewport) {
 	if m := p.metas(); len(m) != 3 || !regexp.MustCompile(`^21 prompt and 4 completion tokens`).MatchString(m[2]) {
 		t.Errorf("token lines %q", m)
 	}
+
+	// 4. A fence still open when the answer ends, cut off at the token limit or by Stop: the open
+	// part shows as code from then on, since no closing fence can come.
+	const cut = "Cut it off."
+	eng.answer(cut, false, "Here is the code:\n\n```python\nprint(1)\n", "print(2)")
+	p.send(cut, false)
+	p.waitAnswered(4, 15*time.Second)
+	p.tree("a fence open at the end", `p["Here is the code:"],pre.code[code["print(1)\nprint(2)"]]`, 5*time.Second)
+	const stop = "Stop it."
+	eng.answer(stop, true, "Start:\n\n```sh\necho one", "\necho two")
+	p.send(stop, false)
+	p.tree("a fence open while it streams", `p["Start:"],p[`+js("```sh\necho one")+`]`, 10*time.Second)
+	p.click("#stop")
+	p.wait("Stopped.", jsMetas+`.includes("Stopped.")`, 5*time.Second)
+	p.tree("a fence open at Stop", `p["Start:"],pre.code[code["echo one"]]`, 5*time.Second)
+	p.snap("open-fences", "")
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, pr := range p.problems {
