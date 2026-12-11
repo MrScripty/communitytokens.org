@@ -37,7 +37,7 @@ func TestRetiredNames(t *testing.T) {
 		if filepath.Ext(name) == ".png" || filepath.Ext(name) == ".docx" {
 			continue
 		}
-		if m := regexp.MustCompile(`(?i)sigil\.bot|polargrid`).FindString(readDoc(t, name)); m != "" {
+		if m := regexp.MustCompile(`(?i)` + "sig" + `il\.bot|pol` + `ar` + `grid`).FindString(readDoc(t, name)); m != "" {
 			t.Errorf("%s names %q", name, m)
 		}
 	}

@@ -1,6 +1,6 @@
 // Builds docs/demo/explainer.docx, the one-page explainer, from docs/demo/explainer.md in the
 // Foundation's one-pager style (the December 2026 one-pagers: Georgia and Arial standing in for the
-// site's Instrument Serif and Instrument Sans, ink, muted and sigil-red tokens, US Letter).
+// site's Instrument Serif and Instrument Sans, ink, muted and red tokens, US Letter).
 //
 // The Mermaid chart in the markdown becomes docs/demo/explainer-diagram.png, drawn by
 // docs/demo/diagram.py at print size. The markdown is read as written: "# " is the title, the first

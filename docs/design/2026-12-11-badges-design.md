@@ -31,7 +31,7 @@ Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-199
 ## Constraints
 
 - House prose rules on every visible word, Canadian spelling.
-- Sigil.bot is never named, and its mark is not drawn. The mock-ups' green invader is Taito's character: our critter takes its place. No Microsoft marks (ruling T7c).
+- No outside company is named, and no outside mark is drawn. The mock-ups' green invader is Taito's character: our critter takes its place. No Microsoft marks (ruling T7c).
 - CSP `script-src 'self'`; createElement and textContent only; web/sinks_test.go and `ourScripts` stay in force.
 - Fonts are the self-hosted OFL fonts the site already ships (Pixelify Sans, VT323).
 - Icon art is generated with gpt-image-2 the way the site's existing art was: the key is read in-process from the Economy of Wisdom repo's .env and never printed; art is drawn on white and the white cut with the border flood fill (alpha2).
@@ -85,7 +85,7 @@ Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-199
 ## Answers to the builder check
 
 - **What ships for Wednesday.** The seven badges, the icons they use, the awards, the badge row on dashboard cards, and /badges with the seven badges and the icons made so far. The rest of the icon library follows the demo if it does not fit before the Tuesday 15 December 18:00 freeze. Every part that ships passes the gates.
-- **The look.** Ryan's two mock-ups are kept beside the site's art sources in the demo plan's workspace (`art/mockups/`), outside the repo, because one draws the Sigil.bot mark. The badge frames take their colours from the mock-up frames; the new theme colours join the palette in web/style.css.
+- **The look.** Ryan's two mock-ups are kept beside the site's art sources in the demo plan's workspace (`art/mockups/`), outside the repo, because one draws an outside mark. The badge frames take their colours from the mock-up frames; the new theme colours join the palette in web/style.css.
 - **Cards.** Badges show on the dashboard's cards. The landing page has no producer cards and gains none.
 - **Calls that count.** Rule badges count calls answered with keys other than the box's own owner key, and leave test rows out, so a producer cannot earn a badge by calling its own box.
 - **GPU Contributor.** The card reports a GPU the engine uses. Apple Silicon's GPU runs the model in Ollama, so every Mac producer earns it.

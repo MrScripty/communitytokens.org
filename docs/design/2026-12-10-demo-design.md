@@ -30,7 +30,7 @@ A community token is "a piece of compute that is dedicated towards the community
 6. **Cards show what each machine is and offers, and whether it is online or offline.**
 7. **The code lives in the private repo past5/communitytokens.org.**
 8. **AWS account 319027079032, region ca-central-1** (profile `communitytokens`, IAM user `sgcli`). The account holds the communitytokens.org hosted zone (Route 53, registered 2026-12-11 UTC).
-9. **Sigil.bot can serve as the ledger** later: a signed, timestamped receipt per usage record. Out of the demo.
+9. **A signed receipt service can serve as the ledger** later: a signed, timestamped receipt per usage record. Out of the demo.
 
 ## Goals
 

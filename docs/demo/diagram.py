@@ -19,7 +19,7 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
 
 OUT = Path(__file__).with_name("explainer-diagram.png")
 
-# The Foundation's palette: ink, surface, muted and the sigil red, used for the call's path.
+# The Foundation's palette: ink, surface, muted and the Foundation red, used for the call's path.
 INK = "#1c1814"
 SURFACE = "#efe8dc"
 MUTED = "#6b6158"
