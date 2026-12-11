@@ -604,8 +604,10 @@ func TestActivity(t *testing.T) {
 	if all.NextAfter != evID(all.Events[5]) {
 		t.Fatalf("next_after %d, want the last id %d", all.NextAfter, evID(all.Events[5]))
 	}
-	if evID(all.Events[1]) != evID(all.Events[0])+4 { // test-e2e and bad-box online, then the key
-		t.Fatalf("ids %d then %d: want three hidden events between them", evID(all.Events[0]), evID(all.Events[1]))
+	// Between them: test-e2e and bad-box each earn Genesis Member and GPU Contributor at Confirm and
+	// come online, then the key.
+	if evID(all.Events[1]) != evID(all.Events[0])+8 {
+		t.Fatalf("ids %d then %d: want seven hidden events between them", evID(all.Events[0]), evID(all.Events[1]))
 	}
 	boxFields := []string{"box", "id", "kind", "location", "ts"}
 	callFields := []string{"box", "completion_tokens", "id", "kind", "location", "model", "prompt_tokens", "status", "tokens_per_second", "ts"}
@@ -739,6 +741,9 @@ func TestActivityPrivacy(t *testing.T) {
 		a, _ := e.activity("")
 		return len(a.Events) == 3
 	})
+	// The disconnect has the gateway check the box's badges: the call counts, so Compute Provider's
+	// event, which Activity does not serve, follows the offline event in the journal.
+	waitFor(t, "Compute Provider at the disconnect", func() bool { return slices.Contains(e.held("sevslaptop"), "compute-provider") })
 	for _, q := range []string{"", "?after=0", "?after=0&limit=1", "?after=0&limit=2", "?limit=1", "?limit=200",
 		"?after=" + strconv.FormatInt(online, 10)} {
 		e.activity(q) // each response is checked for key events
@@ -757,6 +762,10 @@ func TestActivityPrivacy(t *testing.T) {
 	for _, ev := range a.Events {
 		kind, _ := ev["kind"].(string)
 		ids[kind] = evID(ev)
+	}
+	end := ids["box_offline"] + 1 // the journal's end: the Compute Provider event
+	if a.NextAfter != end {
+		t.Fatalf("next_after %d, want %d, past the hidden badge event", a.NextAfter, end)
 	}
 	if a, _ = e.activity("?after=0&limit=2"); len(a.Events) != 2 || a.NextAfter != ids["call"] {
 		t.Fatalf("after 0, limit 2: %q next %d, want online and the call, and the cursor on the call", evKinds(a.Events), a.NextAfter)
@@ -778,10 +787,10 @@ func TestActivityPrivacy(t *testing.T) {
 	}
 	fc.Advance(time.Millisecond)
 	a, _ = e.activity("")
-	if got := evKinds(a.Events); !slices.Equal(got, []string{"call sevslaptop"}) || a.NextAfter != ids["box_offline"] {
+	if got := evKinds(a.Events); !slices.Equal(got, []string{"call sevslaptop"}) || a.NextAfter != end {
 		t.Fatalf("after 24 hours and more: %q next %d, want the call and the cursor past the offline event", got, a.NextAfter)
 	}
-	if a, _ = e.activity("?after=" + strconv.FormatInt(ids["call"], 10)); len(a.Events) != 0 || a.NextAfter != ids["box_offline"] {
+	if a, _ = e.activity("?after=" + strconv.FormatInt(ids["call"], 10)); len(a.Events) != 0 || a.NextAfter != end {
 		t.Fatalf("after the call: %q next %d", evKinds(a.Events), a.NextAfter)
 	}
 	if a, _ = e.activity("?limit=1"); len(a.Events) != 1 || a.Events[0]["kind"] != "call" {

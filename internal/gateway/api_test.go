@@ -141,10 +141,11 @@ func (e *gwEnv) serve(r *http.Request) apiResp {
 	return apiResp{rec.Code, rec.Body.Bytes(), rec.Header()}
 }
 
-// admin runs one admin command against the env's store, as the CLI does over SSH.
+// admin runs one admin command against the env's store, as the CLI does over SSH, on the hub's
+// clock.
 func (e *gwEnv) admin(args ...string) (string, error) {
 	var out bytes.Buffer
-	err := Admin(e.t.Context(), e.st, args, &out)
+	err := runAdmin(e.t.Context(), e.st, args, &out, e.hub.now)
 	return out.String(), err
 }
 

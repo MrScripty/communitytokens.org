@@ -81,9 +81,11 @@ type statsCache struct {
 	computed int // computations so far, for tests
 }
 
-// NewGateway returns the gateway for h and p, sharing their store, clock and domain.
+// NewGateway returns the gateway for h and p, sharing their store, clock and domain. The hub and
+// the proxy check rule badges through it from then on.
 func NewGateway(h *Hub, p *Proxy) *Gateway {
 	g := &Gateway{hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux()}
+	h.checkBadges = g.checkBadges
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
 	m.HandleFunc("POST /api/enroll/redeem", g.enrollRedeem)

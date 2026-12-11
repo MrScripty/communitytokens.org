@@ -105,9 +105,21 @@ Chosen for the composer (plan Task 2, 11 December 2026):
 - **Themes.** As in the mock-ups: Compute Provider and GPU Contributor teal, Genesis Member black, Network Node and Community Builder purple, Public AI Supporter cobalt, EoW Founder a black face in a gold frame. The composer leaves out the mock-up's gold laurels on EoW Founder and Genesis Member.
 - **Caching.** Badge images are served with `Cache-Control: public, max-age=604800`, a week. Their addresses carry no version, so a corrected badge reaches every embedding page within the week.
 
+Chosen for the awards (plan Task 3, 11 December 2026):
+
+- **Where the rules run.** `Gateway.checkBadges` decides every rule badge for one box and skips a badge the box has a row for, revoked rows included. The proxy calls it after a served call outside the tests, the hub after it saves a card and after a connection closes, enrollment after Confirm, and the sweep for every box: once in the background when `serve` starts, then every 10 minutes on the hub's clock. `Hub.Close` stops the sweep and waits for a pass under way.
+- **Calls.** A call counts toward Compute Provider and Public AI Supporter when its row is 2xx, not a test row, made with a key other than the box's owner key, and made since the box was created, so a box that takes a released name starts at none. Calls are ordered by when they finished (start plus duration, the call's own time in the journal), and each badge dates from the moment its first or 100th counted call finished.
+- **Genesis Member.** Enrolled means the box's row was created (the first Confirm; a re-enrollment keeps it). It counts when that time is before the start of the day after 16 December 2026 in the embedded Vancouver zone.
+- **GPU Contributor.** The card reports a GPU when it names one or counts its cores. The award dates from the Confirm of the first enrollment since the box was created whose card reported a GPU. Confirm sets a confirmed enrollment's expiry to its own time plus the 10-minute token window, so that time is the expiry less 10 minutes. Without such an enrollment the award dates from the moment the card that reports the GPU arrived.
+- **Network Node.** Connection durations are summed as the card's hours online sums them: two connections that overlap while an agent reconnects both count. The award dates from the moment the sum reached 24 hours.
+- **Revoke and release.** A revoke sets the row's revoked time and deletes the award's `badge_awarded` event, so Recent Activity never reports a badge the box no longer holds. An admin `award` of a revoked admin badge restores it with a new time and a new event. `release-name` deletes the box's award rows, revoked ones included, and their events.
+- **The journal.** The events table's CHECK gains `badge_awarded`. SQLite changes a CHECK only by making the table again, so the first start rebuilds it with every row and id and keeps the highest id ever given. Award times are stored in milliseconds, as event times are. Activity leaves `badge_awarded` events out; the activity line, its age window and the badge id it needs belong to plan Task 4.
+- **Admin.** `badges NAME` lists every row in award order, as `id (rule|admin) awarded <UTC time>`, then `, revoked <UTC time>` and `: <note>` where they apply.
+
 ## Calls made for Sev to check
 
 - The seven badges, the 100-call and 24-hour thresholds, and the Genesis deadline at the end of demo night.
 - Rule badges stay earned once earned; admins grant only admin badges.
+- A revoke takes the award's event out of the journal, so Recent Activity drops the line.
 - Wallet, coin and chain icons and the personal name badges wait for #1, #6 and #27.
 - GPU Contributor's layout. "Contributor" is 63 pixels wide in the label font, and the column beside the 24-pixel icon holds 57. The composer sets that line across the badge under the graphics card and lifts the card to the top of the face; the other six badges set both lines beside the icon. A label whose lines fit the column would match the rest.
