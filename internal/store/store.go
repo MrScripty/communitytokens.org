@@ -821,7 +821,7 @@ type Totals struct {
 // BoxTotals returns each box's totals since the box was created, so a released name's history
 // does not show on the card of the box that takes the name next.
 func (s *Store) BoxTotals(ctx context.Context) (map[string]Totals, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT u.box, COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
+	rows, err := s.db.QueryContext(ctx, `SELECT u.box, COUNT(*), `+tokenSums+`
 FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at GROUP BY u.box`)
 	if err != nil {
 		return nil, err
@@ -850,13 +850,20 @@ func (s *Store) LedgerTotalsSince(ctx context.Context, since time.Time, includeT
 	return s.totals(ctx, sqlTotalsSince, since.Unix(), includeTest)
 }
 
+// tokenSums sums a group's prompt and completion tokens (table alias u) as whole numbers. TOTAL
+// adds in floating point and never fails, where SUM over integers fails the whole query once a
+// sum passes the integer limit; CAST holds the result at that limit. The gateway stores no count
+// above 10,000,000, so a sum is exact until a box has served about 900 million calls.
+const tokenSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.completion_tokens) AS INTEGER)`
+
 const (
-	sqlTotals = `SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
-FROM usage WHERE status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`
+	sqlTotals = `SELECT u.box, COUNT(*), ` + tokenSums + `
+FROM usage u WHERE u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box ORDER BY COUNT(*) DESC, u.box`
 	// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
 	// GROUP BY a sort, rather than searching usage_ts for today's rows.
-	sqlTotalsSince = `SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
-FROM usage INDEXED BY usage_ts WHERE ts>=? AND status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`
+	sqlTotalsSince = `SELECT u.box, COUNT(*), ` + tokenSums + `
+FROM usage u INDEXED BY usage_ts WHERE u.ts>=? AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box
+ORDER BY COUNT(*) DESC, u.box`
 )
 
 func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals, error) {
@@ -924,7 +931,7 @@ func (s *Store) BoxConnStats(ctx context.Context, name string, now time.Time) (C
 }
 
 const (
-	sqlBoxTotal = `SELECT COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
+	sqlBoxTotal = `SELECT COUNT(*), ` + tokenSums + `
 FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at`
 	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?) - connected_at),0), MAX(disconnected_at)
 FROM connections WHERE box=?`

@@ -433,7 +433,13 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 	}
 }
 
-// tokens returns the engine's reported counts, nil when it reported none.
+// maxReportedTokens is the largest token count the ledger takes from an engine's usage report.
+// A call is capped at MaxTokens of answer and MaxBody of prompt, so a count past this is no
+// engine's: a modified agent or another server on the engine port sent it.
+const maxReportedTokens = 10_000_000
+
+// tokens returns the engine's reported counts, nil when it reported none or a count outside 0 to
+// maxReportedTokens.
 func (m *meter) tokens() (prompt, completion *int) {
 	if !m.sse && m.body != nil {
 		var v struct {
@@ -446,7 +452,15 @@ func (m *meter) tokens() (prompt, completion *int) {
 	if m.usage == nil {
 		return nil, nil
 	}
-	return m.usage.PromptTokens, m.usage.CompletionTokens
+	return plausibleCount(m.usage.PromptTokens), plausibleCount(m.usage.CompletionTokens)
+}
+
+// plausibleCount is n when it is from 0 to maxReportedTokens, otherwise nil.
+func plausibleCount(n *int) *int {
+	if n == nil || *n < 0 || *n > maxReportedTokens {
+		return nil
+	}
+	return n
 }
 
 func newID() string {

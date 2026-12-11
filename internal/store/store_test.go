@@ -270,3 +270,32 @@ func TestSettings(t *testing.T) {
 		}
 	}
 }
+
+// TestTotalsSurviveHugeCounts: a row already in the ledger with a count near the integer limit
+// (written before the gateway checked counts) leaves every totals query answering: an integer SUM
+// over it and one more row would overflow and fail the query.
+func TestTotalsSurviveHugeCounts(t *testing.T) {
+	s, _ := openTest(t)
+	now := time.Unix(1_800_000_000, 0).UTC()
+	must(t, s.InsertBox(t.Context(), Box{Name: "poisoned", CreatedAt: now}))
+	huge, one := int(^uint(0)>>1), 1
+	for i, u := range []Usage{
+		{TS: now, Status: 200, PromptTokens: &huge, CompletionTokens: &one},
+		{TS: now, Status: 200, PromptTokens: &one, CompletionTokens: &huge},
+	} {
+		u.ID, u.Box, u.KeyID = "u"+string(rune('a'+i)), "poisoned", "k"
+		must(t, s.InsertUsage(t.Context(), u))
+	}
+	if _, err := s.LedgerTotals(t.Context(), false); err != nil {
+		t.Errorf("LedgerTotals: %v", err)
+	}
+	if _, err := s.LedgerTotalsSince(t.Context(), now.Add(-time.Hour), false); err != nil {
+		t.Errorf("LedgerTotalsSince: %v", err)
+	}
+	if _, err := s.BoxTotals(t.Context()); err != nil {
+		t.Errorf("BoxTotals: %v", err)
+	}
+	if tot, err := s.BoxTotal(t.Context(), "poisoned"); err != nil || tot.Requests != 2 {
+		t.Errorf("BoxTotal: %+v %v", tot, err)
+	}
+}

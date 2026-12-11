@@ -91,7 +91,7 @@ The laptop opens no port and its home address appears in no DNS record. DNS for 
 
 ### The ledger
 
-One row per call: time, box, model, the consumer key's short label, prompt and completion tokens, time to first token, duration and status. Token counts come from the engine's own usage report; the gateway asks for it on streamed calls (`stream_options.include_usage`). When an engine reports no usage, the row records none: the ledger never estimates. Prompts and answers are never stored. The ledger page is public and shows totals per box.
+One row per call: time, box, model, the consumer key's short label, prompt and completion tokens, time to first token, duration and status. Token counts come from the engine's own usage report; the gateway asks for it on streamed calls (`stream_options.include_usage`). When an engine reports no usage, the row records none: the ledger never estimates. A count below 0 or above 10,000,000 is recorded as none too, since no engine serving a capped call reports one. Prompts and answers are never stored. The ledger page is public and shows totals per box.
 
 ### Cards
 
