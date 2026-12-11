@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Self-test for check.sh. Each case plants one defect in a throwaway copy of
 # the work tree and asserts that the stage it targets fails on it; the clean
-# copy passes every stage tested here. It also feeds each fixture under
-# testdata/secrets/ to gitleaks to prove each project rule fires.
+# copy passes every stage tested here.
 #
-# Usage: scripts/test/test_check.sh
+# Usage: scripts/test/test_check.sh [case...]
+# With arguments it runs only the named cases (function names without case_).
 # The copy reuses the installed tools (TOOLS_DIR) and the Go caches, so a warm
 # run takes about two minutes. Commits inside the copy bypass the copy's own
 # hooks on purpose: they plant secrets in a scratch history.
@@ -39,10 +39,16 @@ ok() {
   echo "ok ${case_name}"
 }
 
-# run_check <stage...>: runs the copy's check.sh, output to ${out}, status to ${rc}.
+# run_check <stage...>: runs the copy's check.sh as on the laptop, output to
+# ${out}, status to ${rc}. run_check_ci runs it as CI does (CI=true).
 run_check() {
   rc=0
-  (cd "${repo}" && ./check.sh "$@") >"${out}" 2>&1 || rc=$?
+  (cd "${repo}" && env -u CI -u GITHUB_ACTIONS ./check.sh "$@") >"${out}" 2>&1 || rc=$?
+}
+
+run_check_ci() {
+  rc=0
+  (cd "${repo}" && env -u GITHUB_ACTIONS CI=true ./check.sh "$@") >"${out}" 2>&1 || rc=$?
 }
 
 must_pass() { [[ "${rc}" -eq 0 ]] || fail_case "expected exit 0, got ${rc}"; }
@@ -209,6 +215,22 @@ case_lint_new_go_finding() {
   ok
 }
 
+case_lint_stale_baseline() {
+  case_name=lint_stale_baseline
+  reset_copy
+  # A fix that leaves its baseline count in place would let the next finding
+  # with the same key through, so a count above the findings fails.
+  sed 's/^1 staticcheck /2 staticcheck /' "${repo}/docs/lint-baseline.md" >"${work}/baseline"
+  awk '{ print } /^<!-- lint-baseline:begin -->$/ { print "1 errcheck internal/proto/frame.go: planted stale key" }' \
+    "${work}/baseline" >"${repo}/docs/lint-baseline.md"
+  run_check lint
+  must_fail
+  must_show "stale baseline"
+  must_show "1 staticcheck internal/gateway/proxy.go"
+  must_show "0 errcheck internal/proto/frame.go: planted stale key"
+  ok
+}
+
 case_lint_nolint_without_reason() {
   case_name=lint_nolint_without_reason
   reset_copy
@@ -365,31 +387,36 @@ case_test_coverage_floor() {
 
 # --- secrets --------------------------------------------------------------
 
-case_secrets_rules_fire_on_fixtures() {
-  case_name=secrets_rules_fire_on_fixtures
-  local gitleaks pair fixture rule scan
-  gitleaks=$("${root}/scripts/tools.sh" path gitleaks)
-  scan="${work}/scan"
-  for pair in \
-    ct-consumer-key.txt:ct-consumer-key \
-    ct-box-token.txt:ct-box-token \
-    ct-box-token-long.txt:ct-box-token \
-    ct-enrollment-secret.txt:ct-enrollment-secret \
-    ct-invite.txt:ct-invite \
-    aws-access-key.txt:aws-access-token; do
-    fixture=${pair%%:*}
-    rule=${pair#*:}
-    rm -rf "${scan}"
-    mkdir -p "${scan}"
-    # Outside testdata/secrets/ the path allowlist no longer applies.
-    cp "${root}/testdata/secrets/${fixture}" "${scan}/${fixture}"
-    rc=0
-    "${gitleaks}" dir --config "${root}/.gitleaks.toml" --no-banner --no-color --exit-code 1 \
-      --report-format json --report-path "${work}/report.json" "${scan}" >"${out}" 2>&1 || rc=$?
-    [[ "${rc}" -eq 1 ]] || fail_case "${fixture}: gitleaks exit ${rc}, want 1"
-    grep -q -E "\"RuleID\": *\"${rule}\"" "${work}/report.json" ||
-      { cp "${work}/report.json" "${out}"; fail_case "${fixture}: rule ${rule} did not fire"; }
-  done
+# The secrets stage feeds each fixture to its rule; these cases break that proof.
+case_secrets_fixture_rule_stops_firing() {
+  case_name=secrets_fixture_rule_stops_firing
+  reset_copy
+  # A box-token rule of exactly 32 characters misses the 52-character token.
+  sed 's/ctt_\[A-Z2-7\]{32,}/ctt_[A-Z2-7]{32}/' "${repo}/.gitleaks.toml" >"${work}/gitleaks.toml"
+  cp "${work}/gitleaks.toml" "${repo}/.gitleaks.toml"
+  run_check secrets
+  must_fail
+  must_show "ct-box-token-long.txt"
+  ok
+}
+
+case_secrets_fixture_missing() {
+  case_name=secrets_fixture_missing
+  reset_copy
+  rm "${repo}/testdata/secrets/ct-box-token-long.txt"
+  run_check secrets
+  must_fail
+  must_show "ct-box-token-long.txt"
+  ok
+}
+
+case_secrets_fixture_unlisted() {
+  case_name=secrets_fixture_unlisted
+  reset_copy
+  cp "${repo}/testdata/secrets/ct-invite.txt" "${repo}/testdata/secrets/unlisted.txt"
+  run_check secrets
+  must_fail
+  must_show "unlisted.txt"
   ok
 }
 
@@ -426,9 +453,9 @@ case_secrets_allowlist_only_at_root() {
 case_secrets_token_in_commit_range() {
   case_name=secrets_token_in_commit_range
   reset_copy
-  # A fixture committed under testdata/secrets/ stays allowlisted in history.
-  cp "${repo}/testdata/secrets/ct-invite.txt" "${repo}/testdata/secrets/planted-extra.txt"
-  g add testdata/secrets/planted-extra.txt
+  # A fixture edit committed under testdata/secrets/ stays allowlisted in history.
+  tail -n 1 "${repo}/testdata/secrets/ct-consumer-key.txt" >>"${repo}/testdata/secrets/ct-invite.txt"
+  g add testdata/secrets/ct-invite.txt
   g commit -q -m "test: planted fixture"
   run_check secrets
   must_pass
@@ -438,6 +465,35 @@ case_secrets_token_in_commit_range() {
   g commit -q -m "docs: planted key"
   g rm -q docs/planted-key.txt
   g commit -q -m "docs: remove planted key"
+  run_check secrets
+  must_fail
+  must_show "ct-consumer-key"
+  ok
+}
+
+case_secrets_ci_full_history() {
+  case_name=secrets_ci_full_history
+  reset_copy
+  cp "${repo}/testdata/secrets/ct-consumer-key.txt" "${repo}/docs/planted-key.txt"
+  g add docs/planted-key.txt
+  g commit -q -m "docs: planted key"
+  g rm -q docs/planted-key.txt
+  g commit -q -m "docs: remove planted key"
+  # A push straight to main: CI fetches origin/main at the pushed commit.
+  g update-ref refs/remotes/origin/main HEAD
+  run_check_ci secrets
+  must_fail
+  must_show "ct-consumer-key"
+  ok
+}
+
+case_secrets_staged_token() {
+  case_name=secrets_staged_token
+  reset_copy
+  cp "${repo}/testdata/secrets/ct-consumer-key.txt" "${repo}/docs/planted-key.txt"
+  g add docs/planted-key.txt
+  # The index holds the token; the work tree no longer does.
+  printf 'nothing to see\n' >"${repo}/docs/planted-key.txt"
   run_check secrets
   must_fail
   must_show "ct-consumer-key"
@@ -500,6 +556,12 @@ case_commit_msg() {
   reset_copy
   msg_case pass "" "build: check.sh, test.sh, lint and secret configs"
   msg_case pass "" "$(printf 'fix(gateway): close the socket on shutdown\n\nThe body explains why.\n# Please enter the commit message for your changes.\n# Co-Authored-By: lines in comments are stripped by git.')"
+  # Git's own merge and revert subjects pass, whatever their length.
+  msg_case pass "" "Merge branch 'build/demo' into build/gates"
+  msg_case pass "" "Revert \"build: check.sh, test.sh, lint and secret configs\""
+  msg_case pass "" "Revert \"$(printf 'feat: %066d' 0)\""
+  msg_case fail "subject" "Revert the ledger"
+  msg_case fail "Co-Authored-By" "$(printf 'Merge branch '\''x'\''\n\nCo-Authored-By: Someone <someone@example.invalid>')"
   msg_case fail "Co-Authored-By" "$(printf 'feat: add the ledger\n\nCo-Authored-By: Someone <someone@example.invalid>')"
   msg_case fail "generated" "$(printf 'feat: add the ledger\n\nGenerated with a tool')"
   msg_case fail "subject" "update the ledger"
@@ -512,7 +574,13 @@ case_commit_msg() {
 }
 
 main() {
+  local c
   make_copy
+  if [[ $# -gt 0 ]]; then
+    for c in "$@"; do "case_${c}"; done
+    echo "test_check.sh: ${passed} cases passed"
+    return 0
+  fi
   case_runner_reports_each_stage
   case_unknown_stage_exits_2
   case_fmt_clean
@@ -525,6 +593,7 @@ main() {
   case_hygiene_hooks_path_unset
   case_lint_clean
   case_lint_new_go_finding
+  case_lint_stale_baseline
   case_lint_nolint_without_reason
   case_lint_shellcheck_finding
   case_lint_unpinned_action
@@ -535,11 +604,15 @@ main() {
   case_test_clean_and_sandboxed
   case_test_failing_test
   case_test_coverage_floor
-  case_secrets_rules_fire_on_fixtures
   case_secrets_clean
+  case_secrets_fixture_rule_stops_firing
+  case_secrets_fixture_missing
+  case_secrets_fixture_unlisted
   case_secrets_token_in_work_tree
   case_secrets_allowlist_only_at_root
   case_secrets_token_in_commit_range
+  case_secrets_ci_full_history
+  case_secrets_staged_token
   case_vulns_clean
   case_precommit_clean
   case_precommit_staged_token

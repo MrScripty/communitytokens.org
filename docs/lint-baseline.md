@@ -2,11 +2,11 @@
 
 Findings that existed when the lint gate landed on 2026-12-10 (build/gates at 73710a9, golangci-lint 2.15.0 with the pre-demo set in `.golangci.yml`, shellcheck 0.11.0 with `--enable=all --severity=style`). Task G7 fixes them and removes this file and the comparison.
 
-`./check.sh lint` fails on any finding that is not listed in the block at the end. It keys each finding by linter, file and message, leaving out line and column because those move with every edit above them, and fails when a key occurs more often than the block lists it. New code is held to the full pre-demo set today.
+`./check.sh lint` keys each finding by linter, file and message, leaving out line and column because those move with every edit above them. Each key must occur exactly as often as the block at the end lists it. A key found more often is a new finding, and the stage prints it with its line. A key found less often is a fix, and the stage prints the count its line must drop to: a count left above the findings would let the next finding with that key through. New code is held to the full pre-demo set today.
 
-The list only shrinks: when a fix removes a finding, delete its line or lower its count. Adding a line to let new code through is a gate change.
+The list only shrinks: a change that fixes a finding lowers its count, or deletes its line at zero, in the same change. Adding a line to let new code through is a gate change.
 
-Its hole: a fix and a new finding with the same linter, file and message in one change cancel out. That needs the same mistake in the same file, and G7 closes it.
+Its hole: a fix and a new finding with the same linter, file and message in one change cancel out. That needs the same mistake in the same file within one change, and G7 closes it.
 
 ## Counts per linter
 

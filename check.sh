@@ -19,22 +19,27 @@
 #   hygiene      go.mod tidy and verified in both modules; core.hooksPath is
 #                .githooks (off CI); every //nolint and shellcheck directive
 #                gives a reason
-#   lint         golangci-lint (.golangci.yml) for GOOS=darwin and GOOS=linux,
-#                failing on findings outside docs/lint-baseline.md; shellcheck
-#                on every shell script; actionlint and action pins on workflows
+#   lint         golangci-lint (.golangci.yml) for GOOS=darwin and GOOS=linux
+#                and shellcheck on every shell script, whose findings must match
+#                docs/lint-baseline.md exactly; actionlint and action pins on
+#                workflows
 #   types        CGO_ENABLED=0 go build and go vet for four targets
 #   test         go test -race -shuffle=on with coverage; on macOS inside
 #                sandbox-exec, which refuses Ollama (11434), LM Studio (1234)
 #                and every non-loopback address; total coverage at or above
 #                scripts/coverage-floor
-#   secrets      gitleaks (.gitleaks.toml) on commits since origin/main, or
-#                since $BASE, and on the work tree
+#   secrets      each fixture in testdata/secrets/ fires its rule; gitleaks
+#                (.gitleaks.toml) on the whole history when CI=true, otherwise
+#                on commits since origin/main; on staged changes; on the work
+#                tree
 #   vulns        govulncheck in source mode
 # other stages:
 #   budget       runs default twice; fails when the second run exceeds 60 s
 #   precommit    gitleaks on staged changes; gofmt on staged Go files
-#   commit-msg   subject format and length, no attribution lines, gitleaks
+#   commit-msg   subject format and length (git's own "Merge " and 'Revert "'
+#                subjects pass), no attribution lines, gitleaks
 #   setup        sets core.hooksPath to .githooks and installs every tool
+#   selftest     every scripts/test/*.sh, which test check.sh and tools.sh
 #   integration  go test ./test/integration/ (sandboxed on macOS)
 #   engine       the integration tests against the laptop's Ollama 0.40.21 or
 #                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose
@@ -46,7 +51,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "${root}"
 
 DEFAULT_STAGES=(fmt hygiene lint types test secrets vulns)
-OTHER_STAGES=(budget precommit commit-msg setup integration engine fuzz soak)
+OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
 BUDGET_SECONDS=60
@@ -61,6 +66,11 @@ GOLANGCI_RUN_FLAGS=(--config .golangci.yml --max-issues-per-linter=0 --max-same-
   --tests=true --issues-exit-code=1 --allow-parallel-runners)
 GITLEAKS_FLAGS=(--config "${root}/.gitleaks.toml" --no-banner --no-color --redact --verbose
   --exit-code 1 --ignore-gitleaks-allow --log-level warn)
+# Every file in testdata/secrets/ and the rule it must fire, outside the
+# path allowlist that hides it from the scans.
+SECRET_FIXTURES=(ct-consumer-key.txt:ct-consumer-key ct-box-token.txt:ct-box-token
+  ct-box-token-long.txt:ct-box-token ct-enrollment-secret.txt:ct-enrollment-secret
+  ct-invite.txt:ct-invite aws-access-key.txt:aws-access-token)
 # A golangci-lint text finding: path:line[:col]: message (linter)
 GO_FINDING_RE='^[^:]+:[0-9]+(:[0-9]+)?: .* \([A-Za-z0-9_-]+\)$'
 # A shellcheck gcc finding: path:line:col: severity: message [SCnnnn]
@@ -303,11 +313,12 @@ lint_shell() {
 # lint_compare: golangci-lint and shellcheck findings against the baseline in
 # docs/lint-baseline.md. A finding's key leaves out line and column, which move
 # with edits: "<linter> <path>: <message>" for Go, "shellcheck <path>:
-# <severity>: <message> [SCnnnn]" for shell. The stage fails when a key occurs
-# more often than the baseline lists it. Task G7 empties the baseline and
-# removes this comparison.
+# <severity>: <message> [SCnnnn]" for shell. Each key must occur exactly as
+# often as the baseline lists it: more is a new finding; fewer is a fix whose
+# headroom would let the next such finding through, so the baseline must drop.
+# Task G7 empties the baseline and removes this comparison.
 lint_compare() {
-  local baseline=docs/lint-baseline.md total gone
+  local baseline=docs/lint-baseline.md total
   sed -E \
     -e 's/^([^:]+):[0-9]+:[0-9]+: ((note|style|info|warning|error): .* \[SC[0-9]+\])$/shellcheck \1: \2/' \
     -e 's/^([^:]+):[0-9]+(:[0-9]+)?: (.*) \(([A-Za-z0-9_-]+)\)$/\4 \1: \3/' \
@@ -328,17 +339,24 @@ lint_compare() {
     ($2 in over) { print $1 }
   ' "${tmp}/base" "${tmp}/now" "${tmp}/pairs" >"${tmp}/new"
 
-  total=$(wc -l <"${tmp}/raw" | tr -d ' ')
-  gone=$(awk '
+  # Keys found less often than listed, with the count their line must drop to.
+  awk '
     FILENAME == ARGV[1] { k = $0; sub(/^[0-9]+ /, "", k); base[k] = $1 + 0; next }
     { k = $0; sub(/^[0-9]+ /, "", k); now[k] = $1 + 0 }
-    END { n = 0; for (k in base) if (base[k] > now[k] + 0) n += base[k] - now[k]; print n }
-  ' "${tmp}/base" "${tmp}/now")
+    END { for (k in base) if (now[k] + 0 < base[k]) printf "%d %s\n", now[k] + 0, k }
+  ' "${tmp}/base" "${tmp}/now" | sort >"${tmp}/stale"
+
+  total=$(wc -l <"${tmp}/raw" | tr -d ' ')
   if [[ -s "${tmp}/new" ]]; then
     problem "findings not in ${baseline} (fix them; the baseline only shrinks):"
     indent_file "${tmp}/new"
-  else
-    echo "check.sh lint: ${total} golangci-lint and shellcheck findings, all in ${baseline} (${gone} fixed since)"
+  fi
+  if [[ -s "${tmp}/stale" ]]; then
+    problem "stale baseline: these findings are fixed; lower each line in ${baseline} to the count shown (delete it at 0):"
+    indent_file "${tmp}/stale"
+  fi
+  if [[ ! -s "${tmp}/new" && ! -s "${tmp}/stale" ]]; then
+    echo "check.sh lint: ${total} golangci-lint and shellcheck findings, matching ${baseline}"
   fi
 }
 
@@ -415,19 +433,25 @@ stage_test() {
 }
 
 stage_secrets() {
-  local gk base="${BASE:-}" scope="the full history" out
+  local gk base scope="the full history" out
   gk=$(tool gitleaks)
-  if [[ -z "${base}" ]] && git rev-parse -q --verify origin/main >/dev/null; then
-    base=$(git merge-base origin/main HEAD)
-  fi
-  # Without origin/main or BASE the scan covers every commit.
+  secret_fixtures "${gk}"
+
+  # CI scans the whole history on every run: on a push straight to main,
+  # origin/main is the pushed commit and a range from it would hold nothing.
+  # The laptop scans the commits since origin/main, or every commit without it.
   set --
-  if [[ -n "${base}" ]]; then
+  if [[ "${CI:-}" != true ]] && git rev-parse -q --verify origin/main >/dev/null; then
+    base=$(git merge-base origin/main HEAD)
     set -- --log-opts="${base}..HEAD"
     scope="commits since ${base:0:12}"
   fi
   if ! out=$("${gk}" git "${GITLEAKS_FLAGS[@]}" "$@" . 2>&1); then
     problem "gitleaks found secrets in ${scope}:"
+    indent "${out}"
+  fi
+  if ! out=$("${gk}" git "${GITLEAKS_FLAGS[@]}" --pre-commit --staged . 2>&1); then
+    problem "gitleaks found secrets in staged changes:"
     indent "${out}"
   fi
 
@@ -440,6 +464,39 @@ stage_secrets() {
     problem "gitleaks found secrets in the work tree:"
     indent "${out}"
   fi
+}
+
+# secret_fixtures <gitleaks>: every fixture in testdata/secrets/ is listed in
+# SECRET_FIXTURES, every listed fixture exists, and each one, copied outside the
+# path allowlist, fires its rule. A rule edit that stops a rule firing fails here.
+secret_fixtures() {
+  local gk=${1} f pair fixture rule listed rc n=0
+  for f in testdata/secrets/* testdata/secrets/.[!.]*; do
+    if [[ ! -e "${f}" ]]; then continue; fi
+    listed=no
+    for pair in "${SECRET_FIXTURES[@]}"; do
+      if [[ "${pair%%:*}" = "${f##*/}" ]]; then listed=yes; fi
+    done
+    if [[ "${listed}" = no ]]; then problem "${f} is not listed in SECRET_FIXTURES in check.sh"; fi
+  done
+  for pair in "${SECRET_FIXTURES[@]}"; do
+    fixture=${pair%%:*}
+    rule=${pair#*:}
+    n=$((n + 1))
+    if [[ ! -f "testdata/secrets/${fixture}" ]]; then
+      problem "testdata/secrets/${fixture} is missing; it proves rule ${rule}"
+      continue
+    fi
+    mkdir -p "${tmp}/fixture-${n}"
+    cp "testdata/secrets/${fixture}" "${tmp}/fixture-${n}/${fixture}"
+    rc=0
+    "${gk}" dir --config "${root}/.gitleaks.toml" --no-banner --no-color --log-level error \
+      --ignore-gitleaks-allow --exit-code 1 --report-format json \
+      --report-path "${tmp}/fixture-${n}.json" "${tmp}/fixture-${n}" >/dev/null 2>&1 || rc=$?
+    if [[ "${rc}" -ne 1 ]] || ! grep -q -E "\"RuleID\": *\"${rule}\"" "${tmp}/fixture-${n}.json"; then
+      problem "rule ${rule} does not fire on testdata/secrets/${fixture} (gitleaks exit ${rc})"
+    fi
+  done
 }
 
 stage_vulns() {
@@ -499,12 +556,19 @@ stage_commit_msg() {
   msg=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "${file}")
   subject=$(awk 'NF { print; exit }' <<<"${msg}")
   re="^(${COMMIT_TYPES})(\([a-z0-9-]+\))?: [^[:space:]]"
-  if [[ ! "${subject}" =~ ${re} ]]; then
-    problem "subject '${subject}' does not match <type>(<scope>)?: <summary> with type in ${COMMIT_TYPES//|/, }"
-  fi
-  if [[ "${#subject}" -gt 72 ]]; then
-    problem "subject is ${#subject} characters; the limit is 72"
-  fi
+  # Git's own merge and revert subjects pass as written: a merge of build/demo
+  # or a revert must not need --no-verify.
+  case "${subject}" in
+    "Merge "* | "Revert \""*) ;;
+    *)
+      if [[ ! "${subject}" =~ ${re} ]]; then
+        problem "subject '${subject}' does not match <type>(<scope>)?: <summary> with type in ${COMMIT_TYPES//|/, }"
+      fi
+      if [[ "${#subject}" -gt 72 ]]; then
+        problem "subject is ${#subject} characters; the limit is 72"
+      fi
+      ;;
+  esac
   if grep -q -i -E '^[[:space:]]*co-authored-by:' <<<"${msg}"; then
     problem "remove the Co-Authored-By line"
   fi
@@ -521,6 +585,21 @@ stage_setup() {
   git config core.hooksPath .githooks
   install_tools
   echo "check.sh setup: core.hooksPath is .githooks; tools installed under .tools/"
+}
+
+stage_selftest() {
+  local f rc
+  load_files 'scripts/test/*.sh'
+  if [[ "${#files[@]}" -eq 0 ]]; then
+    problem "no scripts in scripts/test/"
+    return 0
+  fi
+  for f in "${files[@]}"; do
+    echo "check.sh selftest: ${f}"
+    rc=0
+    "${root}/${f}" </dev/null || rc=$?
+    if [[ "${rc}" -ne 0 ]]; then problem "${f} failed (exit ${rc})"; fi
+  done
 }
 
 stage_integration() {
@@ -592,6 +671,7 @@ run_one() {
     precommit) stage_precommit ;;
     commit-msg) stage_commit_msg "${2}" ;;
     setup) stage_setup ;;
+    selftest) stage_selftest ;;
     integration) stage_integration ;;
     engine) stage_engine ;;
     fuzz) stage_fuzz ;;
