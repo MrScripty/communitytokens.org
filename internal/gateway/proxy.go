@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -451,12 +453,16 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// shapedKeys are the top-level keys ShapeRequest reads or sets, besides "model".
+var shapedKeys = []string{"max_tokens", "max_completion_tokens", "num_predict", "options", "n", "stream",
+	"stream_options", "think", "reasoning_effort"}
+
 // ShapeRequest applies the box limits to a chat completion body: it requires a shared model, named
-// once and spelled exactly "model" (the proxy calls it before the queue), caps max_tokens (and
-// max_completion_tokens) at MaxTokens, removes Ollama's num_predict (top level or in options)
-// unless it is from 1 to MaxTokens, forces n to 1, asks a stream for its usage, and merges the
-// model's ThinkOff fields when the caller sets neither think nor reasoning_effort. It returns the
-// new body and the model.
+// once and spelled exactly "model" (the proxy calls it before the queue), refuses any other key it
+// sets spelled otherwise, caps max_tokens (and max_completion_tokens) at MaxTokens, removes
+// Ollama's num_predict (top level or in options) unless it is from 1 to MaxTokens, forces n to 1,
+// asks a stream for its usage, and merges the model's ThinkOff fields when the caller sets neither
+// think nor reasoning_effort. It returns the new body and the model.
 func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	if len(body) > MaxBody {
 		return nil, "", ErrTooLarge
@@ -468,6 +474,16 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	// The map keeps one "model" and carries a case variant along, which Ollama would read.
 	if !proto.ModelKeyOnce(body) {
 		return nil, "", errors.New(`request must name the model once, as "model"`)
+	}
+	// Ollama decodes keys as Go does: without regard to case, with Unicode folding (the Kelvin sign
+	// reads as k, the long s as s), the last one winning. The map is encoded with its keys sorted,
+	// which puts a non-ASCII variant after the key set here, so the engine would read the variant.
+	for _, k := range slices.Sorted(maps.Keys(req)) {
+		for _, s := range shapedKeys {
+			if k != s && strings.EqualFold(k, s) {
+				return nil, "", fmt.Errorf("key %q must be spelled %q", k, s)
+			}
+		}
 	}
 	var model string
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
@@ -508,6 +524,7 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 		if opts == nil {
 			opts = map[string]json.RawMessage{}
 		}
+		maps.DeleteFunc(opts, func(k string, _ json.RawMessage) bool { return strings.EqualFold(k, "include_usage") })
 		opts["include_usage"] = json.RawMessage("true")
 		b, _ := json.Marshal(opts)
 		req["stream_options"] = b

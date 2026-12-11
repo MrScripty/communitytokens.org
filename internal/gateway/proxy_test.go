@@ -148,6 +148,34 @@ func TestShapeRequest(t *testing.T) {
 			t.Fatalf("%v", m)
 		}
 	})
+	t.Run("keys the gateway sets spelled exactly", func(t *testing.T) {
+		// Ollama decodes keys as Go does: without regard to case, with Unicode folding (the Kelvin
+		// sign folds to k, the long s to s), the last one winning. The re-encoded map sorts a
+		// non-ASCII variant after the key the gateway set, so Ollama read the variant (probed on
+		// 0.40.21: max_tokens 3 followed by a Kelvin-sign variant of 40 generated 40 tokens).
+		for body, want := range map[string]string{
+			`{"model":"m1","MAX_TOKENS":100000}`:                             `key "MAX_TOKENS" must be spelled "max_tokens"`,
+			"{\"model\":\"m1\",\"max_to\\u212aens\":100000}":                 "key \"max_to\u212aens\" must be spelled \"max_tokens\"",
+			"{\"model\":\"m1\",\"max_tokens\":3,\"max_to\u212aens\":100000}": "key \"max_to\u212aens\" must be spelled \"max_tokens\"",
+			"{\"model\":\"m1\",\"max_completion_to\u212aens\":100000}":       "key \"max_completion_to\u212aens\" must be spelled \"max_completion_tokens\"",
+			"{\"model\":\"m1\",\"stream\":true,\"\u017ftream_options\":{}}":  "key \"\u017ftream_options\" must be spelled \"stream_options\"",
+			`{"model":"m1","STREAM":true}`:                                   `key "STREAM" must be spelled "stream"`,
+			`{"model":"m1","N":5}`:                                           `key "N" must be spelled "n"`,
+			`{"model":"qwen4:35b-a3b","Think":true}`:                         `key "Think" must be spelled "think"`,
+			`{"model":"qwen4:35b-a3b","Reasoning_Effort":"none"}`:            `key "Reasoning_Effort" must be spelled "reasoning_effort"`,
+			`{"model":"m1","Num_Predict":5000}`:                              `key "Num_Predict" must be spelled "num_predict"`,
+			`{"model":"m1","OPTIONS":{"num_predict":5000}}`:                  `key "OPTIONS" must be spelled "options"`,
+		} {
+			if _, _, err := ShapeRequest([]byte(body), shared); err == nil || err.Error() != want {
+				t.Errorf("%s: %v, want %s", body, err, want)
+			}
+		}
+		// include_usage is forced on, so its variants inside stream_options are dropped.
+		m := shape(t, "{\"model\":\"m1\",\"stream\":true,\"stream_options\":{\"include_u\u017fage\":false,\"INCLUDE_USAGE\":false,\"x\":1}}")
+		if so, _ := m["stream_options"].(map[string]any); len(so) != 2 || so["include_usage"] != true || so["x"] != 1.0 {
+			t.Fatalf("%v", m["stream_options"])
+		}
+	})
 }
 
 // streamUsage runs one streamed call on a fake clock: role chunk, 250 ms, a first token in field,
