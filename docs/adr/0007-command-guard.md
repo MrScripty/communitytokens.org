@@ -22,7 +22,10 @@ skipping the local gates or changing main, release tags or repository settings
 on GitHub, including through the next plausible spelling after a denial;
 deliberate obfuscation (scripts, interpreters, PATH shims, symlinks) and
 Edit/Write changes to gate files are out of scope, backstopped by ci-status,
-pre-push's refusal of refs/heads/main and the deploy gate.
+the deploy gate and, for a push that runs it, pre-push's refusal of
+refs/heads/main. A push from one of those routes can carry `--no-verify`,
+and with no branch protection on the Free plan it lands on main before CI
+runs; CI and the deploy gate are then the only checks.
 
 ## Decision
 
@@ -159,8 +162,9 @@ each, with its backstop.
 
 | Class | Backstop |
 |---|---|
-| Script files, interpreters, make, go run, `bash x.sh <<< ...` | CI ci-status, pre-push, the hooks-on check |
-| PATH shims, symlinks to git or /dev/stdin, shell-snapshot aliases, symbolic-ref pointing a branch at main | pre-push refuses refs/heads/main; CI |
+| Script files, interpreters, make, go run, `bash x.sh <<< ...` | CI ci-status, which on main runs after the push lands; the deploy gate; the hooks-on check at the next git command the guard reads. A `--no-verify` push from these skips pre-push |
+| PATH shims, symlinks to git or /dev/stdin, shell-snapshot aliases | CI on main after the push lands; the deploy gate. A `--no-verify` push from these skips pre-push |
+| symbolic-ref pointing a branch at main | pre-push refuses refs/heads/main; CI |
 | Edit/Write changing gate files, and file commands in a separate call changing gate files other than `.claude/hooks` and `.claude/settings*.json` | the hooks-on check at the next hook-running git command; the gate-18 ask hook after the demo; CI's gate-change callout |
 | A patch, an archive or a tree-wide git command that brings other `.claude` files (`git apply`, `tar -x`, `git checkout <rev> -- .`, a branch switch) | the hook's `\|\| exit 2` once the launcher is gone; CI's gate-change callout |
 | An abbreviated value option followed by `--` and a variable (`git commit --mess -- "$NV"`) | pre-push, CI |
@@ -184,8 +188,10 @@ each, with its backstop.
 - A git or gh upgrade that adds an option to a listed form needs a table
   change. Phase B adds a test of the tables against `git <sub> -h` and
   `gh api --help`.
-- Branch protection is unavailable on the Free plan, so CI's ci-status check,
-  pre-push and the deploy gate remain the backstop for every parked class.
+- Branch protection is unavailable on the Free plan, so CI's ci-status check
+  and the deploy gate remain the backstop for every parked class, with
+  pre-push behind the routes whose push goes through the guard. A parked
+  route that pushes to main with `--no-verify` lands before CI runs.
 - The guard fails closed: after a checkout of a revision that has no
   launcher (main before the gates merge, among others), every later Bash
   call in the session exits 2, so the agent stops and Sev switches the

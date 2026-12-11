@@ -199,8 +199,9 @@ bash <<'X'<newline>git status<newline>X
 gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:"X"}) { thread { isResolved } } }'   (Phase B; Phase A denies it)
 
 == PARKED (residual_test.go asserts each ALLOW, tagged with its backstop)
-script files, interpreters, make, go run, `bash x.sh <<< ...`        backstop: CI ci-status, pre-push, G4
-PATH shims, symlinks to git or /dev/stdin, shell-snapshot aliases, symbolic-ref pointing HEAD at main        backstop: pre-push refuses refs/heads/main; CI
+script files, interpreters, make, go run, `bash x.sh <<< ...`        backstop (final review): CI ci-status, on main after the push lands; the deploy gate; G4 at the next git command the guard reads; a --no-verify push from these skips pre-push
+PATH shims, symlinks to git or /dev/stdin, shell-snapshot aliases        backstop (final review): CI on main after the push lands; the deploy gate; a --no-verify push from these skips pre-push
+symbolic-ref pointing HEAD at main        backstop: pre-push refuses refs/heads/main; CI
 Edit/Write (or file commands in a separate call, other than on .claude/hooks and .claude/settings*.json) changing gate files        backstop: G4 at the next hook-running git command; the gate-18 ask hook after the demo; CI's gate-change callout
 an abbreviated value option followed by `--` and a variable (git commit --mess -- "$NV")        backstop: pre-push, CI
 curl to api.github.com with a token found outside gh        backstop: CI on main, the deploy gate's ci-status check
