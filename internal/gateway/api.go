@@ -329,9 +329,10 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool
 	return false
 }
 
-// internalError logs what failed (never a secret: callers pass store errors) and answers 500.
+// internalError logs what failed and answers 500. Callers pass store errors and encoding/json errors
+// on cards the gateway decoded or stored, so the log holds no secret and no request text.
 func internalError(w http.ResponseWriter, what string, err error) {
-	log.Printf("%s: %v", what, err) //nolint:gosec // G706: what is the caller's constant and err a store error, never request text
+	log.Printf("%s: %v", what, err) //nolint:gosec // G706: what is a constant or a box name that passed validBoxName; err comes from the store or from encoding/json on a card the gateway decoded or stored, so it holds no request text
 	writeError(w, http.StatusInternalServerError, "internal error")
 }
 

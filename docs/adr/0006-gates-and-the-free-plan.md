@@ -91,14 +91,17 @@ holds the rulings made while building them.
 - GitHub itself accepts a push or an API write to main from anyone with Sev's
   token. The pre-push hook refuses main on the laptop, the guard refuses it
   for agents, CI runs every gate on whatever reaches main, and the release
-  gate, once built, keeps a commit without a green `ci-status` off
-  production. A push from Sev's own terminal with `--no-verify` meets CI
-  alone.
+  gate keeps a commit without a green `ci-status` off production. A push
+  from Sev's own terminal with `--no-verify` meets CI alone.
 - A CI run costs about 8 billed minutes, about 12 when selftest runs, and the
   nightly about 11 to 15 (measured in gates Task G4), against the Free plan's
   2,000 a month.
 - `selftest`, the tests of the gate scripts themselves, runs on gate changes,
   on every push to main and every night, and skips other pushes.
+- A failed or cancelled `ci-status` attempt refuses its commit for good, a
+  re-run's pass included; the way out is a new commit. Off main, a
+  `workflow_dispatch` cancels the push run still going on the same branch
+  (group `ci-<ref>-latest`, `cancel-in-progress`), and that counts as one.
 - The known holes in the command guard are listed in ADR 0007.
 
 ## Options turned down

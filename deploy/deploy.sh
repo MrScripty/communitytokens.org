@@ -10,13 +10,17 @@
 #
 # Before it touches the host, a deploy refuses: 2026-12-16 in Vancouver (the demo) without
 # --demo-day-override; a working tree with changes; a commit that no branch on origin contains, as
-# `git ls-remote` reports origin after a pruning fetch; a commit without a ci-status check run, or
-# with one that is still running or did not succeed (the release gate: CI's ci-status check passes
-# only when every gate job passed, and gh reads the runs with a GET); a dist/ that fails its
+# `git ls-remote` reports origin after a pruning fetch; a commit without a ci-status check run,
+# with any ci-status attempt (a re-run's included) still running or not successful, or with a
+# workflow run still queued or in progress (the release gate: CI's ci-status check passes only
+# when every gate job passed, and gh reads the runs with GETs); a dist/ that fails its
 # SHA256SUMS, holds another install.sh, or was built from another commit. The check that the
 # commit is on origin/main comes after Sev merges the pull request to main; until then deploys come
 # from a green build/demo commit. A rollback reads no ci-status: it goes back to a release already
 # served.
+# A failed or cancelled ci-status attempt refuses its commit for good, a re-run's pass included;
+# the way out is a new commit. Off main, CI cancels a run still going when another starts in its
+# group (ci-<ref>-latest), and a workflow_dispatch on the branch's commit does that to its push run.
 #
 # Then, over SSH with the host key pinned in deploy/aws/known_hosts, it uploads the release and
 # deploy/remote.sh and starts a deploy job on the host: a systemd unit detached from this SSH
@@ -166,16 +170,18 @@ origin_branch() {
 	return 1
 }
 
-# ci_green COMMIT: the release gate. COMMIT needs at least one ci-status check run, and every one of
-# them completed with success. gh reads them with a GET; filter=latest keeps the newest attempt of
-# each run, so a run that failed and then passed when re-run counts as passed. Says why it refuses.
+# ci_green COMMIT: the release gate. COMMIT needs at least one ci-status check run; every attempt of
+# every ci-status run completed with success, a re-run included (filter=all keeps each attempt, so
+# a pass on "Re-run failed jobs" does not hide the attempt that failed); and no workflow run for
+# COMMIT is queued or in progress, since a later CI run counts before its ci-status job exists. gh
+# reads both with GETs, every page. Says how many attempts it read, and why it refuses.
 ci_green() {
-	local commit=$1 runs n=0 bad=0 status conclusion url
+	local commit=$1 runs workflows n=0 bad=0 busy=0 status conclusion name url
 	if ! command -v gh >/dev/null 2>&1; then
 		say "gh is not installed: the release gate reads ci-status with it"
 		return 1
 	fi
-	if ! runs=$(gh api "repos/${REPO}/commits/${commit}/check-runs?check_name=ci-status&filter=latest&per_page=100" \
+	if ! runs=$(gh api --paginate "repos/${REPO}/commits/${commit}/check-runs?check_name=ci-status&filter=all&per_page=100" \
 		--jq '.check_runs[] | "\(.status) \(.conclusion // "none") \(.html_url)"'); then
 		say "could not read the ci-status check runs of ${commit} with gh api"
 		return 1
@@ -193,10 +199,24 @@ ci_green() {
 		return 1
 	fi
 	if [[ "${bad}" -gt 0 ]]; then
-		say "${bad} of ${n} ci-status runs on ${commit} did not succeed"
+		say "${bad} of ${n} ci-status attempts on ${commit} did not succeed"
 		return 1
 	fi
-	say "ci-status succeeded on ${commit} (${n} of ${n} runs)"
+	if ! workflows=$(gh api --paginate "repos/${REPO}/actions/runs?head_sha=${commit}&per_page=100" \
+		--jq '.workflow_runs[] | "\(.status) \(.name) \(.html_url)"'); then
+		say "could not read the workflow runs of ${commit} with gh api"
+		return 1
+	fi
+	while read -r status name url; do
+		if [[ -z "${status}" || "${status}" = completed ]]; then continue; fi
+		busy=$((busy + 1))
+		say "workflow ${name} ${status}: ${url}"
+	done <<<"${workflows}"
+	if [[ "${busy}" -gt 0 ]]; then
+		say "${busy} workflow runs on ${commit} have not finished: wait for them, then deploy"
+		return 1
+	fi
+	say "ci-status succeeded on ${commit} (${n} of ${n} attempts; no workflow run still going)"
 }
 
 rev=

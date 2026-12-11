@@ -138,9 +138,13 @@ The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.
   `--status` and `--follow` work on any day. The command guard denies the
   flag to agents.
 - `deploy/deploy.sh` requires at least one `ci-status` check run on the
-  deployed commit, every one successful. Until Sev merges to main, deploys
-  come from a green build/demo commit; the `origin/main` check is planned
-  after that merge (definition of done, item 7).
+  deployed commit, every one successful. A failed or cancelled attempt refuses
+  that commit for good, a re-run's pass included, and the way out is a new
+  commit; off main a `workflow_dispatch` cancels the push run still going on
+  the same branch (group `ci-<ref>-latest`, `cancel-in-progress`), which
+  counts as one. Until Sev merges to main, deploys come from a green
+  build/demo commit; the `origin/main` check is planned after that merge
+  (definition of done, item 7).
 
 ## Writing
 

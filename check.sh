@@ -48,7 +48,8 @@
 #   engine       the integration tests against the laptop's Ollama 0.40.21 or
 #                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose;
 #                CT_ENGINE_RUN narrows them with a go test -run pattern, as in
-#                CT_ENGINE_RUN='/qwen2\.5' for the small model alone
+#                CT_ENGINE_RUN='/qwen2\.5' for the small model alone; the stage
+#                fails unless at least one TestEndToEndOllama model passed
 #   fuzz         each Fuzz target for ${FUZZTIME:-20s} (sandboxed on macOS)
 #   soak         go test -race -count=20 on internal/gateway (sandboxed on macOS)
 #   secrets-history gitleaks on every commit of every branch and tag (the
@@ -81,6 +82,8 @@ TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
 BUDGET_SECONDS=60
 OLLAMA_MIN=0.40.21
+# The test the engine stage exists for: one subtest per model on the laptop's Ollama.
+ENGINE_TEST=TestEndToEndOllama
 SMOKE_CERT_DAYS=14
 SMOKE_TLS_SECONDS=20
 # Gate files: a change to any of them makes CI run selftest (changed-gates).
@@ -104,6 +107,11 @@ SECRET_FIXTURES=(ct-consumer-key.txt:ct-consumer-key ct-box-token.txt:ct-box-tok
 GO_FINDING_RE='^[^:]+:[0-9]+(:[0-9]+)?: .* \([A-Za-z0-9_-]+\)$'
 # A shellcheck gcc finding: path:line:col: severity: message [SCnnnn]
 SH_FINDING_RE='^[^:]+:[0-9]+:[0-9]+: (note|style|info|warning|error): .* \[SC[0-9]+\]$'
+
+# Variables that send tests off this computer or out of the sandbox: the live walk against
+# production (CT_LIVE), the laptop's engine (CT_REAL_ENGINE) and Chrome (CT_BROWSER). No stage
+# inherits them from its caller; the engine and browser stages set their own.
+unset CT_LIVE CT_REAL_ENGINE CT_BROWSER
 
 os=$(uname -s)
 stage=check
@@ -646,7 +654,7 @@ stage_browser() {
 }
 
 stage_engine() {
-  local version
+  local version rc=0 n
   if [[ ! -d test/integration ]]; then
     problem "test/integration/ does not exist yet"
     return 0
@@ -662,7 +670,19 @@ stage_engine() {
     return 0
   fi
   echo "check.sh engine: Ollama ${version}"
-  CT_REAL_ENGINE=1 go test -count=1 -timeout=600s -v -run "${CT_ENGINE_RUN:-.}" ./test/integration/ || problem "engine tests failed"
+  CT_REAL_ENGINE=1 go test -count=1 -timeout=600s -v -run "${CT_ENGINE_RUN:-.}" ./test/integration/ 2>&1 |
+    tee "${tmp}/engine.out" || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    problem "engine tests failed"
+    return 0
+  fi
+  # go test passes when -run matches nothing; a pass here must mean the engine answered a test.
+  n=$(grep -c -E "^ *--- PASS: ${ENGINE_TEST}/" "${tmp}/engine.out" || true)
+  if [[ "${n}" -eq 0 ]]; then
+    problem "no engine test ran: CT_ENGINE_RUN='${CT_ENGINE_RUN:-.}' matched no ${ENGINE_TEST} model"
+  else
+    echo "check.sh engine: ${n} ${ENGINE_TEST} models passed"
+  fi
 }
 
 stage_fuzz() {

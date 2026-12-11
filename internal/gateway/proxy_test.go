@@ -380,6 +380,77 @@ func TestModelKeyBeforeQueue(t *testing.T) {
 	}
 }
 
+// TestLedgerWhenTheConsumerLeaves: the proxy writes the ledger row after the relay, often after the
+// consumer has gone, so the store gets the request's context without its cancellation (Proxy.st).
+// A consumer who leaves mid-stream still gets a row, with 499; one who closes the connection right
+// after [DONE] keeps a 200 row.
+func TestLedgerWhenTheConsumerLeaves(t *testing.T) {
+	const box = "sevslaptop"
+	for _, tc := range []struct {
+		name      string
+		afterDone bool
+		want      int
+	}{
+		{"mid-stream", false, 499},
+		{"right after [DONE]", true, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.addBox(box, "tok")
+			e.addKey("k1", "ctk_one", "", false)
+			a := e.connect(box, "tok", true, m1)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			resCh := make(chan *http.Response, 1)
+			go func() {
+				//nolint:bodyclose // the test closes it once it comes through resCh
+				resp, err := http.DefaultClient.Do(e.newRequest(ctx, box, "ctk_one", chatBody("m1", "q", true)))
+				if err == nil {
+					resCh <- resp
+				}
+			}()
+			f := a.nextReq()
+			a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
+				proto.Frame{T: "body", ID: f.ID, Body: []byte(`data: {"choices":[{"index":0,"delta":{"content":"Hi"}}]}` + "\n\n")})
+			var resp *http.Response
+			select {
+			case resp = <-resCh:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no response")
+			}
+			defer func() { _ = resp.Body.Close() }()
+			br := bufio.NewReader(resp.Body)
+			readTo := func(want string) {
+				t.Helper()
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil {
+						t.Fatalf("waiting for %q: %v", want, err)
+					}
+					if strings.Contains(line, want) {
+						return
+					}
+				}
+			}
+			readTo(`"Hi"`)
+			if tc.afterDone {
+				a.send(proto.Frame{T: "body", ID: f.ID, Body: []byte("data: [DONE]\n\n")}, proto.Frame{T: "end", ID: f.ID})
+				readTo("[DONE]")
+				// The relay frees the box's slot once it has taken the end frame; leaving after that is
+				// leaving after the answer ended, whichever frame the hub read first.
+				waitFor(t, "the relay to take the end frame", func() bool { return e.hub.running(box) == 0 })
+			}
+			cancel() // the consumer goes away
+			_ = resp.Body.Close()
+			var rows []store.Usage
+			waitFor(t, "the ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 1 })
+			if rows[0].Status != tc.want || rows[0].KeyID != "k1" || rows[0].Model != "m1" {
+				t.Fatalf("ledger row %+v, want status %d", rows[0], tc.want)
+			}
+		})
+	}
+}
+
 func TestProxyErrors(t *testing.T) {
 	e := newEnv(t, nil)
 	e.addBox("test-errs", "tok")

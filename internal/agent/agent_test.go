@@ -1355,7 +1355,8 @@ type testGateway struct {
 	mu        sync.Mutex
 	redeems   []map[string]json.RawMessage
 	polls     atomic.Int32
-	pollCodes []string // each token poll's query string and X-Enroll-Code header, as "query|header"
+	answered  atomic.Int32 // token polls the gateway has answered, counted after it wrote the answer
+	pollCodes []string     // each token poll's query string and X-Enroll-Code header, as "query|header"
 }
 
 func newTestGateway(t *testing.T) *testGateway {
@@ -1384,6 +1385,9 @@ func newTestGateway(t *testing.T) *testGateway {
 			tg.mu.Unlock()
 		}
 		g.ServeHTTP(w, r)
+		if r.URL.Path == "/api/enroll/token" {
+			tg.answered.Add(1)
+		}
 	}))
 	t.Cleanup(tg.srv.Close)
 	t.Cleanup(h.Close) // runs first
@@ -1459,10 +1463,14 @@ func (g *testGateway) state(t *testing.T, s started) string {
 
 var confirmLineRE = regexp.MustCompile(`Confirmation code: ([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3})\n`)
 
-// confirmFromOutput waits for the agent to print its confirmation code, then types it on the page
-// and presses Confirm. It returns the Confirm response.
+// confirmFromOutput waits for the agent to print its confirmation code and for the gateway to have
+// answered one of its token polls since this call began, then types the code on the page and
+// presses Confirm. It returns the Confirm response. Waiting for that answer orders Confirm after
+// the agent has started waiting for it, as a person reading the code does: pressed at once, it
+// could commit before the agent's first poll, which then got the token at the first try.
 func (g *testGateway) confirmFromOutput(t *testing.T, out *syncBuf, s started) map[string]any {
 	t.Helper()
+	answered := g.answered.Load()
 	var code string
 	waitFor(t, "the confirmation code", func() bool {
 		m := confirmLineRE.FindStringSubmatch(out.String())
@@ -1471,6 +1479,7 @@ func (g *testGateway) confirmFromOutput(t *testing.T, out *syncBuf, s started) m
 		}
 		return m != nil
 	})
+	waitFor(t, "a token poll answered before Confirm", func() bool { return g.answered.Load() > answered })
 	status, b := g.call(t, "POST", "/api/enroll/confirm", map[string]string{"code": s.Code, "confirm_code": code},
 		"X-Browser-Secret", s.BrowserSecret)
 	var c map[string]any
