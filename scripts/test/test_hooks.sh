@@ -298,8 +298,8 @@ for h in pre-commit commit-msg pre-push; do
   if [[ -x "${hooks}/${h}" ]]; then pass; else fail ".githooks/${h} is not executable"; fi
 done
 
-# githook_repo <dir>: a repository on feat/y that uses the real hooks and the
-# real check.sh, with the installed tools: check.sh ignores TOOLS_DIR, so the
+# githook_repo <dir>: a repository on feat/y that uses this tree's hooks and
+# check.sh, with the installed tools: check.sh ignores TOOLS_DIR, so the
 # repository's .tools links to this tree's.
 githook_repo() {
   local d=${1} f
