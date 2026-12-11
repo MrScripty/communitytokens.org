@@ -10,7 +10,8 @@ package agent
 // prompts, with and without the messenger's system lines, gave no reasoning in the answers and
 // the first answer word in 0.21 s (median; at most 0.58 s). A prompt about the reply's own form
 // ("Reply with exactly three words: ...") still drew reasoning into the answer in 1 run of 5, and
-// Task 8 saw stray "</think>" tags open an answer, so the agent strips those (answerStart).
+// Task 8 saw stray "</think>" tags open an answer, so the agent strips those, and empty
+// "<think></think>" blocks, which Qwen-family models also open an answer with (answerStart).
 
 import (
 	"bufio"
@@ -214,11 +215,17 @@ func openAIError(status int, msg string) []byte {
 	return b
 }
 
-// thinkTag is what Qwen4 sometimes writes at the start of an answer with thinking off.
-const thinkTag = "</think>"
+// What Qwen-family models sometimes write at the start of an answer with thinking off: a stray
+// closing tag (Qwen4, Task 8), or an empty thinking block, "<think>" and then "</think>" with
+// only space between.
+const (
+	thinkTag  = "</think>"
+	thinkOpen = "<think>"
+)
 
-// answerStart strips "</think>" tags, and the space after them, from the start of an answer. It
-// holds text back while the start could still be one, and lets the rest through as it comes.
+// answerStart strips "</think>" tags and empty "<think></think>" blocks, and the space after
+// them, from the start of an answer. It holds text back while the start could still be one, and
+// lets the rest through as it comes. A thinking block with words in it goes out as it is.
 type answerStart struct {
 	held     string
 	started  bool
@@ -227,6 +234,23 @@ type answerStart struct {
 
 const space = " \t\r\n"
 
+// leadingTag takes one "</think>", or one empty "<think></think>" block, off the start of t,
+// which has no leading space: cut says it did, and rest is what follows. more says t may still
+// become one once more text arrives.
+func leadingTag(t string) (rest string, cut, more bool) {
+	if strings.HasPrefix(t, thinkTag) {
+		return t[len(thinkTag):], true, false
+	}
+	if inside, ok := strings.CutPrefix(t, thinkOpen); ok {
+		inside = strings.TrimLeft(inside, space)
+		if after, ok := strings.CutPrefix(inside, thinkTag); ok {
+			return after, true, false
+		}
+		return t, false, inside == "" || strings.HasPrefix(thinkTag, inside)
+	}
+	return t, false, t == "" || strings.HasPrefix(thinkTag, t) || strings.HasPrefix(thinkOpen, t)
+}
+
 // next takes the next piece of the answer and returns what can go out now.
 func (a *answerStart) next(s string) string {
 	if a.started {
@@ -234,16 +258,16 @@ func (a *answerStart) next(s string) string {
 	}
 	a.held += s
 	for {
-		t := strings.TrimLeft(a.held, space)
-		if !strings.HasPrefix(t, thinkTag) {
-			break
+		rest, cut, more := leadingTag(strings.TrimLeft(a.held, space))
+		switch {
+		case cut:
+			a.held, a.stripped = rest, true
+		case more:
+			return "" // space, or what may be the start of a tag: wait for more
+		default:
+			return a.flush()
 		}
-		a.held, a.stripped = t[len(thinkTag):], true
 	}
-	if t := strings.TrimLeft(a.held, space); t == "" || strings.HasPrefix(thinkTag, t) {
-		return "" // space, or what may be the start of a tag: wait for more
-	}
-	return a.flush()
 }
 
 // flush returns what is still held, when the answer ends or once it has started.

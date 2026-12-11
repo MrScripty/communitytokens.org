@@ -193,6 +193,7 @@ func TestNativeNotStreamed(t *testing.T) {
 	for i, tc := range []struct{ first, content, reasoning string }{
 		{"hi", "tok0 tok1 tok2 ", ""},
 		{"tagged", "Hello there", ""},
+		{"blank", "Hello", ""},
 		{"ponder", "tok0 tok1 tok2 ", "Hmm."},
 	} {
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions",
@@ -408,11 +409,12 @@ func TestPassthroughWithoutThinkOff(t *testing.T) {
 	}
 }
 
-// TestNativeStripsLeadingThinkTags: "</think>" tags at the start of an answer, whole or in
-// pieces, never reach the caller, and neither does the space after them.
+// TestNativeStripsLeadingThinkTags: "</think>" tags and empty "<think></think>" blocks at the
+// start of an answer, whole or in pieces, never reach the caller, and neither does the space
+// after them.
 func TestNativeStripsLeadingThinkTags(t *testing.T) {
 	_, c, _ := nativeRun(t)
-	for i, tc := range []struct{ first, want string }{{"tagged", "Hello there"}, {"split", "Hi"}} {
+	for i, tc := range []struct{ first, want string }{{"tagged", "Hello there"}, {"split", "Hi"}, {"blank", "Hello"}} {
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", tc.first, true))
 		chunks, content, done := streamed(t, a.body())
 		if content != tc.want || !done || chunks[0].Choices[0].Delta["role"] != "assistant" {
@@ -437,6 +439,14 @@ func TestAnswerStart(t *testing.T) {
 		{[]string{"Hi </think>", " there"}, []string{"Hi </think>", " there", ""}},
 		{[]string{"</th"}, []string{"", "</th"}}, // the answer ends on a piece of a tag: it goes out
 		{[]string{"</think>"}, []string{"", ""}},
+		// An empty thinking block, whole or in pieces, goes too, with the space after it.
+		{[]string{"<think>\n\n</think>\n\nHello"}, []string{"Hello", ""}},
+		{[]string{"<think>", "\n\n", "</think>", "\n\n", "Hello"}, []string{"", "", "", "", "Hello", ""}},
+		{[]string{"<thi", "nk></th", "ink>Hi"}, []string{"", "", "Hi", ""}},
+		{[]string{"<think></think><think>\n</think></think> Hi"}, []string{"Hi", ""}},
+		{[]string{"<think>Let me see.</think>Hi"}, []string{"<think>Let me see.</think>Hi", ""}}, // a block with words stays
+		{[]string{"<think>", "\nOK"}, []string{"", "<think>\nOK", ""}},
+		{[]string{"<think>"}, []string{"", "<think>"}},
 	} {
 		var a answerStart
 		var got []string

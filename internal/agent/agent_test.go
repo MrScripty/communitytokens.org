@@ -207,6 +207,7 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 // not streamed; {"error": ...} with a status for a refused call. By first message: "endless" and
 // "stall" as for /v1; "long" stops at options.num_predict with done_reason "length"; "tagged" and
 // "split" open with "</think>" tags, whole or in pieces, as Qwen4 sometimes does with thinking off;
+// "blank" opens with an empty "<think></think>" block in pieces, as Qwen-family models also do;
 // "ponder" sends thinking first; "nocounts" ends with a done line without its token counts; "wide"
 // sends a line of 40 KiB; "unicode" sends text beyond ASCII, and "halves" sends it with each line
 // in two writes cut inside a character; "missing" answers 404 and "crash" 500 with Ollama's error body;
@@ -307,6 +308,8 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		words = []string{"</think>", "</think>", "\n\n", "Hello", " there"}
 	case "split":
 		words = []string{"</", "think", ">", " Hi"}
+	case "blank":
+		words = []string{"<think>", "\n\n</th", "ink>\n\n", "Hello"}
 	case "long":
 		words, reason = nil, "length"
 		for i := 0; i < req.Options.NumPredict; i++ {
