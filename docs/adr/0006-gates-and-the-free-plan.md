@@ -32,7 +32,9 @@ holds the rulings made while building them.
   stages by name. With no argument it installs the pinned tools one at a time,
   then runs the default stages in parallel: fmt, hygiene, lint, types, test,
   secrets and vulns. The `budget` stage times a warm run and fails above 60
-  seconds.
+  seconds, and the nightly workflow's `budget` job runs it every night. The
+  stage stays out of `ci-status`: a timing on a shared runner, slower than
+  the laptop the budget is set for, would refuse a commit for good.
 - Every tool is pinned by version and SHA-256 in `scripts/tools.lock`
   (golangci-lint 2.15.0, gitleaks 8.30.1, shellcheck 0.11.0, actionlint
   1.7.12) or in the tools module (govulncheck v1.10.0), and `go.mod`'s
@@ -63,8 +65,8 @@ holds the rulings made while building them.
   `ci-status`, which passes only when every gate job succeeded, counting a
   skipped `selftest` as success only when no gate file changed. A pull
   request shows the checks of its head commit. The nightly workflow runs
-  soak, fuzz, vulns-binary, secrets-history, selftest and a read-only smoke of
-  the live site, and opens or updates an issue when smoke fails.
+  soak, fuzz, vulns-binary, secrets-history, selftest, budget and a read-only
+  smoke of the live site, and opens or updates an issue when smoke fails.
 - Reviewer rules stay off: the repo has no required reviewers, CODEOWNERS or
   approval rules.
 - While the organization is on the Free plan, the release is the gate:

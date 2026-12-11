@@ -34,7 +34,8 @@
 #                changes; on the work tree
 #   vulns        govulncheck in source mode on both modules
 # other stages:
-#   budget       runs default twice; fails when the second run exceeds 60 s
+#   budget       runs default twice; fails when the second run exceeds 60 s (the
+#                nightly workflow runs it every night)
 #   precommit    gitleaks on staged changes; gofmt on staged Go files
 #   commit-msg   subject format and length (git's own "Merge " and 'Revert "'
 #                subjects pass), no attribution lines, gitleaks

@@ -29,8 +29,10 @@ December 2026.
 - Run `./check.sh` before you claim any work is done, and paste its last
   line. It runs the seven default stages (fmt, hygiene, lint, types, test,
   secrets, vulns) within 60 seconds on a warm run and exits non-zero on any
-  failure. `./check.sh <stage>` runs one stage; `./test.sh` adds selftest,
-  integration, browser, engine, fuzz and soak.
+  failure. `./check.sh budget` times a warm run and fails above 60 seconds;
+  the nightly workflow runs it every night. `./check.sh <stage>` runs one
+  stage; `./test.sh` adds selftest, integration, browser, engine, fuzz and
+  soak.
 - Work in a worktree of your own on a `<type>/<slug>` branch:
   `git worktree add ../ct-<topic> -b <type>/<slug> origin/main` (or from the
   branch the plan names), then `./check.sh setup` once. Leave the main

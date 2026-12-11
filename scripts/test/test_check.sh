@@ -662,6 +662,32 @@ case_vulns_binary_no_main_package() {
   ok
 }
 
+# --- budget ---------------------------------------------------------------
+
+# A CI job runs ./check.sh budget, which fails when the warm run of the default stages takes longer
+# than 60 s, and nothing in that job lets the failure pass: no continue-on-error and no `|| true`.
+case_budget_runs_in_ci() {
+  case_name=budget_runs_in_ci
+  local jobs j
+  reset_copy
+  : >"${out}"
+  # Each line of each workflow, after the name of the job it sits in (a two-space key with no value).
+  awk '
+    FNR == 1 { job = "" }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = FILENAME ":" $1 }
+    job != "" { print job "\t" $0 }' "${repo}"/.github/workflows/*.yml >"${work}/job-lines"
+  jobs=$(awk -F '\t' '$2 ~ /run: .*\.\/check\.sh budget([[:space:]]|$)/ { print $1 }' "${work}/job-lines" | sort -u)
+  [[ -n "${jobs}" ]] || fail_case "no CI job runs ./check.sh budget"
+  while IFS= read -r j; do
+    if awk -F '\t' -v j="${j}" '$1 == j && ($2 ~ /continue-on-error/ || $2 ~ /\|\| *true/)' "${work}/job-lines" |
+      grep -q .; then
+      fail_case "${j##*/} lets a failed budget pass"
+    fi
+  done <<<"${jobs}"
+  grep -q -x 'BUDGET_SECONDS=60' "${repo}/check.sh" || fail_case "check.sh's budget is not 60 s"
+  ok
+}
+
 # --- changed-gates --------------------------------------------------------
 
 # want_gate <true|false>: changed-gates passes in the copy and prints gate=<want>.
@@ -950,6 +976,7 @@ main() {
   case_vulns_binary_no_main_package
   case_smoke_unreachable_site
   case_smoke_base_must_be_https
+  case_budget_runs_in_ci
   case_changed_gates_main_always_runs
   case_changed_gates_first_push_of_a_branch
   case_changed_gates_non_gate_change

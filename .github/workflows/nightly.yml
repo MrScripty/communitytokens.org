@@ -3,9 +3,10 @@
 # runs each Fuzz target for 60 s, vulns-binary runs govulncheck in binary mode
 # on every main package built for each target, secrets-history scans every
 # branch and tag (CI scans only what the pushed commit reaches), selftest runs
-# scripts/test/*.sh (CI runs it only when a gate file changes), and smoke
-# probes the live site read-only, and repo-settings compares the repository's
-# settings with scripts/repo-settings.sh. When smoke fails, the smoke-issue job opens
+# scripts/test/*.sh (CI runs it only when a gate file changes), budget runs
+# the default stages twice and fails when the warm run takes longer than 60 s,
+# smoke probes the live site read-only, and repo-settings compares the
+# repository's settings with scripts/repo-settings.sh. When smoke fails, the smoke-issue job opens
 # an issue, or comments on the open one with the same title; it is the only
 # job that may write issues, and it runs no repository code. GitHub mails
 # scheduled-run failures to whoever last edited the cron line.
@@ -135,6 +136,35 @@ jobs:
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
       - name: selftest (scripts/test/*.sh)
         run: env --default-signal=PIPE ./check.sh selftest
+
+  # budget: ./check.sh budget runs the default stages twice on this runner and
+  # fails when the second, warm run takes longer than 60 s. It runs here, once
+  # a night, rather than on every push: ci-status does not need it, because a
+  # timing on shared runners can fail a commit for good (a failed ci-status
+  # attempt refuses its commit), and each run costs about four minutes of the
+  # Free plan's allowance. The runner has fewer cores than the laptop the
+  # budget is set for, so a failure here means: run ./check.sh budget on the
+  # laptop and paste its lines in the pull request that fixes the cause.
+  budget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # With CI=true, the secrets stage scans every commit reachable from HEAD.
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: budget (the warm default run within 60 s)
+        run: env --default-signal=PIPE ./check.sh budget
 
   smoke:
     runs-on: ubuntu-24.04
