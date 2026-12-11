@@ -785,7 +785,7 @@ stage_smoke() {
   if command -v timeout >/dev/null 2>&1; then
     deadline=(timeout "${SMOKE_TLS_SECONDS}")
   else
-    # shellcheck disable=SC2016 # the single-quoted text is perl, not shell
+    # shellcheck disable=SC2016 # the single-quoted text is a perl program
     deadline=(perl -e 'alarm shift @ARGV; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n"' "${SMOKE_TLS_SECONDS}")
   fi
 

@@ -42,8 +42,10 @@ func (c *checker) gh(args []field) {
 		c.deny("W3", "gh's verb must be written out", ghForm)
 		return
 	}
+	// --help prints help. So does -h, except under auth and config, where
+	// it is --hostname and takes a value (gh auth token -h github.com).
 	for _, a := range args[1:] {
-		if !a.dyn && (a.val == "-h" || a.val == "--help") {
+		if !a.dyn && (a.val == "--help" || (a.val == "-h" && first.val != "auth" && first.val != "config")) {
 			return
 		}
 	}
@@ -56,9 +58,21 @@ func (c *checker) gh(args []field) {
 		return
 	}
 	if first.val == "auth" {
+		// -t, --show-token and --show-token=VALUE (cobra takes true, 1 and
+		// the rest), a short cluster holding t, and anything not written out.
 		for _, a := range args[2:] {
-			if !a.dyn && (a.val == "-t" || a.val == "--show-token" || (strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.Contains(a.val, "t"))) {
-				c.deny("H2", "gh auth status --show-token prints the token", "`gh auth status`")
+			if a.dyn || a.val == "--show-token" || strings.HasPrefix(a.val, "--show-token=") ||
+				(strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.Contains(a.val, "t")) {
+				c.deny("H2", "gh auth status --show-token prints the token, and an argument not written out may be that flag", "`gh auth status`")
+				return
+			}
+		}
+	}
+	if first.val == "config" && verb.val == "get" {
+		// hosts.yml holds oauth_token when gh stores the token as a file.
+		for _, a := range args[2:] {
+			if a.dyn || strings.Contains(strings.ToLower(a.val), "token") {
+				c.deny("H2", "gh config get with a token key, or a key not written out, may print the token", "`gh config get <key>` with a key such as git_protocol or editor")
 				return
 			}
 		}

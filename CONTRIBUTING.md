@@ -132,7 +132,7 @@ The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.
 - From Tuesday 15 December 2026 at 18:00 Pacific, main and build/demo take
   only fixes for findings from the rehearsal, each with a green
   `ci-status`; on main each arrives through a pull request. Other changes
-  land after the demo; the post-demo plan starts on Thursday 17 December.
+  belong to the post-demo plan.
 - On 16 December, Vancouver time, `deploy/deploy.sh` refuses deploys and
   rollbacks unless Sev passes `--demo-day-override` in his own terminal.
   `--status` and `--follow` work on any day. The command guard denies the

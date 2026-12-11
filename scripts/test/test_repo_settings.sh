@@ -108,7 +108,7 @@ printf '%s' '{"message":"Vulnerability alerts are disabled."} (HTTP 404)' >"${wo
 run_check "${work}/vuln"
 if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT Dependabot alerts: expected on, found off"* ]]; then pass; else fail "alerts off: rc ${rc}: ${out}"; fi
 
-# An API error fails closed: a 500 on the Actions policy is drift, not a pass.
+# An API error fails closed: a 500 on the Actions policy counts as drift.
 good_fixtures "${work}/err"
 printf '%s' 'gh: Server Error (HTTP 500)' >"${work}/err/${pfx}_actions_permissions.err"
 run_check "${work}/err"
@@ -120,7 +120,7 @@ rm "${work}/gone/${pfx}_immutable-releases"
 run_check "${work}/gone"
 if [[ "${rc}" -ne 0 ]]; then pass; else fail "missing read passed: ${out}"; fi
 
-# A token that cannot read the Actions settings: exit 3 and the limitation, not 0.
+# A token that cannot read the Actions settings: exit 3 and the limitation.
 good_fixtures "${work}/token"
 printf '%s' 'gh: Resource not accessible by integration (HTTP 403)' >"${work}/token/${pfx}_actions_permissions.err"
 run_check "${work}/token"
@@ -131,8 +131,8 @@ printf '%s' 'gh: Resource not accessible by integration (HTTP 403)' >"${work}/dr
 run_check "${work}/drift"
 if [[ "${rc}" -eq 1 ]]; then pass; else fail "drift and 403: rc ${rc}: ${out}"; fi
 
-# A null field is a failure of its own, not a 403: a renamed API field must
-# fail even where unreadable settings are tolerated.
+# A null field is a failure of its own, apart from a 403: a renamed API field
+# must fail even where unreadable settings are tolerated.
 good_fixtures "${work}/null"
 printf '%s' '{"allow_squash_merge":true}' >"${work}/null/${pfx}"
 run_check "${work}/null"

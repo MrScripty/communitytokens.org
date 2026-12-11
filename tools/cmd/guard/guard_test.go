@@ -366,3 +366,34 @@ func TestRunOutputShapes(t *testing.T) {
 		}
 	}
 }
+
+// TestRunToolNames: the guard reads the command of each tool that runs
+// one, Bash and Monitor; a Monitor that opens a WebSocket runs no shell, and
+// any other tool that reaches the guard denies (final review, finding 8).
+func TestRunToolNames(t *testing.T) {
+	e := guardWorld().env()
+	cases := []struct {
+		name, input, rule string // rule "" allows
+	}{
+		{"Bash", `{"tool_name":"Bash","cwd":"/feat","tool_input":{"command":"gh pr merge 12 --squash"}}`, "H2"},
+		{"Monitor command", `{"tool_name":"Monitor","cwd":"/feat","tool_input":{"command":"gh pr merge 12 --squash","description":"x","timeout_ms":1000}}`, "H2"},
+		{"Monitor read", `{"tool_name":"Monitor","cwd":"/feat","tool_input":{"command":"gh pr checks 12","description":"x","timeout_ms":1000}}`, ""},
+		{"Monitor WebSocket", `{"tool_name":"Monitor","cwd":"/feat","tool_input":{"ws":{"url":"wss://events.example.invalid/stream"},"description":"x","timeout_ms":1000}}`, ""},
+		{"Monitor with neither", `{"tool_name":"Monitor","cwd":"/feat","tool_input":{"description":"x","timeout_ms":1000}}`, "W1"},
+		{"Monitor with both", `{"tool_name":"Monitor","cwd":"/feat","tool_input":{"command":"gh pr merge 12","ws":{"url":"wss://x.invalid"},"description":"x","timeout_ms":1000}}`, "H2"},
+		{"another tool", `{"tool_name":"PowerShell","cwd":"/feat","tool_input":{"command":"git status"}}`, "W1"},
+	}
+	for _, c := range cases {
+		out, code := run(strings.NewReader(c.input), e)
+		if code != 0 {
+			t.Fatalf("%s: exit %d: %s", c.name, code, out)
+		}
+		switch {
+		case c.rule == "" && len(out) != 0:
+			t.Errorf("%s: should allow, got %s", c.name, out)
+		case c.rule != "" && !bytes.Contains(out, []byte(`"permissionDecisionReason":"`+c.rule+`: `)):
+			t.Errorf("%s: should deny by %s, got %q", c.name, c.rule, out)
+		default:
+		}
+	}
+}

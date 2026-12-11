@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook for the Bash tool: a thin launcher for the Go guard in
+# PreToolUse hook for the Bash and Monitor tools: a thin launcher for the Go guard in
 # tools/cmd/guard, which parses the command as bash and decides. The binary is
 # built into .tools/guard-<hash of its sources> when missing, within a
 # deadline, and smoke-run before every use (an empty command must be allowed
@@ -7,7 +7,9 @@
 # rebuilt, and older guard binaries are pruned after a build. The guard runs
 # as a child, never by exec, and every failure of the launcher or the guard
 # exits 2 with one reason on stderr, which Claude Code treats as a block.
-# Exit 1 would not block, so the launcher never exits 1.
+# Exit 1 would not block, so the launcher never exits 1. The hook command in
+# .claude/settings.json ends with `|| exit 2`, so a launcher that is missing
+# or not executable (sh exits 127 or 126) blocks too.
 set -Eeuo pipefail
 
 tmpbin=""
@@ -49,7 +51,7 @@ sources=("${root}"/tools/cmd/guard/*.go "${root}/tools/go.mod" "${root}/tools/go
 sum=$(cat "${sources[@]}" | shasum -a 256)
 sum=${sum%% *}
 bin="${tools}/guard-${sum}"
-if [[ -d "${bin}" ]]; then fail "${bin} is a directory, not the guard binary; remove it"; fi
+if [[ -d "${bin}" ]]; then fail "${bin} is a directory where the guard binary belongs; remove it"; fi
 
 # smoke <binary>: sets works to 1 when the binary allows an empty command with
 # no output and denies a commit with --no-verify. (An empty or script-like file

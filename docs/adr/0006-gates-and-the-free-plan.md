@@ -43,7 +43,7 @@ holds the rulings made while building them.
   GOOS=darwin and GOOS=linux, on the root module and the tools module, and
   fails on any finding. Gates Task G7 fixed the findings older than the gate
   on 11 December 2026 and removed their baseline.
-  `default: all` lands on Thursday 17 December in one pull request.
+  The switch to `default: all` is one pull request in the post-demo plan.
 - Tests run with `-race` and `-shuffle=on`. On macOS they run inside
   `sandbox-exec`, which refuses Ollama's port 11434, LM Studio's port 1234 and
   every address off the machine. Total coverage stays at or above

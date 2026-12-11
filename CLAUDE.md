@@ -75,7 +75,7 @@ December 2026.
 
 ## The command guard
 
-Every Bash call in a session started in this repo passes through
+Every Bash and Monitor call in a session started in this repo passes through
 `.claude/hooks/guard-bash.sh`, which builds and runs `tools/cmd/guard` (ADR
 0007). It keeps agents from skipping the local gates and from changing main,
 release tags or repository settings on GitHub: git and gh state changes pass

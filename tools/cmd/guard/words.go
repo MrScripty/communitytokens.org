@@ -45,7 +45,10 @@ func wordSource(w *syntax.Word) string {
 
 var errDynamic = errors.New("dynamic")
 
-// recEnv answers IFS, PWD and HOME and records every other lookup.
+// recEnv answers IFS, PWD and HOME and records every other lookup. expand
+// reads IFS and PWD before every word, so a $IFS or $PWD the guard cannot
+// answer is caught in the word itself, by unresolved; HOME counts as a
+// lookup once the input reassigns it.
 type recEnv struct {
 	c   *checker
 	rec *bool
@@ -56,16 +59,150 @@ func (e recEnv) Get(name string) expand.Variable {
 	case "IFS":
 		return expand.Variable{}
 	case "PWD":
-		if e.c.st.dirOK {
+		if e.c.st.dirOK && !e.c.changed["PWD"] {
 			return expand.Variable{Set: true, Kind: expand.String, Str: e.c.st.dir}
 		}
 		return expand.Variable{}
 	case "HOME":
+		if e.c.changed["HOME"] {
+			*e.rec = true
+			return expand.Variable{}
+		}
 		return expand.Variable{Set: true, Kind: expand.String, Str: e.c.env.home}
 	default:
 		*e.rec = true
 		return expand.Variable{}
 	}
+}
+
+// trackedVars are the variables the guard answers itself (W2). An input that
+// assigns one anywhere makes the guard's answer unknown for the whole input.
+var trackedVars = set("IFS", "HOME", "PWD")
+
+// noteSet records an assignment to name.
+func (c *checker) noteSet(name string) {
+	if trackedVars[name] {
+		c.changed[name] = true
+	}
+}
+
+// noteSetUnknown records an assignment to a name that is not written out,
+// which may be any tracked variable.
+func (c *checker) noteSetUnknown() {
+	for name := range trackedVars {
+		c.changed[name] = true
+	}
+}
+
+// scanSets notes every assignment in a parsed input before it is walked:
+// NAME=, declarations, for loops, ${NAME:=...} and arithmetic assignments.
+// The builtins that set a variable they name (read, printf -v and the like)
+// are noted where they run, by builtinSets.
+func (c *checker) scanSets(n syntax.Node) {
+	syntax.Walk(n, func(m syntax.Node) bool {
+		switch m := m.(type) {
+		case *syntax.Assign:
+			if m.Name != nil {
+				c.noteSet(m.Name.Value)
+			}
+		case *syntax.WordIter:
+			if m.Name != nil {
+				c.noteSet(m.Name.Value)
+			}
+		case *syntax.ParamExp:
+			if m.Param != nil && m.Exp != nil && (m.Exp.Op == syntax.AssignUnset || m.Exp.Op == syntax.AssignUnsetOrNull) {
+				c.noteSet(m.Param.Value)
+			}
+		case *syntax.BinaryArithm:
+			if w, ok := m.X.(*syntax.Word); ok && arithAssign(m.Op) {
+				c.noteSet(w.Lit())
+			}
+		case *syntax.UnaryArithm:
+			if w, ok := m.X.(*syntax.Word); ok && (m.Op == syntax.Inc || m.Op == syntax.Dec) {
+				c.noteSet(w.Lit())
+			}
+		default:
+		}
+		return true
+	})
+}
+
+// arithAssign reports an arithmetic operator that assigns its left side.
+func arithAssign(op syntax.BinAritOperator) bool {
+	//nolint:exhaustive // the default clause answers every other operator, and any a later parser adds, as no assignment
+	switch op {
+	case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn, syntax.RemAssgn,
+		syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn, syntax.AndBoolAssgn,
+		syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
+		return true
+	default:
+		return false
+	}
+}
+
+// builtinSets notes the variables a builtin sets by name: read, getopts,
+// mapfile, readarray, unset, let and wait -p take them as operands, printf
+// after -v. A name that is not written out may be any tracked variable. A
+// prompt variable set this way holds text the guard has not seen, so it
+// denies (E2), but for unset and let, which leave no text.
+func (c *checker) builtinSets(base string, args []field) {
+	note := func(name string) {
+		c.noteSet(name)
+		if promptVars[name] && base != "unset" && base != "let" {
+			c.denyf("E2", "", "%s is set by %s to text the guard has not seen, and bash expands it, substitutions included, each time it prints it", name, base)
+		}
+	}
+	switch base {
+	case "read", "getopts", "mapfile", "readarray", "unset", "let", "wait":
+		for _, a := range args {
+			if a.dyn {
+				c.noteSetUnknown()
+				continue
+			}
+			name, _, _ := strings.Cut(a.val, "=")
+			note(strings.TrimSpace(name))
+		}
+	case "printf":
+		for i, a := range args {
+			switch {
+			case a.dyn:
+			case a.val == "-v" && i+1 < len(args):
+				if args[i+1].dyn {
+					c.noteSetUnknown()
+				} else {
+					note(args[i+1].val)
+				}
+			case strings.HasPrefix(a.val, "-v"):
+				note(a.val[2:])
+			default:
+			}
+		}
+	default:
+	}
+}
+
+// unresolved reports a word whose value the guard would get wrong: any
+// $IFS, since bash splits on its value and expand reads it as unset; $PWD
+// when the directory is unknown or PWD was reassigned; and, when splits is
+// set, any unquoted expansion after IFS was reassigned, since the split is
+// then unknown. A reassigned HOME is caught by recEnv.
+func (c *checker) unresolved(n syntax.Node, splits bool) bool {
+	if usesParam(n, "IFS") {
+		return true
+	}
+	if (!c.st.dirOK || c.changed["PWD"]) && usesParam(n, "PWD") {
+		return true
+	}
+	if w, ok := n.(*syntax.Word); ok && splits && c.changed["IFS"] {
+		for _, p := range w.Parts {
+			switch p.(type) {
+			case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp, *syntax.ProcSubst:
+				return true
+			default:
+			}
+		}
+	}
+	return false
 }
 
 func (e recEnv) Each(func(string, expand.Variable) bool) {}
@@ -95,7 +232,7 @@ func (c *checker) config(rec *bool) *expand.Config {
 // staticFields expands w as a command argument. ok is false when the word
 // needs runtime state.
 func (c *checker) staticFields(w *syntax.Word) (out []string, ok bool) {
-	if !c.st.dirOK && usesPWD(w) {
+	if c.unresolved(w, true) {
 		return nil, false
 	}
 	cp := *w
@@ -135,10 +272,11 @@ func emptyWord(w *syntax.Word) bool {
 	return true
 }
 
-func usesPWD(n syntax.Node) bool {
+// usesParam reports whether n expands the parameter name anywhere.
+func usesParam(n syntax.Node, name string) bool {
 	found := false
 	syntax.Walk(n, func(m syntax.Node) bool {
-		if pe, ok := m.(*syntax.ParamExp); ok && pe.Param != nil && pe.Param.Value == "PWD" {
+		if pe, ok := m.(*syntax.ParamExp); ok && pe.Param != nil && pe.Param.Value == name {
 			found = true
 		}
 		return !found
@@ -295,10 +433,11 @@ func (c *checker) partText(p syntax.WordPart, first, quoted, fromStart bool) (st
 		}
 		if first && !quoted && strings.HasPrefix(p.Value, "~") {
 			v := p.Value
-			if v == "~" || strings.HasPrefix(v, "~/") {
+			if (v == "~" || strings.HasPrefix(v, "~/")) && !c.changed["HOME"] {
 				return c.env.home + unescape(v[1:], false), true
 			}
-			// ~user: unknown home, then the static rest of the path.
+			// ~user, or ~ after HOME was reassigned: unknown home, then
+			// the static rest of the path.
 			if i := strings.Index(v, "/"); i >= 0 && !fromStart {
 				return unescape(v[i:], false), false
 			}
@@ -429,7 +568,7 @@ func (c *checker) literal(w *syntax.Word) (string, bool) {
 	if w == nil {
 		return "", true
 	}
-	if !c.st.dirOK && usesPWD(w) {
+	if c.unresolved(w, false) {
 		return "", false
 	}
 	cp := &syntax.Word{}
@@ -502,6 +641,9 @@ func (c *checker) stdinText(r *syntax.Redirect) (string, bool) {
 		}
 		if r.Hdoc == nil {
 			return "", true
+		}
+		if c.unresolved(r.Hdoc, false) {
+			return "", false
 		}
 		rec := false
 		s, err := expand.Document(c.config(&rec), r.Hdoc)

@@ -174,6 +174,8 @@ rm -f "${current}"
 mkdir -p "${current}"
 launch_env "${lc}/.claude/hooks/guard-bash.sh" 'git status'
 if [[ "${l_rc}" -eq 2 && "${l_err}" == *"${current}"* ]]; then pass; else fail "a directory at ${current} should exit 2 naming it (rc ${l_rc}): ${l_err}"; fi
+# House prose: the message states what is there, with no "X, not Y" contrast.
+if [[ "${l_err}" != *", not "* ]]; then pass; else fail "the launcher's directory message uses an X, not Y contrast: ${l_err}"; fi
 rmdir "${current}"
 
 # A read-only .tools exits 2 naming it (L4).

@@ -20,6 +20,9 @@ type repoReader interface {
 	Toplevel(dir string) (string, error)
 	// LocalBranch reports whether refs/heads/<name> exists.
 	LocalBranch(dir, name string) (bool, error)
+	// GitDirs returns the absolute git directory and common directory; in
+	// a linked worktree git reads its config from the common directory.
+	GitDirs(dir string) (gitDir, commonDir string, err error)
 }
 
 // gitReader runs git with no GIT_* variables from the hook's environment,
@@ -96,6 +99,18 @@ func (r *gitReader) PushRef(dir string) (string, error) {
 
 func (r *gitReader) Toplevel(dir string) (string, error) {
 	return r.value(dir, "rev-parse", "--show-toplevel")
+}
+
+func (r *gitReader) GitDirs(dir string) (gitDir, commonDir string, err error) {
+	out, err := r.value(dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return "", "", err
+	}
+	gitDir, commonDir, ok := strings.Cut(out, "\n")
+	if !ok || gitDir == "" || commonDir == "" {
+		return "", "", errNotFound
+	}
+	return gitDir, commonDir, nil
 }
 
 // config reads one key; a key that is not set is "" with no error.

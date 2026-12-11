@@ -110,7 +110,7 @@ do_check() {
       2)
         # The repository read carries the merge rows. A token that cannot
         # read them has checked nothing the nightly job exists for, so that
-        # is drift, not a limitation.
+        # counts as drift.
         if [[ "${path}" = "-" ]]; then
           echo "DRIFT ${label}: ${got}"
           drift=1

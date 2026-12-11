@@ -1,6 +1,7 @@
-// Command guard is the Claude Code PreToolUse hook for the Bash tool. It reads
-// the hook JSON on stdin, parses tool_input.command as bash, and denies every
-// git or gh state change that is not one of its listed forms, with the
+// Command guard is the Claude Code PreToolUse hook for the Bash and Monitor
+// tools. It reads the hook JSON on stdin, parses tool_input.command as bash,
+// and denies every git or gh state change that is not one of its listed
+// forms, with the
 // shells, wrappers and runners that could hide one (rules and threat model:
 // docs/adr/0007-command-guard.md). A denial
 // prints the PreToolUse decision JSON and exits 0; an allowed command prints
@@ -18,10 +19,17 @@ import (
 
 type hookInput struct {
 	Cwd       string `json:"cwd"`
+	ToolName  string `json:"tool_name"`
 	ToolInput struct {
-		Command *string `json:"command"`
+		Command *string         `json:"command"`
+		WS      json.RawMessage `json:"ws"`
 	} `json:"tool_input"`
 }
+
+// shellTools are the tools whose tool_input.command runs in a shell: Bash,
+// and Monitor, which streams a command's output (or a WebSocket's frames,
+// with no shell).
+var shellTools = set("Bash", "Monitor")
 
 type decisionOutput struct {
 	HookSpecificOutput struct {
@@ -55,7 +63,16 @@ func run(stdin io.Reader, e *env) (out []byte, code int) {
 		return []byte("guard: cannot read stdin: " + err.Error() + "\n"), 2
 	}
 	var in hookInput
-	if err := json.Unmarshal(raw, &in); err != nil || in.ToolInput.Command == nil {
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return denyJSON("W1: the guard could not read tool_input.command from the hook input. " + r0), 0
+	}
+	if in.ToolName != "" && !shellTools[in.ToolName] {
+		return denyJSON("W1: the guard reads the commands of the Bash and Monitor tools, and " + in.ToolName + " reached it. " + r0), 0
+	}
+	if in.ToolInput.Command == nil {
+		if in.ToolName == "Monitor" && len(in.ToolInput.WS) > 0 && string(in.ToolInput.WS) != "null" {
+			return nil, 0 // a WebSocket monitor runs no shell command
+		}
 		return denyJSON("W1: the guard could not read tool_input.command from the hook input. " + r0), 0
 	}
 	cwd := in.Cwd

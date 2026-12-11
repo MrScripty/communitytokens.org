@@ -69,13 +69,35 @@ type checker struct {
 	fnDepth int
 	writes  []gateWrite
 	err     *denial
+	// changed holds the trackedVars the input assigns anywhere (W2).
+	changed map[string]bool
+	// raw is the whole input, which every re-parsed string comes from.
+	raw string
 }
 
-// decide returns the denial for command, or nil when it may run.
+// decide returns the denial for command, or nil when it may run. An input
+// that assigns IFS, HOME or PWD is read a second time with them unknown from
+// the start, since code read before the assignment (a function body, a trap,
+// an eval) may run after it.
 func decide(command, cwd string, e *env) *denial {
-	c := &checker{env: e, st: state{dir: filepath.Clean(cwd), dirOK: cwd != "", cur: map[string]curEntry{}}}
+	c := newChecker(cwd, e, nil)
+	c.raw = command
 	c.parse(command)
-	return c.err
+	if c.err != nil || len(c.changed) == 0 {
+		return c.err
+	}
+	again := newChecker(cwd, e, c.changed)
+	again.raw = command
+	again.parse(command)
+	return again.err
+}
+
+func newChecker(cwd string, e *env, changed map[string]bool) *checker {
+	c := &checker{env: e, st: state{dir: filepath.Clean(cwd), dirOK: cwd != "", cur: map[string]curEntry{}}, changed: map[string]bool{}}
+	for k := range changed {
+		c.changed[k] = true
+	}
+	return c
 }
 
 // deny records the first denial: rule ID, what was refused, the allowed
@@ -117,6 +139,7 @@ func (c *checker) parse(src string) {
 		c.denyf("W1", "", "the command could not be parsed as bash (%v)", err)
 		return
 	}
+	c.scanSets(file)
 	c.depth++
 	c.stmts(file.Stmts)
 	c.depth--
@@ -365,12 +388,17 @@ func (c *checker) redirectEffects(redirs []*syntax.Redirect) {
 				if r.Op == syntax.DplOut && !f.dyn && isFD(f.val) {
 					continue
 				}
-				c.recordWrite(f)
+				c.guardWrite(f, false)
+				c.recordWrite(f, false)
 				c.secretPath(f)
 			}
 		case r.Op == syntax.RdrIn:
 			for _, f := range c.fieldsOf([]*syntax.Word{r.Word}) {
 				c.secretPath(f)
+			}
+		case r.Op == syntax.WordHdoc || r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc:
+			if text, ok := c.stdinText(r); ok {
+				c.inertText(text) // read x <<< 'a[$(cmd)]' stores it
 			}
 		default:
 		}
@@ -468,6 +496,7 @@ func (c *checker) declField(f field, nameref *bool) {
 	appendOp := strings.HasSuffix(name, "+")
 	name = strings.TrimSuffix(name, "+")
 	if i := strings.IndexByte(name, '['); i > 0 {
+		c.noteSet(name[:i]) // IFS[0]=x sets IFS
 		if guardedVar(name[:i]) {
 			c.denyf("E1", "", "%s is set as an array", name[:i])
 		}
@@ -489,6 +518,7 @@ func (c *checker) declField(f field, nameref *bool) {
 // namerefTarget is E1 for declare -n NAME=TARGET: assigning NAME sets
 // TARGET, so a guarded or unknown target denies.
 func (c *checker) namerefTarget(name, target string, static bool) {
+	c.noteSet(target)
 	if !static || guardedVar(target) {
 		c.denyf("E1", "the assignment written out", "%s is a name for %s, which the guard checks only where it is assigned by name", name, target)
 	}
@@ -510,6 +540,10 @@ func (c *checker) assign(as *syntax.Assign) {
 		return
 	}
 	val, ok := c.literal(as.Value)
+	if !ok && mentionsSecret(wordSource(as.Value)) {
+		c.deny("C9", "the release key and ~/.communitytokens are Sev's to read", "")
+		return
+	}
 	c.checkEnv(name, val, ok)
 }
 
@@ -519,20 +553,43 @@ func validName(s string) bool { return nameRE.MatchString(s) }
 
 func guardedVar(name string) bool {
 	return strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "GH_") || name == "GITHUB_TOKEN" ||
-		name == "BASH_ENV" || name == "ENV" || cmdVars[name]
+		name == "BASH_ENV" || name == "ENV" || cmdVars[name] || promptVars[name]
 }
 
 // checkEnv applies E1 and E2 to NAME=VALUE; static is false when the value
 // is not written out.
 func (c *checker) checkEnv(name, val string, static bool) {
+	c.noteSet(name)
+	if static {
+		// d=~/.communitytokens; cat "$d/config.json" reads it through d.
+		c.secretPath(field{val: val})
+		if c.err == nil {
+			c.inertText(val)
+		}
+		if c.err != nil {
+			return
+		}
+	}
+	if promptVars[name] {
+		if !static {
+			c.denyf("E2", "", "%s is set to text that is not written out, and bash expands it, substitutions included, each time it prints it", name)
+			return
+		}
+		c.expandedText(val)
+		if c.err != nil {
+			return
+		}
+	}
 	if cmdVars[name] {
 		if !static {
 			c.denyf("E2", "", "%s is set to a command that is not written out", name)
 			return
 		}
-		c.checkCommandText(val + " .git/COMMIT_EDITMSG")
-		if c.err != nil {
-			return
+		for _, text := range commandTexts(name, val) {
+			c.checkCommandText(text)
+			if c.err != nil {
+				return
+			}
 		}
 	}
 	switch {
@@ -562,6 +619,65 @@ func (c *checker) checkEnv(name, val string, static bool) {
 	}
 }
 
+var subscriptSubst = regexp.MustCompile("\\[[^\\]]*(\\$\\(|`)")
+
+// inertText checks text that bash may later evaluate as arithmetic, where
+// a subscript runs its substitutions: x='a[$(cmd)]'; echo $((x)) runs cmd,
+// as do (( x )), let and a declare -i variable. Text holding a subscript
+// with a substitution is checked as if expanded.
+func (c *checker) inertText(s string) {
+	if subscriptSubst.MatchString(s) {
+		c.expandedText(s)
+	}
+}
+
+// expandedText checks the substitutions bash runs when it expands s as it
+// expands a double-quoted string (a prompt, or arithmetic over a variable's
+// value), with and without the backslashes before $ and `, which prompt
+// decoding may remove first.
+func (c *checker) expandedText(s string) {
+	if !strings.ContainsAny(s, "$`") {
+		return
+	}
+	const delim = "GUARD_EXPANDED_TEXT_END"
+	if strings.Contains(s, delim) {
+		c.deny("W1", "the text holds the guard's own end marker", "")
+		return
+	}
+	plain := strings.NewReplacer(`\$`, `$`, "\\`", "`").Replace(s)
+	for _, text := range []string{s, plain} {
+		c.checkCommandText(": <<" + delim + "\n" + text + "\n" + delim + "\n")
+		if c.err != nil {
+			return
+		}
+	}
+}
+
+// commandTexts returns the command lines a command-valued variable runs:
+// the value with a file name appended, as an editor or pager gets it; for
+// LESSOPEN and LESSCLOSE the value without its leading | or - and with %s
+// filled in; for BROWSER the whole value, as gh reads it, and each entry of
+// a colon-separated list that parses, as Python's webbrowser reads it.
+func commandTexts(name, val string) []string {
+	switch name {
+	case "LESSOPEN", "LESSCLOSE":
+		return []string{strings.ReplaceAll(strings.TrimLeft(val, "|-"), "%s", "x")}
+	case "BROWSER":
+		out := []string{strings.ReplaceAll(val, "%s", "x") + " x"}
+		if entries := strings.Split(val, ":"); len(entries) > 1 {
+			for _, entry := range entries {
+				text := strings.ReplaceAll(entry, "%s", "x") + " x"
+				if _, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), ""); err == nil {
+					out = append(out, text)
+				}
+			}
+		}
+		return out
+	default:
+		return []string{val + " .git/COMMIT_EDITMSG"}
+	}
+}
+
 // checkCommandText checks text that something else will run as a command
 // line, in a child shell.
 func (c *checker) checkCommandText(text string) {
@@ -576,6 +692,11 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		return
 	}
 	c.gateWords(args)
+	for _, a := range args {
+		if !a.dyn && c.err == nil {
+			c.inertText(a.val) // read, printf -v and declare can store it
+		}
+	}
 	if c.err != nil {
 		return
 	}
@@ -584,6 +705,10 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		return
 	}
 	rest := args[1:]
+	c.builtinSets(base, rest)
+	if c.err != nil {
+		return
+	}
 	if base == "sign-release.sh" {
 		c.deny("C9", "sign-release.sh is Sev's to run", "")
 		return
@@ -628,10 +753,28 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		if gateWriters[base] {
 			c.gateWriter(base, rest)
 		}
-		if c.nonExec(base, rest) {
+		if !gateWriters[base] || base == "sed" {
+			c.optionWriter(base, rest) // sed writes through w too
+		}
+		if c.err != nil || c.nonExec(base, rest) {
 			return
 		}
+		if runners[base] {
+			c.runnerOperands(base, rest)
+		}
 		c.triggerRule(rest)
+	}
+}
+
+// runnerOperands is C8 for a command on the runners list: it runs a command
+// line made of its operands, so each must be written out for C8 to read.
+func (c *checker) runnerOperands(base string, args []field) {
+	for _, a := range args {
+		if a.dyn {
+			c.denyf("C8", "the command run directly, without the wrapper, with its arguments written out",
+				"%s runs a command, and its argument %s is not written out, so the guard cannot tell what runs", base, a.show())
+			return
+		}
 	}
 }
 
@@ -666,6 +809,9 @@ func (c *checker) nonExec(base string, args []field) bool {
 			}
 		}
 		return true
+	case "man":
+		c.manPager(args)
+		return true
 	case "mise", "brew":
 		if len(args) == 0 {
 			return true
@@ -680,6 +826,56 @@ func (c *checker) nonExec(base string, args []field) bool {
 		return !brewRunners[first.val]
 	default:
 		return nonexec[base] || quietBuiltins[base]
+	}
+}
+
+// manPager is C8 for man, which runs its -P (or GNU --pager) value through
+// sh: the value is checked as a command line, and one that is not written
+// out denies. The other value options (-M, -S, -m, -p) are skipped.
+func (c *checker) manPager(args []field) {
+	check := func(v field) {
+		if v.dyn {
+			c.deny("C8", "man -P with a pager written out, or MANPAGER written out", "man -P runs its value as a command, and the value is not written out")
+			return
+		}
+		c.checkCommandText(v.val + " x")
+	}
+	for i := 0; i < len(args) && c.err == nil; i++ {
+		a := args[i]
+		switch {
+		case a.dyn:
+			if strings.HasPrefix(a.prefix, "-") {
+				c.deny("C8", "man -P with a pager written out, or MANPAGER written out", "a man option is not written out, so its pager cannot be checked")
+			}
+		case a.val == "--":
+			return
+		case a.val == "--pager" && i+1 < len(args):
+			check(args[i+1])
+			i++
+		case strings.HasPrefix(a.val, "--pager="):
+			check(field{val: strings.TrimPrefix(a.val, "--pager=")})
+		case strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--"):
+		cluster:
+			for k := 1; k < len(a.val); k++ {
+				switch ch := a.val[k]; {
+				case ch == 'P':
+					if rest := a.val[k+1:]; rest != "" {
+						check(field{val: rest})
+					} else if i+1 < len(args) {
+						check(args[i+1])
+						i++
+					}
+					break cluster
+				case strings.IndexByte("MSmp", ch) >= 0:
+					if a.val[k+1:] == "" {
+						i++
+					}
+					break cluster
+				default:
+				}
+			}
+		default:
+		}
 	}
 }
 
@@ -708,13 +904,11 @@ func triggerCandidates(v string) []string {
 	if f := strings.Fields(v); len(f) > 0 {
 		out = append(out, f[0])
 	}
-	if strings.HasPrefix(v, "-") {
-		if _, val, ok := strings.Cut(v, "="); ok {
-			out = append(out, val)
-			if f := strings.Fields(val); len(f) > 0 {
-				out = append(out, f[0])
-			}
-		}
+	// --opt=VALUE and NAME=VALUE, as in --runner='env git push' or
+	// ssh -o ProxyCommand=...: every word of the value counts.
+	if _, val, ok := strings.Cut(v, "="); ok {
+		out = append(out, val)
+		out = append(out, strings.Fields(val)...)
 	}
 	return out
 }
@@ -722,7 +916,20 @@ func triggerCandidates(v string) []string {
 // gateWords is C9 for every command: the demo-day override and the two
 // secret paths.
 func (c *checker) gateWords(args []field) {
+	recursive := false
+	if len(args) > 0 && !args[0].dyn {
+		base := strings.ToLower(baseName(args[0].val))
+		recursive = recursiveReader(base, args[1:])
+		// rg, ag and grep -r search the current directory when no path is
+		// given.
+		if recursive && (base == "rg" || base == "ag" || base == "ack" || strings.HasSuffix(base, "grep")) && c.st.dirOK {
+			c.secretRead(field{val: c.st.dir}, true)
+		}
+	}
 	for _, a := range args {
+		if c.err != nil {
+			return
+		}
 		text := a.val
 		if a.dyn {
 			text = a.prefix
@@ -731,36 +938,150 @@ func (c *checker) gateWords(args []field) {
 			c.deny("C9", "--demo-day-override is Sev's to pass", "")
 			return
 		}
-		c.secretPath(a)
-		if c.err != nil {
+		c.secretRead(a, recursive)
+	}
+}
+
+// recursiveReader reports a command that reads every file under a
+// directory operand: rg, ag, ack, tar, zip, rsync and ditto, grep -r, cp -r
+// and scp -r, and find with -exec or -ok.
+func recursiveReader(base string, args []field) bool {
+	switch base {
+	case "rg", "ag", "ack", "tar", "zip", "rsync", "ditto":
+		return true
+	case "grep", "egrep", "fgrep", "cp", "scp":
+	case "find":
+		for _, a := range args {
+			if !a.dyn && (a.val == "-exec" || a.val == "-execdir" || a.val == "-ok" || a.val == "-okdir") {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+	for _, a := range args {
+		switch {
+		case a.dyn:
+		case a.val == "--":
+			return false
+		case a.val == "--recursive" || a.val == "--dereference-recursive" || a.val == "--directories=recurse":
+			return true
+		case strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.ContainsAny(a.val[1:], "rRa"):
+			return true
+		default:
+		}
+	}
+	return false
+}
+
+// secretPath is C9 for one word that a command reads or writes.
+func (c *checker) secretPath(f field) { c.secretRead(f, false) }
+
+// secretRead is C9: a word that names ~/.communitytokens or anything in
+// it, or the release key under any name it starts (the .pub key aside),
+// whether written out, a glob that can match them, or a path that is not
+// written out but holds their names. recursive is set for a command that
+// reads a whole directory, which then denies on a directory that holds
+// them too.
+func (c *checker) secretRead(f field, recursive bool) {
+	const what = "the release key and ~/.communitytokens are Sev's to read"
+	if f.dyn {
+		pat, ok := c.globPattern(f.word)
+		if (ok && c.secretPattern(pat, recursive)) || (!ok && mentionsSecret(f.prefix+" "+f.suffix)) {
+			c.deny("C9", what, "")
+		}
+		return
+	}
+	cands := []string{f.val}
+	if _, v, ok := strings.Cut(f.val, "="); ok {
+		cands = append(cands, v) // --file=PATH, if=PATH
+	}
+	for _, p := range cands {
+		if strings.HasPrefix(p, "~/") {
+			if c.changed["HOME"] {
+				if mentionsSecret(p) {
+					c.deny("C9", what, "")
+					return
+				}
+				continue
+			}
+			p = c.env.home + p[1:]
+		}
+		abs, known := c.resolve(p)
+		if (known && c.secretPattern(escapeGlob(abs), recursive)) || (!known && mentionsSecret(p)) {
+			c.deny("C9", what, "")
 			return
 		}
 	}
 }
 
-func (c *checker) secretPath(f field) {
-	if f.dyn {
-		return
+func mentionsSecret(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, ".communitytokens") || strings.Contains(s, "ct_release_ed25519")
+}
+
+// secretPattern reports whether an absolute path pattern can name the
+// secret directory or anything in it, or the release key; with recursive,
+// a directory above either counts too. Segments compare as bash globs do,
+// case-insensitively, as the file system does.
+func (c *checker) secretPattern(pat string, recursive bool) bool {
+	segs := splitPath(pat)
+	dir := splitPath(escapeGlob(filepath.Join(c.env.home, ".communitytokens")))
+	key := splitPath(escapeGlob(filepath.Join(c.env.home, ".ssh", "ct_release_ed25519")))
+	prefix := func(target []string, n int) bool {
+		for i := 0; i < n; i++ {
+			if !segMatch(segs[i], unescape(target[i], false)) {
+				return false
+			}
+		}
+		return true
 	}
-	cands := []string{f.val}
-	if strings.HasPrefix(f.val, "-") {
-		if _, v, ok := strings.Cut(f.val, "="); ok {
-			cands = append(cands, v)
+	if len(segs) >= len(dir) && prefix(dir, len(dir)) {
+		return true
+	}
+	if len(segs) == len(key) && prefix(key, len(key)-1) {
+		last := segs[len(segs)-1]
+		if globIndex(last) >= 0 {
+			if segMatch(last, "ct_release_ed25519") {
+				return true
+			}
+		} else if l := strings.ToLower(unescape(last, false)); strings.HasPrefix(l, "ct_release_ed25519") && l != "ct_release_ed25519.pub" {
+			return true
 		}
 	}
-	for _, p := range cands {
-		if strings.HasPrefix(p, "~/") {
-			p = c.env.home + p[1:]
-		}
-		abs, known := c.resolve(p)
-		for _, s := range secretPaths {
-			target := filepath.Join(c.env.home, s)
-			if (known && strings.EqualFold(abs, target)) || (!known && strings.EqualFold(filepath.Base(p), "ct_release_ed25519")) {
-				c.deny("C9", "the release key and ~/.communitytokens/config.json are Sev's to read", "")
-				return
+	if recursive {
+		for _, target := range [][]string{dir, key} {
+			if len(segs) < len(target) && prefix(target, len(segs)) {
+				return true
 			}
 		}
 	}
+	return false
+}
+
+func splitPath(p string) []string {
+	var out []string
+	for _, s := range strings.Split(p, "/") {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// segMatch matches one path segment pattern against a name as bash does:
+// a leading dot only by a written dot.
+func segMatch(pattern, name string) bool {
+	if globIndex(pattern) < 0 {
+		return strings.EqualFold(unescape(pattern, false), name)
+	}
+	if strings.HasPrefix(name, ".") && !strings.HasPrefix(pattern, ".") {
+		return false
+	}
+	pattern = strings.ReplaceAll(pattern, "[!", "[^") // bash's negated class
+	ok, err := filepath.Match(strings.ToLower(pattern), strings.ToLower(name))
+	return err != nil || ok
 }
 
 // resolve joins p to the current directory; known is false when the
@@ -791,7 +1112,7 @@ func (c *checker) cd(base string, args []field) {
 		i++
 	}
 	if i >= len(args) {
-		if base == "cd" {
+		if base == "cd" && !c.changed["HOME"] {
 			c.st.dir, c.st.dirOK = c.env.home, true
 		} else {
 			c.st.dirOK = false

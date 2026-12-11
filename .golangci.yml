@@ -131,14 +131,14 @@ linters:
 
 # goimports runs with its defaults. The module's local-prefixes grouping would
 # rewrite internal/gateway/hub.go and hub_test.go, which this task leaves
-# alone; it lands with the 17 December switch below.
+# alone; it belongs with the switch to the full set below.
 formatters:
   enable:
     - gofmt
     - goimports
 
-# Thursday 17 December: switch to the full set in one PR, recorded as a dated
-# row in the holes table. Keep these notes from the critique when that lands:
+# The switch to the full set is one PR in the post-demo plan, recorded as a
+# dated row in the holes table. These notes from the critique go with it:
 #
 # formatters:
 #   settings:
