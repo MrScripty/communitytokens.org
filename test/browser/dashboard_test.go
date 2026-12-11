@@ -205,7 +205,7 @@ func TestNetworkLabels(t *testing.T) {
 					time.Sleep(300 * time.Millisecond) // the lists fit their windows on the next frame
 					checkSqueeze(t, p, n)
 					checkNetwork(t, p, boxes)
-					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "494.03M, Q4_K_M, context 32,768 (served)") {
+					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "qwen2.5:0.5b (494.03M, Q4_K_M, context 32,768, served)") {
 						t.Errorf("card %q lacks the served context", txt)
 					}
 					checkPage(t, p)

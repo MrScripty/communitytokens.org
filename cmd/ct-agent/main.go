@@ -95,8 +95,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	env := agent.Env{ConfigPath: *configPath, Out: stdout}
 	switch cmd {
 	case "enroll":
-		env.In = promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		env.In = in
 		err = agent.Enroll(ctx, env, pos[0], *server, *model)
+		done()
 	case "run":
 		err = agent.Run(ctx, env)
 	case "status":
@@ -132,17 +134,19 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 // openTTY opens, whatever standard input is. "curl ... | sh" leaves the rest of the script on
 // standard input, so install.sh runs enroll with standard input from /dev/null, a character device
 // that is no terminal. Without a terminal it is standard input when that is a character device
-// other than /dev/null, and otherwise nil: enroll then shares model 1.
-func promptInput(stdin *os.File, openTTY func() (*os.File, error)) io.Reader {
+// other than /dev/null, and otherwise nil: enroll then shares model 1. done closes the terminal
+// it opened; it leaves standard input open.
+func promptInput(stdin *os.File, openTTY func() (*os.File, error)) (in io.Reader, done func()) {
 	if tty, err := openTTY(); err == nil {
-		return tty
+		return tty, func() { tty.Close() }
 	}
+	keep := func() {}
 	fi, err := stdin.Stat()
 	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return nil
+		return nil, keep
 	}
 	if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, null) {
-		return nil
+		return nil, keep
 	}
-	return stdin
+	return stdin, keep
 }

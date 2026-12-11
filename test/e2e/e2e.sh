@@ -266,7 +266,7 @@ jq -e --arg m "${model}" '.state == "redeemed" and .machine.models[0].name == $m
 info=$(jq -c '{state, box, hostname: .machine.hostname, chip: .machine.hardware.chip, models: [.machine.models[].name]}' "${tmp}/status.json")
 say "status: ${info}"
 code=$(request GET "${site}/api/enroll/status" "${tmp}/status.json" "" "X-Enroll-Code: ${enroll_code}")
-[[ "${code}" == 403 ]] || fail "status without the browser secret answered ${code}, not 403"
+[[ "${code}" == 403 ]] || fail "status without the browser secret answered ${code}; expected 403"
 say "status without the browser secret: 403"
 
 step="Confirm with the browser secret and the confirmation code"
@@ -278,7 +278,7 @@ owner_key=$(jq -r '.owner_key // empty' "${tmp}/confirm.json")
 [[ "${owner_key}" =~ ^ctk_[a-z2-7]+$ ]] || fail "Confirm's answer lacks an owner key"
 owner_label=${owner_key:4:6}
 address=$(jq -r '.address' "${tmp}/confirm.json")
-[[ "${address}" == "${box_url}" ]] || fail "Confirm's address is ${address}, not ${box_url}"
+[[ "${address}" == "${box_url}" ]] || fail "Confirm's address is ${address}; expected ${box_url}"
 say "confirmed: owner key issued (ledger label ${owner_label}), address ${address}"
 
 step="ct-agent enroll collects the box token"
@@ -291,7 +291,7 @@ enroll_pid=""
 t_token=$(now_ms)
 sed -n '/^Enrolled /,$s/^/  enroll: /p' "${tmp}/enroll.log"
 mode=$(stat -f '%Lp' "${config}" 2>/dev/null || stat -c '%a' "${config}")
-[[ "${mode}" == 600 ]] || fail "${config} has mode ${mode}, not 600"
+[[ "${mode}" == 600 ]] || fail "${config} has mode ${mode}; expected 600"
 jq -e --arg b "${box}" --arg m "${model}" '.box == $b and .models == [$m] and (.token | startswith("ctt_"))' "${config}" >/dev/null ||
 	fail "the saved configuration lacks the box, model or token"
 took=$(secs $((t_token - t_confirmed)))
@@ -355,7 +355,7 @@ info=$(jq -c '[.data[].id]' "${tmp}/models.json")
 took=$(secs $((t1 - t0)))
 say "/v1/models: ${info} in ${took} (the first call to a new box name waits for its certificate)"
 code=$(request GET "${box_url}/v1/models" "${tmp}/models.json" "")
-[[ "${code}" == 401 ]] || fail "/v1/models without a key answered ${code}, not 401"
+[[ "${code}" == 401 ]] || fail "/v1/models without a key answered ${code}; expected 401"
 say "/v1/models without a key: 401"
 
 step="streamed completion with curl"
@@ -402,7 +402,7 @@ while true; do
 	if ((rows >= 2)); then
 		break
 	fi
-	((n < 20)) || fail "the ledger shows ${rows} rows for key ${label} on ${box}, not 2"
+	((n < 20)) || fail "the ledger shows ${rows} rows for key ${label} on ${box}; expected 2"
 	sleep 0.5
 	n=$((n + 1))
 done
@@ -460,7 +460,7 @@ step="releasing ${box}"
 admin release-name "${box}"
 released=1
 status=$(card_status)
-[[ "${status}" == 404 ]] || fail "/api/boxes/${box} answered ${status} after release-name, not 404"
+[[ "${status}" == 404 ]] || fail "/api/boxes/${box} answered ${status} after release-name; expected 404"
 say "/api/boxes/${box}: 404 after release-name"
 
 step="disabling the keys"
