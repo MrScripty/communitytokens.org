@@ -893,6 +893,10 @@ func walk(t *testing.T, vp viewport) {
 			t.Errorf("card %q lacks %q", cardText, want)
 		}
 	}
+	// The title is the producer's declared display name, tagged as the other declared fields are.
+	if got := d.text(card + " .card-title"); got != "Studio laptop declared" {
+		t.Errorf("card title %q, want Studio laptop with its declared tag", got)
+	}
 	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
 		t.Errorf("Chat link without a key %q, want %q", got.Value, boxURL+"/")
 	}

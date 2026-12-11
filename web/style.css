@@ -1501,6 +1501,12 @@ pre.code code {
   overflow-wrap: anywhere;
 }
 
+/* The title's declared tag, at the size of the tags on the card's facts. */
+.card-title .src {
+  font-size: 1rem;
+  vertical-align: middle;
+}
+
 .ledger-head {
   font-family: var(--body);
   font-weight: 700;

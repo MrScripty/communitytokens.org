@@ -247,6 +247,11 @@ func TestCardIDsReserved(t *testing.T) {
 	if !strings.Contains(read(t, "dashboard.js"), `el.id = "box-" + name;`) {
 		t.Error("cards do not take the box- prefix")
 	}
+	// The card's title is the producer's display name, so it carries the declared tag the other
+	// declared fields carry, its text isolated in a <bdi> (ruling (n)).
+	if want := `<h3 class="card-title"><bdi data-f="title"></bdi> <span class="src">declared</span></h3>`; !strings.Contains(read(t, "dashboard.html"), want) {
+		t.Errorf("dashboard.html lacks %q", want)
+	}
 	if !regexp.MustCompile(`<input id="owner-key" type="password"`).MatchString(read(t, "index.html")) {
 		t.Error("the owner key field is not a password field")
 	}
