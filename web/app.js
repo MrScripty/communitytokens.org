@@ -335,8 +335,9 @@
     if (!code) {
       return;
     }
-    const r = await call("GET", "/api/enroll/status?code=" + encodeURIComponent(code), {
-      headers: { "X-Browser-Secret": en.secret },
+    // The code goes in a header, which Caddy keeps out of its logs, never in the URL.
+    const r = await call("GET", "/api/enroll/status", {
+      headers: { "X-Enroll-Code": code, "X-Browser-Secret": en.secret },
     });
     if (code !== en.code) {
       return; // a new enrollment started meanwhile

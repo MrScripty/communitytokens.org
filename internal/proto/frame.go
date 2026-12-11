@@ -2,8 +2,10 @@
 package proto
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 
 	"github.com/coder/websocket"
@@ -55,6 +57,36 @@ type Model struct {
 	// ThinkOff holds JSON fields the gateway merges into a chat request for this model when the
 	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
+}
+
+// ModelKeyOnce reports whether a chat request body is a JSON object with at most one top-level key
+// that matches "model" without regard to case, spelled exactly "model". Ollama decodes keys
+// without regard to case and keeps the last value, while the gateway and the agent check the exact
+// key; a second spelling, or the key twice, could otherwise run a model neither check saw. Both
+// refuse such a body with 400 `request must name the model once, as "model"`.
+func ModelKeyOnce(b []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return false
+	}
+	n := 0
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if k, _ := t.(string); strings.EqualFold(k, "model") { // the folding encoding/json uses
+			if k != "model" {
+				return false
+			}
+			n++
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false
+		}
+	}
+	return n <= 1
 }
 
 // Codec sends and receives Frames as JSON text messages over a websocket.

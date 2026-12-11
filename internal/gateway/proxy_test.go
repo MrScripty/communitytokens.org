@@ -106,6 +106,23 @@ func TestShapeRequest(t *testing.T) {
 			t.Fatal("no error")
 		}
 	})
+	t.Run("model named once", func(t *testing.T) {
+		// The decoded map keeps "model" and drops or ignores the rest, so without this check a
+		// second spelling reaches the agent, and a duplicate collapses to whichever came last.
+		for _, body := range []string{
+			`{"model":"m1","Model":"llama3:70b"}`,
+			`{"MODEL":"llama3:70b","model":"m1"}`,
+			`{"Model":"m1"}`,
+			`{"model":"llama3:70b","model":"m1"}`,
+			`{"model":"m1","model":"m1"}`,
+			"{\"mod\\u0065l\":\"llama3:70b\",\"model\":\"m1\"}",
+		} {
+			_, _, err := ShapeRequest([]byte(body), shared)
+			if err == nil || err.Error() != `request must name the model once, as "model"` {
+				t.Errorf("%s: %v", body, err)
+			}
+		}
+	})
 	t.Run("over 1 MB", func(t *testing.T) {
 		big := `{"model":"m1","messages":[{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}]}`
 		if _, _, err := ShapeRequest([]byte(big), shared); !errors.Is(err, ErrTooLarge) {
@@ -287,6 +304,50 @@ func TestKeyLimits(t *testing.T) {
 	expectError(t, e.post(box, "ctk_off", body), 401, "invalid key")
 	expectError(t, e.post(box, "ctk_unknown", body), 401, "invalid key")
 	expectError(t, e.post(box, "", body), 401, "invalid key")
+}
+
+// TestModelKeyBeforeQueue: the gateway refuses a body that names its model in a second spelling or
+// twice before the request takes a slot or a place in the queue, so with both slots busy it still
+// answers at once, and the agent never sees it.
+func TestModelKeyBeforeQueue(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-model-key"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1, proto.Model{Name: "m2"})
+	busy := []<-chan result{e.postAsync(box, "ctk_one", chatBody("m1", "a", true)), e.postAsync(box, "ctk_one", chatBody("m1", "b", true))}
+	held := []uint64{a.nextReq().ID, a.nextReq().ID} // both slots taken, unanswered
+
+	for _, body := range []string{
+		`{"model":"m1","Model":"m2","messages":[]}`,
+		`{"MODEL":"m2","model":"m1"}`,
+		`{"Model":"m1"}`,
+		`{"model":"m2","model":"m1"}`,
+	} {
+		ch := e.postAsync(box, "ctk_one", body)
+		select {
+		case r := <-ch:
+			expectError(t, r, 400, `request must name the model once, as "model"`)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s waited for a slot", body)
+		}
+	}
+	if q := e.hub.Queue(box); q != 0 {
+		t.Fatalf("queue %d", q)
+	}
+	select {
+	case f := <-a.reqs:
+		t.Fatalf("the agent got %s", f.Body)
+	case <-time.After(50 * time.Millisecond):
+	}
+	for _, id := range held {
+		a.answer(id, "done")
+	}
+	for i, ch := range busy {
+		if r := recv(t, ch); r.status != 200 {
+			t.Fatalf("held request %d: %d %s", i, r.status, r.body)
+		}
+	}
 }
 
 func TestProxyErrors(t *testing.T) {

@@ -105,9 +105,10 @@ func (e *gwEnv) redeemWith(code string, card *proto.Card, boxToken string) apiRe
 // agent's box token at redeem. The zero value presents nothing.
 type proof struct{ ownerKey, boxToken string }
 
+// status polls as the page does: the enrollment code in X-Enroll-Code, never in the URL.
 func (e *gwEnv) status(code, browser string) apiResp {
 	e.t.Helper()
-	return e.do("GET", "/api/enroll/status?code="+url.QueryEscape(code), nil, "X-Browser-Secret", browser)
+	return e.do("GET", "/api/enroll/status", nil, "X-Enroll-Code", code, "X-Browser-Secret", browser)
 }
 
 // confirm presses Confirm with the confirmation code the agent got at redeem.
@@ -123,9 +124,10 @@ func (e *gwEnv) confirmWith(code, browser, confirmCode string) apiResp {
 		"X-Browser-Secret", browser)
 }
 
+// token polls as the agent does: the enrollment code in X-Enroll-Code, never in the URL.
 func (e *gwEnv) token(code, redeem string) apiResp {
 	e.t.Helper()
-	return e.do("GET", "/api/enroll/token?code="+url.QueryEscape(code), nil, "X-Redeem-Secret", redeem)
+	return e.do("GET", "/api/enroll/token", nil, "X-Enroll-Code", code, "X-Redeem-Secret", redeem)
 }
 
 type enrolled struct {
@@ -278,7 +280,7 @@ func TestEnrollNeedsBrowserSecret(t *testing.T) {
 	e.do("POST", "/api/enroll/confirm", map[string]string{"code": en.code}).wantError(t, 403, "browser secret")
 	e.confirm(en.code, "wrong").wantError(t, 403, "browser secret")
 	e.confirm(en.code, en.redeem).wantError(t, 403, "browser secret") // the agent's secret is not the browser's
-	e.do("GET", "/api/enroll/status?code="+en.code, nil).wantError(t, 403, "browser secret")
+	e.do("GET", "/api/enroll/status", nil, "X-Enroll-Code", en.code).wantError(t, 403, "browser secret")
 	e.status(en.code, en.redeem).wantError(t, 403, "browser secret")
 	if b, err := e.st.GetBox("sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("box created without Confirm: %+v %v", b, err)
@@ -735,15 +737,21 @@ func (en enrolled) confirmedKeyID(e *gwEnv) string {
 }
 
 // TestProofBoundToBox: a proof is for the box it was shown against. If the name is released and
-// enrolled by someone else before Confirm, the old proof confirms nothing.
+// enrolled by someone else before Confirm, the old proof confirms nothing: release-name expired
+// the enrollment, and even an enrollment left open (as release-name left them before) gets 409.
 func TestProofBoundToBox(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	sev := e.enroll("sevslaptop", card, "")
 	pending := e.beginWith("sevslaptop", card, "", proof{boxToken: sev.token})
 	e.mustAdmin("release-name", "sevslaptop")
-	e.enroll("sevslaptop", testCard("someone-else"), "")
+	next := e.enroll("sevslaptop", testCard("someone-else"), "")
+	e.confirm(pending.code, pending.browser).wantError(t, 410, "expired")
+	e.exec(`UPDATE enrollments SET state='redeemed' WHERE code=?`, hashSecret(pending.code))
 	e.confirm(pending.code, pending.browser).wantError(t, 409, "box name is taken")
+	if b, _ := e.st.GetBox("sevslaptop"); b.TokenHash != hashSecret(next.token) {
+		t.Fatal("the old proof changed the new box")
+	}
 }
 
 // TestReleaseName: release-name deletes the box and its token and keeps its usage rows (ruling 10).
@@ -830,4 +838,122 @@ func TestHeartbeatDropsRevokedToken(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("connection on a revoked token kept")
 	}
+}
+
+// TestEnrollCodeInHeader: the status and token polls carry the enrollment code in the
+// X-Enroll-Code header, which Caddy deletes from its logs; a URL lands in access logs whole. The
+// old ?code= form is refused before the code is looked up, even with the header beside it.
+func TestEnrollCodeInHeader(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	en := e.begin("sevslaptop", testCard("sevs-mbp"), "")
+	var s statusJSON
+	e.status(en.code, en.browser).want(t, 200).decode(t, &s)
+	if s.State != "redeemed" {
+		t.Fatalf("status %+v", s)
+	}
+	e.token(en.code, en.redeem).want(t, 202)
+
+	const msg = "send the enrollment code in the X-Enroll-Code header"
+	q := "?code=" + url.QueryEscape(en.code)
+	for _, r := range []apiResp{
+		e.do("GET", "/api/enroll/status"+q, nil, "X-Browser-Secret", en.browser),
+		e.do("GET", "/api/enroll/status"+q, nil, "X-Enroll-Code", en.code, "X-Browser-Secret", en.browser),
+		e.do("GET", "/api/enroll/status?code=", nil, "X-Enroll-Code", en.code, "X-Browser-Secret", en.browser),
+		e.do("GET", "/api/enroll/token"+q, nil, "X-Redeem-Secret", en.redeem),
+		e.do("GET", "/api/enroll/token"+q, nil, "X-Enroll-Code", en.code, "X-Redeem-Secret", en.redeem),
+		e.do("GET", "/api/enroll/token?code=nope", nil, "X-Redeem-Secret", en.redeem),
+	} {
+		r.wantError(t, 400, msg)
+	}
+	for _, path := range []string{"/api/enroll/status", "/api/enroll/token"} {
+		e.do("GET", path, nil, "X-Browser-Secret", en.browser, "X-Redeem-Secret", en.redeem).
+			wantError(t, 404, "unknown enrollment code")
+	}
+
+	// The polls by header carry on to the end.
+	e.confirm(en.code, en.browser).want(t, 200)
+	s = statusJSON{}
+	e.status(en.code, en.browser).want(t, 200).decode(t, &s)
+	if s.State != "confirmed" {
+		t.Fatalf("status %+v", s)
+	}
+	var tk tokenJSON
+	e.token(en.code, en.redeem).want(t, 200).decode(t, &tk)
+	if tk.Box != "sevslaptop" || !strings.HasPrefix(tk.Token, "ctt_") {
+		t.Fatalf("token %+v", tk)
+	}
+}
+
+// TestTokenBoundToEnrollment: a box token goes only to the enrollment whose Confirm the box still
+// stands on. After release-name, or a later re-enrollment of the box, an earlier Confirm's agent
+// collects nothing, and the box token of the machine serving the name keeps working.
+func TestTokenBoundToEnrollment(t *testing.T) {
+	t.Run("released and enrolled by another machine", func(t *testing.T) {
+		e := newGatewayEnv(t, nil)
+		a := e.begin("sevslaptop", testCard("machine-a"), "")
+		e.confirm(a.code, a.browser).want(t, 200) // A's agent has not collected its token yet
+		e.mustAdmin("release-name", "sevslaptop")
+		b := e.enroll("sevslaptop", testCard("machine-b"), "")
+
+		e.token(a.code, a.redeem).want(t, 410)
+		if box, err := e.st.GetBox("sevslaptop"); err != nil || box.TokenHash != hashSecret(b.token) {
+			t.Fatalf("box %+v %v: B's token replaced", box, err)
+		}
+		cardB := testCard("machine-b")
+		e.connectCard("sevslaptop", b.token, true, &cardB)
+		if !e.hub.Online("sevslaptop") {
+			t.Fatal("B's token does not serve the box")
+		}
+	})
+
+	t.Run("enrolled again since Confirm", func(t *testing.T) {
+		e := newGatewayEnv(t, nil)
+		card := testCard("sevs-mbp")
+		sev := e.enroll("sevslaptop", card, "")
+		first := e.beginWith("sevslaptop", card, "", proof{boxToken: sev.token})
+		e.confirm(first.code, first.browser).want(t, 200) // never collected
+		second := e.enrollWith("sevslaptop", card, "", proof{ownerKey: sev.ownerKey})
+
+		e.token(first.code, first.redeem).wantError(t, 410, "box released or enrolled again since Confirm")
+		if box, _ := e.st.GetBox("sevslaptop"); box.TokenHash != hashSecret(second.token) {
+			t.Fatal("the earlier Confirm replaced the box token")
+		}
+		e.connectCard("sevslaptop", second.token, true, &card)
+		if !e.hub.Online("sevslaptop") {
+			t.Fatal("the latest token does not serve the box")
+		}
+	})
+
+	t.Run("release-name expires open enrollments", func(t *testing.T) {
+		e := newGatewayEnv(t, nil)
+		card := testCard("sevs-mbp")
+		sev := e.enroll("sevslaptop", card, "")
+		var waiting startJSON
+		e.startWith(e.invite(), "sevslaptop", "", sev.ownerKey).want(t, 200).decode(t, &waiting)
+		redeemed := e.beginWith("sevslaptop", card, "", proof{ownerKey: sev.ownerKey})
+		confirmed := e.beginWith("sevslaptop", card, "", proof{ownerKey: sev.ownerKey})
+		e.confirm(confirmed.code, confirmed.browser).want(t, 200)
+		other := e.enroll("other-box", card, "") // another name's enrollment is left alone
+
+		e.mustAdmin("release-name", "sevslaptop")
+		for _, en := range []struct{ code, browser string }{{waiting.Code, waiting.BrowserSecret},
+			{redeemed.code, redeemed.browser}, {confirmed.code, confirmed.browser}} {
+			var s statusJSON
+			e.status(en.code, en.browser).want(t, 200).decode(t, &s)
+			if s.State != "expired" {
+				t.Errorf("state %q after release-name", s.State)
+			}
+		}
+		e.redeem(waiting.Code, &card).wantError(t, 410, "expired")
+		e.confirm(redeemed.code, redeemed.browser).wantError(t, 410, "expired")
+		e.token(confirmed.code, confirmed.redeem).wantError(t, 410, "expired")
+		if _, err := e.st.GetBox("sevslaptop"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("a released name came back: %v", err)
+		}
+		var s statusJSON
+		e.status(other.code, other.browser).want(t, 200).decode(t, &s)
+		if s.State != "confirmed" {
+			t.Fatalf("other box's enrollment %q", s.State)
+		}
+	})
 }

@@ -124,6 +124,19 @@ func TestCardIDsReserved(t *testing.T) {
 	}
 }
 
+// TestEnrollCodeNotInURL: the status poll sends the enrollment code in the X-Enroll-Code header,
+// which Caddy deletes from its logs; the gateway refuses ?code= with 400.
+func TestEnrollCodeNotInURL(t *testing.T) {
+	js := read(t, "app.js")
+	if strings.Contains(js, "code=") {
+		t.Error("app.js puts a code in a URL")
+	}
+	if !regexp.MustCompile(`call\("GET", "/api/enroll/status", \{\s*headers: \{ "X-Enroll-Code": code, "X-Browser-Secret": en.secret \}`).
+		MatchString(js) {
+		t.Error("the status poll does not send the code in X-Enroll-Code")
+	}
+}
+
 // TestPageCopy: the brief's sections and wording, the exact notice and operator line, and the house
 // rules on every file: no em dash and none of the filler words.
 func TestPageCopy(t *testing.T) {

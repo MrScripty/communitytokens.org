@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -272,7 +273,15 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // decodeJSON reads a JSON body of at most limit bytes into v, or writes the error and returns false.
+// Every state-changing apex POST reads its body here, so each one takes only Content-Type
+// application/json (415 otherwise): another site's page can send a text/plain, form or multipart
+// body without the browser asking first, while a JSON one needs a CORS preflight, which the apex
+// never grants.
 func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v)
 	var tooBig *http.MaxBytesError
 	switch {

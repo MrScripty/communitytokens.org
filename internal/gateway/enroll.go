@@ -26,7 +26,10 @@ import (
 //     owner key exist, the owner key is shown once, and the invite is used. State confirmed; the
 //     agent has 10 more minutes to collect its token. The fifth wrong confirmation code expires
 //     the enrollment.
-//  5. token (redeem secret): 202 until confirmed, then the box token, once.
+//  5. token (redeem secret): 202 until confirmed, then the box token, once, and only while the
+//     box still stands on this enrollment's Confirm.
+//
+// Status and token are polls, so they carry the code in the X-Enroll-Code header, never the URL.
 //
 // A waiting or redeemed enrollment past its time is expired. A code read off a projector is of no
 // use without the browser secret. A stranger who redeems it first, even with a copy of the
@@ -301,8 +304,23 @@ type machineView struct {
 	AgentVersion string       `json:"agent_version"`
 }
 
+// polledCode is the enrollment code a status or token poll sends in the X-Enroll-Code header,
+// which Caddy deletes from its logs. The old ?code= form is refused (400) before any lookup, since
+// a URL lands in access logs whole. On a refusal it writes the error and returns false.
+func polledCode(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if r.URL.Query().Has("code") {
+		writeError(w, http.StatusBadRequest, "send the enrollment code in the X-Enroll-Code header")
+		return "", false
+	}
+	return r.Header.Get("X-Enroll-Code"), true
+}
+
 func (g *Gateway) enrollStatus(w http.ResponseWriter, r *http.Request) {
-	e, ok := g.enrollment(w, r.URL.Query().Get("code"))
+	code, ok := polledCode(w, r)
+	if !ok {
+		return
+	}
+	e, ok := g.enrollment(w, code)
 	if !ok {
 		return
 	}
@@ -413,7 +431,11 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
-	e, ok := g.enrollment(w, r.URL.Query().Get("code"))
+	code, ok := polledCode(w, r)
+	if !ok {
+		return
+	}
+	e, ok := g.enrollment(w, code)
 	if !ok {
 		return
 	}
@@ -442,8 +464,8 @@ func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrStale):
 		writeError(w, http.StatusGone, "box token already collected")
 		return
-	case errors.Is(err, sql.ErrNoRows):
-		writeError(w, http.StatusGone, "box released")
+	case errors.Is(err, sql.ErrNoRows): // the box no longer stands on this enrollment's Confirm
+		writeError(w, http.StatusGone, "box released or enrolled again since Confirm")
 		return
 	case err != nil:
 		internalError(w, "enroll token", err)

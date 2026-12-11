@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -93,7 +94,8 @@ func (r apiResp) wantError(t *testing.T, status int, msg string) {
 	}
 }
 
-// do sends one request to the public server; hdr is name, value pairs.
+// do sends one request to the public server; hdr is name, value pairs. A body goes as JSON, with
+// Content-Type application/json as the page and the agent send it; hdr may replace it.
 func (e *gwEnv) do(method, path string, body any, hdr ...string) apiResp {
 	e.t.Helper()
 	var rd io.Reader
@@ -107,6 +109,9 @@ func (e *gwEnv) do(method, path string, body any, hdr ...string) apiResp {
 	req, err := http.NewRequest(method, e.srv.URL+path, rd)
 	if err != nil {
 		e.t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
@@ -262,6 +267,7 @@ func TestClientIP(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	for i := 0; i < 6; i++ {
 		r := httptest.NewRequest("POST", "/api/keys", strings.NewReader(`{"accept":true}`))
+		r.Header.Set("Content-Type", "application/json")
 		r.Host = "communitytokens.org"
 		r.RemoteAddr = "198.51.100.7:4444"
 		r.Header.Set("X-Forwarded-For", "203.0.113."+string(rune('0'+i)))
@@ -269,6 +275,76 @@ func TestClientIP(t *testing.T) {
 		if want := map[bool]int{true: 200, false: 429}[i < 5]; resp.status != want {
 			t.Fatalf("key %d: %d %s", i+1, resp.status, resp.body)
 		}
+	}
+}
+
+// rows counts a table's rows through a connection of its own.
+func (e *gwEnv) rows(table string) int {
+	e.t.Helper()
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+// exec runs one statement through a connection of its own, to set up a state no route reaches.
+func (e *gwEnv) exec(query string, args ...any) {
+	e.t.Helper()
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(query, args...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// TestPostsNeedJSON: every state-changing apex POST takes only Content-Type application/json. A
+// page on another site can send a text/plain, form or multipart body without asking the browser
+// first, so without this a visitor's browser could be made to get a key the visitor never ticked
+// for; a JSON body needs the CORS preflight, which the apex never grants.
+func TestPostsNeedJSON(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	bodies := map[string]string{
+		"/api/keys":           `{"accept":true,"label":"x"}`,
+		"/api/enroll/start":   `{"invite":"` + e.invite() + `","box":"sevslaptop"}`,
+		"/api/enroll/redeem":  `{"code":"x","card":{"Hostname":"h","Models":[{"Name":"m"}]}}`,
+		"/api/enroll/confirm": `{"code":"x","confirm_code":"ABC123"}`,
+	}
+	post := func(path, body, ct string) apiResp {
+		t.Helper()
+		req, err := http.NewRequest("POST", e.srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		return doReq(t, req)
+	}
+	for path, body := range bodies {
+		for _, ct := range []string{"", "text/plain", "text/plain;charset=UTF-8", "application/x-www-form-urlencoded",
+			"multipart/form-data; boundary=x", "text/json", "application/jsonp", "application/json-patch+json", ";;"} {
+			post(path, body, ct).wantError(t, 415, "Content-Type must be application/json")
+		}
+	}
+	for _, table := range []string{"keys", "enrollments"} {
+		if n := e.rows(table); n != 0 {
+			t.Fatalf("%d rows in %s after refused posts", n, table)
+		}
+	}
+	for _, ct := range []string{"application/json", "application/json; charset=utf-8", "Application/JSON"} {
+		post("/api/keys", bodies["/api/keys"], ct).want(t, 200)
+	}
+	if n := e.rows("keys"); n != 3 {
+		t.Fatalf("%d keys, want 3", n)
 	}
 }
 

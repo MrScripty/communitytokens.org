@@ -69,8 +69,16 @@ type stubEngine struct {
 	hits    []string // "METHOD /path" of every request
 	bodies  [][]byte // chat request bodies
 	started chan string
-	aborted chan string // chats whose caller went away before the answer ended
+	aborted chan string  // chats whose caller went away before the answer ended
+	show    atomic.Int32 // how /api/show answers: showWorks, showFails or showSlow
 }
+
+// How the stub engine's /api/show answers.
+const (
+	showWorks int32 = iota
+	showFails       // 500
+	showSlow        // the usual answer after 400 ms: past the test's ShowWait, within detection's 2 s
+)
 
 func newStubEngine(t *testing.T) *stubEngine {
 	e := &stubEngine{started: make(chan string, 64), aborted: make(chan string, 64)}
@@ -84,6 +92,17 @@ func newStubEngine(t *testing.T) *stubEngine {
 {"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
 	})
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
+		switch e.show.Load() {
+		case showFails:
+			http.Error(w, `{"error":"busy"}`, http.StatusInternalServerError)
+			return
+		case showSlow:
+			select {
+			case <-time.After(400 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		var req struct{ Model string }
 		json.NewDecoder(r.Body).Decode(&req)
 		switch req.Model {
@@ -232,13 +251,14 @@ func (e *stubEngine) waitAborted(t *testing.T, contents ...string) {
 
 // fakeGateway speaks the agent side of the relay protocol and lets a test drive it frame by frame.
 type fakeGateway struct {
-	t      *testing.T
-	srv    *httptest.Server
-	conns  chan *gwConn
-	refuse atomic.Int32 // dials still to answer with 503
-	dials  atomic.Int32
-	silent atomic.Bool // never answer the agent's pings
-	auth   chan string
+	t       *testing.T
+	srv     *httptest.Server
+	conns   chan *gwConn
+	refuse  atomic.Int32 // dials still to answer with 503
+	revoked sync.Map     // Authorization headers to answer with 401, as a replaced or released token gets
+	dials   atomic.Int32
+	silent  atomic.Bool // never answer the agent's pings
+	auth    chan string
 
 	mu  sync.Mutex
 	all []*websocket.Conn
@@ -269,6 +289,10 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		if g.refuse.Load() > 0 {
 			g.refuse.Add(-1)
 			http.Error(w, "gateway down", http.StatusServiceUnavailable)
+			return
+		}
+		if _, ok := g.revoked.Load(r.Header.Get("Authorization")); ok {
+			http.Error(w, "unknown box token", http.StatusUnauthorized)
 			return
 		}
 		ws, err := websocket.Accept(w, r, nil)
@@ -797,6 +821,164 @@ func TestHeartbeat(t *testing.T) {
 	gw.next(t)
 }
 
+// TestReloadsTokenOn401: re-enrolling the box in another terminal while run is open saves a new
+// box token in the configuration, and the gateway then refuses the old one with 401. Run reads the
+// configuration once and reconnects with the new token. Refused again with nothing new in the
+// file, or with the file now for another box, run ends.
+func TestReloadsTokenOn401(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, out := newTestEnv(t, "")
+	env.Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	run := func() <-chan error {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		errc := make(chan error, 1)
+		go func() { errc <- Run(ctx, env) }()
+		return errc
+	}
+	ended := func(errc <-chan error) error {
+		t.Helper()
+		select {
+		case err := <-errc:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("run kept going")
+		}
+		return nil
+	}
+	nextAuth := func() string {
+		t.Helper()
+		select {
+		case a := <-gw.auth:
+			return a
+		case <-time.After(5 * time.Second):
+			t.Fatal("no dial")
+		}
+		return ""
+	}
+	const gone = "the gateway no longer accepts this computer's box token for sevslaptop"
+
+	errc := run()
+	c1 := gw.next(t)
+	if a := nextAuth(); a != "Bearer ctt_test" {
+		t.Fatalf("authorization %q", a)
+	}
+	cfg := loadTestConfig(t, env)
+	cfg.Token = "ctt_new" // what enroll saves after Confirm
+	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	gw.revoked.Store("Bearer ctt_test", true)
+	c1.ws.CloseNow() // Confirm drops the old connection
+	c2 := gw.next(t)
+	for _, want := range []string{"Bearer ctt_test", "Bearer ctt_new"} {
+		if a := nextAuth(); a != want {
+			t.Fatalf("authorization %q, want %q", a, want)
+		}
+	}
+	if !reflect.DeepEqual(c2.hello.Card, c1.hello.Card) {
+		t.Fatalf("hello %+v, first %+v", c2.hello.Card, c1.hello.Card)
+	}
+	if a := c2.do(1, "GET", "/v1/models", ""); a.head.Status != 200 {
+		t.Fatalf("after the new token: %+v", a.head)
+	}
+	waitOut(t, out, "the gateway refused the box token for sevslaptop; reading "+env.ConfigPath+" again in 2s")
+	waitOut(t, out, env.ConfigPath+" has a new box token; connecting with it")
+
+	// Refused again, and the file holds the same token: one read, then run ends.
+	gw.revoked.Store("Bearer ctt_new", true)
+	c2.ws.CloseNow()
+	if err := ended(errc); err == nil || !strings.HasPrefix(err.Error(), gone) {
+		t.Fatalf("run ended with %v", err)
+	}
+	if n := gw.dials.Load(); n != 4 {
+		t.Fatalf("%d dials, want 4", n)
+	}
+	if o := out.String(); strings.Contains(o, "ctt_new") || strings.Contains(o, "ctt_test") {
+		t.Fatal("a box token was printed")
+	}
+
+	// Refused while the file now holds another box's token: run ends and says to start it again.
+	gw.revoked.Delete("Bearer ctt_new")
+	errc = run()
+	c3 := gw.next(t)
+	other := loadTestConfig(t, env)
+	other.Box, other.Token = "studio", "ctt_studio"
+	if err := SaveConfig(env.ConfigPath, other); err != nil {
+		t.Fatal(err)
+	}
+	gw.revoked.Store("Bearer ctt_new", true)
+	c3.ws.CloseNow()
+	err := ended(errc)
+	if err == nil || !strings.HasPrefix(err.Error(), gone) || !strings.Contains(err.Error(), "start ct-agent run again") {
+		t.Fatalf("run ended with %v", err)
+	}
+drain:
+	for {
+		select {
+		case a := <-gw.auth:
+			if a == "Bearer ctt_studio" {
+				t.Fatal("run took another box's token")
+			}
+		default:
+			break drain
+		}
+	}
+}
+
+// TestShowFailureVisible: when the engine's /api/show fails, or takes longer than ShowWait (5 s
+// unless a test sets it), the agent cannot tell whether a model thinks; it says so in one line,
+// and the model is shared without ThinkOff.
+func TestShowFailureVisible(t *testing.T) {
+	const line = "could not read qwen4:35b-a3b's details; thinking stays on"
+	for _, mode := range []int32{showFails, showSlow} {
+		eng, gw := newStubEngine(t), newFakeGateway(t)
+		eng.show.Store(mode)
+		env, out := newTestEnv(t, "")
+		env.ShowWait = 200 * time.Millisecond
+		saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+		startRun(t, env)
+		c := gw.next(t)
+		if ms := c.hello.Card.Models; len(ms) != 1 || len(ms[0].ThinkOff) != 0 {
+			t.Fatalf("mode %d: card models %+v", mode, ms)
+		}
+		if n := strings.Count(out.String(), line); n != 1 {
+			t.Fatalf("mode %d: %d lines %q in:\n%s", mode, n, line, out)
+		}
+
+		// enroll probes the same way and says the same.
+		redeemed := make(chan struct{}, 1)
+		gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			redeemed <- struct{}{}
+			http.Error(w, `{"error":{"message":"enrollment code expired"}}`, http.StatusGone)
+		}))
+		t.Cleanup(gwSrv.Close)
+		eout := &syncBuf{}
+		eenv := env
+		eenv.Out, eenv.EngineURL, eenv.ConfigPath = eout, eng.srv.URL, filepath.Join(t.TempDir(), "config.json")
+		if err := Enroll(context.Background(), eenv, "somecode", gwSrv.URL, "qwen4:35b-a3b"); err == nil {
+			t.Fatal("enroll against a refusing gateway succeeded")
+		}
+		<-redeemed
+		if !strings.Contains(eout.String(), "Could not read qwen4:35b-a3b's details; thinking stays on.\n") {
+			t.Fatalf("mode %d: enroll output:\n%s", mode, eout)
+		}
+	}
+
+	// A quick, readable answer prints nothing.
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, out := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	if c := gw.next(t); string(c.hello.Card.Models[0].ThinkOff) != `{"think":false}` {
+		t.Fatalf("think_off %s", c.hello.Card.Models[0].ThinkOff)
+	}
+	if strings.Contains(strings.ToLower(out.String()), "could not read") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
 // TestEngineLoopbackOnly: the agent forwards only to an engine on a loopback address; enroll and
 // run refuse any other.
 func TestEngineLoopbackOnly(t *testing.T) {
@@ -849,11 +1031,12 @@ func TestEngineLoopbackOnly(t *testing.T) {
 // testGateway is the real gateway (Task 4's handlers) on a temporary database, with the redeem
 // bodies and token polls it received recorded.
 type testGateway struct {
-	srv     *httptest.Server
-	st      *store.Store
-	mu      sync.Mutex
-	redeems []map[string]json.RawMessage
-	polls   atomic.Int32
+	srv       *httptest.Server
+	st        *store.Store
+	mu        sync.Mutex
+	redeems   []map[string]json.RawMessage
+	polls     atomic.Int32
+	pollCodes []string // each token poll's query string and X-Enroll-Code header, as "query|header"
 }
 
 func newTestGateway(t *testing.T) *testGateway {
@@ -877,6 +1060,9 @@ func newTestGateway(t *testing.T) *testGateway {
 			r.Body = io.NopCloser(bytes.NewReader(b))
 		case "/api/enroll/token":
 			tg.polls.Add(1)
+			tg.mu.Lock()
+			tg.pollCodes = append(tg.pollCodes, r.URL.RawQuery+"|"+r.Header.Get("X-Enroll-Code"))
+			tg.mu.Unlock()
 		}
 		g.ServeHTTP(w, r)
 	}))
@@ -903,6 +1089,9 @@ func (g *testGateway) call(t *testing.T, method, path string, body any, hdr ...s
 		rd = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequest(method, g.srv.URL+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
@@ -943,7 +1132,7 @@ func (g *testGateway) start(t *testing.T, box string) started {
 
 func (g *testGateway) state(t *testing.T, s started) string {
 	t.Helper()
-	_, b := g.call(t, "GET", "/api/enroll/status?code="+s.Code, nil, "X-Browser-Secret", s.BrowserSecret)
+	_, b := g.call(t, "GET", "/api/enroll/status", nil, "X-Enroll-Code", s.Code, "X-Browser-Secret", s.BrowserSecret)
 	var st struct{ State string }
 	json.Unmarshal(b, &st)
 	return st.State
@@ -1027,6 +1216,13 @@ func TestEnrollFlow(t *testing.T) {
 	if gw.polls.Load() < 2 {
 		t.Fatalf("%d token polls: the agent did not wait for Confirm", gw.polls.Load())
 	}
+	gw.mu.Lock()
+	for _, p := range gw.pollCodes { // the code goes in the X-Enroll-Code header, never in the URL
+		if p != "|"+s.Code {
+			t.Errorf("token poll %q, want no query and the code in X-Enroll-Code", p)
+		}
+	}
+	gw.mu.Unlock()
 	for _, line := range []string{
 		"This computer: sevs-mbp\n",
 		"Apple M4 Max, 48 GB memory, 40 GPU cores, macOS 26.1, arm64\n",
@@ -1173,6 +1369,64 @@ func TestReenrollSendsBoxToken(t *testing.T) {
 	}
 	if gw.lastRedeem(t)["box_token"] != nil {
 		t.Fatal("a token saved for another server was sent")
+	}
+}
+
+// TestReenrollWhileRunning: against the real gateway, enrolling the box again in another terminal
+// while run is open, with production's waits on both sides. Confirm drops run's connection and
+// voids its token; enroll saves the new token at its next poll, up to 2 s later; run reconnects
+// after 1 s, is refused, waits 2 s, reads the file and serves the box again.
+func TestReenrollWhileRunning(t *testing.T) {
+	eng, gw := newStubEngine(t), newTestGateway(t)
+	env, out := newTestEnv(t, eng.srv.URL)
+	s := gw.start(t, "sevslaptop")
+	errc := enrollAsync(env, s.Code, gw.srv.URL, "qwen4:35b-a3b")
+	gw.confirmFromOutput(t, out, s)
+	if err := wait(t, errc); err != nil {
+		t.Fatal(err)
+	}
+	first := loadTestConfig(t, env)
+
+	runOut := &syncBuf{}
+	renv := env
+	renv.Out = runOut
+	startRun(t, renv)
+	cardStatus := func() string {
+		_, b := gw.call(t, "GET", "/api/boxes/sevslaptop", nil)
+		var card struct{ Status string }
+		json.Unmarshal(b, &card)
+		return card.Status
+	}
+	waitFor(t, "box online", func() bool { return cardStatus() == "online" })
+
+	eout := &syncBuf{}
+	eenv := env
+	eenv.Out = eout
+	eenv.PollEvery = 2 * time.Second // as in production: the new token lands in the file up to 2 s after Confirm
+	s = gw.start(t, "sevslaptop")
+	errc = enrollAsync(eenv, s.Code, gw.srv.URL, "qwen4:35b-a3b")
+	gw.confirmFromOutput(t, eout, s)
+	if err := wait(t, errc); err != nil {
+		t.Fatalf("re-enroll: %v\n%s", err, eout)
+	}
+	if second := loadTestConfig(t, env); second.Token == first.Token {
+		t.Fatal("enroll kept the old token")
+	}
+	deadline := time.Now().Add(10 * time.Second) // 1 s to reconnect, 2 s before reading the file again
+	for !strings.Contains(runOut.String(), "has a new box token; connecting with it") || strings.Count(runOut.String(), "connected: ") < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("run did not take the new token:\n%s", runOut)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	waitFor(t, "box online again", func() bool { return cardStatus() == "online" })
+	_, kb := gw.call(t, "POST", "/api/keys", map[string]any{"accept": true})
+	var key struct{ Key string }
+	json.Unmarshal(kb, &key)
+	status, b := gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON("qwen4:35b-a3b", "hi", false)),
+		"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
+	if status != 200 || !bytes.Contains(b, []byte("hello from the stub")) {
+		t.Fatalf("chat after re-enrolling: %d %s", status, b)
 	}
 }
 

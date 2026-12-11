@@ -451,11 +451,12 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
-// ShapeRequest applies the box limits to a chat completion body: it requires a shared model,
-// caps max_tokens (and max_completion_tokens) at MaxTokens, removes Ollama's num_predict (top
-// level or in options) unless it is from 1 to MaxTokens, forces n to 1, asks a stream for its
-// usage, and merges the model's ThinkOff fields when the caller sets neither think nor
-// reasoning_effort. It returns the new body and the model.
+// ShapeRequest applies the box limits to a chat completion body: it requires a shared model, named
+// once and spelled exactly "model" (the proxy calls it before the queue), caps max_tokens (and
+// max_completion_tokens) at MaxTokens, removes Ollama's num_predict (top level or in options)
+// unless it is from 1 to MaxTokens, forces n to 1, asks a stream for its usage, and merges the
+// model's ThinkOff fields when the caller sets neither think nor reasoning_effort. It returns the
+// new body and the model.
 func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	if len(body) > MaxBody {
 		return nil, "", ErrTooLarge
@@ -463,6 +464,10 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(body, &req); err != nil || req == nil {
 		return nil, "", errors.New("request body must be a JSON object")
+	}
+	// The map keeps one "model" and carries a case variant along, which Ollama would read.
+	if !proto.ModelKeyOnce(body) {
+		return nil, "", errors.New(`request must name the model once, as "model"`)
 	}
 	var model string
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {

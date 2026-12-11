@@ -55,6 +55,7 @@ var addedColumns = [][3]string{
 	{"enrollments", "confirm_hash", "TEXT NOT NULL DEFAULT ''"},    // SHA-256 of the confirmation code redeem returned
 	{"enrollments", "confirm_tries", "INTEGER NOT NULL DEFAULT 0"}, // wrong confirmation codes typed at Confirm
 	{"keys", "note", "TEXT NOT NULL DEFAULT ''"},                   // the consumer's own label for the key; never shown publicly
+	{"boxes", "enrollment", "TEXT NOT NULL DEFAULT ''"},            // hash of the enrollment code whose Confirm the box stands on
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -436,7 +437,8 @@ type Confirm struct {
 // confirmed. For a free name it creates the box with c.OwnerKey as its owner key. For a taken name
 // the enrollment must have proved possession of that same box (its Proof is the box's owner key
 // id); the box keeps its created time, usage and owner key unchanged, takes the new card, and its
-// token is cleared until the agent collects a new one. An empty display name keeps the box's own,
+// token is cleared until the agent collects a new one. Either way the box records the enrollment,
+// so only this enrollment's agent collects the next token. An empty display name keeps the box's own,
 // or on a new box is the box name. It returns the owner key id and whether c.OwnerKey was issued.
 // Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this box).
 func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
@@ -472,8 +474,8 @@ func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 		if display == "" {
 			display = box
 		}
-		if _, err := tx.Exec(`INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at)
-VALUES(?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at,enrollment)
+VALUES(?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix(), c.Code); err != nil {
 			return "", false, err
 		}
 		if err := markConfirmed(tx, c); err != nil {
@@ -498,7 +500,8 @@ VALUES(?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix()); e
 		return "", false, err
 	}
 	if _, err := tx.Exec(`UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
-machine_id=?, owner_key_id=?, token_hash='' WHERE name=?`, display, display, machine, c.MachineID, ownerID, box); err != nil {
+machine_id=?, owner_key_id=?, token_hash='', enrollment=? WHERE name=?`, display, display, machine, c.MachineID, ownerID,
+		c.Code, box); err != nil {
 		return "", false, err
 	}
 	if err := markConfirmed(tx, c); err != nil {
@@ -513,8 +516,10 @@ func markConfirmed(tx *sql.Tx, c Confirm) error {
 }
 
 // IssueBoxToken stores the hash of the box token for a confirmed enrollment, once, before the
-// enrollment's token window ends, and returns the box. ErrStale when the token was collected
-// already or the window has passed; sql.ErrNoRows when the box was released since.
+// enrollment's token window ends, and returns the box. The box must still stand on that
+// enrollment's Confirm, so an earlier Confirm never replaces the token of the machine serving the
+// name now. ErrStale when the token was collected already or the window has passed;
+// sql.ErrNoRows when the box was released or enrolled again since.
 func (s *Store) IssueBoxToken(code, tokenHash string, now time.Time) (string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -533,7 +538,7 @@ func (s *Store) IssueBoxToken(code, tokenHash string, now time.Time) (string, er
 	if _, err := tx.Exec(`UPDATE enrollments SET box_token_hash=? WHERE code=?`, tokenHash, code); err != nil {
 		return "", err
 	}
-	if err := changed(tx.Exec(`UPDATE boxes SET token_hash=? WHERE name=?`, tokenHash, box)); err != nil {
+	if err := changed(tx.Exec(`UPDATE boxes SET token_hash=? WHERE name=? AND enrollment=?`, tokenHash, box, code)); err != nil {
 		if errors.Is(err, ErrStale) {
 			return "", sql.ErrNoRows
 		}
@@ -604,7 +609,9 @@ func (s *Store) DisableBox(name string) error {
 }
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
-// the ledger; its owner key loses owner priority and its connection history goes. sql.ErrNoRows if unknown.
+// the ledger; its owner key loses owner priority and its connection history goes. Every open
+// enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected.
+// sql.ErrNoRows if unknown.
 func (s *Store) ReleaseBox(name string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -621,6 +628,10 @@ func (s *Store) ReleaseBox(name string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM connections WHERE box=?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE enrollments SET state='expired' WHERE box=? AND (state IN ('waiting','redeemed')
+OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
 		return err
 	}
 	return tx.Commit()

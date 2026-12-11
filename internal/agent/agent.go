@@ -149,6 +149,7 @@ type Env struct {
 	PollEvery  time.Duration                                 // token polls during enroll; 0 is 2 s
 	PingEvery  time.Duration                                 // heartbeat; 0 is 15 s
 	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
+	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
 	Now        func() time.Time
 }
 
@@ -184,6 +185,9 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.Silence <= 0 {
 		e.Silence = 45 * time.Second
+	}
+	if e.ShowWait <= 0 {
+		e.ShowWait = 5 * time.Second
 	}
 	if e.Now == nil {
 		e.Now = time.Now
@@ -333,34 +337,36 @@ func apiError(status int, body []byte) error {
 
 // thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, so the
 // gateway turns thinking off on calls that do not ask for it (Qwen4 answers in about a second
-// without it and in 17 s with it). Otherwise nil.
-func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string) json.RawMessage {
+// without it and in 17 s with it). Otherwise nil. read is false when Ollama's /api/show failed or
+// took longer than wait: then nobody knows whether the model thinks, and the caller says so.
+func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
+	wait time.Duration) (off json.RawMessage, read bool) {
 	if info.Name != "Ollama" {
-		return nil
+		return nil, true
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"model": model})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.BaseURL+"/api/show", bytes.NewReader(body))
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer resp.Body.Close()
 	var show struct {
 		Capabilities []string `json:"capabilities"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&show) != nil {
-		return nil
+		return nil, false
 	}
 	if slices.Contains(show.Capabilities, "thinking") {
-		return json.RawMessage(`{"think":false}`)
+		return json.RawMessage(`{"think":false}`), true
 	}
-	return nil
+	return nil, true
 }
 
 func modelNames(ms []proto.Model) []string {
@@ -544,7 +550,10 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	shared := models[i]
-	shared.ThinkOff = thinkOff(ctx, engineClient(), info, shared.Name)
+	var read bool
+	if shared.ThinkOff, read = thinkOff(ctx, engineClient(), info, shared.Name, env.ShowWait); !read {
+		env.printf("Could not read %s's details; thinking stays on.\n", shared.Name)
+	}
 	env.printf("Sharing %s.\n", shared.Name)
 
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: []proto.Model{shared}, AgentVersion: Version}
@@ -587,13 +596,15 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 }
 
 // pollToken asks for the box token every PollEvery until Confirm (202 until then), for up to the
-// enrollment's 10 minutes.
+// enrollment's 10 minutes. The code goes in the X-Enroll-Code header, which Caddy keeps out of its
+// logs, never in the URL.
 func pollToken(ctx context.Context, env Env, server, code, redeem string) (box, token string, err error) {
 	deadline := env.Now().Add(enrollWait)
-	u := server + "/api/enroll/token?code=" + url.QueryEscape(code)
+	u := server + "/api/enroll/token"
+	hdr := map[string]string{"X-Enroll-Code": code, "X-Redeem-Secret": redeem}
 	warned := false
 	for {
-		status, body, err := env.call(ctx, http.MethodGet, u, nil, map[string]string{"X-Redeem-Secret": redeem})
+		status, body, err := env.call(ctx, http.MethodGet, u, nil, hdr)
 		switch {
 		case ctx.Err() != nil:
 			return "", "", errors.New("enrollment stopped before Confirm")
@@ -686,11 +697,16 @@ type fatalError struct{ msg string }
 
 func (e *fatalError) Error() string { return e.msg }
 
+// errTokenRefused: the gateway answered 401 to the box token.
+var errTokenRefused = errors.New("box token refused")
+
 // Run serves the box until ctx ends. It takes the configuration's run lock, checks the engine,
 // connects to the gateway, says hello with the card, and relays requests. When the connection
 // drops it reconnects after 1, 2, 4 ... up to 30 s; a connection that lived 15 s starts the delays
-// again at 1 s. It returns nil when ctx ends, and an error when another run holds the
-// configuration, the configuration or engine is unusable, or the gateway refuses the box token.
+// again at 1 s. When the gateway refuses the box token, run reads the configuration once more and
+// carries on with a new token found there. It returns nil when ctx ends, and an error when another
+// run holds the configuration, the configuration or engine is unusable, or the gateway refuses the
+// box token and the configuration holds no new one.
 func Run(ctx context.Context, env Env) error {
 	env, err := env.withDefaults()
 	if err != nil {
@@ -732,6 +748,7 @@ func Run(ctx context.Context, env Env) error {
 	}
 	info.BaseURL = base
 	client := engineClient()
+	r := &runner{env: env, cfg: cfg, server: server}
 	var shared []proto.Model
 	for _, name := range cfg.Models {
 		i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == name })
@@ -740,7 +757,10 @@ func Run(ctx context.Context, env Env) error {
 			continue
 		}
 		m := models[i]
-		m.ThinkOff = thinkOff(ctx, client, info, m.Name)
+		var read bool
+		if m.ThinkOff, read = thinkOff(ctx, client, info, m.Name, env.ShowWait); !read {
+			r.say("could not read %s's details; thinking stays on", m.Name) // so a slow or failing engine shows
+		}
 		shared = append(shared, m)
 	}
 	if len(shared) == 0 {
@@ -750,8 +770,7 @@ func Run(ctx context.Context, env Env) error {
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
-	r := &runner{env: env, cfg: cfg, server: server,
-		card: proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}}
+	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, say: r.say}
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
@@ -786,6 +805,7 @@ func (r *runner) loop(ctx context.Context) error {
 		if errors.As(err, &fatal) {
 			return err
 		}
+		refused := errors.Is(err, errTokenRefused)
 		what := "could not connect"
 		if !welcomedAt.IsZero() {
 			what = "disconnected"
@@ -800,12 +820,42 @@ func (r *runner) loop(ctx context.Context) error {
 		} else {
 			delay = min(2*delay, maxBackoff)
 		}
-		r.say("%s (%s); reconnecting in %s", what, reason(err), delay)
+		if refused {
+			r.say("the gateway refused the box token for %s; reading %s again in %s", r.cfg.Box, r.env.ConfigPath, delay)
+		} else {
+			r.say("%s (%s); reconnecting in %s", what, reason(err), delay)
+		}
 		if err := r.env.Sleep(ctx, delay); err != nil || ctx.Err() != nil {
 			r.say("stopped: %s is offline", r.cfg.Box)
 			return nil
 		}
+		if refused {
+			if err := r.reload(); err != nil {
+				return err
+			}
+			r.say("%s has a new box token; connecting with it", r.env.ConfigPath)
+		}
 	}
+}
+
+// reload reads the configuration once after the gateway refused the box token. Enrolling the box
+// again while run is open saves a new token there within seconds of Confirm, and Confirm drops
+// this connection; the wait before reload covers those seconds. Run takes the new token when
+// nothing else in the configuration changed, and ends otherwise.
+func (r *runner) reload() error {
+	gone := "the gateway no longer accepts this computer's box token for " + r.cfg.Box
+	cfg, err := LoadConfig(r.env.ConfigPath)
+	switch {
+	case err != nil:
+		return &fatalError{gone + ": " + err.Error()}
+	case cfg.Token == "" || cfg.Token == r.cfg.Token:
+		return &fatalError{gone + ": the box was enrolled again or its name released; enroll again from communitytokens.org"}
+	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box || cfg.EngineBaseURL != r.cfg.EngineBaseURL ||
+		!slices.Equal(cfg.Models, r.cfg.Models):
+		return &fatalError{gone + ": " + r.env.ConfigPath + " now holds another box or other settings; start ct-agent run again"}
+	}
+	r.cfg.Token = cfg.Token
+	return nil
 }
 
 // reason says in a few words why a connection ended.
@@ -838,8 +888,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 		if resp != nil {
 			switch resp.StatusCode {
 			case http.StatusUnauthorized:
-				return never, &fatalError{"the gateway no longer accepts this computer's box token for " + r.cfg.Box +
-					": the box was enrolled again or its name released; enroll again from communitytokens.org"}
+				return never, errTokenRefused // loop reads the configuration once more before it gives up
 			case http.StatusForbidden:
 				return never, &fatalError{"the operator has disabled " + r.cfg.Box}
 			}
@@ -1090,7 +1139,7 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		reply(send, req.ID, http.StatusBadRequest, "request body must be a JSON object")
 		return
 	}
-	if !modelKeyOnce(req.Body) {
+	if !proto.ModelKeyOnce(req.Body) { // the gateway refuses these first; the agent checks for itself
 		reply(send, req.ID, http.StatusBadRequest, `request must name the model once, as "model"`)
 		return
 	}
@@ -1154,35 +1203,6 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 	}
 	m.finish()
 	rl.say("request %d done: %d%s, %.1f s", n, resp.StatusCode, m.tokens(), time.Since(start).Seconds())
-}
-
-// modelKeyOnce reports whether a JSON object has at most one top-level key that matches "model"
-// without regard to case, spelled exactly "model". Ollama decodes keys without regard to case and
-// keeps the last value, while the check above reads the exact key; a second spelling, or the key
-// twice, could otherwise run a model the check never saw. The body is forwarded as it came.
-func modelKeyOnce(b []byte) bool {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return false
-	}
-	n := 0
-	for dec.More() {
-		t, err := dec.Token()
-		if err != nil {
-			return false
-		}
-		if k, _ := t.(string); strings.EqualFold(k, "model") { // the folding encoding/json uses
-			if k != "model" {
-				return false
-			}
-			n++
-		}
-		var skip json.RawMessage
-		if err := dec.Decode(&skip); err != nil {
-			return false
-		}
-	}
-	return n <= 1
 }
 
 // meter reads the engine's token counts beside the relay: the last "usage" object in an SSE
