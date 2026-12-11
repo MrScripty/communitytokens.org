@@ -12,6 +12,11 @@ on:
     # 10:17 UTC: 02:17 in Vancouver under PST, 03:17 under PDT.
     - cron: "17 10 * * *"
   workflow_dispatch:
+  # Temporary, removed in the next commit: one push run registers this
+  # workflow, so workflow_dispatch reaches it before it is on main.
+  push:
+    branches: [build/gates]
+    paths: [.github/workflows/nightly.yml]
 
 permissions:
   contents: read
