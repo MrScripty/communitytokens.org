@@ -170,10 +170,12 @@ func callEvents(boxes []standIn) []map[string]any {
 }
 
 // TestNetworkLabels puts 3, 5 and 8 online boxes on the network, with the longest names and places
-// a producer can declare and with typical ones, on the projector (1920x1080) and a laptop
-// (1512x860). No label, computer, the gateway or its label may overlap another, every one stays
-// inside the drawing, and every declared place shows: on its label, or in the line under the
-// drawing, or counted there as on the cards below.
+// a producer can declare and with typical ones, on the projector (1920x1080), a laptop (1512x860)
+// and two phones (390x844 and 412x915), where the audience may open the dashboard. No label,
+// computer, the gateway or its label may overlap another, every one stays inside the drawing, and
+// every declared place shows: on its label, or in the line under the drawing, or counted there as
+// on the cards below. The drawing keeps its height through a layout at an odd width, and on a
+// phone stays under 600 px high.
 func TestNetworkLabels(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -182,6 +184,8 @@ func TestNetworkLabels(t *testing.T) {
 	for _, vp := range []viewport{
 		{name: "network-1920x1080", width: 1920, height: 1080, scale: 1},
 		{name: "network-1512x860", width: 1512, height: 860, scale: 1},
+		{name: "network-390x844", width: 390, height: 844, scale: 2, mobile: true},
+		{name: "network-412x915", width: 412, height: 915, scale: 2.625, mobile: true},
 	} {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
@@ -198,10 +202,14 @@ func TestNetworkLabels(t *testing.T) {
 						document.querySelectorAll('#net-svg .node[data-status="online"]').length === `+strconv.Itoa(n)+` &&
 						document.querySelector("#dash-status").textContent.startsWith("Live")`, 10*time.Second)
 					time.Sleep(300 * time.Millisecond) // the lists fit their windows on the next frame
+					checkSqueeze(t, p, n)
 					checkNetwork(t, p, boxes)
+					checkPage(t, p)
 					checkFits(t, p)
 					checkTextSizes(t, p)
-					p.snap(fmt.Sprintf("%s-%d-screen", set.name, n), "")
+					if !vp.mobile { // a phone's screen shows the page's header
+						p.snap(fmt.Sprintf("%s-%d-screen", set.name, n), "")
+					}
 					p.snap(fmt.Sprintf("%s-%d-network", set.name, n), "#network-window")
 				}
 			}
@@ -210,10 +218,37 @@ func TestNetworkLabels(t *testing.T) {
 	}
 }
 
+// checkSqueeze narrows the drawing's box to 65 px for one layout and widens it again, as a page
+// that is still settling can: the drawing must come back to the height it had. An SVG that took
+// its height from its own viewBox kept the narrow layout's proportions at full width (it stuck at
+// 1839 px high on a phone once).
+func checkSqueeze(t *testing.T, p *tab, n int) {
+	t.Helper()
+	got := run(p, "squeeze the drawing", chromedp.Evaluate[[]float64](`(async () => {
+		const net = document.getElementById("net");
+		const svg = document.getElementById("net-svg");
+		const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+		const before = svg.getBoundingClientRect().height;
+		net.style.width = "65px";
+		window.dispatchEvent(new Event("resize"));
+		await frames();
+		net.style.width = "";
+		for (let i = 0; i < 2; i++) {
+			window.dispatchEvent(new Event("resize"));
+			await frames();
+		}
+		return [before, svg.getBoundingClientRect().height];
+	})()`, chromedp.EvalAwaitPromise))
+	if len(got) != 2 || got[1] < got[0]-1 || got[1] > got[0]+1 {
+		t.Errorf("%dx%d, %d boxes: the drawing was %v px high, then after a layout 65 px wide %v px", p.vp.width, p.vp.height, n, got[0], got[1])
+	}
+}
+
 // checkNetwork checks the drawing's geometry and that every declared place shows somewhere.
 func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 	t.Helper()
 	var r struct {
+		Height   float64 // the drawing's
 		Problems []string
 		Labels   map[string]string // box name -> the label's text
 		Line     string            // the line under the drawing
@@ -251,7 +286,7 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 			}
 		}
 		const line = document.querySelector("#net-places");
-		return { problems: problems, labels: labels, line: line ? line.textContent : "no line under the drawing",
+		return { height: d.height, problems: problems, labels: labels, line: line ? line.textContent : "no line under the drawing",
 			isolated: line ? [...line.querySelectorAll("bdi")].map((b) => b.textContent + "|" + getComputedStyle(b).unicodeBidi) : [] };
 	})())`)
 	if err := json.Unmarshal([]byte(got), &r); err != nil {
@@ -260,6 +295,9 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 	size := eval[string](p, "size", `innerWidth + "x" + innerHeight`)
 	for _, pr := range r.Problems {
 		t.Errorf("%s, %d boxes: %s", size, len(boxes), pr)
+	}
+	if p.vp.mobile && (r.Height < 160 || r.Height >= 600) {
+		t.Errorf("%s, %d boxes: the drawing is %.0f px high on a phone, want 160 to 600", size, len(boxes), r.Height)
 	}
 	more := 0
 	if m := regexp.MustCompile(`; (\d+) more on the cards\.$`).FindStringSubmatch(r.Line); m != nil {
@@ -305,7 +343,7 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 		window.dispatchEvent(new Event("resize"));
 		requestAnimationFrame(() => done(performance.now() - t0));
 	})`, chromedp.EvalAwaitPromise))
-	t.Logf("%s, %d boxes (laid out in %.0f ms): labels %q; under the drawing %q", size, len(boxes), took, r.Labels, r.Line)
+	t.Logf("%s, %d boxes (drawing %.0f px high, laid out in %.0f ms): labels %q; under the drawing %q", size, len(boxes), r.Height, took, r.Labels, r.Line)
 }
 
 // TestActivityFeed checks the activity poll on its own. Recent Activity keeps the newest events
