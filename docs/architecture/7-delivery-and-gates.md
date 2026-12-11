@@ -59,7 +59,7 @@ flowchart TB
   gatejobs --> cistatus
   selftest --> cistatus
   cistatus -->|"green on the head commit"| pr
-  pr -->|"Sev squash-merges"| mainline
+  pr -->|"Sev merges"| mainline
   mainline -->|"push"| changes
   branch -->|"clean checkout of a pushed commit"| build
   mainline -->|"clean checkout of a pushed commit"| build
@@ -84,7 +84,7 @@ flowchart TB
 | 4 | `git commit` runs `check.sh precommit`, then `check.sh commit-msg` | `.githooks/pre-commit`, `.githooks/commit-msg` | `.githooks/pre-commit:6`, `.githooks/commit-msg:6` |
 | 5 | `git push -u origin HEAD`: the pre-push hook refuses any update to `main`, and runs `./check.sh default` when the push sends commits | `.githooks/pre-push`; guard rules G3 (`--no-verify`), G4 (hooks on) and G5 to G8 (push forms) | `.githooks/pre-push:11-18`, `tools/cmd/guard/git.go:200`, `tools/cmd/guard/git.go:1048-1087`, `tools/cmd/guard/push.go:17-44` |
 | 6 | The push starts the `ci` workflow: eight gate jobs and `ci-status` | GitHub Actions | `.github/workflows/ci.yml:23-26`, `.github/workflows/ci.yml:42-224` |
-| 7 | A pull request into `main`; Sev squash-merges once `ci-status` is green on the head commit | Sev's practice; repository settings allow squash merges only; guard rule H2 denies agents `gh pr merge` | `CONTRIBUTING.md:79-93`, `scripts/repo-settings.sh:36-42`, `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
+| 7 | A pull request into `main`; Sev merges (squash or merge commit) once `ci-status` is green on the head commit | Sev's practice; repository settings allow squash merges and merge commits, and rebase merges stay off; guard rule H2 denies agents `gh pr merge` | `CONTRIBUTING.md:79-93`, `scripts/repo-settings.sh:36-42`, `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
 | 8 | A release is built on the laptop into `dist/` | `scripts/build.sh` | `scripts/build.sh:28-74` |
 | 9 | `deploy/deploy.sh` runs the release gate, deploys over SSH and checks the site from the laptop | the release gate | `deploy/deploy.sh:209-295`, `deploy/deploy.sh:425-437` |
 | 10 | Every night a second workflow runs the slow stages, probes the live site and compares the repository settings with their wanted values | GitHub Actions | `.github/workflows/nightly.yml:18-22`, `.github/workflows/nightly.yml:36-253` |
@@ -166,9 +166,9 @@ Sev develops the repository alone with Claude Code agents and has set no reviewe
 | Work reaches `main` through a pull request | the pre-push hook refuses `refs/heads/main`; the guard refuses `main`, `master`, `HEAD`, ref paths and tag-like names as push targets | `.githooks/pre-push:12-15`, `tools/cmd/guard/push.go:17-44` |
 | The pull request lists the eight definition-of-done items, the gate files it changes and why, and Evidence: the runners' own summary lines and the `ci-status` link | the template; the author ticks each box or writes `n/a` with a reason | `.github/pull_request_template.md:1-24`, `docs/definition-of-done.md:3` |
 | A change to a gate file or to `internal/gateway/hub.go`, `proxy.go` or `enroll.go` gets a fresh agent, with no part in the change, to run the new tests on the base and on the head | the template's Verify it yourself section | `.github/pull_request_template.md:26-28` |
-| Sev merges, with a squash merge, once `ci-status` is green on the head commit | Sev's practice | `CONTRIBUTING.md:87-89`, `docs/repo-settings.md:38` |
+| Sev merges, with a squash merge or a merge commit, once `ci-status` is green on the head commit | Sev's practice | `CONTRIBUTING.md:87-89`, `docs/repo-settings.md:38` |
 | Agents are denied `gh pr merge` | guard rule H2: the pair is off the guard's list | `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
-| Squash merges only, with the pull request's title and body; the branch is deleted on merge; auto-merge is off | repository settings, compared every night | `scripts/repo-settings.sh:36-42`, `.github/workflows/nightly.yml:210-222` |
+| Squash merges (with the pull request's title and body) and merge commits; rebase merges are off; the branch is deleted on merge; auto-merge is off | repository settings, compared every night | `scripts/repo-settings.sh:36-42`, `.github/workflows/nightly.yml:210-222` |
 | Lowering the coverage floor needs an ADR | written rule | `CONTRIBUTING.md:107`, `scripts/coverage-floor:1-5` |
 
 ## The release gate in deploy.sh

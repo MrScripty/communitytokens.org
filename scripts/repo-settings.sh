@@ -34,7 +34,7 @@ api="repos/${repo}"
 # whose message says disabled means off; see read_value.
 rows=(
   'squash merges allowed|-|.allow_squash_merge|true'
-  'merge commits allowed|-|.allow_merge_commit|false'
+  'merge commits allowed|-|.allow_merge_commit|true'
   'rebase merges allowed|-|.allow_rebase_merge|false'
   'auto-merge allowed|-|.allow_auto_merge|false'
   'delete branch on merge|-|.delete_branch_on_merge|true'
@@ -152,7 +152,7 @@ try() {
 
 do_apply() {
   try "merge settings" -X PATCH "${api}" \
-    -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false \
+    -F allow_squash_merge=true -F allow_merge_commit=true -F allow_rebase_merge=false \
     -F allow_auto_merge=false -F delete_branch_on_merge=true \
     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY
   try "actions policy (selected, SHA pinning)" -X PUT "${api}/actions/permissions" \

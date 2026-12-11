@@ -82,7 +82,9 @@ holds the rulings made while building them.
   reads origin's branches with `git ls-remote` after a pruning fetch, and
   also refuses a dirty tree and 16 December without `--demo-day-override`.
 - The repository settings the Free plan allows are planned in gates Task G6:
-  squash merges only, with the pull request's title and body; delete the
+  squash merges only, with the pull request's title and body (on 11 December
+  2026 Sev also allowed merge commits, after merging pull request #33 with
+  one so every commit landed on main; rebase merges stay off); delete the
   branch on merge; auto-merge off; GitHub-owned actions only, pinned by SHA;
   a read-only default token; Dependabot alerts and security updates; and
   immutable releases. A ruleset on main with a required `ci-status` check

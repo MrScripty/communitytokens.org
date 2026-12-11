@@ -64,7 +64,7 @@ good_fixtures() {
   local d=$1 p="repos_economyofwisdom_communitytokens.org"
   rm -rf "${d}"
   mkdir -p "${d}"
-  printf '%s' '{"allow_squash_merge":true,"allow_merge_commit":false,"allow_rebase_merge":false,"allow_auto_merge":false,"delete_branch_on_merge":true,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY"}' >"${d}/${p}"
+  printf '%s' '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":false,"allow_auto_merge":false,"delete_branch_on_merge":true,"squash_merge_commit_title":"PR_TITLE","squash_merge_commit_message":"PR_BODY"}' >"${d}/${p}"
   printf '%s' '{"enabled":true,"allowed_actions":"selected","sha_pinning_required":true}' >"${d}/${p}_actions_permissions"
   printf '%s' '{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":[]}' >"${d}/${p}_actions_permissions_selected-actions"
   printf '%s' '{"default_workflow_permissions":"read","can_approve_pull_request_reviews":false}' >"${d}/${p}_actions_permissions_workflow"
@@ -92,11 +92,11 @@ good_fixtures "${work}/good"
 run_check "${work}/good"
 if [[ "${rc}" -eq 0 && "${out}" == *"matches"* ]]; then pass; else fail "all good: rc ${rc}: ${out}"; fi
 
-# One drift: merge commits turned on. Exactly that setting is named.
+# One drift: merge commits turned off. Exactly that setting is named.
 good_fixtures "${work}/drift"
-sed -i.bak 's/"allow_merge_commit":false/"allow_merge_commit":true/' "${work}/drift/${pfx}"
+sed -i.bak 's/"allow_merge_commit":true/"allow_merge_commit":false/' "${work}/drift/${pfx}"
 run_check "${work}/drift"
-if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT merge commits allowed: expected false, found true"* && "${out}" != *"DRIFT squash"* ]]; then
+if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT merge commits allowed: expected true, found false"* && "${out}" != *"DRIFT squash"* ]]; then
   pass
 else
   fail "one drift: rc ${rc}: ${out}"
