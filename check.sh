@@ -115,6 +115,9 @@ SH_FINDING_RE='^[^:]+:[0-9]+:[0-9]+: (note|style|info|warning|error): .* \[SC[0-
 # production (CT_LIVE), the laptop's engine (CT_REAL_ENGINE) and Chrome (CT_BROWSER). No stage
 # inherits them from its caller; the engine and browser stages set their own.
 unset CT_LIVE CT_REAL_ENGINE CT_BROWSER
+# scripts/tools.sh's test hooks, which would name another lock, tools folder or platform and so
+# pick the binaries the gates run. Every stage uses scripts/tools.lock and .tools/ beside this file.
+unset TOOLS_LOCK TOOLS_DIR TOOLS_PLATFORM
 
 os=$(uname -s)
 stage=check

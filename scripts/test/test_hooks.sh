@@ -7,7 +7,6 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/test_hooks.XXXXXX")
 work=$(cd "${work}" && pwd -P)
-export TOOLS_DIR="${root}/.tools"
 guard="${root}/.claude/hooks/guard-bash.sh"
 stopper="${root}/.claude/hooks/stop-check.sh"
 passed=0
@@ -300,7 +299,8 @@ for h in pre-commit commit-msg pre-push; do
 done
 
 # githook_repo <dir>: a repository on feat/y that uses the real hooks and the
-# real check.sh (with the installed tools).
+# real check.sh, with the installed tools: check.sh ignores TOOLS_DIR, so the
+# repository's .tools links to this tree's.
 githook_repo() {
   local d=${1} f
   mkdir -p "${d}/scripts" "${d}/.githooks"
@@ -308,6 +308,7 @@ githook_repo() {
   for f in check.sh .gitleaks.toml .golangci.yml go.mod go.sum scripts/tools.sh scripts/tools.lock; do
     cp -p "${root}/${f}" "${d}/${f}"
   done
+  ln -s "${root}/.tools" "${d}/.tools"
   cp -p "${hooks}"/* "${d}/.githooks/"
   mkdir -p "${d}/testdata/secrets"
   git -C "${d}" config core.hooksPath .githooks

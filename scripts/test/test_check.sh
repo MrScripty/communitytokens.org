@@ -5,9 +5,10 @@
 #
 # Usage: scripts/test/test_check.sh [case...]
 # With arguments it runs only the named cases (function names without case_).
-# The copy reuses the installed tools (TOOLS_DIR) and the Go caches, so a warm
-# run takes about two minutes. Commits inside the copy bypass the copy's own
-# hooks on purpose: they plant secrets in a scratch history.
+# The copy reuses the installed tools (its .tools links to this tree's, since
+# check.sh ignores TOOLS_DIR) and the Go caches, so a warm run takes about two
+# minutes. Commits inside the copy bypass the copy's own hooks on purpose:
+# they plant secrets in a scratch history.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -15,7 +16,6 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/test_check.XXXXXX")
 repo="${work}/repo"
 nohooks="${work}/nohooks"
 out="${work}/out.txt"
-export TOOLS_DIR="${root}/.tools"
 case_name=setup
 passed=0
 rc=0
@@ -71,6 +71,9 @@ make_copy() {
     mkdir -p "${repo}/${dir}"
     cp -p "${root}/${f}" "${repo}/${f}"
   done <"${work}/files"
+  # check.sh installs and finds tools in .tools/ beside it; the link reuses this tree's. It is
+  # committed with the copy, so reset_copy's clean leaves it alone.
+  ln -s "${root}/.tools" "${repo}/.tools"
   g init -q -b main
   g add -A
   g commit -q -m "base"
@@ -138,6 +141,36 @@ case_fmt_goimports_grouping() {
   run_check fmt
   must_fail
   must_show "zz_planted.go"
+  ok
+}
+
+# sha256 <file>: the file's SHA-256, with whichever tool the system has.
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "${1}" | cut -d' ' -f1; else shasum -a 256 "${1}" | cut -d' ' -f1; fi
+}
+
+# A caller's TOOLS_LOCK, TOOLS_DIR and TOOLS_PLATFORM (scripts/tools.sh's test hooks) never pick
+# the binary a gate runs. They name a lock and a folder whose golangci-lint is a script that
+# leaves a mark and exits 0, recorded as verified; fmt must run the pinned golangci-lint, find
+# the import grouping and fail, and the script must never run.
+case_tools_env_ignored() {
+  case_name=tools_env_ignored
+  local fake="${work}/fake-tools" ran="${work}/fake-ran" bin zero sum
+  reset_copy
+  rm -rf "${fake}" "${ran}"
+  mkdir -p "${fake}/golangci-lint-0.0.0"
+  bin="${fake}/golangci-lint-0.0.0/golangci-lint"
+  printf '#!/bin/sh\n: >"%s"\n' "${ran}" >"${bin}"
+  chmod 755 "${bin}"
+  zero=0000000000000000000000000000000000000000000000000000000000000000
+  printf 'golangci-lint 0.0.0 fake-platform %s https://example.invalid/fake.tar.gz\n' "${zero}" >"${fake}/tools.lock"
+  sum=$(sha256 "${bin}")
+  printf '%s %s golangci-lint\n' "${zero}" "${sum}" >"${fake}/golangci-lint-0.0.0/.verified"
+  printf 'package proto\n\nimport (\n\t"fmt"\n\t"github.com/coder/websocket"\n)\n\nvar (\n\t_ = fmt.Sprint\n\t_ websocket.MessageType\n)\n' | plant internal/proto/zz_planted.go
+  TOOLS_LOCK="${fake}/tools.lock" TOOLS_DIR="${fake}" TOOLS_PLATFORM=fake-platform run_check fmt
+  must_fail
+  must_show "zz_planted.go"
+  [[ ! -e "${ran}" ]] || fail_case "check.sh ran the golangci-lint the caller's TOOLS_* named"
   ok
 }
 
@@ -879,6 +912,7 @@ main() {
   case_fmt_clean
   case_fmt_unformatted_file
   case_fmt_goimports_grouping
+  case_tools_env_ignored
   case_hygiene_clean
   case_hygiene_nolint_without_reason
   case_hygiene_nolint_with_reason

@@ -8,6 +8,7 @@
 # Rows in scripts/tools.lock name the version, per-platform URL and SHA-256.
 # Every run re-verifies the stored checksums before it reports success.
 # Test hooks: TOOLS_LOCK, TOOLS_DIR and TOOLS_PLATFORM override the defaults.
+# check.sh unsets all three, so they never pick the binaries a gate runs.
 # Functions here return a status and are called in conditions on purpose, and the
 # explicit checks after each call replace set -e, so SC2310 and SC2312 are off.
 # shellcheck disable=SC2310,SC2312
