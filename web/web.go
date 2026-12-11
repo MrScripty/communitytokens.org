@@ -1,5 +1,5 @@
-// Package web is the communitytokens.org landing page, embedded in the gateway: index.html,
-// app.js, style.css, an icon, and the self-hosted fonts with their licences.
+// Package web is the communitytokens.org landing page and dashboard, embedded in the gateway:
+// index.html, dashboard.html, app.js, style.css, an icon, and the self-hosted fonts with their licences.
 package web
 
 import (
@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-//go:embed index.html app.js style.css icon.svg fonts/*.woff2 fonts/*.txt
+//go:embed index.html dashboard.html app.js style.css icon.svg fonts/*.woff2 fonts/*.txt
 var files embed.FS
 
 var types = map[string]string{
@@ -33,7 +33,8 @@ type file struct {
 	cache string
 }
 
-// Handler serves the page at / and each embedded file at its own path; every other path is 404.
+// Handler serves the landing page at /, the dashboard at /dashboard, and each other embedded file
+// at its own path; every other path is 404.
 // Each file carries an ETag, so a reload revalidates without downloading again.
 func Handler() http.Handler {
 	byPath := map[string]file{}
@@ -50,8 +51,11 @@ func Handler() http.Handler {
 		if strings.HasPrefix(name, "fonts/") {
 			f.cache = "public, max-age=86400"
 		}
-		if name == "index.html" {
+		switch name {
+		case "index.html":
 			name = ""
+		case "dashboard.html":
+			name = "dashboard"
 		}
 		byPath["/"+name] = f
 		return nil

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"database/sql"
+	_ "embed"
 	"encoding/base32"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -33,6 +35,9 @@ const (
 	maxNote            = 64      // runes kept of a display name or key label
 	defaultLedgerLimit = 50
 	maxLedgerLimit     = 500
+	defaultEventLimit  = 50
+	maxEventLimit      = 200
+	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 
 	settingKeysPaused = "keys_paused" // "1" while admin pause-keys is on
 	settingKeyRate    = "key_rate"    // keys per address per hour, set by admin key-rate
@@ -49,12 +54,23 @@ type Gateway struct {
 	// scheme and port of the site's public URL, set by SetOrigin: the site is
 	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
 	scheme, port string
+	donateURL    string // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
 
 	hub   *Hub
 	proxy *Proxy
 	st    *store.Store
 	now   func() time.Time
 	mux   *http.ServeMux
+	stats statsCache
+}
+
+// statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
+// 2-second window computes once however many dashboards ask.
+type statsCache struct {
+	mu       sync.Mutex
+	at       time.Time
+	body     []byte
+	computed int // computations so far, for tests
 }
 
 // NewGateway returns the gateway for h and p, sharing their store, clock and domain.
@@ -70,6 +86,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
 	m.HandleFunc("GET /api/ledger", g.ledger)
+	m.HandleFunc("GET /api/stats", g.serveStats)
+	m.HandleFunc("GET /api/activity", g.activity)
+	m.HandleFunc("GET /api/site", g.siteInfo)
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
@@ -378,6 +397,8 @@ type cardView struct {
 	HoursOnline  float64      `json:"hours_online"`
 	Queue        int          `json:"queue"`
 	InFlight     int          `json:"in_flight"`
+	Location     string       `json:"location"` // declared by the producer at enrollment; "" when none
+	Slots        int          `json:"slots"`    // requests the box serves at once; in_flight of slots are in use
 	Hardware     hardwareView `json:"hardware"` // detected by the agent
 	Engine       engineView   `json:"engine"`   // detected by the agent
 	Models       []modelView  `json:"models"`   // detected from the engine
@@ -463,7 +484,7 @@ func (g *Gateway) cards(keep func(store.Box) bool) ([]cardView, error) {
 		}
 		cs := conns[b.Name]
 		v := cardView{Name: b.Name, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
-			DisplayName: b.DisplayName, Description: b.Description, Status: "offline",
+			DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.Slots, Status: "offline",
 			HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 			InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 			Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
@@ -623,4 +644,285 @@ func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string)
 	}
 	w.Header().Set("Content-Type", ct)
 	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// SetDonateURL sets the Stripe payment link GET /api/site gives the page, as `ct-gateway serve
+// --donate-url` passes it; "" leaves the page without a Donate link.
+func (g *Gateway) SetDonateURL(link string) error {
+	if link != "" {
+		if err := checkDonateURL(link); err != nil {
+			return err
+		}
+	}
+	g.donateURL = link
+	return nil
+}
+
+var donateHosts = map[string]bool{"buy.stripe.com": true, "donate.stripe.com": true}
+
+// checkDonateURL accepts a Stripe payment link only: https, the host buy.stripe.com or
+// donate.stripe.com exactly, a path, and nothing a URL would need to escape.
+func checkDonateURL(link string) error {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || !donateHosts[u.Host] || u.User != nil || u.Opaque != "" || u.Fragment != "" ||
+		len(u.Path) < 2 || u.String() != link {
+		return fmt.Errorf("donate URL %q: must be a Stripe payment link, https://buy.stripe.com/... or https://donate.stripe.com/...", link)
+	}
+	return nil
+}
+
+// siteInfo gives the page the operator's settings: the donate link, "" when unset.
+func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"donate_url": g.donateURL})
+}
+
+// vancouverTZif is America/Vancouver from IANA tzdata 2026f (copied from a system zoneinfo
+// directory; SHA-256 e182e20e...7bed31), where British Columbia keeps UTC-7 all year from
+// 1 November 2026. The Go toolchain's own copy (2025a) and an older tzdata package on the server
+// still have PST in winter, which would start "today" an hour late.
+//
+//go:embed vancouver.tzif
+var vancouverTZif []byte
+
+// vancouver is where the dashboard's "today" is counted.
+var vancouver = func() *time.Location {
+	l, err := time.LoadLocationFromTZData("America/Vancouver", vancouverTZif)
+	if err != nil {
+		panic(err) // the data is compiled in
+	}
+	return l
+}()
+
+// dayStart is the start of t's day in Vancouver.
+func dayStart(t time.Time) time.Time {
+	l := t.In(vancouver)
+	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, vancouver).UTC()
+}
+
+// statsView is /api/stats: counted from the database and the hub, never estimated. Boxes and what
+// they share come from the cards of the boxes online now. Keys are consumer keys issued. Calls and
+// tokens count served calls (2xx) and the tokens their engines reported (prompt plus completion);
+// "today" is since midnight in Vancouver, by when the call arrived. Throughput is the last 60
+// minutes, oldest first, by the minute each served call finished; the last minute is the current
+// one, still filling. Test boxes and disabled boxes are left out of every figure.
+type statsView struct {
+	BoxesOnline    int          `json:"boxes_online"`
+	BoxesTotal     int          `json:"boxes_total"`
+	MemoryGBShared int          `json:"memory_gb_shared"`
+	GPUCoresShared int          `json:"gpu_cores_shared"`
+	ModelsShared   int          `json:"models_shared"` // distinct model names
+	KeysToday      int          `json:"keys_today"`
+	CallsToday     int          `json:"calls_today"`
+	TokensToday    int64        `json:"tokens_today"`
+	TokensAll      int64        `json:"tokens_all"`
+	Throughput     []minuteView `json:"throughput"`
+}
+
+type minuteView struct {
+	Minute           time.Time `json:"minute"` // the minute's start, UTC
+	CompletionTokens int64     `json:"completion_tokens"`
+	Calls            int       `json:"calls"`
+}
+
+func (g *Gateway) serveStats(w http.ResponseWriter, r *http.Request) {
+	b, err := g.statsBody()
+	if err != nil {
+		internalError(w, "stats", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(b)
+}
+
+// statsBody returns the cached stats, computing them when the cache is older than statsTTL. The
+// lock is held while computing and released before the response is written, so a slow client
+// never holds up the others.
+func (g *Gateway) statsBody() ([]byte, error) {
+	c := &g.stats
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := g.now()
+	if c.body != nil && !now.Before(c.at) && now.Sub(c.at) < statsTTL {
+		return c.body, nil
+	}
+	v, err := g.computeStats(now)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	c.body, c.at = append(b, '\n'), now
+	c.computed++
+	return c.body, nil
+}
+
+func (g *Gateway) computeStats(now time.Time) (statsView, error) {
+	v := statsView{Throughput: make([]minuteView, 60)}
+	boxes, err := g.st.ListBoxes()
+	if err != nil {
+		return v, err
+	}
+	disabled := map[string]bool{}
+	models := map[string]bool{}
+	for _, b := range boxes {
+		if b.Disabled {
+			disabled[b.Name] = true
+		}
+		if b.Disabled || isTest(b.Name) {
+			continue
+		}
+		v.BoxesTotal++
+		if !g.hub.Online(b.Name) {
+			continue
+		}
+		v.BoxesOnline++
+		var c proto.Card
+		if b.CardJSON != "" {
+			if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
+				log.Printf("box %s: card: %v", b.Name, err)
+			}
+		}
+		v.MemoryGBShared += c.Hardware.MemoryGB
+		v.GPUCoresShared += c.Hardware.GPUCores
+		for _, m := range c.Models {
+			models[m.Name] = true
+		}
+	}
+	hidden := func(box string) bool { return isTest(box) || disabled[box] }
+	v.ModelsShared = len(models)
+
+	day := dayStart(now)
+	if v.KeysToday, err = g.st.CountEvents(store.EventKeyIssued, day); err != nil {
+		return v, err
+	}
+	today, err := g.st.LedgerTotalsSince(day, false)
+	if err != nil {
+		return v, err
+	}
+	for _, t := range today {
+		if !hidden(t.Box) {
+			v.CallsToday += t.Requests
+			v.TokensToday += t.PromptTokens + t.CompletionTokens
+		}
+	}
+	all, err := g.st.LedgerTotals(false)
+	if err != nil {
+		return v, err
+	}
+	for _, t := range all {
+		if !hidden(t.Box) {
+			v.TokensAll += t.PromptTokens + t.CompletionTokens
+		}
+	}
+
+	first := now.UTC().Truncate(time.Minute).Add(-time.Duration(len(v.Throughput)-1) * time.Minute)
+	for i := range v.Throughput {
+		v.Throughput[i].Minute = first.Add(time.Duration(i) * time.Minute)
+	}
+	served, err := g.st.ServedSince(first)
+	if err != nil {
+		return v, err
+	}
+	for _, s := range served {
+		i := int(s.Finished.Sub(first) / time.Minute)
+		if hidden(s.Box) || i < 0 || i >= len(v.Throughput) {
+			continue
+		}
+		v.Throughput[i].Calls++
+		if s.CompletionTokens != nil {
+			v.Throughput[i].CompletionTokens += int64(*s.CompletionTokens)
+		}
+	}
+	return v, nil
+}
+
+// Activity events. Every event has id, ts and kind; box events add the box and its declared
+// location; a call adds its usage row's figures. A key_issued event carries nothing else: no key
+// id, label or address. No event carries text.
+type eventView struct {
+	ID   int64     `json:"id"`
+	TS   time.Time `json:"ts"`
+	Kind string    `json:"kind"` // box_online, box_offline, call or key_issued
+}
+
+type boxEventView struct {
+	eventView
+	Box      string `json:"box"`
+	Location string `json:"location"`
+}
+
+type callEventView struct {
+	boxEventView
+	Model            string   `json:"model"`
+	PromptTokens     *int     `json:"prompt_tokens"`     // null without the engine's usage report
+	CompletionTokens *int     `json:"completion_tokens"` // null without the engine's usage report
+	TokensPerSecond  *float64 `json:"tokens_per_second"` // completion tokens over the time after the first byte; null when unknown
+	Status           int      `json:"status"`
+}
+
+func activityEvent(e store.Event) any {
+	base := eventView{ID: e.ID, TS: e.TS, Kind: e.Kind}
+	switch e.Kind {
+	case store.EventKeyIssued:
+		return base
+	case store.EventCall:
+		return callEventView{boxEventView: boxEventView{base, e.Box, e.Location}, Model: e.Model, PromptTokens: e.PromptTokens,
+			CompletionTokens: e.CompletionTokens, TokensPerSecond: tokensPerSecond(e), Status: e.Status}
+	}
+	return boxEventView{base, e.Box, e.Location}
+}
+
+// tokensPerSecond is completion_tokens / ((duration_ms - ttft_ms) / 1000) to one decimal, or nil
+// when either count is unknown or no time passed after the first byte.
+func tokensPerSecond(e store.Event) *float64 {
+	if e.CompletionTokens == nil || e.TTFTMS == nil || e.DurationMS-*e.TTFTMS <= 0 {
+		return nil
+	}
+	v := math.Round(float64(*e.CompletionTokens)*10000/float64(e.DurationMS-*e.TTFTMS)) / 10
+	return &v
+}
+
+// activity serves the journal: GET /api/activity?after=<id>&limit=<1 to 200, default 50>. With
+// after, the events after that id, oldest first, at most limit; without it, the newest limit,
+// oldest first. next_after is the cursor for the next call: the last id returned when a full page
+// came back, otherwise the journal's end, past any events this page does not show.
+func (g *Gateway) activity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := defaultEventLimit
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxEventLimit {
+			writeError(w, http.StatusBadRequest, "limit must be 1 to 200")
+			return
+		}
+		limit = n
+	}
+	var after int64
+	newest := true
+	if v := q.Get("after"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "after must be an event id: a whole number, 0 or more")
+			return
+		}
+		after, newest = n, false
+	}
+	evs, end, err := g.st.Activity(after, limit, newest)
+	if err != nil {
+		internalError(w, "activity", err)
+		return
+	}
+	resp := struct {
+		Events    []any `json:"events"`
+		NextAfter int64 `json:"next_after"`
+	}{Events: make([]any, 0, len(evs)), NextAfter: end}
+	if !newest && len(evs) == limit {
+		resp.NextAfter = evs[len(evs)-1].ID
+	}
+	for _, e := range evs {
+		resp.Events = append(resp.Events, activityEvent(e))
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

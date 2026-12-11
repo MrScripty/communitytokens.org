@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -56,6 +58,8 @@ var addedColumns = [][3]string{
 	{"enrollments", "confirm_tries", "INTEGER NOT NULL DEFAULT 0"}, // wrong confirmation codes typed at Confirm
 	{"keys", "note", "TEXT NOT NULL DEFAULT ''"},                   // the consumer's own label for the key; never shown publicly
 	{"boxes", "enrollment", "TEXT NOT NULL DEFAULT ''"},            // hash of the enrollment code whose Confirm the box stands on
+	{"enrollments", "location", "TEXT"},                            // the location declared at start; NULL when none was given
+	{"boxes", "location", "TEXT NOT NULL DEFAULT ''"},              // the location its producer declared; "" when none
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -82,6 +86,10 @@ func Open(path string) (*Store, error) {
 			db.Close()
 			return nil, err
 		}
+	}
+	if err := migrateEvents(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 	return &Store{db: db}, nil
 }
@@ -119,10 +127,12 @@ func addColumn(db *sql.DB, table, column, def string) error {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Box is one enrolled computer. Location is the place its producer declared at enrollment, "" when none.
 type Box struct {
 	Name, DisplayName, Description, OwnerKeyID, TokenHash, MachineID, CardJSON string
 	CreatedAt                                                                  time.Time
 	Disabled                                                                   bool
+	Location                                                                   string
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -150,20 +160,25 @@ type Usage struct {
 }
 
 func (s *Store) InsertBox(b Box) error {
-	_, err := s.db.Exec(`INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled)
-VALUES(?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
-		b.CardJSON, b.CreatedAt.Unix(), b.Disabled)
+	_, err := s.db.Exec(`INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
+location) VALUES(?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
+		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location)
 	return err
 }
 
-func (s *Store) GetBox(name string) (Box, error) {
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location`
+
+func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
-	err := s.db.QueryRow(`SELECT name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled
-FROM boxes WHERE name=?`, name).Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash,
-		&b.MachineID, &b.CardJSON, &created, &b.Disabled)
+	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
+		&created, &b.Disabled, &b.Location)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
+}
+
+func (s *Store) GetBox(name string) (Box, error) {
+	return scanBox(s.db.QueryRow(`SELECT `+boxCols+` FROM boxes WHERE name=?`, name))
 }
 
 // BoxByTokenHash returns the box whose agent token hashes to hash, or sql.ErrNoRows.
@@ -188,25 +203,106 @@ type Connection struct {
 	DisconnectedAt *time.Time
 }
 
-// OpenConnection records an agent connecting and returns the row id for CloseConnection.
+// OpenConnection records an agent connecting and returns the row id for CloseConnection. When the
+// box had no open connection, the journal records it going online.
 func (s *Store) OpenConnection(box string, at time.Time) (int64, error) {
-	res, err := s.db.Exec(`INSERT INTO connections(box,connected_at) VALUES(?,?)`, box, at.Unix())
+	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	defer tx.Rollback()
+	open, err := openConnections(tx, box)
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`INSERT INTO connections(box,connected_at) VALUES(?,?)`, box, at.Unix())
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if open == 0 {
+		if err := insertEvent(tx, at, EventBoxOnline, box, ""); err != nil {
+			return 0, err
+		}
+	}
+	return id, tx.Commit()
 }
 
-// CloseConnection records the disconnect time of the row OpenConnection returned.
+// CloseConnection records the disconnect time of the row OpenConnection returned. When it was the
+// box's last open connection, the journal records the box going offline. An agent that reconnects
+// before its old connection is closed replaces it, and the box stays online throughout.
 func (s *Store) CloseConnection(id int64, at time.Time) error {
-	_, err := s.db.Exec(`UPDATE connections SET disconnected_at=? WHERE rowid=? AND disconnected_at IS NULL`, at.Unix(), id)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var box string
+	err = tx.QueryRow(`UPDATE connections SET disconnected_at=? WHERE rowid=? AND disconnected_at IS NULL RETURNING box`,
+		at.Unix(), id).Scan(&box)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	open, err := openConnections(tx, box)
+	if err != nil {
+		return err
+	}
+	if open == 0 {
+		if err := insertEvent(tx, at, EventBoxOffline, box, ""); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
-// CloseOpenConnections closes every row still open; the gateway calls it at start, when no agent is connected.
+// CloseOpenConnections closes every row still open; the gateway calls it at start, when no agent is
+// connected. The journal records each of those boxes going offline once.
 func (s *Store) CloseOpenConnections(at time.Time) error {
-	_, err := s.db.Exec(`UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL`, at.Unix())
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL RETURNING box`, at.Unix())
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	var boxes []string
+	for rows.Next() {
+		var box string
+		if err := rows.Scan(&box); err != nil {
+			rows.Close()
+			return err
+		}
+		if !seen[box] {
+			seen[box] = true
+			boxes = append(boxes, box)
+		}
+	}
+	rows.Close() // before the inserts: the transaction holds one connection
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	sort.Strings(boxes)
+	for _, box := range boxes {
+		if err := insertEvent(tx, at, EventBoxOffline, box, ""); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func openConnections(tx *sql.Tx, box string) (int, error) {
+	var n int
+	err := tx.QueryRow(`SELECT COUNT(*) FROM connections WHERE box=? AND disconnected_at IS NULL`, box).Scan(&n)
+	return n, err
 }
 
 // ListConnections returns a box's connection periods oldest first.
@@ -263,11 +359,24 @@ func (s *Store) KeyByHash(hash string) (Key, error) {
 	return s.GetKey(id)
 }
 
+// InsertUsage writes one ledger row, and the journal records the call at the time it finished
+// (its start, TS, plus DurationMS).
 func (s *Store) InsertUsage(u Usage) error {
-	_, err := s.db.Exec(`INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test)
 VALUES(?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
-		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test)
-	return err
+		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test); err != nil {
+		return err
+	}
+	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)
+	if err := insertEvent(tx, finished, EventCall, u.Box, u.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ListUsage returns a box's usage rows oldest first.
@@ -353,6 +462,8 @@ func (s *Store) GetInvite(code string) (Invite, error) {
 // box whose owner key or box token the enrollment presented; empty when it proved nothing.
 // ConfirmHash is the hash of the confirmation code redeem returned to the agent; ConfirmTries counts
 // the wrong codes typed at Confirm.
+// Location is the location declared at start: nil when none was given, so Confirm keeps a
+// re-enrolled box's own; "" clears it.
 type Enrollment struct {
 	Code, Box, DisplayName              string
 	BrowserSecretHash, RedeemSecretHash string
@@ -362,24 +473,37 @@ type Enrollment struct {
 	Proof                               string
 	ConfirmHash                         string
 	ConfirmTries                        int
+	Location                            *string
 }
 
 func (s *Store) InsertEnrollment(e Enrollment) error {
 	_, err := s.db.Exec(`INSERT INTO enrollments(code,box,display_name,browser_secret_hash,redeem_secret_hash,
-machine_json,state,expires_at,box_token_hash,invite,proof) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
-		e.BrowserSecretHash, e.RedeemSecretHash, e.MachineJSON, e.State, e.ExpiresAt.Unix(), e.BoxTokenHash, e.Invite, e.Proof)
+machine_json,state,expires_at,box_token_hash,invite,proof,location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
+		e.BrowserSecretHash, e.RedeemSecretHash, e.MachineJSON, e.State, e.ExpiresAt.Unix(), e.BoxTokenHash, e.Invite, e.Proof,
+		nullString(e.Location))
 	return err
 }
 
 func (s *Store) GetEnrollment(code string) (Enrollment, error) {
 	var e Enrollment
 	var exp int64
+	var loc sql.NullString
 	err := s.db.QueryRow(`SELECT code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
-expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries FROM enrollments WHERE code=?`, code).Scan(&e.Code,
+expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries,location FROM enrollments WHERE code=?`, code).Scan(&e.Code,
 		&e.Box, &e.DisplayName, &e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash,
-		&e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries)
+		&e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries, &loc)
 	e.ExpiresAt = time.Unix(exp, 0).UTC()
+	if loc.Valid {
+		e.Location = &loc.String
+	}
 	return e, err
+}
+
+func nullString(p *string) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 // changed returns ErrStale when an update matched no row.
@@ -439,7 +563,8 @@ type Confirm struct {
 // id); the box keeps its created time, usage and owner key unchanged, takes the new card, and its
 // token is cleared until the agent collects a new one. Either way the box records the enrollment,
 // so only this enrollment's agent collects the next token. An empty display name keeps the box's own,
-// or on a new box is the box name. It returns the owner key id and whether c.OwnerKey was issued.
+// or on a new box is the box name. The enrollment's location replaces the box's; a nil one keeps it
+// (none on a new box). It returns the owner key id and whether c.OwnerKey was issued.
 // Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this box).
 func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 	tx, err := s.db.Begin()
@@ -449,8 +574,9 @@ func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 	defer tx.Rollback()
 	var box, display, machine, invite, state, proof string
 	var exp int64
-	err = tx.QueryRow(`SELECT box,display_name,machine_json,invite,state,expires_at,proof FROM enrollments WHERE code=?`,
-		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp, &proof)
+	var loc sql.NullString
+	err = tx.QueryRow(`SELECT box,display_name,machine_json,invite,state,expires_at,proof,location FROM enrollments WHERE code=?`,
+		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp, &proof, &loc)
 	if err != nil {
 		return "", false, err
 	}
@@ -474,8 +600,8 @@ func (s *Store) ConfirmEnrollment(c Confirm) (string, bool, error) {
 		if display == "" {
 			display = box
 		}
-		if _, err := tx.Exec(`INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at,enrollment)
-VALUES(?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix(), c.Code); err != nil {
+		if _, err := tx.Exec(`INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at,enrollment,location)
+VALUES(?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix(), c.Code, loc.String); err != nil {
 			return "", false, err
 		}
 		if err := markConfirmed(tx, c); err != nil {
@@ -500,8 +626,8 @@ VALUES(?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix(), 
 		return "", false, err
 	}
 	if _, err := tx.Exec(`UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
-machine_id=?, owner_key_id=?, token_hash='', enrollment=? WHERE name=?`, display, display, machine, c.MachineID, ownerID,
-		c.Code, box); err != nil {
+machine_id=?, owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,
+		machine, c.MachineID, ownerID, c.Code, loc, box); err != nil {
 		return "", false, err
 	}
 	if err := markConfirmed(tx, c); err != nil {
@@ -548,10 +674,17 @@ func (s *Store) IssueBoxToken(code, tokenHash string, now time.Time) (string, er
 }
 
 // InsertKeyLimited inserts the consumer key k unless max consumer keys came from k.IP after since.
-// It is one statement, so two requests cannot both pass the count. It reports whether k was inserted.
+// The count and the insert are one statement, so two requests cannot both pass the count. The
+// journal records an inserted key as issued, with neither its id nor its label. It reports whether
+// k was inserted.
 func (s *Store) InsertKeyLimited(k Key, since time.Time, max int) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
-	res, err := s.db.Exec(`INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
+	res, err := tx.Exec(`INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
 SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
 	if err := changed(res, err); err != nil {
 		if errors.Is(err, ErrStale) {
@@ -559,7 +692,10 @@ SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box
 		}
 		return false, err
 	}
-	return true, nil
+	if err := insertEvent(tx, k.CreatedAt, EventKeyIssued, "", ""); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // DisableKey disables the key whose id is ref or, failing that, the one key whose label is ref.
@@ -609,9 +745,9 @@ func (s *Store) DisableBox(name string) error {
 }
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
-// the ledger; its owner key loses owner priority and its connection history goes. Every open
-// enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected.
-// sql.ErrNoRows if unknown.
+// the ledger; its owner key loses owner priority and its connection history goes, with its online
+// and offline events. Every open enrollment for the name expires: waiting, redeemed, and confirmed
+// with its token uncollected. sql.ErrNoRows if unknown.
 func (s *Store) ReleaseBox(name string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -628,6 +764,9 @@ func (s *Store) ReleaseBox(name string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM connections WHERE box=?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM events WHERE box=? AND kind IN (?,?)`, name, EventBoxOnline, EventBoxOffline); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE enrollments SET state='expired' WHERE box=? AND (state IN ('waiting','redeemed')
@@ -655,21 +794,17 @@ func (s *Store) Setting(name string) (string, error) {
 
 // ListBoxes returns every box by name.
 func (s *Store) ListBoxes() ([]Box, error) {
-	rows, err := s.db.Query(`SELECT name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled
-FROM boxes ORDER BY name`)
+	rows, err := s.db.Query(`SELECT ` + boxCols + ` FROM boxes ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Box
 	for rows.Next() {
-		var b Box
-		var created int64
-		if err := rows.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID,
-			&b.CardJSON, &created, &b.Disabled); err != nil {
+		b, err := scanBox(rows)
+		if err != nil {
 			return nil, err
 		}
-		b.CreatedAt = time.Unix(created, 0).UTC()
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -705,8 +840,18 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 // LedgerTotals returns totals per box name over the whole ledger, most requests first. Test boxes
 // are left out unless includeTest.
 func (s *Store) LedgerTotals(includeTest bool) ([]Totals, error) {
+	return s.totals(`status BETWEEN 200 AND 299 AND (test=0 OR ?)`, includeTest)
+}
+
+// LedgerTotalsSince is LedgerTotals over the rows of calls that arrived at or after since; the
+// usage_ts index finds them.
+func (s *Store) LedgerTotalsSince(since time.Time, includeTest bool) ([]Totals, error) {
+	return s.totals(`ts>=? AND status BETWEEN 200 AND 299 AND (test=0 OR ?)`, since.Unix(), includeTest)
+}
+
+func (s *Store) totals(where string, args ...any) ([]Totals, error) {
 	rows, err := s.db.Query(`SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
-FROM usage WHERE status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`, includeTest)
+FROM usage WHERE `+where+` GROUP BY box ORDER BY COUNT(*) DESC, box`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -775,6 +920,245 @@ FROM connections GROUP BY box`, now.Unix())
 			cs.Disconnected = &t
 		}
 		out[box] = cs
+	}
+	return out, rows.Err()
+}
+
+// The activity journal. Every row records one thing that happened, in the order it happened, so
+// a reader can page by id and miss nothing: the ids rise in commit order, and a reader that saw id
+// N has seen every id below it. Its rows come from the connections, usage and keys tables, written
+// in the same transaction as the row they record:
+//
+//   - box_online when a box with no open connection opens one (connections.connected_at)
+//   - box_offline when a box's last open connection closes (connections.disconnected_at)
+//   - call for every usage row, at the time the call finished (usage.ts plus duration_ms); ref is
+//     the usage row's id, and the call's figures are read from that row
+//   - key_issued for every consumer key (keys.created_at), with neither its id nor its label
+//
+// An agent that reconnects before the gateway has closed its old connection replaces it, and the
+// box stays online throughout, as the hub shows it; so neither event is recorded for that.
+const (
+	EventBoxOnline  = "box_online"
+	EventBoxOffline = "box_offline"
+	EventCall       = "call"
+	EventKeyIssued  = "key_issued"
+)
+
+const eventsSchema = `
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('box_online','box_offline','call','key_issued')),
+  box TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '');
+CREATE INDEX events_kind_ts ON events(kind, ts);
+`
+
+// migrateEvents creates the journal once and fills it from the rows the database already holds.
+// The transaction takes the write lock first, so a second process opening the database at the same
+// moment waits and then finds the table.
+func migrateEvents(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	if _, err := tx.Exec(eventsSchema); err != nil {
+		return err
+	}
+	if err := backfillEvents(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// backfillEvents writes the journal for rows from before it existed, oldest first, with the online
+// and offline rule live rows follow. Timestamps there are whole seconds.
+func backfillEvents(tx *sql.Tx) error {
+	type event struct {
+		ms             int64
+		kind, box, ref string
+	}
+	var evs []event
+	type edge struct {
+		at    int64
+		delta int
+	}
+	edges := map[string][]edge{}
+	rows, err := tx.Query(`SELECT box, connected_at, disconnected_at FROM connections`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var box string
+		var on int64
+		var off sql.NullInt64
+		if err := rows.Scan(&box, &on, &off); err != nil {
+			rows.Close()
+			return err
+		}
+		edges[box] = append(edges[box], edge{on, +1})
+		if off.Valid {
+			edges[box] = append(edges[box], edge{off.Int64, -1})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for box, es := range edges {
+		// At the same second a connection opening comes first: a replacement keeps the box online.
+		sort.Slice(es, func(i, j int) bool { return es[i].at < es[j].at || es[i].at == es[j].at && es[i].delta > es[j].delta })
+		open := 0
+		for _, e := range es {
+			was := open
+			open += e.delta
+			switch {
+			case was == 0 && open == 1:
+				evs = append(evs, event{e.at * 1000, EventBoxOnline, box, ""})
+			case was == 1 && open == 0:
+				evs = append(evs, event{e.at * 1000, EventBoxOffline, box, ""})
+			}
+		}
+	}
+	for _, q := range []struct{ sql, kind string }{
+		{`SELECT ts*1000+duration_ms, box, id FROM usage`, EventCall},
+		{`SELECT created_at*1000, '', '' FROM keys WHERE owner_box=''`, EventKeyIssued},
+	} {
+		rows, err := tx.Query(q.sql)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			e := event{kind: q.kind}
+			if err := rows.Scan(&e.ms, &e.box, &e.ref); err != nil {
+				rows.Close()
+				return err
+			}
+			evs = append(evs, e)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	rank := map[string]int{EventBoxOnline: 0, EventKeyIssued: 1, EventCall: 2, EventBoxOffline: 3}
+	sort.Slice(evs, func(i, j int) bool {
+		a, b := evs[i], evs[j]
+		if a.ms != b.ms {
+			return a.ms < b.ms
+		}
+		if a.kind != b.kind {
+			return rank[a.kind] < rank[b.kind]
+		}
+		return a.box+a.ref < b.box+b.ref
+	})
+	for _, e := range evs {
+		if _, err := tx.Exec(`INSERT INTO events(ts,kind,box,ref) VALUES(?,?,?,?)`, e.ms, e.kind, e.box, e.ref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func insertEvent(tx *sql.Tx, at time.Time, kind, box, ref string) error {
+	_, err := tx.Exec(`INSERT INTO events(ts,kind,box,ref) VALUES(?,?,?,?)`, at.UnixMilli(), kind, box, ref)
+	return err
+}
+
+// Event is one journal row as the public sees it. Location is the box's declared location now ("",
+// when none or the box was released). A call carries its usage row's figures; token counts and
+// TTFTMS are nil when the engine did not report them.
+type Event struct {
+	ID                                     int64
+	TS                                     time.Time
+	Kind, Box, Location, Model             string
+	PromptTokens, CompletionTokens, TTFTMS *int
+	DurationMS, Status                     int
+}
+
+// Activity reads the journal without test boxes, disabled boxes or test rows, oldest first. With
+// newest it returns the newest limit events; otherwise at most limit events after the id after.
+// It also returns the highest id in the journal when it read, hidden events included, so a reader
+// can move its cursor past events it is not shown.
+func (s *Store) Activity(after int64, limit int, newest bool) ([]Event, int64, error) {
+	var max int64
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
+		return nil, 0, err
+	}
+	order := "ASC"
+	if newest {
+		after, order = 0, "DESC"
+	}
+	rows, err := s.db.Query(`SELECT e.id, e.ts, e.kind, e.box, COALESCE(b.location,''), COALESCE(u.model,''),
+u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0)
+FROM events e LEFT JOIN boxes b ON b.name=e.box LEFT JOIN usage u ON e.kind='call' AND u.id=e.ref
+WHERE e.id>? AND e.id<=? AND substr(e.box,1,5)<>'test-' AND COALESCE(b.disabled,0)=0 AND COALESCE(u.test,0)=0
+ORDER BY e.id `+order+` LIMIT ?`, after, max, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var ms int64
+		var p, c, f sql.NullInt64
+		if err := rows.Scan(&e.ID, &ms, &e.Kind, &e.Box, &e.Location, &e.Model, &p, &c, &f, &e.DurationMS, &e.Status); err != nil {
+			return nil, 0, err
+		}
+		e.TS = time.UnixMilli(ms).UTC()
+		e.PromptTokens, e.CompletionTokens, e.TTFTMS = intPtr(p), intPtr(c), intPtr(f)
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if newest {
+		slices.Reverse(out)
+	}
+	return out, max, nil
+}
+
+// CountEvents counts the journal's events of kind at or after since.
+func (s *Store) CountEvents(kind string, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND ts>=?`, kind, since.UnixMilli()).Scan(&n)
+	return n, err
+}
+
+// Served is one served call (status 2xx): its box, when it finished, and the completion tokens the
+// engine reported (nil without a report).
+type Served struct {
+	Box              string
+	Finished         time.Time
+	CompletionTokens *int
+}
+
+// ServedSince returns the served calls, test rows left out, that finished at or after since, by
+// the journal's call time; the events_kind_ts index finds them.
+func (s *Store) ServedSince(since time.Time) ([]Served, error) {
+	rows, err := s.db.Query(`SELECT e.box, e.ts, u.completion_tokens FROM events e JOIN usage u ON u.id=e.ref
+WHERE e.kind=? AND e.ts>=? AND u.status BETWEEN 200 AND 299 AND u.test=0 ORDER BY e.id`, EventCall, since.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Served
+	for rows.Next() {
+		var sv Served
+		var ms int64
+		var c sql.NullInt64
+		if err := rows.Scan(&sv.Box, &ms, &c); err != nil {
+			return nil, err
+		}
+		sv.Finished, sv.CompletionTokens = time.UnixMilli(ms).UTC(), intPtr(c)
+		out = append(out, sv)
 	}
 	return out, rows.Err()
 }

@@ -101,6 +101,75 @@ func TestServeFlags(t *testing.T) {
 	}
 }
 
+// TestDashboardPage: /dashboard on the apex is the dashboard page, served with the landing page's
+// headers and Content-Security-Policy.
+func TestDashboardPage(t *testing.T) {
+	cfg, err := parseServe(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub, gw, err := newSite(openStore(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hub.Close)
+	get := func(host, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Host = host
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, r)
+		return rec
+	}
+	page, dash := get("communitytokens.org", "/"), get("communitytokens.org", "/dashboard")
+	if dash.Code != 200 || !strings.Contains(dash.Body.String(), "<title>Community Compute Dashboard</title>") {
+		t.Fatalf("dashboard: %d %.200s", dash.Code, dash.Body)
+	}
+	for _, h := range []string{"Content-Type", "Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Cache-Control"} {
+		if got, want := dash.Header().Get(h), page.Header().Get(h); got != want || got == "" {
+			t.Errorf("%s: dashboard %q, landing page %q", h, got, want)
+		}
+	}
+	if r := get("www.communitytokens.org", "/dashboard"); r.Code != 200 {
+		t.Errorf("www: %d", r.Code)
+	}
+	if r := get("sevslaptop.communitytokens.org", "/dashboard"); r.Code != 404 {
+		t.Errorf("a box host serves no dashboard: %d", r.Code)
+	}
+}
+
+// TestDonateFlag: --donate-url takes a Stripe payment link, which /api/site gives the page; any
+// other URL stops serve before it listens.
+func TestDonateFlag(t *testing.T) {
+	cfg, err := parseServe(nil)
+	if err != nil || cfg.donate != "" {
+		t.Fatalf("default %+v %v", cfg, err)
+	}
+	const link = "https://buy.stripe.com/test_abc123"
+	cfg, err = parseServe([]string{"--donate-url", link})
+	if err != nil || cfg.donate != link {
+		t.Fatalf("flag %+v %v", cfg, err)
+	}
+	hub, gw, err := newSite(openStore(t), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hub.Close)
+	r := httptest.NewRequest("GET", "/api/site", nil)
+	r.Host = "communitytokens.org"
+	rec := httptest.NewRecorder()
+	gw.ServeHTTP(rec, r)
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"donate_url":"`+link+`"}` {
+		t.Fatalf("site: %d %s", rec.Code, rec.Body)
+	}
+	for _, bad := range []string{"https://example.org/donate", "http://buy.stripe.com/abc"} {
+		cfg.donate = bad
+		if h, _, err := newSite(openStore(t), cfg); err == nil {
+			h.Close()
+			t.Errorf("donate URL %q accepted", bad)
+		}
+	}
+}
+
 // TestVersionLine: an unstamped build says dev; scripts/build.sh stamps the agent's version and
 // the commit with -ldflags -X main.version=... -X main.revision=....
 func TestVersionLine(t *testing.T) {

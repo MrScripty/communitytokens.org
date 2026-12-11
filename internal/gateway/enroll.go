@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
@@ -147,6 +148,27 @@ func cardRule(c *proto.Card) string {
 	return ""
 }
 
+// A box's location is declared by its producer at start, for the dashboard's network panel.
+const (
+	maxLocation  = 40
+	locationRule = "location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods"
+)
+
+// cleanLocation trims a declared location and checks it: at most maxLocation characters, each a
+// letter in any script, a space, a hyphen, an apostrophe (' or ’) or a period. "" declares none.
+func cleanLocation(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > maxLocation {
+		return "", false
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !strings.ContainsRune(" -'’.", r) {
+			return "", false
+		}
+	}
+	return s, true
+}
+
 // normInvite forgives an invite typed by hand: spaces around it and capitals.
 func normInvite(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
@@ -156,6 +178,9 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		Box         string `json:"box"`
 		DisplayName string `json:"display_name"`
 		OwnerKey    string `json:"owner_key"` // proves possession of a taken name; optional
+		// Location is where the box is, as the producer declares it; optional. Confirm stores it on
+		// the box; absent keeps a re-enrolled box's own, "" clears it.
+		Location *string `json:"location"`
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
 		return
@@ -177,6 +202,15 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	if rule := boxNameRule(box); rule != "" {
 		writeError(w, http.StatusBadRequest, rule)
 		return
+	}
+	var location *string
+	if req.Location != nil {
+		l, ok := cleanLocation(*req.Location)
+		if !ok {
+			writeError(w, http.StatusBadRequest, locationRule)
+			return
+		}
+		location = &l
 	}
 	b, err := g.st.GetBox(box)
 	taken := err == nil // the page can say so now; the agent may still prove possession at redeem
@@ -201,7 +235,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	code, browser := newSecret(""), newSecret(prefixSecret)
 	expires := time.Unix(g.now().Add(enrollTTL).Unix(), 0).UTC() // stored to the second
 	e := store.Enrollment{Code: hashSecret(code), Box: box, DisplayName: display, BrowserSecretHash: hashSecret(browser),
-		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof}
+		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof, Location: location}
 	if err := g.st.InsertEnrollment(e); err != nil {
 		internalError(w, "enroll start", err)
 		return

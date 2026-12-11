@@ -14,6 +14,7 @@ func TestHandler(t *testing.T) {
 	h := Handler()
 	for path, ct := range map[string]string{
 		"/":                                    "text/html; charset=utf-8",
+		"/dashboard":                           "text/html; charset=utf-8",
 		"/app.js":                              "text/javascript; charset=utf-8",
 		"/style.css":                           "text/css; charset=utf-8",
 		"/icon.svg":                            "image/svg+xml",
@@ -47,7 +48,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", path, rec.Code)
 		}
 	}
-	for _, path := range []string{"/index.html", "/fonts/", "/fonts", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
+	for _, path := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != 404 {
@@ -75,9 +76,14 @@ func read(t *testing.T, name string) string {
 // text and keeps secrets in memory (rulings T6-1, T6-2).
 func TestPageKeepsToCSP(t *testing.T) {
 	html, js, css := read(t, "index.html"), read(t, "app.js"), read(t, "style.css")
-	for _, re := range []string{`<style`, `\sstyle\s*=`, `\son[a-z]+\s*=`, `javascript:`, `https?://`, `//[a-z0-9.-]+\.[a-z]{2,}/`} {
-		if m := regexp.MustCompile(`(?i)` + re).FindString(html); m != "" {
-			t.Errorf("index.html has %q", m)
+	for _, page := range []string{"index.html", "dashboard.html"} {
+		for _, re := range []string{`<style`, `\sstyle\s*=`, `\son[a-z]+\s*=`, `javascript:`, `https?://`, `//[a-z0-9.-]+\.[a-z]{2,}/`} {
+			if m := regexp.MustCompile(`(?i)` + re).FindString(read(t, page)); m != "" {
+				t.Errorf("%s has %q", page, m)
+			}
+		}
+		if regexp.MustCompile(`(?is)<script\b[^>]*>\s*[^<\s]`).MatchString(read(t, page)) {
+			t.Errorf("%s has an inline script", page)
 		}
 	}
 	scripts := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
@@ -165,8 +171,15 @@ func TestPageCopy(t *testing.T) {
 	if !regexp.MustCompile(`<footer\b[^>]*>\s*<p>An initiative under the Economy of Wisdom Foundation</p>\s*</footer>`).MatchString(html) {
 		t.Error("footer is not the initiative line")
 	}
+	dash := regexp.MustCompile(`\s+`).ReplaceAllString(read(t, "dashboard.html"), " ")
+	for _, want := range []string{"<title>Community Compute Dashboard</title>", `lang="en-CA"`, `href="/style.css"`,
+		"Community Tokens, an initiative under the Economy of Wisdom Foundation"} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
 	filler := regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
-	for name, s := range map[string]string{"index.html": html, "app.js": js, "style.css": css} {
+	for name, s := range map[string]string{"index.html": html, "app.js": js, "style.css": css, "dashboard.html": dash} {
 		if strings.ContainsRune(s, '—') {
 			t.Errorf("%s has an em dash", name)
 		}

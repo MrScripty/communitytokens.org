@@ -28,6 +28,7 @@ const (
 const usage = `usage:
   ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
+                   [--donate-url https://buy.stripe.com/...]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
   ct-gateway version`
 
@@ -68,7 +69,7 @@ func main() {
 }
 
 type serveConfig struct {
-	db, listen, internalListen, dl, domain, origin string
+	db, listen, internalListen, dl, domain, origin, donate string
 }
 
 // parseServe reads serve's flags. --origin defaults to https://<domain>.
@@ -82,6 +83,8 @@ func parseServe(args []string) (serveConfig, error) {
 	fs.StringVar(&c.domain, "domain", "communitytokens.org", "apex domain; boxes are <box>.<domain>")
 	fs.StringVar(&c.origin, "origin", "", "the site's public URL, scheme://<domain>[:port]; boxes get the same scheme and port\n"+
 		"(default https://<domain>; for a local run: --domain communitytokens.localhost --origin http://communitytokens.localhost:8080)")
+	fs.StringVar(&c.donate, "donate-url", "", "Stripe payment link for the page's Donate, https://buy.stripe.com/... or\n"+
+		"https://donate.stripe.com/...; unset, the page shows none")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -94,13 +97,18 @@ func parseServe(args []string) (serveConfig, error) {
 	return c, nil
 }
 
-// newSite wires the hub, the box proxy and the gateway, with the landing page, for c on st.
+// newSite wires the hub, the box proxy and the gateway, with the landing page and the dashboard,
+// for c on st.
 func newSite(st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, error) {
 	hub := gateway.NewHub(st, time.Now)
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = c.domain
 	gw := gateway.NewGateway(hub, proxy)
 	if err := gw.SetOrigin(c.origin); err != nil {
+		hub.Close()
+		return nil, nil, err
+	}
+	if err := gw.SetDonateURL(c.donate); err != nil {
 		hub.Close()
 		return nil, nil, err
 	}
