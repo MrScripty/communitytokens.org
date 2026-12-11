@@ -710,9 +710,151 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 	checkFits(t, p)
 }
 
+// callsFrom is n served calls, oldest first, with ids from id, spread over the boxes.
+func callsFrom(id, n int, boxes []standIn) []map[string]any {
+	out := make([]map[string]any, 0, n)
+	for i := range n {
+		b := boxes[(id+i)%len(boxes)]
+		out = append(out, map[string]any{"id": id + i, "ts": time.Now().UTC().Add(time.Duration(i-n) * time.Second).Format(time.RFC3339),
+			"kind": "call", "box": b.name, "location": b.place, "model": "qwen2.5:0.5b", "prompt_tokens": 21, "completion_tokens": 1100 + i,
+			"tokens_per_second": 47.7, "status": 200})
+	}
+	return out
+}
+
+// TestWindowScrolls follows the Live Console on the projector through the buttons. The console
+// follows new calls while it is at its end, and after each button it is at its end when its window
+// shows and follows the next call: a console too short to scroll, rolled up or maximized while
+// calls arrive; a console at its end, maximized and restored with calls arriving between or none;
+// and a maximized console one line short of its end when Escape restores it. A console a reader
+// scrolled up 200 px comes back where it was.
+func TestWindowScrolls(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	boxes := typical[:5]
+	p := newTab(t, viewport{name: "scrolls-1920x1080", width: 1920, height: 1080, scale: 1})
+	w := wbOf(p)
+	name := "Live Console"
+	const (
+		lines     = `document.querySelector("#console-lines").childElementCount`
+		console   = `document.querySelector("#live-console")`
+		gap       = `Math.round(` + console + `.scrollHeight - ` + console + `.scrollTop - ` + console + `.clientHeight)`
+		overflows = `String(` + console + `.scrollHeight > ` + console + `.clientHeight + 1)`
+	)
+	calls := 0
+	open := func(n int) {
+		t.Helper()
+		f.set(boxes, callsFrom(1, n, boxes))
+		calls = n
+		w.open(f.origin()+"/dashboard", `document.querySelector("#dash-status").textContent.startsWith("Live") && `+lines+` === `+strconv.Itoa(n))
+		w.get("the console at its end", `(`+console+`.scrollTop = `+console+`.scrollHeight, "")`)
+	}
+	arrive := func(n int) {
+		t.Helper()
+		f.mu.Lock()
+		f.events = append(f.events, callsFrom(calls+1, n, boxes)...)
+		f.mu.Unlock()
+		calls += n
+		w.wait(strconv.Itoa(calls)+" console lines", lines+` === `+strconv.Itoa(calls), 10*time.Second)
+	}
+	// at checks the console's distance from its end, within a pixel.
+	at := func(what string, want int) {
+		t.Helper()
+		got, err := strconv.Atoi(w.get("the console's distance from its end", gap))
+		if err != nil || got < want-1 || got > want+1 {
+			t.Errorf("%s: %s, the console is %d px from its end (%v), want %d", w.name, what, got, err, want)
+		}
+	}
+	minimize := func() {
+		t.Helper()
+		w.click("minimize "+name, btn(name, "min"))
+		w.waitState(name, "min")
+	}
+	restore := func() {
+		t.Helper()
+		w.click("restore "+name, btn(name, "min"))
+		w.waitState(name, "normal")
+	}
+	maximize := func() {
+		t.Helper()
+		w.click("maximize "+name, btn(name, "max"))
+		w.waitState(name, "max")
+	}
+	escape := func() {
+		t.Helper()
+		w.key("Escape", kb.Escape)
+		w.waitState(name, "normal")
+	}
+
+	// A console too short to scroll, rolled up while 30 calls arrive.
+	open(1)
+	w.expect("one call's console overflowing", overflows, "false")
+	minimize()
+	arrive(30)
+	restore()
+	at("rolled up while 30 calls arrived", 0)
+	arrive(1)
+	at("the next call after it came back", 0)
+
+	// A console too short to scroll, maximized while 20 calls arrive, then restored.
+	open(1)
+	maximize()
+	arrive(20)
+	w.expect("21 calls' maximized console overflowing", overflows, "false")
+	escape()
+	at("maximized while 20 calls arrived, then restored", 0)
+	arrive(1)
+	at("the next call after it came back", 0)
+
+	// The projector's five calls: the console scrolls at its size and fits when maximized.
+	open(5)
+	w.expect("five calls' console overflowing", overflows, "true")
+	maximize()
+	w.expect("five calls' maximized console overflowing", overflows, "false")
+	escape()
+	at("maximized and restored", 0)
+	p.snap("console-restored", "#console-window")
+	arrive(1)
+	at("the next call after it came back", 0)
+
+	// A full console, maximized while 5 calls arrive, then restored.
+	open(40)
+	maximize()
+	w.expect("40 calls' maximized console overflowing", overflows, "true")
+	arrive(5)
+	at("maximized, after 5 calls", 0)
+	escape()
+	at("maximized while 5 calls arrived, then restored", 0)
+	arrive(1)
+	at("the next call after it came back", 0)
+
+	// A reader scrolled up 200 px finds the console there after Minimize and back.
+	w.get("scroll up 200 px", `(`+console+`.scrollTop = `+console+`.scrollHeight - `+console+`.clientHeight - 200, "")`)
+	minimize()
+	restore()
+	at("scrolled up 200 px, rolled up and back", 200)
+
+	// A maximized console one line short of its end, where its smooth scroll to a new call starts
+	// on the projector, comes back at its end. (Headless Chrome runs that scroll at once, so the
+	// test puts the console there.)
+	open(40)
+	maximize()
+	w.get("one line short of the end", `(`+console+`.scrollTop = `+console+`.scrollHeight - `+console+`.clientHeight -
+		document.querySelector("#console-lines").lastElementChild.offsetHeight, "")`)
+	at("one line short of its end", 32)
+	escape()
+	at("restored one line short of its end", 0)
+	arrive(1)
+	at("the next call after it came back", 0)
+	p.finish(&site{port: f.port})
+}
+
 // TestWindowButtonsMessenger walks the messenger's one window on a box host: an answer streams on
-// while the window is rolled up and while it is closed, and the status poll goes on; closing it
-// leaves the desktop and the taskbar.
+// while the window is rolled up and while it is closed, and the status poll goes on; a transcript
+// too short to scroll when the window rolls up follows the rest of an answer once it comes back;
+// closing the window leaves the desktop and the taskbar.
 func TestWindowButtonsMessenger(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -736,14 +878,39 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	w.checkMotion()
 	w.checkFocusRing(name)
 	lastAnswer := `[...document.querySelectorAll(".convo:not([hidden]) .them .text")].pop()`
+	atEnd := `(() => { const t = document.querySelector("#transcript"); return t.scrollHeight > t.clientHeight + 1 && t.scrollHeight - t.scrollTop - t.clientHeight < 2; })()`
+	step := func() {
+		t.Helper()
+		select {
+		case eng.step <- struct{}{}:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the engine did not take the next step")
+		}
+	}
+
+	// A transcript too short to scroll, rolled up after an answer's first words and back while the
+	// answer streams on, follows the rest of it.
+	eng.answer("Roll up while short.", true, "First words.\n\n", strings.Repeat("A line of the tall part.\n\n", 40), "Last words.")
+	cp.send("Roll up while short.", false)
+	w.wait("the first words", lastAnswer+`?.textContent.startsWith("First words.")`, 10*time.Second)
+	w.expect("the short transcript overflowing", `(() => { const t = document.querySelector("#transcript"); return String(t.scrollHeight > t.clientHeight + 1); })()`, "false")
+	w.click("minimize", btn(name, "min"))
+	w.waitState(name, "min")
+	step()
+	w.wait("the tall part", lastAnswer+`.textContent.includes("A line of the tall part.")`, 10*time.Second)
+	w.click("minimize again", btn(name, "min"))
+	w.waitState(name, "normal")
+	w.expect("the transcript at its end when the window comes back", atEnd, "true")
+	step()
+	cp.waitAnswered(1, 10*time.Second)
+	w.expect("the transcript at its end after the last words", atEnd, "true")
 
 	// A long answer fills the transcript, and the reader scrolls to its end.
 	long := strings.Repeat("A line of the long answer.\n\n", 60)
 	eng.answer("Fill the transcript.", false, long)
 	cp.send("Fill the transcript.", false)
-	cp.waitAnswered(1, 15*time.Second)
+	cp.waitAnswered(2, 15*time.Second)
 	w.get("scroll to the end", `(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; return ""; })()`)
-	atEnd := `(() => { const t = document.querySelector("#transcript"); return t.scrollHeight > t.clientHeight + 1 && t.scrollHeight - t.scrollTop - t.clientHeight < 2; })()`
 	w.wait("the transcript at its end", atEnd, 3*time.Second)
 
 	// An answer streams on while the window is rolled up, and the transcript is at its end after.
@@ -755,13 +922,9 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	w.expectTasks(name)
 	before, _ := strconv.Atoi(w.get("status polls", `String(`+polls+`)`))
 	for range 3 {
-		select {
-		case eng.step <- struct{}{}:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the engine did not take the next step")
-		}
+		step()
 	}
-	cp.waitAnswered(2, 10*time.Second)
+	cp.waitAnswered(3, 10*time.Second)
 	w.expect("the answer streamed while minimized", lastAnswer+`.textContent`, "One two three four.")
 	w.wait("two status polls while minimized", polls+` >= `+strconv.Itoa(before+2), 8*time.Second)
 	w.expect("the window", `WB.state(`+jsString(name)+`)`, "min")
@@ -781,12 +944,8 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 		WB.shown(document.querySelector(".foot"))].join(" ")`, "rgb(0, 51, 204) true true")
 	cp.snap("closed", "")
 	before, _ = strconv.Atoi(w.get("status polls", `String(`+polls+`)`))
-	select {
-	case eng.step <- struct{}{}:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the engine did not take the next step")
-	}
-	cp.waitAnswered(3, 10*time.Second)
+	step()
+	cp.waitAnswered(4, 10*time.Second)
 	w.wait("two status polls while closed", polls+` >= `+strconv.Itoa(before+2), 8*time.Second)
 	w.key("Enter on the taskbar button", kb.Enter)
 	w.waitState(name, "normal")

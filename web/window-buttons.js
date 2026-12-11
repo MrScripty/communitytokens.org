@@ -19,6 +19,7 @@
   let maxed = null; // the maximized window, or null
   let behind = []; // what was made inert behind it
   let bar = null; // the taskbar, made when first needed
+  const NEAR_END = 48; // px: a scroll box this close to its end is at its end (see keepScrolls)
 
   // control reports whether a press on el belongs to a control, which a double-click on the
   // title bar leaves alone.
@@ -101,13 +102,15 @@
     if (s === "max" && maxed && maxed !== w) {
       set(maxed, "normal");
     }
-    if (w.state === "max") {
-      unmax(w);
-    }
     const wasHidden = w.state === "min" || w.state === "closed";
     const hide = s === "min" || s === "closed";
-    if (hide && !wasHidden) {
+    // Every change keeps the scroll boxes' places while the window still shows at its old size,
+    // and puts them back once it shows at its new one.
+    if (!wasHidden) {
       keepScrolls(w);
+    }
+    if (w.state === "max") {
+      unmax(w);
     }
     w.state = s;
     w.body.hidden = s === "min";
@@ -117,7 +120,7 @@
     if (s === "max") {
       maximize(w);
     }
-    if (wasHidden && !hide) {
+    if (!hide) {
       putScrolls(w);
     }
     task(w, hide);
@@ -154,13 +157,18 @@
     behind = [];
   }
 
-  // A box that scrolls loses its place while its window is hidden. Each comes back where it was,
-  // or at its end if it was at its end, as a transcript or a console that follows new lines.
+  // A scroll box loses its place while its window is hidden, and its end moves when the window is
+  // maximized or restored. Each comes back where it was, or at its end if it was near its end, so
+  // a console or a transcript that follows new lines goes on following them. A box too short to
+  // scroll is at its end. NEAR_END is the Live Console's own follow distance (appendConsole in
+  // dashboard.js; the messenger's is 80 px). It also covers the console part-way through its
+  // smooth scroll to a new call, one line (32 px on the projector) short of its end.
   function keepScrolls(w) {
     w.scrolls = [];
     for (const el of [w.body, ...w.body.querySelectorAll("*")]) {
-      if (el.scrollHeight > el.clientHeight + 1) {
-        w.scrolls.push({ el: el, top: el.scrollTop, end: el.scrollHeight - el.scrollTop - el.clientHeight < 2 });
+      const y = getComputedStyle(el).overflowY;
+      if (y === "auto" || y === "scroll") {
+        w.scrolls.push({ el: el, top: el.scrollTop, end: el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END });
       }
     }
   }
