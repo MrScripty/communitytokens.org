@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	cdplog "github.com/chromedp/cdproto/log"
@@ -160,6 +161,51 @@ func stubEngine(t *testing.T) string {
 		srv.Close()
 	})
 	return srv.URL
+}
+
+// enrollOverHTTP enrolls a box through the API as an agent and a browser would, with no agent
+// left running: the box exists and is offline.
+func enrollOverHTTP(t *testing.T, s *site, name string) {
+	t.Helper()
+	var inv bytes.Buffer
+	if err := gateway.Admin(s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
+		t.Fatal(err)
+	}
+	post := func(path string, body any, hdr map[string]string, out any) {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest("POST", s.server+path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			msg, _ := io.ReadAll(resp.Body)
+			t.Fatalf("%s for %s: %d %s", path, name, resp.StatusCode, msg)
+		}
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var st struct {
+		Code          string `json:"code"`
+		BrowserSecret string `json:"browser_secret"`
+	}
+	post("/api/enroll/start", map[string]string{"invite": strings.TrimSpace(inv.String()), "box": name}, nil, &st)
+	var rd struct {
+		ConfirmCode string `json:"confirm_code"`
+	}
+	post("/api/enroll/redeem", map[string]any{"code": st.Code, "card": proto.Card{Hostname: "other-" + name,
+		Hardware: proto.Hardware{Chip: "Apple M2", MemoryGB: 16, OS: "macOS 15.7.4"},
+		Engine:   proto.EngineInfo{Name: "Ollama", Version: "0.40.21"}, Models: []proto.Model{{Name: "qwen2.5:0.5b"}}}}, nil, &rd)
+	var cf map[string]any
+	post("/api/enroll/confirm", map[string]string{"code": st.Code, "confirm_code": rd.ConfirmCode},
+		map[string]string{"X-Browser-Secret": st.BrowserSecret}, &cf)
 }
 
 // lockedBuffer collects the agent's output, which its goroutines write.
@@ -409,6 +455,18 @@ func walk(t *testing.T, vp viewport) {
 	p.snap("ledger-empty", "#usage-ledger")
 	p.snap("footer", "footer")
 
+	// Boxes named after page elements: a card must never take a page element's id, or a producer
+	// could break key issuance (#accept) or every new card (#card-template) for everyone.
+	for _, name := range []string{"accept", "card-template"} {
+		enrollOverHTTP(t, s, name)
+	}
+	p.wait("the two offline cards", `document.querySelector("#box-accept") && document.querySelector("#box-card-template")`, 2*refresh)
+	if ok := run(p, "page ids intact", chromedp.Evaluate[bool](`document.querySelectorAll('[id="accept"]').length === 1 &&
+		document.getElementById("accept").type === "checkbox" &&
+		document.getElementById("card-template").tagName === "TEMPLATE"`)); !ok {
+		t.Error("a box name took over a page element's id")
+	}
+
 	// Producer: invite, box name and display name; the command; the agent runs it.
 	p.typeInto("#invite", invite)
 	p.typeInto("#box", box)
@@ -477,9 +535,42 @@ func walk(t *testing.T, vp viewport) {
 	if got := p.text("#live-title"); got != "Your box is live" {
 		t.Errorf("live title %q", got)
 	}
+	// The owner key is masked on the screen; Copy copies it without showing it; Show shows it.
+	if got := p.text("#owner-key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
+		t.Errorf("owner key on screen %q, want ctk_ and 32 dots", got)
+	}
+	if got := run(p, "Show pressed", chromedp.AttributeValue(chromedp.CSS("#owner-key-show"), "aria-pressed")); got.Value != "false" {
+		t.Errorf("Show aria-pressed %q before a click", got.Value)
+	}
+	for _, perm := range []string{"clipboard-read", "clipboard-write"} {
+		if _, err := chromedp.CallBrowser(p.ctx, cdpbrowser.SetPermission, cdpbrowser.SetPermissionParams{
+			Permission: &cdpbrowser.PermissionDescriptor{Name: perm}, Setting: cdpbrowser.PermissionSettingGranted, Origin: s.origin}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.click(`#owner-key-once button.copy`)
+	p.wait("Copied", `document.querySelector("#owner-key-once button.copy").textContent === "Copied"`, 5*time.Second)
+	copied := run(p, "clipboard", chromedp.Evaluate[string](`navigator.clipboard.readText()`, chromedp.EvalAwaitPromise))
+	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(copied) {
+		t.Errorf("copied owner key %q", copied)
+	}
+	if got := p.text("#owner-key-value"); strings.Contains(got, copied[4:]) {
+		t.Error("Copy showed the owner key")
+	}
+	p.snap("box-live", "#enroll-live")
+	p.snap("box-live-viewport", "")
+	checkCode(t, p)
+	p.click("#owner-key-show")
 	ownerKey := p.text("#owner-key-value")
-	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(ownerKey) {
-		t.Errorf("owner key %q", ownerKey)
+	if ownerKey != copied {
+		t.Errorf("shown owner key %q, copied %q", ownerKey, copied)
+	}
+	if got := run(p, "Show pressed", chromedp.AttributeValue(chromedp.CSS("#owner-key-show"), "aria-pressed")); got.Value != "true" {
+		t.Errorf("Show aria-pressed %q after a click", got.Value)
+	}
+	p.click("#owner-key-show")
+	if got := p.text("#owner-key-value"); got == ownerKey {
+		t.Error("Hide left the owner key on the screen")
 	}
 	boxURL := "http://" + box + "." + domain + ":" + strconv.Itoa(s.port)
 	if got := p.text("#live-address"); got != boxURL {
@@ -488,8 +579,6 @@ func walk(t *testing.T, vp viewport) {
 	if !strings.Contains(p.text("#enroll-live"), "Save it now: it lets your own calls go first and proves you own this box") {
 		t.Error("the owner key lacks its warning")
 	}
-	p.snap("box-live", "#enroll-live")
-	p.snap("box-live-viewport", "")
 
 	select {
 	case err := <-enrolled:
@@ -511,7 +600,7 @@ func walk(t *testing.T, vp viewport) {
 		<-ran
 	})
 
-	card := "#" + box
+	card := "#box-" + box
 	p.wait("the card online", `document.querySelector("`+card+`")?.dataset.status === "online"`, 2*refresh)
 	cardText := p.text(card)
 	for _, want := range []string{"Studio laptop", "Online", "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS 15.7.4", "Ollama 0.40.21",
@@ -522,6 +611,9 @@ func walk(t *testing.T, vp viewport) {
 	}
 	p.snap("card-online", card)
 	p.snap("compute-online", "#compute-you-can-use")
+	// The agent prints https://<site>/#<box>: the page follows that to the card.
+	p.do("follow #"+box, chromedp.Evaluate[chromedp.Void](`location.hash = "#`+box+`"`))
+	p.wait("the card scrolled to the top", `Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`, 5*time.Second)
 
 	// Consumer: accept the notice, get a key, call the box from the card, find the ledger row.
 	p.click("#key-button")
@@ -535,7 +627,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("key %q", key)
 	}
 	curl, python := p.text("#example-curl"), p.text("#example-python")
-	for _, want := range []string{"curl " + boxURL + "/v1/chat/completions", "Bearer " + key, `"model": "` + model + `"`} {
+	for _, want := range []string{"curl " + boxURL + "/v1/chat/completions", "Bearer " + key, `"model": "` + model + `",` + "\n"} {
 		if !strings.Contains(curl, want) {
 			t.Errorf("curl example %q lacks %q", curl, want)
 		}
@@ -546,6 +638,7 @@ func walk(t *testing.T, vp viewport) {
 		}
 	}
 	p.snap("key-issued", "#get-an-api-key")
+	checkCode(t, p)
 
 	p.click(card + " button[type=submit]")
 	p.wait("the streamed answer", `document.querySelector("`+card+` [data-f=meta]").textContent.includes("completion tokens")`, 15*time.Second)
@@ -601,6 +694,9 @@ func walk(t *testing.T, vp viewport) {
 	if got := p.text("#taken .note"); got != "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." {
 		t.Errorf("taken note %q", got)
 	}
+	if typ := run(p, "owner key field type", chromedp.AttributeValue(chromedp.CSS("#owner-key"), "type")); typ.Value != "password" {
+		t.Errorf("owner key field type %q", typ.Value)
+	}
 	p.snap("name-taken", "#enroll-command")
 	p.typeInto("#owner-key", ownerKey)
 	p.click("#owner-button")
@@ -644,6 +740,7 @@ func walk(t *testing.T, vp viewport) {
 
 	p.snap("page-full", "body")
 	checkNames(t, p)
+	checkCode(t, p)
 
 	if !strings.Contains(out.String(), "stopped: "+box+" is offline") {
 		t.Errorf("agent output lacks the stop line:\n%s", out.String())
@@ -706,6 +803,27 @@ func checkPage(t *testing.T, p *tab) {
 		}
 	}
 	checkNames(t, p)
+}
+
+// checkCode checks what the room reads: at 1920 wide the command, keys, addresses and examples
+// are at least 20 px; at every size no code block, table or the page itself is cut off sideways.
+func checkCode(t *testing.T, p *tab) {
+	t.Helper()
+	if p.vp.width >= 1920 {
+		small := run(p, "code sizes", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code")]
+			.map(el => [el.id || el.className, parseFloat(getComputedStyle(el).fontSize)])
+			.filter(([, size]) => size < 20).map(([id, size]) => id + " " + size + "px")`))
+		if len(small) > 0 {
+			t.Errorf("code under 20 px at %d wide: %q", p.vp.width, small)
+		}
+	}
+	cut := run(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .table-wrap, .answer")]
+		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1)
+		.map(el => (el.id || el.className) + " " + el.scrollWidth + ">" + el.clientWidth)
+		.concat(document.documentElement.scrollWidth > window.innerWidth ? ["page " + document.documentElement.scrollWidth] : [])`))
+	if len(cut) > 0 {
+		t.Errorf("cut off sideways at %s: %q", p.vp.name, cut)
+	}
 }
 
 // checkNames checks that every control on the page has an accessible name: a label, an

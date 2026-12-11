@@ -164,6 +164,10 @@
     }
   });
 
+  // secrets holds values shown masked, by the id of the element that shows them. Copy reads
+  // the value from here, so copying never reveals it on the screen.
+  const secrets = new Map();
+
   // Copy buttons copy the text of the element their data-copy names.
   document.addEventListener("click", (ev) => {
     const btn = ev.target instanceof Element ? ev.target.closest("button.copy") : null;
@@ -174,7 +178,7 @@
     if (!src) {
       return;
     }
-    const text = src.textContent;
+    const text = secrets.has(src.id) ? secrets.get(src.id) : src.textContent;
     const done = (ok) => {
       btn.textContent = ok ? "Copied" : "Selected";
       announce(ok ? "Copied." : "Selected. Copy it with your keyboard.");
@@ -183,6 +187,9 @@
       }, 2000);
     };
     const select = () => {
+      if (secrets.has(src.id)) {
+        revealSecret(src.id, true); // there is no other way to copy it here
+      }
       const range = document.createRange();
       range.selectNodeContents(src);
       const sel = window.getSelection();
@@ -197,6 +204,31 @@
     }
   });
 
+  // A masked secret shows its prefix and a dot for each character after it.
+  function masked(value) {
+    const cut = value.indexOf("_") + 1;
+    return value.slice(0, cut) + "\u2022".repeat(value.length - cut);
+  }
+
+  function setSecret(id, value) {
+    secrets.set(id, value);
+    revealSecret(id, false);
+  }
+
+  function revealSecret(id, on) {
+    const value = secrets.get(id) || "";
+    $(id).textContent = on ? value : masked(value);
+    const btn = document.querySelector('[aria-controls="' + id + '"]');
+    if (btn) {
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.textContent = on ? "Hide" : "Show";
+    }
+  }
+
+  $("owner-key-show").addEventListener("click", () => {
+    revealSecret("owner-key-value", $("owner-key-show").getAttribute("aria-pressed") !== "true");
+  });
+
   const siteHost = location.host.replace(/^www\./, "");
   $("site-host").textContent = siteHost;
 
@@ -208,7 +240,7 @@
   const boxInput = $("box");
   boxInput.addEventListener("input", () => {
     const v = boxInput.value.trim().toLowerCase();
-    $("box-preview").textContent = v || "yourbox";
+    $("boxname-preview").textContent = v || "yourbox";
     boxInput.removeAttribute("aria-invalid");
   });
   $("invite").addEventListener("input", () => $("invite").removeAttribute("aria-invalid"));
@@ -226,6 +258,8 @@
       $(id).textContent = "";
     }
     $("machine-facts").replaceChildren();
+    secrets.delete("owner-key-value");
+    revealSecret("owner-key-value", false);
     $("confirm-code").value = "";
     $("owner-key").value = "";
     $("confirm-button").disabled = false;
@@ -425,17 +459,21 @@
       input.focus();
       return;
     }
-    if (!en.code) {
+    const code = en.code;
+    if (!code) {
       return;
     }
     const btn = $("confirm-button");
     btn.disabled = true;
     say(msg, "Checking the code.");
     const r = await call("POST", "/api/enroll/confirm", {
-      body: { code: en.code, confirm_code: typed },
+      body: { code: code, confirm_code: typed },
       headers: { "X-Browser-Secret": en.secret },
     });
     btn.disabled = false;
+    if (code !== en.code) {
+      return; // the producer started again meanwhile; this answer is for the old code
+    }
     if (r.ok && r.data) {
       live(r.data);
       return;
@@ -460,7 +498,7 @@
     $("live-address").textContent = d.address || "";
     $("live-api").textContent = d.address ? d.address + "/v1" : "";
     if (d.owner_key) {
-      $("owner-key-value").textContent = d.owner_key;
+      setSecret("owner-key-value", d.owner_key);
       show("owner-key-once", true);
       show("owner-key-kept", false);
     } else {
@@ -562,7 +600,11 @@
       "curl " + base + "/chat/completions \\\n" +
       '  -H "Authorization: Bearer ' + consumerKey + '" \\\n' +
       '  -H "Content-Type: application/json" \\\n' +
-      "  -d '{\"model\": \"" + model + "\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}], \"stream\": true}'");
+      "  -d '{\n" +
+      '    "model": "' + model + '",\n' +
+      '    "messages": [{"role": "user", "content": "Hello"}],\n' +
+      '    "stream": true\n' +
+      "  }'");
     setText($("example-python"),
       "from openai import OpenAI\n\n" +
       "client = OpenAI(\n" +
@@ -604,11 +646,16 @@
     }
   }
 
+  // scrollToCard follows #<box> (the address the agent prints) to that box's card. A page
+  // section with the same id wins, so a box name cannot take over the page's own links.
   function scrollToCard() {
     let name = "";
     try {
       name = decodeURIComponent(location.hash.slice(1));
     } catch (e) {
+      return;
+    }
+    if (document.getElementById(name)) {
       return;
     }
     const entry = BOX_RE.test(name) ? cardEls.get(name) : null;
@@ -623,8 +670,11 @@
     for (const node of el.querySelectorAll("[data-f]")) {
       f[node.dataset.f] = node;
     }
-    el.id = name;
-    const id = (part) => "card-" + name + "-" + part;
+    // Card ids are "box-<name>", and ids inside a card "box-<name>_<part>". No page id starts with
+    // "box-" and box names have no "_", so a box name can never take a page element's id or
+    // another card's.
+    el.id = "box-" + name;
+    const id = (part) => "box-" + name + "_" + part;
     f.address.id = id("address");
     f.copy.dataset.copy = f.address.id;
     f.copy.setAttribute("aria-label", "Copy the API address of " + name);
@@ -1003,6 +1053,8 @@
     renderLedger(r.data);
     $("ledger-updated").textContent = "Updated " + clock(new Date()) + ".";
   }
+
+  window.addEventListener("hashchange", scrollToCard);
 
   cardsPoller.start();
   ledgerPoller.start();

@@ -106,6 +106,24 @@ func TestPageKeepsToCSP(t *testing.T) {
 	}
 }
 
+// TestCardIDsReserved: cards take the ids "box-<name>", so no page element may have an id that
+// starts with "box-", or a producer could name a box after it and take it over. The owner key
+// field is a password field, so a projector never shows a typed owner key.
+func TestCardIDsReserved(t *testing.T) {
+	html, js := read(t, "index.html"), read(t, "app.js")
+	for _, m := range regexp.MustCompile(`\sid="([^"]*)"`).FindAllStringSubmatch(html, -1) {
+		if strings.HasPrefix(m[1], "box-") {
+			t.Errorf("page id %q starts with box-, which cards use", m[1])
+		}
+	}
+	if !strings.Contains(js, `el.id = "box-" + name;`) {
+		t.Error("cards do not take the box- prefix")
+	}
+	if !regexp.MustCompile(`<input id="owner-key" type="password"`).MatchString(html) {
+		t.Error("the owner key field is not a password field")
+	}
+}
+
 // TestPageCopy: the brief's sections and wording, the exact notice and operator line, and the house
 // rules on every file: no em dash and none of the filler words.
 func TestPageCopy(t *testing.T) {
@@ -124,6 +142,7 @@ func TestPageCopy(t *testing.T) {
 		"This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key.",
 		"Type the confirmation code your terminal shows",
 		"Save it now: it lets your own calls go first and proves you own this box",
+		"Try it on each card uses this key until you close the page.",
 		`lang="en-CA"`,
 	} {
 		if !strings.Contains(text, want) {

@@ -70,8 +70,8 @@
           </div>
           <div class="field">
             <label for="box">Box name</label>
-            <input id="box" name="box" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="3" maxlength="32" aria-describedby="box-hint">
-            <p class="hint" id="box-hint">Your box's address: <span class="addr"><span id="box-preview">yourbox</span>.<span id="site-host">communitytokens.org</span></span>. Use 3 to 32 lowercase letters, digits and hyphens.</p>
+            <input id="box" name="box" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="3" maxlength="32" aria-describedby="boxname-hint">
+            <p class="hint" id="boxname-hint">Your box's address: <span class="addr"><span id="boxname-preview">yourbox</span>.<span id="site-host">communitytokens.org</span></span>. Use 3 to 32 lowercase letters, digits and hyphens.</p>
           </div>
           <div class="field">
             <label for="display-name">Display name</label>
@@ -98,7 +98,7 @@
           <form id="owner-form" class="inline-form" novalidate>
             <div class="field">
               <label for="owner-key">Owner key</label>
-              <input id="owner-key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <input id="owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
             </div>
             <button type="submit" class="secondary" id="owner-button">Use the owner key</button>
           </form>
@@ -141,7 +141,10 @@
           <p class="label">Owner key</p>
           <div class="copyable">
             <code id="owner-key-value" class="code"></code>
-            <button type="button" class="copy" data-copy="owner-key-value" aria-label="Copy the owner key">Copy</button>
+            <div class="copy-actions">
+              <button type="button" class="secondary" id="owner-key-show" aria-pressed="false" aria-controls="owner-key-value">Show</button>
+              <button type="button" class="copy" data-copy="owner-key-value" aria-label="Copy the owner key">Copy</button>
+            </div>
           </div>
           <p class="warn">Save it now: it lets your own calls go first and proves you own this box. The page shows it once.</p>
         </div>
@@ -191,16 +194,16 @@
           <code id="key-value" class="code"></code>
           <button type="button" class="copy" data-copy="key-value" aria-label="Copy the key">Copy</button>
         </div>
-        <p class="warn">Save it now: the page shows it once. Try it on each card uses it while this page stays open.</p>
+        <p class="warn">Save it now: the page shows it once. Try it on each card uses this key until you close the page.</p>
         <p id="example-note" class="hint"></p>
         <h4>curl</h4>
         <div class="copyable">
-          <pre class="code" tabindex="0" aria-label="The curl example"><code id="example-curl"></code></pre>
+          <pre class="code"><code id="example-curl"></code></pre>
           <button type="button" class="copy" data-copy="example-curl" aria-label="Copy the curl example">Copy</button>
         </div>
         <h4>Python</h4>
         <div class="copyable">
-          <pre class="code" tabindex="0" aria-label="The Python example"><code id="example-python"></code></pre>
+          <pre class="code"><code id="example-python"></code></pre>
           <button type="button" class="copy" data-copy="example-python" aria-label="Copy the Python example">Copy</button>
         </div>
       </div>

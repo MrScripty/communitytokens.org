@@ -322,6 +322,7 @@ label,
 }
 
 input[type="text"],
+input[type="password"],
 textarea,
 select {
   font: inherit;
@@ -552,8 +553,9 @@ button.copy {
   display: block;
   margin: 0;
   font-family: var(--mono);
-  font-size: 0.85rem;
-  line-height: 1.55;
+  /* 21 px at 1920 wide: the command and keys are read from the back of a room */
+  font-size: 0.95rem;
+  line-height: 1.5;
   background: var(--ink);
   color: var(--paper);
   border-radius: var(--r-sm);
@@ -567,11 +569,11 @@ pre.code code {
   font: inherit;
 }
 
-/* Examples keep their lines and indentation and scroll sideways on a narrow screen. */
-pre.code {
-  white-space: pre;
-  overflow-wrap: normal;
-  overflow-x: auto;
+.copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: start;
 }
 
 @media (max-width: 600px) {
