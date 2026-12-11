@@ -3,13 +3,55 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+// TestPromptInput: enroll asks "Share which model?" on the terminal whenever there is one.
+// install.sh runs enroll with standard input from /dev/null, a character device that is no
+// terminal; reading it gave model 1 without a question.
+func TestPromptInput(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pr.Close() }()
+	defer func() { _ = pw.Close() }()
+	term, tw, err := os.Pipe() // stands in for the terminal
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = term.Close() }()
+	defer func() { _ = tw.Close() }()
+	tty := func() (*os.File, error) { return term, nil }
+	noTTY := func() (*os.File, error) { return nil, errors.New("device not configured") }
+	for _, tc := range []struct {
+		name  string
+		stdin *os.File
+		open  func() (*os.File, error)
+		want  io.Reader
+	}{
+		{"install.sh in a terminal", null, tty, term},
+		{"piped, in a terminal", pr, tty, term},
+		{"/dev/null, no terminal", null, noTTY, nil},
+		{"piped, no terminal", pr, noTTY, nil},
+	} {
+		if got := promptInput(tc.stdin, tc.open); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
 
 // TestParseArgs: flags may come before or after the enrollment code.
 func TestParseArgs(t *testing.T) {
