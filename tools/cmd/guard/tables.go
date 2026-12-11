@@ -191,8 +191,12 @@ var (
 		"GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
 		"GIT_COMMITTER_DATE", "GIT_TRACE", "GIT_CURL_VERBOSE", "GIT_MERGE_AUTOEDIT", "GIT_OPTIONAL_LOCKS",
 		"GIT_ADVICE", "GIT_CEILING_DIRECTORIES", "GIT_CONFIG_NOSYSTEM")
-	ghEnv   = set("GH_REPO", "GH_PAGER", "GH_DEBUG", "GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER", "GH_FORCE_TTY")
-	cmdVars = set("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GH_PAGER", "EDITOR", "VISUAL", "PAGER")
+	ghEnv = set("GH_REPO", "GH_PAGER", "GH_DEBUG", "GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER", "GH_FORCE_TTY")
+	// Final review: MANPAGER (man), BROWSER (gh browse; a colon-separated
+	// list for Python's webbrowser) and LESSOPEN and LESSCLOSE (less, with
+	// a leading | or - and %s for the file) run their values too.
+	cmdVars = set("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "GH_PAGER", "EDITOR", "VISUAL", "PAGER",
+		"MANPAGER", "BROWSER", "LESSOPEN", "LESSCLOSE")
 )
 
 // GH_PAIRS (H2), with cobra aliases. A nil verb set means the group takes

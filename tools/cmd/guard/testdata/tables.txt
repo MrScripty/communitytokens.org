@@ -2,10 +2,12 @@ G3 round 3 guard tables (data for tools/cmd/guard/tables.go). Transcribed 2026-1
 
 == TRIGGERS (C5, C8)
 git gh git-<any name in TIER_F, P, C or H> bash sh zsh dash ksh fish tcsh csh mksh busybox
+Final review: C8 reads an argument, its first word, and for an argument holding = every word of the value after the first = (ssh -o ProxyCommand=..., --runner='env git push').
 
 == NONEXEC (C8: these never run their arguments)
 echo printf grep egrep fgrep rg(except --pre, --pre=) ag cat head tail less more wc ls stat file which type whereis man readlink realpath basename dirname test [ mkdir rmdir rm cp mv ln touch chmod sort uniq cut tr diff cmp comm jq yq tee sed shellcheck shfmt gofmt goimports du df od xxd base64 shasum sha256sum date kill pgrep ps
 mise and brew count as NONEXEC only when their first argument does not run a command: brew bundle|sh|ruby|irb and mise exec|x|run|r|watch|w|shell|en|activate are not NONEXEC (`mise exec -- git ...` runs git, checked).
+Final review: man runs its -P value (and GNU --pager) through sh, so that value is checked as a command line, and one not written out denies under C8.
 
 == RUNNERS (C7: an xargs or parallel target with one of these basenames denies)
 the PREFIXES names, the C3 shells, OTHER_SHELLS, xargs parallel find watch eval sudo doas su ssh caffeinate arch script flock setsid ionice chrt taskset tmux screen docker podman mise brew npx bunx pnpm xcrun sandbox-exec chroot unbuffer hyperfine entr watchexec nix-shell busybox
@@ -84,7 +86,7 @@ GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_PAGER GIT_TERMINAL_PROMPT GIT_AUTHOR_NAME GIT
 gh: allow GH_REPO GH_PAGER(E2) GH_DEBUG GH_PROMPT_DISABLED GH_NO_UPDATE_NOTIFIER GH_FORCE_TTY NO_COLOR; deny GH_CONFIG_DIR GH_HOST GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN
 BASH_ENV, ENV: the C3 script rule.
 Round 4: E1 covers export, declare, typeset, readonly and local however reached (builtin, command, quoted or escaped names); a guarded name declared with no value (export NAME after printf -v, read or ${NAME:=}) or with += is checked as a value not written out; declare -n naming a guarded or unknown variable denies.
-CMD_VARS (E2): GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_PAGER GH_PAGER EDITOR VISUAL PAGER
+CMD_VARS (E2): GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_PAGER GH_PAGER EDITOR VISUAL PAGER, and from the final review MANPAGER BROWSER (each colon-separated entry too) LESSOPEN LESSCLOSE (leading | or - dropped, %s filled in)
 
 == GH_PAIRS (H2, cobra aliases included)
 pr: view list ls status checks diff create new edit comment ready checkout co

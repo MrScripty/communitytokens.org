@@ -552,9 +552,11 @@ func (c *checker) checkEnv(name, val string, static bool) {
 			c.denyf("E2", "", "%s is set to a command that is not written out", name)
 			return
 		}
-		c.checkCommandText(val + " .git/COMMIT_EDITMSG")
-		if c.err != nil {
-			return
+		for _, text := range commandTexts(name, val) {
+			c.checkCommandText(text)
+			if c.err != nil {
+				return
+			}
 		}
 	}
 	switch {
@@ -581,6 +583,31 @@ func (c *checker) checkEnv(name, val string, static bool) {
 			c.denyf("E1", "", "%s %s", name, bad)
 		}
 	default:
+	}
+}
+
+// commandTexts returns the command lines a command-valued variable runs:
+// the value with a file name appended, as an editor or pager gets it; for
+// LESSOPEN and LESSCLOSE the value without its leading | or - and with %s
+// filled in; for BROWSER the whole value, as gh reads it, and each entry of
+// a colon-separated list that parses, as Python's webbrowser reads it.
+func commandTexts(name, val string) []string {
+	switch name {
+	case "LESSOPEN", "LESSCLOSE":
+		return []string{strings.ReplaceAll(strings.TrimLeft(val, "|-"), "%s", "x")}
+	case "BROWSER":
+		out := []string{strings.ReplaceAll(val, "%s", "x") + " x"}
+		if entries := strings.Split(val, ":"); len(entries) > 1 {
+			for _, entry := range entries {
+				text := strings.ReplaceAll(entry, "%s", "x") + " x"
+				if _, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), ""); err == nil {
+					out = append(out, text)
+				}
+			}
+		}
+		return out
+	default:
+		return []string{val + " .git/COMMIT_EDITMSG"}
 	}
 }
 
@@ -704,6 +731,9 @@ func (c *checker) nonExec(base string, args []field) bool {
 			}
 		}
 		return true
+	case "man":
+		c.manPager(args)
+		return true
 	case "mise", "brew":
 		if len(args) == 0 {
 			return true
@@ -718,6 +748,56 @@ func (c *checker) nonExec(base string, args []field) bool {
 		return !brewRunners[first.val]
 	default:
 		return nonexec[base] || quietBuiltins[base]
+	}
+}
+
+// manPager is C8 for man, which runs its -P (or GNU --pager) value through
+// sh: the value is checked as a command line, and one that is not written
+// out denies. The other value options (-M, -S, -m, -p) are skipped.
+func (c *checker) manPager(args []field) {
+	check := func(v field) {
+		if v.dyn {
+			c.deny("C8", "man -P with a pager written out, or MANPAGER written out", "man -P runs its value as a command, and the value is not written out")
+			return
+		}
+		c.checkCommandText(v.val + " x")
+	}
+	for i := 0; i < len(args) && c.err == nil; i++ {
+		a := args[i]
+		switch {
+		case a.dyn:
+			if strings.HasPrefix(a.prefix, "-") {
+				c.deny("C8", "man -P with a pager written out, or MANPAGER written out", "a man option is not written out, so its pager cannot be checked")
+			}
+		case a.val == "--":
+			return
+		case a.val == "--pager" && i+1 < len(args):
+			check(args[i+1])
+			i++
+		case strings.HasPrefix(a.val, "--pager="):
+			check(field{val: strings.TrimPrefix(a.val, "--pager=")})
+		case strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--"):
+		cluster:
+			for k := 1; k < len(a.val); k++ {
+				switch ch := a.val[k]; {
+				case ch == 'P':
+					if rest := a.val[k+1:]; rest != "" {
+						check(field{val: rest})
+					} else if i+1 < len(args) {
+						check(args[i+1])
+						i++
+					}
+					break cluster
+				case strings.IndexByte("MSmp", ch) >= 0:
+					if a.val[k+1:] == "" {
+						i++
+					}
+					break cluster
+				default:
+				}
+			}
+		default:
+		}
 	}
 }
 
@@ -746,13 +826,11 @@ func triggerCandidates(v string) []string {
 	if f := strings.Fields(v); len(f) > 0 {
 		out = append(out, f[0])
 	}
-	if strings.HasPrefix(v, "-") {
-		if _, val, ok := strings.Cut(v, "="); ok {
-			out = append(out, val)
-			if f := strings.Fields(val); len(f) > 0 {
-				out = append(out, f[0])
-			}
-		}
+	// --opt=VALUE and NAME=VALUE, as in --runner='env git push' or
+	// ssh -o ProxyCommand=...: every word of the value counts.
+	if _, val, ok := strings.Cut(v, "="); ok {
+		out = append(out, val)
+		out = append(out, strings.Fields(val)...)
 	}
 	return out
 }
