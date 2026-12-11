@@ -9,7 +9,7 @@ Proposed
 The gateway hands out five kinds of secret: consumer keys, owner keys, box
 tokens, the browser and redeem secrets of an enrollment, and producer
 invites. Keys travel in curl commands, notebooks and chat, so a leaked one
-should be recognisable on sight and to a secret scanner.
+should be recognizable on sight and to a secret scanner.
 
 The gates critique (`docs/design/2026-12-10-gates-design.json`, item 8(c))
 asked for the prefixes "before the first production deploy. Otherwise every

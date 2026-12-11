@@ -82,6 +82,49 @@ func TestScriptFacts(t *testing.T) {
 	}
 }
 
+// TestDocsHouseRules: the demo's documents, the ADRs and the repository settings keep the house
+// prose rules a test can read: Canadian -ize spellings, and no sentence that opens with No,
+// Nothing or Never (ruling (m)).
+func TestDocsHouseRules(t *testing.T) {
+	names := []string{"repo-settings.md"}
+	for _, pattern := range []string{"demo/*.md", "adr/*.md"} {
+		m, err := filepath.Glob(pattern)
+		if err != nil || len(m) == 0 {
+			t.Fatalf("no files match %s: %v", pattern, err)
+		}
+		names = append(names, m...)
+	}
+	british := regexp.MustCompile(`(?i)\b(serialis|recognis|organis|realis|normalis|summaris|initialis|authoris|minimis|maximis|prioritis|` +
+		`optimis|customis|standardis|categoris|finalis|utilis|specialis|visualis|synchronis|apologis|characteris|emphasis(e|ed|es|ing)\b)\w*`)
+	opener := regexp.MustCompile(`(?m)(^\s*([-*]|\d+\.|\|)?\s*(\*\*)?|[.!?]\*?\*?\s+)(No|Nothing|Never)\b[^.\n]*`)
+	for _, name := range names {
+		s := regexp.MustCompile("(?s)```.*?```").ReplaceAllString(readDoc(t, name), "") // terminal output, quoted as printed
+		for _, m := range british.FindAllString(s, -1) {
+			t.Errorf("%s spells %q", name, m)
+		}
+		for _, m := range opener.FindAllString(s, -1) {
+			t.Errorf("%s: a sentence opens with No, Nothing or Never: %q", name, strings.TrimSpace(m))
+		}
+	}
+}
+
+// TestKeyLimitFriction: the test log's friction 3 gives the cause the code has. The key limit
+// counts every key from an address without a box made in the last hour, disabled or not
+// (store.InsertKeyLimited), so disabling a released owner key frees nothing (ruling (l)).
+func TestKeyLimitFriction(t *testing.T) {
+	s := readDoc(t, "demo/test-log.md")
+	m := regexp.MustCompile(`(?m)^3\. .*$`).FindString(s)
+	if m == "" {
+		t.Fatal("test-log.md has no friction 3")
+	}
+	if !strings.Contains(m, "disabled keys included") {
+		t.Errorf("friction 3 does not say disabled keys count: %s", m)
+	}
+	if regexp.MustCompile(`(?i)fix would have .release-name. disable`).MatchString(m) {
+		t.Errorf("friction 3 offers disabling the key as a fix: %s", m)
+	}
+}
+
 // TestExplainerKeyAndLedger: the handout says where a key link stays and what the ledger counts.
 // The browser records a keyed address (#k=) in its history before the page strips it (ledger
 // ruling 7e keeps the hand-off), and calls the gateway refuses before a box have no ledger row
