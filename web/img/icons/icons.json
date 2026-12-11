@@ -1,0 +1,58 @@
+[
+  {
+    "id": "gpu-chip",
+    "group": "compute",
+    "alt": "Pixel computer chip with pins on every side",
+    "source": "/img/icons/gpu-chip.png",
+    "master": "/img/icons/gpu-chip-24.png",
+    "prompt_sha256": "07b2715cc83d03643f7ecbbd65fa7b4a923eddfb17cff96138844556909c3733"
+  },
+  {
+    "id": "laurel",
+    "group": "contribution",
+    "alt": "Pixel laurel wreath",
+    "source": "/img/icons/laurel.png",
+    "master": "/img/icons/laurel-24.png",
+    "prompt_sha256": "39de65a06cb8d3b570bb28a4bd03c3010f2556c721e1cb41d639e9c5a39a2543"
+  },
+  {
+    "id": "gpu-card",
+    "group": "compute",
+    "alt": "Pixel graphics card with two fans",
+    "source": "/img/icons/gpu-card.png",
+    "master": "/img/icons/gpu-card-24.png",
+    "prompt_sha256": "c3c7e0a3e5ac2694bf431e35bc3fcf44052b61d147f468397449fb85b86485f8"
+  },
+  {
+    "id": "server-stack",
+    "group": "servers",
+    "alt": "Pixel stack of three servers with green lights",
+    "source": "/img/icons/server-stack.png",
+    "master": "/img/icons/server-stack-24.png",
+    "prompt_sha256": "10322c6ab6434dda8a6bd82bf1d89afef36c83a05017f6feea7452b4b220a128"
+  },
+  {
+    "id": "globe",
+    "group": "network",
+    "alt": "Pixel globe crossed by lines of latitude and longitude",
+    "source": "/img/icons/globe.png",
+    "master": "/img/icons/globe-24.png",
+    "prompt_sha256": "a1ac9943012a38a5ea49c0d4e1a905784c9bca3e25cd012229807c406738d53c"
+  },
+  {
+    "id": "tools",
+    "group": "tools",
+    "alt": "Pixel wrench and screwdriver crossed",
+    "source": "/img/icons/tools.png",
+    "master": "/img/icons/tools-24.png",
+    "prompt_sha256": "cb5be2cbf04ef26637e78a6175b8338339579487ac2c8f01ba83030f9805e815"
+  },
+  {
+    "id": "eow-logo",
+    "group": "marks",
+    "alt": "Economy of Wisdom Foundation logo",
+    "source": "/img/economyofwisdom-logo.png",
+    "master": "/img/icons/eow-logo-24.png",
+    "prompt_sha256": ""
+  }
+]

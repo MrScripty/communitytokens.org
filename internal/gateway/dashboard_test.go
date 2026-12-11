@@ -580,9 +580,9 @@ func evFields(ev map[string]any) []string {
 	return out
 }
 
-// TestActivity: events from connections, usage rows and keys, in the order they happened, with
-// monotonic ids an after cursor pages through; test and disabled boxes hidden; counts and timings
-// only, never text, key ids or labels, addresses, hostnames or engine URLs.
+// TestActivity: events from connections, usage rows, keys and badge awards, in the order they
+// happened, with monotonic ids an after cursor pages through; test and disabled boxes hidden;
+// counts and timings only, never text, key ids or labels, addresses, hostnames or engine URLs.
 func TestActivity(t *testing.T) {
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
@@ -604,6 +604,8 @@ func TestActivity(t *testing.T) {
 	if r := recv(t, res); r.status != 200 { // call, relayed: the fake engine sent no usage report
 		t.Fatalf("relayed call: %d %s", r.status, r.body)
 	}
+	// The consumer's call earns Compute Provider, written just after the call's row.
+	waitFor(t, "Compute Provider", func() bool { return slices.Contains(e.held("sevslaptop"), "compute-provider") })
 	fc.Advance(time.Second)
 	now := fc.Now()
 	e.usage("u-fast", "sevslaptop", now.Add(-3*time.Second), 3000, 200, intp(12), intp(100), intp(1000)) // 100 tokens in 2 s
@@ -621,11 +623,16 @@ func TestActivity(t *testing.T) {
 
 	all, body := e.activity("")
 	// The key issued after the box came online is in the journal (keys_today counts it) and in no
-	// response.
-	want := []string{"box_online sevslaptop", "call sevslaptop", "call sevslaptop", "call sevslaptop",
-		"call sevslaptop", "box_offline sevslaptop"}
+	// response. The box earned Genesis Member and GPU Contributor at Confirm.
+	want := []string{"badge_awarded sevslaptop", "badge_awarded sevslaptop", "box_online sevslaptop", "call sevslaptop",
+		"badge_awarded sevslaptop", "call sevslaptop", "call sevslaptop", "call sevslaptop", "box_offline sevslaptop"}
 	if got := evKinds(all.Events); !slices.Equal(got, want) {
 		t.Fatalf("events %q, want %q", got, want)
+	}
+	for i, id := range map[int]string{0: "genesis-member", 1: "gpu-contributor", 4: "compute-provider"} {
+		if b := all.Events[i]["badge"]; b != id {
+			t.Errorf("event %d awards %v, want %s", i, b, id)
+		}
 	}
 	var lastTS time.Time
 	for i, ev := range all.Events {
@@ -636,23 +643,26 @@ func TestActivity(t *testing.T) {
 		}
 		lastTS = ts
 	}
-	if all.NextAfter != evID(all.Events[5]) {
-		t.Fatalf("next_after %d, want the last id %d", all.NextAfter, evID(all.Events[5]))
+	if all.NextAfter != evID(all.Events[8]) {
+		t.Fatalf("next_after %d, want the last id %d", all.NextAfter, evID(all.Events[8]))
 	}
-	if evID(all.Events[1]) != evID(all.Events[0])+4 { // test-e2e and bad-box online, then the key
-		t.Fatalf("ids %d then %d: want three hidden events between them", evID(all.Events[0]), evID(all.Events[1]))
+	// Between the box coming online and its call: test-e2e and bad-box each earn Genesis Member and
+	// GPU Contributor at Confirm and come online, then the key.
+	if evID(all.Events[3]) != evID(all.Events[2])+8 {
+		t.Fatalf("ids %d then %d: want seven hidden events between them", evID(all.Events[2]), evID(all.Events[3]))
 	}
 	boxFields := []string{"box", "id", "kind", "location", "ts"}
 	callFields := []string{"box", "completion_tokens", "id", "kind", "location", "model", "prompt_tokens", "status", "tokens_per_second", "ts"}
-	for i, f := range [][]string{boxFields, callFields, callFields, callFields, callFields, boxFields} {
+	badgeFields := []string{"badge", "box", "id", "kind", "label", "ts"}
+	for i, f := range [][]string{badgeFields, badgeFields, boxFields, callFields, badgeFields, callFields, callFields, callFields, boxFields} {
 		if got := evFields(all.Events[i]); !slices.Equal(got, f) {
 			t.Errorf("event %d (%s) fields %q, want %q", i, all.Events[i]["kind"], got, f)
 		}
 	}
-	if ev := all.Events[0]; ev["location"] != "Vancouver" || ev["ts"] != demoNow.Format(time.RFC3339Nano) {
+	if ev := all.Events[2]; ev["location"] != "Vancouver" || ev["ts"] != demoNow.Format(time.RFC3339Nano) {
 		t.Errorf("online %v", ev)
 	}
-	relayed, fast, flat, busy := all.Events[1], all.Events[2], all.Events[3], all.Events[4]
+	relayed, fast, flat, busy := all.Events[3], all.Events[5], all.Events[6], all.Events[7]
 	if relayed["model"] != "qwen4:35b-a3b" || relayed["status"] != 200.0 || relayed["prompt_tokens"] != nil ||
 		relayed["completion_tokens"] != nil || relayed["tokens_per_second"] != nil || relayed["location"] != "Vancouver" {
 		t.Errorf("relayed call %v", relayed)
@@ -666,9 +676,11 @@ func TestActivity(t *testing.T) {
 	if busy["status"] != 429.0 || busy["completion_tokens"] != nil || busy["tokens_per_second"] != nil {
 		t.Errorf("box busy %v", busy)
 	}
+	// A badge event's label is the manifest's, so "label" alone is no leak: a key's label is checked
+	// by its value, and every event's fields are pinned above.
 	for _, leak := range []string{k.Key, k.KeyID, k.Label, "my phone", "203.0.113.77", "127.0.0.1", "sevs-mbp", "ci-runner",
 		"bad-host", "test-e2e", "bad-box", "secret prompt text", "secret answer text", sev.token, sev.ownerKey, "hostname",
-		"key_id", "label", "ip"} {
+		"key_id", `"key_label"`, "ip"} {
 		if bytes.Contains(body, []byte(leak)) {
 			t.Errorf("activity carries %q: %s", leak, body)
 		}
@@ -685,12 +697,12 @@ func TestActivity(t *testing.T) {
 	q := func(after int64, limit int) string {
 		return "?after=" + strconv.FormatInt(after, 10) + "&limit=" + strconv.Itoa(limit)
 	}
-	a, _ := e.activity(q(id(0), 2)) // the key's id lies between id(0) and id(1)
-	if !slices.Equal(ids(a), []int64{id(1), id(2)}) || a.NextAfter != id(2) {
-		t.Fatalf("after %d limit 2: %v next %d", id(0), ids(a), a.NextAfter)
+	a, _ := e.activity(q(id(2), 2)) // the key's id lies between id(2) and id(3)
+	if !slices.Equal(ids(a), []int64{id(3), id(4)}) || a.NextAfter != id(4) {
+		t.Fatalf("after %d limit 2: %v next %d", id(2), ids(a), a.NextAfter)
 	}
 	a, _ = e.activity(q(a.NextAfter, 50))
-	if !slices.Equal(ids(a), []int64{id(3), id(4), id(5)}) || a.NextAfter != id(5) {
+	if !slices.Equal(ids(a), []int64{id(5), id(6), id(7), id(8)}) || a.NextAfter != id(8) {
 		t.Fatalf("the rest: %v next %d", ids(a), a.NextAfter)
 	}
 	a, _ = e.activity("?after=0&limit=2")
@@ -698,16 +710,16 @@ func TestActivity(t *testing.T) {
 		t.Fatalf("after 0 starts at the oldest: %v", ids(a))
 	}
 	a, _ = e.activity("?limit=3")
-	if !slices.Equal(ids(a), []int64{id(3), id(4), id(5)}) || a.NextAfter != id(5) {
+	if !slices.Equal(ids(a), []int64{id(6), id(7), id(8)}) || a.NextAfter != id(8) {
 		t.Fatalf("no cursor: the newest 3, oldest first: %v next %d", ids(a), a.NextAfter)
 	}
 	// Hidden events at the tail, a key's among them: none shown, and the cursor moves past them.
 	e.usage("u-test2", "test-e2e", fc.Now(), 10, 200, nil, nil, nil)
 	e.usage("u-bad2", "bad-box", fc.Now(), 10, 200, nil, nil, nil)
 	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200)
-	a, _ = e.activity(q(id(5), 50))
-	if len(a.Events) != 0 || a.NextAfter != id(5)+3 {
-		t.Fatalf("after hidden events: %v next %d, want none and %d", ids(a), a.NextAfter, id(5)+3)
+	a, _ = e.activity(q(id(8), 50))
+	if len(a.Events) != 0 || a.NextAfter != id(8)+3 {
+		t.Fatalf("after hidden events: %v next %d, want none and %d", ids(a), a.NextAfter, id(8)+3)
 	}
 	hiddenTail := a.NextAfter
 	e.usage("u-new", "sevslaptop", fc.Now(), 10, 200, nil, intp(3), nil)
@@ -737,17 +749,18 @@ func TestActivity(t *testing.T) {
 
 // TestActivityPrivacy: a projected console must not tie a key to a person or publish a box's
 // schedule. No response carries a key event, at any cursor, live or after the fact; the cursor
-// moves past one as past a hidden box's, and keys_today still counts it. box_online and
-// box_offline events older than 24 hours are not served either. Calls stay however old they are.
+// moves past one as past a hidden box's, and keys_today still counts it. box_online, box_offline
+// and badge_awarded events older than 24 hours are not served either. Calls stay however old they
+// are.
 func TestActivityPrivacy(t *testing.T) {
 	fc := clockAt(demoNow) // 03:30:20 UTC
 	e := newGatewayEnv(t, fc, quietHub)
 	card := cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b")
-	en := e.enroll("sevslaptop", card, "")
+	en := e.enroll("sevslaptop", card, "")                      // Genesis Member and GPU Contributor at 03:30:20
 	agent := e.connectCard("sevslaptop", en.token, true, &card) // box_online at 03:30:20
 	waitFor(t, "box_online in the journal", func() bool {
 		a, _ := e.activity("")
-		return len(a.Events) == 1
+		return len(a.Events) == 3
 	})
 	a, _ := e.activity("")
 	online := a.NextAfter
@@ -770,53 +783,62 @@ func TestActivityPrivacy(t *testing.T) {
 	e.usage("u1", "sevslaptop", fc.Now().Add(-time.Second), 1000, 200, intp(3), intp(4), nil) // call at 03:30:38.345
 	fc.Advance(time.Minute)
 	_ = agent.ws.CloseNow() // box_offline at 03:31:38.345
-	waitFor(t, "box_offline in the journal", func() bool {
+	// The disconnect has the gateway check the box's badges: the call counts, so Compute Provider's
+	// event, at the call's time, follows the offline event in the journal.
+	waitFor(t, "box_offline and Compute Provider in the journal", func() bool {
 		a, _ := e.activity("")
-		return len(a.Events) == 3
+		return len(a.Events) == 6
 	})
 	for _, q := range []string{"", "?after=0", "?after=0&limit=1", "?after=0&limit=2", "?limit=1", "?limit=200",
 		"?after=" + strconv.FormatInt(online, 10)} {
 		e.activity(q) // each response is checked for key events
 	}
 	a, _ = e.activity("")
-	if got := evKinds(a.Events); !slices.Equal(got, []string{"box_online sevslaptop", "call sevslaptop", "box_offline sevslaptop"}) {
+	if got := evKinds(a.Events); !slices.Equal(got, []string{"badge_awarded sevslaptop", "badge_awarded sevslaptop", "box_online sevslaptop",
+		"call sevslaptop", "box_offline sevslaptop", "badge_awarded sevslaptop"}) {
 		t.Fatalf("events %q", got)
 	}
-	want := []string{"2026-12-17T03:30:20Z", "2026-12-17T03:30:38.345Z", "2026-12-17T03:31:38.345Z"}
+	want := []string{"2026-12-17T03:30:20Z", "2026-12-17T03:30:20Z", "2026-12-17T03:30:20Z", "2026-12-17T03:30:38.345Z",
+		"2026-12-17T03:31:38.345Z", "2026-12-17T03:30:38.345Z"}
 	for i, ev := range a.Events {
 		if ev["ts"] != want[i] {
 			t.Errorf("%s at %v, want %s", ev["kind"], ev["ts"], want[i])
 		}
 	}
-	ids := map[string]int64{}
-	for _, ev := range a.Events {
-		kind, _ := ev["kind"].(string)
-		ids[kind] = evID(ev)
+	if a.Events[5]["badge"] != "compute-provider" {
+		t.Errorf("the last event %v, want Compute Provider", a.Events[5])
 	}
-	if a, _ = e.activity("?after=0&limit=2"); len(a.Events) != 2 || a.NextAfter != ids["call"] {
-		t.Fatalf("after 0, limit 2: %q next %d, want online and the call, and the cursor on the call", evKinds(a.Events), a.NextAfter)
+	ids := map[string]int64{"gpu": evID(a.Events[1]), "call": evID(a.Events[3]), "box_offline": evID(a.Events[4])}
+	end := evID(a.Events[5]) // the journal's end: the Compute Provider event
+	if a.NextAfter != end || end != ids["box_offline"]+1 {
+		t.Fatalf("next_after %d, want %d, the badge event after the offline one", a.NextAfter, end)
+	}
+	if a, _ = e.activity("?after=0&limit=2"); len(a.Events) != 2 || a.NextAfter != ids["gpu"] {
+		t.Fatalf("after 0, limit 2: %q next %d, want the two badges at Confirm, and the cursor on the second", evKinds(a.Events), a.NextAfter)
 	}
 
-	// A day after it came online: the online event is past 24 hours, the offline one is not.
+	// A day after it came online: the online event and the badges from Confirm are past 24 hours;
+	// the offline one is not, and Compute Provider is exactly 24 hours old.
 	fc.Advance(24*time.Hour - time.Minute)
 	a, _ = e.activity("")
-	if got := evKinds(a.Events); !slices.Equal(got, []string{"call sevslaptop", "box_offline sevslaptop"}) {
+	if got := evKinds(a.Events); !slices.Equal(got, []string{"call sevslaptop", "box_offline sevslaptop", "badge_awarded sevslaptop"}) {
 		t.Fatalf("after 24 hours: %q", got)
 	}
 	if a, _ = e.activity("?after=0&limit=1"); len(a.Events) != 1 || a.Events[0]["kind"] != "call" || a.NextAfter != ids["call"] {
 		t.Fatalf("after 0, limit 1: %q next %d, want the call and the cursor on it", evKinds(a.Events), a.NextAfter)
 	}
-	// Exactly 24 hours after it, the offline event is still served; a millisecond later it is not.
+	// Exactly 24 hours after it, the offline event is still served, and Compute Provider, a minute
+	// older, is not; a millisecond later the offline event goes too.
 	fc.Advance(time.Minute)
-	if a, _ = e.activity(""); len(a.Events) != 2 {
+	if a, _ = e.activity(""); !slices.Equal(evKinds(a.Events), []string{"call sevslaptop", "box_offline sevslaptop"}) {
 		t.Fatalf("at 24 hours: %q", evKinds(a.Events))
 	}
 	fc.Advance(time.Millisecond)
 	a, _ = e.activity("")
-	if got := evKinds(a.Events); !slices.Equal(got, []string{"call sevslaptop"}) || a.NextAfter != ids["box_offline"] {
+	if got := evKinds(a.Events); !slices.Equal(got, []string{"call sevslaptop"}) || a.NextAfter != end {
 		t.Fatalf("after 24 hours and more: %q next %d, want the call and the cursor past the offline event", got, a.NextAfter)
 	}
-	if a, _ = e.activity("?after=" + strconv.FormatInt(ids["call"], 10)); len(a.Events) != 0 || a.NextAfter != ids["box_offline"] {
+	if a, _ = e.activity("?after=" + strconv.FormatInt(ids["call"], 10)); len(a.Events) != 0 || a.NextAfter != end {
 		t.Fatalf("after the call: %q next %d", evKinds(a.Events), a.NextAfter)
 	}
 	if a, _ = e.activity("?limit=1"); len(a.Events) != 1 || a.Events[0]["kind"] != "call" {

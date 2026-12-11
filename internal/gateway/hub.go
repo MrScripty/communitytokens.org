@@ -66,12 +66,16 @@ type Hub struct {
 	st     *store.Store
 	now    func() time.Time
 	nextID atomic.Uint64
+	// checkBadges checks a box's rule badges after something they count has changed for it; NewGateway
+	// sets it to Gateway.checkBadges before the gateway serves. Nil checks nothing.
+	checkBadges func(ctx context.Context, box string)
 
 	mu     sync.Mutex
 	boxes  map[string]*boxState
 	conns  map[*agentConn]struct{} // every accepted agent connection, before and after hello
 	closed bool
-	wg     sync.WaitGroup // ServeAgent handlers and heartbeats
+	quit   chan struct{}  // closed by Close, which ends the badge sweep
+	wg     sync.WaitGroup // ServeAgent handlers, heartbeats and the badge sweep
 }
 
 type boxState struct {
@@ -97,7 +101,7 @@ func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 	h := &Hub{Slots: 2, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
 		OfflineAfter: 45 * time.Second, FirstByte: 120 * time.Second, Total: 10 * time.Minute,
 		SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{},
-		conns: map[*agentConn]struct{}{}}
+		conns: map[*agentConn]struct{}{}, quit: make(chan struct{})}
 	// No agent is connected to a hub that is starting, so rows a previous run left open end now.
 	if err := st.CloseOpenConnections(ctx, now()); err != nil {
 		log.Printf("hub: closing stale connection rows: %v", err)
@@ -105,11 +109,15 @@ func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 	return h
 }
 
-// Close closes every agent connection and waits until each ServeAgent and heartbeat has
-// returned, so their last ledger and connection writes are done. Requests still relaying end
-// with "box went offline"; agents that connect afterwards get 503. It is the gateway's shutdown hook.
+// Close closes every agent connection, stops the badge sweep and waits until each ServeAgent,
+// heartbeat and sweep under way has returned, so their last ledger, connection and award writes are
+// done. Requests still relaying end with "box went offline"; agents that connect afterwards get
+// 503. It is the gateway's shutdown hook, and safe to call more than once.
 func (h *Hub) Close() {
 	h.mu.Lock()
+	if !h.closed {
+		close(h.quit)
+	}
 	h.closed = true
 	conns := make([]*agentConn, 0, len(h.conns))
 	for ac := range h.conns {
@@ -220,7 +228,54 @@ func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bo
 	}
 	if err != nil {
 		log.Printf("box %s: saving card: %v", box, err)
+		return
 	}
+	h.checkBox(ctx, box) // the card may report a GPU
+}
+
+// checkBox has the gateway check box's rule badges.
+func (h *Hub) checkBox(ctx context.Context, box string) {
+	if h.checkBadges != nil {
+		h.checkBadges(ctx, box)
+	}
+}
+
+// sweepBadges checks every box's rule badges once.
+func (h *Hub) sweepBadges(ctx context.Context) {
+	boxes, err := h.st.ListBoxes(ctx)
+	if err != nil {
+		log.Printf("badge sweep: %v", err)
+		return
+	}
+	for _, b := range boxes {
+		h.checkBox(ctx, b.Name)
+	}
+}
+
+// StartBadgeSweep checks every box's rule badges now, in the background, and again every 10
+// minutes on the hub's clock until Close. On a database with history the first sweep awards what
+// the records show was earned, at the times they show. ctx gives its values and none of its
+// cancellation: Close ends the sweep.
+func (h *Hub) StartBadgeSweep(ctx context.Context) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.wg.Add(1)
+	h.mu.Unlock()
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		defer h.wg.Done()
+		for {
+			h.sweepBadges(ctx)
+			select {
+			case <-h.quit:
+				return
+			case <-h.After(badgeSweepEvery):
+			}
+		}
+	}()
 }
 
 // send writes one frame with its own deadline, so a consumer going away never interrupts a write
@@ -400,6 +455,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		log.Printf("box %s: recording disconnect: %v", box.Name, err)
 	}
 	log.Printf("box %s: connection closed", box.Name)
+	h.checkBox(ctx, box.Name) // the time online may have passed a threshold
 }
 
 // read routes the agent's frames until the connection ends. It is the connection's only reader.

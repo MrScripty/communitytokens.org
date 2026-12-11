@@ -284,7 +284,8 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 }
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
-// come from the engine's usage report and stay NULL without one.
+// come from the engine's usage report and stay NULL without one. A served call outside the tests
+// then has the gateway check the box's rule badges.
 func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter) {
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
 		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-")}
@@ -297,6 +298,10 @@ func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time
 	}
 	if err := p.st.InsertUsage(ctx, u); err != nil {
 		log.Printf("box %s: ledger: %v", box, err) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
+		return
+	}
+	if u.Status >= 200 && u.Status <= 299 && !u.Test {
+		p.hub.checkBox(ctx, box)
 	}
 }
 

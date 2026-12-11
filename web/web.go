@@ -1,7 +1,9 @@
-// Package web is the communitytokens.org landing page, dashboard and donation page, embedded in the gateway:
-// index.html, dashboard.html, donate.html, their scripts and stylesheet, the pixel art, and the self-hosted
-// fonts with their licences. window-buttons.js, which wires every window's title-bar buttons, is
-// served here and by the messenger (Chat).
+// Package web is the communitytokens.org landing page, dashboard, badges page and donation page,
+// embedded in the gateway: index.html, dashboard.html, badges.html, donate.html, their scripts and
+// stylesheet, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
+// badges in img/badges that tools/cmd/badges composes, and the self-hosted fonts with their
+// licences. window-buttons.js, which wires every window's title-bar buttons, is served here and by
+// the messenger (Chat).
 package web
 
 import (
@@ -16,8 +18,13 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html donate.html common.js app.js dashboard.js donate.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp
+//go:embed index.html dashboard.html badges.html donate.html common.js app.js dashboard.js badges.js donate.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png
 var files embed.FS
+
+// badgeCache lets a browser keep a badge image for a week. Producers embed the badges on their
+// own sites, so each view need not reach the gateway; the URLs carry no version, so a corrected
+// badge reaches every page within the week.
+const badgeCache = "public, max-age=604800"
 
 var types = map[string]string{
 	".html": "text/html; charset=utf-8",
@@ -28,6 +35,7 @@ var types = map[string]string{
 	".png":  "image/png",
 	".webp": "image/webp",
 	".txt":  "text/plain; charset=utf-8",
+	".json": "application/json",
 }
 
 type file struct {
@@ -43,8 +51,8 @@ func newFile(body []byte, ctype string) file {
 	return file{body: body, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
 }
 
-// Handler serves the landing page at /, the dashboard at /dashboard, the donation page at /donate, and each other embedded file
-// at its own path; every other path is 404.
+// Handler serves the landing page at /, the dashboard at /dashboard, the badges page at /badges,
+// the donation page at /donate, and each other embedded file at its own path; every other path is 404.
 // Each file carries an ETag, so a reload revalidates without downloading again.
 func Handler() http.Handler {
 	byPath := map[string]file{}
@@ -57,14 +65,19 @@ func Handler() http.Handler {
 			return err
 		}
 		f := newFile(body, types[path.Ext(name)])
-		if strings.HasPrefix(name, "fonts/") {
+		switch {
+		case strings.HasPrefix(name, "fonts/"):
 			f.cache = "public, max-age=86400"
+		case strings.HasPrefix(name, "img/badges/"):
+			f.cache = badgeCache
 		}
 		switch name {
 		case "index.html":
 			name = ""
 		case "dashboard.html":
 			name = "dashboard"
+		case "badges.html":
+			name = "badges"
 		case "donate.html":
 			name = "donate"
 		}

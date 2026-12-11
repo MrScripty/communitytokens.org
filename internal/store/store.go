@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)
 CREATE INDEX IF NOT EXISTS keys_ip ON keys(ip, created_at);
 CREATE INDEX IF NOT EXISTS keys_label ON keys(label);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE TABLE IF NOT EXISTS badge_awards (
+  box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
+  PRIMARY KEY (box, badge));
 `
 
 // columns added after the first schema, as (table, column, definition)
@@ -88,9 +92,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	if err := migrateEvents(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, err
+	for _, migrate := range []func(context.Context, *sql.DB) error{migrateEvents, migrateEventKinds, migrateEventIndexes} {
+		if err := migrate(ctx, db); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
 	}
 	// Addresses older than the key limit's window, from before keys forgot them or left by a run
 	// that stopped since its last issue: each start, the serving gateway's included, blanks them.
@@ -501,19 +507,37 @@ machine_json,state,expires_at,box_token_hash,invite,proof,location) VALUES(?,?,?
 	return err
 }
 
-func (s *Store) GetEnrollment(ctx context.Context, code string) (Enrollment, error) {
+const enrollmentCols = `code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
+expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries,location`
+
+func scanEnrollment(row interface{ Scan(...any) error }) (Enrollment, error) {
 	var e Enrollment
 	var exp int64
 	var loc sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
-expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries,location FROM enrollments WHERE code=?`, code).Scan(&e.Code,
-		&e.Box, &e.DisplayName, &e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp, &e.BoxTokenHash,
-		&e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries, &loc)
+	err := row.Scan(&e.Code, &e.Box, &e.DisplayName, &e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp,
+		&e.BoxTokenHash, &e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries, &loc)
 	e.ExpiresAt = time.Unix(exp, 0).UTC()
 	if loc.Valid {
 		e.Location = &loc.String
 	}
 	return e, err
+}
+
+func (s *Store) GetEnrollment(ctx context.Context, code string) (Enrollment, error) {
+	return scanEnrollment(s.db.QueryRowContext(ctx, `SELECT `+enrollmentCols+` FROM enrollments WHERE code=?`, code))
+}
+
+// ConfirmedEnrollments returns the enrollments for the name box that reached Confirm, oldest first,
+// those of a released name's earlier boxes included. Confirm sets a confirmed enrollment's
+// ExpiresAt to the end of its box token window.
+func (s *Store) ConfirmedEnrollments(ctx context.Context, box string) ([]Enrollment, error) {
+	var out []Enrollment
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		e, err := scanEnrollment(rows)
+		out = append(out, e)
+		return err
+	}, `SELECT `+enrollmentCols+` FROM enrollments WHERE box=? AND state='confirmed' ORDER BY expires_at, rowid`, box)
+	return out, err
 }
 
 func nullString(p *string) any {
@@ -773,8 +797,9 @@ func (s *Store) DisableBox(ctx context.Context, name string) error {
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
 // the ledger; its owner key loses owner priority and its connection history goes, with its online
-// and offline events. Every open enrollment for the name expires: waiting, redeemed, and confirmed
-// with its token uncollected. sql.ErrNoRows if unknown.
+// and offline events; its badge awards go, revoked ones included, with their events. Every open
+// enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected.
+// sql.ErrNoRows if unknown.
 func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -793,7 +818,11 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM connections WHERE box=?`, name); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?)`, name, EventBoxOnline, EventBoxOffline); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM badge_awards WHERE box=?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?,?)`, name, EventBoxOnline, EventBoxOffline,
+		EventBadgeAwarded); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE enrollments SET state='expired' WHERE box=? AND (state IN ('waiting','redeemed')
@@ -1009,31 +1038,43 @@ FROM connections GROUP BY box`, now.Unix())
 //
 //   - box_online when a box with no open connection opens one (connections.connected_at)
 //   - box_offline when a box's last open connection closes (connections.disconnected_at)
-//   - call for every usage row, at the time the call finished (usage.ts plus duration_ms); ref is
-//     the usage row's id, and the call's figures are read from that row
+//   - call for every usage row, at the time the call finished: its start plus duration_ms, to the
+//     millisecond (usage.ts keeps the start in whole seconds); ref is the usage row's id, and the
+//     call's figures are read from that row. The badge rules count calls by this time
 //   - key_issued for every consumer key (keys.created_at), with neither its id nor its label; it
 //     is counted (keys issued today) and never served: Activity leaves it out
+//   - badge_awarded for every badge award (badge_awards.awarded_at), and again when an admin
+//     award restores a revoked one; ref is the badge id. Its time is when the badge's rule was
+//     first met, which can be long before the row is written, so its place in id order can come
+//     after events with later times. A revoke deletes it; Activity serves it under the window
+//     box_online and box_offline keep, so the awards a first start finds in old records stay out
 //
 // An agent that reconnects before the gateway has closed its old connection replaces it, and the
 // box stays online throughout, as the hub shows it; so neither event is recorded for that.
 const (
-	EventBoxOnline  = "box_online"
-	EventBoxOffline = "box_offline"
-	EventCall       = "call"
-	EventKeyIssued  = "key_issued"
+	EventBoxOnline    = "box_online"
+	EventBoxOffline   = "box_offline"
+	EventCall         = "call"
+	EventKeyIssued    = "key_issued"
+	EventBadgeAwarded = "badge_awarded"
 )
 
-const eventsSchema = `
-CREATE TABLE events (
+// eventsTable makes the journal; its CHECK lists every kind above.
+const eventsTable = `CREATE TABLE events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('box_online','box_offline','call','key_issued')),
-  box TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '');
-CREATE INDEX events_kind_ts ON events(kind, ts);
-`
+  kind TEXT NOT NULL CHECK (kind IN ('box_online','box_offline','call','key_issued','badge_awarded')),
+  box TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '')`
 
-// migrateEvents creates the journal once and fills it from the rows the database already holds.
-// The transaction takes the write lock first, so a second process opening the database at the same
-// moment waits and then finds the table.
+// eventsIndexes are the journal's indexes: events_kind_ts finds the events of a kind by time, and
+// events_box_kind_ts one box's events of a kind by time, as the badge rules read its calls.
+var eventsIndexes = []string{
+	`CREATE INDEX IF NOT EXISTS events_kind_ts ON events(kind, ts)`,
+	`CREATE INDEX IF NOT EXISTS events_box_kind_ts ON events(box, kind, ts)`,
+}
+
+// migrateEvents creates the journal once and fills it from the rows the database already holds;
+// migrateEventIndexes then makes its indexes. The transaction takes the write lock first, so a
+// second process opening the database at the same moment waits and then finds the table.
 func migrateEvents(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1047,11 +1088,78 @@ func migrateEvents(ctx context.Context, db *sql.DB) error {
 	if n > 0 {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, eventsSchema); err != nil {
+	if _, err := tx.ExecContext(ctx, eventsTable); err != nil {
 		return err
 	}
 	if err := backfillEvents(ctx, tx); err != nil {
 		return err
+	}
+	return tx.Commit()
+}
+
+// migrateEventKinds rebuilds a journal whose CHECK predates badge_awarded with eventsTable's.
+// SQLite changes a CHECK only by making the table again, so the rows move to a new table with
+// their ids, and the AUTOINCREMENT counter keeps the highest id ever given: a reader whose cursor
+// passed ids that release-name deleted still sees every new event. Dropping the old table drops
+// its indexes, and migrateEventIndexes makes them again. The write lock is taken at BEGIN, so a
+// second process opening the database waits and then finds the table rebuilt.
+func migrateEventKinds(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var ddl string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'"+EventBadgeAwarded+"'") {
+		return nil
+	}
+	var seq sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT seq FROM sqlite_sequence WHERE name='events'`).Scan(&seq)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	for _, q := range []string{
+		strings.Replace(eventsTable, "CREATE TABLE events", "CREATE TABLE events_new", 1),
+		`INSERT INTO events_new(id,ts,kind,box,ref) SELECT id,ts,kind,box,ref FROM events ORDER BY id`,
+		`DROP TABLE events`,
+		`ALTER TABLE events_new RENAME TO events`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	if seq.Valid {
+		res, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name='events'`, seq.Int64)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 { // the old table was empty, so the new one has no counter yet
+			if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name,seq) VALUES('events',?)`, seq.Int64); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// migrateEventIndexes makes each of eventsIndexes the journal lacks: all of them after
+// migrateEvents or migrateEventKinds has made the table, and events_box_kind_ts on a journal made
+// before that index was added.
+func migrateEventIndexes(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range eventsIndexes {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -1142,20 +1250,21 @@ func insertEvent(ctx context.Context, tx *sql.Tx, at time.Time, kind, box, ref s
 
 // Event is one journal row as the public sees it. Location is the box's declared location now ("",
 // when none or the box was released). A call carries its usage row's figures; token counts and
-// TTFTMS are nil when the engine did not report them.
+// TTFTMS are nil when the engine did not report them. A badge award carries the badge's id in
+// Badge, "" for every other kind.
 type Event struct {
 	ID                                     int64
 	TS                                     time.Time
-	Kind, Box, Location, Model             string
+	Kind, Box, Location, Model, Badge      string
 	PromptTokens, CompletionTokens, TTFTMS *int
 	DurationMS, Status                     int
 }
 
 // Activity reads the journal without test boxes, disabled boxes, test rows, key_issued events, or
-// box_online and box_offline events from before boxSince, oldest first. With newest it returns the
-// newest limit events; otherwise at most limit events after the id after. It also returns the
-// highest id in the journal when it read, hidden events included, so a reader can move its cursor
-// past events it is not shown.
+// box_online, box_offline and badge_awarded events from before boxSince, oldest first. With newest
+// it returns the newest limit events; otherwise at most limit events after the id after. It also
+// returns the highest id in the journal when it read, hidden events included, so a reader can move
+// its cursor past events it is not shown.
 func (s *Store) Activity(ctx context.Context, after int64, limit int, newest bool, boxSince time.Time) ([]Event, int64, error) {
 	var max int64
 	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
@@ -1175,7 +1284,7 @@ func (s *Store) Activity(ctx context.Context, after int64, limit int, newest boo
 		var e Event
 		var ms int64
 		var p, c, f sql.NullInt64
-		if err := rows.Scan(&e.ID, &ms, &e.Kind, &e.Box, &e.Location, &e.Model, &p, &c, &f, &e.DurationMS, &e.Status); err != nil {
+		if err := rows.Scan(&e.ID, &ms, &e.Kind, &e.Box, &e.Location, &e.Model, &p, &c, &f, &e.DurationMS, &e.Status, &e.Badge); err != nil {
 			return nil, 0, err
 		}
 		e.TS = time.UnixMilli(ms).UTC()
@@ -1192,10 +1301,11 @@ func (s *Store) Activity(ctx context.Context, after int64, limit int, newest boo
 }
 
 const sqlActivity = `SELECT e.id, e.ts, e.kind, e.box, COALESCE(b.location,''), COALESCE(u.model,''),
-u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0)
+u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0),
+CASE WHEN e.kind='badge_awarded' THEN e.ref ELSE '' END
 FROM events e LEFT JOIN boxes b ON b.name=e.box LEFT JOIN usage u ON e.kind='call' AND u.id=e.ref
 WHERE e.id>? AND e.id<=? AND substr(e.box,1,5)<>'test-' AND COALESCE(b.disabled,0)=0 AND COALESCE(u.test,0)=0
-AND e.kind<>'key_issued' AND (e.kind NOT IN ('box_online','box_offline') OR e.ts>=?)
+AND e.kind<>'key_issued' AND (e.kind NOT IN ('box_online','box_offline','badge_awarded') OR e.ts>=?)
 ORDER BY e.id `
 
 // CountEvents counts the journal's events of kind at or after since.
@@ -1238,4 +1348,210 @@ func (s *Store) ServedSince(ctx context.Context, since time.Time) ([]Served, err
 		out = append(out, sv)
 	}
 	return out, rows.Err()
+}
+
+// Who awards a badge: the gateway's rules or an admin over SSH.
+const (
+	SourceRule  = "rule"
+	SourceAdmin = "admin"
+)
+
+// Award is one badge_awards row: a badge a box holds, the time its rule was first met (or an admin
+// granted it), who awarded it, the admin's note, and the time it was revoked, nil while it stands.
+// The table keeps both times in Unix milliseconds.
+type Award struct {
+	Box, Badge   string
+	AwardedAt    time.Time
+	Source, Note string
+	RevokedAt    *time.Time
+}
+
+// Award records a's badge for its box unless the box has a row for that badge already, live or
+// revoked, and reports whether it did. An admin award restores a revoked admin badge instead, at
+// a.AwardedAt with a.Note. A new or restored award writes its badge_awarded event at a.AwardedAt in
+// the same transaction.
+func (s *Store) Award(ctx context.Context, a Award) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	at := a.AwardedAt.UnixMilli()
+	n, err := rowsAffected(tx.ExecContext(ctx, `INSERT INTO badge_awards(box,badge,awarded_at,source,note) VALUES(?,?,?,?,?)
+ON CONFLICT(box,badge) DO NOTHING`, a.Box, a.Badge, at, a.Source, a.Note))
+	if err != nil {
+		return false, err
+	}
+	if n == 0 && a.Source == SourceAdmin {
+		n, err = rowsAffected(tx.ExecContext(ctx, `UPDATE badge_awards SET awarded_at=?, note=?, revoked_at=NULL
+WHERE box=? AND badge=? AND source=? AND revoked_at IS NOT NULL`, at, a.Note, a.Box, a.Badge, SourceAdmin))
+		if err != nil {
+			return false, err
+		}
+	}
+	if n == 0 {
+		return false, nil
+	}
+	if err := insertEvent(ctx, tx, a.AwardedAt, EventBadgeAwarded, a.Box, a.Badge); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+func rowsAffected(res sql.Result, err error) (int64, error) {
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// Revoke marks box's live award of badge revoked at at and deletes its badge_awarded events. The
+// row stays, so the rules never award that badge to the box again; an admin award restores an
+// admin badge. sql.ErrNoRows when the box holds no live award of the badge.
+func (s *Store) Revoke(ctx context.Context, box, badge string, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = changed(tx.ExecContext(ctx, `UPDATE badge_awards SET revoked_at=? WHERE box=? AND badge=? AND revoked_at IS NULL`,
+		at.UnixMilli(), box, badge))
+	if errors.Is(err, ErrStale) {
+		return sql.ErrNoRows
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE kind=? AND box=? AND ref=?`, EventBadgeAwarded, box, badge); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+const awardCols = `box,badge,awarded_at,source,note,revoked_at`
+
+// awardRows returns the badge_awards rows that where selects, in award order: by the time each was
+// awarded, then the order they were written.
+func (s *Store) awardRows(ctx context.Context, where string, args ...any) ([]Award, error) {
+	var out []Award
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var a Award
+		var at int64
+		var revoked sql.NullInt64
+		if err := rows.Scan(&a.Box, &a.Badge, &at, &a.Source, &a.Note, &revoked); err != nil {
+			return err
+		}
+		a.AwardedAt = time.UnixMilli(at).UTC()
+		if revoked.Valid {
+			t := time.UnixMilli(revoked.Int64).UTC()
+			a.RevokedAt = &t
+		}
+		out = append(out, a)
+		return nil
+	}, `SELECT `+awardCols+` FROM badge_awards WHERE `+where+` ORDER BY awarded_at, rowid`, args...)
+	return out, err
+}
+
+// Awards returns the badges box holds, in award order; revoked ones are left out.
+func (s *Store) Awards(ctx context.Context, box string) ([]Award, error) {
+	return s.awardRows(ctx, `box=? AND revoked_at IS NULL`, box)
+}
+
+// AwardRows returns every award row of box, revoked ones included, in award order.
+func (s *Store) AwardRows(ctx context.Context, box string) ([]Award, error) {
+	return s.awardRows(ctx, `box=?`, box)
+}
+
+// AwardsAll returns the badges every box holds, by box, each box's in award order; revoked ones are
+// left out.
+func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
+	as, err := s.awardRows(ctx, `revoked_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]Award{}
+	for _, a := range as {
+		out[a.Box] = append(out[a.Box], a)
+	}
+	return out, nil
+}
+
+// The calls that count toward a box's rule badges: served (2xx), not test rows, made with a key
+// other than the box's own owner key, and made since the box was created, so a released name's
+// calls count for nothing on the box that takes the name next. Each goes by the journal's time for
+// it, when it finished, in Unix milliseconds. The ledger keeps a call's start in whole seconds; the
+// journal has the start plus the duration to the millisecond, and for calls from before it began
+// the whole-second start plus the duration, as far as the records show. events_box_kind_ts finds
+// the box's calls in that order.
+const (
+	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
+WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
+AND u.key_id<>b.owner_key_id AND u.ts>=b.created_at`
+	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
+	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`
+)
+
+// CountedCalls counts the calls that count toward box's rule badges, and returns when the n-th and
+// the first of them finished; each is nil when there are not that many.
+func (s *Store) CountedCalls(ctx context.Context, box string, n int) (count int, nth *time.Time, first *time.Time, err error) {
+	var earliest sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, sqlCountedCalls, box).Scan(&count, &earliest); err != nil {
+		return 0, nil, nil, err
+	}
+	if earliest.Valid {
+		t := time.UnixMilli(earliest.Int64).UTC()
+		first = &t
+	}
+	if n < 1 || count < n {
+		return count, nil, first, nil
+	}
+	var ms int64
+	if err := s.db.QueryRowContext(ctx, sqlNthCountedCall, box, n-1).Scan(&ms); err != nil {
+		return 0, nil, nil, err
+	}
+	t := time.UnixMilli(ms).UTC()
+	return count, &t, first, nil
+}
+
+// OnlineSeconds sums box's connection durations, an open connection counted up to now, and returns
+// the moment the sum reached threshold, nil while it has not. Connections that overlap (an agent
+// that reconnected before the gateway closed its old one) each count, as in the card's hours
+// online, so while they overlap the sum grows faster.
+func (s *Store) OnlineSeconds(ctx context.Context, box string, threshold time.Duration, now time.Time) (float64, *time.Time, error) {
+	cs, err := s.ListConnections(ctx, box)
+	if err != nil {
+		return 0, nil, err
+	}
+	type edge struct {
+		at    time.Time
+		delta int
+	}
+	var edges []edge
+	for _, c := range cs {
+		off := now
+		if c.DisconnectedAt != nil {
+			off = *c.DisconnectedAt
+		}
+		if off.Before(c.ConnectedAt) {
+			continue
+		}
+		edges = append(edges, edge{c.ConnectedAt, +1}, edge{off, -1})
+	}
+	sort.SliceStable(edges, func(i, j int) bool { return edges[i].at.Before(edges[j].at) })
+	var total time.Duration
+	var reached *time.Time
+	open := 0
+	for i, e := range edges {
+		if i > 0 && open > 0 {
+			span := e.at.Sub(edges[i-1].at) * time.Duration(open)
+			if reached == nil && total+span >= threshold {
+				left := max(threshold-total, 0)
+				t := edges[i-1].at.Add((left + time.Duration(open) - 1) / time.Duration(open)) // rounded up
+				reached = &t
+			}
+			total += span
+		}
+		open += e.delta
+	}
+	return total.Seconds(), reached, nil
 }

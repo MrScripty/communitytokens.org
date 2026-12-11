@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"io/fs"
 	"math"
 	"net/http"
@@ -14,32 +15,40 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html", "donate.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "donate.js", "window-buttons.js"}
+	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
 func TestHandler(t *testing.T) {
 	h := Handler()
 	want := map[string]string{
-		"/":                           "text/html; charset=utf-8",
-		"/dashboard":                  "text/html; charset=utf-8",
-		"/donate":                     "text/html; charset=utf-8",
-		"/donate.js":                  "text/javascript; charset=utf-8",
-		"/common.js":                  "text/javascript; charset=utf-8",
-		"/app.js":                     "text/javascript; charset=utf-8",
-		"/dashboard.js":               "text/javascript; charset=utf-8",
-		"/window-buttons.js":          "text/javascript; charset=utf-8",
-		"/style.css":                  "text/css; charset=utf-8",
-		"/fonts/PixelifySans.ttf":     "font/ttf",
-		"/fonts/VT323-Regular.ttf":    "font/ttf",
-		"/fonts/OFL-PixelifySans.txt": "text/plain; charset=utf-8",
-		"/fonts/OFL-VT323.txt":        "text/plain; charset=utf-8",
-		"/img/stars.svg":              "image/svg+xml",
-		"/img/favicon-32.png":         "image/png",
-		"/img/apple-touch-icon.png":   "image/png",
-		"/img/hero.webp":              "image/webp",
-		"/img/hero.png":               "image/png",
+		"/":                                    "text/html; charset=utf-8",
+		"/dashboard":                           "text/html; charset=utf-8",
+		"/badges":                              "text/html; charset=utf-8",
+		"/donate":                              "text/html; charset=utf-8",
+		"/donate.js":                           "text/javascript; charset=utf-8",
+		"/window-buttons.js":                   "text/javascript; charset=utf-8",
+		"/common.js":                           "text/javascript; charset=utf-8",
+		"/app.js":                              "text/javascript; charset=utf-8",
+		"/dashboard.js":                        "text/javascript; charset=utf-8",
+		"/badges.js":                           "text/javascript; charset=utf-8",
+		"/style.css":                           "text/css; charset=utf-8",
+		"/fonts/PixelifySans.ttf":              "font/ttf",
+		"/fonts/VT323-Regular.ttf":             "font/ttf",
+		"/fonts/OFL-PixelifySans.txt":          "text/plain; charset=utf-8",
+		"/fonts/OFL-VT323.txt":                 "text/plain; charset=utf-8",
+		"/img/stars.svg":                       "image/svg+xml",
+		"/img/favicon-32.png":                  "image/png",
+		"/img/apple-touch-icon.png":            "image/png",
+		"/img/hero.webp":                       "image/webp",
+		"/img/hero.png":                        "image/png",
+		"/img/icons/icons.json":                "application/json",
+		"/img/icons/globe-24.png":              "image/png",
+		"/img/icons/globe.webp":                "image/webp",
+		"/img/badges/genesis-member.png":       "image/png",
+		"/img/badges/compute-provider@2x.png":  "image/png",
+		"/img/badges/community-builder@4x.png": "image/png",
 	}
 	for p, ct := range want {
 		rec := httptest.NewRecorder()
@@ -66,8 +75,8 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/donate.html", "/donate/", "/fonts/", "/fonts", "/img/", "/img",
-		"/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/donate.html", "/donate/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if rec.Code != 404 {
@@ -106,6 +115,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
 		"index.html":     {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"dashboard.html": {`<script src="/common.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
+		"badges.html":    {`<script src="/common.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"donate.html":    {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
@@ -179,7 +189,8 @@ func TestNoThirdPartyRequests(t *testing.T) {
 }
 
 // TestAssetsEmbedded: every file a page, the stylesheet or a script names is compiled in and
-// served, and every image and font compiled in is used by one of them.
+// served, and every image and font compiled in is used by one of them or listed in the icon
+// library's manifest (TestIconManifest checks that list).
 func TestAssetsEmbedded(t *testing.T) {
 	h := Handler()
 	var refs []string
@@ -215,6 +226,12 @@ func TestAssetsEmbedded(t *testing.T) {
 			t.Errorf("%s is named but answers %d", u, rec.Code)
 		}
 	}
+	for _, name := range iconFiles(t) {
+		used["/"+name] = true
+	}
+	for _, name := range badgeFiles() {
+		used["/"+name] = true
+	}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -233,9 +250,11 @@ func TestAssetsEmbedded(t *testing.T) {
 			t.Errorf("%s is not the OFL", f)
 		}
 	}
-	for _, img := range regexp.MustCompile(`(?is)<img\b[^>]*>`).FindAllString(read(t, "index.html")+read(t, "dashboard.html"), -1) {
-		if !regexp.MustCompile(`\salt="[^"]+"`).MatchString(img) && !strings.Contains(img, `alt=""`) {
-			t.Errorf("image without alt text: %s", img)
+	for _, page := range pages {
+		for _, img := range regexp.MustCompile(`(?is)<img\b[^>]*>`).FindAllString(read(t, page), -1) {
+			if !regexp.MustCompile(`\salt="[^"]+"`).MatchString(img) && !strings.Contains(img, `alt=""`) {
+				t.Errorf("%s: image without alt text: %s", page, img)
+			}
 		}
 	}
 }
@@ -719,6 +738,7 @@ func TestPageCopy(t *testing.T) {
 		"The network relays each call to the producer's computer", ">The ledger counts the calls a box answered<",
 		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
 			`A public ledger counts the calls a box answered.">`,
+		`<li><a href="/badges">Badges</a></li>`,
 	}, shared...) {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
@@ -752,37 +772,40 @@ func TestPageCopy(t *testing.T) {
 		"Try it on each card uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
 		`<p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.`,
+		`<li><a class="button" href="/badges">Badges</a></li>`,
+		`<div class="wide" data-f="badges-fact" hidden><dt>Badges</dt><dd><ul class="badge-row" data-f="badges"></ul></dd></div>`,
 	}, shared...) {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
+	// The badges page: the site's window style, the two windows its script fills, and the nav with
+	// this page marked.
+	for _, want := range append([]string{
+		"<title>Badges · Community Tokens</title>",
+		`<h1 class="wordmark">Badges</h1>`,
+		`<h2 id="badges-title">Badges</h2>`, `<h2 id="icons-title">Icon library</h2>`,
+		`<div id="badge-list" class="badge-list"></div>`, `<div id="icon-groups" class="icon-groups"></div>`,
+		`<li><a href="/badges" aria-current="page">Badges</a></li>`, `<li><a href="/dashboard">Dashboard</a></li>`,
+		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
+	}, shared...) {
+		if !strings.Contains(squash(read(t, "badges.html")), want) {
+			t.Errorf("badges.html lacks %q", want)
+		}
+	}
 	// House rules on every file; the IP and accuracy ruling on what people read.
-	filler := regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
 	all := map[string]string{"style.css": read(t, "style.css")}
 	for _, f := range append(append([]string{}, pages...), scripts...) {
 		all[f] = read(t, f)
 	}
 	for name, s := range all {
-		if strings.ContainsRune(s, '—') {
-			t.Errorf("%s has an em dash", name)
-		}
-		if m := filler.FindAllString(s, -1); m != nil {
-			t.Errorf("%s has filler words %q", name, m)
-		}
-		for _, bad := range []string{`(?i)\bearn`, `(?i)immutable`, `(?i)\bcoins?\b`, `(?i)wallet`, `\bWindows\b`, `(?i)internet explorer`,
-			`(?i)my computer`, `(?i)space invader`, `\bCTK\b`, `(?i)\bcountries\b`} {
-			if m := regexp.MustCompile(bad).FindString(s); m != "" {
-				t.Errorf("%s has %q", name, m)
-			}
+		for _, fault := range fileFaults(s) {
+			t.Errorf("%s has %s", name, fault)
 		}
 	}
 	for _, page := range pages {
-		text := visible(read(t, page))
-		for _, bad := range []string{`(?i)\bcenter\b`, `(?i)\bcolor\b`, `(?i)\bneighbor`, `(?i)\blicense\b`, `(?i)\breal\b`, `(?i)\bbehavior\b`} {
-			if m := regexp.MustCompile(bad).FindString(text); m != "" {
-				t.Errorf("%s reads %q", page, m)
-			}
+		for _, fault := range readerFaults(visible(read(t, page))) {
+			t.Errorf("%s reads %s", page, fault)
 		}
 		// Calls the gateway refuses (a rate limit, a disabled box, a body it cannot pass on) have no
 		// ledger row, so no page says the ledger counts every call (ruling (a)).
@@ -812,4 +835,50 @@ func TestSentenceOpeners(t *testing.T) {
 			t.Errorf("%s promises %q", name, m)
 		}
 	}
+}
+
+var (
+	fillerWords = regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
+	// offLimits are the words the IP and accuracy ruling keeps out of every file.
+	offLimits = regexps(`(?i)\bearn`, `(?i)immutable`, `(?i)\bcoins?\b`, `(?i)wallet`, `\bWindows\b`, `(?i)internet explorer`,
+		`(?i)my computer`, `(?i)space invader`, `\bCTK\b`, `(?i)\bcountries\b`)
+	// readerWords are the United States spellings and the empty qualifier kept out of what people read.
+	readerWords = regexps(`(?i)\bcenter\b`, `(?i)\bcolor\b`, `(?i)\bneighbor`, `(?i)\blicense\b`, `(?i)\breal\b`, `(?i)\bbehavior\b`)
+)
+
+func regexps(patterns ...string) []*regexp.Regexp {
+	res := make([]*regexp.Regexp, len(patterns))
+	for i, p := range patterns {
+		res[i] = regexp.MustCompile(p)
+	}
+	return res
+}
+
+// fileFaults lists what the house rules find in any file of the site: an em dash, filler words,
+// and the words the IP and accuracy ruling keeps out.
+func fileFaults(s string) []string {
+	var faults []string
+	if strings.ContainsRune(s, '—') {
+		faults = append(faults, "an em dash")
+	}
+	if m := fillerWords.FindAllString(s, -1); m != nil {
+		faults = append(faults, fmt.Sprintf("filler words %q", m))
+	}
+	for _, re := range offLimits {
+		if m := re.FindString(s); m != "" {
+			faults = append(faults, strconv.Quote(m))
+		}
+	}
+	return faults
+}
+
+// readerFaults lists what the spelling and wording rules find in text a reader sees.
+func readerFaults(text string) []string {
+	var faults []string
+	for _, re := range readerWords {
+		if m := re.FindString(text); m != "" {
+			faults = append(faults, strconv.Quote(m))
+		}
+	}
+	return faults
 }
