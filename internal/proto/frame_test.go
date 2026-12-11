@@ -2,6 +2,7 @@ package proto
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -88,5 +89,42 @@ func TestCodecConcurrentSend(t *testing.T) {
 	wg.Wait()
 	if len(seen) != n {
 		t.Fatalf("got %d frames", len(seen))
+	}
+}
+
+// TestFrameWireKeys pins the JSON keys the agent and the gateway exchange, so the contract cannot drift.
+func TestFrameWireKeys(t *testing.T) {
+	f := Frame{T: "hello", ID: 7, Method: "POST", Path: "/v1/chat/completions", Status: 200,
+		Header: map[string]string{"Content-Type": "application/json"}, Body: []byte("hi"), Err: "boom",
+		Card: &Card{Hostname: "sevslaptop",
+			Hardware:     Hardware{Chip: "Apple M4 Max", MemoryGB: 48, GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 26.1", Arch: "arm64"},
+			Engine:       EngineInfo{Name: "ollama", Version: "0.40.21", BaseURL: "http://127.0.0.1:11434"},
+			Models:       []Model{{Name: "qwen4:35b-a3b", Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 1048576, ThinkOff: json.RawMessage(`{"think":false}`)}},
+			AgentVersion: "0.1.0"}}
+	const golden = `{"t":"hello","id":7,"m":"POST","p":"/v1/chat/completions","s":200,` +
+		`"h":{"Content-Type":"application/json"},"b":"aGk=","e":"boom",` +
+		`"card":{"Hostname":"sevslaptop",` +
+		`"Hardware":{"Chip":"Apple M4 Max","MemoryGB":48,"GPU":"Apple M4 Max","GPUCores":40,"OS":"macOS 26.1","Arch":"arm64"},` +
+		`"Engine":{"Name":"ollama","Version":"0.40.21","BaseURL":"http://127.0.0.1:11434"},` +
+		`"Models":[{"Name":"qwen4:35b-a3b","Parameters":"56.8B","Quantization":"nvfp4","ContextLength":1048576,"think_off":{"think":false}}],` +
+		`"AgentVersion":"0.1.0"}}`
+	b, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != golden {
+		t.Fatalf("wire format changed:\n got %s\nwant %s", b, golden)
+	}
+	var back Frame
+	if err := json.Unmarshal([]byte(golden), &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back, f) {
+		t.Fatalf("decode: got %+v want %+v", back, f)
+	}
+	// Empty fields are omitted, so a ping is only its type.
+	b, _ = json.Marshal(Frame{T: "ping"})
+	if string(b) != `{"t":"ping"}` {
+		t.Fatalf("ping: %s", b)
 	}
 }

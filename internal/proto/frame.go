@@ -52,6 +52,9 @@ type Model struct {
 	Parameters    string
 	Quantization  string
 	ContextLength int
+	// ThinkOff holds JSON fields the gateway merges into a chat request for this model when the
+	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama.
+	ThinkOff json.RawMessage `json:"think_off,omitempty"`
 }
 
 // Codec sends and receives Frames as JSON text messages over a websocket.

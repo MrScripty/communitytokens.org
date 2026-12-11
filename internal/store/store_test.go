@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,5 +66,66 @@ func TestStoreMigratesAndInserts(t *testing.T) {
 	var mode string
 	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal mode %q err %v", mode, err)
+	}
+}
+
+func TestLookupsCardsAndConnections(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Unix(1_800_000_000, 0).UTC()
+	if err := s.InsertBox(Box{Name: "sevslaptop", TokenHash: "tok-hash", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertKey(Key{ID: "k1", Hash: "key-hash", OwnerBox: "sevslaptop", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.BoxByTokenHash("tok-hash")
+	if err != nil || b.Name != "sevslaptop" {
+		t.Fatalf("box by token %+v %v", b, err)
+	}
+	if _, err := s.BoxByTokenHash("nope"); err != sql.ErrNoRows {
+		t.Fatalf("unknown token: %v", err)
+	}
+	k, err := s.KeyByHash("key-hash")
+	if err != nil || k.ID != "k1" || k.OwnerBox != "sevslaptop" {
+		t.Fatalf("key by hash %+v %v", k, err)
+	}
+	if _, err := s.KeyByHash("nope"); err != sql.ErrNoRows {
+		t.Fatalf("unknown key: %v", err)
+	}
+	if err := s.SetBoxCard("sevslaptop", `{"Hostname":"m"}`); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.GetBox("sevslaptop"); b.CardJSON != `{"Hostname":"m"}` {
+		t.Fatalf("card %q", b.CardJSON)
+	}
+
+	id1, err := s.OpenConnection("sevslaptop", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseConnection(id1, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OpenConnection("sevslaptop", now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := s.ListConnections("sevslaptop")
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("connections %+v %v", cs, err)
+	}
+	if cs[0].DisconnectedAt == nil || !cs[0].DisconnectedAt.Equal(now.Add(time.Hour)) || cs[1].DisconnectedAt != nil {
+		t.Fatalf("connections %+v", cs)
+	}
+	// A gateway restart closes rows its previous run left open.
+	if err := s.CloseOpenConnections(now.Add(3 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	cs, _ = s.ListConnections("sevslaptop")
+	if cs[1].DisconnectedAt == nil || !cs[1].DisconnectedAt.Equal(now.Add(3*time.Hour)) {
+		t.Fatalf("open row not closed: %+v", cs[1])
 	}
 }

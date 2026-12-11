@@ -1,0 +1,490 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+const (
+	MaxBody   = 1 << 20 // request body limit
+	MaxTokens = 1024    // max_tokens cap
+)
+
+// ErrTooLarge is ShapeRequest's error for a body over MaxBody.
+var ErrTooLarge = errors.New("request too large")
+
+var boxNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+func validBoxName(s string) bool { return len(s) >= 3 && len(s) <= 32 && boxNameRE.MatchString(s) }
+
+// Proxy serves each box's OpenAI-compatible API at <box>.<Domain>: it checks the consumer's key
+// and limits, shapes the request, relays it through the hub, and writes one ledger row per chat
+// completion. Only GET /v1/models and POST /v1/chat/completions are served.
+type Proxy struct {
+	Domain      string // box hosts are <box>.<Domain>
+	AllowOrigin string // the landing page, which calls boxes from the browser
+	PerMinute   int    // requests per key per minute
+	PerDay      int    // requests per key per 24 hours
+
+	hub *Hub
+	st  *store.Store
+	now func() time.Time
+
+	mu   sync.Mutex
+	hits map[string][]time.Time // admitted requests per key id, oldest first, within a day
+}
+
+// NewProxy returns a proxy with the production limits, sharing h's store and clock.
+func NewProxy(h *Hub) *Proxy {
+	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
+		PerMinute: 20, PerDay: 200, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
+}
+
+// boxName reads the box from Host (<box>.<Domain>). X-CT-Box is honoured only when Host is an
+// IP address or localhost, which is how tests and local runs address a box.
+func (p *Proxy) boxName(r *http.Request) string {
+	host := strings.ToLower(r.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	name := ""
+	if sub, ok := strings.CutSuffix(host, "."+p.Domain); ok {
+		name = sub
+	} else if net.ParseIP(host) != nil || host == "localhost" {
+		name = strings.ToLower(r.Header.Get("X-CT-Box"))
+	}
+	if !validBoxName(name) {
+		return ""
+	}
+	return name
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(append(errorJSON(msg), '\n'))
+}
+
+func errorJSON(msg string) []byte {
+	var v struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	v.Error.Message = msg
+	b, _ := json.Marshal(v)
+	return b
+}
+
+// statusOf maps a relay error to the status the consumer gets and the ledger records.
+func statusOf(err error) int {
+	var ae *AgentError
+	switch {
+	case errors.Is(err, ErrBusy):
+		return http.StatusTooManyRequests
+	case errors.Is(err, ErrOffline), errors.Is(err, ErrWentOffline):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, ErrTimeout):
+		return http.StatusGatewayTimeout
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return 499 // the consumer went away
+	case errors.As(err, &ae), errors.Is(err, errTooSlow):
+		return http.StatusBadGateway
+	}
+	return http.StatusBadGateway
+}
+
+// allow counts one request for key id at now, or refuses it past PerMinute or PerDay.
+func (p *Proxy) allow(id string, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	hs := p.hits[id]
+	i := 0
+	for i < len(hs) && now.Sub(hs[i]) >= 24*time.Hour {
+		i++
+	}
+	hs = hs[i:]
+	minute := 0
+	for j := len(hs) - 1; j >= 0 && now.Sub(hs[j]) < time.Minute; j-- {
+		minute++
+	}
+	if minute >= p.PerMinute || len(hs) >= p.PerDay {
+		p.hits[id] = hs
+		return false
+	}
+	p.hits[id] = append(hs, now)
+	return true
+}
+
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start := p.now()
+	hd := w.Header()
+	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
+	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	box := p.boxName(r)
+	if box == "" {
+		writeError(w, http.StatusNotFound, "unknown box")
+		return
+	}
+	chat := r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions"
+	if !chat && !(r.Method == http.MethodGet && r.URL.Path == "/v1/models") {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	key, err := p.key(r)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("key lookup: %v", err)
+		}
+		writeError(w, http.StatusUnauthorized, "invalid key")
+		return
+	}
+	if !p.allow(key.ID, start) {
+		writeError(w, http.StatusTooManyRequests, "rate limit")
+		return
+	}
+	b, err := p.st.GetBox(box)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "unknown box")
+		return
+	}
+	if err != nil {
+		log.Printf("box %s: %v", box, err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if b.Disabled {
+		writeError(w, http.StatusServiceUnavailable, "box offline")
+		return
+	}
+
+	req := proto.Frame{Method: r.Method, Path: r.URL.Path}
+	var model string
+	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
+		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
+		if chat {
+			p.ledger(box, key.ID, "", start, http.StatusServiceUnavailable, nil)
+		}
+		return
+	}
+	if chat {
+		body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "could not read the request body")
+			return
+		}
+		shaped, m, err := ShapeRequest(body, p.hub.models(box))
+		if errors.Is(err, ErrTooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request too large")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Body, req.Header, model = shaped, map[string]string{"Content-Type": "application/json"}, m
+	}
+
+	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, req, start)
+	if chat {
+		p.ledger(box, key.ID, model, start, status, m)
+	}
+	if abort {
+		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
+	}
+}
+
+// ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
+// come from the engine's usage report and stay NULL without one.
+func (p *Proxy) ledger(box, keyID, model string, start time.Time, status int, m *meter) {
+	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
+		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-")}
+	if m != nil {
+		u.PromptTokens, u.CompletionTokens = m.tokens()
+		if !m.first.IsZero() {
+			ttft := int(m.first.Sub(start).Milliseconds())
+			u.TTFTMS = &ttft
+		}
+	}
+	if err := p.st.InsertUsage(u); err != nil {
+		log.Printf("box %s: ledger: %v", box, err)
+	}
+}
+
+func (p *Proxy) key(r *http.Request) (store.Key, error) {
+	tok, ok := bearer(r)
+	if !ok {
+		return store.Key{}, sql.ErrNoRows
+	}
+	k, err := p.st.KeyByHash(hashSecret(tok))
+	if err == nil && k.Disabled {
+		err = sql.ErrNoRows
+	}
+	return k, err
+}
+
+// relay sends req through the hub and copies the response to w. It returns the status for the
+// ledger, the meter that watched the body (nil when no head arrived), and whether the handler
+// must abort the connection.
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner bool, req proto.Frame, start time.Time) (int, *meter, bool) {
+	ctx := r.Context()
+	s, err := p.hub.Do(ctx, box, owner, req)
+	if err != nil {
+		status := statusOf(err)
+		if ctx.Err() == nil {
+			writeError(w, status, err.Error())
+		}
+		return status, nil, false
+	}
+	defer s.Close()
+
+	status := s.Head.Status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	if status < 200 || status > 599 {
+		status = http.StatusBadGateway
+	}
+	m := &meter{now: p.now}
+	for k, v := range s.Head.Header {
+		if http.CanonicalHeaderKey(k) == "Content-Type" {
+			w.Header().Set("Content-Type", v)
+			m.sse = strings.HasPrefix(strings.ToLower(v), "text/event-stream")
+		}
+	}
+	if m.sse {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	w.WriteHeader(status)
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	for {
+		chunk, err := s.Next(ctx)
+		if err == io.EOF {
+			return status, m, false
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return statusOf(ctx.Err()), m, false
+			}
+			if !m.sse {
+				return statusOf(err), m, true
+			}
+			w.Write([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return statusOf(err), m, false
+		}
+		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
+		if _, err := w.Write(chunk); err != nil {
+			return statusOf(context.Canceled), m, false
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+}
+
+const maxLine = MaxBody // longest SSE line or JSON body the meter reads; longer ones are skipped
+
+// meter watches a response for the engine's usage report and, on a stream, the first token.
+// It never keeps the text.
+type meter struct {
+	sse   bool
+	now   func() time.Time
+	first time.Time
+	line  []byte // a partial SSE line
+	skip  bool   // the current line is too long and is being skipped
+	body  []byte // a JSON response, read for usage when it ends
+	usage *usageReport
+}
+
+type usageReport struct {
+	PromptTokens     *int `json:"prompt_tokens"`
+	CompletionTokens *int `json:"completion_tokens"`
+}
+
+type sseChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+		} `json:"delta"`
+	} `json:"choices"`
+	Usage *usageReport `json:"usage"`
+}
+
+func (m *meter) feed(b []byte) {
+	if !m.sse {
+		if !m.skip {
+			m.body = append(m.body, b...)
+			if len(m.body) > maxLine {
+				m.body, m.skip = nil, true
+			}
+		}
+		return
+	}
+	at := m.now()
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			if !m.skip {
+				m.line = append(m.line, b...)
+				if len(m.line) > maxLine {
+					m.line, m.skip = m.line[:0], true
+				}
+			}
+			return
+		}
+		if !m.skip {
+			m.line = append(m.line, b[:i]...)
+			m.sseLine(m.line, at)
+		}
+		m.line, m.skip = m.line[:0], false
+		b = b[i+1:]
+	}
+}
+
+func (m *meter) sseLine(line []byte, at time.Time) {
+	data, ok := bytes.CutPrefix(bytes.TrimSuffix(line, []byte("\r")), []byte("data:"))
+	if !ok {
+		return
+	}
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) {
+		return
+	}
+	var c sseChunk
+	if json.Unmarshal(data, &c) != nil {
+		return
+	}
+	if m.first.IsZero() {
+		for _, ch := range c.Choices {
+			if d := ch.Delta; d.Content != "" || d.ReasoningContent != "" || d.Reasoning != "" {
+				m.first = at
+				break
+			}
+		}
+	}
+	if c.Usage != nil {
+		m.usage = c.Usage
+	}
+}
+
+// tokens returns the engine's reported counts, nil when it reported none.
+func (m *meter) tokens() (prompt, completion *int) {
+	if !m.sse && m.body != nil {
+		var v struct {
+			Usage *usageReport `json:"usage"`
+		}
+		if json.Unmarshal(m.body, &v) == nil && v.Usage != nil {
+			m.usage = v.Usage
+		}
+	}
+	if m.usage == nil {
+		return nil, nil
+	}
+	return m.usage.PromptTokens, m.usage.CompletionTokens
+}
+
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// ShapeRequest applies the box limits to a chat completion body: it requires a shared model,
+// caps max_tokens (and max_completion_tokens) at MaxTokens, forces n to 1, asks a stream for its
+// usage, and merges the model's ThinkOff fields when the caller sets neither think nor
+// reasoning_effort. It returns the new body and the model.
+func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
+	if len(body) > MaxBody {
+		return nil, "", ErrTooLarge
+	}
+	var req map[string]json.RawMessage
+	if err := json.Unmarshal(body, &req); err != nil || req == nil {
+		return nil, "", errors.New("request body must be a JSON object")
+	}
+	var model string
+	if json.Unmarshal(req["model"], &model) != nil || model == "" {
+		return nil, "", errors.New("model is required")
+	}
+	var found *proto.Model
+	for i := range shared {
+		if shared[i].Name == model {
+			found = &shared[i]
+			break
+		}
+	}
+	if found == nil {
+		return nil, "", fmt.Errorf("model not shared: %s", model)
+	}
+	req["max_tokens"] = capTokens(req["max_tokens"])
+	if raw, ok := req["max_completion_tokens"]; ok {
+		req["max_completion_tokens"] = capTokens(raw)
+	}
+	if _, ok := req["n"]; ok {
+		req["n"] = json.RawMessage("1")
+	}
+	var stream bool
+	if json.Unmarshal(req["stream"], &stream) == nil && stream {
+		var opts map[string]json.RawMessage
+		json.Unmarshal(req["stream_options"], &opts)
+		if opts == nil {
+			opts = map[string]json.RawMessage{}
+		}
+		opts["include_usage"] = json.RawMessage("true")
+		b, _ := json.Marshal(opts)
+		req["stream_options"] = b
+	}
+	_, think := req["think"]
+	_, effort := req["reasoning_effort"]
+	if len(found.ThinkOff) > 0 && !think && !effort {
+		var extra map[string]json.RawMessage
+		if json.Unmarshal(found.ThinkOff, &extra) == nil {
+			for k, v := range extra {
+				if _, set := req[k]; !set {
+					req[k] = v
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(req)
+	return out, model, err
+}
+
+// capTokens keeps a whole number from 1 to MaxTokens and replaces anything else with MaxTokens.
+func capTokens(raw json.RawMessage) json.RawMessage {
+	var n float64
+	if json.Unmarshal(raw, &n) == nil && n >= 1 && n <= MaxTokens && n == math.Trunc(n) {
+		return raw
+	}
+	return json.RawMessage(fmt.Sprint(MaxTokens))
+}

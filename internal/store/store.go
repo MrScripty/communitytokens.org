@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS usage (
   test INTEGER NOT NULL DEFAULT 0 CHECK (test IN (0,1)));
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
+CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
+CREATE INDEX IF NOT EXISTS connections_box ON connections(box, connected_at);
 `
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -102,6 +104,74 @@ FROM boxes WHERE name=?`, name).Scan(&b.Name, &b.DisplayName, &b.Description, &b
 	return b, err
 }
 
+// BoxByTokenHash returns the box whose agent token hashes to hash, or sql.ErrNoRows.
+func (s *Store) BoxByTokenHash(hash string) (Box, error) {
+	var name string
+	if err := s.db.QueryRow(`SELECT name FROM boxes WHERE token_hash=? AND token_hash<>''`, hash).Scan(&name); err != nil {
+		return Box{}, err
+	}
+	return s.GetBox(name)
+}
+
+// SetBoxCard stores the latest card the box's agent sent.
+func (s *Store) SetBoxCard(name, cardJSON string) error {
+	_, err := s.db.Exec(`UPDATE boxes SET card_json=? WHERE name=?`, cardJSON, name)
+	return err
+}
+
+// Connection is one period an agent was connected; DisconnectedAt is nil while it lasts.
+type Connection struct {
+	Box            string
+	ConnectedAt    time.Time
+	DisconnectedAt *time.Time
+}
+
+// OpenConnection records an agent connecting and returns the row id for CloseConnection.
+func (s *Store) OpenConnection(box string, at time.Time) (int64, error) {
+	res, err := s.db.Exec(`INSERT INTO connections(box,connected_at) VALUES(?,?)`, box, at.Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// CloseConnection records the disconnect time of the row OpenConnection returned.
+func (s *Store) CloseConnection(id int64, at time.Time) error {
+	_, err := s.db.Exec(`UPDATE connections SET disconnected_at=? WHERE rowid=? AND disconnected_at IS NULL`, at.Unix(), id)
+	return err
+}
+
+// CloseOpenConnections closes every row still open; the gateway calls it at start, when no agent is connected.
+func (s *Store) CloseOpenConnections(at time.Time) error {
+	_, err := s.db.Exec(`UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL`, at.Unix())
+	return err
+}
+
+// ListConnections returns a box's connection periods oldest first.
+func (s *Store) ListConnections(box string) ([]Connection, error) {
+	rows, err := s.db.Query(`SELECT box,connected_at,disconnected_at FROM connections WHERE box=? ORDER BY connected_at, rowid`, box)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Connection
+	for rows.Next() {
+		var c Connection
+		var at int64
+		var off sql.NullInt64
+		if err := rows.Scan(&c.Box, &at, &off); err != nil {
+			return nil, err
+		}
+		c.ConnectedAt = time.Unix(at, 0).UTC()
+		if off.Valid {
+			t := time.Unix(off.Int64, 0).UTC()
+			c.DisconnectedAt = &t
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) InsertKey(k Key) error {
 	_, err := s.db.Exec(`INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled) VALUES(?,?,?,?,?,?,?)`,
 		k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled)
@@ -115,6 +185,15 @@ func (s *Store) GetKey(id string) (Key, error) {
 		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled)
 	k.CreatedAt = time.Unix(created, 0).UTC()
 	return k, err
+}
+
+// KeyByHash returns the key whose secret hashes to hash, or sql.ErrNoRows.
+func (s *Store) KeyByHash(hash string) (Key, error) {
+	var id string
+	if err := s.db.QueryRow(`SELECT id FROM keys WHERE hash=?`, hash).Scan(&id); err != nil {
+		return Key{}, err
+	}
+	return s.GetKey(id)
 }
 
 func (s *Store) InsertUsage(u Usage) error {

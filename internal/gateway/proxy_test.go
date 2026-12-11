@@ -1,0 +1,361 @@
+package gateway
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+func TestShapeRequest(t *testing.T) {
+	shared := []proto.Model{{Name: "m1"}, {Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}}
+	shape := func(t *testing.T, body string) map[string]any {
+		t.Helper()
+		out, model, err := ShapeRequest([]byte(body), shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(out, &m); err != nil {
+			t.Fatal(err)
+		}
+		if model != m["model"] {
+			t.Fatalf("model %q vs body %v", model, m["model"])
+		}
+		return m
+	}
+	t.Run("max_tokens capped", func(t *testing.T) {
+		if m := shape(t, `{"model":"m1","max_tokens":5000,"messages":[]}`); m["max_tokens"] != 1024.0 {
+			t.Fatalf("%v", m["max_tokens"])
+		}
+		if m := shape(t, `{"model":"m1","max_completion_tokens":5000}`); m["max_completion_tokens"] != 1024.0 {
+			t.Fatalf("%v", m["max_completion_tokens"])
+		}
+	})
+	t.Run("max_tokens default", func(t *testing.T) {
+		if m := shape(t, `{"model":"m1"}`); m["max_tokens"] != 1024.0 {
+			t.Fatalf("%v", m["max_tokens"])
+		}
+	})
+	t.Run("max_tokens below the cap kept", func(t *testing.T) {
+		if m := shape(t, `{"model":"m1","max_tokens":50}`); m["max_tokens"] != 50.0 {
+			t.Fatalf("%v", m["max_tokens"])
+		}
+	})
+	t.Run("n forced to 1", func(t *testing.T) {
+		if m := shape(t, `{"model":"m1","n":3}`); m["n"] != 1.0 {
+			t.Fatalf("%v", m["n"])
+		}
+	})
+	t.Run("stream asks for usage", func(t *testing.T) {
+		m := shape(t, `{"model":"m1","stream":true}`)
+		so, _ := m["stream_options"].(map[string]any)
+		if so["include_usage"] != true {
+			t.Fatalf("%v", m["stream_options"])
+		}
+		m = shape(t, `{"model":"m1","stream":true,"stream_options":{"include_usage":false,"x":1}}`)
+		so, _ = m["stream_options"].(map[string]any)
+		if so["include_usage"] != true || so["x"] != 1.0 {
+			t.Fatalf("%v", m["stream_options"])
+		}
+		if m := shape(t, `{"model":"m1"}`); m["stream_options"] != nil {
+			t.Fatalf("unstreamed: %v", m["stream_options"])
+		}
+	})
+	t.Run("other fields kept", func(t *testing.T) {
+		m := shape(t, `{"model":"m1","messages":[{"role":"user","content":"hi"}],"temperature":0.2}`)
+		if m["temperature"] != 0.2 || len(m["messages"].([]any)) != 1 {
+			t.Fatalf("%v", m)
+		}
+	})
+	t.Run("unshared model", func(t *testing.T) {
+		if _, _, err := ShapeRequest([]byte(`{"model":"llama3:70b"}`), shared); err == nil {
+			t.Fatal("no error")
+		}
+		if _, _, err := ShapeRequest([]byte(`{"messages":[]}`), shared); err == nil {
+			t.Fatal("no error for a missing model")
+		}
+	})
+	t.Run("not JSON", func(t *testing.T) {
+		if _, _, err := ShapeRequest([]byte(`{"model":`), shared); err == nil {
+			t.Fatal("no error")
+		}
+	})
+	t.Run("over 1 MB", func(t *testing.T) {
+		big := `{"model":"m1","messages":[{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}]}`
+		if _, _, err := ShapeRequest([]byte(big), shared); !errors.Is(err, ErrTooLarge) {
+			t.Fatalf("err %v", err)
+		}
+	})
+	t.Run("think off merged", func(t *testing.T) {
+		if m := shape(t, `{"model":"qwen4:35b-a3b"}`); m["think"] != false {
+			t.Fatalf("%v", m)
+		}
+		if m := shape(t, `{"model":"m1"}`); m["think"] != nil {
+			t.Fatalf("model without ThinkOff: %v", m)
+		}
+	})
+	t.Run("reasoning_effort left alone", func(t *testing.T) {
+		m := shape(t, `{"model":"qwen4:35b-a3b","reasoning_effort":"none"}`)
+		if _, ok := m["think"]; ok || m["reasoning_effort"] != "none" {
+			t.Fatalf("%v", m)
+		}
+	})
+	t.Run("caller think kept", func(t *testing.T) {
+		if m := shape(t, `{"model":"qwen4:35b-a3b","think":true}`); m["think"] != true {
+			t.Fatalf("%v", m)
+		}
+	})
+}
+
+// streamUsage runs one streamed call on a fake clock: role chunk, 250 ms, a first token in field,
+// 1 s, then a usage chunk split across two frames.
+func streamUsage(t *testing.T, box, field string, withUsage bool) store.Usage {
+	fc := newFakeClock()
+	e := newEnv(t, fc)
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+	start := fc.Now()
+
+	resCh := make(chan *http.Response, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(e.newRequest(t.Context(), box, "ctk_one", chatBody("m1", "q", true)))
+		if err == nil {
+			resCh <- resp
+		}
+	}()
+	f := a.nextReq()
+	if f.Method != "POST" || f.Path != "/v1/chat/completions" || f.Header["Authorization"] != "" {
+		t.Fatalf("relayed %+v", f)
+	}
+	if !strings.Contains(string(f.Body), `"include_usage":true`) {
+		t.Fatalf("body not shaped: %s", f.Body)
+	}
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
+		proto.Frame{T: "body", ID: f.ID, Body: []byte(`data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":""}}]}` + "\n\n")})
+	var resp *http.Response
+	select {
+	case resp = <-resCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no response")
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Access-Control-Allow-Origin") != "https://communitytokens.org" {
+		t.Fatalf("CORS %v", resp.Header)
+	}
+	br := bufio.NewReader(resp.Body)
+	readLine := func(want string) {
+		t.Helper()
+		for {
+			line, err := br.ReadString('\n')
+			if err != nil {
+				t.Fatalf("waiting for %q: %v", want, err)
+			}
+			if strings.Contains(line, want) {
+				return
+			}
+		}
+	}
+	readLine(`"role"`)
+	fc.Advance(250 * time.Millisecond)
+	a.send(proto.Frame{T: "body", ID: f.ID, Body: []byte(`data: {"choices":[{"index":0,"delta":{"` + field + `":"Hi"}}]}` + "\n\n")})
+	readLine(`"Hi"`)
+	fc.Advance(time.Second)
+	if withUsage {
+		usage := `data: {"choices":[],"usage":{"prompt_tokens":31,"completion_tokens":78,"total_tokens":109},"timings":{"prompt_n":31}}` + "\n\n"
+		a.send(proto.Frame{T: "body", ID: f.ID, Body: []byte(usage[:40])}, proto.Frame{T: "body", ID: f.ID, Body: []byte(usage[40:])})
+	}
+	a.send(proto.Frame{T: "body", ID: f.ID, Body: []byte("data: [DONE]\n\n")}, proto.Frame{T: "end", ID: f.ID})
+	if _, err := io.ReadAll(br); err != nil {
+		t.Fatal(err)
+	}
+	var rows []store.Usage
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(box); return len(rows) == 1 })
+	u := rows[0]
+	if u.Box != box || u.KeyID != "k1" || u.Model != "m1" || u.Status != 200 || !u.TS.Equal(start) {
+		t.Fatalf("row %+v", u)
+	}
+	if u.TTFTMS == nil || *u.TTFTMS != 250 || u.DurationMS != 1250 {
+		t.Fatalf("ttft %v duration %d", ptr(u.TTFTMS), u.DurationMS)
+	}
+	return u
+}
+
+func ptr(p *int) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func TestUsageFromStream(t *testing.T) {
+	for _, field := range []string{"content", "reasoning_content", "reasoning"} {
+		t.Run(field, func(t *testing.T) {
+			u := streamUsage(t, "demo", field, true)
+			if ptr(u.PromptTokens) != 31 || ptr(u.CompletionTokens) != 78 || u.Test {
+				t.Fatalf("row %+v prompt %v completion %v", u, ptr(u.PromptTokens), ptr(u.CompletionTokens))
+			}
+		})
+	}
+}
+
+func TestLedgerNullUsage(t *testing.T) {
+	u := streamUsage(t, "test-nullusage", "content", false)
+	if u.PromptTokens != nil || u.CompletionTokens != nil || !u.Test {
+		t.Fatalf("row %+v prompt %v completion %v", u, ptr(u.PromptTokens), ptr(u.CompletionTokens))
+	}
+}
+
+func TestUsageFromJSON(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-json"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
+	f := a.nextReq()
+	answer := `{"choices":[{"message":{"role":"assistant","content":"Hi"}}],"usage":{"prompt_tokens":9,"completion_tokens":3}}`
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json", "Content-Length": "999"}},
+		proto.Frame{T: "body", ID: f.ID, Body: []byte(answer[:20])}, proto.Frame{T: "body", ID: f.ID, Body: []byte(answer[20:])},
+		proto.Frame{T: "end", ID: f.ID})
+	r := recv(t, res)
+	if r.status != 200 || r.body != answer {
+		t.Fatalf("%d %q", r.status, r.body)
+	}
+	var rows []store.Usage
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(box); return len(rows) == 1 })
+	if u := rows[0]; ptr(u.PromptTokens) != 9 || ptr(u.CompletionTokens) != 3 || u.TTFTMS != nil || !u.Test {
+		t.Fatalf("row %+v", u)
+	}
+}
+
+func TestKeyLimits(t *testing.T) {
+	fc := newFakeClock()
+	e := newEnv(t, fc)
+	const box = "test-limits" // no agent: requests pass the limits and find the box offline
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	e.addKey("k2", "ctk_off", "", true)
+	body := chatBody("m1", "q", true)
+
+	for i := 1; i <= 20; i++ {
+		expectError(t, e.post(box, "ctk_one", body), 503, "box offline")
+	}
+	expectError(t, e.post(box, "ctk_one", body), 429, "rate limit")
+	for w := 1; w < 10; w++ { // nine more minutes of 20 make 200 in the day
+		fc.Advance(61 * time.Second)
+		for i := 1; i <= 20; i++ {
+			expectError(t, e.post(box, "ctk_one", body), 503, "box offline")
+		}
+	}
+	fc.Advance(61 * time.Second)
+	expectError(t, e.post(box, "ctk_one", body), 429, "rate limit")
+	fc.Advance(24 * time.Hour)
+	expectError(t, e.post(box, "ctk_one", body), 503, "box offline")
+
+	expectError(t, e.post(box, "ctk_off", body), 401, "invalid key")
+	expectError(t, e.post(box, "ctk_unknown", body), 401, "invalid key")
+	expectError(t, e.post(box, "", body), 401, "invalid key")
+}
+
+func TestProxyErrors(t *testing.T) {
+	e := newEnv(t, nil)
+	e.addBox("test-errs", "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	e.connect("test-errs", "tok", true, m1)
+
+	expectError(t, e.post("test-nobox", "ctk_one", chatBody("m1", "q", true)), 404, "unknown box")
+	expectError(t, e.post("test-errs", "ctk_one", chatBody("other", "q", true)), 400, "model not shared: other")
+	big := chatBody("m1", strings.Repeat("x", 1<<20), true)
+	expectError(t, e.post("test-errs", "ctk_one", big), 413, "request too large")
+
+	req, _ := http.NewRequest("OPTIONS", e.srv.URL+"/v1/chat/completions", nil)
+	req.Header.Set("X-CT-Box", "test-errs")
+	req.Header.Set("Origin", "https://communitytokens.org")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 204 || resp.Header.Get("Access-Control-Allow-Origin") != "https://communitytokens.org" ||
+		resp.Header.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" {
+		t.Fatalf("preflight %d %v", resp.StatusCode, resp.Header)
+	}
+
+	req, _ = http.NewRequest("GET", e.srv.URL+"/api/pull", nil)
+	req.Header.Set("X-CT-Box", "test-errs")
+	req.Header.Set("Authorization", "Bearer ctk_one")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("other path %d", resp.StatusCode)
+	}
+	if rows, _ := e.st.ListUsage("test-errs"); len(rows) != 0 {
+		t.Fatalf("rows for requests that never reached the box: %+v", rows)
+	}
+}
+
+func TestBoxFromHost(t *testing.T) {
+	p := &Proxy{Domain: "communitytokens.org"}
+	for host, want := range map[string]string{
+		"sevslaptop.communitytokens.org":     "sevslaptop",
+		"SevsLaptop.communitytokens.org:443": "sevslaptop",
+		"communitytokens.org":                "",
+		"a.b.communitytokens.org":            "",
+		"evilcommunitytokens.org":            "",
+	} {
+		r, _ := http.NewRequest("GET", "http://x/v1/models", nil)
+		r.Host = host
+		r.Header.Set("X-CT-Box", "ignored")
+		if got := p.boxName(r); got != want {
+			t.Errorf("%s: got %q want %q", host, got, want)
+		}
+	}
+	r, _ := http.NewRequest("GET", "http://127.0.0.1:8080/v1/models", nil)
+	r.Header.Set("X-CT-Box", "test-box")
+	if got := p.boxName(r); got != "test-box" {
+		t.Errorf("X-CT-Box: got %q", got)
+	}
+}
+
+func TestModelsRelayed(t *testing.T) {
+	e := newEnv(t, nil)
+	e.addBox("test-models", "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect("test-models", "tok", true, m1)
+	ch := make(chan result, 1)
+	go func() {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/v1/models", nil)
+		req.Header.Set("X-CT-Box", "test-models")
+		req.Header.Set("Authorization", "Bearer ctk_one")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			ch <- result{err: err}
+			return
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		ch <- result{status: resp.StatusCode, body: string(b)}
+	}()
+	f := a.nextReq()
+	if f.Method != "GET" || f.Path != "/v1/models" || len(f.Body) != 0 {
+		t.Fatalf("relayed %+v", f)
+	}
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
+		proto.Frame{T: "body", ID: f.ID, Body: []byte(`{"data":[{"id":"m1"}]}`)}, proto.Frame{T: "end", ID: f.ID})
+	if r := recv(t, ch); r.status != 200 || r.body != `{"data":[{"id":"m1"}]}` {
+		t.Fatalf("%d %q", r.status, r.body)
+	}
+}
