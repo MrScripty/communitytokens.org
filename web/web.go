@@ -1,6 +1,7 @@
 // Package web is the communitytokens.org landing page and dashboard, embedded in the gateway:
 // index.html, dashboard.html, their scripts and stylesheet, the pixel art, and the self-hosted
-// fonts with their licences.
+// fonts with their licences. window-buttons.js, which wires every window's title-bar buttons, is
+// served here and by the messenger (Chat).
 package web
 
 import (
@@ -15,7 +16,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html common.js app.js dashboard.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg
+//go:embed index.html dashboard.html common.js app.js dashboard.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg
 var files embed.FS
 
 var types = map[string]string{
@@ -36,6 +37,12 @@ type file struct {
 	cache string
 }
 
+// newFile is a file to serve, with its ETag and revalidated on every load.
+func newFile(body []byte, ctype string) file {
+	sum := sha256.Sum256(body)
+	return file{body: body, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
+}
+
 // Handler serves the landing page at /, the dashboard at /dashboard, and each other embedded file
 // at its own path; every other path is 404.
 // Each file carries an ETag, so a reload revalidates without downloading again.
@@ -49,8 +56,7 @@ func Handler() http.Handler {
 		if err != nil {
 			return err
 		}
-		sum := sha256.Sum256(body)
-		f := file{body: body, ctype: types[path.Ext(name)], etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
+		f := newFile(body, types[path.Ext(name)])
 		if strings.HasPrefix(name, "fonts/") {
 			f.cache = "public, max-age=86400"
 		}

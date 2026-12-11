@@ -39,6 +39,8 @@
   --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --term: "VT323", ui-monospace, Menlo, Consolas, monospace;
   --gap: clamp(0.75rem, 1.3vw, 1.25rem);
+  --taskbar: 3rem;
+  --hit: 24.5px;
 }
 
 *,
@@ -228,26 +230,63 @@ a {
   overflow-wrap: anywhere;
 }
 
+/* Title-bar buttons, wired by window-buttons.js. Each <button> keeps the Win98 size the drawn
+   buttons had, so the bar lays out as before, and its bevelled face is the span inside it. Its
+   ::after, drawn nothing, makes the hit area at least --hit each way: WCAG 2.2's 24 px target
+   size and half a pixel more, so the browser's rounding never takes a target under it. */
 .title-buttons {
   margin-left: auto;
   display: flex;
   gap: 3px;
   flex: none;
-  pointer-events: none;
 }
 
-.title-buttons span {
+.title-buttons button {
+  --face-w: 1.45rem;
+  --face-h: 1.3rem;
   position: relative;
   display: block;
-  width: 1.45rem;
-  height: 1.3rem;
+  width: var(--face-w);
+  height: var(--face-h);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.title-buttons button::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--face-h) - max(var(--face-h), var(--hit))) / 2) calc((var(--face-w) - max(var(--face-w), var(--hit))) / 2);
+}
+
+.title-buttons button > span {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
   background: var(--grey);
   border: 2px solid;
   border-color: var(--white) var(--black) var(--black) var(--white);
   /* no text */
 }
 
-.title-buttons .tb-min::after {
+.title-buttons button:active > span {
+  border-color: var(--black) var(--white) var(--white) var(--black);
+}
+
+/* The focus ring sits on the grey face, inside its bevel, where the navy bar cannot hide it. */
+.title-buttons button:focus-visible {
+  outline: none;
+}
+
+.title-buttons button:focus-visible > span {
+  outline: 2px dotted var(--black);
+  outline-offset: -5px;
+}
+
+.title-buttons .tb-min > span::after {
   content: "";
   position: absolute;
   left: 22%;
@@ -258,7 +297,7 @@ a {
   /* no text */
 }
 
-.title-buttons .tb-max::after {
+.title-buttons .tb-max > span::after {
   content: "";
   position: absolute;
   inset: 14% 18%;
@@ -266,8 +305,29 @@ a {
   border-top-width: 4px;
 }
 
-.title-buttons .tb-close::before,
-.title-buttons .tb-close::after {
+/* Restore, on a maximized window: two frames, the front one lower left. */
+.window.is-max .tb-max > span::before,
+.window.is-max .tb-max > span::after {
+  content: "";
+  position: absolute;
+  width: 52%;
+  height: 46%;
+  border: 2px solid var(--black);
+  border-top-width: 3px;
+}
+
+.window.is-max .tb-max > span::before {
+  inset: 10% 12% auto auto;
+}
+
+.window.is-max .tb-max > span::after {
+  inset: auto auto 10% 12%;
+  background: var(--grey);
+  /* no text */
+}
+
+.title-buttons .tb-close > span::before,
+.title-buttons .tb-close > span::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -280,7 +340,7 @@ a {
   /* no text */
 }
 
-.title-buttons .tb-close::after {
+.title-buttons .tb-close > span::after {
   transform: rotate(-45deg);
 }
 
@@ -291,6 +351,85 @@ a {
   align-content: start;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+/* Window states, set by window-buttons.js. Minimized: the title bar alone, where the window
+   stood. Maximized: over the whole screen above the page, its body scrolling and the page behind
+   it still. Closed windows carry hidden. */
+.window.is-min {
+  align-self: start;
+}
+
+.window.is-max {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  margin: 0;
+}
+
+.window.is-max > .window-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html.has-max {
+  overflow: hidden;
+}
+
+/* The taskbar: a button for each window minimized or closed, in page order, along the foot of
+   the screen while it holds any. The page gains room at its foot so the bar never covers its
+   last line, and a maximized window ends above it. On a phone the bar scrolls sideways. */
+.taskbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  height: var(--taskbar);
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px 6px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  background: var(--grey);
+  color: var(--black);
+  border-top: 3px solid var(--white);
+}
+
+.taskbar button {
+  flex: none;
+  max-width: 16rem;
+  min-height: 0;
+  padding: 0 0.8rem;
+  font-size: 1rem;
+  justify-content: start;
+}
+
+.taskbar button:focus-visible {
+  outline: 2px dotted var(--black);
+  outline-offset: -6px;
+}
+
+.taskbar button span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html.has-taskbar {
+  scroll-padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar body {
+  padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar .window.is-max {
+  bottom: var(--taskbar);
 }
 
 .panel {
@@ -1324,6 +1463,20 @@ pre.code code {
   padding: 0.4rem 0.6rem 0.2rem;
 }
 
+/* Maximized, the throughput chart grows with its window. */
+#throughput-window.is-max .window-body {
+  grid-template-rows: auto minmax(8rem, 1fr) auto;
+}
+
+#throughput-window.is-max .thr {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+#throughput-window.is-max .thr svg {
+  height: 100%;
+}
+
 .bar {
   fill: var(--green);
 }
@@ -1720,9 +1873,10 @@ td.none {
 /* On a 1920x1080 projector the live windows fill the first screen; the cards and the ledger
    follow. The bottom row takes the height its content needs (the throughput chart, the mascots),
    and the network row gives way, down to a floor that keeps its drawing at least 160 px high.
-   Where even that does not fit, the screen grows and the page scrolls: nothing is cut off. Below
-   about 1040 px of height, or on a narrower screen, every window takes the height its content
-   needs. Last in the file, so these win over the rules above.
+   Where even that does not fit, the screen grows and the page scrolls: nothing is cut off. While
+   the taskbar shows, the screen ends above it. Below about 1040 px of height, or on a narrower
+   screen, every window takes the height its content needs. Last in the file, so these win over
+   the rules above.
    The first screen is the header (row 1) and the live windows (row 2). <main> holds the live
    windows, the cards and the ledger, so it spans rows 2 to 4 as a subgrid, and an empty box
    (.dash::before) spanning rows 1 and 2 at the screen's height makes row 2 take what the header
@@ -1779,5 +1933,17 @@ td.none {
   #load-window .window-body,
   #top-window .window-body {
     contain: size;
+  }
+  /* The taskbar takes its height from the foot of the screen. To make room, the window bodies
+     under the head trade 1.1rem of padding above and below for 0.5rem, and the network row's
+     floor falls by the same 1.2rem, so the drawing keeps the height it has at the floor. */
+  html.has-taskbar .dash::before {
+    min-height: calc(100vh - 24px - var(--taskbar));
+  }
+  html.has-taskbar .dash-grid {
+    grid-template-rows: auto minmax(16.8rem, 1fr) auto;
+  }
+  html.has-taskbar .dash-grid > .window:not(.is-max) > .window-body {
+    padding-block: 0.5rem;
   }
 }

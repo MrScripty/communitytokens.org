@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,7 +53,8 @@ var (
 	}
 )
 
-// fakeAPI answers the dashboard's API from what a test sets, and serves the pages from web.Handler().
+// fakeAPI answers the dashboard's API from what a test sets, and serves the pages from web.Handler()
+// and the messenger at /messenger from web.Chat(), as the site does.
 type fakeAPI struct {
 	port int
 
@@ -61,13 +63,25 @@ type fakeAPI struct {
 	events     []map[string]any
 	boxesDelay time.Duration // how long /api/boxes takes to answer
 	activityAt []time.Time   // when each /api/activity request arrived
+	hits       map[string]int
+}
+
+// hit is how many requests the path has had.
+func (f *fakeAPI) hit(path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.hits[path]
 }
 
 func startFakeAPI(t *testing.T) *fakeAPI {
 	t.Helper()
-	f := &fakeAPI{}
-	site := web.Handler()
+	f := &fakeAPI{hits: map[string]int{}}
+	site, chat := web.Handler(), web.Chat()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/messenger" || strings.HasPrefix(r.URL.Path, "/_/") {
+			chat.ServeHTTP(w, r)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			site.ServeHTTP(w, r)
 			return
@@ -77,6 +91,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
+		f.hits[r.URL.Path]++
 		f.mu.Unlock()
 		var body any
 		switch r.URL.Path {
@@ -105,8 +120,16 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
 		default:
-			http.NotFound(w, r)
-			return
+			name, ok := strings.CutPrefix(r.URL.Path, "/api/boxes/")
+			for _, c := range f.cards(boxes) {
+				if ok && c["name"] == name {
+					body = c
+				}
+			}
+			if body == nil {
+				http.NotFound(w, r)
+				return
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -128,11 +151,13 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 // origin is the page's address: the .localhost domain, as the walk's gateway uses it.
 func (f *fakeAPI) origin() string { return "http://" + domain + ":" + strconv.Itoa(f.port) }
 
-// set puts boxes on the network, all online, and events in the activity journal.
+// set puts boxes on the network, all online, and events in the activity journal. It keeps copies,
+// so a later append to f.boxes cannot write into the caller's array (typical[:2] once took a box
+// into typical[2] that way, and every later test saw it twice).
 func (f *fakeAPI) set(boxes []standIn, events []map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.boxes, f.events = boxes, events
+	f.boxes, f.events = slices.Clone(boxes), slices.Clone(events)
 }
 
 func (f *fakeAPI) cards(boxes []standIn) []map[string]any {

@@ -1441,9 +1441,10 @@ func checkTextSizes(t *testing.T, p *tab) {
 
 // checkFits checks the dashboard's live windows on a wide screen. On a projector (1920x1080, 1800x1080, the
 // same less a classic scrollbar, and 2560x1440) every window ends inside the viewport; 1040 high (a
-// 1080 screen less a browser's bar) they end at most 40 px past it. At every wide size nothing in a
-// window is cut off or drawn over (the console scrolls by design), the two drawings keep their
-// height, and every label in the network stays inside it.
+// 1080 screen less a browser's bar) they end at most 40 px past it. While the taskbar shows, the
+// screen ends at the taskbar's top. At every wide size nothing in a window is cut off or drawn over
+// (the console scrolls by design), the two drawings keep their height while their windows show, and
+// every label in the network stays inside it.
 func checkFits(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.mobile {
@@ -1452,7 +1453,7 @@ func checkFits(t *testing.T, p *tab) {
 	var r struct {
 		Size, Info string
 		Fits       bool
-		Over       float64 // how far the live windows run past the bottom of the screen
+		Over       float64 // how far the live windows run past the bottom of the screen, or the taskbar's top
 		Problems   []string
 	}
 	if err := chromedp.Do(p.ctx, chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`)); err != nil {
@@ -1461,10 +1462,13 @@ func checkFits(t *testing.T, p *tab) {
 	got := run(p, "fit", chromedp.Evaluate[string](`JSON.stringify((() => {
 		const out = [];
 		const oneScreen = matchMedia("(min-width: 1700px) and (min-height: 1040px)").matches;
+		const shown = (el) => !!el && el.getClientRects().length > 0;
+		const bar = document.querySelector(".taskbar");
+		const foot = shown(bar) ? bar.getBoundingClientRect().top : innerHeight;
 		let fits = true;
 		for (const w of document.querySelectorAll(".dash-head, .dash-grid .window")) {
 			const r = w.getBoundingClientRect();
-			if (r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5) fits = false;
+			if (r.bottom > foot + 0.5 || r.right > innerWidth + 0.5) fits = false;
 		}
 		for (const b of document.querySelectorAll(".dash-head .window-body, .dash-grid .window-body")) {
 			if (b.closest("#console-window")) continue;
@@ -1476,8 +1480,8 @@ func checkFits(t *testing.T, p *tab) {
 		}
 		const net = document.querySelector("#net-svg").getBoundingClientRect();
 		const thr = document.querySelector("#thr-svg").getBoundingClientRect();
-		if (net.height < 160) out.push("network drawing " + net.height + " px high");
-		if (thr.height < 48) out.push("throughput drawing " + thr.height + " px high");
+		if (shown(document.querySelector("#net-svg")) && net.height < 160) out.push("network drawing " + net.height + " px high");
+		if (shown(document.querySelector("#thr-svg")) && thr.height < 48) out.push("throughput drawing " + thr.height + " px high");
 		const axis = document.querySelector(".thr-axis").getBoundingClientRect();
 		const caption = document.querySelector("#thr-figures").getBoundingClientRect();
 		if (axis.bottom > caption.top + 0.5) out.push("the throughput axis runs into its figures");
@@ -1488,8 +1492,9 @@ func checkFits(t *testing.T, p *tab) {
 				out.push("network label outside the drawing: " + text.textContent);
 		}
 		const screen = document.querySelector(".dash-grid").getBoundingClientRect(); // the first screen ends with the live windows
-		return { size: innerWidth + "x" + innerHeight, fits: fits, over: screen.bottom - innerHeight, problems: out,
+		return { size: innerWidth + "x" + innerHeight, fits: fits, over: screen.bottom - foot, problems: out,
 			info: (oneScreen ? "one-screen layout" : "scrolling layout") + ", windows end at " + Math.round(screen.bottom) + " of " + innerHeight +
+				(shown(bar) ? ", the taskbar starts at " + Math.round(foot) : "") +
 				", network " + Math.round(net.height) + " px, throughput " + Math.round(thr.height) + " px" };
 	})())`))
 	if err := json.Unmarshal([]byte(got), &r); err != nil {
