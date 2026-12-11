@@ -878,7 +878,7 @@ func TestEnrollLocation(t *testing.T) {
 }
 
 // TestDonateURL: serve --donate-url takes a Stripe payment link only; GET /api/site gives it to
-// the page, empty when unset.
+// the page, empty when unset, beside the answer cap.
 func TestDonateURL(t *testing.T) {
 	for _, good := range []string{"https://buy.stripe.com/test_00g5kE0aB1cD2eF3gH", "https://donate.stripe.com/abc123",
 		"https://buy.stripe.com/a-b_c/D9"} {
@@ -935,8 +935,8 @@ func TestDonateURL(t *testing.T) {
 
 	e := newGatewayEnv(t, nil)
 	r := e.do("GET", "/api/site", nil).want(t, 200)
-	if got := jsonKeys(t, r.body); !slices.Equal(got, []string{"donate_url"}) || !bytes.Contains(r.body, []byte(`"donate_url":""`)) ||
-		r.hdr.Get("Cache-Control") != "no-store" {
+	if got := jsonKeys(t, r.body); !slices.Equal(got, []string{"donate_url", "max_tokens"}) || !bytes.Contains(r.body, []byte(`"donate_url":""`)) ||
+		!bytes.Contains(r.body, []byte(`"max_tokens":1024`)) || r.hdr.Get("Cache-Control") != "no-store" {
 		t.Fatalf("unset: %s %v", r.body, r.hdr)
 	}
 	const link = "https://donate.stripe.com/abc123"

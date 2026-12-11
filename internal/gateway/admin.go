@@ -16,13 +16,14 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   invite NOTE          make a producer invite and print it; NOTE says who it is for
   pause-keys on|off    pause or resume consumer key issuance
   key-rate N           allow N consumer keys an hour from one address (default 5)
+  max-tokens N         cap each answer at N tokens, 1 to 8192 (default 1024)
   disable-key ID       disable a key, by id or by the label the ledger shows
   disable-box NAME     disable a box: its agent is turned away and its card hidden
   release-name NAME    delete a box and its token so the name can be enrolled again; its ledger rows stay`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
-// the database, which the serving process reads per request, so it applies without a restart.
-// It prints an invite to out and nothing else secret.
+// the database, which the serving process reads per request (the answer cap at most once in 2
+// seconds), so it applies without a restart. It prints an invite to out and nothing else secret.
 func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(AdminUsage)
@@ -75,6 +76,25 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 			return err
 		}
 		if _, err := fmt.Fprintf(out, "%d keys an hour from one address\n", n); err != nil {
+			return fmt.Errorf("%s is done, but writing its result failed: %w", cmd, err)
+		}
+	case "max-tokens":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(a)
+		if err != nil || n < 1 || n > maxTokensCeiling {
+			return fmt.Errorf("max-tokens takes a whole number of tokens from 1 to %d\n%s", maxTokensCeiling, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingMaxTokens, strconv.Itoa(n)); err != nil {
+			return err
+		}
+		unit := "tokens"
+		if n == 1 {
+			unit = "token"
+		}
+		if _, err := fmt.Fprintf(out, "%d %s per answer\n", n, unit); err != nil {
 			return fmt.Errorf("%s is done, but writing its result failed: %w", cmd, err)
 		}
 	case "disable-key":

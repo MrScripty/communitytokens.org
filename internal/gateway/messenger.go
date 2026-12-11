@@ -57,8 +57,15 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/_/status":
+		n, err := g.proxy.maxTokens(sctx)
+		if err != nil {
+			internalError(w, "max_tokens setting", err)
+			return
+		}
 		hd.Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, g.boxStatus(b))
+		v := g.boxStatus(b)
+		v.MaxTokens = n
+		writeJSON(w, http.StatusOK, v)
 	case "/_/site": // the site's settings: the page cannot ask the apex, which allows no other origin
 		hd.Set("Cache-Control", "no-store")
 		g.siteInfo(w, r)
@@ -91,7 +98,8 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 }
 
 // boxStatusView is /_/status: the figures of the box's card that the messenger's status bar and
-// model list read, so the page needs no call to another host. Public, like the card.
+// model list read, so the page needs no call to another host, and the answer cap its cut-off line
+// names. Public, like the card.
 type boxStatusView struct {
 	Name        string      `json:"name"`
 	DisplayName string      `json:"display_name"` // declared by the producer
@@ -99,6 +107,7 @@ type boxStatusView struct {
 	Slots       int         `json:"slots"`
 	InFlight    int         `json:"in_flight"`
 	Queue       int         `json:"queue"`
+	MaxTokens   int         `json:"max_tokens"` // the answer cap, the site's (admin max-tokens): a disabled box shows it too
 	Models      []modelView `json:"models"`
 }
 

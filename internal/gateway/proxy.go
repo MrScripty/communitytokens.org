@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,11 @@ import (
 )
 
 const (
-	MaxBody   = 1 << 20 // request body limit
-	MaxTokens = 1024    // max_tokens cap
+	MaxBody          = 1 << 20 // request body limit
+	DefaultMaxTokens = 1024    // the answer cap (max_tokens) until admin max-tokens sets one: the demo spec's value
+	maxTokensCeiling = 8192    // the highest answer cap admin max-tokens takes
+
+	capTTL = 2 * time.Second // the answer cap is read from the database at most once in this time
 )
 
 // ErrTooLarge is ShapeRequest's error for a body over MaxBody.
@@ -52,6 +56,37 @@ type Proxy struct {
 
 	mu   sync.Mutex
 	hits map[string][]time.Time // admitted requests per key id, oldest first, within a day
+
+	capMu sync.Mutex // held while the answer cap is read, so one read serves every request in capTTL
+	capAt time.Time  // when capN was read; zero before the first read
+	capN  int        // the answer cap as the settings table gave it at capAt
+}
+
+// maxTokens is the answer cap: admin max-tokens' setting, or DefaultMaxTokens while it is unset or
+// holds anything but a whole number from 1 to maxTokensCeiling. It reads the database at most once
+// in capTTL, so a chat completion adds no read of its own, and a change applies within capTTL.
+func (p *Proxy) maxTokens(ctx context.Context) (int, error) {
+	p.capMu.Lock()
+	defer p.capMu.Unlock()
+	now := p.now()
+	if age := now.Sub(p.capAt); !p.capAt.IsZero() && age >= 0 && age < capTTL {
+		return p.capN, nil
+	}
+	v, err := p.st.Setting(ctx, settingMaxTokens)
+	if err != nil {
+		return 0, err
+	}
+	p.capN, p.capAt = maxTokensOf(v), now
+	return p.capN, nil
+}
+
+// maxTokensOf reads a max_tokens setting: a whole number from 1 to maxTokensCeiling, or
+// DefaultMaxTokens for anything else, unset included.
+func maxTokensOf(v string) int {
+	if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= maxTokensCeiling {
+		return n
+	}
+	return DefaultMaxTokens
 }
 
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
@@ -201,7 +236,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not read the request body")
 		return
 	}
-	shaped, model, err := ShapeRequest(body, p.hub.models(box))
+	maxTokens, err := p.maxTokens(sctx)
+	if err != nil {
+		log.Printf("max_tokens setting: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	shaped, model, err := ShapeRequest(body, p.hub.models(box), maxTokens)
 	if errors.Is(err, ErrTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
 		return
@@ -461,11 +502,12 @@ var shapedKeys = []string{"max_tokens", "max_completion_tokens", "num_predict", 
 
 // ShapeRequest applies the box limits to a chat completion body: it requires a shared model, named
 // once and spelled exactly "model" (the proxy calls it before the queue), refuses any other key it
-// sets spelled otherwise, caps max_tokens (and max_completion_tokens) at MaxTokens, removes
-// Ollama's num_predict (top level or in options) unless it is from 1 to MaxTokens, forces n to 1,
-// asks a stream for its usage, and merges the model's ThinkOff fields when the caller sets neither
-// think nor reasoning_effort. It returns the new body and the model.
-func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
+// sets spelled otherwise, caps max_tokens (and max_completion_tokens) at maxTokens, the answer cap
+// (a body without max_tokens gets it), removes Ollama's num_predict (top level or in options) unless
+// it is from 1 to maxTokens, forces n to 1, asks a stream for its usage, and merges the model's
+// ThinkOff fields when the caller sets neither think nor reasoning_effort. It returns the new body
+// and the model.
+func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, string, error) {
 	if len(body) > MaxBody {
 		return nil, "", ErrTooLarge
 	}
@@ -501,16 +543,16 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	if found == nil {
 		return nil, "", fmt.Errorf("model not shared: %s", model)
 	}
-	req["max_tokens"] = capTokens(req["max_tokens"])
+	req["max_tokens"] = capTokens(req["max_tokens"], maxTokens)
 	if raw, ok := req["max_completion_tokens"]; ok {
-		req["max_completion_tokens"] = capTokens(raw)
+		req["max_completion_tokens"] = capTokens(raw, maxTokens)
 	}
-	if raw, ok := req["num_predict"]; ok && !withinCap(raw) {
+	if raw, ok := req["num_predict"]; ok && !withinCap(raw, maxTokens) {
 		delete(req, "num_predict")
 	}
 	var opts map[string]json.RawMessage
 	if json.Unmarshal(req["options"], &opts) == nil && opts != nil {
-		if raw, ok := opts["num_predict"]; ok && !withinCap(raw) {
+		if raw, ok := opts["num_predict"]; ok && !withinCap(raw, maxTokens) {
 			delete(opts, "num_predict")
 			b, _ := json.Marshal(opts)
 			req["options"] = b
@@ -547,17 +589,17 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	return out, model, err
 }
 
-// withinCap reports whether raw is a whole number from 1 to MaxTokens. Ollama reads -1 and -2 as
+// withinCap reports whether raw is a whole number from 1 to maxTokens. Ollama reads -1 and -2 as
 // no limit, so those fall outside it too.
-func withinCap(raw json.RawMessage) bool {
+func withinCap(raw json.RawMessage, maxTokens int) bool {
 	var n float64
-	return json.Unmarshal(raw, &n) == nil && n >= 1 && n <= MaxTokens && n == math.Trunc(n)
+	return json.Unmarshal(raw, &n) == nil && n >= 1 && n <= float64(maxTokens) && n == math.Trunc(n)
 }
 
-// capTokens keeps a value within the cap and replaces anything else with MaxTokens.
-func capTokens(raw json.RawMessage) json.RawMessage {
-	if withinCap(raw) {
+// capTokens keeps a value within the cap, maxTokens, and replaces anything else with maxTokens.
+func capTokens(raw json.RawMessage, maxTokens int) json.RawMessage {
+	if withinCap(raw, maxTokens) {
 		return raw
 	}
-	return json.RawMessage(fmt.Sprint(MaxTokens))
+	return json.RawMessage(strconv.Itoa(maxTokens))
 }

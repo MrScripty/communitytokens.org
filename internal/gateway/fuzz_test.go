@@ -44,7 +44,7 @@ func FuzzShapeRequest(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		out, model, err := ShapeRequest(body, fuzzShared)
+		out, model, err := ShapeRequest(body, fuzzShared, DefaultMaxTokens)
 		if err != nil {
 			if out != nil {
 				t.Fatalf("an error with a body: %v", err)
@@ -52,7 +52,7 @@ func FuzzShapeRequest(f *testing.F) {
 			return
 		}
 		checkShaped(t, body, out, model)
-		again, model2, err := ShapeRequest(out, fuzzShared)
+		again, model2, err := ShapeRequest(out, fuzzShared, DefaultMaxTokens)
 		if err != nil || model2 != model || !bytes.Equal(again, out) {
 			t.Fatalf("shaping again changed it:\n%s\n%s\n%q %v", out, again, model2, err)
 		}
@@ -86,10 +86,10 @@ func checkShaped(t *testing.T, in, out []byte, model string) {
 		!slices.ContainsFunc(fuzzShared, func(m proto.Model) bool { return m.Name == name }) {
 		t.Fatalf("the engine reads model %s, ShapeRequest said %q: %s", engine.Model, model, out)
 	}
-	if !withinCap(engine.MaxTokens) {
+	if !withinCap(engine.MaxTokens, DefaultMaxTokens) {
 		t.Fatalf("the engine reads max_tokens %s: %s", engine.MaxTokens, out)
 	}
-	if engine.MaxCompletionTokens != nil && !withinCap(engine.MaxCompletionTokens) {
+	if engine.MaxCompletionTokens != nil && !withinCap(engine.MaxCompletionTokens, DefaultMaxTokens) {
 		t.Fatalf("the engine reads max_completion_tokens %s: %s", engine.MaxCompletionTokens, out)
 	}
 	if engine.N != nil && string(engine.N) != "1" {
