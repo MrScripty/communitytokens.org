@@ -1089,7 +1089,7 @@ function main(handed, takeKey) {
       parts.push(m.quantization);
     }
     if (m.context_length) { // what the figure is: "served" by the engine, or the "model maximum"
-      parts.push("context " + num(m.context_length) + (m.context_label ? " (" + m.context_label + ")" : ""));
+      parts.push("context " + num(m.context_length) + (m.context_label ? ", " + m.context_label : ""));
     }
     return parts.join(", ");
   }

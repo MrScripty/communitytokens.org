@@ -24,7 +24,8 @@ import (
 
 // TestLiveWalk walks the onboarding against the deployed site, with nothing simulated. A producer
 // in a fresh headless Chrome at 1440x900 enters an invite made over SSH, gets the command, copies
-// it and runs it with an empty HOME (it installs the agent and enrolls this computer with the
+// it and runs it with an empty HOME in a session of its own, with no terminal (it installs the
+// agent, which has no terminal to ask "Share which model?" and enrolls this computer with the
 // model its engine lists first), types the confirmation code the agent prints, presses Confirm
 // and sees the box live. A consumer in a second fresh Chrome at 390x844 gets a key, opens the
 // messenger with it, sends one message on the box's own messenger and watches the answer stream,
@@ -116,21 +117,25 @@ func TestLiveWalk(t *testing.T) {
 	w.wait(p, "Your box is live", `!document.querySelector("#enroll-live").hidden`, 20*time.Second)
 	tConfirmed := time.Since(tStart)
 	if got := p.text("#owner-key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
-		t.Errorf("owner key on screen %q, want ctk_ and 32 dots", got)
+		// It may be the key itself: print no more than its first 8 characters.
+		t.Errorf("owner key on screen begins %q, want ctk_ and 32 dots", got[:min(8, len(got))])
 	}
 	// The producer saves the owner key with Copy; the walk keeps it to disable it at the end.
 	p.click(`#owner-key-once button.copy`)
 	w.wait(p, "owner key copied", `["Copied", "Selected"].includes(document.querySelector("#owner-key-once button.copy").textContent)`, 5*time.Second)
+	var ownerKey string
 	if p.text(`#owner-key-once button.copy`) == "Copied" {
-		w.ownerKey = run(p, "clipboard", chromedp.Evaluate[string](`navigator.clipboard.readText()`, chromedp.EvalAwaitPromise))
+		ownerKey = run(p, "clipboard", chromedp.Evaluate[string](`navigator.clipboard.readText()`, chromedp.EvalAwaitPromise))
 	} else { // the clipboard refused: the page showed the key to select it
-		w.ownerKey = p.text("#owner-key-value")
+		ownerKey = p.text("#owner-key-value")
 		p.click("#owner-key-show")
 	}
-	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(w.ownerKey) {
-		t.Fatalf("owner key has an unexpected form")
+	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(ownerKey) {
+		t.Fatalf("the owner key read from the page has an unexpected form, so the walk cannot disable it: " +
+			"disable it with deploy/admin.sh disable-key once its label is known")
 	}
-	w.secret(w.ownerKey)
+	w.ownerKey = ownerKey
+	w.secret(ownerKey)
 	w.shot(p, "live", "#enroll-live", 3000, "Producer: the box is live; the owner key shows once")
 
 	for deadline := time.Now().Add(2 * time.Minute); ; pause(context.WithoutCancel(t.Context()), 250*time.Millisecond) {
@@ -259,6 +264,8 @@ func TestLiveWalk(t *testing.T) {
 		w.shot(c, "phone-box-back", "", 2500, "The laptop wakes: the agent reconnects by itself")
 		t.Logf("heartbeat: agent frozen -> card offline after %s; thawed -> card online after %s", offlineAfter.Round(10*time.Millisecond),
 			backAfter.Round(10*time.Millisecond))
+	} else {
+		t.Error("no ct-agent run process found in the command's session, so the heartbeat leg (SIGSTOP until offline) did not run")
 	}
 
 	// ---- The dashboard on the phone ----
@@ -346,40 +353,57 @@ func newLiveWalk(t *testing.T) *liveWalk {
 	return w
 }
 
-// cleanUp stops the agent, releases the name and disables the keys, whatever the walk reached.
+// cleanUp stops the agent, releases the name and disables the keys, whatever the walk reached. A
+// step that fails is reported and the rest still run.
 func (w *liveWalk) cleanUp() {
 	w.stopAgent()
 	if w.started {
 		if _, code := w.card(); code == http.StatusOK {
 			w.t.Logf("releasing %s", liveBox)
-			w.admin("release-name", liveBox)
+			if _, err := w.adminTry("release-name", liveBox); err != nil {
+				w.t.Errorf("cleanup: %v", err)
+			}
 		}
 		if _, code := w.card(); code != http.StatusNotFound {
-			w.t.Errorf("/api/boxes/%s answers %d after release-name", liveBox, code)
+			w.t.Errorf("cleanup: /api/boxes/%s answers %d after release-name; expected 404", liveBox, code)
 		}
 	}
 	for _, k := range []string{w.key, w.ownerKey} {
-		if k != "" {
-			w.admin("disable-key", k[4:10]) // by the label the ledger shows
+		if len(k) < 10 { // set only once it matched ^ctk_[a-z2-7]{32}$
+			continue
+		}
+		if _, err := w.adminTry("disable-key", k[4:10]); err != nil { // by the label the ledger shows
+			w.t.Errorf("cleanup: %v", err)
 		}
 	}
 }
 
-// admin runs `ct-gateway admin ARG...` on the gateway over SSH and returns what it printed.
+// admin runs `ct-gateway admin ARG...` on the gateway over SSH and returns what it printed. It
+// ends the test when the command fails.
 func (w *liveWalk) admin(args ...string) string {
+	w.t.Helper()
+	s, err := w.adminTry(args...)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return s
+}
+
+// adminTry is admin that returns a failure instead of ending the test, for the cleanup.
+func (w *liveWalk) adminTry(args ...string) (string, error) {
 	w.t.Helper()
 	//nolint:gosec // G204: the repository's deploy/admin.sh, with the walk's own arguments
 	cmd := exec.CommandContext(context.WithoutCancel(w.t.Context()), filepath.Join(w.repo, "deploy", "admin.sh"), args...)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
-		w.t.Fatalf("admin %s: %v", args[0], err)
+		return "", fmt.Errorf("admin %s: %w", args[0], err)
 	}
 	s := strings.TrimSpace(string(out))
 	if args[0] != "invite" {
 		w.t.Logf("admin %s: %s", args[0], s)
 	}
-	return s
+	return s, nil
 }
 
 // card returns the box's status from /api/boxes/<box> and the HTTP status.
@@ -437,7 +461,11 @@ func (w *liveWalk) masked(text string) string {
 }
 
 // runCommand runs the copied command in a shell with HOME set to an empty folder, its output going
-// to the returned buffer, in a process group of its own.
+// to the returned buffer, in a session of its own with no controlling terminal. In the test's own
+// session it would be a background process group: when a terminal runs the test, the agent's read
+// of /dev/tty for "Share which model?" would stop it with SIGTTIN. Without a terminal the agent
+// shares the model its engine lists first. The session's id is the shell's process id, so
+// kill(-pid) still reaches every process in it.
 func (w *liveWalk) runCommand(command string) *lockedBuffer {
 	w.t.Helper()
 	home := filepath.Join(w.tmp, "home")
@@ -455,7 +483,7 @@ func (w *liveWalk) runCommand(command string) *lockedBuffer {
 	cmd := exec.CommandContext(context.WithoutCancel(w.t.Context()), "/bin/sh", "-c", command)
 	cmd.Env = append(env, "HOME="+home)
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		w.t.Fatal(err)
 	}

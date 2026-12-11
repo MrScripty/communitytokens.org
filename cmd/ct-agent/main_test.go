@@ -13,43 +13,61 @@ import (
 	"testing"
 )
 
-// TestPromptInput: enroll asks "Share which model?" on the terminal whenever there is one.
-// install.sh runs enroll with standard input from /dev/null, a character device that is no
-// terminal; reading it gave model 1 without a question.
+// TestPromptInput: enroll asks "Share which model?" on the terminal whenever there is one, and
+// closes it when enroll is done. install.sh runs enroll with standard input from /dev/null, a
+// character device that is no terminal; reading it gave model 1 without a question. With no
+// terminal, a character device on standard input other than /dev/null is read.
 func TestPromptInput(t *testing.T) {
-	null, err := os.Open(os.DevNull)
-	if err != nil {
-		t.Fatal(err)
+	open := func(name string) *os.File {
+		f, err := os.Open(name) //nolint:gosec // G304: name is os.DevNull or /dev/zero, the devices the test reads
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
 	}
-	defer func() { _ = null.Close() }()
+	null, zero := open(os.DevNull), open("/dev/zero")
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = pr.Close() }()
-	defer func() { _ = pw.Close() }()
-	term, tw, err := os.Pipe() // stands in for the terminal
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = term.Close() }()
-	defer func() { _ = tw.Close() }()
-	tty := func() (*os.File, error) { return term, nil }
+	t.Cleanup(func() { _ = pr.Close(); _ = pw.Close() })
 	noTTY := func() (*os.File, error) { return nil, errors.New("device not configured") }
 	for _, tc := range []struct {
-		name  string
-		stdin *os.File
-		open  func() (*os.File, error)
-		want  io.Reader
+		name     string
+		stdin    *os.File
+		terminal bool // a terminal opens
+		want     string
 	}{
-		{"install.sh in a terminal", null, tty, term},
-		{"piped, in a terminal", pr, tty, term},
-		{"/dev/null, no terminal", null, noTTY, nil},
-		{"piped, no terminal", pr, noTTY, nil},
+		{"install.sh in a terminal", null, true, "terminal"},
+		{"piped, in a terminal", pr, true, "terminal"},
+		{"/dev/zero, in a terminal", zero, true, "terminal"},
+		{"/dev/null, no terminal", null, false, "none"},
+		{"piped, no terminal", pr, false, "none"},
+		{"/dev/zero, no terminal", zero, false, "stdin"},
 	} {
-		if got := promptInput(tc.stdin, tc.open); got != tc.want {
-			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		term, tw, err := os.Pipe() // stands in for the terminal
+		if err != nil {
+			t.Fatal(err)
 		}
+		openTTY := noTTY
+		if tc.terminal {
+			openTTY = func() (*os.File, error) { return term, nil }
+		}
+		got, done := promptInput(tc.stdin, openTTY)
+		which := map[io.Reader]string{nil: "none", io.Reader(term): "terminal", io.Reader(tc.stdin): "stdin"}[got]
+		if which != tc.want {
+			t.Errorf("%s: reads %q, want %q", tc.name, which, tc.want)
+		}
+		done()
+		_ = tw.Close() // a read of the terminal now ends at once: EOF while open, ErrClosed once closed
+		if _, err := term.Read(make([]byte, 1)); tc.terminal != errors.Is(err, os.ErrClosed) {
+			t.Errorf("%s: after done the terminal read gave %v; closed should be %v", tc.name, err, tc.terminal)
+		}
+		if _, err := tc.stdin.Stat(); err != nil {
+			t.Errorf("%s: done closed standard input: %v", tc.name, err)
+		}
+		_ = term.Close()
 	}
 }
 
