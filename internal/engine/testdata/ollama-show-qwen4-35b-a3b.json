@@ -1,0 +1,16 @@
+{
+ "details": {
+  "parent_model": "",
+  "format": "gguf",
+  "family": "qwen4moe",
+  "families": [
+   "qwen4moe"
+  ],
+  "parameter_size": "35B",
+  "quantization_level": "Q4_K_M"
+ },
+ "model_info": {
+  "general.architecture": "qwen4moe",
+  "qwen4moe.context_length": 262144
+ }
+}
