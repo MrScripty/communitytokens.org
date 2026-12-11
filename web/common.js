@@ -230,16 +230,19 @@ window.CT = (function () {
 
   // keyOnClick gives a link its key only while it is followed (click, middle click, Enter): the
   // link shows its plain address on hover and in the status bar, and the page it opens takes the
-  // key from the fragment and removes it. keyed() returns the address with the key, or "".
-  function keyOnClick(a, keyed) {
+  // key from the fragment and removes it. keyed() returns the address with the key, or "". The
+  // plain address is plain() when given, else the link's address as it stands now, taken once; it
+  // is never read back from the link, which may hold the keyed address for that moment.
+  function keyOnClick(a, keyed, plain) {
+    const first = a.getAttribute("href");
+    const plainHref = typeof plain === "function" ? plain : () => first;
     const follow = () => {
       const href = keyed();
       if (!href) {
         return;
       }
-      const plain = a.getAttribute("href");
       a.setAttribute("href", href);
-      window.setTimeout(() => a.setAttribute("href", plain), 0);
+      window.setTimeout(() => a.setAttribute("href", plainHref()), 0);
     };
     a.addEventListener("click", follow);
     a.addEventListener("auxclick", follow);

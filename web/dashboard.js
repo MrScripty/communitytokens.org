@@ -69,19 +69,24 @@ function main(handed, takeKey) {
 
   // ---- Health of the live figures ----
 
-  // The status line says "Live" only while stats, boxes and activity each answered within the last
-  // STALE_AFTER ms. A poll that fails says so at once; a poll that hangs is cut off by call()'s
-  // timeout, and the watchdog below flips the line even before that.
-  const STALE_AFTER = 6000;
+  // The status line says "Live" only once stats, boxes and activity have each answered since the
+  // page opened (or the tab showed again), and while each answered within the last STALE_AFTER ms.
+  // STALE_AFTER is longer than a poll's pause plus call()'s read timeout, so a slow answer that
+  // arrives in time never flips the line; a read that hangs ends at the timeout and flips it then,
+  // and the watchdog below flips it even when nothing returns.
+  const STALE_AFTER = 8000; // 2 s between polls + 5 s read timeout + 1 s
+  const LIVE_POLLS = ["stats", "boxes", "activity"];
   const failing = new Set();
-  const lastOK = {};
-  function resetClock() {
-    const now = performance.now();
-    for (const name of ["stats", "boxes", "activity"]) {
-      lastOK[name] = now;
+  const lastOK = {}; // poll name -> time of its last success since the clock started; absent before
+  let since = 0; // when the clock started: page open, or the tab shown again
+  function startClock() {
+    since = performance.now();
+    for (const name of LIVE_POLLS) {
+      delete lastOK[name];
     }
+    failing.clear();
   }
-  resetClock();
+  startClock();
   function health(name, ok) {
     if (ok) {
       failing.delete(name);
@@ -93,22 +98,51 @@ function main(handed, takeKey) {
   }
   function showHealth() {
     const now = performance.now();
-    const stale = failing.size > 0 || Object.keys(lastOK).some((name) => now - lastOK[name] > STALE_AFTER);
+    const answered = LIVE_POLLS.every((name) => name in lastOK);
+    const stale = failing.size > 0 ||
+      LIVE_POLLS.some((name) => now - (name in lastOK ? lastOK[name] : since) > STALE_AFTER);
     const el = $("dash-status");
-    setText(el, stale ? "Cannot reach the server. The figures may be out of date." : "Live: the figures refresh every 2 seconds.");
+    setText(el, stale ? "Cannot reach the server. The figures may be out of date."
+      : answered ? "Live: the figures refresh every 2 seconds." : "Waiting for the first figures.");
     el.classList.toggle("error", stale);
   }
+  showHealth();
   window.setInterval(() => {
     if (!document.hidden) {
       showHealth();
     }
   }, 1000);
-  // Polls sleep while the tab is hidden; their clocks start again when it shows.
+  // Polls sleep while the tab is hidden; when it shows again, Live waits for fresh answers.
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
-      resetClock();
+      startClock();
+      showHealth();
     }
   });
+
+  // fit keeps the first items of a list that its window shows on the projector, where the window
+  // has a fixed height; note(k), when given, says what the k items left out are. Elsewhere the
+  // window grows with its list and nothing is left out.
+  function fit(list, note) {
+    const body = list.parentElement;
+    const over = () => body.scrollHeight > body.clientHeight + 1;
+    let hidden = 0;
+    while (list.childElementCount > 1 && over()) {
+      list.lastElementChild.remove();
+      hidden++;
+    }
+    if (hidden && note) {
+      const more = document.createElement("li");
+      more.className = "more";
+      more.textContent = note(hidden);
+      list.append(more);
+      while (list.childElementCount > 2 && over()) {
+        more.previousElementSibling.remove();
+        hidden++;
+        more.textContent = note(hidden);
+      }
+    }
+  }
 
   // ---- Community Stats and Network Throughput ----
 
@@ -176,9 +210,8 @@ function main(handed, takeKey) {
     });
     svg.replaceChildren(...parts);
     const last = values.length ? values[values.length - 1] : null;
-    show("thr-figures", values.length > 0);
     setText($("thr-now"), n(last));
-    setText($("thr-peak"), num(peak));
+    setText($("thr-peak"), values.some((v) => v !== null) ? num(peak) : DASH);
     setText($("thr-summary"), values.length
       ? "Bars for " + values.length + " minutes. This minute: " + n(last) + " completion tokens. Peak: " + num(peak) + "."
       : "");
@@ -456,6 +489,7 @@ function main(handed, takeKey) {
       return li;
     });
     $("loads").replaceChildren(...items);
+    fit($("loads"), (k) => "and " + plural(k, "more box", "more boxes") + " online");
   }
 
   function renderTop() {
@@ -474,6 +508,7 @@ function main(handed, takeKey) {
       li.append(span("rank", String(i + 1)), body);
       return li;
     }));
+    fit($("tops"));
   }
 
   // ---- Recent Activity and Live Console ----
@@ -574,9 +609,6 @@ function main(handed, takeKey) {
           p.append(span("bad", ["call ended", e.box, model, "status " + e.status].filter(Boolean).join(" ")));
         }
         break;
-      case "key_issued":
-        p.append("key issued");
-        break;
       default:
         return null;
     }
@@ -610,8 +642,6 @@ function main(handed, takeKey) {
         const t = tokens(e);
         return [e.box + (t === null ? " served a call; its engine reported no token counts" : " served " + plural(t, "token", "tokens"))];
       }
-      case "key_issued":
-        return ["A key was issued"];
     }
     return null;
   }
@@ -638,11 +668,7 @@ function main(handed, takeKey) {
     }
     $("activity").replaceChildren(...items);
     // On the projector the list holds as many of the newest events as its window shows.
-    const list = $("activity");
-    const body = list.parentElement;
-    while (list.childElementCount > 1 && body.scrollHeight > body.clientHeight + 1) {
-      list.lastElementChild.remove();
-    }
+    fit($("activity"));
     show("activity-empty", items.length === 0);
   }
 
@@ -687,10 +713,10 @@ function main(handed, takeKey) {
     f.send.setAttribute("aria-label", "Send the prompt to " + name);
     f.answer.setAttribute("aria-label", "Answer from " + name);
     f.chat.setAttribute("aria-label", "Chat with " + name);
-    keyOnClick(f.chat, () => {
-      const c = entry.card;
-      return consumerKey && c && SAFE_ADDR.test(c.address || "") ? c.address + "/#k=" + encodeURIComponent(consumerKey) : "";
-    });
+    const chatAddress = () => (entry.card && SAFE_ADDR.test(entry.card.address || "") ? entry.card.address : "");
+    keyOnClick(f.chat,
+      () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
+      () => chatAddress() + "/");
     const entry = { el: el, f: f, card: null, ctl: null, models: "" };
     f.try.addEventListener("submit", (ev) => {
       ev.preventDefault();
@@ -1078,7 +1104,7 @@ function main(handed, takeKey) {
       time.textContent = clock(when);
       const tc = cell("td", "", "Time", "lead");
       tc.append(time);
-      const ok = r.status >= 200 && r.status < 300;
+      const failed = finite(r.status) && (r.status < 200 || r.status >= 300);
       tr.append(
         tc,
         cell("td", r.box || "", "Box"),
@@ -1088,7 +1114,7 @@ function main(handed, takeKey) {
         cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
         cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
         cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
-        cell("td", String(r.status), "Status", "num" + (ok ? "" : " failed"))
+        cell("td", finite(r.status) ? String(r.status) : DASH, "Status", "num" + (failed ? " failed" : ""))
       );
       return tr;
     });
@@ -1135,6 +1161,8 @@ function main(handed, takeKey) {
       renderNetwork();
       renderThroughput();
       renderRecent();
+      renderLoad();
+      renderTop();
     });
   });
   // A key pasted into the address of an open dashboard arrives as a fragment change.

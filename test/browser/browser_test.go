@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -844,6 +845,9 @@ func walk(t *testing.T, vp viewport) {
 	d.wait("the card scrolled to the top", `Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`, 5*time.Second)
 
 	// ---- Consumer: accept the notice, get a key, hand it to the dashboard ----
+	if got := d.text(`[data-stat="keys_today"]`); got != "0" {
+		t.Errorf("keys issued today %q before the first key, want 0", got)
+	}
 	p.click("#key-button")
 	p.wait("the notice reminder", `document.querySelector("#key-message").textContent.includes("accept the notice")`, 5*time.Second)
 	p.click("#accept")
@@ -877,6 +881,7 @@ func walk(t *testing.T, vp viewport) {
 		p.wait(id+" plain again", `document.querySelector("`+id+`").getAttribute("href") === "`+plain+`"`, 2*time.Second)
 	}
 	p.snap("key-issued", "#get-an-api-key")
+	d.wait("the Keys issued today tile to count the key", `document.querySelector('[data-stat="keys_today"]').textContent === "1"`, 3*live)
 	checkCode(t, p)
 
 	// The dashboard opened from the key's link: the key leaves the address before the first paint.
@@ -940,8 +945,9 @@ func walk(t *testing.T, vp viewport) {
 		document.querySelector('[data-stat="keys_today"]').textContent === "1"`, 3*live)
 	d.wait("the activity and top boxes", `document.querySelector("#activity li").textContent.endsWith(`+jsString(box+" served 32 tokens")+`) &&
 		document.querySelector('#tops li[data-box="`+box+`"]')?.textContent === "1`+box+`32 tokens, 1 call"`, 3*live)
-	if !strings.Contains(d.text("#console-lines"), "key issued") || !strings.Contains(d.text("#activity"), "A key was issued") {
-		t.Error("the key's issue is not in the console and the activity")
+	// Keys show only as a count: the gateway sends no event for a key, and the page names none.
+	if strings.Contains(d.text("#console-lines"), "key") || strings.Contains(d.text("#activity"), "key") {
+		t.Error("the console or the activity mentions a key")
 	}
 	d.snap("try-it", card)
 	d.wait("the ledger row", `[...document.querySelectorAll("#rows-body tr")].some(r => r.textContent.includes("`+box+`") && r.textContent.includes("200"))`, 2*refresh)
@@ -961,9 +967,12 @@ func walk(t *testing.T, vp viewport) {
 	checkTextSizes(t, d)
 	d.snap("screen-after-call", "")
 	if !vp.mobile {
-		// Screens near the projector's: one screen where the windows fit (at least 1040 px high and
-		// 1700 wide), the page scrolling elsewhere; never a window cut off or a drawing squashed.
-		for _, sz := range [][2]int64{{1920, 1040}, {1920, 960}, {1512, 860}, {1512, 1080}, {2560, 1440}} {
+		// Screens near the projector's, with live figures on screen. Where the one-screen layout
+		// applies (at least 1700x1040) the bottom row keeps the height its content needs and the
+		// network row gives way; where even that does not fit the page scrolls. 1903 is 1920 less a
+		// classic scrollbar. Never a window cut off or a drawing squashed.
+		for _, sz := range [][2]int64{{1700, 1040}, {1800, 1080}, {1880, 1040}, {1900, 1040}, {1903, 1040}, {1903, 1080}, {1920, 1040},
+			{2560, 1440}, {1920, 960}, {1512, 860}, {1512, 1080}} {
 			name := fmt.Sprintf("%dx%d", sz[0], sz[1])
 			d.do("resize to "+name, chromedp.EmulateViewport(sz[0], sz[1], chromedp.EmulateScale(1)))
 			d.wait("the layout at "+name, `window.innerWidth === `+strconv.FormatInt(sz[0], 10)+` && window.innerHeight === `+strconv.FormatInt(sz[1], 10), 5*time.Second)
@@ -976,46 +985,54 @@ func walk(t *testing.T, vp viewport) {
 		time.Sleep(300 * time.Millisecond)
 		checkFits(t, d)
 
-		// Polls that hang (stats, boxes and activity all stalled, so only the read timeout and the
-		// watchdog can notice): the status line stops saying Live within about 6 s, and says it
-		// again once the figures come back.
-		var mu sync.Mutex
-		var paused []fetch.RequestID
-		if err := chromedp.Listen(d.ctx, func(ev any) {
-			if e, ok := ev.(*fetch.EventRequestPaused); ok {
-				mu.Lock()
-				paused = append(paused, e.RequestID)
-				mu.Unlock()
-			}
-		}); err != nil {
-			t.Fatal(err)
+		const live, stale, waiting = "Live: the figures refresh every 2 seconds.", "Cannot reach the server. The figures may be out of date.",
+			"Waiting for the first figures."
+		statusIs := func(text string) string {
+			return `document.querySelector("#dash-status").textContent === ` + jsString(text) +
+				` && document.querySelector("#dash-status").classList.contains("error") === ` + strconv.FormatBool(text == stale)
 		}
-		d.do("stall the live polls", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-			_, err := cdp.Call(ctx, tg, fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{
-				{URLPattern: "*/api/stats*"}, {URLPattern: "*/api/boxes*"}, {URLPattern: "*/api/activity*"}}})
-			return err
-		}))
-		stalled := time.Now()
-		d.wait("the status line to say the figures are stale", `document.querySelector("#dash-status").textContent === "Cannot reach the server. The figures may be out of date." &&
-			document.querySelector("#dash-status").classList.contains("error")`, 9*time.Second)
-		took := time.Since(stalled)
+		in := intercept(d)
+
+		// Polls that hang (stats, boxes and activity all held, so only the read timeout and the
+		// watchdog can notice): the line stops saying Live within about 7 s, and says it again once
+		// the figures come back.
+		in.start(0)
+		held := time.Now()
+		d.wait("the status line to say the figures are stale", statusIs(stale), 10*time.Second)
+		took := time.Since(held)
 		t.Logf("status line stale %.1f s after the live polls stopped answering", took.Seconds())
-		if took > 8*time.Second { // 6 s without a success, a 1 s watchdog tick, 1 s of slack
+		if took > 8500*time.Millisecond { // the next poll within 2 s, the 5 s read timeout, 1.5 s of slack
 			t.Errorf("the status line said Live for %.1f s over stalled figures", took.Seconds())
 		}
 		d.snap("status-stale", "header.dash-head")
-		d.do("release the live polls", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-			mu.Lock()
-			ids := append([]fetch.RequestID(nil), paused...)
-			mu.Unlock()
-			for _, id := range ids {
-				cdp.Call(ctx, tg, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: id}) // the page may have given up on it
-			}
-			_, err := cdp.Call(ctx, tg, fetch.Disable, cdp.Empty{})
-			return err
-		}))
-		d.wait("the status line Live again", `document.querySelector("#dash-status").textContent === "Live: the figures refresh every 2 seconds." &&
-			!document.querySelector("#dash-status").classList.contains("error")`, 8*time.Second)
+		in.stop()
+		d.wait("the status line Live again", statusIs(live), 10*time.Second)
+
+		// Slow but healthy: every live poll answers after 4.8 s, inside the read timeout. The line
+		// keeps saying Live.
+		in.start(4800 * time.Millisecond)
+		seen := statuses(d, 15*time.Second)
+		in.stop()
+		t.Logf("with 4.8 s answers for 15 s the status line read %q", seen)
+		if len(seen) != 1 || seen[0] != live {
+			t.Errorf("with slow but healthy answers the status line read %q, want only %q", seen, live)
+		}
+		d.wait("the status line Live after the slow answers", statusIs(live), 10*time.Second)
+
+		// Nothing says Live before the first answers: a new dashboard whose polls are held from
+		// the start reads "Waiting for the first figures.", then Live once they answer.
+		f := p.openTab("first")
+		fin := intercept(f)
+		fin.start(0)
+		f.do("open a dashboard with its polls held", chromedp.Navigate(s.origin+"/dashboard"))
+		seen = statuses(f, 3*time.Second)
+		f.snap("status-waiting", "header.dash-head")
+		fin.stop()
+		f.wait("the new dashboard Live", statusIs(live), 10*time.Second)
+		if len(seen) != 1 || seen[0] != waiting {
+			t.Errorf("before its first answers a dashboard read %q, want only %q", seen, waiting)
+		}
+		f.finish(s)
 	}
 	for _, w := range []string{"stats", "console", "activity", "throughput", "top"} {
 		d.snap(w+"-after-call", "#"+w+"-window")
@@ -1167,6 +1184,91 @@ func followed(p *tab, sel string) string {
 	})()`)
 }
 
+// interceptor holds a tab's requests to the live polls (stats, boxes, activity) through CDP Fetch:
+// held until stop, or answered after a delay.
+type interceptor struct {
+	p     *tab
+	mu    sync.Mutex
+	delay time.Duration // 0 holds a request until stop
+	held  []fetch.RequestID
+}
+
+func intercept(p *tab) *interceptor {
+	p.t.Helper()
+	in := &interceptor{p: p}
+	err := chromedp.Listen(p.ctx, func(ev any) {
+		e, ok := ev.(*fetch.EventRequestPaused)
+		if !ok {
+			return
+		}
+		in.mu.Lock()
+		delay := in.delay
+		if delay == 0 {
+			in.held = append(in.held, e.RequestID)
+		}
+		in.mu.Unlock()
+		if delay > 0 {
+			go func(id fetch.RequestID) {
+				time.Sleep(delay)
+				in.release(id)
+			}(e.RequestID)
+		}
+	})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return in
+}
+
+// release lets one held request go on; the page may have given up on it already.
+func (in *interceptor) release(id fetch.RequestID) {
+	chromedp.Do(in.p.ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		cdp.Call(ctx, tg, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: id})
+		return nil
+	}))
+}
+
+func (in *interceptor) start(delay time.Duration) {
+	in.p.t.Helper()
+	in.mu.Lock()
+	in.delay = delay
+	in.mu.Unlock()
+	in.p.do("intercept the live polls", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{
+			{URLPattern: "*/api/stats*"}, {URLPattern: "*/api/boxes*"}, {URLPattern: "*/api/activity*"}}})
+		return err
+	}))
+}
+
+func (in *interceptor) stop() {
+	in.p.t.Helper()
+	in.mu.Lock()
+	ids := in.held
+	in.held = nil
+	in.mu.Unlock()
+	for _, id := range ids {
+		in.release(id)
+	}
+	in.p.do("stop intercepting", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, fetch.Disable, cdp.Empty{})
+		return err
+	}))
+}
+
+// statuses reads the dashboard's status line every 100 ms for d and returns each text it showed,
+// in order of first appearance.
+func statuses(p *tab, d time.Duration) []string {
+	p.t.Helper()
+	var seen []string
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		got := eval[string](p, "status line", `document.querySelector("#dash-status").textContent`)
+		if !slices.Contains(seen, got) {
+			seen = append(seen, got)
+		}
+	}
+	return seen
+}
+
 // jsString quotes s for a JavaScript expression.
 func jsString(s string) string {
 	b, _ := json.Marshal(s)
@@ -1263,26 +1365,30 @@ func checkTextSizes(t *testing.T, p *tab) {
 	}
 }
 
-// checkFits checks the dashboard's live windows on a wide screen. Where the one-screen layout applies
-// (at least 1700x1040, which a 1920x1080 projector must meet) every window ends inside the viewport;
-// everywhere, nothing in a window is cut off or drawn over (the console scrolls by design), the two
+// checkFits checks the dashboard's live windows on a wide screen. On a projector (1920x1080, 1800x1080, the
+// same less a classic scrollbar, and 2560x1440) every window ends inside the viewport. At every
+// wide size nothing in a window is cut off or drawn over (the console scrolls by design), the two
 // drawings keep their height, and every label in the network stays inside it.
 func checkFits(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.mobile {
 		return
 	}
-	cut := run(p, "one screen", chromedp.Evaluate[[]string](`(() => {
-		window.scrollTo(0, 0);
+	var r struct {
+		Size, Info string
+		Fits       bool
+		Problems   []string
+	}
+	if err := chromedp.Do(p.ctx, chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`)); err != nil {
+		t.Fatal(err)
+	}
+	got := run(p, "fit", chromedp.Evaluate[string](`JSON.stringify((() => {
 		const out = [];
 		const oneScreen = matchMedia("(min-width: 1700px) and (min-height: 1040px)").matches;
-		const size = innerWidth + "x" + innerHeight;
-		if (size === "1920x1080" && !oneScreen) out.push("1920x1080 does not get the one-screen layout");
-		if (oneScreen) {
-			for (const w of document.querySelectorAll(".dash-screen .window")) {
-				const r = w.getBoundingClientRect();
-				if (r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5) out.push(w.id + " ends at " + r.right + "x" + r.bottom);
-			}
+		let fits = true;
+		for (const w of document.querySelectorAll(".dash-screen .window")) {
+			const r = w.getBoundingClientRect();
+			if (r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5) fits = false;
 		}
 		for (const b of document.querySelectorAll(".dash-screen .window-body")) {
 			if (b.closest("#console-window")) continue;
@@ -1297,18 +1403,28 @@ func checkFits(t *testing.T, p *tab) {
 		if (net.height < 160) out.push("network drawing " + net.height + " px high");
 		if (thr.height < 48) out.push("throughput drawing " + thr.height + " px high");
 		const axis = document.querySelector(".thr-axis").getBoundingClientRect();
-		const caption = document.querySelector(".thr").nextElementSibling.getBoundingClientRect();
-		if (axis.bottom > caption.top + 0.5) out.push("the throughput axis runs into its caption");
+		const caption = document.querySelector("#thr-figures").getBoundingClientRect();
+		if (axis.bottom > caption.top + 0.5) out.push("the throughput axis runs into its figures");
 		for (const text of document.querySelectorAll("#net-svg text")) {
 			if (!text.textContent) continue;
 			const r = text.getBoundingClientRect();
 			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
 				out.push("network label outside the drawing: " + text.textContent);
 		}
-		return out.map((o) => size + ": " + o);
-	})()`))
-	if len(cut) > 0 {
-		t.Errorf("the dashboard cuts something off: %q", cut)
+		const screen = document.querySelector(".dash-screen").getBoundingClientRect();
+		return { size: innerWidth + "x" + innerHeight, fits: fits, problems: out,
+			info: (oneScreen ? "one-screen layout" : "scrolling layout") + ", windows end at " + Math.round(screen.bottom) + " of " + innerHeight +
+				", network " + Math.round(net.height) + " px, throughput " + Math.round(thr.height) + " px" };
+	})())`))
+	if err := json.Unmarshal([]byte(got), &r); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s: %s", r.Size, r.Info)
+	if slices.Contains([]string{"1920x1080", "1903x1080", "1800x1080", "2560x1440"}, r.Size) && !r.Fits {
+		t.Errorf("%s: the live windows do not fit one screen (%s)", r.Size, r.Info)
+	}
+	for _, pr := range r.Problems {
+		t.Errorf("%s: %s", r.Size, pr)
 	}
 }
 

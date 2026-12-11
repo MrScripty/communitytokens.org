@@ -117,11 +117,12 @@
     <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
   </div>
   <div class="window-body">
+    <p>Completion tokens per minute</p>
     <div class="thr screen-body">
       <svg id="thr-svg" role="img" aria-labelledby="throughput-title thr-summary"></svg>
       <p class="thr-axis" aria-hidden="true"><span>60 minutes ago</span><span>now</span></p>
     </div>
-    <p>Completion tokens per minute, last 60 minutes.<span id="thr-figures" hidden> This minute: <span id="thr-now" class="label"></span>. Peak: <span id="thr-peak" class="label"></span>.</span></p>
+    <p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>
     <p id="thr-summary" class="visually-hidden"></p>
   </div>
 </section>

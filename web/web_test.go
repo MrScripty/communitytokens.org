@@ -303,9 +303,38 @@ func TestStaleFigures(t *testing.T) {
 		!strings.Contains(common, "const GET_TIMEOUT = 5000;") {
 		t.Error("call() puts no timeout on reads")
 	}
-	for _, want := range []string{"const STALE_AFTER = 6000;", "window.setInterval(", `setText(el, stale ?`} {
+	for _, want := range []string{"window.setInterval(", `setText(el, stale ?`, `"Waiting for the first figures."`} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	// A slow answer that arrives in time must not flip the line: the stale limit is longer than a
+	// poll's pause plus the read timeout.
+	figure := func(src, re string) int {
+		m := regexp.MustCompile(re).FindStringSubmatch(src)
+		if m == nil {
+			t.Fatalf("no %s", re)
+		}
+		v, _ := strconv.Atoi(m[1])
+		return v
+	}
+	stale, every, timeout := figure(dash, `const STALE_AFTER = (\d+);`), figure(dash, `const EVERY = (\d+);`), figure(common, `const GET_TIMEOUT = (\d+);`)
+	if stale <= every+timeout {
+		t.Errorf("STALE_AFTER %d ms is not longer than a poll's pause %d ms plus the read timeout %d ms", stale, every, timeout)
+	}
+	// keyOnClick puts the plain address back from what it was given, never from the link itself.
+	follow := regexp.MustCompile(`(?s)const follow = \(\) => \{.*?a\.addEventListener\("click"`).FindString(common)
+	if follow == "" || strings.Contains(follow, "getAttribute") {
+		t.Error("keyOnClick reads the plain address back from the link")
+	}
+}
+
+// TestNoKeyEvents: keys show on the dashboard only as the day's count; the page writes no line
+// for a key, so a projected console cannot tie a key to a person.
+func TestNoKeyEvents(t *testing.T) {
+	for _, bad := range []string{"key_issued", "key issued", "A key was issued"} {
+		if strings.Contains(read(t, "dashboard.js"), bad) {
+			t.Errorf("dashboard.js has %q", bad)
 		}
 	}
 }
@@ -316,8 +345,13 @@ func TestNoMadeUpFigures(t *testing.T) {
 	if m := regexp.MustCompile(`\|\| 0\b`).FindAllString(dash, -1); m != nil {
 		t.Errorf("dashboard.js turns a missing figure into 0 (%d places)", len(m))
 	}
-	if !strings.Contains(squash(read(t, "dashboard.html")), `Completion tokens per minute, last 60 minutes.<span id="thr-figures" hidden> This minute:`) {
-		t.Error("the throughput caption shows its figures before the API gives them")
+	if !strings.Contains(squash(read(t, "dashboard.html")), `<p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>`) {
+		t.Error("the throughput figures do not start as dashes")
+	}
+	for _, want := range []string{`values.some((v) => v !== null) ? num(peak) : DASH`, `finite(r.status) ? String(r.status) : DASH`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
 	}
 }
 
@@ -605,7 +639,7 @@ func TestPageCopy(t *testing.T) {
 		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
 		"No boxes online yet.", "Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
 		"Community Tokens served today", "Community Tokens served, all time",
-		"Completion tokens per minute, last 60 minutes",
+		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
 		"Try it on each card uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
 	}, shared...) {
