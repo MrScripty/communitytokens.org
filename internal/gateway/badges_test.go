@@ -466,9 +466,12 @@ func TestRevokeSticks(t *testing.T) {
 	wantAt(t, e, "sevslaptop", "eow-founder", fc.Now())
 }
 
-// TestReleaseDropsAwards: release-name takes a box's awards and their events with it. A new box
-// under the name starts with none: the old box's ledger rows and its enrollments count for nothing.
-// Re-enrolling the same box keeps them.
+// TestReleaseDropsAwards: re-enrolling a box keeps its awards; release-name takes them and their
+// events with it. A new box under the name starts with none of them: the old box's ledger rows
+// count for nothing, and the new box's GPU card earns GPU Contributor dated from the new box's own
+// Confirm. The old box's confirmed enrollments stay in the table after the release, so this guards
+// gpuRule's check against the box's creation time: without it the award and its event would carry
+// the old box's Confirm, a date from before the new box existed.
 func TestReleaseDropsAwards(t *testing.T) {
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
@@ -493,9 +496,15 @@ func TestReleaseDropsAwards(t *testing.T) {
 		t.Fatalf("badge events after release %q", got)
 	}
 	fc.Advance(time.Minute)
-	e.enroll("sevslaptop", noGPU("someone-else"), "")
+	confirmed := fc.Now()
+	e.enroll("sevslaptop", testCard("someone-else"), "")
 	e.hub.sweepBadges(t.Context())
-	wantHeld(t, e, "sevslaptop")
+	wantHeld(t, e, "sevslaptop", "gpu-contributor")
+	wantAt(t, e, "sevslaptop", "gpu-contributor", confirmed)
+	want = []string{"sevslaptop gpu-contributor " + confirmed.UTC().Format(time.RFC3339Nano)}
+	if got := e.badgeEvents(); !slices.Equal(got, want) {
+		t.Fatalf("badge events for the new box %q, want %q", got, want)
+	}
 }
 
 // TestAdminAwardRules: award grants an admin badge, with an optional note, to a box that exists,
