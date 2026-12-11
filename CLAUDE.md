@@ -54,10 +54,13 @@ December 2026.
   The lint stage fails on any finding.
 - A flaky test gets its cause fixed the same day, or goes into quarantine
   with its seed and an issue (`CONTRIBUTING.md`).
-- The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`
-  and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/` and
-  `.github/`. A pull request that changes one says what and why in its Gate
-  changes section.
+- The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`,
+  `go.mod`, `internal/agent/agent.go` (its Version line, which
+  `scripts/build.sh` and `deploy/deploy.sh` read) and everything under
+  `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and
+  `testdata/secrets/`: every file a selftest tests or reads. A change to one
+  makes CI run selftest, and a pull request that changes one says what and
+  why in its Gate changes section.
 - A decision made or reversed gets its ADR in the same pull request.
 - Keys, box tokens, invites and enrollment secrets stay out of files, commits,
   logs and chat. Examples write a key as `ctk_your_key`.

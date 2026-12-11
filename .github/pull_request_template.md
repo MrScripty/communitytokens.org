@@ -17,7 +17,7 @@
 
 ## Gate changes
 
-<!-- Each gate file this pull request changes (check.sh, test.sh, .gitleaks.toml, .golangci.yml, or anything under scripts/, .githooks/, .claude/, tools/ or .github/), and why. Write `none` when it changes none. -->
+<!-- Each gate file this pull request changes (check.sh, test.sh, .gitleaks.toml, .golangci.yml, go.mod, internal/agent/agent.go, or anything under scripts/, .githooks/, .claude/, tools/, .github/, deploy/ or testdata/secrets/), and why. Write `none` when it changes none. -->
 
 ## Evidence
 

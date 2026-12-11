@@ -94,9 +94,14 @@ your edits before you push.
 
 ## Gate changes
 
-The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`
-and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/` and
-`.github/`. A change to any of them makes CI run `selftest`, and the pull
+The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`,
+`go.mod`, `internal/agent/agent.go` (its Version line, which
+`scripts/build.sh` and `deploy/deploy.sh` read) and everything under
+`scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and
+`testdata/secrets/`. They are every file a selftest (`scripts/test/*.sh`)
+tests or reads, and `GATE_FILES_RE` in `check.sh` lists them;
+`scripts/test/test_check.sh` fails when a selftest reads a file the pattern
+leaves out. A change to any of them makes CI run `selftest`, and the pull
 request's Gate changes section says what changed and why.
 
 - `scripts/coverage-floor` rises as coverage grows; lowering it needs an ADR.

@@ -728,6 +728,37 @@ case_changed_gates_rename_out_of_folder() {
   ok
 }
 
+# A change to a file a selftest tests makes CI run selftest: the deploy scripts and the
+# Caddyfile, go.mod's toolchain line, the agent's Version line and the secret fixtures, as well as
+# the gate scripts. Every path a scripts/test/*.sh names as ${root}/<path> must match
+# GATE_FILES_RE, so a new selftest input cannot slip past changed-gates.
+case_changed_gates_selftest_inputs() {
+  case_name=changed_gates_selftest_inputs
+  local re f
+  reset_copy
+  : >"${out}"
+  re=$(sed -n "s/^GATE_FILES_RE='\(.*\)'\$/\1/p" "${repo}/check.sh")
+  [[ -n "${re}" ]] || fail_case "check.sh has no GATE_FILES_RE line"
+  # shellcheck disable=SC2016 # the pattern matches the text ${root}/ in the selftests
+  grep -h -o -E '\$\{root\}/[A-Za-z0-9_./-]+' "${repo}"/scripts/test/*.sh | cut -d/ -f2- | sort -u >"${work}/inputs"
+  [[ -s "${work}/inputs" ]] || fail_case "found no \${root}/<path> in scripts/test/*.sh"
+  while IFS= read -r f; do
+    case "${f}" in .tools | .tools/*) continue ;; *) ;; esac # the installed tools, which git ignores
+    [[ -e "${repo}/${f}" ]] || fail_case "a selftest reads ${f}, which is not in the tree"
+    if [[ -d "${repo}/${f}" ]]; then f="${f%/}/x"; fi
+    grep -q -E "${re}" <<<"${f}" || fail_case "a selftest reads ${f}; GATE_FILES_RE leaves it out"
+  done <"${work}/inputs"
+  for f in deploy/install.sh deploy/Caddyfile deploy/deploy.sh deploy/remote.sh deploy/ct-gateway.service \
+    go.mod internal/agent/agent.go testdata/secrets/ct-invite.txt; do
+    on_branch zz-input
+    commit_file "${f}" "build: change ${f}"
+    want_gate true
+    must_show "    ${f}"
+    leave_branch zz-input
+  done
+  ok
+}
+
 case_changed_gates_doubt_runs_selftest() {
   case_name=changed_gates_doubt_runs_selftest
   reset_copy
@@ -891,6 +922,7 @@ main() {
   case_changed_gates_several_commits
   case_changed_gates_force_push
   case_changed_gates_rename_out_of_folder
+  case_changed_gates_selftest_inputs
   case_changed_gates_doubt_runs_selftest
   case_precommit_clean
   case_precommit_staged_token
