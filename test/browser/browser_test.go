@@ -6,7 +6,9 @@
 //
 // It runs only with CT_BROWSER=1, since it starts Chrome:
 //
-//	cd test/browser && CT_BROWSER=1 go test -v -count=1 ./...
+//	./check.sh browser
+//
+// or, for one test, CT_BROWSER=1 go test -v -count=1 -run TestLandingPage ./test/browser/
 //
 // Screenshots of every window and step go to dist/screenshots/ at the repository root.
 package browser
@@ -449,10 +451,16 @@ func (p *tab) typeInto(sel, s string) {
 	p.do("type into "+sel, chromedp.SendKeys(chromedp.CSS(sel), s))
 }
 
+// chromeOptions are chromedp's defaults at a viewport's size, with Chrome's own sandbox off: on
+// macOS ./check.sh browser runs the tests inside sandbox-exec, where Chrome cannot start its own,
+// and the pages it loads are this repository's, served on loopback.
+func chromeOptions(width, height int) []chromedp.ExecAllocatorOption {
+	return append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(width, height), chromedp.NoSandbox)
+}
+
 func newTab(t *testing.T, vp viewport) *tab {
 	t.Helper()
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(int(vp.width), int(vp.height)))
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), opts...)
+	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
 	t.Cleanup(cancel)
 	ctx, cancel := chromedp.NewContext(actx)
 	t.Cleanup(cancel)

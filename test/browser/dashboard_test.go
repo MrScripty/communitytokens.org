@@ -3,7 +3,7 @@ package browser
 // The dashboard against a stand-in API: any number of boxes, and answers held or slowed on
 // purpose, without running an agent per box. The pages are the embedded ones (web.Handler()).
 //
-//	cd test/browser && CT_BROWSER=1 go test -v -count=1 -run 'TestNetworkLabels|TestActivityFeed' ./...
+//	CT_BROWSER=1 go test -v -count=1 -run 'TestNetworkLabels|TestActivityFeed' ./test/browser/
 
 import (
 	"encoding/json"

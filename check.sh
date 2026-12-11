@@ -41,6 +41,10 @@
 #   setup        sets core.hooksPath to .githooks and installs every tool
 #   selftest     every scripts/test/*.sh, which test check.sh and tools.sh
 #   integration  go test ./test/integration/ (sandboxed on macOS)
+#   browser      go test ./test/browser/ with CT_BROWSER=1: the landing page, the
+#                dashboard and the messenger in headless Chrome against an
+#                in-process gateway, agent and stub engine (sandboxed on macOS);
+#                the test stage runs the same tests skipped
 #   engine       the integration tests against the laptop's Ollama 0.40.21 or
 #                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose
 #   fuzz         each Fuzz target for ${FUZZTIME:-20s} (sandboxed on macOS)
@@ -69,7 +73,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "${root}"
 
 DEFAULT_STAGES=(fmt hygiene lint types test secrets vulns)
-OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak secrets-history
+OTHER_STAGES=(budget precommit commit-msg setup selftest integration browser engine fuzz soak secrets-history
   vulns-binary smoke repo-settings changed-gates)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
@@ -658,6 +662,12 @@ stage_integration() {
   "${HERMETIC[@]}" go test -race -count=1 -timeout=300s ./test/integration/ || problem "integration tests failed"
 }
 
+# stage_browser: the browser walks, which start headless Chrome. Screenshots go to dist/screenshots/.
+stage_browser() {
+  require_sandbox
+  "${HERMETIC[@]}" CT_BROWSER=1 go test -count=1 -timeout=600s ./test/browser/ || problem "browser tests failed"
+}
+
 stage_engine() {
   local version
   if [[ ! -d test/integration ]]; then
@@ -875,6 +885,7 @@ run_one() {
     setup) stage_setup ;;
     selftest) stage_selftest ;;
     integration) stage_integration ;;
+    browser) stage_browser ;;
     engine) stage_engine ;;
     fuzz) stage_fuzz ;;
     soak) stage_soak ;;

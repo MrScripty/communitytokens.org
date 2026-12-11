@@ -5,7 +5,7 @@
 //
 // It runs only with CT_BROWSER=1, since it starts Chrome:
 //
-//	cd test/browser && CT_BROWSER=1 go test -v -count=1 -run Chat ./...
+//	CT_BROWSER=1 go test -v -count=1 -run Chat ./test/browser/
 //
 // Screenshots go to dist/screenshots/chat-* at the repository root. The helpers here are this
 // file's own (chat*), so the landing page's test can change without touching this one.
@@ -600,8 +600,7 @@ func (p *chatTab) typeInto(sel, s string) {
 
 func newChatTab(t *testing.T, vp chatViewport) *chatTab {
 	t.Helper()
-	opts := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(int(vp.width), int(vp.height)))
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), opts...)
+	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
 	t.Cleanup(cancel)
 	ctx, cancel := chromedp.NewContext(actx)
 	t.Cleanup(cancel)
