@@ -2,6 +2,8 @@ module github.com/past5/communitytokens.org
 
 go 1.24
 
+toolchain go1.24.4
+
 require (
 	github.com/coder/websocket v1.8.14
 	modernc.org/sqlite v1.38.2

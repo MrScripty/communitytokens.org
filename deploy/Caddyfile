@@ -17,6 +17,22 @@
 	servers {
 		protocols h1 h2
 	}
+
+	# Proxy errors are logged without the secrets requests carry: keys, the enrollment secrets and
+	# the enrollment code, in a header or the query. No access log is kept.
+	log {
+		include http.log.error
+		format filter {
+			wrap json
+			request>headers>Authorization delete
+			request>headers>X-Browser-Secret delete
+			request>headers>X-Redeem-Secret delete
+			request>headers>X-Enroll-Code delete
+			request>uri query {
+				delete code
+			}
+		}
+	}
 }
 
 communitytokens.org {

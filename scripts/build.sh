@@ -2,10 +2,12 @@
 # Builds a release into OUT (default dist/): the gateway for the server (linux/arm64), the agent
 # for every platform install.sh supports, install.sh, and SHA256SUMS listing them all.
 #
-# Builds are reproducible: the same commit and Go toolchain (the one go.mod selects) give the same
-# bytes on any machine. CGO is off, paths are trimmed, VCS stamping is off, and the agent version
-# (from internal/agent) and the commit are stamped into both binaries with -ldflags -X. A tree with
-# changes is stamped <commit>-dirty, which deploy/deploy.sh refuses.
+# Builds are reproducible: the same commit gives the same bytes on any machine. GOTOOLCHAIN is pinned
+# to go.mod's toolchain line, CGO is off, paths are trimmed, VCS stamping is off, and the agent
+# version (from internal/agent) and the commit are stamped into both binaries with -ldflags -X. A
+# tree with changes is stamped <commit>-dirty, which deploy/deploy.sh refuses. BUILDINFO records the
+# commit, the agent version and `go version`; it names the builder's platform, so SHA256SUMS leaves
+# it out.
 #
 # Other files in OUT (dist/screenshots/, say) are left alone.
 #
@@ -27,8 +29,17 @@ revision=$(git rev-parse --short=7 HEAD)
 changes=$(git status --porcelain)
 if [[ -n "${changes}" ]]; then revision=${revision}-dirty; fi
 
-export LC_ALL=C CGO_ENABLED=0 GOFLAGS=-mod=readonly GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT=
+toolchain=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' go.mod)
+if [[ -z "${toolchain}" ]]; then
+	echo "build.sh: go.mod has no toolchain line" >&2
+	exit 1
+fi
+export LC_ALL=C GOTOOLCHAIN=${toolchain} CGO_ENABLED=0 GOFLAGS=-mod=readonly GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT=
 goversion=$(go version)
+if [[ "${goversion}" != "go version ${toolchain} "* ]]; then
+	echo "build.sh: ${goversion} is not the toolchain go.mod names, ${toolchain}" >&2
+	exit 1
+fi
 
 mkdir -p "${out}"
 stage=$(mktemp -d "${out}/.build.XXXXXX")
@@ -53,9 +64,10 @@ chmod 0644 "${stage}/install.sh"
 
 if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
 (cd "${stage}" && "${sum[@]}" ct-agent-* ct-gateway-* install.sh >SHA256SUMS)
-chmod 0644 "${stage}/SHA256SUMS"
+printf 'revision %s\nagent version %s\n%s\n' "${revision}" "${version}" "${goversion}" >"${stage}/BUILDINFO"
+chmod 0644 "${stage}/SHA256SUMS" "${stage}/BUILDINFO"
 
-rm -f "${out}"/ct-agent-* "${out}"/ct-gateway-* "${out}/install.sh" "${out}/SHA256SUMS"
+rm -f "${out}"/ct-agent-* "${out}"/ct-gateway-* "${out}/install.sh" "${out}/SHA256SUMS" "${out}/BUILDINFO"
 mv "${stage}"/* "${out}/"
 
 printf '\n%s\nversion %s, revision %s, in %s:\n' "${goversion}" "${version}" "${revision}" "${out}"

@@ -39,10 +39,12 @@ changes=$(git -C "${root}" status --porcelain)
 revision=${sha}
 if [[ -n "${changes}" ]]; then revision=${sha}-dirty; fi
 version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' "${root}/internal/agent/agent.go")
-printf 'expecting version %s, revision %s\n' "${version}" "${revision}"
+toolchain=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' "${root}/go.mod")
+printf 'expecting version %s, revision %s, toolchain %s\n' "${version}" "${revision}" "${toolchain}"
+expect "go.mod names a toolchain" test -n "${toolchain}"
 
 agents="ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64"
-want_files="SHA256SUMS ${agents} ct-gateway-linux-arm64 install.sh"
+want_files="BUILDINFO SHA256SUMS ${agents} ct-gateway-linux-arm64 install.sh"
 
 build() { # build OUT LOG [ENV...]: run scripts/build.sh OUT with ENV, its output in LOG
 	local out=$1 logfile=$2
@@ -86,6 +88,19 @@ expect "linux/amd64 agent is a static ELF" filetype "${a}/ct-agent-linux-amd64" 
 expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit executable arm64'
 expect "darwin/amd64 agent is Mach-O x86_64" filetype "${a}/ct-agent-darwin-amd64" '^Mach-O 64-bit executable x86_64'
 expect "install.sh is deploy/install.sh" cmp -s "${a}/install.sh" "${root}/deploy/install.sh"
+
+# BUILDINFO records the build: the commit, the agent version and `go version` of the pinned toolchain.
+goversion=$(cd "${root}" && GOTOOLCHAIN=${toolchain} go version)
+buildinfo=$(cat "${a}/BUILDINFO")
+expect "BUILDINFO is: revision, agent version, go version (${goversion})" \
+	test "${buildinfo}" = "$(printf 'revision %s\nagent version %s\n%s' "${revision}" "${version}" "${goversion}")"
+built_with() { # built_with BINARY: go version -m names the go.mod toolchain
+	local info
+	info=$(go version -m "$1")
+	[[ "${info}" = *": ${toolchain}"$'\n'* ]]
+}
+expect "gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-arm64"
+expect "darwin/arm64 agent built with ${toolchain}" built_with "${a}/ct-agent-darwin-arm64"
 
 sums_verify() { (cd "$1" && shasum -a 256 -c SHA256SUMS >/dev/null); }
 expect "SHA256SUMS verifies" sums_verify "${a}"

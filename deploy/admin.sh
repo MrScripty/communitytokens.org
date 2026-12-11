@@ -8,7 +8,8 @@
 #   deploy/admin.sh key-rate 40
 #
 # SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key
-# ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts.
+# ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent
+# or port forwarding.
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
@@ -34,4 +35,5 @@ done
 # shellcheck disable=SC2029 # line is quoted for the remote shell above
 exec ssh -i "${CT_SSH_KEY:-${HOME}/.ssh/id_rsa}" -o IdentitiesOnly=yes -o BatchMode=yes \
 	-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${here}/aws/known_hosts" -o ConnectTimeout=10 \
+	-o ForwardAgent=no -o ClearAllForwardings=yes \
 	"${SSH_USER}@${ELASTIC_IP}" "${line}"
