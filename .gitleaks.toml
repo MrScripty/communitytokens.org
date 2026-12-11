@@ -19,6 +19,13 @@ useDefault = true
 description = "Fake tokens that scripts/test/test_check.sh feeds to each rule"
 paths = ['''^(?:\./)?testdata/secrets/[^/]+$''']
 
+# scripts/test/test_caddy_logs.sh plants made-up secrets on purpose: it sends
+# them in requests and fails if any reaches Caddy's log. The file arrives on
+# build/gates when build/demo merges (Task G7). Only that path, at the root.
+[[allowlists]]
+description = "Made-up secrets that scripts/test/test_caddy_logs.sh plants to prove the logs drop them"
+paths = ['''^(?:\./)?scripts/test/test_caddy_logs\.sh$''']
+
 [[rules]]
 id = "ct-consumer-key"
 description = "Community Tokens consumer or owner key"

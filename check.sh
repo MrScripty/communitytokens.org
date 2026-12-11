@@ -29,9 +29,9 @@
 #                and every non-loopback address; total coverage at or above
 #                scripts/coverage-floor
 #   secrets      each fixture in testdata/secrets/ fires its rule; gitleaks
-#                (.gitleaks.toml) on the whole history when CI=true, otherwise
-#                on commits since origin/main; on staged changes; on the work
-#                tree
+#                (.gitleaks.toml) on every commit reachable from HEAD when
+#                CI=true, otherwise on commits since origin/main; on staged
+#                changes; on the work tree
 #   vulns        govulncheck in source mode
 # other stages:
 #   budget       runs default twice; fails when the second run exceeds 60 s
@@ -45,6 +45,8 @@
 #                later, with CT_REAL_ENGINE=1, outside the sandbox on purpose
 #   fuzz         each Fuzz target for ${FUZZTIME:-20s} (sandboxed on macOS)
 #   soak         go test -race -count=20 on internal/gateway (sandboxed on macOS)
+#   secrets-history gitleaks on every commit of every branch and tag (the
+#                nightly's scan; the per-push scan covers HEAD only)
 #   vulns-binary every main package built for each of the four targets, then
 #                govulncheck in binary mode on each binary
 #   smoke        read-only probes of the live site (CT_BASE, default
@@ -57,7 +59,8 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "${root}"
 
 DEFAULT_STAGES=(fmt hygiene lint types test secrets vulns)
-OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak vulns-binary smoke)
+OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak secrets-history
+  vulns-binary smoke)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
 BUDGET_SECONDS=60
@@ -446,18 +449,25 @@ stage_test() {
 }
 
 stage_secrets() {
-  local gk base scope="the full history" out
+  local gk base scope="every commit reachable from HEAD" out
   gk=$(tool gitleaks)
   secret_fixtures "${gk}"
 
-  # CI scans the whole history on every run: on a push straight to main,
-  # origin/main is the pushed commit and a range from it would hold nothing.
-  # The laptop scans the commits since origin/main, or every commit without it.
-  set --
-  if [[ "${CI:-}" != true ]] && git rev-parse -q --verify origin/main >/dev/null; then
-    base=$(git merge-base origin/main HEAD)
-    set -- --log-opts="${base}..HEAD"
-    scope="commits since ${base:0:12}"
+  # CI scans every commit reachable from HEAD on every run: on a push straight
+  # to main, origin/main is the pushed commit and a range from it would hold
+  # nothing. Other branches belong to the nightly's secrets-history stage, so
+  # one branch's finding does not fail every branch. The laptop scans the
+  # commits since origin/main, or every commit without it.
+  set -- --log-opts=HEAD
+  if [[ "${CI:-}" != true ]]; then
+    if git rev-parse -q --verify origin/main >/dev/null; then
+      base=$(git merge-base origin/main HEAD)
+      set -- --log-opts="${base}..HEAD"
+      scope="commits since ${base:0:12}"
+    else
+      set --
+      scope="every commit"
+    fi
   fi
   if ! out=$("${gk}" git "${GITLEAKS_FLAGS[@]}" "$@" . 2>&1); then
     problem "gitleaks found secrets in ${scope}:"
@@ -475,6 +485,17 @@ stage_secrets() {
   COPYFILE_DISABLE=1 tar -cf - -T "${tmp}/files" | tar -xf - -C "${tmp}/tree"
   if ! out=$(cd "${tmp}/tree" && "${gk}" dir "${GITLEAKS_FLAGS[@]}" . 2>&1); then
     problem "gitleaks found secrets in the work tree:"
+    indent "${out}"
+  fi
+}
+
+# stage_secrets_history: gitleaks on every commit of every branch and tag the
+# clone holds; in CI, a checkout with fetch-depth 0 fetches them all.
+stage_secrets_history() {
+  local gk out
+  gk=$(tool gitleaks)
+  if ! out=$("${gk}" git "${GITLEAKS_FLAGS[@]}" --log-opts=--all . 2>&1); then
+    problem "gitleaks found secrets on a branch or tag:"
     indent "${out}"
   fi
 }
@@ -782,6 +803,7 @@ run_one() {
     engine) stage_engine ;;
     fuzz) stage_fuzz ;;
     soak) stage_soak ;;
+    secrets-history) stage_secrets_history ;;
     vulns-binary) stage_vulns_binary ;;
     smoke) stage_smoke ;;
     *) usage ;;

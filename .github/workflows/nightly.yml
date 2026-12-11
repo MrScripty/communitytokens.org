@@ -1,10 +1,12 @@
 # Nightly: the slow and outward-facing check.sh stages that the per-push CI
 # leaves out. soak repeats the gateway tests under the race detector, fuzz
 # runs each Fuzz target for 60 s, vulns-binary runs govulncheck in binary mode
-# on every main package built for each target, and smoke probes the live site
-# read-only. A smoke failure opens an issue, or comments on the open one with
-# the same title. GitHub mails scheduled-run failures to whoever last edited
-# the cron line.
+# on every main package built for each target, secrets-history scans every
+# branch and tag (CI scans only what the pushed commit reaches), selftest runs
+# scripts/test/*.sh (CI runs it only when a gate file changes), and smoke
+# probes the live site read-only. A smoke failure opens an issue, or comments
+# on the open one with the same title. GitHub mails scheduled-run failures to
+# whoever last edited the cron line.
 name: nightly
 
 on:
@@ -92,6 +94,44 @@ jobs:
           restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
       - name: govulncheck in binary mode on every target
         run: ./check.sh vulns-binary
+
+  secrets-history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # fetch-depth 0 fetches every branch and tag for the scan.
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: gitleaks on every branch and tag
+        run: ./check.sh secrets-history
+
+  selftest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: selftest (scripts/test/*.sh)
+        run: ./check.sh selftest
 
   smoke:
     runs-on: ubuntu-24.04

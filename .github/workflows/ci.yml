@@ -3,6 +3,11 @@
 # check.sh stages by name and hold no gate logic of their own. The release
 # gate (deploy/deploy.sh) reads ci-status on the commit it deploys.
 #
+# It runs on a push to any branch and by hand; a pull request's branch is
+# already covered by its pushes. selftest (scripts/test/*.sh, about 11 billed
+# minutes) runs only when the push changes a gate file, as the changes job
+# decides; the nightly runs it every night.
+#
 # Go: the runner's preinstalled go switches to the toolchain go.mod pins
 # (check.sh ensure_go), downloaded through the module proxy and checked
 # against the checksum database. Each job caches .tools/ and the Go caches
@@ -10,20 +15,18 @@
 name: ci
 
 on:
-  pull_request:
-    branches: [main]
   push:
-    branches: [main, "build/**"]
+    branches: ["**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  # A newer push replaces a pull request's or build branch's run; every push
-  # to main keeps its own run, because the release gate reads its ci-status.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/build/') }}
+  group: ci-${{ github.ref }}
+  # A newer push replaces a branch's run; every push to main keeps its own
+  # run, because the release gate reads its ci-status.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
   run:
@@ -33,6 +36,49 @@ defaults:
     shell: env --default-signal=PIPE bash --noprofile --norc -eo pipefail {0}
 
 jobs:
+  # changes: gate=true when the push changes a gate file, measured against the
+  # branch's previous tip, or against the merge-base with origin/main for a
+  # new branch, a force push or a run by hand. Any doubt runs selftest.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      gate: ${{ steps.diff.outputs.gate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: did a gate file change?
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          gate_re='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml)$|^(scripts|\.githooks|\.claude|tools|\.github)/'
+          zeros='^0+$'
+          base=""
+          if [[ -n "${BEFORE}" && ! "${BEFORE}" =~ ${zeros} ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            base=${BEFORE}
+            echo "base: the branch's previous tip ${base}"
+          elif base=$(git merge-base origin/main HEAD 2>/dev/null); then
+            echo "base: the merge-base with origin/main ${base}"
+          else
+            base=""
+          fi
+          gate=true
+          if [[ -z "${base}" ]]; then
+            echo "no base to compare with; selftest runs"
+          elif ! git diff --name-only "${base}" HEAD >"${RUNNER_TEMP}/changed"; then
+            echo "git diff failed; selftest runs"
+          elif grep -E "${gate_re}" "${RUNNER_TEMP}/changed" >"${RUNNER_TEMP}/gate-files"; then
+            echo "gate files changed:"
+            sed 's/^/  /' "${RUNNER_TEMP}/gate-files"
+          else
+            gate=false
+            echo "no gate file changed; selftest is skipped"
+          fi
+          echo "gate=${gate}" >>"${GITHUB_OUTPUT}"
+
   fmt-hygiene:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -117,7 +163,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # gitleaks scans the whole history when CI=true.
+          # With CI=true, gitleaks scans every commit reachable from HEAD.
           fetch-depth: 0
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -150,6 +196,8 @@ jobs:
         run: ./check.sh vulns
 
   selftest:
+    needs: changes
+    if: ${{ needs.changes.outputs.gate == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -168,9 +216,12 @@ jobs:
       - name: selftest (scripts/test/*.sh)
         run: ./check.sh selftest
 
+  # ci-status passes only when every job it needs succeeded. The one exception
+  # is selftest skipped because changes succeeded and found no gate file;
+  # anything failed, cancelled or skipped for another reason fails it.
   ci-status:
     if: ${{ always() }}
-    needs: [fmt-hygiene, lint, types, test, secrets, vulns, selftest]
+    needs: [changes, fmt-hygiene, lint, types, test, secrets, vulns, selftest]
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -179,4 +230,8 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"${NEEDS}"
-          jq -e 'length > 0 and all(.[]; .result == "success")' <<<"${NEEDS}" >/dev/null
+          jq -e '. as $n | length > 0 and all(to_entries[];
+            .value.result == "success"
+            or (.key == "selftest" and .value.result == "skipped"
+                and $n.changes.result == "success" and $n.changes.outputs.gate == "false"))' \
+            <<<"${NEEDS}" >/dev/null

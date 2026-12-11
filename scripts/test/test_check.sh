@@ -500,6 +500,42 @@ case_secrets_staged_token() {
   ok
 }
 
+case_secrets_history_scans_every_branch() {
+  case_name=secrets_history_scans_every_branch
+  reset_copy
+  run_check secrets-history
+  must_pass
+  # A token on another branch: CI's per-push scan covers what HEAD reaches,
+  # and the nightly's history scan covers every branch.
+  g switch -q -c zz-other
+  cp "${repo}/testdata/secrets/ct-consumer-key.txt" "${repo}/docs/planted-key.txt"
+  g add docs/planted-key.txt
+  g commit -q -m "docs: planted key"
+  g switch -q main
+  run_check_ci secrets
+  must_pass
+  run_check secrets-history
+  must_fail
+  must_show "ct-consumer-key"
+  g branch -q -D zz-other
+  ok
+}
+
+case_secrets_caddy_log_test_allowlisted() {
+  case_name=secrets_caddy_log_test_allowlisted
+  reset_copy
+  mkdir -p "${repo}/scripts/test/zz"
+  cp "${repo}/testdata/secrets/ct-consumer-key.txt" "${repo}/scripts/test/test_caddy_logs.sh"
+  run_check secrets
+  must_pass
+  # The allowlist names that one path: the same file one folder down is caught.
+  mv "${repo}/scripts/test/test_caddy_logs.sh" "${repo}/scripts/test/zz/test_caddy_logs.sh"
+  run_check secrets
+  must_fail
+  must_show "scripts/test/zz/test_caddy_logs.sh"
+  ok
+}
+
 # --- vulns ----------------------------------------------------------------
 
 case_vulns_clean() {
@@ -668,6 +704,8 @@ main() {
   case_secrets_token_in_commit_range
   case_secrets_ci_full_history
   case_secrets_staged_token
+  case_secrets_history_scans_every_branch
+  case_secrets_caddy_log_test_allowlisted
   case_vulns_clean
   case_vulns_binary_scans_each_target
   case_vulns_binary_no_main_package
