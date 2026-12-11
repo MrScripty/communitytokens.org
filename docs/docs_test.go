@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,47 @@ func TestRetiredNames(t *testing.T) {
 		if m := regexp.MustCompile(`(?i)sigil\.bot|polargrid`).FindString(readDoc(t, name)); m != "" {
 			t.Errorf("%s names %q", name, m)
 		}
+	}
+}
+
+// TestScriptFacts: the demo script names no home folder or account (ruling (k)); each beat's
+// measured figure is the one the rehearsal table gives for that beat (ruling (l)); the spoken
+// queue line says what the gateway does, two at a time and up to 20 waiting (ruling (l)); and
+// beat 1 stops the warm-up's ct-agent run before the install command runs, saying the box is
+// offline for those seconds (ruling (o)).
+func TestScriptFacts(t *testing.T) {
+	s := readDoc(t, "demo/script.md")
+	for _, name := range []string{"demo/script.md", "demo/test-log.md", "demo/explainer.md"} {
+		if m := regexp.MustCompile(`/Users/\S*|\belevelate\b`).FindString(readDoc(t, name)); m != "" {
+			t.Errorf("%s names a home folder: %q", name, m)
+		}
+	}
+	beats := regexp.MustCompile(`(?m)^### \d:\d\d to \d:\d\d · `).Split(s, -1)
+	if len(beats) != 9 {
+		t.Fatalf("script.md has %d beats, want 8", len(beats)-1)
+	}
+	beats[8], _, _ = strings.Cut(beats[8], "\n## ")
+	rows := regexp.MustCompile(`(?m)^\| (\d) [^|]+\| \d+ s \| ([\d.]+ s) \| ([^|]+) \|$`).FindAllStringSubmatch(s, -1)
+	if len(rows) != 8 {
+		t.Fatalf("the rehearsal table has %d rows, want 8", len(rows))
+	}
+	for _, r := range rows {
+		n, figure, covers := r[1], r[2], r[3]
+		if n == "1" || n == "6" { // spans longer than any one figure in the beat, as the row says
+			continue
+		}
+		beat := beats[n[0]-'0']
+		if !strings.Contains(beat, figure) {
+			t.Errorf("beat %s does not give the table's %s (%s)", n, figure, strings.TrimSpace(covers))
+		}
+	}
+	if strings.Contains(s, "the rest wait in the queue") || !strings.Contains(s, "up to 20 wait in line") {
+		t.Error(`the queue line does not say "up to 20 wait in line"`)
+	}
+	do, _, _ := strings.Cut(beats[1], "\n- **Page.**")
+	stop, paste := strings.Index(do, "Ctrl-C"), strings.Index(do, "paste")
+	if stop < 0 || paste < 0 || stop > paste || !strings.Contains(do, `"stopped: sevslaptop is offline"`) || !strings.Contains(beats[1], "offline for") {
+		t.Errorf("beat 1 does not stop the warm-up run, and say the box is offline for those seconds, before pasting the command:\n%s", do)
 	}
 }
 

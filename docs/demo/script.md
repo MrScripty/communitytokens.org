@@ -29,7 +29,7 @@ The stage enrollment is a re-enrollment: `sevslaptop` is enrolled from this lapt
 11. **Mirroring off for now.** Step 15 puts the invite on the laptop's screen.
 12. **Warm the box.** In the terminal, `~/.communitytokens/bin/ct-agent run --keep-alive 2h`; among its first lines, "qwen4:35b-a3b: Ollama keeps it loaded for 2 hours after each call". An agent without the flag (step 5's check) stops at once with "flag provided but not defined: -keep-alive"; then run `~/.communitytokens/bin/ct-agent run`, with step 5's `OLLAMA_KEEP_ALIVE` set and Ollama reopened. On the phone: communitytokens.org, "Get an API key", tick "I accept this notice", "Get a key", "Open the messenger", and send "What is the capital of British Columbia?". This loads Qwen4 (first token 10.94 s from cold in the rehearsal) and calls the box name once (a name's first call waits about 5 s for its certificate). Warm it through the agent: the agent asks Ollama for a 32,768-token context, and a model loaded at another size, for example under `OLLAMA_CONTEXT_LENGTH`, reloads on the agent's first call (about 9 s). Then `curl -s http://127.0.0.1:11434/api/ps` lists `qwen4:35b-a3b` with `"context_length":32768` and `expires_at` two hours after the call.
 13. **Leave the phone's messenger open.** It holds the key until the tab closes or reloads.
-14. **Stop the agent.** Ctrl-C in the terminal and wait for "stopped: sevslaptop is offline", so the demo starts with the card offline and one agent on the laptop. Qwen4 stays loaded: Ollama holds it for the 2 hours the warm-up asked for.
+14. **Leave the agent running.** The warm-up's `ct-agent run` serves until the slot: the card stays online, the phone's messenger stays connected, and Ollama holds Qwen4 for the 2 hours the warm-up asked for. Beat 1 stops this run with Ctrl-C before the install command runs, so the command never meets an open run (a second run on the same box token stops at once with "already serving ...: stop it first", and with another model it can take the first run offline).
 15. **The form.** Chrome at https://communitytokens.org/#share-your-computer. Paste the stage invite into "Invite code", type `sevslaptop` in "Box name", `Sev's laptop` in "Display name" and `Vancouver` in "Location (optional)". Scroll until "Get the command" sits at the top of the window, so the four fields are above the view. "Get the command" then scrolls the page down to the command, and the invite stays off the projector.
 16. **Mirror.** Mirror the displays, optimized for the projector at 1920x1080, and check that the fields are still above the view. In the maximized window the dashboard has less than 1040 px of height, so its windows take their content's height and the page scrolls; the beats say where to scroll.
 
@@ -39,9 +39,9 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
 
 ### 0:00 to 0:40 · Enroll the laptop
 
-- **Do.** Press "Get the command", then "Copy". Command-Tab to the terminal, paste and press Enter. At "Share which model? [1]", type qwen4's number from step 3 and press Enter.
+- **Do.** Press "Get the command", then "Copy". Command-Tab to the terminal, where the warm-up's run is serving, press Ctrl-C and wait for "stopped: sevslaptop is offline". The box is offline from here until Confirm puts it back, and the phone's messenger shows "sevslaptop is offline" meanwhile. Then paste and press Enter. At "Share which model? [1]", type qwen4's number from step 3 and press Enter.
 - **Page.** "Run this command on the computer you want to share", the command, "The code in it works once, for 10 minutes." Below it: "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." Then "Waiting for your computer", "Checking every 2 seconds."
-- **Terminal.**
+- **Terminal.** After Ctrl-C, "stopped: sevslaptop is offline" ends the warm-up's lines. The pasted command then prints:
   ```
   Downloading ct-agent-darwin-arm64 from https://communitytokens.org
   ######################################################################## 100.0%
@@ -62,14 +62,14 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
   Waiting for Confirm on the page (up to 10 minutes).
   ```
   With Qwen4 out of memory, its line in the list reads "context 1048576 (model maximum)" instead: the list shows what Ollama reports. The Sharing line and the Confirm page show the context the agent asks Ollama for on every call, 32768, loaded or not.
-- **Say.** "My laptop runs Qwen4 in Ollama. One command shares it: no administrator rights, and my laptop opens no port. It dials out to the network. The name is taken because I enrolled this laptop earlier."
+- **Say.** "I stop the agent that has shared my laptop since I arrived, so my box is offline for these few seconds. My laptop runs Qwen4 in Ollama. One command shares it: no administrator rights, and my laptop opens no port. It dials out to the network. The name is taken because I enrolled this laptop earlier."
 - **Measured.** Rehearsal: command to question 2.04 s, to confirmation code 2.34 s, machine on the page 4.07 s after the command started. Live rerun: 2.27 s and 3.81 s.
 
 ### 0:40 to 1:00 · Confirm
 
 - **Do.** Read the code off the terminal, Command-Tab back to Chrome. Check "Computer" reads MacBook-Pro. Type the six characters into "Confirmation code" and press "Confirm".
 - **Page.** "This computer ran the command": Computer MacBook-Pro, Chip Apple M4 Pro, Memory 48 GB, GPU cores 20, System macOS 15.7.4, arm64, Engine Ollama 0.40.21, Model shared "qwen4:35b-a3b (56.8B, nvfp4, context 32,768, served)". Above the field: "Type the confirmation code your terminal shows, then press Confirm. Confirm only if this is your computer." After Confirm: "Your box is live", the address `https://sevslaptop.communitytokens.org` and the API address, "This box keeps its owner key: the one you have still works." and "Your card is on the dashboard. It turns online when the agent connects."
-- **Behind Chrome.** The terminal prints "Enrolled sevslaptop.", "API: https://sevslaptop.communitytokens.org/v1", "Saved the box token in /Users/elevelate/.communitytokens/config.json", then "connected: sevslaptop is online at https://sevslaptop.communitytokens.org/v1, sharing qwen4:35b-a3b".
+- **Behind Chrome.** The terminal prints "Enrolled sevslaptop.", "API: https://sevslaptop.communitytokens.org/v1", "Saved the box token in ~/.communitytokens/config.json" (with the home folder written out), then "connected: sevslaptop is online at https://sevslaptop.communitytokens.org/v1, sharing qwen4:35b-a3b".
 - **Say.** "The page shows the computer that ran the command. Anyone can read that code off the screen; only my Confirm puts the laptop online."
 - **Measured.** Rehearsal: Confirm to "Your box is live" 0.10 s, terminal "connected" 1.04 s, card online 1.12 s. Live rerun: card online 0.93 s after Confirm.
 
@@ -101,7 +101,7 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
 - **Do.** Press Fn-Left Arrow (Home on the MacBook keyboard) to go to the top of the dashboard.
 - **Dashboard.** Community Stats; the Live Console with "sevslaptop · Vancouver connected (Apple M4 Pro, 48 GB)" and "call finished sevslaptop qwen4:35b-a3b" with the call's tokens and rate; Recent Activity. As the room joins, "Keys issued today" and "Calls today" climb and the console adds a line per answered call.
 - **Phones.** Answers to factual and list questions often come in Markdown, and the messenger draws it: bold and italic words, bulleted and numbered lists, headings as bold lines, and code in a grey box that scrolls sideways. "\*\*Victoria\*\*" reads **Victoria**. A link shows its text and then its address in brackets, as plain text. Anything else in an answer, HTML included, shows as typed.
-- **Say.** "Open communitytokens.org on your phone. Tap Get an API key, tick the notice, then Get a key and Open the messenger. My laptop is the box you'll be talking to. It answers two of you at a time; the rest wait in the queue."
+- **Say.** "Open communitytokens.org on your phone. Tap Get an API key, tick the notice, then Get a key and Open the messenger. My laptop is the box you'll be talking to. It answers two of you at a time, and up to 20 wait in line."
 - **Measured.** Rehearsal, one phone: key on screen 1.08 s and the messenger connected 6.1 s after opening the key section, without a person's taps; a factual question answered in 3.27 s and its follow-up in 2.75 s.
 
 ### 2:35 to 2:45 · Close the agent
@@ -156,12 +156,12 @@ The times below are the machine's share of each slot: they leave out a person's 
 | Beat | Slot | Machine time | What it covers |
 |---|---|---|---|
 | 1 Enroll the laptop | 40 s | 4.75 s | page opened to the confirmation code and the machine on the page |
-| 2 Confirm | 20 s | 1.25 s | Confirm to "Your box is live", the terminal's "connected" and the card online |
-| 3 Card online | 15 s | 1.64 s | the dashboard loaded with its figures; the phone's messenger connected again |
-| 4 Call it from a phone | 30 s | 1.00 s | Send to the whole answer (first words 0.47 s) |
+| 2 Confirm | 20 s | 1.12 s | Confirm to the card online, after "Your box is live" (0.10 s) and the terminal's "connected" (1.04 s) |
+| 3 Card online | 15 s | 1.54 s | the click to the dashboard loaded with its figures; the phone's messenger connected again 1.02 s after the box went live |
+| 4 Call it from a phone | 30 s | 0.88 s | Send to the whole answer (first words 0.47 s) |
 | 5 Ledger row | 20 s | 0.08 s | answer ended to its row in the ledger (the dashboard refreshes every 5 s) |
 | 6 Invite the room | 30 s | 6.05 s | a factual question and its follow-up from the phone |
 | 7 Close the agent | 10 s | 0.16 s | Ctrl-C to the card offline |
-| 8 Card offline | 15 s | 1.94 s | the phone's messenger showing the box offline |
+| 8 Card offline | 15 s | 2.1 s | Ctrl-C to the phone's messenger showing the box offline |
 
 The warm-up before the eight beats took 10.94 s to the first token, from cold. Afterwards the name was released (`/api/boxes/test-rehearsal` answers "unknown box"), and the owner key and the phone's key were disabled.
