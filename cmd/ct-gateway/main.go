@@ -17,6 +17,7 @@ import (
 
 	"github.com/past5/communitytokens.org/internal/gateway"
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 const (
@@ -25,7 +26,8 @@ const (
 )
 
 const usage = `usage:
-  ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR] [--domain communitytokens.org]
+  ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
+                   [--domain communitytokens.org] [--origin https://communitytokens.org]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)`
 
 func main() {
@@ -55,38 +57,73 @@ func main() {
 	}
 }
 
-func serve(args []string) error {
+type serveConfig struct {
+	db, listen, internalListen, dl, domain, origin string
+}
+
+// parseServe reads serve's flags. --origin defaults to https://<domain>.
+func parseServe(args []string) (serveConfig, error) {
+	var c serveConfig
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	db := fs.String("db", defaultDB, "SQLite database")
-	listen := fs.String("listen", "127.0.0.1:8080", "public listener, behind Caddy")
-	internalListen := fs.String("internal-listen", "127.0.0.1:8081", "internal listener: Caddy's on-demand TLS ask")
-	dl := fs.String("dl", "", "directory holding install.sh and the agent binaries")
-	domain := fs.String("domain", "communitytokens.org", "apex domain; boxes are <box>.<domain>")
+	fs.StringVar(&c.db, "db", defaultDB, "SQLite database")
+	fs.StringVar(&c.listen, "listen", "127.0.0.1:8080", "public listener, behind Caddy")
+	fs.StringVar(&c.internalListen, "internal-listen", "127.0.0.1:8081", "internal listener: Caddy's on-demand TLS ask")
+	fs.StringVar(&c.dl, "dl", "", "directory holding install.sh and the agent binaries")
+	fs.StringVar(&c.domain, "domain", "communitytokens.org", "apex domain; boxes are <box>.<domain>")
+	fs.StringVar(&c.origin, "origin", "", "the site's public URL, scheme://<domain>[:port]; boxes get the same scheme and port\n"+
+		"(default https://<domain>; for a local run: --domain communitytokens.localhost --origin http://communitytokens.localhost:8080)")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return c, err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("serve takes no arguments, got %q", fs.Args())
+		return c, fmt.Errorf("serve takes no arguments, got %q", fs.Args())
 	}
+	if c.origin == "" {
+		c.origin = "https://" + c.domain
+	}
+	return c, nil
+}
 
-	st, err := store.Open(*db)
+// newSite wires the hub, the box proxy and the gateway, with the landing page, for c on st.
+func newSite(st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, error) {
+	hub := gateway.NewHub(st, time.Now)
+	proxy := gateway.NewProxy(hub)
+	proxy.Domain = c.domain
+	gw := gateway.NewGateway(hub, proxy)
+	if err := gw.SetOrigin(c.origin); err != nil {
+		hub.Close()
+		return nil, nil, err
+	}
+	gw.DLDir = c.dl
+	gw.Site = web.Handler()
+	return hub, gw, nil
+}
+
+func serve(args []string) error {
+	c, err := parseServe(args)
 	if err != nil {
 		return err
 	}
-	hub := gateway.NewHub(st, time.Now)
-	proxy := gateway.NewProxy(hub)
-	proxy.Domain, proxy.AllowOrigin = *domain, "https://"+*domain
-	gw := gateway.NewGateway(hub, proxy)
-	gw.DLDir = *dl
-
-	pubLn, err := net.Listen("tcp", *listen)
+	st, err := store.Open(c.db)
+	if err != nil {
+		return err
+	}
+	hub, gw, err := newSite(st, c)
 	if err != nil {
 		st.Close()
 		return err
 	}
-	intLn, err := net.Listen("tcp", *internalListen)
+
+	pubLn, err := net.Listen("tcp", c.listen)
+	if err != nil {
+		hub.Close()
+		st.Close()
+		return err
+	}
+	intLn, err := net.Listen("tcp", c.internalListen)
 	if err != nil {
 		pubLn.Close()
+		hub.Close()
 		st.Close()
 		return err
 	}
@@ -94,7 +131,7 @@ func serve(args []string) error {
 	errc := make(chan error, 2)
 	go func() { errc <- pub.Serve(pubLn) }()
 	go func() { errc <- internal.Serve(intLn) }()
-	log.Printf("serving %s on %s, internal on %s", *domain, pubLn.Addr(), intLn.Addr())
+	log.Printf("serving %s on %s, internal on %s", c.origin, pubLn.Addr(), intLn.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()

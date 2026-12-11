@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Community Tokens</title>
+<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. A public ledger counts every call.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+
+<header class="hero">
+  <div class="wrap">
+    <h1>Community Tokens</h1>
+    <p class="tagline">Community Compute. Community Access. Community Empowerment.</p>
+    <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    <nav aria-label="Sections">
+      <ul class="nav">
+        <li><a href="#how-it-works">How it works</a></li>
+        <li><a href="#share-your-computer">Share your computer</a></li>
+        <li><a href="#compute-you-can-use">Compute you can use</a></li>
+        <li><a href="#get-an-api-key">Get an API key</a></li>
+        <li><a href="#usage-ledger">Ledger</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section id="how-it-works" class="band surface" aria-labelledby="how-title">
+  <div class="wrap">
+    <h2 id="how-title">How it works</h2>
+    <ol class="steps">
+      <li>
+        <h3>Producers share a computer</h3>
+        <p>A producer runs one command on a computer that serves a local model. The computer connects out to the network and opens no port.</p>
+      </li>
+      <li>
+        <h3>Consumers get a key and call it</h3>
+        <p>Anyone can get a key on this page and call a box from code, or from the Try it box on its card.</p>
+      </li>
+      <li>
+        <h3>The network relays each call to the producer's computer</h3>
+        <p>The gateway checks the key and its limits, then passes the call down the connection the producer's computer opened.</p>
+      </li>
+      <li>
+        <h3>The ledger records every call as counts</h3>
+        <p>A row holds the box, the model, tokens in and out, time to first token and duration, and no prompt or answer text.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section id="share-your-computer" class="band" aria-labelledby="share-title">
+  <div class="wrap">
+    <h2 id="share-title">Share your computer</h2>
+    <p class="lede">Connect a computer that serves a local model. You need an invite code.</p>
+
+    <div class="flow">
+      <form id="enroll-form" class="panel" novalidate>
+        <div class="fields three">
+          <div class="field">
+            <label for="invite">Invite code</label>
+            <input id="invite" name="invite" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="box">Box name</label>
+            <input id="box" name="box" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="3" maxlength="32" aria-describedby="box-hint">
+            <p class="hint" id="box-hint">Your box's address: <span class="addr"><span id="box-preview">yourbox</span>.<span id="site-host">communitytokens.org</span></span>. Use 3 to 32 lowercase letters, digits and hyphens.</p>
+          </div>
+          <div class="field">
+            <label for="display-name">Display name</label>
+            <input id="display-name" name="display_name" type="text" autocomplete="off" maxlength="64" aria-describedby="display-hint">
+            <p class="hint" id="display-hint">The title of your card.</p>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="submit" id="start-button">Get the command</button>
+          <p id="start-message" class="message" role="status"></p>
+        </div>
+      </form>
+
+      <div id="enroll-command" class="panel step" hidden>
+        <h3 id="command-title" tabindex="-1">Run this command on the computer you want to share</h3>
+        <div class="copyable">
+          <code id="command" class="code"></code>
+          <button type="button" class="copy" data-copy="command" aria-label="Copy the command">Copy</button>
+        </div>
+        <p class="hint">The code in it works once, for 10 minutes.</p>
+
+        <div id="taken" class="taken" hidden>
+          <p class="note">This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key.</p>
+          <form id="owner-form" class="inline-form" novalidate>
+            <div class="field">
+              <label for="owner-key">Owner key</label>
+              <input id="owner-key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+            </div>
+            <button type="submit" class="secondary" id="owner-button">Use the owner key</button>
+          </form>
+          <p id="owner-message" class="message" role="status"></p>
+        </div>
+        <p id="proved" class="note" hidden>Owner key accepted. Run this command on the computer that will serve the box.</p>
+
+        <div class="waiting">
+          <h3><span class="pulse" aria-hidden="true"></span>Waiting for your computer</h3>
+          <p id="waiting-status" role="status"></p>
+        </div>
+      </div>
+
+      <div id="enroll-machine" class="panel step" hidden>
+        <h3>This computer ran the command</h3>
+        <dl id="machine-facts" class="facts"></dl>
+        <form id="confirm-form" class="confirm" novalidate>
+          <label for="confirm-code">Confirmation code</label>
+          <p class="hint" id="confirm-hint">Type the confirmation code your terminal shows, then press Confirm. Confirm only if this is your computer.</p>
+          <div class="confirm-row">
+            <input id="confirm-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" aria-describedby="confirm-hint">
+            <button type="submit" id="confirm-button">Confirm</button>
+          </div>
+        </form>
+        <p id="confirm-message" class="message" role="status"></p>
+      </div>
+
+      <div id="enroll-expired" class="panel step" hidden>
+        <p id="expired-message" class="message strong" role="status"></p>
+        <button type="button" id="start-again">Start again</button>
+      </div>
+
+      <div id="enroll-live" class="panel step live" hidden>
+        <h3 id="live-title" tabindex="-1">Your box is live</h3>
+        <dl class="facts">
+          <div class="fact wide"><dt>Address</dt><dd class="copyable"><code id="live-address" class="code"></code><button type="button" class="copy" data-copy="live-address" aria-label="Copy the address">Copy</button></dd></div>
+          <div class="fact wide"><dt>API address</dt><dd class="copyable"><code id="live-api" class="code"></code><button type="button" class="copy" data-copy="live-api" aria-label="Copy the API address">Copy</button></dd></div>
+        </dl>
+        <div id="owner-key-once" class="once" hidden>
+          <p class="label">Owner key</p>
+          <div class="copyable">
+            <code id="owner-key-value" class="code"></code>
+            <button type="button" class="copy" data-copy="owner-key-value" aria-label="Copy the owner key">Copy</button>
+          </div>
+          <p class="warn">Save it now: it lets your own calls go first and proves you own this box. The page shows it once.</p>
+        </div>
+        <p id="owner-key-kept" class="note" hidden></p>
+        <p>Your card is in <a id="live-card-link" href="#compute-you-can-use">Compute you can use</a>. It turns online when the agent connects.</p>
+        <button type="button" id="share-another" class="secondary">Share another computer</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="compute-you-can-use" class="band surface" aria-labelledby="compute-title">
+  <div class="wrap">
+    <h2 id="compute-title">Compute you can use</h2>
+    <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 5 seconds.</p>
+    <p id="cards-error" class="message" role="status"></p>
+    <p id="cards-empty" class="empty" hidden>A card appears here when a producer shares a computer.</p>
+    <div id="cards" class="cards"></div>
+  </div>
+</section>
+
+<section id="get-an-api-key" class="band" aria-labelledby="key-title">
+  <div class="wrap">
+    <h2 id="key-title">Get an API key</h2>
+    <div class="flow">
+      <form id="key-form" class="panel" novalidate>
+        <p id="notice" class="notice">Your prompts are processed on the producer's own computer, which can read them. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.</p>
+        <div class="check">
+          <input type="checkbox" id="accept" aria-describedby="notice">
+          <label for="accept">I accept this notice</label>
+        </div>
+        <div class="field narrow">
+          <label for="key-label">Label (optional)</label>
+          <input id="key-label" type="text" maxlength="64" autocomplete="off" aria-describedby="key-label-hint">
+          <p class="hint" id="key-label-hint">A note for yourself, such as the device you use. It stays on the server; the page and the ledger show the key's first six characters after ctk_.</p>
+        </div>
+        <div class="actions">
+          <button type="submit" id="key-button">Get a key</button>
+          <p id="key-message" class="message" role="status"></p>
+        </div>
+        <p class="hint">Each key allows 20 calls a minute and 200 a day.</p>
+      </form>
+
+      <div id="key-result" class="panel step" hidden>
+        <h3 id="key-result-title" tabindex="-1">Your key</h3>
+        <div class="copyable">
+          <code id="key-value" class="code"></code>
+          <button type="button" class="copy" data-copy="key-value" aria-label="Copy the key">Copy</button>
+        </div>
+        <p class="warn">Save it now: the page shows it once. Try it on each card uses it while this page stays open.</p>
+        <p id="example-note" class="hint"></p>
+        <h4>curl</h4>
+        <div class="copyable">
+          <pre class="code" tabindex="0" aria-label="The curl example"><code id="example-curl"></code></pre>
+          <button type="button" class="copy" data-copy="example-curl" aria-label="Copy the curl example">Copy</button>
+        </div>
+        <h4>Python</h4>
+        <div class="copyable">
+          <pre class="code" tabindex="0" aria-label="The Python example"><code id="example-python"></code></pre>
+          <button type="button" class="copy" data-copy="example-python" aria-label="Copy the Python example">Copy</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="usage-ledger" class="band surface" aria-labelledby="ledger-title">
+  <div class="wrap">
+    <h2 id="ledger-title">Ledger</h2>
+    <p class="lede">Every call to a box, as counts. Refreshed every 5 seconds.<span id="ledger-updated" class="updated"></span></p>
+    <p id="ledger-error" class="message" role="status"></p>
+
+    <h3 id="totals-title">Totals per box</h3>
+    <div class="table-wrap" role="region" aria-labelledby="totals-title" tabindex="0">
+      <table id="totals" class="stack">
+        <thead>
+          <tr><th scope="col">Box</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">Tokens</th></tr>
+        </thead>
+        <tbody id="totals-body"></tbody>
+        <tfoot id="totals-foot"></tfoot>
+      </table>
+    </div>
+
+    <h3 id="rows-title">Last 50 calls</h3>
+    <div class="table-wrap" role="region" aria-labelledby="rows-title" tabindex="0">
+      <table id="rows" class="stack">
+        <thead>
+          <tr><th scope="col">Time</th><th scope="col">Box</th><th scope="col">Model</th><th scope="col">Key</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">First token</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Status</th></tr>
+        </thead>
+        <tbody id="rows-body"></tbody>
+      </table>
+    </div>
+    <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Token counts come from each engine's own report and are never estimated.</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>An initiative under the Economy of Wisdom Foundation</p>
+</footer>
+
+<template id="card-template">
+  <article class="card">
+    <header class="card-head">
+      <div class="card-titles">
+        <h3 class="card-title" data-f="title"></h3>
+        <p class="card-box" data-f="box"></p>
+      </div>
+      <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
+    </header>
+    <p class="card-desc" data-f="description"></p>
+    <p class="card-seen" data-f="seen"></p>
+    <dl class="facts">
+      <div class="fact"><dt>Hardware <span class="src">detected</span></dt><dd data-f="hardware"></dd></div>
+      <div class="fact"><dt>Engine <span class="src">detected</span></dt><dd data-f="engine"></dd></div>
+      <div class="fact wide"><dt>Models <span class="src">detected</span></dt><dd><ul class="models" data-f="models"></ul></dd></div>
+      <div class="fact"><dt>Time online</dt><dd data-f="hours"></dd></div>
+      <div class="fact"><dt>Served <span class="src">ledger</span></dt><dd data-f="served"></dd></div>
+      <div class="fact"><dt>Queue</dt><dd data-f="queue"></dd></div>
+      <div class="fact wide"><dt>API address</dt><dd class="copyable"><code class="code" data-f="address"></code><button type="button" class="copy" data-f="copy">Copy</button></dd></div>
+    </dl>
+    <form class="try" data-f="try" novalidate>
+      <h4>Try it</h4>
+      <div class="try-fields">
+        <div class="field grow">
+          <label data-f="prompt-label">Prompt</label>
+          <textarea data-f="prompt" rows="2">Write two lines about sharing a computer with your neighbours.</textarea>
+        </div>
+        <div class="field">
+          <label data-f="model-label">Model</label>
+          <select data-f="model"></select>
+        </div>
+        <button type="submit" data-f="send">Send</button>
+      </div>
+      <p class="hint" data-f="note"></p>
+      <div class="answer" data-f="answer" hidden></div>
+      <p class="try-meta" data-f="meta" role="status"></p>
+    </form>
+  </article>
+</template>
+</body>
+</html>

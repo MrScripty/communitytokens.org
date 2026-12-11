@@ -7,10 +7,12 @@ import (
 	"encoding/base32"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -40,9 +42,12 @@ const (
 // /agent/connect. Every other host is a box, served by the Proxy. Internal routes are served only
 // by Internal, on a separate listener.
 type Gateway struct {
-	Site    http.Handler // the landing page; nil answers 404
-	DLDir   string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
-	BaseURL string       // the apex's public URL, used in the install command; "" means https://<domain>
+	Site  http.Handler // the landing page; nil answers 404
+	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
+
+	// scheme and port of the site's public URL, set by SetOrigin: the site is
+	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
+	scheme, port string
 
 	hub   *Hub
 	proxy *Proxy
@@ -78,7 +83,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.proxy.ServeHTTP(w, r)
 		return
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	hd := w.Header()
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Content-Security-Policy", g.csp())
+	hd.Set("Referrer-Policy", "no-referrer")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store") // responses carry secrets shown once
 	}
@@ -115,14 +123,68 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 	g.Site.ServeHTTP(w, r)
 }
 
-func (g *Gateway) baseURL() string {
-	if g.BaseURL != "" {
-		return strings.TrimSuffix(g.BaseURL, "/")
+// SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional
+// port, as `ct-gateway serve --origin` gives it. Boxes are then served at
+// scheme://<box>.<domain>[:port]; the install command, the boxes' allowed origin and the page's
+// connect-src follow. A default port is dropped, as a browser's Origin header drops it.
+func (g *Gateway) SetOrigin(origin string) error {
+	bad := func(why string) error { return fmt.Errorf("origin %q: %s", origin, why) }
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil {
+		return bad(err.Error())
 	}
-	return "https://" + g.proxy.Domain
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return bad("must start with https:// or http://")
+	}
+	if u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return bad("must be scheme://host[:port] with nothing after it")
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host != g.proxy.Domain {
+		return bad("its host must be the domain, " + g.proxy.Domain)
+	}
+	port := u.Port()
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return bad("port must be a number from 1 to 65535")
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return bad("port must be a number from 1 to 65535")
+	}
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	g.scheme, g.port = scheme, port
+	g.proxy.AllowOrigin = g.baseURL()
+	return nil
 }
 
-func (g *Gateway) boxURL(name string) string { return "https://" + name + "." + g.proxy.Domain }
+// hostURL is scheme://host[:port] on the site's scheme and port.
+func (g *Gateway) hostURL(host string) string {
+	scheme := g.scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	if g.port != "" {
+		host = net.JoinHostPort(host, g.port)
+	}
+	return scheme + "://" + host
+}
+
+// baseURL is the site's public URL, used in the install command.
+func (g *Gateway) baseURL() string { return g.hostURL(g.proxy.Domain) }
+
+// boxURL is a box's public URL; its API is at boxURL + "/v1".
+func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.proxy.Domain) }
+
+// csp is the site's Content-Security-Policy: every resource from the site itself, and calls to
+// the boxes, which the page's Try it makes from the browser.
+func (g *Gateway) csp() string {
+	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self' " + g.hostURL("*."+g.proxy.Domain) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+}
 
 // tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www and every
 // enrolled box name, 404 for anything else.
