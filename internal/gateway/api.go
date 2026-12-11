@@ -44,11 +44,13 @@ const (
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
-// site: the enrollment and key APIs, cards, the ledger, downloads, the landing page and
-// /agent/connect. Every other host is a box, served by the Proxy. Internal routes are served only
+// site: the enrollment and key APIs, cards, the ledger, downloads, the landing page, the messenger
+// at /messenger and /agent/connect. Every other host is a box: GET / and /_/* are its messenger
+// page (messenger.go), and everything else is served by the Proxy. Internal routes are served only
 // by Internal, on a separate listener.
 type Gateway struct {
 	Site  http.Handler // the landing page; nil answers 404
+	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404
 	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
 
 	// scheme and port of the site's public URL, set by SetOrigin: the site is
@@ -89,6 +91,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/activity", g.activity)
 	m.HandleFunc("GET /api/site", g.siteInfo)
+	m.HandleFunc("GET /messenger", g.messenger)
+	m.HandleFunc("GET /_/", g.messenger)
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
@@ -100,6 +104,10 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !g.isApex(r) {
+		if g.Chat != nil && isMessengerPath(r) {
+			g.boxPage(w, r)
+			return
+		}
 		g.proxy.ServeHTTP(w, r)
 		return
 	}

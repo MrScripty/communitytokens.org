@@ -97,8 +97,8 @@ func parseServe(args []string) (serveConfig, error) {
 	return c, nil
 }
 
-// newSite wires the hub, the box proxy and the gateway, with the landing page and the dashboard,
-// for c on st.
+// newSite wires the hub, the box proxy and the gateway, with the landing page, the dashboard and
+// the messenger, for c on st.
 func newSite(st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, error) {
 	hub := gateway.NewHub(st, time.Now)
 	proxy := gateway.NewProxy(hub)
@@ -114,6 +114,7 @@ func newSite(st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, er
 	}
 	gw.DLDir = c.dl
 	gw.Site = web.Handler()
+	gw.Chat = web.Chat()
 	return hub, gw, nil
 }
 

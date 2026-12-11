@@ -1,0 +1,728 @@
+// The Public AI Messenger. On a box host (<box>.communitytokens.org, at /) it talks to that box;
+// on the site (/messenger) it lists every online box. Each contact is a one-line system
+// message sent with the conversation to a model on a box. The conversation stays in this tab.
+//
+// This script runs in the head, before the page is drawn: a key in the address (#k=<key>, from
+// the site's key panel or a card's Chat link) is read, taken out of the address with
+// history.replaceState, and kept in this function's memory only.
+"use strict";
+
+(function () {
+  const KEY_RE = /^ctk_[a-z2-7]{32}$/;
+  let key = "";
+  let linkKeyBad = false;
+  if (location.hash.startsWith("#k=")) {
+    const fromLink = location.hash.slice(3);
+    history.replaceState(null, "", location.pathname + location.search);
+    if (KEY_RE.test(fromLink)) {
+      key = fromLink;
+    } else {
+      linkKeyBad = true;
+    }
+  }
+
+  const PRESETS = [
+    {
+      id: "creative",
+      name: "Creative Assistant",
+      avatar: "/_/img/bunny-128.png",
+      system: "You are a creative assistant: help with ideas, design and storytelling. Keep answers short and friendly.",
+    },
+    {
+      id: "engineering",
+      name: "Engineering Assistant",
+      avatar: "/_/img/bear-128.png",
+      system: "You are an engineering assistant: help with systems, infrastructure and scale. Be precise and brief.",
+    },
+    {
+      id: "coding",
+      name: "Coding Assistant",
+      avatar: "/_/img/critter-128.png",
+      system: "You are a coding assistant: help write, debug and explain code. Prefer short, working examples.",
+    },
+    {
+      id: "research",
+      name: "Research Assistant",
+      avatar: "/_/img/logo-128.png",
+      system: "You are a research assistant: help explore questions and summarize what is known, and say when you are unsure.",
+    },
+  ];
+
+  const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
+  const STATUS_EVERY = 2000; // the status bar
+  const BOXES_EVERY = 10000; // the site's list of online boxes
+
+  document.addEventListener("DOMContentLoaded", start);
+
+  function start() {
+    const $ = (id) => document.getElementById(id);
+    const ui = {
+      keyAsk: $("key-ask"),
+      keyHeld: $("key-held"),
+      key: $("key"),
+      keyUse: $("key-use"),
+      keyForget: $("key-forget"),
+      keyNote: $("key-note"),
+      getKey: $("get-key"),
+      boxPickWrap: $("box-pick-wrap"),
+      boxPick: $("box-pick"),
+      boxFixed: $("box-fixed"),
+      boxName: $("box-name"),
+      modelPick: $("model-pick"),
+      contacts: $("contacts"),
+      chatAvatar: $("chat-avatar"),
+      chatName: $("chat-name"),
+      chatRuns: $("chat-runs"),
+      clear: $("clear"),
+      transcript: $("transcript"),
+      message: $("message"),
+      send: $("send"),
+      stop: $("stop"),
+      status: $("status"),
+      load: $("load"),
+    };
+
+    const state = {
+      box: null, // {name, display_name, status, slots, in_flight, queue, models, api}
+      boxes: [], // the site: online boxes, from /api/boxes
+      boxesLoaded: false,
+      checkFailed: "",
+      model: "",
+      modelSig: null,
+      boxSig: null,
+      preset: PRESETS[0],
+      busy: null, // {ctl, preset} while an answer streams
+    };
+
+    // One conversation per contact: the turns sent as history, and the lines on the screen.
+    const convos = {};
+    for (const p of PRESETS) {
+      const el = document.createElement("div");
+      el.className = "convo";
+      el.dataset.preset = p.id;
+      el.hidden = p !== state.preset;
+      ui.transcript.append(el);
+      convos[p.id] = { turns: [], el: el };
+      hint(p);
+    }
+
+    // ---- Key ----
+
+    ui.getKey.href = siteOrigin() + "/#get-an-api-key";
+
+    function showKey() {
+      ui.keyAsk.hidden = key !== "";
+      ui.keyHeld.hidden = key === "";
+    }
+
+    function useKey() {
+      const v = ui.key.value.trim();
+      ui.key.value = "";
+      if (!KEY_RE.test(v)) {
+        ui.keyNote.textContent = "A key starts with ctk_ and has 32 more letters and digits.";
+        ui.key.focus();
+        return;
+      }
+      key = v;
+      ui.keyNote.textContent = "";
+      showKey();
+      ui.message.focus();
+    }
+
+    function forgetKey(note) {
+      key = "";
+      ui.keyNote.textContent = note || "";
+      showKey();
+    }
+
+    ui.keyUse.addEventListener("click", useKey);
+    ui.key.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        useKey();
+      }
+    });
+    ui.keyForget.addEventListener("click", () => {
+      forgetKey("");
+      ui.key.focus();
+    });
+    if (linkKeyBad) {
+      ui.keyNote.textContent = "The link held no usable key. Paste one here.";
+    }
+    showKey();
+
+    // ---- Box, model and status ----
+
+    function setBox(card, api) {
+      const models = Array.isArray(card.models) ? card.models.map((m) => (m && typeof m.name === "string" ? m.name : "")).filter(Boolean) : [];
+      state.box = {
+        name: String(card.name || ""),
+        display_name: String(card.display_name || ""),
+        status: card.status === "online" ? "online" : "offline",
+        slots: Number.isFinite(card.slots) ? card.slots : 0,
+        in_flight: Number.isFinite(card.in_flight) ? card.in_flight : 0,
+        queue: Number.isFinite(card.queue) ? card.queue : 0,
+        models: models,
+        api: api,
+      };
+      state.checkFailed = "";
+      fillModels();
+      showStatus();
+    }
+
+    function fillModels() {
+      const names = state.box ? state.box.models : [];
+      const sig = names.join("\n");
+      if (sig !== state.modelSig) {
+        state.modelSig = sig;
+        ui.modelPick.replaceChildren(...names.map((n) => option(n, n)));
+        if (!names.includes(state.model)) {
+          state.model = names[0] || "";
+        }
+        ui.modelPick.value = state.model;
+        ui.modelPick.disabled = names.length === 0;
+      }
+      showRuns();
+    }
+
+    ui.modelPick.addEventListener("change", () => {
+      state.model = ui.modelPick.value;
+      showRuns();
+    });
+
+    function runsText() {
+      if (!state.box) {
+        return ON_SITE ? "Choose a box above." : "Checking the box.";
+      }
+      if (!state.model) {
+        return "on " + state.box.name + ", which lists no model yet";
+      }
+      return "on " + state.box.name + " · " + state.model;
+    }
+
+    function showRuns() {
+      const text = runsText();
+      for (const el of ui.contacts.querySelectorAll("[data-f=runs]")) {
+        el.textContent = text;
+      }
+      ui.chatRuns.textContent = text;
+      ui.contacts.dataset.status = state.box ? state.box.status : "offline";
+      if (!ON_SITE && state.box) {
+        ui.boxName.textContent = state.box.display_name ? state.box.display_name + " (" + state.box.name + ")" : state.box.name;
+      }
+    }
+
+    function showStatus() {
+      const b = state.box;
+      let text;
+      let st = "checking";
+      if (state.checkFailed) {
+        text = state.checkFailed;
+      } else if (!b) {
+        text = ON_SITE ? (state.boxesLoaded ? "No box online yet." : "Looking for boxes.") : "Checking the box.";
+      } else if (b.status === "online") {
+        text = "Connected to Community Compute";
+        st = "online";
+      } else {
+        text = b.name + " is offline";
+        st = "offline";
+      }
+      ui.status.textContent = text;
+      ui.status.dataset.state = st;
+      ui.load.textContent = st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "";
+    }
+
+    async function getJSON(url) {
+      const res = await fetch(url, { cache: "no-store" });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = null;
+      }
+      return { ok: res.ok, status: res.status, data: data };
+    }
+
+    // A box host: its own status, same origin.
+    async function checkBox() {
+      try {
+        const r = await getJSON("/_/status");
+        if (r.ok && r.data) {
+          setBox(r.data, "/v1");
+          return;
+        }
+        state.checkFailed = r.status === 404 ? "This address has no enrolled box." : "Could not check the box.";
+      } catch (e) {
+        state.checkFailed = "Could not check the box.";
+      }
+      showStatus();
+    }
+
+    // The site: the chosen box's card.
+    async function checkChosen() {
+      if (!state.box) {
+        return;
+      }
+      const name = state.box.name;
+      try {
+        const r = await getJSON("/api/boxes/" + encodeURIComponent(name));
+        if (!state.box || state.box.name !== name) {
+          return;
+        }
+        if (r.ok && r.data) {
+          setBox(r.data, String(r.data.api_base || ""));
+          return;
+        }
+        if (r.status === 404) { // disabled or released since it was listed
+          const b = state.box;
+          setBox({ name: b.name, display_name: b.display_name, status: "offline", slots: b.slots, in_flight: 0, queue: 0,
+            models: b.models.map((n) => ({ name: n })) }, b.api);
+          return;
+        }
+        state.checkFailed = "Could not check " + name + ".";
+      } catch (e) {
+        state.checkFailed = "Could not check " + name + ".";
+      }
+      showStatus();
+    }
+
+    // The site: every online box that is not a test box.
+    async function listBoxes() {
+      try {
+        const r = await getJSON("/api/boxes");
+        if (!r.ok || !Array.isArray(r.data)) {
+          throw new Error("boxes");
+        }
+        state.boxes = r.data.filter((c) => c && c.status === "online" && !c.test && typeof c.name === "string");
+        state.boxesLoaded = true;
+      } catch (e) {
+        if (!state.box) {
+          state.checkFailed = "Could not list the boxes.";
+          showStatus();
+        }
+        return;
+      }
+      fillBoxes();
+      if (!state.box && state.boxes.length > 0) {
+        chooseBox(state.boxes[0].name);
+      }
+      showStatus();
+    }
+
+    function boxLabel(c) {
+      let s = c.display_name ? c.display_name + " (" + c.name + ")" : c.name;
+      if (c.location) {
+        s += " · " + c.location;
+      }
+      return s;
+    }
+
+    function fillBoxes() {
+      const list = state.boxes.slice();
+      if (state.box && !list.some((c) => c.name === state.box.name)) {
+        list.push(Object.assign({}, state.box, { location: "" }));
+      }
+      const sig = list.map((c) => c.name + "\t" + boxLabel(c)).join("\n");
+      if (sig === state.boxSig) {
+        return;
+      }
+      state.boxSig = sig;
+      ui.boxPick.replaceChildren(...list.map((c) => option(c.name, boxLabel(c))));
+      ui.boxPick.disabled = list.length === 0;
+      if (list.length === 0) {
+        ui.boxPick.append(option("", "No box online yet"));
+      }
+      if (state.box) {
+        ui.boxPick.value = state.box.name;
+      }
+    }
+
+    function chooseBox(name) {
+      const c = state.boxes.find((b) => b.name === name);
+      if (!c) {
+        return;
+      }
+      state.modelSig = null;
+      setBox(c, String(c.api_base || ""));
+      ui.boxPick.value = name;
+      statusPoller.now();
+    }
+
+    ui.boxPick.addEventListener("change", () => chooseBox(ui.boxPick.value));
+
+    // ---- Contacts ----
+
+    function choosePreset(id) {
+      const p = PRESETS.find((x) => x.id === id);
+      if (!p) {
+        return;
+      }
+      state.preset = p;
+      for (const b of ui.contacts.querySelectorAll(".contact")) {
+        b.setAttribute("aria-pressed", String(b.dataset.preset === id));
+      }
+      for (const q of PRESETS) {
+        convos[q.id].el.hidden = q !== p;
+      }
+      ui.chatAvatar.src = p.avatar;
+      ui.chatName.textContent = p.name;
+      ui.message.placeholder = "Message " + p.name + ". Enter sends it; Shift and Enter starts a new line.";
+      showButtons();
+      scrollDown(true);
+    }
+
+    for (const b of ui.contacts.querySelectorAll(".contact")) {
+      b.addEventListener("click", () => choosePreset(b.dataset.preset));
+    }
+
+    // ---- The transcript ----
+
+    function clock() {
+      return new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    }
+
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) {
+        e.className = cls;
+      }
+      if (text !== undefined) {
+        e.textContent = text;
+      }
+      return e;
+    }
+
+    function option(value, text) {
+      const o = document.createElement("option");
+      o.value = value;
+      o.textContent = text;
+      return o;
+    }
+
+    function hint(p) {
+      convos[p.id].el.replaceChildren(el("p", "hint", "Say hello to " + p.name + "."));
+    }
+
+    function nearBottom() {
+      const t = ui.transcript;
+      return t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+    }
+
+    function scrollDown(force) {
+      if (force || nearBottom()) {
+        ui.transcript.scrollTop = ui.transcript.scrollHeight;
+      }
+    }
+
+    // line adds "<who> (<time>): " and returns the element its text goes in.
+    function line(p, who, cls) {
+      const c = convos[p.id].el;
+      const h = c.querySelector(".hint");
+      if (h) {
+        h.remove();
+      }
+      const ln = el("div", "line " + cls);
+      const text = el("span", "text");
+      ln.append(el("span", "who", who + " (" + clock() + "): "), text);
+      c.append(ln);
+      return text;
+    }
+
+    function note(p, cls, text) {
+      const n = el("p", cls, text);
+      convos[p.id].el.append(n);
+      scrollDown(false);
+      return n;
+    }
+
+    // render puts the model's text in el as text: fenced code blocks become their own blocks,
+    // built as elements with textContent, and nothing in the text is read as markup.
+    function render(target, text) {
+      const parts = text.split("```");
+      const nodes = [];
+      parts.forEach((part, i) => {
+        if (i % 2 === 0) {
+          if (part) {
+            nodes.push(document.createTextNode(part));
+          }
+          return;
+        }
+        let code = part;
+        const nl = code.indexOf("\n");
+        if (nl >= 0 && /^[\w+#.-]*$/.test(code.slice(0, nl).trim())) {
+          code = code.slice(nl + 1);
+        }
+        nodes.push(el("code", "code", code.replace(/\n$/, "")));
+      });
+      target.replaceChildren(...nodes);
+    }
+
+    function num(n) {
+      return Number(n).toLocaleString("en-CA");
+    }
+
+    function secs(ms) {
+      return (ms / 1000).toFixed(2) + " s";
+    }
+
+    function errorOf(data) {
+      if (data && data.error) {
+        if (typeof data.error === "string") {
+          return data.error;
+        }
+        if (typeof data.error.message === "string") {
+          return data.error.message;
+        }
+      }
+      return "";
+    }
+
+    // ---- Sending ----
+
+    function showButtons() {
+      const busy = state.busy !== null;
+      ui.send.disabled = busy;
+      ui.stop.disabled = !busy;
+      ui.clear.disabled = busy && state.busy.preset === state.preset;
+    }
+
+    async function send() {
+      if (state.busy) {
+        return;
+      }
+      const p = state.preset;
+      const text = ui.message.value.trim();
+      if (!text) {
+        ui.message.focus();
+        return;
+      }
+      if (!key) {
+        ui.keyNote.textContent = "Paste an API key first.";
+        ui.key.focus();
+        return;
+      }
+      if (!state.box || !state.model || !state.box.api) {
+        ui.keyNote.textContent = ON_SITE ? "Choose a box and a model first." : "This box lists no model yet.";
+        return;
+      }
+      ui.keyNote.textContent = "";
+      const box = state.box;
+      const model = state.model;
+      const convo = convos[p.id];
+      const messages = [{ role: "system", content: p.system }].concat(convo.turns, [{ role: "user", content: text }]);
+      line(p, "You", "you").textContent = text;
+      ui.message.value = "";
+      scrollDown(true);
+      const waiting = note(p, "meta", "Waiting for " + box.name + ".");
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+
+      const t0 = performance.now();
+      let first = 0;
+      let usage = null;
+      let failure = "";
+      let answer = "";
+      let answerEl = null;
+      const onEvent = (obj) => {
+        if (obj.error) {
+          failure = errorOf(obj) || "The box reported an error.";
+          return;
+        }
+        const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
+        const delta = ch && (ch.delta || ch.message);
+        if (delta) {
+          const content = typeof delta.content === "string" ? delta.content : "";
+          const reasoning = delta.reasoning_content || delta.reasoning;
+          if ((content || reasoning) && !first) {
+            first = performance.now();
+          }
+          if (content) {
+            if (!answerEl) {
+              waiting.remove();
+              answerEl = line(p, p.name, "them");
+            }
+            answer += content;
+            render(answerEl, answer);
+            scrollDown(false);
+          }
+        }
+        if (obj.usage) {
+          usage = obj.usage;
+        }
+      };
+      try {
+        const res = await fetch(box.api + "/chat/completions", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model, messages: messages, stream: true }),
+          signal: ctl.signal,
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          let data = null;
+          try {
+            data = await res.json();
+          } catch (e) {
+            data = null;
+          }
+          failure = errorOf(data) || "The box answered " + res.status + ".";
+          if (res.status === 401) {
+            forgetKey("The box refused this key. Paste another one.");
+          }
+        } else if ((res.headers.get("Content-Type") || "").includes("text/event-stream")) {
+          await readStream(res, onEvent);
+        } else {
+          onEvent(await res.json());
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          failure = "Could not reach " + box.name + ".";
+        }
+      }
+      const stopped = ctl.signal.aborted;
+      waiting.remove();
+      state.busy = null;
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+
+      if (stopped) {
+        if (answer) {
+          convo.turns.push({ role: "user", content: text }, { role: "assistant", content: answer });
+        }
+        note(p, "meta", answer ? "Stopped." : "Stopped before the first token.");
+      } else if (failure) {
+        note(p, "system", failure); // the turn stays out of the history
+      } else {
+        if (!answerEl) {
+          answerEl = line(p, p.name, "them");
+        }
+        convo.turns.push({ role: "user", content: text }, { role: "assistant", content: answer });
+        let meta = "Token counts not reported";
+        if (usage && Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {
+          meta = num(usage.prompt_tokens) + " prompt and " + num(usage.completion_tokens) + " completion tokens";
+        }
+        if (first) {
+          meta += ", first token in " + secs(first - t0);
+        }
+        note(p, "meta", meta);
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    // readStream reads server-sent events and hands each JSON data line to onEvent.
+    async function readStream(res, onEvent) {
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      const handle = (l) => {
+        const s = l.replace(/\r$/, "");
+        if (!s.startsWith("data:")) {
+          return;
+        }
+        const data = s.slice(5).trim();
+        if (!data || data === "[DONE]") {
+          return;
+        }
+        let obj;
+        try {
+          obj = JSON.parse(data);
+        } catch (e) {
+          return;
+        }
+        if (obj && typeof obj === "object") {
+          onEvent(obj);
+        }
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          handle(buf.slice(0, i));
+          buf = buf.slice(i + 1);
+        }
+      }
+      buf += dec.decode();
+      if (buf) {
+        handle(buf);
+      }
+    }
+
+    ui.send.addEventListener("click", send);
+    ui.message.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+        e.preventDefault();
+        send();
+      }
+    });
+    ui.stop.addEventListener("click", () => {
+      if (state.busy) {
+        state.busy.ctl.abort();
+      }
+    });
+    ui.clear.addEventListener("click", () => {
+      if (state.busy && state.busy.preset === state.preset) {
+        return;
+      }
+      convos[state.preset.id].turns = [];
+      hint(state.preset);
+      ui.message.focus();
+    });
+
+    // ---- Polling ----
+
+    function poller(fn, every) {
+      let timer = 0;
+      let running = false;
+      const tick = async () => {
+        clearTimeout(timer);
+        if (running) {
+          return;
+        }
+        if (!document.hidden) {
+          running = true;
+          try {
+            await fn();
+          } finally {
+            running = false;
+          }
+        }
+        timer = setTimeout(tick, every);
+      };
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          tick();
+        }
+      });
+      return { now: tick };
+    }
+
+    const statusPoller = poller(ON_SITE ? checkChosen : checkBox, STATUS_EVERY);
+    if (ON_SITE) {
+      ui.boxPickWrap.hidden = false;
+      poller(listBoxes, BOXES_EVERY).now();
+    } else {
+      ui.boxFixed.hidden = false;
+    }
+    statusPoller.now();
+    choosePreset(state.preset.id);
+    showStatus();
+  }
+
+  // siteOrigin is the site's address: this page's own on the site, or a box host's without its
+  // first label (sevslaptop.communitytokens.org is on communitytokens.org).
+  function siteOrigin() {
+    if (ON_SITE) {
+      return location.origin;
+    }
+    const host = location.host;
+    const dot = host.indexOf(".");
+    return location.protocol + "//" + (dot > 0 ? host.slice(dot + 1) : host);
+  }
+})();
