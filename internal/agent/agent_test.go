@@ -734,7 +734,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 	startRun(t, env)
 	c := gw.next(t)
 	if ms := c.hello.Card.Models; len(ms) != 1 || string(ms[0].ThinkOff) != `{"think":false}` ||
-		ms[0].ContextLength != 32768 || ms[0].ContextLabel != "served" { // the context its native calls ask for
+		ms[0].ContextLength != 1048576 || ms[0].ContextLabel != "model maximum" { // not loaded, and no num_ctx of its own
 		t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", ms)
 	}
 	before := eng.hitList()
@@ -748,7 +748,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 	}
 	if got := eng.lastBody(t); !reflect.DeepEqual(got, map[string]any{"model": "qwen4:35b-a3b", "stream": false, "think": false,
 		"keep_alive": "30m0s", "messages": []any{map[string]any{"role": "user", "content": "hi"}},
-		"options": map[string]any{"num_predict": 64.0, "num_ctx": 32768.0}}) {
+		"options": map[string]any{"num_predict": 64.0}}) {
 		t.Fatalf("Ollama got %v", got)
 	}
 	id := uint64(3)
@@ -1568,7 +1568,7 @@ func TestEnrollFlow(t *testing.T) {
 		"  2. qwen2.5:0.5b: 494.03M, Q4_K_M, context 4096 (served)\n", // loaded, per the stub's /api/ps
 		"Share which model? [1] ",
 		"Type a number from 1 to 2, or press Enter for 1.\n",
-		"Sharing qwen4:35b-a3b: context 32768 (served).\n", // the context its native calls ask for
+		"Sharing qwen4:35b-a3b: context 1048576 (model maximum).\n", // as listed: not loaded, no num_ctx of its own
 		"Type it on the page and press Confirm.\n",
 		"Waiting for Confirm on the page (up to 10 minutes).\n",
 		"Enrolled sevslaptop.\n",
@@ -1639,9 +1639,10 @@ func TestEnrollFlow(t *testing.T) {
 }
 
 // TestEnrollServedContext: the card enroll sends, which the Confirm page shows, reports the context
-// the first hello reports, whether or not the model is loaded: for a model served through Ollama's
-// native chat, the num_ctx every call asks for (the model's own, else 32768), "served"; for one the
-// native chat cannot serve, the context detection found. The terminal's Sharing line says the same.
+// the first hello reports when the model's load state is the same: what the engine serves, the
+// Modelfile's num_ctx or, for a loaded model, the context /api/ps reports, "served"; else the
+// model's maximum. The native chat changes none of it, since the agent asks it for no context the
+// engine would not choose. The terminal's Sharing line says the same.
 func TestEnrollServedContext(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -1651,9 +1652,9 @@ func TestEnrollServedContext(t *testing.T) {
 		ctx           int
 		label         string
 	}{
-		{"Qwen4 not loaded", 0, 0, false, "qwen4:35b-a3b", 32768, "served"},
+		{"Qwen4 not loaded", 0, 0, false, "qwen4:35b-a3b", 1048576, "model maximum"},
 		{"Qwen4 loaded", 0, 32768, false, "qwen4:35b-a3b", 32768, "served"},
-		{"Qwen4 loaded at another size", 0, 4096, false, "qwen4:35b-a3b", 32768, "served"},
+		{"Qwen4 loaded at another size", 0, 4096, false, "qwen4:35b-a3b", 4096, "served"},
 		{"Qwen4 with its own num_ctx", 8192, 0, false, "qwen4:35b-a3b", 8192, "served"},
 		{"no native chat", 0, 0, true, "qwen4:35b-a3b", 1048576, "model maximum"},
 		{"a model that does not think", 0, 0, false, "qwen2.5:0.5b", 4096, "served"}, // loaded, per the stub's /api/ps

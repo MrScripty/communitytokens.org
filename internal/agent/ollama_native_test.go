@@ -140,7 +140,8 @@ func TestNativeStreamed(t *testing.T) {
 			map[string]any{"role": "user", "content": "first words"},
 			map[string]any{"role": "assistant", "content": ""},
 			map[string]any{"role": "user", "content": "line one\nline two"}},
-		"options": map[string]any{"num_predict": 64.0, "num_ctx": 32768.0, "temperature": 0.2, "top_p": 0.9, "seed": 1.0, "stop": []any{"END"}}}
+		// No num_ctx: Qwen4's Modelfile sets none, so Ollama serves the context it chooses itself.
+		"options": map[string]any{"num_predict": 64.0, "temperature": 0.2, "top_p": 0.9, "seed": 1.0, "stop": []any{"END"}}}
 	if got := eng.lastBody(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Ollama got %v\nwant %v", got, want)
 	}
@@ -341,7 +342,7 @@ func TestNativeRefusals(t *testing.T) {
 	// null where a value may be left out is left out; a list of stops goes as it is.
 	c.do(51, "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","temperature":null,"stream":null,"stop":["a","b"],"messages":[{"role":"user","content":"hi"}]}`)
 	if got := eng.lastBody(t); got["stream"] != false || got["keep_alive"] != "30m0s" ||
-		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "num_ctx": 32768.0, "stop": []any{"a", "b"}}) {
+		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "stop": []any{"a", "b"}}) {
 		t.Fatalf("Ollama got %v", got)
 	}
 }
@@ -522,19 +523,21 @@ func TestAnswerStart(t *testing.T) {
 }
 
 // TestNativeOnlyForOllama: ThinkOff on a card from another engine does not switch to /api/chat.
+// A native model's calls ask for the num_ctx its Modelfile sets, and for none when it sets none.
 func TestNativeOnlyForOllama(t *testing.T) {
 	for _, tc := range []struct {
 		engine string
 		off    string
 		numCtx int
-		want   int // 0: not native
+		native bool
+		want   int // the num_ctx its calls ask for; 0 asks for none
 	}{
-		{"Ollama", `{"think":false}`, 0, 32768}, {"Ollama", `{"think":false}`, 8192, 8192},
-		{"Ollama", ``, 8192, 0}, {"LM Studio", `{"think":false}`, 0, 0},
+		{"Ollama", `{"think":false}`, 0, true, 0}, {"Ollama", `{"think":false}`, 8192, true, 8192},
+		{"Ollama", ``, 8192, false, 0}, {"LM Studio", `{"think":false}`, 0, false, 0},
 	} {
 		got := nativeModels(proto.EngineInfo{Name: tc.engine}, []proto.Model{{Name: "m", ThinkOff: json.RawMessage(tc.off)}},
 			map[string]int{"m": tc.numCtx})
-		if n, ok := got["m"]; n != tc.want || ok != (tc.want > 0) {
+		if n, ok := got["m"]; n != tc.want || ok != tc.native {
 			t.Errorf("%s %s num_ctx %d: %v", tc.engine, tc.off, tc.numCtx, got)
 		}
 	}
@@ -581,39 +584,45 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 	}
 }
 
-// TestNativeServedContext: on the native path the agent asks for num_ctx itself (the model's own
-// num_ctx parameter, else 32768) and the card reports that context as served, whatever /api/ps
-// says about what is loaded now.
+// TestNativeServedContext: on the native path the agent never asks for a context larger than the
+// engine would use on its own. It sends num_ctx only when the model's Modelfile sets one, which
+// is the context Ollama serves the model with anyway. The card reports what the engine serves:
+// the Modelfile's num_ctx, else the context /api/ps reports for the loaded model, both "served";
+// a model not loaded shows its maximum, labelled so.
 func TestNativeServedContext(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		numCtx, psCtx int32
-		want          int
+		ctx           int
+		label         string
+		sent          any // options.num_ctx in the native chat; nil when absent
 	}{
-		{"no num_ctx, not loaded", 0, 0, 32768},
-		{"no num_ctx, loaded at another size", 0, 4096, 32768},
-		{"num_ctx set", 8192, 0, 8192},
-		{"num_ctx set, loaded at another size", 8192, 4096, 8192},
+		{"no num_ctx, not loaded", 0, 0, 1048576, "model maximum", nil},
+		{"no num_ctx, loaded", 0, 32768, 32768, "served", nil},
+		{"no num_ctx, loaded at another size", 0, 4096, 4096, "served", nil},
+		{"num_ctx set", 8192, 0, 8192, "served", 8192.0},
+		{"num_ctx set, loaded at another size", 8192, 4096, 8192, "served", 8192.0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng, gw := newStubEngine(t), newFakeGateway(t)
 			eng.numCtx.Store(tc.numCtx)
 			eng.psCtx.Store(tc.psCtx)
-			env, _ := newTestEnv(t, "")
+			env, out := newTestEnv(t, "")
 			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
 			startRun(t, env)
 			c := gw.next(t)
 			ms := c.hello.Card.Models
-			if len(ms) != 2 || ms[0].ContextLength != tc.want || ms[0].ContextLabel != "served" {
+			if len(ms) != 2 || ms[0].ContextLength != tc.ctx || ms[0].ContextLabel != tc.label {
 				t.Fatalf("Qwen4 on the card: %+v", ms)
 			}
 			if ms[1].ContextLength != 4096 || ms[1].ContextLabel != "served" { // qwen2.5: detected from /api/ps
 				t.Fatalf("qwen2.5 on the card: %+v", ms[1])
 			}
+			waitOut(t, out, fmt.Sprintf("qwen4:35b-a3b: thinking off, through Ollama's native chat, context %d (%s)\n", tc.ctx, tc.label))
 			c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
 			opts, _ := eng.lastBody(t)["options"].(map[string]any)
-			if n := opts["num_ctx"]; n != float64(tc.want) {
-				t.Fatalf("num_ctx %v, want %d", n, tc.want)
+			if n, ok := opts["num_ctx"]; n != tc.sent || ok != (tc.sent != nil) {
+				t.Fatalf("num_ctx %v (sent %v), want %v", n, ok, tc.sent)
 			}
 		})
 	}
@@ -667,8 +676,8 @@ func TestNativeCheckRetries(t *testing.T) {
 				t.Errorf("waits %v", waits)
 			}
 			mu.Unlock()
-			m := c.hello.Card.Models[0]
-			if tc.native != (m.ContextLabel == "served") || (!tc.native && m.ContextLength != 1048576) {
+			// Either way the card keeps the context detection read: Qwen4 is not loaded here.
+			if m := c.hello.Card.Models[0]; m.ContextLength != 1048576 || m.ContextLabel != "model maximum" {
 				t.Fatalf("card %+v", m)
 			}
 			before := eng.hitList()

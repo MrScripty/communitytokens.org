@@ -558,18 +558,12 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	shared := models[i]
 	client := engineClient()
 	var read bool
-	var numCtx int
-	if shared.ThinkOff, numCtx, read = thinkOff(ctx, client, info, shared.Name, env.ShowWait); !read {
+	if shared.ThinkOff, _, read = thinkOff(ctx, client, info, shared.Name, env.ShowWait); !read {
 		env.printf("Could not read %s's details; thinking stays on.\n", shared.Name)
 	}
-	// The card reports the context run's first hello will: a model served through Ollama's native
-	// chat gets the num_ctx every call asks for, whatever Ollama has loaded now.
-	if n, ok := nativeModels(info, []proto.Model{shared}, map[string]int{shared.Name: numCtx})[shared.Name]; ok {
-		say := func(format string, args ...any) { env.printf(format+"\n", args...) }
-		if served, _ := nativeChat(ctx, env, say, client, info, info.BaseURL); served {
-			shared.ContextLength, shared.ContextLabel = n, engine.ContextServed
-		}
-	}
+	// The card keeps the context detection read, as run's first hello does: what the engine serves
+	// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
+	// chat asks for no other context, so the two agree whenever the model's load state is the same.
 	if c := contextText(shared); c != "" {
 		env.printf("Sharing %s: %s.\n", shared.Name, c)
 	} else {
@@ -805,14 +799,17 @@ func Run(ctx context.Context, env Env) error {
 	if len(r.relay.native) > 0 {
 		served, why = nativeChat(ctx, env, r.say, client, info, base)
 	}
-	for i, m := range shared {
-		n, native := r.relay.native[m.Name]
+	for _, m := range shared { // every model keeps the context detection read: what the engine serves
+		_, native := r.relay.native[m.Name]
 		switch {
 		case !native:
-		case served: // the card shows the context every call asks for
-			shared[i].ContextLength, shared[i].ContextLabel = n, engine.ContextServed
-			r.say("%s: thinking off, through %s's native chat, context %d", m.Name, info.Name, n)
-		default: // the model keeps the context detection found
+		case served:
+			line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
+			if c := contextText(m); c != "" {
+				line += ", " + c
+			}
+			r.say("%s", line)
+		default:
 			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
 			delete(r.relay.native, m.Name)
 		}
@@ -825,8 +822,7 @@ func Run(ctx context.Context, env Env) error {
 }
 
 // nativeChat asks the engine whether it serves Ollama's native chat, once more after a second when
-// the first check gets no answer, which say reports. why says what stopped it otherwise. Run and
-// enroll both ask, so the enrollment card and the first hello report the same context.
+// the first check gets no answer, which say reports. why says what stopped it otherwise.
 func nativeChat(ctx context.Context, env Env, say func(format string, args ...any), client *http.Client,
 	info proto.EngineInfo, base string) (served bool, why string) {
 	wait := env.ShowWait

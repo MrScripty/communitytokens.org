@@ -124,7 +124,7 @@ A box is online while its agent's connection is up and answering a heartbeat eve
 
 Three builders read this design on 2026-12-10 (workflow wf_bd6a4400-8f7). These answers are the builder's calls; each can change.
 
-- **The producer chooses which models to share.** During enrollment the agent lists the engine's models in the terminal and shares the one picked, `qwen4:35b-a3b` for Sev. Context is capped at 32K tokens per request on that model. The agent refuses requests for any other model, so a caller cannot load a large model and push the demo model out of memory.
+- **The producer chooses which models to share.** During enrollment the agent lists the engine's models in the terminal and shares the one picked, `qwen4:35b-a3b` for Sev. Ollama serves that model with the context it chooses for the computer: 32,768 tokens on Sev's laptop (`/api/ps`, 2026-12-11). The agent asks for a context only when the model's Modelfile sets one, which is the model's own default, so it never asks for more than the engine would use on its own. The card states what the engine serves, read from `/api/ps` when the model is loaded, and the model's maximum otherwise. The agent refuses requests for any other model, so a caller cannot load a large model and push the demo model out of memory.
 - **The producer's machine is protected:**
   - Two requests run on a box at once. Up to 20 more wait, for 90 seconds at most, and the page shows the queue length; after that the caller gets 429 "box busy". The audience at the meetup can try it, so a second producer's box (by invite) would halve the wait.
   - The producer's own key goes ahead of the queue.

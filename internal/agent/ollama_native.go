@@ -16,7 +16,6 @@ package agent
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
@@ -36,11 +35,6 @@ import (
 // nativeMaxTokens is the answer length when a request carries no usable max_tokens. The gateway
 // always sets one, at most its cap of 1024; this keeps an unshaped request from running unbounded.
 const nativeMaxTokens = 1024
-
-// nativeDefaultCtx is the context the agent asks Ollama for when the model sets no num_ctx of its
-// own: the one Ollama 0.40.21 served Qwen4 with when nothing asked (/api/ps, 2026-12-11). Asking
-// for it on every call keeps the context the card reports whatever loaded the model first.
-const nativeDefaultCtx = 32768
 
 // nativeRequest is the body of Ollama's POST /api/chat. The agent writes every key itself, so no
 // key a caller sent reaches the engine, in any spelling.
@@ -402,13 +396,17 @@ func (o *openAIStream) usage(u map[string]int) []byte {
 }
 
 // nativeModels names the shared models the relay serves through /api/chat, on Ollama those whose
-// card turns thinking off, each with the num_ctx the agent asks for: the model's own (numCtx,
-// from /api/show) or nativeDefaultCtx.
+// card turns thinking off, each with the num_ctx its calls ask for: the model's own num_ctx
+// parameter (numCtx, from /api/show), or 0, which sends none. A Modelfile's parameter is the
+// model's default, so asking for it asks for the context Ollama serves the model with anyway.
+// Without one, the agent leaves the choice to Ollama, which sizes it for the computer (and to an
+// OLLAMA_CONTEXT_LENGTH the producer set, which /api/show cannot see): a larger num_ctx would
+// reload the model with a bigger cache than this computer may hold.
 func nativeModels(info proto.EngineInfo, shared []proto.Model, numCtx map[string]int) map[string]int {
 	out := map[string]int{}
 	for _, m := range shared {
 		if info.Name == "Ollama" && len(m.ThinkOff) > 0 {
-			out[m.Name] = cmp.Or(numCtx[m.Name], nativeDefaultCtx)
+			out[m.Name] = numCtx[m.Name]
 		}
 	}
 	return out

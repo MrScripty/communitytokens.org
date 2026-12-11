@@ -75,10 +75,10 @@ func TestEndToEndStub(t *testing.T) {
 		t.Errorf("card %+v", c)
 	}
 	// What Ollama 0.40.21 reports for Qwen4's MLX build, from the captured /api/tags and /api/show.
-	// Qwen4 goes through Ollama's native chat, whose every call asks for 32768 (its /api/show sets no
-	// num_ctx), so the card shows that context, served.
-	if len(c.Models) != 1 || c.Models[0] != (cardModel{Name: model, Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 32768,
-		ContextLabel: "served"}) {
+	// Its /api/show sets no num_ctx and the stub reports nothing loaded, so the card shows the
+	// model's maximum, labelled so; the native chat asks for no context of its own.
+	if len(c.Models) != 1 || c.Models[0] != (cardModel{Name: model, Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 1048576,
+		ContextLabel: "model maximum"}) {
 		t.Errorf("card models %+v", c.Models)
 	}
 
@@ -121,8 +121,9 @@ func TestEndToEndStub(t *testing.T) {
 		t.Errorf("usage %+v", res.usage)
 	}
 
-	// The engine got the translated request at /api/chat: the gateway's cap as num_predict, the
-	// served context, thinking off, nothing else, and never the consumer's key.
+	// The engine got the translated request at /api/chat: the gateway's cap as num_predict, thinking
+	// off, no num_ctx (the model sets none, so Ollama chooses), nothing else, and never the
+	// consumer's key.
 	reqs := eng.Requests()
 	if len(reqs) != 1 || reqs[0].Path != "/api/chat" {
 		t.Fatalf("engine got %+v", reqs)
@@ -131,7 +132,7 @@ func TestEndToEndStub(t *testing.T) {
 	_ = json.Unmarshal(reqs[0].Body, &native)
 	if want := map[string]any{"model": model, "stream": true, "think": false, "keep_alive": "30m0s",
 		"messages": []any{map[string]any{"role": "user", "content": prompt}},
-		"options":  map[string]any{"num_predict": 1024.0, "num_ctx": 32768.0}}; !reflect.DeepEqual(native, want) {
+		"options":  map[string]any{"num_predict": 1024.0}}; !reflect.DeepEqual(native, want) {
 		t.Errorf("engine got %s", reqs[0].Body)
 	}
 	if a := reqs[0].Header.Get("Authorization"); a != "" || strings.Contains(string(reqs[0].Body), key) {
@@ -206,7 +207,7 @@ func TestEndToEndStub(t *testing.T) {
 	}
 
 	// The card the gateway keeps says what its context figure is.
-	if sb, err := s.st.GetBox(t.Context(), box); err != nil || !strings.Contains(sb.CardJSON, `"ContextLength":32768,"context_label":"served"`) {
+	if sb, err := s.st.GetBox(t.Context(), box); err != nil || !strings.Contains(sb.CardJSON, `"ContextLength":1048576,"context_label":"model maximum"`) {
 		t.Errorf("card %s %v", sb.CardJSON, err)
 	}
 	if !s.hub.Online(box) || s.card(t, box).Status != "online" {
@@ -297,7 +298,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 	env := agent.Env{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Out: out, EngineURL: rec.url, PollEvery: 200 * time.Millisecond,
 		KeepAlive: agent.DefaultKeepAlive}
 	enroll(t, s, s.url, box, model, env, out)
-	wantCtx, wantLabel := ollamaContext(t, model, show, slices.Contains(show.capabilities, "thinking"))
+	wantCtx, wantLabel := ollamaContext(t, model, show)
 	stopAgent := runAgent(t, env)
 	waitFor(t, "the box online", 30*time.Second, func() bool { return s.hub.Online(box) })
 
@@ -338,9 +339,16 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		seen = append(seen, res)
 	}
 
-	// For a model that thinks, enroll and then run each ask Ollama once, with no model, whether it
-	// serves its native chat (enroll so its card reports the context run's will); a check is not a
-	// chat. The recorder sees both, since enroll goes through it too.
+	// The context Ollama serves the model with after the agent's calls, which asked for none unless
+	// the Modelfile sets one: Ollama's own choice for this computer.
+	served := loadedContext(t, model)
+	t.Logf("after the calls, /api/ps: %s loaded with context %d", model, served)
+	if show.numCtx > 0 && served != show.numCtx {
+		t.Errorf("Ollama serves %s with context %d; its Modelfile sets %d", model, served, show.numCtx)
+	}
+
+	// For a model that thinks, run asks Ollama once, with no model, whether it serves its native
+	// chat; a check is not a chat. The recorder sees enroll's calls too, and enroll asks nothing.
 	var bodies []StubRequest
 	checks := 0
 	for _, b := range rec.chats() {
@@ -350,17 +358,20 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		}
 		bodies = append(bodies, b)
 	}
-	if len(bodies) != 2 || (thinks && checks != 2) || (!thinks && checks != 0) {
+	if len(bodies) != 2 || (thinks && checks != 1) || (!thinks && checks != 0) {
 		t.Fatalf("Ollama got %d chat requests and %d checks", len(bodies), checks)
 	}
 	for _, b := range bodies {
 		var got map[string]any
 		_ = json.Unmarshal(b.Body, &got)
 		if thinks {
+			opts := map[string]any{"num_predict": float64(maxTokens), "temperature": 0.0, "seed": 1.0}
+			if show.numCtx > 0 { // the Modelfile's own; with none the agent leaves the choice to Ollama
+				opts["num_ctx"] = float64(show.numCtx)
+			}
 			want := map[string]any{"model": model, "stream": true, "think": false, "keep_alive": "30m0s",
 				"messages": []any{map[string]any{"role": "user", "content": "What is the capital of France? Answer with one word."}},
-				"options": map[string]any{"num_predict": float64(maxTokens), "num_ctx": float64(wantCtx), "temperature": 0.0,
-					"seed": 1.0}}
+				"options":  opts}
 			if b.Path != "/api/chat" || !reflect.DeepEqual(got, want) || b.Header.Get("Authorization") != "" {
 				t.Errorf("Ollama got %s %s (Authorization %q)", b.Path, b.Body, b.Header.Get("Authorization"))
 			}
@@ -397,17 +408,22 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 }
 
 // ollamaContext is the context the card should show for model, read from Ollama as the agent
-// reads it: num_ctx in /api/show's parameters, "served"; for a model that thinks, which goes
-// through Ollama's native chat, else the 32768 every call asks for, "served"; else the context
-// /api/ps gives a loaded model, "served"; else the model's maximum.
-func ollamaContext(t *testing.T, model string, show showFacts, native bool) (int, string) {
+// reads it, whichever path the model takes: num_ctx in /api/show's parameters, "served"; else the
+// context /api/ps gives a loaded model, "served"; else the model's maximum.
+func ollamaContext(t *testing.T, model string, show showFacts) (int, string) {
 	t.Helper()
-	switch {
-	case show.numCtx > 0:
+	if show.numCtx > 0 {
 		return show.numCtx, "served"
-	case native:
-		return 32768, "served"
 	}
+	if n := loadedContext(t, model); n > 0 {
+		return n, "served"
+	}
+	return show.contextLength, "model maximum"
+}
+
+// loadedContext is the context /api/ps reports for model, 0 when it is not loaded.
+func loadedContext(t *testing.T, model string) int {
+	t.Helper()
 	resp, err := fetch(t, http.MethodGet, ollamaURL+"/api/ps", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -422,10 +438,10 @@ func ollamaContext(t *testing.T, model string, show showFacts, native bool) (int
 	_ = json.NewDecoder(resp.Body).Decode(&ps)
 	for _, m := range ps.Models {
 		if m.Name == model && m.ContextLength > 0 {
-			return m.ContextLength, "served"
+			return m.ContextLength
 		}
 	}
-	return show.contextLength, "model maximum"
+	return 0
 }
 
 // site is a gateway on a temporary database and a free port, as
