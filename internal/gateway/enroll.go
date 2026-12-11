@@ -151,26 +151,34 @@ func cardRule(c *proto.Card) string {
 // A box's location is declared by its producer at start, for the dashboard's network panel.
 const (
 	maxLocation  = 40
+	maxMarks     = 4 // marks in a row after a letter: Indic, Hebrew and Vietnamese need 2 or 3
 	locationRule = "location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods"
 )
 
+// blankLetters are the Hangul fillers: letters (category Lo) that draw nothing.
+var blankLetters = map[rune]bool{'\u115f': true, '\u1160': true, '\u3164': true, '\uffa0': true}
+
 // cleanLocation trims a declared location and checks it: at most maxLocation characters, each a
-// letter in any script, a mark that follows a letter or another such mark (the vowel signs and
-// viramas of Indic scripts, a decomposed accent), a space, a hyphen, an apostrophe (' or ’) or a
-// period, and at least one letter. "" declares none.
+// letter in any script but the Hangul fillers, a space, a hyphen, an apostrophe (' or ’) or a
+// period, with up to maxMarks marks after a letter (the vowel signs and viramas of Indic scripts,
+// Hebrew points, a decomposed accent), and at least one letter. More marks would stack over the
+// text around them in the network panel's drawing. "" declares none.
 func cleanLocation(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	if utf8.RuneCountInString(s) > maxLocation {
 		return "", false
 	}
-	letters, inLetter := 0, false
+	letters, marks, inLetter := 0, 0, false
 	for _, r := range s {
 		switch {
+		case blankLetters[r]:
+			return "", false
 		case unicode.IsLetter(r):
 			letters++
-			inLetter = true
+			marks, inLetter = 0, true
 		case unicode.Is(unicode.M, r):
-			if !inLetter {
+			marks++
+			if !inLetter || marks > maxMarks {
 				return "", false
 			}
 		case strings.ContainsRune(" -'’.", r):

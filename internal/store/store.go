@@ -970,7 +970,8 @@ FROM connections GROUP BY box`, now.Unix())
 //   - box_offline when a box's last open connection closes (connections.disconnected_at)
 //   - call for every usage row, at the time the call finished (usage.ts plus duration_ms); ref is
 //     the usage row's id, and the call's figures are read from that row
-//   - key_issued for every consumer key (keys.created_at), with neither its id nor its label
+//   - key_issued for every consumer key (keys.created_at), with neither its id nor its label; it
+//     is counted (keys issued today) and never served: Activity leaves it out
 //
 // An agent that reconnects before the gateway has closed its old connection replaces it, and the
 // box stays online throughout, as the hub shows it; so neither event is recorded for that.
@@ -1119,11 +1120,11 @@ type Event struct {
 	DurationMS, Status                     int
 }
 
-// Activity reads the journal without test boxes, disabled boxes, test rows, or box_online and
-// box_offline events from before boxSince, oldest first. With newest it returns the newest limit
-// events; otherwise at most limit events after the id after. It also returns the highest id in
-// the journal when it read, hidden events included, so a reader can move its cursor past events
-// it is not shown.
+// Activity reads the journal without test boxes, disabled boxes, test rows, key_issued events, or
+// box_online and box_offline events from before boxSince, oldest first. With newest it returns the
+// newest limit events; otherwise at most limit events after the id after. It also returns the
+// highest id in the journal when it read, hidden events included, so a reader can move its cursor
+// past events it is not shown.
 func (s *Store) Activity(after int64, limit int, newest bool, boxSince time.Time) ([]Event, int64, error) {
 	var max int64
 	if err := s.db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
@@ -1163,7 +1164,7 @@ const sqlActivity = `SELECT e.id, e.ts, e.kind, e.box, COALESCE(b.location,''), 
 u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0)
 FROM events e LEFT JOIN boxes b ON b.name=e.box LEFT JOIN usage u ON e.kind='call' AND u.id=e.ref
 WHERE e.id>? AND e.id<=? AND substr(e.box,1,5)<>'test-' AND COALESCE(b.disabled,0)=0 AND COALESCE(u.test,0)=0
-AND (e.kind NOT IN ('box_online','box_offline') OR e.ts>=?)
+AND e.kind<>'key_issued' AND (e.kind NOT IN ('box_online','box_offline') OR e.ts>=?)
 ORDER BY e.id `
 
 // CountEvents counts the journal's events of kind at or after since.

@@ -35,10 +35,26 @@ func kinds(evs []Event) []string {
 	return out
 }
 
+// journal is every row of the events table, hidden or not, in id order, as "kind box".
+func journal(t *testing.T, s *Store) []string {
+	t.Helper()
+	rows, err := s.db.Query(`SELECT kind, box FROM events ORDER BY id`)
+	must(t, err)
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var kind, box string
+		must(t, rows.Scan(&kind, &box))
+		out = append(out, kind+" "+box)
+	}
+	must(t, rows.Err())
+	return out
+}
+
 // TestEventsJournal: the activity journal records a box going online when it had no open
 // connection and offline when its last one closes, every usage row as a call at the time it
 // finished, and every consumer key; ids rise in the order things happened. Activity hides test
-// boxes and disabled boxes and pages by id.
+// boxes, disabled boxes and key events, and pages by id.
 func TestEventsJournal(t *testing.T) {
 	s, _ := openTest(t)
 	t0 := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
@@ -78,9 +94,14 @@ func TestEventsJournal(t *testing.T) {
 	must(t, s.CloseConnection(c2, at(20000))) // the last connection closes: offline
 	must(t, s.DisableBox("bad-box"))
 
+	// The journal holds every event, the key's included; Activity shows the visible boxes' only.
+	if got, want := journal(t, s), []string{"box_online sevslaptop", "box_online test-e2e", "box_online bad-box", "box_offline bad-box",
+		"key_issued ", "call sevslaptop", "call test-e2e", "call sevslaptop", "call bad-box", "box_offline sevslaptop"}; !slices.Equal(got, want) {
+		t.Fatalf("journal %q, want %q", got, want)
+	}
 	evs, max, err := s.Activity(0, 50, false, time.Time{})
 	must(t, err)
-	want := []string{"box_online sevslaptop", "key_issued ", "call sevslaptop", "call sevslaptop", "box_offline sevslaptop"}
+	want := []string{"box_online sevslaptop", "call sevslaptop", "call sevslaptop", "box_offline sevslaptop"}
 	if got := kinds(evs); !slices.Equal(got, want) {
 		t.Fatalf("events %q, want %q", got, want)
 	}
@@ -90,40 +111,37 @@ func TestEventsJournal(t *testing.T) {
 		}
 	}
 	if last := evs[len(evs)-1].ID; max != last || last != 10 {
-		t.Fatalf("max id %d, last shown %d; want both 10 (5 hidden among them)", max, last)
+		t.Fatalf("max id %d, last shown %d; want both 10 (6 hidden among them)", max, last)
 	}
 	if e := evs[0]; !e.TS.Equal(at(1250)) || e.Location != "Vancouver" {
 		t.Fatalf("online %+v", e)
 	}
-	if e := evs[1]; !e.TS.Equal(at(4000)) || e.Box != "" || e.Location != "" || e.Model != "" {
-		t.Fatalf("key issued %+v", e)
-	}
-	call := evs[2]
+	call := evs[1]
 	if !call.TS.Equal(at(7800)) || call.Model != "qwen4:35b-a3b" || call.Location != "Vancouver" || call.Status != 200 ||
 		*call.PromptTokens != 10 || *call.CompletionTokens != 100 || *call.TTFTMS != 500 || call.DurationMS != 2500 {
 		t.Fatalf("call (at the time it finished) %+v", call)
 	}
-	if e := evs[3]; e.Status != 429 || e.PromptTokens != nil || e.CompletionTokens != nil || e.TTFTMS != nil {
+	if e := evs[2]; e.Status != 429 || e.PromptTokens != nil || e.CompletionTokens != nil || e.TTFTMS != nil {
 		t.Fatalf("refused call %+v", e)
 	}
-	if e := evs[4]; !e.TS.Equal(at(20000)) {
+	if e := evs[3]; !e.TS.Equal(at(20000)) {
 		t.Fatalf("offline %+v", e)
 	}
 
-	page, _, err := s.Activity(evs[1].ID, 2, false, time.Time{})
+	page, _, err := s.Activity(evs[0].ID, 2, false, time.Time{}) // the key's id lies between
 	must(t, err)
-	if len(page) != 2 || page[0].ID != evs[2].ID || page[1].ID != evs[3].ID {
-		t.Fatalf("after %d limit 2: %+v", evs[1].ID, page)
+	if len(page) != 2 || page[0].ID != evs[1].ID || page[1].ID != evs[2].ID {
+		t.Fatalf("after %d limit 2: %+v", evs[0].ID, page)
 	}
 	newest, max2, err := s.Activity(0, 2, true, time.Time{})
 	must(t, err)
-	if len(newest) != 2 || newest[0].ID != evs[3].ID || newest[1].ID != evs[4].ID || max2 != max {
+	if len(newest) != 2 || newest[0].ID != evs[2].ID || newest[1].ID != evs[3].ID || max2 != max {
 		t.Fatalf("newest 2: %+v (max %d)", newest, max2)
 	}
 	if rest, _, err := s.Activity(max, 50, false, time.Time{}); err != nil || len(rest) != 0 {
 		t.Fatalf("after the last id: %+v %v", rest, err)
 	}
-	// Online and offline events before boxSince are left out; calls and keys are not.
+	// Online and offline events before boxSince are left out; calls are not.
 	recent, max3, err := s.Activity(0, 50, false, at(20000))
 	must(t, err)
 	if got := kinds(recent); !slices.Equal(got, want[1:]) || max3 != max {
@@ -131,10 +149,10 @@ func TestEventsJournal(t *testing.T) {
 	}
 	recent, _, err = s.Activity(0, 50, false, at(20001))
 	must(t, err)
-	if got := kinds(recent); !slices.Equal(got, want[1:4]) {
-		t.Fatalf("box events since after the offline: %q, want %q", got, want[1:4])
+	if got := kinds(recent); !slices.Equal(got, want[1:3]) {
+		t.Fatalf("box events since after the offline: %q, want %q", got, want[1:3])
 	}
-	if recent, _, err = s.Activity(0, 1, true, at(20001)); err != nil || len(recent) != 1 || recent[0].ID != evs[3].ID {
+	if recent, _, err = s.Activity(0, 1, true, at(20001)); err != nil || len(recent) != 1 || recent[0].ID != evs[2].ID {
 		t.Fatalf("the newest since after the offline: %+v %v", recent, err)
 	}
 	// A hidden event at the tail: nothing to show, and max moves past it so a cursor can too.
@@ -168,12 +186,15 @@ func TestEventsJournal(t *testing.T) {
 	must(t, s.ReleaseBox("sevslaptop"))
 	evs, _, err = s.Activity(0, 50, false, time.Time{})
 	must(t, err)
-	want = []string{"key_issued ", "call sevslaptop", "call sevslaptop", "box_online studio", "box_offline studio"}
+	want = []string{"call sevslaptop", "call sevslaptop", "box_online studio", "box_offline studio"}
 	if got := kinds(evs); !slices.Equal(got, want) {
 		t.Fatalf("after release %q, want %q", got, want)
 	}
-	if evs[1].Location != "" {
-		t.Fatalf("a released box keeps no location: %+v", evs[1])
+	if evs[0].Location != "" {
+		t.Fatalf("a released box keeps no location: %+v", evs[0])
+	}
+	if n, err := s.CountEvents(EventKeyIssued, at(0)); err != nil || n != 1 {
+		t.Fatalf("keys issued after release: %d %v", n, err)
 	}
 }
 
@@ -213,14 +234,21 @@ func TestEventsBackfill(t *testing.T) {
 	s, err = Open(path)
 	must(t, err)
 	defer s.Close()
+	if got, want := journal(t, s), []string{"box_online test-e2e", "box_offline test-e2e", "box_online sevslaptop", "key_issued ",
+		"call test-e2e", "call sevslaptop", "box_offline sevslaptop", "box_online sevslaptop"}; !slices.Equal(got, want) {
+		t.Fatalf("backfilled journal %q, want %q", got, want)
+	}
+	sec := func(n int64) time.Time { return time.Unix(t0+n, 0).UTC() }
+	if n, err := s.CountEvents(EventKeyIssued, sec(15)); err != nil || n != 1 { // the consumer key; the owner key is not one
+		t.Fatalf("keys issued since 15: %d %v", n, err)
+	}
 	evs, _, err := s.Activity(0, 50, false, time.Time{})
 	must(t, err)
-	want := []string{"box_online sevslaptop", "key_issued ", "call sevslaptop", "box_offline sevslaptop", "box_online sevslaptop"}
+	want := []string{"box_online sevslaptop", "call sevslaptop", "box_offline sevslaptop", "box_online sevslaptop"}
 	if got := kinds(evs); !slices.Equal(got, want) {
 		t.Fatalf("backfill %q, want %q", got, want)
 	}
-	sec := func(n int64) time.Time { return time.Unix(t0+n, 0).UTC() }
-	for i, ts := range []time.Time{sec(10), sec(15), sec(21).Add(500 * time.Millisecond), sec(60), sec(100)} {
+	for i, ts := range []time.Time{sec(10), sec(21).Add(500 * time.Millisecond), sec(60), sec(100)} {
 		if !evs[i].TS.Equal(ts) {
 			t.Errorf("event %d %s at %v, want %v", i, evs[i].Kind, evs[i].TS, ts)
 		}
