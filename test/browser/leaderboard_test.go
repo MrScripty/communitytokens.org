@@ -159,9 +159,9 @@ func TestLeaderboardPage(t *testing.T) {
 			// Top Contributors: rank, name, calls, tokens, hours online.
 			top := eval[[][]string](p, "the top", `[...document.querySelectorAll("#contrib-rows li")].map((li) => [...li.children].map((c) => c.textContent))`)
 			wantTop := [][]string{
-				{"01", "Harbour Node", "1,234", "987,654", "55.5 h"}, {"02", "Granville Rig", "400", "120,000", "30.2 h"},
-				{"03", "kits", "400", "90,000", "2.0 h"}, {"04", "Mount Pleasant Studio With A Long Name", "12", "3,400", "0.5 h"},
-				{"05", "Strathcona", "1", "20", "0.0 h"},
+				{"01", "Harbour Node", "1,234 calls", "987,654 tokens", "55.5 h online"}, {"02", "Granville Rig", "400 calls", "120,000 tokens", "30.2 h online"},
+				{"03", "kits", "400 calls", "90,000 tokens", "2.0 h online"}, {"04", "Mount Pleasant Studio With A Long Name", "12 calls", "3,400 tokens", "0.5 h online"},
+				{"05", "Strathcona", "1 call", "20 tokens", "0.0 h online"},
 			}
 			if fmt.Sprint(top) != fmt.Sprint(wantTop) {
 				t.Errorf("the top board reads %v, want %v", top, wantTop)

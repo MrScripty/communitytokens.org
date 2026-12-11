@@ -79,9 +79,18 @@ document.addEventListener("DOMContentLoaded", () => {
   function contributorRow(r) {
     const li = el("li", "lb-row");
     li.append(el("span", "lb-rank", two(r.rank)), el("span", "lb-who", r.display_name || r.box),
-      el("span", "lb-figure", num(r.calls)), el("span", "lb-figure", num(r.tokens)),
-      el("span", "lb-figure", r.hours_online.toFixed(1) + " h"));
+      figure(num(r.calls), r.calls === 1 ? "call" : "calls"),
+      figure(num(r.tokens), r.tokens === 1 ? "token" : "tokens"),
+      figure(r.hours_online.toFixed(1) + " h", "online"));
     return li;
+  }
+
+  // A figure carries its unit as text: shown on narrow screens, where the column header is
+  // hidden, and read by screen readers everywhere, since the header row is aria-hidden.
+  function figure(value, unit) {
+    const span = el("span", "lb-figure", value);
+    span.append(el("span", "lb-unit", " " + unit));
+    return span;
   }
 
   function show(v) {

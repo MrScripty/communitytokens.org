@@ -2373,6 +2373,16 @@ td.none {
   /* on: --night */
 }
 
+.lb-unit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .lb-open {
   color: var(--dim);
   /* on: --night */
@@ -2499,5 +2509,18 @@ td.none {
   }
   .lb-top .lb-figure {
     text-align: left;
+  }
+  .lb-unit {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    display: block;
+    font-family: var(--pixel);
+    font-size: 0.7rem;
+    color: var(--dim);
+    /* on: --night */
   }
 }
