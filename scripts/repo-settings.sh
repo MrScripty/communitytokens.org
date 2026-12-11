@@ -15,7 +15,8 @@
 #   0  every setting matches
 #   1  drift, or a read that failed for any reason other than the one below
 #   3  no drift found, but some settings could not be read with this token
-#      (HTTP 403 "Resource not accessible by integration", which is what the
+#      (every merge row must still read; a null or missing field is drift;
+#      HTTP 403 "Resource not accessible by integration", which is what the
 #      workflow's default GITHUB_TOKEN gets for the Actions, Dependabot and
 #      immutable-release settings). The nightly job treats 3 as a printed
 #      limitation; every other caller treats it as a failure.
@@ -70,8 +71,8 @@ read_value() {
     out=$(gh api "${url}" --jq "${filter}" 2>&1) || rc=$?
     if [[ "${rc}" -eq 0 ]]; then
       if [[ "${out}" = "null" || -z "${out}" ]]; then
-        echo "UNREADABLE-403: ${path} returned no value for ${filter}"
-        return 2
+        echo "UNREADABLE: ${path} returned no value for ${filter}"
+        return 1
       fi
       echo "${out}"
       return 0
@@ -107,8 +108,16 @@ do_check() {
         fi
         ;;
       2)
-        echo "UNREAD ${label}: ${got#UNREADABLE-403: }"
-        unread=1
+        # The repository read carries the merge rows. A token that cannot
+        # read them has checked nothing the nightly job exists for, so that
+        # is drift, not a limitation.
+        if [[ "${path}" = "-" ]]; then
+          echo "DRIFT ${label}: ${got}"
+          drift=1
+        else
+          echo "UNREAD ${label}: ${got#UNREADABLE-403: }"
+          unread=1
+        fi
         ;;
       *)
         echo "DRIFT ${label}: ${got}"
@@ -148,8 +157,9 @@ do_apply() {
     -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY
   try "actions policy (selected, SHA pinning)" -X PUT "${api}/actions/permissions" \
     -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true
-  try "selected actions (GitHub-owned only)" -X PUT "${api}/actions/permissions/selected-actions" \
-    -F github_owned_allowed=true -F verified_allowed=false
+  printf '%s' '{"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":[]}' |
+    try "selected actions (GitHub-owned only, no patterns)" -X PUT \
+      "${api}/actions/permissions/selected-actions" --input -
   try "default workflow permissions" -X PUT "${api}/actions/permissions/workflow" \
     -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
   try "Dependabot alerts" -X PUT "${api}/vulnerability-alerts"

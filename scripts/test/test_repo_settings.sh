@@ -13,16 +13,43 @@ trap 'rm -rf "${work}"' EXIT
 passed=0
 failed=0
 
-# Fake gh: `gh api <url> [--jq <filter>]`. The fixture for a url is the file
-# fix/<url with / as _>; a file named <that>.err holds an error message and
-# makes gh exit 1, as the real one does.
+# Fake gh: `gh api [-X METHOD] <url> [--jq <filter>] [--input -] [-F/-f k=v]...`.
+# Every call is appended to ${GHLOG} (method, url, stdin body when --input is
+# given). The fixture for a url is the file fix/<url with / as _>; a file named
+# <that>.err holds an error message and makes gh exit 1, as the real one does.
+# A write to a url with a <that>.refuse file fails the same way. A fixture that
+# is not valid JSON makes jq, and so gh, fail.
 mkdir -p "${work}/bin"
 cat >"${work}/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
-url=$2
+shift
+method=GET
+url=""
 filter=""
-if [[ "${3:-}" = "--jq" ]]; then filter=$4; fi
+input=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -X) method=$2; shift ;;
+    --jq) filter=$2; shift ;;
+    --input) input=$2; shift ;;
+    -F | -f) shift ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
 name=$(printf '%s' "${url}" | tr / _)
+if [[ "${method}" != GET ]]; then
+  body=""
+  if [[ "${input}" = "-" ]]; then body=$(cat); fi
+  echo "${method} ${url} ${body}" >>"${GHLOG:-/dev/null}"
+  if [[ -f "${FIX}/${name}.refuse" ]]; then
+    cat "${FIX}/${name}.refuse" >&2
+    exit 1
+  fi
+  echo '{}'
+  exit 0
+fi
+echo "GET ${url}" >>"${GHLOG:-/dev/null}"
 if [[ -f "${FIX}/${name}.err" ]]; then
   cat "${FIX}/${name}.err" >&2
   exit 1
@@ -103,6 +130,71 @@ if [[ "${rc}" -eq 3 && "${out}" == *"UNREAD allowed actions"* && "${out}" == *"c
 printf '%s' 'gh: Resource not accessible by integration (HTTP 403)' >"${work}/drift/${pfx}_actions_permissions.err"
 run_check "${work}/drift"
 if [[ "${rc}" -eq 1 ]]; then pass; else fail "drift and 403: rc ${rc}: ${out}"; fi
+
+# A null field is a failure of its own, not a 403: a renamed API field must
+# fail even where unreadable settings are tolerated.
+good_fixtures "${work}/null"
+printf '%s' '{"allow_squash_merge":true}' >"${work}/null/${pfx}"
+run_check "${work}/null"
+if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT merge commits allowed: UNREADABLE:"*"no value"* && "${out}" != *"UNREAD "* ]]; then pass; else fail "null field: rc ${rc}: ${out}"; fi
+
+# A token that cannot read the repository's merge rows has checked nothing: drift.
+good_fixtures "${work}/merge403"
+printf '%s' 'gh: Resource not accessible by integration (HTTP 403)' >"${work}/merge403/${pfx}.err"
+run_check "${work}/merge403"
+if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT squash merges allowed"* ]]; then pass; else fail "merge rows 403: rc ${rc}: ${out}"; fi
+
+# jq failing on a body that is not JSON fails closed.
+good_fixtures "${work}/badjson"
+printf '%s' 'not json' >"${work}/badjson/${pfx}_actions_permissions_workflow"
+run_check "${work}/badjson"
+if [[ "${rc}" -eq 1 && "${out}" == *"DRIFT default workflow permissions: UNREADABLE"* ]]; then pass; else fail "jq failure: rc ${rc}: ${out}"; fi
+
+# check.sh's repo-settings stage, with and without REPO_SETTINGS_ALLOW_UNREADABLE.
+run_stage() {
+  local fix=$1 allow=$2
+  rc=0
+  out=$(cd "${here}/../.." && PATH="${work}/bin:${PATH}" FIX="${fix}" REPO_SETTINGS_ALLOW_UNREADABLE="${allow}" ./check.sh repo-settings 2>&1) || rc=$?
+}
+run_stage "${work}/good" ""
+if [[ "${rc}" -eq 0 ]]; then pass; else fail "stage all good: rc ${rc}: ${out}"; fi
+run_stage "${work}/drift" 1
+if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage drift passed with allow: ${out}"; fi
+# Actions rows unreadable, merge rows readable.
+run_stage "${work}/token" ""
+if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage unreadable passed without allow: ${out}"; fi
+run_stage "${work}/token" 1
+if [[ "${rc}" -eq 0 && "${out}" == *"cannot read every setting"* ]]; then pass; else fail "stage merge rows readable with allow: rc ${rc}: ${out}"; fi
+# Every read refused: nothing was checked, so the stage fails even with allow.
+good_fixtures "${work}/all403"
+for f in "${work}"/all403/*; do
+  mv "${f}" "${f}.keep"
+  printf '%s' 'gh: Resource not accessible by integration (HTTP 403)' >"${f}.err"
+done
+run_stage "${work}/all403" 1
+if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage all unreadable passed with allow: ${out}"; fi
+run_stage "${work}/null" 1
+if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage null field passed with allow: ${out}"; fi
+run_stage "${work}/merge403" 1
+if [[ "${rc}" -ne 0 ]]; then pass; else fail "stage merge rows 403 passed with allow: ${out}"; fi
+
+# apply: seven calls, patterns_allowed sent as an empty array, a second run
+# repeats the same calls and succeeds, and a refusal gives a non-zero exit.
+run_apply() {
+  rc=0
+  : >"${work}/gh.log"
+  out=$(PATH="${work}/bin:${PATH}" FIX="$1" GHLOG="${work}/gh.log" "${script}" apply 2>&1) || rc=$?
+}
+good_fixtures "${work}/apply"
+run_apply "${work}/apply"
+first=$(cat "${work}/gh.log")
+if [[ "${rc}" -eq 0 && "$(grep -c . "${work}/gh.log")" -eq 7 ]]; then pass; else fail "apply: rc ${rc}: ${out}"; fi
+if grep -q '/actions/permissions/selected-actions {"github_owned_allowed":true,"verified_allowed":false,"patterns_allowed":\[\]}' "${work}/gh.log"; then pass; else fail "apply did not send patterns_allowed []: ${first}"; fi
+run_apply "${work}/apply"
+if [[ "${rc}" -eq 0 && "$(cat "${work}/gh.log")" == "${first}" ]]; then pass; else fail "apply second run differs: rc ${rc}"; fi
+printf '%s' 'gh: Upgrade (HTTP 403)' >"${work}/apply/${pfx}_immutable-releases.refuse"
+run_apply "${work}/apply"
+if [[ "${rc}" -ne 0 && "${out}" == *"REFUSED immutable releases"*"HTTP 403"* && "$(grep -c . "${work}/gh.log")" -eq 7 ]]; then pass; else fail "apply refusal: rc ${rc}: ${out}"; fi
 
 # No subcommand is a usage error.
 rc=0
