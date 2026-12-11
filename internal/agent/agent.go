@@ -337,11 +337,11 @@ func apiError(status int, body []byte) error {
 
 // thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, which the
 // gateway merges into calls that set neither think nor reasoning_effort. Otherwise nil. Ollama
-// 0.40.21's /v1/chat/completions ignores think: probed on 2026-12-11, Qwen4 still reasons, in the
-// reply's reasoning field, as with no field at all. reasoning_effort "none" does turn thinking off
-// there, but Qwen4 then writes its reasoning into the answer. read is false when Ollama's
-// /api/show failed or took longer than wait: then nobody knows whether the model thinks, and the
-// caller says so.
+// 0.40.21's /v1/chat/completions ignores think (probed 2026-12-11: Qwen4 still reasons), so the
+// relay serves a model with ThinkOff through Ollama's native /api/chat with "think": false
+// (ollama_native.go). read is false when Ollama's /api/show failed or took longer than wait: then
+// nobody knows whether the model thinks, its calls keep the /v1 passthrough, and the caller says
+// so.
 func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
 	wait time.Duration) (off json.RawMessage, read bool) {
 	if info.Name != "Ollama" {
@@ -418,12 +418,16 @@ func modelLine(m proto.Model) string {
 		}
 	}
 	if m.ContextLength > 0 {
-		parts = append(parts, fmt.Sprintf("context %d", m.ContextLength))
+		c := fmt.Sprintf("context %d", m.ContextLength)
+		if m.ContextLabel != "" {
+			c += " (" + m.ContextLabel + ")"
+		}
+		parts = append(parts, c)
 	}
 	if len(parts) == 0 {
 		return m.Name
 	}
-	return m.Name + " (" + strings.Join(parts, ", ") + ")"
+	return m.Name + ": " + strings.Join(parts, ", ")
 }
 
 // apiAddress is the box's OpenAI-compatible base URL: https://<box>.<domain>/v1. A gateway on
@@ -778,11 +782,22 @@ func Run(ctx context.Context, env Env) error {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
-	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, say: r.say}
+	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared), say: r.say}
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
 	}
 	r.say("engine: %s", engineLine(info))
+	served := len(r.relay.native) == 0 || servesNativeChat(ctx, client, base, env.ShowWait)
+	for _, m := range shared {
+		switch {
+		case !r.relay.native[m.Name]:
+		case served:
+			r.say("%s: thinking off, through %s's native chat", m.Name, info.Name)
+		default:
+			r.say("%s: %s at %s does not serve its native chat, so thinking stays on", m.Name, info.Name, base)
+			delete(r.relay.native, m.Name)
+		}
+	}
 	r.say("%s: connecting to %s", cfg.Box, server)
 	return r.loop(ctx)
 }
@@ -1044,10 +1059,12 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 }
 
 // relay answers the gateway's requests from the engine at base, for the shared models only.
+// Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go).
 type relay struct {
 	base   string
 	client *http.Client
 	shared map[string]bool
+	native map[string]bool
 	say    func(format string, args ...any)
 	seq    atomic.Int64
 }
@@ -1177,6 +1194,10 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 	if !rl.shared[model] {
 		rl.say("refused a call for %q: not shared", model)
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
+		return
+	}
+	if rl.native[model] {
+		rl.serveNative(ctx, send, req, body, model)
 		return
 	}
 	n := rl.seq.Add(1)

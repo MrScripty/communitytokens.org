@@ -14,7 +14,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,25 +103,30 @@ func TestEndToEndStub(t *testing.T) {
 		t.Fatalf("refused calls reached the engine: %d", n)
 	}
 
+	const prompt = "Write a two-line poem about sharing a laptop."
 	res := streamChat(t, s, box, key, map[string]any{"model": model, "stream": true,
-		"messages": []map[string]string{{"role": "user", "content": "Write a two-line poem about sharing a laptop."}}})
-	if res.content != strings.Join(StubAnswer, "") || res.reasoning != "A short poem." || !res.done || res.finish != "stop" {
+		"messages": []map[string]string{{"role": "user", "content": prompt}}})
+	// Qwen4's /api/show lists thinking, so the agent asks Ollama's native chat with thinking off:
+	// the answer comes with no reasoning, in OpenAI's chunks.
+	if res.content != strings.Join(StubAnswer, "") || res.reasoning != "" || !res.done || res.finish != "stop" {
 		t.Errorf("answer %q, reasoning %q, done %v, finish %q", res.content, res.reasoning, res.done, res.finish)
 	}
-	completion := len(eng.Reasoning) + len(StubAnswer)
+	completion := len(StubAnswer)
 	if res.usage == nil || res.usage.PromptTokens != StubPromptTokens || res.usage.CompletionTokens != completion {
 		t.Errorf("usage %+v", res.usage)
 	}
 
-	// The engine got the shaped request: the cap, the usage report, thinking off for a model whose
-	// /api/show lists thinking, and never the consumer's key.
+	// The engine got the translated request at /api/chat: the gateway's cap as num_predict,
+	// thinking off, nothing else, and never the consumer's key.
 	reqs := eng.Requests()
-	if len(reqs) != 1 {
-		t.Fatalf("engine got %d requests", len(reqs))
+	if len(reqs) != 1 || reqs[0].Path != "/api/chat" {
+		t.Fatalf("engine got %+v", reqs)
 	}
-	var shaped map[string]any
-	json.Unmarshal(reqs[0].Body, &shaped)
-	if shaped["model"] != model || shaped["max_tokens"] != 1024.0 || shaped["think"] != false || !includesUsage(shaped) {
+	var native map[string]any
+	json.Unmarshal(reqs[0].Body, &native)
+	if want := map[string]any{"model": model, "stream": true, "think": false,
+		"messages": []any{map[string]any{"role": "user", "content": prompt}},
+		"options":  map[string]any{"num_predict": 1024.0}}; !reflect.DeepEqual(native, want) {
 		t.Errorf("engine got %s", reqs[0].Body)
 	}
 	if a := reqs[0].Header.Get("Authorization"); a != "" || strings.Contains(string(reqs[0].Body), key) {
@@ -131,10 +138,43 @@ func TestEndToEndStub(t *testing.T) {
 		deref(row.CompletionTokens) != completion || row.TTFTMS == nil {
 		t.Errorf("ledger row %+v", row)
 	}
-	for _, secret := range []string{key, ownerKey, "A short", "neighbour"} {
+	for _, secret := range []string{key, ownerKey, "A short", "neighbour", "two-line"} {
 		if strings.Contains(s.ledgerJSON(t), secret) {
 			t.Errorf("the ledger holds %q", secret)
 		}
+	}
+
+	// Not streamed: one chat.completion body, whose usage the gateway reads for the ledger.
+	st, b := s.boxCall(t, box, http.MethodPost, "/v1/chat/completions", key,
+		[]byte(`{"model":"`+model+`","messages":[{"role":"user","content":"`+prompt+`"}]}`))
+	var whole struct {
+		Object  string `json:"object"`
+		Choices []struct {
+			Message      map[string]string `json:"message"`
+			FinishReason string            `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if st != 200 || json.Unmarshal(b, &whole) != nil || whole.Object != "chat.completion" || len(whole.Choices) != 1 ||
+		!reflect.DeepEqual(whole.Choices[0].Message, map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "")}) ||
+		whole.Choices[0].FinishReason != "stop" || whole.Usage.PromptTokens != StubPromptTokens || whole.Usage.CompletionTokens != completion {
+		t.Errorf("not streamed: %d %s", st, b)
+	}
+	if reqs := eng.Requests(); len(reqs) != 2 || reqs[1].Path != "/api/chat" || !strings.Contains(string(reqs[1].Body), `"stream":false`) {
+		t.Errorf("engine got %+v", reqs)
+	}
+	rows, err := s.st.ListUsage(box)
+	if err != nil || len(rows) != 2 || rows[1].Status != 200 || deref(rows[1].PromptTokens) != StubPromptTokens ||
+		deref(rows[1].CompletionTokens) != completion || rows[1].TTFTMS != nil {
+		t.Errorf("ledger rows %+v %v", rows, err)
+	}
+
+	// The card the gateway keeps says what its context figure is.
+	if sb, err := s.st.GetBox(box); err != nil || !strings.Contains(sb.CardJSON, `"ContextLength":1048576,"context_label":"model maximum"`) {
+		t.Errorf("card %s %v", sb.CardJSON, err)
 	}
 	if !s.hub.Online(box) || s.card(t, box).Status != "online" {
 		t.Fatal("box not online after the call")
@@ -180,7 +220,8 @@ func TestEndToEndStub(t *testing.T) {
 		!conns[0].DisconnectedAt.Equal(silent.Add(45*time.Second)) {
 		t.Errorf("connections %+v %v", conns, err)
 	}
-	for _, line := range []string{"connected: " + box + " is online", "request 1: " + model, "stopped: " + box + " is offline"} {
+	for _, line := range []string{"connected: " + box + " is online", model + ": thinking off, through Ollama's native chat",
+		"request 1: " + model, "request 1 done: 200, 21 prompt + 11 completion tokens", "stopped: " + box + " is offline"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("agent output lacks %q:\n%s", line, out)
 		}
@@ -191,7 +232,9 @@ func TestEndToEndStub(t *testing.T) {
 }
 
 // TestEndToEndOllama runs the same path against the laptop's Ollama, once per model. A relay in
-// front of Ollama records what the engine received. Only with CT_REAL_ENGINE=1:
+// front of Ollama records what the engine received. Qwen4, which thinks, goes through Ollama's
+// native chat with thinking off: it must answer with no reasoning, and its second call, warm by
+// then, must show the first answer word within 3 s. Only with CT_REAL_ENGINE=1:
 //
 //	CT_REAL_ENGINE=1 go test ./test/integration/ -run Ollama -v
 func TestEndToEndOllama(t *testing.T) {
@@ -203,7 +246,7 @@ func TestEndToEndOllama(t *testing.T) {
 		maxTokens  int
 	}{
 		{"qwen2.5:0.5b", "laptop-small", 16},
-		{"qwen4:35b-a3b", "laptop-qwen4", 256}, // Qwen4 reasons first on /v1 whatever the request asks, within max_tokens
+		{"qwen4:35b-a3b", "laptop-qwen4", 64},
 	} {
 		t.Run(c.model, func(t *testing.T) { ollamaRun(t, c.model, c.box, c.maxTokens) })
 	}
@@ -213,11 +256,13 @@ const ollamaURL = "http://127.0.0.1:11434"
 
 func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 	show := ollamaShow(t, model)
+	thinks := slices.Contains(show.capabilities, "thinking")
 	rec := newRecorder(t, ollamaURL)
 	s := startSite(t, time.Now, time.After)
 	out := &lockedBuffer{}
 	env := agent.Env{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Out: out, EngineURL: rec.url, PollEvery: 200 * time.Millisecond}
 	enroll(t, s, s.url, box, model, env, out)
+	wantCtx, wantLabel := ollamaContext(t, model, show)
 	stopAgent := runAgent(t, env)
 	waitFor(t, "the box online", 30*time.Second, func() bool { return s.hub.Online(box) })
 
@@ -226,59 +271,120 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		t.Fatalf("card models %+v", c.Models)
 	}
 	cm := c.Models[0]
-	t.Logf("card: %s, %s %s, %s, %d GB, %d GPU cores; model %s (%s, %s, context %d)", c.Status, c.Engine.Name, c.Engine.Version,
-		c.Hardware.Chip, c.Hardware.MemoryGB, c.Hardware.GPUCores, cm.Name, cm.Parameters, cm.Quantization, cm.ContextLength)
+	sb, _ := s.st.GetBox(box)
+	t.Logf("card: %s, %s %s, %s, %d GB, %d GPU cores; model %s (%s, %s, context %d %s)", c.Status, c.Engine.Name, c.Engine.Version,
+		c.Hardware.Chip, c.Hardware.MemoryGB, c.Hardware.GPUCores, cm.Name, cm.Parameters, cm.Quantization, cm.ContextLength, wantLabel)
 	if c.Status != "online" || c.Engine.Name != "Ollama" || c.Engine.Version == "" || cm.Name != model ||
-		cm.Parameters != show.parameters || cm.Quantization != show.quantization || cm.ContextLength != show.contextLength {
-		t.Errorf("card %+v, Ollama's /api/show says %+v", c, show)
+		cm.Parameters != show.parameters || cm.Quantization != show.quantization || cm.ContextLength != wantCtx ||
+		!strings.Contains(sb.CardJSON, `"context_label":"`+wantLabel+`"`) {
+		t.Errorf("card %+v (%s), Ollama says %+v, context %d %q", c, sb.CardJSON, show, wantCtx, wantLabel)
 	}
 
 	key := s.issueKey(t)
-	res := streamChat(t, s, box, key, map[string]any{"model": model, "stream": true, "max_tokens": maxTokens,
-		"temperature": 0, "seed": 1,
-		"messages": []map[string]string{{"role": "user", "content": "What is the capital of France? Answer with one word."}}})
-	t.Logf("answer %q (finish %s), %d characters of reasoning", res.content, res.finish, len(res.reasoning))
-	if !strings.Contains(strings.ToLower(res.content), "paris") || !res.done {
-		t.Errorf("answer %q, reasoning %q, finish %q, done %v", res.content, res.reasoning, res.finish, res.done)
+	var seen []chatResult
+	for call := 1; call <= 2; call++ {
+		res := streamChat(t, s, box, key, map[string]any{"model": model, "stream": true, "max_tokens": maxTokens,
+			"temperature": 0, "seed": 1,
+			"messages": []map[string]string{{"role": "user", "content": "What is the capital of France? Answer with one word."}}})
+		t.Logf("call %d: answer %q (finish %s), %d characters of reasoning", call, res.content, res.finish, len(res.reasoning))
+		if !strings.Contains(strings.ToLower(res.content), "paris") || !res.done || (thinks && res.reasoning != "") {
+			t.Errorf("call %d: answer %q, reasoning %q, finish %q, done %v", call, res.content, res.reasoning, res.finish, res.done)
+		}
+		if res.usage == nil || res.usage.CompletionTokens < 1 || res.usage.CompletionTokens > maxTokens {
+			t.Fatalf("call %d: usage %+v", call, res.usage)
+		}
+		gen := res.total - res.firstToken
+		t.Logf("call %d timings: first token %.2f s, first answer token %.2f s, all %.2f s; %d prompt + %d completion tokens; "+
+			"%.1f completion tokens/s after the first token", call, res.firstToken.Seconds(), res.firstContent.Seconds(),
+			res.total.Seconds(), res.usage.PromptTokens, res.usage.CompletionTokens, float64(res.usage.CompletionTokens-1)/gen.Seconds())
+		if call == 2 && res.firstContent > 3*time.Second {
+			t.Errorf("warm: first answer token after %v", res.firstContent)
+		}
+		seen = append(seen, res)
 	}
-	if res.usage == nil || res.usage.CompletionTokens < 1 || res.usage.CompletionTokens > maxTokens {
-		t.Fatalf("usage %+v", res.usage)
-	}
-	gen := res.total - res.firstToken
-	t.Logf("timings: first token %.2f s, first answer token %.2f s, all %.2f s; %d prompt + %d completion tokens; "+
-		"%.1f completion tokens/s after the first token; Ollama's own figure %.1f tokens/s",
-		res.firstToken.Seconds(), res.firstContent.Seconds(), res.total.Seconds(), res.usage.PromptTokens,
-		res.usage.CompletionTokens, float64(res.usage.CompletionTokens-1)/gen.Seconds(), res.predictedPerSecond)
 
-	bodies := rec.chats()
-	if len(bodies) != 1 {
-		t.Fatalf("Ollama got %d chat requests", len(bodies))
+	// For a model that thinks, run first asks Ollama, with no model, whether it serves its native
+	// chat; that check is not a chat.
+	var bodies []StubRequest
+	checks := 0
+	for _, b := range rec.chats() {
+		if b.Path == "/api/chat" && string(b.Body) == "{}" {
+			checks++
+			continue
+		}
+		bodies = append(bodies, b)
 	}
-	var shaped map[string]any
-	json.Unmarshal(bodies[0].Body, &shaped)
-	_, think := shaped["think"]
-	thinks := false
-	for _, capability := range show.capabilities {
-		thinks = thinks || capability == "thinking"
+	if len(bodies) != 2 || (thinks && checks != 1) || (!thinks && checks != 0) {
+		t.Fatalf("Ollama got %d chat requests and %d checks", len(bodies), checks)
 	}
-	if shaped["max_tokens"] != float64(maxTokens) || !includesUsage(shaped) ||
-		think != thinks || (thinks && shaped["think"] != false) || bodies[0].Header.Get("Authorization") != "" {
-		t.Errorf("Ollama got %s (Authorization %q)", bodies[0].Body, bodies[0].Header.Get("Authorization"))
+	for _, b := range bodies {
+		var got map[string]any
+		json.Unmarshal(b.Body, &got)
+		if thinks {
+			want := map[string]any{"model": model, "stream": true, "think": false,
+				"messages": []any{map[string]any{"role": "user", "content": "What is the capital of France? Answer with one word."}},
+				"options":  map[string]any{"num_predict": float64(maxTokens), "temperature": 0.0, "seed": 1.0}}
+			if b.Path != "/api/chat" || !reflect.DeepEqual(got, want) || b.Header.Get("Authorization") != "" {
+				t.Errorf("Ollama got %s %s (Authorization %q)", b.Path, b.Body, b.Header.Get("Authorization"))
+			}
+		} else if _, think := got["think"]; b.Path != "/v1/chat/completions" || got["max_tokens"] != float64(maxTokens) ||
+			!includesUsage(got) || think || b.Header.Get("Authorization") != "" {
+			t.Errorf("Ollama got %s %s (Authorization %q)", b.Path, b.Body, b.Header.Get("Authorization"))
+		}
 	}
-	t.Logf("Ollama received: %s", bodies[0].Body)
+	t.Logf("Ollama received at %s: %s", bodies[0].Path, bodies[0].Body)
 
-	row := s.ledgerRow(t, box)
-	if row.Status != 200 || deref(row.PromptTokens) != res.usage.PromptTokens || deref(row.CompletionTokens) != res.usage.CompletionTokens ||
-		row.TTFTMS == nil {
-		t.Errorf("ledger row %+v", row)
+	var rows []store.Usage
+	waitFor(t, "the ledger rows", 5*time.Second, func() bool { // written once each relay ends
+		rows, _ = s.st.ListUsage(box)
+		return len(rows) == 2
+	})
+	// Rows within one second come back in id order, so each row is matched to a call by its counts.
+	for _, row := range rows {
+		match := slices.ContainsFunc(seen, func(r chatResult) bool {
+			return deref(row.PromptTokens) == r.usage.PromptTokens && deref(row.CompletionTokens) == r.usage.CompletionTokens
+		})
+		if row.Status != 200 || !match || row.TTFTMS == nil {
+			t.Errorf("ledger row %+v", row)
+			continue
+		}
+		t.Logf("ledger row: %d + %d tokens, first token %d ms, %d ms in all, from arrival at the gateway",
+			*row.PromptTokens, *row.CompletionTokens, *row.TTFTMS, row.DurationMS)
 	}
-	t.Logf("ledger: first token %d ms, %d ms in all, from arrival at the gateway", deref(row.TTFTMS), row.DurationMS)
 
 	if err := stopAgent(); err != nil {
 		t.Errorf("run: %v", err)
 	}
 	waitFor(t, "the box offline after stop", 5*time.Second, func() bool { return !s.hub.Online(box) })
 	t.Logf("agent output:\n%s", out)
+}
+
+// ollamaContext is the context the card should show for model, read from Ollama as the agent
+// reads it: num_ctx in /api/show's parameters, else the context /api/ps gives a loaded model, both
+// "served"; else the model's maximum.
+func ollamaContext(t *testing.T, model string, show showFacts) (int, string) {
+	t.Helper()
+	if show.numCtx > 0 {
+		return show.numCtx, "served"
+	}
+	resp, err := http.Get(ollamaURL + "/api/ps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var ps struct {
+		Models []struct {
+			Name          string `json:"name"`
+			ContextLength int    `json:"context_length"`
+		} `json:"models"`
+	}
+	json.NewDecoder(resp.Body).Decode(&ps)
+	for _, m := range ps.Models {
+		if m.Name == model && m.ContextLength > 0 {
+			return m.ContextLength, "served"
+		}
+	}
+	return show.contextLength, "model maximum"
 }
 
 // site is a gateway on a temporary database and a free port, as
@@ -775,8 +881,8 @@ func (l *link) thaw() {
 	}
 }
 
-// recorder relays the agent's engine calls to Ollama and keeps each chat completion as Ollama
-// received it.
+// recorder relays the agent's engine calls to Ollama and keeps each chat request, /v1 or native,
+// as Ollama received it.
 type recorder struct {
 	url string
 	mu  sync.Mutex
@@ -790,11 +896,11 @@ func newRecorder(t *testing.T, target string) *recorder {
 	rp.FlushInterval = -1
 	r := &recorder{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Method == http.MethodPost && req.URL.Path == "/v1/chat/completions" {
+		if req.Method == http.MethodPost && (req.URL.Path == "/v1/chat/completions" || req.URL.Path == "/api/chat") {
 			b, _ := io.ReadAll(req.Body)
 			req.Body = io.NopCloser(bytes.NewReader(b))
 			r.mu.Lock()
-			r.got = append(r.got, StubRequest{Header: req.Header.Clone(), Body: b})
+			r.got = append(r.got, StubRequest{Path: req.URL.Path, Header: req.Header.Clone(), Body: b})
 			r.mu.Unlock()
 		}
 		rp.ServeHTTP(w, req)
@@ -815,7 +921,7 @@ func (r *recorder) chats() []StubRequest {
 
 type showFacts struct {
 	parameters, quantization string
-	contextLength            int
+	contextLength, numCtx    int
 	capabilities             []string
 }
 
@@ -860,6 +966,7 @@ func ollamaShow(t *testing.T, model string) showFacts {
 		} `json:"details"`
 		ModelInfo    map[string]any `json:"model_info"`
 		Capabilities []string       `json:"capabilities"`
+		Parameters   string         `json:"parameters"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&show); err != nil {
 		t.Fatal(err)
@@ -873,6 +980,11 @@ func ollamaShow(t *testing.T, model string) showFacts {
 	arch, _ := show.ModelInfo["general.architecture"].(string)
 	n, _ := show.ModelInfo[arch+".context_length"].(float64)
 	f.contextLength, f.capabilities = int(n), show.Capabilities
+	for _, line := range strings.Split(show.Parameters, "\n") {
+		if fs := strings.Fields(line); len(fs) == 2 && fs[0] == "num_ctx" {
+			f.numCtx, _ = strconv.Atoi(fs[1])
+		}
+	}
 	return f
 }
 

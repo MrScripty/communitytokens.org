@@ -50,12 +50,17 @@ type EngineInfo struct {
 }
 
 type Model struct {
-	Name          string
-	Parameters    string
-	Quantization  string
+	Name         string
+	Parameters   string
+	Quantization string
+	// ContextLength is the context the engine serves the model with when the agent can read it,
+	// otherwise the model's maximum; ContextLabel says which ("served" or "model maximum"), and is
+	// empty when ContextLength is 0.
 	ContextLength int
+	ContextLabel  string `json:"context_label,omitempty"`
 	// ThinkOff holds JSON fields the gateway merges into a chat request for this model when the
-	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama.
+	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama. On
+	// Ollama the agent serves such a model through its native chat with thinking off.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
 }
 

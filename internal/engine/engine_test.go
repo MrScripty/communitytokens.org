@@ -67,16 +67,102 @@ func TestDetectOllama(t *testing.T) {
 		by[m.Name] = i
 	}
 	// Captured from Ollama 0.40.21: /api/tags gives the MLX build no parameter size, quantization or
-	// context length; /api/show gives all three.
+	// context length; /api/show gives all three. This server has no /api/ps and no model sets
+	// num_ctx, so each context is the model's maximum, labelled so.
 	q4 := models[by["qwen4:35b-a3b"]]
-	if q4.Quantization != "nvfp4" || q4.Parameters != "56.8B" || q4.ContextLength != 1048576 {
+	if q4.Quantization != "nvfp4" || q4.Parameters != "56.8B" || q4.ContextLength != 1048576 || q4.ContextLabel != "model maximum" {
 		t.Fatalf("qwen4 %+v", q4)
 	}
-	if q := models[by["qwen2.5:0.5b"]]; q.Parameters != "494.03M" || q.ContextLength != 32768 {
+	if q := models[by["qwen2.5:0.5b"]]; q.Parameters != "494.03M" || q.ContextLength != 32768 || q.ContextLabel != "model maximum" {
 		t.Fatalf("qwen2.5 %+v", q)
 	}
-	if q := models[by["qwen3:8b"]]; q.Parameters != "8.2B" || q.ContextLength != 40960 {
+	if q := models[by["qwen3:8b"]]; q.Parameters != "8.2B" || q.ContextLength != 40960 || q.ContextLabel != "model maximum" {
 		t.Fatalf("qwen3 %+v", q)
+	}
+}
+
+// TestServedContext: the card's context is the one Ollama serves when that can be read, num_ctx in
+// /api/show's parameters first, then /api/ps for a loaded model (captured from Ollama 0.40.21 with
+// Qwen4 loaded), labelled "served"; otherwise the model's maximum, labelled "model maximum".
+func TestServedContext(t *testing.T) {
+	q4show := fixture(t, "ollama-show-qwen4-35b-a3b.json")
+	var show map[string]json.RawMessage
+	if err := json.Unmarshal(q4show, &show); err != nil {
+		t.Fatal(err)
+	}
+	withNumCtx := func(params string) []byte {
+		s := map[string]json.RawMessage{}
+		for k, v := range show {
+			s[k] = v
+		}
+		s["parameters"], _ = json.Marshal(params)
+		b, _ := json.Marshal(s)
+		return b
+	}
+	for _, c := range []struct {
+		name      string
+		show      []byte
+		ps        string // "" answers 404, as an Ollama without /api/ps does
+		wantCtx   int
+		wantLabel string
+	}{
+		{"loaded, no num_ctx", q4show, string(fixture(t, "ollama-ps-qwen4-loaded.json")), 32768, "served"},
+		{"not loaded, no num_ctx", q4show, `{"models":[]}`, 1048576, "model maximum"},
+		{"no /api/ps", q4show, "", 1048576, "model maximum"},
+		{"num_ctx set", withNumCtx("num_ctx                        8192\ntemperature                    1"), `{"models":[]}`, 8192, "served"},
+		{"num_ctx over /api/ps", withNumCtx("temperature 1\nnum_ctx 16384"), string(fixture(t, "ollama-ps-qwen4-loaded.json")), 16384, "served"},
+		{"num_ctx unreadable", withNumCtx("num_ctx lots"), string(fixture(t, "ollama-ps-qwen4-loaded.json")), 32768, "served"},
+		{"loaded under its model name only", q4show, `{"models":[{"name":"other","model":"qwen4:35b-a3b","context_length":4096}]}`, 4096, "served"},
+		{"loaded with no context", q4show, `{"models":[{"name":"qwen4:35b-a3b","model":"qwen4:35b-a3b"}]}`, 1048576, "model maximum"},
+		{"another model loaded", q4show, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}]}`, 1048576, "model maximum"},
+		{"nothing known", []byte(`{"details":{},"model_info":{}}`), `{"models":[]}`, 0, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/version":
+				w.Write([]byte(`{"version":"0.40.21"}`))
+			case "/api/tags":
+				w.Write([]byte(`{"models":[{"name":"qwen4:35b-a3b","details":{}}]}`))
+			case "/api/show":
+				w.Write(c.show)
+			case "/api/ps":
+				if c.ps == "" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Write([]byte(c.ps))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		_, models, err := DetectAt(context.Background(), srv.URL)
+		srv.Close()
+		if err != nil || len(models) != 1 {
+			t.Fatalf("%s: %+v %v", c.name, models, err)
+		}
+		if m := models[0]; m.ContextLength != c.wantCtx || m.ContextLabel != c.wantLabel {
+			t.Errorf("%s: context %d %q, want %d %q", c.name, m.ContextLength, m.ContextLabel, c.wantCtx, c.wantLabel)
+		}
+	}
+}
+
+// TestNumCtx: num_ctx read from /api/show's parameters text, as Ollama writes it.
+func TestNumCtx(t *testing.T) {
+	for params, want := range map[string]int{
+		"num_ctx                        8192":              8192,
+		"temperature 1\nnum_ctx 4096\nstop \"<|im_end|>\"": 4096,
+		"num_ctx 2048\nnum_ctx 4096":                       4096, // the last one, as Ollama applies them
+		"temperature                    1\ntop_k 20":       0,
+		"num_ctx":            0,
+		"num_ctx 0":          0,
+		"num_ctx -1":         0,
+		"num_ctx 8k":         0,
+		"num_ctx_extra 8192": 0,
+		"":                   0,
+	} {
+		if got := numCtx(params); got != want {
+			t.Errorf("%q: %d, want %d", params, got, want)
+		}
 	}
 }
 
@@ -159,10 +245,10 @@ func TestDetectOllamaFromShow(t *testing.T) {
 	if err != nil || len(models) != 3 {
 		t.Fatalf("%+v %v", models, err)
 	}
-	if m := models[0]; m.Parameters != "3.2B" || m.Quantization != "" || m.ContextLength != 8192 {
+	if m := models[0]; m.Parameters != "3.2B" || m.Quantization != "" || m.ContextLength != 8192 || m.ContextLabel != "model maximum" {
 		t.Errorf("a: %+v", m)
 	}
-	if m := models[1]; m.Parameters != "" || m.Quantization != "" || m.ContextLength != 0 {
+	if m := models[1]; m.Parameters != "" || m.Quantization != "" || m.ContextLength != 0 || m.ContextLabel != "" {
 		t.Errorf("b: %+v", m)
 	}
 	if m := models[2]; m.Parameters != "7B" || m.Quantization != "Q8_0" {

@@ -13,13 +13,14 @@ import (
 	"time"
 )
 
-// StubEngine is an OpenAI-compatible engine for tests only: it answers Ollama's detection calls
-// with replies captured from Ollama 0.40.21 and streams a fixed answer in Ollama's chunk shape.
-// The product never uses it.
+// StubEngine is an Ollama for tests only: it answers Ollama's detection calls with replies
+// captured from Ollama 0.40.21, and streams a fixed answer on /v1/chat/completions in Ollama's
+// OpenAI chunk shape and on /api/chat in its native NDJSON shape. The product never uses it.
 type StubEngine struct {
 	URL string
 
-	// Reasoning is streamed before the answer, as Qwen4 on Ollama does whatever the request asks.
+	// Reasoning is streamed before the answer: always on /v1, as Qwen4 on Ollama 0.40.21 does
+	// whatever the request asks, and on /api/chat unless the request says "think": false.
 	Reasoning []string
 
 	srv      *httptest.Server
@@ -29,8 +30,9 @@ type StubEngine struct {
 	requests []StubRequest
 }
 
-// StubRequest is one chat completion as the engine received it.
+// StubRequest is one chat request as the engine received it.
 type StubRequest struct {
+	Path   string
 	Header http.Header
 	Body   []byte
 }
@@ -61,6 +63,7 @@ func NewStubEngine(tags []byte, show map[string][]byte) *StubEngine {
 		w.Write(b)
 	})
 	m.HandleFunc("POST /v1/chat/completions", e.chat)
+	m.HandleFunc("POST /api/chat", e.nativeChat)
 	e.srv = httptest.NewServer(m)
 	e.URL = e.srv.URL
 	return e
@@ -82,7 +85,7 @@ func (e *StubEngine) Requests() []StubRequest {
 func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	e.mu.Lock()
-	e.requests = append(e.requests, StubRequest{Header: r.Header.Clone(), Body: body})
+	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
 	reasoning := e.Reasoning
 	e.mu.Unlock()
 	var req struct {
@@ -150,4 +153,83 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	io.WriteString(w, "data: [DONE]\n\n")
+}
+
+// nativeChat is Ollama's /api/chat: one JSON object, or NDJSON lines with message.content (and
+// message.thinking unless "think" is false) and a last line with done, done_reason and the counts.
+func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var named struct{ Model string }
+	if json.Unmarshal(body, &named); named.Model == "" { // the agent's check at start: Ollama loads nothing
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":"model is required"}`)
+		return
+	}
+	e.mu.Lock()
+	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
+	reasoning := e.Reasoning
+	e.mu.Unlock()
+	req := struct {
+		Model  string `json:"model"`
+		Stream *bool  `json:"stream"`
+		Think  *bool  `json:"think"`
+	}{}
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
+		return
+	}
+	if req.Think != nil && !*req.Think {
+		reasoning = nil
+	}
+	completion := len(reasoning) + len(StubAnswer)
+	line := func(v map[string]any) []byte {
+		v["model"], v["created_at"] = req.Model, time.Now().UTC().Format(time.RFC3339Nano)
+		b, _ := json.Marshal(v)
+		return append(b, '\n')
+	}
+	final := map[string]any{"done": true, "done_reason": "stop", "total_duration": 1000, "prompt_eval_count": StubPromptTokens,
+		"eval_count": completion}
+	if req.Stream != nil && !*req.Stream {
+		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "")}
+		if len(reasoning) > 0 {
+			msg["thinking"] = strings.Join(reasoning, "")
+		}
+		final["message"] = msg
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Write(line(final))
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	f, _ := w.(http.Flusher)
+	send := func(content, thinking string) bool {
+		msg := map[string]string{"role": "assistant", "content": content}
+		if thinking != "" {
+			msg["thinking"] = thinking
+		}
+		if _, err := w.Write(line(map[string]any{"message": msg, "done": false})); err != nil {
+			return false
+		}
+		if f != nil {
+			f.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+			return false
+		case <-time.After(5 * time.Millisecond):
+			return true
+		}
+	}
+	for _, s := range reasoning {
+		if !send("", s) {
+			return
+		}
+	}
+	for _, s := range StubAnswer {
+		if !send(s, "") {
+			return
+		}
+	}
+	final["message"] = map[string]string{"role": "assistant", "content": ""}
+	w.Write(line(final))
 }

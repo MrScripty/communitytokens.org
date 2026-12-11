@@ -105,6 +105,7 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 	if err := get(ctx, base, "/api/tags", &tags); err != nil {
 		return proto.EngineInfo{}, nil, err
 	}
+	loaded := loadedContexts(ctx, base)
 	models := make([]proto.Model, 0, len(tags.Models))
 	for _, t := range tags.Models {
 		m := proto.Model{
@@ -113,6 +114,7 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 			Quantization:  t.Details.QuantizationLevel,
 			ContextLength: t.Details.ContextLength,
 		}
+		served := 0
 		if show, ok := showModel(ctx, base, t.Name); ok {
 			// /api/tags leaves these empty for some builds (Qwen4's MLX nvfp4 on 0.40.21); /api/show has them.
 			if n := contextLength(show.ModelInfo); n > 0 {
@@ -127,10 +129,69 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 			if m.Quantization == "" {
 				m.Quantization = show.Details.QuantizationLevel
 			}
+			served = numCtx(show.Parameters)
+		}
+		if served == 0 {
+			served = loaded[t.Name]
+		}
+		switch {
+		case served > 0:
+			m.ContextLength, m.ContextLabel = served, ContextServed
+		case m.ContextLength > 0:
+			m.ContextLabel = ContextMaximum
 		}
 		models = append(models, m)
 	}
 	return proto.EngineInfo{Name: "Ollama", Version: ver.Version, BaseURL: base}, models, nil
+}
+
+// The labels of a model's ContextLength.
+const (
+	ContextServed  = "served"        // the context Ollama serves the model with
+	ContextMaximum = "model maximum" // the longest context the model takes; Ollama may serve less
+)
+
+// loadedContexts reads /api/ps: the context each loaded model was loaded with, by name and by
+// model. Empty when Ollama does not say (an older Ollama, or nothing loaded).
+func loadedContexts(ctx context.Context, base string) map[string]int {
+	var ps struct {
+		Models []struct {
+			Name          string          `json:"name"`
+			Model         string          `json:"model"`
+			ContextLength json.RawMessage `json:"context_length"`
+		} `json:"models"`
+	}
+	out := map[string]int{}
+	if get(ctx, base, "/api/ps", &ps) != nil {
+		return out
+	}
+	for _, m := range ps.Models {
+		if n := wholeNumber(m.ContextLength); n > 0 {
+			for _, name := range []string{m.Model, m.Name} {
+				if name != "" {
+					out[name] = n
+				}
+			}
+		}
+	}
+	return out
+}
+
+// numCtx reads num_ctx from /api/show's parameters, which Ollama writes one per line as
+// "name<spaces>value"; the last one wins, as Ollama applies them. 0 when it is not set.
+func numCtx(params string) int {
+	n := 0
+	for _, line := range strings.Split(params, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && f[0] == "num_ctx" {
+			v, err := strconv.Atoi(f[1])
+			if err != nil || v <= 0 {
+				v = 0
+			}
+			n = v
+		}
+	}
+	return n
 }
 
 type ollamaShow struct {
@@ -138,7 +199,8 @@ type ollamaShow struct {
 		ParameterSize     string `json:"parameter_size"`
 		QuantizationLevel string `json:"quantization_level"`
 	} `json:"details"`
-	ModelInfo map[string]json.RawMessage `json:"model_info"`
+	ModelInfo  map[string]json.RawMessage `json:"model_info"`
+	Parameters string                     `json:"parameters"`
 }
 
 // showModel asks /api/show about one model. ok is false when the call fails.

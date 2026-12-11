@@ -60,10 +60,11 @@ func waitOut(t *testing.T, out *syncBuf, s string) {
 	waitFor(t, fmt.Sprintf("output %q (have %q)", s, out.String()), func() bool { return strings.Contains(out.String(), s) })
 }
 
-// stubEngine is an OpenAI-compatible engine that answers Ollama's detection calls. It exists only
-// in tests. A chat whose first message is "endless" streams until its caller goes away; one whose
-// first message is "stall" sends nothing until its caller goes away, as a model still reading a
-// long prompt does.
+// stubEngine is an OpenAI-compatible engine that answers Ollama's detection calls and its native
+// /api/chat. It exists only in tests. A chat whose first message is "endless" streams until its
+// caller goes away; one whose first message is "stall" sends nothing until its caller goes away,
+// as a model still reading a long prompt does. nativeChat describes the other words /api/chat
+// knows.
 type stubEngine struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
@@ -72,6 +73,7 @@ type stubEngine struct {
 	started chan string
 	aborted chan string  // chats whose caller went away before the answer ended
 	show    atomic.Int32 // how /api/show answers: showWorks, showFails or showSlow
+	plain   atomic.Bool  // no native chat: /api/chat answers 404 in plain text, as a server without it does
 }
 
 // How the stub engine's /api/show answers.
@@ -115,6 +117,9 @@ func newStubEngine(t *testing.T) *stubEngine {
 			http.Error(w, `{"error":"model not found"}`, 404)
 		}
 	})
+	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded, Qwen4 not
+		io.WriteString(w, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}]}`)
+	})
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"object":"list","data":[
@@ -123,6 +128,7 @@ func newStubEngine(t *testing.T) *stubEngine {
 {"id":"llama3.2:3b","object":"model","created":1782086000,"owned_by":"library"}]}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", e.chat)
+	m.HandleFunc("POST /api/chat", e.nativeChat)
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		e.hits = append(e.hits, r.Method+" "+r.URL.Path)
@@ -177,6 +183,133 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\n")
 	f.Flush()
 	io.WriteString(w, "data: [DONE]\n\n")
+}
+
+// nativeChat is Ollama's /api/chat, in the shapes Ollama 0.40.21 answers with: NDJSON lines with
+// message.content, then a done line with done_reason and the token counts; one JSON object when
+// not streamed; {"error": ...} with a status for a refused call. By first message: "endless" and
+// "stall" as for /v1; "long" stops at options.num_predict with done_reason "length"; "tagged" and
+// "split" open with "</think>" tags, whole or in pieces, as Qwen4 sometimes does with thinking off;
+// "ponder" sends thinking first; "missing" answers 404 and "crash" 500 with Ollama's error body;
+// "garbled" answers 502 with a body that is not JSON; "midfail" sends an error line after one
+// token; "cut" ends the answer without its done line. Anything else gets "tok0 tok1 tok2 ".
+func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
+	if e.plain.Load() {
+		http.NotFound(w, r)
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	var named struct{ Model string }
+	if json.Unmarshal(body, &named); named.Model == "" { // as Ollama 0.40.21 answers, loading nothing
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":"model is required"}`)
+		return
+	}
+	e.mu.Lock()
+	e.bodies = append(e.bodies, body)
+	e.mu.Unlock()
+	var req struct {
+		Model    string
+		Stream   bool
+		Messages []struct{ Content string }
+		Options  struct {
+			NumPredict int `json:"num_predict"`
+		}
+	}
+	json.Unmarshal(body, &req)
+	content := ""
+	if len(req.Messages) > 0 {
+		content = req.Messages[0].Content
+	}
+	e.started <- content
+	line := func(v map[string]any) []byte {
+		v["model"], v["created_at"] = req.Model, "2026-12-11T10:00:00Z"
+		b, _ := json.Marshal(v)
+		return append(b, '\n')
+	}
+	msg := func(content, thinking string) map[string]any {
+		m := map[string]any{"role": "assistant", "content": content}
+		if thinking != "" {
+			m["thinking"] = thinking
+		}
+		return map[string]any{"message": m, "done": false}
+	}
+	final := func(reason string, eval int) map[string]any {
+		return map[string]any{"message": map[string]any{"role": "assistant", "content": ""}, "done": true, "done_reason": reason,
+			"total_duration": 100, "prompt_eval_count": 7, "eval_count": eval}
+	}
+	switch content {
+	case "stall":
+		<-r.Context().Done()
+		e.aborted <- content
+		return
+	case "missing":
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.Model)
+		return
+	case "crash":
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		io.WriteString(w, `{"error":"llama runner process has terminated"}`)
+		return
+	case "garbled":
+		w.WriteHeader(http.StatusBadGateway)
+		io.WriteString(w, "<html>bad gateway</html>")
+		return
+	}
+	words := []string{"tok0 ", "tok1 ", "tok2 "}
+	reason := "stop"
+	switch content {
+	case "tagged":
+		words = []string{"</think>", "</think>", "\n\n", "Hello", " there"}
+	case "split":
+		words = []string{"</", "think", ">", " Hi"}
+	case "long":
+		words, reason = nil, "length"
+		for i := 0; i < req.Options.NumPredict; i++ {
+			words = append(words, fmt.Sprintf("w%d ", i))
+		}
+	}
+	if !req.Stream {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		v := final(reason, len(words))
+		v["message"] = map[string]any{"role": "assistant", "content": strings.Join(words, "")}
+		if content == "ponder" {
+			v["message"].(map[string]any)["thinking"] = "Hmm."
+		}
+		w.Write(line(v))
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	f := w.(http.Flusher)
+	if content == "ponder" {
+		w.Write(line(msg("", "Hmm.")))
+		f.Flush()
+	}
+	for i := 0; content == "endless" || i < len(words); i++ {
+		select {
+		case <-r.Context().Done():
+			e.aborted <- content
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+		word := fmt.Sprintf("tok%d ", i)
+		if i < len(words) {
+			word = words[i]
+		}
+		w.Write(line(msg(word, "")))
+		f.Flush()
+		switch content {
+		case "midfail":
+			w.Write([]byte(`{"error":"an error was encountered while running the model"}` + "\n"))
+			return
+		case "cut":
+			return
+		}
+	}
+	w.Write(line(final(reason, len(words))))
 }
 
 // count is how many requests the engine saw for "METHOD /path".
@@ -485,7 +618,8 @@ func TestRejectsUnsharedModel(t *testing.T) {
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen2.5:0.5b")
 	startRun(t, env)
 	c := gw.next(t)
-	if ms := c.hello.Card.Models; len(ms) != 1 || ms[0].Name != "qwen2.5:0.5b" || len(ms[0].ThinkOff) != 0 {
+	if ms := c.hello.Card.Models; len(ms) != 1 || ms[0].Name != "qwen2.5:0.5b" || len(ms[0].ThinkOff) != 0 ||
+		ms[0].ContextLength != 4096 || ms[0].ContextLabel != "served" {
 		t.Fatalf("card models %+v", ms)
 	}
 
@@ -533,7 +667,8 @@ func TestOnlyAllowedPaths(t *testing.T) {
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
 	startRun(t, env)
 	c := gw.next(t)
-	if ms := c.hello.Card.Models; len(ms) != 1 || string(ms[0].ThinkOff) != `{"think":false}` {
+	if ms := c.hello.Card.Models; len(ms) != 1 || string(ms[0].ThinkOff) != `{"think":false}` ||
+		ms[0].ContextLength != 1048576 || ms[0].ContextLabel != "model maximum" {
 		t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", ms)
 	}
 	before := eng.hitList()
@@ -542,7 +677,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 		t.Fatalf("models: %+v %q", a.head, a.body())
 	}
 	if a := c.do(2, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", false)); a.head.Status != 200 ||
-		!strings.Contains(a.body(), "hello from the stub") {
+		!strings.Contains(a.body(), "tok0 tok1 tok2") {
 		t.Fatalf("chat: %+v %q", a.head, a.body())
 	}
 	id := uint64(3)
@@ -560,7 +695,8 @@ func TestOnlyAllowedPaths(t *testing.T) {
 		id++
 	}
 	after := eng.hitList()[len(before):]
-	if want := []string{"GET /v1/models", "POST /v1/chat/completions"}; !reflect.DeepEqual(after, want) {
+	// Qwen4's chat goes to Ollama's native chat, with thinking off.
+	if want := []string{"GET /v1/models", "POST /api/chat"}; !reflect.DeepEqual(after, want) {
 		t.Fatalf("the engine saw %q, want %q", after, want)
 	}
 }
@@ -597,15 +733,22 @@ func TestModelsListFiltered(t *testing.T) {
 }
 
 // TestStreamsAndCancels: a streamed answer arrives as head, several body frames and end; a cancel
-// aborts the engine's request; the connection serves on.
+// aborts the engine's request; the connection serves on. Through the /v1 passthrough (qwen2.5)
+// and through Ollama's native chat (Qwen4, thinking off).
 func TestStreamsAndCancels(t *testing.T) {
+	for _, model := range []string{"qwen2.5:0.5b", "qwen4:35b-a3b"} {
+		t.Run(model, func(t *testing.T) { streamsAndCancels(t, model) })
+	}
+}
+
+func streamsAndCancels(t *testing.T, model string) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")
-	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, model)
 	startRun(t, env)
 	c := gw.next(t)
 
-	a := c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
+	a := c.do(1, "POST", "/v1/chat/completions", chatJSON(model, "hi", true))
 	if a.head.T != "head" || a.head.Status != 200 || !strings.HasPrefix(a.head.Header["Content-Type"], "text/event-stream") {
 		t.Fatalf("head %+v", a.head)
 	}
@@ -617,11 +760,11 @@ func TestStreamsAndCancels(t *testing.T) {
 			t.Fatalf("stream lacks %q: %q", s, a.body())
 		}
 	}
-	waitOut(t, out, "request 1: qwen4:35b-a3b")
+	waitOut(t, out, "request 1: "+model)
 	waitOut(t, out, "request 1 done: 200, 7 prompt + 3 completion tokens")
 
 	c.send(proto.Frame{T: "req", ID: 2, Method: "POST", Path: "/v1/chat/completions",
-		Body: []byte(chatJSON("qwen4:35b-a3b", "endless", true))})
+		Body: []byte(chatJSON(model, "endless", true))})
 	c.waitHead(2)
 	eng.waitStarted(t, "endless")
 	c.send(proto.Frame{T: "cancel", ID: 2})
@@ -638,27 +781,34 @@ func TestStreamsAndCancels(t *testing.T) {
 			done = true
 		}
 	}
-	if a := c.do(3, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "again", false)); a.head.Status != 200 {
+	if a := c.do(3, "POST", "/v1/chat/completions", chatJSON(model, "again", false)); a.head.Status != 200 {
 		t.Fatalf("after a cancel: %+v %q", a.head, a.body())
 	}
-	if strings.Contains(out.String(), "endless") || strings.Contains(out.String(), "hello from the stub") {
+	if strings.Contains(out.String(), "endless") || strings.Contains(out.String(), "hello from the stub") || strings.Contains(out.String(), "tok0") {
 		t.Fatalf("the agent printed prompt or answer text: %s", out)
 	}
 }
 
 // TestAbortsOnDisconnect: when the gateway connection closes, every engine call in flight is
-// aborted, so nothing keeps generating on the producer's computer.
+// aborted, so nothing keeps generating on the producer's computer. Through the /v1 passthrough
+// and through Ollama's native chat.
 func TestAbortsOnDisconnect(t *testing.T) {
+	for _, model := range []string{"qwen2.5:0.5b", "qwen4:35b-a3b"} {
+		t.Run(model, func(t *testing.T) { abortsOnDisconnect(t, model) })
+	}
+}
+
+func abortsOnDisconnect(t *testing.T, model string) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, _ := newTestEnv(t, "")
 	env.Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
-	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, model)
 	startRun(t, env)
 	c := gw.next(t)
 	// One answer streaming, and one with nothing sent yet: only aborting the engine call stops that one.
 	for id, content := range map[uint64]string{1: "endless", 2: "stall"} {
 		c.send(proto.Frame{T: "req", ID: id, Method: "POST", Path: "/v1/chat/completions",
-			Body: []byte(chatJSON("qwen4:35b-a3b", content, true))})
+			Body: []byte(chatJSON(model, content, true))})
 	}
 	eng.waitStartedAll(t, "endless", "stall")
 	c.waitHead(1)
@@ -1334,8 +1484,8 @@ func TestEnrollFlow(t *testing.T) {
 		"This computer: sevs-mbp\n",
 		"Apple M4 Max, 48 GB memory, 40 GPU cores, macOS 26.1, arm64\n",
 		"Engine: Ollama 0.40.21 at " + eng.srv.URL + "\n",
-		"  1. qwen4:35b-a3b (56.8B, nvfp4, context 1048576)\n",
-		"  2. qwen2.5:0.5b (494.03M, Q4_K_M, context 32768)\n",
+		"  1. qwen4:35b-a3b: 56.8B, nvfp4, context 1048576 (model maximum)\n",
+		"  2. qwen2.5:0.5b: 494.03M, Q4_K_M, context 4096 (served)\n", // loaded, per the stub's /api/ps
 		"Share which model? [1] ",
 		"Type a number from 1 to 2, or press Enter for 1.\n",
 		"Sharing qwen4:35b-a3b.\n",
@@ -1393,14 +1543,14 @@ func TestEnrollFlow(t *testing.T) {
 	json.Unmarshal(kb, &key)
 	status, b := gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON("qwen4:35b-a3b", "hi", false)),
 		"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
-	if status != 200 || !bytes.Contains(b, []byte("hello from the stub")) {
+	if status != 200 || !bytes.Contains(b, []byte("tok0 tok1 tok2")) { // Qwen4 answers through Ollama's native chat
 		t.Fatalf("chat through the gateway: %d %s", status, b)
 	}
 	eng.mu.Lock()
 	last := eng.bodies[len(eng.bodies)-1]
 	eng.mu.Unlock()
 	if !bytes.Contains(last, []byte(`"think":false`)) {
-		t.Fatalf("the gateway did not turn Qwen4's thinking off: %s", last)
+		t.Fatalf("Qwen4's thinking is not off: %s", last)
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("run: %v", err)
@@ -1532,7 +1682,7 @@ func TestReenrollWhileRunning(t *testing.T) {
 	json.Unmarshal(kb, &key)
 	status, b := gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON("qwen4:35b-a3b", "hi", false)),
 		"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
-	if status != 200 || !bytes.Contains(b, []byte("hello from the stub")) {
+	if status != 200 || !bytes.Contains(b, []byte("tok0 tok1 tok2")) { // Qwen4 answers through Ollama's native chat
 		t.Fatalf("chat after re-enrolling: %d %s", status, b)
 	}
 }
