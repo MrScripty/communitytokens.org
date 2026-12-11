@@ -62,9 +62,13 @@ December 2026.
 - A decision made or reversed gets its ADR in the same pull request.
 - Keys, box tokens, invites and enrollment secrets stay out of files, commits,
   logs and chat. Examples write a key as `ctk_your_key`.
-- Production changes go through `deploy/deploy.sh`, from a commit on
-  `origin/main` with `ci-status` green (definition of done, item 7). On 16
-  December it refuses without `--demo-day-override`, which only Sev passes.
+- Production changes go through `deploy/deploy.sh`, from a pushed commit
+  whose `ci-status` check runs all succeeded (definition of done, item 7).
+  Gates Task G7 adds that check to `deploy.sh` before the freeze; until then,
+  check it by hand. Until Sev merges to main, deploys come from a green
+  build/demo commit, and the `origin/main` check is planned after that merge.
+  On 16 December `deploy.sh` refuses without `--demo-day-override`, which only
+  Sev passes.
   When SSH to the host fails because this computer's address changed, stop
   and report; leave the security group as it is.
 - From Tuesday 15 December 2026 at 18:00 Pacific, main and build/demo take
@@ -89,15 +93,14 @@ report a failure you cannot fix.
 
 ## What the site shows
 
-Sev's rule for the demo: "Nothing should be faked and everything should be
-tested well." On the site and in the demo:
+Every figure on a card, the dashboard or the ledger is one the agent
+detected, the producer declared (marked declared), or the gateway counted,
+and every request runs on a producer's own computer. Sev's rule for the
+demo: "Nothing should be faked and everything should be tested well."
 
-- Every request runs on a producer's own computer. The test engine stands in
-  for one only inside tests.
-- Every figure on a card, the dashboard or the ledger comes from the agent's
-  detection, the producer's declaration (marked declared), or the gateway's
-  count. A value the API lacks shows blank or a dash, and 0 appears only when
-  the API says 0.
+- The test engine stands in for a producer's engine only inside tests.
+- A value the API lacks shows blank or a dash, and 0 appears only when the
+  API says 0.
 - Token counts come from the engine's usage report; a missing report stays
   empty in the ledger, unestimated.
 - Mock-up numbers and placeholder figures stay out of shipped pages.

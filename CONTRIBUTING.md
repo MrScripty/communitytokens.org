@@ -138,9 +138,12 @@ The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.
   rollbacks unless Sev passes `--demo-day-override` in his own terminal.
   `--status` and `--follow` work on any day. The command guard denies the
   flag to agents.
-- `deploy/deploy.sh` is on build/demo until gates Task G7 merges the
-  branches. Its check that a commit is on `origin/main` with a green
-  `ci-status` is planned before the freeze (definition of done, item 7).
+- `deploy/deploy.sh` is on build/demo until gates Task G7 merges the gates
+  into it. Before the freeze, G7 also makes `deploy.sh` require at least one
+  `ci-status` check run on the deployed commit, every one successful
+  (planned). Until Sev merges to main, deploys come from a green build/demo
+  commit; the `origin/main` check is planned after that merge (definition of
+  done, item 7).
 
 ## Writing
 
