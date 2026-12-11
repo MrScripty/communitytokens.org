@@ -4,23 +4,276 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Community Compute Dashboard</title>
-<meta name="description" content="Boxes online, calls served and tokens counted by the Community Tokens gateway.">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="description" content="Boxes online, calls served and tokens counted by the Community Tokens gateway, live.">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
 <link rel="stylesheet" href="/style.css">
+<script src="/common.js"></script>
+<script src="/dashboard.js"></script>
 </head>
 <body>
-<header class="hero">
-  <div class="wrap">
-    <h1>Community Compute Dashboard</h1>
-    <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<a class="skip" href="#main">Skip to the dashboard</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+
+<div class="dash">
+<div class="dash-screen">
+
+<header class="window dash-head">
+  <div class="titlebar">
+    <p class="title">CommunityTokens.org</p>
+    <p id="dash-status" class="title-status" role="status"></p>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <a href="/" aria-label="Community Tokens home">
+      <picture>
+        <source type="image/webp" srcset="/img/logo.webp">
+        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
+      </picture>
+    </a>
+    <div>
+      <h1>Community Compute Dashboard</h1>
+      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    </div>
+    <nav aria-label="Pages">
+      <ul>
+        <li><a class="button" href="/">Home</a></li>
+        <li><a class="button" href="/#share-your-computer">Share your computer</a></li>
+        <li><a class="button go" href="/#get-an-api-key">Get an API key</a></li>
+        <li><a class="button" href="/messenger">Messenger</a></li>
+      </ul>
+    </nav>
   </div>
 </header>
-<main id="main" class="wrap">
-  <p>The gateway's figures are at <a href="/api/stats">/api/stats</a> and <a href="/api/activity">/api/activity</a>.</p>
-  <p><a href="/">Community Tokens</a></p>
+
+<main id="main" class="dash-grid">
+
+<section id="stats-window" class="window" aria-labelledby="stats-title">
+  <div class="titlebar">
+    <h2 id="stats-title">Community Stats</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <ul class="stat-tiles">
+      <li><span class="stat-label">Boxes online</span><span class="stat-value"><span data-stat="boxes_online">–</span> <span class="stat-of" data-stat="boxes_total_text"></span></span></li>
+      <li><span class="stat-label">Memory shared</span><span class="stat-value" data-stat="memory_gb_shared">–</span></li>
+      <li><span class="stat-label">GPU cores shared</span><span class="stat-value" data-stat="gpu_cores_shared">–</span></li>
+      <li><span class="stat-label">Keys issued today</span><span class="stat-value" data-stat="keys_today">–</span></li>
+      <li><span class="stat-label">Calls today</span><span class="stat-value" data-stat="calls_today">–</span></li>
+      <li><span class="stat-label">Community Tokens served today</span><span class="stat-value" data-stat="tokens_today">–</span></li>
+      <li><span class="stat-label">Community Tokens served, all time</span><span class="stat-value" data-stat="tokens_all">–</span></li>
+    </ul>
+  </div>
+</section>
+
+<section id="network-window" class="window" aria-labelledby="network-title">
+  <div class="titlebar">
+    <h2 id="network-title">Global Compute Network</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <div id="net" class="net screen-body">
+      <svg id="net-svg" role="img" aria-labelledby="network-title net-summary"></svg>
+    </div>
+    <div class="legend">
+      <p><span id="net-empty" class="net-empty" hidden>No boxes online yet.</span><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span></p>
+      <p>Places are as each producer declared them.</p>
+    </div>
+    <p id="net-summary" class="visually-hidden"></p>
+  </div>
+</section>
+
+<section id="console-window" class="window" aria-labelledby="console-title">
+  <div class="titlebar">
+    <h2 id="console-title">Live Console</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <div id="live-console" class="console" role="log" aria-labelledby="console-title" tabindex="0">
+      <div id="console-lines"></div>
+      <p class="line wait" id="console-empty">Waiting for the first event.</p>
+      <p class="line" aria-hidden="true">&gt; <span class="cursor"></span></p>
+    </div>
+  </div>
+</section>
+
+<section id="activity-window" class="window" aria-labelledby="activity-title">
+  <div class="titlebar">
+    <h2 id="activity-title">Recent Activity</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p id="activity-empty" class="empty">No activity yet.</p>
+    <ol id="activity" class="activity"></ol>
+  </div>
+</section>
+
+<section id="throughput-window" class="window" aria-labelledby="throughput-title">
+  <div class="titlebar">
+    <h2 id="throughput-title">Network Throughput</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p>Completion tokens per minute</p>
+    <div class="thr screen-body">
+      <svg id="thr-svg" role="img" aria-labelledby="throughput-title thr-summary"></svg>
+      <p class="thr-axis" aria-hidden="true"><span>60 minutes ago</span><span>now</span></p>
+    </div>
+    <p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>
+    <p id="thr-summary" class="visually-hidden"></p>
+  </div>
+</section>
+
+<section id="load-window" class="window" aria-labelledby="load-title">
+  <div class="titlebar">
+    <h2 id="load-title">Compute Load</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p id="load-empty" class="empty">No boxes online yet.</p>
+    <ul id="loads" class="loads"></ul>
+  </div>
+</section>
+
+<section id="top-window" class="window" aria-labelledby="top-title">
+  <div class="titlebar">
+    <h2 id="top-title">Top boxes</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p id="top-empty" class="empty">No calls served yet.</p>
+    <ol id="tops" class="tops"></ol>
+  </div>
+</section>
+
+<section id="mascots-window" class="window" aria-labelledby="mascots-title">
+  <div class="titlebar">
+    <h2 id="mascots-title">Powered by People</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body mascot-scene">
+    <p class="bubble">More compute. More inclusion. More possibilities.</p>
+    <div class="mascot-row">
+      <picture><source type="image/webp" srcset="/img/bunny.webp"><img src="/img/bunny.png" width="280" height="280" alt="Pixel bunny mascot, saying the line above"></picture>
+      <picture><source type="image/webp" srcset="/img/bear.webp"><img src="/img/bear.png" width="280" height="280" alt="Pixel bear mascot"></picture>
+      <picture><source type="image/webp" srcset="/img/critter.webp"><img src="/img/critter.png" width="280" height="280" alt="Pixel critter mascot"></picture>
+    </div>
+    <p class="mascot-line">Community Compute, Powered by People</p>
+  </div>
+</section>
+
 </main>
-<footer class="site-footer">
-  <p>An initiative under the Economy of Wisdom Foundation</p>
+</div>
+
+<section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
+  <div class="titlebar">
+    <h2 id="compute-title">Compute you can use</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 2 seconds.</p>
+    <p id="key-held" class="keyline" hidden>Try it on each card uses your key until you close the page.</p>
+    <p id="key-missing" class="keyline">To use Try it, <a href="/#get-an-api-key">get an API key on the home page</a> and open the dashboard from its link.</p>
+    <p id="cards-error" class="message" role="status"></p>
+    <p id="cards-empty" class="empty" hidden>A card appears here when a producer shares a computer.</p>
+    <div id="cards" class="cards"></div>
+  </div>
+</section>
+
+<section id="usage-ledger" class="window" aria-labelledby="ledger-title">
+  <div class="titlebar">
+    <h2 id="ledger-title">Ledger</h2>
+    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+  </div>
+  <div class="window-body">
+    <p class="lede">Every call to a box, as counts. Refreshed every 5 seconds. <span id="ledger-updated"></span></p>
+    <p id="ledger-error" class="message" role="status"></p>
+
+    <h3 id="totals-title" class="ledger-head">Totals per box</h3>
+    <div class="table-wrap" role="region" aria-labelledby="totals-title" tabindex="0">
+      <table id="totals" class="stack">
+        <thead>
+          <tr><th scope="col">Box</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">Tokens</th></tr>
+        </thead>
+        <tbody id="totals-body"></tbody>
+        <tfoot id="totals-foot"></tfoot>
+      </table>
+    </div>
+
+    <h3 id="rows-title" class="ledger-head">Last 50 calls</h3>
+    <div class="table-wrap" role="region" aria-labelledby="rows-title" tabindex="0">
+      <table id="rows" class="stack">
+        <thead>
+          <tr><th scope="col">Time</th><th scope="col">Box</th><th scope="col">Model</th><th scope="col">Key</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">First token</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Status</th></tr>
+        </thead>
+        <tbody id="rows-body"></tbody>
+      </table>
+    </div>
+    <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Token counts come from each engine's own report and are never estimated.</p>
+  </div>
+</section>
+
+<footer class="window site-foot">
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
+      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
+    </picture>
+    <div class="foot-text">
+      <p class="label">An initiative under the Economy of Wisdom Foundation</p>
+      <p>© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a></p>
+      <p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    </div>
+  </div>
 </footer>
+
+</div>
+
+<template id="card-template">
+  <article class="card">
+    <header class="card-head">
+      <div class="card-titles">
+        <h3 class="card-title" data-f="title" dir="auto"></h3>
+        <p class="card-box" data-f="box"></p>
+      </div>
+      <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
+    </header>
+    <p class="card-desc" data-f="description" dir="auto"></p>
+    <p class="card-seen" data-f="seen"></p>
+    <dl class="facts">
+      <div data-f="place-fact"><dt>Location <span class="src">declared</span></dt><dd data-f="place"></dd></div>
+      <div><dt>Hardware <span class="src">detected</span></dt><dd data-f="hardware"></dd></div>
+      <div><dt>Engine <span class="src">detected</span></dt><dd data-f="engine"></dd></div>
+      <div class="wide"><dt>Models <span class="src">detected</span></dt><dd><ul class="models" data-f="models"></ul></dd></div>
+      <div><dt>Time online</dt><dd data-f="hours"></dd></div>
+      <div><dt>Served <span class="src">ledger</span></dt><dd data-f="served"></dd></div>
+      <div><dt>Queue</dt><dd data-f="queue"></dd></div>
+      <div class="wide"><dt>API address</dt><dd class="copyable"><code class="code" data-f="address"></code><button type="button" class="copy" data-f="copy">Copy</button></dd></div>
+    </dl>
+    <div class="card-links">
+      <a class="button go" data-f="chat">Chat</a>
+    </div>
+    <form class="try" data-f="try" novalidate>
+      <h4>Try it</h4>
+      <div class="try-fields">
+        <div class="field grow">
+          <label data-f="prompt-label">Prompt</label>
+          <textarea data-f="prompt" rows="2">Write two lines about sharing a computer with your neighbours.</textarea>
+        </div>
+        <div class="field">
+          <label data-f="model-label">Model</label>
+          <select data-f="model"></select>
+        </div>
+        <button type="submit" class="go" data-f="send">Send</button>
+      </div>
+      <p class="hint" data-f="note"></p>
+      <div class="answer" data-f="answer" hidden></div>
+      <p class="try-meta" data-f="meta" role="status"></p>
+    </form>
+  </article>
+</template>
 </body>
 </html>
