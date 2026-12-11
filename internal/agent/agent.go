@@ -146,7 +146,7 @@ type Env struct {
 	Out        io.Writer                                     // status lines; nil is standard output
 	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
 	HTTP       *http.Client                                  // calls to the gateway's API
-	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, then LM Studio, on their usual ports
+	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, LM Studio, vLLM or llama-server, in that order, on their usual ports
 	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
 	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
 	Sleep      func(context.Context, time.Duration) error    // the waits between reconnects and token polls
@@ -527,7 +527,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		info, models, err = engine.Detect(ctx)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: start Ollama or LM Studio and run the command again", err)
+		return fmt.Errorf("%w: start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again", err)
 	}
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return err

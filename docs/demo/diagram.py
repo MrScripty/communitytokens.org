@@ -65,7 +65,7 @@ box(0.98, 2.55, 1.9, 1.15, "Consumer", ["phone, laptop", "or code,", "with a key
 box(4.5, 2.55, 3.0, 1.45, "Gateway", ["one server in Canada,", "answers every box's name,",
                                     "checks the key and limits,", "relays the call"])
 box(9.335, 2.55, 2.6, 0.85, "ct-agent", ["holds the box token,", "relays to the engine"])
-box(9.335, 0.6, 2.6, 0.85, "Ollama or LM Studio", ["serves the shared model"])
+box(9.335, 0.6, 2.6, 0.85, "Local engine", ["Ollama, LM Studio, vLLM,", "or llama.cpp's llama-server"])
 box(4.5, 0.6, 3.0, 0.85, "Ledger", ["one row per answered call,", "no prompt or answer text"])
 box(0.98, 0.6, 1.9, 0.85, "Dashboard", ["cards, ledger,", "live console"])
 

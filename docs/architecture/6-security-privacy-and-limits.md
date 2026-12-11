@@ -39,7 +39,7 @@ flowchart LR
     agent["ct-agent run<br/>dials out, opens no listening socket"]
     agentcfg[("~/.communitytokens/config.json<br/>mode 0600, holds the box token")]
     subgraph prodloop [Producer loopback]
-      engine["Ollama 127.0.0.1:11434<br/>or LM Studio 127.0.0.1:1234"]
+      engine["Ollama 127.0.0.1:11434, LM Studio :1234,<br/>vLLM :8000 or llama-server :8080"]
     end
   end
   consumer -->|HTTPS 443, Bearer ctk_ key, request body| caddy

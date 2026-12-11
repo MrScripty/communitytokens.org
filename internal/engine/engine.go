@@ -1,4 +1,5 @@
-// Package engine detects a local Ollama or LM Studio server and lists its models.
+// Package engine detects a local Ollama, LM Studio, vLLM or llama.cpp llama-server and lists its
+// models.
 package engine
 
 import (
@@ -19,39 +20,64 @@ import (
 const (
 	OllamaURL    = "http://127.0.0.1:11434"
 	LMStudioURL  = "http://127.0.0.1:1234"
+	VLLMURL      = "http://127.0.0.1:8000"
+	LlamaURL     = "http://127.0.0.1:8080"
 	probeTimeout = 2 * time.Second
 )
 
-// Detect probes Ollama, then LM Studio, on their default loopback ports.
+// The names an OpenAI-shaped server can take.
+const (
+	NameLMStudio = "LM Studio"
+	NameVLLM     = "vLLM"
+	NameLlama    = "llama.cpp llama-server"
+	NameGeneric  = "OpenAI-compatible server"
+)
+
+// Detect probes Ollama (11434), LM Studio (1234), vLLM (8000) and llama-server (8080), in that
+// order, on their default loopback ports and takes the first that answers.
 func Detect(ctx context.Context) (proto.EngineInfo, []proto.Model, error) {
-	return detect(ctx, OllamaURL, LMStudioURL)
+	return detect(ctx, OllamaURL, LMStudioURL, VLLMURL, LlamaURL)
 }
 
 // DetectAt probes base, the engine address a producer's agent was enrolled with, as Ollama and
-// then as LM Studio.
+// then as an OpenAI-shaped server. A server that none of the replies names is LM Studio on its
+// own port (1234) and an OpenAI-compatible server anywhere else.
 func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
 	info, models, oerr := detectOllama(ctx, base)
 	if oerr == nil {
 		return info, models, nil
 	}
-	info, models, lerr := detectLMStudio(ctx, base)
-	if lerr == nil {
+	fallback := NameGeneric
+	if strings.HasSuffix(strings.TrimSuffix(base, "/"), ":1234") {
+		fallback = NameLMStudio
+	}
+	info, models, oaerr := detectOpenAI(ctx, base, fallback)
+	if oaerr == nil {
 		return info, models, nil
 	}
-	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%w); as LM Studio (%w)", base, oerr, lerr)
+	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%w); as an OpenAI-compatible server (%w)", base, oerr, oaerr)
 }
 
-func detect(ctx context.Context, ollamaURL, lmURL string) (proto.EngineInfo, []proto.Model, error) {
+func detect(ctx context.Context, ollamaURL, lmURL, vllmURL, llamaURL string) (proto.EngineInfo, []proto.Model, error) {
 	info, models, oerr := detectOllama(ctx, ollamaURL)
 	if oerr == nil {
 		return info, models, nil
 	}
-	info, models, lerr := detectLMStudio(ctx, lmURL)
+	info, models, lerr := detectOpenAI(ctx, lmURL, NameLMStudio)
 	if lerr == nil {
 		return info, models, nil
 	}
-	return proto.EngineInfo{}, nil, fmt.Errorf("no local engine found: Ollama at %s (%w); LM Studio at %s (%w)",
-		strings.TrimPrefix(ollamaURL, "http://"), oerr, strings.TrimPrefix(lmURL, "http://"), lerr)
+	info, models, verr := detectOpenAI(ctx, vllmURL, NameGeneric)
+	if verr == nil {
+		return info, models, nil
+	}
+	info, models, perr := detectOpenAI(ctx, llamaURL, NameGeneric)
+	if perr == nil {
+		return info, models, nil
+	}
+	short := func(u string) string { return strings.TrimPrefix(u, "http://") }
+	return proto.EngineInfo{}, nil, fmt.Errorf("no local engine found: Ollama at %s (%w); LM Studio at %s (%w); vLLM at %s (%w); llama-server at %s (%w)",
+		short(ollamaURL), oerr, short(lmURL), lerr, short(vllmURL), verr, short(llamaURL), perr)
 }
 
 // get fetches path under base and decodes JSON into out, within the probe timeout.
@@ -264,10 +290,23 @@ func parameterCount(mi map[string]json.RawMessage) string {
 	return strconv.FormatUint(n, 10)
 }
 
-func detectLMStudio(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
+// detectOpenAI lists the models of an OpenAI-shaped server from /v1/models and names it from its
+// own replies. fallback names a server none of them identifies.
+//
+// The reply shapes, from the engines' own documentation and source:
+//
+//	vLLM (vllm-project/vllm): GET /version is {"version": ...} (vllm/entrypoints/serve/
+//	instrumentator/basic.py); each /v1/models entry is a ModelCard with "owned_by": "vllm" and
+//	"max_model_len", the context the server runs the model with (vllm/entrypoints/openai/protocol.py).
+//	llama-server (ggml-org/llama.cpp, tools/server/README.md): each /v1/models entry has
+//	"owned_by": "llamacpp"; GET /props has default_generation_settings.n_ctx, the context the
+//	server runs with, and model_path.
+func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo, []proto.Model, error) {
 	var list struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID          string `json:"id"`
+			OwnedBy     string `json:"owned_by"`
+			MaxModelLen int    `json:"max_model_len"`
 		} `json:"data"`
 	}
 	if err := get(ctx, base, "/v1/models", &list); err != nil {
@@ -276,9 +315,43 @@ func detectLMStudio(ctx context.Context, base string) (proto.EngineInfo, []proto
 	if list.Data == nil {
 		return proto.EngineInfo{}, nil, errors.New("no model list in /v1/models reply")
 	}
+	info := proto.EngineInfo{Name: fallback, BaseURL: base}
+	ownedBy := ""
+	if len(list.Data) > 0 {
+		ownedBy = list.Data[0].OwnedBy
+	}
+	servedCtx := 0
+	switch ownedBy {
+	case "vllm":
+		info.Name = NameVLLM
+		var ver struct {
+			Version string `json:"version"`
+		}
+		if get(ctx, base, "/version", &ver) == nil {
+			info.Version = ver.Version
+		}
+	case "llamacpp":
+		info.Name = NameLlama
+		var props struct {
+			Settings struct {
+				NCtx int `json:"n_ctx"`
+			} `json:"default_generation_settings"`
+		}
+		if get(ctx, base, "/props", &props) == nil && props.Settings.NCtx > 0 {
+			servedCtx = props.Settings.NCtx
+		}
+	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
-		models = append(models, proto.Model{Name: d.ID})
+		m := proto.Model{Name: d.ID}
+		n := servedCtx
+		if info.Name == NameVLLM {
+			n = d.MaxModelLen
+		}
+		if n > 0 {
+			m.ContextLength, m.ContextLabel = n, ContextServed
+		}
+		models = append(models, m)
 	}
-	return proto.EngineInfo{Name: "LM Studio", BaseURL: base}, models, nil
+	return info, models, nil
 }

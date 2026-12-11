@@ -20,7 +20,7 @@ flowchart LR
 
     subgraph laptop ["Producer's computer: macOS or Linux"]
         agent["ct-agent<br/>Go program, opens no port"]
-        engine["Ollama or LM Studio<br/>127.0.0.1:11434 or 127.0.0.1:1234"]
+        engine["Ollama, LM Studio, vLLM or llama-server<br/>127.0.0.1 on 11434, 1234, 8000 or 8080"]
     end
 
     subgraph aws ["AWS EC2 host, ca-central-1"]
@@ -51,7 +51,7 @@ flowchart LR
 | Part | What it does | Code |
 |---|---|---|
 | `ct-agent` | Runs on the producer's computer (macOS or Linux, arm64 or amd64). Enrolls the computer, then dials out to the gateway and relays each call to the engine. | `cmd/ct-agent/main.go:37-43`, `internal/agent/agent.go:1015-1059`, `deploy/install.sh:56-73` |
-| Ollama or LM Studio | The producer's engine, software outside this repository, reached at `http://127.0.0.1:11434` or `http://127.0.0.1:1234`. | `internal/engine/engine.go:19-21` |
+| Ollama, LM Studio, vLLM or llama.cpp's llama-server | The producer's engine, software outside this repository, reached at `http://127.0.0.1:11434`, `http://127.0.0.1:1234`, `http://127.0.0.1:8000` or `http://127.0.0.1:8080`, the first that answers. | `internal/engine/engine.go:21-24` |
 | Caddy | Holds the TLS certificates and binds ports 80 and 443, which the security group opens to the internet. It answers `www.communitytokens.org` itself with a permanent redirect to `https://communitytokens.org` and passes the apex and every box host to the gateway on `127.0.0.1:8080`. Before it gets a certificate for a box host, it asks the gateway's internal listener at `127.0.0.1:8081/internal/tls-ask`, which answers 200 only for the apex, www and enrolled box names. | `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/aws/create-infra.sh:39-40`, `internal/gateway/api.go:224-247` |
 | `ct-gateway serve` | One Go process with two listeners. `127.0.0.1:8080` serves the landing page, dashboard and messenger, the enrollment and key APIs, every box address, the agent connections and the ledger; `127.0.0.1:8081` answers only Caddy's certificate check. | `cmd/ct-gateway/main.go:81-82`, `:101-120`, `:137-154`, `internal/gateway/api.go:86-136`, `deploy/ct-gateway.service:15` |
 | SQLite database | One database, `/var/lib/ct/ct.db`, in WAL mode, so SQLite keeps `ct.db-wal` and `ct.db-shm` beside it. It holds invites, enrollments, boxes, keys, connections, the ledger (`usage`), settings and the activity journal (`events`). | `cmd/ct-gateway/main.go:24`, `internal/store/store.go:19-52`, `:79`, `:1026-1037` |
@@ -203,7 +203,7 @@ The set rests on these files. A path ending in `/` means every file in that fold
 - `cmd/ct-gateway/main.go:24`, `:81-82`, `:101-120`, `:137-154`
 - `internal/agent/agent.go:47`, `:56-62`, `:73-81`, `:153-155`, `:177`, `:188-196`, `:272-316`, `:573-578`, `:592-594`, `:612-650`, `:689`, `:737`, `:905-951`, `:1015-1059`, `:1087-1107`, `:1123`, `:1134-1150`, `:1181-1191`, `:1309-1363`
 - `internal/agent/ollama_native.go:487-507`
-- `internal/engine/engine.go:19-21`
+- `internal/engine/engine.go:21-24`
 - `internal/proto/frame.go:14-65`, `:105-114`
 - `internal/gateway/api.go:32`, `:35`, `:86-136`, `:224-247`, `:286-287`, `:364-404`, `:406-457`, `:725-765`
 - `internal/gateway/hub.go:45`, `:50-106`, `:158-163`, `:302-380`, `:434-466`, `:468-582`, `:648-665`

@@ -100,7 +100,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | ct-agent dials `wss://communitytokens.org/agent/connect` | default server `https://communitytokens.org`; header `Authorization: Bearer` with the box token | `internal/agent/agent.go:46-47`, `:1014-1026` |
 | Gateway accepts the agent | route `/agent/connect` to `Hub.ServeAgent`, which looks the box up by the token's hash | `internal/gateway/api.go:105`; `internal/gateway/hub.go:299-312` |
 | Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per chat completion | `internal/gateway/proxy.go:43-46` |
-| ct-agent to Ollama on loopback | Ollama at `http://127.0.0.1:11434`; the engine client dials loopback addresses only | `internal/engine/engine.go:19-27`; `internal/agent/agent.go:272-286` |
+| ct-agent to Ollama on loopback | Ollama at `http://127.0.0.1:11434`; the engine client dials loopback addresses only | `internal/engine/engine.go:21-39`; `internal/agent/agent.go:272-286` |
 | `~/.communitytokens/config.json`, mode 0600 | what enroll saves and run reads, the box token included | `internal/agent/agent.go:73-78`, `:109` |
 | Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:107-113`; `deploy/aws/infra.env:7` |
 | Operator to GitHub | two paginated `gh api` GETs, the release gate | `deploy/deploy.sh:215`, `:236` |
@@ -112,7 +112,7 @@ ct-agent opens the connection, and each consumer chat call reaches the laptop ba
 | Step | What happens | Source |
 |---|---|---|
 | 1 | The installer puts ct-agent in `~/.communitytokens/bin` after checking it against `SHA256SUMS` from the site; it needs no administrator rights | `deploy/install.sh:2-10`, `:75-114` |
-| 2 | ct-agent finds the engine: Ollama at `127.0.0.1:11434`, then LM Studio at `127.0.0.1:1234` | `internal/engine/engine.go:19-28` |
+| 2 | ct-agent finds the engine: Ollama at `127.0.0.1:11434`, then LM Studio at `:1234`, vLLM at `:8000` and llama-server at `:8080` | `internal/engine/engine.go:21-39` |
 | 3 | ct-agent accepts an engine address only as `http://` to a loopback IP address, any of `127.0.0.0/8` or `::1`; host names are refused, `localhost` included | `internal/agent/agent.go:258-270` |
 | 4 | ct-agent dials `wss://communitytokens.org/agent/connect` on TCP 443, with a 15 second dial timeout, sending the box token as `Authorization: Bearer` | `internal/agent/agent.go:59`, `:1014-1026` |
 | 5 | DNS answers with the Elastic IP; the security group admits TCP 443; Caddy ends TLS with the apex certificate and passes the connection to `127.0.0.1:8080` | `deploy/aws/create-infra.sh:40`, `:74`; `deploy/Caddyfile:38-42` |
@@ -262,7 +262,7 @@ The TLS approval route, `GET /internal/tls-ask`, is served on the internal liste
 | Platforms | macOS or Linux, arm64 or amd64; under Rosetta the installer picks arm64 | `deploy/install.sh:56-73` |
 | Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with `SHA256SUMS` beside it | `deploy/install.sh:77`, `:109-111` |
 | Configuration | `~/.communitytokens/config.json`, mode 0600, holds the box token | `internal/agent/agent.go:73-78`, `:83-89`, `:109` |
-| Engine | Ollama on `127.0.0.1:11434`, else LM Studio on `127.0.0.1:1234` | `internal/engine/engine.go:19-28` |
+| Engine | Ollama on `127.0.0.1:11434`, else LM Studio on `:1234`, vLLM on `:8000` or llama-server on `:8080` (the first that answers) | `internal/engine/engine.go:21-39` |
 | Outbound connection | one WebSocket to `wss://communitytokens.org/agent/connect` | `internal/agent/agent.go:1014-1026` |
 | Serve again later | `~/.communitytokens/bin/ct-agent run` | `deploy/install.sh:119-120`; `cmd/ct-agent/main.go:25-27` |
 

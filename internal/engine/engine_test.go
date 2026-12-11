@@ -53,7 +53,7 @@ func ollamaServer(t *testing.T) *httptest.Server {
 func TestDetectOllama(t *testing.T) {
 	srv := ollamaServer(t)
 	defer srv.Close()
-	info, models, err := detect(context.Background(), srv.URL, "http://127.0.0.1:1")
+	info, models, err := detect(context.Background(), srv.URL, closedURL(t), closedURL(t), closedURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestDetectLMStudio(t *testing.T) {
 		_, _ = w.Write(fixture(t, "lmstudio-v1-models.json"))
 	}))
 	defer srv.Close()
-	info, models, err := detect(context.Background(), "http://127.0.0.1:1", srv.URL)
+	info, models, err := detect(context.Background(), closedURL(t), srv.URL, closedURL(t), closedURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,13 +305,13 @@ func closedURL(t *testing.T) string {
 }
 
 func TestDetectNone(t *testing.T) {
-	a, b := closedURL(t), closedURL(t)
+	urls := []string{closedURL(t), closedURL(t), closedURL(t), closedURL(t)}
 	start := time.Now()
-	_, _, err := detect(context.Background(), a, b)
+	_, _, err := detect(context.Background(), urls[0], urls[1], urls[2], urls[3])
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, u := range []string{a, b} {
+	for _, u := range urls {
 		if !strings.Contains(err.Error(), strings.TrimPrefix(u, "http://")) {
 			t.Fatalf("error %q does not name %s", err, u)
 		}
@@ -322,14 +322,20 @@ func TestDetectNone(t *testing.T) {
 }
 
 func TestDetectDefaultPortsNamed(t *testing.T) {
-	// Detect's default error names both well-known ports.
+	// Detect's default error names the four well-known addresses.
 	_, _, err := Detect(context.Background())
-	if err != nil && (!strings.Contains(err.Error(), "11434") || !strings.Contains(err.Error(), "1234")) {
-		t.Fatalf("error %q", err)
+	if err == nil {
+		return // an engine runs on this computer
+	}
+	for _, port := range []string{"11434", "1234", "8000", "8080"} {
+		if !strings.Contains(err.Error(), "127.0.0.1:"+port) {
+			t.Fatalf("error %q lacks port %s", err, port)
+		}
 	}
 }
 
-// TestDetectAt: the engine at one configured address, Ollama or LM Studio.
+// TestDetectAt: the engine at one configured address. A server that is not Ollama, vLLM or
+// llama-server and sits off LM Studio's port is named by its shape, not its port.
 func TestDetectAt(t *testing.T) {
 	srv := ollamaServer(t)
 	defer srv.Close()
@@ -346,11 +352,172 @@ func TestDetectAt(t *testing.T) {
 	}))
 	defer lm.Close()
 	info, _, err = DetectAt(context.Background(), lm.URL)
-	if err != nil || info.Name != "LM Studio" || info.BaseURL != lm.URL {
+	if err != nil || info.Name != "OpenAI-compatible server" || info.BaseURL != lm.URL {
 		t.Fatalf("%+v %v", info, err)
 	}
 	u := closedURL(t)
 	if _, _, err := DetectAt(context.Background(), u); err == nil || !strings.Contains(err.Error(), u) {
 		t.Fatalf("error %v does not name %s", err, u)
+	}
+}
+
+// The documented replies the stubs below return.
+//
+//	vLLM: GET /version is {"version": ...}; each /v1/models entry is a ModelCard with
+//	  "owned_by": "vllm" and "max_model_len" (vllm/entrypoints/openai/ protocol.py, ModelCard; the
+//	  route is in vllm/entrypoints/serve/instrumentator/basic.py).
+//	llama-server: GET /props has default_generation_settings.n_ctx and model_path; each /v1/models
+//	  entry has "owned_by": "llamacpp" (tools/server/README.md in ggml-org/llama.cpp, sections
+//	  "GET /props" and "GET /v1/models").
+const (
+	vllmModels = `{"object":"list","data":[{"id":"Qwen/Qwen2.5-7B-Instruct","object":"model","created":1782096515,
+"owned_by":"vllm","root":"Qwen/Qwen2.5-7B-Instruct","parent":null,"max_model_len":32768,"permission":[]}]}`
+	llamaModels = `{"object":"list","data":[{"id":"../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf","object":"model",
+"created":1735142223,"owned_by":"llamacpp","meta":{"n_ctx_train":131072,"n_params":8030261312}}]}`
+	llamaProps = `{"default_generation_settings":{"id":0,"n_ctx":8192,"params":{"n_predict":-1}},"total_slots":1,
+"model_path":"../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf","build_info":"b4000-abc"}`
+)
+
+// openAIStub answers the paths in routes with their bodies and 404s the rest.
+func openAIStub(routes map[string]string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body, ok := routes[r.URL.Path]; ok {
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+}
+
+func TestDetectVLLM(t *testing.T) {
+	srv := openAIStub(map[string]string{"/v1/models": vllmModels, "/version": `{"version":"0.10.2"}`})
+	defer srv.Close()
+	info, models, err := detect(context.Background(), closedURL(t), closedURL(t), srv.URL, closedURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != "vLLM" || info.Version != "0.10.2" || info.BaseURL != srv.URL {
+		t.Fatalf("info %+v", info)
+	}
+	if len(models) != 1 || models[0].Name != "Qwen/Qwen2.5-7B-Instruct" || models[0].ContextLength != 32768 || models[0].ContextLabel != ContextServed {
+		t.Fatalf("models %+v", models)
+	}
+}
+
+func TestDetectLlamaServer(t *testing.T) {
+	srv := openAIStub(map[string]string{"/v1/models": llamaModels, "/props": llamaProps})
+	defer srv.Close()
+	info, models, err := detect(context.Background(), closedURL(t), closedURL(t), closedURL(t), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != "llama.cpp llama-server" || info.BaseURL != srv.URL {
+		t.Fatalf("info %+v", info)
+	}
+	if len(models) != 1 || models[0].ContextLength != 8192 || models[0].ContextLabel != ContextServed {
+		t.Fatalf("models %+v", models)
+	}
+}
+
+// The name comes from the reply, not the port: vLLM answering on LM Studio's, llama-server on
+// vLLM's.
+func TestEngineNamedByReplyNotPort(t *testing.T) {
+	v := openAIStub(map[string]string{"/v1/models": vllmModels, "/version": `{"version":"0.10.2"}`})
+	defer v.Close()
+	l := openAIStub(map[string]string{"/v1/models": llamaModels, "/props": llamaProps})
+	defer l.Close()
+	info, _, err := detect(context.Background(), closedURL(t), v.URL, closedURL(t), closedURL(t))
+	if err != nil || info.Name != "vLLM" {
+		t.Fatalf("%+v %v", info, err)
+	}
+	info, _, err = detect(context.Background(), closedURL(t), closedURL(t), l.URL, closedURL(t))
+	if err != nil || info.Name != "llama.cpp llama-server" {
+		t.Fatalf("%+v %v", info, err)
+	}
+}
+
+// No context from the server leaves the field empty.
+func TestNoContextReported(t *testing.T) {
+	v := openAIStub(map[string]string{"/v1/models": `{"object":"list","data":[{"id":"m","owned_by":"vllm"}]}`, "/version": `{"version":"0.10.2"}`})
+	defer v.Close()
+	_, models, err := detect(context.Background(), closedURL(t), closedURL(t), v.URL, closedURL(t))
+	if err != nil || len(models) != 1 || models[0].ContextLength != 0 || models[0].ContextLabel != "" {
+		t.Fatalf("%+v %v", models, err)
+	}
+	l := openAIStub(map[string]string{"/v1/models": llamaModels}) // no /props
+	defer l.Close()
+	_, models, err = detect(context.Background(), closedURL(t), closedURL(t), closedURL(t), l.URL)
+	if err != nil || len(models) != 1 || models[0].ContextLength != 0 || models[0].ContextLabel != "" {
+		t.Fatalf("%+v %v", models, err)
+	}
+}
+
+func TestGenericOpenAIServer(t *testing.T) {
+	srv := openAIStub(map[string]string{"/v1/models": `{"object":"list","data":[{"id":"some-model","object":"model","owned_by":"someone"}]}`})
+	defer srv.Close()
+	info, models, err := detect(context.Background(), closedURL(t), closedURL(t), srv.URL, closedURL(t))
+	if err != nil || info.Name != "OpenAI-compatible server" || len(models) != 1 || models[0].ContextLength != 0 {
+		t.Fatalf("%+v %+v %v", info, models, err)
+	}
+	// LM Studio's own port keeps its name.
+	info, _, err = detect(context.Background(), closedURL(t), srv.URL, closedURL(t), closedURL(t))
+	if err != nil || info.Name != "LM Studio" {
+		t.Fatalf("%+v %v", info, err)
+	}
+}
+
+// Ollama first, then LM Studio, vLLM and llama-server: the first to answer wins.
+func TestDetectOrder(t *testing.T) {
+	ol := ollamaServer(t)
+	defer ol.Close()
+	lm := openAIStub(map[string]string{"/v1/models": `{"data":[{"id":"a"}]}`})
+	defer lm.Close()
+	v := openAIStub(map[string]string{"/v1/models": vllmModels, "/version": `{"version":"0.10.2"}`})
+	defer v.Close()
+	l := openAIStub(map[string]string{"/v1/models": llamaModels, "/props": llamaProps})
+	defer l.Close()
+	for _, tc := range []struct {
+		name string
+		urls [4]string
+		want string
+	}{
+		{"all four answer", [4]string{ol.URL, lm.URL, v.URL, l.URL}, "Ollama"},
+		{"no Ollama", [4]string{closedURL(t), lm.URL, v.URL, l.URL}, "LM Studio"},
+		{"vLLM and llama-server", [4]string{closedURL(t), closedURL(t), v.URL, l.URL}, "vLLM"},
+		{"llama-server alone", [4]string{closedURL(t), closedURL(t), closedURL(t), l.URL}, "llama.cpp llama-server"},
+	} {
+		info, _, err := detect(context.Background(), tc.urls[0], tc.urls[1], tc.urls[2], tc.urls[3])
+		if err != nil || info.Name != tc.want {
+			t.Errorf("%s: %+v %v", tc.name, info, err)
+		}
+	}
+}
+
+// Another server on 8000 or 8080 that answers something else is not an engine.
+func TestUnrelatedServerNotDetected(t *testing.T) {
+	for name, routes := range map[string]map[string]string{
+		"web page":        {"/": "<html>hi</html>", "/v1/models": "<html>hi</html>"},
+		"JSON, no models": {"/v1/models": `{"error":"unauthorized"}`, "/version": `{"version":"1.2"}`},
+		"other API":       {"/api/models": `{"data":[]}`},
+	} {
+		srv := openAIStub(routes)
+		_, _, err := detect(context.Background(), closedURL(t), closedURL(t), srv.URL, srv.URL)
+		srv.Close()
+		if err == nil {
+			t.Errorf("%s was detected", name)
+		}
+	}
+}
+
+// The error names all four addresses.
+func TestDetectNoneNamesFour(t *testing.T) {
+	_, _, err := detect(context.Background(), "http://127.0.0.1:11434", "http://127.0.0.1:1234", "http://127.0.0.1:8000", "http://127.0.0.1:8080")
+	if err == nil {
+		t.Skip("an engine runs on this computer")
+	}
+	for _, want := range []string{"Ollama at 127.0.0.1:11434", "LM Studio at 127.0.0.1:1234", "vLLM at 127.0.0.1:8000", "llama-server at 127.0.0.1:8080"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
 	}
 }

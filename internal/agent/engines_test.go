@@ -1,0 +1,142 @@
+package agent
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/past5/communitytokens.org/internal/engine"
+)
+
+// openAIEngine is a vLLM or llama-server box built from the documented replies (see
+// internal/engine's tests): /v1/models, /version or /props, and the OpenAI chat. It answers none of
+// Ollama's paths, and records every request.
+type openAIEngine struct {
+	srv  *httptest.Server
+	mu   sync.Mutex
+	hits []string
+}
+
+func newOpenAIEngine(t *testing.T, kind string) *openAIEngine {
+	e := &openAIEngine{}
+	m := http.NewServeMux()
+	switch kind {
+	case "vllm":
+		m.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{"version":"0.10.2"}`) })
+		m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen2.5-7b","object":"model","created":1782096515,"owned_by":"vllm","root":"qwen2.5-7b","parent":null,"max_model_len":32768,"permission":[]}]}`)
+		})
+	case "llama":
+		m.HandleFunc("GET /props", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"default_generation_settings":{"id":0,"n_ctx":8192},"total_slots":1,"model_path":"../models/llama-3.1-8b.gguf"}`)
+		})
+		m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"llama-3.1-8b","object":"model","created":1735142223,"owned_by":"llamacpp","meta":{"n_ctx_train":131072}}]}`)
+		})
+	}
+	m.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"c1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hello from the stub"},"finish_reason":"stop"}]}`)
+	})
+	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		e.hits = append(e.hits, r.Method+" "+r.URL.Path)
+		e.mu.Unlock()
+		m.ServeHTTP(w, r)
+	}))
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+func (e *openAIEngine) seen(hit string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, h := range e.hits {
+		if h == hit {
+			return true
+		}
+	}
+	return false
+}
+
+// TestOpenAIEnginesRelayThroughV1: a vLLM or llama-server box answers a chat through the /v1
+// passthrough, never through an Ollama path, and its card carries the engine's name and the context
+// the server reports, labelled "served".
+func TestOpenAIEnginesRelayThroughV1(t *testing.T) {
+	for _, tc := range []struct {
+		kind, name, version, model string
+		ctx                        int
+		line                       string
+	}{
+		{"vllm", engine.NameVLLM, "0.10.2", "qwen2.5-7b", 32768, "Engine: vLLM 0.10.2 at "},
+		{"llama", engine.NameLlama, "", "llama-3.1-8b", 8192, "Engine: llama.cpp llama-server at "},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			eng, gw := newOpenAIEngine(t, tc.kind), newFakeGateway(t)
+
+			// Enroll's own screen.
+			tgw := newTestGateway(t)
+			env, out := newTestEnv(t, eng.srv.URL)
+			s := tgw.start(t, "sevslaptop")
+			errc := enrollAsync(env, s.Code, tgw.srv.URL, tc.model)
+			tgw.confirmFromOutput(t, out, s)
+			if err := wait(t, errc); err != nil {
+				t.Fatalf("enroll: %v\n%s", err, out)
+			}
+			for _, want := range []string{tc.line + eng.srv.URL + "\n", "Sharing " + tc.model + ": context " + strconv.Itoa(tc.ctx) + " (served).\n"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("enroll output lacks %q:\n%s", want, out)
+				}
+			}
+
+			// Run: the hello's card, then a chat.
+			runEnv, runOut := newTestEnv(t, "")
+			saveTestConfig(t, runEnv, gw.srv.URL, eng.srv.URL, tc.model)
+			startRun(t, runEnv)
+			c := gw.next(t)
+			card := c.hello.Card
+			if card.Engine.Name != tc.name || card.Engine.Version != tc.version || len(card.Models) != 1 ||
+				card.Models[0].ContextLength != tc.ctx || card.Models[0].ContextLabel != "served" {
+				t.Fatalf("card %+v", card)
+			}
+			a := c.do(1, "POST", "/v1/chat/completions", chatJSON(tc.model, "hi", false))
+			if a.head.Status != 200 || !strings.Contains(a.body(), "hello from the stub") {
+				t.Fatalf("answer %d %s", a.head.Status, a.body())
+			}
+			if !eng.seen("POST /v1/chat/completions") || eng.seen("POST /api/chat") || eng.seen("POST /api/show") {
+				t.Errorf("hits %v", eng.hits)
+			}
+			if want := "keep-alive cannot be set on " + tc.name; !strings.Contains(runOut.String(), want) {
+				t.Errorf("run output lacks %q:\n%s", want, runOut)
+			}
+		})
+	}
+}
+
+// TestNoEngineErrorListsEngines: with no engine found, the enroll error names the four engines
+// the agent looks for, on this computer, and each address it tried.
+func TestNoEngineErrorListsEngines(t *testing.T) {
+	if _, _, err := engine.Detect(t.Context()); err == nil {
+		t.Skip("an engine runs on this computer; the sandboxed check.sh run covers this")
+	}
+	env, _ := newTestEnv(t, "")
+	err := Enroll(context.Background(), env, "somecode", "http://127.0.0.1:1", "")
+	if err == nil {
+		t.Skip("an engine runs on this computer")
+	}
+	want := "start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again"
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %q lacks %q", err, want)
+	}
+	for _, addr := range []string{"127.0.0.1:11434", "127.0.0.1:1234", "127.0.0.1:8000", "127.0.0.1:8080"} {
+		if !strings.Contains(err.Error(), addr) {
+			t.Errorf("error %q does not name %s", err, addr)
+		}
+	}
+}

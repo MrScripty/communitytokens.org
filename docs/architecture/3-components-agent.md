@@ -1,6 +1,6 @@
 # ct-agent components
 
-ct-agent is the small program a producer runs on their own computer, beside the engine that runs the language model (Ollama or LM Studio). It opens one connection out to the Community Tokens gateway and keeps it open; consumers' chat requests arrive back down that connection. The agent's allowlist passes the engine two kinds of request only, "list the shared models" and "answer this chat", and the gateway sends it chats alone, because the gateway answers a consumer's model list itself from the box's card. This page names the parts inside the agent, the commands a producer types, and the settings file it keeps.
+ct-agent is the small program a producer runs on their own computer, beside the engine that runs the language model (Ollama, LM Studio, vLLM or llama.cpp's llama-server). It opens one connection out to the Community Tokens gateway and keeps it open; consumers' chat requests arrive back down that connection. The agent's allowlist passes the engine two kinds of request only, "list the shared models" and "answer this chat", and the gateway sends it chats alone, because the gateway answers a consumer's model list itself from the box's card. This page names the parts inside the agent, the commands a producer types, and the settings file it keeps.
 
 Community Tokens, an initiative under the Economy of Wisdom Foundation, runs the gateway at communitytokens.org. This page is C4 level 3 for the agent. The level above it is [2-containers.md](2-containers.md), the gateway's own parts are in [3-components-gateway.md](3-components-gateway.md), and the order of messages is in [5-dynamic-enrollment.md](5-dynamic-enrollment.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md). The index is [README.md](README.md).
 
@@ -31,7 +31,7 @@ flowchart LR
       end
       subgraph setup["Setup parts"]
         checks["Address checks<br/>checkServer,<br/>checkEngineURL"]
-        edetect["Engine detection<br/>Ollama, then LM Studio"]
+        edetect["Engine detection<br/>Ollama, LM Studio, vLLM, llama-server"]
         hwdetect["Hardware detection<br/>chip, memory, GPU,<br/>OS, hostname"]
         store["Config store<br/>load, atomic save,<br/>mode 0600"]
         lock["Run lock<br/>one run per config file"]
@@ -46,7 +46,7 @@ flowchart LR
         eclient["Engine client<br/>loopback IPs only,<br/>no proxy, no redirects"]
       end
     end
-    engine["Engine<br/>Ollama at 127.0.0.1:11434<br/>or LM Studio at 127.0.0.1:1234"]
+    engine["Engine<br/>Ollama at 127.0.0.1:11434, LM Studio at :1234,<br/>vLLM at :8000 or llama-server at :8080"]
     osinfo["Operating system probes<br/>sysctl, system_profiler,<br/>sw_vers, scutil, /proc,<br/>/etc/os-release, nvidia-smi"]
     cfg[("config.json<br/>holds the box token,<br/>a secret")]
     lockfile[("config.json.lock<br/>holder's process id<br/>and box")]
@@ -122,14 +122,14 @@ flowchart LR
 | WebSocket client | `websocket.Dial` from `github.com/coder/websocket` v1.8.14 with the two headers; read limit 4 MiB | `go.mod:10`; `internal/agent/agent.go:1023-1041` |
 | Frame codec | `proto.Codec`: `Send` writes one JSON text message under a mutex, so frames from many goroutines stay whole; `Recv` decodes one, and a malformed message ends the connection | `internal/proto/frame.go:97-131`; `internal/agent/agent.go:1120-1121` |
 | Request allowlist | Matches the frame's method and path exactly; for chat, checks the body is a JSON object, names the model once as `model`, and names a shared model | `internal/agent/agent.go:1181-1191`, `:1285-1317`; `internal/proto/frame.go:67-95` |
-| Ollama passthrough | Model list cut to the shared models; chat body forwarded byte for byte to the engine's `/v1/chat/completions`, answer streamed back in reads of up to 32 KiB; serves LM Studio the same way, and a native model's chat whose body holds a field the native chat would drop | `internal/agent/agent.go:1208-1271`, `:1308-1317`, `:1318-1365` |
+| Ollama passthrough | Model list cut to the shared models; chat body forwarded byte for byte to the engine's `/v1/chat/completions`, answer streamed back in reads of up to 32 KiB; serves LM Studio, vLLM and llama-server the same way, and a native model's chat whose body holds a field the native chat would drop | `internal/agent/agent.go:1208-1271`, `:1308-1317`, `:1318-1365` |
 | Native chat translation | For an Ollama model whose card turns thinking off, when the body holds only fields the native chat carries (`carriedNatively`): rebuilds the body for Ollama's `/api/chat` with `think: false`, then turns Ollama's answer back into OpenAI chat completion JSON or server-sent events | `internal/agent/ollama_native.go:132-217`, `:399-414`, `:447-469`, `:487-649` |
 | Engine client | `engineClient`: its dialer refuses any address that is not a loopback IP; `Proxy: nil`; no redirects; 5 s dial timeout | `internal/agent/agent.go:272-286` |
-| Engine detection | `engine.Detect` tries Ollama at `127.0.0.1:11434`, then LM Studio at `127.0.0.1:1234`; `engine.DetectAt` tries one saved address as each; every call has its own 2 s timeout | `internal/engine/engine.go:19-81`, `:85-146`, `:267-284` |
+| Engine detection | `engine.Detect` tries Ollama at `127.0.0.1:11434`, then LM Studio at `:1234`, vLLM at `:8000` and llama-server at `:8080`; `engine.DetectAt` tries one saved address as Ollama, then as an OpenAI-shaped server, which vLLM's and llama-server's replies name (LM Studio on port 1234, an OpenAI-compatible server elsewhere); every call has its own 2 s timeout | `internal/engine/engine.go:21-107`, `:111-172`, `:293-357` |
 | Hardware detection | `hw.Detect` reads chip, memory, GPU, OS and architecture on macOS or Linux, and refuses other systems; `hw.Hostname` reads the computer's name | `internal/hw/hw_darwin.go:19-38`; `internal/hw/hw_linux.go:16-41`; `internal/hw/hw_other.go:12-15`; `internal/hw/hw.go:86-99` |
 | Config store | Finds the default path, reads the file, writes it through a temporary file renamed into place | `internal/agent/agent.go:73-140` |
 | Run lock | Takes an exclusive, non-blocking `flock` on `<config>.lock` on macOS and Linux, and writes the holder's process id and box into it | `internal/agent/lock_unix.go:14-35`; `internal/agent/lock_other.go:1-6` |
-| Engine | Ollama or LM Studio, at the addresses detection probes | `internal/engine/engine.go:20-21` |
+| Engine | Ollama, LM Studio, vLLM or llama.cpp's llama-server, at the addresses detection probes | `internal/engine/engine.go:21-24` |
 | Operating system probes | `sysctl`, `system_profiler`, `sw_vers` and `scutil` on macOS; `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` and `nvidia-smi` on Linux | `internal/hw/hw_darwin.go:21-36`; `internal/hw/hw_linux.go:18-39`; `internal/hw/hw.go:91` |
 | config.json | The settings file | `internal/agent/agent.go:83-90` |
 | config.json.lock | The run lock's file | `internal/agent/agent.go:750`; `internal/agent/lock_unix.go:19` |
@@ -168,7 +168,7 @@ flowchart LR
 | Native chat translation | Engine client | `POST /api/chat` | `internal/agent/ollama_native.go:501-507` |
 | Ollama passthrough, Native chat translation | Frame codec | `head`, `body`, `end` or `error` | `internal/agent/agent.go:1070-1074`, `:1238-1246`, `:1280`, `:1333-1362`; `internal/agent/ollama_native.go:522-639` |
 | Engine client | Engine | HTTP on a loopback address | `internal/agent/agent.go:274-286` |
-| Engine detection | Engine | `/api/version`, `/api/tags`, `/api/ps`, `/api/show`, or LM Studio's `/v1/models` | `internal/engine/engine.go:89`, `:105`, `:165`, `:210`, `:273` |
+| Engine detection | Engine | `/api/version`, `/api/tags`, `/api/ps`, `/api/show`, or `/v1/models` on the other three (and `/version` or `/props`) | `internal/engine/engine.go:115`, `:131`, `:191`, `:236`, `:312` |
 | Hardware detection | Operating system probes | runs or reads | `internal/hw/hw_darwin.go:21-31`; `internal/hw/hw_linux.go:18-32`; `internal/hw/hw.go:91` |
 | Config store | config.json | reads and writes | `internal/agent/agent.go:95`, `:111-139` |
 | Run lock | config.json.lock | `flock`, writes the process id | `internal/agent/lock_unix.go:19-33` |
@@ -241,7 +241,7 @@ The agent reads `id`, `m`, `p` and `b` of a `req` frame and ignores `h` (`intern
 
 ### Which models take the native path
 
-An Ollama model goes native when Ollama's `/api/show` lists the capability `thinking`, which puts `think_off: {"think":false}` on its card (`internal/agent/agent.go:338-367`; `internal/agent/ollama_native.go:406-414`). When `run` starts with at least one native model, the agent asks the engine once whether it serves native chat: `POST /api/chat` with the body `{}`, which names no model, within 5 s (`internal/agent/agent.go:846-849`; `internal/agent/ollama_native.go:451-469`). A 4xx answer whose JSON body carries an `error` text counts as "native chat served". When the engine gives no answer, a closed connection or silence for 5 s, the agent asks once more after 1 s (`internal/agent/agent.go:876-882`). Any other answer gets no second check. The one result applies to every native model at once: unless the check counts as served, every native model leaves the native map and uses the passthrough (`internal/agent/agent.go:850-863`, `:883-889`). `enroll` asks no such question: its card's context is the figure engine detection read, the Modelfile's `num_ctx` or `/api/ps` for a model already loaded, else the model's maximum, which is also what `run`'s first `hello` carries (`internal/agent/agent.go:563-572`, `:850-859`). LM Studio models always use the passthrough (`internal/agent/ollama_native.go:409`; `internal/agent/agent.go:340-342`). A comment records why the native path exists: in the Ollama version the team tested (0.40.21), `/v1/chat/completions` ignored `{"think":false}` while `/api/chat` honoured `"think": false` (`internal/agent/ollama_native.go:3-13`).
+An Ollama model goes native when Ollama's `/api/show` lists the capability `thinking`, which puts `think_off: {"think":false}` on its card (`internal/agent/agent.go:338-367`; `internal/agent/ollama_native.go:406-414`). When `run` starts with at least one native model, the agent asks the engine once whether it serves native chat: `POST /api/chat` with the body `{}`, which names no model, within 5 s (`internal/agent/agent.go:846-849`; `internal/agent/ollama_native.go:451-469`). A 4xx answer whose JSON body carries an `error` text counts as "native chat served". When the engine gives no answer, a closed connection or silence for 5 s, the agent asks once more after 1 s (`internal/agent/agent.go:876-882`). Any other answer gets no second check. The one result applies to every native model at once: unless the check counts as served, every native model leaves the native map and uses the passthrough (`internal/agent/agent.go:850-863`, `:883-889`). `enroll` asks no such question: its card's context is the figure engine detection read, the Modelfile's `num_ctx` or `/api/ps` for a model already loaded, else the model's maximum, which is also what `run`'s first `hello` carries (`internal/agent/agent.go:563-572`, `:850-859`). LM Studio, vLLM and llama-server models always use the passthrough (`internal/agent/ollama_native.go:409`; `internal/agent/agent.go:340-342`). A comment records why the native path exists: in the Ollama version the team tested (0.40.21), `/v1/chat/completions` ignored `{"think":false}` while `/api/chat` honoured `"think": false` (`internal/agent/ollama_native.go:3-13`).
 
 The translation writes every key of the native body itself: `model`, each message's `role` and text content, `stream`, `think: false`, `options` (`num_predict` from the smaller valid `max_tokens` or `max_completion_tokens`, else 1024; `num_ctx` only when the model's own Modelfile sets one, and none otherwise, which leaves the size to Ollama, since a larger figure would reload the model with a bigger cache than the computer may hold; `temperature`, `top_p`, `seed`, `stop` when present) and `keep_alive` from `--keep-alive` (`internal/agent/ollama_native.go:38-189`, `:494-496`). Other caller keys are dropped. A message part other than text, an image for example, is refused with 400 (`internal/agent/ollama_native.go:191-217`).
 
@@ -416,7 +416,7 @@ Caddy's log filter deletes `Authorization`, `X-Redeem-Secret`, `X-Enroll-Code` a
 | `maxSSELine` | 1 MiB | Longest line of a native stream; a longer line ends the answer with an `error` frame, `engine stopped mid-answer`. On the passthrough the token meter drops an unfinished line past this size; the passthrough forwards the stream whatever its line length | `internal/agent/agent.go:65`, `:1342-1351`, `:1401-1403`; `internal/agent/ollama_native.go:602`, `:641-646`, `:655-662` |
 | `ShowWait` | 5 s | `/api/show` and the native chat check | `internal/agent/agent.go:197-199` |
 | Engine dial timeout | 5 s | Engine client connect | `internal/agent/agent.go:275` |
-| `probeTimeout` | 2 s | Each engine detection call | `internal/engine/engine.go:22`, `:63` |
+| `probeTimeout` | 2 s | Each engine detection call | `internal/engine/engine.go:25`, `:89` |
 | `PollEvery` | 2 s | Token polls during enroll | `internal/agent/agent.go:188-190` |
 | `enrollWait` | 10 minutes | Token polling deadline | `internal/agent/agent.go:56`, `:616` |
 | `nativeMaxTokens` | 1024 | `num_predict` when the request has no usable maximum; the gateway sets one, at most its answer cap | `internal/agent/ollama_native.go:38` |

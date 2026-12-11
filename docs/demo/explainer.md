@@ -10,7 +10,7 @@ flowchart LR
   dashboard["Dashboard<br/>cards, ledger, live console"]
   subgraph producer["Producer's computer: opens no port"]
     agent["ct-agent<br/>holds the box token, relays to the engine"]
-    engine["Ollama or LM Studio<br/>serves the shared model"]
+    engine["Ollama, LM Studio, vLLM or llama-server<br/>serves the shared model"]
   end
   consumer -->|"HTTPS, OpenAI API"| gateway
   agent -->|"outbound WebSocket on HTTPS 443"| gateway
@@ -22,7 +22,7 @@ flowchart LR
 
 ## Producers
 
-With an invite code from the Foundation and a computer that runs Ollama or LM Studio, a producer chooses a box name on communitytokens.org, such as `sevslaptop`, and gets one command:
+With an invite code from the Foundation and a computer that runs Ollama, LM Studio, vLLM or llama.cpp's llama-server, a producer chooses a box name on communitytokens.org, such as `sevslaptop`, and gets one command:
 
 `curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE`
 
