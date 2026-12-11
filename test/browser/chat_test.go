@@ -1045,7 +1045,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		document.querySelector("#key-ask").hidden && document.querySelector("#model-pick").value === "`+chatModel+`"`) {
 		t.Error("the site's messenger does not offer the box and model, or lost the key")
 	}
-	if got := p.text("#box-pick option"); got != "Studio laptop ("+chatBox+") · Vancouver" {
+	if got := p.text("#box-pick option"); got != "⁨Studio laptop⁩ (⁨"+chatBox+"⁩) · ⁨Vancouver⁩" {
 		t.Errorf("box option %q", got)
 	}
 	p.checkDonate("on the site")

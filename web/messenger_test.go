@@ -212,6 +212,31 @@ func TestChatReadTimeout(t *testing.T) {
 	}
 }
 
+// TestChatBidiIsolation: a display name and a location are the producer's free text (the gateway
+// only trims them), so they can hold right-to-left letters or bidi controls. The messenger shows
+// each one, and the box name and model beside it, isolated: a <bdi> through setParts, or
+// first-strong isolate characters in an option's text (ruling (f)).
+func TestChatBidiIsolation(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{`function isolated(`, `"⁨" + `, ` + "⁩"`, `function setParts(`, `document.createElement("bdi")`,
+		`BOX_RE.test(c.name)`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, m := range regexp.MustCompile(`[^\n]*\.(display_name|location)\b[^\n]*`).FindAllString(js, -1) {
+		switch {
+		case strings.Contains(m, "location.") || strings.Contains(m, "location:") || strings.Contains(m, "// bidi:"):
+		case regexp.MustCompile(`^\s*(setBox\(\{ name: b\.name, )?display_name: (String\(card\.display_name \|\| ""\)|b\.display_name),`).MatchString(m),
+			regexp.MustCompile(`^\s*if \(c\.location\) \{$`).MatchString(m):
+			// the box's fields, copied as data, and a test of whether there is a location
+		case strings.Contains(m, "isolated(") || strings.Contains(m, "{ iso: "):
+		default:
+			t.Errorf("a display name or location is shown unisolated: %s", strings.TrimSpace(m))
+		}
+	}
+}
+
 // TestChatCopy: the window, the four contacts with their exact system messages and avatars, the
 // footer and operator line; none of the left-out marks; the house rules on every file.
 func TestChatCopy(t *testing.T) {
