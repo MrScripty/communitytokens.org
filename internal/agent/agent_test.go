@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -886,7 +887,7 @@ func TestReloadsTokenOn401(t *testing.T) {
 	waitOut(t, out, "the gateway refused the box token for sevslaptop; reading "+env.ConfigPath+" again in 2s")
 	waitOut(t, out, env.ConfigPath+" has a new box token; connecting with it")
 
-	// Refused again, and the file holds the same token: one read, then run ends.
+	// Refused again, and the file holds the same token: a read and two rereads, then run ends.
 	gw.revoked.Store("Bearer ctt_new", true)
 	c2.ws.CloseNow()
 	if err := ended(errc); err == nil || !strings.HasPrefix(err.Error(), gone) {
@@ -924,6 +925,112 @@ drain:
 		default:
 			break drain
 		}
+	}
+}
+
+// TestRereadsTokenOn401: when the gateway refuses the box token and the configuration still holds
+// it, run reads the configuration again after the enrollment poll interval plus 1 s, at most twice,
+// then exits as before. Enrolling again while run is open saves the new token at enroll's next
+// poll after Confirm, which a slow network can push past run's first read.
+func TestRereadsTokenOn401(t *testing.T) {
+	const gone = "the gateway no longer accepts this computer's box token for sevslaptop"
+	for _, tc := range []struct {
+		name   string
+		saveAt int  // the reread wait during which enroll saves the new token; 0 never
+		stop   bool // ctx ends during the first reread wait
+	}{
+		{"saved during the first wait", 1, false},
+		{"saved during the second wait", 2, false},
+		{"never saved", 0, false},
+		{"stopped while waiting", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			env, out := newTestEnv(t, "")
+			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+			reread := env.PollEvery + time.Second
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			var mu sync.Mutex
+			var sleeps []time.Duration
+			waits := 0
+			env.Sleep = func(ctx context.Context, d time.Duration) error {
+				mu.Lock()
+				defer mu.Unlock()
+				sleeps = append(sleeps, d)
+				if d == reread {
+					waits++
+					if waits == tc.saveAt {
+						cfg := loadTestConfig(t, env)
+						cfg.Token = "ctt_new" // what enroll saves after Confirm
+						if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+							t.Error(err)
+						}
+					}
+					if tc.stop {
+						cancel()
+					}
+				}
+				return ctx.Err()
+			}
+			errc := make(chan error, 1)
+			go func() { errc <- Run(ctx, env) }()
+			c1 := gw.next(t)
+			gw.revoked.Store("Bearer ctt_test", true)
+			c1.ws.CloseNow() // Confirm drops the old connection
+
+			wantSleeps := []time.Duration{time.Second, 2 * time.Second, reread, reread}
+			switch {
+			case tc.saveAt > 0:
+				c2 := gw.next(t)
+				if a := c2.do(1, "GET", "/v1/models", ""); a.head.Status != 200 {
+					t.Fatalf("after the new token: %+v", a.head)
+				}
+				waitOut(t, out, env.ConfigPath+" has a new box token; connecting with it")
+				wantSleeps = wantSleeps[:2+tc.saveAt]
+				cancel()
+				<-errc
+			case tc.stop:
+				select {
+				case err := <-errc:
+					if err != nil {
+						t.Fatalf("stopped run returned %v", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("run kept going")
+				}
+				waitOut(t, out, "stopped: sevslaptop is offline")
+				wantSleeps = wantSleeps[:3]
+			default:
+				select {
+				case err := <-errc:
+					if err == nil || !strings.HasPrefix(err.Error(), gone) {
+						t.Fatalf("run ended with %v", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("run kept going")
+				}
+				if n := gw.dials.Load(); n != 2 {
+					t.Fatalf("%d dials, want 2: rereads do not dial", n)
+				}
+			}
+			mu.Lock()
+			got := slices.Clone(sleeps)
+			mu.Unlock()
+			if tc.saveAt > 0 {
+				got = got[:min(len(got), len(wantSleeps))] // the waits until it reconnected
+			}
+			if !slices.Equal(got, wantSleeps) {
+				t.Fatalf("waits %v, want %v", got, wantSleeps)
+			}
+			line := env.ConfigPath + " still holds the refused box token; reading it again in " + reread.String()
+			if n, want := strings.Count(out.String(), line), len(wantSleeps)-2; n != want {
+				t.Fatalf("%d lines %q, want %d, in:\n%s", n, line, want, out)
+			}
+			if o := out.String(); strings.Contains(o, "ctt_new") || strings.Contains(o, "ctt_test") {
+				t.Fatal("a box token was printed")
+			}
+		})
 	}
 }
 

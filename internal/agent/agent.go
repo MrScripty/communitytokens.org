@@ -700,13 +700,17 @@ func (e *fatalError) Error() string { return e.msg }
 // errTokenRefused: the gateway answered 401 to the box token.
 var errTokenRefused = errors.New("box token refused")
 
+// errStopped: run was stopped while it waited to read the configuration again.
+var errStopped = errors.New("stopped")
+
 // Run serves the box until ctx ends. It takes the configuration's run lock, checks the engine,
 // connects to the gateway, says hello with the card, and relays requests. When the connection
 // drops it reconnects after 1, 2, 4 ... up to 30 s; a connection that lived 15 s starts the delays
-// again at 1 s. When the gateway refuses the box token, run reads the configuration once more and
-// carries on with a new token found there. It returns nil when ctx ends, and an error when another
-// run holds the configuration, the configuration or engine is unusable, or the gateway refuses the
-// box token and the configuration holds no new one.
+// again at 1 s. When the gateway refuses the box token, run reads the configuration after the
+// reconnect delay and, while it still holds the refused token, twice more, each after the
+// enrollment poll interval plus 1 s; it carries on with a new token found there. It returns nil
+// when ctx ends, and an error when another run holds the configuration, the configuration or
+// engine is unusable, or the gateway refuses the box token and the configuration holds no new one.
 func Run(ctx context.Context, env Env) error {
 	env, err := env.withDefaults()
 	if err != nil {
@@ -830,7 +834,10 @@ func (r *runner) loop(ctx context.Context) error {
 			return nil
 		}
 		if refused {
-			if err := r.reload(); err != nil {
+			if err := r.reload(ctx); errors.Is(err, errStopped) {
+				r.say("stopped: %s is offline", r.cfg.Box)
+				return nil
+			} else if err != nil {
 				return err
 			}
 			r.say("%s has a new box token; connecting with it", r.env.ConfigPath)
@@ -838,13 +845,26 @@ func (r *runner) loop(ctx context.Context) error {
 	}
 }
 
-// reload reads the configuration once after the gateway refused the box token. Enrolling the box
-// again while run is open saves a new token there within seconds of Confirm, and Confirm drops
-// this connection; the wait before reload covers those seconds. Run takes the new token when
-// nothing else in the configuration changed, and ends otherwise.
-func (r *runner) reload() error {
+// rereads is how many more times reload reads a configuration that still holds the refused token.
+const rereads = 2
+
+// reload reads the configuration after the gateway refused the box token. Enrolling the box again
+// while run is open saves a new token there at enroll's next poll after Confirm, and Confirm drops
+// this connection; the wait before reload covers that poll. When the file still holds the refused
+// token, the poll may be late, so reload reads it again after the poll interval plus 1 s, at most
+// rereads times. Run takes the new token when nothing else in the configuration changed, and ends
+// otherwise. It returns errStopped when ctx ends, or the wait fails, while it waits.
+func (r *runner) reload(ctx context.Context) error {
 	gone := "the gateway no longer accepts this computer's box token for " + r.cfg.Box
 	cfg, err := LoadConfig(r.env.ConfigPath)
+	for n := 0; err == nil && cfg.Token == r.cfg.Token && n < rereads; n++ {
+		wait := r.env.PollEvery + time.Second
+		r.say("%s still holds the refused box token; reading it again in %s", r.env.ConfigPath, wait)
+		if err := r.env.Sleep(ctx, wait); err != nil || ctx.Err() != nil {
+			return errStopped
+		}
+		cfg, err = LoadConfig(r.env.ConfigPath)
+	}
 	switch {
 	case err != nil:
 		return &fatalError{gone + ": " + err.Error()}
