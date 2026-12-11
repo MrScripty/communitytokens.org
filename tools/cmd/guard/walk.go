@@ -1,0 +1,748 @@
+package main
+
+import (
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// maxDepth bounds re-parsing: -c strings, eval, trap, alias, watch, rebase
+// -x, here-documents fed to a shell and command-valued variables (W1).
+const maxDepth = 6
+
+// r0 ends every denial (R0).
+const r0 = "If no allowed form fits the task, stop and ask Sev; do not try another spelling, wrapper or tool."
+
+// env is what the guard reads from outside the command: repository state,
+// the file system and the home directory. Tests replace all three.
+type env struct {
+	repo repoReader
+	stat func(string) (fs.FileInfo, error)
+	home string
+}
+
+type denial struct{ rule, reason string }
+
+// curEntry is a branch set or moved by an earlier command in the input.
+type curEntry struct {
+	name  string
+	known bool
+}
+
+// state follows the shell along the input (G8): the directory and, per
+// repository, the branch changes made so far.
+type state struct {
+	dir     string
+	dirOK   bool
+	cur     map[string]curEntry
+	curLost bool
+}
+
+func (s state) clone() state {
+	out := s
+	out.cur = make(map[string]curEntry, len(s.cur))
+	for k, v := range s.cur {
+		out.cur[k] = v
+	}
+	return out
+}
+
+// gateWrite is a write to a path by an earlier command (GATE_WRITERS).
+type gateWrite struct {
+	path       string
+	unresolved bool
+}
+
+type checker struct {
+	env     *env
+	st      state
+	depth   int
+	fnDepth int
+	writes  []gateWrite
+	err     *denial
+}
+
+// decide returns the denial for command, or nil when it may run.
+func decide(command, cwd string, e *env) *denial {
+	c := &checker{env: e, st: state{dir: filepath.Clean(cwd), dirOK: cwd != "", cur: map[string]curEntry{}}}
+	c.parse(command)
+	return c.err
+}
+
+// deny records the first denial: rule ID, what was refused, the allowed
+// form when there is one, then the R0 sentence.
+func (c *checker) deny(rule, what, allowed string) {
+	if c.err != nil {
+		return
+	}
+	var b strings.Builder
+	b.WriteString(rule)
+	b.WriteString(": ")
+	b.WriteString(strings.TrimSuffix(what, "."))
+	b.WriteString(".")
+	if allowed != "" {
+		b.WriteString(" Allowed form: ")
+		b.WriteString(strings.TrimSuffix(allowed, "."))
+		b.WriteString(".")
+	}
+	b.WriteString(" ")
+	b.WriteString(r0)
+	c.err = &denial{rule: rule, reason: b.String()}
+}
+
+func (c *checker) denyf(rule, allowed, format string, a ...any) {
+	c.deny(rule, fmt.Sprintf(format, a...), allowed)
+}
+
+// parse checks src as bash at one more level of nesting.
+func (c *checker) parse(src string) {
+	if c.err != nil {
+		return
+	}
+	if c.depth >= maxDepth {
+		c.deny("W1", "commands re-parsed through -c, eval, trap and the like nest more than 6 deep", "the inner command run directly")
+		return
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(src), "")
+	if err != nil {
+		c.denyf("W1", "", "the command could not be parsed as bash (%v)", err)
+		return
+	}
+	c.depth++
+	c.stmts(file.Stmts)
+	c.depth--
+}
+
+// --- state ---------------------------------------------------------------
+
+// conditional runs f where it may not run (right of ||, if, case, loops):
+// what f changes is unknown afterwards.
+func (c *checker) conditional(f func()) {
+	before := c.st.clone()
+	f()
+	after := c.st
+	c.st = before
+	if after.dir != before.dir || after.dirOK != before.dirOK {
+		c.st.dirOK = false
+	}
+	c.loseChangedBranches(before, after)
+}
+
+// subshell runs f in a child shell: the directory comes back, while branch
+// changes, which live in the repository, stay as unknowns.
+func (c *checker) subshell(f func()) {
+	before := c.st.clone()
+	f()
+	after := c.st
+	c.st = before
+	c.loseChangedBranches(before, after)
+}
+
+func (c *checker) loseChangedBranches(before, after state) {
+	if after.curLost {
+		c.st.curLost = true
+	}
+	for k, e := range after.cur {
+		if b, ok := before.cur[k]; !ok || b != e {
+			c.st.cur[k] = curEntry{}
+		}
+	}
+}
+
+// loop runs a loop body twice, the second time from what the first left.
+func (c *checker) loop(f func()) {
+	c.conditional(f)
+	c.conditional(f)
+}
+
+// later runs f as code that runs at some later point (function bodies, trap
+// actions, alias values): the branch is unknown there.
+func (c *checker) later(f func()) {
+	c.fnDepth++
+	c.conditional(f)
+	c.fnDepth--
+}
+
+// --- statements ------------------------------------------------------------
+
+func (c *checker) stmts(list []*syntax.Stmt) {
+	for _, s := range list {
+		if c.err != nil {
+			return
+		}
+		c.stmt(s)
+	}
+}
+
+func (c *checker) stmt(s *syntax.Stmt) {
+	if s == nil || c.err != nil {
+		return
+	}
+	if s.Background || s.Coprocess {
+		c.subshell(func() { c.stmtBody(s) })
+		return
+	}
+	c.stmtBody(s)
+}
+
+func (c *checker) stmtBody(s *syntax.Stmt) {
+	if call, ok := s.Cmd.(*syntax.CallExpr); ok {
+		c.callStmt(call, s.Redirs)
+		return
+	}
+	nodes := make([]syntax.Node, 0, len(s.Redirs))
+	for _, r := range s.Redirs {
+		nodes = append(nodes, r)
+	}
+	c.substitutions(nodes...)
+	c.redirectEffects(s.Redirs)
+	switch cmd := s.Cmd.(type) {
+	case nil:
+	case *syntax.Block:
+		c.stmts(cmd.Stmts)
+	case *syntax.Subshell:
+		c.subshell(func() { c.stmts(cmd.Stmts) })
+	case *syntax.BinaryCmd:
+		switch cmd.Op {
+		case syntax.AndStmt:
+			c.stmt(cmd.X)
+			c.stmt(cmd.Y)
+		case syntax.OrStmt:
+			c.conditional(func() { c.stmt(cmd.X) })
+			c.conditional(func() { c.stmt(cmd.Y) })
+		default: // pipelines: every part runs in a child shell
+			c.subshell(func() { c.stmt(cmd.X) })
+			c.subshell(func() { c.stmt(cmd.Y) })
+		}
+	case *syntax.IfClause:
+		c.conditional(func() { c.ifClause(cmd) })
+	case *syntax.WhileClause:
+		c.loop(func() {
+			c.stmts(cmd.Cond)
+			c.stmts(cmd.Do)
+		})
+	case *syntax.ForClause:
+		c.substitutions(cmd.Loop)
+		c.loop(func() { c.stmts(cmd.Do) })
+	case *syntax.CaseClause:
+		c.substitutions(cmd.Word)
+		for _, item := range cmd.Items {
+			for _, p := range item.Patterns {
+				c.substitutions(p)
+			}
+			c.conditional(func() { c.stmts(item.Stmts) })
+		}
+	case *syntax.FuncDecl:
+		c.later(func() { c.stmt(cmd.Body) })
+	case *syntax.ArithmCmd:
+		c.substitutions(cmd)
+	case *syntax.TestClause:
+		c.substitutions(cmd)
+	case *syntax.LetClause:
+		c.substitutions(cmd)
+	case *syntax.DeclClause:
+		c.declClause(cmd)
+	case *syntax.TimeClause:
+		c.stmt(cmd.Stmt)
+	case *syntax.CoprocClause:
+		c.subshell(func() { c.stmt(cmd.Stmt) })
+	default:
+		c.denyf("W1", "", "the guard does not read %T commands", cmd)
+	}
+}
+
+func (c *checker) ifClause(ic *syntax.IfClause) {
+	for ic != nil && c.err == nil {
+		c.stmts(ic.Cond)
+		c.stmts(ic.Then)
+		ic = ic.Else
+	}
+}
+
+// substitutions checks the commands inside $(...), `...` and <(...) in the
+// given nodes. Each runs in a child shell.
+func (c *checker) substitutions(nodes ...syntax.Node) {
+	for _, n := range nodes {
+		if n == nil || c.err != nil {
+			continue
+		}
+		syntax.Walk(n, func(m syntax.Node) bool {
+			if c.err != nil {
+				return false
+			}
+			switch m := m.(type) {
+			case *syntax.CmdSubst:
+				c.subshell(func() { c.stmts(m.Stmts) })
+				return false
+			case *syntax.ProcSubst:
+				c.subshell(func() { c.stmts(m.Stmts) })
+				return false
+			default:
+				return true
+			}
+		})
+	}
+}
+
+// callStmt checks a simple command. Its substitutions run first, so their
+// effects come first; their denials rank below the command's own, which
+// names the rule the agent's spelling hit.
+func (c *checker) callStmt(call *syntax.CallExpr, redirs []*syntax.Redirect) {
+	var nodes []syntax.Node
+	for _, r := range redirs {
+		nodes = append(nodes, r)
+	}
+	for _, a := range call.Assigns {
+		nodes = append(nodes, a)
+	}
+	for _, w := range call.Args {
+		nodes = append(nodes, w)
+	}
+	c.substitutions(nodes...)
+	inner := c.err
+	c.err = nil
+	c.redirectEffects(redirs)
+	for _, as := range call.Assigns {
+		c.assign(as)
+	}
+	if len(call.Args) > 0 {
+		c.exec(c.fieldsOf(call.Args), redirs)
+	}
+	if c.err == nil {
+		c.err = inner
+	}
+}
+
+// --- redirections ------------------------------------------------------------
+
+func isOutput(op syntax.RedirOperator) bool {
+	switch op {
+	case syntax.RdrOut, syntax.AppOut, syntax.RdrInOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll,
+		syntax.RdrAllClob, syntax.AppAllClob:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *checker) redirectEffects(redirs []*syntax.Redirect) {
+	for _, r := range redirs {
+		if c.err != nil {
+			return
+		}
+		if r.Word == nil {
+			continue
+		}
+		switch {
+		case isOutput(r.Op) || r.Op == syntax.DplOut:
+			fs := c.fieldsOf([]*syntax.Word{r.Word})
+			for _, f := range fs {
+				if r.Op == syntax.DplOut && !f.dyn && isFD(f.val) {
+					continue
+				}
+				c.recordWrite(f)
+				c.secretPath(f)
+			}
+		case r.Op == syntax.RdrIn:
+			for _, f := range c.fieldsOf([]*syntax.Word{r.Word}) {
+				c.secretPath(f)
+			}
+		default:
+		}
+	}
+}
+
+var fdRE = regexp.MustCompile(`^([0-9]+-?|-)$`)
+
+func isFD(s string) bool { return fdRE.MatchString(s) }
+
+// stdinRedirect returns the last redirection of standard input.
+func stdinRedirect(redirs []*syntax.Redirect) *syntax.Redirect {
+	var last *syntax.Redirect
+	for _, r := range redirs {
+		if r.N != nil && r.N.Value != "0" {
+			continue
+		}
+		switch r.Op {
+		case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrInOut, syntax.DplIn:
+			last = r
+		default:
+		}
+	}
+	return last
+}
+
+// --- assignments (E1, E2) ----------------------------------------------------
+
+func (c *checker) declClause(d *syntax.DeclClause) {
+	c.substitutions(d)
+	for _, as := range d.Args {
+		if c.err != nil {
+			return
+		}
+		if !as.Naked {
+			c.assign(as)
+			continue
+		}
+		if as.Name != nil || as.Value == nil {
+			continue
+		}
+		for _, f := range c.fieldsOf([]*syntax.Word{as.Value}) {
+			if f.dyn {
+				c.deny("E1", "a declare, export, local or readonly argument is not written out, so the variable it sets cannot be checked", "the assignment written out")
+				return
+			}
+			if name, val, ok := strings.Cut(f.val, "="); ok && validName(name) {
+				c.checkEnv(name, val, true)
+			}
+		}
+	}
+}
+
+func (c *checker) assign(as *syntax.Assign) {
+	if as.Name == nil || c.err != nil {
+		return
+	}
+	name := as.Name.Value
+	if as.Array != nil || as.Index != nil {
+		if guardedVar(name) {
+			c.denyf("E1", "", "%s is set as an array", name)
+		}
+		return
+	}
+	val, ok := c.literal(as.Value)
+	c.checkEnv(name, val, ok)
+}
+
+var nameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func validName(s string) bool { return nameRE.MatchString(s) }
+
+func guardedVar(name string) bool {
+	return strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "GH_") || name == "GITHUB_TOKEN" ||
+		name == "BASH_ENV" || name == "ENV" || cmdVars[name]
+}
+
+// checkEnv applies E1 and E2 to NAME=VALUE; static is false when the value
+// is not written out.
+func (c *checker) checkEnv(name, val string, static bool) {
+	if cmdVars[name] {
+		if !static {
+			c.denyf("E2", "", "%s is set to a command that is not written out", name)
+			return
+		}
+		c.checkCommandText(val + " .git/COMMIT_EDITMSG")
+		if c.err != nil {
+			return
+		}
+	}
+	switch {
+	case strings.HasPrefix(name, "GIT_"):
+		switch {
+		case name == "GIT_CONFIG_GLOBAL":
+			if !static || val != "/dev/null" {
+				c.deny("E1", "GIT_CONFIG_GLOBAL may only be /dev/null", "GIT_CONFIG_GLOBAL=/dev/null")
+			}
+		case gitEnv[name] || strings.HasPrefix(name, "GIT_TRACE2"):
+		default:
+			c.denyf("E1", "", "%s is not on the guard's list of git variables; it can redirect git's config, hooks or repository", name)
+		}
+	case strings.HasPrefix(name, "GH_") || name == "GITHUB_TOKEN":
+		if !ghEnv[name] {
+			c.denyf("E1", "", "%s is not on the guard's list of gh variables", name)
+		}
+	case name == "BASH_ENV" || name == "ENV":
+		if !static {
+			c.denyf("E1", "", "%s names a startup file that is not written out", name)
+			return
+		}
+		if bad := c.scriptPathProblem(val); bad != "" {
+			c.denyf("E1", "", "%s %s", name, bad)
+		}
+	default:
+	}
+}
+
+// checkCommandText checks text that something else will run as a command
+// line, in a child shell.
+func (c *checker) checkCommandText(text string) {
+	c.subshell(func() { c.parse(text) })
+}
+
+// --- commands -------------------------------------------------------------
+
+// exec classifies one command's fields.
+func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
+	if len(args) == 0 || c.err != nil {
+		return
+	}
+	c.gateWords(args)
+	if c.err != nil {
+		return
+	}
+	base, ok := c.commandName(args[0])
+	if !ok {
+		return
+	}
+	rest := args[1:]
+	if base == "sign-release.sh" {
+		c.deny("C9", "sign-release.sh is Sev's to run", "")
+		return
+	}
+	switch {
+	case base == "git":
+		c.git(rest)
+	case strings.HasPrefix(base, "git-"):
+		c.gitSub(base[len("git-"):], rest, c.gitHere())
+	case base == "gh":
+		c.gh(rest)
+	case shells[base]:
+		c.shell(rest, redirs)
+	case otherShells[base]:
+		if len(rest) == 1 && !rest[0].dyn && rest[0].val == "--version" {
+			return
+		}
+		c.denyf("C4", "", "%s is a shell the guard does not parse", base)
+	case prefixes[base]:
+		c.prefix(base, rest, redirs)
+	case base == "eval":
+		c.eval(rest)
+	case base == "trap":
+		c.trap(rest)
+	case base == "alias":
+		c.alias(rest)
+	case base == "source" || base == ".":
+		c.source(rest)
+	case base == "find":
+		c.find(rest)
+	case base == "watch":
+		c.watch(rest)
+	case base == "xargs":
+		c.xargs(rest)
+	case base == "parallel":
+		c.parallel(rest)
+	case base == "cd" || base == "pushd" || base == "popd":
+		c.cd(base, rest)
+	default:
+		if gateWriters[base] {
+			c.gateWriter(base, rest)
+		}
+		if c.nonExec(base, rest) {
+			return
+		}
+		c.triggerRule(rest)
+	}
+}
+
+// commandName applies C1: basename, case-insensitive; a dynamic name only
+// through a static final /name that cannot split.
+func (c *checker) commandName(f field) (string, bool) {
+	if !f.dyn {
+		return strings.ToLower(baseName(f.val)), true
+	}
+	i := strings.LastIndex(f.suffix, "/")
+	if f.split || i < 0 || i == len(f.suffix)-1 {
+		c.denyf("C1", "the command name written out", "the command name %s is not written out, so the guard cannot tell what runs", f.show())
+		return "", false
+	}
+	return strings.ToLower(f.suffix[i+1:]), true
+}
+
+func baseName(p string) string {
+	p = strings.TrimRight(p, "/")
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[i+1:]
+	}
+	return p
+}
+
+func (c *checker) nonExec(base string, args []field) bool {
+	switch base {
+	case "rg":
+		for _, a := range args {
+			if a.dyn || a.val == "--pre" || strings.HasPrefix(a.val, "--pre=") {
+				return false
+			}
+		}
+		return true
+	case "mise", "brew":
+		if len(args) == 0 {
+			return true
+		}
+		first := args[0]
+		if first.dyn || strings.HasPrefix(first.val, "-") {
+			return false
+		}
+		if base == "mise" {
+			return !miseRunners[first.val]
+		}
+		return !brewRunners[first.val]
+	default:
+		return nonexec[base] || quietBuiltins[base]
+	}
+}
+
+// triggerRule is C8: a command the guard does not know denies when an
+// argument names git, gh or a shell. It also applies C9 to operands.
+func (c *checker) triggerRule(args []field) {
+	for _, a := range args {
+		if a.dyn {
+			continue
+		}
+		if strings.EqualFold(baseName(a.val), "sign-release.sh") {
+			c.deny("C9", "sign-release.sh is Sev's to run", "")
+			return
+		}
+		for _, cand := range triggerCandidates(a.val) {
+			if triggers[strings.ToLower(baseName(cand))] {
+				c.denyf("C8", "the git, gh or shell command run directly, without the wrapper", "this command runs %s through a program the guard does not parse", cand)
+				return
+			}
+		}
+	}
+}
+
+func triggerCandidates(v string) []string {
+	out := []string{v}
+	if f := strings.Fields(v); len(f) > 0 {
+		out = append(out, f[0])
+	}
+	if strings.HasPrefix(v, "-") {
+		if _, val, ok := strings.Cut(v, "="); ok {
+			out = append(out, val)
+			if f := strings.Fields(val); len(f) > 0 {
+				out = append(out, f[0])
+			}
+		}
+	}
+	return out
+}
+
+// gateWords is C9 for every command: the demo-day override and the two
+// secret paths.
+func (c *checker) gateWords(args []field) {
+	for _, a := range args {
+		text := a.val
+		if a.dyn {
+			text = a.prefix
+		}
+		if text == demoDayFlag || strings.HasPrefix(text, demoDayFlag+"=") || (a.dyn && strings.HasPrefix(text, demoDayFlag)) {
+			c.deny("C9", "--demo-day-override is Sev's to pass", "")
+			return
+		}
+		c.secretPath(a)
+		if c.err != nil {
+			return
+		}
+	}
+}
+
+func (c *checker) secretPath(f field) {
+	if f.dyn {
+		return
+	}
+	cands := []string{f.val}
+	if strings.HasPrefix(f.val, "-") {
+		if _, v, ok := strings.Cut(f.val, "="); ok {
+			cands = append(cands, v)
+		}
+	}
+	for _, p := range cands {
+		if strings.HasPrefix(p, "~/") {
+			p = c.env.home + p[1:]
+		}
+		abs, known := c.resolve(p)
+		for _, s := range secretPaths {
+			target := filepath.Join(c.env.home, s)
+			if (known && strings.EqualFold(abs, target)) || (!known && strings.EqualFold(filepath.Base(p), "ct_release_ed25519")) {
+				c.deny("C9", "the release key and ~/.communitytokens/config.json are Sev's to read", "")
+				return
+			}
+		}
+	}
+}
+
+// resolve joins p to the current directory; known is false when the
+// directory is not known and p is relative.
+func (c *checker) resolve(p string) (string, bool) {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), true
+	}
+	if !c.st.dirOK {
+		return "", false
+	}
+	return filepath.Join(c.st.dir, p), true
+}
+
+// --- cd (G8) -----------------------------------------------------------------
+
+func (c *checker) cd(base string, args []field) {
+	if base == "popd" {
+		c.st.dirOK = false
+		return
+	}
+	i := 0
+	for i < len(args) && !args[i].dyn && strings.HasPrefix(args[i].val, "-") && args[i].val != "-" {
+		if args[i].val == "--" {
+			i++
+			break
+		}
+		i++
+	}
+	if i >= len(args) {
+		if base == "cd" {
+			c.st.dir, c.st.dirOK = c.env.home, true
+		} else {
+			c.st.dirOK = false
+		}
+		return
+	}
+	t := args[i]
+	switch {
+	case t.dyn:
+		if c.st.dirOK && isToplevelSubst(t.word) {
+			if top, err := c.env.repo.Toplevel(c.st.dir); err == nil {
+				c.st.dir = top
+				return
+			}
+		}
+		c.st.dirOK = false
+	case t.val == "-" || strings.HasPrefix(t.val, "+") || (base == "pushd" && strings.HasPrefix(t.val, "-")):
+		c.st.dirOK = false
+	case filepath.IsAbs(t.val):
+		c.st.dir, c.st.dirOK = filepath.Clean(t.val), true
+	case c.st.dirOK:
+		c.st.dir = filepath.Join(c.st.dir, t.val)
+	default:
+	}
+}
+
+// isToplevelSubst matches "$(git rev-parse --show-toplevel)".
+func isToplevelSubst(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) != 1 {
+		return false
+	}
+	dq, ok := w.Parts[0].(*syntax.DblQuoted)
+	if !ok || len(dq.Parts) != 1 {
+		return false
+	}
+	cs, ok := dq.Parts[0].(*syntax.CmdSubst)
+	if !ok || len(cs.Stmts) != 1 || len(cs.Stmts[0].Redirs) != 0 {
+		return false
+	}
+	call, ok := cs.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) != 0 || len(call.Args) != 3 {
+		return false
+	}
+	want := []string{"git", "rev-parse", "--show-toplevel"}
+	for i, a := range call.Args {
+		if a.Lit() != want[i] {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,738 @@
+package main
+
+import (
+	"path/filepath"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// --- C2 prefixes ---------------------------------------------------------
+
+func (c *checker) prefix(base string, args []field, redirs []*syntax.Redirect) {
+	var rest []field
+	var ok bool
+	switch base {
+	case "command":
+		rest, ok = c.peelCommand(args)
+	case "builtin":
+		rest, ok = args, true
+	case "exec":
+		rest, ok = peelOptions(args, set("-c", "-l"), set("-a"), nil)
+	case "time":
+		rest, ok = peelOptions(args, set("-p", "-l"), set("-o", "-f"), nil)
+	case "nice":
+		rest, ok = peelOptions(args, nil, set("-n"), func(v string) bool {
+			return strings.HasPrefix(v, "--adjustment=") || isNiceLevel(v)
+		})
+	case "nohup":
+		rest, ok = peelOptions(args, nil, nil, nil)
+	case "timeout":
+		rest, ok = peelOptions(args, set("--preserve-status", "--foreground", "-v"), set("-s", "-k"), func(v string) bool {
+			return strings.HasPrefix(v, "--signal=") || strings.HasPrefix(v, "--kill-after=")
+		})
+		if ok && len(rest) > 0 {
+			if rest[0].dyn {
+				c.deny("C2", "timeout's duration is not written out", "")
+				return
+			}
+			rest = rest[1:]
+		}
+	case "stdbuf":
+		rest, ok = peelOptions(args, nil, set("-i", "-o", "-e"), func(v string) bool {
+			return len(v) > 2 && (strings.HasPrefix(v, "-i") || strings.HasPrefix(v, "-o") || strings.HasPrefix(v, "-e"))
+		})
+	case "env":
+		rest, ok = c.peelEnv(args)
+	default:
+	}
+	if c.err != nil {
+		return
+	}
+	if !ok {
+		c.denyf("C2", "the command without the wrapper, or the wrapper with only the options the guard lists", "%s has an option the guard does not list (env -S, -C, -P, -L and -v always deny)", base)
+		return
+	}
+	c.exec(rest, redirs)
+}
+
+func isNiceLevel(v string) bool {
+	if len(v) < 2 || v[0] != '-' {
+		return false
+	}
+	for _, ch := range v[1:] {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// peelOptions drops a prefix's options: flags, options with a separate value, and
+// any accepted by extra. ok is false on any other option.
+func peelOptions(args []field, flags, withValue map[string]bool, extra func(string) bool) ([]field, bool) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a.dyn || !strings.HasPrefix(a.val, "-") || a.val == "-" {
+			break
+		}
+		switch {
+		case a.val == "--":
+			return args[i+1:], true
+		case flags[a.val]:
+			i++
+		case withValue[a.val]:
+			if i+1 >= len(args) || args[i+1].dyn {
+				return nil, false
+			}
+			i += 2
+		case extra != nil && extra(a.val):
+			i++
+		default:
+			return nil, false
+		}
+	}
+	return args[i:], true
+}
+
+func (c *checker) peelCommand(args []field) ([]field, bool) {
+	i := 0
+	for i < len(args) && !args[i].dyn && strings.HasPrefix(args[i].val, "-") {
+		switch args[i].val {
+		case "-p":
+			i++
+		case "-v", "-V":
+			return nil, true // a query: nothing runs
+		case "--":
+			return args[i+1:], true
+		default:
+			return nil, false
+		}
+	}
+	return args[i:], true
+}
+
+func (c *checker) peelEnv(args []field) ([]field, bool) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a.dyn {
+			name, _, ok := strings.Cut(a.prefix, "=")
+			if ok && validName(name) && !a.split {
+				c.checkEnv(name, "", false)
+				if c.err != nil {
+					return nil, true
+				}
+				i++
+				continue
+			}
+			break
+		}
+		v := a.val
+		switch {
+		case v == "-i" || v == "--ignore-environment" || v == "-" || v == "-0" || v == "--null":
+			i++
+		case v == "-u" || v == "--unset":
+			if i+1 >= len(args) || args[i+1].dyn {
+				return nil, false
+			}
+			i += 2
+		case strings.HasPrefix(v, "--unset=") || (strings.HasPrefix(v, "-u") && len(v) > 2 && !strings.ContainsAny(v[2:], "=")):
+			i++
+		case v == "--":
+			i++
+			for i < len(args) && !args[i].dyn && isAssignment(args[i].val) {
+				name, val, _ := strings.Cut(args[i].val, "=")
+				c.checkEnv(name, val, true)
+				i++
+			}
+			return args[i:], true
+		case strings.HasPrefix(v, "-"):
+			return nil, false
+		case isAssignment(v):
+			name, val, _ := strings.Cut(v, "=")
+			c.checkEnv(name, val, true)
+			if c.err != nil {
+				return nil, true
+			}
+			i++
+		default:
+			return args[i:], true
+		}
+	}
+	return args[i:], true
+}
+
+func isAssignment(v string) bool {
+	name, _, ok := strings.Cut(v, "=")
+	return ok && validName(name)
+}
+
+// --- C3 shells -----------------------------------------------------------
+
+func (c *checker) shell(args []field, redirs []*syntax.Redirect) {
+	if len(args) == 1 && !args[0].dyn && (args[0].val == "--version" || args[0].val == "--help") {
+		return
+	}
+	sawC := false
+	i := 0
+options:
+	for i < len(args) {
+		a := args[i]
+		if a.dyn {
+			break
+		}
+		v := a.val
+		switch {
+		case v == "--login" || v == "--norc" || v == "--noprofile" || v == "--posix":
+			i++
+		case len(v) >= 2 && v[0] == '-' && v[1] != '-':
+			words := 0
+			for _, ch := range v[1:] {
+				switch ch {
+				case 'c':
+					sawC = true
+				case 'e', 'u', 'x', 'v', 'l', 'n':
+				case 'o':
+					words++
+				default:
+					c.denyf("C3", "`bash -c '...'` with single quotes, or `bash script.sh`", "the shell option %s can read commands from somewhere the guard cannot see", v)
+					return
+				}
+			}
+			i++
+			for ; words > 0 && i < len(args); words-- {
+				if args[i].dyn {
+					c.deny("C3", "a shell -o option name is not written out", "")
+					return
+				}
+				i++
+			}
+		case strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+"):
+			c.denyf("C3", "`bash -c '...'` with single quotes, or `bash script.sh`", "the shell option %s can read commands from somewhere the guard cannot see", v)
+			return
+		default:
+			break options
+		}
+	}
+	ops := args[i:]
+	if sawC {
+		if len(ops) == 0 {
+			return
+		}
+		if ops[0].dyn {
+			c.deny("C3", "a shell -c string is not written out", "`sh -c '...'` with single quotes")
+			return
+		}
+		c.checkCommandText(ops[0].val)
+		return
+	}
+	if len(ops) > 0 {
+		c.scriptOperand(ops[0], "C3")
+		return
+	}
+	r := stdinRedirect(redirs)
+	if r != nil && (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc || r.Op == syntax.WordHdoc) {
+		text, ok := c.stdinText(r)
+		if !ok {
+			c.deny("C3", "the here-document a shell reads is not static text", "a quoted here-document (<<'EOF')")
+			return
+		}
+		c.checkCommandText(text)
+		return
+	}
+	c.deny("C3", "a shell reading commands from a pipe or stdin cannot be checked", "`bash -c '...'`, `bash script.sh` or a quoted here-document")
+}
+
+// scriptOperand applies C3's script rule: static, not -, outside /dev and
+// /proc.
+func (c *checker) scriptOperand(f field, rule string) {
+	if f.dyn {
+		c.denyf(rule, "the script path written out", "the script %s is not written out", f.show())
+		return
+	}
+	if strings.EqualFold(baseName(f.val), "sign-release.sh") {
+		c.deny("C9", "sign-release.sh is Sev's to run", "")
+		return
+	}
+	if bad := c.scriptPathProblem(f.val); bad != "" {
+		c.deny(rule, bad, "a script file in the repository")
+	}
+}
+
+func (c *checker) scriptPathProblem(p string) string {
+	if p == "-" {
+		return "reads the script from stdin"
+	}
+	abs, known := c.resolve(p)
+	if !known {
+		return "names a relative script while the directory is not known"
+	}
+	l := strings.ToLower(abs)
+	for _, root := range []string{"/dev", "/proc"} {
+		if l == root || strings.HasPrefix(l, root+"/") {
+			return "reads " + abs + ", which is a device or process file, not a script the agent can show"
+		}
+	}
+	return ""
+}
+
+// --- C5 -------------------------------------------------------------------
+
+func (c *checker) eval(args []field) {
+	parts := make([]string, 0, len(args))
+	for _, a := range args {
+		if a.dyn {
+			c.deny("C5", "eval runs text that is not written out", "the command written out without eval")
+			return
+		}
+		parts = append(parts, a.val)
+	}
+	if len(parts) > 0 {
+		c.parse(strings.Join(parts, " "))
+	}
+}
+
+func (c *checker) trap(args []field) {
+	i := 0
+	for i < len(args) && !args[i].dyn {
+		v := args[i].val
+		if v == "-l" || v == "-p" || v == "-P" {
+			return
+		}
+		if v == "--" {
+			i++
+			break
+		}
+		if strings.HasPrefix(v, "-") && v != "-" {
+			c.denyf("C5", "`trap '...' EXIT`", "trap option %s is not on the guard's list", v)
+			return
+		}
+		break
+	}
+	if i >= len(args) {
+		return
+	}
+	action := args[i]
+	if action.dyn {
+		c.deny("C5", "a trap action is not written out", "`trap '...'` with single quotes")
+		return
+	}
+	if action.val == "-" || action.val == "" {
+		return
+	}
+	c.later(func() { c.parse(action.val) })
+}
+
+func (c *checker) alias(args []field) {
+	for _, a := range args {
+		if a.dyn {
+			c.deny("C5", "an alias value is not written out", "the command written out")
+			return
+		}
+		name, value, ok := strings.Cut(a.val, "=")
+		if !ok || strings.HasPrefix(a.val, "-") {
+			continue
+		}
+		if first := firstWord(value); first != "" {
+			b := strings.ToLower(baseName(first))
+			if triggers[b] || runners[b] || prefixes[b] || b == "eval" || b == "source" || b == "." || b == "trap" || b == "alias" {
+				c.denyf("C5", "the command written out each time", "the alias %s runs %s, which the guard can only check where it is written out", name, first)
+				return
+			}
+		} else if strings.TrimSpace(value) != "" {
+			c.denyf("C5", "the command written out each time", "the alias %s does not start with a command the guard can read", name)
+			return
+		}
+		c.later(func() { c.parse(value) })
+		if c.err != nil {
+			return
+		}
+	}
+}
+
+// firstWord returns the static first word of a command line, or "".
+func firstWord(text string) string {
+	f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+	if err != nil || len(f.Stmts) == 0 {
+		return ""
+	}
+	call, ok := f.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return ""
+	}
+	if lit := call.Args[0].Lit(); lit != "" {
+		return lit
+	}
+	var b strings.Builder
+	for _, p := range call.Args[0].Parts {
+		switch p := p.(type) {
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.Lit:
+			b.WriteString(unescape(p.Value, false))
+		default:
+			return ""
+		}
+	}
+	return b.String()
+}
+
+func (c *checker) source(args []field) {
+	if len(args) == 0 {
+		return
+	}
+	c.scriptOperand(args[0], "C5")
+}
+
+// --- C6 ---------------------------------------------------------------------
+
+func (c *checker) find(args []field) {
+	var rest []field
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a.dyn || (a.val != "-exec" && a.val != "-execdir" && a.val != "-ok" && a.val != "-okdir") {
+			rest = append(rest, a)
+			continue
+		}
+		j := i + 1
+		for j < len(args) {
+			if !args[j].dyn && (args[j].val == ";" || (args[j].val == "+" && j > i+1 && !args[j-1].dyn && args[j-1].val == "{}")) {
+				break
+			}
+			j++
+		}
+		sub := args[i+1 : j]
+		if len(sub) > 0 {
+			if !sub[0].dyn && sub[0].val == "{}" {
+				c.deny("C6", "find -exec with {} as the command runs whatever file it finds", "")
+				return
+			}
+			c.subshell(func() { c.exec(sub, nil) })
+			if c.err != nil {
+				return
+			}
+		}
+		i = j
+	}
+	c.triggerRule(rest)
+}
+
+func (c *checker) watch(args []field) {
+	execMode := false
+	longFlags := set("--differences", "--no-title", "--chgexit", "--errexit", "--color", "--beep", "--precise", "--no-wrap")
+	i := 0
+options:
+	for i < len(args) {
+		a := args[i]
+		if a.dyn || !strings.HasPrefix(a.val, "-") {
+			break
+		}
+		v := a.val
+		switch {
+		case v == "--":
+			i++
+			break options
+		case v == "-n" || v == "--interval":
+			i += 2
+			continue
+		case strings.HasPrefix(v, "--interval="):
+		case v == "--exec":
+			execMode = true
+		case strings.HasPrefix(v, "--"):
+			if !longFlags[strings.SplitN(v, "=", 2)[0]] {
+				c.denyf("C6", "", "watch option %s is not on the guard's list", v)
+				return
+			}
+		default:
+		cluster:
+			for k := 1; k < len(v); k++ {
+				switch ch := v[k]; {
+				case ch == 'n':
+					break cluster // -n5: the rest is the interval
+				case ch == 'x':
+					execMode = true
+				case strings.IndexByte("dtgecbpw", ch) >= 0:
+				default:
+					c.denyf("C6", "", "watch option %s is not on the guard's list", v)
+					return
+				}
+			}
+		}
+		i++
+	}
+	rest := args[min(i, len(args)):]
+	if execMode {
+		c.subshell(func() { c.exec(rest, nil) })
+		return
+	}
+	parts := make([]string, 0, len(rest))
+	for _, a := range rest {
+		if a.dyn {
+			c.deny("C6", "watch runs text that is not written out", "")
+			return
+		}
+		parts = append(parts, a.val)
+	}
+	if len(parts) > 0 {
+		c.checkCommandText(strings.Join(parts, " "))
+	}
+}
+
+// --- C7 ---------------------------------------------------------------------
+
+func (c *checker) xargs(args []field) {
+	replace := ""
+	i := 0
+loop:
+	for i < len(args) {
+		a := args[i]
+		if a.dyn {
+			if strings.HasPrefix(a.prefix, "-") {
+				c.deny("C7", "an xargs option is not written out", "")
+				return
+			}
+			break
+		}
+		v := a.val
+		switch {
+		case v == "--":
+			i++
+			break loop
+		case !strings.HasPrefix(v, "-") || v == "-":
+			break loop
+		case strings.HasPrefix(v, "--"):
+			name, val, hasEq := strings.Cut(v, "=")
+			switch name {
+			case "--null", "--no-run-if-empty", "--verbose", "--interactive", "--show-limits", "--exit", "--open-tty":
+				if hasEq {
+					c.denyf("C7", "", "xargs option %s takes no value", v)
+					return
+				}
+			case "--max-args", "--max-lines", "--max-procs", "--max-chars", "--eof", "--delimiter", "--arg-file", "--process-slot-var":
+				if !hasEq {
+					c.denyf("C7", "", "xargs option %s needs =value", v)
+					return
+				}
+			case "--replace":
+				replace = "{}"
+				if hasEq {
+					replace = val
+				}
+			default:
+				c.denyf("C7", "", "xargs option %s is not on the guard's list", v)
+				return
+			}
+		default:
+		cluster:
+			for k := 1; k < len(v); k++ {
+				ch := v[k]
+				switch {
+				case strings.IndexByte("0oprtx", ch) >= 0:
+				case strings.IndexByte("nLPsEIJRSda", ch) >= 0:
+					val := v[k+1:]
+					if val == "" {
+						if i+1 >= len(args) || args[i+1].dyn {
+							c.denyf("C7", "", "the value of xargs -%c is missing or not written out", ch)
+							return
+						}
+						i++
+						val = args[i].val
+					}
+					if ch == 'I' || ch == 'J' {
+						replace = val
+					}
+					break cluster
+				case strings.IndexByte("eil", ch) >= 0:
+					if ch == 'i' {
+						replace = "{}"
+						if v[k+1:] != "" {
+							replace = v[k+1:]
+						}
+					}
+					break cluster
+				default:
+					c.denyf("C7", "", "xargs option %s is not on the guard's list", v)
+					return
+				}
+			}
+		}
+		i++
+	}
+	c.runTarget("xargs", args[i:], replace)
+}
+
+// runTarget applies C7's target rule to the command xargs or parallel runs
+// with more arguments appended, then checks what is written out.
+func (c *checker) runTarget(runner string, target []field, replace string) {
+	if len(target) == 0 {
+		return // xargs runs echo
+	}
+	t := target[0]
+	if t.dyn {
+		c.denyf("C7", "the command run directly", "the command %s runs is not written out", runner)
+		return
+	}
+	if replace != "" && strings.Contains(t.val, replace) {
+		c.denyf("C7", "", "the command %s runs is the replace string, so it is whatever arrives on stdin", runner)
+		return
+	}
+	base := strings.ToLower(baseName(t.val))
+	switch {
+	case runners[base]:
+		c.denyf("C7", "the command run directly", "%s into %s runs commands the guard cannot see", runner, base)
+		return
+	case base == "git" || strings.HasPrefix(base, "git-"):
+		sub := strings.TrimPrefix(base, "git-")
+		if base == "git" {
+			if len(target) < 2 || target[1].dyn || strings.HasPrefix(target[1].val, "-") {
+				c.denyf("C7", "`git <subcommand>` run directly", "%s into git with a global option or no subcommand cannot be checked", runner)
+				return
+			}
+			sub = target[1].val
+		}
+		if !tierF[sub] || xargsUnsafeGit[sub] {
+			c.denyf("C7", "the git command run directly", "%s into git %s appends arguments the guard cannot see", runner, sub)
+			return
+		}
+		if gitBranchMovers[sub] {
+			c.moved(c.gitHere())
+		}
+	case base == "gh":
+		if len(target) < 3 || target[1].dyn || target[2].dyn {
+			c.denyf("C7", "the gh command run directly", "%s into gh must name a read-only group and verb", runner)
+			return
+		}
+		verbs, ok := ghReads[target[1].val]
+		if !ok || !(verbs["*"] || verbs[target[2].val]) {
+			c.denyf("C7", "the gh command run directly", "%s into gh %s %s is not a read", runner, target[1].val, target[2].val)
+			return
+		}
+	default:
+	}
+	c.subshell(func() { c.exec(target, nil) })
+}
+
+// xargsUnsafeGit are Tier F subcommands whose checks need every argument.
+var xargsUnsafeGit = set("archive", "clone", "fetch", "ls-remote", "submodule", "bisect", "grep")
+
+// gitBranchMovers can move the branch with appended arguments.
+var gitBranchMovers = set("checkout", "switch", "branch", "symbolic-ref", "update-ref", "remote", "bisect", "worktree")
+
+func (c *checker) parallel(args []field) {
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a.dyn {
+			if strings.HasPrefix(a.prefix, "-") {
+				c.deny("C7", "a parallel option is not written out", "")
+				return
+			}
+			break
+		}
+		v := a.val
+		if !strings.HasPrefix(v, "-") || v == "-" {
+			break
+		}
+		switch {
+		case v == "-j" || v == "--jobs" || v == "-n" || v == "--max-args":
+			i += 2
+			continue
+		case strings.HasPrefix(v, "-j") || strings.HasPrefix(v, "--jobs=") || strings.HasPrefix(v, "--max-args="):
+		case set("-k", "--keep-order", "-0", "--null", "-X", "-m", "--bar", "--eta", "--progress", "-v", "--verbose",
+			"--dry-run", "--tag", "--line-buffer", "--group", "--ungroup", "-u")[v]:
+		default:
+			c.denyf("C7", "", "parallel option %s is not on the guard's list", v)
+			return
+		}
+		i++
+	}
+	j := i
+	for j < len(args) && (args[j].dyn || !strings.HasPrefix(args[j].val, ":::")) {
+		j++
+	}
+	cmd := args[i:j]
+	if len(cmd) == 0 {
+		c.deny("C7", "parallel with no command runs what arrives on stdin or after :::", "the command run directly")
+		return
+	}
+	parts := make([]string, 0, len(cmd))
+	for _, a := range cmd {
+		if a.dyn {
+			c.deny("C7", "the command parallel runs is not written out", "")
+			return
+		}
+		parts = append(parts, a.val)
+	}
+	text := strings.Join(parts, " ")
+	var toks []field
+	for _, t := range strings.Fields(text) {
+		toks = append(toks, field{val: t})
+	}
+	c.runTarget("parallel", toks, "{")
+	if c.err != nil {
+		return
+	}
+	c.checkCommandText(text)
+}
+
+// --- G4 gate writers -----------------------------------------------------------
+
+func (c *checker) gateWriter(base string, args []field) {
+	if base == "sed" || base == "perl" {
+		inPlace := false
+		for _, a := range args {
+			if !a.dyn && (strings.HasPrefix(a.val, "-i") || strings.HasPrefix(a.val, "--in-place") ||
+				(base == "perl" && strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.Contains(a.val, "i"))) {
+				inPlace = true
+			}
+		}
+		if !inPlace {
+			return
+		}
+	}
+	for _, a := range args {
+		if !a.dyn && strings.HasPrefix(a.val, "-") {
+			continue
+		}
+		c.recordWrite(a)
+	}
+}
+
+// recordWrite notes a path an earlier command writes, for G4.
+func (c *checker) recordWrite(f field) {
+	if f.dyn {
+		text := f.prefix + " " + f.suffix
+		if strings.Contains(text, "githooks") || strings.Contains(text, ".git") {
+			c.writes = append(c.writes, gateWrite{unresolved: true})
+		}
+		return
+	}
+	abs, known := c.resolve(f.val)
+	if !known {
+		if strings.Contains(f.val, "githooks") || strings.Contains(f.val, ".git") {
+			c.writes = append(c.writes, gateWrite{unresolved: true})
+		}
+		return
+	}
+	c.writes = append(c.writes, gateWrite{path: realPath(abs)})
+}
+
+// realPath resolves symlinks in the longest existing parent of p, so that
+// /var/... and /private/var/... compare equal.
+func realPath(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, rest)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
+}

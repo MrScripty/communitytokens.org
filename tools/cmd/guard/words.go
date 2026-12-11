@@ -1,0 +1,423 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"io/fs"
+	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// field is one argument as bash would pass it (W2). A dynamic field needs
+// state the guard does not have (a variable, a substitution, a glob); it
+// keeps the static text it starts and ends with, and whether bash could
+// split it into several arguments.
+type field struct {
+	val    string
+	dyn    bool
+	prefix string
+	suffix string
+	split  bool
+	word   *syntax.Word
+}
+
+// show returns the field as the agent wrote it, for messages.
+func (f field) show() string {
+	if !f.dyn {
+		return f.val
+	}
+	return wordSource(f.word)
+}
+
+func wordSource(w *syntax.Word) string {
+	if w == nil {
+		return ""
+	}
+	var b bytes.Buffer
+	if err := syntax.NewPrinter().Print(&b, w); err != nil {
+		return "?"
+	}
+	return b.String()
+}
+
+var errDynamic = errors.New("dynamic")
+
+// recEnv answers IFS, PWD and HOME and records every other lookup.
+type recEnv struct {
+	c   *checker
+	rec *bool
+}
+
+func (e recEnv) Get(name string) expand.Variable {
+	switch name {
+	case "IFS":
+		return expand.Variable{}
+	case "PWD":
+		if e.c.st.dirOK {
+			return expand.Variable{Set: true, Kind: expand.String, Str: e.c.st.dir}
+		}
+		return expand.Variable{}
+	case "HOME":
+		return expand.Variable{Set: true, Kind: expand.String, Str: e.c.env.home}
+	default:
+		*e.rec = true
+		return expand.Variable{}
+	}
+}
+
+func (e recEnv) Each(func(string, expand.Variable) bool) {}
+
+func (c *checker) config(rec *bool) *expand.Config {
+	return &expand.Config{
+		Env: recEnv{c: c, rec: rec},
+		CmdSubst: func(w io.Writer, cs *syntax.CmdSubst) error {
+			if body, ok := catHeredoc(cs); ok {
+				_, err := io.WriteString(w, body)
+				return err
+			}
+			*rec = true
+			return errDynamic
+		},
+		ProcSubst: func(*syntax.ProcSubst) (string, error) {
+			*rec = true
+			return "", errDynamic
+		},
+		ReadDir2: func(string) ([]fs.DirEntry, error) {
+			*rec = true
+			return nil, errDynamic
+		},
+	}
+}
+
+// staticFields expands w as a command argument. ok is false when the word
+// needs runtime state.
+func (c *checker) staticFields(w *syntax.Word) (out []string, ok bool) {
+	if !c.st.dirOK && usesPWD(w) {
+		return nil, false
+	}
+	cp := *w
+	cp.Parts = append([]syntax.WordPart(nil), w.Parts...)
+	words := []*syntax.Word{&cp}
+	if syntax.SplitBraces(&cp) {
+		words = nil
+		for bw, err := range expand.BracesSeq(nil, &cp) {
+			if err != nil {
+				return nil, false
+			}
+			// bash drops a word that brace expansion left empty and unquoted.
+			if emptyWord(bw) {
+				continue
+			}
+			words = append(words, bw)
+		}
+	}
+	for _, x := range words {
+		rec := false
+		fs, err := expand.Fields(c.config(&rec), x)
+		if err != nil || rec {
+			return nil, false
+		}
+		out = append(out, fs...)
+	}
+	return out, true
+}
+
+func emptyWord(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		lit, ok := p.(*syntax.Lit)
+		if !ok || lit.Value != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func usesPWD(n syntax.Node) bool {
+	found := false
+	syntax.Walk(n, func(m syntax.Node) bool {
+		if pe, ok := m.(*syntax.ParamExp); ok && pe.Param != nil && pe.Param.Value == "PWD" {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// fieldsOf evaluates command words into fields.
+func (c *checker) fieldsOf(words []*syntax.Word) []field {
+	var out []field
+	for _, w := range words {
+		if vals, ok := c.staticFields(w); ok {
+			for _, v := range vals {
+				out = append(out, field{val: v, word: w})
+			}
+			continue
+		}
+		out = append(out, c.dynamicField(w))
+	}
+	return out
+}
+
+func (c *checker) dynamicField(w *syntax.Word) field {
+	f := field{dyn: true, word: w}
+	cp := *w
+	cp.Parts = append([]syntax.WordPart(nil), w.Parts...)
+	if syntax.SplitBraces(&cp) {
+		for _, p := range cp.Parts {
+			if _, ok := p.(*syntax.BraceExp); ok {
+				// One word may become several; nothing about it is fixed.
+				f.split = true
+				return f
+			}
+		}
+	}
+	parts := w.Parts
+	var pre strings.Builder
+	for i, p := range parts {
+		text, whole := c.partText(p, i == 0, false, true)
+		pre.WriteString(text)
+		if !whole {
+			break
+		}
+	}
+	f.prefix = pre.String()
+	var suf []string
+	for i := len(parts) - 1; i >= 0; i-- {
+		text, whole := c.partText(parts[i], i == 0, false, false)
+		suf = append(suf, text)
+		if !whole {
+			break
+		}
+	}
+	for i := len(suf) - 1; i >= 0; i-- {
+		f.suffix += suf[i]
+	}
+	for _, p := range parts {
+		if _, ok := p.(*syntax.DblQuoted); ok {
+			continue
+		}
+		if _, whole := c.partText(p, false, false, true); !whole {
+			f.split = true
+		}
+	}
+	return f
+}
+
+// partText returns the static text of one word part: all of it when whole,
+// else the part before (fromStart) or after (!fromStart) the first dynamic
+// piece.
+func (c *checker) partText(p syntax.WordPart, first, quoted, fromStart bool) (string, bool) {
+	switch p := p.(type) {
+	case *syntax.DblQuoted:
+		if p.Dollar {
+			return "", false
+		}
+		var texts []string
+		inner := p.Parts
+		whole := true
+		if fromStart {
+			for _, q := range inner {
+				t, w := c.partText(q, false, true, true)
+				texts = append(texts, t)
+				if !w {
+					whole = false
+					break
+				}
+			}
+			return strings.Join(texts, ""), whole
+		}
+		for i := len(inner) - 1; i >= 0; i-- {
+			t, w := c.partText(inner[i], false, true, false)
+			texts = append([]string{t}, texts...)
+			if !w {
+				whole = false
+				break
+			}
+		}
+		return strings.Join(texts, ""), whole
+	case *syntax.Lit:
+		if !quoted {
+			if i := globIndex(p.Value); i >= 0 {
+				if fromStart {
+					return unescape(p.Value[:i], false), false
+				}
+				return unescape(p.Value[strings.LastIndexAny(p.Value, "*?[")+1:], false), false
+			}
+		}
+		if first && !quoted && strings.HasPrefix(p.Value, "~") {
+			v := p.Value
+			if v == "~" || strings.HasPrefix(v, "~/") {
+				return c.env.home + unescape(v[1:], false), true
+			}
+			// ~user: unknown home, then the static rest of the path.
+			if i := strings.Index(v, "/"); i >= 0 && !fromStart {
+				return unescape(v[i:], false), false
+			}
+			return "", false
+		}
+		return unescape(p.Value, quoted), true
+	default:
+		w := &syntax.Word{Parts: []syntax.WordPart{p}}
+		if quoted {
+			w = &syntax.Word{Parts: []syntax.WordPart{&syntax.DblQuoted{Parts: []syntax.WordPart{p}}}}
+		}
+		if vals, ok := c.staticFields(w); ok {
+			return strings.Join(vals, " "), true
+		}
+		return "", false
+	}
+}
+
+// globIndex finds the first unescaped glob character in an unquoted literal.
+func globIndex(s string) int {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '*', '?', '[':
+			return i
+		default:
+		}
+	}
+	return -1
+}
+
+// unescape removes bash's backslash quoting from literal text.
+func unescape(s string, quoted bool) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		next := s[i+1]
+		if quoted && !strings.ContainsRune("$`\"\\\n", rune(next)) {
+			b.WriteByte('\\')
+			continue
+		}
+		i++
+		if next != '\n' {
+			b.WriteByte(next)
+		}
+	}
+	return b.String()
+}
+
+// literal expands an assignment value or a here-string: no splitting, no
+// globbing, no brace expansion.
+func (c *checker) literal(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", true
+	}
+	if !c.st.dirOK && usesPWD(w) {
+		return "", false
+	}
+	cp := &syntax.Word{}
+	for _, p := range w.Parts {
+		if lit, ok := p.(*syntax.Lit); ok {
+			p = &syntax.Lit{ValuePos: lit.ValuePos, ValueEnd: lit.ValueEnd, Value: unescape(lit.Value, false)}
+		}
+		cp.Parts = append(cp.Parts, p)
+	}
+	rec := false
+	s, err := expand.Literal(c.config(&rec), cp)
+	if err != nil || rec {
+		return "", false
+	}
+	return s, true
+}
+
+// heredocQuoted reports whether a here-document's delimiter is quoted, which
+// makes its body plain text.
+func heredocQuoted(delim *syntax.Word) bool {
+	if delim == nil {
+		return false
+	}
+	for _, p := range delim.Parts {
+		switch p := p.(type) {
+		case *syntax.SglQuoted, *syntax.DblQuoted:
+			return true
+		case *syntax.Lit:
+			if strings.Contains(p.Value, `\`) {
+				return true
+			}
+		default:
+		}
+	}
+	return false
+}
+
+// heredocText returns the body of a quoted here-document.
+func heredocText(r *syntax.Redirect) (string, bool) {
+	if r.Hdoc == nil {
+		return "", true
+	}
+	var b strings.Builder
+	for _, p := range r.Hdoc.Parts {
+		lit, ok := p.(*syntax.Lit)
+		if !ok {
+			return "", false
+		}
+		b.WriteString(lit.Value)
+	}
+	text := b.String()
+	if r.Op == syntax.DashHdoc {
+		lines := strings.Split(text, "\n")
+		for i, l := range lines {
+			lines[i] = strings.TrimLeft(l, "\t")
+		}
+		text = strings.Join(lines, "\n")
+	}
+	return text, true
+}
+
+// stdinText returns what a here-document or here-string feeds a command,
+// when it is static.
+func (c *checker) stdinText(r *syntax.Redirect) (string, bool) {
+	switch r.Op {
+	case syntax.Hdoc, syntax.DashHdoc:
+		if heredocQuoted(r.Word) {
+			return heredocText(r)
+		}
+		if r.Hdoc == nil {
+			return "", true
+		}
+		rec := false
+		s, err := expand.Document(c.config(&rec), r.Hdoc)
+		if err != nil || rec {
+			return "", false
+		}
+		return s, true
+	case syntax.WordHdoc:
+		s, ok := c.literal(r.Word)
+		return s + "\n", ok
+	default:
+		return "", false
+	}
+}
+
+// catHeredoc recognises `$(cat <<'X' ... X)`, whose output is the body.
+func catHeredoc(cs *syntax.CmdSubst) (string, bool) {
+	if len(cs.Stmts) != 1 {
+		return "", false
+	}
+	s := cs.Stmts[0]
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || s.Negated || s.Background || s.Coprocess || len(call.Assigns) > 0 || len(call.Args) != 1 || len(s.Redirs) != 1 {
+		return "", false
+	}
+	if lit := call.Args[0].Lit(); lit != "cat" {
+		return "", false
+	}
+	r := s.Redirs[0]
+	if (r.Op != syntax.Hdoc && r.Op != syntax.DashHdoc) || (r.N != nil && r.N.Value != "0") || !heredocQuoted(r.Word) {
+		return "", false
+	}
+	return heredocText(r)
+}

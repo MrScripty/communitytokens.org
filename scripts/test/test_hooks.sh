@@ -6,6 +6,7 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/test_hooks.XXXXXX")
+work=$(cd "${work}" && pwd -P)
 export TOOLS_DIR="${root}/.tools"
 guard="${root}/.claude/hooks/guard-bash.sh"
 stopper="${root}/.claude/hooks/stop-check.sh"
@@ -114,6 +115,104 @@ mkdir -p "${nogo}"
 for t in bash cat shasum dirname mkdir; do ln -s "$(command -v "${t}" || true)" "${nogo}/${t}"; done
 launch "${guard}" 'git status' "${nogo}"
 if [[ "${l_rc}" -eq 2 && "${l_err}" == *'go is not on PATH'* ]]; then pass; else fail "no go should exit 2 (rc ${l_rc}): ${l_err}"; fi
+
+# fresh_copy <dir>: the launcher and the guard sources with no built guard.
+fresh_copy() {
+  rm -rf "${1}"
+  mkdir -p "${1}/.claude/hooks" "${1}/tools"
+  cp -p "${guard}" "${1}/.claude/hooks/"
+  cp -R "${root}/tools/cmd" "${root}/tools/go.mod" "${root}/tools/go.sum" "${1}/tools/"
+}
+
+# launch_env <launcher> <command> [VAR=value...]: launch with extra variables.
+launch_env() {
+  local json
+  json=$(guard_json "${2}")
+  l_rc=0
+  printf '%s' "${json}" | env "${@:3}" "${1}" >"${work}/out" 2>"${work}/err" || l_rc=$?
+  l_out=$(cat "${work}/out")
+  l_err=$(cat "${work}/err")
+}
+
+# one_error <label>: exit 2 with exactly one launcher line on stderr.
+one_error() {
+  local lines
+  lines=$(grep -c '' <<<"${l_err}" || true)
+  if [[ "${l_rc}" -eq 2 && "${lines}" -eq 1 && "${l_err}" == guard-bash:* && -z "${l_out}" ]]; then
+    pass
+  else
+    fail "${1}: want exit 2 and one message, got rc ${l_rc}, ${lines} lines: ${l_err}"
+  fi
+}
+
+# GOENV naming a file that sets GOOS still yields a working guard (L1).
+lc="${work}/lc"
+fresh_copy "${lc}"
+printf 'GOOS=linux\nGOARCH=amd64\n' >"${work}/goenv"
+launch_env "${lc}/.claude/hooks/guard-bash.sh" 'git push origin main' GOENV="${work}/goenv"
+decision=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"${l_out:-null}" 2>/dev/null || true)
+if [[ "${l_rc}" -eq 0 && "${decision}" == deny ]]; then pass; else fail "a GOENV file with GOOS should still build a working guard (rc ${l_rc}): ${l_out} ${l_err}"; fi
+
+# Pruning (L3): after a build, guard binaries for other sources over a minute
+# old go; a young one and the current one stay.
+stale="${lc}/.tools/guard-$(printf '0%.0s' {1..64})"
+young="${lc}/.tools/guard-$(printf '1%.0s' {1..64})"
+printf 'old\n' >"${stale}"
+touch -t 202001010000 "${stale}"
+printf 'young\n' >"${young}"
+current=$(find "${lc}/.tools" -name 'guard-*' -type f ! -name "${stale##*/}" ! -name "${young##*/}" | head -n 1)
+rm -f "${current}"
+launch_env "${lc}/.claude/hooks/guard-bash.sh" 'git status'
+if [[ "${l_rc}" -eq 0 && ! -e "${stale}" && -e "${young}" && -x "${current}" ]]; then
+  pass
+else
+  fail "a build should prune the stale guard and keep the young one (rc ${l_rc}): $(ls "${lc}/.tools" || true) ${l_err}"
+fi
+
+# A directory at the binary's path exits 2 naming it (L4).
+rm -f "${current}"
+mkdir -p "${current}"
+launch_env "${lc}/.claude/hooks/guard-bash.sh" 'git status'
+if [[ "${l_rc}" -eq 2 && "${l_err}" == *"${current}"* ]]; then pass; else fail "a directory at ${current} should exit 2 naming it (rc ${l_rc}): ${l_err}"; fi
+rmdir "${current}"
+
+# A read-only .tools exits 2 naming it (L4).
+lr="${work}/lr"
+fresh_copy "${lr}"
+mkdir -p "${lr}/.tools"
+chmod 555 "${lr}/.tools"
+launch_env "${lr}/.claude/hooks/guard-bash.sh" 'git status'
+chmod 755 "${lr}/.tools"
+if [[ "${l_rc}" -eq 2 && "${l_err}" == *"${lr}/.tools"* ]]; then pass; else fail "a read-only .tools should exit 2 naming it (rc ${l_rc}): ${l_err}"; fi
+
+# The build deadline (L2): a go that never finishes is stopped and exits 2.
+slowgo="${work}/slowgo"
+mkdir -p "${slowgo}"
+printf '#!/bin/sh\nexec sleep 30\n' >"${slowgo}/go"
+chmod +x "${slowgo}/go"
+fresh_copy "${lr}"
+started=${SECONDS}
+launch_env "${lr}/.claude/hooks/guard-bash.sh" 'git status' PATH="${slowgo}:${PATH}" GUARD_BUILD_DEADLINE=1
+if [[ "${l_rc}" -eq 2 && "${l_err}" == *'longer than 1 s'* && $((SECONDS - started)) -lt 10 ]]; then
+  pass
+else
+  fail "a build past the deadline should exit 2 within seconds (rc ${l_rc}, $((SECONDS - started)) s): ${l_err}"
+fi
+
+# An unexpected error in a function (chmod in build) and in $(...) (the
+# source hash) each give one message and exit 2 (L1).
+badtool="${work}/badtool"
+mkdir -p "${badtool}"
+printf '#!/bin/sh\nexit 1\n' >"${badtool}/chmod"
+chmod +x "${badtool}/chmod"
+fresh_copy "${lr}"
+launch_env "${lr}/.claude/hooks/guard-bash.sh" 'git status' PATH="${badtool}:${PATH}"
+one_error "an error inside a function"
+rm -f "${badtool}/chmod"
+printf '#!/bin/sh\nexit 3\n' >"${badtool}/shasum"
+chmod +x "${badtool}/shasum"
+launch_env "${guard}" 'git status' PATH="${badtool}:${PATH}"
+one_error "an error inside \$(...)"
 
 # --- stop-check.sh -----------------------------------------------------------
 

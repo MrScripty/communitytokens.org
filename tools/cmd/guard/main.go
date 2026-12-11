@@ -1,6 +1,8 @@
 // Command guard is the Claude Code PreToolUse hook for the Bash tool. It reads
-// the hook JSON on stdin, parses tool_input.command as bash, and denies the
-// commands that skip the gates or change main by another route. A denial
+// the hook JSON on stdin, parses tool_input.command as bash, and denies every
+// git or gh state change that is not one of its listed forms, with the
+// shells, wrappers and runners that could hide one (rules and threat model:
+// docs/adr/0007-command-guard.md). A denial
 // prints the PreToolUse decision JSON and exits 0; an allowed command prints
 // nothing. Any failure of the guard itself exits 2 with the reason on stderr,
 // which Claude Code treats as a block.
@@ -42,7 +44,7 @@ func denyJSON(reason string) []byte {
 }
 
 // run returns what to print and the exit code.
-func run(stdin io.Reader, branchOf func(string) string) (out []byte, code int) {
+func run(stdin io.Reader, e *env) (out []byte, code int) {
 	defer func() {
 		if r := recover(); r != nil {
 			out, code = []byte(fmt.Sprintf("guard: internal error: %v\n", r)), 2
@@ -54,14 +56,14 @@ func run(stdin io.Reader, branchOf func(string) string) (out []byte, code int) {
 	}
 	var in hookInput
 	if err := json.Unmarshal(raw, &in); err != nil || in.ToolInput.Command == nil {
-		return denyJSON("guard could not read tool_input.command from the hook input"), 0
+		return denyJSON("W1: the guard could not read tool_input.command from the hook input. " + r0), 0
 	}
 	cwd := in.Cwd
 	if cwd == "" {
 		cwd = "."
 	}
-	if reason := decide(*in.ToolInput.Command, cwd, branchOf); reason != "" {
-		return denyJSON(reason), 0
+	if d := decide(*in.ToolInput.Command, cwd, e); d != nil {
+		return denyJSON(d.reason), 0
 	}
 	return nil, 0
 }
@@ -72,7 +74,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "guard: timed out")
 		os.Exit(2)
 	})
-	out, code := run(os.Stdin, gitBranch)
+	out, code := run(os.Stdin, liveEnv())
 	if code != 0 {
 		fmt.Fprint(os.Stderr, string(out))
 		os.Exit(code)

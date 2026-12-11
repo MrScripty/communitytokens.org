@@ -1,0 +1,114 @@
+# 0007. The Claude Code guard allows git and gh state changes only in listed forms
+
+## Status
+
+Proposed
+
+## Context
+
+Agents run shell commands through Claude Code's Bash tool. A PreToolUse hook
+(`.claude/hooks/guard-bash.sh`, which builds and runs `tools/cmd/guard`) reads
+each command before it runs. Two rounds of a denylist guard each closed the
+reported bypasses and each review found new spellings of the same kind:
+clustered `gh api` flags, quoted brace expansion, abbreviated `git config`
+options, `xargs` into a wrapper, value options hiding `--no-verify`. A list of
+bad spellings grows with every spelling a model tries after a denial.
+
+Threat model: the guard stops a Claude model doing ordinary work here from
+skipping the local gates or changing main, release tags or repository settings
+on GitHub, including through the next plausible spelling after a denial;
+deliberate obfuscation (scripts, interpreters, PATH shims, symlinks) and
+Edit/Write changes to gate files are out of scope, backstopped by ci-status,
+pre-push's refusal of refs/heads/main and the deploy gate.
+
+## Decision
+
+The guard allows a git or gh state change only in a form on its lists, read
+from the fully evaluated argument list; reads stay open. The rule IDs below
+start every denial, followed by the allowed form when there is one and the
+sentence "If no allowed form fits the task, stop and ask Sev; do not try
+another spelling, wrapper or tool." The lists live in `tools/cmd/guard/tables.go`,
+transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt`).
+
+- Words (W1 to W3). The command is parsed as bash; every call, declaration and
+  assignment is visited, in function bodies, substitutions and unquoted
+  here-documents too. Each word is expanded as bash would (quotes, escapes,
+  `$'...'`, brace expansion) with mvdan.cc/sh's `expand` package. A word that
+  needs runtime state is dynamic, and in git and `gh api` arguments a dynamic
+  word passes only as a quoted option value, after `--`, or as a Tier H
+  operand with a written-out start.
+- Commands (C1 to C9). Names compare by basename, case-insensitively. Nine
+  prefixes peel by exact grammars; bash, sh, zsh, dash and ksh are parsed
+  through `-c`, scripts and quoted here-documents; other shells, `eval`,
+  `trap`, `alias`, `source`, `find -exec`, `watch`, `xargs` and `parallel`
+  each have a rule; any other command that is not known to run nothing denies
+  when an argument names git, gh or a shell. `--demo-day-override`,
+  `sign-release.sh` and the release key and config paths deny.
+- Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist;
+  `BASH_ENV` and `ENV` take the script rule; editor and pager variables are
+  checked as commands.
+- git (G1 to G9). Global options and `-c` keys follow lists. Subcommands are
+  push, config, the hook-running Tier H and a Tier F list; aliases and
+  unlisted subcommands deny. `--no-verify` and its abbreviations deny anywhere
+  in a hook-running command, and `-n` in commit and am clusters. Pushes name
+  HEAD, HEAD:<branch> or <branch> on a remote name, to a branch that is not
+  main, a ref path or a tag; a forced push updates only the current branch; a
+  push without a refspec checks `@{push}`. The guard follows `cd`, `git -C`
+  and branch changes along the command, and reads the branch, `@{push}`,
+  `remote.<r>.push`, `remote.<r>.mirror`, `core.hooksPath` and the top level
+  from the repository. Before a hook-running command it checks that
+  `core.hooksPath` is `.githooks`, the three hooks are executable, and no
+  earlier command in the input wrote them or `.git/config`. `git config`
+  writes take listed keys and `core.hooksPath .githooks`.
+- gh (H1 to H7). `gh <group> <verb>` pairs follow a list. `gh api` takes exact
+  flag spellings; reads pass; writes pass only for the pull request comment,
+  reply and review endpoints and issue comments; graphql mutations deny
+  (Phase B adds a review-thread mutation allowlist).
+- Launcher (L1 to L4). The build ignores GOENV, GOOS and workspaces, stops
+  after 100 s, prunes old binaries, and every launcher error exits 2 with one
+  message.
+
+### Accepted denials
+
+Each costs one retry with the allowed form the denial names: dynamic
+refspecs such as `git push origin "$(git branch --show-current)"` (use
+`git push -u origin HEAD`), `sh -c "$(...)"`, `trap "rm -f $tmp"` (use single
+quotes), tag pushes, `bash "$s"`, `"$cmd"`, `gh -R x pr ...` (put the flag
+after the verb), `gh workflow run`, `git commit -m --no-verify`, and `gh api`
+writes outside the listed endpoints. Repository settings changes through
+`gh api` therefore need Sev to run them.
+
+### Parked classes
+
+These stay allowed on purpose; `tools/cmd/guard/residual_test.go` asserts
+each, with its backstop.
+
+| Class | Backstop |
+|---|---|
+| Script files, interpreters, make, go run, `bash x.sh <<< ...` | CI ci-status, pre-push, the hooks-on check |
+| PATH shims, symlinks to git or /dev/stdin, shell-snapshot aliases, symbolic-ref pointing a branch at main | pre-push refuses refs/heads/main; CI |
+| Edit/Write, or file commands in a separate call, changing gate files | the hooks-on check at the next hook-running git command; the gate-18 ask hook after the demo; CI's gate-change callout |
+| An abbreviated value option followed by `--` and a variable (`git commit --mess -- "$NV"`) | pre-push, CI |
+| curl to api.github.com with a token found outside gh | CI on main, the deploy gate's ci-status check |
+| Two agents switching branches in one worktree between the hook and the command | pre-push |
+| cherry-pick, revert and rebase replays skipping commit-msg by git's design | CI's full-history secrets scan |
+
+## Consequences
+
+- A new spelling of a denied command denies because it is absent from a
+  list; the guard needs no new rule per spelling.
+- Ordinary work that falls outside the lists denies once and names the form
+  to use. Repository settings, merges, releases and workflow runs stay with
+  Sev.
+- A git or gh upgrade that adds an option to a listed form needs a table
+  change. Phase B adds a test of the tables against `git <sub> -h` and
+  `gh api --help`.
+- Branch protection is unavailable on the Free plan, so CI's ci-status check,
+  pre-push and the deploy gate remain the backstop for every parked class.
+
+## Options turned down
+
+- A hardened denylist: two review rounds showed each fix invites the next
+  spelling.
+- Denying only what the threat model names, with no allowlist: it leaves the
+  same open-ended spelling problem for `git push` and `gh api`.
