@@ -2065,8 +2065,9 @@ td.none {
   }
 }
 
-/* Donate: April's DONATE image at the top right of the site head and the dashboard head, and the
-   donation page. The head button is always shown; on a phone it takes the head's first row. */
+/* Donate: April's DONATE image in the site head and the dashboard head, on the logo's row, centred
+   on it at every width. On a phone the logo takes the left and the image the right of the first
+   row, with the title below; from 600px (700px on the dashboard) the title sits between them. */
 
 .donate-head {
   display: block;
@@ -2077,47 +2078,102 @@ td.none {
 
 .donate-head img {
   display: block;
-  width: 240px;
-  max-width: 100%;
+  width: clamp(160px, 42vw, 240px);
   height: auto;
 }
 
-@media (max-width: 599px) {
-  .donate-head {
-    order: -1;
-    grid-column: 1 / -1;
-  }
+.site-head .window-body {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.site-head .window-body > a:first-child,
+.dash-head .window-body > a:first-child {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+}
+
+.site-head .window-body > .donate-head,
+.dash-head .window-body > .donate-head {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.site-head .window-body > div,
+.dash-head .window-body > div {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.site-head .menubar-wrap,
+.dash-head nav {
+  grid-column: 1 / -1;
+  grid-row: 3;
 }
 
 @media (min-width: 600px) {
   .site-head .window-body {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
-}
-
-/* On the dashboard the button sits in the title bar, which has room: the one-screen layout has none
-   to spare in the head's body. On a phone it takes the title bar's second row. */
-
-.dash-head .titlebar .donate-head {
-  margin: 0 0 0 1.5rem;
-}
-
-.dash-head .titlebar .donate-head img {
-  width: auto;
-  height: 30px;
-}
-
-@media (max-width: 699px) {
-  .dash-head .titlebar .donate-head {
-    order: 2;
-    flex-basis: 100%;
-    margin: 0.3rem 0;
-    grid-column: auto;
+  .site-head .window-body > div {
+    grid-column: 2;
+    grid-row: 1;
   }
-  .dash-head .titlebar .donate-head img {
-    width: 240px;
-    height: auto;
-    margin-left: auto;
+  .site-head .window-body > .donate-head {
+    grid-column: 3;
+  }
+  .site-head .menubar-wrap {
+    grid-row: 2;
+  }
+}
+
+.dash-head .window-body > .donate-head img {
+  width: clamp(160px, 42vw, 240px);
+}
+
+@media (min-width: 700px) {
+  .dash-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .dash-head .window-body > div {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .dash-head .window-body > .donate-head {
+    grid-column: 3;
+  }
+  .dash-head nav {
+    grid-row: 2;
+  }
+  .dash-head .window-body > .donate-head img {
+    width: auto;
+    height: 32px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .dash-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    column-gap: 0.7rem;
+  }
+  .dash-head nav {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .dash-head nav ul {
+    gap: 0.4rem;
+  }
+  .dash-head .button {
+    padding-inline: 0.6rem;
+  }
+  .dash-head .window-body > .donate-head img {
+    height: 28px;
+  }
+}
+
+@media (min-width: 1200px) and (max-width: 1919px) {
+  .dash-head .operator {
+    font-size: 0.85em;
   }
 }
 
