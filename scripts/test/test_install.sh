@@ -145,7 +145,7 @@ ran() { # ran LINE...: the stand-in logged exactly these lines
 installed() { # installed PLATFORM: ~/.communitytokens/bin/ct-agent is that stand-in, mode 0755
 	local bin=${home}/.communitytokens/bin
 	local mode
-	mode=$(stat -f %Lp "${bin}/ct-agent" 2>/dev/null || stat -c %a "${bin}/ct-agent")
+	mode=$(stat -c %a "${bin}/ct-agent" 2>/dev/null || stat -f %Lp "${bin}/ct-agent")
 	cmp -s "${bin}/ct-agent" "${dl}/ct-agent-$1" && [[ "${mode}" = 755 ]] && cmp -s "${bin}/SHA256SUMS" "${dl}/SHA256SUMS"
 }
 no_leftovers() {
@@ -186,7 +186,7 @@ for shell in /bin/sh /bin/dash "/bin/bash --posix"; do
 	expect "${shell}: installs the checked agent, mode 0755, and SHA256SUMS" installed darwin-arm64
 	expect "${shell}: leaves no download folder" no_leftovers
 	expect "${shell}: never prints the code" code_unseen
-	mode=$(stat -f %Lp "${home}/.communitytokens" 2>/dev/null || stat -c %a "${home}/.communitytokens")
+	mode=$(stat -c %a "${home}/.communitytokens" 2>/dev/null || stat -f %Lp "${home}/.communitytokens")
 	expect "${shell}: ~/.communitytokens is private (0700)" test "${mode}" = 700
 
 	stage

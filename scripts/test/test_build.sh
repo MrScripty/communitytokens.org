@@ -85,8 +85,8 @@ filetype() { # filetype FILE PATTERN: file(1) describes FILE with PATTERN (a gre
 expect "gateway is a static linux/arm64 ELF" filetype "${a}/ct-gateway-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
 expect "linux/arm64 agent is a static ELF" filetype "${a}/ct-agent-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
 expect "linux/amd64 agent is a static ELF" filetype "${a}/ct-agent-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
-expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit executable arm64'
-expect "darwin/amd64 agent is Mach-O x86_64" filetype "${a}/ct-agent-darwin-amd64" '^Mach-O 64-bit executable x86_64'
+expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
+expect "darwin/amd64 agent is Mach-O x86_64" filetype "${a}/ct-agent-darwin-amd64" '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
 expect "install.sh is deploy/install.sh" cmp -s "${a}/install.sh" "${root}/deploy/install.sh"
 
 # BUILDINFO records the build: the commit, the agent version and `go version` of the pinned toolchain.
