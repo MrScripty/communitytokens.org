@@ -136,8 +136,16 @@ var arithAssign = map[syntax.BinAritOperator]bool{
 
 // builtinSets notes the variables a builtin sets by name: read, getopts,
 // mapfile, readarray, unset, let and wait -p take them as operands, printf
-// after -v. A name that is not written out may be any tracked variable.
+// after -v. A name that is not written out may be any tracked variable. A
+// prompt variable set this way holds text the guard has not seen, so it
+// denies (E2), but for unset and let, which leave no text.
 func (c *checker) builtinSets(base string, args []field) {
+	note := func(name string) {
+		c.noteSet(name)
+		if promptVars[name] && base != "unset" && base != "let" {
+			c.denyf("E2", "", "%s is set by %s to text the guard has not seen, and bash expands it, substitutions included, each time it prints it", name, base)
+		}
+	}
 	switch base {
 	case "read", "getopts", "mapfile", "readarray", "unset", "let", "wait":
 		for _, a := range args {
@@ -146,7 +154,7 @@ func (c *checker) builtinSets(base string, args []field) {
 				continue
 			}
 			name, _, _ := strings.Cut(a.val, "=")
-			c.noteSet(strings.TrimSpace(name))
+			note(strings.TrimSpace(name))
 		}
 	case "printf":
 		for i, a := range args {
@@ -156,10 +164,10 @@ func (c *checker) builtinSets(base string, args []field) {
 				if args[i+1].dyn {
 					c.noteSetUnknown()
 				} else {
-					c.noteSet(args[i+1].val)
+					note(args[i+1].val)
 				}
 			case strings.HasPrefix(a.val, "-v"):
-				c.noteSet(a.val[2:])
+				note(a.val[2:])
 			default:
 			}
 		}

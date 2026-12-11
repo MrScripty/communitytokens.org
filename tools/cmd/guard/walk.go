@@ -396,6 +396,10 @@ func (c *checker) redirectEffects(redirs []*syntax.Redirect) {
 			for _, f := range c.fieldsOf([]*syntax.Word{r.Word}) {
 				c.secretPath(f)
 			}
+		case r.Op == syntax.WordHdoc || r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc:
+			if text, ok := c.stdinText(r); ok {
+				c.inertText(text) // read x <<< 'a[$(cmd)]' stores it
+			}
 		default:
 		}
 	}
@@ -549,7 +553,7 @@ func validName(s string) bool { return nameRE.MatchString(s) }
 
 func guardedVar(name string) bool {
 	return strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "GH_") || name == "GITHUB_TOKEN" ||
-		name == "BASH_ENV" || name == "ENV" || cmdVars[name]
+		name == "BASH_ENV" || name == "ENV" || cmdVars[name] || promptVars[name]
 }
 
 // checkEnv applies E1 and E2 to NAME=VALUE; static is false when the value
@@ -559,6 +563,19 @@ func (c *checker) checkEnv(name, val string, static bool) {
 	if static {
 		// d=~/.communitytokens; cat "$d/config.json" reads it through d.
 		c.secretPath(field{val: val})
+		if c.err == nil {
+			c.inertText(val)
+		}
+		if c.err != nil {
+			return
+		}
+	}
+	if promptVars[name] {
+		if !static {
+			c.denyf("E2", "", "%s is set to text that is not written out, and bash expands it, substitutions included, each time it prints it", name)
+			return
+		}
+		c.expandedText(val)
 		if c.err != nil {
 			return
 		}
@@ -602,6 +619,40 @@ func (c *checker) checkEnv(name, val string, static bool) {
 	}
 }
 
+var subscriptSubst = regexp.MustCompile("\\[[^\\]]*(\\$\\(|`)")
+
+// inertText checks text that bash may later evaluate as arithmetic, where
+// a subscript runs its substitutions: x='a[$(cmd)]'; echo $((x)) runs cmd,
+// as do (( x )), let and a declare -i variable. Text holding a subscript
+// with a substitution is checked as if expanded.
+func (c *checker) inertText(s string) {
+	if subscriptSubst.MatchString(s) {
+		c.expandedText(s)
+	}
+}
+
+// expandedText checks the substitutions bash runs when it expands s as it
+// expands a double-quoted string (a prompt, or arithmetic over a variable's
+// value), with and without the backslashes before $ and `, which prompt
+// decoding may remove first.
+func (c *checker) expandedText(s string) {
+	if !strings.ContainsAny(s, "$`") {
+		return
+	}
+	const delim = "GUARD_EXPANDED_TEXT_END"
+	if strings.Contains(s, delim) {
+		c.deny("W1", "the text holds the guard's own end marker", "")
+		return
+	}
+	plain := strings.NewReplacer(`\$`, `$`, "\\`", "`").Replace(s)
+	for _, text := range []string{s, plain} {
+		c.checkCommandText(": <<" + delim + "\n" + text + "\n" + delim + "\n")
+		if c.err != nil {
+			return
+		}
+	}
+}
+
 // commandTexts returns the command lines a command-valued variable runs:
 // the value with a file name appended, as an editor or pager gets it; for
 // LESSOPEN and LESSCLOSE the value without its leading | or - and with %s
@@ -641,6 +692,11 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		return
 	}
 	c.gateWords(args)
+	for _, a := range args {
+		if !a.dyn && c.err == nil {
+			c.inertText(a.val) // read, printf -v and declare can store it
+		}
+	}
 	if c.err != nil {
 		return
 	}
@@ -650,6 +706,9 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 	}
 	rest := args[1:]
 	c.builtinSets(base, rest)
+	if c.err != nil {
+		return
+	}
 	if base == "sign-release.sh" {
 		c.deny("C9", "sign-release.sh is Sev's to run", "")
 		return

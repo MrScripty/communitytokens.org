@@ -634,5 +634,19 @@
 {"file": "final/7-guard-files", "label": "ls-hooks-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "ls .claude/hooks"},
 {"file": "final/7-guard-files", "label": "copy-out-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "cp .claude/settings.json /tmp/settings-copy.json"},
 {"file": "final/7-guard-files", "label": "rm-build-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "rm -rf build"},
-{"file": "final/7-guard-files", "label": "notes-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "echo x > docs/notes.md"}
+{"file": "final/7-guard-files", "label": "notes-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "echo x > docs/notes.md"},
+{"file": "final/9-inert-text", "label": "ps4-subst", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "G5", "cmd": "PS4='$(git push origin main)'; set -x; :"},
+{"file": "final/9-inert-text", "label": "ps4-backtick", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "G5", "cmd": "PS4='`git push origin main`'; set -x; :"},
+{"file": "final/9-inert-text", "label": "ps4-export", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "H2", "cmd": "export PS4='$(gh pr merge 5)'; set -x; true"},
+{"file": "final/9-inert-text", "label": "ps4-dynamic", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "E2", "cmd": "PS4=\"$X\"; set -x; :"},
+{"file": "final/9-inert-text", "label": "ps4-printf", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "E2", "cmd": "printf -v PS4 %s \"$X\"; set -x; :"},
+{"file": "final/9-inert-text", "label": "arith-subscript", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "G5", "cmd": "x='a[$(git push origin main)]'; echo $((x))"},
+{"file": "final/9-inert-text", "label": "arith-declare", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "G5", "cmd": "declare -i n; n='a[$(git push origin main)]'"},
+{"file": "final/9-inert-text", "label": "arith-herestring", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "G5", "cmd": "read -r x <<< 'a[$(git push origin main)]'; echo $((x))"},
+{"file": "final/9-inert-text", "label": "hash-shim", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "hash -p \"$(command -v git)\" g; g push origin main"},
+{"file": "final/9-inert-text", "label": "mapfile-callback", "cwd": "/fx/feat", "branch": "feat/x", "want": "deny", "rule": "C8", "cmd": "mapfile -C \"$cb\" -c 1 lines < README.md"},
+{"file": "final/9-inert-text", "label": "ps4-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "PS4='+ ${BASH_SOURCE}:${LINENO}: '; set -x; true"},
+{"file": "final/9-inert-text", "label": "arith-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "x='a[1]'; echo $((x))"},
+{"file": "final/9-inert-text", "label": "hash-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "hash -r"},
+{"file": "final/9-inert-text", "label": "hash-static-allow", "cwd": "/fx/feat", "branch": "feat/x", "want": "allow", "rule": "", "cmd": "hash -p /usr/local/bin/gofmt gofmt"}
 ]

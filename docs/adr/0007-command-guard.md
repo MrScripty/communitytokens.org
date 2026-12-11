@@ -76,7 +76,14 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   through `builtin`, `command` or quoting, and a bare `export NAME`, whose
   value the guard has not seen; `BASH_ENV` and `ENV` take the script rule;
   editor and pager variables, `MANPAGER`, `BROWSER`, `LESSOPEN` and
-  `LESSCLOSE` are checked as commands.
+  `LESSCLOSE` are checked as commands. `PS0`, `PS1`, `PS2` and `PS4`, which
+  bash expands when it prints them (`PS4` under `set -x`), are checked as
+  expanded text, and deny when not written out or set by `read` or
+  `printf -v`. Any written-out word, assignment value or here-string with
+  a subscript holding a substitution (`x='a[$(cmd)]'`) is checked as
+  expanded text too, since arithmetic over it (`$((x))`) runs the
+  substitution. `hash`, whose `-p` makes a name run a path, and `mapfile`
+  and `readarray`, whose `-C` runs a callback, join the runners list.
 - git (G1 to G9). Global options and `-c` keys follow lists. Subcommands are
   push, config, the hook-running Tier H and a Tier F list; aliases and
   unlisted subcommands deny. `--no-verify` and its abbreviations deny anywhere

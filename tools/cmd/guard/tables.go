@@ -56,11 +56,18 @@ var (
 	brewRunners = set("bundle", "sh", "ruby", "irb")
 )
 
-// runners may not be an xargs or parallel target (C7).
+// runners may not be an xargs or parallel target (C7), and deny when an
+// argument is not written out (C8). The final review adds hash, whose -p
+// makes a name run a path, and mapfile and readarray, whose -C runs a
+// callback.
 var runners = union(prefixes, shells, otherShells, set("xargs", "parallel", "find", "watch", "eval", "sudo",
 	"doas", "su", "ssh", "caffeinate", "arch", "script", "flock", "setsid", "ionice", "chrt", "taskset",
 	"tmux", "screen", "docker", "podman", "mise", "brew", "npx", "bunx", "pnpm", "xcrun", "sandbox-exec",
-	"chroot", "unbuffer", "hyperfine", "entr", "watchexec", "nix-shell", "busybox"))
+	"chroot", "unbuffer", "hyperfine", "entr", "watchexec", "nix-shell", "busybox", "hash", "mapfile", "readarray"))
+
+// promptVars are expanded, command substitutions included, each time bash
+// prints them: PS4 by set -x, the rest at an interactive prompt (E2).
+var promptVars = set("PS0", "PS1", "PS2", "PS4")
 
 // tierF are the git subcommands that pass with no option scan, except the
 // checks in tierFChecks (G2).

@@ -11,7 +11,7 @@ Final review: man runs its -P value (and GNU --pager) through sh, so that value 
 
 == RUNNERS (C7: an xargs or parallel target with one of these basenames denies)
 the PREFIXES names, the C3 shells, OTHER_SHELLS, xargs parallel find watch eval sudo doas su ssh caffeinate arch script flock setsid ionice chrt taskset tmux screen docker podman mise brew npx bunx pnpm xcrun sandbox-exec chroot unbuffer hyperfine entr watchexec nix-shell busybox
-Final review: a RUNNERS command run as a command (outside the peeled prefixes and the parsed shells) denies under C8 when any argument is not written out, after the NONEXEC test (brew install "$PKG" stays allowed).
+Final review: a RUNNERS command run as a command (outside the peeled prefixes and the parsed shells) denies under C8 when any argument is not written out, after the NONEXEC test (brew install "$PKG" stays allowed). hash (-p makes a name run a path), mapfile and readarray (-C runs a callback) join RUNNERS.
 
 == PREFIXES (C2; exact grammars, any other option denies)
 command [-p]            (command -v|-V: a query, allow)
@@ -87,6 +87,7 @@ gh: allow GH_REPO GH_PAGER(E2) GH_DEBUG GH_PROMPT_DISABLED GH_NO_UPDATE_NOTIFIER
 BASH_ENV, ENV: the C3 script rule.
 Round 4: E1 covers export, declare, typeset, readonly and local however reached (builtin, command, quoted or escaped names); a guarded name declared with no value (export NAME after printf -v, read or ${NAME:=}) or with += is checked as a value not written out; declare -n naming a guarded or unknown variable denies.
 CMD_VARS (E2): GIT_EDITOR GIT_SEQUENCE_EDITOR GIT_PAGER GH_PAGER EDITOR VISUAL PAGER, and from the final review MANPAGER BROWSER (each colon-separated entry too) LESSOPEN LESSCLOSE (leading | or - dropped, %s filled in)
+PROMPT_VARS (E2, final review): PS0 PS1 PS2 PS4, checked as text bash expands (substitutions run); a value not written out, or one set by read, getopts, mapfile, readarray, wait -p or printf -v, denies. A written-out word, assignment value, here-string or here-document holding a subscript with a substitution (a[$(cmd)] or a[`cmd`]) is checked the same way, since arithmetic over it runs the substitution.
 
 == GH_PAIRS (H2, cobra aliases included)
 pr: view list ls status checks diff create new edit comment ready checkout co
