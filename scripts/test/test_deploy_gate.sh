@@ -22,7 +22,7 @@ set +e
 
 sha=0123456789abcdef0123456789abcdef01234567
 bin=${work}/bin
-mkdir -p "${bin}"
+mkdir -p "${bin}" "${work}/empty" # empty: a PATH without gh
 cat >"${bin}/gh" <<'EOF'
 #!/bin/bash
 # Stub gh: records its arguments, prints STUB_RUNS, exits STUB_RC.
@@ -73,7 +73,7 @@ else
 	fail "no run at all refuses"
 fi
 if ! gate "" 1 && says "could not read"; then pass "a failed gh call refuses"; else fail "a failed gh call refuses"; fi
-if ! PATH=/usr/bin:/bin ci_green "${sha}" >"${work}/out" 2>&1 && says "gh is not installed"; then
+if ! PATH=${work}/empty ci_green "${sha}" >"${work}/out" 2>&1 && says "gh is not installed"; then
 	pass "a missing gh refuses"
 else
 	fail "a missing gh refuses"
