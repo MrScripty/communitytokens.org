@@ -78,18 +78,18 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	for _, q := range []string{"PRAGMA journal_mode=WAL", schema} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, err
 		}
 	}
 	for _, c := range addedColumns {
 		if err := addColumn(ctx, db, c[0], c[1], c[2]); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, err
 		}
 	}
 	if err := migrateEvents(ctx, db); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return &Store{db: db}, nil
@@ -105,12 +105,12 @@ func addColumn(ctx context.Context, db *sql.DB, table, column, def string) error
 	for rows.Next() {
 		var n string
 		if err := rows.Scan(&n); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		have = append(have, n)
 	}
-	rows.Close() // before the ALTER: the pool holds one connection
+	_ = rows.Close() // before the ALTER: the pool holds one connection
 	if err := rows.Err(); err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func (s *Store) OpenConnection(ctx context.Context, box string, at time.Time) (i
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	open, err := openConnections(ctx, tx, box)
 	if err != nil {
 		return 0, err
@@ -240,7 +240,7 @@ func (s *Store) CloseConnection(ctx context.Context, id int64, at time.Time) err
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var box string
 	err = tx.QueryRowContext(ctx, `UPDATE connections SET disconnected_at=? WHERE rowid=? AND disconnected_at IS NULL RETURNING box`,
 		at.Unix(), id).Scan(&box)
@@ -269,7 +269,7 @@ func (s *Store) CloseOpenConnections(ctx context.Context, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.QueryContext(ctx, `UPDATE connections SET disconnected_at=? WHERE disconnected_at IS NULL RETURNING box`, at.Unix())
 	if err != nil {
 		return err
@@ -279,7 +279,7 @@ func (s *Store) CloseOpenConnections(ctx context.Context, at time.Time) error {
 	for rows.Next() {
 		var box string
 		if err := rows.Scan(&box); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		if !seen[box] {
@@ -287,7 +287,7 @@ func (s *Store) CloseOpenConnections(ctx context.Context, at time.Time) error {
 			boxes = append(boxes, box)
 		}
 	}
-	rows.Close() // before the inserts: the transaction holds one connection
+	_ = rows.Close() // before the inserts: the transaction holds one connection
 	if err := rows.Err(); err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func (s *Store) ListConnections(ctx context.Context, box string) ([]Connection, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Connection
 	for rows.Next() {
 		var c Connection
@@ -367,7 +367,7 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test)
 VALUES(?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test); err != nil {
@@ -386,7 +386,7 @@ func (s *Store) ListUsage(ctx context.Context, box string) ([]Usage, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Usage
 	for rows.Next() {
 		u, err := scanUsage(rows)
@@ -572,7 +572,7 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 	if err != nil {
 		return "", false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var box, display, machine, invite, state, proof string
 	var exp int64
 	var loc sql.NullString
@@ -652,7 +652,7 @@ func (s *Store) IssueBoxToken(ctx context.Context, code, tokenHash string, now t
 	if err != nil {
 		return "", err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var box string
 	err = tx.QueryRowContext(ctx, `SELECT box FROM enrollments WHERE code=? AND state='confirmed' AND box_token_hash='' AND expires_at>?`,
 		code, now.Unix()).Scan(&box)
@@ -683,7 +683,7 @@ func (s *Store) InsertKeyLimited(ctx context.Context, k Key, since time.Time, ma
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
 	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
 SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
@@ -711,12 +711,12 @@ func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
 		for rows.Next() {
 			var id string
 			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return Key{}, err
 			}
 			ids = append(ids, id)
 		}
-		rows.Close()
+		_ = rows.Close()
 		switch len(ids) {
 		case 0:
 			return Key{}, sql.ErrNoRows
@@ -754,7 +754,7 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if err := changed(tx.ExecContext(ctx, `DELETE FROM boxes WHERE name=?`, name)); err != nil {
 		if errors.Is(err, ErrStale) {
 			return sql.ErrNoRows
@@ -799,7 +799,7 @@ func (s *Store) ListBoxes(ctx context.Context) ([]Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Box
 	for rows.Next() {
 		b, err := scanBox(rows)
@@ -826,7 +826,7 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]Totals{}
 	for rows.Next() {
 		var t Totals
@@ -864,7 +864,7 @@ func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Totals
 	for rows.Next() {
 		var t Totals
@@ -889,7 +889,7 @@ WHERE (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, li
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []LedgerRow
 	for rows.Next() {
 		var r LedgerRow
@@ -943,7 +943,7 @@ FROM connections GROUP BY box`, now.Unix())
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]ConnStats{}
 	for rows.Next() {
 		var box string
@@ -999,7 +999,7 @@ func migrateEvents(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&n); err != nil {
 		return err
@@ -1038,7 +1038,7 @@ func backfillEvents(ctx context.Context, tx *sql.Tx) error {
 		var on int64
 		var off sql.NullInt64
 		if err := rows.Scan(&box, &on, &off); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		edges[box] = append(edges[box], edge{on, +1})
@@ -1046,7 +1046,7 @@ func backfillEvents(ctx context.Context, tx *sql.Tx) error {
 			edges[box] = append(edges[box], edge{off.Int64, -1})
 		}
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
@@ -1076,12 +1076,12 @@ func backfillEvents(ctx context.Context, tx *sql.Tx) error {
 		for rows.Next() {
 			e := event{kind: q.kind}
 			if err := rows.Scan(&e.ms, &e.box, &e.ref); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			evs = append(evs, e)
 		}
-		rows.Close()
+		_ = rows.Close()
 		if err := rows.Err(); err != nil {
 			return err
 		}
@@ -1139,7 +1139,7 @@ func (s *Store) Activity(ctx context.Context, after int64, limit int, newest boo
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Event
 	for rows.Next() {
 		var e Event
@@ -1195,7 +1195,7 @@ func (s *Store) ServedSince(ctx context.Context, since time.Time) ([]Served, err
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Served
 	for rows.Next() {
 		var sv Served

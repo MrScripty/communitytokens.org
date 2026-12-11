@@ -118,14 +118,14 @@ func SaveConfig(path string, c Config) error {
 		return err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp) // gone already after the rename
+	defer func() { _ = os.Remove(tmp) }() // gone already after the rename
 	for _, step := range []func() error{
 		func() error { return f.Chmod(0o600) },
 		func() error { _, err := f.Write(append(b, '\n')); return err },
 		f.Sync,
 	} {
 		if err := step(); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 	}
@@ -195,7 +195,7 @@ func (e Env) withDefaults() (Env, error) {
 	return e, nil
 }
 
-func (e Env) printf(format string, args ...any) { fmt.Fprintf(e.Out, format, args...) }
+func (e Env) printf(format string, args ...any) { _, _ = fmt.Fprintf(e.Out, format, args...) }
 
 // lockedWriter keeps lines from goroutines whole: fmt.Fprintf makes one Write per call.
 type lockedWriter struct {
@@ -317,7 +317,7 @@ func (e Env) call(ctx context.Context, method, u string, body any, hdr map[strin
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBody))
 	return resp.StatusCode, b, err
 }
@@ -359,7 +359,7 @@ func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, m
 	if err != nil {
 		return nil, false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var show struct {
 		Capabilities []string `json:"capabilities"`
 	}
@@ -687,7 +687,7 @@ func Status(ctx context.Context, env Env) error {
 		var card struct {
 			Status string `json:"status"`
 		}
-		json.Unmarshal(body, &card)
+		_ = json.Unmarshal(body, &card)
 		env.printf("Box status: %s\n", card.Status)
 	default:
 		env.printf("Box status: %v\n", apiError(status, body))
@@ -934,7 +934,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 		}
 		return never, err
 	}
-	defer ws.CloseNow()
+	defer func() { _ = ws.CloseNow() }()
 	ws.SetReadLimit(readLimit)
 	codec := proto.NewCodec(ws)
 	hctx, hcancel := context.WithTimeout(ctx, welcomeTimeout)
@@ -993,11 +993,11 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			}
 			if quiet := r.env.Now().Sub(time.Unix(0, lastSeen.Load())); quiet >= r.env.Silence {
 				r.say("no word from the gateway for %s", quiet.Round(time.Second))
-				ws.CloseNow()
+				_ = ws.CloseNow()
 				return
 			}
 			if send(proto.Frame{T: "ping"}) != nil {
-				ws.CloseNow()
+				_ = ws.CloseNow()
 				return
 			}
 		}
@@ -1006,7 +1006,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		defer bg.Done()
 		select {
 		case <-ctx.Done():
-			ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
+			_ = ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
 		case <-stop:
 		}
 	}()
@@ -1024,7 +1024,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 				bg.Add(1)
 				go func() {
 					defer bg.Done()
-					send(proto.Frame{T: "pong"})
+					_ = send(proto.Frame{T: "pong"})
 					pongBusy.Store(false)
 				}()
 			}
@@ -1112,7 +1112,7 @@ func (rl *relay) models(ctx context.Context, send func(proto.Frame) error, id ui
 		rl.fail(ctx, send, id, n, "engine unavailable", err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineJSON))
 	if err != nil {
 		rl.fail(ctx, send, id, n, "engine unavailable", err)
@@ -1171,7 +1171,7 @@ func (rl *relay) fail(ctx context.Context, send func(proto.Frame) error, id uint
 		return
 	}
 	rl.say("request %d failed: %s (%v)", n, msg, err)
-	send(proto.Frame{T: "error", ID: id, Err: msg})
+	_ = send(proto.Frame{T: "error", ID: id, Err: msg})
 }
 
 // chat relays POST /v1/chat/completions to the engine for a shared model and streams the answer
@@ -1188,7 +1188,7 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 	}
 	var model string
 	if raw, ok := body["model"]; ok {
-		json.Unmarshal(raw, &model)
+		_ = json.Unmarshal(raw, &model)
 	}
 	if model == "" {
 		reply(send, req.ID, http.StatusBadRequest, "model is required")
@@ -1217,7 +1217,7 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		rl.fail(ctx, send, req.ID, n, "engine unavailable", err)
 		return
 	}
-	defer resp.Body.Close() // before EOF this closes the engine connection, which ends the generation
+	defer func() { _ = resp.Body.Close() }() // before EOF this closes the engine connection, which ends the generation
 	head := proto.Frame{T: "head", ID: req.ID, Status: resp.StatusCode}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		head.Header = map[string]string{"Content-Type": ct}

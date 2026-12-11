@@ -122,7 +122,7 @@ func messageText(raw json.RawMessage) (string, error) {
 	texts := make([]string, 0, len(parts))
 	for _, p := range parts {
 		var typ, text string
-		json.Unmarshal(p["type"], &typ)
+		_ = json.Unmarshal(p["type"], &typ)
 		if typ != "text" || json.Unmarshal(p["text"], &text) != nil {
 			return "", errors.New("this model takes text only: send content as text or text parts")
 		}
@@ -164,7 +164,7 @@ func errorText(raw json.RawMessage) string {
 	var o struct {
 		Message string `json:"message"`
 	}
-	json.Unmarshal(raw, &o)
+	_ = json.Unmarshal(raw, &o)
 	return o.Message
 }
 
@@ -305,7 +305,7 @@ func servesNativeChat(ctx context.Context, client *http.Client, base string, wai
 	if err != nil {
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var e struct {
 		Error json.RawMessage `json:"error"`
 	}
@@ -339,7 +339,7 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 		rl.fail(ctx, send, req.ID, n, "engine unavailable", err)
 		return
 	}
-	defer resp.Body.Close() // before the answer ends this closes the engine connection, which ends the generation
+	defer func() { _ = resp.Body.Close() }() // before the answer ends this closes the engine connection, which ends the generation
 	done := func(status int, c *nativeChunk) {
 		tokens := ""
 		if c != nil {

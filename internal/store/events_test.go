@@ -16,7 +16,7 @@ func openTest(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	return s, path
 }
 
@@ -40,7 +40,7 @@ func journal(t *testing.T, s *Store) []string {
 	t.Helper()
 	rows, err := s.db.QueryContext(t.Context(), `SELECT kind, box FROM events ORDER BY id`)
 	must(t, err)
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var kind, box string
@@ -202,7 +202,7 @@ func TestEventsJournal(t *testing.T) {
 // connections, usage rows and consumer keys, with the same online and offline rule as live rows.
 func TestEventsBackfill(t *testing.T) {
 	s, path := openTest(t)
-	s.Close()
+	_ = s.Close()
 	db, err := sql.Open("sqlite", path)
 	must(t, err)
 	t0 := int64(1_800_000_000)
@@ -229,11 +229,11 @@ func TestEventsBackfill(t *testing.T) {
 		_, err := db.ExecContext(t.Context(), q, args[:n]...)
 		must(t, err)
 	}
-	db.Close()
+	_ = db.Close()
 
 	s, err = Open(t.Context(), path)
 	must(t, err)
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	if got, want := journal(t, s), []string{"box_online test-e2e", "box_offline test-e2e", "box_online sevslaptop", "key_issued ",
 		"call test-e2e", "call sevslaptop", "box_offline sevslaptop", "box_online sevslaptop"}; !slices.Equal(got, want) {
 		t.Fatalf("backfilled journal %q, want %q", got, want)
@@ -254,7 +254,7 @@ func TestEventsBackfill(t *testing.T) {
 		}
 	}
 	// Reopening backfills nothing twice.
-	s.Close()
+	_ = s.Close()
 	s, err = Open(t.Context(), path)
 	must(t, err)
 	again, _, err := s.Activity(t.Context(), 0, 50, false, time.Time{})
@@ -345,7 +345,7 @@ func TestQueriesUseIndexes(t *testing.T) {
 			must(t, rows.Scan(&id, &parent, &unused, &detail))
 			plan = append(plan, detail)
 		}
-		rows.Close()
+		_ = rows.Close()
 		joined := strings.Join(plan, "; ")
 		if strings.Contains(joined, "SCAN usage") || strings.Contains(joined, "SCAN events") || strings.Contains(joined, "SCAN e ") ||
 			!strings.Contains(joined, tc.want) {

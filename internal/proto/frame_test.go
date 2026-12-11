@@ -37,7 +37,7 @@ func pair(t *testing.T) (client, server *Codec) {
 	sc := <-srvCh
 	cc.SetReadLimit(1 << 22)
 	sc.SetReadLimit(1 << 22)
-	t.Cleanup(func() { cc.CloseNow(); sc.CloseNow() })
+	t.Cleanup(func() { _ = cc.CloseNow(); _ = sc.CloseNow() })
 	return NewCodec(cc), NewCodec(sc)
 }
 

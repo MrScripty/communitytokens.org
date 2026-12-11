@@ -36,14 +36,14 @@ func TestStoreMigratesAndInserts(t *testing.T) {
 	if err := s.InsertUsage(t.Context(), u2); err != nil {
 		t.Fatal(err)
 	}
-	s.Close()
+	_ = s.Close()
 
 	// reopen: migrations are idempotent and data persists
 	s, err = Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	gb, err := s.GetBox(t.Context(), "sevs-mac")
 	if err != nil || gb != box {
 		t.Fatalf("box %+v err %v", gb, err)
@@ -75,7 +75,7 @@ func TestLookupsCardsAndConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	if err := s.InsertBox(t.Context(), Box{Name: "sevslaptop", TokenHash: "tok-hash", CreatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestOneBoxFigures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	now := time.Unix(1_800_000_000, 0).UTC()
 	for _, b := range []Box{{Name: "sevslaptop", CreatedAt: now}, {Name: "studio", CreatedAt: now}, {Name: "quiet", CreatedAt: now}} {
 		if err := s.InsertBox(t.Context(), b); err != nil {
@@ -218,12 +218,12 @@ func TestDSNPragmas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	admin, err := Open(t.Context(), path) // the admin CLI is a second process on the same file
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	defer func() { _ = admin.Close() }()
 	for _, st := range []*Store{s, admin} {
 		st.db.SetMaxOpenConns(3)
 		ctx := context.Background()
@@ -246,7 +246,7 @@ func TestDSNPragmas(t *testing.T) {
 			if busy != 5000 || fk != 1 {
 				t.Errorf("connection %d: busy_timeout %d foreign_keys %d", i, busy, fk)
 			}
-			c.Close()
+			_ = c.Close()
 		}
 	}
 }
@@ -256,7 +256,7 @@ func TestSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	if v, err := s.Setting(t.Context(), "keys_paused"); err != nil || v != "" {
 		t.Fatalf("unset setting %q %v", v, err)
 	}

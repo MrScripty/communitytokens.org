@@ -19,7 +19,7 @@ func wantCSP(connect string) string {
 // `ct-gateway serve --domain communitytokens.localhost --origin http://communitytokens.localhost:8080` runs.
 func localEnv(t *testing.T) *gwEnv {
 	t.Helper()
-	site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("landing page")) })
+	site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("landing page")) })
 	return newGatewayEnv(t, nil, func(g *Gateway) {
 		g.proxy.Domain = "communitytokens.localhost"
 		if err := g.SetOrigin(localOrigin); err != nil {
@@ -76,7 +76,7 @@ func TestOrigin(t *testing.T) {
 
 // TestOriginDefault: without an origin the site is https://<domain>, with no port.
 func TestOriginDefault(t *testing.T) {
-	site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("landing page")) })
+	site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("landing page")) })
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Site = site })
 	en := e.enroll("sevslaptop", testCard("sevs-mbp"), "")
 	if want := "https://sevslaptop.communitytokens.org"; en.confirmed.Address != want {

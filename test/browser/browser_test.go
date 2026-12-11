@@ -103,7 +103,11 @@ func startSite(t *testing.T) *site {
 	gw := gateway.NewGateway(hub, proxy)
 	gw.Site = web.Handler()
 	srv := httptest.NewUnstartedServer(gw)
-	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	addr, ok := srv.Listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address %v is not TCP", srv.Listener.Addr())
+	}
+	port := addr.Port
 	origin := "http://" + domain + ":" + strconv.Itoa(port)
 	if err := gw.SetOrigin(origin); err != nil {
 		t.Fatal(err)
@@ -113,7 +117,7 @@ func startSite(t *testing.T) *site {
 		hub.Close()
 		srv.CloseClientConnections()
 		srv.Close()
-		st.Close()
+		_ = st.Close()
 	})
 	return &site{origin: origin, server: srv.URL, port: port, st: st, hub: hub, gw: gw}
 }
@@ -131,33 +135,36 @@ func stubEngineWith(t *testing.T, wait time.Duration) string {
 	t.Helper()
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"version":"0.40.21"}`)
+		_, _ = io.WriteString(w, `{"version":"0.40.21"}`)
 	})
 	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"models":[{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},`+
+		_, _ = io.WriteString(w, `{"models":[{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},`+
 			`{"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
 	})
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Model string }
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req.Model == "qwen4:35b-a3b" {
-			io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]}`)
+			_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]}`)
 			return
 		}
-		io.WriteString(w, `{"model_info":{"qwen2.context_length":32768},"capabilities":["completion"]}`)
+		_, _ = io.WriteString(w, `{"model_info":{"qwen2.context_length":32768},"capabilities":["completion"]}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Stream bool }
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		words := []string{"Two ", "screens ", "glow ", "on ", "one ", "street,\n", "a ", "neighbour's ", "laptop ", "answers ", "mine."}
 		if !req.Stream {
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":21,"completion_tokens":%d}}`,
+			_, _ = fmt.Fprintf(w, `{"choices":[{"index":0,"message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":21,"completion_tokens":%d}}`,
 				strings.Join(words, ""), len(words))
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		f := w.(http.Flusher)
+		f, ok := w.(http.Flusher)
+		if !ok {
+			panic("the test server's ResponseWriter cannot flush")
+		}
 		f.Flush()
 		select {
 		case <-r.Context().Done():
@@ -171,11 +178,11 @@ func stubEngineWith(t *testing.T, wait time.Duration) string {
 			case <-time.After(60 * time.Millisecond):
 			}
 			b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": word}}}})
-			fmt.Fprintf(w, "data: %s\n\n", b)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 			f.Flush()
 		}
-		fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":%d}}\n\n", len(words))
-		io.WriteString(w, "data: [DONE]\n\n")
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":%d}}\n\n", len(words))
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		f.Flush()
 	})
 	srv := httptest.NewServer(m)
@@ -212,7 +219,7 @@ func enrollOverHTTPAt(t *testing.T, s *site, name, location string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != 200 {
 			msg, _ := io.ReadAll(resp.Body)
 			t.Fatalf("%s for %s: %d %s", path, name, resp.StatusCode, msg)
@@ -472,7 +479,7 @@ func newTab(t *testing.T, vp viewport) *tab {
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, vp.name+"-*.png"))
 	for _, f := range old {
-		os.Remove(f)
+		_ = os.Remove(f)
 	}
 	p := &tab{t: t, ctx: ctx, vp: vp, dir: dir}
 	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
@@ -1056,8 +1063,8 @@ func walk(t *testing.T, vp viewport) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	io.Copy(io.Discard, resp.Body)
-	resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("call from elsewhere: %d", resp.StatusCode)
 	}
@@ -1136,7 +1143,7 @@ func walk(t *testing.T, vp viewport) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("redeem: %d", resp.StatusCode)
 	}
@@ -1235,8 +1242,8 @@ func intercept(p *tab) *interceptor {
 
 // release lets one held request go on; the page may have given up on it already.
 func (in *interceptor) release(id fetch.RequestID) {
-	chromedp.Do(in.p.ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-		cdp.Call(ctx, tg, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: id})
+	_ = chromedp.Do(in.p.ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, _ = cdp.Call(ctx, tg, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: id})
 		return nil
 	}))
 }

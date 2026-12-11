@@ -83,7 +83,7 @@ func (p *Proxy) boxName(r *http.Request) string {
 func writeError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(append(errorJSON(msg), '\n'))
+	_, _ = w.Write(append(errorJSON(msg), '\n'))
 }
 
 func errorJSON(msg string) []byte {
@@ -237,7 +237,7 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 		list.Data = append(list.Data, model{ID: m.Name, Object: "model", OwnedBy: box})
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(list)
+	_ = json.NewEncoder(w).Encode(list)
 }
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
@@ -324,7 +324,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner 
 			if !m.sse {
 				return statusOf(err), m, true
 			}
-			w.Write([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
+			_, _ = w.Write([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
 			if flusher != nil {
 				flusher.Flush()
 			}
@@ -522,7 +522,7 @@ func ShapeRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	var stream bool
 	if json.Unmarshal(req["stream"], &stream) == nil && stream {
 		var opts map[string]json.RawMessage
-		json.Unmarshal(req["stream_options"], &opts)
+		_ = json.Unmarshal(req["stream_options"], &opts)
 		if opts == nil {
 			opts = map[string]json.RawMessage{}
 		}

@@ -103,7 +103,7 @@ func checkShaped(t *testing.T, in, out []byte, model string) {
 		}
 	}
 	var req map[string]json.RawMessage
-	json.Unmarshal(in, &req)
+	_ = json.Unmarshal(in, &req)
 	_, think := req["think"]
 	_, effort := req["reasoning_effort"]
 	if model == "qwen4:35b-a3b" && !think && !effort && string(engine.Think) != "false" {

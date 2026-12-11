@@ -555,6 +555,6 @@ func (h *Hub) drop(box string) {
 	}
 	h.mu.Unlock()
 	if ac != nil {
-		ac.ws.CloseNow()
+		_ = ac.ws.CloseNow()
 	}
 }

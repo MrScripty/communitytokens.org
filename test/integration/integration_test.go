@@ -95,7 +95,7 @@ func TestEndToEndStub(t *testing.T) {
 		var e struct {
 			Error struct{ Message string } `json:"error"`
 		}
-		if json.Unmarshal(b, &e); st != 400 || e.Error.Message != want {
+		if err := json.Unmarshal(b, &e); err != nil || st != 400 || e.Error.Message != want {
 			t.Errorf("%s: %d %s, want 400 %q", body, st, b, want)
 		}
 	}
@@ -123,7 +123,7 @@ func TestEndToEndStub(t *testing.T) {
 		t.Fatalf("engine got %+v", reqs)
 	}
 	var native map[string]any
-	json.Unmarshal(reqs[0].Body, &native)
+	_ = json.Unmarshal(reqs[0].Body, &native)
 	if want := map[string]any{"model": model, "stream": true, "think": false,
 		"messages": []any{map[string]any{"role": "user", "content": prompt}},
 		"options":  map[string]any{"num_predict": 1024.0}}; !reflect.DeepEqual(native, want) {
@@ -326,7 +326,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 	}
 	for _, b := range bodies {
 		var got map[string]any
-		json.Unmarshal(b.Body, &got)
+		_ = json.Unmarshal(b.Body, &got)
 		if thinks {
 			want := map[string]any{"model": model, "stream": true, "think": false,
 				"messages": []any{map[string]any{"role": "user", "content": "What is the capital of France? Answer with one word."}},
@@ -378,14 +378,14 @@ func ollamaContext(t *testing.T, model string, show showFacts) (int, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var ps struct {
 		Models []struct {
 			Name          string `json:"name"`
 			ContextLength int    `json:"context_length"`
 		} `json:"models"`
 	}
-	json.NewDecoder(resp.Body).Decode(&ps)
+	_ = json.NewDecoder(resp.Body).Decode(&ps)
 	for _, m := range ps.Models {
 		if m.Name == model && m.ContextLength > 0 {
 			return m.ContextLength, "served"
@@ -416,7 +416,11 @@ func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-c
 	proxy.Domain = domain
 	gw := gateway.NewGateway(hub, proxy)
 	srv := httptest.NewUnstartedServer(gw)
-	port := strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port)
+	addr, ok := srv.Listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address %v is not TCP", srv.Listener.Addr())
+	}
+	port := strconv.Itoa(addr.Port)
 	if err := gw.SetOrigin("http://" + domain + ":" + port); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +429,7 @@ func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-c
 		hub.Close()
 		srv.CloseClientConnections()
 		srv.Close()
-		st.Close()
+		_ = st.Close()
 	})
 	return &site{url: srv.URL, addr: srv.Listener.Addr().String(), port: port, st: st, hub: hub}
 }
@@ -449,7 +453,7 @@ func (s *site) api(t *testing.T, method, path string, body any, hdr map[string]s
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("%s %s: %d %s", method, path, resp.StatusCode, b)
@@ -482,7 +486,7 @@ func (s *site) boxCall(t *testing.T, box, method, path, key string, body []byte)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, b
 }
@@ -645,7 +649,7 @@ func runAgent(t *testing.T, env agent.Env) (stop func() error) {
 		})
 		return err
 	}
-	t.Cleanup(func() { stop() })
+	t.Cleanup(func() { _ = stop() })
 	return stop
 }
 
@@ -670,7 +674,7 @@ func streamChat(t *testing.T, s *site, box, key string, body map[string]any) cha
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		msg, _ := io.ReadAll(resp.Body)
 		t.Fatalf("chat: %d %s %s", resp.StatusCode, resp.Header.Get("Content-Type"), msg)
@@ -725,7 +729,7 @@ func streamChat(t *testing.T, s *site, box, key string, body map[string]any) cha
 			}
 		}
 		if len(c.Usage) > 0 && string(c.Usage) != "null" {
-			json.Unmarshal(c.Usage, &res.usage)
+			_ = json.Unmarshal(c.Usage, &res.usage)
 		}
 		if c.Timings != nil {
 			res.predictedPerSecond = c.Timings.PredictedPerSecond
@@ -823,11 +827,11 @@ func newLink(t *testing.T, target string) *link {
 	}()
 	t.Cleanup(func() {
 		l.thaw()
-		ln.Close()
+		_ = ln.Close()
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		for _, c := range l.conns {
-			c.Close()
+			_ = c.Close()
 		}
 	})
 	return l
@@ -850,7 +854,7 @@ func (l *link) url() string { return "http://" + l.ln.Addr().String() }
 func (l *link) pipe(a net.Conn) {
 	b, err := (&net.Dialer{}).DialContext(l.dial, "tcp", l.target)
 	if err != nil {
-		a.Close()
+		_ = a.Close()
 		return
 	}
 	l.mu.Lock()
@@ -877,8 +881,8 @@ func (l *link) copy(dst, src net.Conn) {
 			break
 		}
 	}
-	dst.Close()
-	src.Close()
+	_ = dst.Close()
+	_ = src.Close()
 }
 
 func (l *link) freeze() {
@@ -961,8 +965,8 @@ func ollamaShow(t *testing.T, model string) showFacts {
 	if err != nil {
 		t.Fatalf("Ollama: %v", err)
 	}
-	json.NewDecoder(resp.Body).Decode(&tags)
-	resp.Body.Close()
+	_ = json.NewDecoder(resp.Body).Decode(&tags)
+	_ = resp.Body.Close()
 	var f showFacts
 	found := false
 	for _, m := range tags.Models {
@@ -978,7 +982,7 @@ func ollamaShow(t *testing.T, model string) showFacts {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var show struct {
 		Details struct {
 			ParameterSize     string `json:"parameter_size"`

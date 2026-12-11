@@ -116,7 +116,7 @@ func (h *Hub) Close() {
 	}
 	h.mu.Unlock()
 	for _, ac := range conns {
-		ac.ws.CloseNow()
+		_ = ac.ws.CloseNow()
 	}
 	h.wg.Wait()
 }
@@ -322,7 +322,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return // Accept has written the response
 	}
-	defer ws.CloseNow()
+	defer func() { _ = ws.CloseNow() }()
 	ws.SetReadLimit(agentReadLimit)
 	ac := &agentConn{box: box.Name, tokenHash: box.TokenHash, ws: ws, codec: proto.NewCodec(ws), done: make(chan struct{}),
 		streams: map[uint64]*Stream{}}
@@ -343,7 +343,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	hello, err := ac.codec.Recv(hctx)
 	hcancel()
 	if err != nil || hello.T != "hello" || hello.Card == nil {
-		ws.Close(websocket.StatusPolicyViolation, "expected hello with a card")
+		_ = ws.Close(websocket.StatusPolicyViolation, "expected hello with a card")
 		return
 	}
 	h.setCard(ctx, box.Name, hello.Card)
@@ -362,7 +362,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	b.conn = ac
 	h.mu.Unlock()
 	if old != nil {
-		old.ws.CloseNow() // the agent reconnected; the old connection's reader cleans up
+		_ = old.ws.CloseNow() // the agent reconnected; the old connection's reader cleans up
 	}
 	log.Printf("box %s: online", box.Name)
 	if h.PingEvery > 0 {
@@ -432,7 +432,7 @@ func (h *Hub) heartbeat(ctx context.Context, ac *agentConn) {
 		now := h.now()
 		if now.Sub(ac.lastSeen()) >= h.OfflineAfter {
 			log.Printf("box %s: no heartbeat for %v", ac.box, h.OfflineAfter)
-			ac.ws.CloseNow()
+			_ = ac.ws.CloseNow()
 			return
 		}
 		if now.Sub(lastPing) < h.PingEvery {
@@ -441,11 +441,11 @@ func (h *Hub) heartbeat(ctx context.Context, ac *agentConn) {
 		lastPing = now
 		if b, err := h.st.GetBox(ctx, ac.box); errors.Is(err, sql.ErrNoRows) || err == nil && (b.Disabled || b.TokenHash != ac.tokenHash) {
 			log.Printf("box %s: disabled, released or re-enrolled, closing", ac.box)
-			ac.ws.CloseNow()
+			_ = ac.ws.CloseNow()
 			return
 		}
 		if err := h.send(ctx, ac, proto.Frame{T: "ping"}); err != nil {
-			ac.ws.CloseNow()
+			_ = ac.ws.CloseNow()
 			return
 		}
 	}

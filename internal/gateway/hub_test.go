@@ -88,7 +88,7 @@ func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	now := time.Now
 	if fc != nil {
 		now = fc.Now
@@ -159,7 +159,7 @@ func (e *env) connectCard(box, token string, answerPings bool, card *proto.Card)
 		e.t.Fatal(err)
 	}
 	ws.SetReadLimit(4 << 20)
-	e.t.Cleanup(func() { ws.CloseNow() })
+	e.t.Cleanup(func() { _ = ws.CloseNow() })
 	a := &fakeAgent{t: e.t, ws: ws, c: proto.NewCodec(ws), reqs: make(chan proto.Frame, 64),
 		cancels: make(chan uint64, 64), pings: make(chan struct{}, 64), done: make(chan struct{}), answerPings: answerPings}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -269,7 +269,7 @@ func (e *env) post(box, key, body string) result {
 	if err != nil {
 		return result{err: err}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	return result{status: resp.StatusCode, body: string(b), err: err}
 }
@@ -518,7 +518,7 @@ func TestCancelFreesSlot(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("slot freed after %v", d)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 }
 
 func TestAgentDropEndsStreams(t *testing.T) {
@@ -534,7 +534,7 @@ func TestAgentDropEndsStreams(t *testing.T) {
 	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
 		proto.Frame{T: "body", ID: f.ID, Body: []byte(first)})
 	time.Sleep(50 * time.Millisecond)
-	a.ws.CloseNow()
+	_ = a.ws.CloseNow()
 
 	r := recv(t, res)
 	want := first + `data: {"error":{"message":"box went offline"}}` + "\n\n"
@@ -673,7 +673,7 @@ func TestHubClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer silent.CloseNow()
+	defer func() { _ = silent.CloseNow() }()
 
 	closed := make(chan struct{})
 	go func() { e.hub.Close(); close(closed) }()

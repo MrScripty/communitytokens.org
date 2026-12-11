@@ -87,10 +87,10 @@ func newStubEngine(t *testing.T) *stubEngine {
 	e := &stubEngine{started: make(chan string, 64), aborted: make(chan string, 64)}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"version":"0.40.21"}`)
+		_, _ = io.WriteString(w, `{"version":"0.40.21"}`)
 	})
 	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"models":[
+		_, _ = io.WriteString(w, `{"models":[
 {"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},
 {"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
 	})
@@ -107,22 +107,22 @@ func newStubEngine(t *testing.T) *stubEngine {
 			}
 		}
 		var req struct{ Model string }
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch req.Model {
 		case "qwen4:35b-a3b":
-			io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","vision","tools","thinking"]}`)
+			_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","vision","tools","thinking"]}`)
 		case "qwen2.5:0.5b":
-			io.WriteString(w, `{"model_info":{"qwen2.context_length":32768},"capabilities":["completion","tools"]}`)
+			_, _ = io.WriteString(w, `{"model_info":{"qwen2.context_length":32768},"capabilities":["completion","tools"]}`)
 		default:
 			http.Error(w, `{"error":"model not found"}`, 404)
 		}
 	})
 	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded, Qwen4 not
-		io.WriteString(w, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}]}`)
+		_, _ = io.WriteString(w, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}]}`)
 	})
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"object":"list","data":[
+		_, _ = io.WriteString(w, `{"object":"list","data":[
 {"id":"qwen4:35b-a3b","object":"model","created":1782096515,"owned_by":"library"},
 {"id":"qwen2.5:0.5b","object":"model","created":1782086785,"owned_by":"library"},
 {"id":"llama3.2:3b","object":"model","created":1782086000,"owned_by":"library"}]}`)
@@ -152,7 +152,7 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		Stream   bool
 		Messages []struct{ Content string }
 	}
-	json.Unmarshal(body, &req)
+	_ = json.Unmarshal(body, &req)
 	content := ""
 	if len(req.Messages) > 0 {
 		content = req.Messages[0].Content
@@ -165,11 +165,14 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hello from the stub"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}`, req.Model)
+		_, _ = fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hello from the stub"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}`, req.Model)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	f := w.(http.Flusher)
+	f, ok := w.(http.Flusher)
+	if !ok {
+		panic("the test server's ResponseWriter cannot flush")
+	}
 	for i := 0; content == "endless" || i < 3; i++ {
 		select {
 		case <-r.Context().Done():
@@ -177,12 +180,12 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-time.After(20 * time.Millisecond):
 		}
-		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tok%d \"}}]}\n\n", i)
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tok%d \"}}]}\n\n", i)
 		f.Flush()
 	}
-	io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\n")
+	_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\n")
 	f.Flush()
-	io.WriteString(w, "data: [DONE]\n\n")
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
 // nativeChat is Ollama's /api/chat, in the shapes Ollama 0.40.21 answers with: NDJSON lines with
@@ -200,10 +203,10 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := io.ReadAll(r.Body)
 	var named struct{ Model string }
-	if json.Unmarshal(body, &named); named.Model == "" { // as Ollama 0.40.21 answers, loading nothing
+	if err := json.Unmarshal(body, &named); err != nil || named.Model == "" { // as Ollama 0.40.21 answers, loading nothing
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
-		io.WriteString(w, `{"error":"model is required"}`)
+		_, _ = io.WriteString(w, `{"error":"model is required"}`)
 		return
 	}
 	e.mu.Lock()
@@ -217,7 +220,7 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 			NumPredict int `json:"num_predict"`
 		}
 	}
-	json.Unmarshal(body, &req)
+	_ = json.Unmarshal(body, &req)
 	content := ""
 	if len(req.Messages) > 0 {
 		content = req.Messages[0].Content
@@ -247,16 +250,16 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	case "missing":
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.Model)
+		_, _ = fmt.Fprintf(w, `{"error":"model '%s' not found"}`, req.Model)
 		return
 	case "crash":
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
-		io.WriteString(w, `{"error":"llama runner process has terminated"}`)
+		_, _ = io.WriteString(w, `{"error":"llama runner process has terminated"}`)
 		return
 	case "garbled":
 		w.WriteHeader(http.StatusBadGateway)
-		io.WriteString(w, "<html>bad gateway</html>")
+		_, _ = io.WriteString(w, "<html>bad gateway</html>")
 		return
 	}
 	words := []string{"tok0 ", "tok1 ", "tok2 "}
@@ -275,17 +278,21 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		v := final(reason, len(words))
-		v["message"] = map[string]any{"role": "assistant", "content": strings.Join(words, "")}
+		message := map[string]any{"role": "assistant", "content": strings.Join(words, "")}
 		if content == "ponder" {
-			v["message"].(map[string]any)["thinking"] = "Hmm."
+			message["thinking"] = "Hmm."
 		}
-		w.Write(line(v))
+		v["message"] = message
+		_, _ = w.Write(line(v))
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
-	f := w.(http.Flusher)
+	f, ok := w.(http.Flusher)
+	if !ok {
+		panic("the test server's ResponseWriter cannot flush")
+	}
 	if content == "ponder" {
-		w.Write(line(msg("", "Hmm.")))
+		_, _ = w.Write(line(msg("", "Hmm.")))
 		f.Flush()
 	}
 	for i := 0; content == "endless" || i < len(words); i++ {
@@ -299,17 +306,17 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		if i < len(words) {
 			word = words[i]
 		}
-		w.Write(line(msg(word, "")))
+		_, _ = w.Write(line(msg(word, "")))
 		f.Flush()
 		switch content {
 		case "midfail":
-			w.Write([]byte(`{"error":"an error was encountered while running the model"}` + "\n"))
+			_, _ = w.Write([]byte(`{"error":"an error was encountered while running the model"}` + "\n"))
 			return
 		case "cut":
 			return
 		}
 	}
-	w.Write(line(final(reason, len(words))))
+	_, _ = w.Write(line(final(reason, len(words))))
 }
 
 // count is how many requests the engine saw for "METHOD /path".
@@ -442,12 +449,12 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		defer cancel()
 		hello, err := c.c.Recv(ctx)
 		if err != nil || hello.T != "hello" {
-			ws.CloseNow()
+			_ = ws.CloseNow()
 			return
 		}
 		c.hello = hello
 		if err := c.c.Send(ctx, proto.Frame{T: "welcome", Header: map[string]string{"box": "sevslaptop"}}); err != nil {
-			ws.CloseNow()
+			_ = ws.CloseNow()
 			return
 		}
 		g.conns <- c
@@ -456,7 +463,7 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 	t.Cleanup(func() {
 		g.mu.Lock()
 		for _, ws := range g.all {
-			ws.CloseNow()
+			_ = ws.CloseNow()
 		}
 		g.mu.Unlock()
 		g.srv.Close()
@@ -499,7 +506,7 @@ func (c *gwConn) send(f proto.Frame) { c.sendOn(c.t.Context(), f) }
 func (c *gwConn) sendOn(ctx context.Context, f proto.Frame) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	c.c.Send(ctx, f)
+	_ = c.c.Send(ctx, f)
 }
 
 type answer struct {
@@ -602,7 +609,7 @@ func startRun(t *testing.T, env Env) (stop func() error) {
 		})
 		return err
 	}
-	t.Cleanup(func() { stop() })
+	t.Cleanup(func() { _ = stop() })
 	return stop
 }
 
@@ -814,7 +821,7 @@ func abortsOnDisconnect(t *testing.T, model string) {
 	}
 	eng.waitStartedAll(t, "endless", "stall")
 	c.waitHead(1)
-	c.ws.CloseNow()
+	_ = c.ws.CloseNow()
 	eng.waitAborted(t, "endless", "stall")
 	gw.next(t) // and it reconnects
 }
@@ -858,7 +865,7 @@ func TestReconnectBackoff(t *testing.T) {
 		t.Fatalf("authorization %q", a)
 	}
 	gw.refuse.Store(6)
-	c1.ws.CloseNow()
+	_ = c1.ws.CloseNow()
 	c2 := gw.next(t)
 	var got []time.Duration
 	for len(got) < 7 {
@@ -884,21 +891,21 @@ func TestReconnectBackoff(t *testing.T) {
 		waitFor(t, fmt.Sprintf("connection %d welcomed", n), func() bool { return strings.Count(out.String(), "connected: ") == n })
 	}
 	connected(2)
-	c2.ws.CloseNow() // dropped right after welcome: the delay keeps growing
+	_ = c2.ws.CloseNow() // dropped right after welcome: the delay keeps growing
 	c3 := gw.next(t)
 	if d := <-sleeps; d != 30*time.Second {
 		t.Fatalf("after a connection that lived 0 s the delay is %v, want 30s", d)
 	}
 	connected(3)
 	clock.Advance(14 * time.Second)
-	c3.ws.CloseNow() // 14 s is still short
+	_ = c3.ws.CloseNow() // 14 s is still short
 	c4 := gw.next(t)
 	if d := <-sleeps; d != 30*time.Second {
 		t.Fatalf("after a connection that lived 14 s the delay is %v, want 30s", d)
 	}
 	connected(4)
 	clock.Advance(15 * time.Second)
-	c4.ws.CloseNow() // a connection that lived 15 s starts the delays again
+	_ = c4.ws.CloseNow() // a connection that lived 15 s starts the delays again
 	gw.next(t)
 	if d := <-sleeps; d != time.Second {
 		t.Fatalf("after a connection that lived 15 s the delay is %v, want 1s", d)
@@ -1023,7 +1030,7 @@ func TestReloadsTokenOn401(t *testing.T) {
 		t.Fatal(err)
 	}
 	gw.revoked.Store("Bearer ctt_test", true)
-	c1.ws.CloseNow() // Confirm drops the old connection
+	_ = c1.ws.CloseNow() // Confirm drops the old connection
 	c2 := gw.next(t)
 	for _, want := range []string{"Bearer ctt_test", "Bearer ctt_new"} {
 		if a := nextAuth(); a != want {
@@ -1041,7 +1048,7 @@ func TestReloadsTokenOn401(t *testing.T) {
 
 	// Refused again, and the file holds the same token: a read and two rereads, then run ends.
 	gw.revoked.Store("Bearer ctt_new", true)
-	c2.ws.CloseNow()
+	_ = c2.ws.CloseNow()
 	if err := ended(errc); err == nil || !strings.HasPrefix(err.Error(), gone) {
 		t.Fatalf("run ended with %v", err)
 	}
@@ -1062,7 +1069,7 @@ func TestReloadsTokenOn401(t *testing.T) {
 		t.Fatal(err)
 	}
 	gw.revoked.Store("Bearer ctt_new", true)
-	c3.ws.CloseNow()
+	_ = c3.ws.CloseNow()
 	err := ended(errc)
 	if err == nil || !strings.HasPrefix(err.Error(), gone) || !strings.Contains(err.Error(), "start ct-agent run again") {
 		t.Fatalf("run ended with %v", err)
@@ -1129,7 +1136,7 @@ func TestRereadsTokenOn401(t *testing.T) {
 			go func() { errc <- Run(ctx, env) }()
 			c1 := gw.next(t)
 			gw.revoked.Store("Bearer ctt_test", true)
-			c1.ws.CloseNow() // Confirm drops the old connection
+			_ = c1.ws.CloseNow() // Confirm drops the old connection
 
 			wantSleeps := []time.Duration{time.Second, 2 * time.Second, reread, reread}
 			switch {
@@ -1141,7 +1148,7 @@ func TestRereadsTokenOn401(t *testing.T) {
 				waitOut(t, out, env.ConfigPath+" has a new box token; connecting with it")
 				wantSleeps = wantSleeps[:2+tc.saveAt]
 				cancel()
-				<-errc
+				_ = <-errc // run ends with the cancelled context's error
 			case tc.stop:
 				select {
 				case err := <-errc:
@@ -1303,7 +1310,7 @@ func newTestGateway(t *testing.T) *testGateway {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	h := gateway.NewHub(t.Context(), st, nil)
 	g := gateway.NewGateway(h, gateway.NewProxy(h))
 	tg := &testGateway{st: st}
@@ -1312,7 +1319,7 @@ func newTestGateway(t *testing.T) *testGateway {
 		case "/api/enroll/redeem":
 			b, _ := io.ReadAll(r.Body)
 			var m map[string]json.RawMessage
-			json.Unmarshal(b, &m)
+			_ = json.Unmarshal(b, &m)
 			tg.mu.Lock()
 			tg.redeems = append(tg.redeems, m)
 			tg.mu.Unlock()
@@ -1358,7 +1365,7 @@ func (g *testGateway) call(t *testing.T, method, path string, body any, hdr ...s
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, b
 }
@@ -1393,7 +1400,7 @@ func (g *testGateway) state(t *testing.T, s started) string {
 	t.Helper()
 	_, b := g.call(t, "GET", "/api/enroll/status", nil, "X-Enroll-Code", s.Code, "X-Browser-Secret", s.BrowserSecret)
 	var st struct{ State string }
-	json.Unmarshal(b, &st)
+	_ = json.Unmarshal(b, &st)
 	return st.State
 }
 
@@ -1528,7 +1535,7 @@ func TestEnrollFlow(t *testing.T) {
 	cardStatus := func() string {
 		_, b := gw.call(t, "GET", "/api/boxes/sevslaptop", nil)
 		var card struct{ Status string }
-		json.Unmarshal(b, &card)
+		_ = json.Unmarshal(b, &card)
 		return card.Status
 	}
 	waitFor(t, "box online", func() bool { return cardStatus() == "online" })
@@ -1542,7 +1549,7 @@ func TestEnrollFlow(t *testing.T) {
 	}
 	_, kb := gw.call(t, "POST", "/api/keys", map[string]any{"accept": true})
 	var key struct{ Key string }
-	json.Unmarshal(kb, &key)
+	_ = json.Unmarshal(kb, &key)
 	status, b := gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON("qwen4:35b-a3b", "hi", false)),
 		"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
 	if status != 200 || !bytes.Contains(b, []byte("tok0 tok1 tok2")) { // Qwen4 answers through Ollama's native chat
@@ -1653,7 +1660,7 @@ func TestReenrollWhileRunning(t *testing.T) {
 	cardStatus := func() string {
 		_, b := gw.call(t, "GET", "/api/boxes/sevslaptop", nil)
 		var card struct{ Status string }
-		json.Unmarshal(b, &card)
+		_ = json.Unmarshal(b, &card)
 		return card.Status
 	}
 	waitFor(t, "box online", func() bool { return cardStatus() == "online" })
@@ -1681,7 +1688,7 @@ func TestReenrollWhileRunning(t *testing.T) {
 	waitFor(t, "box online again", func() bool { return cardStatus() == "online" })
 	_, kb := gw.call(t, "POST", "/api/keys", map[string]any{"accept": true})
 	var key struct{ Key string }
-	json.Unmarshal(kb, &key)
+	_ = json.Unmarshal(kb, &key)
 	status, b := gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON("qwen4:35b-a3b", "hi", false)),
 		"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
 	if status != 200 || !bytes.Contains(b, []byte("tok0 tok1 tok2")) { // Qwen4 answers through Ollama's native chat

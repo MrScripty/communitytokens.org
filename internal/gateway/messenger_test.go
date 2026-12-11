@@ -22,10 +22,10 @@ const wantBoxPageCSP = "default-src 'self'; script-src 'self'; style-src 'self';
 // echoChat stands in for web.Chat: it names the path it was asked for.
 var echoChat = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	io.WriteString(w, "messenger "+r.URL.Path)
+	_, _ = io.WriteString(w, "messenger "+r.URL.Path)
 })
 
-var echoSite = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "landing page") })
+var echoSite = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "landing page") })
 
 // Which headers a response must carry: a box-host messenger page, the apex, or the Proxy (as before).
 const (
@@ -283,7 +283,7 @@ func TestBoxStatus(t *testing.T) {
 	}
 
 	// The agent goes away: offline, and the models stay listed.
-	a.ws.CloseNow()
+	_ = a.ws.CloseNow()
 	waitFor(t, "box offline", func() bool { return !e.hub.Online("sevslaptop") })
 	if _, v = status("sevslaptop.communitytokens.org"); v.Status != "offline" || len(v.Models) != 1 {
 		t.Errorf("after the agent left: %+v", v)
@@ -384,7 +384,7 @@ func TestBoxPageKeepsAPI(t *testing.T) {
 	if resp == nil {
 		t.FailNow()
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("%d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}

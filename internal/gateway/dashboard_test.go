@@ -179,7 +179,7 @@ func TestStats(t *testing.T) {
 		t.Fatalf("%d minutes, want 60", len(s.Throughput))
 	}
 	var m map[string][]json.RawMessage
-	json.Unmarshal(r.body, &m)
+	_ = json.Unmarshal(r.body, &m)
 	if got := jsonKeys(t, m["throughput"][0]); !slices.Equal(got, []string{"calls", "completion_tokens", "minute"}) {
 		t.Fatalf("minute fields %q", got)
 	}
@@ -251,7 +251,7 @@ func TestStatsCache(t *testing.T) {
 				errs[i] = err
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			bodies[i], errs[i] = io.ReadAll(resp.Body)
 		}()
 	}
@@ -317,7 +317,7 @@ func TestCardCache(t *testing.T) {
 	if r := recv(t, res); r.status != 200 {
 		t.Fatalf("call %d %s", r.status, r.body)
 	}
-	agent.ws.CloseNow()
+	_ = agent.ws.CloseNow()
 	waitFor(t, "sevslaptop offline", func() bool { return !e.hub.Online("sevslaptop") })
 	// Last seen: the heartbeat the hub had when the totals were read, until the disconnect is read.
 	if c := get("sevslaptop"); c.Usage.Requests != 1 || c.Status != "offline" || c.InFlight != 0 || c.LastSeen == nil ||
@@ -366,7 +366,7 @@ func TestCardCache(t *testing.T) {
 				errs[i] = err
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != 200 {
 				errs[i] = errors.New(resp.Status)
 			}
@@ -451,7 +451,7 @@ func TestCardListCache(t *testing.T) {
 	if cs := list(""); len(cs) != 1 {
 		t.Fatalf("studio disabled within 2 s: %+v", cs)
 	}
-	agent.ws.CloseNow()
+	_ = agent.ws.CloseNow()
 	waitFor(t, "sevslaptop offline", func() bool { return !e.hub.Online("sevslaptop") })
 	if c := list("")["sevslaptop"]; c.Usage.Requests != 1 || c.Status != "offline" || c.LastSeen == nil || !c.LastSeen.Equal(demoNow) {
 		t.Fatalf("the agent gone, within 2 s: %+v", c)
@@ -480,7 +480,7 @@ func TestCardListCache(t *testing.T) {
 				errs[i] = err
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != 200 {
 				errs[i] = errors.New(resp.Status)
 			}
@@ -519,14 +519,17 @@ func (e *gwEnv) activity(query string) (activityJSON, []byte) {
 	return a, r.body
 }
 
-func evID(ev map[string]any) int64 { return int64(ev["id"].(float64)) }
+func evID(ev map[string]any) int64 {
+	id, _ := ev["id"].(float64) // JSON numbers decode as float64
+	return int64(id)
+}
 
 func evKinds(evs []map[string]any) []string {
 	var out []string
 	for _, ev := range evs {
-		k := ev["kind"].(string)
-		if b, ok := ev["box"]; ok {
-			k += " " + b.(string)
+		k, _ := ev["kind"].(string)
+		if b, ok := ev["box"].(string); ok {
+			k += " " + b
 		}
 		out = append(out, k)
 	}
@@ -575,7 +578,7 @@ func TestActivity(t *testing.T) {
 	e.usage("u-flat", "sevslaptop", now.Add(-500*time.Millisecond), 500, 200, intp(1), intp(5), intp(500)) // no time after the first token
 	e.usage("u-busy", "sevslaptop", now.Add(-90*time.Second), 90000, 429, nil, nil, nil)                   // waited 90 s, then box busy
 	fc.Advance(time.Second)
-	agent.ws.CloseNow() // box_offline
+	_ = agent.ws.CloseNow() // box_offline
 	waitFor(t, "sevslaptop offline in the journal", func() bool {
 		a, _ := e.activity("")
 		return len(a.Events) > 0 && a.Events[len(a.Events)-1]["kind"] == "box_offline"
@@ -591,7 +594,8 @@ func TestActivity(t *testing.T) {
 	}
 	var lastTS time.Time
 	for i, ev := range all.Events {
-		ts, err := time.Parse(time.RFC3339Nano, ev["ts"].(string))
+		stamp, _ := ev["ts"].(string)
+		ts, err := time.Parse(time.RFC3339Nano, stamp)
 		if err != nil || ts.Before(lastTS) || (i > 0 && evID(ev) <= evID(all.Events[i-1])) {
 			t.Fatalf("event %d out of order: %v", i, ev)
 		}
@@ -730,7 +734,7 @@ func TestActivityPrivacy(t *testing.T) {
 	fc.Advance(time.Second)
 	e.usage("u1", "sevslaptop", fc.Now().Add(-time.Second), 1000, 200, intp(3), intp(4), nil) // call at 03:30:38.345
 	fc.Advance(time.Minute)
-	agent.ws.CloseNow() // box_offline at 03:31:38.345
+	_ = agent.ws.CloseNow() // box_offline at 03:31:38.345
 	waitFor(t, "box_offline in the journal", func() bool {
 		a, _ := e.activity("")
 		return len(a.Events) == 3
@@ -751,7 +755,8 @@ func TestActivityPrivacy(t *testing.T) {
 	}
 	ids := map[string]int64{}
 	for _, ev := range a.Events {
-		ids[ev["kind"].(string)] = evID(ev)
+		kind, _ := ev["kind"].(string)
+		ids[kind] = evID(ev)
 	}
 	if a, _ = e.activity("?after=0&limit=2"); len(a.Events) != 2 || a.NextAfter != ids["call"] {
 		t.Fatalf("after 0, limit 2: %q next %d, want online and the call, and the cursor on the call", evKinds(a.Events), a.NextAfter)

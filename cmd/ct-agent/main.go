@@ -47,20 +47,20 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return 2
 	}
 	cmd, args := args[0], args[1:]
 	switch cmd {
 	case "help", "-h", "-help", "--help":
-		fmt.Fprint(stdout, usage)
+		_, _ = fmt.Fprint(stdout, usage)
 		return 0
 	case "version", "--version":
-		fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
+		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
 	case "enroll", "run", "status":
 	default:
-		fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
+		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
 	}
 
@@ -76,7 +76,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(model, "model", "", "the `model` to share; without it ct-agent lists the engine's models and asks")
 	}
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
+		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
 		fs.PrintDefaults()
 	}
 	pos, err := parseArgs(fs, args)
@@ -88,7 +88,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	want := map[string]int{"enroll": 1, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
-		fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
+		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
 	}
 
@@ -106,7 +106,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "ct-agent:", err)
+		_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
 		return 1
 	}
 	return 0

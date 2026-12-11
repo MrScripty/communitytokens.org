@@ -130,7 +130,7 @@ func serve(ctx context.Context, args []string) error {
 	}
 	hub, gw, err := newSite(ctx, st, c)
 	if err != nil {
-		st.Close()
+		_ = st.Close()
 		return err
 	}
 
@@ -138,14 +138,14 @@ func serve(ctx context.Context, args []string) error {
 	pubLn, err := lc.Listen(ctx, "tcp", c.listen)
 	if err != nil {
 		hub.Close()
-		st.Close()
+		_ = st.Close()
 		return err
 	}
 	intLn, err := lc.Listen(ctx, "tcp", c.internalListen)
 	if err != nil {
-		pubLn.Close()
+		_ = pubLn.Close()
 		hub.Close()
-		st.Close()
+		_ = st.Close()
 		return err
 	}
 	pub, internal := newServer(gw), newServer(gw.Internal())
@@ -171,7 +171,7 @@ func serve(ctx context.Context, args []string) error {
 	for _, s := range []*http.Server{pub, internal} {
 		if err := s.Shutdown(sctx); err != nil {
 			log.Printf("shutdown: %v", err)
-			s.Close()
+			_ = s.Close()
 		}
 	}
 	if err := st.Close(); err != nil {
@@ -189,7 +189,7 @@ func newServer(h http.Handler) *http.Server {
 func admin(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	db := fs.String("db", defaultDB, "SQLite database the gateway serves from")
-	fs.Usage = func() { fmt.Fprintln(fs.Output(), gateway.AdminUsage) }
+	fs.Usage = func() { _, _ = fmt.Fprintln(fs.Output(), gateway.AdminUsage) }
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -200,6 +200,6 @@ func admin(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	return gateway.Admin(ctx, st, fs.Args(), os.Stdout)
 }

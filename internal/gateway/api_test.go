@@ -39,7 +39,7 @@ func newGatewayEnv(t *testing.T, fc *fakeClock, tune ...func(*Gateway)) *gwEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	now := time.Now
 	if fc != nil {
 		now = fc.Now
@@ -125,7 +125,7 @@ func doReq(t *testing.T, req *http.Request) apiResp {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +285,7 @@ func (e *gwEnv) rows(table string) int {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var n int
 	if err := db.QueryRowContext(e.t.Context(), `SELECT COUNT(*) FROM `+table).Scan(&n); err != nil {
 		e.t.Fatal(err)
@@ -300,7 +300,7 @@ func (e *gwEnv) exec(query string, args ...any) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.ExecContext(e.t.Context(), query, args...); err != nil {
 		e.t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestCardHoursAndLastSeen(t *testing.T) {
 	if c.Status != "online" || c.HoursOnline != 1.5 || c.LastSeen == nil || !c.LastSeen.Equal(t0) {
 		t.Fatalf("online card %+v", c)
 	}
-	a.ws.CloseNow()
+	_ = a.ws.CloseNow()
 	waitFor(t, "offline", func() bool { return !e.hub.Online("sevslaptop") })
 	waitFor(t, "disconnect recorded", func() bool {
 		cs, _ := e.st.ListConnections(t.Context(), "sevslaptop")
@@ -742,7 +742,7 @@ func TestAdminTakesEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close()
+	defer func() { _ = other.Close() }()
 	run := func(args ...string) string {
 		t.Helper()
 		var out bytes.Buffer
@@ -787,7 +787,7 @@ func TestAdminTakesEffect(t *testing.T) {
 // TestInternalRoutesNotProxied: the public handler answers 404 for internal routes on every host,
 // even with a landing page that would answer any path (ruling 7).
 func TestInternalRoutesNotProxied(t *testing.T) {
-	catchAll := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("landing page")) })
+	catchAll := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("landing page")) })
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Site = catchAll })
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
 	for _, host := range []string{"communitytokens.org", "www.communitytokens.org", "sevslaptop.communitytokens.org",

@@ -94,7 +94,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			list := []map[string]any{}
 			next := after
 			for _, e := range events {
-				if id := e["id"].(int); id > after {
+				if id, _ := e["id"].(int); id > after {
 					list = append(list, e)
 					next = max(next, id)
 				}
@@ -110,9 +110,13 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(body)
+		_ = json.NewEncoder(w).Encode(body)
 	}))
-	f.port = srv.Listener.Addr().(*net.TCPAddr).Port
+	addr, ok := srv.Listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address %v is not TCP", srv.Listener.Addr())
+	}
+	f.port = addr.Port
 	srv.Start()
 	t.Cleanup(func() {
 		srv.CloseClientConnections()

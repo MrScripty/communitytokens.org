@@ -89,7 +89,8 @@ func TestShapeRequest(t *testing.T) {
 	})
 	t.Run("other fields kept", func(t *testing.T) {
 		m := shape(t, `{"model":"m1","messages":[{"role":"user","content":"hi"}],"temperature":0.2}`)
-		if m["temperature"] != 0.2 || len(m["messages"].([]any)) != 1 {
+		messages, _ := m["messages"].([]any)
+		if m["temperature"] != 0.2 || len(messages) != 1 {
 			t.Fatalf("%v", m)
 		}
 	})
@@ -210,7 +211,7 @@ func streamUsage(t *testing.T, box, field string, withUsage bool) store.Usage {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no response")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.Header.Get("Access-Control-Allow-Origin") != "https://communitytokens.org" {
 		t.Fatalf("CORS %v", resp.Header)
 	}
@@ -397,7 +398,7 @@ func TestProxyErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 204 || resp.Header.Get("Access-Control-Allow-Origin") != "https://communitytokens.org" ||
 		resp.Header.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" {
 		t.Fatalf("preflight %d %v", resp.StatusCode, resp.Header)
@@ -410,7 +411,7 @@ func TestProxyErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 404 || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("other path %d %v", resp.StatusCode, resp.Header)
 	}
@@ -456,7 +457,7 @@ func (e *env) getResp(box, path, key string) (result, http.Header) {
 	if err != nil {
 		return result{err: err}, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	return result{status: resp.StatusCode, body: string(b), err: err}, resp.Header
 }
@@ -485,7 +486,7 @@ func TestRelayedContentTypes(t *testing.T) {
 				ch <- out{r: result{err: err}}
 				return
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			b, err := io.ReadAll(resp.Body)
 			ch <- out{result{status: resp.StatusCode, body: string(b), err: err}, resp.Header}
 		}()

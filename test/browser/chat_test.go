@@ -115,7 +115,11 @@ func startChatSite(t *testing.T) *chatSite {
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(gw)
-	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	addr, ok := srv.Listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("listener address %v is not TCP", srv.Listener.Addr())
+	}
+	port := addr.Port
 	origin := "http://" + chatDomain + ":" + strconv.Itoa(port)
 	if err := gw.SetOrigin(origin); err != nil {
 		t.Fatal(err)
@@ -125,7 +129,7 @@ func startChatSite(t *testing.T) *chatSite {
 		hub.Close()
 		srv.CloseClientConnections()
 		srv.Close()
-		st.Close()
+		_ = st.Close()
 	})
 	return &chatSite{origin: origin, boxOrigin: "http://" + chatBox + "." + chatDomain + ":" + strconv.Itoa(port),
 		server: srv.URL, port: port, st: st}
@@ -172,13 +176,13 @@ func startChatEngine(t *testing.T) *chatEngine {
 	e := &chatEngine{release: make(chan struct{}), thought: make(chan struct{})}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"version":"0.40.21"}`)
+		_, _ = io.WriteString(w, `{"version":"0.40.21"}`)
 	})
 	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"models":[{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}}]}`)
+		_, _ = io.WriteString(w, `{"models":[{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}}]}`)
 	})
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]}`)
+		_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","tools","thinking"]}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		req := &chatEngineReq{auth: r.Header.Get("Authorization")}
@@ -200,8 +204,10 @@ func startChatEngine(t *testing.T) *chatEngine {
 		every := 60 * time.Millisecond
 		delta := func(field, text string) {
 			b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{field: text}}}})
-			fmt.Fprintf(w, "data: %s\n\n", b)
-			w.(http.Flusher).Flush()
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
 		}
 		cancelled := func() {
 			e.mu.Lock()
@@ -212,13 +218,13 @@ func startChatEngine(t *testing.T) *chatEngine {
 		case strings.Contains(last, "overflow"):
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprintf(w, `{"error":{"code":400,"message":%q,"type":"exceed_context_size_error"}}`, chatContextError)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":400,"message":%q,"type":"exceed_context_size_error"}}`, chatContextError)
 			return
 		case strings.Contains(last, "spill"):
 			w.Header().Set("Content-Type", "text/event-stream")
 			delta("content", "Partial ")
-			fmt.Fprintf(w, "data: {\"error\":{\"message\":%q}}\n\n", "Context length exceeded.")
-			io.WriteString(w, "data: [DONE]\n\n")
+			_, _ = fmt.Fprintf(w, "data: {\"error\":{\"message\":%q}}\n\n", "Context length exceeded.")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
 			return
 		case strings.Contains(last, "ponder"):
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -250,7 +256,10 @@ func startChatEngine(t *testing.T) *chatEngine {
 			every = 80 * time.Millisecond
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		f := w.(http.Flusher)
+		f, ok := w.(http.Flusher)
+		if !ok {
+			panic("the test server's ResponseWriter cannot flush")
+		}
 		for _, word := range words {
 			select {
 			case <-r.Context().Done():
@@ -261,11 +270,11 @@ func startChatEngine(t *testing.T) *chatEngine {
 			case <-time.After(every):
 			}
 			b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": word}}}})
-			fmt.Fprintf(w, "data: %s\n\n", b)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 			f.Flush()
 		}
-		fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":%d}}\n\n", len(words))
-		io.WriteString(w, "data: [DONE]\n\n")
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":%d}}\n\n", len(words))
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		f.Flush()
 	})
 	srv := httptest.NewServer(m)
@@ -307,7 +316,7 @@ func chatPost(t *testing.T, s *chatSite, path string, body any, hdr map[string]s
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 {
 		msg, _ := io.ReadAll(resp.Body)
 		t.Fatalf("%s: %d %s", path, resp.StatusCode, msg)
@@ -612,7 +621,7 @@ func newChatTab(t *testing.T, vp chatViewport) *chatTab {
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, "chat-"+vp.name+"-*.png"))
 	for _, f := range old {
-		os.Remove(f)
+		_ = os.Remove(f)
 	}
 	p := &chatTab{t: t, ctx: ctx, vp: vp, dir: dir}
 	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
@@ -956,8 +965,8 @@ func chatWalk(t *testing.T, vp chatViewport) {
 				held <- 0
 				return
 			}
-			io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
 			held <- resp.StatusCode
 		}()
 	}

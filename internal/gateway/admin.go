@@ -45,7 +45,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		if err := st.InsertInvite(ctx, hashSecret(inv), note); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, inv)
+		_, _ = fmt.Fprintln(out, inv)
 	case "pause-keys":
 		a, err := arg()
 		if err != nil {
@@ -58,7 +58,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		if err := st.SetSetting(ctx, settingKeysPaused, v); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, map[string]string{"1": "key issuance paused", "0": "key issuance open"}[v])
+		_, _ = fmt.Fprintln(out, map[string]string{"1": "key issuance paused", "0": "key issuance open"}[v])
 	case "key-rate":
 		a, err := arg()
 		if err != nil {
@@ -71,7 +71,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		if err := st.SetSetting(ctx, settingKeyRate, strconv.Itoa(n)); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "%d keys an hour from one address\n", n)
+		_, _ = fmt.Fprintf(out, "%d keys an hour from one address\n", n)
 	case "disable-key":
 		a, err := arg()
 		if err != nil {
@@ -84,7 +84,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "key %s (label %s) disabled\n", k.ID, k.Label)
+		_, _ = fmt.Fprintf(out, "key %s (label %s) disabled\n", k.ID, k.Label)
 	case "disable-box":
 		a, err := arg()
 		if err != nil {
@@ -95,7 +95,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		} else if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "box %s disabled; its agent is dropped within 15 seconds\n", a)
+		_, _ = fmt.Fprintf(out, "box %s disabled; its agent is dropped within 15 seconds\n", a)
 	case "release-name":
 		a, err := arg()
 		if err != nil {
@@ -106,7 +106,7 @@ func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) e
 		} else if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "box %s released; its ledger rows stay and its agent is dropped within 15 seconds\n", a)
+		_, _ = fmt.Fprintf(out, "box %s released; its ledger rows stay and its agent is dropped within 15 seconds\n", a)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}

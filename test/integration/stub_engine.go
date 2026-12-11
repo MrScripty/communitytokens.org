@@ -49,18 +49,18 @@ func NewStubEngine(tags []byte, show map[string][]byte) *StubEngine {
 	e := &StubEngine{tags: tags, show: show}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"version":"0.40.21"}`)
+		_, _ = io.WriteString(w, `{"version":"0.40.21"}`)
 	})
-	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) { w.Write(e.tags) })
+	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(e.tags) })
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Model string }
-		json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		b, ok := e.show[req.Model]
 		if !ok {
 			http.Error(w, `{"error":"model not found"}`, http.StatusNotFound)
 			return
 		}
-		w.Write(b)
+		_, _ = w.Write(b)
 	})
 	m.HandleFunc("POST /v1/chat/completions", e.chat)
 	m.HandleFunc("POST /api/chat", e.nativeChat)
@@ -104,7 +104,7 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		if len(reasoning) > 0 {
 			msg["reasoning"] = strings.Join(reasoning, "")
 		}
-		json.NewEncoder(w).Encode(map[string]any{"id": "chatcmpl-stub", "object": "chat.completion", "model": req.Model,
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "chatcmpl-stub", "object": "chat.completion", "model": req.Model,
 			"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": "stop"}}, "usage": usage})
 		return
 	}
@@ -152,7 +152,7 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	if !chunk([]any{}, map[string]any{"usage": usage}) {
 		return
 	}
-	io.WriteString(w, "data: [DONE]\n\n")
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
 // nativeChat is Ollama's /api/chat: one JSON object, or NDJSON lines with message.content (and
@@ -160,10 +160,10 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	var named struct{ Model string }
-	if json.Unmarshal(body, &named); named.Model == "" { // the agent's check at start: Ollama loads nothing
+	if err := json.Unmarshal(body, &named); err != nil || named.Model == "" { // the agent's check at start: Ollama loads nothing
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
-		io.WriteString(w, `{"error":"model is required"}`)
+		_, _ = io.WriteString(w, `{"error":"model is required"}`)
 		return
 	}
 	e.mu.Lock()
@@ -197,7 +197,7 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		}
 		final["message"] = msg
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Write(line(final))
+		_, _ = w.Write(line(final))
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -231,5 +231,5 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	final["message"] = map[string]string{"role": "assistant", "content": ""}
-	w.Write(line(final))
+	_, _ = w.Write(line(final))
 }

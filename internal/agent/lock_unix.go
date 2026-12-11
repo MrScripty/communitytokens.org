@@ -20,7 +20,7 @@ func lockRun(path string) (release func(), holder string, err error) {
 		return nil, "", err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			b, _ := io.ReadAll(io.LimitReader(f, 32))
 			return nil, strings.TrimSpace(string(b)), errLocked
@@ -28,7 +28,7 @@ func lockRun(path string) (release func(), holder string, err error) {
 		return nil, "", err
 	}
 	if f.Truncate(0) == nil {
-		f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+		_, _ = f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
 	}
-	return func() { f.Close() }, "", nil
+	return func() { _ = f.Close() }, "", nil
 }

@@ -25,21 +25,21 @@ func ollamaServer(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/version":
-			w.Write(fixture(t, "ollama-version.json"))
+			_, _ = w.Write(fixture(t, "ollama-version.json"))
 		case "/api/tags":
-			w.Write(fixture(t, "ollama-tags.json"))
+			_, _ = w.Write(fixture(t, "ollama-tags.json"))
 		case "/api/show":
 			var req struct{ Model, Name string }
-			json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewDecoder(r.Body).Decode(&req)
 			n := req.Model
 			if n == "" {
 				n = req.Name
 			}
 			switch n {
 			case "qwen2.5:0.5b":
-				w.Write(fixture(t, "ollama-show-qwen2.5-0.5b.json"))
+				_, _ = w.Write(fixture(t, "ollama-show-qwen2.5-0.5b.json"))
 			case "qwen4:35b-a3b":
-				w.Write(fixture(t, "ollama-show-qwen4-35b-a3b.json"))
+				_, _ = w.Write(fixture(t, "ollama-show-qwen4-35b-a3b.json"))
 			default:
 				http.Error(w, "no", 404) // qwen3:8b falls back to tags context_length
 			}
@@ -120,17 +120,17 @@ func TestServedContext(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/version":
-				w.Write([]byte(`{"version":"0.40.21"}`))
+				_, _ = w.Write([]byte(`{"version":"0.40.21"}`))
 			case "/api/tags":
-				w.Write([]byte(`{"models":[{"name":"qwen4:35b-a3b","details":{}}]}`))
+				_, _ = w.Write([]byte(`{"models":[{"name":"qwen4:35b-a3b","details":{}}]}`))
 			case "/api/show":
-				w.Write(c.show)
+				_, _ = w.Write(c.show)
 			case "/api/ps":
 				if c.ps == "" {
 					http.NotFound(w, r)
 					return
 				}
-				w.Write([]byte(c.ps))
+				_, _ = w.Write([]byte(c.ps))
 			default:
 				http.NotFound(w, r)
 			}
@@ -224,19 +224,19 @@ func TestDetectOllamaFromShow(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/version":
-			w.Write([]byte(`{"version":"0.40.21"}`))
+			_, _ = w.Write([]byte(`{"version":"0.40.21"}`))
 		case "/api/tags":
-			w.Write([]byte(`{"models":[{"name":"a","details":{}},{"name":"b","details":{}},{"name":"c","details":{"parameter_size":"7B"}}]}`))
+			_, _ = w.Write([]byte(`{"models":[{"name":"a","details":{}},{"name":"b","details":{}},{"name":"c","details":{"parameter_size":"7B"}}]}`))
 		case "/api/show":
 			var req struct{ Model string }
-			json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewDecoder(r.Body).Decode(&req)
 			switch req.Model {
 			case "a": // details empty, model_info has the count
-				w.Write([]byte(`{"details":{},"model_info":{"general.architecture":"x","general.parameter_count":3210000000,"x.context_length":8192}}`))
+				_, _ = w.Write([]byte(`{"details":{},"model_info":{"general.architecture":"x","general.parameter_count":3210000000,"x.context_length":8192}}`))
 			case "b": // nothing at all
-				w.Write([]byte(`{"details":{},"model_info":{}}`))
+				_, _ = w.Write([]byte(`{"details":{},"model_info":{}}`))
 			default: // tags already said 7B; show disagrees and loses
-				w.Write([]byte(`{"details":{"parameter_size":"6.9B","quantization_level":"Q8_0"},"model_info":{}}`))
+				_, _ = w.Write([]byte(`{"details":{"parameter_size":"6.9B","quantization_level":"Q8_0"},"model_info":{}}`))
 			}
 		}
 	}))
@@ -262,9 +262,9 @@ func TestOllamaNeedsVersion(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/version":
-			w.Write([]byte(`{}`))
+			_, _ = w.Write([]byte(`{}`))
 		case "/api/tags":
-			w.Write([]byte(`{"models":[]}`))
+			_, _ = w.Write([]byte(`{"models":[]}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -281,7 +281,7 @@ func TestDetectLMStudio(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write(fixture(t, "lmstudio-v1-models.json"))
+		_, _ = w.Write(fixture(t, "lmstudio-v1-models.json"))
 	}))
 	defer srv.Close()
 	info, models, err := detect(context.Background(), "http://127.0.0.1:1", srv.URL)
@@ -299,7 +299,7 @@ func closedURL(t *testing.T) string {
 		t.Fatal(err)
 	}
 	u := "http://" + l.Addr().String()
-	l.Close()
+	_ = l.Close()
 	return u
 }
 
@@ -341,7 +341,7 @@ func TestDetectAt(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write(fixture(t, "lmstudio-v1-models.json"))
+		_, _ = w.Write(fixture(t, "lmstudio-v1-models.json"))
 	}))
 	defer lm.Close()
 	info, _, err = DetectAt(context.Background(), lm.URL)
