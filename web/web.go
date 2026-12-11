@@ -1,5 +1,5 @@
-// Package web is the communitytokens.org landing page and dashboard, embedded in the gateway:
-// index.html, dashboard.html, their scripts and stylesheet, the pixel art, and the self-hosted
+// Package web is the communitytokens.org landing page, dashboard and donation page, embedded in the gateway:
+// index.html, dashboard.html, donate.html, their scripts and stylesheet, the pixel art, and the self-hosted
 // fonts with their licences. window-buttons.js, which wires every window's title-bar buttons, is
 // served here and by the messenger (Chat).
 package web
@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html common.js app.js dashboard.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg
+//go:embed index.html dashboard.html donate.html common.js app.js dashboard.js donate.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp
 var files embed.FS
 
 var types = map[string]string{
@@ -43,7 +43,7 @@ func newFile(body []byte, ctype string) file {
 	return file{body: body, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
 }
 
-// Handler serves the landing page at /, the dashboard at /dashboard, and each other embedded file
+// Handler serves the landing page at /, the dashboard at /dashboard, the donation page at /donate, and each other embedded file
 // at its own path; every other path is 404.
 // Each file carries an ETag, so a reload revalidates without downloading again.
 func Handler() http.Handler {
@@ -65,6 +65,8 @@ func Handler() http.Handler {
 			name = ""
 		case "dashboard.html":
 			name = "dashboard"
+		case "donate.html":
+			name = "donate"
 		}
 		byPath["/"+name] = f
 		return nil

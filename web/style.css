@@ -1946,3 +1946,102 @@ td.none {
     padding-block: 0.5rem;
   }
 }
+
+/* Donate: April's DONATE image at the top right of the site head and the dashboard head, and the
+   donation page. The head button is always shown; on a phone it takes the head's first row. */
+
+.donate-head {
+  display: block;
+  justify-self: end;
+  align-self: center;
+  line-height: 0;
+}
+
+.donate-head img {
+  display: block;
+  width: 240px;
+  max-width: 100%;
+  height: auto;
+}
+
+@media (max-width: 599px) {
+  .donate-head {
+    order: -1;
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 600px) {
+  .site-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
+
+/* On the dashboard the button sits in the title bar, which has room: the one-screen layout has none
+   to spare in the head's body. On a phone it takes the title bar's second row. */
+
+.dash-head .titlebar .donate-head {
+  margin: 0 0 0 1.5rem;
+}
+
+.dash-head .titlebar .donate-head img {
+  width: auto;
+  height: 30px;
+}
+
+@media (max-width: 699px) {
+  .dash-head .titlebar .donate-head {
+    order: 2;
+    flex-basis: 100%;
+    margin: 0.3rem 0;
+    grid-column: auto;
+  }
+  .dash-head .titlebar .donate-head img {
+    width: 240px;
+    height: auto;
+    margin-left: auto;
+  }
+}
+
+.donate {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 1.2rem;
+  padding-block: 1.4rem;
+}
+
+.donate h1 {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: clamp(1.7rem, 4.4vw, 3rem);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.donate .people {
+  font-size: clamp(1.3rem, 2.4vw, 1.8rem);
+}
+
+.donate .lede {
+  max-width: 36rem;
+}
+
+.donate-banner,
+.donate-go img,
+.donate-gift img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.donate-go,
+.donate-gift {
+  display: block;
+  line-height: 0;
+  max-width: 100%;
+}
+
+.donate-mail {
+  font-size: 1.25rem;
+}

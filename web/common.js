@@ -272,11 +272,15 @@ window.CT = (function () {
     a.addEventListener("auxclick", follow);
   }
 
-  // siteInfo asks once for the site's settings and shows Donate only when a payment link is set.
+  // siteInfo asks once for the site's settings and shows the Stripe links only when a payment link
+  // is set. Without one, or when the settings do not load, the donation page shows its email line.
   async function siteInfo() {
     const r = await call("GET", "/api/site");
     const link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
     if (!DONATE_RE.test(link)) {
+      for (const p of document.querySelectorAll("[data-donate-fallback]")) {
+        p.hidden = false;
+      }
       return;
     }
     for (const a of document.querySelectorAll("a[data-donate]")) {

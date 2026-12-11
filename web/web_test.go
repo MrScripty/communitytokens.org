@@ -14,8 +14,8 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "window-buttons.js"}
+	pages   = []string{"index.html", "dashboard.html", "donate.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "donate.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -24,6 +24,8 @@ func TestHandler(t *testing.T) {
 	want := map[string]string{
 		"/":                           "text/html; charset=utf-8",
 		"/dashboard":                  "text/html; charset=utf-8",
+		"/donate":                     "text/html; charset=utf-8",
+		"/donate.js":                  "text/javascript; charset=utf-8",
 		"/common.js":                  "text/javascript; charset=utf-8",
 		"/app.js":                     "text/javascript; charset=utf-8",
 		"/dashboard.js":               "text/javascript; charset=utf-8",
@@ -64,7 +66,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/img/", "/img",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/donate.html", "/donate/", "/fonts/", "/fonts", "/img/", "/img",
 		"/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -93,6 +95,7 @@ func read(t *testing.T, name string) string {
 var links = map[string]bool{
 	"https://economyofwisdom.org/compute-community-centre/": true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":    true,
+	"mailto:sev@economyofwisdom.com":                        true, // the donation page's line for giving by email
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -103,6 +106,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
 		"index.html":     {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"dashboard.html": {`<script src="/common.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
+		"donate.html":    {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)
@@ -132,7 +136,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 }
 
 // TestNoThirdPartyRequests: everything a page loads (scripts, styles, fonts, images, icons) comes
-// from the site itself; the only addresses elsewhere are the two links a reader may follow.
+// from the site itself; the only addresses elsewhere are the links a reader may follow.
 func TestNoThirdPartyRequests(t *testing.T) {
 	attr := regexp.MustCompile(`(?is)<([a-z]+)\b([^>]*?)\s(src|srcset|href)="([^"]*)"`)
 	for _, page := range pages {
@@ -196,7 +200,7 @@ func TestAssetsEmbedded(t *testing.T) {
 	used := map[string]bool{}
 	for _, u := range refs {
 		u = strings.SplitN(strings.SplitN(u, "#", 2)[0], "?", 2)[0]
-		if u == "/" || u == "/dashboard" {
+		if u == "/" || u == "/dashboard" || u == "/donate" {
 			continue
 		}
 		if !strings.HasPrefix(u, "/img/") && !strings.HasPrefix(u, "/fonts/") && path.Ext(u) == "" {
@@ -695,7 +699,6 @@ func TestPageCopy(t *testing.T) {
 		"By the People. For the People.",
 		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
 		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
-		`<a class="button go" data-donate target="_blank" rel="noopener noreferrer" hidden>Donate</a>`,
 		">How it works<", ">Share your computer<", ">Get an API key<", ">The Compute Community Centre for the People<",
 		"Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute " +
 			"Community Centre for the People: a community centre with a compute room inside it.",
