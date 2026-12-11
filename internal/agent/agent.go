@@ -56,6 +56,7 @@ const (
 	maxEngineJSON  = 4 << 20 // a model list, or a non-streamed answer read for its token counts
 	maxSSELine     = 1 << 20
 	chunkSize      = 32 << 10
+	stableAfter    = 15 * time.Second // a connection this old starts the reconnect delays again at 1 s
 )
 
 // ErrNotEnrolled means there is no configuration: this computer has not been enrolled.
@@ -673,16 +674,19 @@ func Status(ctx context.Context, env Env) error {
 	return nil
 }
 
+// errLocked: another process holds the run lock of this configuration.
+var errLocked = errors.New("configuration in use by another run")
+
 // fatalError ends Run: trying again cannot help.
 type fatalError struct{ msg string }
 
 func (e *fatalError) Error() string { return e.msg }
 
-// Run serves the box until ctx ends. It checks the engine, connects to the gateway, says hello
-// with the card, and relays requests. When the connection drops it reconnects after 1, 2, 4 ...
-// up to 30 s; a connection that reached welcome starts the delays again at 1 s. It returns nil
-// when ctx ends, and an error when the configuration or engine is unusable or the gateway refuses
-// the box token.
+// Run serves the box until ctx ends. It takes the configuration's run lock, checks the engine,
+// connects to the gateway, says hello with the card, and relays requests. When the connection
+// drops it reconnects after 1, 2, 4 ... up to 30 s; a connection that lived 15 s starts the delays
+// again at 1 s. It returns nil when ctx ends, and an error when another run holds the
+// configuration, the configuration or engine is unusable, or the gateway refuses the box token.
 func Run(ctx context.Context, env Env) error {
 	env, err := env.withDefaults()
 	if err != nil {
@@ -702,6 +706,21 @@ func Run(ctx context.Context, env Env) error {
 	if cfg.Box == "" || cfg.Token == "" || len(cfg.Models) == 0 {
 		return fmt.Errorf("%s lacks a box, token or model: enroll again from communitytokens.org", env.ConfigPath)
 	}
+	// One run per configuration: two on one box token take turns replacing each other's
+	// connection, and every call in flight fails with "box went offline".
+	release, holder, err := lockRun(env.ConfigPath + ".lock")
+	if errors.Is(err, errLocked) {
+		who := "another ct-agent run"
+		if _, e := strconv.Atoi(holder); e == nil {
+			who += " (process " + holder + ")"
+		}
+		return fmt.Errorf("%s is already serving %s from %s: stop it first, since two runs on one box token knock each other offline",
+			who, cfg.Box, env.ConfigPath)
+	}
+	if err != nil {
+		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
+	}
+	defer release()
 	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
 	info, models, err := engine.DetectAt(ctx, base)
 	if err != nil {
@@ -754,7 +773,7 @@ func (r *runner) say(format string, args ...any) {
 func (r *runner) loop(ctx context.Context) error {
 	var delay time.Duration
 	for {
-		welcomed, err := r.session(ctx)
+		welcomedAt, err := r.session(ctx)
 		if ctx.Err() != nil {
 			r.say("stopped: %s is offline", r.cfg.Box)
 			return nil
@@ -764,8 +783,13 @@ func (r *runner) loop(ctx context.Context) error {
 			return err
 		}
 		what := "could not connect"
-		if welcomed {
-			what, delay = "disconnected", 0
+		if !welcomedAt.IsZero() {
+			what = "disconnected"
+			// Only a connection that lasted resets the delays: one replaced right after welcome,
+			// by another agent on the same token, say, keeps them growing.
+			if r.env.Now().Sub(welcomedAt) >= stableAfter {
+				delay = 0
+			}
 		}
 		if delay == 0 {
 			delay = time.Second
@@ -795,8 +819,9 @@ func reason(err error) string {
 }
 
 // session dials the gateway, says hello, waits for welcome and serves until the connection ends.
-// It reports whether the gateway welcomed the agent.
-func (r *runner) session(ctx context.Context) (bool, error) {
+// It returns when the gateway welcomed the agent, or the zero time when it did not.
+func (r *runner) session(ctx context.Context) (time.Time, error) {
+	var never time.Time
 	wsURL := "wss://" + strings.TrimPrefix(r.server, "https://") + "/agent/connect"
 	if strings.HasPrefix(r.server, "http://") {
 		wsURL = "ws://" + strings.TrimPrefix(r.server, "http://") + "/agent/connect"
@@ -809,14 +834,14 @@ func (r *runner) session(ctx context.Context) (bool, error) {
 		if resp != nil {
 			switch resp.StatusCode {
 			case http.StatusUnauthorized:
-				return false, &fatalError{"the gateway no longer accepts this computer's box token for " + r.cfg.Box +
+				return never, &fatalError{"the gateway no longer accepts this computer's box token for " + r.cfg.Box +
 					": the box was enrolled again or its name released; enroll again from communitytokens.org"}
 			case http.StatusForbidden:
-				return false, &fatalError{"the operator has disabled " + r.cfg.Box}
+				return never, &fatalError{"the operator has disabled " + r.cfg.Box}
 			}
-			return false, fmt.Errorf("the gateway answered %d", resp.StatusCode)
+			return never, fmt.Errorf("the gateway answered %d", resp.StatusCode)
 		}
-		return false, err
+		return never, err
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(readLimit)
@@ -829,14 +854,15 @@ func (r *runner) session(ctx context.Context) (bool, error) {
 	}
 	hcancel()
 	if err != nil {
-		return false, err
+		return never, err
 	}
 	if w.T != "welcome" {
-		return false, fmt.Errorf("the gateway answered hello with %q", w.T)
+		return never, fmt.Errorf("the gateway answered hello with %q", w.T)
 	}
+	welcomedAt := r.env.Now()
 	r.say("connected: %s is online at %s, sharing %s", r.cfg.Box, apiAddress(r.server, r.cfg.Box),
 		strings.Join(modelNames(r.card.Models), ", "))
-	return true, r.serve(ctx, ws, codec)
+	return welcomedAt, r.serve(ctx, ws, codec)
 }
 
 // serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
@@ -1060,6 +1086,10 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		reply(send, req.ID, http.StatusBadRequest, "request body must be a JSON object")
 		return
 	}
+	if !modelKeyOnce(req.Body) {
+		reply(send, req.ID, http.StatusBadRequest, `request must name the model once, as "model"`)
+		return
+	}
 	var model string
 	if raw, ok := body["model"]; ok {
 		json.Unmarshal(raw, &model)
@@ -1120,6 +1150,35 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 	}
 	m.finish()
 	rl.say("request %d done: %d%s, %.1f s", n, resp.StatusCode, m.tokens(), time.Since(start).Seconds())
+}
+
+// modelKeyOnce reports whether a JSON object has at most one top-level key that matches "model"
+// without regard to case, spelled exactly "model". Ollama decodes keys without regard to case and
+// keeps the last value, while the check above reads the exact key; a second spelling, or the key
+// twice, could otherwise run a model the check never saw. The body is forwarded as it came.
+func modelKeyOnce(b []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return false
+	}
+	n := 0
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if k, _ := t.(string); strings.EqualFold(k, "model") { // the folding encoding/json uses
+			if k != "model" {
+				return false
+			}
+			n++
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return false
+		}
+	}
+	return n <= 1
 }
 
 // meter reads the engine's token counts beside the relay: the last "usage" object in an SSE

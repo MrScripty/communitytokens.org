@@ -450,6 +450,8 @@ func chatJSON(model, content string, stream bool) string {
 	return fmt.Sprintf(`{"model":%q,"stream":%v,"messages":[{"role":"user","content":%q}],"max_tokens":64}`, model, stream, content)
 }
 
+const onceMsg = `request must name the model once, as "model"`
+
 // TestRejectsUnsharedModel: a chat for a model the producer did not share gets 400 from the
 // agent, and the engine never sees it.
 func TestRejectsUnsharedModel(t *testing.T) {
@@ -468,12 +470,21 @@ func TestRejectsUnsharedModel(t *testing.T) {
 		{`{"messages":[{"role":"user","content":"hi"}]}`, "model is required"},
 		{`["qwen2.5:0.5b"]`, "request body must be a JSON object"},
 		{`not json`, "request body must be a JSON object"},
+		// Ollama decodes keys without regard to case and keeps the last value, so a second spelling
+		// of model, or model twice, could run a model the check never saw.
+		{`{"model":"qwen2.5:0.5b","Model":"llama3.2:3b","messages":[{"role":"user","content":"hi"}]}`, onceMsg},
+		{`{"MODEL":"llama3.2:3b","model":"qwen2.5:0.5b","messages":[]}`, onceMsg},
+		{`{"model":"qwen2.5:0.5b","mODEL":"llama3.2:3b"}`, onceMsg},
+		{`{"Model":"qwen2.5:0.5b","messages":[]}`, onceMsg},
+		{`{"model":"llama3.2:3b","model":"qwen2.5:0.5b","messages":[]}`, onceMsg},
+		{`{"model":"qwen2.5:0.5b","model":"qwen2.5:0.5b"}`, onceMsg},
+		{`{"model":"qwen2.5:0.5b"} {"model":"llama3.2:3b"}`, "request body must be a JSON object"},
 	} {
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", tc.body)
-		if a.head.Status != 400 || a.last.T != "end" || !strings.Contains(a.body(), tc.msg) {
+		if a.head.Status != 400 || a.last.T != "end" {
 			t.Errorf("%s: head %+v body %q last %+v", tc.body, a.head, a.body(), a.last)
 		}
-		var e struct {
+		var e struct { // the message itself, decoded: it may hold JSON-escaped quotes
 			Error struct{ Message string }
 		}
 		if err := json.Unmarshal([]byte(a.body()), &e); err != nil || e.Error.Message != tc.msg {
@@ -631,11 +642,33 @@ func TestAbortsOnDisconnect(t *testing.T) {
 	gw.next(t) // and it reconnects
 }
 
+// testClock is a clock the test moves by hand.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
 // TestReconnectBackoff: after the gateway drops the connection the agent waits 1, 2, 4 ... up to
-// 30 s between tries and says hello again; a connection that reached welcome starts again at 1 s.
+// 30 s between tries and says hello again. Only a connection that lived 15 s starts the delays
+// again at 1 s; one dropped right after welcome (another agent on the same token replacing it,
+// say) keeps them growing.
 func TestReconnectBackoff(t *testing.T) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")
+	clock := &testClock{t: time.Date(2026, 12, 16, 19, 0, 0, 0, time.UTC)}
+	env.Now = clock.Now
 	sleeps := make(chan time.Duration, 64)
 	env.Sleep = func(ctx context.Context, d time.Duration) error {
 		sleeps <- d
@@ -669,16 +702,74 @@ func TestReconnectBackoff(t *testing.T) {
 	if c2.hello.T != "hello" || c2.hello.Card == nil || !reflect.DeepEqual(c2.hello.Card, c1.hello.Card) {
 		t.Fatalf("hello again %+v, first %+v", c2.hello.Card, c1.hello.Card)
 	}
-	c2.ws.CloseNow()
+	connected := func(n int) {
+		t.Helper()
+		waitFor(t, fmt.Sprintf("connection %d welcomed", n), func() bool { return strings.Count(out.String(), "connected: ") == n })
+	}
+	connected(2)
+	c2.ws.CloseNow() // dropped right after welcome: the delay keeps growing
+	c3 := gw.next(t)
+	if d := <-sleeps; d != 30*time.Second {
+		t.Fatalf("after a connection that lived 0 s the delay is %v, want 30s", d)
+	}
+	connected(3)
+	clock.Advance(14 * time.Second)
+	c3.ws.CloseNow() // 14 s is still short
+	c4 := gw.next(t)
+	if d := <-sleeps; d != 30*time.Second {
+		t.Fatalf("after a connection that lived 14 s the delay is %v, want 30s", d)
+	}
+	connected(4)
+	clock.Advance(15 * time.Second)
+	c4.ws.CloseNow() // a connection that lived 15 s starts the delays again
 	gw.next(t)
 	if d := <-sleeps; d != time.Second {
-		t.Fatalf("after a welcome the delay is %v, want 1s", d)
+		t.Fatalf("after a connection that lived 15 s the delay is %v, want 1s", d)
 	}
 	waitOut(t, out, "reconnecting in 1s")
 	waitOut(t, out, "reconnecting in 30s")
 	if strings.Contains(out.String(), "ctt_test") {
 		t.Fatal("the box token was printed")
 	}
+}
+
+// TestSingleRunPerConfig: a second run on the same configuration exits at once, naming the
+// process that holds it, and leaves the first one's connection alone. Two runs on one box token
+// would take turns replacing each other's connection.
+func TestSingleRunPerConfig(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	stop := startRun(t, env)
+	c := gw.next(t)
+
+	second := env
+	second.Out = &syncBuf{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err := Run(ctx, second)
+	cancel()
+	want := fmt.Sprintf("another ct-agent run (process %d) is already serving sevslaptop from %s", os.Getpid(), env.ConfigPath)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("second run: %v, want %q", err, want)
+	}
+	if n := gw.dials.Load(); n != 1 {
+		t.Fatalf("%d dials: the second run connected", n)
+	}
+	select {
+	case <-c.done:
+		t.Fatal("the first run's connection was dropped")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if a := c.do(1, "GET", "/v1/models", ""); a.head.Status != 200 {
+		t.Fatalf("first run after the refusal: %+v", a.head)
+	}
+
+	// Once the first run stops, the configuration is free again.
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	startRun(t, second)
+	gw.next(t)
 }
 
 // TestHeartbeat: the agent pings every PingEvery; a gateway silent for Silence is gone, so the
