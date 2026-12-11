@@ -94,9 +94,14 @@ your edits before you push.
 
 ## Gate changes
 
-The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`
-and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/` and
-`.github/`. A change to any of them makes CI run `selftest`, and the pull
+The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`,
+`go.mod`, `internal/agent/agent.go` (its Version line, which
+`scripts/build.sh` and `deploy/deploy.sh` read) and everything under
+`scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and
+`testdata/secrets/`. They are every file a selftest (`scripts/test/*.sh`)
+tests or reads, and `GATE_FILES_RE` in `check.sh` lists them;
+`scripts/test/test_check.sh` fails when a selftest reads a file the pattern
+leaves out. A change to any of them makes CI run `selftest`, and the pull
 request's Gate changes section says what changed and why.
 
 - `scripts/coverage-floor` rises as coverage grows; lowering it needs an ADR.
@@ -142,9 +147,42 @@ The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.
   that commit for good, a re-run's pass included, and the way out is a new
   commit; off main a `workflow_dispatch` cancels the push run still going on
   the same branch (group `ci-<ref>-latest`, `cancel-in-progress`), which
-  counts as one. Until Sev merges to main, deploys come from a green
-  build/demo commit; the `origin/main` check is planned after that merge
-  (definition of done, item 7).
+  counts as one.
+- `deploy/deploy.sh` also requires the commit on `origin/main`, read with
+  `git ls-remote` after a pruning fetch. Until the `deploy.sh` on
+  `origin/main` holds the release gate's line,
+  `readonly RELEASE_GATE=origin-main`, a commit on `origin/build/demo`
+  deploys too. The rule tightens on its own when the pull request that
+  carries the line merges to main; a commit on any other branch never
+  deploys (definition of done, item 7; `scripts/test/test_deploy_gate.sh`).
+
+## When CI cannot run
+
+The organization's Actions allowance on the Free plan is 2,000 Linux
+minutes a month (ADR 0006), counted from the first of the month. When they
+are used up and the Actions spending limit is $0, GitHub stops running
+jobs, so no new commit gets a green `ci-status`, and `deploy/deploy.sh`
+refuses every deploy. `--demo-day-override` lifts only the demo-day
+refusal, and no flag gets past the release gate.
+
+The way back:
+
+1. Read the month's use, in the organization's Billing and licensing
+   settings or with the read-only call
+   `gh api organizations/economyofwisdom/settings/billing/usage/summary`.
+2. Sev raises the organization's Actions spending limit above $0, or the
+   allowance resets on the first of the month.
+3. Push a new commit. A failed attempt refuses its commit for good, so a
+   re-run of the old one cannot pass the gate. When the code needs no
+   change, an empty commit serves:
+   `git commit --allow-empty -m "ci: run the gates again"`. On main it
+   arrives through a pull request.
+4. Wait for `ci-status` to pass on the new commit, then deploy.
+
+A CI run bills 14 to 15 minutes: nine jobs, each rounded up to the whole
+minute (read on 11 December 2026, when December's use stood at 353
+minutes). Read the remaining minutes before the freeze on Tuesday 15
+December 2026.
 
 ## Writing
 

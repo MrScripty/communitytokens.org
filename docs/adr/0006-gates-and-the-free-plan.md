@@ -32,7 +32,9 @@ holds the rulings made while building them.
   stages by name. With no argument it installs the pinned tools one at a time,
   then runs the default stages in parallel: fmt, hygiene, lint, types, test,
   secrets and vulns. The `budget` stage times a warm run and fails above 60
-  seconds.
+  seconds, and the nightly workflow's `budget` job runs it every night. The
+  stage stays out of `ci-status`: a timing on a shared runner, slower than
+  the laptop the budget is set for, would refuse a commit for good.
 - Every tool is pinned by version and SHA-256 in `scripts/tools.lock`
   (golangci-lint 2.15.0, gitleaks 8.30.1, shellcheck 0.11.0, actionlint
   1.7.12) or in the tools module (govulncheck v1.10.0), and `go.mod`'s
@@ -63,19 +65,22 @@ holds the rulings made while building them.
   `ci-status`, which passes only when every gate job succeeded, counting a
   skipped `selftest` as success only when no gate file changed. A pull
   request shows the checks of its head commit. The nightly workflow runs
-  soak, fuzz, vulns-binary, secrets-history, selftest and a read-only smoke of
-  the live site, and opens or updates an issue when smoke fails.
+  soak, fuzz, vulns-binary, secrets-history, selftest, budget and a read-only
+  smoke of the live site, and opens or updates an issue when smoke fails.
 - Reviewer rules stay off: the repo has no required reviewers, CODEOWNERS or
   approval rules.
 - While the organization is on the Free plan, the release is the gate:
   `deploy/deploy.sh` requires at least one `ci-status` check run on the
   deployed SHA and every `ci-status` run on it successful, read with a
-  read-only `gh api` call (gates Task G7). Until Sev merges the pull request
-  to main, deploys come from a green build/demo commit: requiring
-  `origin/main` now would block every deploy before the demo, so that check
-  is planned for after the merge to main. `deploy.sh` also refuses a dirty
-  tree, a commit on no branch of origin, and 16 December without
-  `--demo-day-override`.
+  read-only `gh api` call (gates Task G7), and the commit on `origin/main`.
+  Until the `deploy.sh` on `origin/main` holds the release gate's line,
+  `readonly RELEASE_GATE=origin-main`, a commit on `origin/build/demo`
+  deploys too: requiring `origin/main` before build/demo merges would block
+  every deploy before the demo. The rule tightens on its own when the pull
+  request that carries the line merges to main, and a commit on any other
+  branch never deploys (final review ruling, 11 December 2026). `deploy.sh`
+  reads origin's branches with `git ls-remote` after a pruning fetch, and
+  also refuses a dirty tree and 16 December without `--demo-day-override`.
 - The repository settings the Free plan allows are planned in gates Task G6:
   squash merges only, with the pull request's title and body; delete the
   branch on merge; auto-merge off; GitHub-owned actions only, pinned by SHA;
@@ -91,11 +96,18 @@ holds the rulings made while building them.
 - GitHub itself accepts a push or an API write to main from anyone with Sev's
   token. The pre-push hook refuses main on the laptop, the guard refuses it
   for agents, CI runs every gate on whatever reaches main, and the release
-  gate keeps a commit without a green `ci-status` off production. A push
-  from Sev's own terminal with `--no-verify` meets CI alone.
+  gate keeps a commit without a green `ci-status`, or on a branch it does
+  not accept, off production. A push from Sev's own terminal with `--no-verify` meets CI
+  alone.
 - A CI run costs about 8 billed minutes, about 12 when selftest runs, and the
   nightly about 11 to 15 (measured in gates Task G4), against the Free plan's
-  2,000 a month.
+  2,000 a month. The nine-job runs of 11 December 2026 billed 14 to 15
+  minutes each, with every job rounded up to the whole minute.
+- When the month's minutes run out under a $0 spending limit, no new commit
+  gets a green `ci-status`, and the release gate refuses every deploy. The
+  gate has no flag that skips it; `CONTRIBUTING.md`, "When CI cannot run",
+  gives the way back: raise the spending limit or wait for the month's
+  reset, then push a new commit.
 - `selftest`, the tests of the gate scripts themselves, runs on gate changes,
   on every push to main and every night, and skips other pushes.
 - A failed or cancelled `ci-status` attempt refuses its commit for good, a

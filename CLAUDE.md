@@ -29,8 +29,10 @@ December 2026.
 - Run `./check.sh` before you claim any work is done, and paste its last
   line. It runs the seven default stages (fmt, hygiene, lint, types, test,
   secrets, vulns) within 60 seconds on a warm run and exits non-zero on any
-  failure. `./check.sh <stage>` runs one stage; `./test.sh` adds selftest,
-  integration, browser, engine, fuzz and soak.
+  failure. `./check.sh budget` times a warm run and fails above 60 seconds;
+  the nightly workflow runs it every night. `./check.sh <stage>` runs one
+  stage; `./test.sh` adds selftest, integration, browser, engine, fuzz and
+  soak.
 - Work in a worktree of your own on a `<type>/<slug>` branch:
   `git worktree add ../ct-<topic> -b <type>/<slug> origin/main` (or from the
   branch the plan names), then `./check.sh setup` once. Leave the main
@@ -54,18 +56,25 @@ December 2026.
   The lint stage fails on any finding.
 - A flaky test gets its cause fixed the same day, or goes into quarantine
   with its seed and an issue (`CONTRIBUTING.md`).
-- The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`
-  and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/` and
-  `.github/`. A pull request that changes one says what and why in its Gate
-  changes section.
+- The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`,
+  `go.mod`, `internal/agent/agent.go` (its Version line, which
+  `scripts/build.sh` and `deploy/deploy.sh` read) and everything under
+  `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and
+  `testdata/secrets/`: every file a selftest tests or reads. A change to one
+  makes CI run selftest, and a pull request that changes one says what and
+  why in its Gate changes section.
 - A decision made or reversed gets its ADR in the same pull request.
 - Keys, box tokens, invites and enrollment secrets stay out of files, commits,
   logs and chat. Examples write a key as `ctk_your_key`.
 - Production changes go through `deploy/deploy.sh`, which deploys only a
   pushed commit whose `ci-status` check runs all succeeded (definition of
-  done, item 7): it reads them with a read-only `gh api` call. Until Sev
-  merges to main, deploys come from a green build/demo commit, and the
-  `origin/main` check is planned after that merge.
+  done, item 7): it reads them with a read-only `gh api` call. The commit
+  must be on `origin/main`. Until the `deploy.sh` on `origin/main` holds the
+  release gate's line, `readonly RELEASE_GATE=origin-main`, a commit on
+  `origin/build/demo` deploys too; a commit on any other branch never does.
+  When the organization's Actions minutes run out, no commit gets a green
+  `ci-status` and every deploy is refused: stop and report, and follow
+  `CONTRIBUTING.md`, "When CI cannot run".
   On 16 December `deploy.sh` refuses without `--demo-day-override`, which only
   Sev passes.
   When SSH to the host fails because this computer's address changed, stop

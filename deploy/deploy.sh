@@ -9,15 +9,18 @@
 #        deploy/deploy.sh --follow JOB
 #
 # Before it touches the host, a deploy refuses: 2026-12-16 in Vancouver (the demo) without
-# --demo-day-override; a working tree with changes; a commit that no branch on origin contains, as
-# `git ls-remote` reports origin after a pruning fetch; a commit without a ci-status check run,
+# --demo-day-override; a working tree with changes; a commit on no branch the release gate accepts,
+# as `git ls-remote` reports origin after a pruning fetch; a commit without a ci-status check run,
 # with any ci-status attempt (a re-run's included) still running or not successful, or with a
 # workflow run still queued or in progress (the release gate: CI's ci-status check passes only
 # when every gate job passed, and gh reads the runs with GETs); a dist/ that fails its
-# SHA256SUMS, holds another install.sh, or was built from another commit. The check that the
-# commit is on origin/main comes after Sev merges the pull request to main; until then deploys come
-# from a green build/demo commit. A rollback reads no ci-status: it goes back to a release already
-# served.
+# SHA256SUMS, holds another install.sh, or was built from another commit. The branches the gate
+# accepts: once the deploy.sh on origin/main holds the line `readonly RELEASE_GATE=origin-main`,
+# origin/main alone; until then origin/main or origin/build/demo. Another branch never counts. A
+# rollback reads no ci-status: it goes back to a release already served.
+# When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new
+# commit gets a green ci-status, so every deploy is refused, and no flag gets past that.
+# CONTRIBUTING.md, "When CI cannot run", gives the way back.
 # A failed or cancelled ci-status attempt refuses its commit for good, a re-run's pass included;
 # the way out is a new commit. Off main, CI cancels a run still going when another starts in its
 # group (ci-<ref>-latest), and a workflow_dispatch on the branch's commit does that to its push run.
@@ -27,7 +30,10 @@
 # session that holds the host's deploy lock for its whole life. The job runs setup (sqlite3, the
 # users ct and caddy, folders, the pinned Caddy, both units, the Caddyfile; each only when missing
 # or changed) and release (SQLite backup, a new folder in /opt/ct-releases, the previous release
-# recorded, an atomic switch of /opt/ct, restart, health checks, a switch back on failure). deploy.sh
+# recorded, an atomic switch of /opt/ct, restart, health checks, a switch back on failure). The
+# units and Caddyfile go back with the release: a job that fails before its release is healthy, the
+# switch back included, puts back the ones the old release ran under, and a rollback puts back the
+# ones of the release it returns to (deploy/remote.sh). deploy.sh
 # prints the job's log as it runs. A Ctrl-C here or a dropped connection leaves the job to finish on
 # the host; --follow JOB prints its log again. Last, deploy.sh checks the site from here and starts
 # a rollback job when that fails.
@@ -45,6 +51,10 @@
 set -euo pipefail
 
 readonly DEMO_DAY=2026-12-16
+# The release gate's line: once the deploy.sh on origin/main holds it, a deploy needs its commit on
+# origin/main (origin_gate). Until then it needs the commit on origin/main or origin/INTERIM_BRANCH.
+readonly RELEASE_GATE=origin-main
+readonly INTERIM_BRANCH=build/demo
 readonly DOMAIN=communitytokens.org
 readonly REPO=economyofwisdom/communitytokens.org
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64"
@@ -154,19 +164,40 @@ follow_job() { # follow_job ID: print the job's log until it ends; succeeds when
 	return "${status}"
 }
 
-# origin_branch COMMIT: prints a branch on origin that contains COMMIT. Origin's branches come from
-# `git ls-remote` after a pruning fetch, so a local ref to a deleted branch counts for nothing.
-# Returns 1 when no branch contains COMMIT, 2 when origin cannot be reached.
-origin_branch() {
-	local commit=$1 heads sha ref
+# origin_gate COMMIT: the origin half of the release gate. Origin's branches come from
+# `git ls-remote` after a pruning fetch, so a local ref to a deleted or moved branch counts for
+# nothing. Once the deploy.sh on origin/main holds the line `readonly RELEASE_GATE=origin-main`,
+# COMMIT must be on origin/main. Until then COMMIT must be on origin/main or on
+# origin/${INTERIM_BRANCH}; another branch never counts. Sets gate_branch to the branch that holds
+# COMMIT and gate_main to yes when origin/main holds the gate line. Returns 1 when no branch the
+# gate accepts holds COMMIT, 2 when origin cannot be fetched or listed.
+gate_branch=
+gate_main=no
+origin_gate() {
+	local commit=$1 heads sha ref main='' interim='' script
+	gate_branch=
+	gate_main=no
 	git fetch --quiet --prune origin || return 2
 	heads=$(git ls-remote --heads origin) || return 2
 	while read -r sha ref; do
-		if [[ -n "${sha}" ]] && git merge-base --is-ancestor "${commit}" "${sha}" 2>/dev/null; then
-			printf '%s\n' "${ref#refs/heads/}"
-			return 0
-		fi
+		case ${ref} in
+		refs/heads/main) main=${sha} ;;
+		"refs/heads/${INTERIM_BRANCH}") interim=${sha} ;;
+		*) ;;
+		esac
 	done <<<"${heads}"
+	if [[ -n "${main}" ]] && script=$(git show "${main}:deploy/deploy.sh" 2>/dev/null) &&
+		grep -q -x -F "readonly RELEASE_GATE=${RELEASE_GATE}" <<<"${script}"; then
+		gate_main=yes
+	fi
+	if [[ -n "${main}" ]] && git merge-base --is-ancestor "${commit}" "${main}" 2>/dev/null; then
+		gate_branch=main
+		return 0
+	fi
+	if [[ "${gate_main}" = no && -n "${interim}" ]] && git merge-base --is-ancestor "${commit}" "${interim}" 2>/dev/null; then
+		gate_branch=${INTERIM_BRANCH}
+		return 0
+	fi
 	return 1
 }
 
@@ -221,17 +252,22 @@ ci_green() {
 
 rev=
 local_checks() { # sets rev
-	local changes branch found=0 commit version os arch said built f
+	local changes found=0 commit version os arch said built f
 	step "Checks on this computer"
 	cd "${root}"
 	changes=$(git status --porcelain)
 	[[ -z "${changes}" ]] || die "the working tree has changes: commit them, push, run scripts/build.sh, then deploy"
 	rev=$(git rev-parse --short=7 HEAD)
-	branch=$(origin_branch HEAD) || found=$?
+	origin_gate HEAD || found=$?
 	case ${found} in
-	0) say "commit ${rev} is on origin's ${branch}" ;;
-	2) die "could not fetch or list origin to check that ${rev} is pushed" ;;
-	*) die "commit ${rev} is on no branch of origin: push it first" ;;
+	0) say "commit ${rev} is on origin/${gate_branch}" ;;
+	2) die "could not fetch or list origin to check that ${rev} is on origin/main" ;;
+	*)
+		if [[ "${gate_main}" = yes ]]; then
+			die "commit ${rev} is not on origin/main: origin/main's deploy.sh holds the release gate, so a deploy needs a commit that Sev merged to main"
+		fi
+		die "commit ${rev} is on neither origin/main nor origin/${INTERIM_BRANCH}: until origin/main's deploy.sh holds the release gate, a deploy needs a commit on one of them"
+		;;
 	esac
 	commit=$(git rev-parse HEAD)
 	ci_green "${commit}" ||

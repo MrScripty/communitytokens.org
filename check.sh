@@ -34,7 +34,8 @@
 #                changes; on the work tree
 #   vulns        govulncheck in source mode on both modules
 # other stages:
-#   budget       runs default twice; fails when the second run exceeds 60 s
+#   budget       runs default twice; fails when the second run exceeds 60 s (the
+#                nightly workflow runs it every night)
 #   precommit    gitleaks on staged changes; gofmt on staged Go files
 #   commit-msg   subject format and length (git's own "Merge " and 'Revert "'
 #                subjects pass), no attribution lines, gitleaks
@@ -86,8 +87,11 @@ OLLAMA_MIN=0.40.21
 ENGINE_TEST=TestEndToEndOllama
 SMOKE_CERT_DAYS=14
 SMOKE_TLS_SECONDS=20
-# Gate files: a change to any of them makes CI run selftest (changed-gates).
-GATE_FILES_RE='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml)$|^(scripts|\.githooks|\.claude|tools|\.github)/'
+# Gate files: a change to any of them makes CI run selftest (changed-gates). They hold every file
+# a scripts/test/*.sh tests or reads: the deploy scripts, units and Caddyfile, go.mod's toolchain
+# line, the agent's Version line (scripts/build.sh and deploy/deploy.sh read it) and the secret
+# fixtures (scripts/test/test_check.sh fails a selftest input this pattern leaves out).
+GATE_FILES_RE='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml|go\.mod|internal/agent/agent\.go)$|^(scripts|\.githooks|\.claude|tools|\.github|deploy|testdata/secrets)/'
 COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
 # Outbound network for go test on macOS: loopback only, and never the local
 # engines' ports, so no test can reach the laptop's Ollama or LM Studio.
@@ -112,6 +116,9 @@ SH_FINDING_RE='^[^:]+:[0-9]+:[0-9]+: (note|style|info|warning|error): .* \[SC[0-
 # production (CT_LIVE), the laptop's engine (CT_REAL_ENGINE) and Chrome (CT_BROWSER). No stage
 # inherits them from its caller; the engine and browser stages set their own.
 unset CT_LIVE CT_REAL_ENGINE CT_BROWSER
+# scripts/tools.sh's test hooks, which would name another lock, tools folder or platform and so
+# pick the binaries the gates run. Every stage uses scripts/tools.lock and .tools/ beside this file.
+unset TOOLS_LOCK TOOLS_DIR TOOLS_PLATFORM
 
 os=$(uname -s)
 stage=check

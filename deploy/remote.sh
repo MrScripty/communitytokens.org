@@ -18,13 +18,19 @@
 #   remote.sh follow ID         print the job's log until the job ends; exit with its status
 #   remote.sh status            releases, backups, the lock, recent jobs, services, versions, ports
 #
-# A deploy job runs setup (sqlite3, the users ct and caddy, folders, the pinned Caddy, both units and
-# the Caddyfile from the job folder, each only when missing or changed), then release (check the
+# A deploy job runs setup (sqlite3, the users ct and caddy, folders, the pinned Caddy; it saves the
+# installed units and Caddyfile to the job folder's before/, then installs both units and the
+# Caddyfile from the job folder, each only when missing or changed), then release (check the
 # folder against SHA256SUMS, BUILDINFO and the gateway's revision, back up the database, install a
-# new release, record the previous one, switch /opt/ct, restart, check health; on failure switch
-# back and restart), and writes the release it made live to the job folder's `release` file. A
-# rollback job checks /opt/ct is still EXPECTED, backs up the database, switches /opt/ct to the
-# previous release, records the release it left, restarts and checks health.
+# new release with its units and Caddyfile in config/, record the previous one, switch /opt/ct,
+# restart, check health; on failure switch back, put back the units and Caddyfile from before/,
+# and restart), and writes the release it made live to the job folder's `release` file. A deploy
+# job that fails before its release is healthy puts back the units and Caddyfile from before/ as
+# it ends, so the old release never runs under a unit or Caddyfile made for the new one. A healthy
+# release whose previous release has no config/ (one made before releases kept it) records
+# before/ there. A rollback job checks /opt/ct is still EXPECTED, backs up the database, switches
+# /opt/ct to the previous release, records the release it left, puts back the units and Caddyfile
+# from the previous release's config/ (when it has one), restarts and checks health.
 #
 # Each switch is two renames, the /opt/ct link and the PREVIOUS file. A job killed between them
 # leaves the first done, so the order is chosen for that case: a forward switch records PREVIOUS
@@ -41,14 +47,19 @@ readonly CADDY_SHA512=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688
 readonly DOMAIN=communitytokens.org
 readonly LOCK=/run/ct-deploy.lock
 readonly OWNER=/run/ct-deploy.owner
-readonly JOBS=/var/lib/ct-deploy
 readonly KEEP_JOBS=20
-RELEASES=/opt/ct-releases # plain variables, so scripts/test/test_remote_switch.sh can move them
+# Host paths, plain variables so scripts/test/test_remote_switch.sh can move them.
+RELEASES=/opt/ct-releases
 CURRENT=/opt/ct
 PREVIOUS=${RELEASES}/PREVIOUS
-readonly STATE=/var/lib/ct
-readonly DB=${STATE}/ct.db
-readonly BACKUPS=${STATE}/backups
+JOBS=/var/lib/ct-deploy
+UNITS=/etc/systemd/system
+CADDY_ETC=/etc/caddy
+CADDY_HOME=/var/lib/caddy
+LIBDIR=/usr/local/lib/ct
+STATE=/var/lib/ct
+DB=${STATE}/ct.db
+BACKUPS=${STATE}/backups
 readonly KEEP_RELEASES=5
 readonly KEEP_BACKUPS=20
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64"
@@ -170,9 +181,14 @@ follow() { # follow ID: print the job's log until the job ends; exit with its st
 }
 
 job_dir=
+restore_on_failure= # a folder of saved units and Caddyfile, set from setup until the release is healthy
 finish() { # finish STATUS: write the verdict where follow reads it, and drop the uploaded files
 	local status=$1
 	trap - EXIT
+	if [[ "${status}" != 0 && -n "${restore_on_failure}" ]]; then
+		say "putting back the units and Caddyfile the live release runs under"
+		restore_config "${restore_on_failure}" || say "could not put back the units and Caddyfile from ${restore_on_failure}"
+	fi
 	if [[ "${status}" = 0 ]]; then say "verdict: success"; else say "verdict: failed (exit ${status})"; fi
 	find "${job_dir}" -maxdepth 1 -type f ! -name log ! -name exit ! -name remote.sh ! -name release -delete 2>/dev/null || true
 	write_state "${job_dir}/exit" "${status}"
@@ -210,6 +226,51 @@ put() { # put SRC DEST MODE: install SRC as DEST, owned by root, when they diffe
 	install -m "$3" -o root -g root "$1" "$2"
 	put_changed=1
 	say "installed $2"
+}
+
+# The files a deploy installs from its upload and a release keeps in its config/ folder.
+readonly CONFIG_FILES="ct-gateway.service caddy.service Caddyfile"
+config_dest() { # config_dest NAME: where the host keeps NAME
+	if [[ "$1" = Caddyfile ]]; then printf '%s/Caddyfile\n' "${CADDY_ETC}"; else printf '%s/%s\n' "${UNITS}" "$1"; fi
+}
+
+save_config() { # save_config DIR: copy the installed units and Caddyfile, those that exist, into DIR
+	local dir=$1 f dest
+	install -d -m 0700 -o root -g root "${dir}"
+	for f in ${CONFIG_FILES}; do
+		dest=$(config_dest "${f}")
+		if [[ -f "${dest}" ]]; then install -m 0644 -o root -g root "${dest}" "${dir}/${f}"; fi
+	done
+}
+
+# restore_config DIR: put back the units and Caddyfile DIR holds, then reload what changed: systemd
+# for a unit, and Caddy for its unit (a restart) or the Caddyfile (a reload).
+restore_config() {
+	local dir=$1 f dest units=0 caddy_unit=0 caddyfile=0
+	if [[ ! -d "${dir}" ]]; then
+		say "no saved units or Caddyfile in ${dir}; the installed ones stay"
+		return 0
+	fi
+	for f in ${CONFIG_FILES}; do
+		if [[ ! -f "${dir}/${f}" ]]; then continue; fi
+		dest=$(config_dest "${f}")
+		put "${dir}/${f}" "${dest}" 0644
+		case ${f} in
+		ct-gateway.service) units=${put_changed} ;;
+		caddy.service) caddy_unit=${put_changed} ;;
+		*) caddyfile=${put_changed} ;;
+		esac
+	done
+	if [[ "$((units + caddy_unit))" -gt 0 ]]; then systemctl daemon-reload; fi
+	if [[ "${caddy_unit}" = 1 ]]; then
+		systemctl restart caddy.service
+		say "restarted caddy"
+	elif [[ "${caddyfile}" = 1 ]]; then
+		if systemctl reload caddy.service; then say "reloaded caddy"; else
+			systemctl restart caddy.service
+			say "restarted caddy (reload failed)"
+		fi
+	fi
 }
 
 as_caddy() {
@@ -261,35 +322,39 @@ setup() {
 		say "installed sqlite3 (database backups)"
 	fi
 	ensure_user ct "${STATE}"
-	ensure_user caddy /var/lib/caddy
-	install -d -m 0755 -o root -g root "${RELEASES}" /etc/caddy /usr/local/lib/ct
+	ensure_user caddy "${CADDY_HOME}"
+	install -d -m 0755 -o root -g root "${RELEASES}" "${CADDY_ETC}" "${LIBDIR}"
 	install -d -m 0700 -o ct -g ct "${STATE}" "${BACKUPS}"
-	install -d -m 0700 -o caddy -g caddy /var/lib/caddy
+	install -d -m 0700 -o caddy -g caddy "${CADDY_HOME}"
 	install_caddy
 
-	put "${dir}/remote.sh" /usr/local/lib/ct/deploy-remote.sh 0755
-	put "${dir}/ct-gateway.service" /etc/systemd/system/ct-gateway.service 0644
+	put "${dir}/remote.sh" "${LIBDIR}/deploy-remote.sh" 0755
+	# The units and Caddyfile the live release runs under, put back when this job fails before its
+	# release is healthy (finish, and the switch back in release).
+	save_config "${dir}/before"
+	restore_on_failure=${dir}/before
+	put "${dir}/ct-gateway.service" "${UNITS}/ct-gateway.service" 0644
 	units_changed=${put_changed}
-	put "${dir}/caddy.service" /etc/systemd/system/caddy.service 0644
+	put "${dir}/caddy.service" "${UNITS}/caddy.service" 0644
 	caddy_unit_changed=${put_changed}
 	if [[ "$((units_changed + caddy_unit_changed))" -gt 0 ]]; then systemctl daemon-reload; fi
-	if ! errors=$(systemd-analyze verify /etc/systemd/system/caddy.service 2>&1); then
+	if ! errors=$(systemd-analyze verify "${UNITS}/caddy.service" 2>&1); then
 		die "systemd-analyze verify caddy.service: ${errors}"
 	fi
 	say "systemd-analyze verify caddy.service: clean"
 
 	# The Caddyfile is validated by Caddy, as the caddy user, before it replaces the running one.
-	install -m 0644 -o root -g root "${dir}/Caddyfile" /etc/caddy/Caddyfile.new
-	if ! errors=$(as_caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile 2>&1); then
-		rm -f /etc/caddy/Caddyfile.new
+	install -m 0644 -o root -g root "${dir}/Caddyfile" "${CADDY_ETC}/Caddyfile.new"
+	if ! errors=$(as_caddy validate --config "${CADDY_ETC}/Caddyfile.new" --adapter caddyfile 2>&1); then
+		rm -f "${CADDY_ETC}/Caddyfile.new"
 		die "the Caddyfile does not validate: ${errors}"
 	fi
-	if cmp -s /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile; then
-		rm -f /etc/caddy/Caddyfile.new
+	if cmp -s "${CADDY_ETC}/Caddyfile.new" "${CADDY_ETC}/Caddyfile"; then
+		rm -f "${CADDY_ETC}/Caddyfile.new"
 	else
-		mv /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile
+		mv "${CADDY_ETC}/Caddyfile.new" "${CADDY_ETC}/Caddyfile"
 		caddyfile_changed=1
-		say "installed /etc/caddy/Caddyfile (validated)"
+		say "installed ${CADDY_ETC}/Caddyfile (validated)"
 	fi
 
 	systemctl enable --quiet caddy.service ct-gateway.service
@@ -374,7 +439,7 @@ healthy() { # healthy RELEASE: ct-gateway runs RELEASE's binary and answers, dir
 		return 1
 	fi
 	say "ct-gateway is active, pid ${pid}, running ${exe}"
-	if ! errors=$(systemd-analyze verify /etc/systemd/system/ct-gateway.service 2>&1); then
+	if ! errors=$(systemd-analyze verify "${UNITS}/ct-gateway.service" 2>&1); then
 		say "systemd-analyze verify ct-gateway.service: ${errors}"
 		return 1
 	fi
@@ -433,9 +498,11 @@ release() {
 
 	name=$(utc)-${rev}
 	rel=${RELEASES}/${name}
-	install -d -m 0755 -o root -g root "${rel}" "${rel}/dl"
+	install -d -m 0755 -o root -g root "${rel}" "${rel}/dl" "${rel}/config"
 	install -m 0755 -o root -g root ct-gateway-linux-arm64 "${rel}/ct-gateway"
 	for f in ${AGENTS} install.sh SHA256SUMS; do install -m 0644 -o root -g root "${f}" "${rel}/dl/${f}"; done
+	# The units and Caddyfile this release runs under, which a rollback to it puts back.
+	for f in ${CONFIG_FILES}; do install -m 0644 -o root -g root "${f}" "${rel}/config/${f}"; done
 	now=$(date -u +%FT%TZ)
 	printf 'revision %s\ninstalled %s\n%s\n%s\n' "${rev}" "${now}" "${said}" "${goversion}" >"${rel}/RELEASE"
 	say "installed the release ${rel}"
@@ -447,6 +514,16 @@ release() {
 	forward_switch "${rel}" "${prev}"
 	restart_gateway
 	if healthy "${rel}"; then
+		restore_on_failure= # the new units and Caddyfile stay with the live release
+		# A release made before releases kept their config/ gets the units and Caddyfile it ran
+		# under, so a rollback to it puts them back.
+		if [[ -n "${prev}" && ! -d "${prev}/config" && -d "${dir}/before" ]]; then
+			install -d -m 0755 -o root -g root "${prev}/config"
+			for f in ${CONFIG_FILES}; do
+				if [[ -f "${dir}/before/${f}" ]]; then install -m 0644 -o root -g root "${dir}/before/${f}" "${prev}/config/${f}"; fi
+			done
+			say "recorded the units and Caddyfile ${prev} ran under in ${prev}/config"
+		fi
 		prune
 		write_state "${dir}/release" "${rel}"
 		say "release ${name} is live; previous release: ${prev:-none}; database backup: ${last_backup:-none}"
@@ -455,6 +532,8 @@ release() {
 	if [[ -z "${prev}" ]]; then die "the health check failed, and there is no previous release to go back to"; fi
 	say "the health check failed: switching back to ${prev}"
 	switch_back "${prev}" "${old_previous}"
+	restore_config "${dir}/before"
+	restore_on_failure=
 	restart_gateway
 	rm -rf "${rel}"
 	if healthy "${prev}"; then die "the health check failed; rolled back to ${prev} and removed ${rel}"; fi
@@ -470,6 +549,7 @@ rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to
 	[[ "${previous}" != "${current}" ]] || die "the previous release is the current one, ${current}; nothing to roll back to"
 	backup rollback
 	rollback_switch "${previous}" "${current}"
+	restore_config "${previous}/config"
 	restart_gateway
 	healthy "${previous}" || die "the previous release ${previous} is not healthy either"
 	say "rolled back to ${previous}; ${current} is now the previous release, so a second rollback returns to it"

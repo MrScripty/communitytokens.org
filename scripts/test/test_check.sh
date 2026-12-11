@@ -5,9 +5,10 @@
 #
 # Usage: scripts/test/test_check.sh [case...]
 # With arguments it runs only the named cases (function names without case_).
-# The copy reuses the installed tools (TOOLS_DIR) and the Go caches, so a warm
-# run takes about two minutes. Commits inside the copy bypass the copy's own
-# hooks on purpose: they plant secrets in a scratch history.
+# The copy reuses the installed tools (its .tools links to this tree's, since
+# check.sh ignores TOOLS_DIR) and the Go caches, so a warm run takes about two
+# minutes. Commits inside the copy bypass the copy's own hooks on purpose:
+# they plant secrets in a scratch history.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -15,7 +16,6 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/test_check.XXXXXX")
 repo="${work}/repo"
 nohooks="${work}/nohooks"
 out="${work}/out.txt"
-export TOOLS_DIR="${root}/.tools"
 case_name=setup
 passed=0
 rc=0
@@ -71,6 +71,9 @@ make_copy() {
     mkdir -p "${repo}/${dir}"
     cp -p "${root}/${f}" "${repo}/${f}"
   done <"${work}/files"
+  # check.sh installs and finds tools in .tools/ beside it; the link reuses this tree's. It is
+  # committed with the copy, so reset_copy's clean leaves it alone.
+  ln -s "${root}/.tools" "${repo}/.tools"
   g init -q -b main
   g add -A
   g commit -q -m "base"
@@ -138,6 +141,36 @@ case_fmt_goimports_grouping() {
   run_check fmt
   must_fail
   must_show "zz_planted.go"
+  ok
+}
+
+# sha256 <file>: the file's SHA-256, with whichever tool the system has.
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "${1}" | cut -d' ' -f1; else shasum -a 256 "${1}" | cut -d' ' -f1; fi
+}
+
+# A caller's TOOLS_LOCK, TOOLS_DIR and TOOLS_PLATFORM (scripts/tools.sh's test hooks) never pick
+# the binary a gate runs. They name a lock and a folder whose golangci-lint is a script that
+# leaves a mark and exits 0, recorded as verified; fmt must run the pinned golangci-lint, find
+# the import grouping and fail, and the script must never run.
+case_tools_env_ignored() {
+  case_name=tools_env_ignored
+  local fake="${work}/fake-tools" ran="${work}/fake-ran" bin zero sum
+  reset_copy
+  rm -rf "${fake}" "${ran}"
+  mkdir -p "${fake}/golangci-lint-0.0.0"
+  bin="${fake}/golangci-lint-0.0.0/golangci-lint"
+  printf '#!/bin/sh\n: >"%s"\n' "${ran}" >"${bin}"
+  chmod 755 "${bin}"
+  zero=0000000000000000000000000000000000000000000000000000000000000000
+  printf 'golangci-lint 0.0.0 fake-platform %s https://example.invalid/fake.tar.gz\n' "${zero}" >"${fake}/tools.lock"
+  sum=$(sha256 "${bin}")
+  printf '%s %s golangci-lint\n' "${zero}" "${sum}" >"${fake}/golangci-lint-0.0.0/.verified"
+  printf 'package proto\n\nimport (\n\t"fmt"\n\t"github.com/coder/websocket"\n)\n\nvar (\n\t_ = fmt.Sprint\n\t_ websocket.MessageType\n)\n' | plant internal/proto/zz_planted.go
+  TOOLS_LOCK="${fake}/tools.lock" TOOLS_DIR="${fake}" TOOLS_PLATFORM=fake-platform run_check fmt
+  must_fail
+  must_show "zz_planted.go"
+  [[ ! -e "${ran}" ]] || fail_case "check.sh ran the golangci-lint the caller's TOOLS_* named"
   ok
 }
 
@@ -629,6 +662,32 @@ case_vulns_binary_no_main_package() {
   ok
 }
 
+# --- budget ---------------------------------------------------------------
+
+# A CI job runs ./check.sh budget, which fails when the warm run of the default stages takes longer
+# than 60 s, and nothing in that job lets the failure pass: no continue-on-error and no `|| true`.
+case_budget_runs_in_ci() {
+  case_name=budget_runs_in_ci
+  local jobs j
+  reset_copy
+  : >"${out}"
+  # Each line of each workflow, after the name of the job it sits in (a two-space key with no value).
+  awk '
+    FNR == 1 { job = "" }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = FILENAME ":" $1 }
+    job != "" { print job "\t" $0 }' "${repo}"/.github/workflows/*.yml >"${work}/job-lines"
+  jobs=$(awk -F '\t' '$2 ~ /run: .*\.\/check\.sh budget([[:space:]]|$)/ { print $1 }' "${work}/job-lines" | sort -u)
+  [[ -n "${jobs}" ]] || fail_case "no CI job runs ./check.sh budget"
+  while IFS= read -r j; do
+    if awk -F '\t' -v j="${j}" '$1 == j && ($2 ~ /continue-on-error/ || $2 ~ /\|\| *true/)' "${work}/job-lines" |
+      grep -q .; then
+      fail_case "${j##*/} lets a failed budget pass"
+    fi
+  done <<<"${jobs}"
+  grep -q -x 'BUDGET_SECONDS=60' "${repo}/check.sh" || fail_case "check.sh's budget is not 60 s"
+  ok
+}
+
 # --- changed-gates --------------------------------------------------------
 
 # want_gate <true|false>: changed-gates passes in the copy and prints gate=<want>.
@@ -725,6 +784,37 @@ case_changed_gates_rename_out_of_folder() {
   want_gate true
   must_show "scripts/test/test_tools.sh"
   leave_branch zz-rename
+  ok
+}
+
+# A change to a file a selftest tests makes CI run selftest: the deploy scripts and the
+# Caddyfile, go.mod's toolchain line, the agent's Version line and the secret fixtures, as well as
+# the gate scripts. Every path a scripts/test/*.sh names as ${root}/<path> must match
+# GATE_FILES_RE, so a new selftest input cannot slip past changed-gates.
+case_changed_gates_selftest_inputs() {
+  case_name=changed_gates_selftest_inputs
+  local re f
+  reset_copy
+  : >"${out}"
+  re=$(sed -n "s/^GATE_FILES_RE='\(.*\)'\$/\1/p" "${repo}/check.sh")
+  [[ -n "${re}" ]] || fail_case "check.sh has no GATE_FILES_RE line"
+  # shellcheck disable=SC2016 # the pattern matches the text ${root}/ in the selftests
+  grep -h -o -E '\$\{root\}/[A-Za-z0-9_./-]+' "${repo}"/scripts/test/*.sh | cut -d/ -f2- | sort -u >"${work}/inputs"
+  [[ -s "${work}/inputs" ]] || fail_case "found no \${root}/<path> in scripts/test/*.sh"
+  while IFS= read -r f; do
+    case "${f}" in .tools | .tools/*) continue ;; *) ;; esac # the installed tools, which git ignores
+    [[ -e "${repo}/${f}" ]] || fail_case "a selftest reads ${f}, which is not in the tree"
+    if [[ -d "${repo}/${f}" ]]; then f="${f%/}/x"; fi
+    grep -q -E "${re}" <<<"${f}" || fail_case "a selftest reads ${f}; GATE_FILES_RE leaves it out"
+  done <"${work}/inputs"
+  for f in deploy/install.sh deploy/Caddyfile deploy/deploy.sh deploy/remote.sh deploy/ct-gateway.service \
+    go.mod internal/agent/agent.go testdata/secrets/ct-invite.txt; do
+    on_branch zz-input
+    commit_file "${f}" "build: change ${f}"
+    want_gate true
+    must_show "    ${f}"
+    leave_branch zz-input
+  done
   ok
 }
 
@@ -848,6 +938,7 @@ main() {
   case_fmt_clean
   case_fmt_unformatted_file
   case_fmt_goimports_grouping
+  case_tools_env_ignored
   case_hygiene_clean
   case_hygiene_nolint_without_reason
   case_hygiene_nolint_with_reason
@@ -885,12 +976,14 @@ main() {
   case_vulns_binary_no_main_package
   case_smoke_unreachable_site
   case_smoke_base_must_be_https
+  case_budget_runs_in_ci
   case_changed_gates_main_always_runs
   case_changed_gates_first_push_of_a_branch
   case_changed_gates_non_gate_change
   case_changed_gates_several_commits
   case_changed_gates_force_push
   case_changed_gates_rename_out_of_folder
+  case_changed_gates_selftest_inputs
   case_changed_gates_doubt_runs_selftest
   case_precommit_clean
   case_precommit_staged_token

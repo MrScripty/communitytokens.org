@@ -12,12 +12,12 @@
 - [ ] 4. Every new lint suppression gives its reason: a `//nolint` names its linter and a reason (`//nolint:errcheck // <reason>`), a `# shellcheck disable=` gives one on its line or the comment line above, and `.golangci.yml` is no looser.
 - [ ] 5. Prompt and answer text stays out of storage and logs: the gateway and the agent write none of it to the database, a log or Caddy's logs, and ledger rows hold counts and timings.
 - [ ] 6. Every figure on a card, the dashboard or the ledger was detected by the agent, declared by the producer (and marked declared), or counted by the gateway. A value the API lacks shows blank or a dash, and token counts the engine did not report stay empty.
-- [ ] 7. Production deploys run from a commit whose `ci-status` is green: `deploy/deploy.sh` runs on a clean tree at a pushed commit with at least one `ci-status` check run, every one of them successful. After Sev merges the pull request to main, the commit is also on `origin/main`.
+- [ ] 7. Production deploys run from a commit whose `ci-status` is green: `deploy/deploy.sh` runs on a clean tree at a commit on `origin/main` with at least one `ci-status` check run, every one of them successful. Until the `deploy.sh` on `origin/main` holds the release gate, a commit on `origin/build/demo` deploys too.
 - [ ] 8. The change carries out a plan task or a ledger ruling, named in the pull request's What changed. Work outside both goes into the plan or the ledger first.
 
 ## Gate changes
 
-<!-- Each gate file this pull request changes (check.sh, test.sh, .gitleaks.toml, .golangci.yml, or anything under scripts/, .githooks/, .claude/, tools/ or .github/), and why. Write `none` when it changes none. -->
+<!-- Each gate file this pull request changes (check.sh, test.sh, .gitleaks.toml, .golangci.yml, go.mod, internal/agent/agent.go, or anything under scripts/, .githooks/, .claude/, tools/, .github/, deploy/ or testdata/secrets/), and why. Write `none` when it changes none. -->
 
 ## Evidence
 
