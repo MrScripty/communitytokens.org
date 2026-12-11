@@ -2,6 +2,7 @@
 
 Date: 2026-12-11. Status: approach chosen by Sev; design awaiting Sev's approval.
 
+Update 2026-12-11: Sev moved the Genesis deadline to the end of 31 December 2026, Vancouver time. The text below keeps the earlier 16 December date as history.
 ## Intent
 
 A Community Leaderboard page in the site's late-1990s look (mock-up: "Community Leaderboard.exe", Hall of Fame, founding players), live for the Vancouver AI Meetup on Wednesday 16 December 2026. It honours the first producers, shows what each box contributes, and invites the room to join. It builds on the badges and the ledger that exist.

@@ -1225,15 +1225,15 @@ func TestActivityBadgeLine(t *testing.T) {
 // older is not. The cards list every award, whatever its age, and calls stay in the activity
 // however old they are.
 func TestActivityHidesOldAwards(t *testing.T) {
-	now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
 	fc := clockAt(now)
 	e := newGatewayEnv(t, fc, quietHub)
 	t0 := time.Date(2026, 12, 12, 18, 0, 0, 0, time.UTC) // 10:00 on 12 December in Vancouver
 	e.enrollAt("sevslaptop", testCard("sevs-mbp"), t0)   // Genesis Member and GPU Contributor at t0
 	e.ledgerRow("old", "sevslaptop", "k-consumer", t0.Add(time.Hour), 500, 200, false)
-	edge := now.Add(-boxEventsServed) // 17:00 on 16 December in Vancouver, in time for Genesis Member
+	edge := now.Add(-boxEventsServed) // 17:00 on 31 December in Vancouver, in time for Genesis Member
 	e.enrollAt("edge", noGPU("edge-host"), edge)
-	t2 := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC) // 01:00 on 17 December in Vancouver, too late for it
+	t2 := time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC) // 00:00 on 1 January in Vancouver, too late for it
 	e.enrollAt("studio", noGPU("studio-host"), t2)
 	e.ledgerRow("new", "studio", "k-consumer", t2.Add(time.Hour), 500, 200, false)
 
@@ -1254,8 +1254,8 @@ func TestActivityHidesOldAwards(t *testing.T) {
 		}
 		return awards, calls
 	}
-	wantAwards := []string{"edge genesis-member 2026-12-17T00:00:00Z", "studio compute-provider 2026-12-17T09:00:00.5Z"}
-	wantCalls := []string{"sevslaptop 2026-12-12T19:00:00.5Z", "studio 2026-12-17T09:00:00.5Z"}
+	wantAwards := []string{"edge genesis-member 2027-01-01T00:00:00Z", "studio compute-provider 2027-01-01T09:00:00.5Z"}
+	wantCalls := []string{"sevslaptop 2026-12-12T19:00:00.5Z", "studio 2027-01-01T09:00:00.5Z"}
 	awards, calls := lines()
 	if !slices.Equal(awards, wantAwards) || !slices.Equal(calls, wantCalls) {
 		t.Fatalf("awards %q and calls %q, want %q and %q", awards, calls, wantAwards, wantCalls)

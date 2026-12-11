@@ -2,6 +2,7 @@
 
 Date: 2026-12-11. Status: approved approach (Sev, 2026-12-11); design awaiting Sev's review.
 
+Update 2026-12-11: Sev moved the Genesis Member deadline to the end of 31 December 2026, Vancouver time. The text below keeps the earlier 16 December date as history.
 ## Intent
 
 Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-1990s look, reusable across the project, and badges awarded to producers on their cards. Ryan's two mock-ups ("Community Membership Badges" and "Pixel Icon Library") set the look. The badges recognise what a producer has contributed, from data the site records, and the room sees them at the Vancouver AI Meetup on Wednesday 16 December 2026. Badges for every person, consumers included, need a person record first and are issue #27.

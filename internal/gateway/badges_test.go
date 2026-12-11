@@ -259,13 +259,13 @@ func TestPublicAISupporterTime(t *testing.T) {
 	wantAt(t, e, "sevslaptop", "public-ai-supporter", sec(150))
 }
 
-// TestGenesisDeadline: a box enrolled at 23:59:59 on 16 December 2026, Vancouver time, is a
+// TestGenesisDeadline: a box enrolled at 23:59:59 on 31 December 2026, Vancouver time, is a
 // Genesis Member from its enrollment; one enrolled a second later is not. The instant comes from
 // the gateway's embedded zone (tzdata 2026f, UTC-7 all year).
 func TestGenesisDeadline(t *testing.T) {
-	last := time.Date(2026, 12, 16, 23, 59, 59, 0, vancouver)
-	if want := time.Date(2026, 12, 17, 6, 59, 59, 0, time.UTC); !last.Equal(want) {
-		t.Fatalf("the embedded zone puts 23:59:59 on 16 December at %v, want %v", last.UTC(), want)
+	last := time.Date(2026, 12, 31, 23, 59, 59, 0, vancouver)
+	if want := time.Date(2027, 1, 1, 6, 59, 59, 0, time.UTC); !last.Equal(want) {
+		t.Fatalf("the embedded zone puts 23:59:59 on 31 December at %v, want %v", last.UTC(), want)
 	}
 	fc := clockAt(last)
 	e := newGatewayEnv(t, fc, quietHub)
@@ -388,7 +388,7 @@ func TestBackfillTimes(t *testing.T) {
 	for i := range 100 {
 		e.ledgerRow(fmt.Sprintf("c%d", i), "sevslaptop", "k-consumer", t1.Add(time.Duration(i)*10*time.Second), 2000, 200, false)
 	}
-	t2 := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC) // 01:00 on 17 December in Vancouver
+	t2 := time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC) // 00:00 on 1 January in Vancouver
 	e.enrollAt("studio", noGPU("studio-host"), t2)
 	e.ledgerRow("s1", "studio", "k-consumer", t2.Add(time.Hour), 500, 200, false)
 	if got := e.badgeEvents(); len(got) != 0 {

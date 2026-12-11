@@ -16,8 +16,8 @@
     "icon": "laurel",
     "theme": "black",
     "kind": "rule",
-    "how_earned": "The box was enrolled by the end of 16 December 2026, Vancouver time.",
-    "params": {"year": 2026, "month": 12, "day": 16}
+    "how_earned": "The box was enrolled by the end of 31 December 2026, Vancouver time.",
+    "params": {"year": 2026, "month": 12, "day": 31}
   },
   {
     "id": "gpu-contributor",

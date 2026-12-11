@@ -18,11 +18,11 @@ func (c *fakeClock) set(t time.Time) {
 	c.t = t
 }
 
-// geneses are the moments the tests use: a box enrolled before the Genesis deadline (the end of 16
-// December 2026 in Vancouver, UTC-7, so 07:00 UTC on the 17th) and one after it.
+// geneses are the moments the tests use: a box enrolled before the Genesis deadline (the end of 31
+// December 2026 in Vancouver, UTC-7, so 07:00 UTC on 1 January) and one after it.
 var (
 	beforeDeadline = time.Date(2026, 12, 11, 20, 0, 0, 0, time.UTC)
-	afterDeadline  = time.Date(2026, 12, 17, 8, 0, 1, 0, time.UTC)
+	afterDeadline  = time.Date(2027, 1, 1, 8, 0, 1, 0, time.UTC)
 )
 
 // board is what GET /api/leaderboard returns, as the test reads it.
@@ -170,8 +170,8 @@ func TestLeaderboardRecruitment(t *testing.T) {
 		open bool
 	}{
 		{time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), true},
-		{time.Date(2026, 12, 17, 6, 59, 59, 0, time.UTC), true}, // 23:59:59 on 16 December in Vancouver, UTC-7
-		{time.Date(2026, 12, 17, 7, 0, 0, 0, time.UTC), false},  // midnight
+		{time.Date(2027, 1, 1, 6, 59, 59, 0, time.UTC), true}, // 23:59:59 on 31 December in Vancouver, UTC-7
+		{time.Date(2027, 1, 1, 7, 0, 0, 0, time.UTC), false},  // midnight
 		{time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC), false},
 	} {
 		fc.set(tc.at)

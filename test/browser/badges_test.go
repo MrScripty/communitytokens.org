@@ -72,7 +72,7 @@ func badgeSite(t *testing.T) *site {
 	for _, b := range []store.Box{
 		{Name: box, DisplayName: "Studio laptop", Location: "Vancouver", OwnerKeyID: "owner-" + box, CardJSON: cardJSON(true), CreatedAt: created},
 		{Name: "studio", OwnerKeyID: "owner-studio", CardJSON: cardJSON(false), CreatedAt: created},
-		{Name: "garage", OwnerKeyID: "owner-garage", CardJSON: cardJSON(false), CreatedAt: time.Date(2026, 12, 17, 18, 0, 0, 0, time.UTC)},
+		{Name: "garage", OwnerKeyID: "owner-garage", CardJSON: cardJSON(false), CreatedAt: time.Date(2027, 1, 2, 18, 0, 0, 0, time.UTC)},
 	} {
 		must(s.st.InsertBox(ctx, b))
 	}
