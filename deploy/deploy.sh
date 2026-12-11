@@ -18,6 +18,9 @@
 # commit is on origin/main comes after Sev merges the pull request to main; until then deploys come
 # from a green build/demo commit. A rollback reads no ci-status: it goes back to a release already
 # served.
+# A failed or cancelled ci-status attempt refuses its commit for good, a re-run's pass included;
+# the way out is a new commit. Off main, CI cancels a run still going when another starts in its
+# group (ci-<ref>-latest), and a workflow_dispatch on the branch's commit does that to its push run.
 #
 # Then, over SSH with the host key pinned in deploy/aws/known_hosts, it uploads the release and
 # deploy/remote.sh and starts a deploy job on the host: a systemd unit detached from this SSH
