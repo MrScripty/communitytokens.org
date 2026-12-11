@@ -59,6 +59,9 @@
   const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
   const STATUS_EVERY = 2000; // the status bar
   const BOXES_EVERY = 10000; // the site's list of online boxes
+  // A poll that has not finished by then counts as failed, so a dead connection (a phone moving
+  // off the venue's Wi-Fi) shows in the status bar within seconds instead of old figures.
+  const READ_TIMEOUT = 5000;
 
   document.addEventListener("DOMContentLoaded", start);
 
@@ -254,15 +257,26 @@
       setText(ui.load, st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "");
     }
 
+    // getJSON reads one of the site's answers. It throws when the server cannot be reached or has
+    // not answered, body included, within READ_TIMEOUT; each caller shows that as a failed check.
     async function getJSON(url) {
-      const res = await fetch(url, { cache: "no-store" });
-      let data = null;
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), READ_TIMEOUT);
       try {
-        data = await res.json();
-      } catch (e) {
-        data = null;
+        const res = await fetch(url, { cache: "no-store", signal: ctl.signal });
+        let data = null;
+        try {
+          data = await res.json(); // the same signal bounds the body
+        } catch (e) {
+          if (ctl.signal.aborted) {
+            throw e;
+          }
+          data = null;
+        }
+        return { ok: res.ok, status: res.status, data: data };
+      } finally {
+        clearTimeout(timer);
       }
-      return { ok: res.ok, status: res.status, data: data };
     }
 
     // A box host: its own status, same origin.

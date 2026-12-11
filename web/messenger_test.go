@@ -189,6 +189,29 @@ func TestChatKey(t *testing.T) {
 	}
 }
 
+// TestChatReadTimeout: every poll (the box's status, the chosen card, the list of boxes, the
+// site's settings) goes through getJSON, which aborts a read that has not finished in
+// READ_TIMEOUT, so a dead connection shows as a failed check (ruling (e)). The answer's own fetch
+// is not cut short: Stop ends it.
+func TestChatReadTimeout(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	body := regexp.MustCompile(`(?s)\n    async function getJSON\(url\) \{\n.*?\n    \}\n`).FindString(js)
+	if body == "" {
+		t.Fatal("messenger.js has no getJSON")
+	}
+	for _, want := range []string{"new AbortController()", "setTimeout(() => ctl.abort(), READ_TIMEOUT)", "signal: ctl.signal", "clearTimeout("} {
+		if !strings.Contains(body, want) {
+			t.Errorf("getJSON lacks %q", want)
+		}
+	}
+	if !strings.Contains(js, "const READ_TIMEOUT = 5000;") {
+		t.Error("messenger.js has no 5 s READ_TIMEOUT")
+	}
+	if n := strings.Count(js, "fetch("); n != 2 {
+		t.Errorf("messenger.js calls fetch %d times, want 2: getJSON and the answer", n)
+	}
+}
+
 // TestChatCopy: the window, the four contacts with their exact system messages and avatars, the
 // footer and operator line; none of the left-out marks; the house rules on every file.
 func TestChatCopy(t *testing.T) {
