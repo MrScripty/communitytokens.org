@@ -15,7 +15,7 @@ import (
 
 var (
 	pages   = []string{"index.html", "dashboard.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -27,6 +27,7 @@ func TestHandler(t *testing.T) {
 		"/common.js":                  "text/javascript; charset=utf-8",
 		"/app.js":                     "text/javascript; charset=utf-8",
 		"/dashboard.js":               "text/javascript; charset=utf-8",
+		"/window-buttons.js":          "text/javascript; charset=utf-8",
 		"/style.css":                  "text/css; charset=utf-8",
 		"/fonts/PixelifySans.ttf":     "font/ttf",
 		"/fonts/VT323-Regular.ttf":    "font/ttf",
@@ -100,8 +101,8 @@ var links = map[string]bool{
 // the address before the first paint.
 func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
-		"index.html":     {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`},
-		"dashboard.html": {`<script src="/common.js">`, `<script src="/dashboard.js">`},
+		"index.html":     {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"dashboard.html": {`<script src="/common.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)
@@ -401,24 +402,18 @@ func TestBidiIsolation(t *testing.T) {
 	}
 }
 
-// TestWindowChrome: the title-bar buttons are drawings: hidden from assistive technology, never
-// focusable or clickable.
+// TestWindowChrome: the title-bar buttons take clicks, and each stylesheet widens their hit area
+// to at least 24 px each way around the drawn face (TestWindowButtons checks the markup; the
+// browser test measures the hit areas).
 func TestWindowChrome(t *testing.T) {
-	for _, page := range pages {
-		html := read(t, page)
-		bars := regexp.MustCompile(`(?s)<span class="title-buttons"[^>]*>.*?</span>\s*</span>`).FindAllString(html, -1)
-		if len(bars) == 0 {
-			t.Errorf("%s has no window title buttons", page)
+	for name, css := range map[string]string{"style.css": read(t, "style.css"), "chat/messenger.css": readChat(t, "messenger.css")} {
+		if regexp.MustCompile(`pointer-events:\s*none`).MatchString(css) {
+			t.Errorf("%s turns clicks off", name)
 		}
-		for _, b := range bars {
-			if !strings.Contains(b, `aria-hidden="true"`) || regexp.MustCompile(`<(button|a|input)\b|tabindex`).MatchString(b) {
-				t.Errorf("%s: title buttons are not decoration: %s", page, b)
-			}
+		hit := regexp.MustCompile(`(?s)-buttons button::after \{[^}]*inset: calc\(\(var\(--face-h\) - max\(var\(--face-h\), var\(--hit\)\)\) / 2\) [^;]*;`).FindString(css)
+		if hit == "" || !strings.Contains(css, "max(var(--face-w), var(--hit))") || !regexp.MustCompile(`--hit: 24\.5px;`).MatchString(css) {
+			t.Errorf("%s does not widen the buttons' hit area to 24.5 px", name)
 		}
-	}
-	css := read(t, "style.css")
-	if !regexp.MustCompile(`\.title-buttons\s*\{[^}]*pointer-events:\s*none`).MatchString(css) {
-		t.Error("the title buttons take clicks")
 	}
 }
 

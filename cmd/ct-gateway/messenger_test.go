@@ -47,11 +47,21 @@ func TestMessengerPage(t *testing.T) {
 		t.Errorf("box host CSP %q", csp)
 	}
 	for _, host := range []string{"sevslaptop.communitytokens.org", "communitytokens.org"} {
-		for _, path := range []string{"/_/messenger.js", "/_/messenger.css", "/_/img/bunny-128.png", "/_/fonts/PixelifySans.ttf"} {
+		for _, path := range []string{"/_/messenger.js", "/_/window-buttons.js", "/_/messenger.css", "/_/img/bunny-128.png", "/_/fonts/PixelifySans.ttf"} {
 			if r := get(host, path); r.Code != 200 {
 				t.Errorf("%s%s: %d", host, path, r.Code)
 			}
 		}
+		// The window script, shared with the site's pages, goes out with the messenger script's headers.
+		own, shared := get(host, "/_/messenger.js").Header(), get(host, "/_/window-buttons.js").Header()
+		for _, h := range []string{"Content-Type", "Cache-Control", "Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy"} {
+			if own.Get(h) != shared.Get(h) {
+				t.Errorf("%s/_/window-buttons.js: %s %q, the messenger's script has %q", host, h, shared.Get(h), own.Get(h))
+			}
+		}
+	}
+	if r := get("communitytokens.org", "/window-buttons.js"); r.Code != 200 || r.Body.String() != get("communitytokens.org", "/_/window-buttons.js").Body.String() {
+		t.Errorf("/window-buttons.js: %d, or not the file the messenger loads", r.Code)
 	}
 	if r := get("sevslaptop.communitytokens.org", "/_/status"); r.Code != 200 || !strings.Contains(r.Body.String(), `"status":"offline"`) {
 		t.Errorf("status: %d %s", r.Code, r.Body)

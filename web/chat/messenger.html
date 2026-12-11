@@ -10,6 +10,7 @@
 <link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
 <link rel="stylesheet" href="/_/messenger.css">
 <script src="/_/messenger.js"></script>
+<script src="/_/window-buttons.js" defer></script>
 </head>
 <body>
 <main class="desktop">
@@ -17,9 +18,14 @@
     <header class="titlebar">
       <img class="titlebar-icon" src="/_/img/logo-128.png" alt="" width="32" height="32">
       <h1 id="window-title">Public AI Messenger</h1>
-      <span class="window-buttons" aria-hidden="true"><span class="wb">_</span><span class="wb">□</span><span class="wb">×</span></span>
+      <span class="window-buttons">
+        <button type="button" class="tb-min" aria-label="Minimize Public AI Messenger"><span class="wb"></span></button>
+        <button type="button" class="tb-max" aria-label="Maximize Public AI Messenger"><span class="wb"></span></button>
+        <button type="button" class="tb-close" aria-label="Close Public AI Messenger"><span class="wb"></span></button>
+      </span>
     </header>
 
+    <div class="window-body">
     <div class="toolbar">
       <div class="key" id="key-ask">
         <label for="key">API key:</label>
@@ -98,6 +104,7 @@
       <p id="status" class="status-pane" role="status" data-state="checking">Checking the box.</p>
       <p id="load" class="status-pane"></p>
     </footer>
+    </div>
   </section>
 
   <footer class="foot">

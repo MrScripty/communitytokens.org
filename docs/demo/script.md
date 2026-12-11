@@ -146,6 +146,7 @@ Leave out prompts that ask for an exact number of words ("reply with exactly N w
 - **The first answer takes about 11 seconds.** Qwen4 was unloaded. Say "the model is loading into my laptop's memory"; the next call answers in under a second.
 - **The room's calls wait or get "box busy".** The box runs two calls at once; up to 20 more wait for up to 90 seconds.
 - **The command stops with a curl error, or the terminal prints "Cannot reach https://communitytokens.org".** The venue network is blocking the laptop. Join the phone's hotspot, press "Get the command" again and run the new command.
+- **A window was closed or minimized on the projector.** Its button is in the taskbar at the bottom; a reload restores every window.
 
 ## Rehearsal, 11 December 2026
 

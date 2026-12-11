@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/style.css">
 <script src="/common.js"></script>
 <script src="/dashboard.js"></script>
+<script src="/window-buttons.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the dashboard</a>
@@ -25,7 +26,11 @@
   <div class="titlebar">
     <p class="title">CommunityTokens.org</p>
     <p id="dash-status" class="title-status" role="status"></p>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <a href="/" aria-label="Community Tokens home">
@@ -54,7 +59,11 @@
 <section id="stats-window" class="window" aria-labelledby="stats-title">
   <div class="titlebar">
     <h2 id="stats-title">Community Stats</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Community Stats"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Community Stats"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Community Stats"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <ul class="stat-tiles">
@@ -72,7 +81,11 @@
 <section id="network-window" class="window" aria-labelledby="network-title">
   <div class="titlebar">
     <h2 id="network-title">Global Compute Network</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Global Compute Network"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Global Compute Network"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Global Compute Network"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <div id="net" class="net screen-body">
@@ -89,7 +102,11 @@
 <section id="console-window" class="window" aria-labelledby="console-title">
   <div class="titlebar">
     <h2 id="console-title">Live Console</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Live Console"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Live Console"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Live Console"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <div id="live-console" class="console" role="log" aria-labelledby="console-title" tabindex="0">
@@ -103,7 +120,11 @@
 <section id="activity-window" class="window" aria-labelledby="activity-title">
   <div class="titlebar">
     <h2 id="activity-title">Recent Activity</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Recent Activity"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Recent Activity"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Recent Activity"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <p id="activity-empty" class="empty">No activity yet.</p>
@@ -114,7 +135,11 @@
 <section id="throughput-window" class="window" aria-labelledby="throughput-title">
   <div class="titlebar">
     <h2 id="throughput-title">Network Throughput</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Network Throughput"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Network Throughput"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Network Throughput"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <p>Completion tokens per minute</p>
@@ -130,7 +155,11 @@
 <section id="load-window" class="window" aria-labelledby="load-title">
   <div class="titlebar">
     <h2 id="load-title">Compute Load</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Compute Load"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Compute Load"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Compute Load"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <p id="load-empty" class="empty">No boxes online yet.</p>
@@ -141,7 +170,11 @@
 <section id="top-window" class="window" aria-labelledby="top-title">
   <div class="titlebar">
     <h2 id="top-title">Top boxes</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Top boxes"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Top boxes"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Top boxes"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <p id="top-empty" class="empty">No calls served yet.</p>
@@ -152,7 +185,11 @@
 <section id="mascots-window" class="window" aria-labelledby="mascots-title">
   <div class="titlebar">
     <h2 id="mascots-title">Powered by People</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Powered by People"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Powered by People"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Powered by People"><span></span></button>
+    </span>
   </div>
   <div class="window-body mascot-scene">
     <p class="bubble">More compute. More inclusion. More possibilities.</p>
@@ -171,7 +208,11 @@
 <section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
   <div class="titlebar">
     <h2 id="compute-title">Compute you can use</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Compute you can use"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Compute you can use"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Compute you can use"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 2 seconds.</p>
@@ -186,7 +227,11 @@
 <section id="usage-ledger" class="window" aria-labelledby="ledger-title">
   <div class="titlebar">
     <h2 id="ledger-title">Ledger</h2>
-    <span class="title-buttons" aria-hidden="true"><span class="tb-min"></span><span class="tb-max"></span><span class="tb-close"></span></span>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Ledger"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Ledger"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Ledger"><span></span></button>
+    </span>
   </div>
   <div class="window-body">
     <p class="lede">Every call to a box, as counts. Refreshed every 5 seconds. <span id="ledger-updated"></span></p>

@@ -26,6 +26,8 @@
   --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --pixel: "Pixelify Sans", Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --mono: ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
+  --taskbar: 3rem;
+  --hit: 24.5px;
   color-scheme: light;
 }
 
@@ -129,9 +131,49 @@ h2 {
   gap: 2px;
 }
 
+/* The title-bar buttons, wired by the shared script (/_/window-buttons.js). Each <button> keeps
+   the Win98 size the drawn buttons had, so the bar lays out as before, and its face is the .wb
+   inside it. Its ::after, drawn nothing, makes the hit area at least --hit each way: WCAG 2.2's
+   24 px target size and half a pixel more, so the browser's rounding never takes a target under
+   it. Where three hit areas are wider than the row of faces (a phone, at 16 px text) the outer
+   two lean outwards, so none overlaps another. */
+.window-buttons button {
+  --face-w: 1.35rem;
+  --face-h: 1.2rem;
+  --mx: calc((var(--face-w) - max(var(--face-w), var(--hit))) / 2);
+  --lean: max(0px, var(--hit) - var(--face-w) - 2px);
+  position: relative;
+  display: block;
+  width: var(--face-w);
+  height: var(--face-h);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+
+.window-buttons button::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--face-h) - max(var(--face-h), var(--hit))) / 2) var(--mx);
+}
+
+.window-buttons button:first-child::after {
+  left: calc(var(--mx) - var(--lean));
+  right: calc(var(--mx) + var(--lean));
+}
+
+.window-buttons button:last-child::after {
+  left: calc(var(--mx) + var(--lean));
+  right: calc(var(--mx) - var(--lean));
+}
+
 .wb {
-  width: 1.35rem;
-  height: 1.2rem;
+  width: 100%;
+  height: 100%;
   display: grid;
   place-items: center;
   background: var(--grey);
@@ -139,6 +181,158 @@ h2 {
   border: 2px solid;
   border-color: var(--paper) var(--dark) var(--dark) var(--paper);
   font: 700 0.75rem/1 var(--body);
+}
+
+/* The glyphs are the stylesheet's; each button's name is its aria-label. */
+.tb-min .wb::before {
+  content: "_";
+  content: "_" / "";
+}
+
+.tb-max .wb::before {
+  content: "\25A1";
+  content: "\25A1" / "";
+}
+
+.tb-close .wb::before {
+  content: "\D7";
+  content: "\D7" / "";
+}
+
+/* Restore, on a maximized window: two frames, the front one lower left. */
+.window.is-max .tb-max .wb {
+  position: relative;
+}
+
+.window.is-max .tb-max .wb::before,
+.window.is-max .tb-max .wb::after {
+  content: "";
+  position: absolute;
+  width: 50%;
+  height: 46%;
+  border: 1px solid var(--ink);
+  border-top-width: 2px;
+}
+
+.window.is-max .tb-max .wb::before {
+  top: 12%;
+  right: 14%;
+}
+
+.window.is-max .tb-max .wb::after {
+  bottom: 12%;
+  left: 14%;
+  background: var(--grey);
+}
+
+.window-buttons button:active .wb {
+  border-color: var(--dark) var(--paper) var(--paper) var(--dark);
+}
+
+/* The focus ring sits on the grey face, inside its bevel, where the navy bar cannot hide it. */
+.window-buttons button:focus-visible {
+  outline: none;
+}
+
+.window-buttons button:focus-visible .wb {
+  outline: 2px dotted var(--ink);
+  outline-offset: -5px;
+}
+
+/* The window's body: everything under the title bar, rolled up when the window is minimized. */
+.window-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Maximized: over the whole screen, its body scrolling and the page behind it still. */
+.window.is-max {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  width: auto;
+}
+
+.window.is-max > .window-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html.has-max {
+  overflow: hidden;
+}
+
+.window.is-min,
+.window.is-max,
+.desktop:has([data-donate-line]:not([hidden])) .window.is-min,
+.desktop:has([data-donate-line]:not([hidden])) .window.is-max {
+  height: auto;
+  min-height: 0;
+}
+
+/* The taskbar: a button for each window minimized or closed, along the foot of the screen while
+   it holds any. The page gains room at its foot so the bar never covers its last line, and a
+   maximized window ends above it. On a phone the bar scrolls sideways. */
+.taskbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  height: var(--taskbar);
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px 6px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  background: var(--grey);
+  color: var(--ink);
+  border-top: 2px solid var(--paper);
+}
+
+.taskbar button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  max-width: 16rem;
+  padding: 0 0.8rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--grey);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+  cursor: pointer;
+}
+
+.taskbar button:active {
+  border-color: var(--dark) var(--paper) var(--paper) var(--dark);
+}
+
+.taskbar button:focus-visible {
+  outline-offset: -5px;
+}
+
+.taskbar button span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html.has-taskbar {
+  scroll-padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar body {
+  padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar .window.is-max {
+  bottom: var(--taskbar);
 }
 
 /* ---- Controls ---- */
