@@ -60,7 +60,14 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   command that reads whole directories (`grep -r`, `rg`, `tar`, `cp -r`,
   `find -exec` and the like) also denies on a directory above them, the
   current one included. `.claude/settings.json` denies the Read tool both
-  paths.
+  paths. A command that removes, moves, changes the mode of or overwrites
+  `.claude`, anything under `.claude/hooks` or a `.claude/settings*.json`
+  file, in the repository or the home directory, denies: a file command's
+  target, a redirect, `git rm`, `mv`, `checkout` and `restore` with such a
+  path, a `find` writer that can reach them, and a recursive writer (`rm
+  -r`, `chmod -R`, a recursive copy) on a directory that holds them. A path
+  that is not written out denies when it holds `.claude`, or when the input
+  names `.claude` and the path may end in one of those names.
 - Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist in every
   assignment and declaration, including `export` and `declare` reached
   through `builtin`, `command` or quoting, and a bare `export NAME`, whose
@@ -106,7 +113,9 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   mutations deny (Phase B adds a review-thread mutation allowlist).
 - Launcher (L1 to L4). The build ignores GOENV, GOOS and workspaces, stops
   after 100 s, prunes old binaries, and every launcher error exits 2 with one
-  message.
+  message. The hook command in `.claude/settings.json` ends with
+  `|| exit 2`, so a launcher that is missing, not executable or exits 1
+  blocks the call where Claude Code would otherwise run it unguarded.
 
 ### Accepted denials
 
@@ -142,7 +151,8 @@ each, with its backstop.
 |---|---|
 | Script files, interpreters, make, go run, `bash x.sh <<< ...` | CI ci-status, pre-push, the hooks-on check |
 | PATH shims, symlinks to git or /dev/stdin, shell-snapshot aliases, symbolic-ref pointing a branch at main | pre-push refuses refs/heads/main; CI |
-| Edit/Write, or file commands in a separate call, changing gate files | the hooks-on check at the next hook-running git command; the gate-18 ask hook after the demo; CI's gate-change callout |
+| Edit/Write changing gate files, and file commands in a separate call changing gate files other than `.claude/hooks` and `.claude/settings*.json` | the hooks-on check at the next hook-running git command; the gate-18 ask hook after the demo; CI's gate-change callout |
+| A patch, an archive or a tree-wide git command that brings other `.claude` files (`git apply`, `tar -x`, `git checkout <rev> -- .`, a branch switch) | the hook's `\|\| exit 2` once the launcher is gone; CI's gate-change callout |
 | An abbreviated value option followed by `--` and a variable (`git commit --mess -- "$NV"`) | pre-push, CI |
 | curl to api.github.com with a token found outside gh | CI on main, the deploy gate's ci-status check |
 | Two agents switching branches in one worktree between the hook and the command | pre-push |
@@ -166,6 +176,10 @@ each, with its backstop.
   `gh api --help`.
 - Branch protection is unavailable on the Free plan, so CI's ci-status check,
   pre-push and the deploy gate remain the backstop for every parked class.
+- The guard fails closed: after a checkout of a revision that has no
+  launcher (main before the gates merge, among others), every later Bash
+  call in the session exits 2, so the agent stops and Sev switches the
+  worktree back.
 
 ## Options turned down
 

@@ -817,6 +817,10 @@ func (c *checker) stashWrites(rest []field, g gitCall) {
 // so that a directory above the hooks counts as well.
 func (c *checker) gitPaths(g gitCall, paths []field, tree bool) {
 	for _, f := range paths {
+		c.gitGuardPath(g, f)
+		if c.err != nil {
+			return
+		}
 		if f.dyn {
 			if tree || !g.dirOK || g.dir != c.st.dir || !c.st.dirOK {
 				c.writes = append(c.writes, gateWrite{unresolved: true})
@@ -843,6 +847,37 @@ func (c *checker) gitPaths(g gitCall, paths []field, tree bool) {
 			}
 			c.writes = append(c.writes, gateWrite{path: realPath(abs), tree: tree, glob: globIndex(p) >= 0})
 		}
+	}
+}
+
+// gitGuardPath is C9's guardWrite for a pathspec: relative to where git
+// runs, with pathspec magic and globs, whose * matches / too.
+func (c *checker) gitGuardPath(g gitCall, f field) {
+	if f.dyn {
+		c.guardWrite(f, false)
+		return
+	}
+	p := f.val
+	hit := false
+	switch {
+	case strings.HasPrefix(p, ":") || (!filepath.IsAbs(p) && !g.dirOK):
+		hit = strings.Contains(strings.ToLower(p), ".claude")
+	default:
+		abs := p
+		if !filepath.IsAbs(p) {
+			abs = filepath.Join(g.dir, p)
+		}
+		hit = guardFile(abs)
+		if top, err := c.env.repo.Toplevel(g.dir); err == nil && globIndex(p) >= 0 {
+			claude := filepath.Join(top, ".claude")
+			for _, t := range []string{claude, filepath.Join(claude, "hooks", "guard-bash.sh"), filepath.Join(claude, "hooks", "stop-check.sh"),
+				filepath.Join(claude, "settings.json"), filepath.Join(claude, "settings.local.json")} {
+				hit = hit || globMatch(abs, t)
+			}
+		}
+	}
+	if hit {
+		c.deny("C9", "the guard's hook files and the Claude Code settings are Sev's to change", "")
 	}
 }
 

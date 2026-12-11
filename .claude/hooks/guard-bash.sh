@@ -7,7 +7,9 @@
 # rebuilt, and older guard binaries are pruned after a build. The guard runs
 # as a child, never by exec, and every failure of the launcher or the guard
 # exits 2 with one reason on stderr, which Claude Code treats as a block.
-# Exit 1 would not block, so the launcher never exits 1.
+# Exit 1 would not block, so the launcher never exits 1. The hook command in
+# .claude/settings.json ends with `|| exit 2`, so a launcher that is missing
+# or not executable (sh exits 127 or 126) blocks too.
 set -Eeuo pipefail
 
 tmpbin=""

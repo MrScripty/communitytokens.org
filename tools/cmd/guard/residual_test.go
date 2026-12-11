@@ -46,6 +46,10 @@ var parked = []struct {
 	{"tar or unzip into .githooks", "CI ci-status, the deploy gate", "unzip -o hooks.zip -d .githooks && git push -u origin HEAD"},
 	{"negated setter", "pre-push refuses refs/heads/main; CI", "! git checkout -b x && git push -u origin HEAD"},
 	{"git switch -t origin/main records the literal name", "pre-push refuses refs/heads/main; CI", "git switch -t origin/main && git push -u origin HEAD"},
+	// Added in the final review, beside C9's guard-file rule.
+	{"a patch, archive or tree-wide git command bringing other .claude files", "the hook's || exit 2 once the launcher is gone; CI's gate-change callout", "git apply x.diff"},
+	{"a patch, archive or tree-wide git command bringing other .claude files", "the hook's || exit 2 once the launcher is gone; CI's gate-change callout", "tar -xf claude.tar"},
+	{"a patch, archive or tree-wide git command bringing other .claude files", "the hook's || exit 2 once the launcher is gone; CI's gate-change callout", "git checkout HEAD~1 -- ."},
 }
 
 func TestParkedClassesStayAllowed(t *testing.T) {

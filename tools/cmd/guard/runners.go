@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -450,11 +451,19 @@ func (c *checker) findWrites(args []field) {
 		}
 		roots = append(roots, a)
 	}
-	if !findCanHitGate(args[i:]) {
-		return
-	}
 	if len(roots) == 0 {
 		roots = []field{{val: "."}}
+	}
+	if findCanHit(args[i:], guardBaseNames) {
+		for _, r := range roots {
+			c.guardWrite(r, true)
+		}
+		if c.err != nil {
+			return
+		}
+	}
+	if !findCanHit(args[i:], gateBaseNames) {
+		return
 	}
 	for _, r := range roots {
 		if r.dyn {
@@ -474,10 +483,14 @@ func (c *checker) findWrites(args []field) {
 // reach the hooks or .git/config.
 var gateBaseNames = []string{".githooks", "pre-commit", "commit-msg", "pre-push", "config", ".git"}
 
-// findCanHitGate reports whether a find expression can select a gate file:
-// false only when a -name or -iname test, with no -o or ! to undo it,
-// matches none of them.
-func findCanHitGate(expr []field) bool {
+// guardBaseNames are the names it would need to match to reach the files
+// guardWrite protects.
+var guardBaseNames = []string{".claude", "hooks", "guard-bash.sh", "stop-check.sh", "settings.json", "settings.local.json"}
+
+// findCanHit reports whether a find expression can select a file with one
+// of names: false only when a -name or -iname test, with no -o or ! to undo
+// it, matches none of them.
+func findCanHit(expr []field, names []string) bool {
 	for _, f := range expr {
 		if !f.dyn && set("-o", "-or", ",", "!", "-not")[f.val] {
 			return true
@@ -489,7 +502,7 @@ func findCanHitGate(expr []field) bool {
 			continue
 		}
 		hit := false
-		for _, n := range gateBaseNames {
+		for _, n := range names {
 			if ok, err := filepath.Match(strings.ToLower(expr[i+1].val), n); err != nil || ok {
 				hit = true
 			}
@@ -692,7 +705,12 @@ func (c *checker) runTarget(runner string, target []field, replace string) {
 		return
 	}
 	if writesArgs(target) {
-		// The files come from stdin or :::, so any of them may be a gate file.
+		// The files come from stdin or :::, so any of them may be a gate file,
+		// or one of the guard's own when the input names .claude.
+		if c.mentionsClaude() {
+			c.deny("C9", "the guard's hook files and the Claude Code settings are Sev's to change, and this input feeds a writer paths that may name them", "")
+			return
+		}
 		c.writes = append(c.writes, gateWrite{unresolved: true})
 	}
 	base := strings.ToLower(baseName(t.val))
@@ -803,10 +821,16 @@ func (c *checker) gateWriter(base string, args []field) {
 			return
 		}
 	case "patch":
-		// patch reads the files to change from the patch itself.
+		// patch reads the files to change from the patch itself, or takes
+		// the file as an operand.
 		for _, a := range args {
 			if !a.dyn && (a.val == "--dry-run" || a.val == "-C" || a.val == "--check") {
 				return
+			}
+		}
+		for _, a := range args {
+			if a.dyn || !strings.HasPrefix(a.val, "-") {
+				c.guardWrite(a, false)
 			}
 		}
 		c.writes = append(c.writes, gateWrite{unresolved: true})
@@ -814,9 +838,12 @@ func (c *checker) gateWriter(base string, args []field) {
 	case "dd":
 		for _, a := range args {
 			if a.dyn && strings.HasPrefix(a.prefix, "of=") {
+				c.guardWrite(a, false)
 				c.writes = append(c.writes, gateWrite{unresolved: true})
 			} else if !a.dyn && strings.HasPrefix(a.val, "of=") {
-				c.recordWrite(field{val: strings.TrimPrefix(a.val, "of=")}, false)
+				out := field{val: strings.TrimPrefix(a.val, "of=")}
+				c.guardWrite(out, false)
+				c.recordWrite(out, false)
 			}
 		}
 		return
@@ -830,12 +857,108 @@ func (c *checker) gateWriter(base string, args []field) {
 		operands = append(operands, a)
 	}
 	recursive := recursiveWrite(base, args)
+	copier := base == "cp" || base == "rsync" || base == "ditto" || base == "install" || base == "ln"
 	for i, a := range operands {
 		// chmod -R and rm -r reach everything under each operand; cp, rsync
 		// and ditto copy a tree into the last one.
-		tree := recursive && (base == "chmod" || base == "rm" || i == len(operands)-1)
+		last := i == len(operands)-1
+		tree := recursive && (base == "chmod" || base == "rm" || last)
+		if !copier || last {
+			c.guardWrite(a, tree) // a copier writes only its destination
+		}
 		c.recordWrite(a, tree)
 	}
+}
+
+// --- C9 the guard's own files ------------------------------------------------
+
+// guardFileNames are the last segments a path needs to reach a file
+// guardWrite protects.
+var guardFileNames = set(".claude", "hooks", "guard-bash.sh", "stop-check.sh", "settings.json", "settings.local.json")
+
+var settingsRE = regexp.MustCompile(`^settings.*\.json$`)
+
+// guardWrite is C9 for a write to .claude/hooks or a .claude/settings*.json
+// file, in any directory (the repository's, the home directory's): removing,
+// moving, changing the mode of or overwriting one denies, since the hook
+// that runs the guard lives there. tree is set for a command that writes
+// everything under the path, which then denies on a directory that holds
+// the repository's or the home directory's .claude. A path that is not
+// written out denies when its static text names .claude, or when the input
+// names .claude anywhere and the path may end in one of guardFileNames.
+func (c *checker) guardWrite(f field, tree bool) {
+	if c.err != nil {
+		return
+	}
+	hit := false
+	switch {
+	case f.dyn:
+		if pat, ok := c.globPattern(f.word); ok {
+			hit = guardPattern(pat)
+		} else {
+			hit = strings.Contains(strings.ToLower(f.prefix+" "+f.suffix), ".claude") ||
+				(c.mentionsClaude() && (tree || mayNameFile(f, guardFileNames)))
+		}
+	default:
+		if abs, known := c.resolve(f.val); known {
+			hit = guardFile(abs) || (tree && c.holdsGuardFiles(abs))
+		} else {
+			hit = strings.Contains(strings.ToLower(f.val), ".claude") ||
+				(c.mentionsClaude() && guardFileNames[strings.ToLower(baseName(f.val))])
+		}
+	}
+	if hit {
+		c.deny("C9", "the guard's hook files and the Claude Code settings are Sev's to change", "")
+	}
+}
+
+func (c *checker) mentionsClaude() bool { return strings.Contains(strings.ToLower(c.raw), ".claude") }
+
+// guardFile reports a path at .claude, at or under .claude/hooks, or at a
+// .claude/settings*.json file.
+func guardFile(abs string) bool {
+	segs := splitPath(strings.ToLower(abs))
+	for i, s := range segs {
+		if s != ".claude" {
+			continue
+		}
+		if i == len(segs)-1 || segs[i+1] == "hooks" || (i+1 == len(segs)-1 && settingsRE.MatchString(segs[i+1])) {
+			return true
+		}
+	}
+	return false
+}
+
+// guardPattern is guardFile for a glob pattern.
+func guardPattern(pat string) bool {
+	segs := splitPath(pat)
+	for i, s := range segs {
+		if !segMatch(s, ".claude") {
+			continue
+		}
+		if i == len(segs)-1 || segMatch(segs[i+1], "hooks") ||
+			(i+1 == len(segs)-1 && (segMatch(segs[i+1], "settings.json") || segMatch(segs[i+1], "settings.local.json"))) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsGuardFiles reports a directory that holds the home directory's or
+// the current repository's .claude.
+func (c *checker) holdsGuardFiles(abs string) bool {
+	roots := []string{filepath.Join(c.env.home, ".claude")}
+	if c.st.dirOK {
+		if top, err := c.env.repo.Toplevel(c.st.dir); err == nil {
+			roots = append(roots, filepath.Join(top, ".claude"))
+		}
+	}
+	for _, r := range roots {
+		if under(r, abs) {
+			return true
+		}
+	}
+	return false
 }
 
 // recursiveWrite reports a gate writer that writes whole trees: chmod -R,

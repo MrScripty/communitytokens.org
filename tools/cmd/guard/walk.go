@@ -71,6 +71,8 @@ type checker struct {
 	err     *denial
 	// changed holds the trackedVars the input assigns anywhere (W2).
 	changed map[string]bool
+	// raw is the whole input, which every re-parsed string comes from.
+	raw string
 }
 
 // decide returns the denial for command, or nil when it may run. An input
@@ -79,11 +81,13 @@ type checker struct {
 // an eval) may run after it.
 func decide(command, cwd string, e *env) *denial {
 	c := newChecker(cwd, e, nil)
+	c.raw = command
 	c.parse(command)
 	if c.err != nil || len(c.changed) == 0 {
 		return c.err
 	}
 	again := newChecker(cwd, e, c.changed)
+	again.raw = command
 	again.parse(command)
 	return again.err
 }
@@ -384,6 +388,7 @@ func (c *checker) redirectEffects(redirs []*syntax.Redirect) {
 				if r.Op == syntax.DplOut && !f.dyn && isFD(f.val) {
 					continue
 				}
+				c.guardWrite(f, false)
 				c.recordWrite(f, false)
 				c.secretPath(f)
 			}
@@ -1012,6 +1017,7 @@ func segMatch(pattern, name string) bool {
 	if strings.HasPrefix(name, ".") && !strings.HasPrefix(pattern, ".") {
 		return false
 	}
+	pattern = strings.ReplaceAll(pattern, "[!", "[^") // bash's negated class
 	ok, err := filepath.Match(strings.ToLower(pattern), strings.ToLower(name))
 	return err != nil || ok
 }

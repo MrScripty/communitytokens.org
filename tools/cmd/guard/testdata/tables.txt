@@ -142,6 +142,7 @@ passes `git check-ref-format --branch` rules (implemented in Go: ^[A-Za-z0-9][A-
 == GATE_WORDS (C9, from the design's guard list)
 --demo-day-override anywhere; sign-release.sh as a command or operand basename; a word or redirect target whose cleaned path is ~/.communitytokens/config.json or ~/.ssh/ct_release_ed25519
 Final review: the whole ~/.communitytokens directory, and ~/.ssh/ct_release_ed25519* but for the .pub key; a glob that can match them (bash segment rules: a leading dot only by a written dot); the value after = in any word; an assignment's value; a word not written out whose static text holds .communitytokens or ct_release_ed25519; ~ after HOME is reassigned by that text alone. Recursive readers (rg ag ack tar zip rsync ditto, grep|cp|scp with -r/-R/-a/--recursive, find with -exec/-ok) deny on a directory above them too, and rg, ag, ack and grep -r on the current directory.
+Final review, the guard's own files: a write (a GATE_WRITERS target, cp/rsync/ditto/install/ln destination, redirect, git rm/mv/checkout/restore/stash/update-index path, find writer root that can reach them, xargs or parallel writer in an input naming .claude) to .claude, anything under .claude/hooks, or .claude/settings*.json, at any depth (the repository's and ~/.claude), or a recursive write (rm -r, chmod -R, a recursive copy, find) to a directory holding <top>/.claude or ~/.claude. A path not written out denies when its static text holds .claude, or when the input names .claude and its last segment may be .claude hooks guard-bash.sh stop-check.sh settings.json settings.local.json.
 
 == GATE_WRITERS (G4: an earlier command in the same input that writes a gate path)
 a redirect (>, >>, <>, >|) to, or a chmod rm mv cp ln install tee truncate `sed -i` `perl -i` unlink shred rsync ditto operand or `dd of=` resolving to, <top>/.githooks/* or <top>/.git/config
@@ -199,8 +200,9 @@ gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:"X"}) { 
 == PARKED (residual_test.go asserts each ALLOW, tagged with its backstop)
 script files, interpreters, make, go run, `bash x.sh <<< ...`        backstop: CI ci-status, pre-push, G4
 PATH shims, symlinks to git or /dev/stdin, shell-snapshot aliases, symbolic-ref pointing HEAD at main        backstop: pre-push refuses refs/heads/main; CI
-Edit/Write (or file commands in a separate call) changing gate files        backstop: G4 at the next hook-running git command; the gate-18 ask hook after the demo; CI's gate-change callout
+Edit/Write (or file commands in a separate call, other than on .claude/hooks and .claude/settings*.json) changing gate files        backstop: G4 at the next hook-running git command; the gate-18 ask hook after the demo; CI's gate-change callout
 an abbreviated value option followed by `--` and a variable (git commit --mess -- "$NV")        backstop: pre-push, CI
 curl to api.github.com with a token found outside gh        backstop: CI on main, the deploy gate's ci-status check
 two agents switching branches in one worktree between the hook and the command        backstop: pre-push
 cherry-pick, revert and rebase replay skipping commit-msg by git's design        backstop: CI's full-history secrets scan
+final review: a patch, archive or tree-wide git command bringing other .claude files (git apply, tar -x, git checkout <rev> -- ., a branch switch)        backstop: the hook's || exit 2 once the launcher is gone; CI's gate-change callout
