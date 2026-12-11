@@ -23,8 +23,11 @@
 # the host; --follow JOB prints its log again. Last, deploy.sh checks the site from here and starts
 # a rollback job when that fails.
 #
-# --rollback starts a rollback job: /opt/ct goes back to the previous release. --status prints the
-# host's state, the lock and recent jobs; it and --follow work on any day.
+# --rollback starts a rollback job: /opt/ct goes back to the previous release. A rollback names the
+# release it expects to leave (after a failed site check, the one this deploy made live; with
+# --rollback, the one /opt/ct names when asked), and the host refuses when /opt/ct has moved on, so
+# a late rollback never undoes a later deploy. --status prints the host's state, the lock and recent
+# jobs; it and --follow work on any day.
 #
 # SSH is ubuntu@ELASTIC_IP with ~/.ssh/id_rsa (CT_SSH_KEY names another key), no agent or port
 # forwarding. The security group admits SSH only from the operator's address: when this computer's
@@ -193,7 +196,8 @@ local_checks() { # sets rev
 	say "dist/ matches SHA256SUMS and was built from ${rev} (${said})"
 }
 
-host_deploy() { # host_deploy REV: upload the release, start the deploy job, follow it
+deployed=
+host_deploy() { # host_deploy REV: upload the release, start the deploy job, follow it; sets deployed
 	local release=$1 f id
 	local -a files
 	step "Upload"
@@ -211,12 +215,21 @@ host_deploy() { # host_deploy REV: upload the release, start the deploy job, fol
 	staging= # the job folder holds the upload now
 	say "job ${id} runs as ct-deploy-${id}; its log follows"
 	follow_job "${id}" || die "deploy job ${id} failed on the host (its log is above)"
+	deployed=$(on_host sudo cat "${JOBS}/${id}/release") || die "job ${id} recorded no release"
+	[[ "${deployed}" = /opt/ct-releases/2* ]] || die "job ${id} recorded '${deployed}' as its release"
 }
 
-host_rollback() {
-	local id
+host_rollback() { # host_rollback EXPECTED: roll back from EXPECTED, if /opt/ct still names it
+	local expected=$1 id
 	step "Rollback job on the host"
-	if ! id=$(on_host sudo bash "${REMOTE}" start-rollback); then
+	say "rolling back from ${expected}"
+	# This checkout's remote.sh runs the rollback, so the host's helper may be any version.
+	if ! staging=$(on_host mktemp -d /tmp/ct-deploy.XXXXXX) ||
+		! scp -q "${ssh_opts[@]}" "${config}/remote.sh" "${target}:${staging}/remote.sh"; then
+		say "could not upload remote.sh for the rollback"
+		return 1
+	fi
+	if ! id=$(on_host sudo bash "${staging}/remote.sh" start-rollback "${expected}"); then
 		say "the host did not start the rollback job (the reason is above)"
 		return 1
 	fi
@@ -263,7 +276,7 @@ site_checks() { # site_checks MODE: the site answers from here; after a deploy i
 }
 
 main() {
-	local mode=deploy follow_id=''
+	local mode=deploy follow_id='' current
 	while [[ $# -gt 0 ]]; do
 		case $1 in
 		--demo-day-override) demo_day_override=1 ;;
@@ -305,7 +318,8 @@ main() {
 		refuse_on_demo_day
 		init_ssh
 		connect
-		host_rollback || die "the rollback job failed on the host (its log is above)"
+		current=$(on_host readlink /opt/ct) || die "could not read /opt/ct on the host"
+		host_rollback "${current}" || die "the rollback job failed on the host (its log is above)"
 		site_checks rollback || die "the site failed its checks from this computer"
 		step "Done"
 		on_host sudo bash "${REMOTE}" status
@@ -317,7 +331,7 @@ main() {
 		connect
 		host_deploy "${rev}"
 		if ! site_checks deploy; then
-			host_rollback || true
+			host_rollback "${deployed}" || true
 			die "the site failed its checks from this computer"
 		fi
 		step "Done"

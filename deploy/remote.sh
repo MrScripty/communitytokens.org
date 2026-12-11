@@ -12,7 +12,9 @@
 #
 #   remote.sh start DIR REV     move the uploaded DIR into a job folder and start a deploy job;
 #                               prints the job id
-#   remote.sh start-rollback    start a rollback job; prints the job id
+#   remote.sh start-rollback EXPECTED
+#                               start a rollback job, when /opt/ct is the release EXPECTED (a full
+#                               path in /opt/ct-releases); prints the job id
 #   remote.sh follow ID         print the job's log until the job ends; exit with its status
 #   remote.sh status            releases, backups, the lock, recent jobs, services, versions, ports
 #
@@ -20,12 +22,15 @@
 # the Caddyfile from the job folder, each only when missing or changed), then release (check the
 # folder against SHA256SUMS, BUILDINFO and the gateway's revision, back up the database, install a
 # new release, record the previous one, switch /opt/ct, restart, check health; on failure switch
-# back and restart). A rollback job backs up the database, records the release it leaves, switches
-# /opt/ct to the previous release, restarts and checks health.
+# back and restart), and writes the release it made live to the job folder's `release` file. A
+# rollback job checks /opt/ct is still EXPECTED, backs up the database, switches /opt/ct to the
+# previous release, records the release it left, restarts and checks health.
+#
+# Each switch is two renames, the /opt/ct link and the PREVIOUS file. A job killed between them
+# leaves the first done, so the order is chosen for that case: a forward switch records PREVIOUS
+# first, a switch back or rollback moves /opt/ct first (scripts/test/test_remote_switch.sh).
 set -euo pipefail
-umask 022
 export LC_ALL=C
-cd /
 
 readonly CADDY_VERSION=2.11.9
 # caddy_2.11.9_linux_arm64.tar.gz from github.com/caddyserver/caddy/releases/tag/v2.11.9: the
@@ -38,9 +43,9 @@ readonly LOCK=/run/ct-deploy.lock
 readonly OWNER=/run/ct-deploy.owner
 readonly JOBS=/var/lib/ct-deploy
 readonly KEEP_JOBS=20
-readonly RELEASES=/opt/ct-releases
-readonly CURRENT=/opt/ct
-readonly PREVIOUS=${RELEASES}/PREVIOUS
+RELEASES=/opt/ct-releases # plain variables, so scripts/test/test_remote_switch.sh can move them
+CURRENT=/opt/ct
+PREVIOUS=${RELEASES}/PREVIOUS
 readonly STATE=/var/lib/ct
 readonly DB=${STATE}/ct.db
 readonly BACKUPS=${STATE}/backups
@@ -126,13 +131,22 @@ start() { # start DIR REV
 	launch "${id}" "${dir}" deploy "${rev}"
 }
 
-start_rollback() {
-	local tmp id
+current_is() { # current_is EXPECTED: /opt/ct links to EXPECTED, or die naming both
+	local current
+	current=$(readlink "${CURRENT}" || true)
+	[[ "${current}" = "$1" ]] ||
+		die "the current release is ${current:-none} where the rollback expected $1; nothing done"
+}
+
+start_rollback() { # start_rollback EXPECTED
+	local expected=$1 tmp id
+	[[ "${expected}" = "${RELEASES}"/2* && "${expected}" != */../* ]] || die "${expected} is not a release in ${RELEASES}"
+	current_is "${expected}"
 	refuse_if_locked
 	tmp=$(mktemp -d)
 	install -m 0700 "${BASH_SOURCE[0]}" "${tmp}/remote.sh"
 	id=$(utc)-rollback
-	launch "${id}" "${tmp}" rollback
+	launch "${id}" "${tmp}" rollback "${expected}"
 }
 
 follow() { # follow ID: print the job's log until the job ends; exit with its status
@@ -160,7 +174,7 @@ finish() { # finish STATUS: write the verdict where follow reads it, and drop th
 	local status=$1
 	trap - EXIT
 	if [[ "${status}" = 0 ]]; then say "verdict: success"; else say "verdict: failed (exit ${status})"; fi
-	find "${job_dir}" -maxdepth 1 -type f ! -name log ! -name exit ! -name remote.sh -delete 2>/dev/null || true
+	find "${job_dir}" -maxdepth 1 -type f ! -name log ! -name exit ! -name remote.sh ! -name release -delete 2>/dev/null || true
 	write_state "${job_dir}/exit" "${status}"
 	exit "${status}"
 }
@@ -181,7 +195,10 @@ job() { # job ID KIND [REV]: the body of the unit ct-deploy-ID
 		setup "${job_dir}"
 		release "${job_dir}" "$3"
 		;;
-	rollback) rollback ;;
+	rollback)
+		[[ $# -eq 3 ]] || die "usage: remote.sh job ID rollback EXPECTED"
+		rollback "$3"
+		;;
 	*) die "unknown job kind ${kind}" ;;
 	esac
 }
@@ -313,6 +330,20 @@ switch() { # switch RELEASE: point /opt/ct at RELEASE in one rename
 	say "switched ${CURRENT} to $1"
 }
 
+# The three switches. Killed between their two renames:
+forward_switch() { # forward_switch RELEASE LEAVING: /opt/ct stays on LEAVING, which PREVIOUS names
+	if [[ -n "$2" ]]; then write_state "${PREVIOUS}" "$2"; fi
+	switch "$1"
+}
+switch_back() { # switch_back RELEASE OLD_PREVIOUS: /opt/ct is back on RELEASE; PREVIOUS names it too
+	switch "$1"
+	if [[ -n "$2" ]]; then write_state "${PREVIOUS}" "$2"; else rm -f "${PREVIOUS}"; fi
+}
+rollback_switch() { # rollback_switch TARGET LEAVING: the rollback has happened; PREVIOUS names TARGET
+	switch "$1"
+	write_state "${PREVIOUS}" "$2"
+}
+
 restart_gateway() { # clears a failed state first, so a crash loop never blocks the restart
 	systemctl reset-failed ct-gateway.service 2>/dev/null || true
 	systemctl restart ct-gateway.service
@@ -413,34 +444,32 @@ release() {
 	prev=$(readlink "${CURRENT}" || true)
 	old_previous=$(cat "${PREVIOUS}" 2>/dev/null || true)
 	backup "${rev}"
-	# PREVIOUS is written before the switch: an interrupted job never leaves it two releases back.
-	if [[ -n "${prev}" ]]; then write_state "${PREVIOUS}" "${prev}"; fi
-	switch "${rel}"
+	forward_switch "${rel}" "${prev}"
 	restart_gateway
 	if healthy "${rel}"; then
 		prune
+		write_state "${dir}/release" "${rel}"
 		say "release ${name} is live; previous release: ${prev:-none}; database backup: ${last_backup:-none}"
 		return 0
 	fi
 	if [[ -z "${prev}" ]]; then die "the health check failed, and there is no previous release to go back to"; fi
 	say "the health check failed: switching back to ${prev}"
-	if [[ -n "${old_previous}" ]]; then write_state "${PREVIOUS}" "${old_previous}"; else rm -f "${PREVIOUS}"; fi
-	switch "${prev}"
+	switch_back "${prev}" "${old_previous}"
 	restart_gateway
 	rm -rf "${rel}"
 	if healthy "${prev}"; then die "the health check failed; rolled back to ${prev} and removed ${rel}"; fi
 	die "the health check failed, and failed again after rolling back to ${prev}"
 }
 
-rollback() {
-	local current previous
-	current=$(readlink "${CURRENT}" || true)
+rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to the previous release
+	local expected=$1 current previous
+	current_is "${expected}"
+	current=${expected}
 	previous=$(cat "${PREVIOUS}" 2>/dev/null || true)
 	[[ -n "${previous}" && -x "${previous}/ct-gateway" ]] || die "there is no previous release to roll back to"
 	[[ "${previous}" != "${current}" ]] || die "the previous release is the current one, ${current}; nothing to roll back to"
 	backup rollback
-	write_state "${PREVIOUS}" "${current}"
-	switch "${previous}"
+	rollback_switch "${previous}" "${current}"
 	restart_gateway
 	healthy "${previous}" || die "the previous release ${previous} is not healthy either"
 	say "rolled back to ${previous}; ${current} is now the previous release, so a second rollback returns to it"
@@ -488,30 +517,38 @@ status() {
 	ss -Htlnp | sed 's/^/  /'
 }
 
-uid=$(id -u)
-[[ "${uid}" = 0 ]] || die "run as root (sudo)"
-cmd=${1:-}
-case ${cmd} in
-start)
-	[[ $# -eq 3 ]] || die "usage: remote.sh start DIR REV"
-	start "$2" "$3"
-	;;
-start-rollback)
-	[[ $# -eq 1 ]] || die "usage: remote.sh start-rollback"
-	start_rollback
-	;;
-follow)
-	[[ $# -eq 2 ]] || die "usage: remote.sh follow ID"
-	follow "$2"
-	;;
-job)
-	[[ $# -ge 3 ]] || die "usage: remote.sh job ID KIND [REV]"
-	shift
-	job "$@"
-	;;
-status)
-	[[ $# -eq 1 ]] || die "usage: remote.sh status"
-	status
-	;;
-*) die "usage: remote.sh start DIR REV | start-rollback | follow ID | status" ;;
-esac
+main() {
+	local uid cmd
+	umask 022
+	cd /
+	uid=$(id -u)
+	[[ "${uid}" = 0 ]] || die "run as root (sudo)"
+	cmd=${1:-}
+	case ${cmd} in
+	start)
+		[[ $# -eq 3 ]] || die "usage: remote.sh start DIR REV"
+		start "$2" "$3"
+		;;
+	start-rollback)
+		[[ $# -eq 2 ]] || die "usage: remote.sh start-rollback EXPECTED"
+		start_rollback "$2"
+		;;
+	follow)
+		[[ $# -eq 2 ]] || die "usage: remote.sh follow ID"
+		follow "$2"
+		;;
+	job)
+		[[ $# -ge 3 ]] || die "usage: remote.sh job ID KIND [ARG]"
+		shift
+		job "$@"
+		;;
+	status)
+		[[ $# -eq 1 ]] || die "usage: remote.sh status"
+		status
+		;;
+	*) die "usage: remote.sh start DIR REV | start-rollback EXPECTED | follow ID | status" ;;
+	esac
+}
+
+# Run when executed; scripts/test/test_remote_switch.sh sources this file for its functions.
+if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then main "$@"; fi

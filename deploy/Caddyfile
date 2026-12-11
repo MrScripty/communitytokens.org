@@ -18,10 +18,10 @@
 		protocols h1 h2
 	}
 
-	# Proxy errors are logged without the secrets requests carry: keys, the enrollment secrets and
-	# the enrollment code, in a header or the query. No access log is kept.
+	# Every logger writes through this filter, which deletes the secrets a logged request carries:
+	# keys, the enrollment secrets and the enrollment code, in a header or the query. Caddy's other
+	# lines (startup, certificates, proxy errors) stay. No access log is kept.
 	log {
-		include http.log.error
 		format filter {
 			wrap json
 			request>headers>Authorization delete

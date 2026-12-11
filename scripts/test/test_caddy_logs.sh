@@ -1,10 +1,12 @@
 #!/bin/bash
 # Tests deploy/Caddyfile with a local Caddy: the whole file validates and is formatted, and its
-# global log block keeps secrets out of the logs. A local site proxies to a closed port, so each
-# request is a proxy error that http.log.error records, and the request carries every secret
-# header and a `code` query parameter. With the block, no secret value and no secret header name
-# reaches the log, while other headers and query parameters stay; without it (the control), the
-# secrets appear, which shows this test can see them.
+# global log block filters every logger while keeping them all. A local site proxies a request that
+# carries every secret header and a `code` query parameter to two upstreams: a closed port (a proxy
+# error, logged by http.log.error) and a backend that breaks off a streamed answer (logged by
+# http.handlers.reverse_proxy, "aborting with incomplete response"). With the block, no line holds a
+# secret value or a secret header name, other headers and query parameters stay, and ordinary lines
+# such as "serving initial configuration" still appear; without it (the control), the secrets
+# appear, which shows this test can see them.
 #
 # Usage: CADDY=/path/to/caddy scripts/test/test_caddy_logs.sh   (default: caddy on PATH)
 # Caddy v2.11.9, the version deploy/remote.sh installs. bash 3.2 (macOS) or later.
@@ -63,11 +65,40 @@ formatted() {
 expect "deploy/Caddyfile validates" validates
 expect "deploy/Caddyfile is formatted as caddy fmt formats it" formatted
 
+# The adapted JSON: the filter is on the default log, and no include list narrows it.
+adapted=$("${caddy}" adapt --config "${root}/deploy/Caddyfile" --adapter caddyfile 2>/dev/null)
+default_log() {
+	python3 -I -c 'import json, sys
+d = json.load(sys.stdin).get("logging", {}).get("logs", {}).get("default", {})
+print("format", d.get("encoder", {}).get("format"), "include", d.get("include"), "exclude", d.get("exclude"))
+sys.exit(0 if d.get("encoder", {}).get("format") == "filter" and not d.get("include") else 1)' <<<"${adapted}"
+}
+expect "the default log uses the filter and includes every logger" default_log
+
 # The global log block, as deploy/Caddyfile writes it: from "\tlog {" to the next "\t}".
 block=$(awk '/^\tlog \{$/ { on = 1 } on { print } on && /^\t\}$/ { exit }' "${root}/deploy/Caddyfile")
 expect "deploy/Caddyfile has a global log block" test -n "${block}"
 
 free_port() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+# An upstream that answers 200 with a streamed body, then breaks off, as a gateway restart or a box
+# going offline mid-answer does. It prints its port.
+cat >"${work}/abort.py" <<'PY'
+import socket, sys, threading
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(8)
+print(s.getsockname()[1], flush=True)
+def serve(c):
+    try:
+        c.recv(65536)
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")
+    finally:
+        c.close()
+while True:
+    conn, _ = s.accept()
+    threading.Thread(target=serve, args=(conn,), daemon=True).start()
+PY
 
 # Each value is unique, so finding it anywhere in the log means it leaked.
 browser_secret=cts_browserSECRETk7q2mzx4
@@ -77,14 +108,28 @@ enroll_code=enrollcodeSECRETtx8ue2
 query_code=querycodeSECRETw4lm9s
 secrets="${browser_secret} ${redeem_secret} ${bearer} ${enroll_code} ${query_code}"
 
-entry= # the logged entry for the request with the secrets
+entry= # the logged lines for the request with the secrets
 logfile=
-# run_case NAME BLOCK: Caddy with BLOCK in its global options, proxying to a closed port; sends one
-# request with every secret and sets entry and logfile.
+backend_pid=
+# run_case NAME BLOCK UPSTREAM: Caddy with BLOCK in its global options, proxying to UPSTREAM (closed:
+# a closed port, 502; abort: the breaking backend, 200 then a cut body); sends one request with
+# every secret and sets entry and logfile.
 run_case() {
-	local name=$1 log_block=$2 port closed code
+	local name=$1 log_block=$2 upstream=$3 port upstream_port code want
 	port=$(free_port)
-	closed=$(free_port)
+	if [[ "${upstream}" = abort ]]; then
+		python3 -I "${work}/abort.py" >"${work}/${name}.port" &
+		backend_pid=$!
+		for _ in $(seq 50); do
+			if [[ -s "${work}/${name}.port" ]]; then break; fi
+			sleep 0.1
+		done
+		upstream_port=$(cat "${work}/${name}.port")
+		want=200
+	else
+		upstream_port=$(free_port)
+		want=502
+	fi
 	logfile=${work}/${name}.log
 	cat >"${work}/${name}.Caddyfile" <<EOF
 {
@@ -94,7 +139,7 @@ ${log_block}
 }
 
 http://127.0.0.1:${port} {
-	reverse_proxy 127.0.0.1:${closed} {
+	reverse_proxy 127.0.0.1:${upstream_port} {
 		flush_interval -1
 	}
 }
@@ -104,18 +149,23 @@ EOF
 	code=
 	for _ in $(seq 50); do
 		code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/ready" || true)
-		if [[ "${code}" = 502 ]]; then break; fi
+		if [[ "${code}" = "${want}" ]]; then break; fi
 		sleep 0.1
 	done
 	code=$(curl -s -o /dev/null -w '%{http_code}' \
 		-H "X-Browser-Secret: ${browser_secret}" -H "X-Redeem-Secret: ${redeem_secret}" \
 		-H "Authorization: Bearer ${bearer}" -H "X-Enroll-Code: ${enroll_code}" -H "X-Visible: kept-header" \
-		"http://127.0.0.1:${port}/api/enroll/status?code=${query_code}&box=kept-param" || true)
+		"http://127.0.0.1:${port}/v1/chat/completions?code=${query_code}&box=kept-param" || true)
 	sleep 0.5
 	kill "${caddy_pid}"
 	wait "${caddy_pid}" 2>/dev/null || true
 	caddy_pid=
-	expect "${name}: the request is a proxy error (502)" test "${code}" = 502
+	if [[ -n "${backend_pid}" ]]; then
+		kill "${backend_pid}" 2>/dev/null || true
+		wait "${backend_pid}" 2>/dev/null || true
+		backend_pid=
+	fi
+	expect "${name}: the request gets ${want}" test "${code}" = "${want}"
 	entry=$(grep -F 'kept-param' "${logfile}" || true)
 }
 
@@ -137,27 +187,43 @@ no_leaks() { # succeeds when no secret reached the log
 	if [[ -n "${found}" ]]; then printf '      leaked %s\n' "${found}"; fi
 	[[ -z "${found}" ]]
 }
-names_absent() {
+names_absent() { # no line of the log names a secret header
 	local h
 	for h in X-Browser-Secret X-Redeem-Secret Authorization X-Enroll-Code; do
-		if grep -Fq -- "\"${h}\"" <<<"${entry}"; then
-			printf '      header %s is in the entry\n' "${h}"
+		if grep -Fq -- "\"${h}\"" "${logfile}"; then
+			printf '      header %s is in the log\n' "${h}"
 			return 1
 		fi
 	done
 }
 contains() { grep -Fq -- "$1" <<<"${entry}"; }
+logged() { grep -Fq -- "$1" "${logfile}"; }
+loggers() { grep -o '"logger":"[^"]*"' "${logfile}" | sort -u | tr '\n' ' '; }
 
-run_case filtered "${block}"
-expect "filtered: http.log.error records the request" contains '"logger":"http.log.error"'
-expect "filtered: no secret value anywhere in the log" no_leaks
-expect "filtered: no secret header name in the entry" names_absent
-expect "filtered: other headers stay (X-Visible)" contains 'kept-header'
-expect "filtered: other query parameters stay (box=kept-param)" contains 'box=kept-param'
-printf '      the entry: %s\n' "${entry}"
+run_case closed "${block}" closed
+expect "closed: http.log.error records the request" contains '"logger":"http.log.error"'
+expect "closed: no secret value in any line" no_leaks
+expect "closed: no secret header name in any line" names_absent
+expect "closed: other headers stay (X-Visible)" contains 'kept-header'
+expect "closed: other query parameters stay (box=kept-param)" contains 'box=kept-param'
+expect "closed: ordinary lines stay (serving initial configuration)" logged 'serving initial configuration'
+names=$(loggers)
+printf '      loggers: %s\n      the entry: %s\n' "${names}" "${entry}"
 
-run_case control ""
-expect "control (no log block): the secrets reach the log" leaks
+run_case abort "${block}" abort
+expect "abort: reverse_proxy records the broken stream" contains 'aborting with incomplete response'
+expect "abort: no secret value in any line" no_leaks
+expect "abort: no secret header name in any line" names_absent
+expect "abort: other headers stay (X-Visible)" contains 'kept-header'
+expect "abort: other query parameters stay (box=kept-param)" contains 'box=kept-param'
+expect "abort: ordinary lines stay (serving initial configuration)" logged 'serving initial configuration'
+names=$(loggers)
+printf '      loggers: %s\n      the entry: %s\n' "${names}" "${entry}"
+
+run_case closed-control "" closed
+expect "control, closed upstream (no log block): the secrets reach the log" leaks
+run_case abort-control "" abort
+expect "control, broken stream (no log block): the secrets reach the log" leaks
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]
