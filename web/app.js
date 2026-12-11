@@ -58,6 +58,16 @@
   });
   $("invite").addEventListener("input", () => $("invite").removeAttribute("aria-invalid"));
 
+  // The invite is masked like a password, since the form may be on a projector and anyone who
+  // reads an invite can enroll with it. Show shows it while it is typed; Get the command, and
+  // starting again, mask it.
+  function showInvite(on) {
+    $("invite").type = on ? "text" : "password";
+    $("invite-show").setAttribute("aria-pressed", on ? "true" : "false");
+    $("invite-show").textContent = on ? "Hide" : "Show";
+  }
+  $("invite-show").addEventListener("click", () => showInvite($("invite-show").getAttribute("aria-pressed") !== "true"));
+
   function clearEnrollment() {
     statusPoller.stop();
     en.code = "";
@@ -79,6 +89,7 @@
 
   $("enroll-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    showInvite(false);
     const msg = $("start-message");
     const invite = $("invite").value.trim();
     const box = boxInput.value.trim().toLowerCase();
@@ -346,11 +357,13 @@
 
   $("start-again").addEventListener("click", () => {
     clearEnrollment();
+    showInvite(false);
     $("invite").focus();
   });
 
   $("share-another").addEventListener("click", () => {
     clearEnrollment();
+    showInvite(false);
     $("invite").value = "";
     $("invite").focus();
   });

@@ -665,6 +665,22 @@ input[aria-invalid="true"] {
   flex: 1 1 18rem;
 }
 
+/* A masked field with its Show button beside it. */
+.secret-field {
+  display: flex;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.secret-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.secret-field button {
+  flex: none;
+}
+
 .taken {
   display: grid;
   gap: 0.75rem;

@@ -124,7 +124,10 @@
         <div class="fields four">
           <div class="field">
             <label for="invite">Invite code</label>
-            <input id="invite" name="invite" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+            <div class="secret-field">
+              <input id="invite" name="invite" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+              <button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>
+            </div>
           </div>
           <div class="field">
             <label for="box">Box name</label>

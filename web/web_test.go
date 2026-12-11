@@ -250,6 +250,15 @@ func TestCardIDsReserved(t *testing.T) {
 	if !regexp.MustCompile(`<input id="owner-key" type="password"`).MatchString(read(t, "index.html")) {
 		t.Error("the owner key field is not a password field")
 	}
+	// The invite code is masked too, with a Show button beside it: the form is on the projector
+	// when a producer scrolls back to it, and anyone who reads the invite can enroll with it.
+	html := squash(read(t, "index.html"))
+	for _, want := range []string{`<input id="invite" name="invite" type="password"`,
+		`<button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
 }
 
 // TestCopyKeepsSecretsMasked: Copy sends a masked secret to the clipboard only. When the browser

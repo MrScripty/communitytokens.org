@@ -676,12 +676,31 @@ func walk(t *testing.T, vp viewport) {
 	}
 
 	// ---- Producer: invite, box, display name and location; the command; the agent runs it ----
+	// The invite is masked like a password; Show shows it and Hide masks it again, and the
+	// command masks it whatever Show said, since the form may be scrolled back into view.
+	const inviteState = `[document.querySelector("#invite").type, document.querySelector("#invite-show")?.getAttribute("aria-pressed"),
+		document.querySelector("#invite-show")?.textContent].join(" ")`
 	p.typeInto("#invite", invite)
+	if got := eval[string](p, "the invite field", inviteState); got != "password false Show" {
+		t.Errorf("invite field %q, want password false Show", got)
+	}
+	if eval[bool](p, "the Show button", `document.querySelector("#invite-show") !== null`) {
+		p.click("#invite-show")
+		if got := eval[string](p, "the invite shown", inviteState); got != "text true Hide" {
+			t.Errorf("invite field after Show %q, want text true Hide", got)
+		}
+		if got := run(p, "the invite's value", chromedp.Value(chromedp.CSS("#invite"))); got != invite {
+			t.Error("Show changed the invite")
+		}
+	}
 	p.typeInto("#box", box)
 	p.typeInto("#display-name", "Studio laptop")
 	p.do("type the location", chromedp.SetValue(chromedp.CSS("#location"), place))
 	p.click("#start-button")
 	p.wait("the command", `!document.querySelector("#enroll-command").hidden && document.querySelector("#command").textContent !== ""`, 10*time.Second)
+	if got := eval[string](p, "the invite after Get the command", inviteState); got != "password false Show" {
+		t.Errorf("invite field after Get the command %q, want password false Show", got)
+	}
 	command := p.text("#command")
 	prefix := "curl -fsSL " + s.origin + "/install.sh | sh -s -- "
 	code, ok := strings.CutPrefix(command, prefix)
