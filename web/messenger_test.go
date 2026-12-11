@@ -280,10 +280,11 @@ func TestChatCopy(t *testing.T) {
 			t.Errorf("messenger.js lacks %s", want)
 		}
 	}
-	// The Donate line, in the landing page's words, hidden until the site gives a payment link.
+	// The Donate line, in the landing page's words, hidden until the site gives a payment link. The
+	// link opens a new tab, so the key and the conversation in this one stay (ruling (g)).
 	donate := regexp.MustCompile(`<p\b[^>]*\bdata-donate-line\b[^>]*>.*?</p>`).FindString(text)
-	if donate != `<p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit `+
-		`society, so it does not issue tax receipts.</p>` {
+	if donate != `<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · `+
+		`The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>` {
 		t.Errorf("donate line %q", donate)
 	}
 	if i := strings.Index(text, `<footer class="foot">`); i < 0 || !strings.Contains(text[i:], "data-donate-line") {

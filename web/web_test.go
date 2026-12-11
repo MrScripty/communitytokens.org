@@ -654,7 +654,8 @@ func TestPageCopy(t *testing.T) {
 		"An initiative under the Economy of Wisdom Foundation",
 		`© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a>`,
 		`<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">`,
-		"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
+		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
+			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
 		`<link rel="stylesheet" href="/style.css">`,
 		`<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">`,
 		`<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">`,
@@ -666,7 +667,8 @@ func TestPageCopy(t *testing.T) {
 		"Community Compute. Community Access. Community Empowerment.",
 		"By the People. For the People.",
 		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
-		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`, ">Donate<",
+		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
+		`<a class="button go" data-donate target="_blank" rel="noopener noreferrer" hidden>Donate</a>`,
 		">How it works<", ">Share your computer<", ">Get an API key<", ">The Compute Community Centre for the People<",
 		"Community Tokens shares the computers people already have. The Compute Community Centre for the People is the next step: " +
 			"a community centre with a compute room inside it, proposed by the Economy of Wisdom Foundation.",
