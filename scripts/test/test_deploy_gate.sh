@@ -7,7 +7,10 @@
 # "<status> <name> <url>") and records the arguments of each call, so the test also checks that
 # both calls are reads of the right endpoints, of every attempt and every page.
 # local_checks runs with git and origin stubbed: a refused gate stops it, and a passed gate lets it
-# go on to its dist/ checks.
+# go on to its dist/ checks. Then the origin half runs against a scratch origin and clone: before
+# origin/main's deploy.sh holds the gate line, a commit on origin/main or origin/build/demo
+# deploys; after, origin/main alone; a commit on another branch, on a branch origin deleted, or
+# behind an origin it cannot fetch never does.
 #
 # Usage: scripts/test/test_deploy_gate.sh
 # bash 3.2 (macOS) or later.
@@ -159,7 +162,7 @@ local_check_run() { # local_check_run RUNS: local_checks in a subshell with git 
 			*) command git "$@" ;;
 			esac
 		}
-		origin_branch() { echo build/demo; }
+		origin_gate() { gate_branch=build/demo; }
 		dist=${work}/no-dist
 		STUB_RUNS=$1 PATH=${path_with_gh} local_checks
 	) >"${work}/out" 2>&1
@@ -174,6 +177,95 @@ if ! local_check_run "completed success ${url}/10" && says "dist/ct-gateway-linu
 else
 	fail "local_checks goes on to dist/ once the gate passes"
 fi
+
+# The origin half of the gate, in a scratch origin and clone. Once origin/main's deploy.sh holds
+# the gate line, a deploy needs its commit on origin/main; until then, on origin/main or
+# origin/build/demo, and never on another branch. origin's branches come from `git ls-remote`
+# after a pruning fetch. local_checks runs in the clone with ci-status green, so a commit the
+# origin half accepts reaches the dist/ checks.
+gate_line='readonly RELEASE_GATE=origin-main'
+deploy_sh=${root}/deploy/deploy.sh
+lines=$(grep -c -x -F -- "${gate_line}" "${deploy_sh}")
+if [[ "${lines}" = 1 ]]; then
+	pass "deploy/deploy.sh holds the gate line once, so the gate tightens when it reaches origin/main"
+else
+	: >"${work}/out"
+	fail "deploy/deploy.sh holds the gate line once, so the gate tightens when it reaches origin/main"
+fi
+gitc() {
+	git -c user.name=test_deploy_gate -c user.email=test-deploy-gate@example.invalid -c commit.gpgsign=false \
+		-c core.hooksPath="${work}/nohooks" -C "${clone}" "$@"
+}
+origin=${work}/origin.git
+clone=${work}/clone
+git init -q --bare "${origin}"
+git -C "${origin}" symbolic-ref HEAD refs/heads/main
+git clone -q "${origin}" "${clone}" 2>/dev/null
+gitc symbolic-ref HEAD refs/heads/main # whatever init.defaultBranch says
+mkdir -p "${clone}/deploy"
+# deploy.sh as main holds it before this gate reaches it: the gate line left out.
+grep -v -x -F -- "${gate_line}" "${deploy_sh}" >"${clone}/deploy/deploy.sh"
+gitc add deploy/deploy.sh
+gitc commit -q -m "base"
+gitc push -q origin HEAD:refs/heads/main
+gitc checkout -q -b build/demo
+gitc commit -q --allow-empty -m "demo work"
+gitc push -q origin HEAD:refs/heads/build/demo
+demo=$(gitc rev-parse HEAD)
+gitc checkout -q -b fix/x main
+gitc commit -q --allow-empty -m "unmerged work"
+gitc push -q origin HEAD:refs/heads/fix/x
+unmerged=$(gitc rev-parse HEAD)
+main_before=$(gitc rev-parse main)
+
+deploy_at() { # deploy_at COMMIT: local_checks in the clone at COMMIT, every ci-status attempt green
+	gitc checkout -q --detach "$1"
+	(
+		root=${clone}
+		dist=${work}/no-dist
+		STUB_RUNS="completed success ${url}/20" PATH=${path_with_gh} local_checks
+	) >"${work}/out" 2>&1
+}
+reached_dist() { says "dist/ct-gateway-linux-arm64 is missing"; }
+expect_deploy() { # expect_deploy NAME COMMIT accepted|refused [MESSAGE]
+	local name=$1 commit=$2 want=$3 message=${4:-}
+	deploy_at "${commit}"
+	if [[ "${want}" = accepted ]] && reached_dist && says "${message}"; then
+		pass "${name}"
+	elif [[ "${want}" = refused ]] && ! reached_dist && ! says "ci-status" && says "${message}"; then
+		pass "${name}"
+	else
+		fail "${name}"
+	fi
+}
+
+expect_deploy "before main holds the gate: a commit on origin/build/demo deploys" "${demo}" accepted \
+	"is on origin/build/demo"
+expect_deploy "before main holds the gate: a commit on origin/main deploys" "${main_before}" accepted \
+	"is on origin/main"
+expect_deploy "before main holds the gate: a commit on another branch is refused" "${unmerged}" refused \
+	"is on neither origin/main nor origin/build/demo"
+# origin drops build/demo; the clone's origin/build/demo ref stays until a pruning fetch.
+git -C "${origin}" update-ref -d refs/heads/build/demo
+expect_deploy "a branch origin deleted counts for nothing, whatever the clone's refs say" "${demo}" refused \
+	"is on neither origin/main nor origin/build/demo"
+gitc push -q origin "${demo}:refs/heads/build/demo"
+gitc remote set-url origin "${work}/no-such-origin.git"
+expect_deploy "an origin it cannot fetch refuses" "${demo}" refused "could not fetch or list origin"
+gitc remote set-url origin "${origin}"
+
+# main gains this deploy.sh, with the gate line.
+gitc checkout -q main
+cp "${deploy_sh}" "${clone}/deploy/deploy.sh"
+gitc commit -q --allow-empty -a -m "the release gate reaches main"
+gitc push -q origin HEAD:refs/heads/main
+main_after=$(gitc rev-parse HEAD)
+expect_deploy "once main holds the gate: a commit on origin/main deploys" "${main_after}" accepted \
+	"is on origin/main"
+expect_deploy "once main holds the gate: a commit only on origin/build/demo is refused" "${demo}" refused \
+	"is not on origin/main"
+expect_deploy "once main holds the gate: a commit on another branch is refused" "${unmerged}" refused \
+	"is not on origin/main"
 
 printf '%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

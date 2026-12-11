@@ -147,9 +147,14 @@ The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.
   that commit for good, a re-run's pass included, and the way out is a new
   commit; off main a `workflow_dispatch` cancels the push run still going on
   the same branch (group `ci-<ref>-latest`, `cancel-in-progress`), which
-  counts as one. Until Sev merges to main, deploys come from a green
-  build/demo commit; the `origin/main` check is planned after that merge
-  (definition of done, item 7).
+  counts as one.
+- `deploy/deploy.sh` also requires the commit on `origin/main`, read with
+  `git ls-remote` after a pruning fetch. Until the `deploy.sh` on
+  `origin/main` holds the release gate's line,
+  `readonly RELEASE_GATE=origin-main`, a commit on `origin/build/demo`
+  deploys too. The rule tightens on its own when the pull request that
+  carries the line merges to main; a commit on any other branch never
+  deploys (definition of done, item 7; `scripts/test/test_deploy_gate.sh`).
 
 ## Writing
 

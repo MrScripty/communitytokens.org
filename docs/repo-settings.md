@@ -21,7 +21,7 @@ Settings for `economyofwisdom/communitytokens.org`, a private repository in an o
 | Dependabot security updates | off | on |
 | Immutable releases | off | on |
 
-The API offered every one of these on the Free plan. None was refused. The four GitHub-owned actions in the workflows are pinned by SHA, which the policy now requires.
+The API offered every one of these on the Free plan. None was refused. The three GitHub-owned actions in the workflows (`actions/checkout`, `actions/cache` and `actions/upload-artifact`) are pinned by SHA, which the policy now requires.
 
 ## Refused on the Free plan
 
@@ -98,6 +98,6 @@ The full read runs on a laptop with Sev's `gh` login: `./check.sh repo-settings`
 
 The job could not be dispatched before this branch reaches `main`, because `workflow_dispatch` needs the workflow file on the default branch. Its first scheduled run after the merge is the first live test.
 
-## Release gate hand-off
+## Release gate
 
-The release gate is not built here. Task G7 builds the check that `deploy.sh` accepts a commit only when `origin/main` contains it and its `ci-status` check run succeeded, refuses a dirty tree, and refuses on demo day without `--demo-day-override`.
+With no branch protection on this plan, `deploy/deploy.sh` is the gate between a commit and production (ADR 0006). It refuses a dirty tree, a commit without at least one `ci-status` check run or with any that did not succeed, and 16 December without `--demo-day-override`. It reads origin's branches with `git ls-remote` after a pruning fetch. Once the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, it accepts only a commit on `origin/main`; until then it accepts a commit on `origin/main` or `origin/build/demo`, and never one on another branch. `scripts/test/test_deploy_gate.sh` tests each case.

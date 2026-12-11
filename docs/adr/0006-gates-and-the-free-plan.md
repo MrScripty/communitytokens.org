@@ -70,12 +70,15 @@ holds the rulings made while building them.
 - While the organization is on the Free plan, the release is the gate:
   `deploy/deploy.sh` requires at least one `ci-status` check run on the
   deployed SHA and every `ci-status` run on it successful, read with a
-  read-only `gh api` call (gates Task G7). Until Sev merges the pull request
-  to main, deploys come from a green build/demo commit: requiring
-  `origin/main` now would block every deploy before the demo, so that check
-  is planned for after the merge to main. `deploy.sh` also refuses a dirty
-  tree, a commit on no branch of origin, and 16 December without
-  `--demo-day-override`.
+  read-only `gh api` call (gates Task G7), and the commit on `origin/main`.
+  Until the `deploy.sh` on `origin/main` holds the release gate's line,
+  `readonly RELEASE_GATE=origin-main`, a commit on `origin/build/demo`
+  deploys too: requiring `origin/main` before build/demo merges would block
+  every deploy before the demo. The rule tightens on its own when the pull
+  request that carries the line merges to main, and a commit on any other
+  branch never deploys (final review ruling, 11 December 2026). `deploy.sh`
+  reads origin's branches with `git ls-remote` after a pruning fetch, and
+  also refuses a dirty tree and 16 December without `--demo-day-override`.
 - The repository settings the Free plan allows are planned in gates Task G6:
   squash merges only, with the pull request's title and body; delete the
   branch on merge; auto-merge off; GitHub-owned actions only, pinned by SHA;
@@ -91,8 +94,9 @@ holds the rulings made while building them.
 - GitHub itself accepts a push or an API write to main from anyone with Sev's
   token. The pre-push hook refuses main on the laptop, the guard refuses it
   for agents, CI runs every gate on whatever reaches main, and the release
-  gate keeps a commit without a green `ci-status` off production. A push
-  from Sev's own terminal with `--no-verify` meets CI alone.
+  gate keeps a commit without a green `ci-status`, or on a branch it does
+  not accept, off production. A push from Sev's own terminal with `--no-verify` meets CI
+  alone.
 - A CI run costs about 8 billed minutes, about 12 when selftest runs, and the
   nightly about 11 to 15 (measured in gates Task G4), against the Free plan's
   2,000 a month.

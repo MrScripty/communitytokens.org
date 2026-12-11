@@ -66,9 +66,10 @@ December 2026.
   logs and chat. Examples write a key as `ctk_your_key`.
 - Production changes go through `deploy/deploy.sh`, which deploys only a
   pushed commit whose `ci-status` check runs all succeeded (definition of
-  done, item 7): it reads them with a read-only `gh api` call. Until Sev
-  merges to main, deploys come from a green build/demo commit, and the
-  `origin/main` check is planned after that merge.
+  done, item 7): it reads them with a read-only `gh api` call. The commit
+  must be on `origin/main`. Until the `deploy.sh` on `origin/main` holds the
+  release gate's line, `readonly RELEASE_GATE=origin-main`, a commit on
+  `origin/build/demo` deploys too; a commit on any other branch never does.
   On 16 December `deploy.sh` refuses without `--demo-day-override`, which only
   Sev passes.
   When SSH to the host fails because this computer's address changed, stop
