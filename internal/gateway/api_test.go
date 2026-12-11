@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql" //nolint:depguard // rows and exec reach the database through a connection of their own, as a second process does
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -781,6 +782,33 @@ func TestAdminTakesEffect(t *testing.T) {
 		var out bytes.Buffer
 		if err := Admin(t.Context(), other, args, &out); err == nil {
 			t.Errorf("admin %v: no error", args)
+		}
+	}
+}
+
+// failingWriter stands in for a closed stdout or a full disk.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write /dev/stdout: broken pipe")
+}
+
+// TestAdminOutputFails: Admin prints an invite once, and it is the only copy anyone gets, so a
+// write that fails ends the command with an error that says so; every other command's
+// confirmation line fails the command the same way.
+func TestAdminOutputFails(t *testing.T) {
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	err = Admin(t.Context(), st, []string{"invite", "for a test"}, failingWriter{})
+	if err == nil || !strings.Contains(err.Error(), "broken pipe") || !strings.Contains(err.Error(), "make another") {
+		t.Errorf("invite with a failing writer: %v", err)
+	}
+	for _, args := range [][]string{{"pause-keys", "on"}, {"key-rate", "3"}} {
+		if err := Admin(t.Context(), st, args, failingWriter{}); err == nil || !strings.Contains(err.Error(), "broken pipe") {
+			t.Errorf("admin %v with a failing writer: %v", args, err)
 		}
 	}
 }
