@@ -22,7 +22,9 @@ concurrency:
 
 defaults:
   run:
-    shell: bash
+    # The runner starts steps with SIGPIPE ignored; restore the default, as on
+    # the laptop (see ci.yml).
+    shell: env --default-signal=PIPE bash --noprofile --norc -eo pipefail {0}
 
 jobs:
   soak:

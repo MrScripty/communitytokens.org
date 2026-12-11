@@ -27,7 +27,10 @@ concurrency:
 
 defaults:
   run:
-    shell: bash
+    # The runner starts steps with SIGPIPE ignored, so a pipe writer whose
+    # reader exits early prints "Broken pipe" instead of dying quietly. Steps
+    # restore the default, as on the laptop, so a stage behaves the same in both.
+    shell: env --default-signal=PIPE bash --noprofile --norc -eo pipefail {0}
 
 jobs:
   fmt-hygiene:
