@@ -618,6 +618,76 @@ html.has-taskbar .window.is-max {
   /* on: --cobalt */
 }
 
+/* The headline scrolls on one line, right to left like a ticker, as a CSS animation. The track holds the three
+   sentences twice (the second run is aria-hidden) and slides half its width, so the loop has no
+   seam. It pauses on hover and while it holds the keyboard focus. Under reduced motion the track
+   does not move: the copy is hidden and the three sentences are static text that wraps. */
+.hero h1.ticker {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hero h1 .ticker-run:last-child {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero h1.ticker {
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .hero h1 .ticker-track {
+    display: flex;
+    width: max-content;
+    animation: ticker 28s linear infinite;
+  }
+
+  /* About 70 px a second: the track is about 64 em wide, and the type grows with the screen. */
+  @media (min-width: 1200px) {
+    .hero h1 .ticker-track {
+      animation-duration: 36s;
+    }
+  }
+
+  @media (min-width: 1600px) {
+    .hero h1 .ticker-track {
+      animation-duration: 44s;
+    }
+  }
+
+  .hero h1 .ticker-run,
+  .hero h1 .ticker-run:last-child {
+    display: block;
+    flex: none;
+  }
+
+  .hero h1 .line,
+  .hero h1 .tick {
+    display: inline-block;
+    padding-right: 2.5em;
+  }
+
+  .hero h1 .line + .line {
+    margin-top: 0;
+  }
+
+  .hero h1.ticker:hover .ticker-track,
+  .hero h1.ticker:focus-within .ticker-track,
+  .hero h1.ticker:focus-visible .ticker-track {
+    animation-play-state: paused;
+  }
+
+  @keyframes ticker {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-50%);
+    }
+  }
+}
+
 .buttons {
   display: flex;
   flex-wrap: wrap;
