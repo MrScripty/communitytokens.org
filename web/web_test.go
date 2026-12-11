@@ -670,8 +670,8 @@ func TestPageCopy(t *testing.T) {
 		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
 		`<a class="button go" data-donate target="_blank" rel="noopener noreferrer" hidden>Donate</a>`,
 		">How it works<", ">Share your computer<", ">Get an API key<", ">The Compute Community Centre for the People<",
-		"Community Tokens shares the computers people already have. The Compute Community Centre for the People is the next step: " +
-			"a community centre with a compute room inside it, proposed by the Economy of Wisdom Foundation.",
+		"Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute " +
+			"Community Centre for the People: a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
 		"Your prompts are processed on the producer's own computer, which can read them. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
@@ -709,7 +709,11 @@ func TestPageCopy(t *testing.T) {
 		">Global Compute Network<", ">Community Stats<", ">Network Throughput<", ">Recent Activity<", ">Live Console<",
 		">Compute Load<", ">Top boxes<", ">Compute you can use<", ">Ledger<",
 		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
-		"No boxes online yet.", `<p id="net-places">Places are as each producer declared them.</p>`,
+		`<span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span>`,
+		`<p id="load-empty" class="empty">Waiting for a box to come online.</p>`,
+		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
+		`<p id="top-empty" class="empty">A box appears here once it serves a call.</p>`,
+		`<p id="net-places">Places are as each producer declared them.</p>`,
 		"Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
 		"Community Tokens served today", "Community Tokens served, all time",
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
@@ -752,6 +756,28 @@ func TestPageCopy(t *testing.T) {
 		// ledger row, so no page says the ledger counts every call (ruling (a)).
 		if m := regexp.MustCompile(`(?i)\bevery call\b`).FindString(read(t, page)); m != "" {
 			t.Errorf("%s says the ledger counts %q", page, m)
+		}
+	}
+}
+
+// TestSentenceOpeners: the house rules have a sentence open with something other than Nothing, No
+// or Never, and the pages promise nothing ahead ("the next step"). Checked on what people read:
+// the pages' text and the strings the scripts write (ruling (h)).
+func TestSentenceOpeners(t *testing.T) {
+	files := map[string]string{"chat/messenger.html": readChat(t, "messenger.html"), "chat/messenger.js": readChat(t, "messenger.js")}
+	for _, f := range append(append([]string{}, pages...), scripts...) {
+		files[f] = read(t, f)
+	}
+	opener := regexp.MustCompile(`(>|"|[.!?:] )\s*(No|Nothing|Never)\b[^<"\n]*`)
+	for name, s := range files {
+		if strings.HasSuffix(name, ".js") { // comments are for the code's readers
+			s = regexp.MustCompile(`(?m)^\s*//.*$|\s// .*$`).ReplaceAllString(s, "")
+		}
+		for _, m := range opener.FindAllString(s, -1) {
+			t.Errorf("%s: a sentence opens with No, Nothing or Never: %q", name, m)
+		}
+		if m := regexp.MustCompile(`(?i)\bnext step\b`).FindString(s); m != "" {
+			t.Errorf("%s promises %q", name, m)
 		}
 	}
 }

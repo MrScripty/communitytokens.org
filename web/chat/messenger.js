@@ -275,7 +275,7 @@
       if (state.checkFailed) {
         parts = [state.checkFailed];
       } else if (!b) {
-        parts = [ON_SITE ? (state.boxesLoaded ? "No box online yet." : "Looking for boxes.") : "Checking the box."];
+        parts = [ON_SITE ? (state.boxesLoaded ? "Waiting for a box to come online." : "Looking for boxes.") : "Checking the box."];
       } else if (b.status === "online") {
         parts = ["Connected to Community Compute"];
         st = "online";
@@ -398,7 +398,7 @@
       ui.boxPick.replaceChildren(...list.map((c) => option(c.name, boxLabel(c))));
       ui.boxPick.disabled = list.length === 0;
       if (list.length === 0) {
-        ui.boxPick.append(option("", "No box online yet"));
+        ui.boxPick.append(option("", "Waiting for a box"));
       }
       if (state.box) {
         ui.boxPick.value = state.box.name;

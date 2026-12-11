@@ -638,8 +638,9 @@ func walk(t *testing.T, vp viewport) {
 	if !strings.Contains(strings.Join(eval[[]string](d, "fonts", `[...document.fonts].filter(f => f.status === "loaded").map(f => f.family)`), ","), "VT323") {
 		t.Error("the console font VT323 did not load")
 	}
-	for sel, want := range map[string]string{"#net-empty": "No boxes online yet.", "#load-empty": "No boxes online yet.",
-		"#activity-empty": "No activity yet.", "#top-empty": "No calls served yet.", "#console-empty": "Waiting for the first event.",
+	for sel, want := range map[string]string{"#net-empty": "Waiting for a box to come online.", "#load-empty": "Waiting for a box to come online.",
+		"#activity-empty": "Events appear here as boxes come online and serve calls.", "#top-empty": "A box appears here once it serves a call.",
+		"#console-empty":             "Waiting for the first event.",
 		`[data-stat="boxes_online"]`: "0", `[data-stat="calls_today"]`: "0", "#thr-now": "0"} {
 		if got := d.text(sel); got != want {
 			t.Errorf("empty dashboard %s %q, want %q", sel, got, want)
