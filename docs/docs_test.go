@@ -4,6 +4,7 @@ package docs
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 )
@@ -15,6 +16,28 @@ func readDoc(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestRetiredNames: the house rules keep two names out of the repository's words (ruling (j)).
+// The files here are the demo's, the ADRs, the repository settings and the gates design; the demo
+// design and the demo plan name one in lines that came before this branch, left for Sev.
+func TestRetiredNames(t *testing.T) {
+	names := []string{"design/2026-12-10-gates-design.json", "repo-settings.md"}
+	for _, pattern := range []string{"demo/*", "adr/*.md"} {
+		m, err := filepath.Glob(pattern)
+		if err != nil || len(m) == 0 {
+			t.Fatalf("no files match %s: %v", pattern, err)
+		}
+		names = append(names, m...)
+	}
+	for _, name := range names {
+		if filepath.Ext(name) == ".png" || filepath.Ext(name) == ".docx" {
+			continue
+		}
+		if m := regexp.MustCompile(`(?i)sigil\.bot|polargrid`).FindString(readDoc(t, name)); m != "" {
+			t.Errorf("%s names %q", name, m)
+		}
+	}
 }
 
 // TestExplainerKeyAndLedger: the handout says where a key link stays and what the ledger counts.
