@@ -147,7 +147,7 @@ Three builders read this design on 2026-12-10 (workflow wf_bd6a4400-8f7). These 
 ## Limits (proposed)
 
 - Consumer keys: 20 requests a minute and 200 a day each.
-- Request body: 1 MB. Time to first byte: 120 seconds. Total: 10 minutes.
+- Request body: 1 MB. Time to first byte: 120 seconds. Total: 10 minutes. Each write of the answer to the consumer: 30 seconds, so a consumer that stops reading frees the box's slot.
 - Enrollment codes: single use, 30 minutes. Box names: 3 to 32 lowercase letters, digits and hyphens, unique, not a reserved word (`www`, `api`, `admin`, `mail`).
 
 ## Testing

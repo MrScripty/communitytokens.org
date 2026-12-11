@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -529,6 +530,50 @@ func TestCancelFreesSlot(t *testing.T) {
 		t.Fatalf("slot freed after %v", d)
 	}
 	_ = resp.Body.Close()
+}
+
+// TestStalledConsumerFreesSlot: a consumer that keeps its connection open and stops reading frees
+// the box's slot once one write to it has waited WriteTimeout. The agent's answer is larger than
+// the sockets between them hold, so a write blocks; the agent is told to cancel.
+func TestStalledConsumerFreesSlot(t *testing.T) {
+	e := newEnv(t, nil)
+	e.proxy.WriteTimeout = 300 * time.Millisecond // before connect: the hub's lock orders it before any request
+	const box = "test-stalled"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+
+	addr := strings.TrimPrefix(e.srv.URL, "http://")
+	var d net.Dialer
+	conn, err := d.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetReadBuffer(4 << 10)
+	}
+	body := chatBody("m1", "q", true)
+	if _, err := fmt.Fprintf(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: %s\r\nX-CT-Box: %s\r\n"+
+		"Authorization: Bearer ctk_one\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
+		addr, box, len(body), body); err != nil {
+		t.Fatal(err)
+	}
+	f := a.nextReq()
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}})
+	chunk := []byte("data: " + strings.Repeat("x", 64<<10) + "\n\n")
+	for range 256 { // 16 MB, read by nobody
+		a.send(proto.Frame{T: "body", ID: f.ID, Body: chunk})
+	}
+	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+	select {
+	case id := <-a.cancels:
+		if id != f.ID {
+			t.Fatalf("cancel for %d, want %d", id, f.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent saw no cancel")
+	}
 }
 
 func TestAgentDropEndsStreams(t *testing.T) {
