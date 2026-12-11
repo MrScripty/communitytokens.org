@@ -98,10 +98,11 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
 
 ### 2:05 to 2:35 · Invite the room
 
-- **Do.** Press Home to go to the top of the dashboard.
+- **Do.** Press Fn-Left Arrow (Home on the MacBook keyboard) to go to the top of the dashboard.
 - **Dashboard.** Community Stats; the Live Console with "sevslaptop · Vancouver connected (Apple M4 Pro, 48 GB)" and "call finished sevslaptop qwen4:35b-a3b" with the call's tokens and rate; Recent Activity. As the room joins, "Keys issued today" and "Calls today" climb and the console adds a line per answered call.
+- **Phones.** Answers to factual and list questions often come in Markdown, and the messenger draws it: bold and italic words, bulleted and numbered lists, headings as bold lines, and code in a grey box that scrolls sideways. "\*\*Victoria\*\*" reads **Victoria**. A link shows its text and then its address in brackets, as plain text. Anything else in an answer, HTML included, shows as typed.
 - **Say.** "Open communitytokens.org on your phone. Tap Get an API key, tick the notice, then Get a key and Open the messenger. My laptop is the box you'll be talking to. It answers two of you at a time; the rest wait in the queue."
-- **Measured.** Rehearsal, one phone: key on screen 1.08 s and the messenger connected 6.1 s after opening the key section, without a person's taps; a factual question answered in 3.27 s and its follow-up in 2.75 s. Answers to factual and list questions can carry Markdown, which the messenger shows as typed, for example "\*\*Victoria\*\*".
+- **Measured.** Rehearsal, one phone: key on screen 1.08 s and the messenger connected 6.1 s after opening the key section, without a person's taps; a factual question answered in 3.27 s and its follow-up in 2.75 s.
 
 ### 2:35 to 2:45 · Close the agent
 

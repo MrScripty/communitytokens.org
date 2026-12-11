@@ -136,18 +136,33 @@ func startChatSite(t *testing.T) *chatSite {
 }
 
 // chatEngine is a stub Ollama: detection for enrollment, and chat completions that stream with a
-// usage report. The last user message picks the answer: "hold" waits until release is closed,
-// "long" streams for half a minute, "ponder" streams reasoning and then waits until thought is
-// closed before the poem, "overflow" answers 400 with a context-length error, "spill" starts an
-// answer and ends the stream with that error, and anything else gets a two-line poem. It records
-// every chat request it gets.
+// usage report. The last user message picks the answer: a message given to answer gets its chunks,
+// "hold" waits until release is closed, "long" streams for half a minute, "ponder" streams
+// reasoning and then waits until thought is closed before the poem, "overflow" answers 400 with a
+// context-length error, "spill" starts an answer and ends the stream with that error, and anything
+// else gets a two-line poem. It records every chat request it gets.
 type chatEngine struct {
 	url     string
 	release chan struct{}
 	thought chan struct{}
+	step    chan struct{} // a stepped answer sends each chunk after its first on a receive from step
 
-	mu   sync.Mutex
-	reqs []*chatEngineReq
+	mu     sync.Mutex
+	reqs   []*chatEngineReq
+	canned map[string]chatCanned
+}
+
+type chatCanned struct {
+	chunks  []string
+	stepped bool
+}
+
+// answer makes the engine answer msg with these chunks, one content delta each; when stepped, each
+// chunk after the first waits for the test to send on e.step.
+func (e *chatEngine) answer(msg string, stepped bool, chunks ...string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.canned[msg] = chatCanned{chunks: chunks, stepped: stepped}
 }
 
 type chatEngineReq struct {
@@ -173,7 +188,8 @@ func (e *chatEngine) requests() []chatEngineReq {
 
 func startChatEngine(t *testing.T) *chatEngine {
 	t.Helper()
-	e := &chatEngine{release: make(chan struct{}), thought: make(chan struct{})}
+	e := &chatEngine{release: make(chan struct{}), thought: make(chan struct{}), step: make(chan struct{}),
+		canned: map[string]chatCanned{}}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"version":"0.40.21"}`)
@@ -213,6 +229,26 @@ func startChatEngine(t *testing.T) *chatEngine {
 			e.mu.Lock()
 			req.cancelled = true
 			e.mu.Unlock()
+		}
+		e.mu.Lock()
+		canned, ok := e.canned[last]
+		e.mu.Unlock()
+		if ok {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for i, chunk := range canned.chunks {
+				if i > 0 && canned.stepped {
+					select {
+					case <-e.step:
+					case <-r.Context().Done():
+						cancelled()
+						return
+					}
+				}
+				delta("content", chunk)
+			}
+			_, _ = fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":21,\"completion_tokens\":%d}}\n\n", len(canned.chunks))
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			return
 		}
 		switch {
 		case strings.Contains(last, "overflow"):
@@ -1160,8 +1196,10 @@ func checkChatPage(t *testing.T, p *chatTab) {
 			t.Errorf("the panes have more than one column on a phone: %q", cols)
 		}
 	}
+	// A code block scrolls sideways on purpose (overflow-x auto), so its own scroll is no cut.
 	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact, .toolbar, .statusbar")]
-		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1)
+		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1 &&
+			!(el.matches("pre.code") && getComputedStyle(el).overflowX === "auto"))
 		.map(el => { const edge = el.getBoundingClientRect().right;
 			const past = [...el.querySelectorAll("*")].filter(d => d.getBoundingClientRect().right > edge + 1)
 				.map(d => d.tagName.toLowerCase() + (d.id ? "#" + d.id : "") + " " + Math.round(d.getBoundingClientRect().width) + "px").slice(0, 4);

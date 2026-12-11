@@ -455,26 +455,321 @@
       return n;
     }
 
-    // render puts the model's text in el as text: fenced code blocks become their own blocks,
-    // built as elements with textContent, and nothing in the text is read as markup.
+    // ---- Markdown ----
+
+    // render shows an answer's Markdown, a small part of it: paragraphs and line breaks, **bold**,
+    // *italic*, `inline code`, fenced code blocks, bulleted and numbered lists, and headings as
+    // bold lines. A link shows its text, then its address in brackets, as text. Every element comes
+    // from createElement and every piece of the answer goes in as text, so nothing in an answer is
+    // read as markup. An unclosed ** or fence shows as typed until it closes; anything else outside
+    // the subset shows as typed.
     function render(target, text) {
-      const parts = text.split("```");
-      const nodes = [];
-      parts.forEach((part, i) => {
-        if (i % 2 === 0) {
-          if (part) {
-            nodes.push(document.createTextNode(part));
+      target.replaceChildren(...blocks(text.replace(/\r\n?/g, "\n"), 0));
+    }
+
+    const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+    const FENCE_END_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+    const HEADING_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+    const ITEM_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(\S.*)$/;
+    const RULE_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/; // a thematic break, shown as typed
+    const LINK_RE = /^!?\[([^\[\]\n]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)/;
+    const PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+    const DEEPEST = 6; // lists and emphasis nest this deep; deeper, they show as typed
+
+    // width is the columns of a line's leading space, a tab counting four.
+    function width(s) {
+      let w = 0;
+      for (const c of s) {
+        if (c === " ") {
+          w++;
+        } else if (c === "\t") {
+          w += 4;
+        } else {
+          break;
+        }
+      }
+      return w;
+    }
+
+    // dedent takes up to n columns of leading space off a line.
+    function dedent(s, n) {
+      let i = 0;
+      let w = 0;
+      while (i < s.length && w < n && (s[i] === " " || s[i] === "\t")) {
+        w += s[i] === "\t" ? 4 : 1;
+        i++;
+      }
+      return s.slice(i);
+    }
+
+    function fence(line) {
+      const f = FENCE_RE.exec(line);
+      return f && !(f[2][0] === "`" && f[3].includes("`")) ? f : null;
+    }
+
+    // fenceEnd is the index of the line that closes the fence opened at lines[i], or -1.
+    function fenceEnd(lines, i, mark) {
+      for (let j = i + 1; j < lines.length; j++) {
+        const c = FENCE_END_RE.exec(lines[j]);
+        if (c && c[1][0] === mark[0] && c[1].length >= mark.length) {
+          return j;
+        }
+      }
+      return -1;
+    }
+
+    function startsBlock(line) {
+      return fence(line) !== null || HEADING_RE.test(line) || RULE_RE.test(line);
+    }
+
+    function ordered(marker) {
+      return /\d/.test(marker);
+    }
+
+    // blocks turns Markdown text into paragraphs, headings, code blocks and lists.
+    function blocks(text, depth) {
+      const lines = text.split("\n");
+      const out = [];
+      let para = [];
+      const flush = () => {
+        if (para.length) {
+          out.push(withInline(el("p"), para.join("\n"), 0));
+          para = [];
+        }
+      };
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i];
+        const f = fence(line);
+        if (f) {
+          flush();
+          const end = fenceEnd(lines, i, f[2]);
+          if (end < 0) { // open: as typed until it closes
+            out.push(el("p", "", lines.slice(i).join("\n")));
+            return out;
           }
-          return;
+          const pre = el("pre", "code");
+          pre.append(el("code", "", lines.slice(i + 1, end).map((l) => dedent(l, width(f[1]))).join("\n")));
+          out.push(pre);
+          i = end + 1;
+          continue;
         }
-        let code = part;
-        const nl = code.indexOf("\n");
-        if (nl >= 0 && /^[\w+#.-]*$/.test(code.slice(0, nl).trim())) {
-          code = code.slice(nl + 1);
+        if (!line.trim()) {
+          flush();
+          i++;
+          continue;
         }
-        nodes.push(el("code", "code", code.replace(/\n$/, "")));
-      });
-      target.replaceChildren(...nodes);
+        const h = HEADING_RE.exec(line);
+        if (h) {
+          flush();
+          const p = el("p");
+          p.append(withInline(el("strong"), h[1], 0));
+          out.push(p);
+          i++;
+          continue;
+        }
+        const m = depth < DEEPEST && !RULE_RE.test(line) ? ITEM_RE.exec(line) : null;
+        // A bulleted list, or a numbered one from 1, may start under a paragraph line.
+        if (m && (!para.length || !ordered(m[2]) || parseInt(m[2], 10) === 1)) {
+          flush();
+          const [list, next] = items(lines, i, depth);
+          out.push(list);
+          i = next;
+          continue;
+        }
+        para.push(line.trim());
+        i++;
+      }
+      flush();
+      return out;
+    }
+
+    // items reads the list that starts at lines[i] and returns it with the index after it. An
+    // item holds the lines indented to its text, a list marker indented past its own, and lines
+    // that carry on its paragraph; a blank line ends the list unless an item of it follows.
+    function items(lines, i, depth) {
+      const first = ITEM_RE.exec(lines[i]);
+      const numbered = ordered(first[2]);
+      const base = width(first[1]);
+      const list = el(numbered ? "ol" : "ul");
+      const start = parseInt(first[2], 10);
+      if (numbered && start !== 1) {
+        list.start = start;
+      }
+      while (i < lines.length) {
+        const m = ITEM_RE.exec(lines[i]);
+        if (!m || ordered(m[2]) !== numbered || width(m[1]) < base) {
+          break;
+        }
+        const gap = width(m[3]);
+        const col = width(m[1]) + m[2].length + (gap <= 4 ? gap : 1);
+        const body = [m[4]];
+        let blank = 0;
+        for (i++; i < lines.length; i++) {
+          const line = lines[i];
+          if (!line.trim()) {
+            blank++;
+            continue;
+          }
+          const w = width(line);
+          const sub = ITEM_RE.exec(line);
+          const sibling = sub && ordered(sub[2]) === numbered && w < col;
+          if (w >= col || (sub && w > base && !sibling)) {
+            for (; blank > 0; blank--) {
+              body.push("");
+            }
+            body.push(dedent(line, Math.min(w, col)));
+            continue;
+          }
+          if (blank === 0 && !sub && !startsBlock(line)) {
+            body.push(line.trim());
+            continue;
+          }
+          break;
+        }
+        const li = el("li");
+        const parts = blocks(body.join("\n"), depth + 1);
+        if (parts.length && parts[0].tagName === "P") { // the item's first paragraph sits in the item itself
+          li.append(...parts.shift().childNodes);
+        }
+        li.append(...parts);
+        list.append(li);
+      }
+      return [list, i];
+    }
+
+    // run is the length of the run of c at s[i].
+    function run(s, i, c) {
+      let j = i;
+      while (s[j] === c) {
+        j++;
+      }
+      return j - i;
+    }
+
+    // withInline appends s to target with its bold, italics, inline code and links, and returns
+    // target.
+    function withInline(target, s, depth) {
+      target.append(...inline(s, depth));
+      return target;
+    }
+
+    // inline reads bold, italics, inline code and links in s, and returns text and elements.
+    function inline(s, depth) {
+      const out = [];
+      const text = (t) => {
+        if (typeof out[out.length - 1] === "string") {
+          out[out.length - 1] += t;
+        } else {
+          out.push(t);
+        }
+      };
+      // Searches that found no end: a later search for the same end from further on finds none
+      // either, so it is skipped. Keeps an answer full of unmatched marks quick to draw.
+      const noEnd = {};
+      const ended = (key, p) => key in noEnd && p >= noEnd[key];
+      const codeEnd = (p, n) => {
+        if (ended("`" + n, p)) {
+          return -1;
+        }
+        for (let j = s.indexOf("`", p); j >= 0; j = s.indexOf("`", j)) {
+          const r = run(s, j, "`");
+          if (r === n) {
+            return j;
+          }
+          j += r;
+        }
+        noEnd["`" + n] = p;
+        return -1;
+      };
+      // emphasisEnd is where the run of d asterisks opened before p closes, or -1. A closing run
+      // follows a character other than space; inline code in between is skipped.
+      const emphasisEnd = (p, d) => {
+        if (ended("*" + d, p)) {
+          return -1;
+        }
+        for (let j = p; j < s.length; j++) {
+          const c = s[j];
+          if (c === "\\") {
+            j++;
+          } else if (c === "`") {
+            const n = run(s, j, "`");
+            const e = codeEnd(j + n, n);
+            j = (e < 0 ? j + n : e + n) - 1;
+          } else if (c === "*") {
+            const r = run(s, j, "*");
+            if (j > p && !/\s/.test(s[j - 1])) {
+              if (d === 2 && r >= 2) {
+                return j + r - 2;
+              }
+              if (d === 1 && r !== 2) {
+                return j + r - 1;
+              }
+            }
+            j += r - 1;
+          }
+        }
+        noEnd["*" + d] = p;
+        return -1;
+      };
+      let i = 0;
+      while (i < s.length) {
+        const c = s[i];
+        if (c === "\\" && i + 1 < s.length && PUNCT.includes(s[i + 1])) {
+          text(s[i + 1]);
+          i += 2;
+          continue;
+        }
+        if (c === "`") {
+          const n = run(s, i, "`");
+          const end = codeEnd(i + n, n);
+          if (end < 0) {
+            text(s.slice(i, i + n));
+            i += n;
+            continue;
+          }
+          let code = s.slice(i + n, end).replace(/\n/g, " ");
+          if (code.length > 2 && code[0] === " " && code[code.length - 1] === " " && code.trim()) {
+            code = code.slice(1, -1);
+          }
+          out.push(el("code", "", code));
+          i = end + n;
+          continue;
+        }
+        if (c === "*" && depth < DEEPEST) {
+          const d = s[i + 1] === "*" ? 2 : 1;
+          const opens = i + d < s.length && !/\s/.test(s[i + d]);
+          const end = opens ? emphasisEnd(i + d, d) : -1;
+          if (end >= 0) {
+            out.push(withInline(el(d === 2 ? "strong" : "em"), s.slice(i + d, end), depth + 1));
+            i = end + d;
+          } else {
+            text("*"); // the next asterisk may still open italics
+            i++;
+          }
+          continue;
+        }
+        if ((c === "[" || (c === "!" && s[i + 1] === "[")) && depth < DEEPEST) {
+          const m = LINK_RE.exec(s.slice(i, i + 2048));
+          if (m) {
+            for (const part of inline(m[1], depth + 1)) {
+              if (typeof part === "string") {
+                text(part);
+              } else {
+                out.push(part);
+              }
+            }
+            if (m[2] && m[2] !== m[1]) {
+              text(" (" + m[2] + ")");
+            }
+            i += m[0].length;
+            continue;
+          }
+        }
+        text(c);
+        i++;
+      }
+      return out;
     }
 
     function num(n) {

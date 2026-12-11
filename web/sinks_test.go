@@ -1,0 +1,71 @@
+package web
+
+import (
+	"io/fs"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// htmlSinks are the ways a script can turn a string into markup or code. The pages build every
+// node with createElement and put text in with textContent, so none of them appears in web/.
+var htmlSinks = regexp.MustCompile(`\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bDOMParser\b|` +
+	`\bdocument\s*\.\s*write(ln)?\b|\bcreateContextualFragment\b|\bsetHTMLUnsafe\b|\bparseHTMLUnsafe\b|\bsrcdoc\b|` +
+	`\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b|\bimport\s*\(`)
+
+// ourScripts are web/'s scripts, all written for this site: no third-party library ships.
+var ourScripts = []string{"app.js", "chat/messenger.js", "common.js", "dashboard.js"}
+
+// TestNoHTMLSinks: no script in web/ names an HTML or code sink, and web/ holds only the site's
+// own scripts, so an answer, a card or a ledger row is always text on the page.
+func TestNoHTMLSinks(t *testing.T) {
+	var found []string
+	dir := os.DirFS(".")
+	err := fs.WalkDir(dir, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(name, ".js") {
+			return err
+		}
+		found = append(found, name)
+		b, err := fs.ReadFile(dir, name)
+		if err != nil {
+			return err
+		}
+		if len(b) == 0 {
+			t.Errorf("%s is empty", name)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if m := htmlSinks.FindString(line); m != "" {
+				t.Errorf("%s:%d uses %q: build nodes with createElement and put text in with textContent", name, i+1, m)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(found)
+	if !slices.Equal(found, ourScripts) {
+		t.Errorf("web/ holds the scripts %q, want %q: a new script is added to ourScripts once it is checked", found, ourScripts)
+	}
+}
+
+// TestSinkPattern: the check catches each sink in the ways a script would write it, and passes the
+// words in prose and the DOM calls the pages use.
+func TestSinkPattern(t *testing.T) {
+	for _, s := range []string{`el.innerHTML = s`, `el.outerHTML=s`, `el.insertAdjacentHTML("beforeend", s)`,
+		`new DOMParser().parseFromString(s, "text/html")`, `document.write(s)`, `document . writeln(s)`,
+		`range.createContextualFragment(s)`, `el.setHTMLUnsafe(s)`, `Document.parseHTMLUnsafe(s)`, `frame.srcdoc = s`,
+		`eval(s)`, `new Function(s)`, `importScripts(u)`, `import(u)`} {
+		if !htmlSinks.MatchString(s) {
+			t.Errorf("the check misses %q", s)
+		}
+	}
+	for _, s := range []string{`el.textContent = s`, `document.createElement("p")`, `target.replaceChildren(...nodes)`,
+		`el.append(s)`, `// innerHTMLish`, `writeText(s)`, `evaluate(s)`} {
+		if htmlSinks.MatchString(s) {
+			t.Errorf("the check flags %q", s)
+		}
+	}
+}

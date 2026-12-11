@@ -417,16 +417,55 @@ label,
   font-weight: 700;
 }
 
+/* An answer's Markdown: paragraphs, headings as bold lines, lists and code. The first paragraph
+   runs on from the speaker's name; a code block keeps its lines and scrolls sideways. */
+.text > p,
+.text > ul,
+.text > ol,
+.text > pre {
+  margin: 0.45rem 0 0;
+}
+
+.text > p:first-child {
+  display: inline;
+  margin: 0;
+}
+
+.text ul,
+.text ol {
+  padding-left: 1.6rem;
+}
+
+.text li > ul,
+.text li > ol,
+.text li > p,
+.text li > pre {
+  margin: 0.2rem 0 0;
+}
+
+.text code {
+  padding: 0 0.15rem;
+  background: var(--code);
+  font-family: var(--mono);
+  font-size: 1em;
+}
+
 .code {
   display: block;
-  margin: 0.35rem 0;
   padding: 0.45rem 0.6rem;
   color: var(--ink);
   background: var(--code);
   border: 1px solid var(--mid);
   font: 1rem/1.4 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.text .code code {
+  padding: 0;
+  background: none;
+  font: inherit;
 }
 
 .compose {
