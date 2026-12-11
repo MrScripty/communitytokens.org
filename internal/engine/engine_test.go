@@ -130,3 +130,29 @@ func TestDetectDefaultPortsNamed(t *testing.T) {
 		t.Fatalf("error %q", err)
 	}
 }
+
+// TestDetectAt: the engine at one configured address, Ollama or LM Studio.
+func TestDetectAt(t *testing.T) {
+	srv := ollamaServer(t)
+	defer srv.Close()
+	info, models, err := DetectAt(context.Background(), srv.URL)
+	if err != nil || info.Name != "Ollama" || info.BaseURL != srv.URL || len(models) != 3 {
+		t.Fatalf("%+v %+v %v", info, models, err)
+	}
+	lm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write(fixture(t, "lmstudio-v1-models.json"))
+	}))
+	defer lm.Close()
+	info, _, err = DetectAt(context.Background(), lm.URL)
+	if err != nil || info.Name != "LM Studio" || info.BaseURL != lm.URL {
+		t.Fatalf("%+v %v", info, err)
+	}
+	u := closedURL(t)
+	if _, _, err := DetectAt(context.Background(), u); err == nil || !strings.Contains(err.Error(), u) {
+		t.Fatalf("error %v does not name %s", err, u)
+	}
+}

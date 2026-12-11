@@ -25,6 +25,20 @@ func Detect(ctx context.Context) (proto.EngineInfo, []proto.Model, error) {
 	return detect(ctx, OllamaURL, LMStudioURL)
 }
 
+// DetectAt probes base, the engine address a producer's agent was enrolled with, as Ollama and
+// then as LM Studio.
+func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
+	info, models, oerr := detectOllama(ctx, base)
+	if oerr == nil {
+		return info, models, nil
+	}
+	info, models, lerr := detectLMStudio(ctx, base)
+	if lerr == nil {
+		return info, models, nil
+	}
+	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%v); as LM Studio (%v)", base, oerr, lerr)
+}
+
 func detect(ctx context.Context, ollamaURL, lmURL string) (proto.EngineInfo, []proto.Model, error) {
 	info, models, oerr := detectOllama(ctx, ollamaURL)
 	if oerr == nil {

@@ -1,0 +1,1095 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/past5/communitytokens.org/internal/gateway"
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+// syncBuf collects the agent's output; the agent writes from several goroutines.
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waitOut waits until the agent's output contains s.
+func waitOut(t *testing.T, out *syncBuf, s string) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("output %q (have %q)", s, out.String()), func() bool { return strings.Contains(out.String(), s) })
+}
+
+// stubEngine is an OpenAI-compatible engine that answers Ollama's detection calls. It exists only
+// in tests. A chat whose first message is "endless" streams until its caller goes away; one whose
+// first message is "stall" sends nothing until its caller goes away, as a model still reading a
+// long prompt does.
+type stubEngine struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	hits    []string // "METHOD /path" of every request
+	bodies  [][]byte // chat request bodies
+	started chan string
+	aborted chan string // chats whose caller went away before the answer ended
+}
+
+func newStubEngine(t *testing.T) *stubEngine {
+	e := &stubEngine{started: make(chan string, 64), aborted: make(chan string, 64)}
+	m := http.NewServeMux()
+	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"version":"0.40.21"}`)
+	})
+	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"models":[
+{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},
+{"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
+	})
+	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Model string }
+		json.NewDecoder(r.Body).Decode(&req)
+		switch req.Model {
+		case "qwen4:35b-a3b":
+			io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","vision","tools","thinking"]}`)
+		case "qwen2.5:0.5b":
+			io.WriteString(w, `{"model_info":{"qwen2.context_length":32768},"capabilities":["completion","tools"]}`)
+		default:
+			http.Error(w, `{"error":"model not found"}`, 404)
+		}
+	})
+	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"object":"list","data":[
+{"id":"qwen4:35b-a3b","object":"model","created":1782096515,"owned_by":"library"},
+{"id":"qwen2.5:0.5b","object":"model","created":1782086785,"owned_by":"library"},
+{"id":"llama3.2:3b","object":"model","created":1782086000,"owned_by":"library"}]}`)
+	})
+	m.HandleFunc("POST /v1/chat/completions", e.chat)
+	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		e.hits = append(e.hits, r.Method+" "+r.URL.Path)
+		e.mu.Unlock()
+		m.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		e.srv.CloseClientConnections()
+		e.srv.Close()
+	})
+	return e
+}
+
+func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	e.mu.Lock()
+	e.bodies = append(e.bodies, body)
+	e.mu.Unlock()
+	var req struct {
+		Model    string
+		Stream   bool
+		Messages []struct{ Content string }
+	}
+	json.Unmarshal(body, &req)
+	content := ""
+	if len(req.Messages) > 0 {
+		content = req.Messages[0].Content
+	}
+	e.started <- content
+	if content == "stall" {
+		<-r.Context().Done()
+		e.aborted <- content
+		return
+	}
+	if !req.Stream {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hello from the stub"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}`, req.Model)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	f := w.(http.Flusher)
+	for i := 0; content == "endless" || i < 3; i++ {
+		select {
+		case <-r.Context().Done():
+			e.aborted <- content
+			return
+		case <-time.After(20 * time.Millisecond):
+		}
+		fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tok%d \"}}]}\n\n", i)
+		f.Flush()
+	}
+	io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}\n\n")
+	f.Flush()
+	io.WriteString(w, "data: [DONE]\n\n")
+}
+
+// count is how many requests the engine saw for "METHOD /path".
+func (e *stubEngine) count(hit string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	n := 0
+	for _, h := range e.hits {
+		if h == hit {
+			n++
+		}
+	}
+	return n
+}
+
+func (e *stubEngine) hitList() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]string(nil), e.hits...)
+}
+
+// waitStarted waits for a chat with this first message to reach the engine.
+func (e *stubEngine) waitStarted(t *testing.T, content string) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case c := <-e.started:
+			if c == content {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("chat %q never reached the engine", content)
+		}
+	}
+}
+
+// waitStartedAll waits for chats with each of these first messages to reach the engine.
+func (e *stubEngine) waitStartedAll(t *testing.T, contents ...string) {
+	t.Helper()
+	want := map[string]bool{}
+	for _, c := range contents {
+		want[c] = true
+	}
+	timeout := time.After(5 * time.Second)
+	for len(want) > 0 {
+		select {
+		case c := <-e.started:
+			delete(want, c)
+		case <-timeout:
+			t.Fatalf("chats %v never reached the engine", want)
+		}
+	}
+}
+
+// waitAborted waits up to 2 s for the engine to see the callers of these chats go away.
+func (e *stubEngine) waitAborted(t *testing.T, contents ...string) {
+	t.Helper()
+	want := map[string]bool{}
+	for _, c := range contents {
+		want[c] = true
+	}
+	timeout := time.After(2 * time.Second)
+	for len(want) > 0 {
+		select {
+		case c := <-e.aborted:
+			delete(want, c)
+		case <-timeout:
+			t.Fatalf("the engine kept generating %v", want)
+		}
+	}
+}
+
+// fakeGateway speaks the agent side of the relay protocol and lets a test drive it frame by frame.
+type fakeGateway struct {
+	t      *testing.T
+	srv    *httptest.Server
+	conns  chan *gwConn
+	refuse atomic.Int32 // dials still to answer with 503
+	dials  atomic.Int32
+	silent atomic.Bool // never answer the agent's pings
+	auth   chan string
+
+	mu  sync.Mutex
+	all []*websocket.Conn
+}
+
+type gwConn struct {
+	t      *testing.T
+	ws     *websocket.Conn
+	c      *proto.Codec
+	hello  proto.Frame
+	frames chan proto.Frame // everything after hello except pings
+	pings  atomic.Int32
+	done   chan struct{} // closed when the connection ends
+}
+
+func newFakeGateway(t *testing.T) *fakeGateway {
+	g := &fakeGateway{t: t, conns: make(chan *gwConn, 16), auth: make(chan string, 64)}
+	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/connect" {
+			http.NotFound(w, r)
+			return
+		}
+		g.dials.Add(1)
+		select {
+		case g.auth <- r.Header.Get("Authorization"):
+		default:
+		}
+		if g.refuse.Load() > 0 {
+			g.refuse.Add(-1)
+			http.Error(w, "gateway down", http.StatusServiceUnavailable)
+			return
+		}
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		ws.SetReadLimit(4 << 20)
+		g.mu.Lock()
+		g.all = append(g.all, ws)
+		g.mu.Unlock()
+		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), done: make(chan struct{})}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		hello, err := c.c.Recv(ctx)
+		if err != nil || hello.T != "hello" {
+			ws.CloseNow()
+			return
+		}
+		c.hello = hello
+		if err := c.c.Send(ctx, proto.Frame{T: "welcome", Header: map[string]string{"box": "sevslaptop"}}); err != nil {
+			ws.CloseNow()
+			return
+		}
+		g.conns <- c
+		c.read(g)
+	}))
+	t.Cleanup(func() {
+		g.mu.Lock()
+		for _, ws := range g.all {
+			ws.CloseNow()
+		}
+		g.mu.Unlock()
+		g.srv.Close()
+	})
+	return g
+}
+
+func (c *gwConn) read(g *fakeGateway) {
+	defer close(c.done)
+	for {
+		f, err := c.c.Recv(context.Background())
+		if err != nil {
+			return
+		}
+		if f.T == "ping" {
+			c.pings.Add(1)
+			if !g.silent.Load() {
+				c.send(proto.Frame{T: "pong"})
+			}
+			continue
+		}
+		c.frames <- f
+	}
+}
+
+// next waits for the agent's next connection, after its hello.
+func (g *fakeGateway) next(t *testing.T) *gwConn {
+	t.Helper()
+	select {
+	case c := <-g.conns:
+		return c
+	case <-time.After(5 * time.Second):
+		t.Fatal("the agent did not connect")
+	}
+	return nil
+}
+
+func (c *gwConn) send(f proto.Frame) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c.c.Send(ctx, f)
+}
+
+type answer struct {
+	head   proto.Frame
+	bodies [][]byte
+	last   proto.Frame // end or error
+}
+
+func (a answer) body() string { return string(bytes.Join(a.bodies, nil)) }
+
+// do relays one request to the agent and waits for its whole answer.
+func (c *gwConn) do(id uint64, method, path, body string) answer {
+	c.t.Helper()
+	c.send(proto.Frame{T: "req", ID: id, Method: method, Path: path, Body: []byte(body),
+		Header: map[string]string{"Content-Type": "application/json"}})
+	return c.collect(id)
+}
+
+// collect gathers the frames for id until end or error. Frames for other ids are dropped.
+func (c *gwConn) collect(id uint64) answer {
+	c.t.Helper()
+	var a answer
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case f := <-c.frames:
+			if f.ID != id {
+				continue
+			}
+			switch f.T {
+			case "head":
+				a.head = f
+			case "body":
+				a.bodies = append(a.bodies, f.Body)
+			case "end", "error":
+				a.last = f
+				return a
+			}
+		case <-timeout:
+			c.t.Fatalf("no answer for request %d (so far %+v)", id, a)
+		}
+	}
+}
+
+// waitHead waits for the head of request id.
+func (c *gwConn) waitHead(id uint64) proto.Frame {
+	c.t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case f := <-c.frames:
+			if f.ID == id && f.T == "head" {
+				return f
+			}
+		case <-timeout:
+			c.t.Fatalf("no head for request %d", id)
+		}
+	}
+}
+
+var testHardware = proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 26.1", Arch: "arm64"}
+
+// newTestEnv is an agent environment with this machine's hardware and hostname stood in for, its
+// configuration in a temporary folder, and engineURL as the engine enroll finds.
+func newTestEnv(t *testing.T, engineURL string) (Env, *syncBuf) {
+	out := &syncBuf{}
+	return Env{
+		ConfigPath: filepath.Join(t.TempDir(), ".communitytokens", "config.json"),
+		Out:        out,
+		EngineURL:  engineURL,
+		Hardware:   func(context.Context) (proto.Hardware, error) { return testHardware, nil },
+		Hostname:   func() string { return "sevs-mbp" },
+		PollEvery:  10 * time.Millisecond,
+	}, out
+}
+
+func saveTestConfig(t *testing.T, env Env, server, engineURL string, models ...string) {
+	t.Helper()
+	if err := SaveConfig(env.ConfigPath, Config{Server: server, Box: "sevslaptop", Token: "ctt_test",
+		Models: models, EngineBaseURL: engineURL}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startRun runs the agent until the test ends or stop is called; stop returns Run's error.
+func startRun(t *testing.T, env Env) (stop func() error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() { errc <- Run(ctx, env) }()
+	var once sync.Once
+	var err error
+	stop = func() error {
+		once.Do(func() {
+			cancel()
+			select {
+			case err = <-errc:
+			case <-time.After(10 * time.Second):
+				t.Error("Run did not return")
+			}
+		})
+		return err
+	}
+	t.Cleanup(func() { stop() })
+	return stop
+}
+
+func chatJSON(model, content string, stream bool) string {
+	return fmt.Sprintf(`{"model":%q,"stream":%v,"messages":[{"role":"user","content":%q}],"max_tokens":64}`, model, stream, content)
+}
+
+// TestRejectsUnsharedModel: a chat for a model the producer did not share gets 400 from the
+// agent, and the engine never sees it.
+func TestRejectsUnsharedModel(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen2.5:0.5b")
+	startRun(t, env)
+	c := gw.next(t)
+	if ms := c.hello.Card.Models; len(ms) != 1 || ms[0].Name != "qwen2.5:0.5b" || len(ms[0].ThinkOff) != 0 {
+		t.Fatalf("card models %+v", ms)
+	}
+
+	for i, tc := range []struct{ body, msg string }{
+		{chatJSON("qwen4:35b-a3b", "hi", false), "model not shared: qwen4:35b-a3b"},
+		{chatJSON("llama3.2:3b", "hi", true), "model not shared: llama3.2:3b"},
+		{`{"messages":[{"role":"user","content":"hi"}]}`, "model is required"},
+		{`["qwen2.5:0.5b"]`, "request body must be a JSON object"},
+		{`not json`, "request body must be a JSON object"},
+	} {
+		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", tc.body)
+		if a.head.Status != 400 || a.last.T != "end" || !strings.Contains(a.body(), tc.msg) {
+			t.Errorf("%s: head %+v body %q last %+v", tc.body, a.head, a.body(), a.last)
+		}
+		var e struct {
+			Error struct{ Message string }
+		}
+		if err := json.Unmarshal([]byte(a.body()), &e); err != nil || e.Error.Message != tc.msg {
+			t.Errorf("%s: error body %q", tc.body, a.body())
+		}
+	}
+	if n := eng.count("POST /v1/chat/completions"); n != 0 {
+		t.Fatalf("the engine saw %d chats", n)
+	}
+	// The shared model passes.
+	if a := c.do(9, "POST", "/v1/chat/completions", chatJSON("qwen2.5:0.5b", "hi", false)); a.head.Status != 200 {
+		t.Fatalf("shared model: %+v %q", a.head, a.body())
+	}
+}
+
+// TestOnlyAllowedPaths: the agent forwards GET /v1/models and POST /v1/chat/completions and
+// answers 404 to everything else without calling the engine.
+func TestOnlyAllowedPaths(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	c := gw.next(t)
+	if ms := c.hello.Card.Models; len(ms) != 1 || string(ms[0].ThinkOff) != `{"think":false}` {
+		t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", ms)
+	}
+	before := eng.hitList()
+
+	if a := c.do(1, "GET", "/v1/models", ""); a.head.Status != 200 || a.last.T != "end" {
+		t.Fatalf("models: %+v %q", a.head, a.body())
+	}
+	if a := c.do(2, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", false)); a.head.Status != 200 ||
+		!strings.Contains(a.body(), "hello from the stub") {
+		t.Fatalf("chat: %+v %q", a.head, a.body())
+	}
+	id := uint64(3)
+	for _, r := range [][2]string{
+		{"POST", "/api/pull"}, {"DELETE", "/api/delete"}, {"POST", "/v1/embeddings"}, {"POST", "/api/generate"},
+		{"POST", "/api/chat"}, {"GET", "/api/tags"}, {"POST", "/api/show"}, {"GET", "/v1/chat/completions"},
+		{"POST", "/v1/models"}, {"POST", "/v1/completions"}, {"POST", "/v1/chat/completions/../../api/pull"},
+		{"POST", "/v1/../api/pull"}, {"POST", "//v1/chat/completions"}, {"POST", "/V1/CHAT/COMPLETIONS"},
+		{"POST", "/v1/chat/completions?x=1"}, {"POST", ""},
+	} {
+		a := c.do(id, r[0], r[1], `{"model":"qwen4:35b-a3b","name":"qwen4:35b-a3b"}`)
+		if a.head.Status != 404 || a.last.T != "end" || !strings.Contains(a.body(), "not found") {
+			t.Errorf("%s %s: head %+v body %q", r[0], r[1], a.head, a.body())
+		}
+		id++
+	}
+	after := eng.hitList()[len(before):]
+	if want := []string{"GET /v1/models", "POST /v1/chat/completions"}; !reflect.DeepEqual(after, want) {
+		t.Fatalf("the engine saw %q, want %q", after, want)
+	}
+}
+
+// TestModelsListFiltered: the engine's model list goes out with the shared models only.
+func TestModelsListFiltered(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	c := gw.next(t)
+	a := c.do(1, "GET", "/v1/models", "")
+	if a.head.Status != 200 || !strings.HasPrefix(a.head.Header["Content-Type"], "application/json") {
+		t.Fatalf("head %+v", a.head)
+	}
+	var list struct {
+		Object string
+		Data   []struct {
+			ID      string `json:"id"`
+			OwnedBy string `json:"owned_by"`
+			Created int64  `json:"created"`
+		}
+	}
+	if err := json.Unmarshal([]byte(a.body()), &list); err != nil {
+		t.Fatalf("%q: %v", a.body(), err)
+	}
+	if list.Object != "list" || len(list.Data) != 1 || list.Data[0].ID != "qwen4:35b-a3b" ||
+		list.Data[0].OwnedBy != "library" || list.Data[0].Created != 1782096515 {
+		t.Fatalf("list %+v", list)
+	}
+	if strings.Contains(a.body(), "qwen2.5") || strings.Contains(a.body(), "llama") {
+		t.Fatalf("unshared models listed: %s", a.body())
+	}
+}
+
+// TestStreamsAndCancels: a streamed answer arrives as head, several body frames and end; a cancel
+// aborts the engine's request; the connection serves on.
+func TestStreamsAndCancels(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, out := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	c := gw.next(t)
+
+	a := c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
+	if a.head.T != "head" || a.head.Status != 200 || !strings.HasPrefix(a.head.Header["Content-Type"], "text/event-stream") {
+		t.Fatalf("head %+v", a.head)
+	}
+	if len(a.bodies) < 3 || a.last.T != "end" {
+		t.Fatalf("%d body frames, last %+v", len(a.bodies), a.last)
+	}
+	for _, s := range []string{"tok0", "tok1", "tok2", `"usage"`, "data: [DONE]"} {
+		if !strings.Contains(a.body(), s) {
+			t.Fatalf("stream lacks %q: %q", s, a.body())
+		}
+	}
+	waitOut(t, out, "request 1: qwen4:35b-a3b")
+	waitOut(t, out, "request 1 done: 200, 7 prompt + 3 completion tokens")
+
+	c.send(proto.Frame{T: "req", ID: 2, Method: "POST", Path: "/v1/chat/completions",
+		Body: []byte(chatJSON("qwen4:35b-a3b", "endless", true))})
+	c.waitHead(2)
+	eng.waitStarted(t, "endless")
+	c.send(proto.Frame{T: "cancel", ID: 2})
+	eng.waitAborted(t, "endless")
+	waitOut(t, out, "request 2 cancelled")
+	quiet := time.After(300 * time.Millisecond)
+	for done := false; !done; {
+		select {
+		case f := <-c.frames:
+			if f.ID == 2 && (f.T == "end" || f.T == "error") {
+				t.Fatalf("frame after cancel: %+v", f)
+			}
+		case <-quiet:
+			done = true
+		}
+	}
+	if a := c.do(3, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "again", false)); a.head.Status != 200 {
+		t.Fatalf("after a cancel: %+v %q", a.head, a.body())
+	}
+	if strings.Contains(out.String(), "endless") || strings.Contains(out.String(), "hello from the stub") {
+		t.Fatalf("the agent printed prompt or answer text: %s", out)
+	}
+}
+
+// TestAbortsOnDisconnect: when the gateway connection closes, every engine call in flight is
+// aborted, so nothing keeps generating on the producer's computer.
+func TestAbortsOnDisconnect(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	env.Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	c := gw.next(t)
+	// One answer streaming, and one with nothing sent yet: only aborting the engine call stops that one.
+	for id, content := range map[uint64]string{1: "endless", 2: "stall"} {
+		c.send(proto.Frame{T: "req", ID: id, Method: "POST", Path: "/v1/chat/completions",
+			Body: []byte(chatJSON("qwen4:35b-a3b", content, true))})
+	}
+	eng.waitStartedAll(t, "endless", "stall")
+	c.waitHead(1)
+	c.ws.CloseNow()
+	eng.waitAborted(t, "endless", "stall")
+	gw.next(t) // and it reconnects
+}
+
+// TestReconnectBackoff: after the gateway drops the connection the agent waits 1, 2, 4 ... up to
+// 30 s between tries and says hello again; a connection that reached welcome starts again at 1 s.
+func TestReconnectBackoff(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, out := newTestEnv(t, "")
+	sleeps := make(chan time.Duration, 64)
+	env.Sleep = func(ctx context.Context, d time.Duration) error {
+		sleeps <- d
+		return ctx.Err()
+	}
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	c1 := gw.next(t)
+	if a := <-gw.auth; a != "Bearer ctt_test" {
+		t.Fatalf("authorization %q", a)
+	}
+	gw.refuse.Store(6)
+	c1.ws.CloseNow()
+	c2 := gw.next(t)
+	var got []time.Duration
+	for len(got) < 7 {
+		select {
+		case d := <-sleeps:
+			got = append(got, d)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("delays so far %v", got)
+		}
+	}
+	s := time.Second
+	if want := []time.Duration{s, 2 * s, 4 * s, 8 * s, 16 * s, 30 * s, 30 * s}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("delays %v, want %v", got, want)
+	}
+	if n := gw.dials.Load(); n != 8 {
+		t.Fatalf("%d dials, want 8", n)
+	}
+	if c2.hello.T != "hello" || c2.hello.Card == nil || !reflect.DeepEqual(c2.hello.Card, c1.hello.Card) {
+		t.Fatalf("hello again %+v, first %+v", c2.hello.Card, c1.hello.Card)
+	}
+	c2.ws.CloseNow()
+	gw.next(t)
+	if d := <-sleeps; d != time.Second {
+		t.Fatalf("after a welcome the delay is %v, want 1s", d)
+	}
+	waitOut(t, out, "reconnecting in 1s")
+	waitOut(t, out, "reconnecting in 30s")
+	if strings.Contains(out.String(), "ctt_test") {
+		t.Fatal("the box token was printed")
+	}
+}
+
+// TestHeartbeat: the agent pings every PingEvery; a gateway silent for Silence is gone, so the
+// agent closes and reconnects.
+func TestHeartbeat(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	env.PingEvery, env.Silence = 20*time.Millisecond, 300*time.Millisecond
+	env.Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	c1 := gw.next(t)
+	waitFor(t, "pings answered", func() bool { return c1.pings.Load() >= 5 })
+	select {
+	case <-c1.done:
+		t.Fatal("closed while the gateway answers")
+	default:
+	}
+	gw.silent.Store(true)
+	select {
+	case <-c1.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("kept a silent connection")
+	}
+	gw.next(t)
+}
+
+// TestEngineLoopbackOnly: the agent forwards only to an engine on a loopback address; enroll and
+// run refuse any other.
+func TestEngineLoopbackOnly(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"http://127.0.0.1:11434": true, "http://127.0.0.1:1234/": true, "http://[::1]:11434": true,
+		"http://127.0.0.2:11434": true,
+		"http://localhost:11434": false, "http://192.0.2.10:11434": false, "http://10.0.0.5:11434": false,
+		"http://example.com:11434": false, "http://0.0.0.0:11434": false, "http://127.0.0.1.nip.io:11434": false,
+		"ftp://127.0.0.1:11434": false, "http://user@127.0.0.1:11434": false, "http://127.0.0.1:11434/v1": false,
+		"http://127.0.0.1:11434?x=1": false, "127.0.0.1:11434": false, "": false, "http://[::ffff:192.0.2.10]:11434": false,
+	} {
+		if err := checkEngineURL(raw); (err == nil) != ok {
+			t.Errorf("%q: %v", raw, err)
+		}
+	}
+
+	// enroll: refused before the code is redeemed.
+	var calls atomic.Int32
+	gwSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer gwSrv.Close()
+	env, _ := newTestEnv(t, "http://192.0.2.10:11434")
+	err := Enroll(context.Background(), env, "somecode", gwSrv.URL, "")
+	if err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("enroll: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("enroll called the gateway")
+	}
+	if _, err := os.Stat(env.ConfigPath); !os.IsNotExist(err) {
+		t.Fatalf("config written: %v", err)
+	}
+
+	// run: refused before it dials.
+	gw := newFakeGateway(t)
+	for _, engineURL := range []string{"http://192.0.2.10:11434", "http://localhost:11434", "http://example.com:11434"} {
+		env, _ := newTestEnv(t, "")
+		saveTestConfig(t, env, gw.srv.URL, engineURL, "qwen4:35b-a3b")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := Run(ctx, env)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
+			t.Fatalf("run with %s: %v", engineURL, err)
+		}
+	}
+	if n := gw.dials.Load(); n != 0 {
+		t.Fatalf("run dialled the gateway %d times", n)
+	}
+}
+
+// testGateway is the real gateway (Task 4's handlers) on a temporary database, with the redeem
+// bodies and token polls it received recorded.
+type testGateway struct {
+	srv     *httptest.Server
+	st      *store.Store
+	mu      sync.Mutex
+	redeems []map[string]json.RawMessage
+	polls   atomic.Int32
+}
+
+func newTestGateway(t *testing.T) *testGateway {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	h := gateway.NewHub(st, nil)
+	g := gateway.NewGateway(h, gateway.NewProxy(h))
+	tg := &testGateway{st: st}
+	tg.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/enroll/redeem":
+			b, _ := io.ReadAll(r.Body)
+			var m map[string]json.RawMessage
+			json.Unmarshal(b, &m)
+			tg.mu.Lock()
+			tg.redeems = append(tg.redeems, m)
+			tg.mu.Unlock()
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		case "/api/enroll/token":
+			tg.polls.Add(1)
+		}
+		g.ServeHTTP(w, r)
+	}))
+	t.Cleanup(tg.srv.Close)
+	t.Cleanup(h.Close) // runs first
+	return tg
+}
+
+func (g *testGateway) lastRedeem(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.redeems) == 0 {
+		t.Fatal("no redeem")
+	}
+	return g.redeems[len(g.redeems)-1]
+}
+
+func (g *testGateway) call(t *testing.T, method, path string, body any, hdr ...string) (int, []byte) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, g.srv.URL+path, rd)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
+}
+
+func (g *testGateway) invite(t *testing.T) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := gateway.Admin(g.st, []string{"invite", "agent test"}, &b); err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+type started struct {
+	Code          string `json:"code"`
+	BrowserSecret string `json:"browser_secret"`
+	Taken         bool   `json:"taken"`
+}
+
+// start begins an enrollment as the page does.
+func (g *testGateway) start(t *testing.T, box string) started {
+	t.Helper()
+	status, b := g.call(t, "POST", "/api/enroll/start", map[string]string{"invite": g.invite(t), "box": box, "display_name": "Sev's laptop"})
+	var s started
+	if status != 200 || json.Unmarshal(b, &s) != nil {
+		t.Fatalf("start: %d %s", status, b)
+	}
+	return s
+}
+
+func (g *testGateway) state(t *testing.T, s started) string {
+	t.Helper()
+	_, b := g.call(t, "GET", "/api/enroll/status?code="+s.Code, nil, "X-Browser-Secret", s.BrowserSecret)
+	var st struct{ State string }
+	json.Unmarshal(b, &st)
+	return st.State
+}
+
+var confirmLineRE = regexp.MustCompile(`Confirmation code: ([0-9A-HJKMNP-TV-Z]{3}-[0-9A-HJKMNP-TV-Z]{3})\n`)
+
+// confirmFromOutput waits for the agent to print its confirmation code, then types it on the page
+// and presses Confirm. It returns the Confirm response.
+func (g *testGateway) confirmFromOutput(t *testing.T, out *syncBuf, s started) map[string]any {
+	t.Helper()
+	var code string
+	waitFor(t, "the confirmation code", func() bool {
+		m := confirmLineRE.FindStringSubmatch(out.String())
+		if m != nil {
+			code = m[1]
+		}
+		return m != nil
+	})
+	status, b := g.call(t, "POST", "/api/enroll/confirm", map[string]string{"code": s.Code, "confirm_code": code},
+		"X-Browser-Secret", s.BrowserSecret)
+	var c map[string]any
+	if status != 200 || json.Unmarshal(b, &c) != nil {
+		t.Fatalf("confirm: %d %s", status, b)
+	}
+	return c
+}
+
+// enrollAsync runs Enroll in the background and returns its result channel.
+func enrollAsync(env Env, code, server, model string) <-chan error {
+	errc := make(chan error, 1)
+	go func() { errc <- Enroll(context.Background(), env, code, server, model) }()
+	return errc
+}
+
+func wait(t *testing.T, errc <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-errc:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("enroll did not return")
+	}
+	return nil
+}
+
+func loadTestConfig(t *testing.T, env Env) Config {
+	t.Helper()
+	c, err := LoadConfig(env.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestEnrollFlow: against the real gateway, enroll prints the machine, asks which model to share,
+// prints the confirmation code, polls for the token until Confirm, and writes the config with mode
+// 0600. Run then serves the box through the gateway.
+func TestEnrollFlow(t *testing.T) {
+	eng, gw := newStubEngine(t), newTestGateway(t)
+	env, out := newTestEnv(t, eng.srv.URL)
+
+	// A model the engine does not have: refused before the code is spent.
+	s := gw.start(t, "sevslaptop")
+	if err := Enroll(context.Background(), env, s.Code, gw.srv.URL, "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("enroll with an unknown model: %v", err)
+	}
+	if st := gw.state(t, s); st != "waiting" {
+		t.Fatalf("state %q after a refused model", st)
+	}
+
+	env.In = strings.NewReader("9\nqwen4:35b-a3b\n") // a number out of range, then a name
+	errc := enrollAsync(env, s.Code, gw.srv.URL, "")
+	c := gw.confirmFromOutput(t, out, s)
+	if err := wait(t, errc); err != nil {
+		t.Fatalf("enroll: %v\n%s", err, out)
+	}
+	if c["box"] != "sevslaptop" || c["owner_key"] == nil {
+		t.Fatalf("confirm %+v", c)
+	}
+	if gw.polls.Load() < 2 {
+		t.Fatalf("%d token polls: the agent did not wait for Confirm", gw.polls.Load())
+	}
+	for _, line := range []string{
+		"This computer: sevs-mbp\n",
+		"Apple M4 Max, 48 GB memory, 40 GPU cores, macOS 26.1, arm64\n",
+		"Engine: Ollama 0.40.21 at " + eng.srv.URL + "\n",
+		"  1. qwen4:35b-a3b (56.8B, nvfp4, context 1048576)\n",
+		"  2. qwen2.5:0.5b (494.03M, Q4_K_M, context 32768)\n",
+		"Share which model? [1] ",
+		"Type a number from 1 to 2, or press Enter for 1.\n",
+		"Sharing qwen4:35b-a3b.\n",
+		"Type it on the page and press Confirm.\n",
+		"Waiting for Confirm on the page (up to 10 minutes).\n",
+		"Enrolled sevslaptop.\n",
+		"Serve it with: ct-agent run\n",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out)
+		}
+	}
+	if gw.lastRedeem(t)["box_token"] != nil {
+		t.Fatal("a first enrollment sent a box token")
+	}
+
+	fi, err := os.Stat(env.ConfigPath)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("config %v %v", fi.Mode(), err)
+	}
+	cfg := loadTestConfig(t, env)
+	if cfg.Server != gw.srv.URL || cfg.Box != "sevslaptop" || !strings.HasPrefix(cfg.Token, "ctt_") ||
+		!reflect.DeepEqual(cfg.Models, []string{"qwen4:35b-a3b"}) || cfg.EngineBaseURL != eng.srv.URL {
+		t.Fatalf("config %+v", cfg)
+	}
+	raw, _ := os.ReadFile(env.ConfigPath)
+	for _, k := range []string{`"server"`, `"box"`, `"token"`, `"models"`, `"engine_base_url"`} {
+		if !bytes.Contains(raw, []byte(k)) {
+			t.Fatalf("config file lacks %s: %s", k, raw)
+		}
+	}
+	if strings.Contains(out.String(), cfg.Token) {
+		t.Fatal("the box token was printed")
+	}
+
+	// The saved token serves the box through the gateway.
+	stop := startRun(t, env)
+	cardStatus := func() string {
+		_, b := gw.call(t, "GET", "/api/boxes/sevslaptop", nil)
+		var card struct{ Status string }
+		json.Unmarshal(b, &card)
+		return card.Status
+	}
+	waitFor(t, "box online", func() bool { return cardStatus() == "online" })
+	waitOut(t, out, "connected: sevslaptop is online")
+	var st syncBuf
+	senv := env
+	senv.Out = &st
+	if err := Status(context.Background(), senv); err != nil || !strings.Contains(st.String(), "online") ||
+		strings.Contains(st.String(), cfg.Token) {
+		t.Fatalf("status %v:\n%s", err, st.String())
+	}
+	_, kb := gw.call(t, "POST", "/api/keys", map[string]any{"accept": true})
+	var key struct{ Key string }
+	json.Unmarshal(kb, &key)
+	status, b := gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON("qwen4:35b-a3b", "hi", false)),
+		"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
+	if status != 200 || !bytes.Contains(b, []byte("hello from the stub")) {
+		t.Fatalf("chat through the gateway: %d %s", status, b)
+	}
+	eng.mu.Lock()
+	last := eng.bodies[len(eng.bodies)-1]
+	eng.mu.Unlock()
+	if !bytes.Contains(last, []byte(`"think":false`)) {
+		t.Fatalf("the gateway did not turn Qwen4's thinking off: %s", last)
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	waitFor(t, "box offline", func() bool { return cardStatus() == "offline" })
+}
+
+// TestReenrollSendsBoxToken: enrolling a taken name again from the computer that holds its box
+// token sends the token at redeem, and the gateway accepts it. Without the token, the gateway's
+// 409 message is printed as it is.
+func TestReenrollSendsBoxToken(t *testing.T) {
+	eng, gw := newStubEngine(t), newTestGateway(t)
+	env, out := newTestEnv(t, eng.srv.URL)
+	s := gw.start(t, "sevslaptop")
+	errc := enrollAsync(env, s.Code, gw.srv.URL, "qwen4:35b-a3b")
+	gw.confirmFromOutput(t, out, s)
+	if err := wait(t, errc); err != nil {
+		t.Fatal(err)
+	}
+	first := loadTestConfig(t, env)
+	box0, _ := gw.st.GetBox("sevslaptop")
+
+	// The same computer again: its saved token proves the name.
+	out = &syncBuf{}
+	env.Out = out
+	s = gw.start(t, "sevslaptop")
+	if !s.Taken {
+		t.Fatal("the name is not taken")
+	}
+	errc = enrollAsync(env, s.Code, gw.srv.URL, "qwen4:35b-a3b")
+	c := gw.confirmFromOutput(t, out, s)
+	if err := wait(t, errc); err != nil {
+		t.Fatalf("re-enroll: %v\n%s", err, out)
+	}
+	if got := string(gw.lastRedeem(t)["box_token"]); got != `"`+first.Token+`"` {
+		t.Fatalf("redeem box_token %s", got)
+	}
+	if c["owner_key_kept"] != true {
+		t.Fatalf("confirm %+v", c)
+	}
+	second := loadTestConfig(t, env)
+	if second.Token == first.Token || !strings.HasPrefix(second.Token, "ctt_") || second.Box != "sevslaptop" {
+		t.Fatalf("config after re-enrolling %+v", second)
+	}
+	if box1, _ := gw.st.GetBox("sevslaptop"); box1.OwnerKeyID != box0.OwnerKeyID {
+		t.Fatal("the box lost its owner key")
+	}
+
+	// Another computer, with no config: 409, the gateway's message as it is, and nothing saved.
+	other, _ := newTestEnv(t, eng.srv.URL)
+	s = gw.start(t, "sevslaptop")
+	err := wait(t, enrollAsync(other, s.Code, gw.srv.URL, "qwen4:35b-a3b"))
+	const msg = "box name is taken: enroll it again with its owner key, or from the agent that holds its box token; " +
+		"to free the name, the operator runs ct-gateway admin release-name sevslaptop"
+	if err == nil || err.Error() != msg {
+		t.Fatalf("got %v, want %q", err, msg)
+	}
+	if gw.lastRedeem(t)["box_token"] != nil {
+		t.Fatal("a computer with no config sent a box token")
+	}
+	if _, err := os.Stat(other.ConfigPath); !os.IsNotExist(err) {
+		t.Fatalf("config written after a refused redeem: %v", err)
+	}
+
+	// A config for another server: its token stays home.
+	elsewhere, _ := newTestEnv(t, eng.srv.URL)
+	if err := SaveConfig(elsewhere.ConfigPath, Config{Server: "https://other.example", Box: "sevslaptop",
+		Token: second.Token, Models: []string{"qwen4:35b-a3b"}, EngineBaseURL: eng.srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wait(t, enrollAsync(elsewhere, s.Code, gw.srv.URL, "qwen4:35b-a3b")); err == nil || err.Error() != msg {
+		t.Fatalf("got %v", err)
+	}
+	if gw.lastRedeem(t)["box_token"] != nil {
+		t.Fatal("a token saved for another server was sent")
+	}
+}
+
+// TestStatusNotEnrolled: status without a config says how to enroll.
+func TestStatusNotEnrolled(t *testing.T) {
+	env, out := newTestEnv(t, "")
+	err := Status(context.Background(), env)
+	if err == nil || !strings.Contains(out.String(), "Not enrolled") || !strings.Contains(out.String(), env.ConfigPath) {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

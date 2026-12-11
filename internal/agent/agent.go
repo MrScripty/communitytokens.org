@@ -1,0 +1,1198 @@
+// Package agent is ct-agent, the program a producer runs on their own computer.
+//
+// Enroll trades the enrollment code from communitytokens.org for the box's token once the producer
+// confirms in the browser. Run keeps one outbound websocket to the gateway and relays only
+// GET /v1/models and POST /v1/chat/completions, for the shared models only, to the engine on
+// 127.0.0.1. Nothing else on the computer is reachable through it.
+package agent
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/past5/communitytokens.org/internal/engine"
+	"github.com/past5/communitytokens.org/internal/hw"
+	"github.com/past5/communitytokens.org/internal/proto"
+)
+
+// Version is the agent version on the card. Release builds may set it with
+// -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=...".
+var Version = "0.1.0"
+
+// DefaultServer is the gateway an agent enrolls with unless told otherwise.
+const DefaultServer = "https://communitytokens.org"
+
+const (
+	enrollWait     = 10 * time.Minute // an enrollment's life: Confirm comes within it
+	maxBackoff     = 30 * time.Second
+	readLimit      = 4 << 20 // a req frame carries up to 1 MB of body in base64
+	dialTimeout    = 15 * time.Second
+	welcomeTimeout = 10 * time.Second
+	sendTimeout    = 10 * time.Second
+	apiTimeout     = 30 * time.Second
+	maxAPIBody     = 1 << 20
+	maxEngineJSON  = 4 << 20 // a model list, or a non-streamed answer read for its token counts
+	maxSSELine     = 1 << 20
+	chunkSize      = 32 << 10
+)
+
+// ErrNotEnrolled means there is no configuration: this computer has not been enrolled.
+var ErrNotEnrolled = errors.New("not enrolled")
+
+// Config is what enroll saves and run reads, at ~/.communitytokens/config.json with mode 0600.
+// Token is the box token: it lets this computer serve the box, and it is never printed.
+type Config struct {
+	Server        string   `json:"server"`
+	Box           string   `json:"box"`
+	Token         string   `json:"token"`
+	Models        []string `json:"models"`
+	EngineBaseURL string   `json:"engine_base_url"`
+}
+
+// DefaultConfigPath is ~/.communitytokens/config.json.
+func DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".communitytokens", "config.json"), nil
+}
+
+// LoadConfig reads the configuration at path. ErrNotEnrolled (wrapped) when there is none.
+func LoadConfig(path string) (Config, error) {
+	var c Config
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, fmt.Errorf("%w: no configuration at %s; run the command from communitytokens.org to enroll this computer",
+			ErrNotEnrolled, path)
+	}
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, fmt.Errorf("reading %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// SaveConfig writes c to path with mode 0600 through a temporary file renamed into place, so a
+// crash never leaves half a configuration. A missing folder is made with mode 0700.
+func SaveConfig(path string, c Config) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".config-*.json")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // gone already after the rename
+	for _, step := range []func() error{
+		func() error { return f.Chmod(0o600) },
+		func() error { _, err := f.Write(append(b, '\n')); return err },
+		f.Sync,
+	} {
+		if err := step(); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Env is what the agent uses of the computer it runs on. A zero field means the real thing; tests
+// stand in for each.
+type Env struct {
+	ConfigPath string                                        // "" is ~/.communitytokens/config.json
+	Out        io.Writer                                     // status lines; nil is standard output
+	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
+	HTTP       *http.Client                                  // calls to the gateway's API
+	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, then LM Studio, on their usual ports
+	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
+	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
+	Sleep      func(context.Context, time.Duration) error    // the waits between reconnects and token polls
+	PollEvery  time.Duration                                 // token polls during enroll; 0 is 2 s
+	PingEvery  time.Duration                                 // heartbeat; 0 is 15 s
+	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
+	Now        func() time.Time
+}
+
+func (e Env) withDefaults() (Env, error) {
+	if e.ConfigPath == "" {
+		p, err := DefaultConfigPath()
+		if err != nil {
+			return e, err
+		}
+		e.ConfigPath = p
+	}
+	if e.Out == nil {
+		e.Out = os.Stdout
+	}
+	e.Out = &lockedWriter{w: e.Out}
+	if e.HTTP == nil {
+		e.HTTP = &http.Client{Timeout: apiTimeout, CheckRedirect: noRedirect}
+	}
+	if e.Hardware == nil {
+		e.Hardware = hw.Detect
+	}
+	if e.Hostname == nil {
+		e.Hostname = hostname
+	}
+	if e.Sleep == nil {
+		e.Sleep = sleep
+	}
+	if e.PollEvery <= 0 {
+		e.PollEvery = 2 * time.Second
+	}
+	if e.PingEvery <= 0 {
+		e.PingEvery = 15 * time.Second
+	}
+	if e.Silence <= 0 {
+		e.Silence = 45 * time.Second
+	}
+	if e.Now == nil {
+		e.Now = time.Now
+	}
+	return e, nil
+}
+
+func (e Env) printf(format string, args ...any) { fmt.Fprintf(e.Out, format, args...) }
+
+// lockedWriter keeps lines from goroutines whole: fmt.Fprintf makes one Write per call.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// hostname is the computer's name: on macOS its LocalHostName, which the Sharing settings show.
+func hostname() string {
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, "scutil", "--get", "LocalHostName").Output(); err == nil {
+			if h := strings.TrimSpace(string(out)); h != "" {
+				return h
+			}
+		}
+	}
+	h, _ := os.Hostname()
+	return h
+}
+
+func loopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// checkServer accepts the gateway's address: https, or http to this computer for local runs. It
+// returns the address as scheme://host[:port].
+func checkServer(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") {
+		return "", fmt.Errorf("server %q must be an address such as %s", raw, DefaultServer)
+	}
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && loopbackHost(u.Hostname()):
+	default:
+		return "", fmt.Errorf("server %q must use https", raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// checkEngineURL accepts only http://<loopback address>[:port]: an engine on this computer.
+// Host names are refused, localhost included, since a name can resolve anywhere.
+func checkEngineURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err == nil && u.Scheme == "http" && u.User == nil && u.Opaque == "" && u.RawQuery == "" && !u.ForceQuery &&
+		u.Fragment == "" && (u.Path == "" || u.Path == "/") {
+		if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return fmt.Errorf("engine address %q is not on 127.0.0.1: ct-agent forwards only to an engine on this computer, such as %s",
+		raw, engine.OllamaURL)
+}
+
+// engineClient calls the engine. Its dialer connects only to loopback addresses, and it follows no
+// redirect and uses no proxy, so a relayed call reaches nothing but the engine on this computer.
+func engineClient() *http.Client {
+	d := &net.Dialer{Timeout: 5 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("refusing to connect to %s: the engine must be on 127.0.0.1", address)
+		}
+		return nil
+	}}
+	return &http.Client{
+		Transport:     &http.Transport{Proxy: nil, DialContext: d.DialContext, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second},
+		CheckRedirect: noRedirect,
+	}
+}
+
+// call sends one request to the gateway's API and returns its status and body.
+func (e Env) call(ctx context.Context, method, u string, body any, hdr map[string]string) (int, []byte, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("User-Agent", "ct-agent/"+Version)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := e.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBody))
+	return resp.StatusCode, b, err
+}
+
+// apiError is the gateway's error message as the gateway wrote it.
+func apiError(status int, body []byte) error {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
+		return errors.New(e.Error.Message)
+	}
+	return fmt.Errorf("the gateway answered %d", status)
+}
+
+// thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, so the
+// gateway turns thinking off on calls that do not ask for it (Qwen4 answers in about a second
+// without it and in 17 s with it). Otherwise nil.
+func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string) json.RawMessage {
+	if info.Name != "Ollama" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	body, _ := json.Marshal(map[string]string{"model": model})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.BaseURL+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var show struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&show) != nil {
+		return nil
+	}
+	if slices.Contains(show.Capabilities, "thinking") {
+		return json.RawMessage(`{"think":false}`)
+	}
+	return nil
+}
+
+func modelNames(ms []proto.Model) []string {
+	names := make([]string, len(ms))
+	for i, m := range ms {
+		names[i] = m.Name
+	}
+	return names
+}
+
+func hardwareLine(h proto.Hardware) string {
+	var parts []string
+	if h.Chip != "" {
+		parts = append(parts, h.Chip)
+	}
+	if h.MemoryGB > 0 {
+		parts = append(parts, fmt.Sprintf("%d GB memory", h.MemoryGB))
+	}
+	if h.GPU != "" && h.GPU != h.Chip {
+		parts = append(parts, h.GPU)
+	}
+	if h.GPUCores > 0 {
+		parts = append(parts, fmt.Sprintf("%d GPU cores", h.GPUCores))
+	}
+	for _, s := range []string{h.OS, h.Arch} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func engineLine(info proto.EngineInfo) string {
+	s := info.Name
+	if info.Version != "" {
+		s += " " + info.Version
+	}
+	return s + " at " + info.BaseURL
+}
+
+func modelLine(m proto.Model) string {
+	var parts []string
+	for _, s := range []string{m.Parameters, m.Quantization} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	if m.ContextLength > 0 {
+		parts = append(parts, fmt.Sprintf("context %d", m.ContextLength))
+	}
+	if len(parts) == 0 {
+		return m.Name
+	}
+	return m.Name + " (" + strings.Join(parts, ", ") + ")"
+}
+
+// apiAddress is the box's OpenAI-compatible base URL: https://<box>.<domain>/v1. A gateway on
+// this computer has no box names, so there the box is named in a header.
+func apiAddress(server, box string) string {
+	u, err := url.Parse(server)
+	if err != nil {
+		return server
+	}
+	host := u.Hostname()
+	if loopbackHost(host) || net.ParseIP(host) != nil {
+		return server + "/v1 (with the header X-CT-Box: " + box + ")"
+	}
+	h := box + "." + host
+	if p := u.Port(); p != "" {
+		h = net.JoinHostPort(h, p)
+	}
+	return u.Scheme + "://" + h + "/v1"
+}
+
+// formatConfirm shows a six-character confirmation code as XXX-XXX.
+func formatConfirm(c string) string {
+	if len(c) == 6 {
+		return c[:3] + "-" + c[3:]
+	}
+	return c
+}
+
+// chooseModel returns the index of the model to share: want when it is given, otherwise the
+// producer's answer to "Share which model? [1]" (Enter takes 1).
+func chooseModel(env Env, info proto.EngineInfo, models []proto.Model, want string) (int, error) {
+	if want != "" {
+		if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == want }); i >= 0 {
+			return i, nil
+		}
+		return 0, fmt.Errorf("model %s is not in %s, which has: %s", want, info.Name, strings.Join(modelNames(models), ", "))
+	}
+	if env.In == nil {
+		env.printf("Share which model? [1] 1 (no terminal to ask)\n")
+		return 0, nil
+	}
+	r := bufio.NewReader(env.In)
+	for {
+		env.printf("Share which model? [1] ")
+		line, err := r.ReadString('\n')
+		ans := strings.TrimSpace(line)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, err
+		}
+		if ans == "" {
+			return 0, nil
+		}
+		if n, e := strconv.Atoi(ans); e == nil && n >= 1 && n <= len(models) {
+			return n - 1, nil
+		}
+		if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == ans }); i >= 0 {
+			return i, nil
+		}
+		env.printf("Type a number from 1 to %d, or press Enter for 1.\n", len(models))
+		if err != nil {
+			return 0, errors.New("no model chosen")
+		}
+	}
+}
+
+// Enroll enrolls this computer with the gateway at server ("" is communitytokens.org) using code,
+// the enrollment code the page showed. It prints the machine and its models, shares model (or
+// asks which), redeems the code, prints the confirmation code for the producer to type on the
+// page, waits for Confirm, and saves the box token with mode 0600.
+//
+// When the saved configuration holds a box token for this same server, it goes along at redeem as
+// box_token: that proves possession when the code re-enrolls the box this computer serves. The
+// gateway compares it with the enrollment's own box only.
+func Enroll(ctx context.Context, env Env, code, server, model string) error {
+	env, err := env.withDefaults()
+	if err != nil {
+		return err
+	}
+	if server == "" {
+		server = DefaultServer
+	}
+	if server, err = checkServer(server); err != nil {
+		return err
+	}
+	code = strings.TrimSpace(code)
+	if code == "" || len(code) > 128 || strings.ContainsAny(code, " \t\r\n/?#&%") {
+		return errors.New("the enrollment code is missing or malformed: copy the whole command from communitytokens.org")
+	}
+
+	var info proto.EngineInfo
+	var models []proto.Model
+	if env.EngineURL != "" {
+		if err := checkEngineURL(env.EngineURL); err != nil {
+			return err
+		}
+		info, models, err = engine.DetectAt(ctx, strings.TrimSuffix(env.EngineURL, "/"))
+	} else {
+		info, models, err = engine.Detect(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("%v: start Ollama or LM Studio and run the command again", err)
+	}
+	if err := checkEngineURL(info.BaseURL); err != nil {
+		return err
+	}
+	if len(models) == 0 {
+		return fmt.Errorf("%s has no models: pull one first, for example: ollama pull qwen2.5:0.5b", info.Name)
+	}
+	hwInfo, err := env.Hardware(ctx)
+	if err != nil {
+		return fmt.Errorf("reading this computer's hardware: %w", err)
+	}
+	host := env.Hostname()
+	if host == "" {
+		return errors.New("could not read this computer's name")
+	}
+
+	env.printf("This computer: %s\n", host)
+	env.printf("  %s\n", hardwareLine(hwInfo))
+	env.printf("Engine: %s\n", engineLine(info))
+	env.printf("Models:\n")
+	for i, m := range models {
+		env.printf("  %d. %s\n", i+1, modelLine(m))
+	}
+	i, err := chooseModel(env, info, models, model)
+	if err != nil {
+		return err
+	}
+	shared := models[i]
+	shared.ThinkOff = thinkOff(ctx, engineClient(), info, shared.Name)
+	env.printf("Sharing %s.\n", shared.Name)
+
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: []proto.Model{shared}, AgentVersion: Version}
+	body := map[string]any{"code": code, "card": card}
+	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
+		body["box_token"] = old.Token
+	}
+	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
+	if err != nil {
+		return fmt.Errorf("reaching %s: %w", server, err)
+	}
+	if status != http.StatusOK {
+		return apiError(status, resp)
+	}
+	var rd struct {
+		RedeemSecret string `json:"redeem_secret"`
+		ConfirmCode  string `json:"confirm_code"`
+	}
+	if json.Unmarshal(resp, &rd) != nil || rd.RedeemSecret == "" || rd.ConfirmCode == "" {
+		return errors.New("the gateway's answer to the code lacks a secret or a confirmation code")
+	}
+	env.printf("\nConfirmation code: %s\n", formatConfirm(rd.ConfirmCode))
+	env.printf("Type it on the page and press Confirm.\n")
+	env.printf("Waiting for Confirm on the page (up to 10 minutes).\n")
+
+	box, token, err := pollToken(ctx, env, server, code, rd.RedeemSecret)
+	if err != nil {
+		return err
+	}
+	cfg := Config{Server: server, Box: box, Token: token, Models: []string{shared.Name}, EngineBaseURL: info.BaseURL}
+	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+	}
+	env.printf("\nEnrolled %s.\n", box)
+	env.printf("API: %s\n", apiAddress(server, box))
+	env.printf("Card: %s/#%s\n", server, box)
+	env.printf("Saved the box token in %s\n", env.ConfigPath)
+	env.printf("Serve it with: ct-agent run\n")
+	return nil
+}
+
+// pollToken asks for the box token every PollEvery until Confirm (202 until then), for up to the
+// enrollment's 10 minutes.
+func pollToken(ctx context.Context, env Env, server, code, redeem string) (box, token string, err error) {
+	deadline := env.Now().Add(enrollWait)
+	u := server + "/api/enroll/token?code=" + url.QueryEscape(code)
+	warned := false
+	for {
+		status, body, err := env.call(ctx, http.MethodGet, u, nil, map[string]string{"X-Redeem-Secret": redeem})
+		switch {
+		case ctx.Err() != nil:
+			return "", "", errors.New("enrollment stopped before Confirm")
+		case err != nil:
+			if !warned {
+				env.printf("Cannot reach %s (%v); trying again.\n", server, err)
+				warned = true
+			}
+		case status == http.StatusOK:
+			var tk struct {
+				Box   string `json:"box"`
+				Token string `json:"token"`
+			}
+			if json.Unmarshal(body, &tk) != nil || tk.Box == "" || tk.Token == "" {
+				return "", "", errors.New("the gateway's answer lacks the box token")
+			}
+			return tk.Box, tk.Token, nil
+		case status == http.StatusAccepted:
+		default:
+			return "", "", apiError(status, body)
+		}
+		if !env.Now().Before(deadline) {
+			return "", "", errors.New("no Confirm within 10 minutes: start again on communitytokens.org")
+		}
+		if err := env.Sleep(ctx, env.PollEvery); err != nil {
+			return "", "", errors.New("enrollment stopped before Confirm")
+		}
+	}
+}
+
+// Status prints the saved configuration (never the token), whether the engine answers with the
+// shared models, and the box's status on the gateway.
+func Status(ctx context.Context, env Env) error {
+	env, err := env.withDefaults()
+	if err != nil {
+		return err
+	}
+	cfg, err := LoadConfig(env.ConfigPath)
+	if errors.Is(err, ErrNotEnrolled) {
+		env.printf("Not enrolled: no configuration at %s.\n", env.ConfigPath)
+		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
+		return ErrNotEnrolled
+	}
+	if err != nil {
+		return err
+	}
+	env.printf("Box: %s\n", cfg.Box)
+	env.printf("Server: %s\n", cfg.Server)
+	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
+	env.printf("Shared models: %s\n", strings.Join(cfg.Models, ", "))
+	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
+		env.printf("Engine: %v\n", err)
+	} else if info, models, err := engine.DetectAt(ctx, strings.TrimSuffix(cfg.EngineBaseURL, "/")); err != nil {
+		env.printf("Engine: not answering at %s\n", cfg.EngineBaseURL)
+	} else {
+		var missing []string
+		for _, n := range cfg.Models {
+			if !slices.Contains(modelNames(models), n) {
+				missing = append(missing, n)
+			}
+		}
+		line := engineLine(info)
+		if len(missing) > 0 {
+			line += "; missing " + strings.Join(missing, ", ")
+		}
+		env.printf("Engine: %s\n", line)
+	}
+	status, body, err := env.call(ctx, http.MethodGet, cfg.Server+"/api/boxes/"+url.PathEscape(cfg.Box), nil, nil)
+	switch {
+	case err != nil:
+		env.printf("Box status: cannot reach %s (%v)\n", cfg.Server, err)
+	case status == http.StatusOK:
+		var card struct {
+			Status string `json:"status"`
+		}
+		json.Unmarshal(body, &card)
+		env.printf("Box status: %s\n", card.Status)
+	default:
+		env.printf("Box status: %v\n", apiError(status, body))
+	}
+	env.printf("Configuration: %s\n", env.ConfigPath)
+	return nil
+}
+
+// fatalError ends Run: trying again cannot help.
+type fatalError struct{ msg string }
+
+func (e *fatalError) Error() string { return e.msg }
+
+// Run serves the box until ctx ends. It checks the engine, connects to the gateway, says hello
+// with the card, and relays requests. When the connection drops it reconnects after 1, 2, 4 ...
+// up to 30 s; a connection that reached welcome starts the delays again at 1 s. It returns nil
+// when ctx ends, and an error when the configuration or engine is unusable or the gateway refuses
+// the box token.
+func Run(ctx context.Context, env Env) error {
+	env, err := env.withDefaults()
+	if err != nil {
+		return err
+	}
+	cfg, err := LoadConfig(env.ConfigPath)
+	if err != nil {
+		return err
+	}
+	server, err := checkServer(cfg.Server)
+	if err != nil {
+		return fmt.Errorf("%s: %w", env.ConfigPath, err)
+	}
+	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
+		return err
+	}
+	if cfg.Box == "" || cfg.Token == "" || len(cfg.Models) == 0 {
+		return fmt.Errorf("%s lacks a box, token or model: enroll again from communitytokens.org", env.ConfigPath)
+	}
+	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
+	info, models, err := engine.DetectAt(ctx, base)
+	if err != nil {
+		return fmt.Errorf("%v: start the engine and run ct-agent run again", err)
+	}
+	info.BaseURL = base
+	client := engineClient()
+	var shared []proto.Model
+	for _, name := range cfg.Models {
+		i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == name })
+		if i < 0 {
+			env.printf("%s is not in %s at %s; it is not shared until it is back.\n", name, info.Name, base)
+			continue
+		}
+		m := models[i]
+		m.ThinkOff = thinkOff(ctx, client, info, m.Name)
+		shared = append(shared, m)
+	}
+	if len(shared) == 0 {
+		return fmt.Errorf("%s at %s has none of the shared models (%s)", info.Name, base, strings.Join(cfg.Models, ", "))
+	}
+	hwInfo, err := env.Hardware(ctx)
+	if err != nil {
+		return fmt.Errorf("reading this computer's hardware: %w", err)
+	}
+	r := &runner{env: env, cfg: cfg, server: server,
+		card: proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}}
+	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, say: r.say}
+	for _, m := range shared {
+		r.relay.shared[m.Name] = true
+	}
+	r.say("engine: %s", engineLine(info))
+	r.say("%s: connecting to %s", cfg.Box, server)
+	return r.loop(ctx)
+}
+
+type runner struct {
+	env    Env
+	cfg    Config
+	server string
+	card   proto.Card
+	relay  *relay
+}
+
+// say prints one timestamped status line.
+func (r *runner) say(format string, args ...any) {
+	r.env.printf("%s %s\n", r.env.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+}
+
+func (r *runner) loop(ctx context.Context) error {
+	var delay time.Duration
+	for {
+		welcomed, err := r.session(ctx)
+		if ctx.Err() != nil {
+			r.say("stopped: %s is offline", r.cfg.Box)
+			return nil
+		}
+		var fatal *fatalError
+		if errors.As(err, &fatal) {
+			return err
+		}
+		what := "could not connect"
+		if welcomed {
+			what, delay = "disconnected", 0
+		}
+		if delay == 0 {
+			delay = time.Second
+		} else {
+			delay = min(2*delay, maxBackoff)
+		}
+		r.say("%s (%s); reconnecting in %s", what, reason(err), delay)
+		if err := r.env.Sleep(ctx, delay); err != nil || ctx.Err() != nil {
+			r.say("stopped: %s is offline", r.cfg.Box)
+			return nil
+		}
+	}
+}
+
+// reason says in a few words why a connection ended.
+func reason(err error) string {
+	var ce websocket.CloseError
+	switch {
+	case err == nil, errors.Is(err, io.EOF), errors.Is(err, net.ErrClosed):
+		return "connection closed"
+	case errors.As(err, &ce) && ce.Reason != "":
+		return "the gateway closed the connection: " + ce.Reason
+	case errors.As(err, &ce):
+		return "the gateway closed the connection"
+	}
+	return err.Error()
+}
+
+// session dials the gateway, says hello, waits for welcome and serves until the connection ends.
+// It reports whether the gateway welcomed the agent.
+func (r *runner) session(ctx context.Context) (bool, error) {
+	wsURL := "wss://" + strings.TrimPrefix(r.server, "https://") + "/agent/connect"
+	if strings.HasPrefix(r.server, "http://") {
+		wsURL = "ws://" + strings.TrimPrefix(r.server, "http://") + "/agent/connect"
+	}
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{
+		"Authorization": {"Bearer " + r.cfg.Token}, "User-Agent": {"ct-agent/" + Version}}})
+	cancel()
+	if err != nil {
+		if resp != nil {
+			switch resp.StatusCode {
+			case http.StatusUnauthorized:
+				return false, &fatalError{"the gateway no longer accepts this computer's box token for " + r.cfg.Box +
+					": the box was enrolled again or its name released; enroll again from communitytokens.org"}
+			case http.StatusForbidden:
+				return false, &fatalError{"the operator has disabled " + r.cfg.Box}
+			}
+			return false, fmt.Errorf("the gateway answered %d", resp.StatusCode)
+		}
+		return false, err
+	}
+	defer ws.CloseNow()
+	ws.SetReadLimit(readLimit)
+	codec := proto.NewCodec(ws)
+	hctx, hcancel := context.WithTimeout(ctx, welcomeTimeout)
+	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &r.card})
+	var w proto.Frame
+	if err == nil {
+		w, err = codec.Recv(hctx)
+	}
+	hcancel()
+	if err != nil {
+		return false, err
+	}
+	if w.T != "welcome" {
+		return false, fmt.Errorf("the gateway answered hello with %q", w.T)
+	}
+	r.say("connected: %s is online at %s, sharing %s", r.cfg.Box, apiAddress(r.server, r.cfg.Box),
+		strings.Join(modelNames(r.card.Models), ", "))
+	return true, r.serve(ctx, ws, codec)
+}
+
+// serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
+// each req in its own goroutine and aborts one on cancel. It pings every PingEvery and closes the
+// connection after Silence with no frame. When it returns, every engine call it started has been
+// aborted and has returned, so nothing keeps generating on this computer.
+func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
+	send := func(f proto.Frame) error {
+		c, cancel := context.WithTimeout(context.Background(), sendTimeout)
+		defer cancel()
+		return codec.Send(c, f)
+	}
+	reqCtx, cancelReqs := context.WithCancel(ctx) // the producer's Ctrl-C aborts engine calls too
+	defer cancelReqs()
+	var (
+		mu       sync.Mutex
+		inflight = map[uint64]context.CancelFunc{}
+		reqs, bg sync.WaitGroup
+		lastSeen atomic.Int64
+		pongBusy atomic.Bool
+		stop     = make(chan struct{})
+	)
+	lastSeen.Store(r.env.Now().UnixNano())
+	bg.Add(2)
+	go func() { // heartbeat
+		defer bg.Done()
+		t := time.NewTicker(r.env.PingEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+			}
+			if quiet := r.env.Now().Sub(time.Unix(0, lastSeen.Load())); quiet >= r.env.Silence {
+				r.say("no word from the gateway for %s", quiet.Round(time.Second))
+				ws.CloseNow()
+				return
+			}
+			if send(proto.Frame{T: "ping"}) != nil {
+				ws.CloseNow()
+				return
+			}
+		}
+	}()
+	go func() { // the producer stops the agent: close cleanly, so the box shows offline at once
+		defer bg.Done()
+		select {
+		case <-ctx.Done():
+			ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
+		case <-stop:
+		}
+	}()
+
+	var err error
+	for {
+		var f proto.Frame
+		if f, err = codec.Recv(context.Background()); err != nil {
+			break
+		}
+		lastSeen.Store(r.env.Now().UnixNano())
+		switch f.T {
+		case "ping":
+			if pongBusy.CompareAndSwap(false, true) {
+				bg.Add(1)
+				go func() {
+					defer bg.Done()
+					send(proto.Frame{T: "pong"})
+					pongBusy.Store(false)
+				}()
+			}
+		case "req":
+			rc, cancel := context.WithCancel(reqCtx)
+			mu.Lock()
+			if old := inflight[f.ID]; old != nil {
+				old() // an id reused while its request runs: the older one stops
+			}
+			inflight[f.ID] = cancel
+			mu.Unlock()
+			reqs.Add(1)
+			go func() {
+				defer reqs.Done()
+				r.relay.serve(rc, send, f)
+				cancel()
+				mu.Lock()
+				delete(inflight, f.ID)
+				mu.Unlock()
+			}()
+		case "cancel":
+			mu.Lock()
+			cancel := inflight[f.ID]
+			mu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+		}
+	}
+	cancelReqs()
+	reqs.Wait()
+	close(stop)
+	bg.Wait()
+	return err
+}
+
+// relay answers the gateway's requests from the engine at base, for the shared models only.
+type relay struct {
+	base   string
+	client *http.Client
+	shared map[string]bool
+	say    func(format string, args ...any)
+	seq    atomic.Int64
+}
+
+func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	switch {
+	case req.Method == http.MethodGet && req.Path == "/v1/models":
+		rl.models(ctx, send, req.ID)
+	case req.Method == http.MethodPost && req.Path == "/v1/chat/completions":
+		rl.chat(ctx, send, req)
+	default:
+		rl.say("refused %q %q: only the model list and chat completions are shared", req.Method, req.Path)
+		reply(send, req.ID, http.StatusNotFound, "not found")
+	}
+}
+
+// reply answers a request with a JSON error in the gateway's own shape.
+func reply(send func(proto.Frame) error, id uint64, status int, msg string) {
+	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": msg}})
+	for _, f := range []proto.Frame{
+		{T: "head", ID: id, Status: status, Header: map[string]string{"Content-Type": "application/json"}},
+		{T: "body", ID: id, Body: b},
+		{T: "end", ID: id},
+	} {
+		if send(f) != nil {
+			return
+		}
+	}
+}
+
+// models answers GET /v1/models with the engine's list, cut to the shared models.
+func (rl *relay) models(ctx context.Context, send func(proto.Frame) error, id uint64) {
+	n := rl.seq.Add(1)
+	rl.say("request %d: model list", n)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rl.base+"/v1/models", nil)
+	if err != nil {
+		reply(send, id, http.StatusInternalServerError, "internal error")
+		return
+	}
+	resp, err := rl.client.Do(req)
+	if err != nil {
+		rl.fail(ctx, send, id, n, "engine unavailable", err)
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineJSON))
+	if err != nil {
+		rl.fail(ctx, send, id, n, "engine unavailable", err)
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		rl.say("request %d failed: the engine answered %d", n, resp.StatusCode)
+		reply(send, id, http.StatusBadGateway, fmt.Sprintf("engine answered %d", resp.StatusCode))
+		return
+	}
+	list, err := filterModels(body, rl.shared)
+	if err != nil {
+		rl.say("request %d failed: %v", n, err)
+		reply(send, id, http.StatusBadGateway, "engine sent a model list ct-agent cannot read")
+		return
+	}
+	for _, f := range []proto.Frame{
+		{T: "head", ID: id, Status: http.StatusOK, Header: map[string]string{"Content-Type": "application/json"}},
+		{T: "body", ID: id, Body: list},
+		{T: "end", ID: id},
+	} {
+		if send(f) != nil {
+			return
+		}
+	}
+	rl.say("request %d done: 200", n)
+}
+
+// filterModels keeps the entries of an OpenAI model list whose id is shared; other fields stay.
+func filterModels(body []byte, shared map[string]bool) ([]byte, error) {
+	var list map[string]json.RawMessage
+	if err := json.Unmarshal(body, &list); err != nil || list == nil {
+		return nil, errors.New("the engine's model list is not a JSON object")
+	}
+	var data []json.RawMessage
+	if err := json.Unmarshal(list["data"], &data); err != nil {
+		return nil, errors.New("the engine's model list has no data")
+	}
+	kept := []json.RawMessage{}
+	for _, d := range data {
+		var m struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(d, &m) == nil && shared[m.ID] {
+			kept = append(kept, d)
+		}
+	}
+	list["data"], _ = json.Marshal(kept)
+	return json.Marshal(list)
+}
+
+// fail ends a request whose engine call failed, quietly when the request was cancelled.
+func (rl *relay) fail(ctx context.Context, send func(proto.Frame) error, id uint64, n int64, msg string, err error) {
+	if ctx.Err() != nil {
+		rl.say("request %d cancelled", n)
+		return
+	}
+	rl.say("request %d failed: %s (%v)", n, msg, err)
+	send(proto.Frame{T: "error", ID: id, Err: msg})
+}
+
+// chat relays POST /v1/chat/completions to the engine for a shared model and streams the answer
+// back as it comes. It prints the model and, when done, the engine's token counts; never text.
+func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(req.Body, &body); err != nil || body == nil {
+		reply(send, req.ID, http.StatusBadRequest, "request body must be a JSON object")
+		return
+	}
+	var model string
+	if raw, ok := body["model"]; ok {
+		json.Unmarshal(raw, &model)
+	}
+	if model == "" {
+		reply(send, req.ID, http.StatusBadRequest, "model is required")
+		return
+	}
+	if !rl.shared[model] {
+		rl.say("refused a call for %q: not shared", model)
+		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
+		return
+	}
+	n := rl.seq.Add(1)
+	start := time.Now()
+	rl.say("request %d: %s", n, model)
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+"/v1/chat/completions", bytes.NewReader(req.Body))
+	if err != nil {
+		reply(send, req.ID, http.StatusInternalServerError, "internal error")
+		return
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	resp, err := rl.client.Do(hreq)
+	if err != nil {
+		rl.fail(ctx, send, req.ID, n, "engine unavailable", err)
+		return
+	}
+	defer resp.Body.Close() // before EOF this closes the engine connection, which ends the generation
+	head := proto.Frame{T: "head", ID: req.ID, Status: resp.StatusCode}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		head.Header = map[string]string{"Content-Type": ct}
+	}
+	if send(head) != nil {
+		rl.say("request %d cancelled", n)
+		return
+	}
+	m := newMeter(resp.Header.Get("Content-Type"))
+	buf := make([]byte, chunkSize)
+	for {
+		k, rerr := resp.Body.Read(buf)
+		if k > 0 {
+			m.feed(buf[:k])
+			if send(proto.Frame{T: "body", ID: req.ID, Body: buf[:k]}) != nil {
+				rl.say("request %d cancelled", n)
+				return
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			rl.fail(ctx, send, req.ID, n, "engine stopped mid-answer", rerr)
+			return
+		}
+	}
+	if send(proto.Frame{T: "end", ID: req.ID}) != nil {
+		return
+	}
+	m.finish()
+	rl.say("request %d done: %d%s, %.1f s", n, resp.StatusCode, m.tokens(), time.Since(start).Seconds())
+}
+
+// meter reads the engine's token counts beside the relay: the last "usage" object in an SSE
+// stream, or the top-level usage of a JSON answer. It keeps at most one line or one JSON answer.
+type meter struct {
+	sse        bool
+	buf        []byte
+	overflow   bool
+	have       bool
+	prompt     int
+	completion int
+}
+
+func newMeter(contentType string) *meter {
+	mt, _, _ := mime.ParseMediaType(contentType)
+	return &meter{sse: mt == "text/event-stream"}
+}
+
+func (m *meter) feed(b []byte) {
+	if !m.sse {
+		if !m.overflow && len(m.buf)+len(b) <= maxEngineJSON {
+			m.buf = append(m.buf, b...)
+		} else {
+			m.buf, m.overflow = nil, true
+		}
+		return
+	}
+	m.buf = append(m.buf, b...)
+	for {
+		i := bytes.IndexByte(m.buf, '\n')
+		if i < 0 {
+			break
+		}
+		m.line(m.buf[:i])
+		m.buf = m.buf[i+1:]
+	}
+	if len(m.buf) > maxSSELine {
+		m.buf = nil
+	}
+	m.buf = append([]byte(nil), m.buf...) // let the consumed part go
+}
+
+func (m *meter) line(l []byte) {
+	data, ok := bytes.CutPrefix(bytes.TrimRight(l, "\r"), []byte("data:"))
+	if ok && bytes.Contains(data, []byte(`"usage"`)) {
+		m.usage(bytes.TrimSpace(data))
+	}
+}
+
+func (m *meter) usage(b []byte) {
+	var v struct {
+		Usage *struct {
+			Prompt     int `json:"prompt_tokens"`
+			Completion int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(b, &v) == nil && v.Usage != nil {
+		m.have, m.prompt, m.completion = true, v.Usage.Prompt, v.Usage.Completion
+	}
+}
+
+func (m *meter) finish() {
+	if m.sse {
+		m.line(m.buf)
+	} else if !m.overflow {
+		m.usage(m.buf)
+	}
+	m.buf = nil
+}
+
+func (m *meter) tokens() string {
+	if !m.have {
+		return ""
+	}
+	return fmt.Sprintf(", %d prompt + %d completion tokens", m.prompt, m.completion)
+}

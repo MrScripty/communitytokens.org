@@ -1,0 +1,142 @@
+// Command ct-agent shares a model on this computer through communitytokens.org.
+//
+//	ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]
+//	ct-agent run [--config PATH]
+//	ct-agent status [--config PATH]
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"slices"
+	"syscall"
+
+	"github.com/past5/communitytokens.org/internal/agent"
+)
+
+const usage = `ct-agent shares a model on this computer through communitytokens.org.
+
+Usage:
+  ct-agent enroll CODE [--server URL] [--model NAME]   enroll this computer with the code from the page
+  ct-agent run                                         serve the box until Ctrl-C
+  ct-agent status                                      show the box, the engine and whether the box is online
+  ct-agent version
+
+Each command takes --config PATH (default ~/.communitytokens/config.json).
+`
+
+var synopsis = map[string]string{
+	"enroll": "ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]",
+	"run":    "ct-agent run [--config PATH]",
+	"status": "ct-agent status [--config PATH]",
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		stop() // a second Ctrl-C ends the program at once
+	}()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	cmd, args := args[0], args[1:]
+	switch cmd {
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(stdout, usage)
+		return 0
+	case "version", "--version":
+		fmt.Fprintln(stdout, "ct-agent", agent.Version)
+		return 0
+	case "enroll", "run", "status":
+	default:
+		fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
+		return 2
+	}
+
+	fs := flag.NewFlagSet("ct-agent "+cmd, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) {
+		fs.SetOutput(stdout)
+	}
+	configPath := fs.String("config", "", "configuration `file` (default ~/.communitytokens/config.json)")
+	server, model := new(string), new(string)
+	if cmd == "enroll" {
+		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
+		fs.StringVar(model, "model", "", "the `model` to share; without it ct-agent lists the engine's models and asks")
+	}
+	fs.Usage = func() {
+		fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
+		fs.PrintDefaults()
+	}
+	pos, err := parseArgs(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		return 2
+	}
+	want := map[string]int{"enroll": 1, "run": 0, "status": 0}[cmd]
+	if len(pos) != want {
+		fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
+		return 2
+	}
+
+	env := agent.Env{ConfigPath: *configPath, Out: stdout}
+	switch cmd {
+	case "enroll":
+		env.In = promptInput()
+		err = agent.Enroll(ctx, env, pos[0], *server, *model)
+	case "run":
+		err = agent.Run(ctx, env)
+	case "status":
+		err = agent.Status(ctx, env)
+		if errors.Is(err, agent.ErrNotEnrolled) {
+			return 1 // Status said why
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "ct-agent:", err)
+		return 1
+	}
+	return 0
+}
+
+// parseArgs parses flags wherever they appear, so "enroll CODE --model NAME" works as well as
+// "enroll --model NAME CODE". It returns the other arguments in order.
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, nil
+		}
+		pos, args = append(pos, args[0]), args[1:]
+	}
+}
+
+// promptInput is where enroll reads the answer to "Share which model?": standard input when it is
+// a terminal, otherwise the terminal itself, since "curl ... | sh" leaves the rest of the script on
+// standard input. With no terminal at all, enroll shares model 1.
+func promptInput() io.Reader {
+	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+		return os.Stdin
+	}
+	if tty, err := os.Open("/dev/tty"); err == nil {
+		return tty
+	}
+	return nil
+}
