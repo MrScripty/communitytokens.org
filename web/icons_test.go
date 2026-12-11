@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"io/fs"
 	"os"
@@ -39,7 +41,15 @@ var (
 	iconGroups = map[string]bool{"mascots": true, "compute": true, "servers": true, "network": true, "contribution": true,
 		"status": true, "people": true, "data": true, "tools": true, "marks": true}
 	iconID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	// iconGrounds are the style.css colours a master is set on: the page grounds and the dark
+	// badge themes. A master shows on each as drawn, with no recolouring by the composer.
+	iconGrounds = []string{"white", "grey", "cobalt", "navy", "night", "black"}
 )
+
+// A master shows on a ground when at least iconShows of its opaque pixels reach 3:1 against it,
+// the WCAG 2.2 minimum for graphical objects (1.4.11). An outline counts on light grounds and
+// the fill on dark ones, so a master drawn in one dark colour vanishes on the dark themes.
+const iconShows = 0.1
 
 // loadIcons reads the manifest from the compiled-in files; ok is false when it is absent.
 func loadIcons(t *testing.T) (icons []icon, ok bool) {
@@ -75,16 +85,26 @@ func iconFiles(t *testing.T) []string {
 	return names
 }
 
-// sitePalette is the set of colours style.css names in :root.
-func sitePalette(t *testing.T) map[[3]uint8]bool {
+// rootColours maps each colour style.css names in :root to its hex, "#" and six digits.
+func rootColours(t *testing.T) map[string]string {
 	t.Helper()
 	root := regexp.MustCompile(`(?s):root\s*\{(.*?)\}`).FindStringSubmatch(read(t, "style.css"))
 	if root == nil {
 		t.Fatal("style.css has no :root block")
 	}
+	colours := map[string]string{}
+	for _, m := range regexp.MustCompile(`--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})\s*;`).FindAllStringSubmatch(root[1], -1) {
+		colours[m[1]] = strings.ToLower(m[2])
+	}
+	return colours
+}
+
+// sitePalette is the set of colours style.css names in :root.
+func sitePalette(t *testing.T, colours map[string]string) map[[3]uint8]bool {
+	t.Helper()
 	palette := map[[3]uint8]bool{}
-	for _, m := range regexp.MustCompile(`--[a-z0-9-]+:\s*#([0-9a-fA-F]{6})\s*;`).FindAllStringSubmatch(root[1], -1) {
-		b, err := hex.DecodeString(m[1])
+	for _, c := range colours {
+		b, err := hex.DecodeString(strings.TrimPrefix(c, "#"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,6 +114,31 @@ func sitePalette(t *testing.T) map[[3]uint8]bool {
 		t.Fatalf("style.css :root names %d colours", len(palette))
 	}
 	return palette
+}
+
+// groundFaults names each of iconGrounds a master all but vanishes on: fewer than iconShows of
+// its opaque pixels reach 3:1 against it. colours maps the grounds' names to their hex.
+func groundFaults(m *image.NRGBA, colours map[string]string) []string {
+	var faults []string
+	for _, g := range iconGrounds {
+		opaque, shows := 0, 0
+		for y := m.Rect.Min.Y; y < m.Rect.Max.Y; y++ {
+			for x := m.Rect.Min.X; x < m.Rect.Max.X; x++ {
+				c := m.NRGBAAt(x, y)
+				if c.A != 255 {
+					continue
+				}
+				opaque++
+				if contrast("#"+hex.EncodeToString([]byte{c.R, c.G, c.B}), colours[g]) >= 3 {
+					shows++
+				}
+			}
+		}
+		if float64(shows) < iconShows*float64(opaque) {
+			faults = append(faults, fmt.Sprintf("--%s (%d of %d opaque pixels at 3:1)", g, shows, opaque))
+		}
+	}
+	return faults
 }
 
 // iconPrompts maps each icon tools/art/gen_icons.py drew to the SHA-256 of the prompt it sent:
@@ -148,7 +193,13 @@ func TestIconManifest(t *testing.T) {
 	if !ok {
 		t.Fatalf("%s is not compiled in", iconManifest)
 	}
-	palette, prompts := sitePalette(t), iconPrompts(t)
+	colours := rootColours(t)
+	for _, g := range iconGrounds {
+		if colours[g] == "" {
+			t.Fatalf("style.css :root names no --%s, a ground the icons are set on", g)
+		}
+	}
+	palette, prompts := sitePalette(t, colours), iconPrompts(t)
 	seen := map[string]bool{}
 	for _, ic := range icons {
 		if !iconID.MatchString(ic.ID) || seen[ic.ID] {
@@ -167,7 +218,7 @@ func TestIconManifest(t *testing.T) {
 		if want := "/img/icons/" + ic.ID + "-24.png"; ic.Master != want {
 			t.Errorf("%s: master %q, want %q", ic.ID, ic.Master, want)
 		} else {
-			checkMaster(t, ic.ID, strings.TrimPrefix(ic.Master, "/"), palette)
+			checkMaster(t, ic.ID, strings.TrimPrefix(ic.Master, "/"), palette, colours)
 		}
 		drawn := strings.HasPrefix(ic.Source, "/img/icons/")
 		switch {
@@ -214,8 +265,8 @@ func TestIconManifest(t *testing.T) {
 }
 
 // checkMaster: name is an 8-bit RGBA PNG of 24×24 whose pixels are clear or opaque, every opaque
-// one in the palette, with at least one opaque.
-func checkMaster(t *testing.T, id, name string, palette map[[3]uint8]bool) {
+// one in the palette, with at least one opaque, and it shows on every one of iconGrounds.
+func checkMaster(t *testing.T, id, name string, palette map[[3]uint8]bool, colours map[string]string) {
 	t.Helper()
 	body, err := fs.ReadFile(files, name)
 	if err != nil {
@@ -263,6 +314,9 @@ func checkMaster(t *testing.T, id, name string, palette map[[3]uint8]bool) {
 	if strays > 0 {
 		t.Errorf("%s: master %s has %d pixels in colours style.css does not name", id, name, strays)
 	}
+	for _, fault := range groundFaults(m, colours) {
+		t.Errorf("%s: master %s all but vanishes on %s; want %.0f%% or more", id, name, fault, 100*iconShows)
+	}
 }
 
 // checkSource: name is a square PNG of 128 to 512 pixels, and a WebP sits beside it.
@@ -281,6 +335,43 @@ func checkSource(t *testing.T, id, name string) {
 	w, err := fs.ReadFile(files, webp)
 	if err != nil || len(w) < 12 || string(w[:4]) != "RIFF" || string(w[8:12]) != "WEBP" {
 		t.Errorf("%s: %s is missing or not a WebP", id, webp)
+	}
+}
+
+// TestGroundFaults: a master in black alone vanishes on the dark grounds, one in white alone on
+// the light ones, and white inside a black outline shows on every ground.
+func TestGroundFaults(t *testing.T) {
+	colours := rootColours(t)
+	black, white := color.NRGBA{A: 255}, color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	// square is a 24×24 master: clear, with a 10×10 fill inside a one-pixel outline.
+	square := func(fill, outline color.NRGBA) *image.NRGBA {
+		m := image.NewNRGBA(image.Rect(0, 0, 24, 24))
+		for y := 7; y < 17; y++ {
+			for x := 7; x < 17; x++ {
+				c := fill
+				if x == 7 || x == 16 || y == 7 || y == 16 {
+					c = outline
+				}
+				m.SetNRGBA(x, y, c)
+			}
+		}
+		return m
+	}
+	for name, c := range map[string]struct {
+		m    *image.NRGBA
+		want []string
+	}{
+		"black":            {square(black, black), []string{"--cobalt", "--navy", "--night", "--black"}},
+		"white":            {square(white, white), []string{"--white", "--grey"}},
+		"white in outline": {square(white, black), nil},
+	} {
+		var got []string
+		for _, f := range groundFaults(c.m, colours) {
+			got = append(got, strings.Fields(f)[0])
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: vanishes on %q, want %q", name, got, c.want)
+		}
 	}
 }
 

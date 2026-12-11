@@ -46,7 +46,10 @@ each cell takes the colour covering most of it, with black weighted up so outlin
 drawn art has its own pixel grid of about 90 to 100 cells across, so each master pixel stands for
 three or four of the art's.
 
-A reviewer looks at every master at 1×, 4× and 8× on white, grey and cobalt, beside the source.
+A reviewer looks at every master at 1×, 4× and 8× on white, grey, cobalt and night, beside the
+source. Each master shows on light and dark grounds as drawn: its own fill inside a black outline.
+`TestIconManifest` in `web/icons_test.go` requires a tenth of its opaque pixels at 3:1 or more
+against each of white, grey, cobalt, navy, night and black.
 A master that does not read is redrawn by hand on the source's lines, as 24 rows of 24 letters
 under `redraw` in `prompts.json`. The letters name the palette: `K` black, `W` white, `G` grey,
 `L` light, `D` dim, `S` shade, `R` dark, `M` muted, `C` cobalt, `N` navy, `T` night, `E` green,
@@ -81,7 +84,9 @@ Every sampled master was looked at and all seven were redrawn:
 | server-stack | Reads; one unit of three keeps its green lights | Three matching units, each with three green lights and two navy vent lines |
 | globe | The white lines vanish and leave a plain blue ball | Cobalt disc, black outline, white equator, two parallels and three meridians, navy shade at the lower right |
 | tools | The wrench's jaw breaks apart and the cobalt handle has no outline | Grey wrench with an open jaw; screwdriver with a grey blade and a cobalt handle, both outlined in black |
-| eow-logo | The figure is unreadable at every ink threshold tried | Traced from the logo on the 24-cell grid: the figure, the raised arm, the globe with two land gaps, the open ring |
+| eow-logo | The figure is unreadable at every ink threshold tried | Traced from the logo on the 24-cell grid and drawn in white, as Ryan's badges draw the mark on cobalt and black: the figure, the raised arm, the globe with a black land mass, the open ring, each inside a black outline |
 
-The logo master is black. It reads on white, grey and cobalt and disappears on night (`#000020`)
-and black, so a dark badge needs it in a light colour.
+The logo's first redraw was black alone: 2.35:1 on cobalt, 1.31:1 on navy and 1.02:1 on night
+(`#000020`), where it vanished. The white mark measures 8.95:1 on
+cobalt and 20.57:1 on night, and its outline carries it on white (21:1) and grey (11.54:1). The
+ring meets the left, right and bottom edges of the 24-pixel square, so the outline stops there.

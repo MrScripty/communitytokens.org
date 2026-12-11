@@ -7,7 +7,7 @@ For each icon in prompts.json this reads its large source: web/img/icons/<id>.pn
 gen_icons.py drew, or the site image its "from" names. It writes web/img/icons/<id>-24.png, an
 8-bit RGBA PNG whose pixels are clear or opaque in a colour web/style.css names in :root, then
 web/img/icons/icons.json. --sheet also writes a contact sheet of every master at 1x, 4x and 8x on
-white, grey and cobalt, beside its source, for review.
+white, grey, cobalt and night, beside its source, for review.
 
 A new icon's master is sampled from its source: every pixel maps to the nearest palette colour
 in CIELAB, a grid of 24 cells lies across the longer side of the opaque art, centred on it, and
@@ -110,9 +110,9 @@ def to_image(grid, pal_rgb):
 
 
 def sheet(rows, dst):
-    """Every master at 1x, 4x and 8x on white, grey and cobalt, then what sampling the source
-    gives at 4x (blank when the master is sampled), then the source at 128 px."""
-    grounds = [(255, 255, 255), (192, 192, 192), (0, 51, 204)]
+    """Every master at 1x, 4x and 8x on white, grey, cobalt and night, then what sampling the
+    source gives at 4x (blank when the master is sampled), then the source at 128 px."""
+    grounds = [(255, 255, 255), (192, 192, 192), (0, 51, 204), (0, 0, 32)]
     pad, label_w = 8, 110
     row_h = max(8 * N, 128) + 2 * pad
     col_w = N * (1 + 4 + 8) + 4 * pad
