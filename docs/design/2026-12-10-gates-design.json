@@ -1,0 +1,952 @@
+{
+ "design": {
+  "gates": [
+   {
+    "name": "check.sh default run: seven stages in parallel, one definition for laptop, hooks and CI",
+    "layer": "check.sh",
+    "runs": "./check.sh with no argument. It installs every pinned tool serially first, so parallel stages never race a download. Then it runs languages, suppressions, hygiene, lint, types, test and secrets, each as `bash ./check.sh <stage>` in its own background process, with output buffered to $RUN_DIR/<stage>.log and printed in that order. Each stage ends with `check.sh <stage>: ok (Ns)` or `failed (Ns)`, and the run ends with `check.sh: all 7 stages passed in N s (budget 60 s)` or `check.sh: failed: <stages>`. CHECK_JOBS=1 runs the stages serially. `./check.sh <stage>...` runs named stages; an unknown stage prints usage and exits 2. The script runs on bash 3.2 and 5 under set -euo pipefail. A CHECK_DONE sentinel turns any unintended exit into status 1, and INT (130) and TERM (143) traps delete temp dirs.",
+    "blocks": "Any claim of done, any push (through pre-push) and any merge (each CI job runs the same stage names) while a finding exists. Findings print as path:line: message, and also as ::error annotations when GITHUB_ACTIONS=true.",
+    "files": [
+     "check.sh"
+    ],
+    "budget": "Under 60 s warm on Sev's M4 Pro, targeting about 40 s because lint, test and types overlap. The first run downloads about 250 MB of pinned tools once.",
+    "from_reference": "<reference repo>/check.sh usage (2523), run_stage (2547), run_all (2576), main (2594), die/cleanup/on_exit (141-174), annotate/finding (684-745); <reference repo>/docs/design/pol-804-ci-gates.md row One definition and its measured timings. The reference runs stages serially and measured 79 s warm, over its own 60 s budget, which is why CT runs them in parallel."
+   },
+   {
+    "name": "Pinned Go 1.27.5 toolchain in a scrubbed environment",
+    "layer": "check.sh",
+    "runs": "check.sh ensure_go downloads go1.27.5 by sha256 per platform: darwin-arm64 fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0, darwin-amd64 830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597, linux-amd64 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91, linux-arm64 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb (go.dev/dl JSON, read 2026-12-10). It puts that Go first on PATH and exports GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS=-buildvcs=false. It unsets GOROOT GOOS GOARCH GOEXPERIMENT CGO_ENABLED GODEBUG GORACE GOSUMDB GONOSUMDB GOINSECURE GOPRIVATE GONOPROXY GOVCS, then asserts that `go env GOVERSION` equals go1.27.5. go.mod and tools/go.mod carry `go 1.27.0` and `toolchain go1.27.5`; mise.toml pins go = 1.27.5; hygiene fails if any of the four disagree.",
+    "blocks": "Builds and tests on a different compiler; a shell or `go env -w` setting that drops -race, cgo or checksum checks; and the stdlib advisories fixed since go1.24.4, which the laptop runs today. Go 1.24 has received no security fixes since Go 1.26 shipped, so govulncheck in binary mode would fail every 1.24-built binary.",
+    "files": [
+     "check.sh",
+     "go.mod",
+     "tools/go.mod",
+     "mise.toml"
+    ],
+    "budget": "About 70 MB downloaded once; 0 s when warm",
+    "from_reference": "<reference repo>/check.sh ensure_go (377-411) and GO_VERSION (line 121), which pins 1.27.4; <reference repo>/mise.toml. CT takes 1.27.5 (tagged 2026-12-08), whose release branch fixes an O(N^2) HTTP/2 trailer dedup and excess allocation in MIME and multipart parsing, all on paths a public HTTP gateway serves. Go 1.25+ also brings testing/synctest.Test for the timer tests."
+   },
+   {
+    "name": "Every tool pinned by version and sha256, cached and re-verified",
+    "layer": "check.sh",
+    "runs": "check.sh install_tool uses `curl --fail --silent --show-error --location --proto '=https' --connect-timeout 10 --speed-limit 1024 --speed-time 20 --max-time 600 --retry 3 --retry-max-time 60`. It checks the sha256 before extracting and renames the binary into ${XDG_CACHE_HOME:-$HOME/.cache}/communitytokens/tools/<name>-<version>-<platform>-<sha prefix> last. CI caches the archives and re-verifies each archive's sha256 before every extraction. Pins: golangci-lint 2.15.0, shellcheck 0.11.0, gitleaks 8.30.1, zizmor 1.33.1, Biome 2.6.9, Caddy 2.11.9 and ruff 0.17.6. govulncheck (golang.org/x/vuln v1.10.0) and actionlint (v1.7.12) are `tool` directives in tools/go.mod, pinned by tools/go.sum and run as `go tool -modfile=tools/go.mod <tool>`. Pins follow the rule that a release must be at least 14 days old, which is why golangci-lint 2.16.0 (2026-12-09) and shellcheck 0.12.0 (2026-12-03) wait. Go security point releases are the one exception.",
+    "blocks": "A tampered or truncated download running at all; laptop and CI producing different findings from different tool builds; an unpinned platform (it fails naming the tool and the platform).",
+    "files": [
+     "check.sh",
+     "tools/go.mod",
+     "tools/go.sum"
+    ],
+    "budget": "0 s warm; about 3 s per tool on first use",
+    "from_reference": "<reference repo>/check.sh version block and provenance comment (97-139), detect_platform/sha256_of/install_tool (212-311), ensure_* (313-652); the two-week rule from the osv-scanner comment (115-118); the uncached CI tool downloads in pol-804-ci-gates.md Open items, which CT closes by caching archives."
+   },
+   {
+    "name": "languages: fail-closed language table",
+    "layer": "check.sh",
+    "runs": "`gatecheck languages` reads `git ls-files -z -s` and classifies each file by exact name, then extension, then #! line, then data. Code rows: Go; POSIX sh (#!/bin/sh: deploy/install.sh); Bash (check.sh, test.sh, deploy/*.sh, test/e2e/e2e.sh, scripts/test/*.sh, .githooks/*, .claude/hooks/*); JavaScript (web/*.js); CSS; HTML; Python (test/e2e/*.py); Caddyfile; systemd unit; GitHub workflows. Each row names its lint, types and test stage. The stage fails on an unclassified file, a code file with no row, a submodule (mode 160000), a symlink to code, a row whose test stage ci.yml does not run, and a bash file that no scripts/test/test-*.sh names in its `# tests:` header. It prints `skipped N untracked files, as CI does; git add a new file to check it`.",
+    "blocks": "A new language, or a script nobody tests, entering the repo without a linter and a test harness, for example an inline Python heredoc in e2e.sh, which is why the SDK check is a real .py file.",
+    "files": [
+     "tools/gatecheck/languages.go",
+     "tools/gatecheck/languages_test.go"
+    ],
+    "budget": "Under 1 s",
+    "from_reference": "<reference repo>/check.sh LANG_* arrays (21-60), classify_* (746-956), collect_files (957), stage_languages (1024). The Responsible column is dropped because CT has one developer."
+   },
+   {
+    "name": "suppressions: inline suppressions and test-hiding markers fail",
+    "layer": "check.sh",
+    "runs": "`gatecheck suppressions` scans the bytes of every tracked code file, .claude/ included. In Go it fails on //nolint, //lint:ignore, //lint:file-ignore, #nosec, any `//<tool>:ignore|disable|enable|skip|optional` directive, //go:build ignore, //go:linkname, //line and /*line, a 'Code generated ... DO NOT EDIT.' header (CT has no generated code), and a CR byte. In tests it fails on t.Skip, t.Skipf, t.SkipNow and testing.Short() outside internal/testgate and test/holes, and on literal :11434 or :1234 outside internal/engine/engine.go. In shell it fails on `# shellcheck disable=`, `enable=`, `shell=` and `extended-analysis=`. In web/*.js it fails on biome-ignore, eslint-disable, innerHTML, outerHTML, insertAdjacentHTML, document.write, eval( and new Function(. In Python it fails on # noqa and # type: ignore. In workflows it fails on `# zizmor: ignore`. Marker strings in the checker are built from fragments so it passes its own scan.",
+    "blocks": "The quickest way an agent can turn red green. It also blocks hidden test files, tests that reach the laptop's Ollama (today internal/engine/engine_test.go TestDetectDefaultPortsNamed calls Detect on the live default ports), and HTML injection of producer-supplied card text into the public page.",
+    "files": [
+     "tools/gatecheck/suppressions.go",
+     "tools/gatecheck/suppressions_test.go",
+     "tools/gatecheck/testdata/suppressions/"
+    ],
+    "budget": "Under 1 s",
+    "from_reference": "<reference repo>/check.sh SUPPRESSION_SCAN and stage_suppressions (1061-1151); the stricter scan in commit 304a0d5 check.sh (845-875); <reference repo>/scripts/test/test-check.sh (1294-1426)."
+   },
+   {
+    "name": "hygiene: modules, pins, binaries free of test code, thin mains, docs shape, hooks active",
+    "layer": "check.sh",
+    "runs": "Runs `go mod tidy -diff`, `go -C tools mod tidy -diff` and `go mod verify` in both modules. Then gatecheck pins: check.sh GO_VERSION, both go.mod toolchain lines, mise.toml and the GO_IMAGE tag agree, and install.sh's embedded allowed-signers line equals deploy/allowed_signers. gatecheck notlinked: for each of the four targets, `go list -deps ./cmd/ct-gateway ./cmd/ct-agent` names none of internal/testengine, internal/testnet, internal/testgate, test/..., net/http/httptest, testing, testing/synctest, testing/quick or chromedp. gatecheck thinmain: cmd/*/main.go holds only `os.Exit(<pkg>.Main(...))`. gatecheck docs covers ADRs, design notes, the assumptions table, and the DoD items matching the PR template boxes. gatecheck hooks: off CI, `git config core.hooksPath` must equal .githooks. gatecheck repofiles: .gitignore patterns present; .gitattributes holds no diff=, filter= or textconv; no tracked file over 1 MiB outside testdata/ and web/fonts/; deploy/aws/infra.env holds only KEY=VALUE lines from its known key set.",
+    "blocks": "go.mod and go.sum drift; a stub engine or test package linked into a shipped binary (the design promises the stub never appears in the demo); a main that wires components differently from the integration test; disabled git hooks; a dist/ binary committed by mistake.",
+    "files": [
+     "tools/gatecheck/pins.go",
+     "tools/gatecheck/notlinked.go",
+     "tools/gatecheck/thinmain.go",
+     "tools/gatecheck/docs.go",
+     "tools/gatecheck/hooks.go",
+     "tools/gatecheck/repofiles.go"
+    ],
+    "budget": "About 5 s",
+    "from_reference": "<reference repo>/check.sh stage_generated (1714) and the strict types_go in commit 304a0d5 (1088-1115); <reference repo>/dev/tools/wirecheck/main.go (thin mains); <reference repo>/dev/README.md (doubles kept out of production); <reference repo>/.gitleaks-default.toml header on .gitattributes."
+   },
+   {
+    "name": "lint (Go): golangci-lint 2.15.0, every linter on, config locked, once per target OS",
+    "layer": "check.sh",
+    "runs": "First `gatecheck golangciconfig .golangci.yml`, which allows plain block YAML only. It fails at its line on any hiding key (exclusions, exclude*, skip-*, paths, paths-except, generated, presets, disable-all, enable-only, issues, max-issues-per-linter, max-same-issues, uniq-by-line, new, new-from-*, whole-files, issues-exit-code, tests, fix, build-tags, nosec, show-ignored), on linters.default other than all, and on a disable entry without a reason code (a)-(d). Then `golangci-lint config verify`, then `golangci-lint fmt --diff` (gofumpt and goimports). Then, concurrently, `GOOS=darwin GOARCH=arm64` and `GOOS=linux GOARCH=amd64` runs of `golangci-lint run --config .golangci.yml --max-issues-per-linter=0 --max-same-issues=0 --uniq-by-line=false --output.text.print-issued-lines=false --tests=true --issues-exit-code=1 --fix=false --allow-parallel-runners ./...`, plus the same inside tools/. All GOLANGCI_* variables are cleared and GOPACKAGESDRIVER=off.",
+    "blocks": "Lint findings on either platform (hw_darwin.go is never type-checked on Linux, nor hw_linux.go on the Mac); config edits that hide findings; formatting drift; log lines carrying prompt, messages, content, key, token, secret or invite attributes (sloglint forbidden-keys); time.Sleep anywhere (forbidigo); database/sql outside internal/store, os/exec outside internal/hw and test code, websocket outside proto, gateway and agent, and test packages in production code (depguard).",
+    "files": [
+     ".golangci.yml",
+     "tools/gatecheck/golangciconfig.go",
+     "check.sh"
+    ],
+    "budget": "About 15 s warm, the two GOOS runs in parallel",
+    "from_reference": "Strict design in commit 304a0d5, read with `git -C <reference repo>/ show 304a0d5:.golangci.yml`, plus GOLANGCI_YAML and GOLANGCI_HIDING_KEYS in `git show 304a0d5:check.sh` (58-150); <reference repo>/check.sh GOLANGCI_RUN_FLAGS (84), check_golangci_config (1292), golangci_lint (1343). CT swaps --allow-serial-runners for --allow-parallel-runners because its own two runs overlap."
+   },
+   {
+    "name": "lint (other languages): shellcheck, actionlint, zizmor, Biome, Caddy, ruff, prose, HTML, unit",
+    "layer": "check.sh",
+    "runs": "Each tool runs on the files its language row names. shellcheck 0.11.0 with `--norc --enable=all --severity=style --external-sources --format=gcc` and SHELLCHECK_OPTS unset (dialect from the #! line, so install.sh is checked as sh). `go tool -modfile=tools/go.mod actionlint -shellcheck=<pinned shellcheck> -pyflakes=` on .github/workflows. `zizmor --offline --no-config --persona=pedantic .github/workflows/` (gatecheck also fails on any zizmor.yml or actionlint.yaml). `biome ci --config-path=biome.json web/`. `caddy fmt --diff deploy/Caddyfile` and `caddy validate --adapter caddyfile --config deploy/Caddyfile`, with XDG_CONFIG_HOME and XDG_DATA_HOME in a temp dir. `ruff check --no-cache --config ruff.toml test/e2e` and `ruff format --diff`. `gatecheck prose` on web/index.html text nodes and attributes (alt, title, aria-label, placeholder) and on docs/demo/*.md. `gatecheck html web/index.html`. `gatecheck unit deploy/ct-gateway.service`.",
+    "blocks": "Shell bugs in scripts that act on production or run on strangers' machines; workflow template injection, persisted credentials, unpinned uses and excess permissions; JS and CSS defects; an invalid Caddyfile; house-style breaks in visible text (em or en dash used as punctuation, ', not ', just/really/basically/actually/simply/real, US spellings such as color, center, behavior, favorite, gray, canceled, a sentence opening with Nothing, Never or No); inline script, inline style or on*= handlers (the CSP is script-src 'self'); inputs without labels; a missing lang=en-CA; links to origins outside communitytokens.org and economyofwisdom.org; and a systemd unit losing a hardening directive.",
+    "files": [
+     "check.sh",
+     "biome.json",
+     "ruff.toml",
+     "tools/gatecheck/prose.go",
+     "tools/gatecheck/html.go",
+     "tools/gatecheck/unit.go",
+     "tools/gatecheck/biomeconfig.go",
+     "tools/gatecheck/ruffconfig.go"
+    ],
+    "budget": "About 5 s",
+    "from_reference": "<reference repo>/check.sh SHELLCHECK_FLAGS (64), lint_bash (1153); the inventory rows on actionlint and zizmor; <reference repo>/.claude/skills/pr-walkthrough/SKILL.md 'Comment craft' for the prose rules, which are Sev's own."
+   },
+   {
+    "name": "Workflow wiring rules, one mutation case per rule",
+    "layer": "check.sh",
+    "runs": "`gatecheck workflows` decodes .github/workflows/*.yml with go.yaml.in/yaml/v3 v3.0.6 and runs inside the lint stage. Rules: (1) only ci.yml triggers on pull_request or push to a branch, the others on schedule, workflow_dispatch or push of v* tags; (2) pull_request_target and workflow_run are banned; (3) ci-status needs every other ci.yml job and only those, has `if: ${{ always() }}` on the job and on each step, and is the only job in any workflow whose id or name matches /ci-status/i or whose name holds an expression; (4) continue-on-error is banned anywhere; (5) every ci.yml step is either `run: ./check.sh <stage>`, where <stage> is a name check.sh's usage lists, or a uses: of actions/checkout, actions/cache or actions/upload-artifact; (6) step if: is only success(), always() or !cancelled(), and job if: appears only on ci-status and on nightly's alert; (7) every job sets timeout-minutes (≤ 20 in ci.yml, ≤ 45 elsewhere); (8) top-level permissions are contents: read, and escalations appear only in release.yml draft (contents: write), release.yml verify (checks: read) and nightly alert (issues: write); (9) every uses: is `actions/<repo>@<40 hex> # vX.Y.Z`; (10) every checkout sets persist-credentials: false; (11) no `${{` in any run:; (12) defaults.run.shell is bash; (13) runs-on is the literal ubuntu-24.04; (14) release.yml has no actions/cache and no cache: input; (15) YAML anchors, aliases, tags and flow mappings are banned; (16) together the ci.yml stages cover every default check.sh stage; (17) test.sh only calls ./check.sh stages. Each rule has a testdata copy of ci.yml broken one way, expecting the named finding, and a guard fails if a mutation left the file unchanged.",
+    "blocks": "An agent told to make CI green adding continue-on-error, `|| true`, a narrowing if:, a second workflow the summary cannot see, a job that reports as ci-status, or an injectable run script.",
+    "files": [
+     "tools/gatecheck/workflows.go",
+     "tools/gatecheck/workflows_test.go",
+     "tools/gatecheck/testdata/workflows/"
+    ],
+    "budget": "Under 1 s",
+    "from_reference": "<reference repo>/scripts/test/test-check.sh YAML_HELPERS, CI_WIRING, WORKFLOW_RULES (447-860), the ci.yml cases (2769-3230), the release.yml rules (3601-3760, 4223-4320) and YAML_FORMS (4322-4578). CT reads YAML with a parser, so it needs no ban on YAML forms the text checks cannot follow, though it keeps the ban to stay simple."
+   },
+   {
+    "name": "types: build and vet every shipped target",
+    "layer": "check.sh",
+    "runs": "For darwin/arm64, darwin/amd64, linux/amd64 and linux/arm64, run `CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build ./... && go vet ./...` with vet covering tests, then the same in tools/. `gatecheck everyfilebuilds` fails on any tracked .go file outside testdata that no package compiles on any of the four targets.",
+    "blocks": "A darwin-only compile error reaching the Linux runner or the reverse; a static agent build that needs cgo; orphaned .go files.",
+    "files": [
+     "check.sh",
+     "tools/gatecheck/everyfile.go"
+    ],
+    "budget": "About 8 s warm",
+    "from_reference": "<reference repo>/check.sh types_go (1428-1451); strict check_go_files_built with GO_PLATFORMS in `git show 304a0d5:check.sh` (about 1061-1086)."
+   },
+   {
+    "name": "test: race detector, shuffled order, per-binary timeout, test2json accounting, hermetic tests",
+    "layer": "check.sh",
+    "runs": "test = test-go + test-shell. test-go runs `go test -json -race -shuffle=on -count=1 -timeout=60s -covermode=atomic -coverpkg=./internal/... -coverprofile=$RUN_DIR/cover.out ./...` piped to `gatecheck testjson`, then `go -C tools test -json -race -shuffle=on -count=1 ./...`. testjson fails on any fail event, including build-fail; on a package with test files that ran zero tests; and on any skip, except tests behind internal/testgate.Require whose variable (CT_REAL_ENGINE, CT_BROWSER, CT_LIVE, CT_INSTALL) is unset, and tests in test/holes. It prints the five slowest tests. test-shell runs every scripts/test/test-*.sh, each ending `<name>: N cases passed`. The default run includes the in-process integration test (TestEndToEndStub) and the in-process drills over testing/synctest, internal/testnet and internal/testengine.",
+    "blocks": "Races in the hub, codec, relay and heartbeat; order-dependent tests; deadlocked tests (60 s instead of Go's 10 minutes); a TestMain that hides failures; silent skips; flaky sleeps; tests that reach a live engine, Chrome or communitytokens.org.",
+    "files": [
+     "check.sh",
+     "tools/gatecheck/testjson.go",
+     "internal/testgate/testgate.go",
+     "internal/testnet/memnet.go",
+     "internal/testengine/engine.go",
+     "test/integration/integration_test.go",
+     "test/scenarios/scenarios.go"
+    ],
+    "budget": "About 25 s warm",
+    "from_reference": "<reference repo>/check.sh test_go (1452); strict test_go in `git show 304a0d5:check.sh` (1160-1228); <reference repo>/dev/testkit/testkit.go and memnet.go (in-memory network, synctest bubbles); <reference repo>/systest/README.md."
+   },
+   {
+    "name": "Coverage floor and changed-line gate",
+    "layer": "check.sh",
+    "runs": "Inside the test stage, `gatecheck coverage --profile cover.out --base <merge-base origin/main, or BASE in CI>`. Production packages (internal/... minus testengine, testnet, testgate and hw/cmd/probe) must reach 80.0% in total and 70.0% each, and 90% of changed statement lines, counted from the merge-base to the work tree, must run. Each missed line prints as path:line. Lines in files the running GOOS does not build (hw_darwin.go on Linux) are listed as unmeasured on this platform; the laptop run measures them. Floors and exclusions, each with a reason, live in tools/gatecheck/coverage.go. A floor only moves up, to the measured value rounded down, and lowering it is a gate change. The CI test job writes the profile and the line report to the job summary.",
+    "blocks": "Agent-written code merging untested. Measured 2026-12-10: proto 84.6%, store 90.4%, hw 65.2% (needs an injected command runner to pass 70%), engine 92.6%.",
+    "files": [
+     "tools/gatecheck/coverage.go",
+     "tools/gatecheck/coverage_test.go"
+    ],
+    "budget": "About 1 s on top of the test run",
+    "from_reference": "COVERAGE_MIN=90 and stage_coverage in `git show 304a0d5:check.sh` (49, 1290-1470); <reference repo>/.octocov.yml and <reference repo>/check.sh stage_coverage (2222) for the ratchet CT replaces with a fixed floor."
+   },
+   {
+    "name": "Required-test registry",
+    "layer": "check.sh",
+    "runs": "In hygiene, `gatecheck registry` runs `go test -list '.*' <pkg>` for each package in tools/gatecheck/registry.go and fails, naming the rule, when a registered Test or Fuzz function is missing. gatecheck docs also fails when a test named in a docs/design/<feature>.md Acceptance criteria or Failure behaviour table is not registered.",
+    "blocks": "A test the plan's Review Focus depends on being renamed or deleted during a refactor, with nobody to notice.",
+    "files": [
+     "tools/gatecheck/registry.go",
+     "tools/gatecheck/registry_test.go"
+    ],
+    "budget": "About 2 s warm",
+    "from_reference": "<reference repo>/dev/tools/testcheck/main.go, run by make lint."
+   },
+   {
+    "name": "secrets: gitleaks over commits, work tree, messages, PR title and body",
+    "layer": "check.sh",
+    "runs": "gitleaks 8.30.1 with `--config .gitleaks.toml --ignore-gitleaks-allow --verbose --redact --no-banner --no-color --exit-code 1 --report-format json`. It scans `gitleaks git --log-opts=\"--text --no-textconv --diff-merges=remerge ${BASE:-$(git merge-base origin/main HEAD)}..HEAD\"`, then `git diff HEAD --text --no-textconv | gitleaks stdin` for uncommitted work, then every commit message in the range through gitleaks stdin, then PR_TITLE and PR_BODY when set. An ERR or FTL line in gitleaks' log fails the stage. Each .gitleaksignore entry must be commit:file:rule:line, with a 40-hex commit inside the range. A self-test (scripts/test/test-secret-scan.sh) runs in test-shell.",
+    "blocks": "A consumer key (ctk_), box token (ctt_), enrollment secret (cts_), invite (cti_), AWS key or SSH private key reaching a commit, a commit message, a squash title or a squash body. CT has no reviewer to catch a pushed key, and GitHub secret scanning is unavailable on this repo.",
+    "files": [
+     "check.sh",
+     ".gitleaks.toml",
+     ".gitleaks-default.toml",
+     ".gitleaksignore",
+     "scripts/test/test-secret-scan.sh"
+    ],
+    "budget": "About 1 s",
+    "from_reference": "<reference repo>/check.sh run_gitleaks (1803), scan_commits (1834), scan_messages (1868), scan_title (1906), check_ignore_file (1946), stage_secrets (2037); <reference repo>/.gitleaks.toml; <reference repo>/.gitleaks-default.toml; <reference repo>/scripts/test/test-secret-scan.sh."
+   },
+   {
+    "name": "pre-commit hook",
+    "layer": "pre-commit",
+    "runs": ".githooks/pre-commit runs `./check.sh precommit`: `gitleaks git --pre-commit --staged` with the flags above, `gatecheck suppressions` and `gatecheck languages` on staged files, `golangci-lint fmt --diff` on staged .go files, and `biome format` (check mode) on staged web files.",
+    "blocks": "A commit holding a secret, a suppression comment, an unformatted file or an unclassified file, before it exists locally. Sev's global rules forbid --no-verify, and the Claude guard enforces that.",
+    "files": [
+     ".githooks/pre-commit",
+     "check.sh"
+    ],
+    "budget": "Under 5 s",
+    "from_reference": "Absent in the reference (no .githooks, lefthook or core.hooksPath); its inventory row says to add hooks because CT has no reviewer."
+   },
+   {
+    "name": "commit-msg hook",
+    "layer": "pre-commit",
+    "runs": ".githooks/commit-msg runs `./check.sh commit-msg \"$1\"`, which calls `gatecheck commitmsg` and pipes the message through `gitleaks stdin`. The subject must match `^(feat|fix|test|docs|build|ci|deploy|refactor|perf|chore|revert)(\\([a-z0-9-]+\\))?: [a-z0-9]` and be at most 72 characters with no trailing period. Body lines run at most 100 characters. The message may hold no `Co-Authored-By: Claude`, no 'Generated with [Claude Code]' and no claude.ai session link.",
+    "blocks": "Off-convention subjects, Claude attribution (Sev's global rule) and secrets in messages.",
+    "files": [
+     ".githooks/commit-msg",
+     "tools/gatecheck/commitmsg.go"
+    ],
+    "budget": "Under 1 s",
+    "from_reference": "<reference repo>/CLAUDE.md last rule; <reference repo>/check.sh scan_messages (1868). Its mixed history (conventional prefixes alongside behaviour sentences) is the drift this hook prevents."
+   },
+   {
+    "name": "pre-push hook",
+    "layer": "pre-commit",
+    "runs": ".githooks/pre-push reads `<local ref> <local sha> <remote ref> <remote sha>` lines. It refuses refs/heads/main and refs/tags/v*, and refuses branch names outside `^(feat|fix|test|docs|build|ci|deploy|refactor|chore)/[a-z0-9][a-z0-9-]{1,48}$`. Then it runs `./check.sh` and `BASE=<remote sha, or merge-base with origin/main for a new branch> ./check.sh secrets`.",
+    "blocks": "Pushing red code, pushing to main, pushing release tags (release tags come from Sev) and pushing secrets in any commit of the push.",
+    "files": [
+     ".githooks/pre-push"
+    ],
+    "budget": "Under 60 s (the default run)",
+    "from_reference": "Reference has no hooks; behaviour derived from its CLAUDE.md rule 'Run ./check.sh before claiming work is done'."
+   },
+   {
+    "name": "Claude Code guard on Bash commands",
+    "layer": "editor",
+    "runs": ".claude/hooks/guard-bash.sh, a PreToolUse hook with matcher Bash, reads tool_input.command with /usr/bin/jq. It answers permissionDecision deny, with a reason that names what to do instead, on: --no-verify; `git commit` with -n; `git push` with --force, --force-with-lease, -f or a +refspec; any push naming main or a v* tag; core.hooksPath; `gh pr merge`; `gh release create|edit|delete`; `gh api` with PUT, PATCH, POST or DELETE on rulesets, branch protection, actions/permissions, immutable-releases or vulnerability-alerts; deploy/sign-release.sh; --demo-day-override; and reads of ~/.communitytokens/config.json or the release signing key. It answers ask when a command both names a gate path and writes (sed -i, perl -i, >, >>, tee, mv, cp, rm, truncate, git checkout --, git restore).",
+    "blocks": "An agent bypassing hooks, merging, changing repo settings, signing a release or deploying on demo day. Agents act with Sev's GitHub token, so GitHub cannot tell them apart from Sev; this local hook is the one place that can.",
+    "files": [
+     ".claude/hooks/guard-bash.sh",
+     ".claude/settings.json",
+     "scripts/test/test-hooks.sh"
+    ],
+    "budget": "Under 0.1 s per command",
+    "from_reference": "Goes past the reference, whose <reference repo>/.claude/settings.json holds attribution only; it follows the inventory note that hooks give rules teeth in a solo repo."
+   },
+   {
+    "name": "Claude Code asks Sev before each gate-file edit",
+    "layer": "editor",
+    "runs": ".claude/hooks/ask-gate-edit.sh, a PreToolUse hook with matcher Edit|MultiEdit|Write|NotebookEdit, answers permissionDecision ask for check.sh, test.sh, tools/**, .github/**, .githooks/**, .claude/**, .golangci.yml, biome.json, ruff.toml, .gitleaks*, mise.toml, go.mod, tools/go.mod and deploy/allowed_signers. The reason reads '<path> decides what the gates report; Sev approves each edit (docs/design/ci-gates.md)'.",
+    "blocks": "An agent quietly weakening a gate to pass it, since pull_request CI runs the PR head's own gates.",
+    "files": [
+     ".claude/hooks/ask-gate-edit.sh",
+     ".claude/settings.json"
+    ],
+    "budget": "Under 0.1 s",
+    "from_reference": "<reference repo>/.github/workflows/ci.yml header (8-32), which lists the gate files reviewers treat as security-relevant. CT replaces the reviewer with Sev's approval prompt."
+   },
+   {
+    "name": "Claude Code formats on edit",
+    "layer": "editor",
+    "runs": ".claude/hooks/format-file.sh, a PostToolUse hook with matcher Edit|MultiEdit|Write, runs `./check.sh fmt-file <path>`: golangci-lint fmt for .go and `biome format --write` for web/*.js|css|html. It always exits 0, because the lint stage is the gate.",
+    "blocks": "Nothing; it shortens the fix loop.",
+    "files": [
+     ".claude/hooks/format-file.sh"
+    ],
+    "budget": "Under 1 s",
+    "from_reference": "Inventory 'Minimal shared Claude settings' row (hooks for gofmt on edited files)."
+   },
+   {
+    "name": "Claude Code Stop and SubagentStop run ./check.sh",
+    "layer": "editor",
+    "runs": ".claude/hooks/stop-check.sh exits 0 when stop_hook_active is true or when `git status --porcelain` shows no changed code file. Otherwise it runs ./check.sh and, on failure, prints {\"decision\":\"block\",\"reason\":\"check.sh failed: <stages>\\n<first 40 finding lines>\"}. Timeout 180 s.",
+    "blocks": "An agent or subagent ending its turn on a red tree with a completion claim. stop_hook_active lets the second stop through, so an agent that cannot fix the failure reports it instead of looping.",
+    "files": [
+     ".claude/hooks/stop-check.sh",
+     ".claude/settings.json"
+    ],
+    "budget": "The default run, under 60 s",
+    "from_reference": "Inventory row 'Git hooks and .editorconfig: absent in the reference' (Claude Code Stop hook)."
+   },
+   {
+    "name": "test.sh: the slower laptop run",
+    "layer": "check.sh",
+    "runs": "./test.sh runs `./check.sh`, then the named stages test-offline, engine, browser, install, fuzz (FUZZTIME=20s), vulns and budget. `./test.sh --live` adds smoke, e2e and drills against communitytokens.org. It holds no test logic: each line is a check.sh stage, and gatecheck workflows asserts that. It ends with `test.sh: N stages passed in N s` or `test.sh: failed: <stages>`.",
+    "blocks": "Claiming a task that touches the engine, the page, the installer or deploys is done without the slow proof.",
+    "files": [
+     "test.sh"
+    ],
+    "budget": "About 8 minutes; --live adds about 10",
+    "from_reference": "<reference repo>/test.sh (a second runner). CT keeps the slow-run entry point Sev asked for, but as a list of check.sh stages so the two cannot drift, the reference's own risk."
+   },
+   {
+    "name": "test-offline: Go tests with networking off and a read-only tree",
+    "layer": "ci",
+    "runs": "`./check.sh deps` (with network) downloads modules for both modules and the tool archives. `./check.sh test-offline` then runs `docker run --rm --network none -v \"$PWD:/src:ro\" -v \"$GOMODCACHE:/go/pkg/mod:ro\" -v \"$GOCACHE:/root/.cache/go-build\" -v \"$PWD/dist/test:/out\" -w /src -e CT_IN_CONTAINER=1 -e GOPROXY=off -e GOFLAGS=-mod=readonly golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f ./check.sh test-go`. Inside, check.sh skips its own Go download and asserts go1.27.5. Docker 28 is on the laptop, so test.sh runs it there too.",
+    "blocks": "Tests that touch the internet, a host service or the source tree. It is the mechanism behind the design's 'nothing faked': each test proves it uses only loopback servers it started.",
+    "files": [
+     "check.sh",
+     ".github/workflows/ci.yml"
+    ],
+    "budget": "About 4 minutes in CI",
+    "from_reference": "<reference repo>/check.sh stage_systest (2078-2126) and GO_IMAGE (about line 133, pinned to 1.27.4); <reference repo>/.github/workflows/stack.yml systest job (42-77). The image digest for 1.27.5-bookworm was read from Docker Hub on 2026-12-10 (updated 2026-12-08)."
+   },
+   {
+    "name": "engine: conformance against the laptop's Ollama",
+    "layer": "check.sh",
+    "runs": "`./check.sh engine` fails unless /api/version at 127.0.0.1:11434 reports 0.40.21 or later (the laptop now has 0.40.21) and qwen2.5:0.5b is pulled; each failure prints the command to fix it. It then runs `CT_REAL_ENGINE=1 go test -json -count=1 -timeout=10m -run 'Ollama' ./test/integration/ | gatecheck testjson --no-skips` (any skip fails). TestEndToEndOllama streams and non-streams through gateway and agent, checks that the usage chunk arrives, and checks that the recorded stream shape in internal/engine/testdata still matches. With CT_QWEN4=1 it also runs qwen4:35b-a3b with the think-off field and asserts content without thinking.",
+    "blocks": "The stub engine drifting from what Ollama sends; the Qwen4 thinking bug reaching the demo.",
+    "files": [
+     "check.sh",
+     "test/integration/integration_test.go",
+     "internal/engine/testdata/ollama-chat-stream-qwen2.5-0.5b.sse",
+     "internal/engine/testdata/README.md"
+    ],
+    "budget": "About 1 minute with the 0.5b model",
+    "from_reference": "<reference repo>/Makefile test-% target and <reference repo>/.claude/skills/review-by-hand/SKILL.md section 7 (no unexpected SKIP); <reference repo>/docs/hardware-checks.md (measured fixtures with provenance)."
+   },
+   {
+    "name": "browser: onboarding walk in headless Chrome",
+    "layer": "ci",
+    "runs": "`./check.sh browser` sets CT_BROWSER=1 and runs `go test -json -count=1 -timeout=5m ./test/browser/` with github.com/chromedp/chromedp v0.24.0 (2026-11-18), no skips allowed. In process it starts gateway, agent and stub engine through the same constructors cmd/ uses. It walks the producer flow (invite, name, command, waiting, machine summary, Confirm, live, owner key shown once) and the consumer flow (notice, key button disabled until the box is ticked, key shown once, curl and Python examples carry the key, Try it streams text, ledger row within 5 s, cards online first, test- boxes hidden). Pass conditions: no console error or exception; no request to any origin but the test server (fonts self-hosted in web/fonts); no horizontal scroll at 390x844; each input has a label. Screenshots at 1920x1080 and 390x844 and the page's innerText at each step go to dist/browser/, and `gatecheck prose dist/browser/visible-text.txt` checks the text that JavaScript inserts. ci.yml's stack job runs it on ubuntu-24.04's preinstalled Chrome; test.sh runs it on the laptop's Chrome.",
+    "blocks": "A broken onboarding page on a projector or a phone; visible copy outside the house style; third-party requests that leak visitors' addresses. This is the JavaScript, CSS and HTML rows' test harness.",
+    "files": [
+     "test/browser/onboarding_test.go",
+     "check.sh"
+    ],
+    "budget": "About 40 s",
+    "from_reference": "Inventory testing row 'Every language has a linter and a test harness' (chromedp suggestion); <reference repo>/check.sh require_ci_stages (1643), which ties a language row to a CI stage."
+   },
+   {
+    "name": "install: installer stand-in tests and a real install under dash",
+    "layer": "ci",
+    "runs": "scripts/test/test-install.sh (in test-shell) runs deploy/install.sh under sh, dash and `bash --posix` with stand-ins first on PATH: curl serves fixture files and logs arguments, uname returns each scenario, and sudo records any call and fails. ssh-keygen and shasum/sha256sum are the real tools, using a test key pair whose allowed-signers line is written into a temp copy of install.sh. Cases: each OS and arch picks its file; an unknown arch exits 1 naming the supported four; a bad signature or bad checksum stops before chmod and exec; sudo is never called; only $HOME/.communitytokens is written; a HOME with a space works; a missing code argument exits 2 with usage; a curl failure removes the temp dir. `./check.sh install` (CT_INSTALL=1, test/install) builds the binaries for this OS, serves them from an in-process gateway, and runs `sh deploy/install.sh <code>` with HOME=$(mktemp -d). It asserts the checksum and signature verify, enroll reaches Confirm, the config has mode 0600, the box goes online, and a second run keeps the same box.",
+    "blocks": "Breaking the one-command, no-sudo, verified install on strangers' machines through curl | sh.",
+    "files": [
+     "scripts/test/test-install.sh",
+     "test/install/install_test.go",
+     "deploy/install.sh"
+    ],
+    "budget": "About 3 s for stand-ins; about 30 s for the real install",
+    "from_reference": "<reference repo>/scripts/test/test-deploy.sh (logging stand-ins); <reference repo>/scripts/test/test-setup-yvr-02.sh (rerun and interrupted-run cases)."
+   },
+   {
+    "name": "fuzz: parsers of untrusted input",
+    "layer": "nightly",
+    "runs": "`./check.sh fuzz` runs `go test -run '^$' -fuzz '^<Fuzz>$' -fuzztime ${FUZZTIME:-30s} <pkg>` for each Fuzz row in the registry: FuzzShapeRequest (output is valid JSON, max_tokens ≤ 1024, n = 1, model is shared, stream implies include_usage, size ≤ 1 MB, no panic), FuzzFrameDecode, FuzzSSEUsage (identical usage and TTFT however the input is split into chunks), FuzzBoxName (equal to the plan's regex minus reserved words), FuzzCardJSON (field length caps; the card renders as inert text), FuzzBoxFromHost. Seed corpora in testdata/fuzz run in every default `go test`. The nightly job runs 90 s per target and uploads new crashers; the fixer commits each one as a regression seed.",
+    "blocks": "Panics and limit escapes on bodies from strangers' keys and on frames and cards from any enrolled agent.",
+    "files": [
+     "internal/gateway/fuzz_test.go",
+     "internal/proto/fuzz_test.go",
+     "internal/gateway/testdata/fuzz/",
+     "internal/proto/testdata/fuzz/"
+    ],
+    "budget": "Nightly about 10 minutes; test.sh about 2 minutes",
+    "from_reference": "Branch sev/pol-804-go-design, docs/design/pol-804-ci-gates.md conventions row (parsers of untrusted input carry a fuzz test). The reference wrote that rule and has no Fuzz functions yet."
+   },
+   {
+    "name": "soak: random seeds and repeated race runs",
+    "layer": "nightly",
+    "runs": "`CT_SEED=random ./check.sh soak` runs `go test -json -race -shuffle=on -count=20 -timeout=25m ./internal/gateway/ ./internal/agent/ ./test/integration/`. test/scenarios draws fault timing (where a stream is cut, how many consumers race the queue) from CT_SEED and logs `rerun with CT_SEED=<n>` on failure.",
+    "blocks": "Order-dependent and timing bugs in the hub, queue and relay reaching producers' traffic.",
+    "files": [
+     "check.sh",
+     "test/scenarios/scenarios.go",
+     ".github/workflows/nightly.yml"
+    ],
+    "budget": "About 15 minutes nightly",
+    "from_reference": "<reference repo>/.github/workflows/nightly.yml; <reference repo>/dev/testkit/testkit.go defaultSeed (about line 436)."
+   },
+   {
+    "name": "vulns: govulncheck in source and binary mode, Caddy included",
+    "layer": "ci",
+    "runs": "`./check.sh vulns` runs `go tool -modfile=tools/go.mod govulncheck -format json ./...` in both modules (call analysis). It then builds the five release binaries and runs `govulncheck -mode=binary -format json` on each, and on the pinned Caddy 2.11.9 linux_arm64 binary. gatecheck vulnreport fails on any finding with a fixed_version, and lists and counts unfixed ones. It runs on every PR, nightly, and in release.yml's scan job before anything is published.",
+    "blocks": "Shipping a gateway, agent or Caddy with a known, fixable vulnerability, including stdlib flaws in the toolchain that built them.",
+    "files": [
+     "check.sh",
+     "tools/gatecheck/vulnreport.go"
+    ],
+    "budget": "About 1 minute",
+    "from_reference": "<reference repo>/check.sh run_osv_scanner (2319), stage_vulns (2393), stage_image_scan (2440); <reference repo>/.github/workflows/release.yml scan job (170-202). CT's binary mode plays the part of the image scan."
+   },
+   {
+    "name": "CI workflow with one required ci-status",
+    "layer": "ci",
+    "runs": ".github/workflows/ci.yml, triggered on pull_request into main (opened, synchronize, reopened, edited), on push to main, and by workflow_dispatch. Concurrency group ci-<PR number or ref>, with cancel-in-progress only for pull_request events. Jobs on ubuntu-24.04: gates (languages, suppressions, hygiene, types, lint, test-shell; 10 min), test (deps, test-offline, artifact upload; 10 min), secrets (secrets, pr; 5 min), vulns (10 min), stack (browser, install, artifact upload; 15 min), ci-status (needs all five, always(); 3 min) running `./check.sh ci-status`. It reads NEEDS_JSON with jq and passes only when every need reports exactly success. Actions are SHA-pinned, checkout uses persist-credentials: false, the token is contents: read, and every step but the first in a job runs under !cancelled().",
+    "blocks": "Merging anything red, cancelled, skipped or timed out. The ruleset requires ci-status from the GitHub Actions app (integration 15368), so a status posted through the API with Sev's token cannot satisfy it.",
+    "files": [
+     ".github/workflows/ci.yml",
+     "check.sh"
+    ],
+    "budget": "About 6 to 8 billed minutes per run",
+    "from_reference": "<reference repo>/.github/workflows/ci.yml (all); <reference repo>/check.sh stage_ci_status (2497-2521); <reference repo>/docs/design/pol-804-ci-gates.md rows Workflow, Summary job, Time limit, Path filters. CT adds push to main in the same file and drops the separate stack, drills and coverage workflows."
+   },
+   {
+    "name": "pr stage: title, body, branch, design note and gate-change callout",
+    "layer": "ci",
+    "runs": "`./check.sh pr` runs gatecheck pr with env PR_TITLE, PR_BODY, PR_AUTHOR, PR_BRANCH, BASE and HEAD. On pull_request it checks: the title follows the commit-msg subject rule and gatecheck prose; the branch name follows the convention (or dependabot/...); every Definition of done box is ticked or followed by `n/a: <reason>`; Evidence holds a `check.sh: all N stages passed` line; a diff (three-dot, --no-renames) touching internal/, cmd/ or web/ code also touches docs/design/, unless What changed says `Design note: none, because ...`; and a diff touching any gate file has a non-empty Gate changes section. Gate files touched are listed in $GITHUB_STEP_SUMMARY. Dependabot PRs (PR_AUTHOR dependabot[bot]) skip the DoD and Evidence checks only. On push to main it checks the squash commit's subject and the absence of attribution lines.",
+    "blocks": "PRs whose evidence or design note is missing, and gate edits nobody called out.",
+    "files": [
+     "tools/gatecheck/pr.go",
+     "tools/gatecheck/pr_test.go"
+    ],
+    "budget": "Under 5 s",
+    "from_reference": "<reference repo>/.github/pull_request_template.md; <reference repo>/CLAUDE.md rule 3 (design note travels with the code), which the reference enforces only at human review."
+   },
+   {
+    "name": "Nightly workflow: soak, fuzz, vulns, history scan, smoke, settings, pins, alert",
+    "layer": "nightly",
+    "runs": ".github/workflows/nightly.yml, cron '17 10 * * *' (02:17 in Vancouver) plus workflow_dispatch. Jobs: soak, fuzz, vulns, secrets-history (`gitleaks git --log-opts='--all --text --no-textconv --diff-merges=remerge'` plus every message), smoke (the live site), settings (`./check.sh repo-settings` with the workflow token: reads rules/branches/main and the repo's merge settings and fails on drift), pins (lists each pinned tool with a newer release at least 14 days old in the job summary; informational), and alert (needs all, always(), issues: write). `./check.sh nightly-alert` opens or comments on a 'Nightly failed' issue with the run URL and failed jobs, and closes it after a clean night. Sev edits the cron line himself, so GitHub's failure email for scheduled runs goes to him.",
+    "blocks": "New advisories, certificate expiry, a dead site, an old leaked secret, repo-setting drift and flaky concurrency going unnoticed between pushes.",
+    "files": [
+     ".github/workflows/nightly.yml",
+     "check.sh"
+    ],
+    "budget": "About 30 billed minutes a night",
+    "from_reference": "<reference repo>/.github/workflows/nightly.yml; the ruleset doc disagreement between <reference repo>/docs/design/pol-804-ci-gates.md and <reference repo>/docs/design/staging-deploy.md, which shows why the ruleset itself needs a check."
+   },
+   {
+    "name": "Release workflow: verify, build once, scan, draft",
+    "layer": "deploy",
+    "runs": ".github/workflows/release.yml runs on push of tags v*. verify (contents: read, checks: read) runs `./check.sh release-verify`: the tag matches ^v[0-9]+\\.[0-9]+\\.[0-9]+$, `git merge-base --is-ancestor $SHA origin/main` holds, and the ci-status check run on $SHA concluded success. build runs `./check.sh release-build`: CGO_ENABLED=0 -trimpath and `-ldflags=-X github.com/past5/communitytokens.org/internal/version.Version=$TAG`, symbols kept for govulncheck, producing ct-gateway-linux-arm64, ct-agent-{darwin,linux}-{arm64,amd64}, install.sh, SHA256SUMS and NOTES.md. scan runs `./check.sh release-scan` (binary-mode govulncheck on the artifact, read-only token). draft (environment release, contents: write) runs `./check.sh release-draft` (`gh release create $TAG --draft --verify-tag dist/release/*`). release.yml restores no cache.",
+    "blocks": "Publishing a build of a commit that is off main or failed CI, or a binary with a fixable vulnerability.",
+    "files": [
+     ".github/workflows/release.yml",
+     "check.sh"
+    ],
+    "budget": "About 15 billed minutes per release",
+    "from_reference": "<reference repo>/.github/workflows/release.yml (tag validation 72-115, scan job 170-202); <reference repo>/docs/design/pol-808-release.md; <reference repo>/scripts/test/test-check.sh (3760-3920)."
+   },
+   {
+    "name": "Laptop reproduces and SSH-signs each release; install.sh verifies",
+    "layer": "deploy",
+    "runs": "Sev runs deploy/sign-release.sh vX.Y.Z himself (the Claude guard denies it to agents). It downloads the draft assets with gh, rebuilds the tag locally with `./check.sh release-build` on the same pinned toolchain, and fails unless every sha256 matches the CI build byte for byte. It then runs `ssh-keygen -Y sign -f ~/.ssh/ct_release_ed25519 -n ct-release SHA256SUMS`, uploads SHA256SUMS.sig, and publishes with `gh release edit vX.Y.Z --draft=false`; immutable releases then freeze the assets. install.sh and deploy.sh check `ssh-keygen -Y verify -f <allowed_signers> -I release@communitytokens.org -n ct-release -s SHA256SUMS.sig < SHA256SUMS`, and then each file's sha256. `--local` signs a laptop build for demo week, before release.yml exists.",
+    "blocks": "A binary tampered with on the server, in CI or in transit running on a producer's machine. A checksum served by the same host catches transfer errors only.",
+    "files": [
+     "deploy/sign-release.sh",
+     "deploy/allowed_signers",
+     "deploy/install.sh",
+     "deploy/deploy.sh"
+    ],
+    "budget": "About 2 minutes of Sev's time per release",
+    "from_reference": "<reference repo>/.github/workflows/release.yml signing and signer verification (45-168); <reference repo>/docs/design/pol-808-release.md rows Signing and Identity. CT signs with an SSH key because artifact attestations need GitHub Enterprise Cloud on private repos, and ssh-keygen ships on every Mac and Linux host."
+   },
+   {
+    "name": "deploy.sh: signed releases only, lock, backup, health, hold, rollback",
+    "layer": "deploy",
+    "runs": "`deploy/deploy.sh <release-dir>` and `deploy/deploy.sh --rollback`. Steps: refuse on 2026-12-16 (America/Vancouver) unless --demo-day-override; verify the signature and every sha256 before any SSH; connect with -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts -o BatchMode=yes; take flock /var/lib/ct/deploy.lock; upload to /opt/ct/releases/<v>/ and run sha256sum -c on the host; install Caddy 2.11.9 linux_arm64 by sha256 5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165 on first run; run `caddy validate`, `systemd-analyze verify` and `systemd-analyze security ct-gateway`; back up with `ct-gateway admin backup` (VACUUM INTO, keeping 10); record which boxes are online; switch the /opt/ct/current symlink atomically and restart; wait up to 30 s for loopback /healthz, then https://communitytokens.org/api/version = <v>; hold 30 s with NRestarts unchanged; require the boxes online before to be online again within 45 s; run `CT_EXPECT_VERSION=<v> ./check.sh smoke`; keep 5 releases. Any failure switches back, restarts, re-checks and exits 1. Exit codes: 0 deployed or already running, 1 refused or rolled back, 2 usage, 130/143 interrupted with the previous release restored. SSH, SCP, CURL, SLEEP, DATE and SSH_KEYGEN can be overridden for scripts/test/test-deploy.sh.",
+    "blocks": "A bad release staying live; an unsigned or unreleased binary on the production host; two deploys at once; a deploy during the demo.",
+    "files": [
+     "deploy/deploy.sh",
+     "deploy/known_hosts",
+     "scripts/test/test-deploy.sh",
+     "deploy/ct-gateway.service",
+     "deploy/Caddyfile"
+    ],
+    "budget": "About 2 minutes per deploy",
+    "from_reference": "<reference repo>/scripts/deploy/deploy.sh header (1-45: liveness timeout and hold, rollback, lock, exit codes, overridable commands); <reference repo>/scripts/test/test-deploy.sh; <reference repo>/docs/design/staging-deploy.md."
+   },
+   {
+    "name": "smoke: read-only probes of the live site",
+    "layer": "deploy",
+    "runs": "`./check.sh smoke` (CT_LIVE=1, test/smoke, no skips, CT_BASE defaults to https://communitytokens.org). Checks: / returns 200 with the operator line; /api/boxes returns 200 as a JSON array with no test- names; /api/ledger?limit=1 returns 200; /api/version equals CT_EXPECT_VERSION when set; /install.sh starts with #!/bin/sh and its sha256 matches the release; /dl/SHA256SUMS and .sig verify against deploy/allowed_signers; the apex certificate has 21 days or more left; an unknown box name fails the TLS handshake, which proves tls-ask denies it and spares Let's Encrypt; port 80 redirects to 443; /internal/tls-ask, /healthz and /admin return 404 from outside; HSTS, CSP, nosniff, Referrer-Policy and frame-ancestors headers are present; a CORS preflight from https://communitytokens.org to a box host is allowed and one from another origin gets no Access-Control-Allow-Origin.",
+    "blocks": "A deploy completing (deploy.sh runs it and rolls back on failure) and a night passing (nightly runs it) while the public service is broken.",
+    "files": [
+     "test/smoke/smoke_test.go",
+     "check.sh"
+    ],
+    "budget": "Under 30 s",
+    "from_reference": "<reference repo>/docs/definition-of-done.md item 4 (an alert or probe covers failures); <reference repo>/scripts/deploy/deploy.sh health check."
+   },
+   {
+    "name": "e2e.sh against the deployed site",
+    "layer": "deploy",
+    "runs": "`./check.sh e2e` runs test/e2e/e2e.sh (bash, fail-safe skeleton) as the plan's Task 9 describes, with the fixed box name test-e2e so reruns never request new certificates. Over SSH it makes an invite, enrolls with qwen2.5:0.5b, and confirms through the API with the browser secret. Then it waits for online, gets a key, streams with curl, and runs `python3 test/e2e/sdk_check.py` non-streamed in a venv installed with `pip install --require-hashes -r test/e2e/requirements.txt` (openai==3.59.0). It finds the ledger row with include_test, stops the agent, waits for offline, and releases the name. It appends enroll-to-online, time to first token, ledger-row and offline seconds to dist/timings.csv, and ends `E2E PASS`.",
+    "blocks": "Claiming the demo flow works without proof on the deployed stack.",
+    "files": [
+     "test/e2e/e2e.sh",
+     "test/e2e/sdk_check.py",
+     "test/e2e/requirements.txt",
+     "scripts/test/test-e2e.sh"
+    ],
+    "budget": "About 4 minutes",
+    "from_reference": "Plan Task 9; <reference repo>/.github/workflows/ci.yml drills timing artifact (159-181)."
+   },
+   {
+    "name": "drills: one drill list, two worlds, timed targets",
+    "layer": "deploy",
+    "runs": "test/scenarios defines a World interface (Enroll, GetKey, Stream, StopAgent, PauseAgent, ResumeAgent, StopEngine, RestartGateway, WaitOnline, WaitOffline, Ledger, Record) and drills, each carrying Covers tags. EnrollToOnline (≤ 10 s), StreamAndLedger (row ≤ 5 s), CtrlCOffline (≤ 2 s), PauseOffline (consumer gets the SSE error, offline ≤ 45 s), ConsumerDisconnectFreesSlot (≤ 2 s), EngineStopped (502 'engine unavailable'), GatewayRestartReconnect (≤ 30 s plus jitter), QueueFull (23rd gets 429, in process only) and OwnerFirst (in process only). The in-process world (synctest, testnet, testengine) runs in every default test run. `./check.sh drills` (CT_LIVE=1, test/drills) runs the live world: HTTPS to communitytokens.org, ct-agent as a subprocess with box test-drills, kill -STOP/-CONT, and `systemctl restart ct-gateway` over SSH. It appends to dist/timings.csv (run_id, world, drill, metric, seconds, target, pass) and fails on a missed target.",
+    "blocks": "The design's timed promises (online in ten seconds, offline within a minute, slot freed within 2 s) going unmeasured; the demo script quoting numbers nobody measured.",
+    "files": [
+     "test/scenarios/scenarios.go",
+     "test/integration/integration_test.go",
+     "test/drills/live_test.go"
+    ],
+    "budget": "In process: a few seconds of wall time. Live: about 6 minutes",
+    "from_reference": "<reference repo>/dev/scenarios/scenarios.go (World interface, Covers tags); <reference repo>/dev/drills/drills.go; <reference repo>/systest/scenarios_test.go."
+   },
+   {
+    "name": "budget: the 60-second rule, measured",
+    "layer": "check.sh",
+    "runs": "`./check.sh budget` runs ./check.sh once to warm caches, then times a second run, and fails when that second run exceeds 60 s. It prints a row to paste into the timings table of docs/design/ci-gates.md. test.sh runs it, and the PR template asks for its row when a PR adds or slows a stage.",
+    "blocks": "The default gate creeping past Sev's 60-second rule unnoticed, as the reference's did.",
+    "files": [
+     "check.sh",
+     "docs/design/ci-gates.md"
+    ],
+    "budget": "About 2 minutes",
+    "from_reference": "<reference repo>/docs/design/pol-804-ci-gates.md lines 84 and 140 (60 s goal; measured 79 s warm on 2026-11-16)."
+   },
+   {
+    "name": "main ruleset: PR required, zero approvals, squash only, ci-status required",
+    "layer": "repo-settings",
+    "runs": "A ruleset on ~DEFAULT_BRANCH, enforcement active, with an empty bypass list. Rules: deletion; non_fast_forward; required_linear_history; pull_request with required_approving_review_count 0 and allowed_merge_methods [squash]; required_status_checks with strict policy and [{context: ci-status, integration_id: 15368}]. The full JSON and gh api command are in repo_settings.",
+    "blocks": "Direct and force pushes to main by anyone, agents with Sev's admin token included; deleting main; merging when ci-status is red, missing or stale.",
+    "files": [
+     "docs/design/ci-gates.md"
+    ],
+    "budget": "None",
+    "from_reference": "<reference repo>/README.md 'How a change reaches main'; <reference repo>/docs/design/pol-804-ci-gates.md. The reference requires an approval and, per its staging doc, no check; CT requires the check and no approval, as Sev asked."
+   },
+   {
+    "name": "Release tag ruleset and immutable releases",
+    "layer": "repo-settings",
+    "runs": "A ruleset on refs/tags/v* blocking deletion, non_fast_forward and update, with an empty bypass list, plus `gh api -X PUT repos/past5/communitytokens.org/immutable-releases` (the API answered enabled:false on 2026-12-10, so the feature is offered).",
+    "blocks": "A published agent build changing under producers who already installed it.",
+    "files": [
+     "docs/design/ci-gates.md"
+    ],
+    "budget": "None",
+    "from_reference": "<reference repo>/docs/design/pol-808-release.md (tag ruleset limited to admins)."
+   },
+   {
+    "name": "Actions policy: GitHub-owned actions only, SHA pinning required, read-only token",
+    "layer": "repo-settings",
+    "runs": "`allowed_actions: selected` with github_owned_allowed true, verified_allowed false, patterns []; `sha_pinning_required: true`; default workflow permissions read; Actions may not approve PRs; artifact and log retention 14 days. CT needs four GitHub-owned actions: checkout v7.0.1 3d3c42e5aac5ba805825da76410c181273ba90b1, cache v6.1.0 55cc8345863c7cc4c66a329aec7e433d2d1c52a9, upload-artifact v7.0.2 cf430e030ddbb5b0abf93d22962f4752f3646cd9 and download-artifact v8.0.2 9000827ccba6bdab643e8b6fd33ac0654aef8333.",
+    "blocks": "Third-party actions and tag-pinned actions running at all, whatever a workflow file says.",
+    "files": [
+     ".github/workflows/ci.yml",
+     ".github/workflows/nightly.yml",
+     ".github/workflows/release.yml"
+    ],
+    "budget": "None",
+    "from_reference": "<reference repo>/.github/workflows/ci.yml lines 77 and 177 (the same checkout and upload-artifact SHAs). The reference's stack.yml, drills.yml, nightly.yml and coverage.yml still use @v4/@v5 tags, which CT avoids from the first commit."
+   },
+   {
+    "name": "Dependabot: alerts, security updates, version updates with a 14-day cooldown",
+    "layer": "repo-settings",
+    "runs": "Turn on vulnerability-alerts and automated-security-fixes through the API (both off on 2026-12-10). .github/dependabot.yml covers gomod at / and /tools, github-actions, and pip at /test/e2e, weekly on Monday 06:00 America/Vancouver, with cooldown default-days 14, commit prefix build with scope (so titles read 'build(deps): ...'), one group per ecosystem and at most 3 open PRs. Dependabot does not touch the sha256 table in check.sh; nightly pins reports those.",
+    "blocks": "Dependencies and action pins ageing silently; security fixes waiting on a human to notice.",
+    "files": [
+     ".github/dependabot.yml"
+    ],
+    "budget": "None",
+    "from_reference": "Absent in the reference, which has no updater and whose inventory lists ageing pins as open."
+   },
+   {
+    "name": "Merge settings and Actions spending budget",
+    "layer": "repo-settings",
+    "runs": "Squash only, squash title PR_TITLE, squash message PR_BODY, delete branch on merge, auto-merge off, update-branch on, forking off. Set an Actions spending budget above $0 with an alert at 75%.",
+    "blocks": "Merge commits and rebase merges on main; stale branches; CI stopping at the monthly quota. With a $0 budget, ci-status would never report and every merge would block.",
+    "files": [
+     "docs/design/ci-gates.md"
+    ],
+    "budget": "None",
+    "from_reference": "<reference repo>/.claude/skills/review-by-hand/SKILL.md section 1 (squash title rule)."
+   },
+   {
+    "name": "Definition of done and PR template",
+    "layer": "process",
+    "runs": "docs/definition-of-done.md holds eight numbered items, imported into CLAUDE.md with @. .github/pull_request_template.md repeats them as checkboxes and adds What changed, Gate changes, Evidence and Verify it yourself sections. gatecheck docs asserts the template's box texts equal the DoD items; gatecheck pr enforces boxes, evidence and gate-change sections on each PR.",
+    "blocks": "A PR without proof. Sev's global rule asks that a completion claim carry the runner's own summary line.",
+    "files": [
+     "docs/definition-of-done.md",
+     ".github/pull_request_template.md",
+     "CLAUDE.md"
+    ],
+    "budget": "None",
+    "from_reference": "<reference repo>/docs/definition-of-done.md; <reference repo>/.github/pull_request_template.md; <reference repo>/CLAUDE.md (@ import)."
+   },
+   {
+    "name": "Branch and commit conventions",
+    "layer": "process",
+    "runs": "Branches: <type>/<slug> or <type>/<issue>-<slug> with type in feat, fix, test, docs, build, ci, deploy, refactor, chore; agent worktrees under .claude/worktrees/<name> (git-excluded, skipped by ./... and by gates), removed after merge. One plan task per branch and PR, cut from main. Commits and PR titles: `type(scope): what the system now does`, lower case after the colon, at most 72 characters, no trailing period; scopes gateway, agent, store, proto, hw, engine, web, deploy, gates, deps. The squash merge uses the PR title. The pre-push and commit-msg hooks and the pr stage enforce all of it.",
+    "blocks": "History drift of the kind the reference shows (two subject styles; about 30 sibling worktrees, several prunable).",
+    "files": [
+     "CLAUDE.md",
+     "tools/gatecheck/commitmsg.go",
+     ".githooks/pre-push"
+    ],
+    "budget": "None",
+    "from_reference": "Branches `sev/pol-NNN-<slug>` and `probe/<slug>` in the reference's git branch -a; <reference repo>/.claude/skills/review-by-hand/SKILL.md sections 1-2."
+   },
+   {
+    "name": "ADRs, feature design notes and the assumptions register, shape-checked",
+    "layer": "process",
+    "runs": "Decisions go in docs/adr/NNNN-title.md, numbered contiguously from 0001, each with headings Status, Context, Decision and Consequences. Status reads Proposed, Accepted by Sev, YYYY-MM-DD, or Superseded by NNNN. Feature behaviour goes in docs/design/<feature>.md, named by feature, with Mermaid component and sequence diagrams and these tables: Messages (Sender, Receiver, Transport, Schema); Acceptance criteria (#, Given, When, Then, Check); Failure behaviour (Failure, Result, How we see it, Test); Decisions (Topic, Choice, Reason); Open (#, Question, What we know). docs/assumptions.md has the columns ID, Check, Assumed today, Where in code, How to check, If wrong, Cleared by (a test or a dated manual check). gatecheck docs enforces numbering, headings, table columns and that every test cited is registered.",
+    "blocks": "Decisions with no record, a note out of step with its code, and untestable outside facts (Ollama, macOS sleep, Caddy, Let's Encrypt, venue Wi-Fi) left unrecorded before the demo.",
+    "files": [
+     "docs/adr/README.md",
+     "docs/design/README.md",
+     "docs/assumptions.md",
+     "tools/gatecheck/docs.go"
+    ],
+    "budget": "Under 1 s",
+    "from_reference": "<reference repo>/docs/adr/README.md; <reference repo>/docs/design/README.md; <reference repo>/docs/design/pol-810-gateway.md (acceptance criteria table); <reference repo>/docs/hardware-checks.md. The reference left numbering and format unchecked and has gaps (0001-0009 on branches, 0016 missing)."
+   },
+   {
+    "name": "Flaky tests and known holes",
+    "layer": "process",
+    "runs": "A flaky test gets its root cause fixed the same day, or moves to test/holes/holes_test.go with its seed, its symptom and a Given/When/Then comment behind `t.Skip(\"hole: ...\")`. Retry loops, -count reruns used to get green, and skips elsewhere fail the suppressions and testjson gates. Post-demo debts start there as holes: the agent as a launchd service, the nightly backup restore, alerts, replay of the previous agent release's frames, and the previous binary running on the new schema.",
+    "blocks": "Flakes normalised as noise; debts that grep cannot find.",
+    "files": [
+     "test/holes/holes_test.go",
+     "CLAUDE.md"
+    ],
+    "budget": "None",
+    "from_reference": "<reference repo>/systest/holes_test.go; <reference repo>/systest/hang_test.go (about lines 76-84); ER-21 and ER-23 in <reference repo>/docs/prd/managed-inference-prd.html."
+   },
+   {
+    "name": "Change freeze and the demo-day deploy refusal",
+    "layer": "process",
+    "runs": "From Tuesday 15 December 2026 18:00 Pacific, main takes only fixes for rehearsal findings, each through a PR with ci-status green. deploy.sh refuses to run on 16 December 2026 unless Sev passes --demo-day-override in his own terminal (the Claude guard denies the flag).",
+    "blocks": "A late change breaking the live demo.",
+    "files": [
+     "deploy/deploy.sh",
+     "CLAUDE.md"
+    ],
+    "budget": "None",
+    "from_reference": "Inventory testing row 'Post-deploy health check, hold and rollback' ('No deploys on demo day')."
+   },
+   {
+    "name": "Fresh-context verification for gate, hub and enrollment changes",
+    "layer": "process",
+    "runs": "Before Sev merges a PR touching gate files, internal/gateway/hub.go, proxy.go or enroll.go, a non-forked agent with no history of the change copies the PR's new tests onto the base, shows they fail there and pass on the head, quotes only the runners' summary lines stamped with SHA and date, and writes the PR's Verify it yourself section.",
+    "blocks": "A building session vouching for its own work (Sev's escalation rule). It requires no human reviewer.",
+    "files": [
+     ".github/pull_request_template.md",
+     "CLAUDE.md"
+    ],
+    "budget": "About 5 minutes of agent time",
+    "from_reference": "<reference repo>/.claude/skills/review-by-hand/SKILL.md (alpha base against beta head), with its approval parts dropped."
+   }
+  ],
+  "files_to_create": [
+   {
+    "path": "check.sh",
+    "purpose": "The one gate script: the default set in parallel under 60 s, plus named stages that CI, the hooks, test.sh and Claude hooks call by name.",
+    "key_contents": "#!/usr/bin/env bash, bash 3.2 safe, `set -euo pipefail`. Header comment: usage, the stage list, and the rule that CI and hooks call stages by name (docs/design/ci-gates.md).\n\nSkeleton copied from the reference check.sh with names changed: die/CLEANUP/cleanup/on_exit with CHECK_DONE (141-174), INT exits 130 and TERM exits 143, detect_platform/sha256_of/install_tool (212-311), unset_prefixed (653-661), annotate/finding/annotate_output (684-745). Only the cache path differs: ${XDG_CACHE_HOME:-$HOME/.cache}/communitytokens/{archives,tools}. Archives stay cached, and when GITHUB_ACTIONS=true install_tool re-checks an archive's sha256 before each extraction.\n\nPin block. Each pin carries a comment giving its release date and where its sha256 came from, and must be 14 days old or more, except Go security point releases:\nGO_VERSION=1.27.5 (go.dev/dl JSON): darwin-arm64 fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0, darwin-amd64 830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597, linux-amd64 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91, linux-arm64 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb\nGOLANGCI_LINT_VERSION=2.15.0 (sha256s from the reference ensure_golangci_lint 622-651): linux-amd64 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea, linux-arm64 b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998, darwin-arm64 d1e409481a8ca846c4bc97e781eb5cb1bd5c23353a0b3977a1cbda1b1b6447d5, darwin-amd64 767b899a28285e88ded2823d5dcc4bc5ef681173eb2d80f029a7b17ee4ece3b8\nSHELLCHECK_VERSION=0.11.0 (.tar.gz assets): linux.x86_64 b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6, linux.aarch64 68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc, darwin.aarch64 339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f, darwin.x86_64 c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51\nGITLEAKS_VERSION=8.30.1: linux_x64 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb, linux_arm64 e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080, darwin_arm64 b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5, darwin_x64 dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709\nZIZMOR_VERSION=1.33.1 (2026-11-22): aarch64-apple-darwin 68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011, x86_64-unknown-linux-gnu 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43, aarch64-unknown-linux-gnu aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35, x86_64-apple-darwin 8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29\nBIOME_VERSION=2.6.9 (2026-11-24): darwin-arm64 7c046458c6505ebb043f2e3402f17fbe185bf311e288ed51ed80cc38b102c6f5, linux-x64 5409e32eb17b47e0d1d9bbf213b749eba1f9c35d8b18fbd2ee55971157918a57, linux-arm64 df2dc6a7c8c0d094512e96e03318154d7412d7b405bc34dcf09a4508357cfdee, darwin-x64 3613b6c703fdbbdb6353a350f245de8910dd81cf5af292b7df39054ea003a739\nCADDY_VERSION=2.11.9 (2026-11-05): mac_arm64 d075afc620376679a77b453399bf7ada264cab3280b2833e4ed1372abc0c1c13, mac_amd64 22af256a2cc45606f6bfa8786cd89130529331319665926f4e972234a658fb30, linux_amd64 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb, linux_arm64 5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165\nRUFF_VERSION=0.17.6 (2026-11-19): aarch64-apple-darwin 72a886253072cd1bb6a5978a33a5a7add848ee315a8b0f1589f164a11c26328d, x86_64-apple-darwin 5e554db9c2663e1b84911446cab0a9fd4aa6d9a14dc751a4869d2f92209dcb70, x86_64-unknown-linux-gnu 94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3, aarch64-unknown-linux-gnu d4eea36ee6228f6c6bbcf0aea4ebf66fe0e595eedc6cffe628d7b8ba3623390f\nGO_IMAGE=golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f\n\nensure_go is the reference's 377-411 with these pins. It exports GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS=-buildvcs=false, unsets the 13 variables, and checks go env GOVERSION. When CT_IN_CONTAINER=1 it uses the image's Go and checks the version only.\nGATECHECK: built once per run with `go -C tools build -o $RUN_DIR/gatecheck ./gatecheck`.\n\nDEFAULT_STAGES=(languages suppressions hygiene lint types test secrets)\nstage_languages: gatecheck languages\nstage_suppressions: gatecheck suppressions\nstage_hygiene: go mod tidy -diff; go -C tools mod tidy -diff; go mod verify (both); gatecheck pins notlinked registry thinmain docs hooks repofiles\nstage_lint: gatecheck golangciconfig .golangci.yml; golangci-lint config verify; golangci-lint fmt --diff; then, in parallel, GOOS=darwin GOARCH=arm64 and GOOS=linux GOARCH=amd64 runs of golangci-lint run \"${GOLANGCI_RUN_FLAGS[@]}\" ./..., plus one run in tools/. GOLANGCI_RUN_FLAGS=(--config .golangci.yml --max-issues-per-linter=0 --max-same-issues=0 --uniq-by-line=false --output.text.print-issued-lines=false --tests=true --issues-exit-code=1 --fix=false --allow-parallel-runners), with unset_prefixed GOLANGCI_ and GOPACKAGESDRIVER=off. Then shellcheck --norc --enable=all --severity=style --external-sources --format=gcc on the sh and bash files gatecheck languages lists, with SHELLCHECK_OPTS unset; actionlint; zizmor --offline --no-config --persona=pedantic; biome ci --config-path=biome.json web/; caddy fmt --diff and caddy validate with temp XDG dirs; ruff check and ruff format --diff; gatecheck workflows prose html unit biomeconfig ruffconfig.\nstage_types: four targets of CGO_ENABLED=0 go build ./... && go vet ./..., the same in tools/, then gatecheck everyfilebuilds.\nstage_test: stage_test_go then stage_test_shell.\nstage_test_go: go test -json -race -shuffle=on -count=1 -timeout=60s -covermode=atomic -coverpkg=./internal/... -coverprofile=$OUT/cover.out ./... | gatecheck testjson; go -C tools test -json -race -shuffle=on -count=1 ./... | gatecheck testjson; gatecheck coverage --profile $OUT/cover.out --base ${BASE:-merge-base}. CGO_ENABLED is left unset here because -race on Linux needs cgo.\nstage_test_shell: for f in scripts/test/test-*.sh; do bash \"$f\"; done\nstage_secrets: as in the secrets gate.\nNamed stages: setup (git config core.hooksPath .githooks, install every tool, print next steps), precommit, commit-msg <file>, fmt-file <path>, deps, test-offline, engine, browser, install, fuzz, soak, vulns, secrets-history, budget, smoke, e2e, drills, build (the release-build logic for local use; replaces the plan's Makefile), release-verify, release-build, release-scan, release-draft, pr, repo-settings, pins, ci-status (jq over NEEDS_JSON as the reference's stage_ci_status 2497-2521), nightly-alert.\nrun_all: install tools serially, then start each default stage in the background, wait for all, print each log in order with its seconds, and end `check.sh: all 7 stages passed in N s (budget 60 s)` or `check.sh: failed: <names>`. CHECK_JOBS=1 runs serially. Unknown stage: usage to stderr, exit 2."
+   },
+   {
+    "path": "test.sh",
+    "purpose": "The slower laptop run Sev asked for: a list of check.sh stages and no test logic of its own.",
+    "key_contents": "#!/usr/bin/env bash\n# The slower laptop run: ./check.sh, then every named stage that runs here\n# without touching production. --live adds the stages that call\n# communitytokens.org. Each entry is a check.sh stage; gatecheck workflows\n# fails if this file runs anything else.\nset -euo pipefail\ncd \"$(dirname \"$0\")\"\nstages=(default test-offline engine browser install fuzz vulns budget)\nlive=(smoke e2e drills)\nif [[ ${1:-} == --live ]]; then stages+=(\"${live[@]}\"); fi\nfailed=(); start=$SECONDS\nfor s in \"${stages[@]}\"; do\n  if [[ $s == default ]]; then ./check.sh || failed+=(default); else FUZZTIME=${FUZZTIME:-20s} ./check.sh \"$s\" || failed+=(\"$s\"); fi\ndone\nif ((${#failed[@]})); then echo \"test.sh: failed: ${failed[*]}\"; exit 1; fi\necho \"test.sh: ${#stages[@]} stages passed in $((SECONDS-start)) s\""
+   },
+   {
+    "path": "mise.toml",
+    "purpose": "Version pins for editors and ad hoc commands. check.sh stays the source of truth and fails when these differ.",
+    "key_contents": "# Interactive pins. check.sh downloads and verifies the same versions by\n# sha256, and its hygiene stage fails when this file disagrees with it.\n[tools]\ngo = \"1.27.5\"\ngolangci-lint = \"2.15.0\"\nshellcheck = \"0.11.0\"\npython = \"3.13\"  # for test/e2e/sdk_check.py only; the e2e stage installs its packages by hash"
+   },
+   {
+    "path": "go.mod",
+    "purpose": "Move the shipped module to the pinned toolchain (edit).",
+    "key_contents": "module github.com/past5/communitytokens.org\n\ngo 1.27.0\n\ntoolchain go1.27.5\n\nrequire (\n\tgithub.com/coder/websocket v1.8.14   // v1.8.16 of 2026-12-04 waits for the 14-day rule; Dependabot proposes it\n\tmodernc.org/sqlite v1.63.0           // 2026-11-22; v1.38.2 was held back only to stay on Go 1.24\n)\nLeave chromedp out of this file's test-only requires until the browser stage lands (test/browser imports github.com/chromedp/chromedp v0.24.0). There are no tool directives here (gomoddirectives tool-forbidden)."
+   },
+   {
+    "path": "tools/go.mod",
+    "purpose": "A dev-only module for gate code and Go-built tools, kept out of the shipped module's dependency graph and its govulncheck results.",
+    "key_contents": "module github.com/past5/communitytokens.org/tools\n\ngo 1.27.0\n\ntoolchain go1.27.5\n\ntool (\n\tgithub.com/rhysd/actionlint/cmd/actionlint\n\tgolang.org/x/vuln/cmd/govulncheck\n)\n\nrequire (\n\tgithub.com/rhysd/actionlint v1.7.12\n\tgolang.org/x/vuln v1.10.0\n\tgo.yaml.in/yaml/v3 v3.0.6\n\tgolang.org/x/net v0.63.0\n)\n./... in the root module skips this nested module; check.sh lints, vets and tests it with go -C tools."
+   },
+   {
+    "path": "tools/gatecheck/",
+    "purpose": "The repo-specific gates in Go, each with its own tests and known-bad fixtures, run as `gatecheck <subcommand>`.",
+    "key_contents": "main.go dispatches subcommands; each prints path:line: message findings and exits 1 on any finding. Files: languages.go (the language table as a Go slice of rows {Name, Match, Lint, Types, TestStage}, classification by name, extension, shebang, data), suppressions.go, golangciconfig.go, biomeconfig.go (biome.json may not hold \"off\", overrides, linter.enabled false, or files.includes narrower than web/**), ruffconfig.go (ruff.toml may hold only target-version, line-length, lint.select=[\"ALL\"] and the reasoned ignores), workflows.go, testjson.go, coverage.go, registry.go, everyfile.go, notlinked.go, thinmain.go, pins.go, docs.go, hooks.go, repofiles.go, prose.go, html.go (golang.org/x/net/html), unit.go, pr.go, commitmsg.go, vulnreport.go (govulncheck JSON: fail when fixed_version is set). Tests: each rule has a testdata/<rule>/ good fixture and one mutated copy per rule that must produce the named finding, plus a guard test that fails if a mutation left its input unchanged. Marker strings that the suppressions scan bans are built from fragments in source and tests."
+   },
+   {
+    "path": "tools/gatecheck/registry.go",
+    "purpose": "Tests that must exist, so a rename or deletion fails lint.",
+    "key_contents": "type Row struct{ Pkg, Test, Covers string }\nSeeded now from tests that exist on build/demo: proto TestCodecRoundTrip, TestCodecConcurrentSend; store TestStoreMigratesAndInserts; hw TestParseDarwin; engine TestDetectOllama, TestDetectLMStudio, TestDetectNone; gateway TestSlotsAndQueue, TestOwnerFirst, TestOwnerJoinsFullQueue, TestQueueTimeout, TestCancelFreesSlot (Review Focus 1), TestAgentDropEndsStreams (RF2), TestHeartbeatOffline, TestFirstByteTimeout, TestAgentAuthAndCard, TestReconnectReplacesConnection, TestShapeRequest (RF3), TestUsageFromStream, TestUsageFromJSON, TestLedgerNullUsage (RF4), TestKeyLimits, TestProxyErrors, TestBoxFromHost, TestModelsRelayed.\nAdded by the PR that lands each: gateway TestEnrollHappyPath, TestEnrollNeedsBrowserSecret, TestEnrollExpires, TestBoxNameRules (RF5), TestReenrollSameMachine (RF5), TestKeyIssueLimits, TestCardsHideTestBoxes, TestLedgerTotalsExcludeTest, TestTLSAsk, TestRoutesDeclared, TestSecurityHeaders, TestAgentSilentEndsStreams (laptop sleep: frozen connection), TestNoPromptOrKeyStored (design 'Failure even if it works': stream a marked prompt with a marked key, then search the DB file, WAL and captured slog output for both), TestPageCarriesNoticeAndOperator, TestHubInvariantsProperty (testing/quick), TestLedgerTotalsProperty; FuzzShapeRequest, FuzzSSEUsage, FuzzBoxName, FuzzCardJSON, FuzzBoxFromHost; proto TestFrameWireKeys (golden JSON), FuzzFrameDecode; agent TestRejectsUnsharedModel (RF3), TestOnlyAllowedPaths, TestModelsListFiltered, TestStreamsAndCancels, TestReconnectBackoff (RF2), TestEnrollFlow, TestOnlyLoopbackEngine, TestConfigMode0600, TestCtrlCClosesCleanly (child process: first SIGINT closes the WebSocket so the box shows offline within 2 s and exits 0; a second SIGINT within 1 s exits 130); store TestMigrationsSealed (at the first production deploy); test/integration TestEndToEndStub, TestEndToEndOllama, TestScenariosInProcess; testengine TestStubMatchesRecordedStream, TestStubHonoursCancel, TestStubWithoutUsage; testnet TestFrozenConnHangsUntilDeadline, TestClosedListenerRefuses, TestWritesStreamInOrder; test/browser TestOnboarding; test/smoke TestSmoke; test/install TestInstall; test/drills TestDrillsLive."
+   },
+   {
+    "path": "tools/gatecheck/coverage.go",
+    "purpose": "Coverage floors and exclusions, each with its reason.",
+    "key_contents": "const TotalFloor = 80.0      // raised to the measured total, rounded down, when adopted; only rises\nconst PackageFloor = 70.0\nconst ChangedFloor = 90.0    // share of changed statement lines that ran\nvar Excluded = []Exclusion{\n {\"cmd/ct-gateway\", \"thin main, one call into gateway.Main; TestCtrlCClosesCleanly runs it as a child process, which coverage does not count without GOCOVERDIR\"},\n {\"cmd/ct-agent\", \"same, into agent.Main\"},\n {\"internal/hw/cmd/probe\", \"manual probe printed for plan Task 2 step 4\"},\n {\"internal/testengine\", \"test support\"}, {\"internal/testnet\", \"test support\"}, {\"internal/testgate\", \"test support\"}, {\"test/\", \"test support\"},\n}\nChanged lines come from `git diff -U0 --no-renames <base>...HEAD` plus `git diff -U0 HEAD`, limited to non-test .go files in measured packages. A file the running GOOS does not build is listed as `unmeasured on <goos>`."
+   },
+   {
+    "path": ".golangci.yml",
+    "purpose": "Strict golangci-lint 2.15.0 config: every linter on, each switched-off linter with a written reason, and the config locked by gatecheck golangciconfig.",
+    "key_contents": "Start from the strict design (`git -C <reference> show 304a0d5:.golangci.yml`) and keep its header that defines reason codes (a) contradicts another check, (b) duplicates one, (c) rejects code Go's API or idiom requires, (d) needs project input that does not exist yet. Take every setting from that file except these CT changes:\nformatters.settings.gofumpt.module-path and goimports.local-prefixes: github.com/past5/communitytokens.org\nlinters.disable: exhaustruct (b), exhaustruct_v5 (c: zero values are Go's idiom for optional fields; proto.Frame's omitempty fields rely on them), gomodguard (b), gomodguard_v2 (b: depguard holds the import rules), wsl (b), cyclop (a), gocyclo (a), nlreturn (b), goheader (d: no licence header chosen)\ndepguard.rules:\n  main: {list-mode: strict, files: [$all, '!**/test/browser/**'], allow: [$gostd, github.com/past5/communitytokens.org, github.com/coder/websocket, modernc.org/sqlite], deny: [unsafe, math/rand$ (use crypto/rand; seeded drills use math/rand/v2 in test code), log$ (use log/slog with an injected logger), github.com/pkg/errors]}\n  browser: {list-mode: strict, files: ['**/test/browser/**'], allow: [$gostd, github.com/past5/communitytokens.org, github.com/chromedp]}\n  prod: {list-mode: lax, files: [$all, '!$test', '!**/test/**', '!**/internal/testengine/**', '!**/internal/testnet/**', '!**/internal/testgate/**'], deny: [net/http/httptest, testing, testing/synctest, testing/quick, math/rand/v2, github.com/past5/communitytokens.org/internal/testengine, .../internal/testnet, .../internal/testgate, .../test]}\n  store: {list-mode: lax, files: [$all, '!**/internal/store/**'], deny: [database/sql, modernc.org/sqlite]} (queries live in internal/store)\n  exec: {list-mode: lax, files: [$all, '!**/internal/hw/**', '!$test', '!**/test/**'], deny: [os/exec]} (the agent runs nothing on a producer's machine beyond the hardware probes)\n  websocket: {list-mode: lax, files: [$all, '!**/internal/proto/**', '!**/internal/gateway/**', '!**/internal/agent/**', '!$test', '!**/test/**'], deny: [github.com/coder/websocket]}\nThe reference's encoding/json boundary rule is dropped: relay frames and the OpenAI API are JSON by design.\nforbidigo.forbid: ^(fmt\\.Print(|f|ln)|print|println)$ (write through an injected *slog.Logger or io.Writer; the probe and the agent's status lines take an io.Writer); ^time\\.Sleep$ (use timers with a context; tests use synctest.Wait); ^http\\.(Get|Head|Post|PostForm)$ and ^http\\.DefaultClient$ (use a client with timeouts)\nsloglint.forbidden-keys: [time, level, msg, source, prompt, messages, content, body, authorization, api_key, key, token, secret, invite, code]\ngomoddirectives: {toolchain-forbidden: false (reason: the toolchain line makes plain go commands on the laptop switch to the pinned compiler; hygiene asserts it equals GO_VERSION), tool-forbidden: true (tools live in tools/go.mod), go-debug-forbidden: true, check-module-path: true}\nlll.line-length: 120\nKeep from the strict file: errcheck check-type-assertions/check-blank/disable-default-exclusions, govet enable-all with findcall off and shadow strict, staticcheck all, gosec audit, revive enable-all at confidence 0 with its 12 rules off, gocritic enable-all except ruleguard and unnamedResult, exhaustive (switch, mapliteral, typeswitch; default-case-required), godoclint all, godot all, gocognit 15, nakedret 0, nolintlint require-explanation and require-specific, paralleltest ignore-missing and check-cleanup, usetesting, varnamelen, wrapcheck, unparam check-exported, run.modules-download-mode readonly, relative-path-mode cfg."
+   },
+   {
+    "path": "biome.json",
+    "purpose": "Biome 2.6.9 lint and format for web/, locked by gatecheck biomeconfig.",
+    "key_contents": "{\n  \"$schema\": \"https://biomejs.dev/schemas/2.6.9/schema.json\",\n  \"vcs\": {\"enabled\": true, \"clientKind\": \"git\", \"useIgnoreFile\": true},\n  \"files\": {\"includes\": [\"web/**\"]},\n  \"formatter\": {\"enabled\": true, \"indentStyle\": \"space\", \"indentWidth\": 2, \"lineWidth\": 100},\n  \"linter\": {\"enabled\": true, \"rules\": {\"recommended\": true, \"a11y\": \"error\", \"complexity\": \"error\", \"correctness\": \"error\", \"performance\": \"error\", \"security\": \"error\", \"style\": \"error\", \"suspicious\": \"error\"}}\n}\nConfirm that 2.6.9 accepts a severity per group with `biome check --config-path=biome.json`; if it does not, list each stable rule at error instead. The page's app.js stays a plain ES module with no build step."
+   },
+   {
+    "path": "ruff.toml",
+    "purpose": "ruff 0.17.6 config for the one Python file (the OpenAI SDK check), locked by gatecheck ruffconfig.",
+    "key_contents": "target-version = \"py313\"\nline-length = 100\n[lint]\nselect = [\"ALL\"]\nignore = [\n  \"D203\",   # (a) contradicts D211\n  \"D213\",   # (a) contradicts D212\n  \"COM812\", # (a) contradicts the formatter\n  \"ISC001\", # (a) contradicts the formatter\n  \"T201\",   # (c) the check prints one result line that e2e.sh reads\n]"
+   },
+   {
+    "path": ".gitleaks-default.toml",
+    "purpose": "gitleaks 8.30.1's default rules, vendored with path allowlists removed so every path is scanned.",
+    "key_contents": "Upstream https://github.com/gitleaks/gitleaks/blob/v8.30.1/config/gitleaks.toml (the reference records its sha256 as e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf). Apply the reference's five edits, marked '# CT edit' with a header listing them: (1) remove the global paths allowlist; (2) anchor the true|false|null regex as '''(?i)^(?:true|false|null)$'''; (3) remove generic-api-key's Yocto AND-condition allowlist; (4) and (5) remove the README exemptions in github-app-token and github-pat. The header gives the curl and diff commands to compare against upstream, and says a gitleaks upgrade means vendoring again. Write the header fresh; copy no wording that names the reference's company."
+   },
+   {
+    "path": ".gitleaks.toml",
+    "purpose": "Extends the vendored defaults with value-only allowlists and rules for CT's own secret formats.",
+    "key_contents": "[extend]\npath = \".gitleaks-default.toml\"\n\n[[allowlists]]\ndescription = \"Placeholder Community Tokens secrets in docs, page copy and tests (ctk_your_key and the like)\"\nregexTarget = \"secret\"\nregexes = ['''^ct[ktsi]_your[_-][a-z0-9_-]*$''']\n\n[[allowlists]]\ndescription = \"Go module checksum lines in go.sum\"\ntargetRules = [\"generic-api-key\"]\nregexTarget = \"line\"\nregexes = ['''^\\n?[A-Za-z0-9./_~-]+ v[0-9A-Za-z.+-]+(?:/go\\.mod)? h1:[A-Za-z0-9+/]{43}=$''']\n\n[[rules]]\nid = \"ct-consumer-key\"\ndescription = \"Community Tokens consumer key\"\nregex = '''(?i)\\bctk_[a-z2-7]{32}\\b'''\nkeywords = [\"ctk_\"]\n\n[[rules]] id = \"ct-box-token\", regex '''(?i)\\bctt_[a-z2-7]{52}\\b''', keywords [\"ctt_\"]\n[[rules]] id = \"ct-enrollment-secret\" (browser and redeem secrets), regex '''(?i)\\bcts_[a-z2-7]{52}\\b''', keywords [\"cts_\"]\n[[rules]] id = \"ct-invite\", regex '''(?i)\\bcti_[a-z2-7]{16,52}\\b''', keywords [\"cti_\"]\n[[rules]] id = \"git-lfs-pointer\", regex '''version https://git-lfs\\.github\\.com/spec/v1''' (copied from the reference)\nThis asks Task 4 to give each secret a prefix: ctk_ plus 32 lower-case unpadded base32 characters for consumer keys (as planned), ctt_ plus 52 for box tokens (32 random bytes), cts_ plus 52 for browser and redeem secrets, and cti_ for invites. The prefixes let gitleaks catch a pasted token that would otherwise look like random text."
+   },
+   {
+    "path": ".gitleaksignore",
+    "purpose": "Fingerprints that excuse a false positive, each pinned to the commit that holds it.",
+    "key_contents": "Empty at first, with a comment line: entries are commit:file:rule:line with a 40-hex commit, and a PR may add entries only for its own commits (check.sh secrets enforces both, after the reference check_ignore_file at check.sh 1946)."
+   },
+   {
+    "path": "scripts/test/test-secret-scan.sh",
+    "purpose": "Self-test proving the CT rules fire and the allowlists stay narrow.",
+    "key_contents": "# tests: check.sh .gitleaks.toml .gitleaks-default.toml. Each case builds a one-commit sandbox with GIT_CONFIG_GLOBAL=/dev/null and the caller's GIT_* variables unset, assembling secret-shaped strings from fragments at runtime. Cases: a ctk_ key in a .md file, in testdata/ and in a commit message is caught; ctk_your_key passes; a ctt_ token in a Go test fixture is caught; a go.sum line passes generic-api-key; a key pasted inside .gitleaks.toml's own allowlist is caught when scanned with the vendored defaults alone; an LFS pointer fails; a paths or useDefault key in either config fails; a PR_TITLE or PR_BODY holding a key fails ./check.sh secrets; a .gitleaksignore entry naming a commit outside the range fails. It ends `test-secret-scan: N cases passed`."
+   },
+   {
+    "path": ".githooks/pre-commit",
+    "purpose": "Fast checks on staged changes before a commit exists.",
+    "key_contents": "#!/usr/bin/env bash\nset -euo pipefail\nexec ./check.sh precommit"
+   },
+   {
+    "path": ".githooks/commit-msg",
+    "purpose": "Subject convention, Claude attribution and secrets in the message.",
+    "key_contents": "#!/usr/bin/env bash\nset -euo pipefail\nexec ./check.sh commit-msg \"$1\""
+   },
+   {
+    "path": ".githooks/pre-push",
+    "purpose": "The default gate plus a secrets scan of the pushed range; refuses main and v* tags.",
+    "key_contents": "#!/usr/bin/env bash\nset -euo pipefail\n# Reads <local ref> <local sha> <remote ref> <remote sha> lines on stdin.\nzero=0000000000000000000000000000000000000000\nwhile read -r lref lsha rref rsha; do\n  case $rref in refs/heads/main) echo 'pre-push: main takes squash merges through a PR only' >&2; exit 1;; refs/tags/v*) echo 'pre-push: release tags come from Sev' >&2; exit 1;; esac\n  branch=${rref#refs/heads/}\n  [[ $branch =~ ^(feat|fix|test|docs|build|ci|deploy|refactor|chore)/[a-z0-9][a-z0-9-]{1,48}$ ]] || { echo \"pre-push: branch $branch is not <type>/<slug>\" >&2; exit 1; }\n  [[ $lsha == \"$zero\" ]] && continue\n  base=$rsha; [[ $base == \"$zero\" ]] && base=$(git merge-base origin/main \"$lsha\")\n  ./check.sh\n  BASE=$base HEAD=$lsha ./check.sh secrets\ndone"
+   },
+   {
+    "path": ".claude/settings.json",
+    "purpose": "Shared Claude Code settings: attribution off, deny rules and the four hooks.",
+    "key_contents": "{\n  \"attribution\": {\"commit\": \"\", \"pr\": \"\", \"sessionUrl\": false},\n  \"permissions\": {\n    \"deny\": [\n      \"Bash(git commit --no-verify:*)\", \"Bash(git push --no-verify:*)\", \"Bash(git push --force:*)\", \"Bash(git push -f:*)\",\n      \"Bash(git config core.hooksPath:*)\", \"Bash(gh pr merge:*)\", \"Bash(deploy/sign-release.sh:*)\",\n      \"Read(~/.communitytokens/config.json)\", \"Read(~/.ssh/ct_release_ed25519)\", \"Read(./.env)\", \"Read(./.env.*)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$CLAUDE_PROJECT_DIR\\\"/.claude/hooks/guard-bash.sh\"}]},\n      {\"matcher\": \"Edit|MultiEdit|Write|NotebookEdit\", \"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$CLAUDE_PROJECT_DIR\\\"/.claude/hooks/ask-gate-edit.sh\"}]}\n    ],\n    \"PostToolUse\": [\n      {\"matcher\": \"Edit|MultiEdit|Write\", \"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$CLAUDE_PROJECT_DIR\\\"/.claude/hooks/format-file.sh\"}]}\n    ],\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$CLAUDE_PROJECT_DIR\\\"/.claude/hooks/stop-check.sh\", \"timeout\": 180}]}],\n    \"SubagentStop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"\\\"$CLAUDE_PROJECT_DIR\\\"/.claude/hooks/stop-check.sh\", \"timeout\": 180}]}]\n  }\n}\n.claude/settings.local.json stays gitignored. The prefix deny rules are a first line; guard-bash.sh holds the full rules, because flag order can slip past a prefix."
+   },
+   {
+    "path": ".claude/hooks/guard-bash.sh",
+    "purpose": "PreToolUse guard for Bash commands that bypass hooks, merge, change settings, sign, or deploy on demo day.",
+    "key_contents": "#!/usr/bin/env bash\n# tests: scripts/test/test-hooks.sh\nset -euo pipefail\ncmd=$(jq -r '.tool_input.command // empty')\ndeny() { jq -n --arg r \"$1\" '{hookSpecificOutput:{hookEventName:\"PreToolUse\",permissionDecision:\"deny\",permissionDecisionReason:$r}}'; exit 0; }\nask()  { jq -n --arg r \"$1\" '{hookSpecificOutput:{hookEventName:\"PreToolUse\",permissionDecision:\"ask\",permissionDecisionReason:$r}}'; exit 0; }\nThe command is normalised to single spaces, then checked in this order:\n--no-verify, or git commit with a -n flag, gives deny 'hooks stay on; fix what the hook reports (two failed attempts: stop and ask Sev)'.\ngit push with --force, --force-with-lease, -f or a +refspec gives deny.\ngit push naming main, HEAD:main, refs/heads/main or v[0-9]* gives deny 'main takes PRs; release tags come from Sev'.\ncore.hooksPath gives deny.\ngh pr merge, or gh release create|edit|delete, gives deny 'Sev merges and releases'.\ngh api with -X or --method PUT|PATCH|POST|DELETE on rulesets, /protection, actions/permissions, immutable-releases or vulnerability-alerts gives deny 'repo settings change by hand; see docs/design/ci-gates.md'.\ndeploy/sign-release.sh or --demo-day-override gives deny.\nA read of .communitytokens/config.json or ct_release_ed25519 gives deny.\nA gate path (check.sh, test.sh, tools/, .github/, .githooks/, .claude/, .golangci.yml, biome.json, ruff.toml, .gitleaks, mise.toml, go.mod) together with a write operator (sed -i, perl -i, >, >>, tee, mv, cp, rm, truncate, git checkout --, git restore) gives ask.\nAnything else exits 0 with no output. /usr/bin/jq ships with macOS 15."
+   },
+   {
+    "path": ".claude/hooks/ask-gate-edit.sh",
+    "purpose": "Asks Sev before an agent edits a file that decides what the gates report.",
+    "key_contents": "#!/usr/bin/env bash\n# tests: scripts/test/test-hooks.sh\nset -euo pipefail\np=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty'); rel=${p#\"$CLAUDE_PROJECT_DIR\"/}\ncase $rel in check.sh|test.sh|tools/*|.github/*|.githooks/*|.claude/*|.golangci.yml|biome.json|ruff.toml|.gitleaks*|mise.toml|go.mod|tools/go.mod|deploy/allowed_signers)\n  jq -n --arg r \"$rel decides what the gates report; Sev approves each edit (docs/design/ci-gates.md)\" '{hookSpecificOutput:{hookEventName:\"PreToolUse\",permissionDecision:\"ask\",permissionDecisionReason:$r}}';;\nesac"
+   },
+   {
+    "path": ".claude/hooks/format-file.sh",
+    "purpose": "Formats a file right after an agent edits it.",
+    "key_contents": "#!/usr/bin/env bash\n# tests: scripts/test/test-hooks.sh\nset -uo pipefail\np=$(jq -r '.tool_input.file_path // empty'); case $p in *.go|*/web/*.js|*/web/*.css|*/web/*.html) \"$CLAUDE_PROJECT_DIR\"/check.sh fmt-file \"$p\" >&2 || true;; esac; exit 0"
+   },
+   {
+    "path": ".claude/hooks/stop-check.sh",
+    "purpose": "Blocks an agent from ending its turn on a red tree, once.",
+    "key_contents": "#!/usr/bin/env bash\n# tests: scripts/test/test-hooks.sh\nset -uo pipefail\nin=$(cat); [[ $(jq -r '.stop_hook_active' <<<\"$in\") == true ]] && exit 0\ncd \"$CLAUDE_PROJECT_DIR\"\ngit status --porcelain | grep -Eq '\\.(go|sh|js|css|html|py|ya?ml|service)$|Caddyfile$|go\\.(mod|sum)$' || exit 0\nlog=$(mktemp); trap 'rm -f \"$log\"' EXIT\nif ./check.sh >\"$log\" 2>&1; then exit 0; fi\njq -n --arg r \"$(tail -n 1 \"$log\")\"$'\\n'\"$(grep -E '^[^ ]+:[0-9]+: ' \"$log\" | head -n 40)\" '{decision:\"block\",reason:$r}'"
+   },
+   {
+    "path": "CLAUDE.md",
+    "purpose": "Rules every agent session loads, with the definition of done imported.",
+    "key_contents": "# communitytokens.org\n\nProducers share a computer's local LLM through `ct-agent`, which dials out to the gateway; consumers call `<box>.communitytokens.org` with a key; a public ledger counts every call. One Go module, plus the dev-only `tools/` module. Design: `docs/design/2026-12-10-demo-design.md`. Plan: `docs/superpowers/plans/2026-12-10-demo.md`. Layout, operations and troubleshooting: `README.md`. Gates and the reason for each: `docs/design/ci-gates.md`.\n\n## Definition of done\n\n@docs/definition-of-done.md\n\n## Rules\n\n- Run `./check.sh` before claiming work is done, and paste its last line. `./test.sh` runs the slower laptop stages; CI runs the same stages by name.\n- Gates read tracked files only: `git add` a new file before `./check.sh`.\n- Fix findings in the code. Suppression comments and edits that loosen a linter config fail the gates.\n- Write the failing test first and watch it fail. A bug fix lands with a test that failed before the fix. A test named in the plan or in a design note goes into `tools/gatecheck/registry.go` in the PR that adds it.\n- Tests reach only loopback servers they start. Ollama, Chrome and communitytokens.org are reached only behind `CT_REAL_ENGINE=1`, `CT_BROWSER=1`, `CT_INSTALL=1` and `CT_LIVE=1`, which only named check.sh stages set, through `internal/testgate.Require`.\n- Timer tests run in `testing/synctest` bubbles over `internal/testnet`. Wait with `synctest.Wait`; `time.Sleep` fails lint.\n- A flaky test gets its root cause fixed the same day, or moves to `test/holes` with its seed and symptom. Retries and repeated runs to get green are out.\n- Gate files are listed in `docs/design/ci-gates.md`. The Claude hook asks Sev before each edit, and the PR body's Gate changes section says what changed and why.\n- Every change reaches `main` through a PR from a `<type>/<slug>` branch, one plan task per PR, squash merged by Sev after `ci-status` passes. Hooks stay on. After a hook fails, fix the cause; after two failed attempts, stop and ask Sev.\n- Commit subjects and PR titles read `type(scope): what the system now does`, lower case after the colon, at most 72 characters. Types: feat fix test docs build ci deploy refactor perf chore revert.\n- Visible text follows the house style: no em dash, no \"X, not Y\", none of just, really, basically, actually, simply or real, and Canadian spelling. `gatecheck prose` checks `web/`, `docs/demo/` and what the browser stage sees.\n- Behaviour lives in `docs/design/<feature>.md`, edited in the PR that changes the code; decisions go in `docs/adr/NNNN-title.md`. A change resting on outside behaviour CI cannot show adds a row to `docs/assumptions.md`.\n- The gateway accepts agents one release back. `hello` carries the agent version, and a frame field leaves the gateway only after no connected agent sends it.\n- Logs, ledger rows, test output and docs hold no prompt, answer, key, token or invite. Examples use `ctk_your_key`.\n- Production changes go through `deploy/deploy.sh` with a release Sev signed. deploy.sh refuses to run on 16 December 2026, demo day.\n- Commits and PRs carry no Claude attribution."
+   },
+   {
+    "path": "docs/definition-of-done.md",
+    "purpose": "Eight conditions every change meets, repeated by the PR template.",
+    "key_contents": "# Definition of done\n\nA change is done when all eight hold. The PR template repeats them; each box is ticked, or followed by `n/a: <reason>`.\n\n1. The feature's design note states the acceptance criteria as Given / When / Then before the code is written.\n2. A check proves each criterion: a test registered in `tools/gatecheck/registry.go`, or, for infrastructure, a recorded probe (command, output, date) in the PR.\n3. It ran end to end before production: the in-process integration test, and, for a change to deploys, the agent or the page, a `test-` box on the live site, with `./test.sh --live` output in the PR.\n4. A probe or alert covers each failure worth knowing about: a smoke check, a nightly job or a drill.\n5. Visible text passes `gatecheck prose`, and the PR lists each new or changed sentence.\n6. Follow-ups are GitHub issues linked from the PR. A change people can see carries screenshots from the browser stage or a short recording.\n7. At least one integration or end-to-end test covers the feature.\n8. A bug fix carries a test that failed before the fix, and the PR pastes `./check.sh`'s last line."
+   },
+   {
+    "path": ".github/pull_request_template.md",
+    "purpose": "Evidence-first PR body that gatecheck pr reads.",
+    "key_contents": "## What changed\n\n<!-- One sentence on what the system now does. Plan task. Design note path, or `Design note: none, because ...`. Binaries changed: ct-gateway, ct-agent, page. -->\n\n## Definition of done\n\n- [ ] 1. The feature's design note states the acceptance criteria as Given / When / Then before the code is written.\n(boxes 2-8 carry the exact text of docs/definition-of-done.md; gatecheck docs fails when they differ)\n\n## Gate changes\n\n<!-- Each gate file this PR changes, and why. `none` when there are none. -->\n\n## Evidence\n\n<!-- Runner summary lines only: `check.sh: all 7 stages passed in N s`, `test.sh: ...`, `E2E PASS`, the timings.csv rows, recorded probes with date. For a new or slower stage, the `./check.sh budget` row. -->\n\n## Verify it yourself\n\n<!-- For gate, hub and enrollment changes: a fresh agent's commands on base and head, the new tests failing on base and passing on head, with SHA and date. -->"
+   },
+   {
+    "path": ".github/workflows/ci.yml",
+    "purpose": "The one PR workflow, which also runs on push to main; ci-status is the required check.",
+    "key_contents": "name: CI\n\n# The one workflow a pull request starts, and the one that runs on every push\n# to main. Each gate step runs ./check.sh <stage> alone. ci-status passes only\n# when every job it needs reports success; the main ruleset requires it by name\n# from the GitHub Actions app. Rules and reasons: docs/design/ci-gates.md.\n# tools/gatecheck/workflows.go tests this file's wiring.\n\non:\n  pull_request:\n    branches: [main]\n    types: [opened, synchronize, reopened, edited]\n  push:\n    branches: [main]\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\nconcurrency:\n  group: ci-${{ github.event.pull_request.number || github.ref }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n\ndefaults:\n  run:\n    shell: bash\n\njobs:\n  gates:\n    name: gates\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n        with:\n          path: |\n            ~/.cache/communitytokens/archives\n            ~/go/pkg/mod\n            ~/.cache/go-build\n            ~/.cache/golangci-lint\n          key: gates-${{ hashFiles('check.sh', 'go.sum', 'tools/go.sum') }}\n          restore-keys: gates-\n      - name: Languages\n        run: ./check.sh languages\n      - name: Suppressions\n        if: ${{ !cancelled() }}\n        run: ./check.sh suppressions\n      - name: Hygiene\n        if: ${{ !cancelled() }}\n        run: ./check.sh hygiene\n      - name: Types\n        if: ${{ !cancelled() }}\n        run: ./check.sh types\n      - name: Lint\n        if: ${{ !cancelled() }}\n        run: ./check.sh lint\n      - name: Shell script tests\n        if: ${{ !cancelled() }}\n        run: ./check.sh test-shell\n\n  test:\n    name: test\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n        with: (same paths, key test-${{ hashFiles('check.sh', 'go.sum', 'tools/go.sum') }}, restore-keys test-)\n      - name: Modules and tools\n        run: ./check.sh deps\n      - name: Go tests, race detector and coverage, no network\n        env:\n          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}\n          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}\n        run: ./check.sh test-offline\n      - name: Test results\n        if: ${{ always() }}\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n        with:\n          name: test-results\n          path: dist/test/\n          if-no-files-found: warn\n          retention-days: 14\n\n  secrets:\n    name: secrets\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - checkout as above with fetch-depth: 0\n      - name: Secrets in commits, messages, title and body\n        env:\n          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}\n          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}\n          PR_TITLE: ${{ github.event.pull_request.title }}\n          PR_BODY: ${{ github.event.pull_request.body }}\n        run: ./check.sh secrets\n      - name: Title, body, branch and design note\n        if: ${{ !cancelled() }}\n        env: (BASE, HEAD, PR_TITLE, PR_BODY as above, plus)\n          PR_AUTHOR: ${{ github.event.pull_request.user.login }}\n          PR_BRANCH: ${{ github.head_ref }}\n        run: ./check.sh pr\n\n  vulns:\n    name: vulns\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps: checkout, cache, then `run: ./check.sh vulns`\n\n  stack:\n    name: stack\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    steps: checkout, cache, `run: ./check.sh browser`, then `if: ${{ !cancelled() }}` `run: ./check.sh install`, then upload-artifact under `if: ${{ always() }}` with name stack and paths dist/browser/, dist/install/ and dist/timings.csv\n\n  ci-status:\n    name: ci-status\n    needs: [gates, test, secrets, vulns, stack]\n    if: ${{ always() }}\n    runs-on: ubuntu-24.04\n    timeout-minutes: 3\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        if: ${{ always() }}\n        with:\n          persist-credentials: false\n      - name: Every gate job succeeded\n        if: ${{ always() }}\n        env:\n          NEEDS_JSON: ${{ toJSON(needs) }}\n        run: ./check.sh ci-status"
+   },
+   {
+    "path": ".github/workflows/nightly.yml",
+    "purpose": "Scheduled checks a push cannot trigger: soak, fuzz, new advisories, full history, the live site, settings drift, pins.",
+    "key_contents": "name: Nightly\n# Sev edits the cron line, so GitHub's failure email for scheduled runs reaches him.\non:\n  schedule:\n    - cron: '17 10 * * *'   # 02:17 in Vancouver\n  workflow_dispatch:\npermissions:\n  contents: read\nconcurrency:\n  group: nightly\n  cancel-in-progress: false\ndefaults:\n  run:\n    shell: bash\njobs (all on ubuntu-24.04, checkout pinned with persist-credentials: false, cache as in ci.yml):\n  soak (30 min): ./check.sh soak with env CT_SEED: random\n  fuzz (20 min): ./check.sh fuzz with env FUZZTIME: 90s, then upload-artifact of dist/fuzz/ under always() with if-no-files-found: ignore\n  vulns (10 min): ./check.sh vulns\n  secrets-history (10 min, fetch-depth 0): ./check.sh secrets-history\n  smoke (5 min): ./check.sh smoke\n  settings (5 min): env GH_TOKEN: ${{ github.token }}; ./check.sh repo-settings\n  pins (5 min): env GH_TOKEN: ${{ github.token }}; ./check.sh pins (job summary; fails only when a pin cannot be read)\n  alert (3 min): needs all seven; if: ${{ always() }}; permissions: {contents: read, issues: write}; checkout under always(); env NEEDS_JSON: ${{ toJSON(needs) }}, GH_TOKEN: ${{ github.token }}, RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}; run ./check.sh nightly-alert"
+   },
+   {
+    "path": ".github/workflows/release.yml",
+    "purpose": "Tag-triggered build, scan and draft release; Sev signs and publishes from the laptop.",
+    "key_contents": "name: Release\non:\n  push:\n    tags: ['v*']\npermissions:\n  contents: read\ndefaults:\n  run:\n    shell: bash\n# This workflow restores no cache, since a poisoned cache could reach a release.\njobs:\n  verify: ubuntu-24.04, 5 min, permissions {contents: read, checks: read}; checkout with fetch-depth 0 and persist-credentials false; env TAG: ${{ github.ref_name }}, SHA: ${{ github.sha }}, GH_TOKEN: ${{ github.token }}; run ./check.sh release-verify\n  build: needs verify; 15 min; checkout; env TAG; run ./check.sh release-build; upload-artifact (name release, path dist/release/, if-no-files-found: error, retention-days: 7)\n  scan: needs build; 10 min; checkout; actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (name release, path dist/release/); run ./check.sh release-scan\n  draft: needs [build, scan]; 5 min; environment: release; permissions {contents: write}; concurrency {group: release-draft, cancel-in-progress: false}; checkout; download-artifact; env TAG, GH_TOKEN; run ./check.sh release-draft (gh release create \"$TAG\" --draft --verify-tag --title \"$TAG\" --notes-file dist/release/NOTES.md dist/release/*)\nAfter this, Sev runs deploy/sign-release.sh \"$TAG\"."
+   },
+   {
+    "path": ".github/dependabot.yml",
+    "purpose": "Version updates for Go modules, tools, actions and the SDK check, with the 14-day cooldown.",
+    "key_contents": "version: 2\nupdates:\n  - package-ecosystem: gomod\n    directory: /\n    schedule: {interval: weekly, day: monday, time: '06:00', timezone: America/Vancouver}\n    cooldown: {default-days: 14}\n    commit-message: {prefix: build, include: scope}\n    groups: {go-modules: {patterns: ['*']}}\n    open-pull-requests-limit: 3\n  - package-ecosystem: gomod\n    directory: /tools\n    (same settings, group tools)\n  - package-ecosystem: github-actions\n    directory: /\n    (same settings, group actions)\n  - package-ecosystem: pip\n    directory: /test/e2e\n    (same settings, group e2e)"
+   },
+   {
+    "path": "docs/design/ci-gates.md",
+    "purpose": "The gates design note: decisions with reasons, stages, failure behaviour, holes, measured timings, repo-settings JSON.",
+    "key_contents": "Header table: status, ADR 0006, date. Sections:\n(1) Decisions table (Topic | Choice | Reason | Reference practice), one row per gate in this design, including the choices to leave things out.\n(2) Stage table (Stage | In default run | Runs | Budget | CI job | test.sh).\n(3) Gate files: check.sh, test.sh, tools/, .github/, .githooks/, .claude/, .golangci.yml, biome.json, ruff.toml, .gitleaks.toml, .gitleaks-default.toml, .gitleaksignore, .gitattributes, mise.toml, go.mod and tools/go.mod toolchain lines, deploy/allowed_signers.\n(4) Failure behaviour (Failure | Result | How it shows). Rows: a job cancelled, skipped or timed out (ci-status red); Actions quota reached (no ci-status, merge blocked; raise the budget); vuln.go.dev down (vulns red; rerun); gitleaks git error (ERR line fails the stage); a check.sh shell error (status 1 through CHECK_DONE); a tool download mismatch (stage stops naming tool and platform); deploy health fails (rollback, exit 1); nightly fails (issue opened).\n(5) Holes (Gate | Hole | What covers it). A PR runs its own copy of the gates (ask hook, Gate changes section, gate-file summary, wiring tests; Sev's terminal is uncovered). Bash guard regexes can be dodged with eval or variables (Stop hook and CI still run). gitleaks misses UTF-16 files and novel formats (prefixed secrets, prefixed placeholders). govulncheck knows only published Go advisories. Line coverage shows which lines ran, and says nothing on whether they were asserted. The race detector sees only executed paths (soak). The browser stage uses the runner's Chrome only (Sev's phone, a row in assumptions.md). Network isolation covers CI and test-offline only (literal-port scan, testgate). Settings drift the workflow token cannot read (laptop repo-settings). Hooks can be unset outside Claude (hygiene hooks check).\n(6) Measured timings (Date | Machine | Cold | Warm | Note), filled from ./check.sh budget.\n(7) The two ruleset JSON bodies and the gh api commands from repo_settings.\n(8) Open items."
+   },
+   {
+    "path": "docs/design/README.md",
+    "purpose": "The shape every feature design note follows.",
+    "key_contents": "Notes are named by feature (relay.md, enrollment.md, keys-and-limits.md, ledger.md, cards.md, landing-page.md, install-and-deploy.md, ci-gates.md). The dated demo design stays as the approved record. Each note: a header table (Status, Plan task, ADRs); Mermaid component and sequence diagrams (relay.md shows a relayed stream with cancel; enrollment.md shows start, redeem, status, confirm, token); Messages (Sender | Receiver | Transport | Schema); Acceptance criteria (# | Given | When | Then | Check), Check naming registered tests; Failure behaviour (Failure | Result | How we see it | Test), covering agent drop, agent silent, engine hang, consumer disconnect, Caddy down and the DB locked; Decisions (Topic | Choice | Reason); Open (# | Question | What we know). A PR that changes behaviour edits its note in the same PR. gatecheck docs checks the headings and table columns."
+   },
+   {
+    "path": "docs/adr/README.md and docs/adr/0001-0010",
+    "purpose": "Numbered decision records with a fixed shape.",
+    "key_contents": "README: one file per decision, NNNN-title.md from 0001 with no gaps, the title stating the decision as a sentence, and sections Status, Context (with links), Decision (tool versions pinned), Consequences (cost and what is given up), plus Options turned down when there were any. Status is Proposed, Accepted by Sev, YYYY-MM-DD, or Superseded by NNNN; no reviewer line. Initial records: 0001 decisions are recorded as numbered ADRs; 0002 producers connect through our own outbound agent over a WebSocket (Accepted by Sev, 2026-12-10, design item 4); 0003 one Go module with SQLite on one EC2 instance; 0004 Caddy on-demand TLS, approved by the gateway's ask endpoint; 0005 invite code plus confirm-click enrollment; 0006 one gate script and one required check, without required reviewers; 0007 the Go 1.27.5 toolchain, with synctest for timer tests; 0008 releases are built in CI, reproduced on the laptop and SSH-signed, and install.sh verifies them; 0009 squash merges with conventional subjects; 0010 every secret carries a ct prefix. Records 0003-0005 and 0007-0010 stay Proposed until Sev accepts them."
+   },
+   {
+    "path": "docs/assumptions.md",
+    "purpose": "The register of outside behaviour CI cannot show, worked down before the demo.",
+    "key_contents": "Columns: ID | Check | Assumed today | Where in code | How to check | If wrong | Cleared by.\nA-1: Ollama 0.40.21 or later serves qwen4:35b-a3b; laptop shows 0.40.21 on 2026-12-10; engine stage pre-check.\nA-2: the think-off field that works for Qwen4 through /v1 (plan Task 8 probe).\nA-3: stream_options.include_usage is honoured by Ollama and LM Studio 1.2.6.\nA-4: 33-38 GiB at 32K-64K context on 48 GB.\nA-5: seconds for Caddy to issue an on-demand certificate for a new box name (measure with test-e2e).\nA-6: Let's Encrypt limits per registered domain and per exact name, which is why test boxes keep fixed names.\nA-7: macOS sleep drops the WebSocket and the agent reconnects after wake (PauseOffline drill plus a manual lid-close check).\nA-8: the venue Wi-Fi allows outbound WebSockets on 443 (check on site; fallback is a phone hotspot).\nA-9: a t4g.small holds N agents plus Caddy (load drill with 50 idle agents, RSS recorded).\nA-10: SQLite WAL on gp3 with busy_timeout while the admin CLI runs.\nA-11: Sev's phone browser renders the page and streams SSE.\nA-12: a fresh macOS account installs without sudo.\nA-13: ssh-keygen -Y verify works on stock macOS and on Ubuntu 24.04.\nA-14: GitHub Actions minutes stay within the plan's quota.\nA row leaves only with its result recorded in the PR that removes it."
+   },
+   {
+    "path": "README.md",
+    "purpose": "The repo's front door: quick start, where to read, operate, fix common problems, layout, change flow, releases.",
+    "key_contents": "Quick start: mise install; ./check.sh setup; ./check.sh; ./test.sh. Then a 'To understand | Read' table, a Mermaid architecture diagram (consumer to Caddy to gateway to agent WebSocket to ct-agent to 127.0.0.1 engine), and run contracts for ct-gateway (EC2, systemd, 127.0.0.1:8080 behind Caddy, /var/lib/ct) and ct-agent (producer's machine, outbound 443 only, engine on 127.0.0.1 only, ~/.communitytokens with mode 0600). Operate: deploy, rollback, admin over SSH, backups. A 'You see | Do this' table: port 11434 not answering; Ollama older than 0.40.21; certificate not issued for a box; box stuck offline; 429 box busy; check.sh over 60 s; a hook refused a commit. Then the layout table, how a change reaches main, and releases (tag, CI draft, sign-release.sh, deploy.sh)."
+   },
+   {
+    "path": ".gitignore, .gitattributes, .editorconfig",
+    "purpose": "Keep keys and local state out of git, keep the bytes git shows the secrets scan honest, and keep line endings stable.",
+    "key_contents": ".gitignore keeps dist/, *.db, *.db-wal, *.db-shm and .DS_Store, and adds .env, .env.*, !.env.example, *.pem, *.key, id_*, ct_release_*, .claude/settings.local.json, .claude/worktrees/, coverage.out and /dist/. .gitattributes: `* text=auto eol=lf` plus `*.png binary`, `*.gif binary`, `*.woff2 binary`; gatecheck repofiles fails on any diff=, filter= or merge= attribute, because textconv and filters change what the secrets scan reads. .editorconfig: root = true; [*] charset utf-8, end_of_line lf, insert_final_newline true; [*.go] indent_style tab; the rest indent_style space, indent_size 2."
+   },
+   {
+    "path": "internal/testgate/testgate.go",
+    "purpose": "The one place an environment-gated test may skip.",
+    "key_contents": "// Require skips t unless env is \"1\". Named check.sh stages set each variable and fail on any skip.\nfunc Require(t testing.TB, env string) { t.Helper(); if os.Getenv(env) != \"1\" { t.Skipf(\"set %s=1; ./check.sh %s runs this\", env, stages[env]) } }\nvar stages = map[string]string{\"CT_REAL_ENGINE\": \"engine\", \"CT_BROWSER\": \"browser\", \"CT_INSTALL\": \"install\", \"CT_LIVE\": \"smoke, e2e or drills\"}"
+   },
+   {
+    "path": "internal/testnet/memnet.go",
+    "purpose": "An in-memory network that synctest can see as durably blocked, so hub, heartbeat, queue and backoff tests run on virtual time.",
+    "key_contents": "type Network; func New() *Network; func (n *Network) Listen(addr string) (net.Listener, error); func (n *Network) DialContext(ctx context.Context, network, addr string) (net.Conn, error); func (n *Network) Freeze(addr string) (stops delivery both ways without closing, as a sleeping laptop does); Thaw(addr); Sever(addr) (both ends see an error). It uses buffered pipes built on channels and sync.Cond, both of which a synctest bubble counts as blocked (a mutex wait is not), and works under http.Server.Serve and http.Transport{DialContext}, so coder/websocket runs over it. Its own tests: TestFrozenConnHangsUntilDeadline, TestClosedListenerRefuses, TestWritesStreamInOrder, TestHeadersCrossAsHTTP. The reference built its version (dev/testkit/memnet.go) because loopback TCP stalls a bubble."
+   },
+   {
+    "path": "internal/testengine/engine.go",
+    "purpose": "The OpenAI-compatible stub engine for CI, replaying a stream recorded from the laptop's Ollama.",
+    "key_contents": "func New(opts ...Option) http.Handler serving GET /v1/models and POST /v1/chat/completions. It replays internal/engine/testdata/ollama-chat-stream-qwen2.5-0.5b.sse byte for byte: the role chunk, the content chunks, the usage chunk and `data: [DONE]`. Options: WithoutUsage (for TestLedgerNullUsage), ChunkDelay (virtual time inside a bubble), FailWith(status). It stops at once when the request context ends, and counts cancellations. Tests: TestStubMatchesRecordedStream, TestStubHonoursCancel, TestStubWithoutUsage. internal/engine/testdata/README.md records, for each fixture, the machine (M4 Pro, 48 GB, macOS 15.7.4), date, command and tool version."
+   },
+   {
+    "path": "internal/gateway/routes.go and routes_test.go",
+    "purpose": "Every route served, declared in one table; anything else returns 404.",
+    "key_contents": "var routes = []route{{Host: apex|box|loopback, Method, Pattern, Handler}}. The table covers the apex API, install.sh, /dl/{file} and /api/version; on box hosts, GET /v1/models and POST /v1/chat/completions; on loopback only, /internal/tls-ask and /healthz. TestRoutesDeclared compares the table to a literal expected list in the test, probes each route for a non-404, and asserts 404 on /admin, /api/admin, /debug/pprof/, /metrics, /internal/tls-ask through the apex host, and any path on a box host outside the two. TestSecurityHeaders asserts that apex responses carry Strict-Transport-Security, Content-Security-Policy \"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.communitytokens.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\", X-Content-Type-Options nosniff and Referrer-Policy no-referrer."
+   },
+   {
+    "path": "internal/version/version.go",
+    "purpose": "The release version baked into both binaries and shown on cards and /api/version.",
+    "key_contents": "package version; var Version = \"dev\" (set with -ldflags -X at release); func Revision() string reads vcs.revision from debug.ReadBuildInfo. The agent sends it as Card.AgentVersion; GET /api/version returns {version, revision}; smoke and deploy.sh compare it."
+   },
+   {
+    "path": "test/scenarios/scenarios.go",
+    "purpose": "Drills written once and run in two worlds, in process and live.",
+    "key_contents": "type World interface { Enroll(ctx, box string) (Box, error); GetKey(ctx) (string, error); Stream(ctx, box, key, prompt string) (Stream, error); StopAgent(box string) error; PauseAgent(box string) error; ResumeAgent(box string) error; StopEngine(box string) error; RestartGateway(ctx) error; WaitOnline(ctx, box string, within time.Duration) (time.Duration, error); WaitOffline(...); Ledger(ctx, box string) ([]Row, error); Record(drill, metric string, got, target time.Duration) }\ntype Drill struct{ Name string; Covers []string; InProcessOnly bool; Run func(ctx context.Context, w World, rng *rand.Rand) error }\nvar All = []Drill{EnrollToOnline, StreamAndLedger, CtrlCOffline, PauseOffline, ConsumerDisconnectFreesSlot, EngineStopped, GatewayRestartReconnect, QueueFull, OwnerFirst}, each with the targets from the drills gate. Seed handling: CT_SEED (default 1, or random), logged as `rerun with CT_SEED=<n>` on failure. The CSV writer appends to dist/timings.csv."
+   },
+   {
+    "path": "test/integration/integration_test.go",
+    "purpose": "Gateway, agent and stub engine in one process, built through the same constructors cmd/ uses.",
+    "key_contents": "TestEndToEndStub (plan Task 8 step 1) runs inside synctest.Test over testnet with a temp DB. It builds gateway.New(cfg) and agent.New(cfg) exactly as gateway.Main and agent.Main do; then makes an invite, enrolls, confirms, gets a key, streams a completion through the proxy with the box host, asserts the text, the ledger row and Online, stops the agent, and asserts offline within 45 s of virtual time. TestScenariosInProcess runs scenarios.All with an in-process World. TestEndToEndOllama calls testgate.Require(t, \"CT_REAL_ENGINE\") and runs against 127.0.0.1:11434 with qwen2.5:0.5b, adding qwen4:35b-a3b with think-off when CT_QWEN4=1."
+   },
+   {
+    "path": "test/drills/live_test.go, test/browser/onboarding_test.go, test/smoke/smoke_test.go, test/install/install_test.go",
+    "purpose": "The env-gated stages' tests.",
+    "key_contents": "live_test.go: testgate.Require(t, \"CT_LIVE\"); a live World (HTTPS to CT_BASE, ct-agent as a subprocess with HOME in a temp dir and box test-drills, kill -STOP/-CONT, ssh with deploy/known_hosts for systemctl restart); runs scenarios.All except InProcessOnly. onboarding_test.go: testgate.Require(t, \"CT_BROWSER\"); chromedp v0.24.0, the flows and assertions in the browser gate; writes dist/browser/. smoke_test.go: testgate.Require(t, \"CT_LIVE\"); the probes in the smoke gate. install_test.go: testgate.Require(t, \"CT_INSTALL\"); builds ct-agent for runtime.GOOS and GOARCH, signs a test SHA256SUMS with a throwaway key, serves /install.sh and /dl from an in-process gateway, runs `sh deploy/install.sh <code>` (with the test key's line written into a temp copy) under HOME=$(mktemp -d) and a PATH whose sudo stand-in fails, then makes the install gate's assertions."
+   },
+   {
+    "path": "test/holes/holes_test.go",
+    "purpose": "Known gaps as skipped tests with written specs.",
+    "key_contents": "One test per hole, each with a Given/When/Then comment, the scenario that would prove it, and t.Skip(\"hole: ...\"): TestAgentSurvivesSleepAsLaunchdService, TestNightlyBackupRestores, TestAlertOnBoxOffline, TestPreviousAgentReleaseFramesReplay (after v0.1.0, from recorded hello, head, body and end frames), TestPreviousBinaryOpensNewSchema. Whoever closes a hole writes the body, removes the skip and watches the test fail first."
+   },
+   {
+    "path": "test/e2e/e2e.sh, test/e2e/sdk_check.py, test/e2e/requirements.txt",
+    "purpose": "The plan's live end-to-end run, with the SDK check as a linted Python file.",
+    "key_contents": "e2e.sh: #!/usr/bin/env bash, `# tests: scripts/test/test-e2e.sh`, the fail-safe skeleton (set -euo pipefail, done flag, EXIT trap that releases test-e2e and stops the agent). Steps follow plan Task 9 with the fixed name test-e2e; timings are appended to dist/timings.csv; the last line is `E2E PASS`. SSH, CURL, PYTHON and AGENT can be overridden for scripts/test/test-e2e.sh stand-ins. sdk_check.py: `from openai import OpenAI`; base_url and key come from environment variables; a non-streamed chat completion; prints `SDK OK <prompt_tokens> <completion_tokens>` and exits 1 otherwise. requirements.txt: openai==3.59.0 (2026-11-24) and its dependencies with --hash lines generated by `pip-compile --generate-hashes`; e2e.sh installs them in a venv with `pip install --require-hashes`."
+   },
+   {
+    "path": "scripts/test/test-check.sh, scripts/test/test-hooks.sh",
+    "purpose": "Tests for the gate script and the hooks, so a weakened gate turns a case red.",
+    "key_contents": "test-check.sh (`# tests: check.sh test.sh .githooks/pre-commit .githooks/commit-msg .githooks/pre-push`) copies check.sh into a throwaway git repo with stand-ins first on PATH for go, golangci-lint, gitleaks and curl (curl serves archives). Cases: an unknown stage exits 2; one failing stage fails the run and names it, in both parallel and CHECK_JOBS=1 modes; an unbound variable inside a stage exits 1 through CHECK_DONE; an untracked file is reported and skipped; a sha256 mismatch stops before extraction; GOFLAGS, GOTOOLCHAIN=auto and GOLANGCI_* set by the caller have no effect; pre-push refuses main and a bad branch name; commit-msg refuses a Claude trailer. test-hooks.sh (`# tests: .claude/hooks/*.sh`) feeds JSON samples to each Claude hook and asserts the decisions: deny on `git commit -n -m x`, `git push origin +HEAD:main`, `gh pr merge 3`, `deploy/sign-release.sh v0.1.0`; ask on `sed -i s/x/y/ check.sh`; nothing on `go test ./...`; ask for Edit on .golangci.yml; Stop is blocked once and then let through. Both scripts end `<name>: N cases passed`, and a sentinel fails a script that stops early."
+   },
+   {
+    "path": "scripts/test/test-install.sh, scripts/test/test-deploy.sh, scripts/test/test-create-infra.sh",
+    "purpose": "Script tests with logging stand-ins, run in test-shell.",
+    "key_contents": "test-install.sh: the cases in the install gate, run under sh, dash (both on the laptop and the runner) and bash --posix. test-deploy.sh (`# tests: deploy/deploy.sh deploy/sign-release.sh`): stand-ins for ssh, scp, curl, sleep, date and ssh-keygen log their arguments and answer from per-case scenario files. Cases: happy path; a bad signature is refused before any ssh; failed health rolls back; NRestarts changing during the hold rolls back; boxes not back within 45 s roll back; demo day is refused; the same version is a no-op with exit 0; SIGTERM mid-switch restores the previous release and exits 143; sign-release refuses when the local rebuild differs from CI. test-create-infra.sh: an aws stand-in shows that a rerun with every resource present makes no create call, and that port 22 opens only to the operator's /32."
+   },
+   {
+    "path": "deploy/install.sh",
+    "purpose": "The one-command installer (edit plan Task 7) with signature verification and the POSIX fail-safe skeleton.",
+    "key_contents": "#!/bin/sh\n# tests: scripts/test/test-install.sh\nset -eu\nThe script defines a done flag and an EXIT trap that removes its temp dir and prints a failure line unless done=1. It maps `uname -s`/`uname -m` to darwin-arm64, darwin-amd64, linux-amd64 or linux-arm64, and fails on anything else, naming the four. CT_SERVER defaults to https://communitytokens.org. It sets umask 077, makes \"$HOME/.communitytokens/bin\" and a mktemp dir inside $HOME/.communitytokens, and fetches with `curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 10 --max-time 300` the files ct-agent-$os-$arch, SHA256SUMS and SHA256SUMS.sig. It writes the embedded allowed-signers line (equal to deploy/allowed_signers, which hygiene checks) to a temp file. Then `ssh-keygen -Y verify -f \"$allowed\" -I release@communitytokens.org -n ct-release -s SHA256SUMS.sig < SHA256SUMS`, and the binary's line checked with shasum -a 256 or sha256sum; either failure exits before chmod. Then chmod 0755, mv into place, `\"$dir/ct-agent\" enroll \"$1\"`, `exec \"$dir/ct-agent\" run`. It never calls sudo, writes only under $HOME/.communitytokens, quotes every path, and exits 2 with usage when the code is missing."
+   },
+   {
+    "path": "deploy/deploy.sh, deploy/sign-release.sh, deploy/allowed_signers, deploy/known_hosts",
+    "purpose": "Signed-release deploys with health, hold and rollback; laptop reproduction and signing; pinned host and signer keys.",
+    "key_contents": "deploy.sh: header documenting usage, the steps and exit codes in the deploy.sh gate, and the overridable commands. It reads deploy/aws/infra.env (ELASTIC_IP, SSH_USER), uses bash with the fail-safe skeleton, and carries `# tests: scripts/test/test-deploy.sh`. sign-release.sh: usage `sign-release.sh vX.Y.Z` or `--local <dist>`; reproduces the build, compares sha256s, signs with `ssh-keygen -Y sign -f \"${CT_RELEASE_KEY:-$HOME/.ssh/ct_release_ed25519}\" -n ct-release SHA256SUMS`, uploads, publishes. allowed_signers holds one line, `release@communitytokens.org namespaces=\"ct-release\" ssh-ed25519 <public key> ct-release-2026`, from a dedicated key Sev generates with `ssh-keygen -t ed25519 -f ~/.ssh/ct_release_ed25519 -C ct-release-2026` and a passphrase (or -t ed25519-sk on a hardware key). known_hosts holds the instance's ed25519 host key, checked against the fingerprint `aws ec2 get-console-output` printed at first boot before it is committed."
+   },
+   {
+    "path": "deploy/ct-gateway.service and deploy/Caddyfile",
+    "purpose": "Hardened unit and minimal Caddyfile, both linted and validated.",
+    "key_contents": "Unit: User=ct, Group=ct, ExecStart=/opt/ct/current/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --dl /opt/ct/current/dl, Restart=always, RestartSec=2, StateDirectory=ct, ReadWritePaths=/var/lib/ct, NoNewPrivileges=yes, ProtectSystem=strict, ProtectHome=yes, PrivateTmp=yes, PrivateDevices=yes, CapabilityBoundingSet=, AmbientCapabilities=, RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX, RestrictNamespaces=yes, LockPersonality=yes, MemoryDenyWriteExecute=yes, SystemCallArchitectures=native, SystemCallFilter=@system-service, ProtectKernelTunables=yes, ProtectKernelModules=yes, ProtectControlGroups=yes, ProtectClock=yes, ProtectHostname=yes, RestrictRealtime=yes, RestrictSUIDSGID=yes, UMask=0077, LimitNOFILE=65536, MemoryMax=1G. gatecheck unit asserts each directive. Caddyfile: as plan Task 7 step 2 (global on_demand_tls ask http://127.0.0.1:8080/internal/tls-ask; the apex and https:// sites with reverse_proxy 127.0.0.1:8080 and flush_interval -1), without log_credentials, so Authorization stays redacted if access logs are turned on. Security headers come from the gateway, where TestSecurityHeaders covers them."
+   },
+   {
+    "path": "internal/gateway/fuzz_test.go, internal/proto/fuzz_test.go and testdata/fuzz/",
+    "purpose": "Fuzz targets for every parser of untrusted input, with seeds that run in every go test.",
+    "key_contents": "FuzzShapeRequest, FuzzSSEUsage, FuzzBoxName, FuzzCardJSON and FuzzBoxFromHost in internal/gateway; FuzzFrameDecode in internal/proto. Each carries the invariants in the fuzz gate, f.Add seeds from the plan's examples (max_tokens 5000, n 3, an unshared model, a 1 MB plus 1 body, a stream without usage, Host values with ports, upper case and test- names), and a committed testdata/fuzz/<Fuzz>/ corpus. FuzzCardJSON drives the card length caps Task 4 adds (hostname 64, display name 64, description 280, 16 models, model name 128)."
+   },
+   {
+    "path": "internal/store/migrations/ and internal/store/migrations/sums.txt",
+    "purpose": "Forward-only migrations sealed by hash from the first production deploy, so the public ledger survives deploys and rollbacks.",
+    "key_contents": "Numbered NNNN_snake_case.sql files with no gaps, applied in one transaction each by store.Open. sums.txt holds the sha256 of each applied file. TestMigrationsSealed fails when an applied file changes or a number is skipped. testdata/schema-0001.db is a DB made by the first deployed release, with rows; a test migrates it to head and checks the rows are intact. After the demo, TestPreviousBinaryOpensNewSchema (now in test/holes) checks that rollback stays safe. Before the first production deploy the schema can still change freely."
+   }
+  ],
+  "left_out": [
+   "Required approvals, CODEOWNERS, a named reviewer per ADR row, approval-based ADR status and the PR walkthrough skill. Sev excluded reviewer rules because he is the only developer. The ruleset requires zero approvals and the ci-status check instead.",
+   "Definition-of-done item 5 from the reference (customer-facing text needs a named human reviewer). It is replaced by gatecheck prose on the page, the demo docs and the browser stage's visible text, plus the PR listing every new sentence.",
+   "The reference's weekly Friday demo item. With one developer it has no audience, so screenshots from the browser stage or a short recording take its place.",
+   "The octocov ratchet, coverage.yml's stored main baseline and the PR coverage comment. A fixed floor plus a changed-line gate, computed locally from go test -coverprofile, needs no stored report and no write token in a job that runs PR code.",
+   "Separate stack.yml, drills.yml and coverage.yml workflows on main. ci.yml gains a push-to-main trigger, which removes the duplicated, tag-pinned copies and their hand-copied path lists.",
+   "tilt, Docker Compose, the Postgres test-db stage, hadolint, digest-pinned Dockerfiles, buildifier and checkmake. CT has no containers, no Postgres, no Bazel and, by this design, no Makefile: plan Task 7's `make build` becomes `./check.sh build`, so the repo gains no Make row and needs no Make linter.",
+   "A self-hosted runner on the production host and CI-driven deploys. Production deploys from Sev's laptop over SSH, and only signed releases. AWS OIDC with SSM Run Command can follow after the demo if deploys move into Actions.",
+   "osv-scanner. govulncheck covers CT's one shipped module in source mode with call analysis and in binary mode, Caddy included, and CT has no npm lockfile.",
+   "GitHub artifact attestations and keyless cosign. Attestations on private repos need GitHub Enterprise Cloud. Keyless cosign would publish the repo and workflow identity to the public Rekor log. An SSH signature over SHA256SUMS verifies with the ssh-keygen that ships on every Mac and Linux host.",
+   "GitHub secret scanning, push protection and CodeQL code scanning. On a user-owned private repo they need organisation plans (Secret Protection, Code Security). gitleaks in three hooks plus CI, and gosec plus staticcheck, cover that ground.",
+   "A schema/ module with generated boundary types, plumbcheck, idcheck, envgen and envcheck. The two binaries share internal/proto in one module, depguard confines websocket, database/sql and os/exec to their packages, and CT reads flags, with no .env secrets.",
+   "The reference's per-module test runner and go.work. CT is one shipped module, and the tools module runs through go -C. test.sh exists as Sev asked, but as a list of check.sh stages so it cannot drift.",
+   "Mutation testing. It is slow, and the ledger counts tokens with no money. Revisit when ledger rows feed credits or Sigil.bot receipts.",
+   "The seed timeline-equality test (TestASeedRepeatsItsRun). CT's randomness is small. Seeds are logged and replay through CT_SEED.",
+   "The Responsible-person column in the language table and the one-deployable-per-PR rule. One developer, and both binaries share internal/proto, so the rule becomes one plan task per PR.",
+   "macOS CI runners. They cost ten times the Linux minutes on a private repo. darwin targets are cross-built and vetted on Linux, and darwin-only tests run in the laptop's ./check.sh.",
+   "A signed-commits rule. Squash merges are signed by GitHub, direct pushes to main are blocked, and agents commit under Sev's identity anyway.",
+   "Merge queue and auto-merge. Merge queue needs an organisation, and Sev merges by hand. The Claude guard denies gh pr merge to agents.",
+   "zizmor's online audits (impostor commits, ref confusion, known-vulnerable actions) in the default run. They need the network and a token, and CI's GitHub-owned-only allowlist plus SHA pinning carries most of their weight.",
+   "An axe-core accessibility audit. It would add a JavaScript dependency. The browser stage asserts labels, accessible names and layout at 390 px, and Biome's a11y group runs at error level.",
+   "shfmt. No pinned shell formatter; shellcheck at style severity covers the scripts. Add shfmt if the scripts grow.",
+   "systemd-analyze verify in CI. It fails on the absent /opt/ct binary path. gatecheck unit asserts the directives everywhere, and deploy.sh runs verify and `systemd-analyze security` on the host.",
+   "Rerunning only the pr stage on title or body edits. A quick pass on an `edited` event could turn an earlier red run green for the same head SHA, so every job reruns and the extra minutes are accepted.",
+   "Enforcing the testpackage linter's black-box rule with exceptions. It stays on as part of `default: all`, with export_test.go as the Go-standard escape hatch, and no exclusion is added."
+  ],
+  "repo_settings": "State read on 2026-12-10: past5/communitytokens.org is private and owned by a user account. The protection API answered 'Branch not protected', the reply a plan with protection gives, so the account has Pro; a Free plan answers with an upgrade notice. The repo has no rulesets. Merge, squash and rebase are all allowed; the squash title is COMMIT_OR_PR_TITLE; delete-branch-on-merge is off and forking is on. Actions: allowed_actions all, sha_pinning_required false, default workflow token read, and Actions cannot approve PRs. Dependabot alerts and security fixes are off. Immutable releases are offered and off.\n\n1. Merge settings: gh api -X PATCH repos/past5/communitytokens.org -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=PR_BODY -F delete_branch_on_merge=true -F allow_auto_merge=false -F allow_update_branch=true -F allow_forking=false\n\n2. Main ruleset (POST repos/past5/communitytokens.org/rulesets): {\"name\":\"main\",\"target\":\"branch\",\"enforcement\":\"active\",\"conditions\":{\"ref_name\":{\"include\":[\"~DEFAULT_BRANCH\"],\"exclude\":[]}},\"bypass_actors\":[],\"rules\":[{\"type\":\"deletion\"},{\"type\":\"non_fast_forward\"},{\"type\":\"required_linear_history\"},{\"type\":\"pull_request\",\"parameters\":{\"required_approving_review_count\":0,\"dismiss_stale_reviews_on_push\":false,\"require_code_owner_review\":false,\"require_last_push_approval\":false,\"required_review_thread_resolution\":false,\"allowed_merge_methods\":[\"squash\"]}}]}. Once ci.yml's ci-status has passed on main, PUT the same ruleset with this rule added: {\"type\":\"required_status_checks\",\"parameters\":{\"strict_required_status_checks_policy\":true,\"do_not_enforce_on_create\":false,\"required_status_checks\":[{\"context\":\"ci-status\",\"integration_id\":15368}]}}. Integration 15368 is the GitHub Actions app, so a commit status posted with Sev's token cannot satisfy the check. The bypass list stays empty because agents act with Sev's admin token; the break-glass is Sev editing the ruleset by hand, which the ruleset history records. Zero approvals and no CODEOWNERS, as Sev asked.\n\n3. Tag ruleset: {\"name\":\"release tags\",\"target\":\"tag\",\"enforcement\":\"active\",\"conditions\":{\"ref_name\":{\"include\":[\"refs/tags/v*\"],\"exclude\":[]}},\"bypass_actors\":[],\"rules\":[{\"type\":\"deletion\"},{\"type\":\"non_fast_forward\"},{\"type\":\"update\"}]}. Also turn on immutable releases: gh api -X PUT repos/past5/communitytokens.org/immutable-releases.\n\n4. Actions: gh api -X PUT repos/past5/communitytokens.org/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true; gh api -X PUT repos/past5/communitytokens.org/actions/permissions/selected-actions -F github_owned_allowed=true -F verified_allowed=false (patterns_allowed empty). Keep the default workflow token at read with can_approve_pull_request_reviews false. Set artifact and log retention to 14 days (Settings > Actions, or the artifact-and-log-retention endpoint).\n\n5. Security: gh api -X PUT repos/past5/communitytokens.org/vulnerability-alerts and gh api -X PUT repos/past5/communitytokens.org/automated-security-fixes. Both are free on private repos. Version updates come from .github/dependabot.yml.\n\n6. Environments: create `release` with a deployment policy of custom tags `v*` (PUT repos/past5/communitytokens.org/environments/release with deployment_branch_policy {protected_branches:false, custom_branch_policies:true}, then POST .../deployment-branch-policies {\"name\":\"v*\",\"type\":\"tag\"}). It holds no secrets. After the demo, add `nightly-live`, limited to main, for the live nightly e2e box token and consumer key.\n\n7. Billing: set an Actions spending budget above $0, with an alert at 75%. Pro includes 3,000 Linux minutes a month on private repos. At the quota with a $0 budget, workflows stop, ci-status never reports, and every merge blocks. Expected use is about 7 billed minutes per CI run, about 30 a night, and about 15 per release.\n\nWhat needs a paid plan on a private repo: rulesets, required status checks and environment tag policies need Pro, which is present. Secret scanning and push protection need GitHub Secret Protection on an organisation plan, so they are unavailable here; gitleaks covers them. CodeQL code scanning needs GitHub Code Security on an organisation, unavailable here; gosec and staticcheck cover part of it. Artifact attestations need Enterprise Cloud, hence the SSH-signed SHA256SUMS. Merge queue needs an organisation and is not wanted. Environment required reviewers and wait timers need Enterprise and are not wanted, since reviewer rules are excluded. Dependabot and immutable releases are available.\n\nDrift: the nightly `repo-settings` job uses the workflow token to read rules/branches/main and the merge settings, and fails on drift. `./check.sh repo-settings` on the laptop, using Sev's gh auth, also reads the Actions permissions, selected actions, immutable releases and Dependabot state, which the workflow token cannot read. Run it after each settings change and weekly.",
+  "order": [
+   "Thu 10 Dec, tonight, Sev at the keyboard, about 30 minutes, no code touched. Apply repo settings 1, 3, 4, 5 and 7, plus the main ruleset without the required-check rule. Requiring ci-status before ci.yml exists would block every merge. Push build/demo, which holds the three task commits through e75ef59 'feat: relay hub and box proxy', and open its PR. Sev merges it with squash. From here on, cut each plan task from main as its own <type>/<slug> branch and PR.",
+   "Fri 11 Dec, morning, PR 'build: pin go 1.27.5 and add the gate skeleton'. It adds: the go.mod go and toolchain lines; modernc.org/sqlite v1.63.0; mise.toml; the tools/ module with the gatecheck subcommands languages, suppressions, hygiene, testjson, coverage and registry; check.sh with languages, suppressions, hygiene, types, test and secrets (lint at golangci-lint's standard set for this one PR); the vendored gitleaks config, CT rules and self-test; .githooks with `./check.sh setup`; .claude/settings.json and the four hooks; CLAUDE.md, the definition of done and the PR template; .gitignore, .gitattributes and .editorconfig. The same PR fixes what the new gates find in code already on main: TestDetectDefaultPortsNamed reaches the laptop's Ollama (make Detect take its URLs), and hub_test.go calls time.Sleep in three places. It merges only when ./check.sh passes on Task 1-3 code, so it never blocks Task 4, which can start in a parallel worktree.",
+   "Fri 11 Dec, afternoon, PR 'ci: one workflow and the ci-status summary'. It adds ci.yml with the gates, test (test-offline), secrets plus pr, vulns and ci-status jobs (stack comes later), gatecheck workflows with one mutation fixture per rule, actionlint, zizmor, Caddy, Biome and ruff pins, and dependabot.yml. After its first green run on main, add the required_status_checks rule (ci-status, integration 15368) to the main ruleset.",
+   "Fri 11 to Sat 12 Dec, PR 'build: strict golangci-lint config'. It adds .golangci.yml at default: all with the CT depguard, forbidigo and sloglint rules, the config lock, and fixes across internal/proto, store, hw, engine and gateway. It also injects a command runner into internal/hw so hw coverage clears 70%. Time-box it to three hours of agent work. If the fixes run longer, Sev chooses between landing Task 4 first and rebasing it onto this PR; either way the config lands before Task 5 merges, which is cheaper than after.",
+   "With Tasks 4 and 5 (Sat 12 Dec), each in its own PR. Add internal/testnet and synctest for the new timer tests, converting TestQueueTimeout and TestHeartbeatOffline when the toolchain moves. Add the registry rows the tasks' tests create; the ct prefixes on secrets with their gitleaks rules; TestRoutesDeclared, TestSecurityHeaders, TestNoPromptOrKeyStored, TestAgentSilentEndsStreams and TestCtrlCClosesCleanly; fuzz seeds for ShapeRequest, FrameDecode, SSEUsage, BoxName, CardJSON and BoxFromHost; internal/testengine replaying a recorded qwen2.5:0.5b stream; and Task 8's TestEndToEndStub, moved earlier and built through the same constructors as cmd/, with thin mains.",
+   "With Task 6 (Sat 12 to Sun 13 Dec). Add test/browser with chromedp v0.24.0 and the stack CI job, gatecheck prose and html, Biome on web/, self-hosted fonts so the page makes no third-party requests, and TestPageCarriesNoticeAndOperator.",
+   "With Task 7 (Sun 13 Dec). Add install.sh with SSH-signature and checksum verification, plus test-install.sh and the install stage. Add deploy.sh with lock, backup, health, hold and rollback, plus test-deploy.sh. Commit deploy/known_hosts, checked against the console fingerprint, and deploy/allowed_signers from Sev's new ct-release key. Add the pinned Caddy 2.11.9, the hardened unit with gatecheck unit, sign-release.sh --local, and the smoke stage. The first production deploy goes through deploy.sh with a build Sev signed, and the migrations are sealed at that deploy.",
+   "Sun 13 to Mon 14 Dec. Add nightly.yml with soak, fuzz, vulns, secrets-history, smoke, repo-settings, pins and the alert issue, so the live site has a nightly probe before the demo. Sev commits the cron line himself.",
+   "With Tasks 8 and 9 (Mon 14 Dec). Add the engine stage (qwen2.5:0.5b, Ollama 0.40.21 or later, Qwen4 think-off with CT_QWEN4=1), e2e.sh with sdk_check.py and hashed requirements, and the live drills with dist/timings.csv. Clear docs/assumptions.md rows A-1 to A-7 and A-9 to A-13 with dated results. `./test.sh --live` passes; record a `./check.sh budget` row in docs/design/ci-gates.md; write ADRs 0001-0010 and the feature notes' acceptance and failure tables.",
+   "Mon 14 Dec, if time allows, otherwise Thu 17 Dec: release.yml (verify, build, scan, draft) and the reproduce-and-sign flow in sign-release.sh. The demo does not depend on it, because sign-release.sh --local signs a laptop build with the same key and install.sh verifies either.",
+   "Tue 15 Dec. Rehearse on the live site. From 18:00 Pacific, freeze main to fixes for rehearsal findings, each through a PR with ci-status green. Check A-8 (venue Wi-Fi) on site if possible.",
+   "Wed 16 Dec, demo day. deploy.sh refuses to run without Sev's own --demo-day-override, and the nightly smoke and alert jobs watch the public service from that night on.",
+   "After the demo, from Thu 17 Dec. Add the nightly live e2e against a pre-enrolled test-nightly box with secrets in the nightly-live environment. Close the holes: replay of recorded v0.1.0 frames against the current gateway, the previous binary on the new schema, the launchd agent, the S3 backup with a restore test as a nightly step, and alerts. Turn on unattended-upgrades on the instance, and raise the coverage floor to the measured total."
+  ]
+ },
+ "critic": "Critique of the proposed gate set for communitytokens.org. I read or measured everything below on 2026-12-10. Measurements ran on an export of the committed head 3c6e6bf, because the Task 4 agent is mid-edit in /Users/elevelate/development/ct-demo and that tree does not compile right now. The list is ranked by risk to Wednesday.\n\n1. Fix the repo settings to match the real owner and plan, or upgrade the plan.\nReason: past5/communitytokens.org now redirects to economyofwisdom/communitytokens.org. That owner is an organization on the \"free\" plan. GET branches/main/protection and GET rulesets both answer 403 \"Upgrade to GitHub Pro or make this repository public to enable this feature\".\n- These items cannot be applied: repo_settings 2, 3 and 6 (the main ruleset, the required ci-status check, the tag ruleset and the release environment's tag policy).\n- Actions gets the Free org's 2,000 minutes a month; the proposal assumes 3,000.\n- These work on Free, read today: Actions permissions (allowed_actions all, sha_pinning_required false), immutable releases (enabled:false, offered) and Dependabot alerts (currently off, answers 404). Forking is already off.\nChange: Sev picks one option.\n- (a) Upgrade the org to GitHub Team (US$4 per seat per month, one seat). Every repo_settings item then applies.\n- (b) Stay on Free and make the release the gate (item 2).\nEither way, replace every `repos/past5/...` in the commands with `repos/economyofwisdom/...`.\n\n2. Make the release the gate on Free, and close the demo-week bypass on either plan.\nReason: release-verify already requires the tag's SHA to be on main with ci-status success. Demo-week deploys use `sign-release.sh --local`, which signs whatever the laptop tree holds, so the week that matters most skips CI.\nChange:\n- `--local` refuses a dirty tree, and refuses a HEAD that is not on origin/main with a successful ci-status check run (read-only gh api).\n- The push-to-main CI run fails and opens the alert issue when the pushed SHA has no merged PR (`GET commits/{sha}/pulls`).\n- guard-bash also denies `gh api` writes to `contents/` and `git/refs`. On Free, nothing on GitHub's side stops an API write to main.\n\n3. Lint: turn on the linters that find bugs now, and `default: all` on 17 December.\nReason, measured with golangci-lint 2.15.0 and the strict config (module path swapped) on 3c6e6bf:\n- 2,364 findings on darwin/arm64 and 2,369 on linux/amd64, for about 3,500 lines. The largest counts: wsl_v5 1,230, godoclint 176, varnamelen 134, errcheck 74, funcorder 64, gosec 60, noinlineerr 56, godot 56, goconst 53, govet 47.\n- `golangci-lint run --fix` leaves code that does not compile (\"no new variables on left side of :=\" at engine.go:95 and hub.go:687). The bulk fix has to go one linter at a time, with a build in between.\n- funcorder, decorder and wsl_v5 rewrite whole files in internal/gateway and internal/store, which the Task 4 agent is editing right now. A three-hour time box cannot absorb this.\n- Speed is fine: both GOOS runs took 14 s together from a cold lint cache.\nConfig fixes the proposal misses:\n- Disable tagliatelle under reason (c). Its 18 findings in production code are Ollama and OpenAI field names such as parameter_size and context_length.\n- Exclude gosec G104 under reason (b). Its 19 findings repeat errcheck.\n- Disable testpackage under reason (c). All six test files are white-box tests, which the standard library itself uses. The alternative is rewriting the 760-line hub_test.go behind export_test.go.\nChange: before the demo, enable errcheck, govet, staticcheck, gosec, noctx, contextcheck (11 findings on hub.go's send paths), bodyclose, errorlint, depguard, forbidigo, sloglint, exhaustive, nilerr, rowserrcheck, sqlclosecheck, usetesting and the formatters. Keep the config lock and every reporting flag as proposed. Switch to `default: all` in one PR on 17 December, recorded as a dated row in the holes table.\n\n4. Make tests hermetic on the laptop, where Ollama runs.\nReason: test-offline (Docker with --network none) runs only in CI and test.sh. The default ./check.sh on the laptop, the only machine with an engine on 11434, relies on a grep for literal ports.\n- TestDetectDefaultPortsNamed (internal/engine/engine_test.go:126) calls Detect on the live ports and passes either way. With Ollama 0.40.21 running, it takes the success path and checks nothing; in CI it takes the error path. So the engine package's coverage differs between laptop and CI.\n- The grep also flags internal/proto/frame_test.go lines 101 and 108, whose golden JSON contains 127.0.0.1:11434.\nChange: on darwin, run the test-go stage under sandbox-exec with this profile:\n`(version 1)(allow default)(deny network-outbound (remote ip \"*:*\"))(allow network-outbound (remote ip \"localhost:*\"))(deny network-outbound (remote ip \"localhost:11434\") (remote ip \"localhost:1234\"))`\nI tried it today:\n- curl to Ollama was refused (exit 7).\n- A loopback server started for the test answered 200.\n- https://go.dev was refused.\n- `go test` of the engine and proto packages passed inside the sandbox.\nDrop the literal-port grep, and make Detect take its URLs as proposed.\n\n5. Fix the test-offline container, or skip Docker on the CI runner.\nReason:\n- The container runs as root over a /src owned by the runner's user. Bookworm's git refuses the repo as \"dubious ownership\", so the changed-line coverage gate's `git diff` fails inside the container. Root also leaves root-owned files in dist/test.\n- The image (about 300 MB compressed) is pulled on every run, on a 2-vCPU private-repo runner.\n- On the laptop the Docker daemon was not running today, so test.sh's test-offline stage fails until Docker Desktop is started.\nChange: use `docker run --user \"$(id -u):$(id -g)\" -e HOME=/tmp ...`, plus a pre-check that prints how to start Docker. A cheaper option on CI is `sudo --preserve-env unshare --net sh -c 'ip link set lo up && exec setpriv --reuid=<uid> --regid=<gid> --init-groups ./check.sh test-go'`. It uses the same toolchain from the cache and needs no image.\n\n6. Stamp the revision through ldflags.\nReason: ensure_go exports GOFLAGS=-buildvcs=false for every stage, release-build included, and that strips vcs.revision from the binary. internal/version.Revision() reads it from debug.ReadBuildInfo, so /api/version and every card would show an empty revision.\nChange: release-build passes `-X github.com/past5/communitytokens.org/internal/version.Revision=$SHA` next to Version, and Revision() returns that variable. Keep -buildvcs=false, because it keeps the CI and laptop builds byte-identical.\n\n7. Keep the vulnerability scan on PRs to source mode, and widen the 14-day exception.\nReason: binary mode on the downloaded Caddy 2.11.9 fails on any advisory fixed in a later Go or Caddy. Only a Caddy upgrade clears that finding. The 14-day rule, whose one exception is Go point releases, holds that upgrade for two weeks. Meanwhile every PR stays red for a reason outside the change, freeze-day fixes included.\nChange:\n- PRs run govulncheck in source mode on both modules. That reports only vulnerable code the program calls, standard library included.\n- Binary mode on the five binaries and Caddy runs in release-scan, nightly and deploy.sh.\n- The exception covers any release that fixes a finding govulncheck or Dependabot reports.\n- After the demo, consider building Caddy with the pinned Go in its own module, so its fixes are ours to ship.\n\n8. Give the Task 4 agent these inputs now, with registry rows.\nReason: Task 4 (enroll.go, api.go) is being written in this worktree today.\n- (a) Caddy connects to the gateway from 127.0.0.1. A RemoteAddr check therefore leaves /internal/tls-ask and /healthz reachable from the internet through Caddy. A \"5 keys an hour per address\" limit keyed on RemoteAddr sees one address for every visitor, so the sixth key site-wide in an hour gets 429.\n- (b) Even with that handled, the meetup audience shares the venue's NAT address, so the sixth person in the room is refused for an hour.\n- (c) ADR 0010's token prefixes (ctt_, cts_, cti_) must land before the first production deploy. Otherwise every box has to re-enroll later.\nChange:\n- Put the internal routes on a second listener that Caddy never proxies to.\n- Take the client address from the last X-Forwarded-For entry, and only when RemoteAddr is loopback.\n- Add registry rows TestClientAddrBehindCaddy and TestInternalRoutesNotProxied.\n- Add an `admin key-rate` command to raise the limit for the demo hour.\n- Add assumptions row A-15 (audience behind one NAT address), with a drill of 40 key requests from one address.\n\n9. Serve the page under its production origin in the browser stage.\nReason: proxy.go allows CORS only from https://communitytokens.org, and the proposed CSP limits connect-src to 'self' and https://*.communitytokens.org. A page served from http://127.0.0.1:<port> cannot run \"Try it\" unless both are loosened for tests. And if the page builds box URLs from card addresses, Chrome in the stack job calls the live box.\nChange: run the in-process gateway on httptest.NewTLSServer. Start Chrome with `--host-resolver-rules=\"MAP communitytokens.org 127.0.0.1:<port>, MAP *.communitytokens.org 127.0.0.1:<port>\"` and `--ignore-certificate-errors`. Assert from Chrome's network log that every request went to 127.0.0.1.\n\n10. Fuzz how the hub handles frames from agents.\nReason: FuzzFrameDecode mostly exercises encoding/json. The untrusted input that matters is the stream of frames the hub reads from any invited agent: unknown ids, a body after end, two heads, a reused id, floods of cancel or ping, and frames over the read limit.\nChange: add FuzzAgentFrames. A fake agent sends a fuzzed frame sequence while two consumers stream. Invariants:\n- no panic;\n- no byte reaches the consumer of another request id;\n- every slot frees;\n- Content-Type stays JSON or SSE.\nAlso, FuzzSSEUsage will fail at once on a bug deferred from Task 3: lone-CR line endings, and a final line without a newline, lose token counts. Fix that in the same PR so the fuzz PR does not stall.\n\n11. Deploy: state the database rule, use a canary box, and test shutdown.\nReason:\n- store.Open runs migrations at startup. After a release with a migration, the rolled-back binary opens a newer schema, and the proposal does not say what rollback does to the database.\n- \"Boxes online before must be online again within 45 s\" depends on strangers' laptops. One lid closing mid-deploy rolls back a good release.\n- A restart drops every agent connection and every stream, and no test covers what happens then.\nChange:\n- During demo week, migrations only add things. deploy.sh refuses an automatic rollback across a migration, and restores the VACUUM INTO backup on request, printing the window of rows that would be lost.\n- Gate the hold on the test-e2e box, which deploy.sh starts from the laptop against qwen2.5:0.5b. Report other boxes without gating on them.\n- Add TestGatewayShutdownDrains: SIGTERM ends in-flight streams with the SSE error and closes agent sockets with code 1012. Agents reconnect within 2 s because their backoff resets after a healthy session. The systemd unit sets TimeoutStopSec.\n\n12. Fix the Claude hooks and git hooks.\n- (a) stop-check.sh runs `cd \"$CLAUDE_PROJECT_DIR\"`, so a subagent working in .claude/worktrees/<name> gets the main tree checked instead of its own (ct-demo is itself a worktree). Read `cwd` from the hook input and use `git -C \"$cwd\" rev-parse --show-toplevel`.\n- (b) SubagentStop runs the full gate after every read-only reviewer too, because the implementer's tree is dirty. Skip the run when a hash of HEAD, `git diff HEAD --binary` and the untracked files equals the last green run's hash.\n- (c) ask-gate-edit prompts Sev on every edit under tools/**, so the PR that builds gatecheck stalls on dozens of prompts. Make the hook the last commit of that PR.\n- (d) pre-push checks the working tree, so uncommitted edits can let a red commit pass. Refuse unless the tree is clean and the local sha equals HEAD.\n- (e) pre-push's `while read` loop shares stdin with check.sh, so a stage that reads stdin swallows the remaining ref lines. Run `./check.sh </dev/null`.\n\n13. Keep the reference repo's identifiers out of the new repo, with a check.\nReason:\n- The reference's vendored gitleaks file names its company in the header and in a marker comment at each of its five edits.\n- Its strict .golangci.yml header, and lines 2, 4 and 71 of its check.sh, cite internal ticket and requirement ids.\n- The proposal says to keep that .golangci.yml header, and gives ci-gates.md a \"Reference practice\" column.\nChange:\n- Vendor gitleaks' config from upstream v8.30.1 (checking its sha256) and apply the five edits there.\n- Write every header fresh, and rename the column \"Practice\".\n- Add `gatecheck names`: it fails on any tracked word whose sha256 is in a list of hashes. The list itself then names nothing.\n\n14. Cut billed Actions minutes.\nReason:\n- Private-repo runners have 2 vCPUs, and each job is billed rounded up to the whole minute.\n- My estimate for six jobs a run (gates, test, secrets, vulns, stack, ci-status) is 12 to 15 billed minutes, against the 6 to 8 stated.\n- The `edited` trigger reruns all six jobs on every PR-body edit.\n- The eight nightly jobs add about 35 minutes a night, roughly 1,050 of Free's 2,000 a month.\n- At the cap with a $0 spending budget, CI stops.\nChange:\n- Fold the secrets, pr and vulns stages into the gates job.\n- Drop the `edited` trigger, and check the squash commit's message (subject, attribution, gitleaks) in the push-to-main run.\n- Run soak and fuzz weekly until the plan has 3,000 minutes.\n- Record the first run's minutes per job from `gh run view --json jobs` in ci-gates.md.\n\n15. Sequence the week around the demo.\n- (a) Put the toolchain move in its own first PR: go 1.27.5 and modernc.org/sqlite v1.63.0 (whose go.mod requires go 1.26.0), and nothing else.\n- (b) Leave internal/testnet and the synctest conversion for 17 December. The hub tests already run on an injected clock and take 2.8 s with -race; five shuffled repeats took 8.9 s and all passed. To satisfy forbidigo, replace the three time.Sleep calls in internal/gateway/hub_test.go (lines 232, 531, 568) with waits on state the test can observe.\n- (c) Start check.sh serial. Tests with race and coverage took 4 s and both lint runs 14 s, so a serial run fits 60 s today. Add parallel stages when `./check.sh budget` shows the need.\n- (d) Move the checks on ADR numbering and design-note tables to after the demo. The assumptions register lands now.\n- (e) build/demo gets squash-merged tonight while Task 4 is editing it. Task 4's branch then moves onto main with `git rebase --onto origin/main 3c6e6bf`.\n- (f) Build the registry check from the test stage's test2json events. That avoids compiling every test binary a second time in the hygiene stage. Seed it from `go test -list` on the merged head: TestFrameWireKeys already exists, and TestHubClose, TestParseLinux, TestParseDarwinBadInput and TestLookupsCardsAndConnections are missing from the seed list.\n\nChecked and correct as proposed:\n- The four go1.27.5 sha256s match go.dev/dl.\n- These versions exist with the stated dates: modernc.org/sqlite v1.63.0, chromedp v0.24.0, golang.org/x/vuln v1.10.0, actionlint v1.7.12, go.yaml.in/yaml/v3 v3.0.6, golang.org/x/net v0.63.0, coder/websocket v1.8.16 (2026-12-04) and openai 3.59.0.\n- The four action SHAs match their tags.\n- The release dates of zizmor 1.33.1, Biome 2.6.9, ruff 0.17.6, Caddy 2.11.9, gitleaks 8.30.1, golangci-lint 2.15.0 and shellcheck 0.11.0 match. Holding golangci-lint 2.16.0 (2026-12-09) and shellcheck 0.12.0 (2026-12-03) follows the 14-day rule.\n- Secrets scanning (staged changes, commit messages, push range, PR title and body, nightly history) and running the race detector by default need no change beyond items 2 and 12.\n\nLint output is in /private/tmp/claude-501/s/100312216600/scratchpad/critic/lint-darwin.txt and /private/tmp/claude-501/s/100312216600/scratchpad/critic/lint-linux.txt."
+}
