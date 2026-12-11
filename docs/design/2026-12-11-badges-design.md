@@ -1,0 +1,105 @@
+# Badges and icons: design
+
+Date: 2026-12-11. Status: approved approach (Sev, 2026-12-11); design awaiting Sev's review.
+
+## Intent
+
+Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-1990s look, reusable across the project, and badges awarded to producers on their cards. Ryan's two mock-ups ("Community Membership Badges" and "Pixel Icon Library") set the look. The badges recognise what a producer has contributed, from data the site records, and the room sees them at the Vancouver AI Meetup on Wednesday 16 December 2026. Badges for every person, consumers included, need a person record first and are issue #27.
+
+## Goals
+
+- An icon library that extends the site's existing pixel set (logo, bunny, bear, critter, the four step icons, the Economy of Wisdom logo), textless, consistent, listed in one manifest.
+- A badge library: 88×31 badges composed in code from a manifest, so every label is spelled right, every badge matches, and a new badge is one manifest entry.
+- Awards on producers' boxes: rule badges the gateway computes from what it records, and admin badges Sev grants over SSH. Every award is logged.
+- Badges on producers' cards, a /badges page that lists the library and how each badge is earned, and an embeddable image per badge for a producer's own site.
+
+## Non-goals
+
+- Badges for consumers or any person without a box (#27).
+- Badges or icons for features the site does not have: Wisdom Wallet User, Community Token Holder, Liquidity Provider, Validator, wallet, coin and token icons, chain and block icons. They return with #1, #6 and #27.
+- Badges named for a person (the mock-up's "April" and "Sev"). The bunny and bear stay in the icon library as mascots.
+- Any monetary value, ranking or leaderboard.
+
+## Anti-goals
+
+- A badge that claims something untrue: a rule badge means its rule was met, so an admin cannot grant a rule badge by hand.
+- A misspelled or blurred label.
+- A badge that reveals anything about prompts, answers, keys or addresses.
+- Third-party code, an HTML sink, an inline script, or a page that loads slower in a way a phone notices.
+- Anything that puts Wednesday's demo at risk: the feature ships behind the same gates and reviews as the rest, or it waits.
+
+## Constraints
+
+- House prose rules on every visible word, Canadian spelling.
+- Sigil.bot is never named, and its mark is not drawn. The mock-ups' green invader is Taito's character: our critter takes its place. No Microsoft marks (ruling T7c).
+- CSP `script-src 'self'`; createElement and textContent only; web/sinks_test.go and `ourScripts` stay in force.
+- Fonts are the self-hosted OFL fonts the site already ships (Pixelify Sans, VT323).
+- Icon art is generated with gpt-image-2 the way the site's existing art was: the key is read in-process from the Economy of Wisdom repo's .env and never printed; art is drawn on white and the white cut with the border flood fill (alpha2).
+- The demo plan's Global Constraints and the gates hold: ./check.sh, lint at zero, the coverage floor, browser tests.
+
+## Approaches
+
+1. **Composed in code (chosen by Sev).** The image model draws textless icons once; a program composes each badge from a manifest: bevelled frame, theme colour, icon, label in the site's pixel font. Labels are always right, every badge matches, regeneration is byte-for-byte.
+2. Drawn whole by the image model, as in the mock-ups. Fastest to start; the model misspells small labels and each badge differs.
+3. Built in the page with CSS. Crisp at any size; nothing a producer can embed elsewhere as an 88×31 image.
+
+## Design
+
+### Icons
+
+- Each icon has a large cleaned source (for display at 64 to 256 px, like the existing mascots) and a true pixel master at 24×24 for badges, made by sampling the generated art on its pixel grid and reducing it to the site palette. The masters must read clearly at 1× and 2×; a reviewer looks at every one.
+- The existing icons gain 24×24 masters the same way.
+- Manifest `web/img/icons/icons.json`: id, group, alt text, file names and sizes, and the hash of the prompt that drew the source.
+- Groups and icons for v1 (Ryan's sheet, less the exclusions above): mascots (bunny, bear, critter, cat, husky, robot, smiling computer); compute (GPU card, stacked GPU cards, GPU chip, AI chip); servers (server stack, server tower, rack row, data centre hall); network (globe, linked computers, antenna, cloud upload, cloud download); contribution (hand with seedling, gift, star, trophy, medal); status (online, busy, offline, idle, verified); people (group, person, person joining, community, chat); data (database, database with shield, document); tools (code window, tools, flask); marks (Community Tokens logo, Economy of Wisdom logo). Plus one wide Vancouver skyline banner (Harbour Centre, the Science World dome, the North Shore mountains) for the /badges page.
+
+### Badges
+
+- Manifest `internal/badges/badges.json`, embedded in the gateway: id, label (one or two lines), icon id, theme (cobalt, purple, teal, gold, black, from the mock-up frames), kind (`rule` or `admin`), the sentence that says how it is earned, and the rule's parameters.
+- A Go program in tools/ composes `web/img/badges/<id>.png` at 88×31, plus `@2x` and `@4x` by nearest neighbour. The outputs are committed; a test regenerates them and compares bytes.
+- The v1 set:
+
+| id | Label | Kind | How it is earned |
+|---|---|---|---|
+| compute-provider | Compute Provider | rule | The box answered its first call (a 2xx ledger row). |
+| genesis-member | Genesis Member | rule | The box was enrolled by the end of 16 December 2026, Vancouver time. |
+| gpu-contributor | GPU Contributor | rule | The box's card reports a GPU. |
+| network-node | Network Node | rule | The box has been online for 24 hours in total. |
+| public-ai-supporter | Public AI Supporter | rule | The box has answered 100 calls. |
+| eow-founder | EoW Founder | admin | Granted by the Foundation. |
+| community-builder | Community Builder | admin | Granted by the Foundation. |
+
+### Awards
+
+- Table `badge_awards (box, badge, awarded_at, source, note)`, one row per box and badge. `release-name` deletes a box's awards with the box; re-enrolling the same box keeps them.
+- Rule badges are checked in one place in the gateway: after a ledger row is written (first call, 100 calls), when a card arrives (GPU), when a connection closes and on a 10-minute sweep (online hours), when enrollment is confirmed (Genesis), and once at start for every box. Awards are idempotent. An earned rule badge stays earned.
+- Admin: `ct-gateway admin award BOX BADGE [NOTE]` grants an admin badge; `revoke BOX BADGE` removes any badge; `badges BOX` lists a box's awards. A rule badge cannot be granted by hand.
+- Each award writes a `badge_awarded` event to the journal, and Recent Activity shows "sev earned Compute Provider" under the same rules as box events (test and disabled boxes hidden; the same age window).
+
+### Display
+
+- `/api/boxes` and `/api/boxes/{name}` gain `badges`: id, label, how it is earned, awarded_at, in award order. `/api/badges` lists the library.
+- Cards on the landing page and the dashboard show a row of earned badges at 88×31 (2× on dense screens). Each badge is a link to `/badges#<id>` whose accessible name says the label, how it is earned and the date.
+- `/badges` is a page in the site's window style (with the window buttons): every badge with its image, label, kind and how it is earned; the embed snippet per badge with a Copy button; the icon library by group; the skyline banner. The site nav and the dashboard link to it.
+- Embed snippet: an `<a>` to the producer's card wrapping an `<img>` of the badge with width, height and alt. The image is served from `https://communitytokens.org/img/badges/` with long caching.
+
+## Answers to the builder check
+
+- **What ships for Wednesday.** The seven badges, the icons they use, the awards, the badge row on dashboard cards, and /badges with the seven badges and the icons made so far. The rest of the icon library follows the demo if it does not fit before the Tuesday 15 December 18:00 freeze. Every part that ships passes the gates.
+- **The look.** Ryan's two mock-ups are kept beside the site's art sources in the demo plan's workspace (`art/mockups/`), outside the repo, because one draws the Sigil.bot mark. The badge frames take their colours from the mock-up frames; the new theme colours join the palette in web/style.css.
+- **Cards.** Badges show on the dashboard's cards. The landing page has no producer cards and gains none.
+- **Calls that count.** Rule badges count calls answered with keys other than the box's own owner key, and leave test rows out, so a producer cannot earn a badge by calling its own box.
+- **GPU Contributor.** The card reports a GPU the engine uses. Apple Silicon's GPU runs the model in Ollama, so every Mac producer earns it.
+- **Revoking.** A revoke sticks: `badge_awards` keeps a revoked row, and the rules skip it. `award` on an admin badge restores it.
+- **Award dates.** An award carries the time its rule was first met, as far as the records show it (the first counted 2xx row, the 100th, the box's enrollment, the card that first reported the GPU, the moment the online total passed 24 hours); otherwise the time the gateway found it. Awards found on the first start write their journal events with those times, so Recent Activity's window shows only the recent ones.
+- **Art sources.** The generator and the flood-fill cut used for the existing art are in the demo plan's workspace (`art/pixel/gen_pixel.py`, `art/pixel/alpha2.py`); new icons follow the same prompts' style.
+- **Review of the icons.** A reviewer checks every 24×24 master and every badge at 1× and 2×; Sev sees /badges in screenshots before the deploy.
+
+## Left to the builder
+
+The grid-sampling method for the 24×24 masters; how the pixel font is rasterized for crisp 1× labels; exact colours within the site palette; layout details inside the look; where in the gateway the rule hooks sit, as long as they share one function.
+
+## Calls made for Sev to check
+
+- The seven badges, the 100-call and 24-hour thresholds, and the Genesis deadline at the end of demo night.
+- Rule badges stay earned once earned; admins grant only admin badges.
+- Wallet, coin and chain icons and the personal name badges wait for #1, #6 and #27.
