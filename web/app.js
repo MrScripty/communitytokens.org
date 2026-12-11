@@ -1,6 +1,6 @@
 // Community Tokens landing page: share a computer, get a key. Every value from the API goes into
-// the page as text (textContent); secrets live in this script's memory only and leave it only in
-// API headers, or in the fragment of a link the person follows.
+// the page as text (textContent); secrets live in this script's memory and leave it only in API
+// headers, or in the fragment of a link the person follows, which the browser's history keeps.
 "use strict";
 
 (function () {
@@ -368,7 +368,8 @@
   });
 
   // The two links carry the key in the fragment, which never reaches a server, and only while
-  // they are followed; each page takes the key from it and removes it.
+  // they are followed; each page takes the key from it and removes it from the address bar. The
+  // browser's history keeps the keyed address (ledger ruling 7e), which the panel says.
   keyOnClick($("key-dashboard"), () => (consumerKey ? "/dashboard#k=" + encodeURIComponent(consumerKey) : ""));
   keyOnClick($("key-messenger"), () => (consumerKey ? "/messenger#k=" + encodeURIComponent(consumerKey) : ""));
 

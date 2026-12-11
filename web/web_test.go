@@ -293,6 +293,21 @@ func TestKeyHandOff(t *testing.T) {
 			t.Errorf("%s does not use keyOnClick", name)
 		}
 	}
+	// The browser records the keyed address in its history before a page can strip it (ledger
+	// ruling 7e keeps the hand-off), so the page says so and the code never claims otherwise.
+	if want := "Each link below carries the key in its address, and the browser's history keeps that address. " +
+		"On a shared computer, use a private window or a fresh browser profile."; !strings.Contains(squash(read(t, "index.html")), want) {
+		t.Errorf("index.html lacks %q", want)
+	}
+	files := map[string]string{"index.html": read(t, "index.html"), "chat/messenger.js": readChat(t, "messenger.js")}
+	for _, name := range scripts {
+		files[name] = read(t, name)
+	}
+	for name, s := range files {
+		if m := regexp.MustCompile(`(?i)\b(key|it) stays out of the history|memory only`).FindString(s); m != "" {
+			t.Errorf("%s says the key stays %q; the browser's history keeps the keyed address", name, m)
+		}
+	}
 }
 
 // TestStaleFigures: a read that hangs ends after GET_TIMEOUT, and the dashboard's status line

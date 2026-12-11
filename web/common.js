@@ -1,5 +1,6 @@
 // Community Tokens: helpers both pages share. Every value from the API goes into the page as
-// text (textContent); secrets live in script memory only and leave it only in API headers.
+// text (textContent); secrets live in script memory and leave it in API headers, and a consumer
+// key also in the fragment of a link the person follows (keyOnClick).
 "use strict";
 
 window.CT = (function () {
@@ -230,7 +231,8 @@ window.CT = (function () {
 
   // keyOnClick gives a link its key only while it is followed (click, middle click, Enter): the
   // link shows its plain address on hover and in the status bar, and the page it opens takes the
-  // key from the fragment and removes it. keyed() returns the address with the key, or "". The
+  // key from the fragment and removes it from the address bar. The browser's history keeps the
+  // keyed address it opened. keyed() returns the address with the key, or "". The
   // plain address is plain() when given, else the link's address as it stands now, taken once; it
   // is never read back from the link, which may hold the keyed address for that moment.
   function keyOnClick(a, keyed, plain) {

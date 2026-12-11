@@ -3,8 +3,10 @@
 // message sent with the conversation to a model on a box. The conversation stays in this tab.
 //
 // This script runs in the head, before the page is drawn: a key in the address (#k=<key>, from
-// the site's key panel or a card's Chat link) is read, taken out of the address with
-// history.replaceState, and kept in this function's memory only.
+// the site's key panel or a card's Chat link) is read, taken out of the address bar with
+// history.replaceState, and kept in this function's memory. The browser recorded the keyed address
+// in its history as the page opened, and keeps it (ledger ruling 7e); the key panel tells people
+// on a shared computer to use a private window or a fresh profile.
 "use strict";
 
 (function () {
