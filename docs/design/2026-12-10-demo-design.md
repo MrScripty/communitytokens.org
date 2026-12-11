@@ -137,7 +137,7 @@ Three builders read this design on 2026-12-10 (workflow wf_bd6a4400-8f7). These 
 - **One public site:**
   - Boxes named `test-...` are for automated tests. Cards and ledger totals hide them; their ledger rows are kept and marked test.
   - Rehearsal calls to `sevslaptop` are real calls and stay in the ledger.
-  - Re-enrolling from the same machine keeps the box and its history, and the admin page can release a name.
+  - Re-enrolling from the same machine keeps the box and its history, and the admin page can release a name. Re-enrolling while `ct-agent run` is open leaves that run serving: it takes the new token and models from the configuration, and the install command's own run sees it serving the same box and exits cleanly.
 - **The operator named on the site** is "Community Tokens, an initiative under the Economy of Wisdom Foundation", as on its LinkedIn page. Before a key is issued, the page shows the notice (prompts are processed on the producer's computer, which can read them) and a one-line acceptable-use statement, and the consumer ticks a box to accept.
 - **Who deploys:** Claude runs the infrastructure and the deploys from Sev's laptop with the `communitytokens` profile. SSH is open only to that laptop's current public address. Approving this design approves the infrastructure list under Parts.
 - **Testing on hardware:**

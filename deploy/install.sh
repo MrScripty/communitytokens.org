@@ -7,7 +7,8 @@
 # It downloads ct-agent for this system and SHA256SUMS into ~/.communitytokens/bin, checks the
 # agent against SHA256SUMS, then runs `ct-agent enroll CODE` and `ct-agent run`. It needs no
 # administrator rights and writes only inside ~/.communitytokens. To serve again later, run
-# ~/.communitytokens/bin/ct-agent run.
+# ~/.communitytokens/bin/ct-agent run. When a ct-agent run is already serving this computer's box,
+# it takes the new enrollment from the configuration, and the run here says so and exits 0.
 #
 # CT_SERVER changes the server for local tests: https://HOST[:PORT], or http://127.0.0.1:PORT.
 #

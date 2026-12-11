@@ -745,20 +745,65 @@ func Run(ctx context.Context, env Env) error {
 		return fmt.Errorf("%s lacks a box, token or model: enroll again from communitytokens.org", env.ConfigPath)
 	}
 	// One run per configuration: two on one box token take turns replacing each other's
-	// connection, and every call in flight fails with "box went offline".
-	release, holder, err := lockRun(env.ConfigPath + ".lock")
+	// connection, and every call in flight fails with "box went offline". The lock file names the
+	// holder's process and box.
+	release, holder, err := lockRun(env.ConfigPath+".lock", cfg.Box)
 	if errors.Is(err, errLocked) {
-		who := "another ct-agent run"
-		if _, e := strconv.Atoi(holder); e == nil {
-			who += " (process " + holder + ")"
-		}
-		return fmt.Errorf("%s is already serving %s from %s: stop it first, since two runs on one box token knock each other offline",
-			who, cfg.Box, env.ConfigPath)
+		return lockedOut(env, cfg, holder)
 	}
 	if err != nil {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
 	}
 	defer release()
+	r := &runner{env: env, cfg: cfg, server: server}
+	if err := r.prepare(ctx); err != nil {
+		return err
+	}
+	r.say("%s: connecting to %s", cfg.Box, server)
+	return r.loop(ctx)
+}
+
+// lockedOut is what Run does when another run holds the configuration's lock: holder is the lock
+// file's "PID BOX". Running the install command again while run is open enrolls the box again
+// and then starts a second run. When the open run serves the box the configuration names, it
+// reads the new enrollment from the configuration itself (runner.reload), so the second run says
+// so and returns nil, and install.sh exits 0. When the configuration now names another box, the
+// second run fails and names the box being served. A lock from an agent older than the box in
+// the lock file names no box, and the second run fails as before.
+func lockedOut(env Env, cfg Config, holder string) error {
+	f := strings.Fields(holder)
+	who := "another ct-agent run"
+	if len(f) > 0 {
+		if _, e := strconv.Atoi(f[0]); e == nil {
+			who += " (process " + f[0] + ")"
+		}
+	}
+	switch {
+	case len(f) == 2 && f[1] == cfg.Box:
+		env.printf("%s is already serving %s from %s and takes any new enrollment saved there, so this run ends here\n",
+			who, cfg.Box, env.ConfigPath)
+		return nil
+	case len(f) == 2 && validBox(f[1]):
+		return fmt.Errorf("%s is serving %s from %s, which now names %s: stop it, then run ct-agent run again",
+			who, f[1], env.ConfigPath, cfg.Box)
+	}
+	return fmt.Errorf("%s is already serving %s from %s: stop it first, since two runs on one box token knock each other offline",
+		who, cfg.Box, env.ConfigPath)
+}
+
+// validBox reports whether s has a box name's characters, as the gateway names boxes: lowercase
+// letters, digits and hyphens. The lock file is the agent's own, and the check keeps anything
+// else written there out of the message.
+func validBox(s string) bool {
+	return s != "" && len(s) <= 63 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
+}
+
+// prepare reads the engine at the configuration's address for the shared models and builds the
+// relay and the card the hello carries. Run calls it at start, and reload again when a new
+// enrollment shares other models or another engine address; no session is open then, so nothing
+// reads the relay or the card while prepare replaces them. Request numbers carry on.
+func (r *runner) prepare(ctx context.Context) error {
+	env, cfg := r.env, r.cfg
 	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
 	info, models, err := engine.DetectAt(ctx, base)
 	if err != nil {
@@ -766,7 +811,6 @@ func Run(ctx context.Context, env Env) error {
 	}
 	info.BaseURL = base
 	client := engineClient()
-	r := &runner{env: env, cfg: cfg, server: server}
 	var shared []proto.Model
 	numCtx := map[string]int{} // each model's own num_ctx parameter
 	for _, name := range cfg.Models {
@@ -789,8 +833,12 @@ func Run(ctx context.Context, env Env) error {
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
+	old := r.relay
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
 		keepAlive: env.KeepAlive, say: r.say}
+	if old != nil {
+		r.relay.seq.Store(old.seq.Load())
+	}
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
 	}
@@ -817,8 +865,7 @@ func Run(ctx context.Context, env Env) error {
 		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
 	}
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
-	r.say("%s: connecting to %s", cfg.Box, server)
-	return r.loop(ctx)
+	return nil
 }
 
 // nativeChat asks the engine whether it serves Ollama's native chat, once more after a second when
@@ -910,8 +957,10 @@ const rereads = 2
 // while run is open saves a new token there at enroll's next poll after Confirm, and Confirm drops
 // this connection; the wait before reload covers that poll. When the file still holds the refused
 // token, the poll may be late, so reload reads it again after the poll interval plus 1 s, at most
-// rereads times. Run takes the new token when nothing else in the configuration changed, and ends
-// otherwise. It returns errStopped when ctx ends, or the wait fails, while it waits.
+// rereads times. Run takes the new enrollment for the same box on the same server: the new token,
+// and when the shared models or the engine address changed, those too, reading the engine again
+// (prepare). It ends when the file names another box or server. It returns errStopped when ctx
+// ends, or the wait fails, while it waits.
 func (r *runner) reload(ctx context.Context) error {
 	gone := "the gateway no longer accepts this computer's box token for " + r.cfg.Box
 	cfg, err := LoadConfig(r.env.ConfigPath)
@@ -928,11 +977,24 @@ func (r *runner) reload(ctx context.Context) error {
 		return &fatalError{gone + ": " + err.Error()}
 	case cfg.Token == "" || cfg.Token == r.cfg.Token:
 		return &fatalError{gone + ": the box was enrolled again or its name released; enroll again from communitytokens.org"}
-	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box || cfg.EngineBaseURL != r.cfg.EngineBaseURL ||
-		!slices.Equal(cfg.Models, r.cfg.Models):
-		return &fatalError{gone + ": " + r.env.ConfigPath + " now holds another box or other settings; start ct-agent run again"}
+	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box:
+		return &fatalError{gone + ": " + r.env.ConfigPath + " now names another box or server; start ct-agent run again"}
+	case len(cfg.Models) == 0:
+		return &fatalError{gone + ": " + r.env.ConfigPath + " shares no model; enroll again from communitytokens.org"}
 	}
-	r.cfg.Token = cfg.Token
+	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) {
+		r.cfg.Token = cfg.Token
+		return nil
+	}
+	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
+		return &fatalError{r.env.ConfigPath + ": " + err.Error()}
+	}
+	r.say("%s holds a new enrollment for %s, sharing %s; reading the engine again", r.env.ConfigPath, cfg.Box,
+		strings.Join(cfg.Models, ", "))
+	r.cfg = cfg
+	if err := r.prepare(ctx); err != nil {
+		return &fatalError{"the new enrollment in " + r.env.ConfigPath + ": " + err.Error()}
+	}
 	return nil
 }
 
