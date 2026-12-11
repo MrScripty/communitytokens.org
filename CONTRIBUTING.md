@@ -88,8 +88,9 @@ your edits before you push.
   commit. Agents open and update pull requests; the command guard denies them
   `gh pr merge`.
 - The repository settings that allow squash merges only and delete the
-  branch on merge are planned in gates Task G6. Branch protection and
-  required checks wait for the nonprofit Team plan (ADR 0006).
+  branch on merge are applied by `scripts/repo-settings.sh` and recorded in
+  `docs/repo-settings.md`. Branch protection and required checks wait for the
+  nonprofit Team plan (ADR 0006).
 
 ## Gate changes
 

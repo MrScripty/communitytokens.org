@@ -53,6 +53,12 @@
 #                https://communitytokens.org): / answers 200 over a certificate
 #                valid more than 14 days, /api/boxes answers a JSON array,
 #                /dashboard answers 200
+#   repo-settings scripts/repo-settings.sh check: the repository's merge, Actions
+#                and Dependabot settings against the wanted values, read
+#                through gh. Any drift fails. Settings the token cannot read
+#                fail too, unless REPO_SETTINGS_ALLOW_UNREADABLE=1 (the nightly
+#                job, whose workflow token cannot read them) turns that case
+#                into a printed limitation
 #   changed-gates prints gate=true when CI must run selftest for HEAD: always
 #                on main, elsewhere when the diff from the merge-base with
 #                origin/main touches a gate file (GATE_FILES_RE); gate=true on
@@ -64,7 +70,7 @@ cd "${root}"
 
 DEFAULT_STAGES=(fmt hygiene lint types test secrets vulns)
 OTHER_STAGES=(budget precommit commit-msg setup selftest integration engine fuzz soak secrets-history
-  vulns-binary smoke changed-gates)
+  vulns-binary smoke repo-settings changed-gates)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
 BUDGET_SECONDS=60
@@ -796,6 +802,24 @@ stage_smoke() {
   smoke_get "${base}/dashboard" ""
 }
 
+# stage_repo_settings: the repository settings against scripts/repo-settings.sh's
+# wanted values. Its exit 3 means no drift but unreadable settings.
+stage_repo_settings() {
+  local rc=0
+  "${root}/scripts/repo-settings.sh" check || rc=$?
+  case "${rc}" in
+    0) ;;
+    3)
+      if [[ "${REPO_SETTINGS_ALLOW_UNREADABLE:-}" = 1 ]]; then
+        echo "check.sh repo-settings: this token cannot read every setting; no drift in the rest"
+      else
+        problem "some settings could not be read with this token"
+      fi
+      ;;
+    *) problem "repository settings drifted or could not be read" ;;
+  esac
+}
+
 # stage_changed_gates: prints gate=true when CI must run selftest for HEAD.
 # On main selftest runs on every push. On any other branch it runs when the
 # diff from the merge-base with origin/main touches a gate file: the whole
@@ -857,6 +881,7 @@ run_one() {
     secrets-history) stage_secrets_history ;;
     vulns-binary) stage_vulns_binary ;;
     smoke) stage_smoke ;;
+    repo-settings) stage_repo_settings ;;
     changed-gates) stage_changed_gates ;;
     *) usage ;;
   esac
