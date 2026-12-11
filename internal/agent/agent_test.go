@@ -74,6 +74,12 @@ type stubEngine struct {
 	aborted chan string  // chats whose caller went away before the answer ended
 	show    atomic.Int32 // how /api/show answers: showWorks, showFails or showSlow
 	plain   atomic.Bool  // no native chat: /api/chat answers 404 in plain text, as a server without it does
+	numCtx  atomic.Int32 // num_ctx in Qwen4's /api/show parameters; 0 sets none, as Ollama ships it
+	psCtx   atomic.Int32 // Qwen4 loaded per /api/ps with this context; 0 is not loaded
+	// The start check (POST /api/chat with no model): checkDrops of them have their connection
+	// closed with no answer, and checkSlow of them answer after 400 ms.
+	checkDrops, checkSlow atomic.Int32
+	checks                atomic.Int32 // start checks seen
 }
 
 // How the stub engine's /api/show answers.
@@ -110,15 +116,23 @@ func newStubEngine(t *testing.T) *stubEngine {
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		switch req.Model {
 		case "qwen4:35b-a3b":
-			_, _ = io.WriteString(w, `{"model_info":{"qwen3moe.context_length":1048576},"capabilities":["completion","vision","tools","thinking"]}`)
+			params := "temperature                    1"
+			if n := e.numCtx.Load(); n > 0 {
+				params += fmt.Sprintf("\nnum_ctx                        %d", n)
+			}
+			_, _ = fmt.Fprintf(w, `{"model_info":{"qwen3moe.context_length":1048576},"parameters":%q,"capabilities":["completion","vision","tools","thinking"]}`, params)
 		case "qwen2.5:0.5b":
 			_, _ = io.WriteString(w, `{"model_info":{"qwen2.context_length":32768},"capabilities":["completion","tools"]}`)
 		default:
 			http.Error(w, `{"error":"model not found"}`, 404)
 		}
 	})
-	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded, Qwen4 not
-		_, _ = io.WriteString(w, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}]}`)
+	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded; Qwen4 per psCtx
+		q4 := ""
+		if n := e.psCtx.Load(); n > 0 {
+			q4 = fmt.Sprintf(`,{"name":"qwen4:35b-a3b","model":"qwen4:35b-a3b","context_length":%d}`, n)
+		}
+		_, _ = io.WriteString(w, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}`+q4+`]}`)
 	})
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -193,7 +207,9 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 // not streamed; {"error": ...} with a status for a refused call. By first message: "endless" and
 // "stall" as for /v1; "long" stops at options.num_predict with done_reason "length"; "tagged" and
 // "split" open with "</think>" tags, whole or in pieces, as Qwen4 sometimes does with thinking off;
-// "ponder" sends thinking first; "missing" answers 404 and "crash" 500 with Ollama's error body;
+// "ponder" sends thinking first; "nocounts" ends with a done line without its token counts; "wide"
+// sends a line of 40 KiB; "unicode" sends text beyond ASCII, and "halves" sends it with each line
+// in two writes cut inside a character; "missing" answers 404 and "crash" 500 with Ollama's error body;
 // "garbled" answers 502 with a body that is not JSON; "midfail" sends an error line after one
 // token; "cut" ends the answer without its done line. Anything else gets "tok0 tok1 tok2 ".
 func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +220,23 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	var named struct{ Model string }
 	if err := json.Unmarshal(body, &named); err != nil || named.Model == "" { // as Ollama 0.40.21 answers, loading nothing
+		e.checks.Add(1)
+		if e.checkDrops.Add(-1) >= 0 {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				panic("the test server's ResponseWriter cannot hijack")
+			}
+			conn, _, _ := hj.Hijack()
+			_ = conn.Close()
+			return
+		}
+		if e.checkSlow.Add(-1) >= 0 {
+			select {
+			case <-time.After(400 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":"model is required"}`)
@@ -239,8 +272,13 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		return map[string]any{"message": m, "done": false}
 	}
 	final := func(reason string, eval int) map[string]any {
-		return map[string]any{"message": map[string]any{"role": "assistant", "content": ""}, "done": true, "done_reason": reason,
+		v := map[string]any{"message": map[string]any{"role": "assistant", "content": ""}, "done": true, "done_reason": reason,
 			"total_duration": 100, "prompt_eval_count": 7, "eval_count": eval}
+		if content == "nocounts" { // a done line with no counts: the answer has no usage report
+			delete(v, "prompt_eval_count")
+			delete(v, "eval_count")
+		}
+		return v
 	}
 	switch content {
 	case "stall":
@@ -274,6 +312,10 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		for i := 0; i < req.Options.NumPredict; i++ {
 			words = append(words, fmt.Sprintf("w%d ", i))
 		}
+	case "wide":
+		words = []string{strings.Repeat("wide ", 8<<10) + "end"} // one line of 40 KiB
+	case "unicode", "halves":
+		words = []string{"Café ", "日本語 ", "🌲 ", "<b>&</b>"}
 	}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -306,7 +348,18 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		if i < len(words) {
 			word = words[i]
 		}
-		_, _ = w.Write(line(msg(word, "")))
+		b := line(msg(word, ""))
+		if content == "halves" { // each line in two writes, cut inside a character where there is one
+			cut := len(b) / 2
+			if j := bytes.IndexFunc(b, func(r rune) bool { return r > 127 }); j >= 0 {
+				cut = j + 1
+			}
+			_, _ = w.Write(b[:cut])
+			f.Flush()
+			pause(context.WithoutCancel(r.Context()), 10*time.Millisecond)
+			b = b[cut:]
+		}
+		_, _ = w.Write(b)
 		f.Flush()
 		switch content {
 		case "midfail":
@@ -677,7 +730,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 	startRun(t, env)
 	c := gw.next(t)
 	if ms := c.hello.Card.Models; len(ms) != 1 || string(ms[0].ThinkOff) != `{"think":false}` ||
-		ms[0].ContextLength != 1048576 || ms[0].ContextLabel != "model maximum" {
+		ms[0].ContextLength != 32768 || ms[0].ContextLabel != "served" { // the context its native calls ask for
 		t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", ms)
 	}
 	before := eng.hitList()

@@ -23,6 +23,10 @@ type StubEngine struct {
 	// whatever the request asks, and on /api/chat unless the request says "think": false.
 	Reasoning []string
 
+	// NoCounts leaves the token counts out of /api/chat's done line, so the answer has no usage
+	// report. Set it between calls.
+	NoCounts bool
+
 	srv      *httptest.Server
 	tags     []byte
 	show     map[string][]byte
@@ -168,7 +172,7 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning := e.Reasoning
+	reasoning, noCounts := e.Reasoning, e.NoCounts
 	e.mu.Unlock()
 	req := struct {
 		Model  string `json:"model"`
@@ -190,6 +194,10 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	final := map[string]any{"done": true, "done_reason": "stop", "total_duration": 1000, "prompt_eval_count": StubPromptTokens,
 		"eval_count": completion}
+	if noCounts {
+		delete(final, "prompt_eval_count")
+		delete(final, "eval_count")
+	}
 	if req.Stream != nil && !*req.Stream {
 		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "")}
 		if len(reasoning) > 0 {

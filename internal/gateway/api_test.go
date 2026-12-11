@@ -376,7 +376,7 @@ func testCard(host string) proto.Card {
 		Hardware: proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 26.1", Arch: "arm64"},
 		Engine:   proto.EngineInfo{Name: "ollama", Version: "0.40.21", BaseURL: "http://127.0.0.1:11434"},
 		Models: []proto.Model{{Name: "qwen4:35b-a3b", Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 1048576,
-			ThinkOff: json.RawMessage(`{"think":false}`)}},
+			ContextLabel: "model maximum", ThinkOff: json.RawMessage(`{"think":false}`)}},
 		AgentVersion: "0.1.0"}
 }
 
@@ -405,6 +405,7 @@ type cardJSON struct {
 		Parameters    string `json:"parameters"`
 		Quantization  string `json:"quantization"`
 		ContextLength int    `json:"context_length"`
+		ContextLabel  string `json:"context_label"`
 	} `json:"models"`
 	Usage struct {
 		Requests         int   `json:"requests_served"`
@@ -447,7 +448,7 @@ func TestCardsHideTestBoxes(t *testing.T) {
 		t.Fatalf("detected blocks %+v", c)
 	}
 	if len(c.Models) != 1 || c.Models[0].Name != "qwen4:35b-a3b" || c.Models[0].Parameters != "56.8B" ||
-		c.Models[0].Quantization != "nvfp4" || c.Models[0].ContextLength != 1048576 {
+		c.Models[0].Quantization != "nvfp4" || c.Models[0].ContextLength != 1048576 || c.Models[0].ContextLabel != "model maximum" {
 		t.Fatalf("models %+v", c.Models)
 	}
 	// Ruling 4: only 2xx rows count as served.
@@ -848,5 +849,16 @@ func TestSecretPrefixes(t *testing.T) {
 	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &k)
 	if !keyPat.MatchString(k.Key) {
 		t.Errorf("consumer key %q", k.Key)
+	}
+}
+
+// TestContextLabels: a card's context label reaches the page only as one of the two the agent
+// writes, so a modified agent cannot put its own words on the projected dashboard.
+func TestContextLabels(t *testing.T) {
+	for in, want := range map[string]string{"served": "served", "model maximum": "model maximum", "": "",
+		"Served": "", "served by a friend": "", "model maximum\u202e": ""} {
+		if got := modelsOf([]proto.Model{{Name: "m", ContextLength: 4096, ContextLabel: in}}); got[0].ContextLabel != want {
+			t.Errorf("%q: %q, want %q", in, got[0].ContextLabel, want)
+		}
 	}
 }

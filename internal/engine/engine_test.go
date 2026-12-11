@@ -161,7 +161,7 @@ func TestNumCtx(t *testing.T) {
 		"num_ctx_extra 8192": 0,
 		"":                   0,
 	} {
-		if got := numCtx(params); got != want {
+		if got := NumCtx(params); got != want {
 			t.Errorf("%q: %d, want %d", params, got, want)
 		}
 	}

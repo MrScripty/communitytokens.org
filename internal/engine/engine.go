@@ -129,7 +129,7 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 			if m.Quantization == "" {
 				m.Quantization = show.Details.QuantizationLevel
 			}
-			served = numCtx(show.Parameters)
+			served = NumCtx(show.Parameters)
 		}
 		if served == 0 {
 			served = loaded[t.Name]
@@ -177,9 +177,9 @@ func loadedContexts(ctx context.Context, base string) map[string]int {
 	return out
 }
 
-// numCtx reads num_ctx from /api/show's parameters, which Ollama writes one per line as
+// NumCtx reads num_ctx from /api/show's parameters, which Ollama writes one per line as
 // "name<spaces>value"; the last one wins, as Ollama applies them. 0 when it is not set.
-func numCtx(params string) int {
+func NumCtx(params string) int {
 	n := 0
 	for _, line := range strings.Split(params, "\n") {
 		f := strings.Fields(line)

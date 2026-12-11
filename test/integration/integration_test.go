@@ -74,7 +74,10 @@ func TestEndToEndStub(t *testing.T) {
 		t.Errorf("card %+v", c)
 	}
 	// What Ollama 0.40.21 reports for Qwen4's MLX build, from the captured /api/tags and /api/show.
-	if len(c.Models) != 1 || c.Models[0] != (cardModel{Name: model, Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 1048576}) {
+	// Qwen4 goes through Ollama's native chat, whose every call asks for 32768 (its /api/show sets no
+	// num_ctx), so the card shows that context, served.
+	if len(c.Models) != 1 || c.Models[0] != (cardModel{Name: model, Parameters: "56.8B", Quantization: "nvfp4", ContextLength: 32768,
+		ContextLabel: "served"}) {
 		t.Errorf("card models %+v", c.Models)
 	}
 
@@ -117,8 +120,8 @@ func TestEndToEndStub(t *testing.T) {
 		t.Errorf("usage %+v", res.usage)
 	}
 
-	// The engine got the translated request at /api/chat: the gateway's cap as num_predict,
-	// thinking off, nothing else, and never the consumer's key.
+	// The engine got the translated request at /api/chat: the gateway's cap as num_predict, the
+	// served context, thinking off, nothing else, and never the consumer's key.
 	reqs := eng.Requests()
 	if len(reqs) != 1 || reqs[0].Path != "/api/chat" {
 		t.Fatalf("engine got %+v", reqs)
@@ -127,7 +130,7 @@ func TestEndToEndStub(t *testing.T) {
 	_ = json.Unmarshal(reqs[0].Body, &native)
 	if want := map[string]any{"model": model, "stream": true, "think": false,
 		"messages": []any{map[string]any{"role": "user", "content": prompt}},
-		"options":  map[string]any{"num_predict": 1024.0}}; !reflect.DeepEqual(native, want) {
+		"options":  map[string]any{"num_predict": 1024.0, "num_ctx": 32768.0}}; !reflect.DeepEqual(native, want) {
 		t.Errorf("engine got %s", reqs[0].Body)
 	}
 	if a := reqs[0].Header.Get("Authorization"); a != "" || strings.Contains(string(reqs[0].Body), key) {
@@ -143,12 +146,6 @@ func TestEndToEndStub(t *testing.T) {
 		if strings.Contains(s.ledgerJSON(t), secret) {
 			t.Errorf("the ledger holds %q", secret)
 		}
-	}
-	// Both calls get the same timestamp on the hub's clock, and the store orders rows of one
-	// timestamp by their random ID, so the next call's row is found by ID, not by position.
-	streamed, err := s.st.ListUsage(t.Context(), box)
-	if err != nil || len(streamed) != 1 {
-		t.Fatalf("ledger rows after the streamed call: %+v %v", streamed, err)
 	}
 
 	// Not streamed: one chat.completion body, whose usage the gateway reads for the ledger.
@@ -173,15 +170,42 @@ func TestEndToEndStub(t *testing.T) {
 	if reqs := eng.Requests(); len(reqs) != 2 || reqs[1].Path != "/api/chat" || !strings.Contains(string(reqs[1].Body), `"stream":false`) {
 		t.Errorf("engine got %+v", reqs)
 	}
+
+	// A done line without its token counts: the answer has no usage report, and the ledger keeps
+	// NULL, never 0.
+	eng.mu.Lock()
+	eng.NoCounts = true
+	eng.mu.Unlock()
+	bare := streamChat(t, s, box, key, map[string]any{"model": model, "stream": true,
+		"messages": []map[string]string{{"role": "user", "content": prompt}}})
+	if bare.content != strings.Join(StubAnswer, "") || !bare.done || bare.finish != "stop" || bare.usage != nil {
+		t.Errorf("no counts: answer %q, done %v, finish %q, usage %+v", bare.content, bare.done, bare.finish, bare.usage)
+	}
+	eng.mu.Lock()
+	eng.NoCounts = false
+	eng.mu.Unlock()
+
+	// The three rows, told apart by what they hold: the hub's clock stands still, so they share a
+	// time and come back in id order.
 	rows, err := s.st.ListUsage(t.Context(), box)
-	i := slices.IndexFunc(rows, func(u store.Usage) bool { return u.ID != streamed[0].ID })
-	if err != nil || len(rows) != 2 || i < 0 || rows[i].Status != 200 || deref(rows[i].PromptTokens) != StubPromptTokens ||
-		deref(rows[i].CompletionTokens) != completion || rows[i].TTFTMS != nil {
+	var streamedRows, wholeRows, bareRows int
+	for _, r := range rows {
+		switch {
+		case r.Status != 200:
+		case r.PromptTokens == nil && r.CompletionTokens == nil && r.TTFTMS != nil:
+			bareRows++
+		case deref(r.PromptTokens) == StubPromptTokens && deref(r.CompletionTokens) == completion && r.TTFTMS != nil:
+			streamedRows++
+		case deref(r.PromptTokens) == StubPromptTokens && deref(r.CompletionTokens) == completion && r.TTFTMS == nil:
+			wholeRows++
+		}
+	}
+	if err != nil || len(rows) != 3 || streamedRows != 1 || wholeRows != 1 || bareRows != 1 {
 		t.Errorf("ledger rows %+v %v", rows, err)
 	}
 
 	// The card the gateway keeps says what its context figure is.
-	if sb, err := s.st.GetBox(t.Context(), box); err != nil || !strings.Contains(sb.CardJSON, `"ContextLength":1048576,"context_label":"model maximum"`) {
+	if sb, err := s.st.GetBox(t.Context(), box); err != nil || !strings.Contains(sb.CardJSON, `"ContextLength":32768,"context_label":"served"`) {
 		t.Errorf("card %s %v", sb.CardJSON, err)
 	}
 	if !s.hub.Online(box) || s.card(t, box).Status != "online" {
@@ -270,7 +294,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 	out := &lockedBuffer{}
 	env := agent.Env{ConfigPath: filepath.Join(t.TempDir(), "config.json"), Out: out, EngineURL: rec.url, PollEvery: 200 * time.Millisecond}
 	enroll(t, s, s.url, box, model, env, out)
-	wantCtx, wantLabel := ollamaContext(t, model, show)
+	wantCtx, wantLabel := ollamaContext(t, model, show, slices.Contains(show.capabilities, "thinking"))
 	stopAgent := runAgent(t, env)
 	waitFor(t, "the box online", 30*time.Second, func() bool { return s.hub.Online(box) })
 
@@ -284,7 +308,7 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		c.Hardware.Chip, c.Hardware.MemoryGB, c.Hardware.GPUCores, cm.Name, cm.Parameters, cm.Quantization, cm.ContextLength, wantLabel)
 	if c.Status != "online" || c.Engine.Name != "Ollama" || c.Engine.Version == "" || cm.Name != model ||
 		cm.Parameters != show.parameters || cm.Quantization != show.quantization || cm.ContextLength != wantCtx ||
-		!strings.Contains(sb.CardJSON, `"context_label":"`+wantLabel+`"`) {
+		cm.ContextLabel != wantLabel || !strings.Contains(sb.CardJSON, `"context_label":"`+wantLabel+`"`) {
 		t.Errorf("card %+v (%s), Ollama says %+v, context %d %q", c, sb.CardJSON, show, wantCtx, wantLabel)
 	}
 
@@ -331,7 +355,8 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 		if thinks {
 			want := map[string]any{"model": model, "stream": true, "think": false,
 				"messages": []any{map[string]any{"role": "user", "content": "What is the capital of France? Answer with one word."}},
-				"options":  map[string]any{"num_predict": float64(maxTokens), "temperature": 0.0, "seed": 1.0}}
+				"options": map[string]any{"num_predict": float64(maxTokens), "num_ctx": float64(wantCtx), "temperature": 0.0,
+					"seed": 1.0}}
 			if b.Path != "/api/chat" || !reflect.DeepEqual(got, want) || b.Header.Get("Authorization") != "" {
 				t.Errorf("Ollama got %s %s (Authorization %q)", b.Path, b.Body, b.Header.Get("Authorization"))
 			}
@@ -368,12 +393,16 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 }
 
 // ollamaContext is the context the card should show for model, read from Ollama as the agent
-// reads it: num_ctx in /api/show's parameters, else the context /api/ps gives a loaded model, both
-// "served"; else the model's maximum.
-func ollamaContext(t *testing.T, model string, show showFacts) (int, string) {
+// reads it: num_ctx in /api/show's parameters, "served"; for a model that thinks, which goes
+// through Ollama's native chat, else the 32768 every call asks for, "served"; else the context
+// /api/ps gives a loaded model, "served"; else the model's maximum.
+func ollamaContext(t *testing.T, model string, show showFacts, native bool) (int, string) {
 	t.Helper()
-	if show.numCtx > 0 {
+	switch {
+	case show.numCtx > 0:
 		return show.numCtx, "served"
+	case native:
+		return 32768, "served"
 	}
 	resp, err := fetch(t, http.MethodGet, ollamaURL+"/api/ps", nil)
 	if err != nil {
@@ -506,6 +535,7 @@ type cardModel struct {
 	Parameters    string `json:"parameters"`
 	Quantization  string `json:"quantization"`
 	ContextLength int    `json:"context_length"`
+	ContextLabel  string `json:"context_label"`
 }
 
 type cardView struct {

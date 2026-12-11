@@ -190,6 +190,7 @@ type boxStatusJSON struct {
 		Parameters    string `json:"parameters"`
 		Quantization  string `json:"quantization"`
 		ContextLength int    `json:"context_length"`
+		ContextLabel  string `json:"context_label"`
 	} `json:"models"`
 }
 
@@ -233,7 +234,8 @@ func TestBoxStatus(t *testing.T) {
 	got, v := status("sevslaptop.communitytokens.org")
 	got.want(t, 200)
 	if v.Status != "offline" || v.Name != "sevslaptop" || v.DisplayName != "Studio laptop" || v.Slots != 2 ||
-		len(v.Models) != 1 || v.Models[0].Name != "qwen4:35b-a3b" || v.Models[0].ContextLength != 1048576 {
+		len(v.Models) != 1 || v.Models[0].Name != "qwen4:35b-a3b" || v.Models[0].ContextLength != 1048576 ||
+		v.Models[0].ContextLabel != "model maximum" {
 		t.Errorf("before connect: %s", got.body)
 	}
 	same("before connect", v, cardOf("sevslaptop"))

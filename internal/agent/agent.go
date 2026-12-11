@@ -322,37 +322,38 @@ func apiError(status int, body []byte) error {
 // gateway merges into calls that set neither think nor reasoning_effort. Otherwise nil. Ollama
 // 0.40.21's /v1/chat/completions ignores think (probed 2026-12-11: Qwen4 still reasons), so the
 // relay serves a model with ThinkOff through Ollama's native /api/chat with "think": false
-// (ollama_native.go). read is false when Ollama's /api/show failed or took longer than wait: then
-// nobody knows whether the model thinks, its calls keep the /v1 passthrough, and the caller says
-// so.
+// (ollama_native.go). numCtx is the model's own num_ctx parameter from the same reply, 0 when it
+// sets none. read is false when Ollama's /api/show failed or took longer than wait: then nobody
+// knows whether the model thinks, its calls keep the /v1 passthrough, and the caller says so.
 func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
-	wait time.Duration) (off json.RawMessage, read bool) {
+	wait time.Duration) (off json.RawMessage, numCtx int, read bool) {
 	if info.Name != "Ollama" {
-		return nil, true
+		return nil, 0, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"model": model})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.BaseURL+"/api/show", bytes.NewReader(body))
 	if err != nil {
-		return nil, false
+		return nil, 0, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, false
+		return nil, 0, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var show struct {
 		Capabilities []string `json:"capabilities"`
+		Parameters   string   `json:"parameters"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&show) != nil {
-		return nil, false
+		return nil, 0, false
 	}
 	if slices.Contains(show.Capabilities, "thinking") {
-		return json.RawMessage(`{"think":false}`), true
+		off = json.RawMessage(`{"think":false}`)
 	}
-	return nil, true
+	return off, engine.NumCtx(show.Parameters), true
 }
 
 func modelNames(ms []proto.Model) []string {
@@ -541,7 +542,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	shared := models[i]
 	var read bool
-	if shared.ThinkOff, read = thinkOff(ctx, engineClient(), info, shared.Name, env.ShowWait); !read {
+	if shared.ThinkOff, _, read = thinkOff(ctx, engineClient(), info, shared.Name, env.ShowWait); !read {
 		env.printf("Could not read %s's details; thinking stays on.\n", shared.Name)
 	}
 	env.printf("Sharing %s.\n", shared.Name)
@@ -744,6 +745,7 @@ func Run(ctx context.Context, env Env) error {
 	client := engineClient()
 	r := &runner{env: env, cfg: cfg, server: server}
 	var shared []proto.Model
+	numCtx := map[string]int{} // each model's own num_ctx parameter
 	for _, name := range cfg.Models {
 		i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == name })
 		if i < 0 {
@@ -752,7 +754,7 @@ func Run(ctx context.Context, env Env) error {
 		}
 		m := models[i]
 		var read bool
-		if m.ThinkOff, read = thinkOff(ctx, client, info, m.Name, env.ShowWait); !read {
+		if m.ThinkOff, numCtx[m.Name], read = thinkOff(ctx, client, info, m.Name, env.ShowWait); !read {
 			r.say("could not read %s's details; thinking stays on", m.Name) // so a slow or failing engine shows
 		}
 		shared = append(shared, m)
@@ -764,25 +766,50 @@ func Run(ctx context.Context, env Env) error {
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
-	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
-	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared), say: r.say}
+	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx), say: r.say}
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
 	}
 	r.say("engine: %s", engineLine(info))
-	served := len(r.relay.native) == 0 || servesNativeChat(ctx, client, base, env.ShowWait)
-	for _, m := range shared {
+	served, why := true, ""
+	if len(r.relay.native) > 0 {
+		served, why = r.nativeChat(ctx, client, info, base)
+	}
+	for i, m := range shared {
+		n, native := r.relay.native[m.Name]
 		switch {
-		case !r.relay.native[m.Name]:
-		case served:
-			r.say("%s: thinking off, through %s's native chat", m.Name, info.Name)
-		default:
-			r.say("%s: %s at %s does not serve its native chat, so thinking stays on", m.Name, info.Name, base)
+		case !native:
+		case served: // the card shows the context every call asks for
+			shared[i].ContextLength, shared[i].ContextLabel = n, engine.ContextServed
+			r.say("%s: thinking off, through %s's native chat, context %d", m.Name, info.Name, n)
+		default: // the model keeps the context detection found
+			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
 			delete(r.relay.native, m.Name)
 		}
 	}
+	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
 	r.say("%s: connecting to %s", cfg.Box, server)
 	return r.loop(ctx)
+}
+
+// nativeChat asks the engine whether it serves Ollama's native chat, once more after a second when
+// the first check gets no answer. why says what stopped it otherwise.
+func (r *runner) nativeChat(ctx context.Context, client *http.Client, info proto.EngineInfo, base string) (served bool, why string) {
+	wait := r.env.ShowWait
+	served, err := servesNativeChat(ctx, client, base, wait)
+	if err != nil && ctx.Err() == nil {
+		r.say("the native chat check got no answer from %s at %s %s; asking again in 1s", info.Name, base, noAnswer(err, wait))
+		if r.env.Sleep(ctx, time.Second) == nil {
+			served, err = servesNativeChat(ctx, client, base, wait)
+		}
+	}
+	switch {
+	case err != nil:
+		return false, "did not answer the native chat check " + noAnswer(err, wait)
+	case !served:
+		return false, "does not serve its native chat"
+	}
+	return true, ""
 }
 
 type runner struct {
@@ -1051,7 +1078,7 @@ type relay struct {
 	base   string
 	client *http.Client
 	shared map[string]bool
-	native map[string]bool
+	native map[string]int // model: the num_ctx its calls ask for
 	say    func(format string, args ...any)
 	seq    atomic.Int64
 }
@@ -1183,7 +1210,7 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
 		return
 	}
-	if rl.native[model] {
+	if _, ok := rl.native[model]; ok {
 		rl.serveNative(ctx, send, req, body, model)
 		return
 	}
