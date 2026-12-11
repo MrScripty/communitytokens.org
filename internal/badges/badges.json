@@ -1,0 +1,72 @@
+[
+  {
+    "id": "compute-provider",
+    "label": "Compute Provider",
+    "lines": ["Compute", "Provider"],
+    "icon": "gpu-chip",
+    "theme": "teal",
+    "kind": "rule",
+    "how_earned": "The box answered its first call (a 2xx ledger row).",
+    "params": {"calls": 1}
+  },
+  {
+    "id": "genesis-member",
+    "label": "Genesis Member",
+    "lines": ["Genesis", "Member"],
+    "icon": "laurel",
+    "theme": "black",
+    "kind": "rule",
+    "how_earned": "The box was enrolled by the end of 31 December 2026, Vancouver time.",
+    "params": {"year": 2026, "month": 12, "day": 31}
+  },
+  {
+    "id": "gpu-contributor",
+    "label": "GPU Contributor",
+    "lines": ["GPU", "Contributor"],
+    "icon": "gpu-card",
+    "theme": "teal",
+    "kind": "rule",
+    "how_earned": "The box's card reports a GPU.",
+    "params": {}
+  },
+  {
+    "id": "network-node",
+    "label": "Network Node",
+    "lines": ["Network", "Node"],
+    "icon": "server-stack",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "The box has been online for 24 hours in total.",
+    "params": {"hours": 24}
+  },
+  {
+    "id": "public-ai-supporter",
+    "label": "Public AI Supporter",
+    "lines": ["Public AI", "Supporter"],
+    "icon": "globe",
+    "theme": "cobalt",
+    "kind": "rule",
+    "how_earned": "The box has answered 100 calls.",
+    "params": {"calls": 100}
+  },
+  {
+    "id": "eow-founder",
+    "label": "EoW Founder",
+    "lines": ["EoW", "Founder"],
+    "icon": "eow-logo",
+    "theme": "gold",
+    "kind": "admin",
+    "how_earned": "Granted by the Foundation.",
+    "params": {}
+  },
+  {
+    "id": "community-builder",
+    "label": "Community Builder",
+    "lines": ["Community", "Builder"],
+    "icon": "tools",
+    "theme": "purple",
+    "kind": "admin",
+    "how_earned": "Granted by the Foundation.",
+    "params": {}
+  }
+]

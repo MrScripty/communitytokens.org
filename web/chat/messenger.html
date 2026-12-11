@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Public AI Messenger</title>
+<meta name="description" content="Chat with a model that runs on a computer a community member shares. Community Tokens, an initiative under the Economy of Wisdom Foundation.">
+<link rel="icon" href="/_/img/logo-32.png" type="image/png">
+<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
+<link rel="stylesheet" href="/_/messenger.css">
+<script src="/_/messenger.js"></script>
+<script src="/_/window-buttons.js" defer></script>
+</head>
+<body>
+<main class="desktop">
+  <section class="window" aria-labelledby="window-title">
+    <header class="titlebar">
+      <img class="titlebar-icon" src="/_/img/logo-128.png" alt="" width="32" height="32">
+      <h1 id="window-title">Public AI Messenger</h1>
+      <span class="window-buttons">
+        <button type="button" class="tb-min" aria-label="Minimize Public AI Messenger"><span class="wb"></span></button>
+        <button type="button" class="tb-max" aria-label="Maximize Public AI Messenger"><span class="wb"></span></button>
+        <button type="button" class="tb-close" aria-label="Close Public AI Messenger"><span class="wb"></span></button>
+      </span>
+    </header>
+
+    <div class="window-body">
+    <div class="toolbar">
+      <div class="key" id="key-ask">
+        <label for="key">API key:</label>
+        <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_">
+        <button id="key-use" class="btn" type="button">Use key</button>
+        <a id="get-key" href="/#get-an-api-key">Get a key on communitytokens.org</a>
+      </div>
+      <div class="key" id="key-held" hidden>
+        <p>Your key stays on this page until you close or reload it.</p>
+        <button id="key-forget" class="btn" type="button">Forget key</button>
+      </div>
+      <p id="key-note" class="key-note" role="status"></p>
+      <div class="pick">
+        <span class="pick-item" id="box-pick-wrap" hidden>
+          <label for="box-pick">Box:</label>
+          <select id="box-pick"></select>
+        </span>
+        <p class="pick-item" id="box-fixed" hidden><span class="pick-label">Box:</span> <strong id="box-name"></strong></p>
+        <span class="pick-item">
+          <label for="model-pick">Model:</label>
+          <select id="model-pick"></select>
+        </span>
+      </div>
+    </div>
+
+    <div class="panes">
+      <nav class="contacts" aria-labelledby="contacts-title">
+        <h2 id="contacts-title">Contacts</h2>
+        <ul id="contacts">
+          <li><button class="contact" type="button" data-preset="creative" aria-pressed="true">
+            <img src="/_/img/bunny-128.png" alt="" width="64" height="64">
+            <span class="contact-name">Creative Assistant</span>
+            <span class="contact-runs" data-f="runs"></span>
+          </button></li>
+          <li><button class="contact" type="button" data-preset="engineering" aria-pressed="false">
+            <img src="/_/img/bear-128.png" alt="" width="64" height="64">
+            <span class="contact-name">Engineering Assistant</span>
+            <span class="contact-runs" data-f="runs"></span>
+          </button></li>
+          <li><button class="contact" type="button" data-preset="coding" aria-pressed="false">
+            <img src="/_/img/critter-128.png" alt="" width="64" height="64">
+            <span class="contact-name">Coding Assistant</span>
+            <span class="contact-runs" data-f="runs"></span>
+          </button></li>
+          <li><button class="contact" type="button" data-preset="research" aria-pressed="false">
+            <img src="/_/img/logo-128.png" alt="" width="64" height="64">
+            <span class="contact-name">Research Assistant</span>
+            <span class="contact-runs" data-f="runs"></span>
+          </button></li>
+        </ul>
+      </nav>
+
+      <section class="chat" aria-labelledby="chat-name">
+        <div class="chat-head">
+          <img id="chat-avatar" src="/_/img/bunny-128.png" alt="" width="64" height="64">
+          <div class="chat-who">
+            <h2 id="chat-name">Creative Assistant</h2>
+            <p id="chat-runs"></p>
+          </div>
+          <button id="clear" class="btn" type="button">Clear conversation</button>
+        </div>
+        <div id="transcript" class="transcript" role="log" aria-labelledby="chat-name" tabindex="0"></div>
+        <div class="compose">
+          <label for="message" class="visually-hidden">Message</label>
+          <textarea id="message" rows="2" placeholder="Type a message. Enter sends it; Shift and Enter starts a new line."></textarea>
+          <div class="compose-buttons">
+            <button id="send" class="btn btn-go" type="button">Send</button>
+            <button id="stop" class="btn" type="button" disabled>Stop</button>
+          </div>
+        </div>
+        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab, and the ledger records token counts only.</p>
+      </section>
+    </div>
+
+    <footer class="statusbar">
+      <p id="status" class="status-pane" role="status" data-state="checking">Checking the box.</p>
+      <p id="load" class="status-pane"></p>
+    </footer>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <p class="motto">Public AI. By the People. For the People.</p>
+    <p>Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    <p>© 2026 Economy of Wisdom Foundation · <a rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">Licensed under CC BY-NC-ND 4.0</a></p>
+    <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+  </footer>
+</main>
+</body>
+</html>

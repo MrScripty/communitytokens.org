@@ -1,0 +1,66 @@
+# The Community Tokens gateway, installed by deploy/deploy.sh as /etc/systemd/system/ct-gateway.service.
+# /opt/ct links to the current release in /opt/ct-releases; the database is /var/lib/ct/ct.db.
+# Caddy (caddy.service) is the only client: it proxies to 127.0.0.1:8080 and asks 127.0.0.1:8081
+# before it gets a certificate for a box.
+[Unit]
+Description=Community Tokens gateway
+After=network.target
+# Keep restarting a gateway that fails; deploy/remote.sh rolls back a release that never comes up.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ct
+Group=ct
+ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl
+Restart=always
+RestartSec=2
+# The gateway closes agent connections and waits up to 15 s for requests in flight.
+TimeoutStopSec=20
+LimitNOFILE=65536
+UMask=0077
+
+# Files: the release is read-only; only the database folder is writable.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ct
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateUsers=yes
+PrivateIPC=yes
+RemoveIPC=yes
+KeyringMode=private
+ProtectProc=invisible
+ProcSubset=pid
+
+# Privileges and kernel.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+# Network: loopback only, listening on its two ports and nowhere else.
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+SocketBindAllow=tcp:8080
+SocketBindAllow=tcp:8081
+SocketBindDeny=any
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,230 @@
+# Containers
+
+Community Tokens, an initiative under the Economy of Wisdom Foundation, a not-for-profit society, runs on one rented server in Canada and on each producer's own computer. On the server, a program called Caddy answers every visitor, sends `www.communitytokens.org` on to the apex, and hands each request for the apex or a box to the gateway, which keeps its records in one database file and also serves the web pages and the agent download. On a producer's computer, the agent connects out to the server, listens on no port of its own, and passes each request to the language model running beside it.
+
+This page is level 2 of the C4 set. [1-system-context.md](1-system-context.md) draws Community Tokens as one box; this page opens that box and shows the programs and data stores inside it, the programs on each producer's computer, and every connection between them. [README.md](README.md) lists the whole set.
+
+## The containers in one picture
+
+```mermaid
+flowchart TB
+  producer(["Producer<br/>browser and terminal"])
+  consumer(["Consumer<br/>browser"])
+  apiclient(["Consumer's API client<br/>curl or the OpenAI Python library"])
+
+  subgraph sys["Community Tokens"]
+    subgraph pc["On each producer's computer, one per box"]
+      installsh["install.sh<br/>POSIX shell, run once from the page's command"]
+      agent["ct-agent<br/>Go binary, listens on no port"]
+      cfg[("config.json<br/>~/.communitytokens, mode 0600<br/>holds the box token")]
+    end
+    pages["Web pages<br/>landing page, dashboard, messenger<br/>run in the visitor's browser<br/>served by ct-gateway from its binary"]
+    subgraph host["One EC2 host in AWS ca-central-1"]
+      caddy["Caddy 2.11.9<br/>TLS front, binds TCP 443 and 80"]
+      subgraph gwp["ct-gateway: one Go process, user ct"]
+        pub["Public listener<br/>127.0.0.1:8080<br/>site, APIs, agent WebSocket, box API"]
+        intl["Internal listener<br/>127.0.0.1:8081<br/>TLS ask"]
+      end
+      db[("SQLite database<br/>/var/lib/ct/ct.db")]
+      dl[("Agent download<br/>/opt/ct/dl")]
+    end
+  end
+
+  le["Let's Encrypt<br/>certificate authority"]
+  engine["Ollama, LM Studio, vLLM or llama-server<br/>the producer's model engine,<br/>on the same computer as ct-agent"]
+  admin(["Administrator, Sev<br/>terminal with SSH"])
+
+  producer -->|"in the browser: enrolls a box<br/>invite, owner key for a taken name"| pages
+  consumer -->|"in the browser: gets a key,<br/>reads the dashboard, chats"| pages
+  producer -->|"HTTPS, TCP 443<br/>curl GET /install.sh from the terminal<br/>no auth"| caddy
+  producer -->|"pipes install.sh into sh<br/>with the enrollment code"| installsh
+  installsh -->|"HTTPS, TCP 443<br/>GET /dl/SHA256SUMS, /dl/ct-agent-{os}-{arch}<br/>no auth; checks SHA-256"| caddy
+  installsh -->|"installs, then runs enroll and run"| agent
+  agent ==>|"WebSocket over TLS, TCP 443<br/>/agent/connect, Bearer box token<br/>dialled out, frames both ways"| caddy
+  agent -->|"HTTPS, TCP 443<br/>enroll: redeem, token polls; status<br/>enrollment code, saved box token,<br/>redeem secret"| caddy
+  agent -.->|"enroll, run and status read it;<br/>enroll writes it"| cfg
+  agent -->|"HTTP on loopback<br/>127.0.0.1 on :11434, :1234, :8000 or :8080, no auth"| engine
+  pages -->|"HTTPS, TCP 443<br/>page loads: /, /dashboard, /messenger,<br/>their files and /_/{file}; no auth"| caddy
+  pages -->|"HTTPS, TCP 443<br/>apex /api/*; box /_/status, /_/site,<br/>/v1/chat/completions<br/>Bearer consumer key on /v1"| caddy
+  apiclient -->|"HTTPS, TCP 443<br/>*.communitytokens.org/v1<br/>Bearer consumer key"| caddy
+  caddy -->|"HTTP, reverse_proxy, flush_interval -1<br/>apex and box hosts; www gets<br/>Caddy's own 301 to the apex"| pub
+  caddy -->|"HTTP GET /internal/tls-ask?domain=<br/>before a box certificate"| intl
+  caddy -->|"ACME over HTTPS<br/>no account email"| le
+  pub -.->|"SQL through modernc.org/sqlite<br/>WAL, one connection"| db
+  intl -.->|"looks up the box name"| db
+  pub -.->|"reads files through os.OpenRoot"| dl
+  admin -->|"SSH, TCP 22<br/>runs ct-gateway admin as user ct"| db
+
+  classDef ext fill:#f6ead7,stroke:#8a6d3b,color:#1c1814
+  classDef store fill:#e4eef6,stroke:#3b6a8a,color:#1c1814
+  classDef person fill:#ececec,stroke:#555555,color:#1c1814
+  class engine,le ext
+  class db,dl,cfg store
+  class producer,consumer,apiclient,admin person
+```
+
+How to read it:
+
+- Grey rounded shapes are people. Tan boxes are systems outside Community Tokens. Blue cylinders hold data.
+- An arrow points from the side that starts the conversation. The label on each network arrow gives the protocol, the port, and what the caller presents to prove who it is. The two arrows into the web pages are a person typing and clicking in a browser; the browser's requests for the pages, and the pages' own requests, are the two arrows from the web pages to Caddy.
+- The thick arrow is the agent's WebSocket. The agent opens it and keeps it open; requests for the box travel down it and answers travel back up.
+- Dotted arrows are file reads and writes on one computer, with no network in between.
+- The outer boundary is the Community Tokens system. Inside it, `install.sh`, ct-agent and its configuration run on each producer's computer, the web pages run in each visitor's browser, and the rest runs on one EC2 host in AWS ca-central-1. The innermost boundary is the one gateway process with its two listeners. The engine runs on the producer's computer beside ct-agent, and the producer installs and runs it, so it sits outside the system.
+
+## Containers
+
+Each table gives the container's technology, what it is responsible for, what it listens on, what it talks to, and the data it holds. The last column names the code each fact comes from.
+
+### Caddy
+
+| | What | Source |
+|---|---|---|
+| Technology | Caddy 2.11.9 for linux/arm64, installed from a release pinned by SHA-256 and SHA-512, run by systemd as user `caddy` | `deploy/remote.sh:41-46`, `deploy/caddy.service:11-15` |
+| Responsibility | Holds the TLS certificates and terminates HTTPS for `communitytokens.org` and every box host; forwards each request for the apex or a box host to the gateway; answers `www.communitytokens.org` itself with a 301 to the apex, so that host never reaches the gateway; deletes secret headers and the `code` query parameter from its own log lines, and keeps no access log | `deploy/Caddyfile:21-57` |
+| Listens on | TCP 443 and TCP 80 on the host's addresses, the one privilege its unit keeps; HTTP/1.1 and HTTP/2, with HTTP/3 off because UDP 443 is closed; its admin API on the socket `/run/caddy/admin.sock` | `deploy/caddy.service:27-29`, `deploy/Caddyfile:5`, `deploy/Caddyfile:16-19`, `deploy/aws/create-infra.sh:39-40` |
+| Talks to | The gateway's public listener `127.0.0.1:8080`, for the apex and every other `https://` host, with `flush_interval -1` so a streamed answer passes through as it arrives. The gateway's internal listener, `http://127.0.0.1:8081/internal/tls-ask`, before it gets a certificate for a box host. Let's Encrypt over ACME, with no account email | `deploy/Caddyfile:7-14`, `deploy/Caddyfile:38-42`, `deploy/Caddyfile:49-57` |
+| Data it holds | Certificates and ACME account keys in `/var/lib/caddy`, mode 0700 | `deploy/caddy.service:2-3`, `deploy/caddy.service:22-23` |
+
+### ct-gateway
+
+| | What | Source |
+|---|---|---|
+| Technology | One Go program, `ct-gateway serve`, built for linux/arm64 with Go 1.27 and run by systemd as user `ct` from `/opt/ct/ct-gateway` | `cmd/ct-gateway/main.go:122-155`, `scripts/build.sh:55`, `go.mod:3-5`, `deploy/ct-gateway.service:12-15` |
+| Responsibility | Decides by host name. The apex `communitytokens.org` gets the site: enrollment, keys, cards, the ledger, stats, activity, downloads, the messenger at `/messenger` and the agent WebSocket at `/agent/connect`. Any other host is a box. There `GET /` and the messenger's files under `/_/` get its messenger page, and `/_/status` and `/_/site` answer JSON: the box's status and the site's settings. Every other request goes to the box API, which takes two routes and answers 404 to the rest, apart from a CORS preflight, before it reads a key. `GET /v1/models` checks the key and lists the shared models from the box's latest card; it reaches no agent, counts toward no limit and writes no ledger row. `POST /v1/chat/completions` checks the key and the limits, shapes the request, relays it to the box's agent and writes the ledger row | `internal/gateway/api.go:86-129`, `internal/gateway/messenger.go:28-75`, `internal/gateway/proxy.go:177-284`, `internal/gateway/api.go:842-857` |
+| Listens on | Public listener `127.0.0.1:8080`, for everything Caddy forwards. Internal listener `127.0.0.1:8081`, with one route, `GET /internal/tls-ask`; the public listener answers 404 for any `/internal/` path. A request's headers must arrive within 10 s and an idle connection closes after 120 s; responses carry no write deadline, because a relayed answer streams for up to 10 minutes. systemd allows the process to bind TCP 8080 and 8081 and to connect to localhost, and denies every other bind and address | `cmd/ct-gateway/main.go:81-82`, `cmd/ct-gateway/main.go:137-154`, `cmd/ct-gateway/main.go:184-187`, `internal/gateway/api.go:107`, `internal/gateway/api.go:131-137`, `internal/gateway/hub.go:97-99`, `deploy/ct-gateway.service:57-63` |
+| Talks to | Caddy, which sends it each request for the apex or a box host. The SQLite file, read on each request for keys, box rows, settings and enrollments, so an admin change applies at once. The download folder. Each agent, as JSON frames over the WebSocket that agent opened | `internal/gateway/proxy.go:211`, `internal/gateway/admin.go:24-25`, `internal/gateway/api.go:780-809`, `internal/gateway/hub.go:299-390`, `internal/proto/frame.go:97-123` |
+| Data it holds | In memory, gone on restart: each box's agent connection, latest card, calls running (2 slots a box) and calls waiting (20 at most, for 90 s at most); each key's chat calls in the last minute and the last 24 hours (limits 20 and 200); 2-second caches of `/api/stats` and of card totals, and the answer cap as last read from the settings (read again at most every 2 seconds). In the binary: the web pages, embedded at build time | `internal/gateway/hub.go:71-83`, `internal/gateway/hub.go:97-99`, `internal/gateway/proxy.go:60-98`, `internal/gateway/api.go:41-42`, `web/web.go:18`, `web/messenger.go:18` |
+
+The parts inside the gateway (hub, proxy, enrollment, site handlers) are on [3-components-gateway.md](3-components-gateway.md).
+
+### SQLite database
+
+| | What | Source |
+|---|---|---|
+| Technology | SQLite through `modernc.org/sqlite`, a pure Go driver; WAL journal; a 5 s wait when the file is busy; one open connection per process, so the gateway's writes run one at a time | `internal/store/store.go:14`, `internal/store/store.go:72-79` |
+| Responsibility | The lasting record: producer invites, enrollments, boxes, agent connection periods, keys, the usage ledger, settings and the activity journal | `internal/store/store.go:19-52`, `internal/store/store.go:1026-1032` |
+| Listens on | A file, `/var/lib/ct/ct.db`, with no network port; each process that uses it opens the file directly | `deploy/ct-gateway.service:15`, `cmd/ct-gateway/main.go:24` |
+| Talks to | Opened by the serving gateway, and by `ct-gateway admin`, a second process on the same file, when Sev runs `deploy/admin.sh` over SSH. Before each deploy or rollback, the deploy job copies it with SQLite's online backup into `/var/lib/ct/backups` | `internal/store/store.go:66-71`, `deploy/admin.sh:31-40`, `deploy/remote.sh:377-388` |
+| Data it holds | Eight tables: `invites`, `enrollments`, `boxes`, `connections`, `keys`, `usage`, `settings`, `events`. Keys, box tokens, invites, enrollment codes, browser and redeem secrets and confirmation codes are stored as SHA-256 hashes. Private fields: the address a key was requested from (blanked once the key is an hour old), the key's note, and the producer's machine card with its hostname and engine address. The ledger holds counts and timings and keeps no prompt or answer text | `internal/store/store.go:19-52`, `internal/store/store.go:1026-1032`, `internal/gateway/hub.go:125-129`, `internal/gateway/proxy.go:286-287` |
+
+### Web pages
+
+| | What | Source |
+|---|---|---|
+| Technology | HTML, CSS and plain JavaScript, embedded in the gateway binary with `go:embed`. Three pages: the landing page (`web/index.html`, `web/app.js`), the dashboard (`web/dashboard.html`, `web/dashboard.js`) and the messenger (`web/chat/messenger.html`, `web/chat/messenger.js`). The landing page and the dashboard both load `web/common.js` and take their shared helpers from it, among them `call` and `poller` | `web/web.go:18`, `web/messenger.go:18`, `web/index.html:14-15`, `web/dashboard.html:14-15`, `web/dashboard.js:35` |
+| Responsibility | Landing page: a producer enrolls a box and a consumer gets a key. Dashboard: cards, figures, recent activity and the ledger, with Try it on each card. Messenger: a chat with one box | `web/index.html:114-276`, `web/dashboard.html:55-217`, `web/chat/messenger.js:61` |
+| Listens on | They run in the visitor's browser. The gateway serves them through Caddy from the files in its binary: `/` and `/dashboard` and `/messenger` on the apex, `/` on each box host, and the messenger's own files under `/_/` | `internal/gateway/api.go:101-108`, `internal/gateway/messenger.go:28-75`, `web/web.go:39-80`, `web/messenger.go:30-33` |
+| Talks to | Same origin: the apex `/api/*`, which the pages poll every 2 to 10 seconds (the messenger counts a read that has not finished in 5 seconds as failed, so a dead connection shows in its status bar within seconds), and on a box host its own `/_/status`, `/_/site` and `/v1/chat/completions`. Across origins: the dashboard's Try it and the apex messenger call `https://<box>.communitytokens.org/v1/chat/completions` with the consumer's key; the box API allows the origin `https://communitytokens.org`, and the apex page policy allows `connect-src https://*.communitytokens.org` | `web/common.js:61-99`, `web/dashboard.js:1273-1279`, `web/chat/messenger.js:62-63`, `web/chat/messenger.js:334-338`, `web/chat/messenger.js:1006-1012`, `internal/gateway/proxy.go:181-183`, `internal/gateway/api.go:219-222` |
+| Data it holds | Keys and enrollment secrets live in script variables and go when the page reloads or closes, except that the browser's history keeps the address of a keyed Dashboard or Messenger link; the scripts use no `localStorage`, `sessionStorage`, `indexedDB` or cookies, and a test fails on any of those words | `web/web_test.go:123-131`, `web/messenger_test.go:147-155` |
+
+### Agent download
+
+| | What | Source |
+|---|---|---|
+| Technology | A folder in the current release, `/opt/ct/dl`, where `/opt/ct` links to the live folder under `/opt/ct-releases` | `deploy/ct-gateway.service:15`, `deploy/remote.sh:52-54`, `deploy/remote.sh:501-503` |
+| Responsibility | Gives a producer's computer the installer and the agent binary that the page's install command asks for | `internal/gateway/enroll.go:276-278`, `deploy/install.sh:1-10` |
+| Listens on | Served through the gateway's public listener at `GET /install.sh` and `GET /dl/{file}`. A name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, and `os.OpenRoot` refuses any path that resolves outside the folder, symlinks included | `internal/gateway/api.go:103-104`, `internal/gateway/api.go:767-809` |
+| Talks to | Read by the gateway; fetched by `curl` in the producer's terminal and then by `install.sh` | `deploy/install.sh:84-89` |
+| Data it holds | `install.sh`, `SHA256SUMS`, and four agent builds: `ct-agent-darwin-arm64`, `ct-agent-darwin-amd64`, `ct-agent-linux-arm64`, `ct-agent-linux-amd64` | `deploy/remote.sh:65`, `scripts/build.sh:55-61` |
+
+### ct-agent
+
+| | What | Source |
+|---|---|---|
+| Technology | One Go binary per platform (macOS and Linux, arm64 and amd64), installed by `install.sh` as `~/.communitytokens/bin/ct-agent` and run as the producer's own user, with no administrator rights | `scripts/build.sh:56-60`, `deploy/install.sh:8-9`, `deploy/install.sh:77`, `deploy/install.sh:109-110` |
+| Responsibility | Enrolls the computer once (`ct-agent enroll CODE`), then serves the box (`ct-agent run`): keeps one WebSocket open to the gateway, takes each request frame, calls the engine on the same computer, and streams the answer back as frames. It relays `GET /v1/models` and `POST /v1/chat/completions` frames and answers 404 to anything else; the gateway sends it chat calls only, since it answers the model list itself from the card | `cmd/ct-agent/main.go:39-43`, `internal/agent/agent.go:1015-1060`, `internal/agent/agent.go:1181-1191`, `internal/gateway/proxy.go:233-235`, `internal/gateway/proxy.go:319-321` |
+| Listens on | Opens no listening socket: we haven't found `net.Listen`, `ListenAndServe` or `http.Serve` in its non-test code, and every connection it makes starts on the producer's computer | `internal/agent/agent.go:1025`, `internal/agent/agent.go:274-286` |
+| Talks to | The gateway: one WebSocket to `wss://communitytokens.org/agent/connect` with `Authorization: Bearer <box token>`, 15 s to connect, a ping every 15 s, closed after 45 s of silence, and a reconnect after 1 s that doubles up to 30 s; HTTPS calls to `/api/enroll/redeem` and `/api/enroll/token` during enroll and `/api/boxes/{name}` for `ct-agent status`, 30 s each, redirects refused. The engine, over plain HTTP to a loopback address, through two clients. Detection at `enroll`, `run` and `status` reads `/api/version`, `/api/tags`, `/api/ps` and `/api/show` on Ollama, or `/v1/models` on LM Studio, vLLM and llama-server (`/version` on vLLM, `/props` on llama-server), through Go's default HTTP client, which has no loopback-only dialler and follows redirects; it starts from `127.0.0.1:11434`, `127.0.0.1:1234`, `127.0.0.1:8000` and `127.0.0.1:8080`, or from a configured address checked first as `http://` to a loopback IP. Relayed calls, the thinking check and the native chat check go through a client whose dialler refuses any address off the computer, with no proxy and no redirects | `internal/agent/agent.go:47`, `internal/agent/agent.go:55-67`, `internal/agent/agent.go:176-178`, `internal/agent/agent.go:188-196`, `internal/agent/agent.go:922-931`, `internal/agent/agent.go:1015-1027`, `internal/agent/agent.go:1087-1107`, `internal/engine/engine.go:21-24`, `internal/engine/engine.go:88-106`, `internal/agent/agent.go:521-527`, `internal/agent/agent.go:672-674`, `internal/agent/agent.go:741`, `internal/agent/agent.go:808`, `internal/agent/agent.go:274-286`, `internal/agent/agent.go:559`, `internal/agent/agent.go:813` |
+| Data it holds | `~/.communitytokens/config.json`, mode 0600 in a 0700 folder: the server, the box name, the box token, the shared model names and the engine address. A run lock, `config.json.lock`, which holds the run's process id and box. In memory, the card it sends in `hello`: hostname, hardware, engine and models. Its log shows model names, statuses, token counts and timings, and no prompt or answer text | `internal/agent/agent.go:73-81`, `internal/agent/agent.go:83-90`, `internal/agent/agent.go:109-139`, `internal/agent/agent.go:750`, `internal/agent/agent.go:867`, `internal/agent/agent.go:1363-1364` |
+
+The parts inside the agent are on [3-components-agent.md](3-components-agent.md).
+
+### Ollama, LM Studio, vLLM or llama.cpp's llama-server
+
+| | What | Source |
+|---|---|---|
+| Technology | The producer's own model server, installed and run by the producer; the release holds the gateway, the four agent builds and `install.sh`. The agent looks for Ollama at `http://127.0.0.1:11434`, then LM Studio at `http://127.0.0.1:1234`, vLLM at `http://127.0.0.1:8000` and llama.cpp's llama-server at `http://127.0.0.1:8080`, and takes the first that answers | `scripts/build.sh:55-61`, `internal/engine/engine.go:21-39` |
+| Responsibility | Runs the model and writes the answer, with the token counts the ledger records | `internal/gateway/proxy.go:286-287` |
+| Listens on | A loopback address on the producer's computer; the agent accepts an engine address only as `http://` to a loopback IP | `internal/agent/agent.go:258-270` |
+| Talks to | Answers the agent: detection (`/api/version`, `/api/tags`, `/api/ps` and `/api/show` on Ollama, `/v1/models` on LM Studio, vLLM and llama-server, with `/version` on vLLM and `/props` on llama-server), the model list (`/v1/models`), and chat (`/v1/chat/completions`, or Ollama's own `/api/chat` for a thinking model whose request that chat can carry whole, where the agent turns thinking off) | `internal/engine/engine.go:110-144`, `internal/engine/engine.go:293-357`, `internal/agent/agent.go:1211`, `internal/agent/agent.go:1321`, `internal/agent/ollama_native.go:501` |
+| Data it holds | The models the producer has pulled; the agent shares the one chosen at enroll | `internal/agent/agent.go:554-558`, `internal/agent/agent.go:600` |
+
+### People and outside services
+
+| Who or what | What they use | How they connect | Source |
+|---|---|---|---|
+| Producer | The landing page to enroll, a terminal for the install command, and the page again to type the confirmation code the agent prints | HTTPS, TCP 443 | `web/index.html:114-223`, `internal/agent/agent.go:592-594` |
+| Consumer | The landing page for a key, then the dashboard and messenger in a browser, or an API client such as `curl` or the OpenAI Python library, the two examples the landing page shows | HTTPS, TCP 443 | `web/index.html:225-276`, `web/app.js:446-469` |
+| Administrator, Sev | `deploy/admin.sh`, which runs `ct-gateway admin` for Community Tokens: invites, the key limit, the answer cap, and disabling a key or a box | SSH, TCP 22, from the one address the security group allows | `internal/gateway/admin.go:14-22`, `deploy/aws/create-infra.sh:41` |
+| Let's Encrypt | Issues Caddy's certificates | ACME over HTTPS, from Caddy | `deploy/Caddyfile:7-8` |
+
+## Each arrow, with its source
+
+The numbers follow the order of the arrows in the picture's source.
+
+| # | From | To | Protocol and port | What the caller presents | Source |
+|---|---|---|---|---|---|
+| 1 | Producer | Web pages | Typing and clicking in a browser on the landing page; the page's own requests are arrows 11 and 12 | The invite on the start form, and the box's owner key when the name is already taken; then the confirmation code the agent prints | `web/app.js:127-165`, `web/app.js:295-302`, `internal/gateway/enroll.go:210-279` |
+| 2 | Consumer | Web pages | Typing and clicking in a browser on the landing page, the dashboard and the messenger; the pages' own requests are arrows 11 and 12 | The consumer key, held in page memory for Try it and chat | `web/dashboard.js:29-34`, `web/chat/messenger.js:22-32` |
+| 3 | Producer | Caddy | HTTPS, TCP 443: the `curl -fsSL https://communitytokens.org/install.sh` at the start of the pasted command, run in the producer's terminal before `install.sh` is on the computer; the gateway answers from the download folder | An open download | `internal/gateway/enroll.go:276-277`, `internal/gateway/api.go:103`, `internal/gateway/api.go:769-771` |
+| 4 | Producer | install.sh | The same command, `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, pipes the script into `sh` | The enrollment code, as the script's argument | `internal/gateway/enroll.go:276-277`, `deploy/install.sh:25-28` |
+| 5 | install.sh | Caddy | HTTPS, TCP 443, TLS 1.2 or later: `GET /dl/SHA256SUMS`, then `GET /dl/ct-agent-<os>-<arch>` | An open download; `install.sh` checks the binary against its line in `SHA256SUMS` before it runs it | `deploy/install.sh:34-39`, `deploy/install.sh:86-107` |
+| 6 | install.sh | ct-agent | Runs `ct-agent enroll CODE --server <server>`, then `exec ct-agent run` | | `deploy/install.sh:118-120` |
+| 7 | ct-agent | Caddy | WebSocket over TLS, TCP 443, `GET wss://communitytokens.org/agent/connect`; dialled out and kept open, with frames both ways | `Authorization: Bearer <box token>` | `internal/agent/agent.go:1019-1026`, `internal/gateway/api.go:105`, `internal/gateway/hub.go:302-325` |
+| 8 | ct-agent | Caddy | HTTPS, TCP 443: `POST /api/enroll/redeem`, then `GET /api/enroll/token` every 2 s until Confirm; `GET /api/boxes/{name}` for `ct-agent status` | The enrollment code in the redeem body, with the saved box token as `box_token` when `config.json` holds one for the same server: for a name already taken, that token proves this computer serves the box. Then the `X-Enroll-Code` and `X-Redeem-Secret` headers on each token poll. The status call sends none | `internal/agent/agent.go:500-502`, `internal/agent/agent.go:573-650`, `internal/agent/agent.go:689-701`, `internal/gateway/enroll.go:306-346` |
+| 9 | ct-agent | config.json | File reads and writes on the computer. `enroll` reads it for a saved box token and writes it once after Confirm; `run` reads it at the start, and again, up to three times, each time the gateway refuses the box token; `status` reads it | File mode 0600 | `internal/agent/agent.go:109-139`, `internal/agent/agent.go:575`, `internal/agent/agent.go:600-603`, `internal/agent/agent.go:659`, `internal/agent/agent.go:733`, `internal/agent/agent.go:964-974` |
+| 10 | ct-agent | Ollama, LM Studio, vLLM or llama.cpp's llama-server | HTTP on loopback, `127.0.0.1:11434`, `127.0.0.1:1234`, `127.0.0.1:8000` or `127.0.0.1:8080` | The engine asks for no credential. Relayed calls, the thinking check and the native chat check go through a client whose dialler refuses any address that is not loopback, with no proxy and no redirects. Detection at `enroll`, `run` and `status` (`/api/version`, `/api/tags`, `/api/ps`, `/api/show`, or `/v1/models` on the other three (and `/version` or `/props`)) goes through Go's default HTTP client, which has no such dialler and follows redirects; it starts from a loopback address | `internal/agent/agent.go:274-286`, `internal/agent/agent.go:559`, `internal/agent/agent.go:813`, `internal/engine/engine.go:21-24`, `internal/engine/engine.go:88-106`, `internal/agent/agent.go:521-527`, `internal/agent/agent.go:672-674`, `internal/agent/agent.go:741`, `internal/agent/agent.go:808` |
+| 11 | Web pages | Caddy | HTTPS, TCP 443: the browser loads the pages. On the apex, `GET /`, `/dashboard`, each page file at its own path, `/messenger` and `/_/<file>`; on a box host, `GET /` and `/_/<file>`. The gateway serves them from the files in its binary | An open read, with no credential | `internal/gateway/api.go:101-108`, `internal/gateway/api.go:112-120`, `internal/gateway/messenger.go:26-33`, `web/web.go:39-85`, `web/messenger.go:30-77`, `deploy/Caddyfile:38-57` |
+| 12 | Web pages | Caddy | HTTPS, TCP 443: the apex `/api/*`; on a box host, the messenger's same-origin `/_/status`, `/_/site` and `/v1/chat/completions`; `https://<box>.communitytokens.org/v1/chat/completions` from Try it and the apex messenger | Reads carry no credential, `/_/status` and `/_/site` included. During enrollment: the invite in the start body, with the owner key as `owner_key` for a name already taken; then `X-Enroll-Code` and `X-Browser-Secret` on each status poll, and `X-Browser-Secret` with the code and the confirmation code at Confirm. `Authorization: Bearer ctk_your_key` on the box API | `web/common.js:61-99`, `web/app.js:127-319`, `web/dashboard.js:1273-1279`, `web/chat/messenger.js:335`, `web/chat/messenger.js:1006-1012`, `web/chat/messenger.js:1189`, `internal/gateway/messenger.go:58-71`, `internal/gateway/enroll.go:216`, `internal/gateway/enroll.go:255-265` |
+| 13 | API client | Caddy | HTTPS, TCP 443: `https://<box>.communitytokens.org/v1`, with `POST /chat/completions` and `GET /models` | `Authorization: Bearer ctk_your_key` | `internal/gateway/proxy.go:194-206`, `web/app.js:446-469` |
+| 14 | Caddy | Public listener | HTTP to `127.0.0.1:8080`, `reverse_proxy` with `flush_interval -1`, for the apex and every box host. Caddy answers `www.communitytokens.org` itself with a 301 to the apex | Caddy appends the client's address to `X-Forwarded-For`; the gateway reads the last entry when the request comes from loopback | `deploy/Caddyfile:38-57`, `internal/gateway/api.go:249-266` |
+| 15 | Caddy | Internal listener | HTTP to `127.0.0.1:8081`, `GET /internal/tls-ask?domain=<name>`, before a certificate for a box host | The call stays on loopback; the gateway answers 200 for the apex, `www` and enrolled boxes, and 404 for any other name | `deploy/Caddyfile:10-14`, `internal/gateway/api.go:224-247` |
+| 16 | Caddy | Let's Encrypt | ACME over HTTPS | An ACME account key, with no account email | `deploy/Caddyfile:7-8`, `deploy/caddy.service:2-3` |
+| 17 | Public listener | SQLite database | SQL inside the process, through `modernc.org/sqlite` | File permissions: `/var/lib/ct` belongs to `ct` with mode 0700 | `internal/store/store.go:14`, `internal/store/store.go:72-102`, `deploy/remote.sh:327` |
+| 18 | Internal listener | SQLite database | A lookup of the asked box name, inside the process | | `internal/gateway/api.go:234-239` |
+| 19 | Public listener | Agent download | File read through `os.OpenRoot`, on each request | The name pattern check | `internal/gateway/api.go:767-809` |
+| 20 | Administrator | SQLite database | SSH, TCP 22, then `sudo -u ct /opt/ct/ct-gateway admin` | An SSH key, with the host key pinned in `deploy/aws/known_hosts` | `deploy/admin.sh:31-40`, `deploy/aws/create-infra.sh:41` |
+
+## How the agent reaches the network
+
+The agent starts every connection itself. `ct-agent run` dials one WebSocket to `wss://communitytokens.org/agent/connect`, sends its box token in the `Authorization` header, sends `hello` with its card, and waits for `welcome` (`internal/agent/agent.go:1015-1055`). Caddy forwards the request to the gateway's public listener, where the hub checks the token's hash against the `boxes` table and keeps the connection as that box's line (`deploy/Caddyfile:38-42`, `internal/gateway/hub.go:302-390`).
+
+When a consumer calls the box, the gateway writes a `req` frame down that same connection. The agent calls the engine on a loopback address and writes the answer back up as `head`, `body` and `end` frames, and the gateway streams them to the consumer as they arrive (`internal/agent/agent.go:1134-1150`, `internal/agent/agent.go:1333-1360`, `internal/gateway/proxy.go:319-377`). Because the connection starts on the producer's side, the producer opens no port for Community Tokens on their computer or their router.
+
+Each step in order, with its frames and time limits, is on [5-dynamic-chat-call.md](5-dynamic-chat-call.md); enrollment is on [5-dynamic-enrollment.md](5-dynamic-enrollment.md). The server, its network rules and the release folders are on [4-deployment.md](4-deployment.md), and the limits and what each container keeps private are on [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md).
+
+## Source of truth
+
+- `cmd/ct-gateway/main.go`
+- `cmd/ct-agent/main.go`
+- `internal/gateway/api.go`
+- `internal/gateway/hub.go`
+- `internal/gateway/proxy.go`
+- `internal/gateway/messenger.go`
+- `internal/gateway/enroll.go`
+- `internal/gateway/admin.go`
+- `internal/store/store.go`
+- `internal/proto/frame.go`
+- `internal/agent/agent.go`
+- `internal/agent/ollama_native.go`
+- `internal/engine/engine.go`
+- `web/web.go`
+- `web/messenger.go`
+- `web/index.html`
+- `web/app.js`
+- `web/common.js`
+- `web/dashboard.html`
+- `web/dashboard.js`
+- `web/chat/messenger.js`
+- `web/web_test.go`
+- `web/messenger_test.go`
+- `deploy/Caddyfile`
+- `deploy/caddy.service`
+- `deploy/ct-gateway.service`
+- `deploy/install.sh`
+- `deploy/admin.sh`
+- `deploy/remote.sh`
+- `deploy/aws/create-infra.sh`
+- `deploy/aws/known_hosts`
+- `scripts/build.sh`
+- `go.mod`

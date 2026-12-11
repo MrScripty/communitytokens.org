@@ -1,0 +1,1440 @@
+// Package agent is ct-agent, the program a producer runs on their own computer.
+//
+// Enroll trades the enrollment code from communitytokens.org for the box's token once the producer
+// confirms in the browser. Run keeps one outbound websocket to the gateway and relays only
+// GET /v1/models and POST /v1/chat/completions, for the shared models only, to the engine on
+// 127.0.0.1. Nothing else on the computer is reachable through it.
+package agent
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/past5/communitytokens.org/internal/engine"
+	"github.com/past5/communitytokens.org/internal/hw"
+	"github.com/past5/communitytokens.org/internal/proto"
+)
+
+// Version is the agent version on the card, and Revision the commit it was built from.
+// scripts/build.sh stamps both with
+// -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
+var (
+	Version  = "0.1.0"
+	Revision = "dev"
+)
+
+// DefaultServer is the gateway an agent enrolls with unless told otherwise.
+const DefaultServer = "https://communitytokens.org"
+
+// DefaultKeepAlive is how long run asks Ollama to keep a shared model served through its native
+// chat loaded after each call, so a box that sits idle between calls answers without loading the
+// model again (about 11 s for Qwen4). Ollama's own default is 5 minutes. The /v1 passthrough
+// carries no keep-alive, so other models keep the engine's own setting.
+const DefaultKeepAlive = 30 * time.Minute
+
+const (
+	enrollWait     = 10 * time.Minute // an enrollment's life: Confirm comes within it
+	maxBackoff     = 30 * time.Second
+	readLimit      = 4 << 20 // a req frame carries up to 1 MB of body in base64
+	dialTimeout    = 15 * time.Second
+	welcomeTimeout = 10 * time.Second
+	sendTimeout    = 10 * time.Second
+	apiTimeout     = 30 * time.Second
+	maxAPIBody     = 1 << 20
+	maxEngineJSON  = 4 << 20 // a model list, or a non-streamed answer read for its token counts
+	maxSSELine     = 1 << 20
+	chunkSize      = 32 << 10
+	stableAfter    = 15 * time.Second // a connection this old starts the reconnect delays again at 1 s
+)
+
+// ErrNotEnrolled means there is no configuration: this computer has not been enrolled.
+var ErrNotEnrolled = errors.New("not enrolled")
+
+// Config is what enroll saves and run reads, at ~/.communitytokens/config.json with mode 0600.
+// Token is the box token: it lets this computer serve the box, and it is never printed.
+type Config struct {
+	Server        string   `json:"server"`
+	Box           string   `json:"box"`
+	Token         string   `json:"token"`
+	Models        []string `json:"models"`
+	EngineBaseURL string   `json:"engine_base_url"`
+}
+
+// DefaultConfigPath is ~/.communitytokens/config.json.
+func DefaultConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".communitytokens", "config.json"), nil
+}
+
+// LoadConfig reads the configuration at path. ErrNotEnrolled (wrapped) when there is none.
+func LoadConfig(path string) (Config, error) {
+	var c Config
+	b, err := os.ReadFile(path) //nolint:gosec // G304: path is the producer's own configuration file, from --config or the default
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, fmt.Errorf("%w: no configuration at %s; run the command from communitytokens.org to enroll this computer",
+			ErrNotEnrolled, path)
+	}
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, fmt.Errorf("reading %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// SaveConfig writes c to path with mode 0600 through a temporary file renamed into place, so a
+// crash never leaves half a configuration. A missing folder is made with mode 0700.
+func SaveConfig(path string, c Config) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".config-*.json")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }() // gone already after the rename
+	for _, step := range []func() error{
+		func() error { return f.Chmod(0o600) },
+		func() error { _, err := f.Write(append(b, '\n')); return err },
+		f.Sync,
+	} {
+		if err := step(); err != nil {
+			_ = f.Close()
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Env is what the agent uses of the computer it runs on. A zero field means the real thing; tests
+// stand in for each.
+type Env struct {
+	ConfigPath string                                        // "" is ~/.communitytokens/config.json
+	Out        io.Writer                                     // status lines; nil is standard output
+	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
+	HTTP       *http.Client                                  // calls to the gateway's API
+	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, LM Studio, vLLM or llama-server, in that order, on their usual ports
+	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
+	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
+	Sleep      func(context.Context, time.Duration) error    // the waits between reconnects and token polls
+	PollEvery  time.Duration                                 // token polls during enroll; 0 is 2 s
+	PingEvery  time.Duration                                 // heartbeat; 0 is 15 s
+	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
+	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
+	Now        func() time.Time
+	// KeepAlive is how long Ollama keeps a model served through its native chat loaded after each
+	// call. 0 sends none, which leaves Ollama's own setting; ct-agent run passes DefaultKeepAlive
+	// unless --keep-alive says otherwise.
+	KeepAlive time.Duration
+}
+
+func (e Env) withDefaults() (Env, error) {
+	if e.ConfigPath == "" {
+		p, err := DefaultConfigPath()
+		if err != nil {
+			return e, err
+		}
+		e.ConfigPath = p
+	}
+	if e.Out == nil {
+		e.Out = os.Stdout
+	}
+	e.Out = &lockedWriter{w: e.Out}
+	if e.HTTP == nil {
+		e.HTTP = &http.Client{Timeout: apiTimeout, CheckRedirect: noRedirect}
+	}
+	if e.Hardware == nil {
+		e.Hardware = hw.Detect
+	}
+	if e.Hostname == nil {
+		e.Hostname = hw.Hostname
+	}
+	if e.Sleep == nil {
+		e.Sleep = sleep
+	}
+	if e.PollEvery <= 0 {
+		e.PollEvery = 2 * time.Second
+	}
+	if e.PingEvery <= 0 {
+		e.PingEvery = 15 * time.Second
+	}
+	if e.Silence <= 0 {
+		e.Silence = 45 * time.Second
+	}
+	if e.ShowWait <= 0 {
+		e.ShowWait = 5 * time.Second
+	}
+	if e.Now == nil {
+		e.Now = time.Now
+	}
+	return e, nil
+}
+
+func (e Env) printf(format string, args ...any) { _, _ = fmt.Fprintf(e.Out, format, args...) }
+
+// lockedWriter keeps lines from goroutines whole: fmt.Fprintf makes one Write per call.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func loopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// checkServer accepts the gateway's address: https, or http to this computer for local runs. It
+// returns the address as scheme://host[:port].
+func checkServer(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") {
+		return "", fmt.Errorf("server %q must be an address such as %s", raw, DefaultServer)
+	}
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && loopbackHost(u.Hostname()):
+	default:
+		return "", fmt.Errorf("server %q must use https", raw)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+// checkEngineURL accepts only http://<loopback address>[:port]: an engine on this computer.
+// Host names are refused, localhost included, since a name can resolve anywhere.
+func checkEngineURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err == nil && u.Scheme == "http" && u.User == nil && u.Opaque == "" && u.RawQuery == "" && !u.ForceQuery &&
+		u.Fragment == "" && (u.Path == "" || u.Path == "/") {
+		if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return fmt.Errorf("engine address %q is not on 127.0.0.1: ct-agent forwards only to an engine on this computer, such as %s",
+		raw, engine.OllamaURL)
+}
+
+// engineClient calls the engine. Its dialer connects only to loopback addresses, and it follows no
+// redirect and uses no proxy, so a relayed call reaches nothing but the engine on this computer.
+func engineClient() *http.Client {
+	d := &net.Dialer{Timeout: 5 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("refusing to connect to %s: the engine must be on 127.0.0.1", address)
+		}
+		return nil
+	}}
+	return &http.Client{
+		Transport:     &http.Transport{Proxy: nil, DialContext: d.DialContext, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second},
+		CheckRedirect: noRedirect,
+	}
+}
+
+// call sends one request to the gateway's API and returns its status and body.
+func (e Env) call(ctx context.Context, method, u string, body any, hdr map[string]string) (int, []byte, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return 0, nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("User-Agent", "ct-agent/"+Version)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := e.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBody))
+	return resp.StatusCode, b, err
+}
+
+// apiError is the gateway's error message as the gateway wrote it.
+func apiError(status int, body []byte) error {
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
+		return errors.New(e.Error.Message)
+	}
+	return fmt.Errorf("the gateway answered %d", status)
+}
+
+// thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, which the
+// gateway merges into calls that set neither think nor reasoning_effort. Otherwise nil. Ollama
+// 0.40.21's /v1/chat/completions ignores think (probed 2026-12-11: Qwen4 still reasons), so the
+// relay serves a model with ThinkOff through Ollama's native /api/chat with "think": false
+// (ollama_native.go). numCtx is the model's own num_ctx parameter from the same reply, 0 when it
+// sets none. read is false when Ollama's /api/show failed or took longer than wait: then nobody
+// knows whether the model thinks, its calls keep the /v1 passthrough, and the caller says so.
+func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
+	wait time.Duration) (off json.RawMessage, numCtx int, read bool) {
+	if info.Name != "Ollama" {
+		return nil, 0, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	body, _ := json.Marshal(map[string]string{"model": model})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.BaseURL+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var show struct {
+		Capabilities []string `json:"capabilities"`
+		Parameters   string   `json:"parameters"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&show) != nil {
+		return nil, 0, false
+	}
+	if slices.Contains(show.Capabilities, "thinking") {
+		off = json.RawMessage(`{"think":false}`)
+	}
+	return off, engine.NumCtx(show.Parameters), true
+}
+
+func modelNames(ms []proto.Model) []string {
+	names := make([]string, len(ms))
+	for i, m := range ms {
+		names[i] = m.Name
+	}
+	return names
+}
+
+func hardwareLine(h proto.Hardware) string {
+	var parts []string
+	if h.Chip != "" {
+		parts = append(parts, h.Chip)
+	}
+	if h.MemoryGB > 0 {
+		parts = append(parts, fmt.Sprintf("%d GB memory", h.MemoryGB))
+	}
+	if h.GPU != "" && h.GPU != h.Chip {
+		parts = append(parts, h.GPU)
+	}
+	if h.GPUCores > 0 {
+		parts = append(parts, fmt.Sprintf("%d GPU cores", h.GPUCores))
+	}
+	for _, s := range []string{h.OS, h.Arch} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func engineLine(info proto.EngineInfo) string {
+	s := info.Name
+	if info.Version != "" {
+		s += " " + info.Version
+	}
+	return s + " at " + info.BaseURL
+}
+
+// contextText is "context N (label)", "context N" without a label, or "" without a context.
+func contextText(m proto.Model) string {
+	if m.ContextLength <= 0 {
+		return ""
+	}
+	c := fmt.Sprintf("context %d", m.ContextLength)
+	if m.ContextLabel != "" {
+		c += " (" + m.ContextLabel + ")"
+	}
+	return c
+}
+
+func modelLine(m proto.Model) string {
+	var parts []string
+	for _, s := range []string{m.Parameters, m.Quantization, contextText(m)} {
+		if s != "" {
+			parts = append(parts, s)
+		}
+	}
+	if len(parts) == 0 {
+		return m.Name
+	}
+	return m.Name + ": " + strings.Join(parts, ", ")
+}
+
+// apiAddress is the box's OpenAI-compatible base URL: https://<box>.<domain>/v1. A gateway on
+// this computer has no box names, so there the box is named in a header.
+func apiAddress(server, box string) string {
+	u, err := url.Parse(server)
+	if err != nil {
+		return server
+	}
+	host := u.Hostname()
+	if loopbackHost(host) || net.ParseIP(host) != nil {
+		return server + "/v1 (with the header X-CT-Box: " + box + ")"
+	}
+	h := box + "." + host
+	if p := u.Port(); p != "" {
+		h = net.JoinHostPort(h, p)
+	}
+	return u.Scheme + "://" + h + "/v1"
+}
+
+// formatConfirm shows a six-character confirmation code as XXX-XXX.
+func formatConfirm(c string) string {
+	if len(c) == 6 {
+		return c[:3] + "-" + c[3:]
+	}
+	return c
+}
+
+// chooseModel returns the index of the model to share: want when it is given, otherwise the
+// producer's answer to "Share which model? [1]" (Enter takes 1).
+func chooseModel(env Env, info proto.EngineInfo, models []proto.Model, want string) (int, error) {
+	if want != "" {
+		if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == want }); i >= 0 {
+			return i, nil
+		}
+		return 0, fmt.Errorf("model %s is not in %s, which has: %s", want, info.Name, strings.Join(modelNames(models), ", "))
+	}
+	if env.In == nil {
+		env.printf("Share which model? [1] 1 (no terminal to ask)\n")
+		return 0, nil
+	}
+	r := bufio.NewReader(env.In)
+	for {
+		env.printf("Share which model? [1] ")
+		line, err := r.ReadString('\n')
+		ans := strings.TrimSpace(line)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return 0, err
+		}
+		if ans == "" {
+			return 0, nil
+		}
+		if n, e := strconv.Atoi(ans); e == nil && n >= 1 && n <= len(models) {
+			return n - 1, nil
+		}
+		if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == ans }); i >= 0 {
+			return i, nil
+		}
+		env.printf("Type a number from 1 to %d, or press Enter for 1.\n", len(models))
+		if err != nil {
+			return 0, errors.New("no model chosen")
+		}
+	}
+}
+
+// Enroll enrolls this computer with the gateway at server ("" is communitytokens.org) using code,
+// the enrollment code the page showed. It prints the machine and its models, shares model (or
+// asks which), redeems the code, prints the confirmation code for the producer to type on the
+// page, waits for Confirm, and saves the box token with mode 0600.
+//
+// When the saved configuration holds a box token for this same server, it goes along at redeem as
+// box_token: that proves possession when the code re-enrolls the box this computer serves. The
+// gateway compares it with the enrollment's own box only.
+func Enroll(ctx context.Context, env Env, code, server, model string) error {
+	env, err := env.withDefaults()
+	if err != nil {
+		return err
+	}
+	if server == "" {
+		server = DefaultServer
+	}
+	if server, err = checkServer(server); err != nil {
+		return err
+	}
+	code = strings.TrimSpace(code)
+	if code == "" || len(code) > 128 || strings.ContainsAny(code, " \t\r\n/?#&%") {
+		return errors.New("the enrollment code is missing or malformed: copy the whole command from communitytokens.org")
+	}
+
+	var info proto.EngineInfo
+	var models []proto.Model
+	if env.EngineURL != "" {
+		if err := checkEngineURL(env.EngineURL); err != nil {
+			return err
+		}
+		info, models, err = engine.DetectAt(ctx, strings.TrimSuffix(env.EngineURL, "/"))
+	} else {
+		info, models, err = engine.Detect(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again", err)
+	}
+	if err := checkEngineURL(info.BaseURL); err != nil {
+		return err
+	}
+	if len(models) == 0 {
+		return fmt.Errorf("%s has no models: pull one first, for example: ollama pull qwen2.5:0.5b", info.Name)
+	}
+	hwInfo, err := env.Hardware(ctx)
+	if err != nil {
+		return fmt.Errorf("reading this computer's hardware: %w", err)
+	}
+	host := env.Hostname()
+	if host == "" {
+		return errors.New("could not read this computer's name")
+	}
+
+	env.printf("This computer: %s\n", host)
+	env.printf("  %s\n", hardwareLine(hwInfo))
+	env.printf("Engine: %s\n", engineLine(info))
+	env.printf("Models:\n")
+	for i, m := range models {
+		env.printf("  %d. %s\n", i+1, modelLine(m))
+	}
+	i, err := chooseModel(env, info, models, model)
+	if err != nil {
+		return err
+	}
+	shared := models[i]
+	client := engineClient()
+	var read bool
+	if shared.ThinkOff, _, read = thinkOff(ctx, client, info, shared.Name, env.ShowWait); !read {
+		env.printf("Could not read %s's details; thinking stays on.\n", shared.Name)
+	}
+	// The card keeps the context detection read, as run's first hello does: what the engine serves
+	// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
+	// chat asks for no other context, so the two agree whenever the model's load state is the same.
+	if c := contextText(shared); c != "" {
+		env.printf("Sharing %s: %s.\n", shared.Name, c)
+	} else {
+		env.printf("Sharing %s.\n", shared.Name)
+	}
+
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: []proto.Model{shared}, AgentVersion: Version}
+	body := map[string]any{"code": code, "card": card}
+	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
+		body["box_token"] = old.Token
+	}
+	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
+	if err != nil {
+		return fmt.Errorf("reaching %s: %w", server, err)
+	}
+	if status != http.StatusOK {
+		return apiError(status, resp)
+	}
+	var rd struct {
+		RedeemSecret string `json:"redeem_secret"`
+		ConfirmCode  string `json:"confirm_code"`
+	}
+	if json.Unmarshal(resp, &rd) != nil || rd.RedeemSecret == "" || rd.ConfirmCode == "" {
+		return errors.New("the gateway's answer to the code lacks a secret or a confirmation code")
+	}
+	env.printf("\nConfirmation code: %s\n", formatConfirm(rd.ConfirmCode))
+	env.printf("Type it on the page and press Confirm.\n")
+	env.printf("Waiting for Confirm on the page (up to 10 minutes).\n")
+
+	box, token, err := pollToken(ctx, env, server, code, rd.RedeemSecret)
+	if err != nil {
+		return err
+	}
+	cfg := Config{Server: server, Box: box, Token: token, Models: []string{shared.Name}, EngineBaseURL: info.BaseURL}
+	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+	}
+	env.printf("\nEnrolled %s.\n", box)
+	env.printf("API: %s\n", apiAddress(server, box))
+	env.printf("Card: %s/#%s\n", server, box)
+	env.printf("Saved the box token in %s\n", env.ConfigPath)
+	env.printf("Serve it with: ct-agent run\n")
+	return nil
+}
+
+// pollToken asks for the box token every PollEvery until Confirm (202 until then), for up to the
+// enrollment's 10 minutes. The code goes in the X-Enroll-Code header, which Caddy keeps out of its
+// logs, never in the URL.
+func pollToken(ctx context.Context, env Env, server, code, redeem string) (box, token string, err error) {
+	deadline := env.Now().Add(enrollWait)
+	u := server + "/api/enroll/token"
+	hdr := map[string]string{"X-Enroll-Code": code, "X-Redeem-Secret": redeem}
+	warned := false
+	for {
+		status, body, err := env.call(ctx, http.MethodGet, u, nil, hdr)
+		switch {
+		case ctx.Err() != nil:
+			return "", "", errors.New("enrollment stopped before Confirm")
+		case err != nil:
+			if !warned {
+				env.printf("Cannot reach %s (%v); trying again.\n", server, err)
+				warned = true
+			}
+		case status == http.StatusOK:
+			var tk struct {
+				Box   string `json:"box"`
+				Token string `json:"token"`
+			}
+			if json.Unmarshal(body, &tk) != nil || tk.Box == "" || tk.Token == "" {
+				return "", "", errors.New("the gateway's answer lacks the box token")
+			}
+			return tk.Box, tk.Token, nil
+		case status == http.StatusAccepted:
+		default:
+			return "", "", apiError(status, body)
+		}
+		if !env.Now().Before(deadline) {
+			return "", "", errors.New("no Confirm within 10 minutes: start again on communitytokens.org")
+		}
+		if err := env.Sleep(ctx, env.PollEvery); err != nil {
+			return "", "", errors.New("enrollment stopped before Confirm")
+		}
+	}
+}
+
+// Status prints the saved configuration (never the token), whether the engine answers with the
+// shared models, and the box's status on the gateway.
+func Status(ctx context.Context, env Env) error {
+	env, err := env.withDefaults()
+	if err != nil {
+		return err
+	}
+	cfg, err := LoadConfig(env.ConfigPath)
+	if errors.Is(err, ErrNotEnrolled) {
+		env.printf("Not enrolled: no configuration at %s.\n", env.ConfigPath)
+		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
+		return ErrNotEnrolled
+	}
+	if err != nil {
+		return err
+	}
+	env.printf("Box: %s\n", cfg.Box)
+	env.printf("Server: %s\n", cfg.Server)
+	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
+	env.printf("Shared models: %s\n", strings.Join(cfg.Models, ", "))
+	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
+		env.printf("Engine: %v\n", err)
+	} else if info, models, err := engine.DetectAt(ctx, strings.TrimSuffix(cfg.EngineBaseURL, "/")); err != nil {
+		env.printf("Engine: not answering at %s\n", cfg.EngineBaseURL)
+	} else {
+		var missing []string
+		for _, n := range cfg.Models {
+			if !slices.Contains(modelNames(models), n) {
+				missing = append(missing, n)
+			}
+		}
+		line := engineLine(info)
+		if len(missing) > 0 {
+			line += "; missing " + strings.Join(missing, ", ")
+		}
+		env.printf("Engine: %s\n", line)
+	}
+	status, body, err := env.call(ctx, http.MethodGet, cfg.Server+"/api/boxes/"+url.PathEscape(cfg.Box), nil, nil)
+	switch {
+	case err != nil:
+		env.printf("Box status: cannot reach %s (%v)\n", cfg.Server, err)
+	case status == http.StatusOK:
+		var card struct {
+			Status string `json:"status"`
+		}
+		_ = json.Unmarshal(body, &card)
+		env.printf("Box status: %s\n", card.Status)
+	default:
+		env.printf("Box status: %v\n", apiError(status, body))
+	}
+	env.printf("Configuration: %s\n", env.ConfigPath)
+	return nil
+}
+
+// errLocked: another process holds the run lock of this configuration.
+var errLocked = errors.New("configuration in use by another run")
+
+// fatalError ends Run: trying again cannot help.
+type fatalError struct{ msg string }
+
+func (e *fatalError) Error() string { return e.msg }
+
+// errTokenRefused: the gateway answered 401 to the box token.
+var errTokenRefused = errors.New("box token refused")
+
+// errStopped: run was stopped while it waited to read the configuration again.
+var errStopped = errors.New("stopped")
+
+// Run serves the box until ctx ends. It takes the configuration's run lock, checks the engine,
+// connects to the gateway, says hello with the card, and relays requests. When the connection
+// drops it reconnects after 1, 2, 4 ... up to 30 s; a connection that lived 15 s starts the delays
+// again at 1 s. When the gateway refuses the box token, run reads the configuration after the
+// reconnect delay and, while it still holds the refused token, twice more, each after the
+// enrollment poll interval plus 1 s; it carries on with a new token found there. It returns nil
+// when ctx ends, and an error when another run holds the configuration, the configuration or
+// engine is unusable, or the gateway refuses the box token and the configuration holds no new one.
+func Run(ctx context.Context, env Env) error {
+	env, err := env.withDefaults()
+	if err != nil {
+		return err
+	}
+	cfg, err := LoadConfig(env.ConfigPath)
+	if err != nil {
+		return err
+	}
+	server, err := checkServer(cfg.Server)
+	if err != nil {
+		return fmt.Errorf("%s: %w", env.ConfigPath, err)
+	}
+	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
+		return err
+	}
+	if cfg.Box == "" || cfg.Token == "" || len(cfg.Models) == 0 {
+		return fmt.Errorf("%s lacks a box, token or model: enroll again from communitytokens.org", env.ConfigPath)
+	}
+	// One run per configuration: two on one box token take turns replacing each other's
+	// connection, and every call in flight fails with "box went offline". The lock file names the
+	// holder's process and box.
+	release, holder, err := lockRun(env.ConfigPath+".lock", cfg.Box)
+	if errors.Is(err, errLocked) {
+		return lockedOut(env, cfg, holder)
+	}
+	if err != nil {
+		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
+	}
+	defer release()
+	r := &runner{env: env, cfg: cfg, server: server}
+	if err := r.prepare(ctx); err != nil {
+		return err
+	}
+	r.say("%s: connecting to %s", cfg.Box, server)
+	return r.loop(ctx)
+}
+
+// lockedOut is what Run does when another run holds the configuration's lock: holder is the lock
+// file's "PID BOX". Running the install command again while run is open enrolls the box again
+// and then starts a second run. When the open run serves the box the configuration names, it
+// reads the new enrollment from the configuration itself (runner.reload), so the second run says
+// so and returns nil, and install.sh exits 0. When the configuration now names another box, the
+// second run fails and names the box being served. A lock from an agent older than the box in
+// the lock file names no box, and the second run fails as before.
+func lockedOut(env Env, cfg Config, holder string) error {
+	f := strings.Fields(holder)
+	who := "another ct-agent run"
+	if len(f) > 0 {
+		if _, e := strconv.Atoi(f[0]); e == nil {
+			who += " (process " + f[0] + ")"
+		}
+	}
+	switch {
+	case len(f) == 2 && f[1] == cfg.Box:
+		env.printf("%s is already serving %s from %s and takes any new enrollment saved there, so this run ends here\n",
+			who, cfg.Box, env.ConfigPath)
+		return nil
+	case len(f) == 2 && validBox(f[1]):
+		return fmt.Errorf("%s is serving %s from %s, which now names %s: stop it, then run ct-agent run again",
+			who, f[1], env.ConfigPath, cfg.Box)
+	}
+	return fmt.Errorf("%s is already serving %s from %s: stop it first, since two runs on one box token knock each other offline",
+		who, cfg.Box, env.ConfigPath)
+}
+
+// validBox reports whether s has a box name's characters, as the gateway names boxes: lowercase
+// letters, digits and hyphens. The lock file is the agent's own, and the check keeps anything
+// else written there out of the message.
+func validBox(s string) bool {
+	return s != "" && len(s) <= 63 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
+}
+
+// prepare reads the engine at the configuration's address for the shared models and builds the
+// relay and the card the hello carries. Run calls it at start, and reload again when a new
+// enrollment shares other models or another engine address; no session is open then, so nothing
+// reads the relay or the card while prepare replaces them. Request numbers carry on.
+func (r *runner) prepare(ctx context.Context) error {
+	env, cfg := r.env, r.cfg
+	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
+	info, models, err := engine.DetectAt(ctx, base)
+	if err != nil {
+		return fmt.Errorf("%w: start the engine and run ct-agent run again", err)
+	}
+	info.BaseURL = base
+	client := engineClient()
+	var shared []proto.Model
+	numCtx := map[string]int{} // each model's own num_ctx parameter
+	for _, name := range cfg.Models {
+		i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == name })
+		if i < 0 {
+			env.printf("%s is not in %s at %s; it is not shared until it is back.\n", name, info.Name, base)
+			continue
+		}
+		m := models[i]
+		var read bool
+		if m.ThinkOff, numCtx[m.Name], read = thinkOff(ctx, client, info, m.Name, env.ShowWait); !read {
+			r.say("could not read %s's details; thinking stays on", m.Name) // so a slow or failing engine shows
+		}
+		shared = append(shared, m)
+	}
+	if len(shared) == 0 {
+		return fmt.Errorf("%s at %s has none of the shared models (%s)", info.Name, base, strings.Join(cfg.Models, ", "))
+	}
+	hwInfo, err := env.Hardware(ctx)
+	if err != nil {
+		return fmt.Errorf("reading this computer's hardware: %w", err)
+	}
+	old := r.relay
+	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
+		keepAlive: env.KeepAlive, say: r.say}
+	if old != nil {
+		r.relay.seq.Store(old.seq.Load())
+	}
+	for _, m := range shared {
+		r.relay.shared[m.Name] = true
+	}
+	r.say("engine: %s", engineLine(info))
+	served, why := true, ""
+	if len(r.relay.native) > 0 {
+		served, why = nativeChat(ctx, env, r.say, client, info, base)
+	}
+	for _, m := range shared { // every model keeps the context detection read: what the engine serves
+		_, native := r.relay.native[m.Name]
+		switch {
+		case !native:
+		case served:
+			line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
+			if c := contextText(m); c != "" {
+				line += ", " + c
+			}
+			r.say("%s", line)
+		default:
+			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
+			delete(r.relay.native, m.Name)
+		}
+		_, native = r.relay.native[m.Name]
+		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
+	}
+	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
+	return nil
+}
+
+// nativeChat asks the engine whether it serves Ollama's native chat, once more after a second when
+// the first check gets no answer, which say reports. why says what stopped it otherwise.
+func nativeChat(ctx context.Context, env Env, say func(format string, args ...any), client *http.Client,
+	info proto.EngineInfo, base string) (served bool, why string) {
+	wait := env.ShowWait
+	served, err := servesNativeChat(ctx, client, base, wait)
+	if err != nil && ctx.Err() == nil {
+		say("the native chat check got no answer from %s at %s %s; asking again in 1s", info.Name, base, noAnswer(err, wait))
+		if env.Sleep(ctx, time.Second) == nil {
+			served, err = servesNativeChat(ctx, client, base, wait)
+		}
+	}
+	switch {
+	case err != nil:
+		return false, "did not answer the native chat check " + noAnswer(err, wait)
+	case !served:
+		return false, "does not serve its native chat"
+	}
+	return true, ""
+}
+
+type runner struct {
+	env    Env
+	cfg    Config
+	server string
+	card   proto.Card
+	relay  *relay
+}
+
+// say prints one timestamped status line.
+func (r *runner) say(format string, args ...any) {
+	r.env.printf("%s %s\n", r.env.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+}
+
+func (r *runner) loop(ctx context.Context) error {
+	var delay time.Duration
+	for {
+		welcomedAt, err := r.session(ctx)
+		if ctx.Err() != nil {
+			r.say("stopped: %s is offline", r.cfg.Box)
+			return nil //nolint:nilerr // a stop (ctx ended) is a clean exit
+		}
+		var fatal *fatalError
+		if errors.As(err, &fatal) {
+			return err
+		}
+		refused := errors.Is(err, errTokenRefused)
+		what := "could not connect"
+		if !welcomedAt.IsZero() {
+			what = "disconnected"
+			// Only a connection that lasted resets the delays: one replaced right after welcome,
+			// by another agent on the same token, say, keeps them growing.
+			if r.env.Now().Sub(welcomedAt) >= stableAfter {
+				delay = 0
+			}
+		}
+		if delay == 0 {
+			delay = time.Second
+		} else {
+			delay = min(2*delay, maxBackoff)
+		}
+		if refused {
+			r.say("the gateway refused the box token for %s; reading %s again in %s", r.cfg.Box, r.env.ConfigPath, delay)
+		} else {
+			r.say("%s (%s); reconnecting in %s", what, reason(err), delay)
+		}
+		if err := r.env.Sleep(ctx, delay); err != nil || ctx.Err() != nil {
+			r.say("stopped: %s is offline", r.cfg.Box)
+			return nil //nolint:nilerr // a stop during the wait is a clean exit
+		}
+		if refused {
+			if err := r.reload(ctx); errors.Is(err, errStopped) {
+				r.say("stopped: %s is offline", r.cfg.Box)
+				return nil
+			} else if err != nil {
+				return err
+			}
+			r.say("%s has a new box token; connecting with it", r.env.ConfigPath)
+		}
+	}
+}
+
+// rereads is how many more times reload reads a configuration that still holds the refused token.
+const rereads = 2
+
+// reload reads the configuration after the gateway refused the box token. Enrolling the box again
+// while run is open saves a new token there at enroll's next poll after Confirm, and Confirm drops
+// this connection; the wait before reload covers that poll. When the file still holds the refused
+// token, the poll may be late, so reload reads it again after the poll interval plus 1 s, at most
+// rereads times. Run takes the new enrollment for the same box on the same server: the new token,
+// and when the shared models or the engine address changed, those too, reading the engine again
+// (prepare). It ends when the file names another box or server. It returns errStopped when ctx
+// ends, or the wait fails, while it waits.
+func (r *runner) reload(ctx context.Context) error {
+	gone := "the gateway no longer accepts this computer's box token for " + r.cfg.Box
+	cfg, err := LoadConfig(r.env.ConfigPath)
+	for n := 0; err == nil && cfg.Token == r.cfg.Token && n < rereads; n++ {
+		wait := r.env.PollEvery + time.Second
+		r.say("%s still holds the refused box token; reading it again in %s", r.env.ConfigPath, wait)
+		if err := r.env.Sleep(ctx, wait); err != nil || ctx.Err() != nil {
+			return errStopped
+		}
+		cfg, err = LoadConfig(r.env.ConfigPath)
+	}
+	switch {
+	case err != nil:
+		return &fatalError{gone + ": " + err.Error()}
+	case cfg.Token == "" || cfg.Token == r.cfg.Token:
+		return &fatalError{gone + ": the box was enrolled again or its name released; enroll again from communitytokens.org"}
+	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box:
+		return &fatalError{gone + ": " + r.env.ConfigPath + " now names another box or server; start ct-agent run again"}
+	case len(cfg.Models) == 0:
+		return &fatalError{gone + ": " + r.env.ConfigPath + " shares no model; enroll again from communitytokens.org"}
+	}
+	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) {
+		r.cfg.Token = cfg.Token
+		return nil
+	}
+	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
+		return &fatalError{r.env.ConfigPath + ": " + err.Error()}
+	}
+	r.say("%s holds a new enrollment for %s, sharing %s; reading the engine again", r.env.ConfigPath, cfg.Box,
+		strings.Join(cfg.Models, ", "))
+	r.cfg = cfg
+	if err := r.prepare(ctx); err != nil {
+		return &fatalError{"the new enrollment in " + r.env.ConfigPath + ": " + err.Error()}
+	}
+	return nil
+}
+
+// reason says in a few words why a connection ended.
+func reason(err error) string {
+	var ce websocket.CloseError
+	switch {
+	case err == nil, errors.Is(err, io.EOF), errors.Is(err, net.ErrClosed):
+		return "connection closed"
+	case errors.As(err, &ce) && ce.Reason != "":
+		return "the gateway closed the connection: " + ce.Reason
+	case errors.As(err, &ce):
+		return "the gateway closed the connection"
+	}
+	return err.Error()
+}
+
+// session dials the gateway, says hello, waits for welcome and serves until the connection ends.
+// It returns when the gateway welcomed the agent, or the zero time when it did not.
+func (r *runner) session(ctx context.Context) (time.Time, error) {
+	var never time.Time
+	wsURL := "wss://" + strings.TrimPrefix(r.server, "https://") + "/agent/connect"
+	if strings.HasPrefix(r.server, "http://") {
+		wsURL = "ws://" + strings.TrimPrefix(r.server, "http://") + "/agent/connect"
+	}
+	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
+	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{
+		"Authorization": {"Bearer " + r.cfg.Token}, "User-Agent": {"ct-agent/" + Version}}})
+	cancel()
+	if err != nil {
+		if resp != nil {
+			switch resp.StatusCode {
+			case http.StatusUnauthorized:
+				return never, errTokenRefused // loop reads the configuration once more before it gives up
+			case http.StatusForbidden:
+				return never, &fatalError{"the operator has disabled " + r.cfg.Box}
+			}
+			return never, fmt.Errorf("the gateway answered %d", resp.StatusCode)
+		}
+		return never, err
+	}
+	defer func() { _ = ws.CloseNow() }()
+	ws.SetReadLimit(readLimit)
+	codec := proto.NewCodec(ws)
+	hctx, hcancel := context.WithTimeout(ctx, welcomeTimeout)
+	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &r.card})
+	var w proto.Frame
+	if err == nil {
+		w, err = codec.Recv(hctx)
+	}
+	hcancel()
+	if err != nil {
+		return never, err
+	}
+	if w.T != "welcome" {
+		return never, fmt.Errorf("the gateway answered hello with %q", w.T)
+	}
+	welcomedAt := r.env.Now()
+	r.say("connected: %s is online at %s, sharing %s", r.cfg.Box, apiAddress(r.server, r.cfg.Box),
+		strings.Join(modelNames(r.card.Models), ", "))
+	return welcomedAt, r.serve(ctx, ws, codec)
+}
+
+// serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
+// each req in its own goroutine and aborts one on cancel. It pings every PingEvery and closes the
+// connection after Silence with no frame. When it returns, every engine call it started has been
+// aborted and has returned, so nothing keeps generating on this computer.
+func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
+	// Frames and reads take ctx's values without its cancellation: a stop closes the websocket
+	// cleanly (below), which ends the read, and an interrupted write would close it at once.
+	noCancel := context.WithoutCancel(ctx)
+	send := func(f proto.Frame) error {
+		c, cancel := context.WithTimeout(noCancel, sendTimeout)
+		defer cancel()
+		return codec.Send(c, f)
+	}
+	reqCtx, cancelReqs := context.WithCancel(ctx) // the producer's Ctrl-C aborts engine calls too
+	defer cancelReqs()
+	var (
+		mu       sync.Mutex
+		inflight = map[uint64]context.CancelFunc{}
+		reqs, bg sync.WaitGroup
+		lastSeen atomic.Int64
+		pongBusy atomic.Bool
+		stop     = make(chan struct{})
+	)
+	lastSeen.Store(r.env.Now().UnixNano())
+	bg.Add(2)
+	go func() { // heartbeat
+		defer bg.Done()
+		t := time.NewTicker(r.env.PingEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+			}
+			if quiet := r.env.Now().Sub(time.Unix(0, lastSeen.Load())); quiet >= r.env.Silence {
+				r.say("no word from the gateway for %s", quiet.Round(time.Second))
+				_ = ws.CloseNow()
+				return
+			}
+			if send(proto.Frame{T: "ping"}) != nil {
+				_ = ws.CloseNow()
+				return
+			}
+		}
+	}()
+	go func() { // the producer stops the agent: close cleanly, so the box shows offline at once
+		defer bg.Done()
+		select {
+		case <-ctx.Done():
+			_ = ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
+		case <-stop:
+		}
+	}()
+
+	var err error
+	for {
+		var f proto.Frame
+		if f, err = codec.Recv(noCancel); err != nil {
+			break
+		}
+		lastSeen.Store(r.env.Now().UnixNano())
+		switch f.T {
+		case "ping":
+			if pongBusy.CompareAndSwap(false, true) {
+				bg.Add(1)
+				go func() {
+					defer bg.Done()
+					_ = send(proto.Frame{T: "pong"})
+					pongBusy.Store(false)
+				}()
+			}
+		case "req":
+			rc, cancel := context.WithCancel(reqCtx)
+			mu.Lock()
+			if old := inflight[f.ID]; old != nil {
+				old() // an id reused while its request runs: the older one stops
+			}
+			inflight[f.ID] = cancel
+			mu.Unlock()
+			reqs.Add(1)
+			go func() {
+				defer reqs.Done()
+				r.relay.serve(rc, send, f)
+				cancel()
+				mu.Lock()
+				delete(inflight, f.ID)
+				mu.Unlock()
+			}()
+		case "cancel":
+			mu.Lock()
+			cancel := inflight[f.ID]
+			mu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+		}
+	}
+	cancelReqs()
+	reqs.Wait()
+	close(stop)
+	bg.Wait()
+	return err
+}
+
+// relay answers the gateway's requests from the engine at base, for the shared models only.
+// Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go),
+// unless they carry a field that translation would drop (carriedNatively): those, and chats for
+// every other model, go to /v1/chat/completions unchanged.
+type relay struct {
+	base      string
+	client    *http.Client
+	shared    map[string]bool
+	native    map[string]int // model: the num_ctx its calls ask for
+	keepAlive time.Duration  // sent with each native chat; 0 sends none
+	say       func(format string, args ...any)
+	seq       atomic.Int64
+}
+
+func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	switch {
+	case req.Method == http.MethodGet && req.Path == "/v1/models":
+		rl.models(ctx, send, req.ID)
+	case req.Method == http.MethodPost && req.Path == "/v1/chat/completions":
+		rl.chat(ctx, send, req)
+	default:
+		rl.say("refused %q %q: only the model list and chat completions are shared", req.Method, req.Path)
+		reply(send, req.ID, http.StatusNotFound, "not found")
+	}
+}
+
+// reply answers a request with a JSON error in the gateway's own shape.
+func reply(send func(proto.Frame) error, id uint64, status int, msg string) {
+	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": msg}})
+	for _, f := range []proto.Frame{
+		{T: "head", ID: id, Status: status, Header: map[string]string{"Content-Type": "application/json"}},
+		{T: "body", ID: id, Body: b},
+		{T: "end", ID: id},
+	} {
+		if send(f) != nil {
+			return
+		}
+	}
+}
+
+// models answers GET /v1/models with the engine's list, cut to the shared models.
+func (rl *relay) models(ctx context.Context, send func(proto.Frame) error, id uint64) {
+	n := rl.seq.Add(1)
+	rl.say("request %d: model list", n)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rl.base+"/v1/models", nil)
+	if err != nil {
+		reply(send, id, http.StatusInternalServerError, "internal error")
+		return
+	}
+	resp, err := rl.client.Do(req)
+	if err != nil {
+		rl.fail(ctx, send, id, n, "engine unavailable", err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEngineJSON))
+	if err != nil {
+		rl.fail(ctx, send, id, n, "engine unavailable", err)
+		return
+	}
+	if resp.StatusCode != http.StatusOK {
+		rl.say("request %d failed: the engine answered %d", n, resp.StatusCode)
+		reply(send, id, http.StatusBadGateway, fmt.Sprintf("engine answered %d", resp.StatusCode))
+		return
+	}
+	list, err := filterModels(body, rl.shared)
+	if err != nil {
+		rl.say("request %d failed: %v", n, err)
+		reply(send, id, http.StatusBadGateway, "engine sent a model list ct-agent cannot read")
+		return
+	}
+	for _, f := range []proto.Frame{
+		{T: "head", ID: id, Status: http.StatusOK, Header: map[string]string{"Content-Type": "application/json"}},
+		{T: "body", ID: id, Body: list},
+		{T: "end", ID: id},
+	} {
+		if send(f) != nil {
+			return
+		}
+	}
+	rl.say("request %d done: 200", n)
+}
+
+// filterModels keeps the entries of an OpenAI model list whose id is shared; other fields stay.
+func filterModels(body []byte, shared map[string]bool) ([]byte, error) {
+	var list map[string]json.RawMessage
+	if err := json.Unmarshal(body, &list); err != nil || list == nil {
+		return nil, errors.New("the engine's model list is not a JSON object")
+	}
+	var data []json.RawMessage
+	if err := json.Unmarshal(list["data"], &data); err != nil {
+		return nil, errors.New("the engine's model list has no data")
+	}
+	kept := []json.RawMessage{}
+	for _, d := range data {
+		var m struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(d, &m) == nil && shared[m.ID] {
+			kept = append(kept, d)
+		}
+	}
+	list["data"], _ = json.Marshal(kept)
+	return json.Marshal(list)
+}
+
+// fail ends a request whose engine call failed, quietly when the request was cancelled.
+func (rl *relay) fail(ctx context.Context, send func(proto.Frame) error, id uint64, n int64, msg string, err error) {
+	if ctx.Err() != nil {
+		rl.say("request %d cancelled", n)
+		return
+	}
+	rl.say("request %d failed: %s (%v)", n, msg, err)
+	_ = send(proto.Frame{T: "error", ID: id, Err: msg})
+}
+
+// chat relays POST /v1/chat/completions to the engine for a shared model and streams the answer
+// back as it comes. It prints the model and, when done, the engine's token counts; never text.
+func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(req.Body, &body); err != nil || body == nil {
+		reply(send, req.ID, http.StatusBadRequest, "request body must be a JSON object")
+		return
+	}
+	if !proto.ModelKeyOnce(req.Body) { // the gateway refuses these first; the agent checks for itself
+		reply(send, req.ID, http.StatusBadRequest, `request must name the model once, as "model"`)
+		return
+	}
+	var model string
+	if raw, ok := body["model"]; ok {
+		_ = json.Unmarshal(raw, &model)
+	}
+	if model == "" {
+		reply(send, req.ID, http.StatusBadRequest, "model is required")
+		return
+	}
+	if !rl.shared[model] {
+		rl.say("refused a call for %q: not shared", model)
+		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
+		return
+	}
+	via := ""
+	if _, ok := rl.native[model]; ok {
+		if carriedNatively(body) {
+			rl.serveNative(ctx, send, req, body, model)
+			return
+		}
+		// A field the native chat would drop: the body goes to /v1 as it came, with the model's
+		// thinking left on, so the field works as it does for every other model.
+		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request"
+	}
+	n := rl.seq.Add(1)
+	start := time.Now()
+	rl.say("request %d: %s%s", n, model, via)
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+"/v1/chat/completions", bytes.NewReader(req.Body))
+	if err != nil {
+		reply(send, req.ID, http.StatusInternalServerError, "internal error")
+		return
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	resp, err := rl.client.Do(hreq)
+	if err != nil {
+		rl.fail(ctx, send, req.ID, n, "engine unavailable", err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }() // before EOF this closes the engine connection, which ends the generation
+	head := proto.Frame{T: "head", ID: req.ID, Status: resp.StatusCode}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		head.Header = map[string]string{"Content-Type": ct}
+	}
+	if send(head) != nil {
+		rl.say("request %d cancelled", n)
+		return
+	}
+	m := newMeter(resp.Header.Get("Content-Type"))
+	buf := make([]byte, chunkSize)
+	for {
+		k, rerr := resp.Body.Read(buf)
+		if k > 0 {
+			m.feed(buf[:k])
+			if send(proto.Frame{T: "body", ID: req.ID, Body: buf[:k]}) != nil {
+				rl.say("request %d cancelled", n)
+				return
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			rl.fail(ctx, send, req.ID, n, "engine stopped mid-answer", rerr)
+			return
+		}
+	}
+	if send(proto.Frame{T: "end", ID: req.ID}) != nil {
+		return
+	}
+	m.finish()
+	rl.say("request %d done: %d%s, %.1f s", n, resp.StatusCode, m.tokens(), time.Since(start).Seconds())
+}
+
+// meter reads the engine's token counts beside the relay: the last "usage" object in an SSE
+// stream, or the top-level usage of a JSON answer. It keeps at most one line or one JSON answer.
+type meter struct {
+	sse        bool
+	buf        []byte
+	overflow   bool
+	have       bool
+	prompt     int
+	completion int
+}
+
+func newMeter(contentType string) *meter {
+	mt, _, _ := mime.ParseMediaType(contentType)
+	return &meter{sse: mt == "text/event-stream"}
+}
+
+func (m *meter) feed(b []byte) {
+	if !m.sse {
+		if !m.overflow && len(m.buf)+len(b) <= maxEngineJSON {
+			m.buf = append(m.buf, b...)
+		} else {
+			m.buf, m.overflow = nil, true
+		}
+		return
+	}
+	m.buf = append(m.buf, b...)
+	for {
+		i := bytes.IndexByte(m.buf, '\n')
+		if i < 0 {
+			break
+		}
+		m.line(m.buf[:i])
+		m.buf = m.buf[i+1:]
+	}
+	if len(m.buf) > maxSSELine {
+		m.buf = nil
+	}
+	m.buf = append([]byte(nil), m.buf...) // let the consumed part go
+}
+
+func (m *meter) line(l []byte) {
+	data, ok := bytes.CutPrefix(bytes.TrimRight(l, "\r"), []byte("data:"))
+	if ok && bytes.Contains(data, []byte(`"usage"`)) {
+		m.usage(bytes.TrimSpace(data))
+	}
+}
+
+func (m *meter) usage(b []byte) {
+	var v struct {
+		Usage *struct {
+			Prompt     int `json:"prompt_tokens"`
+			Completion int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(b, &v) == nil && v.Usage != nil {
+		m.have, m.prompt, m.completion = true, v.Usage.Prompt, v.Usage.Completion
+	}
+}
+
+func (m *meter) finish() {
+	if m.sse {
+		m.line(m.buf)
+	} else if !m.overflow {
+		m.usage(m.buf)
+	}
+	m.buf = nil
+}
+
+func (m *meter) tokens() string {
+	if !m.have {
+		return ""
+	}
+	return fmt.Sprintf(", %d prompt + %d completion tokens", m.prompt, m.completion)
+}

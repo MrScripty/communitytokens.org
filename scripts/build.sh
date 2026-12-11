@@ -1,0 +1,74 @@
+#!/bin/bash
+# Builds a release into OUT (default dist/): the gateway for the server (linux/arm64), the agent
+# for every platform install.sh supports, install.sh, and SHA256SUMS listing them all.
+#
+# Builds are reproducible: the same commit gives the same bytes on any machine. GOTOOLCHAIN is pinned
+# to go.mod's toolchain line, CGO is off, paths are trimmed, VCS stamping is off, and the agent
+# version (from internal/agent) and the commit are stamped into both binaries with -ldflags -X. A
+# tree with changes is stamped <commit>-dirty, which deploy/deploy.sh refuses. BUILDINFO records the
+# commit, the agent version and `go version`; it names the builder's platform, so SHA256SUMS leaves
+# it out.
+#
+# Other files in OUT (dist/screenshots/, say) are left alone.
+#
+# Usage: scripts/build.sh [OUT]     (OUT is relative to the repository root)
+# bash 3.2 (macOS) or later.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "${root}"
+out=${1:-dist}
+mod=github.com/past5/communitytokens.org
+
+version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' internal/agent/agent.go)
+if [[ -z "${version}" ]]; then
+	echo "build.sh: could not read Version from internal/agent/agent.go" >&2
+	exit 1
+fi
+revision=$(git rev-parse --short=7 HEAD)
+changes=$(git status --porcelain)
+if [[ -n "${changes}" ]]; then revision=${revision}-dirty; fi
+
+toolchain=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' go.mod)
+if [[ -z "${toolchain}" ]]; then
+	echo "build.sh: go.mod has no toolchain line" >&2
+	exit 1
+fi
+export LC_ALL=C GOTOOLCHAIN=${toolchain} CGO_ENABLED=0 GOFLAGS=-mod=readonly GOAMD64=v1 GOARM64=v8.0 GOEXPERIMENT=
+goversion=$(go version)
+if [[ "${goversion}" != "go version ${toolchain} "* ]]; then
+	echo "build.sh: ${goversion} is not the toolchain go.mod names, ${toolchain}" >&2
+	exit 1
+fi
+
+mkdir -p "${out}"
+stage=$(mktemp -d "${out}/.build.XXXXXX")
+trap 'rm -rf "${stage}"' EXIT
+
+build() { # build GOOS GOARCH PACKAGE NAME LDFLAGS
+	echo "building ${4}"
+	GOOS=$1 GOARCH=$2 go build -trimpath -buildvcs=false -ldflags "$5" -o "${stage}/$4" "$3"
+}
+gateway_flags="-s -w -X main.version=${version} -X main.revision=${revision}"
+agent_flags="-s -w -X ${mod}/internal/agent.Version=${version} -X ${mod}/internal/agent.Revision=${revision}"
+
+build linux arm64 ./cmd/ct-gateway ct-gateway-linux-arm64 "${gateway_flags}"
+for platform in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
+	os=${platform%/*}
+	arch=${platform#*/}
+	build "${os}" "${arch}" ./cmd/ct-agent "ct-agent-${os}-${arch}" "${agent_flags}"
+done
+cp deploy/install.sh "${stage}/install.sh"
+chmod 0755 "${stage}"/ct-*
+chmod 0644 "${stage}/install.sh"
+
+if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+(cd "${stage}" && "${sum[@]}" ct-agent-* ct-gateway-* install.sh >SHA256SUMS)
+printf 'revision %s\nagent version %s\n%s\n' "${revision}" "${version}" "${goversion}" >"${stage}/BUILDINFO"
+chmod 0644 "${stage}/SHA256SUMS" "${stage}/BUILDINFO"
+
+rm -f "${out}"/ct-agent-* "${out}"/ct-gateway-* "${out}/install.sh" "${out}/SHA256SUMS" "${out}/BUILDINFO"
+mv "${stage}"/* "${out}/"
+
+printf '\n%s\nversion %s, revision %s, in %s:\n' "${goversion}" "${version}" "${revision}" "${out}"
+cat "${out}/SHA256SUMS"

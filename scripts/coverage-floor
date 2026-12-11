@@ -1,0 +1,6 @@
+# Total statement coverage floor for ./check.sh test (go tool cover -func, total line).
+# Measured 80.8% on 2026-12-11 at 1576ab1 (build/demo merged in) on macOS (darwin/arm64,
+# inside the sandbox) and on Linux CI, go1.27.5, -race -shuffle=on. Floor = the lower of the
+# two, minus 2 points (ADR 0008). Raise it as coverage grows; lowering it is a gate change and
+# needs an ADR.
+78.8

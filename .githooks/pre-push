@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# pre-push: main changes only through a pull request; every other push runs
+# the default gates once. Git feeds "<local ref> <local sha> <remote ref>
+# <remote sha>" lines on stdin. A push that only deletes branches skips the
+# gates, since it sends no commits.
+set -euo pipefail
+top=$(git rev-parse --show-toplevel)
+cd "${top}"
+zeros='^0+$'
+pushing=0
+while read -r _ local_sha remote_ref _; do
+  if [[ "${remote_ref}" == refs/heads/main ]]; then
+    echo "pre-push: refusing to update main; main changes only through a pull request" >&2
+    exit 1
+  fi
+  if [[ ! "${local_sha}" =~ ${zeros} ]]; then pushing=1; fi
+done
+if [[ "${pushing}" -eq 1 ]]; then ./check.sh default; fi

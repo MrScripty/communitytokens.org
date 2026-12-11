@@ -1,0 +1,51 @@
+# gitleaks 8.30.1 configuration for communitytokens.org.
+#
+# The default rules, plus rules for the gateway's own secret formats: a
+# prefix followed by unpadded base32 of random bytes. Consumer and owner keys
+# carry 32 characters (20 bytes); box tokens, enrollment secrets and invite
+# codes carry 52 (32 bytes). Each rule takes 32 or more characters so either
+# length matches. The gateway writes lower case, so the rules ignore case.
+#
+# ./check.sh secrets and ./check.sh precommit read this file.
+# scripts/test/test_check.sh feeds each fixture under testdata/secrets/ to
+# these rules and fails unless the expected rule fires.
+
+title = "communitytokens.org"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake tokens that scripts/test/test_check.sh feeds to each rule"
+paths = ['''^(?:\./)?testdata/secrets/[^/]+$''']
+
+# scripts/test/test_caddy_logs.sh plants made-up secrets on purpose: it sends
+# them in requests and fails if any reaches Caddy's log. The file arrives on
+# build/gates when build/demo merges (Task G7). Only that path, at the root.
+[[allowlists]]
+description = "Made-up secrets that scripts/test/test_caddy_logs.sh plants to prove the logs drop them"
+paths = ['''^(?:\./)?scripts/test/test_caddy_logs\.sh$''']
+
+[[rules]]
+id = "ct-consumer-key"
+description = "Community Tokens consumer or owner key"
+regex = '''(?i)\b(ctk_[A-Z2-7]{32,})\b'''
+keywords = ["ctk_"]
+
+[[rules]]
+id = "ct-box-token"
+description = "Community Tokens box token"
+regex = '''(?i)\b(ctt_[A-Z2-7]{32,})\b'''
+keywords = ["ctt_"]
+
+[[rules]]
+id = "ct-enrollment-secret"
+description = "Community Tokens enrollment browser or redeem secret"
+regex = '''(?i)\b(cts_[A-Z2-7]{32,})\b'''
+keywords = ["cts_"]
+
+[[rules]]
+id = "ct-invite"
+description = "Community Tokens producer invite code"
+regex = '''(?i)\b(cti_[A-Z2-7]{32,})\b'''
+keywords = ["cti_"]

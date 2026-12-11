@@ -1,0 +1,843 @@
+/* The Public AI Messenger: a grey bevelled window with a navy title bar on a cobalt ground.
+   Bevels are borders only. Headings in Pixelify Sans (OFL, /_/fonts/OFL-PixelifySans.txt);
+   everything else on the system stack, with no font file shipped for it. */
+
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("/_/fonts/PixelifySans.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --cobalt: #0033cc;
+  --grey: #c0c0c0;
+  --navy: #000080;
+  --green: #39ff14;
+  --ink: #000000;
+  --paper: #ffffff;
+  --light: #dfdfdf;
+  --mid: #808080;
+  --dark: #404040;
+  --them: #8b0000;
+  --quiet: #474747;
+  --code: #eeeeee;
+  --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
+  --pixel: "Pixelify Sans", Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
+  --mono: ui-monospace, Menlo, Consolas, "Liberation Mono", monospace;
+  --taskbar: 3rem;
+  --hit: 24.5px;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 17px;
+}
+
+@media (min-width: 1600px) {
+  html {
+    font-size: 20px;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--cobalt);
+  color: var(--paper);
+  font: 1rem/1.45 var(--body);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+h1,
+h2 {
+  font-family: var(--pixel);
+  font-weight: 400;
+}
+
+/* ---- The desktop and the window ---- */
+
+.desktop {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+.window {
+  width: min(1560px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--grey);
+  color: var(--ink);
+  border: 2px solid;
+  border-color: var(--light) var(--ink) var(--ink) var(--light);
+  padding: 3px;
+}
+
+@media (min-width: 821px) {
+  .window {
+    height: calc(100vh - 8.6rem);
+    min-height: 34rem;
+  }
+
+  /* The footer's Donate line, once shown, takes one more line of the screen. */
+  .desktop:has([data-donate-line]:not([hidden])) .window {
+    height: calc(100vh - 10.3rem);
+  }
+}
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--navy);
+  color: var(--paper);
+  padding: 0.2rem 0.3rem 0.2rem 0.45rem;
+}
+
+.titlebar-icon {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.titlebar h1 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 1.4rem;
+  line-height: 1.25;
+}
+
+.window-buttons {
+  display: flex;
+  gap: 2px;
+}
+
+/* The title-bar buttons, wired by the shared script (/_/window-buttons.js). Each <button> keeps
+   the Win98 size the drawn buttons had, so the bar lays out as before, and its face is the .wb
+   inside it. Its ::after, drawn nothing, makes the hit area at least --hit each way: WCAG 2.2's
+   24 px target size and half a pixel more, so the browser's rounding never takes a target under
+   it. Where three hit areas are wider than the row of faces (a phone, at 16 px text) the outer
+   two lean outwards, so none overlaps another. */
+.window-buttons button {
+  --face-w: 1.35rem;
+  --face-h: 1.2rem;
+  --mx: calc((var(--face-w) - max(var(--face-w), var(--hit))) / 2);
+  --lean: max(0px, var(--hit) - var(--face-w) - 2px);
+  position: relative;
+  display: block;
+  width: var(--face-w);
+  height: var(--face-h);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+}
+
+.window-buttons button::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--face-h) - max(var(--face-h), var(--hit))) / 2) var(--mx);
+}
+
+.window-buttons button:first-child::after {
+  left: calc(var(--mx) - var(--lean));
+  right: calc(var(--mx) + var(--lean));
+}
+
+.window-buttons button:last-child::after {
+  left: calc(var(--mx) + var(--lean));
+  right: calc(var(--mx) - var(--lean));
+}
+
+.wb {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--grey);
+  color: var(--ink);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+  font: 700 0.75rem/1 var(--body);
+}
+
+/* The glyphs are the stylesheet's; each button's name is its aria-label. */
+.tb-min .wb::before {
+  content: "_";
+  content: "_" / "";
+}
+
+.tb-max .wb::before {
+  content: "\25A1";
+  content: "\25A1" / "";
+}
+
+.tb-close .wb::before {
+  content: "\D7";
+  content: "\D7" / "";
+}
+
+/* Restore, on a maximized window: two frames, the front one lower left. */
+.window.is-max .tb-max .wb {
+  position: relative;
+}
+
+.window.is-max .tb-max .wb::before,
+.window.is-max .tb-max .wb::after {
+  content: "";
+  position: absolute;
+  width: 50%;
+  height: 46%;
+  border: 1px solid var(--ink);
+  border-top-width: 2px;
+}
+
+.window.is-max .tb-max .wb::before {
+  top: 12%;
+  right: 14%;
+}
+
+.window.is-max .tb-max .wb::after {
+  bottom: 12%;
+  left: 14%;
+  background: var(--grey);
+}
+
+.window-buttons button:active .wb {
+  border-color: var(--dark) var(--paper) var(--paper) var(--dark);
+}
+
+/* The focus ring sits on the grey face, inside its bevel, where the navy bar cannot hide it. */
+.window-buttons button:focus-visible {
+  outline: none;
+}
+
+.window-buttons button:focus-visible .wb {
+  outline: 2px dotted var(--ink);
+  outline-offset: -5px;
+}
+
+/* The window's body: everything under the title bar, rolled up when the window is minimized. */
+.window-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Maximized: over the whole screen, its body scrolling and the page behind it still. */
+.window.is-max {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  width: auto;
+}
+
+.window.is-max > .window-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html.has-max {
+  overflow: hidden;
+}
+
+.window.is-min,
+.window.is-max,
+.desktop:has([data-donate-line]:not([hidden])) .window.is-min,
+.desktop:has([data-donate-line]:not([hidden])) .window.is-max {
+  height: auto;
+  min-height: 0;
+}
+
+/* The taskbar: a button for each window minimized or closed, along the foot of the screen while
+   it holds any. The page gains room at its foot so the bar never covers its last line, and a
+   maximized window ends above it. On a phone the bar scrolls sideways. */
+.taskbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  height: var(--taskbar);
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px 6px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  background: var(--grey);
+  color: var(--ink);
+  border-top: 2px solid var(--paper);
+}
+
+.taskbar button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  max-width: 16rem;
+  padding: 0 0.8rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--grey);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+  cursor: pointer;
+}
+
+.taskbar button:active {
+  border-color: var(--dark) var(--paper) var(--paper) var(--dark);
+}
+
+.taskbar button:focus-visible {
+  outline-offset: -5px;
+}
+
+.taskbar button span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html.has-taskbar {
+  scroll-padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar body {
+  padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar .window.is-max {
+  bottom: var(--taskbar);
+}
+
+/* ---- Controls ---- */
+
+.btn {
+  font: inherit;
+  color: var(--ink);
+  background: var(--grey);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+  padding: 0.25rem 0.9rem;
+  min-height: 2.2rem;
+  cursor: pointer;
+}
+
+.btn:active:not(:disabled) {
+  border-color: var(--dark) var(--paper) var(--paper) var(--dark);
+}
+
+.btn:disabled {
+  color: var(--mid);
+  cursor: default;
+}
+
+.btn-go {
+  background: var(--green);
+  font-weight: 700;
+}
+
+.btn-go:disabled {
+  background: var(--grey);
+  font-weight: 400;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+  border-radius: 0;
+  padding: 0.25rem 0.4rem;
+  min-width: 0;
+}
+
+select:disabled {
+  color: var(--dark);
+  background: var(--grey);
+}
+
+a {
+  color: var(--navy);
+}
+
+:focus-visible {
+  outline: 2px dotted var(--ink);
+  outline-offset: 2px;
+}
+
+label,
+.pick-label {
+  font-weight: 700;
+}
+
+/* ---- The toolbar: key, box and model ---- */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding: 0.55rem 0.4rem;
+  border-bottom: 1px solid var(--mid);
+}
+
+.key,
+.pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+}
+
+.key p,
+.pick p {
+  margin: 0;
+}
+
+#key {
+  width: 15rem;
+}
+
+.key-note {
+  margin: 0;
+  font-weight: 700;
+}
+
+.key-note:empty {
+  display: none;
+}
+
+.pick-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+#box-pick,
+#model-pick {
+  max-width: 22rem;
+}
+
+/* ---- Contacts and the conversation ---- */
+
+.panes {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(16rem, 23rem) minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.55rem 0.4rem;
+}
+
+.contacts,
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.contacts h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.2rem;
+}
+
+.contacts ul {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 0.2rem;
+  list-style: none;
+  overflow-y: auto;
+  background: var(--paper);
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+}
+
+.contact {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 3.4rem minmax(0, 1fr);
+  column-gap: 0.65rem;
+  align-items: center;
+  padding: 0.45rem;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px dotted transparent;
+  cursor: pointer;
+}
+
+.contact:hover {
+  border-color: var(--navy);
+}
+
+.contact[aria-pressed="true"] {
+  color: var(--paper);
+  background: var(--navy);
+}
+
+.contact img {
+  grid-row: 1 / span 2;
+  width: 3.4rem;
+  height: 3.4rem;
+}
+
+.contact-name {
+  font: 400 1.15rem/1.25 var(--pixel);
+}
+
+.contact-name::before {
+  content: "";
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.4em;
+  border: 1px solid var(--ink);
+  background: var(--mid);
+}
+
+#contacts[data-status="online"] .contact-name::before {
+  background: var(--green);
+}
+
+.contact-runs {
+  overflow-wrap: anywhere;
+}
+
+.chat {
+  gap: 0.45rem;
+}
+
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.chat-head img {
+  width: 3rem;
+  height: 3rem;
+}
+
+.chat-who {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chat-who h2 {
+  margin: 0;
+  font-size: 1.3rem;
+  line-height: 1.2;
+}
+
+.chat-who p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.transcript {
+  flex: 1 1 auto;
+  min-height: 10rem;
+  overflow-y: auto;
+  padding: 0.55rem 0.75rem;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+}
+
+.line {
+  margin: 0 0 0.55rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.who {
+  font-weight: 700;
+}
+
+.you .who {
+  color: var(--navy);
+}
+
+.them .who {
+  color: var(--them);
+}
+
+.meta,
+.hint {
+  margin: -0.25rem 0 0.7rem;
+  color: var(--quiet);
+  font-style: italic;
+}
+
+.hint {
+  margin: 0;
+}
+
+.system {
+  margin: -0.25rem 0 0.7rem;
+  color: var(--them);
+  font-weight: 700;
+}
+
+/* The line under an answer that stopped at the token limit, with its Continue button, and the
+   warning under an answer once a conversation nears the model's context. */
+.cutoff,
+.near {
+  margin: -0.25rem 0 0.7rem;
+  color: var(--ink);
+}
+
+.cutoff .btn {
+  margin-left: 0.4rem;
+}
+
+/* An answer's Markdown: paragraphs, headings as bold lines, lists and code. The first paragraph
+   runs on from the speaker's name; a code block keeps its lines and scrolls sideways. */
+.text > p,
+.text > ul,
+.text > ol,
+.text > pre {
+  margin: 0.45rem 0 0;
+}
+
+.text > p:first-child {
+  display: inline;
+  margin: 0;
+}
+
+.text ul,
+.text ol {
+  padding-left: 1.6rem;
+}
+
+.text li > ul,
+.text li > ol,
+.text li > p,
+.text li > pre {
+  margin: 0.2rem 0 0;
+}
+
+.text code {
+  padding: 0 0.15rem;
+  background: var(--code);
+  font-family: var(--mono);
+  font-size: 1em;
+}
+
+.code {
+  display: block;
+  padding: 0.45rem 0.6rem;
+  color: var(--ink);
+  background: var(--code);
+  border: 1px solid var(--mid);
+  font: 1rem/1.4 var(--mono);
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.text .code code {
+  padding: 0;
+  background: none;
+  font: inherit;
+}
+
+.compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
+.compose textarea {
+  resize: vertical;
+  min-height: 3.4rem;
+}
+
+.compose-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.notice {
+  margin: 0;
+}
+
+/* ---- The status bar ---- */
+
+.statusbar {
+  display: flex;
+  gap: 3px;
+  padding-top: 3px;
+}
+
+.status-pane {
+  margin: 0;
+  padding: 0.15rem 0.55rem;
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+}
+
+#status {
+  flex: 1 1 auto;
+}
+
+#status::before {
+  content: "";
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.5em;
+  border: 1px solid var(--ink);
+  background: var(--mid);
+}
+
+#status[data-state="online"]::before {
+  background: var(--green);
+}
+
+#load:empty {
+  display: none;
+}
+
+/* ---- Below the window ---- */
+
+.foot {
+  text-align: center;
+  color: var(--paper);
+}
+
+.foot p {
+  margin: 0.1rem 0;
+}
+
+.foot .motto {
+  font: 400 1.35rem/1.3 var(--pixel);
+  color: var(--green);
+}
+
+.foot a {
+  color: var(--paper);
+}
+
+/* ---- Phones: one column, the page scrolls ---- */
+
+@media (max-width: 820px) {
+  html {
+    font-size: 16px;
+  }
+
+  .desktop {
+    padding: 0.5rem;
+  }
+
+  .toolbar {
+    flex-direction: column;
+    flex-wrap: nowrap; /* one line, so each row is the toolbar's width and a long box name shrinks its list */
+    align-items: stretch;
+  }
+
+  .key,
+  .pick {
+    align-items: stretch;
+  }
+
+  .key label,
+  .pick-item {
+    width: 100%;
+  }
+
+  #key {
+    flex: 1 1 10rem;
+    width: auto;
+  }
+
+  .pick-item select {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contact {
+    grid-template-columns: 2.6rem minmax(0, 1fr);
+    padding: 0.3rem 0.4rem;
+  }
+
+  .contact img {
+    width: 2.6rem;
+    height: 2.6rem;
+  }
+
+  .contact-name {
+    font-size: 1.05rem;
+  }
+
+  .contact-runs {
+    font-size: 0.9rem;
+  }
+
+  .chat-head {
+    flex-wrap: wrap;
+  }
+
+  .chat-head img {
+    width: 2.6rem;
+    height: 2.6rem;
+  }
+
+  .transcript {
+    flex: none;
+    height: 55vh;
+  }
+
+  .compose {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .compose-buttons {
+    flex-direction: row;
+  }
+
+  .compose-buttons .btn {
+    flex: 1 1 auto;
+  }
+
+  .statusbar {
+    flex-direction: column;
+  }
+}

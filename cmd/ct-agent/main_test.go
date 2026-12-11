@@ -1,0 +1,176 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/agent"
+)
+
+// TestPromptInput: enroll asks "Share which model?" on the terminal whenever there is one, and
+// closes it when enroll is done. install.sh runs enroll with standard input from /dev/null, a
+// character device that is no terminal; reading it gave model 1 without a question. With no
+// terminal, a character device on standard input other than /dev/null is read.
+func TestPromptInput(t *testing.T) {
+	open := func(name string) *os.File {
+		f, err := os.Open(name) //nolint:gosec // G304: name is os.DevNull or /dev/zero, the devices the test reads
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	null, zero := open(os.DevNull), open("/dev/zero")
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pr.Close(); _ = pw.Close() })
+	noTTY := func() (*os.File, error) { return nil, errors.New("device not configured") }
+	for _, tc := range []struct {
+		name     string
+		stdin    *os.File
+		terminal bool // a terminal opens
+		want     string
+	}{
+		{"install.sh in a terminal", null, true, "terminal"},
+		{"piped, in a terminal", pr, true, "terminal"},
+		{"/dev/zero, in a terminal", zero, true, "terminal"},
+		{"/dev/null, no terminal", null, false, "none"},
+		{"piped, no terminal", pr, false, "none"},
+		{"/dev/zero, no terminal", zero, false, "stdin"},
+	} {
+		term, tw, err := os.Pipe() // stands in for the terminal
+		if err != nil {
+			t.Fatal(err)
+		}
+		openTTY := noTTY
+		if tc.terminal {
+			openTTY = func() (*os.File, error) { return term, nil }
+		}
+		got, done := promptInput(tc.stdin, openTTY)
+		which := map[io.Reader]string{nil: "none", io.Reader(term): "terminal", io.Reader(tc.stdin): "stdin"}[got]
+		if which != tc.want {
+			t.Errorf("%s: reads %q, want %q", tc.name, which, tc.want)
+		}
+		done()
+		_ = tw.Close() // a read of the terminal now ends at once: EOF while open, ErrClosed once closed
+		if _, err := term.Read(make([]byte, 1)); tc.terminal != errors.Is(err, os.ErrClosed) {
+			t.Errorf("%s: after done the terminal read gave %v; closed should be %v", tc.name, err, tc.terminal)
+		}
+		if _, err := tc.stdin.Stat(); err != nil {
+			t.Errorf("%s: done closed standard input: %v", tc.name, err)
+		}
+		_ = term.Close()
+	}
+}
+
+// TestParseArgs: flags may come before or after the enrollment code.
+func TestParseArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"CODE", "--model", "qwen4:35b-a3b", "--server", "http://127.0.0.1:8080"},
+		{"--model", "qwen4:35b-a3b", "CODE", "--server=http://127.0.0.1:8080"},
+		{"--server", "http://127.0.0.1:8080", "--model=qwen4:35b-a3b", "CODE"},
+	} {
+		fs := flag.NewFlagSet("t", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		server, model := fs.String("server", "", ""), fs.String("model", "", "")
+		pos, err := parseArgs(fs, args)
+		if err != nil || !reflect.DeepEqual(pos, []string{"CODE"}) || *server != "http://127.0.0.1:8080" || *model != "qwen4:35b-a3b" {
+			t.Errorf("%q: pos %q server %q model %q err %v", args, pos, *server, *model, err)
+		}
+	}
+}
+
+// TestKeepAliveFlag: run takes --keep-alive as a Go duration, 30m when it is left out; 0 reaches
+// the agent as 0, which leaves Ollama's own setting. A value that is no duration, or below 0, stops
+// run before it starts, with the flag's usage.
+func TestKeepAliveFlag(t *testing.T) {
+	var got []time.Duration
+	runAgent = func(_ context.Context, env agent.Env) error {
+		got = append(got, env.KeepAlive)
+		return nil
+	}
+	t.Cleanup(func() { runAgent = agent.Run })
+	config := filepath.Join(t.TempDir(), "config.json")
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		want   time.Duration // what the agent got, when it ran
+		errOut string
+	}{
+		{[]string{"run", "--config", config}, 0, 30 * time.Minute, ""},
+		{[]string{"run", "--keep-alive", "2h", "--config", config}, 0, 2 * time.Hour, ""},
+		{[]string{"run", "--keep-alive=90s", "--config", config}, 0, 90 * time.Second, ""},
+		{[]string{"run", "--keep-alive", "0", "--config", config}, 0, 0, ""},
+		{[]string{"run", "--keep-alive", "30", "--config", config}, 2, 0, `invalid value "30" for flag -keep-alive`},
+		{[]string{"run", "--keep-alive", "half an hour", "--config", config}, 2, 0, `invalid value "half an hour" for flag -keep-alive`},
+		{[]string{"run", "--keep-alive", "-5m", "--config", config}, 2, 0, "--keep-alive must be 0 or more, such as 30m or 2h"},
+		{[]string{"run", "--keep-alive"}, 2, 0, "flag needs an argument: -keep-alive"},
+		{[]string{"status", "--keep-alive", "2h"}, 2, 0, "flag provided but not defined: -keep-alive"},
+	} {
+		got = nil
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), tc.args, &out, &errOut)
+		ran := code == 0
+		if code != tc.code || !strings.Contains(errOut.String(), tc.errOut) || (ran && !reflect.DeepEqual(got, []time.Duration{tc.want})) ||
+			(!ran && got != nil) {
+			t.Errorf("%q: exit %d, agent got %v\nstderr %q", tc.args, code, got, errOut.String())
+		}
+		if tc.code == 2 && tc.args[0] == "run" && !strings.Contains(errOut.String(), "Usage: ct-agent run") {
+			t.Errorf("%q: no usage line in %q", tc.args, errOut.String())
+		}
+	}
+	// The help says which models the keep-alive reaches: those served through Ollama's native
+	// chat. The /v1 passthrough carries none, so other models keep the engine's own setting.
+	const native = "models ct-agent serves through Ollama's native chat"
+	var out bytes.Buffer
+	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--config PATH]") ||
+		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
+		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), native) ||
+		!strings.Contains(out.String(), "other models keep the engine's own setting") {
+		t.Errorf("run --help: exit %d\n%s", code, out.String())
+	}
+	out.Reset()
+	if code := run(context.Background(), []string{"help"}, &out, io.Discard); code != 0 ||
+		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "for "+native+", Ollama keeps them loaded DURATION") {
+		t.Errorf("help: exit %d\n%s", code, out.String())
+	}
+}
+
+func TestRunCommands(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "config.json")
+	for _, tc := range []struct {
+		args        []string
+		code        int
+		out, errOut string
+	}{
+		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]", ""},
+		{[]string{"help"}, 0, "ct-agent enroll CODE", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.0 (dev)\n", ""},
+		{[]string{}, 2, "", "Usage:"},
+		{[]string{"serve"}, 2, "", `unknown command "serve"`},
+		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},
+		{[]string{"enroll", "a", "b"}, 2, "", "Usage: ct-agent enroll CODE"},
+		{[]string{"run", "extra"}, 2, "", "Usage: ct-agent run"},
+		{[]string{"status", "--config", missing}, 1, "Not enrolled: no configuration at " + missing, ""},
+		{[]string{"run", "--config", missing}, 1, "", "ct-agent: not enrolled: no configuration at " + missing},
+		{[]string{"enroll", "CODE", "--server", "http://example.com", "--config", missing}, 1, "", "must use https"},
+	} {
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), tc.args, &out, &errOut)
+		if code != tc.code || !strings.Contains(out.String(), tc.out) || !strings.Contains(errOut.String(), tc.errOut) {
+			t.Errorf("%q: exit %d\nstdout %q\nstderr %q", tc.args, code, out.String(), errOut.String())
+		}
+	}
+}

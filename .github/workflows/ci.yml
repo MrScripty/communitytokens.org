@@ -1,0 +1,224 @@
+# CI runs the gates check.sh defines, one job per stage group, and ci-status,
+# the single check that passes only when every gate job succeeded. Jobs call
+# check.sh stages by name and hold no gate logic of their own. The release
+# gate (deploy/deploy.sh) reads ci-status on the commit it deploys.
+#
+# It runs on a push to any branch and by hand; a pull request's branch is
+# already covered by its pushes. selftest (scripts/test/*.sh, about 4 to 11
+# billed minutes) runs on every push to main, and on another branch when the
+# branch's diff from its merge-base with origin/main touches a gate file
+# (./check.sh changed-gates); the nightly runs it every night.
+#
+# Steps run under bash (so actionlint runs shellcheck on them) and call
+# check.sh through env --default-signal=PIPE: the runner starts steps with
+# SIGPIPE ignored, and a writer whose reader exits early would print "Broken
+# pipe" where the laptop prints nothing.
+#
+# Go: the runner's preinstalled go switches to the toolchain go.mod pins
+# (check.sh ensure_go), downloaded through the module proxy and checked
+# against the checksum database. Each job caches .tools/ and the Go caches
+# under its own key, so a job's cache holds what that job uses.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # On main each commit has a group of its own, so no run there is cancelled,
+  # running or pending: the release gate needs a ci-status on every commit
+  # it may deploy. On other branches a newer push cancels the older run.
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # changes: gate=true when selftest must run (./check.sh changed-gates);
+  # true on any doubt, including a failure of the stage itself.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      gate: ${{ steps.gates.outputs.gate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge-base with origin/main needs the history of both.
+          fetch-depth: 0
+      - name: did the branch change a gate file?
+        id: gates
+        run: |
+          rc=0
+          env --default-signal=PIPE ./check.sh changed-gates >"${RUNNER_TEMP}/changed-gates" 2>&1 || rc=$?
+          cat "${RUNNER_TEMP}/changed-gates"
+          gate=$(grep -E '^gate=(true|false)$' "${RUNNER_TEMP}/changed-gates" | tail -n 1 | cut -d= -f2 || true)
+          if [[ "${rc}" -ne 0 || -z "${gate}" ]]; then
+            echo "changed-gates did not answer (exit ${rc}); selftest runs"
+            gate=true
+          fi
+          echo "gate=${gate}" >>"${GITHUB_OUTPUT}"
+
+  fmt-hygiene:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-
+      - name: fmt
+        run: env --default-signal=PIPE ./check.sh fmt
+      - name: hygiene
+        if: ${{ !cancelled() }}
+        run: env --default-signal=PIPE ./check.sh hygiene
+
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-
+      - name: lint
+        run: env --default-signal=PIPE ./check.sh lint
+
+  types:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-
+      - name: types
+        run: env --default-signal=PIPE ./check.sh types
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-
+      - name: test (race, shuffled, coverage floor)
+        run: env --default-signal=PIPE ./check.sh test
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # With CI=true, gitleaks scans every commit reachable from HEAD.
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-
+      - name: secrets (full history)
+        env:
+          CI: "true"
+        run: env --default-signal=PIPE ./check.sh secrets
+
+  vulns:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-
+      - name: vulns
+        run: env --default-signal=PIPE ./check.sh vulns
+
+  selftest:
+    needs: changes
+    if: ${{ needs.changes.outputs.gate == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-
+      - name: selftest (scripts/test/*.sh)
+        run: env --default-signal=PIPE ./check.sh selftest
+
+  # ci-status passes only when every job it needs succeeded. The one exception
+  # is selftest skipped because changes succeeded and found no gate file;
+  # anything failed, cancelled or skipped for another reason fails it.
+  ci-status:
+    if: ${{ always() }}
+    needs: [changes, fmt-hygiene, lint, types, test, secrets, vulns, selftest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: every gate job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"${NEEDS}"
+          jq -e '. as $n | length > 0 and all(to_entries[];
+            .value.result == "success"
+            or (.key == "selftest" and .value.result == "skipped"
+                and $n.changes.result == "success" and $n.changes.outputs.gate == "false"))' \
+            <<<"${NEEDS}" >/dev/null

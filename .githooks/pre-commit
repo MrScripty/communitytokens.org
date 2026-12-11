@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# pre-commit: runs the precommit stage of check.sh from the top of the work tree.
+set -euo pipefail
+top=$(git rev-parse --show-toplevel)
+cd "${top}"
+exec ./check.sh precommit

@@ -1,0 +1,1552 @@
+// Community Compute Dashboard. Every figure on it comes from the gateway's API: /api/stats,
+// /api/boxes (the cards and the badges each box holds), /api/activity and /api/ledger. Every
+// value goes into the page as text (textContent); a key handed over in the address lives in this
+// script's memory, and the browser's history keeps the address it came in (ledger ruling 7e).
+"use strict";
+
+(function () {
+  // takeKey takes a key handed over as #k=<key> into memory and removes it from the address bar,
+  // so it stays off the screen and out of a link copied from the bar. The browser recorded the
+  // keyed address in its history as the page opened, and keeps it there: on a shared computer a
+  // private window or a fresh profile keeps the key from the next person. "" when the fragment
+  // holds none.
+  function takeKey() {
+    const m = /^#k=([^&]*)$/.exec(location.hash);
+    if (!m) {
+      return "";
+    }
+    let key = "";
+    try {
+      key = decodeURIComponent(m[1]);
+    } catch (e) {
+      key = "";
+    }
+    history.replaceState(null, "", location.pathname + location.search);
+    return /^ctk_[a-z2-7]{8,64}$/.test(key) ? key : "";
+  }
+  // This script runs in the head, before the body exists, so the key leaves the address before
+  // the page is drawn.
+  const handed = takeKey();
+  document.addEventListener("DOMContentLoaded", () => main(handed, takeKey));
+})();
+
+function main(handed, takeKey) {
+  let consumerKey = handed;
+  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, keyOnClick } = CT;
+  const EVERY = 2000; // stats, boxes and activity
+  const LEDGER_EVERY = 5000;
+  const CONSOLE_MAX = 200;
+  const RECENT_MAX = 6;
+  const NET_MAX = 16;
+  const PAGE = 50; // activity events per request
+  const SAFE_ADDR = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const SVG_NS = $("net-svg").namespaceURI;
+
+  const finite = (v) => typeof v === "number" && Number.isFinite(v);
+  // A figure the API did not give shows as a dash, never as 0 or a guess.
+  const DASH = "–";
+  const n = (v) => (finite(v) ? num(v) : DASH);
+
+  // place returns a <bdi> holding a declared location, so right-to-left letters in it cannot
+  // reorder the rest of the line.
+  function place(text) {
+    const b = document.createElement("bdi");
+    b.textContent = text;
+    return b;
+  }
+
+  // isolated wraps a declared location in first-strong isolate characters, for SVG text, which
+  // has no <bdi>.
+  function isolated(text) {
+    return "\u2068" + text + "\u2069";
+  }
+
+  function span(cls, text) {
+    const s = document.createElement("span");
+    if (cls) {
+      s.className = cls;
+    }
+    s.textContent = text;
+    return s;
+  }
+
+  // ---- Health of the live figures ----
+
+  // The status line says "Live" only once stats, boxes and activity have each answered since the
+  // page opened (or the tab showed again), and while each answered within the last STALE_AFTER ms.
+  // STALE_AFTER is longer than a poll's pause plus call()'s read timeout, so a slow answer that
+  // arrives in time never flips the line; a read that hangs ends at the timeout and flips it then,
+  // and the watchdog below flips it even when nothing returns.
+  const STALE_AFTER = 8000; // 2 s between polls + 5 s read timeout + 1 s
+  const LIVE_POLLS = ["stats", "boxes", "activity"];
+  const failing = new Set();
+  const lastOK = {}; // poll name -> time of its last success since the clock started; absent before
+  let since = 0; // when the clock started: page open, or the tab shown again
+  function startClock() {
+    since = performance.now();
+    for (const name of LIVE_POLLS) {
+      delete lastOK[name];
+    }
+    failing.clear();
+  }
+  startClock();
+  function health(name, ok) {
+    if (ok) {
+      failing.delete(name);
+      lastOK[name] = performance.now();
+    } else {
+      failing.add(name);
+    }
+    showHealth();
+  }
+  function showHealth() {
+    const now = performance.now();
+    const answered = LIVE_POLLS.every((name) => name in lastOK);
+    const stale = failing.size > 0 ||
+      LIVE_POLLS.some((name) => now - (name in lastOK ? lastOK[name] : since) > STALE_AFTER);
+    const el = $("dash-status");
+    setText(el, stale ? "Cannot reach the server. The figures may be out of date."
+      : answered ? "Live: the figures refresh every 2 seconds." : "Waiting for the first figures.");
+    el.classList.toggle("error", stale);
+  }
+  showHealth();
+  window.setInterval(() => {
+    if (!document.hidden) {
+      showHealth();
+    }
+  }, 1000);
+  // Polls sleep while the tab is hidden; when it shows again, Live waits for fresh answers.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      startClock();
+      showHealth();
+    }
+  });
+
+  // fit keeps the first items of a list that its window shows on the projector, where the window
+  // has a fixed height; note(k), when given, says what the k items left out are. Elsewhere the
+  // window grows with its list and nothing is left out.
+  function fit(list, note) {
+    const body = list.parentElement;
+    const over = () => body.scrollHeight > body.clientHeight + 1;
+    let hidden = 0;
+    while (list.childElementCount > 1 && over()) {
+      list.lastElementChild.remove();
+      hidden++;
+    }
+    if (hidden && note) {
+      const more = document.createElement("li");
+      more.className = "more";
+      more.textContent = note(hidden);
+      list.append(more);
+      while (list.childElementCount > 2 && over()) {
+        more.previousElementSibling.remove();
+        hidden++;
+        more.textContent = note(hidden);
+      }
+    }
+  }
+
+  // ---- Community Stats and Network Throughput ----
+
+  function stat(name, text) {
+    for (const el of document.querySelectorAll('[data-stat="' + name + '"]')) {
+      setText(el, text);
+    }
+  }
+
+  let lastThroughput = [];
+
+  async function pollStats() {
+    const r = await call("GET", "/api/stats");
+    health("stats", r.ok && !!r.data);
+    if (!r.ok || !r.data) {
+      return;
+    }
+    const s = r.data;
+    stat("boxes_online", n(s.boxes_online));
+    stat("boxes_total_text", finite(s.boxes_total) ? "of " + num(s.boxes_total) + " enrolled" : "");
+    stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
+    stat("gpu_cores_shared", n(s.gpu_cores_shared));
+    stat("keys_today", n(s.keys_today));
+    stat("calls_today", n(s.calls_today));
+    stat("tokens_today", n(s.tokens_today));
+    stat("tokens_all", n(s.tokens_all));
+    lastThroughput = Array.isArray(s.throughput) ? s.throughput : [];
+    renderThroughput();
+  }
+
+  function svgEl(tag, attrs, cls) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const k of Object.keys(attrs || {})) {
+      el.setAttribute(k, String(attrs[k]));
+    }
+    if (cls) {
+      el.setAttribute("class", cls);
+    }
+    return el;
+  }
+
+  // renderThroughput draws one bar per minute, oldest first; the last is the current minute,
+  // still filling. Heights are relative to the hour's peak.
+  function renderThroughput() {
+    const list = lastThroughput;
+    const svg = $("thr-svg");
+    const w = svg.clientWidth;
+    const h = svg.clientHeight;
+    if (!w || !h) {
+      return;
+    }
+    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+    const values = list.map((x) => (x && finite(x.completion_tokens) ? x.completion_tokens : null));
+    const peak = values.reduce((a, v) => (v !== null && v > a ? v : a), 0);
+    const slot = list.length ? w / list.length : w;
+    const gap = slot > 5 ? 2 : 0;
+    const parts = [svgEl("line", { x1: 0, y1: h - 1, x2: w, y2: h - 1 }, "baseline")];
+    values.forEach((v, i) => {
+      const height = v && peak ? Math.max(3, Math.round(((h - 6) * v) / peak)) : 0;
+      const bar = svgEl("rect", { x: (i * slot).toFixed(1), y: h - 2 - height, width: Math.max(1, slot - gap).toFixed(1), height: height },
+        i === values.length - 1 ? "bar now" : "bar");
+      bar.setAttribute("data-tokens", v === null ? "" : String(v));
+      bar.setAttribute("data-minute", list[i] && typeof list[i].minute === "string" ? list[i].minute : "");
+      parts.push(bar);
+    });
+    svg.replaceChildren(...parts);
+    const last = values.length ? values[values.length - 1] : null;
+    setText($("thr-now"), n(last));
+    setText($("thr-peak"), values.some((v) => v !== null) ? num(peak) : DASH);
+    setText($("thr-summary"), values.length
+      ? "Bars for " + values.length + " minutes. This minute: " + n(last) + " completion tokens. Peak: " + num(peak) + "."
+      : "");
+  }
+
+  // ---- Boxes: network, load, top boxes and cards ----
+
+  let cards = [];
+  let firstCards = true;
+  const cardEls = new Map(); // box name -> {el, f, card, ctl, models, badges}
+
+  async function pollBoxes() {
+    const r = await call("GET", "/api/boxes");
+    const err = $("cards-error");
+    health("boxes", r.ok && Array.isArray(r.data));
+    if (!r.ok || !Array.isArray(r.data)) {
+      say(err, r.status === 0 ? "Cannot reach the server. These cards may be out of date." : r.message || "The cards did not load.", true);
+      return;
+    }
+    setText(err, "");
+    cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
+    // A console line for a box that came online before its card arrived names the hardware now.
+    for (const hw of document.querySelectorAll("#console-lines .hw[data-pending]")) {
+      const text = hardware(hw.dataset.pending);
+      if (text) {
+        hw.textContent = text;
+        delete hw.dataset.pending;
+      }
+    }
+    renderNetwork();
+    renderLoad();
+    renderTop();
+    renderCards(cards);
+    if (firstCards) {
+      firstCards = false;
+      scrollToCard();
+    }
+  }
+
+  // The network: the gateway in the middle, each box a pixel computer around it. The drawing is
+  // laid out again only when the boxes, their locations or the window's size change, so a
+  // pulse is never restarted by a refresh.
+  const PC = [
+    "OOOOOOOOOOOOOO",
+    "OGGGGGGGGGGGGO",
+    "OGOOOOOOOOOOGO",
+    "OGOSSSSSSSSOGO",
+    "OGOSSSSSSSSOGO",
+    "OGOSSSSSSSSOGO",
+    "OGOSSSSSSSSOGO",
+    "OGOOOOOOOOOOGO",
+    "OGGGGGGGGGGGGO",
+    "OOOOOOOOOOOOOO",
+    "     OGGGO    ",
+    "   OOOOOOOOO  ",
+    "   OGGGGGGGO  ",
+    "   OOOOOOOOO  ",
+  ];
+  const PC_CELLS = 14;
+  const NET_PAD = 4; // computers and labels keep this far inside the drawing
+  const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
+
+  const net = { nodes: new Map(), key: "", links: null, boxes: null, gateway: null, more: null };
+
+  function pixelComputer() {
+    const g = svgEl("g", {}, "pc");
+    PC.forEach((row, y) => {
+      let x = 0;
+      while (x < row.length) {
+        const ch = row[x];
+        let end = x + 1;
+        while (end < row.length && row[end] === ch) {
+          end++;
+        }
+        if (ch !== " ") {
+          g.append(svgEl("rect", { x: x, y: y, width: end - x, height: 1 }, ch === "O" ? "px-o" : ch === "G" ? "px-g" : "screen"));
+        }
+        x = end;
+      }
+    });
+    return g;
+  }
+
+  function netFrame() {
+    if (net.links) {
+      return;
+    }
+    const svg = $("net-svg");
+    svg.setAttribute("shape-rendering", "crispEdges");
+    net.links = svgEl("g", {}, "links");
+    net.boxes = svgEl("g", {}, "nodes");
+    const gw = svgEl("g", {}, "gateway");
+    const img = svgEl("image", { href: "/img/logo.png", width: 88, height: 88, x: 0, y: 0 });
+    const label = svgEl("text", { "text-anchor": "middle" }, "net-label");
+    label.textContent = "Gateway";
+    gw.append(img, label);
+    net.gateway = { g: gw, img: img, label: label };
+    net.more = svgEl("text", { x: 12, y: 0 }, "net-label place");
+    svg.replaceChildren(net.links, gw, net.boxes, net.more);
+  }
+
+  function makeNode(name) {
+    const link = svgEl("line", {}, "link");
+    const g = svgEl("g", { "data-box": name }, "node");
+    const tip = svgEl("title", {}, ""); // the label in full, on hover
+    const icon = pixelComputer();
+    const label = svgEl("text", { "text-anchor": "middle" }, "net-label");
+    const nameT = svgEl("tspan", {}, "");
+    nameT.textContent = name;
+    const placeT = svgEl("tspan", {}, "net-label place");
+    label.append(nameT, placeT);
+    g.append(tip, icon, label);
+    net.links.append(link);
+    net.boxes.append(g);
+    return { g: g, link: link, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
+  }
+
+  function renderNetwork() {
+    netFrame();
+    const svg = $("net-svg");
+    const W = svg.clientWidth;
+    const H = svg.clientHeight;
+    // Online boxes first when there are more than the drawing holds; each keeps its place by name,
+    // so a box going offline does not move.
+    const shown = cards.slice(0, NET_MAX).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const key = [W, H].concat(shown.map((c) => c.name + "\u0000" + (c.location || ""))).join("\u0001"); // bidi: a layout key, never shown
+    if (key !== net.key && W && H) {
+      net.key = key;
+      layoutNetwork(shown, W, H);
+    }
+    for (const c of shown) {
+      const node = net.nodes.get(c.name);
+      if (!node) {
+        continue;
+      }
+      const online = c.status === "online";
+      const serving = online && finite(c.in_flight) && c.in_flight > 0;
+      for (const el of [node.g, node.link]) {
+        el.setAttribute("data-status", online ? "online" : "offline");
+        el.classList.toggle("serving", serving);
+      }
+    }
+    const online = cards.filter((c) => c.status === "online");
+    show("net-empty", online.length === 0);
+    const sentence = (list) => list.map((c) => c.name + (c.location ? " (" + isolated(c.location) + ")" : "")).join(", ");
+    const offline = cards.filter((c) => c.status !== "online");
+    setText($("net-summary"),
+      plural(online.length, "box", "boxes") + " online." +
+      (online.length ? " Online: " + sentence(online) + "." : "") +
+      (offline.length ? " Offline: " + sentence(offline) + "." : ""));
+  }
+
+  // layoutNetwork places the computers and their labels by trying layouts and checking each. A
+  // layout is a ring round the gateway, or arcs or columns on its two sides, at several widths and
+  // heights; with large computers, then smaller ones; with the gateway at its full size, then
+  // smaller. No computer may touch the gateway, its label or another computer, or leave the
+  // drawing. Each label then takes the fullest text that fits in one of its places (beside its
+  // computer, over it, under it) without touching any of those or another label: the place on a
+  // second line, then on the same line, then the box name alone (its place goes to the line under
+  // the drawing), then the name shortened. Each thing given up has a cost: the first layout that
+  // gives up nothing wins, else the cheapest.
+  function layoutNetwork(shown, W, H) {
+    svgSize($("net-svg"), W, H);
+    const small = W < 600;
+    const cx = W / 2;
+    const cy = H / 2 - (small ? 8 : 14);
+    const gw = net.gateway;
+    const gateway = (gs) => {
+      gw.img.setAttribute("x", String(cx - gs / 2));
+      gw.img.setAttribute("y", String(cy - gs / 2));
+      gw.img.setAttribute("width", String(gs));
+      gw.img.setAttribute("height", String(gs));
+      gw.label.setAttribute("x", String(cx));
+      gw.label.setAttribute("y", String(cy + gs / 2 + 20));
+    };
+
+    const names = new Set(shown.map((c) => c.name));
+    for (const [name, node] of net.nodes) {
+      if (!names.has(name)) {
+        node.g.remove();
+        node.link.remove();
+        net.nodes.delete(name);
+      }
+    }
+    const hidden = cards.length - shown.length;
+    net.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + " on the cards below" : "";
+    net.more.setAttribute("y", String(H - 10));
+    const nodes = shown.map((c) => {
+      let node = net.nodes.get(c.name);
+      if (!node) {
+        node = makeNode(c.name);
+        net.nodes.set(c.name, node);
+      }
+      node.name = c.name;
+      node.loc = typeof c.location === "string" ? c.location : ""; // bidi: shown through isolated() and place()
+      node.tip.textContent = c.name + (node.loc ? " · " + isolated(node.loc) : "");
+      node.forms = labelForms(node);
+      return node;
+    });
+    const inside = (b) => b.x1 >= NET_PAD && b.y1 >= NET_PAD && b.x2 <= W - NET_PAD && b.y2 <= H - NET_PAD;
+    const widest = (kind) => nodes.reduce((w, node) => Math.max(w, ...node.forms.filter((f) => f.kind === kind).map((f) => f.w)), 0);
+    const labelWidths = [widest("two"), widest("one"), widest("name")];
+    let best = null;
+    let fallback = null;
+    // The gateway at its full size, then smaller where the labels need the room.
+    (small ? [64, 48] : [92, 64]).forEach((gs, k) => {
+      gateway(gs);
+      // What no computer or label may touch: the gateway, its label, the note on boxes not drawn.
+      const fixed = [bbox(gw.img), bbox(gw.label)];
+      if (net.more.textContent) {
+        fixed.push(bbox(net.more));
+      }
+      const room = { gateway: Math.max(gs, fixed[1].x2 - fixed[1].x1) / 2, labels: labelWidths };
+      for (const plan of netPlans(nodes.length, W, H, small, room)) {
+        if (best && best.score === 0) {
+          return;
+        }
+        plan.gs = gs;
+        plan.fixed = fixed;
+        plan.cost += 3 * k;
+        const half = plan.s / 2;
+        plan.icons = plan.at.map(([x, y]) => ({ x1: x - half, y1: y - half, x2: x + half, y2: y + half }));
+        const bad = plan.icons.filter((b, i) => !inside(b) || fixed.some((f) => hits(b, f)) || plan.icons.some((o, j) => j !== i && hits(b, o, 4))).length;
+        if (bad) {
+          if (!fallback || bad < fallback.bad) {
+            fallback = { plan: plan, bad: bad };
+          }
+          continue;
+        }
+        // A link through another computer reads as a wrong connection; one under the Gateway
+        // label passes behind its letters (see .net-label), which costs a little.
+        plan.at.forEach(([x, y], i) => {
+          plan.cost += plan.icons.some((o, j) => j !== i && crosses(cx, cy, x, y, o)) ? 12 : crosses(cx, cy, x, y, fixed[1]) ? 1 : 0;
+        });
+        if (best && plan.cost >= best.score) {
+          continue;
+        }
+        const labels = placeLabels(nodes, plan, fixed, inside, W, H, small, cx, cy, best ? best.score - plan.cost : Infinity);
+        if (labels && (!best || plan.cost + labels.cost < best.score)) {
+          best = { plan: plan, picks: labels.picks, score: plan.cost + labels.cost };
+        }
+      }
+    });
+    if (!best && !fallback) {
+      return;
+    }
+    if (!best) {
+      // More computers than the drawing holds apart: the layout that overlaps least, and labels
+      // only where they fit.
+      const plan = fallback.plan;
+      best = { plan: plan, picks: placeLabels(nodes, plan, plan.fixed, inside, W, H, small, cx, cy, Infinity).picks };
+    }
+    gateway(best.plan.gs);
+    const moved = [];
+    nodes.forEach((node, i) => {
+      const [x, y] = best.plan.at[i];
+      const half = best.plan.s / 2;
+      node.icon.setAttribute("transform", "translate(" + (x - half).toFixed(1) + " " + (y - half).toFixed(1) + ") scale(" + best.plan.px + ")");
+      node.link.setAttribute("x1", String(cx));
+      node.link.setAttribute("y1", String(cy));
+      node.link.setAttribute("x2", x.toFixed(1));
+      node.link.setAttribute("y2", y.toFixed(1));
+      const pick = best.picks[i];
+      setLabel(node, pick ? pick.form : { kind: "none", name: "", place: "", lines: 1 }, pick ? pick.anchor : "start", pick ? pick.lx : 0, pick ? pick.ly : 0);
+      if (node.loc && (!pick || pick.form.moved)) {
+        moved.push(node);
+      }
+    });
+    placesLine(moved);
+  }
+
+  // netPlans yields the layouts to try, most preferred first: for each size of computer, a ring
+  // round the gateway (turned by a quarter step at a time), then arcs and columns on its two sides
+  // (some boxes up the left, the rest down the right, as the ring goes round), each at several
+  // widths and heights. Widths where the widest label fits beside its computer come first.
+  function* netPlans(n, W, H, small, room) {
+    const shapes = [];
+    const turn = n % 4 === 0 ? Math.PI / n : 0; // four, eight or twelve: none on the gateway's vertical
+    for (const q of [0, 0.5, 0.25, 0.75]) {
+      shapes.push(Array.from({ length: n }, (_, i) => {
+        const a = Math.PI + turn + (2 * Math.PI * (i + q)) / n;
+        return [Math.cos(a), Math.sin(a)];
+      }));
+    }
+    const splits = [Math.ceil(n / 2), Math.floor(n / 2)].filter((k, i, all) => all.indexOf(k) === i);
+    const sides = (left, at) => {
+      const out = [];
+      for (let j = 0; j < left; j++) {
+        out.push(at(-1, j, left));
+      }
+      for (let j = 0; j < n - left; j++) {
+        out.push(at(1, j, n - left));
+      }
+      return out;
+    };
+    for (const deg of [80, 60, 40]) {
+      const t = (deg * Math.PI) / 180;
+      for (const left of splits) {
+        shapes.push(sides(left, (side, j, k) => {
+          const a = side < 0 ? Math.PI - t + (2 * t * (j + 0.5)) / k : -t + (2 * t * (j + 0.5)) / k;
+          return [Math.cos(a), Math.sin(a)];
+        }));
+      }
+    }
+    for (const left of splits) {
+      // Up the left column, down the right one.
+      shapes.push(sides(left, (side, j, k) => [side, k > 1 ? -side * (1 - (2 * j) / (k - 1)) : 0]));
+      if (n > 8) {
+        // Two columns a side, in turn, for more computers than one column holds.
+        shapes.push(sides(left, (side, j, k) => [side * (j % 2 ? 0.55 : 1), k > 1 ? -side * (1 - (2 * j) / (k - 1)) : 0]));
+      }
+    }
+    const sizes = small ? [3, 2] : [4, 3, 2];
+    for (let size = 0; size < sizes.length; size++) {
+      const px = sizes[size];
+      const s = PC_CELLS * px;
+      const rxMax = Math.max(0, W / 2 - NET_PAD - s / 2);
+      const rxMin = Math.min(rxMax, room.gateway + s / 2 + NET_GAP);
+      const ryMax = Math.max(0, H / 2 - NET_PAD - s / 2);
+      const widths = [];
+      for (const w of room.labels.map((lw) => W / 2 - NET_PAD - s / 2 - 10 - lw - 1)
+        .concat([0, 1, 2, 3, 4, 5].map((k) => rxMax - ((rxMax - rxMin) * k) / 5))) {
+        if (w >= rxMin && w <= rxMax && !widths.some((o) => Math.abs(o - w) < 2)) {
+          widths.push(w);
+        }
+      }
+      for (const shape of shapes) {
+        for (const fy of [1, 0.7, 0.45]) {
+          for (const rx of widths) {
+            yield { px: px, s: s, cost: [0, 4, 10][size], at: shape.map(([ux, uy]) => [W / 2 + rx * ux, H / 2 + ryMax * fy * uy]) };
+          }
+        }
+      }
+    }
+  }
+
+  // labelForms lists the texts a node's label can take, fullest first, each measured: the place on
+  // a second line, then on the same line; the box name alone, its place moved under the drawing;
+  // then the name shortened. cost ranks them.
+  function labelForms(node) {
+    const name = node.name;
+    const loc = node.loc; // bidi: shown through isolated()
+    const forms = [];
+    if (loc) {
+      forms.push({ kind: "two", name: name, place: "· " + isolated(loc), lines: 2, cost: 0 });
+      forms.push({ kind: "one", name: name, place: " · " + isolated(loc), lines: 1, cost: 1 });
+    }
+    forms.push({ kind: "name", name: name, place: "", lines: 1, cost: loc ? 10 : 0, moved: !!loc });
+    for (const k of [24, 16, 10]) {
+      if (name.length > k + 1) {
+        forms.push({ kind: "cut", name: name.slice(0, k) + "…", place: "", lines: 1, cost: 20 + name.length - k, moved: !!loc });
+      }
+    }
+    for (const f of forms) {
+      setLabel(node, f, "start", 0, 0);
+      const b = node.label.getBBox();
+      f.w = b.width;
+      f.top = b.y;
+      f.bottom = b.y + b.height;
+    }
+    return forms;
+  }
+
+  // setLabel writes a node's label in one of its forms, the first line's baseline at (lx, ly).
+  function setLabel(node, f, anchor, lx, ly) {
+    node.g.dataset.label = f.kind;
+    node.label.setAttribute("text-anchor", anchor);
+    node.label.setAttribute("x", String(lx));
+    node.label.setAttribute("y", String(ly));
+    node.nameT.textContent = f.name;
+    node.placeT.textContent = f.place;
+    if (f.lines === 2) {
+      node.placeT.setAttribute("x", String(lx));
+      node.placeT.setAttribute("dy", "1.2em");
+    } else {
+      node.placeT.removeAttribute("x");
+      node.placeT.removeAttribute("dy");
+    }
+  }
+
+  // placeLabels gives each node's label, widest first, its cheapest form and place that touches
+  // nothing. A label over a link is hard to read, so it costs more than moving a place under the
+  // drawing, and less than shortening a name; one nearer another computer than its own costs a
+  // little. It returns the picks and their cost, or null once the cost passes limit.
+  function placeLabels(nodes, plan, fixed, inside, W, H, small, cx, cy, limit) {
+    const taken = fixed.concat(plan.icons);
+    const order = nodes.map((_, i) => i).sort((a, b) => nodes[b].forms[0].w - nodes[a].forms[0].w || a - b);
+    const picks = [];
+    let cost = 0;
+    for (const i of order) {
+      const [x, y] = plan.at[i];
+      let pick = null;
+      for (const form of nodes[i].forms) {
+        if (pick && form.cost >= pick.cost) {
+          break;
+        }
+        for (const spot of spots(x, y, plan.s, form, W, H, small)) {
+          const b = spot.box;
+          let c = form.cost + spot.cost;
+          if ((pick && c >= pick.cost) || !inside(b) || taken.some((o) => hits(b, o))) {
+            continue;
+          }
+          c += 12 * plan.at.filter(([nx, ny]) => crosses(cx, cy, nx, ny, b)).length;
+          // A label nearer another computer than its own reads as that one's.
+          const own = apart(b, plan.icons[i]);
+          if (plan.icons.some((o, j) => j !== i && apart(b, o) < own + 4)) {
+            c += 5;
+          }
+          if (!pick || c < pick.cost) {
+            pick = { form: form, anchor: spot.anchor, lx: spot.lx, ly: spot.ly, box: b, cost: c };
+          }
+        }
+      }
+      if (pick) {
+        taken.push(pick.box);
+        picks[i] = pick;
+        cost += pick.cost;
+      } else {
+        cost += 1000;
+      }
+      if (cost > limit) {
+        return null;
+      }
+    }
+    return { picks: picks, cost: cost };
+  }
+
+  // spots lists the places a label of form f can take round a computer at (x, y), s wide, each
+  // with its baseline, its box and its cost. On a wide drawing beside the computer comes first, on
+  // the far side from the gateway, centred, then level with its top or bottom; then over or under
+  // it, centred and moved sideways as far as the drawing needs, or level with its edge; then
+  // beside it on the gateway's side. On a narrow drawing over and under come first.
+  function spots(x, y, s, f, W, H, small) {
+    const half = s / 2;
+    const h = f.bottom - f.top;
+    const out = [];
+    const add = (anchor, lx, top, cost) => {
+      const x1 = anchor === "start" ? lx : anchor === "end" ? lx - f.w : lx - f.w / 2;
+      out.push({ anchor: anchor, lx: lx, ly: top - f.top, cost: cost, box: { x1: x1, y1: top, x2: x1 + f.w, y2: top + h } });
+    };
+    const beside = (dir, cost) => {
+      const anchor = dir > 0 ? "start" : "end";
+      const lx = x + dir * (half + 10);
+      add(anchor, lx, y - h / 2, cost);
+      add(anchor, lx, y - half, cost + 0.25);
+      add(anchor, lx, y + half - h, cost + 0.25);
+    };
+    const over = (dir, cost) => {
+      const top = dir < 0 ? y - half - NET_GAP - 2 - h : y + half + NET_GAP + 2;
+      add("middle", Math.min(Math.max(x, NET_PAD + f.w / 2), W - NET_PAD - f.w / 2), top, cost);
+      // Level with the computer's edge, reaching towards the gateway.
+      add(x < W / 2 ? "start" : "end", x < W / 2 ? x - half : x + half, top, cost + 0.1);
+    };
+    const away = x >= W / 2 ? 1 : -1;
+    const up = y < H / 2 ? -1 : 1;
+    beside(away, small ? 0.5 : 0);
+    over(up, small ? 0 : 0.5);
+    over(-up, small ? 0.1 : 0.6);
+    beside(-away, 0.75);
+    return out;
+  }
+
+  // bbox is an SVG element's box in the drawing.
+  function bbox(el) {
+    const b = el.getBBox();
+    return { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height };
+  }
+
+  // hits tells whether boxes a and b come closer than gap (NET_GAP when not given).
+  function hits(a, b, gap) {
+    const g = gap === undefined ? NET_GAP : gap;
+    return a.x1 < b.x2 + g && b.x1 < a.x2 + g && a.y1 < b.y2 + g && b.y1 < a.y2 + g;
+  }
+
+  // apart is how far apart boxes a and b are; 0 when they touch.
+  function apart(a, b) {
+    return Math.hypot(Math.max(0, a.x1 - b.x2, b.x1 - a.x2), Math.max(0, a.y1 - b.y2, b.y1 - a.y2));
+  }
+
+  // crosses tells whether the segment from (x1, y1) to (x2, y2) passes through box b.
+  function crosses(x1, y1, x2, y2, b) {
+    let t0 = 0;
+    let t1 = 1;
+    for (const [p, q] of [[x1 - x2, x1 - b.x1], [x2 - x1, b.x2 - x1], [y1 - y2, y1 - b.y1], [y2 - y1, b.y2 - y1]]) {
+      if (p === 0) {
+        if (q < 0) {
+          return false;
+        }
+      } else if (p < 0) {
+        t0 = Math.max(t0, q / p);
+      } else {
+        t1 = Math.min(t1, q / p);
+      }
+    }
+    return t0 < t1;
+  }
+
+  // placesLine lists under the drawing the declared places left off their labels, in the
+  // drawing's order. On the projector it keeps to one line, so the drawing keeps its height: it
+  // takes each place that still fits and counts the rest, each of which is on its box's card below.
+  function placesLine(moved) {
+    const line = $("net-places");
+    if (!moved.length) {
+      setText(line, "Places are as each producer declared them.");
+      return;
+    }
+    const write = (list) => {
+      if (!list.length) {
+        line.replaceChildren("Declared places are on the cards.");
+        return;
+      }
+      const parts = ["Declared places: "];
+      list.forEach((node, i) => {
+        parts.push((i ? ", " : "") + node.name + " · ", place(node.loc));
+      });
+      parts.push(list.length < moved.length ? "; " + num(moved.length - list.length) + " more on the cards." : ".");
+      line.replaceChildren(...parts);
+    };
+    const over = () => line.scrollWidth > line.clientWidth + 1;
+    const shown = [];
+    for (const node of moved) {
+      write(shown.concat(node));
+      if (!over()) {
+        shown.push(node);
+      }
+    }
+    write(shown);
+    while (shown.length && over()) {
+      shown.pop();
+      write(shown);
+    }
+  }
+
+  function svgSize(svg, W, H) {
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+  }
+
+  // flash marks a box that finished a call, for a moment.
+  function flash(box) {
+    const node = net.nodes.get(box);
+    if (!node) {
+      return;
+    }
+    node.g.classList.add("flash");
+    window.clearTimeout(node.flashTimer);
+    node.flashTimer = window.setTimeout(() => node.g.classList.remove("flash"), 1600);
+  }
+
+  function renderLoad() {
+    const online = cards.filter((c) => c.status === "online");
+    show("load-empty", online.length === 0);
+    const items = online.map((c) => {
+      const li = document.createElement("li");
+      li.dataset.box = c.name;
+      const row = document.createElement("div");
+      row.className = "load-row";
+      if (finite(c.slots) && c.slots > 0 && c.slots <= 16) {
+        const meter = document.createElement("span");
+        meter.className = "slots";
+        meter.setAttribute("aria-hidden", "true");
+        for (let i = 0; i < c.slots; i++) {
+          meter.append(span(finite(c.in_flight) && i < c.in_flight ? "slot used" : "slot", ""));
+        }
+        row.append(meter);
+      }
+      const text = finite(c.slots)
+        ? n(c.in_flight) + " of " + num(c.slots) + " slots in use, " + n(c.queue) + " waiting"
+        : n(c.in_flight) + " running, " + n(c.queue) + " waiting";
+      row.append(span("load-text", text));
+      li.append(span("label", c.name), row);
+      return li;
+    });
+    $("loads").replaceChildren(...items);
+    fit($("loads"), (k) => "and " + plural(k, "more box", "more boxes") + " online");
+  }
+
+  function renderTop() {
+    const served = (c) => (c.usage && finite(c.usage.tokens_served) ? c.usage.tokens_served : 0);
+    const ranked = cards.filter((c) => served(c) > 0)
+      .sort((a, b) => served(b) - served(a) || (a.name < b.name ? -1 : 1))
+      .slice(0, 5);
+    show("top-empty", ranked.length === 0);
+    $("tops").replaceChildren(...ranked.map((c, i) => {
+      const li = document.createElement("li");
+      li.dataset.box = c.name;
+      const body = document.createElement("div");
+      body.append(span("label", c.name), document.createElement("br"),
+        span("", plural(c.usage.tokens_served, "token", "tokens") + ", " +
+          (finite(c.usage.requests_served) ? plural(c.usage.requests_served, "call", "calls") : DASH + " calls")));
+      li.append(span("rank", String(i + 1)), body);
+      return li;
+    }));
+    fit($("tops"));
+  }
+
+  // ---- Recent Activity and Live Console ----
+
+  let after = null; // the activity cursor: the last event id seen
+  const recent = []; // newest last
+
+  async function pollActivity() {
+    for (let round = 0; round < 10; round++) {
+      const first = after === null;
+      const r = await call("GET", first ? "/api/activity?limit=" + PAGE : "/api/activity?after=" + after + "&limit=" + PAGE);
+      const ok = r.ok && r.data && Array.isArray(r.data.events);
+      health("activity", ok);
+      if (!ok) {
+        return;
+      }
+      const events = r.data.events.filter((e) => e && Number.isInteger(e.id)).sort((a, b) => a.id - b.id);
+      // A box that came online since the last card refresh: ask for its card, which holds the
+      // hardware its line names, without waiting for it (see pollBoxes).
+      if (events.some((e) => e.kind === "box_online" && !hardware(e.box))) {
+        boxesPoller.now();
+      }
+      const lines = events.map((e) => consoleLine(e)).filter(Boolean);
+      appendConsole(lines, first);
+      for (const e of events) {
+        if (!first && e.kind === "call" && served(e) && typeof e.box === "string") {
+          flash(e.box);
+        }
+        // Only events Recent Activity has a line for join it, so others cannot push those out.
+        if (recentText(e)) {
+          recent.push(e);
+        }
+      }
+      recent.splice(0, Math.max(0, recent.length - RECENT_MAX));
+      if (Number.isInteger(r.data.next_after) && r.data.next_after >= 0) {
+        after = r.data.next_after;
+      }
+      if (first || events.length < PAGE) {
+        break;
+      }
+    }
+    renderRecent();
+  }
+
+  // who is the box name, and " · <location>" when one was declared.
+  function who(e) {
+    const parts = [document.createTextNode(typeof e.box === "string" ? e.box : "")];
+    const loc = typeof e.location === "string" ? e.location : ""; // bidi: shown below through place()
+    if (loc) {
+      parts.push(document.createTextNode(" · "), place(loc));
+    }
+    return parts;
+  }
+
+  function hardware(box) {
+    const c = cards.find((x) => x.name === box);
+    const h = c && c.hardware;
+    if (!h) {
+      return "";
+    }
+    const parts = [];
+    if (h.chip) {
+      parts.push(h.chip);
+    }
+    if (finite(h.memory_gb) && h.memory_gb > 0) {
+      parts.push(num(h.memory_gb) + " GB");
+    }
+    return parts.length ? " (" + parts.join(", ") + ")" : "";
+  }
+
+  function served(e) {
+    return e.status >= 200 && e.status < 300;
+  }
+
+  function tokens(e) {
+    return finite(e.prompt_tokens) && finite(e.completion_tokens) ? e.prompt_tokens + e.completion_tokens : null;
+  }
+
+  // consoleLine writes one event as a terminal line, for example
+  // "[11:42:17] call finished sevslaptop qwen4:35b-a3b 253 tokens 44.4 tok/s".
+  function consoleLine(e) {
+    const p = document.createElement("p");
+    p.className = "line";
+    p.dataset.kind = e.kind;
+    p.dataset.id = String(e.id);
+    const when = new Date(e.ts);
+    p.append(span("t", "[" + (isNaN(when) ? "" : clock(when)) + "]"), " ");
+    const model = typeof e.model === "string" ? e.model : "";
+    switch (e.kind) {
+      case "box_online": {
+        // The hardware comes from the box's card; until the card arrives the line waits for it.
+        const hw = span("hw", hardware(e.box));
+        if (!hw.textContent && typeof e.box === "string") {
+          hw.dataset.pending = e.box;
+        }
+        p.append(...who(e), " connected", hw);
+        break;
+      }
+      case "box_offline":
+        p.append(...who(e), " offline");
+        break;
+      case "call":
+        if (served(e)) {
+          const t = tokens(e);
+          p.append(["call finished", e.box, model, t === null ? "tokens not reported" : plural(t, "token", "tokens"),
+            finite(e.tokens_per_second) ? num(e.tokens_per_second) + " tok/s" : ""].filter(Boolean).join(" "));
+        } else {
+          p.append(span("bad", ["call ended", e.box, model, "status " + e.status].filter(Boolean).join(" ")));
+        }
+        break;
+      default:
+        return null;
+    }
+    return p;
+  }
+
+  function appendConsole(lines, jump) {
+    const box = $("live-console");
+    const list = $("console-lines");
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+    list.append(...lines);
+    while (list.childElementCount > CONSOLE_MAX) {
+      list.firstElementChild.remove();
+    }
+    show("console-empty", list.childElementCount === 0);
+    if (lines.length && (jump || atEnd)) {
+      box.scrollTo({ top: box.scrollHeight, behavior: jump || reduceMotion.matches ? "auto" : "smooth" });
+    }
+  }
+
+  // recentText is an event's line in Recent Activity, or null when it has none.
+  function recentText(e) {
+    if (typeof e.box !== "string") {
+      return null;
+    }
+    switch (e.kind) {
+      case "box_online":
+        return [...who(e), " came online"];
+      case "box_offline":
+        return [...who(e), " went offline"];
+      case "call": {
+        if (!served(e)) {
+          return [span("bad", "A call to " + e.box + " ended with status " + e.status)];
+        }
+        const t = tokens(e);
+        return [e.box + (t === null ? " served a call; its engine reported no token counts" : " served " + plural(t, "token", "tokens"))];
+      }
+      case "badge_awarded":
+        return typeof e.label === "string" && e.label ? [e.box + " received the " + e.label + " badge"] : null;
+    }
+    return null;
+  }
+
+  function renderRecent() {
+    const items = [];
+    for (const e of recent.slice().reverse()) {
+      const parts = recentText(e);
+      if (!parts) {
+        continue;
+      }
+      const li = document.createElement("li");
+      li.dataset.kind = e.kind;
+      const when = new Date(e.ts);
+      const t = document.createElement("time");
+      if (!isNaN(when)) {
+        t.dateTime = e.ts;
+        t.textContent = clock(when);
+      }
+      const text = document.createElement("span");
+      text.append(...parts);
+      li.append(t, " ", text);
+      items.push(li);
+    }
+    $("activity").replaceChildren(...items);
+    // On the projector the list holds as many of the newest events as its window shows.
+    fit($("activity"));
+    show("activity-empty", items.length === 0);
+  }
+
+  // ---- Compute you can use: the cards, with Try it and Chat ----
+
+  // scrollToCard follows #<box> (the address the agent prints) to that box's card. A page
+  // section with the same id wins, so a box name cannot take over the page's own links.
+  function scrollToCard() {
+    let name = "";
+    try {
+      name = decodeURIComponent(location.hash.slice(1));
+    } catch (e) {
+      return;
+    }
+    if (document.getElementById(name)) {
+      return;
+    }
+    const entry = BOX_RE.test(name) ? cardEls.get(name) : null;
+    if (entry) {
+      entry.el.scrollIntoView({ block: "start" });
+    }
+  }
+
+  function makeCard(name) {
+    const el = $("card-template").content.firstElementChild.cloneNode(true);
+    const f = {};
+    for (const node of el.querySelectorAll("[data-f]")) {
+      f[node.dataset.f] = node;
+    }
+    // Card ids are "box-<name>", and ids inside a card "box-<name>_<part>". No page id starts with
+    // "box-" and box names have no "_", so a box name can never take a page element's id or
+    // another card's.
+    el.id = "box-" + name;
+    const id = (part) => "box-" + name + "_" + part;
+    f.address.id = id("address");
+    f.copy.dataset.copy = f.address.id;
+    f.copy.setAttribute("aria-label", "Copy the API address of " + name);
+    f.prompt.id = id("prompt");
+    f["prompt-label"].htmlFor = f.prompt.id;
+    f.model.id = id("model");
+    f["model-label"].htmlFor = f.model.id;
+    f.send.setAttribute("aria-label", "Send the prompt to " + name);
+    f.answer.setAttribute("aria-label", "Answer from " + name);
+    f.chat.setAttribute("aria-label", "Chat with " + name);
+    const chatAddress = () => (entry.card && SAFE_ADDR.test(entry.card.address || "") ? entry.card.address : "");
+    keyOnClick(f.chat,
+      () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
+      () => chatAddress() + "/");
+    const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "" };
+    f.try.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      if (entry.ctl) {
+        entry.ctl.abort();
+      } else {
+        tryIt(entry);
+      }
+    });
+    return entry;
+  }
+
+  // hoursText reads hours_online, which the gateway rounds to a hundredth of an hour. A box that
+  // never connected, or a card without the figure, shows a dash.
+  function hoursText(c) {
+    const h = c.hours_online;
+    if (!finite(h) || (c.status !== "online" && !c.last_seen)) {
+      return DASH;
+    }
+    if (h <= 0) {
+      return "Under a minute";
+    }
+    if (h < 1) {
+      const mins = Math.max(1, Math.round(h * 60));
+      return plural(mins, "minute", "minutes");
+    }
+    return h.toFixed(1) + " hours";
+  }
+
+  function hardwareText(h) {
+    if (!h) {
+      return "";
+    }
+    const parts = [];
+    if (h.chip) {
+      parts.push(h.chip);
+    }
+    if (h.memory_gb) {
+      parts.push(num(h.memory_gb) + " GB memory");
+    }
+    if (h.gpu_cores) {
+      parts.push(num(h.gpu_cores) + " GPU cores");
+    }
+    if (h.os) {
+      parts.push(h.os);
+    }
+    return parts.join(", ");
+  }
+
+  function engineText(e) {
+    return e ? [e.name, e.version].filter(Boolean).join(" ") : "";
+  }
+
+  function modelDetail(m) {
+    const parts = [];
+    if (m.parameters) {
+      parts.push(m.parameters);
+    }
+    if (m.quantization) {
+      parts.push(m.quantization);
+    }
+    if (m.context_length) { // what the figure is: "served" by the engine, or the "model maximum"
+      parts.push("context " + num(m.context_length) + (m.context_label ? ", " + m.context_label : ""));
+    }
+    return parts.join(", ");
+  }
+
+  // A badge's id and its images as the gateway gives them; anything else is left off the card.
+  const BADGE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+  const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@2x)?\.png$/;
+
+  // awardedDay is the day a badge was awarded, as "11 December 2026", or "" when unknown.
+  function awardedDay(ts) {
+    const d = new Date(ts);
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
+  }
+
+  // fillBadges shows a card's badges in award order at 88x31, the 2x image on dense screens. Each
+  // is a link to its entry on /badges, which writes the box's name into the embed code, and its
+  // name says the badge, its how_earned sentence and the day it was awarded.
+  function fillBadges(ul, name, list) {
+    const items = [];
+    for (const b of Array.isArray(list) ? list : []) {
+      if (!b || !BADGE_ID.test(b.id) || typeof b.label !== "string" || typeof b.how_earned !== "string" ||
+        !BADGE_IMG.test(b.image) || !BADGE_IMG.test(b.image_2x)) {
+        continue;
+      }
+      const day = awardedDay(b.awarded_at);
+      const said = b.label + ". " + b.how_earned + (day ? " Awarded " + day + "." : "");
+      const a = document.createElement("a");
+      a.href = "/badges?box=" + encodeURIComponent(name) + "#" + b.id;
+      a.setAttribute("aria-label", said);
+      a.title = said;
+      const img = document.createElement("img");
+      img.src = b.image;
+      img.srcset = b.image_2x + " 2x";
+      img.width = 88;
+      img.height = 31;
+      img.alt = "";
+      a.append(img);
+      const li = document.createElement("li");
+      li.append(a);
+      items.push(li);
+    }
+    ul.replaceChildren(...items);
+  }
+
+  function fillModels(ul, models) {
+    const items = [];
+    for (const md of models || []) {
+      const li = document.createElement("li");
+      li.append(span("", md.name || ""));
+      const d = modelDetail(md);
+      if (d) {
+        li.append(span("detail", " (" + d + ")"));
+      }
+      items.push(li);
+    }
+    ul.replaceChildren(...items);
+  }
+
+  function updateCard(entry, c) {
+    const f = entry.f;
+    entry.card = c;
+    entry.el.dataset.status = c.status === "online" ? "online" : "offline";
+    setText(f.title, c.display_name || c.name);
+    setText(f.box, c.name);
+    setText(f.status, c.status === "online" ? "Online" : "Offline");
+    setText(f.description, c.description || "");
+    if (c.status === "online") {
+      setText(f.seen, "");
+    } else if (c.last_seen) {
+      const seen = new Date(c.last_seen);
+      const today = seen.toDateString() === new Date().toDateString();
+      setText(f.seen, "Last seen " + (today ? "" : seen.toLocaleDateString("en-CA") + " ") + clock(seen) + ".");
+    } else {
+      setText(f.seen, "Not connected yet.");
+    }
+    const loc = typeof c.location === "string" ? c.location : ""; // bidi: shown below through place()
+    show(f["place-fact"], loc !== "");
+    if (f.place.textContent !== loc) {
+      f.place.replaceChildren(place(loc));
+    }
+    // The images are made again only when the badges change, so a refresh never reloads them.
+    const badgesKey = JSON.stringify(c.badges || []);
+    if (badgesKey !== entry.badges) {
+      entry.badges = badgesKey;
+      fillBadges(f.badges, c.name, c.badges);
+      show(f["badges-fact"], f.badges.childElementCount > 0);
+    }
+    setText(f.hardware, hardwareText(c.hardware) || "Not reported");
+    setText(f.engine, engineText(c.engine) || "Not reported");
+    const modelsKey = JSON.stringify(c.models || []);
+    if (modelsKey !== entry.models) {
+      entry.models = modelsKey;
+      fillModels(f.models, c.models);
+      const keep = f.model.value;
+      const opts = (c.models || []).map((md) => {
+        const o = document.createElement("option");
+        o.value = md.name || "";
+        o.textContent = md.name || "";
+        return o;
+      });
+      f.model.replaceChildren(...opts);
+      if (keep && (c.models || []).some((md) => md.name === keep)) {
+        f.model.value = keep;
+      }
+    }
+    setText(f.hours, hoursText(c));
+    const u = c.usage || {};
+    setText(f.served, finite(u.requests_served) && finite(u.tokens_served)
+      ? plural(u.requests_served, "request", "requests") + ", " + plural(u.tokens_served, "token", "tokens")
+      : DASH);
+    setText(f.queue, finite(c.queue) && finite(c.in_flight) ? num(c.queue) + " waiting, " + num(c.in_flight) + " running" : DASH);
+    setText(f.address, c.api_base || "");
+    // Chat opens the box's messenger. Its plain address shows on hover; the key, when this page
+    // holds one, joins the fragment only as the link is followed (see makeCard).
+    if (SAFE_ADDR.test(c.address || "")) {
+      if (f.chat.getAttribute("href") !== c.address + "/") {
+        f.chat.setAttribute("href", c.address + "/");
+      }
+      show(f.chat, true);
+    } else {
+      show(f.chat, false);
+    }
+    f.note.textContent = consumerKey ? "" : "Get an API key on the home page to try this box.";
+  }
+
+  function renderCards(list) {
+    const container = $("cards");
+    const seen = new Set();
+    for (const c of list) {
+      let entry = cardEls.get(c.name);
+      if (!entry) {
+        entry = makeCard(c.name);
+        cardEls.set(c.name, entry);
+      }
+      updateCard(entry, c);
+      seen.add(c.name);
+    }
+    for (const [name, entry] of cardEls) {
+      if (!seen.has(name)) {
+        if (entry.ctl) {
+          entry.ctl.abort();
+        }
+        entry.el.remove();
+        cardEls.delete(name);
+      }
+    }
+    const want = list.map((c) => cardEls.get(c.name).el);
+    const have = Array.from(container.children);
+    if (want.length !== have.length || want.some((el, i) => el !== have[i])) {
+      // Moving a card would drop the focus and the caret of someone typing in it; put them back.
+      const active = document.activeElement;
+      const caret = active && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
+      for (const el of want) {
+        container.append(el);
+      }
+      if (active && active !== document.activeElement && container.contains(active)) {
+        active.focus({ preventScroll: true });
+        if (caret) {
+          try {
+            active.setSelectionRange(caret[0], caret[1]);
+          } catch (e) {
+            // not a text field
+          }
+        }
+      }
+    }
+    show("cards-empty", list.length === 0);
+  }
+
+  async function tryIt(entry) {
+    const f = entry.f;
+    const card = entry.card;
+    if (!consumerKey) {
+      say(f.meta, "Get an API key on the home page first.", true);
+      return;
+    }
+    const prompt = f.prompt.value.trim();
+    if (!prompt) {
+      say(f.meta, "Type a prompt first.", true);
+      f.prompt.focus();
+      return;
+    }
+    const model = f.model.value;
+    if (!model || !card || !card.api_base) {
+      say(f.meta, "This box lists no model to call.", true);
+      return;
+    }
+    const ctl = new AbortController();
+    entry.ctl = ctl;
+    f.send.textContent = "Stop";
+    f.send.setAttribute("aria-label", "Stop the answer from " + card.name);
+    const text = document.createTextNode("");
+    f.answer.replaceChildren(text);
+    show(f.answer, true);
+    say(f.meta, "Waiting for the first token.");
+    const t0 = performance.now();
+    let first = 0;
+    let usage = null;
+    let failure = "";
+    const onEvent = (obj) => {
+      if (obj.error) {
+        failure = errorOf(obj) || "The box reported an error.";
+        return;
+      }
+      const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
+      const delta = ch && (ch.delta || ch.message);
+      if (delta) {
+        const content = typeof delta.content === "string" ? delta.content : "";
+        const reasoning = delta.reasoning_content || delta.reasoning;
+        if ((content || reasoning) && !first) {
+          first = performance.now();
+          f.meta.textContent = "Streaming.";
+        }
+        if (content) {
+          text.appendData(content);
+          f.answer.scrollTop = f.answer.scrollHeight;
+        }
+      }
+      if (obj.usage) {
+        usage = obj.usage;
+      }
+    };
+    try {
+      const res = await fetch(card.api_base + "/chat/completions", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + consumerKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: model, messages: [{ role: "user", content: prompt }], stream: true }),
+        signal: ctl.signal,
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        let data = null;
+        try {
+          data = await res.json();
+        } catch (e) {
+          data = null;
+        }
+        failure = errorOf(data) || "The box answered " + res.status + ".";
+      } else if ((res.headers.get("Content-Type") || "").includes("text/event-stream")) {
+        await readStream(res, onEvent);
+      } else {
+        onEvent(await res.json());
+      }
+    } catch (e) {
+      failure = ctl.signal.aborted ? "Stopped." : "Could not reach the box.";
+    }
+    entry.ctl = null;
+    f.send.textContent = "Send";
+    f.send.setAttribute("aria-label", "Send the prompt to " + card.name);
+    // The call is in the ledger and the activity journal now; show it without waiting.
+    ledgerPoller.now();
+    activityPoller.now();
+    statsPoller.now();
+    boxesPoller.now();
+    if (failure) {
+      say(f.meta, failure, true);
+      if (!text.data) {
+        show(f.answer, false);
+      }
+      return;
+    }
+    const parts = [];
+    if (usage && Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {
+      parts.push(num(usage.prompt_tokens) + " prompt and " + num(usage.completion_tokens) + " completion tokens");
+    } else {
+      parts.push("Token counts not reported");
+    }
+    if (first) {
+      parts.push("first token in " + secs(first - t0));
+    }
+    parts.push(secs(performance.now() - t0) + " in all");
+    say(f.meta, parts.join(", ") + ".");
+  }
+
+  // readStream reads server-sent events and hands each JSON data line to onEvent.
+  async function readStream(res, onEvent) {
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const line = (l) => {
+      const s = l.replace(/\r$/, "");
+      if (!s.startsWith("data:")) {
+        return;
+      }
+      const data = s.slice(5).trim();
+      if (!data || data === "[DONE]") {
+        return;
+      }
+      let obj;
+      try {
+        obj = JSON.parse(data);
+      } catch (e) {
+        return;
+      }
+      if (obj && typeof obj === "object") {
+        onEvent(obj);
+      }
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        line(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+      }
+    }
+    buf += dec.decode();
+    if (buf) {
+      line(buf);
+    }
+  }
+
+  // ---- Ledger ----
+
+  function cell(tag, text, label, cls) {
+    const c = document.createElement(tag);
+    c.textContent = text;
+    if (label) {
+      c.dataset.label = label;
+    }
+    if (cls) {
+      c.className = cls;
+    }
+    return c;
+  }
+
+  function count(v) {
+    return v === null || v === undefined ? "none" : num(v);
+  }
+
+  function totalsRow(t, name, tag) {
+    const tr = document.createElement("tr");
+    const head = cell(tag || "td", name, "", "lead");
+    if (tag === "th") {
+      head.scope = "row";
+    }
+    tr.append(
+      head,
+      cell("td", n(t.requests_served), "Requests", "num"),
+      cell("td", n(t.prompt_tokens), "Prompt tokens", "num"),
+      cell("td", n(t.completion_tokens), "Completion tokens", "num"),
+      cell("td", n(t.tokens_served), "Tokens", "num")
+    );
+    return tr;
+  }
+
+  function renderLedger(d) {
+    const totals = (d.totals && d.totals.boxes) || [];
+    const tb = totals.map((t) => totalsRow(t, t.box || "", "td"));
+    if (!tb.length) {
+      const tr = document.createElement("tr");
+      const td = cell("td", "Totals appear after the first call.", "", "none");
+      td.colSpan = 5;
+      tr.append(td);
+      tb.push(tr);
+    }
+    $("totals-body").replaceChildren(...tb);
+    $("totals-foot").replaceChildren(totalsRow((d.totals && d.totals.all) || {}, "All boxes", "th"));
+
+    const rows = (d.rows || []).map((r) => {
+      const tr = document.createElement("tr");
+      const when = new Date(r.ts);
+      const time = document.createElement("time");
+      time.dateTime = r.ts;
+      time.textContent = clock(when);
+      const tc = cell("td", "", "Time", "lead");
+      tc.append(time);
+      const failed = finite(r.status) && (r.status < 200 || r.status >= 300);
+      tr.append(
+        tc,
+        cell("td", r.box || "", "Box"),
+        cell("td", r.model || "none", "Model", r.model ? "" : "none"),
+        cell("td", r.key || "", "Key"),
+        cell("td", count(r.prompt_tokens), "Prompt tokens", "num" + (r.prompt_tokens == null ? " none" : "")),
+        cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
+        cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
+        cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
+        cell("td", finite(r.status) ? String(r.status) : DASH, "Status", "num" + (failed ? " failed" : ""))
+      );
+      return tr;
+    });
+    if (!rows.length) {
+      const tr = document.createElement("tr");
+      const td = cell("td", "Calls appear here as they happen.", "", "none");
+      td.colSpan = 9;
+      tr.append(td);
+      rows.push(tr);
+    }
+    $("rows-body").replaceChildren(...rows);
+  }
+
+  async function pollLedger() {
+    const r = await call("GET", "/api/ledger?limit=50");
+    const err = $("ledger-error");
+    if (!r.ok || !r.data) {
+      say(err, r.status === 0 ? "Cannot reach the server. The ledger may be out of date." : r.message || "The ledger did not load.", true);
+      return;
+    }
+    setText(err, "");
+    renderLedger(r.data);
+    $("ledger-updated").textContent = "Updated " + clock(new Date()) + ".";
+  }
+
+  // ---- Start ----
+
+  function showKey() {
+    show("key-held", !!consumerKey);
+    show("key-missing", !consumerKey);
+  }
+  showKey();
+
+  const statsPoller = poller(pollStats, EVERY);
+  const boxesPoller = poller(pollBoxes, EVERY);
+  const activityPoller = poller(pollActivity, EVERY);
+  const ledgerPoller = poller(pollLedger, LEDGER_EVERY);
+
+  let resizing = 0;
+  window.addEventListener("resize", () => {
+    window.cancelAnimationFrame(resizing);
+    resizing = window.requestAnimationFrame(() => {
+      net.key = "";
+      renderNetwork();
+      renderThroughput();
+      renderRecent();
+      renderLoad();
+      renderTop();
+    });
+  });
+  // A key pasted into the address of an open dashboard arrives as a fragment change.
+  window.addEventListener("hashchange", () => {
+    const key = takeKey();
+    if (!key) {
+      scrollToCard();
+      return;
+    }
+    consumerKey = key;
+    showKey();
+    for (const entry of cardEls.values()) {
+      if (entry.card) {
+        updateCard(entry, entry.card);
+      }
+    }
+  });
+
+  statsPoller.start();
+  boxesPoller.start();
+  activityPoller.start();
+  ledgerPoller.start();
+  CT.siteInfo();
+}

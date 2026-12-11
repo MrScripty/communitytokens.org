@@ -1,0 +1,299 @@
+// Community Tokens: helpers both pages share. Every value from the API goes into the page as
+// text (textContent); secrets live in script memory and leave it in API headers, and a consumer
+// key also in the fragment of a link the person follows (keyOnClick).
+"use strict";
+
+window.CT = (function () {
+  const $ = (id) => document.getElementById(id);
+  const numFmt = new Intl.NumberFormat("en-CA");
+  const num = (n) => numFmt.format(n);
+  const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+  // A Stripe payment link, as the gateway's --donate-url accepts it.
+  const DONATE_RE = /^https:\/\/(buy|donate)\.stripe\.com\/[A-Za-z0-9_\/-]+$/;
+
+  function show(el, on) {
+    (typeof el === "string" ? $(el) : el).hidden = !on;
+  }
+
+  // setText writes text only when it changed, so a refresh keeps a selection someone is copying.
+  function setText(el, text) {
+    if (el.textContent !== text) {
+      el.textContent = text;
+    }
+  }
+
+  // say writes a message, only when it changed; an error shows in the error colour.
+  function say(el, text, isError) {
+    setText(el, text);
+    el.classList.toggle("error", !!isError);
+  }
+
+  // reveal scrolls a step's panel to the top of the screen and moves the focus into it.
+  function reveal(panel, focusEl) {
+    panel.scrollIntoView({ block: "start" });
+    focusEl.focus({ preventScroll: true });
+  }
+
+  function announce(msg) {
+    const a = $("announce");
+    a.textContent = "";
+    window.setTimeout(() => {
+      a.textContent = msg;
+    }, 60);
+  }
+
+  function clock(d) {
+    return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  }
+
+  function secs(ms) {
+    return (ms / 1000).toFixed(2) + " s";
+  }
+
+  function plural(n, one, many) {
+    return num(n) + " " + (n === 1 ? one : many);
+  }
+
+  function errorOf(data) {
+    return data && data.error && typeof data.error.message === "string" ? data.error.message : "";
+  }
+
+  // A read that has not finished by then counts as failed, so a stalled connection cannot leave a
+  // page showing old figures as current. Writes (enrollment, keys) are never cut short.
+  const GET_TIMEOUT = 5000;
+  const late = (e) => !!e && (e.name === "TimeoutError" || e.name === "AbortError");
+  const LATE = "The server did not answer in time. Check the connection and try again.";
+
+  // call sends one request to the site's own API and returns {ok, status, data, message}. A status
+  // of 0 means the server could not be reached or did not answer in time.
+  async function call(method, path, opts) {
+    const o = opts || {};
+    const init = { method: method, headers: Object.assign({}, o.headers), cache: "no-store" };
+    if (o.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(o.body);
+    }
+    if (method === "GET" && typeof AbortSignal.timeout === "function") {
+      init.signal = AbortSignal.timeout(GET_TIMEOUT);
+    }
+    let res;
+    try {
+      res = await fetch(path, init);
+    } catch (e) {
+      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again." };
+    }
+    let data = null;
+    try {
+      data = await res.json(); // the same signal bounds the body
+    } catch (e) {
+      if (late(e)) {
+        return { ok: false, status: 0, data: null, message: LATE };
+      }
+      data = null;
+    }
+    let message = errorOf(data);
+    if (!res.ok && !message) {
+      message = "The server answered " + res.status + ".";
+    }
+    return { ok: res.ok, status: res.status, data: data, message: message };
+  }
+
+  // poller runs fn every `every` ms, one call at a time, and sleeps while the tab is hidden.
+  const pollers = [];
+  function poller(fn, every) {
+    let timer = 0;
+    let running = false;
+    let active = false;
+    async function tick() {
+      timer = 0;
+      if (!active || document.hidden) {
+        return;
+      }
+      running = true;
+      try {
+        await fn();
+      } catch (e) {
+        // a failed refresh shows on the next one; the loop keeps going
+      } finally {
+        running = false;
+      }
+      if (active && !document.hidden && !timer) {
+        timer = window.setTimeout(tick, every);
+      }
+    }
+    const p = {
+      start() {
+        active = true;
+        if (!timer && !running) {
+          tick();
+        }
+      },
+      stop() {
+        active = false;
+        window.clearTimeout(timer);
+        timer = 0;
+      },
+      sleep() {
+        window.clearTimeout(timer);
+        timer = 0;
+      },
+      wake() {
+        if (active && !timer && !running) {
+          tick();
+        }
+      },
+      now() {
+        if (active && !running) {
+          window.clearTimeout(timer);
+          tick();
+        }
+      },
+    };
+    pollers.push(p);
+    return p;
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    for (const p of pollers) {
+      if (document.hidden) {
+        p.sleep();
+      } else {
+        p.wake();
+      }
+    }
+  });
+
+  // secrets holds values shown masked, by the id of the element that shows them. Copy reads
+  // the value from here, so copying never reveals it on the screen.
+  const secrets = new Map();
+
+  // A masked secret shows its prefix and a dot for each character after it.
+  function masked(value) {
+    const cut = value.indexOf("_") + 1;
+    return value.slice(0, cut) + "•".repeat(value.length - cut);
+  }
+
+  function setSecret(id, value) {
+    secrets.set(id, value);
+    revealSecret(id, false);
+  }
+
+  function forgetSecret(id) {
+    secrets.delete(id);
+    revealSecret(id, false);
+    for (const b of document.querySelectorAll("button.copy")) {
+      if (b.dataset.copy === id) {
+        copyLabel(b, "Copy", "", true);
+      }
+    }
+  }
+
+  function revealSecret(id, on) {
+    const value = secrets.get(id) || "";
+    $(id).textContent = on ? value : masked(value);
+    const btn = document.querySelector('[aria-controls="' + id + '"]');
+    if (btn) {
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.textContent = on ? "Hide" : "Show";
+    }
+  }
+
+  // copyLabel sets a Copy button's label and says msg to a screen reader. The label goes back to
+  // Copy after 2 seconds unless keep is set.
+  const copyTimers = new WeakMap();
+  function copyLabel(btn, label, msg, keep) {
+    window.clearTimeout(copyTimers.get(btn));
+    btn.textContent = label;
+    if (msg) {
+      announce(msg);
+    }
+    if (!keep) {
+      copyTimers.set(btn, window.setTimeout(() => {
+        btn.textContent = "Copy";
+      }, 2000));
+    }
+  }
+
+  // Copy buttons copy the text of the element their data-copy names. A masked secret goes only
+  // to the clipboard: when the browser refuses the write (the page lost focus, a permission was
+  // denied), the secret stays masked and unselected, and the button says "Not copied" until it is
+  // pressed again, since a projector may be showing the page. Show stays the person's own choice.
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest("button.copy") : null;
+    if (!btn || !btn.dataset.copy) {
+      return;
+    }
+    const src = $(btn.dataset.copy);
+    if (!src) {
+      return;
+    }
+    const secret = secrets.has(src.id);
+    const text = secret ? secrets.get(src.id) : src.textContent;
+    const done = (ok) => {
+      copyLabel(btn, ok ? "Copied" : "Selected", ok ? "Copied." : "Selected. Copy it with your keyboard.", false);
+    };
+    const select = () => {
+      if (secret) {
+        copyLabel(btn, "Not copied", "Not copied: the browser refused the clipboard. To copy it by hand, press Show first.", true);
+        return;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(src);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      done(false);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => done(true), select);
+    } else {
+      select();
+    }
+  });
+
+  // keyOnClick gives a link its key only while it is followed (click, middle click, Enter): the
+  // link shows its plain address on hover and in the status bar, and the page it opens takes the
+  // key from the fragment and removes it from the address bar. The browser's history keeps the
+  // keyed address it opened. keyed() returns the address with the key, or "". The
+  // plain address is plain() when given, else the link's address as it stands now, taken once; it
+  // is never read back from the link, which may hold the keyed address for that moment.
+  function keyOnClick(a, keyed, plain) {
+    const first = a.getAttribute("href");
+    const plainHref = typeof plain === "function" ? plain : () => first;
+    const follow = () => {
+      const href = keyed();
+      if (!href) {
+        return;
+      }
+      a.setAttribute("href", href);
+      window.setTimeout(() => a.setAttribute("href", plainHref()), 0);
+    };
+    a.addEventListener("click", follow);
+    a.addEventListener("auxclick", follow);
+  }
+
+  // siteInfo asks once for the site's settings and shows the Stripe links only when a payment link
+  // is set. Without one, or when the settings do not load, the donation page shows its email line.
+  async function siteInfo() {
+    const r = await call("GET", "/api/site");
+    const link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
+    if (!DONATE_RE.test(link)) {
+      for (const p of document.querySelectorAll("[data-donate-fallback]")) {
+        p.hidden = false;
+      }
+      return;
+    }
+    for (const a of document.querySelectorAll("a[data-donate]")) {
+      a.href = link;
+      a.hidden = false;
+    }
+    for (const p of document.querySelectorAll("[data-donate-line]")) {
+      p.hidden = false;
+    }
+  }
+
+  return {
+    $, num, BOX_RE, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
+    setSecret, forgetSecret, revealSecret, keyOnClick, siteInfo,
+  };
+})();

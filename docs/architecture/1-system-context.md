@@ -1,0 +1,171 @@
+# System context
+
+Community Tokens lets people share the language model on their own computer with others over the internet. A small program on the producer's computer calls out to a server Community Tokens runs in Canada and keeps that line open; a consumer's question travels down the line to the producer's computer, and the answer comes back the same way. Community Tokens is an initiative under the Economy of Wisdom Foundation, a not-for-profit society.
+
+This page is level 1 of the C4 model: the whole system as one box, the people who use it, and the outside systems it relies on. [2-containers.md](2-containers.md) opens the box, and [README.md](README.md) lists the whole set.
+
+## The picture
+
+Dark blue boxes are people, the blue box inside the dashed boundary is Community Tokens, and grey boxes are software run by others. ct-agent runs on the producer's computer too; at this level it sits inside the Community Tokens box. The dotted arrow is a link that exists only when the operator sets it. The number on each arrow is its row in [Every relationship](#every-relationship).
+
+```mermaid
+flowchart LR
+  subgraph people["People"]
+    producer["Producer<br/>shares a language model<br/>on a computer they own"]
+    consumer["Consumer<br/>uses shared models<br/>with an API key"]
+    operator["Operator<br/>deploys releases and<br/>runs admin commands"]
+  end
+
+  subgraph ctb["Community Tokens, an initiative under the Economy of Wisdom Foundation"]
+    ct["Community Tokens<br/>pages, gateway, Caddy, ct-agent<br/>communitytokens.org"]
+  end
+
+  subgraph producerpc["Producer's computer"]
+    engine["Ollama, LM Studio, vLLM or llama-server<br/>language model engine"]
+  end
+
+  subgraph consumerpc["Consumer's computer"]
+    client["OpenAI-compatible client<br/>curl, openai Python library"]
+  end
+
+  subgraph online["Online services run by others"]
+    aws["AWS ca-central-1<br/>EC2 server, Elastic IP, Route 53"]
+    le["Let's Encrypt<br/>certificate authority"]
+    github["GitHub<br/>repository, CI, Caddy release"]
+    apt["Ubuntu package mirror"]
+    stripe["Stripe<br/>Donate link, unset today"]
+  end
+
+  producer -->|"(1) enrolls a computer, HTTPS"| ct
+  producer -->|"(2) runs the install command, HTTPS"| ct
+  ct -->|"(3) ct-agent calls the engine, loopback HTTP"| engine
+  consumer -->|"(4) key, dashboard, messenger, HTTPS"| ct
+  consumer -->|"(5) uses"| client
+  client -->|"(6) /v1 calls with a key, HTTPS"| ct
+  operator -->|"(7) deploy and admin, SSH"| ct
+  operator -->|"(8) create-infra.sh, aws CLI"| aws
+  operator -->|"(9) push, release gate reads"| github
+  ct -->|"(10) runs on EC2, DNS in Route 53"| aws
+  ct -->|"(11) certificates, ACME"| le
+  ct -->|"(12) Caddy download, HTTPS"| github
+  github -->|"(13) nightly smoke checks, HTTPS"| ct
+  ct -->|"(14) sqlite3 when missing, apt"| apt
+  ct -.->|"(15) link shown only when set"| stripe
+
+  classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+  classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
+  classDef ext fill:#8c8c8c,stroke:#6b6b6b,color:#ffffff
+  class producer,consumer,operator person
+  class ct system
+  class engine,client,aws,le,github,apt,stripe ext
+  style people fill:#ffffff,stroke:#08427b
+  style ctb fill:#eef4fb,stroke:#1168bd,stroke-dasharray:5 5
+  style producerpc fill:#f4f4f4,stroke:#8c8c8c
+  style consumerpc fill:#f4f4f4,stroke:#8c8c8c
+  style online fill:#f4f4f4,stroke:#8c8c8c
+```
+
+## What sits inside the box
+
+Community Tokens is four pieces of software. Three are built from its repository; the fourth, Caddy, is a pinned release that the repository configures (`deploy/remote.sh:41-46`):
+
+- the pages: the landing page, the dashboard and the messenger, embedded in the gateway program (`web/web.go:42`, `web/messenger.go:33`, `cmd/ct-gateway/main.go:117-118`);
+- the gateway, one Go program with a SQLite database, on one AWS server (`cmd/ct-gateway/main.go:24`, `:103-120`);
+- Caddy, which holds the certificates, passes requests for `communitytokens.org` and every box host to the gateway on the same server, and answers `www.communitytokens.org` itself with a permanent redirect to `communitytokens.org` (`deploy/Caddyfile:38-42`, `:45-47`, `:50-57`);
+- ct-agent, which each producer installs on their own computer (`deploy/install.sh:2-10`).
+
+The box therefore spans two kinds of place: the server on AWS and every producer's computer. [4-deployment.md](4-deployment.md) shows where each piece runs.
+
+## How a producer's computer is reached
+
+A laptop at home can answer calls from the internet because ct-agent calls out once and holds that connection open; requests come back down the same connection.
+
+1. ct-agent opens no listening port: its code has no `net.Listen`, `ListenAndServe` or `http.Serve` outside tests (search of `cmd/ct-agent`, `internal/agent`, `internal/engine`, `internal/hw` and `internal/proto`).
+2. `ct-agent run` dials one WebSocket to `wss://communitytokens.org/agent/connect`. The dial carries the box token in an `Authorization: Bearer` header and `User-Agent: ct-agent/<version>` (`internal/agent/agent.go:47`, `:1019-1026`).
+3. Caddy on the server ends TLS and passes the connection to the gateway on `127.0.0.1:8080`, with `flush_interval -1` so streamed bytes pass as they arrive (`deploy/Caddyfile:38-42`). The gateway accepts it at `/agent/connect` once the token's hash matches a box (`internal/gateway/api.go:105`, `internal/gateway/hub.go:302-315`).
+4. The agent sends a `hello` frame with its card (the computer's name, its hardware, the engine's name, version and address, the shared models, and the agent version) and waits for `welcome` (`internal/proto/frame.go:29-50`; `internal/agent/agent.go:867`, `:1044-1055`).
+5. The gateway answers a consumer's `GET /v1/models` itself, from the box's latest card, and sends the agent nothing (`internal/gateway/proxy.go:233-235`, `:267-284`). For each `POST /v1/chat/completions` it sends a `req` frame down the connection (`internal/gateway/proxy.go:257-260`; `internal/gateway/hub.go:577`). The agent accepts only the model list and chat completions and refuses any other request (`internal/agent/agent.go:1134-1150`, `:1181-1191`). It passes a chat to the engine on a loopback address as `POST /v1/chat/completions`, or, for an Ollama model it serves with thinking off and a request that chat carries whole, as Ollama's native `POST /api/chat` (a request with `tools`, `response_format` or another field it would drop goes to `/v1/chat/completions` unchanged), and streams the answer back as `head`, `body` and `end` frames (`internal/agent/agent.go:837`, `:847-863`, `:1309-1311`, `:1321`, `:1333-1362`; `internal/agent/ollama_native.go:406-414`, `:501`).
+6. Two HTTP clients reach the engine. Relayed chats, the read of each shared model's details for ThinkOff (`/api/show`) and the native chat check go through the agent's engine client, which connects only to loopback addresses, uses no proxy and follows no redirect (`internal/agent/agent.go:274-286`, `:346`, `:559-566`, `:813-848`; `internal/agent/ollama_native.go:454`). Detection at enroll and at the start of `run` (`/api/version`, `/api/tags`, `/api/ps` and `/api/show` on Ollama, `/v1/models` on LM Studio, vLLM and llama-server, with `/version` on vLLM and `/props` on llama-server) goes through Go's default HTTP client, which has no loopback-only dialer and follows redirects (`internal/engine/engine.go:84-106`; `internal/agent/agent.go:525-527`, `:808`). The address it starts from is on 127.0.0.1: a fixed default, or one the agent checks first (`internal/engine/engine.go:21-24`; `internal/agent/agent.go:258-269`, `:522`, `:741`).
+
+[3-components-agent.md](3-components-agent.md) covers the agent's parts, and [5-dynamic-chat-call.md](5-dynamic-chat-call.md) follows one call from end to end.
+
+## People and outside systems
+
+| Element | Kind | What it is | Source |
+|---|---|---|---|
+| Producer | Person | Someone who shares a language model engine on a computer they own. They start on the landing page with an invite, run the install command it gives, and leave `ct-agent run` serving. | `web/index.html:114-223`; `deploy/install.sh:2-10`; `internal/gateway/enroll.go:210-279` |
+| Consumer | Person | Someone who uses a shared model. They take an API key from the landing page, then call a box from their own code, from the dashboard's Try it, or in the messenger. | `web/index.html:225-276`; `internal/gateway/api.go:364-404`; `web/dashboard.js:1273-1279`; `web/chat/messenger.js:1006-1012` |
+| Operator | Person | Whoever holds the server's SSH key and the AWS profile; Sev today. Creates the AWS resources, deploys releases and runs the admin commands. | `deploy/aws/create-infra.sh:10`; `deploy/deploy.sh:6-9`; `deploy/admin.sh:1-13`; `internal/gateway/admin.go:14` |
+| Community Tokens | The system | The pages, the gateway with its database, Caddy, and ct-agent. | `cmd/ct-gateway/main.go:103-120`; `deploy/Caddyfile:38-57`; `cmd/ct-agent/main.go:23-34` |
+| Ollama, LM Studio, vLLM or llama.cpp's llama-server | Outside system, on the producer's computer | The language model engine. ct-agent looks for Ollama at `http://127.0.0.1:11434`, then LM Studio at `http://127.0.0.1:1234`, vLLM at `http://127.0.0.1:8000` and llama.cpp's llama-server at `http://127.0.0.1:8080`, and takes the first that answers. It names each engine from the server's own replies, never from the port alone. | `internal/engine/engine.go:21-39` |
+| OpenAI-compatible client | Outside system, on the consumer's computer | Any program that speaks the OpenAI chat completions API. The landing page shows two, filled in with the new key: a `curl` command and the `openai` Python library. | `web/app.js:446-469`; `internal/gateway/proxy.go:194-198` |
+| AWS | Outside system | Region `ca-central-1` (Canada): one EC2 `t4g.small` server (Ubuntu 24.04, arm64, 20 GB disk), an Elastic IP, a security group, and Route 53 records for `communitytokens.org` and `*.communitytokens.org`. | `deploy/aws/create-infra.sh:2-5`, `:13`, `:38-56`, `:61-79` |
+| Let's Encrypt | Outside system | The certificate authority Caddy uses, with no account email. | `deploy/Caddyfile:7-8` |
+| GitHub | Outside system | Holds the private repository `economyofwisdom/communitytokens.org`, runs CI on every push and the nightly checks, and hosts the Caddy release the server installs. | `deploy/deploy.sh:59`; `.github/workflows/ci.yml:23-26`; `.github/workflows/nightly.yml:18-22`; `deploy/remote.sh:296` |
+| Ubuntu package mirror | Outside system | The package source the server's Ubuntu image comes set up with; we haven't found apt settings in the repository. | `deploy/remote.sh:319-323` |
+| Stripe | Outside system, optional | Hosts a payment link for a Donate button. The gateway accepts only a `buy.stripe.com` or `donate.stripe.com` link, and production starts the gateway without one. | `cmd/ct-gateway/main.go:87-88`; `internal/gateway/api.go:823-840`; `deploy/ct-gateway.service:15` |
+
+## Every relationship
+
+| # | From | To | Protocol and port | What crosses it | Source |
+|---|---|---|---|---|---|
+| 1 | Producer | Community Tokens | HTTPS, TCP 443, in a browser | Up: the invite, a box name, an optional display name and location, an optional owner key, then the confirmation code ct-agent prints. Down: the install command with the enrollment code, a browser secret, the facts of the computer that redeemed the code, and the owner key, shown once. | `web/app.js:132-140`, `:182`, `:299`; `internal/gateway/api.go:89`, `:91-92`; `internal/gateway/enroll.go:210-279`, `:386-501` |
+| 2 | Producer | Community Tokens | HTTPS, TCP 443, `curl` in a terminal | `GET /install.sh`, `/dl/SHA256SUMS` and `/dl/ct-agent-<os>-<arch>`. The script checks the SHA-256, installs to `~/.communitytokens/bin`, then runs `ct-agent enroll` with the code and `ct-agent run`. | `deploy/install.sh:86-89`, `:97-107`, `:118-120`; `internal/gateway/api.go:103-104` |
+| 3 | Community Tokens (ct-agent) | Ollama, LM Studio, vLLM or llama.cpp's llama-server | HTTP on a loopback address: `127.0.0.1:11434`, `127.0.0.1:1234`, `127.0.0.1:8000` or `127.0.0.1:8080` | At enroll and at the start of `run` (and again when a new enrollment changes the shared models or the engine address): the engine's version, model list and model details, read through Go's default HTTP client; on Ollama, each shared model's details again and, in `run` only, when one turns thinking off, a native chat check, through the agent's loopback-only engine client. Per call: the chat request with its prompt, as `POST /v1/chat/completions`, or as Ollama's native `POST /api/chat` for a model the agent serves with thinking off, when the request holds only fields that chat carries; the answer streams back. A consumer's model list request stops at the gateway. | `internal/engine/engine.go:21-24`, `:84-106`, `:112-144`; `internal/agent/agent.go:274-286`, `:525-527`, `:559-566`, `:808-848`, `:1309-1321`; `internal/agent/ollama_native.go:454`, `:501`; `internal/gateway/proxy.go:233-235` |
+| 4 | Consumer | Community Tokens | HTTPS, TCP 443, in a browser | `POST /api/keys` with `"accept": true` and a private label; the key comes back once. The dashboard reads `/api/stats`, `/api/boxes`, `/api/activity` and `/api/ledger`. The messenger and the dashboard's Try it send chat calls with the key to `<box>.communitytokens.org/v1/chat/completions`. | `web/app.js:400`; `internal/gateway/api.go:94-99`; `web/dashboard.js:1273-1279`; `web/chat/messenger.js:1006-1012` |
+| 5 | Consumer | OpenAI-compatible client | Outside the system | The key and a box's API address, which the landing page writes into its `curl` and Python examples. | `web/app.js:426-469` |
+| 6 | OpenAI-compatible client | Community Tokens | HTTPS, TCP 443, to `<box>.communitytokens.org` | `GET /v1/models` and `POST /v1/chat/completions` with `Authorization: Bearer ctk_your_key`. The answer comes back as JSON or as a server-sent event stream. Each key gets 20 chat calls in any minute and 200 in any 24 hours. | `internal/gateway/proxy.go:97-98`, `:155-175`, `:177-265`, `:338-352` |
+| 7 | Operator | Community Tokens | SSH, TCP 22, as `ubuntu`, host key pinned in `deploy/aws/known_hosts`; HTTPS GETs | `deploy.sh` uploads a release and starts a deploy job. `admin.sh` runs `ct-gateway admin` with one of `invite`, `pause-keys`, `key-rate`, `max-tokens`, `disable-key`, `disable-box` or `release-name`; an invite prints once on the operator's terminal. After a deploy, `deploy.sh` reads `/api/boxes`, `/install.sh` and `/dl/SHA256SUMS` over HTTPS. | `deploy/aws/create-infra.sh:88`; `deploy/deploy.sh:107-118`, `:303-312`, `:342-347`; `deploy/admin.sh:31-40`; `internal/gateway/admin.go:14-22` |
+| 8 | Operator | AWS | HTTPS through the `aws` CLI, profile `communitytokens` | `create-infra.sh` imports the SSH public key and creates the security group, the server, the Elastic IP and the two DNS records. A GET of `checkip.amazonaws.com` reads the operator's address for the SSH rule. | `deploy/aws/create-infra.sh:10-21`, `:24-79`; `deploy/deploy.sh:148` |
+| 9 | Operator | GitHub | git to the `origin` remote; HTTPS through `gh api` | Pushes; `git fetch` and `git ls-remote` to prove the commit is pushed; two kinds of read-only GET, every page of the commit's `ci-status` check runs and of its workflow runs, which make up the release gate. | `CLAUDE.md:48`; `deploy/deploy.sh:180-181`, `:207-208`, `:215`, `:236` |
+| 10 | Community Tokens | AWS | Hosting; DNS | The server runs on the EC2 instance, behind a security group with TCP 80 and 443 open to all and TCP 22 open to the operator's address. Route 53 answers `communitytokens.org` and `*.communitytokens.org` with the Elastic IP (TTL 300), so every box name reaches the same server. | `deploy/aws/create-infra.sh:38-56`, `:73-75` |
+| 11 | Community Tokens (Caddy) | Let's Encrypt | ACME over HTTPS | Certificate requests for `communitytokens.org` and `www.communitytokens.org`, and for each box host on its first visit once the gateway's ask endpoint answers 200 for that name. | `deploy/Caddyfile:7-14`, `:38-57`; `internal/gateway/api.go:226-247` |
+| 12 | Community Tokens (deploy job on the server) | GitHub | HTTPS | Caddy 2.11.9 for linux/arm64, checked against a pinned SHA-256 and SHA-512, fetched only when the installed Caddy is another version. | `deploy/remote.sh:41-46`, `:290-307` |
+| 13 | GitHub (Actions) | Community Tokens | HTTPS, TCP 443 | Every night at 10:17 UTC: `GET /`, `GET /api/boxes`, `GET /dashboard`, and a TLS handshake that checks the certificate has more than 14 days left. | `.github/workflows/nightly.yml:18-22`, `:172-201`; `check.sh:89`, `:780-818` |
+| 14 | Community Tokens (deploy job on the server) | Ubuntu package mirror | apt | Only when `sqlite3` is missing: `apt-get update`, which downloads the package indexes, then `apt-get install sqlite3`, for database backups. | `deploy/remote.sh:319-323` |
+| 15 | Community Tokens (pages) | Stripe | A link in the page | Shown only when the gateway starts with `--donate-url`. The visitor's browser follows the link, and the gateway sends Stripe nothing. Production passes no link: `GET https://communitytokens.org/api/site` answered `{"donate_url":""}` on 11 December 2026, so the pages show no Donate button; the answer cap adds a `max_tokens` field to that answer. | `cmd/ct-gateway/main.go:87-88`; `internal/gateway/api.go:811-857`; `web/common.js:275-289`; `deploy/ct-gateway.service:15` |
+
+## Boundaries worth knowing
+
+- The gateway program exchanges packets with loopback addresses only: its systemd unit sets `IPAddressDeny=any` and `IPAddressAllow=localhost`, and binds ports 8080 and 8081 (`deploy/ct-gateway.service:57-63`). Caddy is the piece that faces the internet and talks to Let's Encrypt.
+- Prompts and answers pass through the gateway without being stored: a ledger row holds counts and timings (`internal/gateway/proxy.go:286-287`). Caddy keeps no access log, and its logger deletes keys, enrollment secrets and the enrollment code from any request it writes (`deploy/Caddyfile:21-35`).
+- We haven't found AWS or SSH access in the GitHub workflow files. Deploys and admin commands run from the operator's computer (`.github/workflows/ci.yml`, `.github/workflows/nightly.yml`, `deploy/deploy.sh`, `deploy/admin.sh`).
+- The invite reaches the producer outside the system: `admin.sh invite` prints it once on the operator's terminal, and the producer types it into the landing page's masked invite field (`internal/gateway/admin.go:39-50`; `web/app.js:62-70`, `:132-140`).
+
+[6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers secrets and limits in full, and [7-delivery-and-gates.md](7-delivery-and-gates.md) covers CI and deploys.
+
+## Links that leave the site
+
+The pages also carry plain links: the Creative Commons licence (`web/index.html:12`, `:305`), and the Compute Community Centre for the People proposal on the Foundation's site, `https://economyofwisdom.org/compute-community-centre/` (`web/index.html:290`). A visitor's browser opens them when clicked; the system sends those sites nothing.
+
+## Source of truth
+
+- `cmd/ct-gateway/main.go`
+- `cmd/ct-agent/main.go`
+- `internal/agent/agent.go`
+- `internal/agent/ollama_native.go`
+- `internal/engine/engine.go`
+- `internal/gateway/api.go`
+- `internal/gateway/admin.go`
+- `internal/gateway/enroll.go`
+- `internal/gateway/hub.go`
+- `internal/gateway/proxy.go`
+- `web/web.go`
+- `web/messenger.go`
+- `web/index.html`
+- `web/app.js`
+- `web/common.js`
+- `web/dashboard.js`
+- `web/chat/messenger.js`
+- `deploy/Caddyfile`
+- `deploy/ct-gateway.service`
+- `deploy/install.sh`
+- `deploy/deploy.sh`
+- `deploy/admin.sh`
+- `deploy/remote.sh`
+- `deploy/aws/create-infra.sh`
+- `deploy/aws/known_hosts`
+- `.github/workflows/ci.yml`
+- `.github/workflows/nightly.yml`
+- `check.sh`
+- `CLAUDE.md`

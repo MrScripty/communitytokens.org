@@ -1,0 +1,2526 @@
+/* Community Tokens: grey bevelled windows on a cobalt desktop, drawn with borders only.
+   Colours are named once in :root. Every rule that sets a text colour names its ground, by its
+   own background or by an "on:" note, and TestContrast checks each pair at 4.5:1. A rule that
+   sets a background with no text inside says "no text". */
+
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("/fonts/PixelifySans.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "VT323";
+  src: url("/fonts/VT323-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --cobalt: #0033cc;
+  --navy: #000080;
+  --grey: #c0c0c0;
+  --green: #39ff14;
+  --white: #ffffff;
+  --black: #000000;
+  --muted: #303030;
+  --shade: #808080;
+  --dark: #404040;
+  --light: #dfdfdf;
+  --error: #8b0000;
+  --online: #004a00;
+  --green-light: #b8ffa8;
+  --green-dark: #178a00;
+  --night: #000020;
+  --dim: #a8a8a8;
+  /* Badge themes, from the frames of Ryan's mock-up badges. tools/cmd/badges fills a badge's
+     face with purple, teal, cobalt or black and sets its label in white on it. Gold draws EoW
+     Founder's frame around a black face, as the mock-up does. */
+  --purple: #5a1fa8;
+  --teal: #006e6e;
+  --gold: #f0c000;
+  --silver: #c8d0d8;
+  --bronze: #cd7f32;
+  --pixel: "Pixelify Sans", Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
+  --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
+  --term: "VT323", ui-monospace, Menlo, Consolas, monospace;
+  --gap: clamp(0.75rem, 1.3vw, 1.25rem);
+  --taskbar: 3rem;
+  --hit: 24.5px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* 16 px on a phone, 20 px on a 1920-wide projector */
+  font-size: clamp(16px, 0.42vw + 12px, 20px);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+  .pulse,
+  .cursor {
+    animation: blink 1.2s steps(2, jump-none) infinite;
+  }
+  .node.serving .screen,
+  .node[data-status="online"].flash .screen {
+    animation: blink 0.5s steps(2, jump-none) infinite;
+  }
+  .link.serving {
+    animation: flow 0.6s linear infinite;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0.2;
+    }
+  }
+  @keyframes flow {
+    to {
+      stroke-dashoffset: -16;
+    }
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--cobalt) url("/img/stars.svg") repeat;
+  color: var(--white);
+  font-family: var(--body);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  /* Pixelify Sans draws "fi" as one glyph that reads as an A */
+  font-variant-ligatures: none;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--pixel);
+  font-weight: 500;
+  line-height: 1.15;
+  margin: 0;
+  letter-spacing: 0;
+}
+
+h3 {
+  font-size: 1.35rem;
+}
+
+h4 {
+  font-size: 1.15rem;
+  margin: 0.6rem 0 0.3rem;
+}
+
+p {
+  margin: 0;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+picture {
+  display: block;
+  min-width: 0;
+}
+
+a {
+  color: var(--green);
+  text-underline-offset: 0.18em;
+  /* on: --cobalt --night */
+}
+
+.window a {
+  color: var(--navy);
+  /* on: --grey --white --light */
+}
+
+.window a:hover {
+  color: var(--cobalt);
+  /* on: --grey --white --light */
+}
+
+:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+
+.window :focus-visible {
+  outline: 3px dotted var(--black);
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  background: var(--green);
+  color: var(--black);
+  padding: 0.6rem 1rem;
+  z-index: 10;
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+.page {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: clamp(0.6rem, 2vw, 1.5rem) clamp(0.6rem, 3vw, 2.5rem) 2rem;
+  display: grid;
+  gap: clamp(1rem, 2.5vw, 2rem);
+}
+
+/* Window frames */
+
+.window {
+  background: var(--grey);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--white) var(--dark) var(--dark) var(--white);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  scroll-margin-top: 0.75rem;
+}
+
+.titlebar {
+  background: var(--navy);
+  color: var(--white);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.15rem 0.25rem 0.15rem 0.6rem;
+  min-height: 2.1rem;
+  flex: none;
+}
+
+.titlebar h2,
+.titlebar .title {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: 1.25rem;
+  line-height: 1.2;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Title-bar buttons, wired by window-buttons.js. Each <button> keeps the Win98 size the drawn
+   buttons had, so the bar lays out as before, and its bevelled face is the span inside it. Its
+   ::after, drawn nothing, makes the hit area at least --hit each way: WCAG 2.2's 24 px target
+   size and half a pixel more, so the browser's rounding never takes a target under it. */
+.title-buttons {
+  margin-left: auto;
+  display: flex;
+  gap: 3px;
+  flex: none;
+}
+
+.title-buttons button {
+  --face-w: 1.45rem;
+  --face-h: 1.3rem;
+  position: relative;
+  display: block;
+  width: var(--face-w);
+  height: var(--face-h);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+}
+
+.title-buttons button::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--face-h) - max(var(--face-h), var(--hit))) / 2) calc((var(--face-w) - max(var(--face-w), var(--hit))) / 2);
+}
+
+.title-buttons button > span {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--grey);
+  border: 2px solid;
+  border-color: var(--white) var(--black) var(--black) var(--white);
+  /* no text */
+}
+
+.title-buttons button:active > span {
+  border-color: var(--black) var(--white) var(--white) var(--black);
+}
+
+/* The focus ring sits on the grey face, inside its bevel, where the navy bar cannot hide it. */
+.title-buttons button:focus-visible {
+  outline: none;
+}
+
+.title-buttons button:focus-visible > span {
+  outline: 2px dotted var(--black);
+  outline-offset: -5px;
+}
+
+.title-buttons .tb-min > span::after {
+  content: "";
+  position: absolute;
+  left: 22%;
+  width: 45%;
+  bottom: 18%;
+  height: 3px;
+  background: var(--black);
+  /* no text */
+}
+
+.title-buttons .tb-max > span::after {
+  content: "";
+  position: absolute;
+  inset: 14% 18%;
+  border: 2px solid var(--black);
+  border-top-width: 4px;
+}
+
+/* Restore, on a maximized window: two frames, the front one lower left. */
+.window.is-max .tb-max > span::before,
+.window.is-max .tb-max > span::after {
+  content: "";
+  position: absolute;
+  width: 52%;
+  height: 46%;
+  border: 2px solid var(--black);
+  border-top-width: 3px;
+}
+
+.window.is-max .tb-max > span::before {
+  inset: 10% 12% auto auto;
+}
+
+.window.is-max .tb-max > span::after {
+  inset: auto auto 10% 12%;
+  background: var(--grey);
+  /* no text */
+}
+
+.title-buttons .tb-close > span::before,
+.title-buttons .tb-close > span::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 12%;
+  bottom: 12%;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--black);
+  transform: rotate(45deg);
+  /* no text */
+}
+
+.title-buttons .tb-close > span::after {
+  transform: rotate(-45deg);
+}
+
+.window-body {
+  padding: clamp(0.7rem, 1.4vw, 1.1rem);
+  display: grid;
+  gap: 0.9rem;
+  align-content: start;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* Window states, set by window-buttons.js. Minimized: the title bar alone, where the window
+   stood. Maximized: over the whole screen above the page, its body scrolling and the page behind
+   it still. Closed windows carry hidden. */
+.window.is-min {
+  align-self: start;
+}
+
+.window.is-max {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  margin: 0;
+}
+
+.window.is-max > .window-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+html.has-max {
+  overflow: hidden;
+}
+
+/* The taskbar: a button for each window minimized or closed, in page order, along the foot of
+   the screen while it holds any. The page gains room at its foot so the bar never covers its
+   last line, and a maximized window ends above it. On a phone the bar scrolls sideways. */
+.taskbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  height: var(--taskbar);
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  padding: 5px 6px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  background: var(--grey);
+  color: var(--black);
+  border-top: 3px solid var(--white);
+}
+
+.taskbar button {
+  flex: none;
+  max-width: 16rem;
+  min-height: 0;
+  padding: 0 0.8rem;
+  font-size: 1rem;
+  justify-content: start;
+}
+
+.taskbar button:focus-visible {
+  outline: 2px dotted var(--black);
+  outline-offset: -6px;
+}
+
+.taskbar button span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+html.has-taskbar {
+  scroll-padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar body {
+  padding-bottom: var(--taskbar);
+}
+
+html.has-taskbar .window.is-max {
+  bottom: var(--taskbar);
+}
+
+.panel {
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: clamp(0.7rem, 1.5vw, 1.2rem);
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+  scroll-margin-top: 0.75rem;
+}
+
+.panel.live {
+  border: 3px solid var(--online);
+}
+
+.lede {
+  max-width: 52ch;
+}
+
+.hint {
+  color: var(--muted);
+  /* on: --grey */
+}
+
+.hint:empty,
+.message:empty,
+.try-meta:empty {
+  display: none;
+}
+
+.label {
+  font-weight: 700;
+}
+
+/* Header */
+
+.site-head .window-body {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem 1.2rem;
+}
+
+@media (min-width: 600px) {
+  .site-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+  }
+}
+
+.site-head .logo {
+  width: clamp(4.5rem, 8vw, 7rem);
+}
+
+.wordmark {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: clamp(1.55rem, 4.4vw, 3.6rem);
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.tagline {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: clamp(1.15rem, 1.9vw, 1.6rem);
+  line-height: 1.25;
+  margin-top: 0.35rem;
+}
+
+.people {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: clamp(1.05rem, 1.5vw, 1.3rem);
+  color: var(--navy);
+  /* on: --grey */
+}
+
+.operator {
+  margin-top: 0.2rem;
+}
+
+.menubar-wrap {
+  grid-column: 1 / -1;
+}
+
+.menubar {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0.3rem 0 0;
+  border-top: 2px solid;
+  border-color: var(--shade);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.4rem;
+}
+
+.menubar a {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: 1.1rem;
+  text-decoration: none;
+  display: inline-block;
+  padding: 0.25rem 0;
+}
+
+.menubar a:hover {
+  text-decoration: underline;
+}
+
+/* Hero */
+
+.hero {
+  display: grid;
+  gap: clamp(1rem, 2.5vw, 2rem);
+  align-items: start;
+}
+
+@media (min-width: 1000px) {
+  .hero {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    grid-template-areas:
+      "head head"
+      "art side";
+  }
+  .hero h1 {
+    grid-area: head;
+  }
+  .hero-art {
+    grid-area: art;
+  }
+  .hero-side {
+    grid-area: side;
+  }
+  .hero-side .buttons {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Each of the headline's three lines stays on one line on a 1920 projector. */
+.hero h1 {
+  font-size: clamp(1.9rem, 2.5vw, 2.45rem);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--white);
+  /* on: --cobalt */
+}
+
+.hero h1 .line {
+  display: block;
+}
+
+.hero h1 .line + .line {
+  margin-top: 0.3em;
+}
+
+.hero h1 .year {
+  font-family: var(--term);
+  font-weight: 400;
+  font-size: 1.3em;
+  line-height: 1;
+  color: var(--green);
+  /* on: --cobalt */
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
+.hero-side .button {
+  font-size: 1.25rem;
+  min-height: 3.2rem;
+}
+
+.mascots {
+  display: flex;
+  align-items: end;
+  gap: clamp(0.5rem, 2vw, 1.5rem);
+  margin-top: clamp(1.2rem, 2.5vw, 2rem);
+}
+
+.mascots img {
+  width: clamp(4.5rem, 7vw, 7rem);
+}
+
+.hero-art .window-body {
+  padding: 0;
+}
+
+/* Buttons */
+
+button,
+.button {
+  font: inherit;
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: 1.1rem;
+  line-height: 1.2;
+  background: var(--grey);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--white) var(--dark) var(--dark) var(--white);
+  border-radius: 0;
+  padding: 0.45rem 1.05rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  text-align: center;
+}
+
+.window a.button {
+  color: var(--black);
+  /* on: --grey */
+}
+
+button.go,
+.button.go,
+.window a.button.go {
+  background: var(--green);
+  color: var(--black);
+  border-color: var(--green-light) var(--green-dark) var(--green-dark) var(--green-light);
+}
+
+button:active,
+.button:active {
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+}
+
+button.go:active,
+.button.go:active {
+  border-color: var(--green-dark) var(--green-light) var(--green-light) var(--green-dark);
+}
+
+button:disabled {
+  cursor: progress;
+  color: var(--muted);
+  /* on: --grey --green */
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+/* Fields */
+
+.fields {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 900px) {
+  .fields.four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.field {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+  align-content: start;
+}
+
+.field.narrow {
+  max-width: 34rem;
+}
+
+label {
+  font-weight: 700;
+}
+
+input[type="text"],
+input[type="password"],
+textarea,
+select {
+  font: inherit;
+  color: var(--black);
+  background: var(--white);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  border-radius: 0;
+  padding: 0.4rem 0.6rem;
+  width: 100%;
+  min-height: 2.75rem;
+}
+
+textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+#confirm-code {
+  font-family: var(--term);
+  font-size: 1.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  max-width: 14rem;
+  padding: 0.1rem 0.6rem;
+}
+
+.addr {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.message {
+  font-weight: 700;
+}
+
+.message.error,
+.try-meta.error,
+.warn {
+  color: var(--error);
+  font-weight: 700;
+  /* on: --grey */
+}
+
+.message.strong {
+  font-size: 1.15rem;
+}
+
+.note {
+  border-left: 5px solid var(--navy);
+  padding-left: 0.8rem;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.check input {
+  width: 1.5rem;
+  height: 1.5rem;
+  accent-color: var(--navy);
+  margin: 0;
+  flex: none;
+}
+
+.notice {
+  max-width: 56ch;
+  padding: 0.8rem 1rem;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.inline-form .field {
+  flex: 1 1 18rem;
+}
+
+/* A masked field with its Show button beside it. */
+.secret-field {
+  display: flex;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.secret-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.secret-field button {
+  flex: none;
+}
+
+.taken {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.waiting h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.pulse {
+  width: 0.8rem;
+  height: 0.8rem;
+  background: var(--navy);
+  flex: none;
+  /* no text */
+}
+
+.confirm {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.3rem;
+}
+
+.flow {
+  display: grid;
+  gap: var(--gap);
+}
+
+.link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+/* Code, keys and copy buttons */
+
+.copyable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: start;
+  margin: 0;
+}
+
+.cmd-code {
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 700px) {
+  .cmd-code {
+    white-space: nowrap;
+  }
+}
+
+.once {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.code {
+  display: block;
+  margin: 0;
+  font-family: var(--term);
+  /* VT323 reads small for its size: 26 px at 1920 wide, for the back of the room */
+  font-size: 1.3rem;
+  line-height: 1.25;
+  background: var(--black);
+  color: var(--green);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  padding: 0.55rem 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+pre.code code {
+  font: inherit;
+}
+
+.copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: start;
+}
+
+@media (max-width: 600px) {
+  .copyable {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Facts lists (machine summary and cards) */
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.8rem 1.4rem;
+  margin: 0;
+}
+
+.facts > div {
+  min-width: 0;
+}
+
+.facts .wide {
+  grid-column: 1 / -1;
+}
+
+.facts dt {
+  color: var(--muted);
+  font-weight: 700;
+  /* on: --grey */
+}
+
+.facts dd {
+  margin: 0.1rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.src {
+  font-weight: 400;
+  border: 1px solid var(--dark);
+  padding: 0 0.3em;
+  margin-left: 0.3em;
+  white-space: nowrap;
+}
+
+.models {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+
+/* How it works */
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--gap);
+}
+
+@media (min-width: 620px) {
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1100px) {
+  .steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.steps li {
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.9rem;
+}
+
+.steps img {
+  width: 6.25rem;
+}
+
+/* The Compute Community Centre for the People */
+
+.centre .window-body {
+  align-items: center;
+}
+
+@media (min-width: 900px) {
+  .centre .window-body {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 1.6rem;
+  }
+}
+
+.centre-text {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+/* Footer */
+
+.site-foot .window-body {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4rem 1rem;
+}
+
+.site-foot .eow {
+  width: 4.5rem;
+}
+
+.foot-text {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+/* Dashboard */
+
+.dash {
+  padding: 12px clamp(0.5rem, 1vw, 16px) 2rem;
+  display: grid;
+  gap: 12px;
+}
+
+/* The page's one main landmark: the live windows, the cards and the ledger. */
+.dash-main {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dash-head .window-body {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.3rem 1rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+.dash-head .logo {
+  width: 3.2rem;
+}
+
+.dash-head h1 {
+  font-size: clamp(1.4rem, 1.9vw, 1.9rem);
+  font-weight: 500;
+}
+
+.dash-head .button {
+  min-height: 2.5rem;
+  padding: 0.3rem 0.85rem;
+}
+
+.dash-head nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: start;
+}
+
+.title-status {
+  margin-left: auto;
+  text-align: right;
+  min-width: 0;
+  font-weight: 700;
+  color: var(--green);
+  /* on: --navy */
+}
+
+.title-status.error {
+  background: var(--white);
+  color: var(--error);
+  padding: 0 0.4rem;
+}
+
+.title-status + .title-buttons {
+  margin-left: 0;
+}
+
+@media (max-width: 699px) {
+  .dash-head .titlebar {
+    flex-wrap: wrap;
+  }
+  .dash-head .title-status {
+    order: 3;
+    flex-basis: 100%;
+    margin-left: 0;
+    text-align: left;
+  }
+  .dash-head .title-status + .title-buttons {
+    margin-left: auto;
+  }
+}
+
+.dash-head nav {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 1200px) {
+  .dash-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .dash-head nav {
+    grid-column: auto;
+  }
+  .dash-head nav ul {
+    justify-content: end;
+  }
+}
+
+.dash-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1200px) {
+  .dash-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-areas:
+      "stats stats stats stats"
+      "net net console activity"
+      "thr load top mascots";
+    grid-template-rows: auto auto auto;
+  }
+  #stats-window {
+    grid-area: stats;
+  }
+  #network-window {
+    grid-area: net;
+  }
+  #console-window {
+    grid-area: console;
+  }
+  #activity-window {
+    grid-area: activity;
+  }
+  #throughput-window {
+    grid-area: thr;
+  }
+  #load-window {
+    grid-area: load;
+  }
+  #top-window {
+    grid-area: top;
+  }
+  #mascots-window {
+    grid-area: mascots;
+  }
+  /* The console fills its row; its lines scroll inside it and never set the row's height. */
+  #console-window .window-body {
+    grid-template-rows: minmax(0, 1fr);
+    align-content: stretch;
+  }
+  .console {
+    contain: size;
+    max-height: none;
+  }
+}
+
+.stat-tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+@media (min-width: 700px) {
+  .stat-tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1200px) {
+  .stat-tiles {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+
+.stat-tiles li {
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.25rem 0.6rem 0.35rem;
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: start;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+/* Figures are set in VT323: Pixelify Sans draws 5, 8, 2 and 0 like S, B, Z and O. */
+.stat-value {
+  font-family: var(--term);
+  font-weight: 400;
+  font-size: clamp(2.2rem, 2.7vw, 2.7rem);
+  line-height: 1;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+  /* on: --grey */
+}
+
+.stat-of {
+  font-family: var(--body);
+  font-weight: 400;
+  font-size: 1rem;
+  color: var(--muted);
+  /* on: --grey */
+}
+
+.stat-label {
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.screen-body {
+  background: var(--night) url("/img/stars.svg") repeat;
+  color: var(--white);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  min-height: 0;
+  position: relative;
+}
+
+#network-window .window-body {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* The drawing fills its box and never sizes it: an SVG sized by its own viewBox would feed the
+   size it was drawn at back into the layout, so one odd measurement could stick. */
+.net {
+  min-height: 22rem;
+  position: relative;
+}
+
+.net svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.net-empty {
+  font-weight: 700;
+}
+
+.net-label {
+  font-family: var(--body);
+  font-size: 1rem;
+  font-weight: 700;
+  white-space: pre;
+  fill: var(--white);
+  /* on: --night */
+  /* A night-coloured edge round each letter keeps a link that runs under a label from cutting it. */
+  stroke: var(--night);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.net-label.place {
+  font-weight: 400;
+  fill: var(--light);
+  /* on: --night */
+}
+
+.node[data-status="offline"] .net-label {
+  fill: var(--dim);
+  /* on: --night */
+}
+
+.link {
+  stroke: var(--green);
+  stroke-width: 3;
+  fill: none;
+}
+
+.link[data-status="offline"] {
+  stroke: var(--shade);
+  stroke-dasharray: 6 6;
+}
+
+.link.serving {
+  stroke-width: 6;
+  stroke-dasharray: 10 6;
+}
+
+.node .px-o {
+  fill: var(--black);
+}
+
+.node .px-g {
+  fill: var(--grey);
+}
+
+.node .screen {
+  fill: var(--green);
+}
+
+.node[data-status="offline"] .screen {
+  fill: var(--dark);
+}
+
+.node[data-status="offline"] .px-g {
+  fill: var(--shade);
+}
+
+.node.serving .screen,
+.node[data-status="online"].flash .screen {
+  fill: var(--white);
+}
+
+.legend {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.legend p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+}
+
+/* On a wide screen the places under the drawing keep to one line, so the drawing keeps its
+   height; layoutNetwork in dashboard.js lists what fits and counts the rest. */
+@media (min-width: 1200px) {
+  #net-places {
+    white-space: nowrap;
+    overflow: hidden;
+  }
+}
+
+.key-dot {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-right: 0.35rem;
+  vertical-align: -0.1rem;
+  border: 2px solid var(--black);
+  background: var(--green);
+  /* no text */
+}
+
+.key-dot.off {
+  background: var(--shade);
+  /* no text */
+}
+
+.console {
+  background: var(--black);
+  color: var(--green);
+  font-family: var(--term);
+  font-size: 1.4rem;
+  line-height: 1.15;
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  padding: 0.5rem 0.7rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  min-height: 14rem;
+  max-height: 32rem;
+}
+
+.console .line {
+  margin: 0;
+}
+
+.console .t {
+  color: var(--light);
+  /* on: --black */
+}
+
+.console .bad {
+  color: var(--white);
+  /* on: --black */
+}
+
+.console .wait {
+  color: var(--light);
+  /* on: --black */
+}
+
+.cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1em;
+  vertical-align: -0.15em;
+  background: var(--green);
+  /* no text */
+}
+
+.activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+  overflow-wrap: anywhere;
+}
+
+.activity li {
+  border-bottom: 1px solid var(--shade);
+  padding-bottom: 0.4rem;
+}
+
+.activity li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.activity time {
+  color: var(--muted);
+  /* on: --grey */
+}
+
+.activity .bad {
+  color: var(--error);
+  /* on: --grey */
+}
+
+#activity-window .window-body,
+#load-window .window-body,
+#top-window .window-body {
+  overflow-y: auto;
+}
+
+.thr svg {
+  display: block;
+  width: 100%;
+  height: 8rem;
+}
+
+.thr {
+  padding: 0.4rem 0.6rem 0.2rem;
+}
+
+/* Maximized, the throughput chart grows with its window. */
+#throughput-window.is-max .window-body {
+  grid-template-rows: auto minmax(8rem, 1fr) auto;
+}
+
+#throughput-window.is-max .thr {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+#throughput-window.is-max .thr svg {
+  height: 100%;
+}
+
+.bar {
+  fill: var(--green);
+}
+
+.bar.now {
+  fill: var(--white);
+}
+
+.baseline {
+  stroke: var(--shade);
+  stroke-width: 2;
+}
+
+.thr-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--light);
+  /* on: --night */
+}
+
+.loads,
+.tops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.loads li,
+.tops li {
+  display: grid;
+  gap: 0.15rem;
+  overflow-wrap: anywhere;
+}
+
+.load-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.6rem;
+}
+
+.slots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.slot {
+  width: 1.4rem;
+  height: 1.1rem;
+  border: 2px solid var(--black);
+  background: var(--white);
+  /* no text */
+}
+
+.slot.used {
+  background: var(--green);
+  /* no text */
+}
+
+.tops li {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.6rem;
+}
+
+.rank {
+  font-family: var(--term);
+  font-weight: 400;
+  font-size: 2rem;
+  line-height: 1;
+  color: var(--navy);
+  /* on: --grey */
+}
+
+.empty {
+  color: var(--muted);
+  /* on: --grey */
+}
+
+.mascot-scene {
+  display: grid;
+  gap: 0.85rem;
+  justify-items: start;
+  align-content: start;
+}
+
+.bubble {
+  position: relative;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid var(--black);
+  padding: 0.3rem 0.6rem;
+  line-height: 1.3;
+  max-width: 24rem;
+}
+
+.bubble::after {
+  content: "";
+  position: absolute;
+  left: 2.2rem;
+  bottom: -0.95rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  background: var(--white);
+  border-right: 3px solid var(--black);
+  border-bottom: 3px solid var(--black);
+  transform: rotate(45deg) translate(-25%, -25%);
+  /* no text */
+}
+
+.mascot-row {
+  display: flex;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.mascot-row img {
+  width: 3.5rem;
+}
+
+.mascot-line {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: 1rem;
+  line-height: 1.2;
+  color: var(--navy);
+  /* on: --grey */
+}
+
+.keyline {
+  font-weight: 700;
+}
+
+/* Cards */
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  gap: var(--gap);
+}
+
+.card {
+  display: grid;
+  gap: 0.9rem;
+  align-content: start;
+  min-width: 0;
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: clamp(0.8rem, 1.6vw, 1.2rem);
+  scroll-margin-top: 0.75rem;
+}
+
+.card[data-status="online"] {
+  border: 3px solid var(--online);
+}
+
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.card-titles {
+  min-width: 0;
+}
+
+/* A producer's name: the body font, which has every script and unambiguous digits. */
+.card-title {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: clamp(1.4rem, 1.7vw, 1.7rem);
+  overflow-wrap: anywhere;
+}
+
+/* The title's declared tag, at the size of the tags on the card's facts. */
+.card-title .src {
+  font-size: 1rem;
+  vertical-align: middle;
+}
+
+.ledger-head {
+  font-family: var(--body);
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+
+.card-box {
+  overflow-wrap: anywhere;
+}
+
+.card-seen:empty,
+.card-desc:empty {
+  display: none;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: 1.3rem;
+  line-height: 1;
+  padding: 0.4rem 0.7rem;
+  background: var(--light);
+  color: var(--black);
+  border: 2px solid var(--dark);
+  white-space: nowrap;
+}
+
+.status .dot {
+  width: 0.9em;
+  height: 0.9em;
+  border: 0.16em solid var(--black);
+  background: var(--light);
+  flex: none;
+  /* no text */
+}
+
+.card[data-status="online"] .status {
+  background: var(--green);
+  color: var(--black);
+  border-color: var(--online);
+}
+
+.card[data-status="online"] .status .dot {
+  background: var(--black);
+  /* no text */
+}
+
+.card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+/* Badges on a card: 88x31 images, the 2x on dense screens, in a row that wraps */
+
+.badge-row {
+  list-style: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.badge-row a {
+  display: block;
+}
+
+.badge-row img {
+  width: 88px;
+  height: 31px;
+  max-width: none;
+}
+
+/* The badges page: each badge with its code, then the icon library */
+
+.badge-list {
+  display: grid;
+  gap: var(--gap);
+}
+
+.badge-entry {
+  display: grid;
+  gap: 0.7rem 1.4rem;
+  align-items: start;
+  min-width: 0;
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: clamp(0.8rem, 1.6vw, 1.2rem);
+  scroll-margin-top: 0.75rem;
+}
+
+@media (min-width: 1000px) {
+  .badge-entry {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr);
+  }
+}
+
+/* The badge the address names, as a card's badge opens it */
+.badge-entry.chosen {
+  border: 3px solid var(--navy);
+}
+
+.badge-big {
+  width: 176px;
+  height: 62px;
+  max-width: none;
+}
+
+.badge-text,
+.embed {
+  display: grid;
+  gap: 0.4rem;
+  align-content: start;
+  min-width: 0;
+}
+
+/* Groups sit side by side while they fit, each tile a fixed width */
+.icon-groups {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 1.2rem 1.6rem;
+}
+
+.icon-group {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.icon-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+}
+
+.icon-list li {
+  display: grid;
+  gap: 0.4rem;
+  align-content: start;
+  justify-items: start;
+  width: 13rem;
+  max-width: 100%;
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.8rem;
+}
+
+.icon-list img {
+  width: 96px;
+  height: 96px;
+  max-width: none;
+}
+
+.icon-id {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  line-height: 1.1;
+}
+
+/* Try it */
+
+.try {
+  border-top: 2px solid var(--shade);
+  padding-top: 0.5rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.try-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem 0.8rem;
+}
+
+.try-fields .grow {
+  flex: 1 1 16rem;
+}
+
+.try-fields .field:not(.grow) {
+  flex: 0 1 14rem;
+}
+
+.answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  padding: 0.6rem 0.8rem;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.try-meta {
+  font-weight: 700;
+}
+
+/* Ledger */
+
+.table-wrap {
+  overflow-x: auto;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.45rem 0.7rem;
+  border-bottom: 1px solid var(--grey);
+  vertical-align: top;
+}
+
+thead th {
+  background: var(--grey);
+  color: var(--black);
+  font-weight: 700;
+}
+
+tbody tr:last-child td,
+tbody tr:last-child th {
+  border-bottom: 0;
+}
+
+tfoot th,
+tfoot td {
+  border-top: 3px solid var(--dark);
+  border-bottom: 0;
+  font-weight: 700;
+}
+
+.num {
+  text-align: right;
+}
+
+#rows th,
+#rows td {
+  white-space: nowrap;
+}
+
+td.failed {
+  color: var(--error);
+  font-weight: 700;
+  /* on: --white */
+}
+
+td.none {
+  color: var(--muted);
+  /* on: --white */
+}
+
+@media (max-width: 760px) {
+  table.stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  table.stack,
+  table.stack tbody,
+  table.stack tfoot,
+  table.stack tr,
+  table.stack th,
+  table.stack td {
+    display: block;
+  }
+  table.stack tr {
+    padding: 0.6rem 0.8rem;
+    border-bottom: 2px solid var(--grey);
+  }
+  table.stack tbody tr:last-child {
+    border-bottom: 0;
+  }
+  table.stack tfoot tr {
+    border-top: 3px solid var(--dark);
+    border-bottom: 0;
+  }
+  table.stack th,
+  table.stack td,
+  #rows th,
+  #rows td {
+    border: 0;
+    white-space: normal;
+    padding: 0.15rem 0;
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    text-align: right;
+  }
+  table.stack [data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 700;
+    text-align: left;
+    /* on: --white */
+  }
+  table.stack td.lead,
+  table.stack th.lead {
+    font-weight: 700;
+  }
+}
+
+/* On a 1920x1080 projector the live windows fill the first screen; the cards and the ledger
+   follow. The bottom row takes the height its content needs (the throughput chart, the mascots),
+   and the network row gives way, down to a floor that keeps its drawing at least 160 px high.
+   Where even that does not fit, the screen grows and the page scrolls: nothing is cut off. While
+   the taskbar shows, the screen ends above it. Below about 1040 px of height, or on a narrower
+   screen, every window takes the height its content needs. Last in the file, so these win over
+   the rules above.
+   The first screen is the header (row 1) and the live windows (row 2). <main> holds the live
+   windows, the cards and the ledger, so it spans rows 2 to 4 as a subgrid, and an empty box
+   (.dash::before) spanning rows 1 and 2 at the screen's height makes row 2 take what the header
+   leaves. */
+@media (min-width: 1700px) and (min-height: 1040px) {
+  .dash-grid {
+    grid-template-rows: auto minmax(18rem, 1fr) auto;
+  }
+  .dash {
+    grid-template-rows: auto minmax(auto, 1fr) auto auto auto;
+  }
+  .dash::before {
+    content: "";
+    grid-row: 1 / 3;
+    grid-column: 1;
+    min-height: calc(100vh - 24px);
+  }
+  .dash-head {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .dash-main {
+    grid-row: 2 / 5;
+    grid-column: 1;
+    grid-template-rows: subgrid;
+  }
+  .dash > .site-foot {
+    grid-row: 5;
+    grid-column: 1;
+  }
+  .dash-grid .window,
+  .dash-grid .window-body {
+    min-height: 0;
+  }
+  #network-window .window-body {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .net {
+    min-height: 0;
+  }
+  .console {
+    max-height: none;
+    height: 100%;
+    min-height: 0;
+  }
+  .thr svg {
+    height: 3.5rem;
+  }
+  /* The drawing, Recent Activity, Compute Load and Top boxes stretch to their rows; their
+     content never sets a row's height (the lists keep what fits, see fit() in dashboard.js). */
+  .net,
+  #activity-window .window-body,
+  #load-window .window-body,
+  #top-window .window-body {
+    contain: size;
+  }
+  /* The taskbar takes its height from the foot of the screen. To make room, the window bodies
+     under the head trade 1.1rem of padding above and below for 0.5rem, and the network row's
+     floor falls by the same 1.2rem, so the drawing keeps the height it has at the floor. */
+  html.has-taskbar .dash::before {
+    min-height: calc(100vh - 24px - var(--taskbar));
+  }
+  html.has-taskbar .dash-grid {
+    grid-template-rows: auto minmax(16.8rem, 1fr) auto;
+  }
+  html.has-taskbar .dash-grid > .window:not(.is-max) > .window-body {
+    padding-block: 0.5rem;
+  }
+}
+
+/* Donate: April's DONATE image in the site head and the dashboard head, on the logo's row, centred
+   on it at every width. On a phone the logo takes the left and the image the right of the first
+   row, with the title below; from 600px (700px on the dashboard) the title sits between them. */
+
+.donate-head {
+  display: block;
+  justify-self: end;
+  align-self: center;
+  line-height: 0;
+}
+
+.donate-head img {
+  display: block;
+  width: clamp(160px, 42vw, 240px);
+  height: auto;
+}
+
+.site-head .window-body {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.site-head .window-body > a:first-child,
+.dash-head .window-body > a:first-child {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+}
+
+.site-head .window-body > .donate-head,
+.dash-head .window-body > .donate-head {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.site-head .window-body > div,
+.dash-head .window-body > div {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.site-head .menubar-wrap,
+.dash-head nav {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+@media (min-width: 600px) {
+  .site-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .site-head .window-body > div {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .site-head .window-body > .donate-head {
+    grid-column: 3;
+  }
+  .site-head .menubar-wrap {
+    grid-row: 2;
+  }
+}
+
+.dash-head .window-body > .donate-head img {
+  width: clamp(160px, 42vw, 240px);
+}
+
+@media (min-width: 700px) {
+  .dash-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .dash-head .window-body > div {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .dash-head .window-body > .donate-head {
+    grid-column: 3;
+  }
+  .dash-head nav {
+    grid-row: 2;
+  }
+  .dash-head .window-body > .donate-head img {
+    width: auto;
+    height: 32px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .dash-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    column-gap: 0.7rem;
+  }
+  .dash-head nav {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .dash-head nav ul {
+    gap: 0.3rem;
+  }
+  .dash-head .button {
+    padding-inline: 0.4rem;
+    font-size: 1rem;
+  }
+  .dash-head .window-body > .donate-head img {
+    height: 28px;
+  }
+}
+
+@media (min-width: 1200px) and (max-width: 1919px) {
+  .dash-head .operator {
+    font-size: 0.85em;
+  }
+  .dash-head .button {
+    font-size: 0.85rem;
+  }
+}
+
+.donate {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 1.2rem;
+  padding-block: 1.4rem;
+}
+
+.donate h1 {
+  font-family: var(--pixel);
+  font-weight: 500;
+  font-size: clamp(1.7rem, 4.4vw, 3rem);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.donate .people {
+  font-size: clamp(1.3rem, 2.4vw, 1.8rem);
+}
+
+.donate .lede {
+  max-width: 36rem;
+}
+
+.donate-banner,
+.donate-go img,
+.donate-gift img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.donate-go,
+.donate-gift {
+  display: block;
+  line-height: 0;
+  max-width: 100%;
+}
+
+.donate-mail {
+  font-size: 1.25rem;
+}
+
+/* The leaderboard: a night screen in each window, rows in a grid, trophy marks drawn from borders
+   and fills. Colours name the night ground they sit on. */
+
+.lb-main {
+  display: grid;
+  gap: var(--gap);
+  min-width: 0;
+  align-items: start;
+}
+
+@media (min-width: 1000px) {
+  .lb-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .lb-hall {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .lb-top {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .lb-notice {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+.lb-screen {
+  background: var(--night);
+  color: var(--green);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  padding: clamp(0.7rem, 1.6vw, 1.2rem);
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.lb-site {
+  font-family: var(--pixel);
+  text-align: center;
+  color: var(--green);
+  /* on: --night */
+}
+
+.lb-title {
+  font-family: var(--pixel);
+  font-size: clamp(1.8rem, 4vw, 2.8rem);
+  text-align: center;
+  color: var(--gold);
+  /* on: --night */
+}
+
+.lb-sub {
+  font-family: var(--pixel);
+  font-size: 1.25rem;
+  text-align: center;
+  justify-self: center;
+  padding: 0.1rem 1.2rem;
+  background: var(--purple);
+  color: var(--white);
+}
+
+.lb-cols,
+.lb-row {
+  display: grid;
+  grid-template-columns: 2.4rem minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  gap: 0.2rem 0.9rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.lb-top .lb-cols,
+.lb-top .lb-row {
+  grid-template-columns: 2.2rem minmax(0, 1fr) 3.6rem 5.8rem 4.4rem;
+  gap: 0.2rem 0.5rem;
+}
+
+.lb-cols {
+  font-family: var(--pixel);
+  color: var(--dim);
+  border-bottom: 2px dashed var(--shade);
+  padding: 0 0.6rem 0.3rem;
+  /* on: --night */
+}
+
+.lb-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.lb-row {
+  border: 2px solid var(--dark);
+  border-left-width: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  color: var(--white);
+  /* on: --night */
+}
+
+.lb-rank {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  color: var(--green);
+  /* on: --night */
+}
+
+.lb-who {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--pixel);
+  font-size: 1.2rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lb-class {
+  font-family: var(--pixel);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lb-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  justify-content: flex-end;
+}
+
+.lb-badges img {
+  width: 24px;
+  height: 24px;
+  max-width: none;
+}
+
+.lb-figure {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  text-align: right;
+  color: var(--green);
+  /* on: --night */
+}
+
+.lb-unit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.lb-open {
+  color: var(--dim);
+  /* on: --night */
+}
+
+.place-gold {
+  border-color: var(--gold);
+}
+
+.place-silver {
+  border-color: var(--silver);
+}
+
+.place-bronze {
+  border-color: var(--bronze);
+}
+
+/* A trophy: a bowl over a stem and a base, each a block of the medal's colour. */
+
+.lb-mark {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.lb-mark::before {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  top: 0.05rem;
+  width: 1.1rem;
+  height: 0.85rem;
+  border-radius: 0 0 0.6rem 0.6rem;
+  /* no text */
+}
+
+.lb-mark::after {
+  content: "";
+  position: absolute;
+  left: 0.5rem;
+  top: 0.9rem;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-top: 0.3rem solid transparent;
+  /* no text */
+}
+
+.lb-mark.gold::before,
+.lb-mark.gold::after {
+  background: var(--gold);
+  /* no text */
+}
+
+.lb-mark.silver::before,
+.lb-mark.silver::after {
+  background: var(--silver);
+  /* no text */
+}
+
+.lb-mark.bronze::before,
+.lb-mark.bronze::after {
+  background: var(--bronze);
+  /* no text */
+}
+
+.lb-invite {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  text-align: center;
+  border-top: 2px dashed var(--shade);
+  padding-top: 0.8rem;
+}
+
+.lb-invite h3 {
+  color: var(--gold);
+  /* on: --night */
+}
+
+.lb-invite .buttons {
+  justify-content: center;
+}
+
+.lb-status {
+  font-family: var(--term);
+  font-size: 1.3rem;
+  text-align: center;
+  color: var(--white);
+  /* on: --night */
+}
+
+.lb-empty {
+  color: var(--dim);
+  /* on: --night */
+}
+
+.lb-ask {
+  font-weight: 700;
+}
+
+@media (max-width: 699px) {
+  .lb-cols {
+    display: none;
+  }
+  .lb-row,
+  .lb-top .lb-row {
+    grid-template-columns: 2.4rem minmax(0, 1fr);
+  }
+  .lb-row > .lb-who,
+  .lb-row > .lb-class,
+  .lb-row > .lb-badges {
+    grid-column: 2;
+  }
+  .lb-badges {
+    justify-content: flex-start;
+  }
+  .lb-top .lb-row {
+    grid-template-columns: 2.4rem repeat(3, minmax(0, 1fr));
+  }
+  .lb-top .lb-row > .lb-who {
+    grid-column: 2 / -1;
+  }
+  .lb-top .lb-figure {
+    text-align: left;
+  }
+  .lb-unit {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    display: block;
+    font-family: var(--pixel);
+    font-size: 0.7rem;
+    color: var(--dim);
+    /* on: --night */
+  }
+}

@@ -1,0 +1,253 @@
+# Nightly: the slow and outward-facing check.sh stages that the per-push CI
+# leaves out. soak repeats the gateway tests under the race detector, fuzz
+# runs each Fuzz target for 60 s, vulns-binary runs govulncheck in binary mode
+# on every main package built for each target, secrets-history scans every
+# branch and tag (CI scans only what the pushed commit reaches), selftest runs
+# scripts/test/*.sh (CI runs it only when a gate file changes), budget runs
+# the default stages twice and fails when the warm run takes longer than 60 s,
+# smoke probes the live site read-only, and repo-settings compares the
+# repository's settings with scripts/repo-settings.sh. When smoke fails, the smoke-issue job opens
+# an issue, or comments on the open one with the same title; it is the only
+# job that may write issues, and it runs no repository code. GitHub mails
+# scheduled-run failures to whoever last edited the cron line.
+#
+# Steps run under bash (so actionlint runs shellcheck on them) and call
+# check.sh through env --default-signal=PIPE, as ci.yml explains.
+name: nightly
+
+on:
+  schedule:
+    # 10:17 UTC: 02:17 in Vancouver under PST, 03:17 under PDT.
+    - cron: "17 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: soak (race, -count=20)
+        run: env --default-signal=PIPE ./check.sh soak
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: fuzz (60 s per target)
+        env:
+          FUZZTIME: 60s
+        run: env --default-signal=PIPE ./check.sh fuzz
+      # A failing input lands in the package's testdata/fuzz/<target>/; commit
+      # it there as a regression seed.
+      - name: upload failing inputs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-inputs
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
+          retention-days: 14
+
+  vulns-binary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: govulncheck in binary mode on every target
+        run: env --default-signal=PIPE ./check.sh vulns-binary
+
+  secrets-history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # fetch-depth 0 fetches every branch and tag for the scan.
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: gitleaks on every branch and tag
+        run: env --default-signal=PIPE ./check.sh secrets-history
+
+  selftest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: selftest (scripts/test/*.sh)
+        run: env --default-signal=PIPE ./check.sh selftest
+
+  # budget: ./check.sh budget runs the default stages twice on this runner and
+  # fails when the second, warm run takes longer than the budget. The 60 s
+  # target is for the laptop; this 2-vCPU runner is slower, so CI enforces
+  # 120 s and prints the measured time. The job runs once a night and stays off
+  # the push path: a timing on shared runners can fail a commit for good (a
+  # failed ci-status attempt refuses its commit), and each run costs about four
+  # minutes of the Free plan's allowance. A failure here means: run
+  # ./check.sh budget on the laptop and paste its lines in the pull request
+  # that fixes the cause.
+  budget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # With CI=true, the secrets stage scans every commit reachable from HEAD.
+          fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: budget (the warm default run within 120 s on this runner)
+        env:
+          CHECK_BUDGET_SECONDS: "120"
+        run: env --default-signal=PIPE ./check.sh budget
+
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      log: ${{ steps.log.outputs.log }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-nightly-${{ github.job }}-${{ hashFiles('scripts/tools.lock', 'go.mod', 'go.sum', 'tools/go.mod', 'tools/go.sum') }}
+          restore-keys: ${{ runner.os }}-nightly-${{ github.job }}-
+      - name: smoke (read-only probes of https://communitytokens.org)
+        # Below the job's limit, so the next step still runs when this one hangs.
+        timeout-minutes: 3
+        run: env --default-signal=PIPE ./check.sh smoke 2>&1 | tee "${RUNNER_TEMP}/smoke.log"
+      - name: keep the smoke output for the issue
+        id: log
+        if: ${{ failure() }}
+        run: |
+          delimiter="smoke-log-$(openssl rand -hex 16)"
+          {
+            echo "log<<${delimiter}"
+            tail -n 40 "${RUNNER_TEMP}/smoke.log" || true
+            echo "${delimiter}"
+          } >>"${GITHUB_OUTPUT}"
+
+  # repo-settings: the repository's merge, Actions and Dependabot settings
+  # against scripts/repo-settings.sh's wanted values. Drift fails the job. The
+  # default GITHUB_TOKEN has no administration permission, so it is expected to
+  # get HTTP 403 on the Actions, Dependabot and immutable-release endpoints; the
+  # stage then prints that limitation and passes only when nothing it could
+  # read has drifted (docs/repo-settings.md). No secret is added; a token that
+  # can read them waits for the Team plan.
+  repo-settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: repository settings against the wanted values
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPO_SETTINGS_ALLOW_UNREADABLE: "1"
+        run: env --default-signal=PIPE ./check.sh repo-settings
+
+  # smoke-issue: the only job with issues: write. It checks out nothing,
+  # restores no cache and runs no repository code; the smoke output reaches it
+  # as a job output.
+  smoke-issue:
+    needs: smoke
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - name: open or update the smoke issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SMOKE_LOG: ${{ needs.smoke.outputs.log }}
+        run: |
+          title="Nightly smoke failed"
+          {
+            printf 'The nightly smoke of https://communitytokens.org failed: %s\n\n' "${RUN_URL}"
+            printf '~~~\n%s\n~~~\n' "${SMOKE_LOG:-the smoke step left no output; see the run}"
+          } >"${RUNNER_TEMP}/issue.md"
+          number=$(gh issue list --state open --limit 200 --json number,title |
+            jq -r --arg t "${title}" 'map(select(.title == $t)) | .[0].number // empty')
+          if [[ -n "${number}" ]]; then
+            gh issue comment "${number}" --body-file "${RUNNER_TEMP}/issue.md"
+          else
+            gh issue create --title "${title}" --body-file "${RUNNER_TEMP}/issue.md"
+          fi

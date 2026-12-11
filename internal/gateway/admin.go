@@ -1,0 +1,268 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/past5/communitytokens.org/internal/badges"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+// AdminUsage lists the admin commands Sev runs on the server over SSH.
+const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
+  invite NOTE              make a producer invite and print it; NOTE says who it is for
+  pause-keys on|off        pause or resume consumer key issuance
+  key-rate N               allow N consumer keys an hour from one address (default 5)
+  max-tokens N             cap each answer at N tokens, 1 to 8192 (default 1024)
+  disable-key ID           disable a key, by id or by the label the ledger shows
+  disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
+  release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
+  award NAME BADGE [NOTE]  grant an admin badge (eow-founder or community-builder), or restore one revoked
+  revoke NAME BADGE        revoke a box's badge; the rules leave a revoked badge revoked
+  badges NAME              list a box's badges, revoked ones marked
+  title BOX "TEXT"         set the player class the leaderboard shows for a box, at most 24 characters
+  title BOX --clear        remove the title, so the class comes from the box's badges`
+
+// Admin runs one admin command against the database the serving gateway uses. Every change is in
+// the database, which the serving process reads per request (the answer cap at most once in 2
+// seconds), so it applies without a restart. It prints an invite to out and nothing else secret.
+func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
+	return runAdmin(ctx, st, args, out, time.Now)
+}
+
+// runAdmin is Admin with now as the clock that dates awards and revokes.
+func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer, now func() time.Time) error {
+	if len(args) == 0 {
+		return errors.New(AdminUsage)
+	}
+	cmd, rest := args[0], args[1:]
+	arg := func() (string, error) {
+		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+			return "", fmt.Errorf("%s needs one argument\n%s", cmd, AdminUsage)
+		}
+		return strings.TrimSpace(rest[0]), nil
+	}
+	// done writes a command's result line; a write that fails fails the command.
+	done := func(format string, a ...any) error {
+		if _, err := fmt.Fprintf(out, format, a...); err != nil {
+			return fmt.Errorf("%s is done, but writing its result failed: %w", cmd, err)
+		}
+		return nil
+	}
+	switch cmd {
+	case "invite":
+		note := strings.TrimSpace(strings.Join(rest, " "))
+		if note == "" {
+			return fmt.Errorf("invite needs a NOTE saying who it is for\n%s", AdminUsage)
+		}
+		inv := newSecret(prefixInvite)
+		if err := st.InsertInvite(ctx, hashSecret(inv), note); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, inv); err != nil {
+			return fmt.Errorf("the invite was stored, but writing it failed (%w): it is shown nowhere else, so make another", err)
+		}
+	case "pause-keys":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		v := map[string]string{"on": "1", "off": "0"}[a]
+		if v == "" {
+			return fmt.Errorf("pause-keys takes on or off\n%s", AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingKeysPaused, v); err != nil {
+			return err
+		}
+		return done("%s\n", map[string]string{"1": "key issuance paused", "0": "key issuance open"}[v])
+	case "key-rate":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(a)
+		if err != nil || n < 1 {
+			return fmt.Errorf("key-rate takes a whole number of keys, 1 or more (pause-keys on stops issuance)\n%s", AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingKeyRate, strconv.Itoa(n)); err != nil {
+			return err
+		}
+		return done("%d keys an hour from one address\n", n)
+	case "max-tokens":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(a)
+		if err != nil || n < 1 || n > maxTokensCeiling {
+			return fmt.Errorf("max-tokens takes a whole number of tokens from 1 to %d\n%s", maxTokensCeiling, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingMaxTokens, strconv.Itoa(n)); err != nil {
+			return err
+		}
+		unit := "tokens"
+		if n == 1 {
+			unit = "token"
+		}
+		return done("%d %s per answer\n", n, unit)
+	case "disable-key":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		k, err := st.DisableKey(ctx, a)
+		if errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no key with id or label %s", a)
+		}
+		if err != nil {
+			return err
+		}
+		return done("key %s (label %s) disabled\n", k.ID, k.Label)
+	case "disable-box":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if err := st.DisableBox(ctx, a); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", a)
+		} else if err != nil {
+			return err
+		}
+		return done("box %s disabled; its agent is dropped within 15 seconds\n", a)
+	case "release-name":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if err := st.ReleaseBox(ctx, a); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", a)
+		} else if err != nil {
+			return err
+		}
+		return done("box %s released with its badges; its ledger rows stay and its agent is dropped within 15 seconds\n", a)
+	case "award":
+		if len(rest) < 2 {
+			return fmt.Errorf("award needs NAME and BADGE, and takes a NOTE after them\n%s", AdminUsage)
+		}
+		box, b, err := boxBadge(ctx, st, rest[0], rest[1])
+		if err != nil {
+			return err
+		}
+		if b.Kind != badges.KindAdmin {
+			return fmt.Errorf("%s is a rule badge: the gateway awards it when the records show its rule was met", b.ID)
+		}
+		note := strings.TrimSpace(strings.Join(rest[2:], " "))
+		added, err := st.Award(ctx, store.Award{Box: box, Badge: b.ID, AwardedAt: now().UTC(), Source: store.SourceAdmin, Note: note})
+		if err != nil {
+			return err
+		}
+		if !added {
+			return done("box %s already holds %s\n", box, b.Label)
+		}
+		return done("box %s awarded %s\n", box, b.Label)
+	case "revoke":
+		if len(rest) != 2 {
+			return fmt.Errorf("revoke needs NAME and BADGE\n%s", AdminUsage)
+		}
+		box, b, err := boxBadge(ctx, st, rest[0], rest[1])
+		if err != nil {
+			return err
+		}
+		if err := st.Revoke(ctx, box, b.ID, now().UTC()); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("box %s holds no %s", box, b.ID)
+		} else if err != nil {
+			return err
+		}
+		after := "the rules leave it revoked"
+		if b.Kind == badges.KindAdmin {
+			after = "award restores it"
+		}
+		return done("box %s: %s revoked; %s\n", box, b.Label, after)
+	case "badges":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if _, err := st.GetBox(ctx, a); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", a)
+		} else if err != nil {
+			return err
+		}
+		rows, err := st.AwardRows(ctx, a)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return done("box %s holds no badges\n", a)
+		}
+		var list strings.Builder
+		for _, r := range rows {
+			list.WriteString(r.Badge + " (" + r.Source + ") awarded " + r.AwardedAt.UTC().Format(time.RFC3339))
+			if r.RevokedAt != nil {
+				list.WriteString(", revoked " + r.RevokedAt.UTC().Format(time.RFC3339))
+			}
+			if r.Note != "" {
+				list.WriteString(": " + r.Note)
+			}
+			list.WriteString("\n")
+		}
+		return done("%s", list.String())
+	case "title":
+		if len(rest) < 2 {
+			return fmt.Errorf("title needs a BOX and its TEXT, or --clear\n%s", AdminUsage)
+		}
+		box, text := strings.TrimSpace(rest[0]), strings.TrimSpace(strings.Join(rest[1:], " "))
+		clearing := len(rest) == 2 && rest[1] == "--clear"
+		if clearing {
+			text = ""
+		}
+		if text == "" && !clearing {
+			return fmt.Errorf("title needs the TEXT, or --clear\n%s", AdminUsage)
+		}
+		if n := utf8.RuneCountInString(text); n > maxTitle {
+			return fmt.Errorf("a title is at most %d characters, and this one has %d", maxTitle, n)
+		}
+		if strings.ContainsFunc(text, unicode.IsControl) {
+			return errors.New("a title holds no control characters")
+		}
+		if err := st.SetBoxTitle(ctx, box, text); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", box)
+		} else if err != nil {
+			return err
+		}
+		if clearing {
+			return done("box %s title cleared\n", box)
+		}
+		return done("box %s titled %s\n", box, text)
+	default:
+		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
+	}
+	return nil
+}
+
+// boxBadge reads an admin command's NAME and BADGE: the badge must be in the manifest and the box
+// enrolled.
+func boxBadge(ctx context.Context, st *store.Store, name, id string) (string, badges.Badge, error) {
+	name, id = strings.TrimSpace(name), strings.TrimSpace(id)
+	b, ok := badges.Get(id)
+	if !ok {
+		var ids []string
+		for _, b := range badges.All() {
+			ids = append(ids, b.ID)
+		}
+		return "", b, fmt.Errorf("no badge %q; the badges are %s", id, strings.Join(ids, ", "))
+	}
+	if _, err := st.GetBox(ctx, name); errors.Is(err, store.ErrNoRows) {
+		return "", b, fmt.Errorf("no box %s", name)
+	} else if err != nil {
+		return "", b, err
+	}
+	return name, b, nil
+}

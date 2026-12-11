@@ -1,0 +1,1234 @@
+// The Public AI Messenger. On a box host (<box>.communitytokens.org, at /) it talks to that box;
+// on the site (/messenger) it lists every online box. Each contact is a one-line system
+// message sent with the conversation to a model on a box. The conversation stays in this tab.
+//
+// This script runs in the head, before the page is drawn: a key in the address (#k=<key>, from
+// the site's key panel or a card's Chat link) is read, taken out of the address bar with
+// history.replaceState, and kept in this function's memory. The browser recorded the keyed address
+// in its history as the page opened, and keeps it (ledger ruling 7e); the key panel tells people
+// on a shared computer to use a private window or a fresh profile.
+"use strict";
+
+(function () {
+  const KEY_RE = /^ctk_[a-z2-7]{32}$/;
+  // A box name, as the gateway accepts it: lowercase letters, digits and hyphens.
+  const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+  // A Stripe payment link, as the gateway's --donate-url accepts it.
+  const DONATE_RE = /^https:\/\/(buy|donate)\.stripe\.com\/[A-Za-z0-9_\/-]+$/;
+  // An engine's error for a conversation longer than the model's context: llama.cpp's server
+  // ("exceeds the available context size", exceed_context_size_error), LM Studio ("context
+  // length"), OpenAI-style servers ("maximum context length", context_length_exceeded).
+  const CONTEXT_RE = /context[ _-]?(length|size|window)|exceed_context|maximum context/i;
+  let key = "";
+  let linkKeyBad = false;
+  if (location.hash.startsWith("#k=")) {
+    const fromLink = location.hash.slice(3);
+    history.replaceState(null, "", location.pathname + location.search);
+    if (KEY_RE.test(fromLink)) {
+      key = fromLink;
+    } else {
+      linkKeyBad = true;
+    }
+  }
+
+  const PRESETS = [
+    {
+      id: "creative",
+      name: "Creative Assistant",
+      avatar: "/_/img/bunny-128.png",
+      system: "You are a creative assistant: help with ideas, design and storytelling. Keep answers short and friendly.",
+    },
+    {
+      id: "engineering",
+      name: "Engineering Assistant",
+      avatar: "/_/img/bear-128.png",
+      system: "You are an engineering assistant: help with systems, infrastructure and scale. Be precise and brief.",
+    },
+    {
+      id: "coding",
+      name: "Coding Assistant",
+      avatar: "/_/img/critter-128.png",
+      system: "You are a coding assistant: help write, debug and explain code. Prefer short, working examples.",
+    },
+    {
+      id: "research",
+      name: "Research Assistant",
+      avatar: "/_/img/logo-128.png",
+      system: "You are a research assistant: help explore questions and summarize what is known, and say when you are unsure.",
+    },
+  ];
+
+  const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
+  const STATUS_EVERY = 2000; // the status bar
+  const BOXES_EVERY = 10000; // the site's list of online boxes, and its settings
+  // A poll that has not finished by then counts as failed, so a dead connection (a phone moving
+  // off the venue's Wi-Fi) shows in the status bar within seconds instead of old figures.
+  const READ_TIMEOUT = 5000;
+  const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
+
+  document.addEventListener("DOMContentLoaded", start);
+
+  function start() {
+    const $ = (id) => document.getElementById(id);
+    const ui = {
+      keyAsk: $("key-ask"),
+      keyHeld: $("key-held"),
+      key: $("key"),
+      keyUse: $("key-use"),
+      keyForget: $("key-forget"),
+      keyNote: $("key-note"),
+      getKey: $("get-key"),
+      boxPickWrap: $("box-pick-wrap"),
+      boxPick: $("box-pick"),
+      boxFixed: $("box-fixed"),
+      boxName: $("box-name"),
+      modelPick: $("model-pick"),
+      contacts: $("contacts"),
+      chatAvatar: $("chat-avatar"),
+      chatName: $("chat-name"),
+      chatRuns: $("chat-runs"),
+      clear: $("clear"),
+      transcript: $("transcript"),
+      message: $("message"),
+      send: $("send"),
+      stop: $("stop"),
+      status: $("status"),
+      load: $("load"),
+    };
+
+    const state = {
+      box: null, // {name, display_name, status, slots, in_flight, queue, models, api}
+      boxes: [], // the site: online boxes, from /api/boxes
+      boxesLoaded: false,
+      checkFailed: "",
+      model: "",
+      modelSig: null,
+      boxSig: null,
+      preset: PRESETS[0],
+      busy: null, // {ctl, preset} while an answer streams
+      maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
+    };
+
+    // One conversation per contact: the turns sent as history, and the lines on the screen.
+    const convos = {};
+    for (const p of PRESETS) {
+      const el = document.createElement("div");
+      el.className = "convo";
+      el.dataset.preset = p.id;
+      el.hidden = p !== state.preset;
+      ui.transcript.append(el);
+      convos[p.id] = { turns: [], el: el, warned: false }; // warned: the context warning has shown
+      hint(p);
+    }
+
+    // ---- Key ----
+
+    ui.getKey.href = siteOrigin() + "/#get-an-api-key";
+
+    function showKey() {
+      ui.keyAsk.hidden = key !== "";
+      ui.keyHeld.hidden = key === "";
+    }
+
+    function useKey() {
+      const v = ui.key.value.trim();
+      ui.key.value = "";
+      if (!KEY_RE.test(v)) {
+        ui.keyNote.textContent = "A key starts with ctk_ and has 32 more letters and digits.";
+        ui.key.focus();
+        return;
+      }
+      key = v;
+      ui.keyNote.textContent = "";
+      showKey();
+      ui.message.focus();
+    }
+
+    function forgetKey(note) {
+      key = "";
+      ui.keyNote.textContent = note || "";
+      showKey();
+    }
+
+    ui.keyUse.addEventListener("click", useKey);
+    ui.key.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        useKey();
+      }
+    });
+    ui.keyForget.addEventListener("click", () => {
+      forgetKey("");
+      ui.key.focus();
+    });
+    if (linkKeyBad) {
+      ui.keyNote.textContent = "The link held no usable key. Paste one here.";
+    }
+    showKey();
+
+    // ---- Box, model and status ----
+
+    // capOf is an answer cap a status or the site's settings gave, or 0 when it gave none.
+    function capOf(v) {
+      return Number.isInteger(v) && v > 0 ? v : 0;
+    }
+
+    function setBox(card, api) {
+      const models = Array.isArray(card.models) ? card.models.map((m) => (m && typeof m.name === "string" ? m.name : "")).filter(Boolean) : [];
+      // Each model's context as the card gives it: the served figure, or the model's maximum when
+      // the engine does not say what it serves.
+      const contexts = new Map();
+      for (const m of Array.isArray(card.models) ? card.models : []) {
+        if (m && typeof m.name === "string" && Number.isInteger(m.context_length) && m.context_length > 0) {
+          contexts.set(m.name, m.context_length);
+        }
+      }
+      if (capOf(card.max_tokens)) { // a box host's status; the site's cards carry none
+        state.maxTokens = card.max_tokens;
+      }
+      state.box = {
+        name: String(card.name || ""),
+        display_name: String(card.display_name || ""),
+        status: card.status === "online" ? "online" : "offline",
+        slots: Number.isFinite(card.slots) ? card.slots : 0,
+        in_flight: Number.isFinite(card.in_flight) ? card.in_flight : 0,
+        queue: Number.isFinite(card.queue) ? card.queue : 0,
+        models: models,
+        contexts: contexts,
+        api: api,
+      };
+      state.checkFailed = "";
+      fillModels();
+      showStatus();
+    }
+
+    function fillModels() {
+      const names = state.box ? state.box.models : [];
+      const sig = names.join("\n");
+      if (sig !== state.modelSig) {
+        state.modelSig = sig;
+        ui.modelPick.replaceChildren(...names.map((n) => option(n, n)));
+        if (!names.includes(state.model)) {
+          state.model = names[0] || "";
+        }
+        ui.modelPick.value = state.model;
+        ui.modelPick.disabled = names.length === 0;
+      }
+      showRuns();
+    }
+
+    ui.modelPick.addEventListener("change", () => {
+      state.model = ui.modelPick.value;
+      showRuns();
+    });
+
+    // runsParts is the line under each contact: the box and model it runs on.
+    function runsParts() {
+      if (!state.box) {
+        return [ON_SITE ? "Choose a box above." : "Checking the box."];
+      }
+      if (!state.model) {
+        return ["on ", { iso: state.box.name }, ", which lists no model yet"];
+      }
+      return ["on ", { iso: state.box.name }, " · ", { iso: state.model }];
+    }
+
+    // setText, setParts and setData write only a change, so a poll that finds the box as it was
+    // leaves the page alone: a selection stays, and a screen reader does not hear the status again.
+    function setText(target, text) {
+      if (target.textContent !== text) {
+        target.textContent = text;
+      }
+    }
+
+    // A display name, a location and a model come from the producer, and the gateway only trims
+    // them, so they can hold right-to-left letters or bidi controls such as U+202E. Each goes into
+    // the page isolated, never joined unisolated with the words around it, so it cannot reorder
+    // them: setParts puts each { iso: text } part in a <bdi>, and isolated() wraps it in
+    // first-strong isolate characters for an option's text, which holds no elements. A box name
+    // passes BOX_RE (the site's list keeps no other) and is isolated beside them all the same.
+    const written = new WeakMap(); // element -> the parts setParts last wrote into it
+    function setParts(target, parts) {
+      const sig = JSON.stringify(parts);
+      if (written.get(target) === sig) {
+        return;
+      }
+      written.set(target, sig);
+      target.replaceChildren(...parts.map((part) => {
+        if (typeof part === "string") {
+          return document.createTextNode(part);
+        }
+        const b = document.createElement("bdi");
+        b.textContent = part.iso;
+        return b;
+      }));
+    }
+
+    function isolated(text) {
+      return "\u2068" + text + "\u2069";
+    }
+
+    function setData(target, name, value) {
+      if (target.dataset[name] !== value) {
+        target.dataset[name] = value;
+      }
+    }
+
+    function showRuns() {
+      const parts = runsParts();
+      for (const el of ui.contacts.querySelectorAll("[data-f=runs]")) {
+        setParts(el, parts);
+      }
+      setParts(ui.chatRuns, parts);
+      setData(ui.contacts, "status", state.box ? state.box.status : "offline");
+      if (!ON_SITE && state.box) {
+        const b = state.box;
+        setParts(ui.boxName, b.display_name ? [{ iso: b.display_name }, " (", { iso: b.name }, ")"] : [{ iso: b.name }]);
+      }
+    }
+
+    function showStatus() {
+      const b = state.box;
+      let parts;
+      let st = "checking";
+      if (state.checkFailed) {
+        parts = [state.checkFailed];
+      } else if (!b) {
+        parts = [ON_SITE ? (state.boxesLoaded ? "Waiting for a box to come online." : "Looking for boxes.") : "Checking the box."];
+      } else if (b.status === "online") {
+        parts = ["Connected to Community Compute"];
+        st = "online";
+      } else {
+        parts = [{ iso: b.name }, " is offline"];
+        st = "offline";
+      }
+      setParts(ui.status, parts);
+      setData(ui.status, "state", st);
+      setText(ui.load, st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "");
+    }
+
+    // getJSON reads one of the site's answers. It throws when the server cannot be reached or has
+    // not answered, body included, within READ_TIMEOUT; each caller shows that as a failed check.
+    async function getJSON(url) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), READ_TIMEOUT);
+      try {
+        const res = await fetch(url, { cache: "no-store", signal: ctl.signal });
+        let data = null;
+        try {
+          data = await res.json(); // the same signal bounds the body
+        } catch (e) {
+          if (ctl.signal.aborted) {
+            throw e;
+          }
+          data = null;
+        }
+        return { ok: res.ok, status: res.status, data: data };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // A box host: its own status, same origin.
+    async function checkBox() {
+      try {
+        const r = await getJSON("/_/status");
+        if (r.ok && r.data) {
+          setBox(r.data, "/v1");
+          return;
+        }
+        state.checkFailed = r.status === 404 ? "This address has no enrolled box." : "Could not check the box.";
+      } catch (e) {
+        state.checkFailed = "Could not check the box.";
+      }
+      showStatus();
+    }
+
+    // The site: the chosen box's card.
+    async function checkChosen() {
+      if (!state.box) {
+        return;
+      }
+      const name = state.box.name;
+      try {
+        const r = await getJSON("/api/boxes/" + encodeURIComponent(name));
+        if (!state.box || state.box.name !== name) {
+          return;
+        }
+        if (r.ok && r.data) {
+          setBox(r.data, String(r.data.api_base || ""));
+          return;
+        }
+        if (r.status === 404) { // disabled or released since it was listed
+          const b = state.box;
+          setBox({ name: b.name, display_name: b.display_name, status: "offline", slots: b.slots, in_flight: 0, queue: 0,
+            models: b.models.map((n) => ({ name: n, context_length: b.contexts.get(n) })) }, b.api);
+          return;
+        }
+        state.checkFailed = "Could not check " + name + ".";
+      } catch (e) {
+        state.checkFailed = "Could not check " + name + ".";
+      }
+      showStatus();
+    }
+
+    // The site: every online box that is not a test box.
+    async function listBoxes() {
+      try {
+        const r = await getJSON("/api/boxes");
+        if (!r.ok || !Array.isArray(r.data)) {
+          throw new Error("boxes");
+        }
+        state.boxes = r.data.filter((c) => c && c.status === "online" && !c.test && typeof c.name === "string" && BOX_RE.test(c.name));
+        state.boxesLoaded = true;
+      } catch (e) {
+        if (!state.box) {
+          state.checkFailed = "Could not list the boxes.";
+          showStatus();
+        }
+        return;
+      }
+      fillBoxes();
+      if (!state.box && state.boxes.length > 0) {
+        chooseBox(state.boxes[0].name);
+      }
+      showStatus();
+    }
+
+    // boxLabel is a box's option in the picker: each of its producer strings isolated.
+    function boxLabel(c) {
+      let s = c.display_name ? isolated(c.display_name) + " (" + isolated(c.name) + ")" : isolated(c.name);
+      if (c.location) {
+        s += " · " + isolated(c.location);
+      }
+      return s;
+    }
+
+    function fillBoxes() {
+      const list = state.boxes.slice();
+      if (state.box && !list.some((c) => c.name === state.box.name)) {
+        list.push(Object.assign({}, state.box, { location: "" }));
+      }
+      const sig = list.map((c) => c.name + "\t" + boxLabel(c)).join("\n");
+      if (sig === state.boxSig) {
+        return;
+      }
+      state.boxSig = sig;
+      ui.boxPick.replaceChildren(...list.map((c) => option(c.name, boxLabel(c))));
+      ui.boxPick.disabled = list.length === 0;
+      if (list.length === 0) {
+        ui.boxPick.append(option("", "Waiting for a box"));
+      }
+      if (state.box) {
+        ui.boxPick.value = state.box.name;
+      }
+    }
+
+    function chooseBox(name) {
+      const c = state.boxes.find((b) => b.name === name);
+      if (!c) {
+        return;
+      }
+      state.modelSig = null;
+      setBox(c, String(c.api_base || ""));
+      ui.boxPick.value = name;
+      statusPoller.now();
+    }
+
+    ui.boxPick.addEventListener("change", () => chooseBox(ui.boxPick.value));
+
+    // ---- Contacts ----
+
+    function choosePreset(id) {
+      const p = PRESETS.find((x) => x.id === id);
+      if (!p) {
+        return;
+      }
+      state.preset = p;
+      for (const b of ui.contacts.querySelectorAll(".contact")) {
+        b.setAttribute("aria-pressed", String(b.dataset.preset === id));
+      }
+      for (const q of PRESETS) {
+        convos[q.id].el.hidden = q !== p;
+      }
+      ui.chatAvatar.src = p.avatar;
+      ui.chatName.textContent = p.name;
+      ui.message.placeholder = "Message " + p.name + ". Enter sends it; Shift and Enter starts a new line.";
+      showButtons();
+      scrollDown(true);
+    }
+
+    for (const b of ui.contacts.querySelectorAll(".contact")) {
+      b.addEventListener("click", () => choosePreset(b.dataset.preset));
+    }
+
+    // ---- The transcript ----
+
+    function clock() {
+      return new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    }
+
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) {
+        e.className = cls;
+      }
+      if (text !== undefined) {
+        e.textContent = text;
+      }
+      return e;
+    }
+
+    function option(value, text) {
+      const o = document.createElement("option");
+      o.value = value;
+      o.textContent = text;
+      return o;
+    }
+
+    function hint(p) {
+      convos[p.id].el.replaceChildren(el("p", "hint", "Say hello to " + p.name + "."));
+    }
+
+    function nearBottom() {
+      const t = ui.transcript;
+      return t.scrollHeight - t.scrollTop - t.clientHeight < 80;
+    }
+
+    function scrollDown(force) {
+      if (force || nearBottom()) {
+        ui.transcript.scrollTop = ui.transcript.scrollHeight;
+      }
+    }
+
+    // line adds "<who> (<time>): " and returns the element its text goes in.
+    function line(p, who, cls) {
+      const c = convos[p.id].el;
+      const h = c.querySelector(".hint");
+      if (h) {
+        h.remove();
+      }
+      const ln = el("div", "line " + cls);
+      const text = el("span", "text");
+      ln.append(el("span", "who", who + " (" + clock() + "): "), text);
+      c.append(ln);
+      return text;
+    }
+
+    function note(p, cls, text) {
+      const n = el("p", cls, text);
+      convos[p.id].el.append(n);
+      scrollDown(false);
+      return n;
+    }
+
+    // ---- Markdown ----
+
+    // render shows an answer's Markdown, a small part of it: paragraphs and line breaks, **bold**,
+    // *italic*, `inline code`, fenced code blocks, bulleted and numbered lists, and headings as
+    // bold lines. A link shows its text, then its address in brackets, as text. Every element comes
+    // from createElement and every piece of the answer goes in as text, so nothing in an answer is
+    // read as markup. An unclosed ** or fence shows as typed until it closes; once the answer has
+    // ended (ended is set: done, an error or Stop), an open fence runs to the end as code, since no
+    // closing fence can come. Anything else outside the subset shows as typed. The one attribute
+    // besides class is start on a numbered list that begins past 1, set as a number from parseInt
+    // of at most 9 digits, so no text from the answer reaches it.
+    function render(target, text, ended) {
+      target.replaceChildren(...blocks(text.replace(/\r\n?/g, "\n"), 0, ended));
+    }
+
+    const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+    const FENCE_END_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+    const HEADING_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
+    const ITEM_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(\S.*)$/;
+    const RULE_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/; // a thematic break, shown as typed
+    const LINK_RE = /^!?\[([^\[\]\n]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)/;
+    const PUNCT = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+    const DEEPEST = 6; // lists and emphasis nest this deep; deeper, they show as typed
+
+    // width is the columns of a line's leading space, a tab counting four.
+    function width(s) {
+      let w = 0;
+      for (const c of s) {
+        if (c === " ") {
+          w++;
+        } else if (c === "\t") {
+          w += 4;
+        } else {
+          break;
+        }
+      }
+      return w;
+    }
+
+    // dedent takes up to n columns of leading space off a line.
+    function dedent(s, n) {
+      let i = 0;
+      let w = 0;
+      while (i < s.length && w < n && (s[i] === " " || s[i] === "\t")) {
+        w += s[i] === "\t" ? 4 : 1;
+        i++;
+      }
+      return s.slice(i);
+    }
+
+    function fence(line) {
+      const f = FENCE_RE.exec(line);
+      return f && !(f[2][0] === "`" && f[3].includes("`")) ? f : null;
+    }
+
+    // fenceEnd is the index of the line that closes the fence opened at lines[i], or -1.
+    function fenceEnd(lines, i, mark) {
+      for (let j = i + 1; j < lines.length; j++) {
+        const c = FENCE_END_RE.exec(lines[j]);
+        if (c && c[1][0] === mark[0] && c[1].length >= mark.length) {
+          return j;
+        }
+      }
+      return -1;
+    }
+
+    function startsBlock(line) {
+      return fence(line) !== null || HEADING_RE.test(line) || RULE_RE.test(line);
+    }
+
+    function ordered(marker) {
+      return /\d/.test(marker);
+    }
+
+    // blocks turns Markdown text into paragraphs, headings, code blocks and lists.
+    function blocks(text, depth, ended) {
+      const lines = text.split("\n");
+      const out = [];
+      let para = [];
+      const flush = () => {
+        if (para.length) {
+          out.push(withInline(el("p"), para.join("\n"), 0));
+          para = [];
+        }
+      };
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i];
+        const f = fence(line);
+        if (f) {
+          flush();
+          let end = fenceEnd(lines, i, f[2]);
+          if (end < 0 && !ended) { // open: as typed until it closes
+            out.push(el("p", "", lines.slice(i).join("\n")));
+            return out;
+          }
+          if (end < 0) { // open when the answer ended: code to the end, without trailing blank lines
+            end = lines.length;
+            while (end > i + 1 && !lines[end - 1].trim()) {
+              end--;
+            }
+          }
+          const pre = el("pre", "code");
+          pre.append(el("code", "", lines.slice(i + 1, end).map((l) => dedent(l, width(f[1]))).join("\n")));
+          out.push(pre);
+          i = end + 1;
+          continue;
+        }
+        if (!line.trim()) {
+          flush();
+          i++;
+          continue;
+        }
+        const h = HEADING_RE.exec(line);
+        if (h) {
+          flush();
+          const p = el("p");
+          p.append(withInline(el("strong"), h[1], 0));
+          out.push(p);
+          i++;
+          continue;
+        }
+        const m = depth < DEEPEST && !RULE_RE.test(line) ? ITEM_RE.exec(line) : null;
+        // A bulleted list, or a numbered one from 1, may start under a paragraph line.
+        if (m && (!para.length || !ordered(m[2]) || parseInt(m[2], 10) === 1)) {
+          flush();
+          const [list, next] = items(lines, i, depth, ended);
+          out.push(list);
+          i = next;
+          continue;
+        }
+        para.push(line.trim());
+        i++;
+      }
+      flush();
+      return out;
+    }
+
+    // items reads the list that starts at lines[i] and returns it with the index after it. An
+    // item holds the lines indented to its text, a list marker indented past its own, and lines
+    // that carry on its paragraph; a blank line ends the list unless an item of it follows.
+    function items(lines, i, depth, ended) {
+      const first = ITEM_RE.exec(lines[i]);
+      const numbered = ordered(first[2]);
+      const base = width(first[1]);
+      const list = el(numbered ? "ol" : "ul");
+      const start = parseInt(first[2], 10);
+      if (numbered && start !== 1) {
+        list.start = start;
+      }
+      while (i < lines.length) {
+        const m = ITEM_RE.exec(lines[i]);
+        if (!m || ordered(m[2]) !== numbered || width(m[1]) < base) {
+          break;
+        }
+        const gap = width(m[3]);
+        const col = width(m[1]) + m[2].length + (gap <= 4 ? gap : 1);
+        const body = [m[4]];
+        let blank = 0;
+        for (i++; i < lines.length; i++) {
+          const line = lines[i];
+          if (!line.trim()) {
+            blank++;
+            continue;
+          }
+          const w = width(line);
+          const sub = ITEM_RE.exec(line);
+          const sibling = sub && ordered(sub[2]) === numbered && w < col;
+          if (w >= col || (sub && w > base && !sibling)) {
+            for (; blank > 0; blank--) {
+              body.push("");
+            }
+            body.push(dedent(line, Math.min(w, col)));
+            continue;
+          }
+          if (blank === 0 && !sub && !startsBlock(line)) {
+            body.push(line.trim());
+            continue;
+          }
+          break;
+        }
+        const li = el("li");
+        const parts = blocks(body.join("\n"), depth + 1, ended);
+        if (parts.length && parts[0].tagName === "P") { // the item's first paragraph sits in the item itself
+          li.append(...parts.shift().childNodes);
+        }
+        li.append(...parts);
+        list.append(li);
+      }
+      return [list, i];
+    }
+
+    // run is the length of the run of c at s[i].
+    function run(s, i, c) {
+      let j = i;
+      while (s[j] === c) {
+        j++;
+      }
+      return j - i;
+    }
+
+    // withInline appends s to target with its bold, italics, inline code and links, and returns
+    // target.
+    function withInline(target, s, depth) {
+      target.append(...inline(s, depth));
+      return target;
+    }
+
+    // inline reads bold, italics, inline code and links in s, and returns text and elements.
+    function inline(s, depth) {
+      const out = [];
+      const text = (t) => {
+        if (typeof out[out.length - 1] === "string") {
+          out[out.length - 1] += t;
+        } else {
+          out.push(t);
+        }
+      };
+      // Searches that found no end: a later search for the same end from further on finds none
+      // either, so it is skipped. Keeps an answer full of unmatched marks quick to draw.
+      const noEnd = {};
+      const ended = (key, p) => key in noEnd && p >= noEnd[key];
+      const codeEnd = (p, n) => {
+        if (ended("`" + n, p)) {
+          return -1;
+        }
+        for (let j = s.indexOf("`", p); j >= 0; j = s.indexOf("`", j)) {
+          const r = run(s, j, "`");
+          if (r === n) {
+            return j;
+          }
+          j += r;
+        }
+        noEnd["`" + n] = p;
+        return -1;
+      };
+      // emphasisEnd is where the run of d asterisks opened before p closes, or -1. A closing run
+      // follows a character other than space; inline code in between is skipped.
+      const emphasisEnd = (p, d) => {
+        if (ended("*" + d, p)) {
+          return -1;
+        }
+        for (let j = p; j < s.length; j++) {
+          const c = s[j];
+          if (c === "\\") {
+            j++;
+          } else if (c === "`") {
+            const n = run(s, j, "`");
+            const e = codeEnd(j + n, n);
+            j = (e < 0 ? j + n : e + n) - 1;
+          } else if (c === "*") {
+            const r = run(s, j, "*");
+            if (j > p && !/\s/.test(s[j - 1])) {
+              if (d === 2 && r >= 2) {
+                return j + r - 2;
+              }
+              if (d === 1 && r !== 2) {
+                return j + r - 1;
+              }
+            }
+            j += r - 1;
+          }
+        }
+        noEnd["*" + d] = p;
+        return -1;
+      };
+      let i = 0;
+      while (i < s.length) {
+        const c = s[i];
+        if (c === "\\" && i + 1 < s.length && PUNCT.includes(s[i + 1])) {
+          text(s[i + 1]);
+          i += 2;
+          continue;
+        }
+        if (c === "`") {
+          const n = run(s, i, "`");
+          const end = codeEnd(i + n, n);
+          if (end < 0) {
+            text(s.slice(i, i + n));
+            i += n;
+            continue;
+          }
+          let code = s.slice(i + n, end).replace(/\n/g, " ");
+          if (code.length > 2 && code[0] === " " && code[code.length - 1] === " " && code.trim()) {
+            code = code.slice(1, -1);
+          }
+          out.push(el("code", "", code));
+          i = end + n;
+          continue;
+        }
+        if (c === "*" && depth < DEEPEST) {
+          const d = s[i + 1] === "*" ? 2 : 1;
+          const opens = i + d < s.length && !/\s/.test(s[i + d]);
+          const end = opens ? emphasisEnd(i + d, d) : -1;
+          if (end >= 0) {
+            out.push(withInline(el(d === 2 ? "strong" : "em"), s.slice(i + d, end), depth + 1));
+            i = end + d;
+          } else {
+            text("*"); // the next asterisk may still open italics
+            i++;
+          }
+          continue;
+        }
+        if ((c === "[" || (c === "!" && s[i + 1] === "[")) && depth < DEEPEST) {
+          const m = LINK_RE.exec(s.slice(i, i + 2048));
+          if (m) {
+            for (const part of inline(m[1], depth + 1)) {
+              if (typeof part === "string") {
+                text(part);
+              } else {
+                out.push(part);
+              }
+            }
+            if (m[2] && m[2] !== m[1]) {
+              text(" (" + m[2] + ")");
+            }
+            i += m[0].length;
+            continue;
+          }
+        }
+        text(c);
+        i++;
+      }
+      return out;
+    }
+
+    function num(n) {
+      return Number(n).toLocaleString("en-CA");
+    }
+
+    function secs(ms) {
+      return (ms / 1000).toFixed(2) + " s";
+    }
+
+    function errorOf(data) {
+      if (data && data.error) {
+        if (typeof data.error === "string") {
+          return data.error;
+        }
+        if (typeof data.error.message === "string") {
+          return data.error.message;
+        }
+      }
+      return "";
+    }
+
+    // tooLong reports whether an error says the conversation no longer fits: the gateway's 413,
+    // or an engine's context-length error, in its message, type or code.
+    function tooLong(status, data) {
+      if (status === 413) {
+        return true;
+      }
+      const e = data && data.error;
+      if (!e) {
+        return false;
+      }
+      const words = typeof e === "string" ? e : [e.message, e.type, e.code].filter((v) => typeof v === "string").join(" ");
+      return CONTEXT_RE.test(words);
+    }
+
+    // failed is the transcript line for an error the box or the gateway answered (status 0: inside
+    // a stream): it leads with the box's name, and when the conversation no longer fits it says
+    // how to go on.
+    function failed(box, status, data) {
+      let s = box.name + ": " + (errorOf(data) || (status ? "error " + status : "error"));
+      if (tooLong(status, data)) {
+        s += (/[.!?]$/.test(s) ? "" : ".") + " Clear the conversation to start again.";
+      }
+      return s;
+    }
+
+    // ---- Sending ----
+
+    function showButtons() {
+      const busy = state.busy !== null;
+      ui.send.disabled = busy;
+      ui.stop.disabled = !busy;
+      ui.clear.disabled = busy && state.busy.preset === state.preset;
+      for (const b of ui.transcript.querySelectorAll(".cutoff button")) {
+        b.disabled = busy; // the page sends one message at a time
+      }
+    }
+
+    // cutOff puts the line under an answer that stopped at the token limit, cap (0 when the page
+    // has not heard it), with a Continue button that asks the model to go on. The button goes once
+    // it is used or another message is sent in the conversation; the line stays.
+    function cutOff(p, cap) {
+      const n = el("p", "cutoff");
+      const b = el("button", "btn", "Continue");
+      b.type = "button";
+      b.addEventListener("click", () => send(CONTINUE));
+      n.append(el("span", "", cap ? "This answer stopped at the " + num(cap) + "-token limit." : "This answer stopped at the token limit."),
+        " ", b);
+      convos[p.id].el.append(n);
+      scrollDown(false);
+    }
+
+    // send sends the message typed in the box, or asked when it is given (Continue's turn), which
+    // leaves what is typed in the box as it is.
+    async function send(asked) {
+      if (state.busy) {
+        return;
+      }
+      const p = state.preset;
+      const typed = asked === undefined;
+      const text = typed ? ui.message.value.trim() : asked;
+      if (!text) {
+        ui.message.focus();
+        return;
+      }
+      if (!key) {
+        ui.keyNote.textContent = "Paste an API key first.";
+        ui.key.focus();
+        return;
+      }
+      if (!state.box || !state.model || !state.box.api) {
+        ui.keyNote.textContent = ON_SITE ? "Choose a box and a model first." : "This box lists no model yet.";
+        return;
+      }
+      ui.keyNote.textContent = "";
+      const box = state.box;
+      const model = state.model;
+      const cap = state.maxTokens; // the cap this answer runs under, as the page last heard it
+      const context = box.contexts.get(model) || 0; // the model's context, 0 when the card gives none
+      const convo = convos[p.id];
+      for (const b of convo.el.querySelectorAll(".cutoff button")) {
+        b.remove(); // a new turn, Continue's own included, ends what the last answer's Continue offered
+      }
+      const messages = [{ role: "system", content: p.system }].concat(convo.turns, [{ role: "user", content: text }]);
+      line(p, "You", "you").textContent = text;
+      if (typed) {
+        ui.message.value = "";
+      }
+      scrollDown(true);
+      const waiting = note(p, "meta", "Waiting for " + box.name + ".");
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+
+      const t0 = performance.now();
+      let first = 0;
+      let usage = null;
+      let finish = ""; // the engine's finish_reason; "length" when the answer stopped at the cap
+      let failure = "";
+      let answer = "";
+      let answerEl = null;
+      const onEvent = (obj) => {
+        if (obj.error) {
+          failure = failed(box, 0, obj);
+          return;
+        }
+        const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
+        if (ch && typeof ch.finish_reason === "string" && ch.finish_reason) {
+          finish = ch.finish_reason;
+        }
+        const delta = ch && (ch.delta || ch.message);
+        if (delta) {
+          const content = typeof delta.content === "string" ? delta.content : "";
+          const reasoning = delta.reasoning_content || delta.reasoning;
+          if ((content || reasoning) && !first) {
+            first = performance.now();
+          }
+          if (reasoning && !answerEl) { // reasoning before any answer: the model is thinking
+            setText(waiting, "Thinking.");
+          }
+          if (content) {
+            if (!answerEl) {
+              waiting.remove();
+              answerEl = line(p, p.name, "them");
+            }
+            answer += content;
+            render(answerEl, answer);
+            scrollDown(false);
+          }
+        }
+        if (obj.usage) {
+          usage = obj.usage;
+        }
+      };
+      try {
+        const res = await fetch(box.api + "/chat/completions", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model, messages: messages, stream: true }),
+          signal: ctl.signal,
+          cache: "no-store",
+        });
+        if (!res.ok) {
+          let data = null;
+          try {
+            data = await res.json();
+          } catch (e) {
+            data = null;
+          }
+          failure = failed(box, res.status, data);
+          if (res.status === 401) {
+            forgetKey("The box refused this key. Paste another one.");
+          }
+        } else if ((res.headers.get("Content-Type") || "").includes("text/event-stream")) {
+          await readStream(res, onEvent);
+        } else {
+          onEvent(await res.json());
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          failure = "Could not reach " + box.name + ".";
+        }
+      }
+      const stopped = ctl.signal.aborted;
+      if (answerEl) { // the answer has ended, done, cut short or stopped: a fence still open is code
+        render(answerEl, answer, true);
+      }
+      waiting.remove();
+      state.busy = null;
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+
+      if (stopped) {
+        if (answer) {
+          convo.turns.push({ role: "user", content: text }, { role: "assistant", content: answer });
+        }
+        note(p, "meta", answer ? "Stopped." : "Stopped before the first token.");
+      } else if (failure) {
+        note(p, "system", failure); // the turn stays out of the history
+      } else {
+        if (!answerEl) {
+          answerEl = line(p, p.name, "them");
+        }
+        convo.turns.push({ role: "user", content: text }, { role: "assistant", content: answer });
+        let meta = "Token counts not reported";
+        if (usage && Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {
+          meta = num(usage.prompt_tokens) + " prompt and " + num(usage.completion_tokens) + " completion tokens";
+        }
+        if (first) {
+          meta += ", first token in " + secs(first - t0);
+        }
+        note(p, "meta", meta);
+        const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
+        if (finish === "length" || (cap > 0 && completion === cap)) {
+          cutOff(p, cap);
+        }
+        // Once per conversation, when what the model read and wrote reaches 80% of its context.
+        // Without the engine's usage report the page cannot tell, so it says nothing.
+        if (context > 0 && !convo.warned && usage && Number.isFinite(usage.prompt_tokens) && completion >= 0 &&
+          usage.prompt_tokens + completion >= 0.8 * context) {
+          convo.warned = true;
+          note(p, "near", "This conversation is near the model's " + num(context) +
+            "-token context. The model may drop the oldest messages from what it reads. Start a new conversation to keep every message in view.");
+        }
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    // readStream reads server-sent events and hands each JSON data line to onEvent.
+    async function readStream(res, onEvent) {
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      const handle = (l) => {
+        const s = l.replace(/\r$/, "");
+        if (!s.startsWith("data:")) {
+          return;
+        }
+        const data = s.slice(5).trim();
+        if (!data || data === "[DONE]") {
+          return;
+        }
+        let obj;
+        try {
+          obj = JSON.parse(data);
+        } catch (e) {
+          return;
+        }
+        if (obj && typeof obj === "object") {
+          onEvent(obj);
+        }
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          handle(buf.slice(0, i));
+          buf = buf.slice(i + 1);
+        }
+      }
+      buf += dec.decode();
+      if (buf) {
+        handle(buf);
+      }
+    }
+
+    ui.send.addEventListener("click", () => send());
+    ui.message.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+        e.preventDefault();
+        send();
+      }
+    });
+    ui.stop.addEventListener("click", () => {
+      if (state.busy) {
+        state.busy.ctl.abort();
+      }
+    });
+    ui.clear.addEventListener("click", () => {
+      if (state.busy && state.busy.preset === state.preset) {
+        return;
+      }
+      convos[state.preset.id].turns = [];
+      convos[state.preset.id].warned = false; // a new conversation, warned afresh near the context
+      hint(state.preset);
+      ui.message.focus();
+    });
+
+    // ---- Polling ----
+
+    // poller runs fn every so often while the page is in view; now runs it at once. A now that
+    // comes while fn runs runs it again as soon as fn ends: the answer in flight may have left
+    // before what now is for, such as a slot freed when an answer ends.
+    function poller(fn, every) {
+      let timer = 0;
+      let running = false;
+      let again = false;
+      const tick = async () => {
+        clearTimeout(timer);
+        if (running) {
+          again = true;
+          return;
+        }
+        do {
+          again = false;
+          if (!document.hidden) {
+            running = true;
+            try {
+              await fn();
+            } finally {
+              running = false;
+            }
+          }
+        } while (again);
+        timer = setTimeout(tick, every);
+      };
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          tick();
+        }
+      });
+      return { now: tick };
+    }
+
+    // ---- Donate ----
+
+    // siteInfo asks for the site's settings and shows the footer's Donate line only for a Stripe
+    // payment link. A box host asks its own /_/site once, since the site answers no other origin,
+    // and takes the answer cap from its status. The site asks /api/site every 10 seconds and takes
+    // the answer cap from it, since an admin can change the cap while the page is open.
+    async function siteInfo() {
+      let link = "";
+      try {
+        const r = await getJSON(ON_SITE ? "/api/site" : "/_/site");
+        if (r.ok && r.data) {
+          link = typeof r.data.donate_url === "string" ? r.data.donate_url : "";
+          if (ON_SITE && capOf(r.data.max_tokens)) {
+            state.maxTokens = r.data.max_tokens;
+          }
+        }
+      } catch (e) {
+        return;
+      }
+      if (!DONATE_RE.test(link)) {
+        return;
+      }
+      for (const a of document.querySelectorAll("a[data-donate]")) {
+        a.href = link;
+      }
+      for (const row of document.querySelectorAll("[data-donate-line]")) {
+        row.hidden = false;
+      }
+    }
+
+    const statusPoller = poller(ON_SITE ? checkChosen : checkBox, STATUS_EVERY);
+    if (ON_SITE) {
+      ui.boxPickWrap.hidden = false;
+      poller(listBoxes, BOXES_EVERY).now();
+      poller(siteInfo, BOXES_EVERY).now();
+    } else {
+      ui.boxFixed.hidden = false;
+      siteInfo();
+    }
+    statusPoller.now();
+    choosePreset(state.preset.id);
+    showStatus();
+  }
+
+  // siteOrigin is the site's address: this page's own on the site, or a box host's without its
+  // first label (sevslaptop.communitytokens.org is on communitytokens.org).
+  function siteOrigin() {
+    if (ON_SITE) {
+      return location.origin;
+    }
+    const host = location.host;
+    const dot = host.indexOf(".");
+    return location.protocol + "//" + (dot > 0 ? host.slice(dot + 1) : host);
+  }
+})();
