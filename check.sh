@@ -403,7 +403,7 @@ stage_types() {
     for target in "${TARGETS[@]}"; do
       goos=${target%/*}
       goarch=${target#*/}
-      if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go -C "${mod}" build ./... 2>&1); then
+      if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go -C "${mod}" build -o /dev/null ./... 2>&1); then
         problem "go build failed in ${mod} for ${target}:"
         indent "${out}"
       fi
