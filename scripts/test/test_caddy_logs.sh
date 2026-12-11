@@ -8,16 +8,17 @@
 # such as "serving initial configuration" still appear; without it (the control), the secrets
 # appear, which shows this test can see them.
 #
-# Usage: CADDY=/path/to/caddy scripts/test/test_caddy_logs.sh   (default: caddy on PATH)
-# Caddy v2.11.9, the version deploy/remote.sh installs. bash 3.2 (macOS) or later.
+# Usage: scripts/test/test_caddy_logs.sh   (CADDY=/path/to/caddy names another binary)
+# Caddy v2.11.9, the version deploy/remote.sh installs, from scripts/tools.lock through
+# scripts/tools.sh, which checks its SHA-256. bash 3.2 (macOS) or later.
 set -euo pipefail
 export LC_ALL=C
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 caddy=${CADDY:-}
-if [[ -z "${caddy}" ]]; then caddy=$(command -v caddy || true); fi
-if [[ -z "${caddy}" || ! -x "${caddy}" ]]; then
-	echo "test_caddy_logs.sh: needs Caddy v2.11.9; set CADDY=/path/to/caddy" >&2
+if [[ -z "${caddy}" ]]; then caddy=$("${root}/scripts/tools.sh" path caddy) || exit 2; fi
+if [[ ! -x "${caddy}" ]]; then
+	echo "test_caddy_logs.sh: ${caddy} is not an executable Caddy v2.11.9" >&2
 	exit 2
 fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/ct-caddy-test.XXXXXX")
