@@ -156,6 +156,34 @@ The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.
   carries the line merges to main; a commit on any other branch never
   deploys (definition of done, item 7; `scripts/test/test_deploy_gate.sh`).
 
+## When CI cannot run
+
+The organization's Actions allowance on the Free plan is 2,000 Linux
+minutes a month (ADR 0006), counted from the first of the month. When they
+are used up and the Actions spending limit is $0, GitHub stops running
+jobs, so no new commit gets a green `ci-status`, and `deploy/deploy.sh`
+refuses every deploy. `--demo-day-override` lifts only the demo-day
+refusal, and no flag gets past the release gate.
+
+The way back:
+
+1. Read the month's use, in the organization's Billing and licensing
+   settings or with the read-only call
+   `gh api organizations/economyofwisdom/settings/billing/usage/summary`.
+2. Sev raises the organization's Actions spending limit above $0, or the
+   allowance resets on the first of the month.
+3. Push a new commit. A failed attempt refuses its commit for good, so a
+   re-run of the old one cannot pass the gate. When the code needs no
+   change, an empty commit serves:
+   `git commit --allow-empty -m "ci: run the gates again"`. On main it
+   arrives through a pull request.
+4. Wait for `ci-status` to pass on the new commit, then deploy.
+
+A CI run bills 14 to 15 minutes: nine jobs, each rounded up to the whole
+minute (read on 11 December 2026, when December's use stood at 353
+minutes). Read the remaining minutes before the freeze on Tuesday 15
+December 2026.
+
 ## Writing
 
 Docs, commit messages, pull requests and every word on the site follow the

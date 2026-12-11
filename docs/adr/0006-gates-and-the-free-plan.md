@@ -99,7 +99,13 @@ holds the rulings made while building them.
   alone.
 - A CI run costs about 8 billed minutes, about 12 when selftest runs, and the
   nightly about 11 to 15 (measured in gates Task G4), against the Free plan's
-  2,000 a month.
+  2,000 a month. The nine-job runs of 11 December 2026 billed 14 to 15
+  minutes each, with every job rounded up to the whole minute.
+- When the month's minutes run out under a $0 spending limit, no new commit
+  gets a green `ci-status`, and the release gate refuses every deploy. The
+  gate has no flag that skips it; `CONTRIBUTING.md`, "When CI cannot run",
+  gives the way back: raise the spending limit or wait for the month's
+  reset, then push a new commit.
 - `selftest`, the tests of the gate scripts themselves, runs on gate changes,
   on every push to main and every night, and skips other pushes.
 - A failed or cancelled `ci-status` attempt refuses its commit for good, a

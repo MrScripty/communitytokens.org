@@ -70,6 +70,9 @@ December 2026.
   must be on `origin/main`. Until the `deploy.sh` on `origin/main` holds the
   release gate's line, `readonly RELEASE_GATE=origin-main`, a commit on
   `origin/build/demo` deploys too; a commit on any other branch never does.
+  When the organization's Actions minutes run out, no commit gets a green
+  `ci-status` and every deploy is refused: stop and report, and follow
+  `CONTRIBUTING.md`, "When CI cannot run".
   On 16 December `deploy.sh` refuses without `--demo-day-override`, which only
   Sev passes.
   When SSH to the host fails because this computer's address changed, stop
