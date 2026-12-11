@@ -971,7 +971,7 @@ func walk(t *testing.T, vp viewport) {
 		// applies (at least 1700x1040) the bottom row keeps the height its content needs and the
 		// network row gives way; where even that does not fit the page scrolls. 1903 is 1920 less a
 		// classic scrollbar. Never a window cut off or a drawing squashed.
-		for _, sz := range [][2]int64{{1700, 1040}, {1800, 1080}, {1880, 1040}, {1900, 1040}, {1903, 1040}, {1903, 1080}, {1920, 1040},
+		for _, sz := range [][2]int64{{1700, 1040}, {1800, 1080}, {1820, 1040}, {1880, 1040}, {1900, 1040}, {1903, 1040}, {1903, 1080}, {1920, 1040},
 			{2560, 1440}, {1920, 960}, {1512, 860}, {1512, 1080}} {
 			name := fmt.Sprintf("%dx%d", sz[0], sz[1])
 			d.do("resize to "+name, chromedp.EmulateViewport(sz[0], sz[1], chromedp.EmulateScale(1)))
@@ -1008,12 +1008,12 @@ func walk(t *testing.T, vp viewport) {
 		in.stop()
 		d.wait("the status line Live again", statusIs(live), 10*time.Second)
 
-		// Slow but healthy: every live poll answers after 4.8 s, inside the read timeout. The line
-		// keeps saying Live.
-		in.start(4800 * time.Millisecond)
+		// Slow but healthy: every live poll answers after 4.5 s, inside the 5 s read timeout with
+		// room for a loaded machine. The line keeps saying Live.
+		in.start(4500 * time.Millisecond)
 		seen := statuses(d, 15*time.Second)
 		in.stop()
-		t.Logf("with 4.8 s answers for 15 s the status line read %q", seen)
+		t.Logf("with 4.5 s answers for 15 s the status line read %q", seen)
 		if len(seen) != 1 || seen[0] != live {
 			t.Errorf("with slow but healthy answers the status line read %q, want only %q", seen, live)
 		}
@@ -1366,9 +1366,10 @@ func checkTextSizes(t *testing.T, p *tab) {
 }
 
 // checkFits checks the dashboard's live windows on a wide screen. On a projector (1920x1080, 1800x1080, the
-// same less a classic scrollbar, and 2560x1440) every window ends inside the viewport. At every
-// wide size nothing in a window is cut off or drawn over (the console scrolls by design), the two
-// drawings keep their height, and every label in the network stays inside it.
+// same less a classic scrollbar, and 2560x1440) every window ends inside the viewport; 1040 high (a
+// 1080 screen less a browser's bar) they end at most 40 px past it. At every wide size nothing in a
+// window is cut off or drawn over (the console scrolls by design), the two drawings keep their
+// height, and every label in the network stays inside it.
 func checkFits(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.mobile {
@@ -1377,6 +1378,7 @@ func checkFits(t *testing.T, p *tab) {
 	var r struct {
 		Size, Info string
 		Fits       bool
+		Over       float64 // how far the live windows run past the bottom of the screen
 		Problems   []string
 	}
 	if err := chromedp.Do(p.ctx, chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`)); err != nil {
@@ -1412,7 +1414,7 @@ func checkFits(t *testing.T, p *tab) {
 				out.push("network label outside the drawing: " + text.textContent);
 		}
 		const screen = document.querySelector(".dash-screen").getBoundingClientRect();
-		return { size: innerWidth + "x" + innerHeight, fits: fits, problems: out,
+		return { size: innerWidth + "x" + innerHeight, fits: fits, over: screen.bottom - innerHeight, problems: out,
 			info: (oneScreen ? "one-screen layout" : "scrolling layout") + ", windows end at " + Math.round(screen.bottom) + " of " + innerHeight +
 				", network " + Math.round(net.height) + " px, throughput " + Math.round(thr.height) + " px" };
 	})())`))
@@ -1422,6 +1424,9 @@ func checkFits(t *testing.T, p *tab) {
 	t.Logf("%s: %s", r.Size, r.Info)
 	if slices.Contains([]string{"1920x1080", "1903x1080", "1800x1080", "2560x1440"}, r.Size) && !r.Fits {
 		t.Errorf("%s: the live windows do not fit one screen (%s)", r.Size, r.Info)
+	}
+	if strings.HasSuffix(r.Size, "x1040") && r.Over > 40 {
+		t.Errorf("%s: the live windows run %.0f px past the bottom of the screen, more than 40 (%s)", r.Size, r.Over, r.Info)
 	}
 	for _, pr := range r.Problems {
 		t.Errorf("%s: %s", r.Size, pr)

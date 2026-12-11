@@ -1092,16 +1092,19 @@ pre.code code {
   grid-template-rows: minmax(0, 1fr) auto;
 }
 
+/* The drawing fills its box and never sizes it: an SVG sized by its own viewBox would feed the
+   size it was drawn at back into the layout, so one odd measurement could stick. */
 .net {
   min-height: 22rem;
-  display: grid;
+  position: relative;
 }
 
 .net svg {
   display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  min-height: 22rem;
 }
 
 .net-empty {
@@ -1115,6 +1118,11 @@ pre.code code {
   white-space: pre;
   fill: var(--white);
   /* on: --night */
+  /* A night-coloured edge round each letter keeps a link that runs under a label from cutting it. */
+  stroke: var(--night);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
 }
 
 .net-label.place {
@@ -1178,6 +1186,15 @@ pre.code code {
   display: flex;
   flex-wrap: wrap;
   gap: 0.2rem 1.2rem;
+}
+
+/* On a wide screen the places under the drawing keep to one line, so the drawing keeps its
+   height; layoutNetwork in dashboard.js lists what fits and counts the rest. */
+@media (min-width: 1200px) {
+  #net-places {
+    white-space: nowrap;
+    overflow: hidden;
+  }
 }
 
 .key-dot {
@@ -1694,8 +1711,7 @@ td.none {
   #network-window .window-body {
     grid-template-rows: minmax(0, 1fr) auto;
   }
-  .net,
-  .net svg {
+  .net {
     min-height: 0;
   }
   .console {
