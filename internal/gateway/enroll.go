@@ -155,18 +155,45 @@ const (
 )
 
 // cleanLocation trims a declared location and checks it: at most maxLocation characters, each a
-// letter in any script, a space, a hyphen, an apostrophe (' or ’) or a period. "" declares none.
+// letter in any script, a mark that follows a letter or another such mark (the vowel signs and
+// viramas of Indic scripts, a decomposed accent), a space, a hyphen, an apostrophe (' or ’) or a
+// period, and at least one letter. "" declares none.
 func cleanLocation(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	if utf8.RuneCountInString(s) > maxLocation {
 		return "", false
 	}
+	letters, inLetter := 0, false
 	for _, r := range s {
-		if !unicode.IsLetter(r) && !strings.ContainsRune(" -'’.", r) {
+		switch {
+		case unicode.IsLetter(r):
+			letters++
+			inLetter = true
+		case unicode.Is(unicode.M, r):
+			if !inLetter {
+				return "", false
+			}
+		case strings.ContainsRune(" -'’.", r):
+			inLetter = false
+		default:
 			return "", false
 		}
 	}
-	return s, true
+	return s, s == "" || letters > 0
+}
+
+// locationOf reads the location field of a start request: nil when the field is absent, and
+// false when it is present and is not a string (null included) or breaks the rule.
+func locationOf(raw json.RawMessage) (*string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	var s string
+	if string(raw) == "null" || json.Unmarshal(raw, &s) != nil {
+		return nil, false
+	}
+	l, ok := cleanLocation(s)
+	return &l, ok
 }
 
 // normInvite forgives an invite typed by hand: spaces around it and capitals.
@@ -179,8 +206,9 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		DisplayName string `json:"display_name"`
 		OwnerKey    string `json:"owner_key"` // proves possession of a taken name; optional
 		// Location is where the box is, as the producer declares it; optional. Confirm stores it on
-		// the box; absent keeps a re-enrolled box's own, "" clears it.
-		Location *string `json:"location"`
+		// the box; absent keeps a re-enrolled box's own, "" clears it. Read raw, so a value that
+		// is not a string gets the location rule rather than the decoder's message.
+		Location json.RawMessage `json:"location"`
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
 		return
@@ -203,14 +231,10 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, rule)
 		return
 	}
-	var location *string
-	if req.Location != nil {
-		l, ok := cleanLocation(*req.Location)
-		if !ok {
-			writeError(w, http.StatusBadRequest, locationRule)
-			return
-		}
-		location = &l
+	location, ok := locationOf(req.Location)
+	if !ok {
+		writeError(w, http.StatusBadRequest, locationRule)
+		return
 	}
 	b, err := g.st.GetBox(box)
 	taken := err == nil // the page can say so now; the agent may still prove possession at redeem

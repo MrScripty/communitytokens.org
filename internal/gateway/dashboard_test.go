@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -253,6 +254,124 @@ func TestStatsCache(t *testing.T) {
 	}
 }
 
+// cardReads reads how many times a box's ledger totals and connection history were read for
+// GET /api/boxes/{name}.
+func (g *Gateway) cardReads() int {
+	g.cardAggs.mu.Lock()
+	defer g.cardAggs.mu.Unlock()
+	return g.cardAggs.computed
+}
+
+// TestCardCache: GET /api/boxes/{name} reads the one box it names. The figures read from whole
+// tables, its ledger totals and its connection history, are read at most once every 2 seconds
+// however many phones on /messenger ask at once; the rest of the card (status, calls in flight
+// and waiting, the declared fields, the models) is fresh on every request.
+func TestCardCache(t *testing.T) {
+	fc := clockAt(demoNow)
+	e := newGatewayEnv(t, fc, quietHub)
+	card := cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b")
+	sev := e.enrollLoc("sevslaptop", card, strp("Vancouver"), "")
+	agent := e.connectCard("sevslaptop", sev.token, true, &card)
+	studioCard := cardWith("studio-host", 64, 0, "qwen2.5:0.5b")
+	studio := e.enroll("studio", studioCard, "")
+	e.enroll("bad-box", cardWith("bad-host", 8, 0, "m"), "")
+	e.mustAdmin("disable-box", "bad-box")
+	e.addKey("key_consumer", "ctk_consumer", "", false)
+	e.usage("u1", "sevslaptop", demoNow, 900, 200, intp(1), intp(2), nil) // a card counts rows since the box was created
+
+	get := func(name string) cardView {
+		t.Helper()
+		var c cardView
+		e.do("GET", "/api/boxes/"+name, nil).want(t, 200).decode(t, &c)
+		return c
+	}
+	reads := e.gw.cardReads()
+	if c := get("sevslaptop"); c.Usage.Requests != 1 || c.Status != "online" || c.InFlight != 0 || c.Location != "Vancouver" {
+		t.Fatalf("first read %+v", c)
+	}
+	if n := e.gw.cardReads() - reads; n != 1 {
+		t.Fatalf("%d reads for the first request, want 1", n)
+	}
+
+	// Within 2 s: the totals read stand; a call in flight, and the agent leaving, show at once.
+	e.usage("u2", "sevslaptop", demoNow, 900, 200, intp(10), intp(20), nil)
+	res := e.postAsync("sevslaptop", "ctk_consumer", chatBody("qwen4:35b-a3b", "hello", true))
+	id := agent.nextReq().ID
+	fc.Advance(1999 * time.Millisecond)
+	if c := get("sevslaptop"); c.Usage.Requests != 1 || c.Status != "online" || c.InFlight != 1 || c.Slots != 2 {
+		t.Fatalf("a call in flight, within 2 s: %+v", c)
+	}
+	agent.answer(id, "hi")
+	if r := recv(t, res); r.status != 200 {
+		t.Fatalf("call %d %s", r.status, r.body)
+	}
+	agent.ws.CloseNow()
+	waitFor(t, "sevslaptop offline", func() bool { return !e.hub.Online("sevslaptop") })
+	// Last seen: the heartbeat the hub had when the totals were read, until the disconnect is read.
+	if c := get("sevslaptop"); c.Usage.Requests != 1 || c.Status != "offline" || c.InFlight != 0 || c.LastSeen == nil ||
+		!c.LastSeen.Equal(demoNow) {
+		t.Fatalf("the agent gone, within 2 s: %+v", c)
+	}
+	if n := e.gw.cardReads() - reads; n != 1 {
+		t.Fatalf("%d reads within 2 s, want 1", n)
+	}
+	fc.Advance(time.Millisecond)
+	if c := get("sevslaptop"); c.Usage.Requests != 3 || c.Usage.Tokens != 33 || c.Status != "offline" || c.LastSeen == nil {
+		t.Fatalf("read again at 2 s: %+v", c)
+	}
+
+	// Another box is its own read; its declared location is fresh when it is enrolled again.
+	if c := get("studio"); c.Location != "" || c.Status != "offline" || len(c.Models) != 1 || c.Models[0].Name != "qwen2.5:0.5b" {
+		t.Fatalf("studio %+v", c)
+	}
+	if n := e.gw.cardReads() - reads; n != 3 {
+		t.Fatalf("%d reads after studio's first, want 3", n)
+	}
+	e.enrollLoc("studio", studioCard, strp("Burnaby"), studio.token)
+	if c := get("studio"); c.Location != "Burnaby" {
+		t.Fatalf("studio enrolled again within 2 s: %+v", c)
+	}
+	// An unknown or disabled box reads nothing.
+	e.do("GET", "/api/boxes/nobody", nil).wantError(t, 404, "unknown box")
+	e.do("GET", "/api/boxes/bad-box", nil).wantError(t, 404, "unknown box")
+	if n := e.gw.cardReads() - reads; n != 3 {
+		t.Fatalf("%d reads, want 3: studio within 2 s, an unknown box and a disabled one read nothing", n)
+	}
+
+	// A room of phones: 40 requests at once read once.
+	fc.Advance(2 * time.Second)
+	before := e.gw.cardReads()
+	const n = 40
+	bodies := make([][]byte, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := http.Get(e.srv.URL + "/api/boxes/sevslaptop")
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != 200 {
+				errs[i] = errors.New(resp.Status)
+			}
+			bodies[i], _ = io.ReadAll(resp.Body)
+		}()
+	}
+	wg.Wait()
+	for i := range bodies {
+		if errs[i] != nil || !bytes.Equal(bodies[i], bodies[0]) {
+			t.Fatalf("request %d: %v %s", i, errs[i], bodies[i])
+		}
+	}
+	if got := e.gw.cardReads() - before; got != 1 {
+		t.Fatalf("%d reads for %d concurrent requests, want 1", got, n)
+	}
+}
+
 type activityJSON struct {
 	Events    []map[string]any `json:"events"`
 	NextAfter int64            `json:"next_after"`
@@ -340,10 +459,19 @@ func TestActivity(t *testing.T) {
 	var lastTS time.Time
 	for i, ev := range all.Events {
 		ts, err := time.Parse(time.RFC3339Nano, ev["ts"].(string))
-		if err != nil || ts.Before(lastTS) || (i > 0 && evID(ev) <= evID(all.Events[i-1])) {
+		if err != nil || (i > 0 && evID(ev) <= evID(all.Events[i-1])) {
+			t.Fatalf("event %d out of order: %v", i, ev)
+		}
+		if ev["kind"] == "key_issued" { // to the minute, so it can fall before the event ahead of it
+			continue
+		}
+		if ts.Before(lastTS) {
 			t.Fatalf("event %d out of order: %v", i, ev)
 		}
 		lastTS = ts
+	}
+	if ev := all.Events[1]; ev["ts"] != demoNow.Truncate(time.Minute).Format(time.RFC3339Nano) {
+		t.Errorf("key issued at %s, shown at %v: want the minute it was issued in", demoNow.Add(time.Second), ev["ts"])
 	}
 	if all.NextAfter != evID(all.Events[6]) {
 		t.Fatalf("next_after %d, want the last id %d", all.NextAfter, evID(all.Events[6]))
@@ -440,15 +568,92 @@ func TestActivity(t *testing.T) {
 	e.do("POST", "/api/activity", map[string]any{}).want(t, 404)
 }
 
+// TestActivityPrivacy: a projected console must not tie a key to a person or publish a box's
+// schedule. A key_issued event shows the minute the key was issued in; box_online and box_offline
+// events older than 24 hours are not served, and the cursor moves past them as past hidden boxes.
+// Calls and keys stay however old they are.
+func TestActivityPrivacy(t *testing.T) {
+	fc := clockAt(demoNow) // 03:30:20 UTC
+	e := newGatewayEnv(t, fc, quietHub)
+	card := cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b")
+	en := e.enroll("sevslaptop", card, "")
+	agent := e.connectCard("sevslaptop", en.token, true, &card) // box_online at 03:30:20
+	fc.Advance(17*time.Second + 345*time.Millisecond)
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200) // key_issued at 03:30:37.345
+	fc.Advance(time.Second)
+	e.usage("u1", "sevslaptop", fc.Now().Add(-time.Second), 1000, 200, intp(3), intp(4), nil) // call at 03:30:38.345
+	fc.Advance(time.Minute)
+	agent.ws.CloseNow() // box_offline at 03:31:38.345
+	waitFor(t, "box_offline in the journal", func() bool {
+		a, _ := e.activity("")
+		return len(a.Events) == 4
+	})
+
+	a, _ := e.activity("")
+	if got := evKinds(a.Events); !slices.Equal(got, []string{"box_online sevslaptop", "key_issued", "call sevslaptop", "box_offline sevslaptop"}) {
+		t.Fatalf("events %q", got)
+	}
+	want := []string{"2026-12-17T03:30:20Z", "2026-12-17T03:30:00Z", "2026-12-17T03:30:38.345Z", "2026-12-17T03:31:38.345Z"}
+	for i, ev := range a.Events {
+		if ev["ts"] != want[i] {
+			t.Errorf("%s at %v, want %s", ev["kind"], ev["ts"], want[i])
+		}
+	}
+	ids := map[string]int64{}
+	for _, ev := range a.Events {
+		ids[ev["kind"].(string)] = evID(ev)
+	}
+
+	// A day after it came online: the online event is past 24 hours, the offline one is not.
+	fc.Advance(24*time.Hour - time.Minute)
+	a, _ = e.activity("")
+	if got := evKinds(a.Events); !slices.Equal(got, []string{"key_issued", "call sevslaptop", "box_offline sevslaptop"}) {
+		t.Fatalf("after 24 hours: %q", got)
+	}
+	if a, _ = e.activity("?after=0&limit=1"); len(a.Events) != 1 || a.Events[0]["kind"] != "key_issued" || a.NextAfter != ids["key_issued"] {
+		t.Fatalf("after 0, limit 1: %q next %d, want the key and the cursor on it", evKinds(a.Events), a.NextAfter)
+	}
+	// Exactly 24 hours after it, the offline event is still served; a millisecond later it is not.
+	fc.Advance(time.Minute)
+	if a, _ = e.activity(""); len(a.Events) != 3 {
+		t.Fatalf("at 24 hours: %q", evKinds(a.Events))
+	}
+	fc.Advance(time.Millisecond)
+	a, _ = e.activity("")
+	if got := evKinds(a.Events); !slices.Equal(got, []string{"key_issued", "call sevslaptop"}) || a.NextAfter != ids["box_offline"] {
+		t.Fatalf("after 24 hours and more: %q next %d, want the call and key and the cursor past the offline event", got, a.NextAfter)
+	}
+	if a, _ = e.activity("?after=" + strconv.FormatInt(ids["call"], 10)); len(a.Events) != 0 || a.NextAfter != ids["box_offline"] {
+		t.Fatalf("after the call: %q next %d", evKinds(a.Events), a.NextAfter)
+	}
+	if a, _ = e.activity("?limit=1"); len(a.Events) != 1 || a.Events[0]["kind"] != "call" {
+		t.Fatalf("newest 1: %q", evKinds(a.Events))
+	}
+
+	// The box comes back: its new online event is served.
+	e.connectCard("sevslaptop", en.token, true, &card)
+	waitFor(t, "box_online again", func() bool {
+		a, _ := e.activity("")
+		return len(a.Events) == 3 && a.Events[2]["kind"] == "box_online"
+	})
+}
+
 // TestEnrollLocation: a producer may declare where the box is: at most 40 characters of letters
-// (any script), spaces, hyphens, apostrophes and periods. Confirm stores it on the box; cards and
-// events show it; a re-enrollment changes it, keeps it when it sends none, and clears it with "".
+// (any script, with the marks that follow a letter), spaces, hyphens, apostrophes and periods, and
+// at least one letter. Confirm stores it on the box; cards and events show it; a re-enrollment
+// changes it, keeps it when it sends none, and clears it with "".
 func TestEnrollLocation(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	const rule = "location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods"
-	for _, bad := range []string{"Vancouver, BC", "V6B 1A1", "Vancouver!", "<b>Vancouver</b>", "Van\ncouver", "Van\tcouver",
+	for _, bad := range []any{"Vancouver, BC", "V6B 1A1", "Vancouver!", "<b>Vancouver</b>", "Van\ncouver", "Van\tcouver",
 		"Van​couver", "‮Vancouver", "Vancouver \U0001F642", strings.Repeat("a", 41), strings.Repeat("é", 41),
-		"https://evil.example", "Vancouver_BC", "é"} {
+		"https://evil.example", "Vancouver_BC",
+		// Punctuation with no letter.
+		".", "...", "-", "'", "’", "- . -", "’’",
+		// A mark that follows no letter.
+		"́", "́Vancouver", "Van ́couver", "Vancouver'́", "Vancouver.́", "ि", "- ੈ",
+		// Anything that is not a string.
+		42, true, false, map[string]any{"name": "Vancouver"}, []any{"Vancouver"}, nil} {
 		e.do("POST", "/api/enroll/start", map[string]any{"invite": e.invite(), "box": "sevslaptop", "location": bad}).
 			wantError(t, 400, rule)
 	}
@@ -456,7 +661,12 @@ func TestEnrollLocation(t *testing.T) {
 		t.Fatalf("%d enrollments after refused locations", n)
 	}
 	for _, good := range []string{"Vancouver", "North Vancouver", "Saint-Jean-sur-Richelieu", "St. John's", "L’Anse-au-Loup",
-		"Montréal", "Zürich", "東京", strings.Repeat("é", 40), "  Squamish  ", ""} {
+		"Montréal", "Zürich", "東京", strings.Repeat("é", 40), "  Squamish  ", "",
+		// Marks after a letter: Gurmukhi and Devanagari vowel signs, Tamil and Bengali, and a
+		// decomposed accent.
+		"ਵੈਨਕੂਵਰ", "नई दिल्ली", "é",
+		"Montréal", "தமிழ்நாடு", "Hà Nội",
+		"ভ্যাঙ্কুভার"} {
 		e.do("POST", "/api/enroll/start", map[string]any{"invite": e.invite(), "box": "sevslaptop", "location": good}).want(t, 200)
 	}
 
@@ -503,10 +713,22 @@ func TestEnrollLocation(t *testing.T) {
 // TestDonateURL: serve --donate-url takes a Stripe payment link only; GET /api/site gives it to
 // the page, empty when unset.
 func TestDonateURL(t *testing.T) {
-	for _, good := range []string{"https://buy.stripe.com/test_00g5kE0aB1cD2eF3gH", "https://donate.stripe.com/abc123",
-		"https://buy.stripe.com/abc?locale=fr-CA"} {
+	for _, good := range []string{"https://buy.stripe.com/test_00g5kE0aB1cD2eF3gH", "https://donate.stripe.com/abc123"} {
 		if err := checkDonateURL(good); err != nil {
 			t.Errorf("%q refused: %v", good, err)
+		}
+	}
+	// A query string or fragment could carry anything onto every visitor's link (a prefilled
+	// email, a reference): the link goes up as Stripe gives it, with nothing after the path.
+	for _, bad := range []string{"https://buy.stripe.com/abc?locale=fr-CA", "https://buy.stripe.com/abc?", "https://buy.stripe.com/abc#",
+		"https://buy.stripe.com/abc#x", "https://donate.stripe.com/abc?prefilled_email=a%40b.example#top", "https://buy.stripe.com/abc/?a"} {
+		err := checkDonateURL(bad)
+		if err == nil {
+			t.Errorf("%q accepted", bad)
+			continue
+		}
+		if want := `donate URL "` + bad + `": must have no query string or fragment (nothing from ? or #)`; err.Error() != want {
+			t.Errorf("%q: %q, want %q", bad, err, want)
 		}
 	}
 	for _, bad := range []string{"http://buy.stripe.com/abc", "https://buy.stripe.com/", "https://buy.stripe.com",

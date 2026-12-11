@@ -9,6 +9,12 @@
 
 (function () {
   const KEY_RE = /^ctk_[a-z2-7]{32}$/;
+  // A Stripe payment link, as the gateway's --donate-url accepts it.
+  const DONATE_RE = /^https:\/\/(buy|donate)\.stripe\.com\/[A-Za-z0-9_\/-]+$/;
+  // An engine's error for a conversation longer than the model's context: llama.cpp's server
+  // ("exceeds the available context size", exceed_context_size_error), LM Studio ("context
+  // length"), OpenAI-style servers ("maximum context length", context_length_exceeded).
+  const CONTEXT_RE = /context[ _-]?(length|size|window)|exceed_context|maximum context/i;
   let key = "";
   let linkKeyBad = false;
   if (location.hash.startsWith("#k=")) {
@@ -200,15 +206,29 @@
       return "on " + state.box.name + " · " + state.model;
     }
 
+    // setText and setData write only a change, so a poll that finds the box as it was leaves the
+    // page alone: a selection stays, and a screen reader does not hear the status again.
+    function setText(target, text) {
+      if (target.textContent !== text) {
+        target.textContent = text;
+      }
+    }
+
+    function setData(target, name, value) {
+      if (target.dataset[name] !== value) {
+        target.dataset[name] = value;
+      }
+    }
+
     function showRuns() {
       const text = runsText();
       for (const el of ui.contacts.querySelectorAll("[data-f=runs]")) {
-        el.textContent = text;
+        setText(el, text);
       }
-      ui.chatRuns.textContent = text;
-      ui.contacts.dataset.status = state.box ? state.box.status : "offline";
+      setText(ui.chatRuns, text);
+      setData(ui.contacts, "status", state.box ? state.box.status : "offline");
       if (!ON_SITE && state.box) {
-        ui.boxName.textContent = state.box.display_name ? state.box.display_name + " (" + state.box.name + ")" : state.box.name;
+        setText(ui.boxName, state.box.display_name ? state.box.display_name + " (" + state.box.name + ")" : state.box.name);
       }
     }
 
@@ -227,9 +247,9 @@
         text = b.name + " is offline";
         st = "offline";
       }
-      ui.status.textContent = text;
-      ui.status.dataset.state = st;
-      ui.load.textContent = st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "";
+      setText(ui.status, text);
+      setData(ui.status, "state", st);
+      setText(ui.load, st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "");
     }
 
     async function getJSON(url) {
@@ -477,6 +497,31 @@
       return "";
     }
 
+    // tooLong reports whether an error says the conversation no longer fits: the gateway's 413,
+    // or an engine's context-length error, in its message, type or code.
+    function tooLong(status, data) {
+      if (status === 413) {
+        return true;
+      }
+      const e = data && data.error;
+      if (!e) {
+        return false;
+      }
+      const words = typeof e === "string" ? e : [e.message, e.type, e.code].filter((v) => typeof v === "string").join(" ");
+      return CONTEXT_RE.test(words);
+    }
+
+    // failed is the transcript line for an error the box or the gateway answered (status 0: inside
+    // a stream): it leads with the box's name, and when the conversation no longer fits it says
+    // how to go on.
+    function failed(box, status, data) {
+      let s = box.name + ": " + (errorOf(data) || (status ? "error " + status : "error"));
+      if (tooLong(status, data)) {
+        s += (/[.!?]$/.test(s) ? "" : ".") + " Clear the conversation to start again.";
+      }
+      return s;
+    }
+
     // ---- Sending ----
 
     function showButtons() {
@@ -527,7 +572,7 @@
       let answerEl = null;
       const onEvent = (obj) => {
         if (obj.error) {
-          failure = errorOf(obj) || "The box reported an error.";
+          failure = failed(box, 0, obj);
           return;
         }
         const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
@@ -537,6 +582,9 @@
           const reasoning = delta.reasoning_content || delta.reasoning;
           if ((content || reasoning) && !first) {
             first = performance.now();
+          }
+          if (reasoning && !answerEl) { // reasoning before any answer: the model is thinking
+            setText(waiting, "Thinking.");
           }
           if (content) {
             if (!answerEl) {
@@ -567,7 +615,7 @@
           } catch (e) {
             data = null;
           }
-          failure = errorOf(data) || "The box answered " + res.status + ".";
+          failure = failed(box, res.status, data);
           if (res.status === 401) {
             forgetKey("The box refused this key. Paste another one.");
           }
@@ -703,6 +751,29 @@
       return { now: tick };
     }
 
+    // ---- Donate ----
+
+    // siteInfo asks once for the site's settings and shows the footer's Donate line only for a
+    // Stripe payment link. A box host asks its own /_/site, since the site answers no other origin.
+    async function siteInfo() {
+      let link = "";
+      try {
+        const r = await getJSON(ON_SITE ? "/api/site" : "/_/site");
+        link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
+      } catch (e) {
+        return;
+      }
+      if (!DONATE_RE.test(link)) {
+        return;
+      }
+      for (const a of document.querySelectorAll("a[data-donate]")) {
+        a.href = link;
+      }
+      for (const row of document.querySelectorAll("[data-donate-line]")) {
+        row.hidden = false;
+      }
+    }
+
     const statusPoller = poller(ON_SITE ? checkChosen : checkBox, STATUS_EVERY);
     if (ON_SITE) {
       ui.boxPickWrap.hidden = false;
@@ -713,6 +784,7 @@
     statusPoller.now();
     choosePreset(state.preset.id);
     showStatus();
+    siteInfo();
   }
 
   // siteOrigin is the site's address: this page's own on the site, or a box host's without its

@@ -78,7 +78,7 @@ func TestEventsJournal(t *testing.T) {
 	must(t, s.CloseConnection(c2, at(20000))) // the last connection closes: offline
 	must(t, s.DisableBox("bad-box"))
 
-	evs, max, err := s.Activity(0, 50, false)
+	evs, max, err := s.Activity(0, 50, false, time.Time{})
 	must(t, err)
 	want := []string{"box_online sevslaptop", "key_issued ", "call sevslaptop", "call sevslaptop", "box_offline sevslaptop"}
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -110,22 +110,36 @@ func TestEventsJournal(t *testing.T) {
 		t.Fatalf("offline %+v", e)
 	}
 
-	page, _, err := s.Activity(evs[1].ID, 2, false)
+	page, _, err := s.Activity(evs[1].ID, 2, false, time.Time{})
 	must(t, err)
 	if len(page) != 2 || page[0].ID != evs[2].ID || page[1].ID != evs[3].ID {
 		t.Fatalf("after %d limit 2: %+v", evs[1].ID, page)
 	}
-	newest, max2, err := s.Activity(0, 2, true)
+	newest, max2, err := s.Activity(0, 2, true, time.Time{})
 	must(t, err)
 	if len(newest) != 2 || newest[0].ID != evs[3].ID || newest[1].ID != evs[4].ID || max2 != max {
 		t.Fatalf("newest 2: %+v (max %d)", newest, max2)
 	}
-	if rest, _, err := s.Activity(max, 50, false); err != nil || len(rest) != 0 {
+	if rest, _, err := s.Activity(max, 50, false, time.Time{}); err != nil || len(rest) != 0 {
 		t.Fatalf("after the last id: %+v %v", rest, err)
+	}
+	// Online and offline events before boxSince are left out; calls and keys are not.
+	recent, max3, err := s.Activity(0, 50, false, at(20000))
+	must(t, err)
+	if got := kinds(recent); !slices.Equal(got, want[1:]) || max3 != max {
+		t.Fatalf("box events since the offline: %q (max %d), want %q", got, max3, want[1:])
+	}
+	recent, _, err = s.Activity(0, 50, false, at(20001))
+	must(t, err)
+	if got := kinds(recent); !slices.Equal(got, want[1:4]) {
+		t.Fatalf("box events since after the offline: %q, want %q", got, want[1:4])
+	}
+	if recent, _, err = s.Activity(0, 1, true, at(20001)); err != nil || len(recent) != 1 || recent[0].ID != evs[3].ID {
+		t.Fatalf("the newest since after the offline: %+v %v", recent, err)
 	}
 	// A hidden event at the tail: nothing to show, and max moves past it so a cursor can too.
 	must(t, s.InsertUsage(Usage{ID: "u5", TS: at(21000), Box: "test-e2e", KeyID: "kc1", Model: "m", DurationMS: 10, Status: 200, Test: true}))
-	if rest, m, err := s.Activity(max, 50, false); err != nil || len(rest) != 0 || m != max+1 {
+	if rest, m, err := s.Activity(max, 50, false, time.Time{}); err != nil || len(rest) != 0 || m != max+1 {
 		t.Fatalf("after a hidden tail: %+v max %d %v, want none and %d", rest, m, err, max+1)
 	}
 
@@ -142,7 +156,7 @@ func TestEventsJournal(t *testing.T) {
 	_, err = s.OpenConnection("studio", at(31000))
 	must(t, err)
 	must(t, s.CloseOpenConnections(at(40000)))
-	evs, _, err = s.Activity(0, 50, false)
+	evs, _, err = s.Activity(0, 50, false, time.Time{})
 	must(t, err)
 	want = append(want, "box_online studio", "box_offline studio")
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -152,7 +166,7 @@ func TestEventsJournal(t *testing.T) {
 	// release-name deletes the box's connection history, so its online and offline events go;
 	// its calls stay in the ledger and in the journal.
 	must(t, s.ReleaseBox("sevslaptop"))
-	evs, _, err = s.Activity(0, 50, false)
+	evs, _, err = s.Activity(0, 50, false, time.Time{})
 	must(t, err)
 	want = []string{"key_issued ", "call sevslaptop", "call sevslaptop", "box_online studio", "box_offline studio"}
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -199,7 +213,7 @@ func TestEventsBackfill(t *testing.T) {
 	s, err = Open(path)
 	must(t, err)
 	defer s.Close()
-	evs, _, err := s.Activity(0, 50, false)
+	evs, _, err := s.Activity(0, 50, false, time.Time{})
 	must(t, err)
 	want := []string{"box_online sevslaptop", "key_issued ", "call sevslaptop", "box_offline sevslaptop", "box_online sevslaptop"}
 	if got := kinds(evs); !slices.Equal(got, want) {
@@ -215,7 +229,7 @@ func TestEventsBackfill(t *testing.T) {
 	s.Close()
 	s, err = Open(path)
 	must(t, err)
-	again, _, err := s.Activity(0, 50, false)
+	again, _, err := s.Activity(0, 50, false, time.Time{})
 	must(t, err)
 	if len(again) != len(evs) {
 		t.Fatalf("reopen: %d events, want %d", len(again), len(evs))
@@ -289,8 +303,10 @@ func TestQueriesUseIndexes(t *testing.T) {
 		{"today's totals", sqlTotalsSince, []any{1, 0}, "usage_ts"},
 		{"keys issued today", sqlCountEvents, []any{EventKeyIssued, 1}, "events_kind_ts"},
 		{"throughput", sqlServedSince, []any{EventCall, 1}, "events_kind_ts"},
-		{"activity after", sqlActivity + `ASC LIMIT ?`, []any{1, 9, 50}, "PRIMARY KEY"},
-		{"activity newest", sqlActivity + `DESC LIMIT ?`, []any{0, 9, 50}, "PRIMARY KEY"},
+		{"activity after", sqlActivity + `ASC LIMIT ?`, []any{1, 9, 1, 50}, "PRIMARY KEY"},
+		{"activity newest", sqlActivity + `DESC LIMIT ?`, []any{0, 9, 1, 50}, "PRIMARY KEY"},
+		{"one box's totals", sqlBoxTotal, []any{"sevslaptop"}, "usage_box_ts"},
+		{"one box's connections", sqlBoxConnStats, []any{1, "sevslaptop"}, "connections_box"},
 	} {
 		rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+tc.query, tc.args...)
 		must(t, err)

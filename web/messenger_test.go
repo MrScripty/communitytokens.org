@@ -100,7 +100,7 @@ func TestChatFilesUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range regexp.MustCompile(`/_/[A-Za-z0-9./-]+`).FindAllString(all, -1) {
-		if m == "/_/status" {
+		if m == "/_/status" || m == "/_/site" { // the gateway's answers on a box host
 			continue
 		}
 		if _, err := fs.Stat(chatFiles, "chat/"+strings.TrimPrefix(m, "/_/")); err != nil {
@@ -227,7 +227,21 @@ func TestChatCopy(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`"Connected to Community Compute"`, `" is offline"`, `" prompt and "`, `" completion tokens"`,
-		`", first token in "`} {
+		`", first token in "`, `"Thinking."`, `" Clear the conversation to start again."`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %s", want)
+		}
+	}
+	// The Donate line, in the landing page's words, hidden until the site gives a payment link.
+	donate := regexp.MustCompile(`<p\b[^>]*\bdata-donate-line\b[^>]*>.*?</p>`).FindString(text)
+	if donate != `<p data-donate-line hidden><a data-donate>Donate</a> · The Economy of Wisdom Foundation is a not-for-profit `+
+		`society, so it does not issue tax receipts.</p>` {
+		t.Errorf("donate line %q", donate)
+	}
+	if i := strings.Index(text, `<footer class="foot">`); i < 0 || !strings.Contains(text[i:], "data-donate-line") {
+		t.Error("the donate line is not in the footer")
+	}
+	for _, want := range []string{`"/api/site"`, `"/_/site"`, `DONATE_RE.test(`} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %s", want)
 		}

@@ -900,6 +900,35 @@ WHERE (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, li
 	return out, rows.Err()
 }
 
+// BoxTotal is BoxTotals for one box: its served rows since it was created, found by usage_box_ts.
+func (s *Store) BoxTotal(name string) (Totals, error) {
+	t := Totals{Box: name}
+	err := s.db.QueryRow(sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens)
+	return t, err
+}
+
+// BoxConnStats is ConnectionStats for one box, found by connections_box.
+func (s *Store) BoxConnStats(name string, now time.Time) (ConnStats, error) {
+	var secs int64
+	var last sql.NullInt64
+	if err := s.db.QueryRow(sqlBoxConnStats, now.Unix(), name).Scan(&secs, &last); err != nil {
+		return ConnStats{}, err
+	}
+	cs := ConnStats{Online: time.Duration(secs) * time.Second}
+	if last.Valid {
+		t := time.Unix(last.Int64, 0).UTC()
+		cs.Disconnected = &t
+	}
+	return cs, nil
+}
+
+const (
+	sqlBoxTotal = `SELECT COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
+FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at`
+	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?) - connected_at),0), MAX(disconnected_at)
+FROM connections WHERE box=?`
+)
+
 // ConnStats sums a box's connection history.
 type ConnStats struct {
 	Online       time.Duration // connected time, an open connection counted to now
@@ -1090,11 +1119,12 @@ type Event struct {
 	DurationMS, Status                     int
 }
 
-// Activity reads the journal without test boxes, disabled boxes or test rows, oldest first. With
-// newest it returns the newest limit events; otherwise at most limit events after the id after.
-// It also returns the highest id in the journal when it read, hidden events included, so a reader
-// can move its cursor past events it is not shown.
-func (s *Store) Activity(after int64, limit int, newest bool) ([]Event, int64, error) {
+// Activity reads the journal without test boxes, disabled boxes, test rows, or box_online and
+// box_offline events from before boxSince, oldest first. With newest it returns the newest limit
+// events; otherwise at most limit events after the id after. It also returns the highest id in
+// the journal when it read, hidden events included, so a reader can move its cursor past events
+// it is not shown.
+func (s *Store) Activity(after int64, limit int, newest bool, boxSince time.Time) ([]Event, int64, error) {
 	var max int64
 	if err := s.db.QueryRow(`SELECT COALESCE(MAX(id),0) FROM events`).Scan(&max); err != nil {
 		return nil, 0, err
@@ -1103,7 +1133,7 @@ func (s *Store) Activity(after int64, limit int, newest bool) ([]Event, int64, e
 	if newest {
 		after, query = 0, sqlActivity+`DESC LIMIT ?`
 	}
-	rows, err := s.db.Query(query, after, max, limit)
+	rows, err := s.db.Query(query, after, max, boxSince.UnixMilli(), limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1133,6 +1163,7 @@ const sqlActivity = `SELECT e.id, e.ts, e.kind, e.box, COALESCE(b.location,''), 
 u.prompt_tokens, u.completion_tokens, u.ttft_ms, COALESCE(u.duration_ms,0), COALESCE(u.status,0)
 FROM events e LEFT JOIN boxes b ON b.name=e.box LEFT JOIN usage u ON e.kind='call' AND u.id=e.ref
 WHERE e.id>? AND e.id<=? AND substr(e.box,1,5)<>'test-' AND COALESCE(b.disabled,0)=0 AND COALESCE(u.test,0)=0
+AND (e.kind NOT IN ('box_online','box_offline') OR e.ts>=?)
 ORDER BY e.id `
 
 // CountEvents counts the journal's events of kind at or after since.

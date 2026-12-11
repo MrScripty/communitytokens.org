@@ -293,14 +293,63 @@ func TestBoxStatus(t *testing.T) {
 	if got, v = status("test-e2e.communitytokens.org"); got.status != 200 || v.Name != "test-e2e" {
 		t.Errorf("test box: %d %s", got.status, got.body)
 	}
-	e.connectCard("sevslaptop", en.token, true, &card)
+	// A disabled box is offline with nothing of its card: no display name, models or calls, even
+	// with its agent still connected and a call in flight.
+	a = e.connectCard("sevslaptop", en.token, true, &card)
+	held := e.postAsync("sevslaptop", "ctk_consumer", body)
+	heldID := a.nextReq().ID
 	e.mustAdmin("disable-box", "sevslaptop")
-	if got, v = status("sevslaptop.communitytokens.org"); got.status != 200 || v.Status != "offline" {
+	if got, v = status("sevslaptop.communitytokens.org"); got.status != 200 || v.Status != "offline" || v.Name != "sevslaptop" ||
+		v.DisplayName != "" || len(v.Models) != 0 || v.InFlight != 0 || v.Queue != 0 || v.Slots != 2 ||
+		!strings.Contains(string(got.body), `"display_name":""`) || !strings.Contains(string(got.body), `"models":[]`) {
 		t.Errorf("disabled box: %d %s", got.status, got.body)
 	}
+	a.answer(heldID, "hi")
+	recv(t, held)
 	got, _ = status("nobody.communitytokens.org")
 	got.wantError(t, 404, "unknown box")
 }
+
+// TestBoxSite: /_/site on a box host gives the messenger there the site's settings, as /api/site
+// gives them on the apex: the donate link, "" when unset. The apex has no /_/site.
+func TestBoxSite(t *testing.T) {
+	const link = "https://donate.stripe.com/abc123"
+	for _, donate := range []string{"", link} {
+		e := newGatewayEnv(t, nil, func(g *Gateway) {
+			g.Chat = chat404
+			if err := g.SetDonateURL(donate); err != nil {
+				t.Fatal(err)
+			}
+		})
+		e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+		get := func(method, host, path string) apiResp {
+			r := httptest.NewRequest(method, path, nil)
+			r.Host = host
+			return e.serve(r)
+		}
+		got := get("GET", "sevslaptop.communitytokens.org", "/_/site").want(t, 200)
+		var site map[string]string
+		got.decode(t, &site)
+		if len(site) != 1 || site["donate_url"] != donate {
+			t.Errorf("donate %q: %s", donate, got.body)
+		}
+		if ct, cc := got.hdr.Get("Content-Type"), got.hdr.Get("Cache-Control"); ct != "application/json" || cc != "no-store" {
+			t.Errorf("Content-Type %q, Cache-Control %q", ct, cc)
+		}
+		checkHeaders(t, "/_/site", got.hdr, hdrBoxPage)
+		if apex := get("GET", "communitytokens.org", "/api/site"); string(apex.body) != string(got.body) {
+			t.Errorf("box host %s, apex %s", got.body, apex.body)
+		}
+		get("GET", "nobody.communitytokens.org", "/_/site").wantError(t, 404, "unknown box")
+		get("POST", "sevslaptop.communitytokens.org", "/_/site").wantError(t, 404, "not found")
+		if r := get("GET", "communitytokens.org", "/_/site"); r.status != 404 {
+			t.Errorf("apex /_/site: %d %s", r.status, r.body)
+		}
+	}
+}
+
+// chat404 stands in for web.Chat where a test needs its 404 for paths it has no file for.
+var chat404 = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 
 // TestBoxPageKeepsAPI: with the messenger on a box host, a streamed chat completion on the same
 // host still streams through the Proxy with its own headers.

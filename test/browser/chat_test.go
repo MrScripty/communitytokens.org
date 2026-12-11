@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,11 @@ const (
 	chatModel   = "qwen4:35b-a3b"
 	chatOffline = 8 * time.Second // the hub's, shortened from 45 s
 	chatPoem    = "Two screens glow on one street,\na neighbour's laptop answers mine."
+	chatDonate  = "https://donate.stripe.com/test_ctdemo" // serve --donate-url
+	// The Donate line, in the landing page's words.
+	chatDonateLine = "Donate · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts."
+	// An engine's context-length error, as llama.cpp's server words it.
+	chatContextError = "the request exceeds the available context size, try increasing it"
 )
 
 // The four contacts' system messages, as the brief gives them.
@@ -105,6 +111,9 @@ func startChatSite(t *testing.T) *chatSite {
 	gw := gateway.NewGateway(hub, proxy)
 	gw.Site = web.Handler()
 	gw.Chat = web.Chat()
+	if err := gw.SetDonateURL(chatDonate); err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewUnstartedServer(gw)
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 	origin := "http://" + chatDomain + ":" + strconv.Itoa(port)
@@ -124,11 +133,14 @@ func startChatSite(t *testing.T) *chatSite {
 
 // chatEngine is a stub Ollama: detection for enrollment, and chat completions that stream with a
 // usage report. The last user message picks the answer: "hold" waits until release is closed,
-// "long" streams for half a minute, and anything else gets a two-line poem. It records every
-// chat request it gets.
+// "long" streams for half a minute, "ponder" streams reasoning and then waits until thought is
+// closed before the poem, "overflow" answers 400 with a context-length error, "spill" starts an
+// answer and ends the stream with that error, and anything else gets a two-line poem. It records
+// every chat request it gets.
 type chatEngine struct {
 	url     string
 	release chan struct{}
+	thought chan struct{}
 
 	mu   sync.Mutex
 	reqs []*chatEngineReq
@@ -157,7 +169,7 @@ func (e *chatEngine) requests() []chatEngineReq {
 
 func startChatEngine(t *testing.T) *chatEngine {
 	t.Helper()
-	e := &chatEngine{release: make(chan struct{})}
+	e := &chatEngine{release: make(chan struct{}), thought: make(chan struct{})}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"version":"0.40.21"}`)
@@ -186,7 +198,40 @@ func startChatEngine(t *testing.T) *chatEngine {
 			words[i] = strings.Replace(words[i], "\n ", "\n", 1)
 		}
 		every := 60 * time.Millisecond
+		delta := func(field, text string) {
+			b, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{field: text}}}})
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			w.(http.Flusher).Flush()
+		}
+		cancelled := func() {
+			e.mu.Lock()
+			req.cancelled = true
+			e.mu.Unlock()
+		}
 		switch {
+		case strings.Contains(last, "overflow"):
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"error":{"code":400,"message":%q,"type":"exceed_context_size_error"}}`, chatContextError)
+			return
+		case strings.Contains(last, "spill"):
+			w.Header().Set("Content-Type", "text/event-stream")
+			delta("content", "Partial ")
+			fmt.Fprintf(w, "data: {\"error\":{\"message\":%q}}\n\n", "Context length exceeded.")
+			io.WriteString(w, "data: [DONE]\n\n")
+			return
+		case strings.Contains(last, "ponder"):
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, r := range []string{"The user ", "asks for ", "a design. "} {
+				delta("reasoning", r)
+				time.Sleep(every)
+			}
+			select {
+			case <-e.thought:
+			case <-r.Context().Done():
+				cancelled()
+				return
+			}
 		case strings.Contains(last, "hold"):
 			select {
 			case <-e.release:
@@ -480,6 +525,33 @@ func (p *chatTab) wait(what, predicate string, d time.Duration) {
 	}
 }
 
+// waitOr is wait that reports a timeout as an error and lets the walk go on, for a check the
+// steps after it do not depend on.
+func (p *chatTab) waitOr(what, predicate string, d time.Duration) bool {
+	p.t.Helper()
+	_, err := chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
+		chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(d)))
+	if err != nil {
+		p.t.Errorf("waiting %v for %s: %v", d, what, err)
+		return false
+	}
+	return true
+}
+
+// checkDonate waits for the footer's Donate line, which the page shows once the site gives it the
+// payment link, and checks its words and link.
+func (p *chatTab) checkDonate(where string) {
+	p.t.Helper()
+	if !p.waitOr("the Donate line "+where, `!document.querySelector("[data-donate-line]").hidden`, 5*time.Second) {
+		return
+	}
+	got := p.eval("the Donate line", `(() => { const l = document.querySelector("[data-donate-line]"), a = l.querySelector("a[data-donate]");
+		return [a.getAttribute("href"), a.hidden, l.closest("footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
+	if want := chatDonate + " | false | true | " + chatDonateLine; got != want {
+		p.t.Errorf("Donate line %s %q, want %q", where, got, want)
+	}
+}
+
 // open collects the CSP violations of the page it leaves, then navigates.
 func (p *chatTab) open(u string) {
 	p.t.Helper()
@@ -679,9 +751,37 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	if got := p.text("#box-name"); got != "Studio laptop ("+chatBox+")" {
 		t.Errorf("box %q", got)
 	}
+	p.checkDonate("on the box host")
 	checkChatPage(t, p)
 	p.snap("box-host-open", "")
 	p.snap("window", ".window")
+
+	// The status bar and the box's lines are written only when what they say changes: polls that
+	// find the box as it was leave them alone, so a selection or a screen reader is undisturbed.
+	statusPolls := func() int {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		n := 0
+		for _, u := range p.urls {
+			if strings.HasSuffix(u, "/_/status") {
+				n++
+			}
+		}
+		return n
+	}
+	p.do("watch the status", chromedp.Evaluate[chromedp.Void](`window.__writes = [];
+		for (const sel of [".statusbar", "#contacts", "#chat-runs", "#box-fixed"]) {
+			new MutationObserver((rs) => { for (const r of rs) window.__writes.push(sel + " " + r.type + " " + (r.attributeName || "")); })
+				.observe(document.querySelector(sel), { subtree: true, childList: true, characterData: true, attributes: true });
+		}`))
+	polls := statusPolls()
+	time.Sleep(4500 * time.Millisecond)
+	if n := statusPolls() - polls; n < 2 {
+		t.Errorf("%d status polls in 4.5 s, want 2 or more", n)
+	}
+	if writes := chatRun(p, "status writes", chromedp.Evaluate[[]string](`window.__writes`)); len(writes) > 0 {
+		t.Errorf("polls that found nothing new wrote to the page %d times: %q", len(writes), writes)
+	}
 
 	// 2. Two messages: both answers stream, and the second carries the first as history.
 	p.do("watch the answer grow", chromedp.Evaluate[chromedp.Void](`window.__lens = [];
@@ -800,6 +900,49 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("after Clear the request was %q", got(rs[len(rs)-1]))
 	}
 
+	// 4b. A model that reasons first: "Thinking." stands while only reasoning arrives, and the
+	// answer replaces it. The reasoning is not shown.
+	p.click(`.contact[data-preset="engineering"]`)
+	p.send("Please ponder a design.", false)
+	jsAnswerLines := `(` + jsConvo + `.querySelectorAll(".them").length)`
+	if p.waitOr("Thinking.", jsMetas+`.includes("Thinking.") && `+jsAnswerLines+` === 0`, 10*time.Second) {
+		p.snap("thinking", "")
+	}
+	close(eng.thought)
+	p.waitAnswered(1, 15*time.Second)
+	if m := p.metas(); slices.Contains(m, "Thinking.") || len(m) != 1 {
+		t.Errorf("notes after the answer %q, want only its token line", m)
+	}
+	if l := p.lines(); len(l) != 2 || !strings.HasSuffix(l[1], "): "+chatPoem) {
+		t.Errorf("lines after reasoning %q, want the answer alone", l)
+	}
+
+	// An engine's context-length error, as an answer and inside a stream, and a message over the
+	// gateway's 1 MB: each line leads with the box and says how to go on; Clear does it.
+	jsSystem := `[...` + jsConvo + `.querySelectorAll(".system")].map(e => e.textContent)`
+	const clearHint = " Clear the conversation to start again."
+	p.expect("/v1/chat/completions", 400)
+	p.send("Read this overflow.", false)
+	p.waitOr("the context error", jsSystem+`.includes("`+chatBox+`: `+chatContextError+`.`+clearHint+`")`, 10*time.Second)
+	p.send("Then spill.", false)
+	p.waitOr("the context error in the stream", jsSystem+`.includes("`+chatBox+`: Context length exceeded.`+clearHint+`")`, 10*time.Second)
+	p.snap("context-error", "")
+	p.expect("/v1/chat/completions", 413)
+	p.do("a message over 1 MB", chromedp.Evaluate[chromedp.Void](`document.querySelector("#message").value = "word ".repeat(220000)`))
+	p.click("#send")
+	p.waitOr("request too large", jsSystem+`.includes("`+chatBox+`: request too large.`+clearHint+`")`, 15*time.Second)
+	if got := chatRun(p, "system lines", chromedp.Evaluate[[]string](jsSystem)); len(got) != 3 {
+		t.Errorf("error lines %q, want 3", got)
+	}
+	p.click("#clear")
+	if got := p.text(".convo:not([hidden])"); got != "Say hello to Engineering Assistant." {
+		t.Errorf("after Clear %q", got)
+	}
+	if rs := eng.requests(); len(rs) != 8 || rs[5].Messages[len(rs[5].Messages)-1].Content != "Please ponder a design." ||
+		len(rs[6].Messages) != 4 || len(rs[7].Messages) != 4 {
+		t.Errorf("engine requests %d; a failed turn must stay out of the history", len(rs))
+	}
+
 	// 5. Busy: two calls hold both slots; the page shows the load and the gateway's "box busy".
 	held := make(chan int, 2)
 	for i := 0; i < 2; i++ {
@@ -822,7 +965,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.wait("both slots in use", `document.querySelector("#load").textContent === "2 of 2 slots in use, 0 waiting"`, 10*time.Second)
 	p.expect("/v1/chat/completions", 429)
 	p.send("Are you there?", false)
-	p.wait("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "box busy")`, 10*time.Second)
+	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box busy")`, 10*time.Second)
 	p.snap("busy", "")
 	close(eng.release)
 	for i := 0; i < 2; i++ {
@@ -851,6 +994,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	if got := p.text("#box-pick option"); got != "Studio laptop ("+chatBox+") · Vancouver" {
 		t.Errorf("box option %q", got)
 	}
+	p.checkDonate("on the site")
 	checkChatPage(t, p)
 	p.snap("site-open", ".window")
 	p.click(`.contact[data-preset="research"]`)
@@ -869,7 +1013,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	t.Logf("offline on the site %.1f s after the agent stopped", time.Since(stopped).Seconds())
 	p.expect("/v1/chat/completions", 503)
 	p.send("Still there?", false)
-	p.wait("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "box offline")`, 10*time.Second)
+	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
 	p.snap("site-offline", "")
 
 	// The box host without a key: the paste field, then the offline answer.
@@ -895,7 +1039,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Error("the pasted key was not taken, or stays in its field")
 	}
 	p.send("Hello?", true)
-	p.wait("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "box offline")`, 10*time.Second)
+	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
 	p.snap("box-host-offline-answer", "")
 	checkChatPage(t, p)
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"mime"
 	"net"
@@ -38,6 +39,7 @@ const (
 	defaultEventLimit  = 50
 	maxEventLimit      = 200
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
+	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
 
 	settingKeysPaused = "keys_paused" // "1" while admin pause-keys is on
 	settingKeyRate    = "key_rate"    // keys per address per hour, set by admin key-rate
@@ -58,12 +60,13 @@ type Gateway struct {
 	scheme, port string
 	donateURL    string // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
 
-	hub   *Hub
-	proxy *Proxy
-	st    *store.Store
-	now   func() time.Time
-	mux   *http.ServeMux
-	stats statsCache
+	hub      *Hub
+	proxy    *Proxy
+	st       *store.Store
+	now      func() time.Time
+	mux      *http.ServeMux
+	stats    statsCache
+	cardAggs cardAggCache
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -484,30 +487,7 @@ func (g *Gateway) cards(keep func(store.Box) bool) ([]cardView, error) {
 		if b.Disabled || !keep(b) {
 			continue
 		}
-		var c proto.Card
-		if b.CardJSON != "" {
-			if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
-				log.Printf("box %s: card: %v", b.Name, err)
-			}
-		}
-		cs := conns[b.Name]
-		v := cardView{Name: b.Name, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
-			DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.Slots, Status: "offline",
-			HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
-			InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
-			Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-			AgentVersion: c.AgentVersion, Usage: totalsOf(totals[b.Name]), Test: isTest(b.Name)}
-		v.Usage.Box = ""
-		if g.hub.Online(b.Name) {
-			v.Status = "online"
-			if seen := g.hub.lastSeen(b.Name); !seen.IsZero() {
-				seen = seen.UTC()
-				v.LastSeen = &seen
-			}
-		} else {
-			v.LastSeen = cs.Disconnected
-		}
-		out = append(out, v)
+		out = append(out, g.cardOf(b, totals[b.Name], conns[b.Name]))
 	}
 	slices.SortStableFunc(out, func(a, b cardView) int {
 		if (a.Status == "online") != (b.Status == "online") {
@@ -532,19 +512,107 @@ func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cs)
 }
 
-// getCard serves one box's card, a test box's too.
+// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
+// totals t and connection history cs; and from the hub, its status, its calls in flight and
+// waiting, and when it was last seen.
+func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats) cardView {
+	var c proto.Card
+	if b.CardJSON != "" {
+		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
+			log.Printf("box %s: card: %v", b.Name, err)
+		}
+	}
+	v := cardView{Name: b.Name, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
+		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.Slots, Status: "offline",
+		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
+		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
+		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
+		AgentVersion: c.AgentVersion, Usage: totalsOf(t), Test: isTest(b.Name)}
+	v.Usage.Box = ""
+	if g.hub.Online(b.Name) {
+		v.Status = "online"
+		if seen := g.hub.lastSeen(b.Name); !seen.IsZero() {
+			seen = seen.UTC()
+			v.LastSeen = &seen
+		}
+	} else {
+		v.LastSeen = cs.Disconnected
+	}
+	return v
+}
+
+// getCard serves one box's card, a test box's too. It reads that box alone: its row by name each
+// time, so what was declared, the models and the status are current, and its ledger totals and
+// connection history through cardAggs, at most once every 2 seconds.
 func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	cs, err := g.cards(func(b store.Box) bool { return b.Name == name })
+	b, err := g.st.GetBox(r.PathValue("name"))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && b.Disabled) {
+		writeError(w, http.StatusNotFound, "unknown box")
+		return
+	}
 	if err != nil {
 		internalError(w, "card", err)
 		return
 	}
-	if len(cs) == 0 {
-		writeError(w, http.StatusNotFound, "unknown box")
+	agg, err := g.cardAgg(b.Name)
+	if err != nil {
+		internalError(w, "card", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, cs[0])
+	cs := agg.conns
+	if agg.online && !g.hub.Online(b.Name) && !agg.seen.IsZero() {
+		// Gone since the history was read, which has no disconnect yet: last seen at the
+		// heartbeat the hub had then.
+		seen := agg.seen
+		cs.Disconnected = &seen
+	}
+	writeJSON(w, http.StatusOK, g.cardOf(b, agg.totals, cs))
+}
+
+// cardAggCache holds, per box, the parts of its card read from whole tables: its ledger totals
+// and its connection history. Requests wait on mu while one reads, so a room of phones on
+// /messenger polling one box reads them once every 2 seconds. Entries older than that are
+// dropped at each read, so the map holds only boxes asked for in the last 2 seconds.
+type cardAggCache struct {
+	mu       sync.Mutex
+	boxes    map[string]cardAgg
+	computed int // reads so far, for tests
+}
+
+type cardAgg struct {
+	at     time.Time
+	totals store.Totals
+	conns  store.ConnStats
+	online bool      // the box was online when this was read
+	seen   time.Time // and the hub had last heard from it then
+}
+
+// cardAgg returns box's cached totals and connection history, reading them when they are older
+// than cardAggTTL.
+func (g *Gateway) cardAgg(box string) (cardAgg, error) {
+	c := &g.cardAggs
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := g.now()
+	fresh := func(a cardAgg) bool { return !now.Before(a.at) && now.Sub(a.at) < cardAggTTL }
+	if a, ok := c.boxes[box]; ok && fresh(a) {
+		return a, nil
+	}
+	a := cardAgg{at: now, online: g.hub.Online(box), seen: g.hub.lastSeen(box).UTC()}
+	var err error
+	if a.totals, err = g.st.BoxTotal(box); err != nil {
+		return a, err
+	}
+	if a.conns, err = g.st.BoxConnStats(box, now); err != nil {
+		return a, err
+	}
+	if c.boxes == nil {
+		c.boxes = map[string]cardAgg{}
+	}
+	maps.DeleteFunc(c.boxes, func(_ string, old cardAgg) bool { return !fresh(old) })
+	c.boxes[box] = a
+	c.computed++
+	return a, nil
 }
 
 func includeTest(r *http.Request) bool {
@@ -669,8 +737,14 @@ func (g *Gateway) SetDonateURL(link string) error {
 var donateHosts = map[string]bool{"buy.stripe.com": true, "donate.stripe.com": true}
 
 // checkDonateURL accepts a Stripe payment link only: https, the host buy.stripe.com or
-// donate.stripe.com exactly, a path, and nothing a URL would need to escape.
+// donate.stripe.com exactly, a path, and nothing a URL would need to escape. A query string or a
+// fragment is refused with its own message: it would ride on every visitor's link (a prefilled
+// email, a reference), so the link goes up as Stripe gives it. A canonical URL escapes ? and #
+// in its path, so either one in the text starts a query or a fragment.
 func checkDonateURL(link string) error {
+	if strings.ContainsAny(link, "?#") {
+		return fmt.Errorf("donate URL %q: must have no query string or fragment (nothing from ? or #)", link)
+	}
 	u, err := url.Parse(link)
 	if err != nil || u.Scheme != "https" || !donateHosts[u.Host] || u.User != nil || u.Opaque != "" || u.Fragment != "" ||
 		len(u.Path) < 2 || u.String() != link {
@@ -846,9 +920,14 @@ func (g *Gateway) computeStats(now time.Time) (statsView, error) {
 	return v, nil
 }
 
+// boxEventsServed is how long /api/activity serves a box_online or box_offline event, so the
+// journal publishes no producer's schedule.
+const boxEventsServed = 24 * time.Hour
+
 // Activity events. Every event has id, ts and kind; box events add the box and its declared
 // location; a call adds its usage row's figures. A key_issued event carries nothing else: no key
-// id, label or address. No event carries text.
+// id, label or address, and its ts is the minute it was issued in, so a projected console cannot
+// tie a key to the person seen taking one. No event carries text.
 type eventView struct {
 	ID   int64     `json:"id"`
 	TS   time.Time `json:"ts"`
@@ -874,6 +953,7 @@ func activityEvent(e store.Event) any {
 	base := eventView{ID: e.ID, TS: e.TS, Kind: e.Kind}
 	switch e.Kind {
 	case store.EventKeyIssued:
+		base.TS = e.TS.Truncate(time.Minute)
 		return base
 	case store.EventCall:
 		return callEventView{boxEventView: boxEventView{base, e.Box, e.Location}, Model: e.Model, PromptTokens: e.PromptTokens,
@@ -917,7 +997,7 @@ func (g *Gateway) activity(w http.ResponseWriter, r *http.Request) {
 		}
 		after, newest = n, false
 	}
-	evs, end, err := g.st.Activity(after, limit, newest)
+	evs, end, err := g.st.Activity(after, limit, newest, g.now().Add(-boxEventsServed))
 	if err != nil {
 		internalError(w, "activity", err)
 		return

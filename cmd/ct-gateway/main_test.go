@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/gateway"
 	"github.com/past5/communitytokens.org/internal/store"
@@ -166,6 +167,26 @@ func TestDonateFlag(t *testing.T) {
 		if h, _, err := newSite(openStore(t), cfg); err == nil {
 			h.Close()
 			t.Errorf("donate URL %q accepted", bad)
+		}
+	}
+
+	// A query string or fragment stops serve at start-up with a message that says so; main prints
+	// it and exits 1.
+	for _, bad := range []string{"https://buy.stripe.com/test_abc123?locale=fr-CA", "https://buy.stripe.com/test_abc123#x",
+		"https://buy.stripe.com/test_abc123?"} {
+		done := make(chan error, 1)
+		go func() {
+			done <- serve([]string{"--db", filepath.Join(t.TempDir(), "ct.db"), "--listen", "127.0.0.1:0",
+				"--internal-listen", "127.0.0.1:0", "--donate-url", bad})
+		}()
+		select {
+		case err := <-done:
+			want := `donate URL "` + bad + `": must have no query string or fragment (nothing from ? or #)`
+			if err == nil || err.Error() != want {
+				t.Errorf("serve --donate-url %q: %v, want %q", bad, err, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("serve --donate-url %q started serving", bad)
 		}
 	}
 }

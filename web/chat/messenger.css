@@ -96,6 +96,11 @@ h2 {
     height: calc(100vh - 8.6rem);
     min-height: 34rem;
   }
+
+  /* The footer's Donate line, once shown, takes one more line of the screen. */
+  .desktop:has([data-donate-line]:not([hidden])) .window {
+    height: calc(100vh - 10.3rem);
+  }
 }
 
 .titlebar {

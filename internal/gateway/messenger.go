@@ -9,16 +9,17 @@ import (
 	"strings"
 
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
 )
 
 // The Public AI Messenger. A box host serves the messenger page at / and its files under /_/
-// (from Chat), and the box's status at /_/status; the apex serves the same page at /messenger
-// and its files under /_/. Only GET and HEAD reach it: every other method and path on a box host
-// keeps the Proxy's answer, /v1/* included.
+// (from Chat), the box's status at /_/status and the site's settings at /_/site; the apex serves
+// the same page at /messenger and its files under /_/. Only GET and HEAD reach it: every other
+// method and path on a box host keeps the Proxy's answer, /v1/* included.
 
 // boxPageCSP is the policy on a box host's messenger: everything from the box host itself. The
-// page calls only its own host (/v1/* with the consumer's key, and /_/status), and it submits no
-// form, so a page whose script failed cannot send a typed key or message anywhere.
+// page calls only its own host (/v1/* with the consumer's key, /_/status and /_/site), and it
+// submits no form, so a page whose script failed cannot send a typed key or message anywhere.
 const boxPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; " +
 	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
@@ -31,8 +32,8 @@ func isMessengerPath(r *http.Request) bool {
 	return r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/_/")
 }
 
-// boxPage serves the messenger on a box host: the page and its files from Chat, and /_/status.
-// A name that is not an enrolled box gets the Proxy's "unknown box".
+// boxPage serves the messenger on a box host: the page and its files from Chat, /_/status and
+// /_/site. A name that is not an enrolled box gets the Proxy's "unknown box".
 func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
@@ -53,16 +54,30 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "box "+name, err)
 		return
 	}
-	if r.URL.Path != "/_/status" {
+	switch r.URL.Path {
+	case "/_/status":
+		hd.Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, g.boxStatus(b))
+	case "/_/site": // the site's settings: the page cannot ask the apex, which allows no other origin
+		hd.Set("Cache-Control", "no-store")
+		g.siteInfo(w, r)
+	default:
 		g.Chat.ServeHTTP(w, r)
-		return
 	}
-	v := boxStatusView{Name: b.Name, DisplayName: b.DisplayName, Status: "offline", Slots: g.hub.Slots,
-		InFlight: g.hub.running(b.Name), Queue: g.hub.Queue(b.Name)}
-	models := g.hub.models(b.Name)
-	if g.hub.Online(b.Name) && !b.Disabled {
+}
+
+// boxStatus is b's /_/status. A disabled box is offline and shows nothing of its card: no display
+// name, models or calls, as /api/boxes/{name} shows no card for it.
+func (g *Gateway) boxStatus(b store.Box) boxStatusView {
+	v := boxStatusView{Name: b.Name, Status: "offline", Slots: g.hub.Slots, Models: []modelView{}}
+	if b.Disabled {
+		return v
+	}
+	v.DisplayName, v.InFlight, v.Queue = b.DisplayName, g.hub.running(b.Name), g.hub.Queue(b.Name)
+	if g.hub.Online(b.Name) {
 		v.Status = "online"
 	}
+	models := g.hub.models(b.Name)
 	if models == nil && b.CardJSON != "" { // offline since the gateway started: the card saved at the last hello
 		var c proto.Card
 		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
@@ -71,8 +86,7 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 		models = c.Models
 	}
 	v.Models = modelsOf(models)
-	hd.Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, v)
+	return v
 }
 
 // boxStatusView is /_/status: the figures of the box's card that the messenger's status bar and
