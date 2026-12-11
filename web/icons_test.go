@@ -41,9 +41,10 @@ var (
 	iconGroups = map[string]bool{"mascots": true, "compute": true, "servers": true, "network": true, "contribution": true,
 		"status": true, "people": true, "data": true, "tools": true, "marks": true}
 	iconID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	// iconGrounds are the style.css colours a master is set on: the page grounds and the dark
-	// badge themes. A master shows on each as drawn, with no recolouring by the composer.
-	iconGrounds = []string{"white", "grey", "cobalt", "navy", "night", "black"}
+	// iconGrounds are the style.css colours a master is set on: the page grounds (white, grey,
+	// cobalt, navy, night) and the badge themes (cobalt, black, purple, teal, gold). A master shows
+	// on each as drawn, with no recolouring by the composer.
+	iconGrounds = []string{"white", "grey", "cobalt", "navy", "night", "black", "purple", "teal", "gold"}
 )
 
 // A master shows on a ground when at least iconShows of its opaque pixels reach 3:1 against it,
@@ -361,7 +362,7 @@ func TestGroundFaults(t *testing.T) {
 		m    *image.NRGBA
 		want []string
 	}{
-		"black":            {square(black, black), []string{"--cobalt", "--navy", "--night", "--black"}},
+		"black":            {square(black, black), []string{"--cobalt", "--navy", "--night", "--black", "--purple"}},
 		"white":            {square(white, white), []string{"--white", "--grey"}},
 		"white in outline": {square(white, black), nil},
 	} {

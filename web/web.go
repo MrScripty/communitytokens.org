@@ -1,6 +1,7 @@
 // Package web is the communitytokens.org landing page and dashboard, embedded in the gateway:
 // index.html, dashboard.html, their scripts and stylesheet, the pixel art, the icon library in
-// img/icons with its manifest icons.json, and the self-hosted fonts with their licences.
+// img/icons with its manifest icons.json, the 88×31 badges in img/badges that tools/cmd/badges
+// composes, and the self-hosted fonts with their licences.
 package web
 
 import (
@@ -15,8 +16,13 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html common.js app.js dashboard.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/icons/*
+//go:embed index.html dashboard.html common.js app.js dashboard.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/icons/* img/badges/*.png
 var files embed.FS
+
+// badgeCache lets a browser keep a badge image for a week. Producers embed the badges on their
+// own sites, so each view need not reach the gateway; the URLs carry no version, so a corrected
+// badge reaches every page within the week.
+const badgeCache = "public, max-age=604800"
 
 var types = map[string]string{
 	".html": "text/html; charset=utf-8",
@@ -52,8 +58,11 @@ func Handler() http.Handler {
 		}
 		sum := sha256.Sum256(body)
 		f := file{body: body, ctype: types[path.Ext(name)], etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
-		if strings.HasPrefix(name, "fonts/") {
+		switch {
+		case strings.HasPrefix(name, "fonts/"):
 			f.cache = "public, max-age=86400"
+		case strings.HasPrefix(name, "img/badges/"):
+			f.cache = badgeCache
 		}
 		switch name {
 		case "index.html":

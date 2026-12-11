@@ -98,8 +98,16 @@ Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-199
 
 The grid-sampling method for the 24×24 masters; how the pixel font is rasterized for crisp 1× labels; exact colours within the site palette; layout details inside the look; where in the gateway the rule hooks sit, as long as they share one function.
 
+Chosen for the composer (plan Task 2, 11 December 2026):
+
+- **Labels.** Pixelify Sans at its own pixel size. The font draws each glyph as squares about 92 units wide; `tools/cmd/badges` reads each outline from the font file and takes one pixel per square, sampled at its centre, so a label has no antialiasing. Capitals are seven pixels tall, letters stand one pixel apart and words three. VT323 at that size is ten pixels a letter, too wide for the badge.
+- **Frame and face.** The Windows 98 raised bevel in the site's colours (white over black outside, light over shade inside) around a face in the theme colour. Cobalt and black come from the palette; purple `#5a1fa8`, teal `#006e6e` and gold `#8a6100` join `web/style.css`. White labels reach 4.5:1 on each theme, and every icon master shows on each, a tenth of its pixels at 3:1 or more.
+- **Themes.** As in the mock-ups: Compute Provider and GPU Contributor teal, Genesis Member black, Network Node and Community Builder purple, Public AI Supporter cobalt, EoW Founder gold.
+- **Caching.** Badge images are served with `Cache-Control: public, max-age=604800`, a week. Their addresses carry no version, so a corrected badge reaches every embedding page within the week.
+
 ## Calls made for Sev to check
 
 - The seven badges, the 100-call and 24-hour thresholds, and the Genesis deadline at the end of demo night.
 - Rule badges stay earned once earned; admins grant only admin badges.
 - Wallet, coin and chain icons and the personal name badges wait for #1, #6 and #27.
+- GPU Contributor's layout. "Contributor" is 63 pixels wide in the label font, and the column beside the 24-pixel icon holds 57. The composer sets that line across the badge under the graphics card and lifts the card to the top of the face; the other six badges set both lines beside the icon. A label whose lines fit the column would match the rest.

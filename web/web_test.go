@@ -23,24 +23,27 @@ var (
 func TestHandler(t *testing.T) {
 	h := Handler()
 	want := map[string]string{
-		"/":                           "text/html; charset=utf-8",
-		"/dashboard":                  "text/html; charset=utf-8",
-		"/common.js":                  "text/javascript; charset=utf-8",
-		"/app.js":                     "text/javascript; charset=utf-8",
-		"/dashboard.js":               "text/javascript; charset=utf-8",
-		"/style.css":                  "text/css; charset=utf-8",
-		"/fonts/PixelifySans.ttf":     "font/ttf",
-		"/fonts/VT323-Regular.ttf":    "font/ttf",
-		"/fonts/OFL-PixelifySans.txt": "text/plain; charset=utf-8",
-		"/fonts/OFL-VT323.txt":        "text/plain; charset=utf-8",
-		"/img/stars.svg":              "image/svg+xml",
-		"/img/favicon-32.png":         "image/png",
-		"/img/apple-touch-icon.png":   "image/png",
-		"/img/hero.webp":              "image/webp",
-		"/img/hero.png":               "image/png",
-		"/img/icons/icons.json":       "application/json",
-		"/img/icons/globe-24.png":     "image/png",
-		"/img/icons/globe.webp":       "image/webp",
+		"/":                                    "text/html; charset=utf-8",
+		"/dashboard":                           "text/html; charset=utf-8",
+		"/common.js":                           "text/javascript; charset=utf-8",
+		"/app.js":                              "text/javascript; charset=utf-8",
+		"/dashboard.js":                        "text/javascript; charset=utf-8",
+		"/style.css":                           "text/css; charset=utf-8",
+		"/fonts/PixelifySans.ttf":              "font/ttf",
+		"/fonts/VT323-Regular.ttf":             "font/ttf",
+		"/fonts/OFL-PixelifySans.txt":          "text/plain; charset=utf-8",
+		"/fonts/OFL-VT323.txt":                 "text/plain; charset=utf-8",
+		"/img/stars.svg":                       "image/svg+xml",
+		"/img/favicon-32.png":                  "image/png",
+		"/img/apple-touch-icon.png":            "image/png",
+		"/img/hero.webp":                       "image/webp",
+		"/img/hero.png":                        "image/png",
+		"/img/icons/icons.json":                "application/json",
+		"/img/icons/globe-24.png":              "image/png",
+		"/img/icons/globe.webp":                "image/webp",
+		"/img/badges/genesis-member.png":       "image/png",
+		"/img/badges/compute-provider@2x.png":  "image/png",
+		"/img/badges/community-builder@4x.png": "image/png",
 	}
 	for p, ct := range want {
 		rec := httptest.NewRecorder()
@@ -68,7 +71,7 @@ func TestHandler(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
-		"/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
+		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if rec.Code != 404 {
@@ -214,6 +217,9 @@ func TestAssetsEmbedded(t *testing.T) {
 		}
 	}
 	for _, name := range iconFiles(t) {
+		used["/"+name] = true
+	}
+	for _, name := range badgeFiles() {
 		used["/"+name] = true
 	}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {

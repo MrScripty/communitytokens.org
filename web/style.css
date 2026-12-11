@@ -35,6 +35,11 @@
   --green-dark: #178a00;
   --night: #000020;
   --dim: #a8a8a8;
+  /* Badge themes, from the frames of Ryan's mock-up badges. tools/cmd/badges fills each badge
+     with one of these, cobalt or black, and sets its label in white on it. */
+  --purple: #5a1fa8;
+  --teal: #006e6e;
+  --gold: #8a6100;
   --pixel: "Pixelify Sans", Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --term: "VT323", ui-monospace, Menlo, Consolas, monospace;
