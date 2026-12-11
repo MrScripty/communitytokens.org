@@ -284,6 +284,21 @@ a {
   border-color: var(--black) var(--white) var(--white) var(--black);
 }
 
+/* The generic button rules above skip these: the button is a transparent hit area and only its
+   face changes, to a lighter grey on hover. */
+.title-buttons button:hover,
+.title-buttons button:focus-visible {
+  background: transparent;
+  border: 0;
+}
+
+@media (hover: hover) {
+  .title-buttons button:hover > span {
+    background: var(--light);
+    /* no text */
+  }
+}
+
 /* The focus ring sits on the grey face, inside its bevel, where the navy bar cannot hide it. */
 .title-buttons button:focus-visible {
   outline: none;
@@ -659,21 +674,38 @@ button,
   /* on: --grey */
 }
 
-button.go,
-.button.go,
-.window a.button.go {
-  background: var(--green);
-  color: var(--black);
-  border-color: var(--green-light) var(--green-dark) var(--green-dark) var(--green-light);
-}
-
 button:active,
 .button:active {
   border-color: var(--dark) var(--white) var(--white) var(--dark);
 }
 
-button.go:active,
-.button.go:active {
+/* A button lights up green under a fine pointer and on keyboard focus, and keeps its bevel. A
+   disabled button stays as it is. The title-bar buttons keep their own face, below. */
+@media (hover: hover) {
+  button:hover:not(:disabled),
+  .button:hover,
+  .window a.button:hover {
+    background: var(--green);
+    color: var(--black);
+    border-color: var(--green-light) var(--green-dark) var(--green-dark) var(--green-light);
+  }
+
+  button:hover:not(:disabled):active,
+  .button:hover:active {
+    border-color: var(--green-dark) var(--green-light) var(--green-light) var(--green-dark);
+  }
+}
+
+button:focus-visible:not(:disabled),
+.button:focus-visible,
+.window a.button:focus-visible {
+  background: var(--green);
+  color: var(--black);
+  border-color: var(--green-light) var(--green-dark) var(--green-dark) var(--green-light);
+}
+
+button:focus-visible:not(:disabled):active,
+.button:focus-visible:active {
   border-color: var(--green-dark) var(--green-light) var(--green-light) var(--green-dark);
 }
 
@@ -2220,6 +2252,19 @@ td.none {
   display: block;
   line-height: 0;
   max-width: 100%;
+}
+
+/* Image links show a green outline on hover under a fine pointer; the outline takes no room, so
+   the layout stays as it was. The focus ring on the link is unchanged. */
+@media (hover: hover) {
+  .donate-head:hover img,
+  .donate-go:hover img,
+  .donate-gift:hover img,
+  .badge-row a:hover img,
+  .lb-badges a:hover img {
+    outline: 3px solid var(--green);
+    outline-offset: 1px;
+  }
 }
 
 .donate-mail {

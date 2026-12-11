@@ -229,6 +229,13 @@ h2 {
   border-color: var(--dark) var(--paper) var(--paper) var(--dark);
 }
 
+@media (hover: hover) {
+  .window-buttons button:hover .wb {
+    background: var(--light);
+    /* no text */
+  }
+}
+
 /* The focus ring sits on the grey face, inside its bevel, where the navy bar cannot hide it. */
 .window-buttons button:focus-visible {
   outline: none;
@@ -358,13 +365,39 @@ html.has-taskbar .window.is-max {
 }
 
 .btn-go {
-  background: var(--green);
   font-weight: 700;
 }
 
 .btn-go:disabled {
-  background: var(--grey);
   font-weight: 400;
+}
+
+/* A button lights up green under a fine pointer and on keyboard focus, and keeps its bevel. A
+   disabled button stays grey. */
+@media (hover: hover) {
+  .btn:hover:not(:disabled),
+  .taskbar button:hover {
+    background: var(--green);
+    color: var(--ink);
+    border-color: #b8ffa8 #178a00 #178a00 #b8ffa8;
+  }
+
+  .btn:hover:not(:disabled):active,
+  .taskbar button:hover:active {
+    border-color: #178a00 #b8ffa8 #b8ffa8 #178a00;
+  }
+}
+
+.btn:focus-visible:not(:disabled),
+.taskbar button:focus-visible {
+  background: var(--green);
+  color: var(--ink);
+  border-color: #b8ffa8 #178a00 #178a00 #b8ffa8;
+}
+
+.btn:focus-visible:not(:disabled):active,
+.taskbar button:focus-visible:active {
+  border-color: #178a00 #b8ffa8 #b8ffa8 #178a00;
 }
 
 input,
