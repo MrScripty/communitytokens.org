@@ -92,6 +92,12 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	// Addresses older than the key limit's window, from before keys forgot them or left by a run
+	// that stopped since its last issue: each start, the serving gateway's included, blanks them.
+	if err := forgetKeyAddresses(ctx, db, time.Now().Add(-KeyRateWindow)); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -684,22 +690,41 @@ func (s *Store) IssueBoxToken(ctx context.Context, code, tokenHash string, now t
 	return box, tx.Commit()
 }
 
+// KeyRateWindow is the time the per-address key limit counts back over, and so the time a key
+// keeps the address it was requested from: past it, nothing reads the address, and it is blanked.
+const KeyRateWindow = time.Hour
+
+// execer is a *sql.DB or a *sql.Tx.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// forgetKeyAddresses blanks the address of every key created at or before before.
+func forgetKeyAddresses(ctx context.Context, q execer, before time.Time) error {
+	_, err := q.ExecContext(ctx, `UPDATE keys SET ip='' WHERE ip<>'' AND created_at<=?`, before.Unix())
+	return err
+}
+
 // InsertKeyLimited inserts the consumer key k unless max consumer keys came from k.IP after since.
 // The count and the insert are one statement, so two requests cannot both pass the count. The
-// journal records an inserted key as issued, with neither its id nor its label. It reports whether
-// k was inserted.
+// journal records an inserted key as issued, with neither its id nor its label. Inserted or not,
+// every key created at or before since loses its address, which the limit no longer counts. It
+// reports whether k was inserted.
 func (s *Store) InsertKeyLimited(ctx context.Context, k Key, since time.Time, max int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := forgetKeyAddresses(ctx, tx, since); err != nil {
+		return false, err
+	}
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
 	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
 SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
 	if err := changed(res, err); err != nil {
 		if errors.Is(err, ErrStale) {
-			return false, nil
+			return false, tx.Commit() // the addresses blanked above stay blank
 		}
 		return false, err
 	}
@@ -736,7 +761,8 @@ func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
 	return k, nil
 }
 
-// DisableBox disables a box: its agent is turned away and its card is hidden. sql.ErrNoRows if unknown.
+// DisableBox disables a box: its agent is turned away, and its card, ledger rows and activity are
+// hidden. sql.ErrNoRows if unknown.
 func (s *Store) DisableBox(ctx context.Context, name string) error {
 	err := changed(s.db.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name))
 	if errors.Is(err, ErrStale) {
@@ -821,7 +847,7 @@ type Totals struct {
 // BoxTotals returns each box's totals since the box was created, so a released name's history
 // does not show on the card of the box that takes the name next.
 func (s *Store) BoxTotals(ctx context.Context) (map[string]Totals, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT u.box, COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
+	rows, err := s.db.QueryContext(ctx, `SELECT u.box, COUNT(*), `+usageSums+`
 FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at GROUP BY u.box`)
 	if err != nil {
 		return nil, err
@@ -838,8 +864,9 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 	return out, rows.Err()
 }
 
-// LedgerTotals returns totals per box name over the whole ledger, most requests first. Test boxes
-// are left out unless includeTest.
+// LedgerTotals returns totals per box name over the whole ledger, most requests first. Disabled
+// boxes are left out, as the activity feed leaves them out, and test boxes unless includeTest. A
+// released name's rows stay under its name.
 func (s *Store) LedgerTotals(ctx context.Context, includeTest bool) ([]Totals, error) {
 	return s.totals(ctx, sqlTotals, includeTest)
 }
@@ -850,13 +877,25 @@ func (s *Store) LedgerTotalsSince(ctx context.Context, since time.Time, includeT
 	return s.totals(ctx, sqlTotalsSince, since.Unix(), includeTest)
 }
 
+// usageSums sums a group's prompt and completion tokens (table alias u) as whole numbers. TOTAL
+// adds in floating point and never fails, where SUM over integers fails the whole query once a
+// sum passes the integer limit; CAST holds the result at that limit. The gateway stores no count
+// above 10,000,000, so a sum is exact until a box has served about 900 million calls.
+const usageSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.completion_tokens) AS INTEGER)`
+
+// shownBox keeps the usage rows (alias u) of boxes that are not disabled: a released name has no
+// box row, and its rows stay.
+const shownBox = `LEFT JOIN boxes b ON b.name=u.box WHERE COALESCE(b.disabled,0)=0`
+
 const (
-	sqlTotals = `SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
-FROM usage WHERE status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`
+	sqlTotals = `SELECT u.box, COUNT(*), ` + usageSums + `
+FROM usage u ` + shownBox + ` AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?) GROUP BY u.box
+ORDER BY COUNT(*) DESC, u.box`
 	// INDEXED BY: left to itself the planner reads every row through usage_box_ts, which saves the
 	// GROUP BY a sort, rather than searching usage_ts for today's rows.
-	sqlTotalsSince = `SELECT box, COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0)
-FROM usage INDEXED BY usage_ts WHERE ts>=? AND status BETWEEN 200 AND 299 AND (test=0 OR ?) GROUP BY box ORDER BY COUNT(*) DESC, box`
+	sqlTotalsSince = `SELECT u.box, COUNT(*), ` + usageSums + `
+FROM usage u INDEXED BY usage_ts ` + shownBox + ` AND u.ts>=? AND u.status BETWEEN 200 AND 299 AND (u.test=0 OR ?)
+GROUP BY u.box ORDER BY COUNT(*) DESC, u.box`
 )
 
 func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals, error) {
@@ -882,10 +921,11 @@ type LedgerRow struct {
 	KeyLabel string
 }
 
-// LedgerRows returns the newest limit rows. Test rows are left out unless includeTest.
+// LedgerRows returns the newest limit rows. Rows of disabled boxes are left out, and test rows
+// unless includeTest.
 func (s *Store) LedgerRows(ctx context.Context, limit int, includeTest bool) ([]LedgerRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+usageCols+`, COALESCE(k.label,'') FROM usage u LEFT JOIN keys k ON k.id=u.key_id
-WHERE (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, limit)
+`+shownBox+` AND (u.test=0 OR ?) ORDER BY u.ts DESC, u.rowid DESC LIMIT ?`, includeTest, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -924,7 +964,7 @@ func (s *Store) BoxConnStats(ctx context.Context, name string, now time.Time) (C
 }
 
 const (
-	sqlBoxTotal = `SELECT COUNT(*), COALESCE(SUM(u.prompt_tokens),0), COALESCE(SUM(u.completion_tokens),0)
+	sqlBoxTotal = `SELECT COUNT(*), ` + usageSums + `
 FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200 AND 299 AND u.ts>=b.created_at`
 	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?) - connected_at),0), MAX(disconnected_at)
 FROM connections WHERE box=?`

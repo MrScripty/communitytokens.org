@@ -10,12 +10,12 @@ package agent
 // prompts, with and without the messenger's system lines, gave no reasoning in the answers and
 // the first answer word in 0.21 s (median; at most 0.58 s). A prompt about the reply's own form
 // ("Reply with exactly three words: ...") still drew reasoning into the answer in 1 run of 5, and
-// Task 8 saw stray "</think>" tags open an answer, so the agent strips those (answerStart).
+// Task 8 saw stray "</think>" tags open an answer, so the agent strips those, and empty
+// "<think></think>" blocks, which Qwen-family models also open an answer with (answerStart).
 
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base32"
@@ -36,11 +36,6 @@ import (
 // always sets one, at most its cap of 1024; this keeps an unshaped request from running unbounded.
 const nativeMaxTokens = 1024
 
-// nativeDefaultCtx is the context the agent asks Ollama for when the model sets no num_ctx of its
-// own: the one Ollama 0.40.21 served Qwen4 with when nothing asked (/api/ps, 2026-12-11). Asking
-// for it on every call keeps the context the card reports whatever loaded the model first.
-const nativeDefaultCtx = 32768
-
 // nativeRequest is the body of Ollama's POST /api/chat. The agent writes every key itself, so no
 // key a caller sent reaches the engine, in any spelling.
 type nativeRequest struct {
@@ -59,12 +54,86 @@ type nativeMessage struct {
 	Content string `json:"content"`
 }
 
+// carriedNatively reports whether toNative carries every field of a chat completion body. It
+// carries model, messages, max_tokens, max_completion_tokens, temperature, top_p, seed, stop and
+// stream, and three fields only in the form the native chat gives anyway: stream_options asking
+// for usage alone (the native answer always reports it), n of 1, and "think": false (the gateway
+// adds it from the card when the caller sets neither think nor reasoning_effort). A message
+// carries a role and content: text, or text parts. A null counts as left out. Any other field,
+// tools, response_format, the caller's think or reasoning_effort and logprobs among them, or an
+// image part, is one the translation would drop, so relay.chat sends such a request through the
+// /v1 passthrough unchanged. A body toNative refuses as malformed counts as carried, so the caller
+// gets toNative's 400.
+func carriedNatively(body map[string]json.RawMessage) bool {
+	for k, v := range body {
+		if isNull(v) {
+			continue
+		}
+		switch k {
+		case "model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "seed", "stop", "stream":
+		case "stream_options":
+			var o map[string]json.RawMessage
+			if json.Unmarshal(v, &o) != nil {
+				return false
+			}
+			for ok := range o {
+				if ok != "include_usage" {
+					return false
+				}
+			}
+		case "n":
+			var n float64
+			if json.Unmarshal(v, &n) != nil || n != 1 {
+				return false
+			}
+		case "think":
+			var on bool
+			if json.Unmarshal(v, &on) != nil || on {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	var msgs []map[string]json.RawMessage
+	if json.Unmarshal(body["messages"], &msgs) != nil {
+		return true
+	}
+	for _, m := range msgs {
+		for k, v := range m {
+			switch {
+			case isNull(v), k == "role":
+			case k == "content":
+				var parts []map[string]json.RawMessage
+				if json.Unmarshal(v, &parts) != nil {
+					continue // text, or content toNative refuses
+				}
+				for _, p := range parts {
+					var typ string
+					_ = json.Unmarshal(p["type"], &typ)
+					if typ != "text" {
+						return false
+					}
+					for pk := range p {
+						if pk != "type" && pk != "text" {
+							return false
+						}
+					}
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // toNative translates an OpenAI chat completion body, already checked for a shared model named
-// once, into Ollama's native chat with thinking off and options.num_ctx set to numCtx. It keeps
-// the messages' roles and text (a content array's text parts joined with newlines), max_tokens or
+// once and for fields it does not carry (carriedNatively), into Ollama's native chat with
+// thinking off and options.num_ctx set to numCtx when it is above 0. It keeps the messages' roles
+// and text (a content array's text parts joined with newlines), max_tokens or
 // max_completion_tokens as options.num_predict (the smaller when both are set), temperature,
-// top_p, seed and stop as options, and stream. Every other field is dropped. The error is a
-// message for a 400.
+// top_p, seed and stop as options, and stream. The error is a message for a 400.
 func toNative(body map[string]json.RawMessage, model string, numCtx int) (nativeRequest, error) {
 	nr := nativeRequest{Model: model, Messages: []nativeMessage{}, Options: map[string]json.RawMessage{}}
 	var msgs []map[string]json.RawMessage
@@ -119,8 +188,9 @@ func toNative(body map[string]json.RawMessage, model string, numCtx int) (native
 }
 
 // messageText is a message's content as text: a string, nothing (null or absent), or a list of
-// parts whose text parts are joined with newlines. Other parts, images included, are refused
-// rather than dropped, so the model never answers about something it was not shown.
+// parts whose text parts are joined with newlines. A part that is not text is refused rather than
+// dropped, so the model never answers about something it was not shown; an image part never gets
+// here, since carriedNatively sends its request through the /v1 passthrough.
 func messageText(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 || isNull(raw) {
 		return "", nil
@@ -214,11 +284,17 @@ func openAIError(status int, msg string) []byte {
 	return b
 }
 
-// thinkTag is what Qwen4 sometimes writes at the start of an answer with thinking off.
-const thinkTag = "</think>"
+// What Qwen-family models sometimes write at the start of an answer with thinking off: a stray
+// closing tag (Qwen4, Task 8), or an empty thinking block, "<think>" and then "</think>" with
+// only space between.
+const (
+	thinkTag  = "</think>"
+	thinkOpen = "<think>"
+)
 
-// answerStart strips "</think>" tags, and the space after them, from the start of an answer. It
-// holds text back while the start could still be one, and lets the rest through as it comes.
+// answerStart strips "</think>" tags and empty "<think></think>" blocks, and the space after
+// them, from the start of an answer. It holds text back while the start could still be one, and
+// lets the rest through as it comes. A thinking block with words in it goes out as it is.
 type answerStart struct {
 	held     string
 	started  bool
@@ -227,6 +303,23 @@ type answerStart struct {
 
 const space = " \t\r\n"
 
+// leadingTag takes one "</think>", or one empty "<think></think>" block, off the start of t,
+// which has no leading space: cut says it did, and rest is what follows. more says t may still
+// become one once more text arrives.
+func leadingTag(t string) (rest string, cut, more bool) {
+	if strings.HasPrefix(t, thinkTag) {
+		return t[len(thinkTag):], true, false
+	}
+	if inside, ok := strings.CutPrefix(t, thinkOpen); ok {
+		inside = strings.TrimLeft(inside, space)
+		if after, ok := strings.CutPrefix(inside, thinkTag); ok {
+			return after, true, false
+		}
+		return t, false, inside == "" || strings.HasPrefix(thinkTag, inside)
+	}
+	return t, false, t == "" || strings.HasPrefix(thinkTag, t) || strings.HasPrefix(thinkOpen, t)
+}
+
 // next takes the next piece of the answer and returns what can go out now.
 func (a *answerStart) next(s string) string {
 	if a.started {
@@ -234,16 +327,16 @@ func (a *answerStart) next(s string) string {
 	}
 	a.held += s
 	for {
-		t := strings.TrimLeft(a.held, space)
-		if !strings.HasPrefix(t, thinkTag) {
-			break
+		rest, cut, more := leadingTag(strings.TrimLeft(a.held, space))
+		switch {
+		case cut:
+			a.held, a.stripped = rest, true
+		case more:
+			return "" // space, or what may be the start of a tag: wait for more
+		default:
+			return a.flush()
 		}
-		a.held, a.stripped = t[len(thinkTag):], true
 	}
-	if t := strings.TrimLeft(a.held, space); t == "" || strings.HasPrefix(thinkTag, t) {
-		return "" // space, or what may be the start of a tag: wait for more
-	}
-	return a.flush()
 }
 
 // flush returns what is still held, when the answer ends or once it has started.
@@ -303,13 +396,17 @@ func (o *openAIStream) usage(u map[string]int) []byte {
 }
 
 // nativeModels names the shared models the relay serves through /api/chat, on Ollama those whose
-// card turns thinking off, each with the num_ctx the agent asks for: the model's own (numCtx,
-// from /api/show) or nativeDefaultCtx.
+// card turns thinking off, each with the num_ctx its calls ask for: the model's own num_ctx
+// parameter (numCtx, from /api/show), or 0, which sends none. A Modelfile's parameter is the
+// model's default, so asking for it asks for the context Ollama serves the model with anyway.
+// Without one, the agent leaves the choice to Ollama, which sizes it for the computer (and to an
+// OLLAMA_CONTEXT_LENGTH the producer set, which /api/show cannot see): a larger num_ctx would
+// reload the model with a bigger cache than this computer may hold.
 func nativeModels(info proto.EngineInfo, shared []proto.Model, numCtx map[string]int) map[string]int {
 	out := map[string]int{}
 	for _, m := range shared {
 		if info.Name == "Ollama" && len(m.ThinkOff) > 0 {
-			out[m.Name] = cmp.Or(numCtx[m.Name], nativeDefaultCtx)
+			out[m.Name] = numCtx[m.Name]
 		}
 	}
 	return out

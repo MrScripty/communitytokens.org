@@ -207,6 +207,7 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 // not streamed; {"error": ...} with a status for a refused call. By first message: "endless" and
 // "stall" as for /v1; "long" stops at options.num_predict with done_reason "length"; "tagged" and
 // "split" open with "</think>" tags, whole or in pieces, as Qwen4 sometimes does with thinking off;
+// "blank" opens with an empty "<think></think>" block in pieces, as Qwen-family models also do;
 // "ponder" sends thinking first; "nocounts" ends with a done line without its token counts; "wide"
 // sends a line of 40 KiB; "unicode" sends text beyond ASCII, and "halves" sends it with each line
 // in two writes cut inside a character; "missing" answers 404 and "crash" 500 with Ollama's error body;
@@ -307,6 +308,8 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		words = []string{"</think>", "</think>", "\n\n", "Hello", " there"}
 	case "split":
 		words = []string{"</", "think", ">", " Hi"}
+	case "blank":
+		words = []string{"<think>", "\n\n</th", "ink>\n\n", "Hello"}
 	case "long":
 		words, reason = nil, "length"
 		for i := 0; i < req.Options.NumPredict; i++ {
@@ -731,7 +734,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 	startRun(t, env)
 	c := gw.next(t)
 	if ms := c.hello.Card.Models; len(ms) != 1 || string(ms[0].ThinkOff) != `{"think":false}` ||
-		ms[0].ContextLength != 32768 || ms[0].ContextLabel != "served" { // the context its native calls ask for
+		ms[0].ContextLength != 1048576 || ms[0].ContextLabel != "model maximum" { // not loaded, and no num_ctx of its own
 		t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", ms)
 	}
 	before := eng.hitList()
@@ -745,7 +748,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 	}
 	if got := eng.lastBody(t); !reflect.DeepEqual(got, map[string]any{"model": "qwen4:35b-a3b", "stream": false, "think": false,
 		"keep_alive": "30m0s", "messages": []any{map[string]any{"role": "user", "content": "hi"}},
-		"options": map[string]any{"num_predict": 64.0, "num_ctx": 32768.0}}) {
+		"options": map[string]any{"num_predict": 64.0}}) {
 		t.Fatalf("Ollama got %v", got)
 	}
 	id := uint64(3)
@@ -976,9 +979,12 @@ func TestReconnectBackoff(t *testing.T) {
 	}
 }
 
-// TestSingleRunPerConfig: a second run on the same configuration exits at once, naming the
-// process that holds it, and leaves the first one's connection alone. Two runs on one box token
-// would take turns replacing each other's connection.
+// TestSingleRunPerConfig: a second run on the same configuration never connects, so the first
+// one's connection is left alone; two runs on one box token would take turns replacing each
+// other's connection. When the first run serves the box the configuration names, as after the
+// install command runs again while run is open, the second run says so and exits cleanly (0, so
+// install.sh exits 0): the first run takes a new enrollment from the configuration itself. When
+// the configuration now names another box, the second run fails and names the box being served.
 func TestSingleRunPerConfig(t *testing.T) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, _ := newTestEnv(t, "")
@@ -987,14 +993,31 @@ func TestSingleRunPerConfig(t *testing.T) {
 	c := gw.next(t)
 
 	second := env
-	second.Out = &syncBuf{}
+	secondOut := &syncBuf{}
+	second.Out = secondOut
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	err := Run(ctx, second)
 	cancel()
-	want := fmt.Sprintf("another ct-agent run (process %d) is already serving sevslaptop from %s", os.Getpid(), env.ConfigPath)
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("second run: %v, want %q", err, want)
+	want := fmt.Sprintf("another ct-agent run (process %d) is already serving sevslaptop from %s and takes any new "+
+		"enrollment saved there, so this run ends here\n", os.Getpid(), env.ConfigPath)
+	if err != nil || secondOut.String() != want {
+		t.Fatalf("second run: %v, output %q, want nil and %q", err, secondOut, want)
 	}
+
+	other := loadTestConfig(t, env)
+	other.Box, other.Token = "studio", "ctt_studio"
+	if err := SaveConfig(env.ConfigPath, other); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
+	err = Run(ctx, second)
+	cancel()
+	want = fmt.Sprintf("another ct-agent run (process %d) is serving sevslaptop from %s, which now names studio: "+
+		"stop it, then run ct-agent run again", os.Getpid(), env.ConfigPath)
+	if err == nil || err.Error() != want {
+		t.Fatalf("second run for another box: %v, want %q", err, want)
+	}
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b") // back to the box the first run serves
 	if n := gw.dials.Load(); n != 1 {
 		t.Fatalf("%d dials: the second run connected", n)
 	}
@@ -1143,6 +1166,53 @@ drain:
 		default:
 			break drain
 		}
+	}
+}
+
+// TestAdoptsNewEnrollment: enrolling the box again with another model while run is open saves a
+// new token and model list. Refused the old token, run takes both: it reads the engine again for
+// the new model, says hello with it under the new token, serves it, and no longer shares the old
+// one. Request numbers carry on.
+func TestAdoptsNewEnrollment(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, out := newTestEnv(t, "")
+	env.Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	c1 := gw.next(t)
+	if a := c1.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", false)); a.head.Status != 200 {
+		t.Fatalf("before: %+v", a.head)
+	}
+	cfg := loadTestConfig(t, env)
+	cfg.Token, cfg.Models = "ctt_new", []string{"qwen2.5:0.5b"} // what enroll saves after Confirm
+	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	gw.revoked.Store("Bearer ctt_test", true)
+	_ = c1.ws.CloseNow() // Confirm drops the old connection
+	c2 := gw.next(t)
+	if ms := c2.hello.Card.Models; len(ms) != 1 || ms[0].Name != "qwen2.5:0.5b" || len(ms[0].ThinkOff) != 0 {
+		t.Fatalf("hello after the new enrollment: %+v", ms)
+	}
+	if a := c2.do(2, "POST", "/v1/chat/completions", chatJSON("qwen2.5:0.5b", "hi", false)); a.head.Status != 200 ||
+		!strings.Contains(a.body(), "hello from the stub") {
+		t.Fatalf("the new model: %+v %q", a.head, a.body())
+	}
+	var e struct{ Error struct{ Message string } }
+	if a := c2.do(3, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", false)); a.head.Status != 400 ||
+		json.Unmarshal([]byte(a.body()), &e) != nil || e.Error.Message != "model not shared: qwen4:35b-a3b" {
+		t.Fatalf("the old model: %+v %q", a.head, a.body())
+	}
+	for _, line := range []string{
+		env.ConfigPath + " holds a new enrollment for sevslaptop, sharing qwen2.5:0.5b; reading the engine again\n",
+		"qwen2.5:0.5b: keep-alive cannot be set on Ollama's OpenAI-compatible API",
+		env.ConfigPath + " has a new box token; connecting with it\n",
+		"request 2: qwen2.5:0.5b\n",
+	} {
+		waitOut(t, out, line)
+	}
+	if o := out.String(); strings.Contains(o, "ctt_new") || strings.Contains(o, "ctt_test") {
+		t.Fatal("a box token was printed")
 	}
 }
 
@@ -1565,7 +1635,7 @@ func TestEnrollFlow(t *testing.T) {
 		"  2. qwen2.5:0.5b: 494.03M, Q4_K_M, context 4096 (served)\n", // loaded, per the stub's /api/ps
 		"Share which model? [1] ",
 		"Type a number from 1 to 2, or press Enter for 1.\n",
-		"Sharing qwen4:35b-a3b: context 32768 (served).\n", // the context its native calls ask for
+		"Sharing qwen4:35b-a3b: context 1048576 (model maximum).\n", // as listed: not loaded, no num_ctx of its own
 		"Type it on the page and press Confirm.\n",
 		"Waiting for Confirm on the page (up to 10 minutes).\n",
 		"Enrolled sevslaptop.\n",
@@ -1636,9 +1706,10 @@ func TestEnrollFlow(t *testing.T) {
 }
 
 // TestEnrollServedContext: the card enroll sends, which the Confirm page shows, reports the context
-// the first hello reports, whether or not the model is loaded: for a model served through Ollama's
-// native chat, the num_ctx every call asks for (the model's own, else 32768), "served"; for one the
-// native chat cannot serve, the context detection found. The terminal's Sharing line says the same.
+// the first hello reports when the model's load state is the same: what the engine serves, the
+// Modelfile's num_ctx or, for a loaded model, the context /api/ps reports, "served"; else the
+// model's maximum. The native chat changes none of it, since the agent asks it for no context the
+// engine would not choose. The terminal's Sharing line says the same.
 func TestEnrollServedContext(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -1648,9 +1719,9 @@ func TestEnrollServedContext(t *testing.T) {
 		ctx           int
 		label         string
 	}{
-		{"Qwen4 not loaded", 0, 0, false, "qwen4:35b-a3b", 32768, "served"},
+		{"Qwen4 not loaded", 0, 0, false, "qwen4:35b-a3b", 1048576, "model maximum"},
 		{"Qwen4 loaded", 0, 32768, false, "qwen4:35b-a3b", 32768, "served"},
-		{"Qwen4 loaded at another size", 0, 4096, false, "qwen4:35b-a3b", 32768, "served"},
+		{"Qwen4 loaded at another size", 0, 4096, false, "qwen4:35b-a3b", 4096, "served"},
 		{"Qwen4 with its own num_ctx", 8192, 0, false, "qwen4:35b-a3b", 8192, "served"},
 		{"no native chat", 0, 0, true, "qwen4:35b-a3b", 1048576, "model maximum"},
 		{"a model that does not think", 0, 0, false, "qwen2.5:0.5b", 4096, "served"}, // loaded, per the stub's /api/ps
@@ -1791,10 +1862,12 @@ func TestReenrollSendsBoxToken(t *testing.T) {
 	}
 }
 
-// TestReenrollWhileRunning: against the real gateway, enrolling the box again in another terminal
-// while run is open, with production's waits on both sides. Confirm drops run's connection and
-// voids its token; enroll saves the new token at its next poll, up to 2 s later; run reconnects
-// after 1 s, is refused, waits 2 s, reads the file and serves the box again.
+// TestReenrollWhileRunning: against the gateway's own handlers, running the install command again
+// in another terminal while run is open, with production's waits on both sides, and sharing
+// another model this time. Confirm drops run's connection and voids its token; enroll saves the
+// new token and model at its next poll, up to 2 s later; install.sh's own run then finds the open
+// run serving the box and exits cleanly. The open run reconnects after 1 s, is refused, waits
+// 2 s, reads the file, takes the new token and model, and serves the box again with the new model.
 func TestReenrollWhileRunning(t *testing.T) {
 	eng, gw := newStubEngine(t), newTestGateway(t)
 	env, out := newTestEnv(t, eng.srv.URL)
@@ -1823,29 +1896,54 @@ func TestReenrollWhileRunning(t *testing.T) {
 	eenv.Out = eout
 	eenv.PollEvery = 2 * time.Second // as in production: the new token lands in the file up to 2 s after Confirm
 	s = gw.start(t, "sevslaptop")
-	errc = enrollAsync(eenv, s.Code, gw.srv.URL, "qwen4:35b-a3b")
+	errc = enrollAsync(eenv, s.Code, gw.srv.URL, "qwen2.5:0.5b")
 	gw.confirmFromOutput(t, eout, s)
 	if err := wait(t, errc); err != nil {
 		t.Fatalf("re-enroll: %v\n%s", err, eout)
 	}
-	if second := loadTestConfig(t, env); second.Token == first.Token {
-		t.Fatal("enroll kept the old token")
+	if second := loadTestConfig(t, env); second.Token == first.Token || !slices.Equal(second.Models, []string{"qwen2.5:0.5b"}) {
+		t.Fatalf("enroll saved %+v", second.Models)
 	}
+
+	// install.sh's `exec ct-agent run`, while the open run waits to reconnect.
+	iout := &syncBuf{}
+	ienv := env
+	ienv.Out = iout
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err := Run(ctx, ienv)
+	cancel()
+	if err != nil || !strings.Contains(iout.String(), "is already serving sevslaptop from "+env.ConfigPath+" and takes any new enrollment") {
+		t.Fatalf("install.sh's run: %v\n%s", err, iout)
+	}
+
 	deadline := time.Now().Add(10 * time.Second) // 1 s to reconnect, 2 s before reading the file again
 	for !strings.Contains(runOut.String(), "has a new box token; connecting with it") || strings.Count(runOut.String(), "connected: ") < 2 {
 		if time.Now().After(deadline) {
-			t.Fatalf("run did not take the new token:\n%s", runOut)
+			t.Fatalf("run did not take the new enrollment:\n%s", runOut)
 		}
 		pause(t.Context(), 20*time.Millisecond)
+	}
+	for _, line := range []string{
+		env.ConfigPath + " holds a new enrollment for sevslaptop, sharing qwen2.5:0.5b; reading the engine again",
+		"connected: sevslaptop is online at " + gw.srv.URL + "/v1 (with the header X-CT-Box: sevslaptop), sharing qwen2.5:0.5b",
+	} {
+		if !strings.Contains(runOut.String(), line) {
+			t.Errorf("run's output lacks %q:\n%s", line, runOut)
+		}
 	}
 	waitFor(t, "box online again", func() bool { return cardStatus() == "online" })
 	_, kb := gw.call(t, "POST", "/api/keys", map[string]any{"accept": true})
 	var key struct{ Key string }
 	_ = json.Unmarshal(kb, &key)
-	status, b := gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON("qwen4:35b-a3b", "hi", false)),
-		"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
-	if status != 200 || !bytes.Contains(b, []byte("tok0 tok1 tok2")) { // Qwen4 answers through Ollama's native chat
+	call := func(model string) (int, []byte) {
+		return gw.call(t, "POST", "/v1/chat/completions", json.RawMessage(chatJSON(model, "hi", false)),
+			"Authorization", "Bearer "+key.Key, "X-CT-Box", "sevslaptop", "Content-Type", "application/json")
+	}
+	if status, b := call("qwen2.5:0.5b"); status != 200 || !bytes.Contains(b, []byte("hello from the stub")) {
 		t.Fatalf("chat after re-enrolling: %d %s", status, b)
+	}
+	if status, b := call("qwen4:35b-a3b"); status != 400 || !bytes.Contains(b, []byte("model not shared: qwen4:35b-a3b")) {
+		t.Fatalf("the model shared before: %d %s", status, b)
 	}
 }
 

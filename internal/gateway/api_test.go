@@ -605,6 +605,54 @@ func TestLedgerTotalsExcludeTest(t *testing.T) {
 	}
 }
 
+// TestLedgerHidesDisabledBoxes: once admin disable-box hides a box from the cards, the stats and
+// the activity feed, its rows and totals leave /api/ledger too, so the ledger's "All boxes" total
+// matches the stats' tokens_all. A released name's rows stay, as on the activity feed.
+func TestLedgerHidesDisabledBoxes(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	e.addKey("k1", "ctk_abcdefsecret", "", false)
+	for _, name := range []string{"sevslaptop", "rude"} {
+		if err := e.st.InsertBox(t.Context(), store.Box{Name: name, CreatedAt: fc.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.insertUsage("sevslaptop", "k1", 200, intp(10), intp(20))
+	fc.Advance(time.Second)
+	e.insertUsage("rude", "k1", 200, intp(1000), intp(2000))
+	fc.Advance(time.Second)
+	e.insertUsage("gone", "k1", 200, intp(3), intp(4)) // a released name: no box row
+	ledger := func() ledgerJSON {
+		var l ledgerJSON
+		e.do("GET", "/api/ledger", nil).want(t, 200).decode(t, &l)
+		return l
+	}
+	if l := ledger(); len(l.Rows) != 3 || l.Totals.All.Requests != 3 {
+		t.Fatalf("before disable-box: %+v", l)
+	}
+	e.mustAdmin("disable-box", "rude")
+	l := ledger()
+	for _, row := range l.Rows {
+		if row["box"] == "rude" {
+			t.Errorf("a disabled box's row: %v", row)
+		}
+	}
+	for _, tot := range l.Totals.Boxes {
+		if tot.Box == "rude" {
+			t.Errorf("a disabled box's totals: %+v", tot)
+		}
+	}
+	if len(l.Rows) != 2 || l.Totals.All != (totalsJSON{"", 2, 13, 24, 37}) {
+		t.Fatalf("after disable-box: rows %v, all %+v", l.Rows, l.Totals.All)
+	}
+	fc.Advance(statsTTL)
+	var s statsJSON
+	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
+	if s.TokensAll != l.Totals.All.Tokens {
+		t.Fatalf("stats tokens_all %d, ledger all %d", s.TokensAll, l.Totals.All.Tokens)
+	}
+}
+
 // TestTLSAsk: Caddy asks before it gets a certificate on demand; only the apex and enrolled boxes
 // get one. The route is on the internal listener only (ruling 7).
 func TestTLSAsk(t *testing.T) {

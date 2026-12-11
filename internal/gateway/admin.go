@@ -17,7 +17,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-keys on|off    pause or resume consumer key issuance
   key-rate N           allow N consumer keys an hour from one address (default 5)
   disable-key ID       disable a key, by id or by the label the ledger shows
-  disable-box NAME     disable a box: its agent is turned away and its card hidden
+  disable-box NAME     disable a box: its agent is turned away; its card and ledger rows are hidden
   release-name NAME    delete a box and its token so the name can be enrolled again; its ledger rows stay`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in

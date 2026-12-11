@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -531,6 +532,50 @@ func TestCancelFreesSlot(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
+// TestStalledConsumerFreesSlot: a consumer that keeps its connection open and stops reading frees
+// the box's slot once one write to it has waited WriteTimeout. The agent's answer is larger than
+// the sockets between them hold, so a write blocks; the agent is told to cancel.
+func TestStalledConsumerFreesSlot(t *testing.T) {
+	e := newEnv(t, nil)
+	e.proxy.WriteTimeout = 300 * time.Millisecond // before connect: the hub's lock orders it before any request
+	const box = "test-stalled"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+
+	addr := strings.TrimPrefix(e.srv.URL, "http://")
+	var d net.Dialer
+	conn, err := d.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetReadBuffer(4 << 10)
+	}
+	body := chatBody("m1", "q", true)
+	if _, err := fmt.Fprintf(conn, "POST /v1/chat/completions HTTP/1.1\r\nHost: %s\r\nX-CT-Box: %s\r\n"+
+		"Authorization: Bearer ctk_one\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s",
+		addr, box, len(body), body); err != nil {
+		t.Fatal(err)
+	}
+	f := a.nextReq()
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}})
+	chunk := []byte("data: " + strings.Repeat("x", 64<<10) + "\n\n")
+	for range 256 { // 16 MB, read by nobody
+		a.send(proto.Frame{T: "body", ID: f.ID, Body: chunk})
+	}
+	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+	select {
+	case id := <-a.cancels:
+		if id != f.ID {
+			t.Fatalf("cancel for %d, want %d", id, f.ID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent saw no cancel")
+	}
+}
+
 func TestAgentDropEndsStreams(t *testing.T) {
 	e := newEnv(t, nil)
 	const box = "test-drop"
@@ -618,6 +663,60 @@ func TestHeartbeatOffline(t *testing.T) {
 			t.Fatal("answering agent went offline")
 		}
 	})
+}
+
+// TestTotalTimeout: a request ends Total after it was relayed (10 minutes in production), however
+// steadily its answer streams: an engine that never finishes cannot hold one of the box's slots.
+// The consumer gets the answer so far and "box timed out", the ledger records 504, and the agent
+// is told to cancel.
+func TestTotalTimeout(t *testing.T) {
+	if h := NewHub(t.Context(), newEnv(t, nil).st, nil); h.Total != 10*time.Minute {
+		t.Fatalf("production total %v, want 10m", h.Total)
+	}
+	e := newEnv(t, nil, func(h *Hub) { h.Total = 300 * time.Millisecond })
+	const box = "test-total"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+	f := a.nextReq()
+	start := time.Now()
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}})
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { // a token every 20 ms, never the end
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			a.send(proto.Frame{T: "body", ID: f.ID, Body: []byte(`data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n")})
+		}
+	}()
+	r := recv(t, res)
+	if d := time.Since(start); d < 300*time.Millisecond || d > 3*time.Second {
+		t.Errorf("ended after %v, want about 300ms", d)
+	}
+	if r.status != 200 || !strings.Contains(r.body, `"content":"x"`) ||
+		!strings.HasSuffix(r.body, `data: {"error":{"message":"box timed out"}}`+"\n\n") {
+		t.Fatalf("got %d %q", r.status, r.body)
+	}
+	select {
+	case id := <-a.cancels:
+		if id != f.ID {
+			t.Fatalf("cancel for %d, want %d", id, f.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("agent saw no cancel")
+	}
+	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+	var rows []store.Usage
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 1 })
+	if rows[0].Status != 504 {
+		t.Fatalf("ledger status %d, want 504", rows[0].Status)
+	}
 }
 
 func TestFirstByteTimeout(t *testing.T) {
@@ -772,6 +871,53 @@ func TestReconnectReplacesConnection(t *testing.T) {
 	if r := recv(t, res); r.status != 200 {
 		t.Fatalf("on the new connection: %d %q", r.status, r.body)
 	}
+}
+
+// TestHelloCardWrites: a hello after the one that opens the connection replaces the box's card
+// at most once every CardEvery; one sooner is dropped, so an agent sending hellos without pause
+// cannot keep the database busy writing cards.
+func TestHelloCardWrites(t *testing.T) {
+	fc := newFakeClock()
+	e := newEnv(t, fc)
+	const box = "test-hellos"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+	stored := func() string {
+		b, err := e.st.GetBox(t.Context(), box)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c proto.Card
+		_ = json.Unmarshal([]byte(b.CardJSON), &c)
+		return c.Hostname
+	}
+	models := func() string {
+		ms := e.hub.models(box)
+		if len(ms) != 1 {
+			return fmt.Sprint(ms)
+		}
+		return ms[0].Name
+	}
+
+	// Hellos right after the first, then an answer: the hub reads frames in order, so by the time
+	// the answer arrives it has read every hello.
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+	f := a.nextReq()
+	for i := range 50 {
+		a.send(proto.Frame{T: "hello", Card: &proto.Card{Hostname: fmt.Sprintf("spam-%d", i), Models: []proto.Model{{Name: "m2"}}}})
+	}
+	a.answer(f.ID, "ok")
+	if r := recv(t, res); r.status != 200 {
+		t.Fatalf("answer: %d %q", r.status, r.body)
+	}
+	if got, want := stored()+" "+models(), box+"-host m1"; got != want {
+		t.Fatalf("after hellos within %v: card %s, want %s", e.hub.CardEvery, got, want)
+	}
+
+	fc.Advance(e.hub.CardEvery)
+	a.send(proto.Frame{T: "hello", Card: &proto.Card{Hostname: "later", Models: []proto.Model{{Name: "m3"}}}})
+	waitFor(t, "the later card", func() bool { return stored() == "later" && models() == "m3" })
 }
 
 // pause waits d on a timer, or less when ctx ends first.

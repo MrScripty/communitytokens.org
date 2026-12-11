@@ -21,7 +21,9 @@ func TestStoreMigratesAndInserts(t *testing.T) {
 	if err := s.InsertBox(t.Context(), box); err != nil {
 		t.Fatal(err)
 	}
-	key := Key{ID: "k1", Label: "owner", Hash: "kh", OwnerBox: "sevs-mac", CreatedAt: now, IP: "203.0.113.9"}
+	// Created now, so the reopen below keeps its address: Open blanks those older than KeyRateWindow.
+	key := Key{ID: "k1", Label: "owner", Hash: "kh", OwnerBox: "sevs-mac", CreatedAt: time.Now().Truncate(time.Second).UTC(),
+		IP: "203.0.113.9"}
 	if err := s.InsertKey(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
@@ -268,5 +270,90 @@ func TestSettings(t *testing.T) {
 		if got, err := s.Setting(t.Context(), "keys_paused"); err != nil || got != v {
 			t.Fatalf("setting %q %v, want %q", got, err, v)
 		}
+	}
+}
+
+// TestTotalsSurviveHugeCounts: a row already in the ledger with a count near the integer limit
+// (written before the gateway checked counts) leaves every totals query answering: an integer SUM
+// over it and one more row would overflow and fail the query.
+func TestTotalsSurviveHugeCounts(t *testing.T) {
+	s, _ := openTest(t)
+	now := time.Unix(1_800_000_000, 0).UTC()
+	must(t, s.InsertBox(t.Context(), Box{Name: "poisoned", CreatedAt: now}))
+	huge, one := int(^uint(0)>>1), 1
+	for i, u := range []Usage{
+		{TS: now, Status: 200, PromptTokens: &huge, CompletionTokens: &one},
+		{TS: now, Status: 200, PromptTokens: &one, CompletionTokens: &huge},
+	} {
+		u.ID, u.Box, u.KeyID = "u"+string(rune('a'+i)), "poisoned", "k"
+		must(t, s.InsertUsage(t.Context(), u))
+	}
+	if _, err := s.LedgerTotals(t.Context(), false); err != nil {
+		t.Errorf("LedgerTotals: %v", err)
+	}
+	if _, err := s.LedgerTotalsSince(t.Context(), now.Add(-time.Hour), false); err != nil {
+		t.Errorf("LedgerTotalsSince: %v", err)
+	}
+	if _, err := s.BoxTotals(t.Context()); err != nil {
+		t.Errorf("BoxTotals: %v", err)
+	}
+	if tot, err := s.BoxTotal(t.Context(), "poisoned"); err != nil || tot.Requests != 2 {
+		t.Errorf("BoxTotal: %+v %v", tot, err)
+	}
+}
+
+func keyIP(t *testing.T, s *Store, id string) string {
+	t.Helper()
+	k, err := s.GetKey(t.Context(), id)
+	must(t, err)
+	return k.IP
+}
+
+// TestKeyAddressesForgotten: a key keeps the address it was requested from only for the hour the
+// per-address key limit counts. Issuing a key blanks every older address, whether or not the
+// limit lets the new key through, and opening the database blanks those a stopped gateway left.
+func TestKeyAddressesForgotten(t *testing.T) {
+	s, path := openTest(t)
+	now := time.Unix(1_800_000_000, 0).UTC()
+	const addr = "203.0.113.9"
+	must(t, s.InsertKey(t.Context(), Key{ID: "old", Hash: "h0", CreatedAt: now.Add(-KeyRateWindow - time.Second), IP: addr}))
+	must(t, s.InsertKey(t.Context(), Key{ID: "owner", Hash: "h1", OwnerBox: "sevslaptop", CreatedAt: now.Add(-2 * KeyRateWindow), IP: addr}))
+	must(t, s.InsertKey(t.Context(), Key{ID: "recent", Hash: "h2", CreatedAt: now.Add(-time.Minute), IP: addr}))
+	ok, err := s.InsertKeyLimited(t.Context(), Key{ID: "new", Hash: "h3", CreatedAt: now, IP: addr}, now.Add(-KeyRateWindow), 2)
+	if err != nil || !ok {
+		t.Fatalf("second key in the hour: %v %v", ok, err)
+	}
+	for id, want := range map[string]string{"old": "", "owner": "", "recent": addr, "new": addr} {
+		if got := keyIP(t, s, id); got != want {
+			t.Errorf("key %s: address %q, want %q", id, got, want)
+		}
+	}
+
+	// Refused by the limit, the issue still blanks what has aged out.
+	later := now.Add(KeyRateWindow - 30*time.Second) // "recent" is past the hour, "new" is not
+	ok, err = s.InsertKeyLimited(t.Context(), Key{ID: "refused", Hash: "h4", CreatedAt: later, IP: addr}, later.Add(-KeyRateWindow), 1)
+	if err != nil || ok {
+		t.Fatalf("over the limit: %v %v", ok, err)
+	}
+	if got := keyIP(t, s, "recent"); got != "" {
+		t.Errorf("a refused issue left an old address: %q", got)
+	}
+	if got := keyIP(t, s, "new"); got != addr {
+		t.Errorf("the limit lost an address within the hour: %q", got)
+	}
+
+	// A key the last run left with its address is blanked when the database opens again.
+	stale := time.Now().Add(-KeyRateWindow - time.Minute).UTC()
+	must(t, s.InsertKey(t.Context(), Key{ID: "stale", Hash: "h5", CreatedAt: stale, IP: addr}))
+	must(t, s.InsertKey(t.Context(), Key{ID: "fresh", Hash: "h6", CreatedAt: time.Now().UTC(), IP: addr}))
+	must(t, s.Close())
+	s2, err := Open(t.Context(), path)
+	must(t, err)
+	defer func() { _ = s2.Close() }()
+	if got := keyIP(t, s2, "stale"); got != "" {
+		t.Errorf("open left an old address: %q", got)
+	}
+	if got := keyIP(t, s2, "fresh"); got != addr {
+		t.Errorf("open blanked an address within the hour: %q", got)
 	}
 }

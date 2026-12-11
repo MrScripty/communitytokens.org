@@ -24,7 +24,8 @@ const usage = `ct-agent shares a model on this computer through communitytokens.
 
 Usage:
   ct-agent enroll CODE [--server URL] [--model NAME]   enroll this computer with the code from the page
-  ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; Ollama keeps the model
+  ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
+                                                       through Ollama's native chat, Ollama keeps them
                                                        loaded DURATION after each call (default 30m)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
@@ -83,7 +84,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	keepAlive := new(time.Duration)
 	if cmd == "run" {
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
-			"how long Ollama keeps the shared model loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting")
+			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
+				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+
+				"reaches; other models keep the engine's own setting")
 	}
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])

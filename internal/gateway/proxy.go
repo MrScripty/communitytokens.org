@@ -45,6 +45,9 @@ type Proxy struct {
 	AllowOrigin string // the landing page, which calls boxes from the browser
 	PerMinute   int    // requests per key per minute
 	PerDay      int    // requests per key per 24 hours
+	// WriteTimeout is the deadline for each write of a relayed response to the consumer: a
+	// consumer that stops reading frees the box's slot when one write takes longer.
+	WriteTimeout time.Duration
 
 	hub *Hub
 	st  *store.Store // takes each request's context without its cancellation, as Gateway.st does
@@ -57,7 +60,7 @@ type Proxy struct {
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
-		PerMinute: 20, PerDay: 200, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
+		PerMinute: 20, PerDay: 200, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
 }
 
 // boxName reads the box from Host (<box>.<Domain>). X-CT-Box is honoured only when Host is an
@@ -307,9 +310,29 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner 
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.WriteHeader(status)
-	flusher, _ := w.(http.Flusher)
-	if flusher != nil {
-		flusher.Flush()
+	rc := http.NewResponseController(w)
+	// out writes b to the consumer and flushes it, the head alone when b is nil, each time within
+	// WriteTimeout. A consumer that stops reading fails the write, and the deferred Close frees the
+	// slot. The deadline is on the consumer's connection, so it is wall-clock time, never p.now.
+	out := func(b []byte) error {
+		if p.WriteTimeout > 0 {
+			if err := rc.SetWriteDeadline(time.Now().Add(p.WriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return err
+			}
+		}
+		if len(b) > 0 {
+			//nolint:gosec // G705: the body goes out as JSON or an event stream with nosniff, never HTML (above)
+			if _, err := w.Write(b); err != nil {
+				return err
+			}
+		}
+		if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		return nil
+	}
+	if out(nil) != nil {
+		return statusOf(context.Canceled), m, false
 	}
 	for {
 		chunk, err := s.Next(ctx)
@@ -323,19 +346,12 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner 
 			if !m.sse {
 				return statusOf(err), m, true
 			}
-			_, _ = w.Write([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
-			if flusher != nil {
-				flusher.Flush()
-			}
+			_ = out([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
 			return statusOf(err), m, false
 		}
 		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
-		//nolint:gosec // G705: the body goes out as JSON or an event stream with nosniff, never HTML (above)
-		if _, err := w.Write(chunk); err != nil {
+		if out(chunk) != nil {
 			return statusOf(context.Canceled), m, false
-		}
-		if flusher != nil {
-			flusher.Flush()
 		}
 	}
 }
@@ -433,7 +449,13 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 	}
 }
 
-// tokens returns the engine's reported counts, nil when it reported none.
+// maxReportedTokens is the largest token count the ledger takes from an engine's usage report.
+// A call is capped at MaxTokens of answer and MaxBody of prompt, so a count past this is no
+// engine's: a modified agent or another server on the engine port sent it.
+const maxReportedTokens = 10_000_000
+
+// tokens returns the engine's reported counts, nil when it reported none or a count outside 0 to
+// maxReportedTokens.
 func (m *meter) tokens() (prompt, completion *int) {
 	if !m.sse && m.body != nil {
 		var v struct {
@@ -446,7 +468,15 @@ func (m *meter) tokens() (prompt, completion *int) {
 	if m.usage == nil {
 		return nil, nil
 	}
-	return m.usage.PromptTokens, m.usage.CompletionTokens
+	return plausibleCount(m.usage.PromptTokens), plausibleCount(m.usage.CompletionTokens)
+}
+
+// plausibleCount is n when it is from 0 to maxReportedTokens, otherwise nil.
+func plausibleCount(n *int) *int {
+	if n == nil || *n < 0 || *n > maxReportedTokens {
+		return nil
+	}
+	return n
 }
 
 func newID() string {

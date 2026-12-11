@@ -130,11 +130,21 @@ func TestKeepAliveFlag(t *testing.T) {
 			t.Errorf("%q: no usage line in %q", tc.args, errOut.String())
 		}
 	}
+	// The help says which models the keep-alive reaches: those served through Ollama's native
+	// chat. The /v1 passthrough carries none, so other models keep the engine's own setting.
+	const native = "models ct-agent serves through Ollama's native chat"
 	var out bytes.Buffer
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
 		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--config PATH]") ||
-		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") {
+		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
+		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), native) ||
+		!strings.Contains(out.String(), "other models keep the engine's own setting") {
 		t.Errorf("run --help: exit %d\n%s", code, out.String())
+	}
+	out.Reset()
+	if code := run(context.Background(), []string{"help"}, &out, io.Discard); code != 0 ||
+		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "for "+native+", Ollama keeps them loaded DURATION") {
+		t.Errorf("help: exit %d\n%s", code, out.String())
 	}
 }
 

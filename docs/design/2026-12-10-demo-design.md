@@ -25,6 +25,7 @@ A community token is "a piece of compute that is dedicated towards the community
     - Ollama's `qwen4:35b-a3b` (q4_K_M, 37 GB on disk) needs Ollama 0.40.21 or later (Q-35). The laptop has 0.40.19.
     - On 48 GB of unified memory the 4-bit build takes about 33 to 38 GiB for one to four requests at 32K to 64K context (Q-27).
     - Ollama has an open bug: a reply that stops without `</think>` comes back as thinking (#20230, Q-35). The demo runs with thinking off, and the conformance check tests it.
+    - Ollama 0.40.21's OpenAI-compatible API ignores `"think": false`, so the agent serves a model that thinks through Ollama's native chat with thinking off. A request carrying a field that translation cannot carry (tools, `response_format`, the caller's own `think` or `reasoning_effort`, `logprobs`, an image) goes to the OpenAI-compatible API unchanged, with thinking on.
     - LM Studio 1.2.6 with the MLX build is the fallback engine on macOS (Q-36).
 6. **Cards show what each machine is and offers, and whether it is online or offline.**
 7. **The code lives in the private repo past5/communitytokens.org.**
@@ -91,7 +92,7 @@ The laptop opens no port and its home address appears in no DNS record. DNS for 
 
 ### The ledger
 
-One row per call: time, box, model, the consumer key's short label, prompt and completion tokens, time to first token, duration and status. Token counts come from the engine's own usage report; the gateway asks for it on streamed calls (`stream_options.include_usage`). When an engine reports no usage, the row records none: the ledger never estimates. Prompts and answers are never stored. The ledger page is public and shows totals per box.
+One row per call: time, box, model, the consumer key's short label, prompt and completion tokens, time to first token, duration and status. Token counts come from the engine's own usage report; the gateway asks for it on streamed calls (`stream_options.include_usage`). When an engine reports no usage, the row records none: the ledger never estimates. A count below 0 or above 10,000,000 is recorded as none too, since no engine serving a capped call reports one. Prompts and answers are never stored. The ledger page is public and shows totals per box.
 
 ### Cards
 
@@ -104,7 +105,7 @@ One row per call: time, box, model, the consumer key's short label, prompt and c
 | Models | name, parameters, quantization, context length | detected from the engine |
 | Usage | requests served, tokens served | the ledger |
 
-Each block says whether it was declared or detected.
+Each block says whether it was declared or detected. A memory figure above 16 TB, or a GPU core count above 1,024, is no computer's: the card shows it blank and the shared totals leave it out. After the hello that opens a connection, the gateway takes a new card from the agent at most once every 10 seconds.
 
 ### Online and offline
 
@@ -123,12 +124,12 @@ A box is online while its agent's connection is up and answering a heartbeat eve
 
 Three builders read this design on 2026-12-10 (workflow wf_bd6a4400-8f7). These answers are the builder's calls; each can change.
 
-- **The producer chooses which models to share.** During enrollment the agent lists the engine's models in the terminal and shares the one picked, `qwen4:35b-a3b` for Sev. Context is capped at 32K tokens per request on that model. The agent refuses requests for any other model, so a caller cannot load a large model and push the demo model out of memory.
+- **The producer chooses which models to share.** During enrollment the agent lists the engine's models in the terminal and shares the one picked, `qwen4:35b-a3b` for Sev. Ollama serves that model with the context it chooses for the computer: 32,768 tokens on Sev's laptop (`/api/ps`, 2026-12-11). The agent asks for a context only when the model's Modelfile sets one, which is the model's own default, so it never asks for more than the engine would use on its own. The card states what the engine serves, read from `/api/ps` when the model is loaded, and the model's maximum otherwise. The agent refuses requests for any other model, so a caller cannot load a large model and push the demo model out of memory.
 - **The producer's machine is protected:**
   - Two requests run on a box at once. Up to 20 more wait, for 90 seconds at most, and the page shows the queue length; after that the caller gets 429 "box busy". The audience at the meetup can try it, so a second producer's box (by invite) would halve the wait.
   - The producer's own key goes ahead of the queue.
   - `max_tokens` is capped at 1,024 per request.
-  - Each address can get 5 keys an hour, and Sev's admin page can pause key issuance.
+  - Each address can get 5 keys an hour, and Sev's admin page can pause key issuance. The gateway keeps the address a key came from for that hour, then blanks it: each key issued, and each start, blanks the older ones.
 - **Enrollment has two clicks:**
   - The code lives 10 minutes.
   - After the agent redeems it, the page shows the machine that redeemed it (name, chip, memory) and asks the producer to confirm.
@@ -136,7 +137,7 @@ Three builders read this design on 2026-12-10 (workflow wf_bd6a4400-8f7). These 
 - **One public site:**
   - Boxes named `test-...` are for automated tests. Cards and ledger totals hide them; their ledger rows are kept and marked test.
   - Rehearsal calls to `sevslaptop` are real calls and stay in the ledger.
-  - Re-enrolling from the same machine keeps the box and its history, and the admin page can release a name.
+  - Re-enrolling from the same machine keeps the box and its history, and the admin page can release a name. Re-enrolling while `ct-agent run` is open leaves that run serving: it takes the new token and models from the configuration, and the install command's own run sees it serving the same box and exits cleanly.
 - **The operator named on the site** is "Community Tokens, an initiative under the Economy of Wisdom Foundation", as on its LinkedIn page. Before a key is issued, the page shows the notice (prompts are processed on the producer's computer, which can read them) and a one-line acceptable-use statement, and the consumer ticks a box to accept.
 - **Who deploys:** Claude runs the infrastructure and the deploys from Sev's laptop with the `communitytokens` profile. SSH is open only to that laptop's current public address. Approving this design approves the infrastructure list under Parts.
 - **Testing on hardware:**
@@ -147,7 +148,7 @@ Three builders read this design on 2026-12-10 (workflow wf_bd6a4400-8f7). These 
 ## Limits (proposed)
 
 - Consumer keys: 20 requests a minute and 200 a day each.
-- Request body: 1 MB. Time to first byte: 120 seconds. Total: 10 minutes.
+- Request body: 1 MB. Time to first byte: 120 seconds. Total: 10 minutes. Each write of the answer to the consumer: 30 seconds, so a consumer that stops reading frees the box's slot.
 - Enrollment codes: single use, 30 minutes. Box names: 3 to 32 lowercase letters, digits and hyphens, unique, not a reserved word (`www`, `api`, `admin`, `mail`).
 
 ## Testing

@@ -122,16 +122,14 @@ func streamed(t *testing.T, s string) (chunks []oaChunk, content string, done bo
 func TestNativeStreamed(t *testing.T) {
 	eng, c, out := nativeRun(t)
 	before := eng.hitList()
-	// Every field the translation drops, among them Ollama's own (options, keep_alive, format),
-	// the caller's thinking fields and a case variant of max_tokens, which Ollama would fold.
+	// Every field the translation carries, in each form it takes, and the fields the gateway adds:
+	// stream_options asking for usage, n of 1 and the card's "think": false. A null is left out.
 	body := `{"model":"qwen4:35b-a3b","stream":true,"messages":[
-{"role":"user","content":"first words","name":"sev"},
-{"role":"assistant","content":null,"tool_calls":[]},
+{"role":"user","content":"first words"},
+{"role":"assistant","content":null,"tool_calls":null},
 {"role":"user","content":[{"type":"text","text":"line one"},{"type":"text","text":"line two"}]}],
 "max_tokens":64,"max_completion_tokens":200,"temperature":0.2,"top_p":0.9,"seed":1,"stop":"END",
-"stream_options":{"include_usage":true},"think":true,"reasoning_effort":"high","n":1,"tools":[{"type":"function"}],
-"response_format":{"type":"json_object"},"frequency_penalty":0.5,"logprobs":true,"user":"u1",
-"options":{"num_ctx":999999,"num_predict":99999},"keep_alive":-1,"format":"json","MAX_TOKENS":5000}`
+"stream_options":{"include_usage":true},"think":false,"n":1,"tools":null}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
 
 	if after := eng.hitList()[len(before):]; !reflect.DeepEqual(after, []string{"POST /api/chat"}) {
@@ -142,7 +140,8 @@ func TestNativeStreamed(t *testing.T) {
 			map[string]any{"role": "user", "content": "first words"},
 			map[string]any{"role": "assistant", "content": ""},
 			map[string]any{"role": "user", "content": "line one\nline two"}},
-		"options": map[string]any{"num_predict": 64.0, "num_ctx": 32768.0, "temperature": 0.2, "top_p": 0.9, "seed": 1.0, "stop": []any{"END"}}}
+		// No num_ctx: Qwen4's Modelfile sets none, so Ollama serves the context it chooses itself.
+		"options": map[string]any{"num_predict": 64.0, "temperature": 0.2, "top_p": 0.9, "seed": 1.0, "stop": []any{"END"}}}
 	if got := eng.lastBody(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Ollama got %v\nwant %v", got, want)
 	}
@@ -193,6 +192,7 @@ func TestNativeNotStreamed(t *testing.T) {
 	for i, tc := range []struct{ first, content, reasoning string }{
 		{"hi", "tok0 tok1 tok2 ", ""},
 		{"tagged", "Hello there", ""},
+		{"blank", "Hello", ""},
 		{"ponder", "tok0 tok1 tok2 ", "Hmm."},
 	} {
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions",
@@ -322,8 +322,6 @@ func TestNativeRefusals(t *testing.T) {
 		{`{"model":"qwen4:35b-a3b","messages":"hi"}`, "messages must be a list of messages"},
 		{`{"model":"qwen4:35b-a3b","messages":[{"content":"hi"}]}`, "each message needs a role"},
 		{`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":7}]}`, "message content must be text or a list of text parts"},
-		{`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":[{"type":"text","text":"look"},` +
-			`{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`, "this model takes text only: send content as text or text parts"},
 		{`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":[{"type":"text"}]}]}`, "this model takes text only: send content as text or text parts"},
 		{`{"model":"qwen4:35b-a3b","stop":5,"messages":[{"role":"user","content":"hi"}]}`, "stop must be a string or a list of strings"},
 		{`{"model":"qwen4:35b-a3b","stream":"yes","messages":[{"role":"user","content":"hi"}]}`, "stream must be true or false"},
@@ -344,7 +342,7 @@ func TestNativeRefusals(t *testing.T) {
 	// null where a value may be left out is left out; a list of stops goes as it is.
 	c.do(51, "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","temperature":null,"stream":null,"stop":["a","b"],"messages":[{"role":"user","content":"hi"}]}`)
 	if got := eng.lastBody(t); got["stream"] != false || got["keep_alive"] != "30m0s" ||
-		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "num_ctx": 32768.0, "stop": []any{"a", "b"}}) {
+		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "stop": []any{"a", "b"}}) {
 		t.Fatalf("Ollama got %v", got)
 	}
 }
@@ -390,6 +388,71 @@ func TestNativeKeepAlive(t *testing.T) {
 	}
 }
 
+// TestNativeHandsOffWhatItCannotCarry: a request for a model served natively that carries a field
+// the native translation does not carry goes through the /v1 passthrough with its body unchanged,
+// so tools, a response format, the caller's thinking choice and log probabilities work as they do
+// for any other model on the box. "think": false is what the native chat sends, and stays native.
+func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
+	eng, c, out := nativeRun(t)
+	msg := `"messages":[{"role":"user","content":"hi"}]`
+	for i, extra := range []string{
+		`"tools":[{"type":"function","function":{"name":"weather","parameters":{"type":"object"}}}]`,
+		`"tool_choice":"auto"`,
+		`"response_format":{"type":"json_object"}`,
+		`"think":true`,
+		`"reasoning_effort":"high"`,
+		`"logprobs":true`,
+		`"top_logprobs":3`,
+		`"frequency_penalty":0.5`,
+		`"presence_penalty":0.5`,
+		`"user":"u1"`,
+		`"n":2`,
+		`"stream_options":{"include_usage":true,"include_obfuscation":false}`,
+		`"options":{"num_ctx":4096}`,
+		`"keep_alive":"1h"`,
+		`"format":"json"`,
+		`"num_predict":32`,
+	} {
+		body := `{"model":"qwen4:35b-a3b","stream":true,` + msg + `,` + extra + `}`
+		before := eng.hitList()
+		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", body)
+		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
+			t.Errorf("%s: the engine saw %q; head %+v", extra, after, a.head)
+			continue
+		}
+		eng.mu.Lock()
+		got := string(eng.bodies[len(eng.bodies)-1])
+		eng.mu.Unlock()
+		if got != body {
+			t.Errorf("%s: the engine got %s", extra, got)
+		}
+	}
+	// Messages too: a name, tool calls, a tool's answer and an image all go to /v1.
+	for i, m := range []string{
+		`{"role":"user","content":"hi","name":"sev"}`,
+		`{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"weather","arguments":"{}"}}]}`,
+		`{"role":"tool","tool_call_id":"c1","content":"sunny"}`,
+		`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}`,
+	} {
+		body := `{"model":"qwen4:35b-a3b","stream":false,"messages":[` + m + `]}`
+		before := eng.hitList()
+		c.do(uint64(100+i), "POST", "/v1/chat/completions", body)
+		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+			t.Errorf("%s: the engine saw %q", m, after)
+		}
+	}
+	waitOut(t, out, "request 1: qwen4:35b-a3b, through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request")
+
+	// What the native chat carries stays native.
+	for i, extra := range []string{`"think":false`, `"n":1`, `"stream_options":{"include_usage":true}`, `"tools":null`} {
+		before := eng.hitList()
+		c.do(uint64(200+i), "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","stream":true,`+msg+`,`+extra+`}`)
+		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
+			t.Errorf("%s: the engine saw %q", extra, after)
+		}
+	}
+}
+
 // TestPassthroughWithoutThinkOff: a model whose card leaves thinking alone keeps the /v1
 // passthrough, its body unchanged.
 func TestPassthroughWithoutThinkOff(t *testing.T) {
@@ -408,11 +471,12 @@ func TestPassthroughWithoutThinkOff(t *testing.T) {
 	}
 }
 
-// TestNativeStripsLeadingThinkTags: "</think>" tags at the start of an answer, whole or in
-// pieces, never reach the caller, and neither does the space after them.
+// TestNativeStripsLeadingThinkTags: "</think>" tags and empty "<think></think>" blocks at the
+// start of an answer, whole or in pieces, never reach the caller, and neither does the space
+// after them.
 func TestNativeStripsLeadingThinkTags(t *testing.T) {
 	_, c, _ := nativeRun(t)
-	for i, tc := range []struct{ first, want string }{{"tagged", "Hello there"}, {"split", "Hi"}} {
+	for i, tc := range []struct{ first, want string }{{"tagged", "Hello there"}, {"split", "Hi"}, {"blank", "Hello"}} {
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", tc.first, true))
 		chunks, content, done := streamed(t, a.body())
 		if content != tc.want || !done || chunks[0].Choices[0].Delta["role"] != "assistant" {
@@ -437,6 +501,14 @@ func TestAnswerStart(t *testing.T) {
 		{[]string{"Hi </think>", " there"}, []string{"Hi </think>", " there", ""}},
 		{[]string{"</th"}, []string{"", "</th"}}, // the answer ends on a piece of a tag: it goes out
 		{[]string{"</think>"}, []string{"", ""}},
+		// An empty thinking block, whole or in pieces, goes too, with the space after it.
+		{[]string{"<think>\n\n</think>\n\nHello"}, []string{"Hello", ""}},
+		{[]string{"<think>", "\n\n", "</think>", "\n\n", "Hello"}, []string{"", "", "", "", "Hello", ""}},
+		{[]string{"<thi", "nk></th", "ink>Hi"}, []string{"", "", "Hi", ""}},
+		{[]string{"<think></think><think>\n</think></think> Hi"}, []string{"Hi", ""}},
+		{[]string{"<think>Let me see.</think>Hi"}, []string{"<think>Let me see.</think>Hi", ""}}, // a block with words stays
+		{[]string{"<think>", "\nOK"}, []string{"", "<think>\nOK", ""}},
+		{[]string{"<think>"}, []string{"", "<think>"}},
 	} {
 		var a answerStart
 		var got []string
@@ -451,19 +523,21 @@ func TestAnswerStart(t *testing.T) {
 }
 
 // TestNativeOnlyForOllama: ThinkOff on a card from another engine does not switch to /api/chat.
+// A native model's calls ask for the num_ctx its Modelfile sets, and for none when it sets none.
 func TestNativeOnlyForOllama(t *testing.T) {
 	for _, tc := range []struct {
 		engine string
 		off    string
 		numCtx int
-		want   int // 0: not native
+		native bool
+		want   int // the num_ctx its calls ask for; 0 asks for none
 	}{
-		{"Ollama", `{"think":false}`, 0, 32768}, {"Ollama", `{"think":false}`, 8192, 8192},
-		{"Ollama", ``, 8192, 0}, {"LM Studio", `{"think":false}`, 0, 0},
+		{"Ollama", `{"think":false}`, 0, true, 0}, {"Ollama", `{"think":false}`, 8192, true, 8192},
+		{"Ollama", ``, 8192, false, 0}, {"LM Studio", `{"think":false}`, 0, false, 0},
 	} {
 		got := nativeModels(proto.EngineInfo{Name: tc.engine}, []proto.Model{{Name: "m", ThinkOff: json.RawMessage(tc.off)}},
 			map[string]int{"m": tc.numCtx})
-		if n, ok := got["m"]; n != tc.want || ok != (tc.want > 0) {
+		if n, ok := got["m"]; n != tc.want || ok != tc.native {
 			t.Errorf("%s %s num_ctx %d: %v", tc.engine, tc.off, tc.numCtx, got)
 		}
 	}
@@ -510,39 +584,45 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 	}
 }
 
-// TestNativeServedContext: on the native path the agent asks for num_ctx itself (the model's own
-// num_ctx parameter, else 32768) and the card reports that context as served, whatever /api/ps
-// says about what is loaded now.
+// TestNativeServedContext: on the native path the agent never asks for a context larger than the
+// engine would use on its own. It sends num_ctx only when the model's Modelfile sets one, which
+// is the context Ollama serves the model with anyway. The card reports what the engine serves:
+// the Modelfile's num_ctx, else the context /api/ps reports for the loaded model, both "served";
+// a model not loaded shows its maximum, labelled so.
 func TestNativeServedContext(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		numCtx, psCtx int32
-		want          int
+		ctx           int
+		label         string
+		sent          any // options.num_ctx in the native chat; nil when absent
 	}{
-		{"no num_ctx, not loaded", 0, 0, 32768},
-		{"no num_ctx, loaded at another size", 0, 4096, 32768},
-		{"num_ctx set", 8192, 0, 8192},
-		{"num_ctx set, loaded at another size", 8192, 4096, 8192},
+		{"no num_ctx, not loaded", 0, 0, 1048576, "model maximum", nil},
+		{"no num_ctx, loaded", 0, 32768, 32768, "served", nil},
+		{"no num_ctx, loaded at another size", 0, 4096, 4096, "served", nil},
+		{"num_ctx set", 8192, 0, 8192, "served", 8192.0},
+		{"num_ctx set, loaded at another size", 8192, 4096, 8192, "served", 8192.0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng, gw := newStubEngine(t), newFakeGateway(t)
 			eng.numCtx.Store(tc.numCtx)
 			eng.psCtx.Store(tc.psCtx)
-			env, _ := newTestEnv(t, "")
+			env, out := newTestEnv(t, "")
 			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
 			startRun(t, env)
 			c := gw.next(t)
 			ms := c.hello.Card.Models
-			if len(ms) != 2 || ms[0].ContextLength != tc.want || ms[0].ContextLabel != "served" {
+			if len(ms) != 2 || ms[0].ContextLength != tc.ctx || ms[0].ContextLabel != tc.label {
 				t.Fatalf("Qwen4 on the card: %+v", ms)
 			}
 			if ms[1].ContextLength != 4096 || ms[1].ContextLabel != "served" { // qwen2.5: detected from /api/ps
 				t.Fatalf("qwen2.5 on the card: %+v", ms[1])
 			}
+			waitOut(t, out, fmt.Sprintf("qwen4:35b-a3b: thinking off, through Ollama's native chat, context %d (%s)\n", tc.ctx, tc.label))
 			c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
 			opts, _ := eng.lastBody(t)["options"].(map[string]any)
-			if n := opts["num_ctx"]; n != float64(tc.want) {
-				t.Fatalf("num_ctx %v, want %d", n, tc.want)
+			if n, ok := opts["num_ctx"]; n != tc.sent || ok != (tc.sent != nil) {
+				t.Fatalf("num_ctx %v (sent %v), want %v", n, ok, tc.sent)
 			}
 		})
 	}
@@ -596,8 +676,8 @@ func TestNativeCheckRetries(t *testing.T) {
 				t.Errorf("waits %v", waits)
 			}
 			mu.Unlock()
-			m := c.hello.Card.Models[0]
-			if tc.native != (m.ContextLabel == "served") || (!tc.native && m.ContextLength != 1048576) {
+			// Either way the card keeps the context detection read: Qwen4 is not loaded here.
+			if m := c.hello.Card.Models[0]; m.ContextLength != 1048576 || m.ContextLabel != "model maximum" {
 				t.Fatalf("card %+v", m)
 			}
 			before := eng.hitList()

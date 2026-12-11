@@ -302,6 +302,49 @@ func TestUsageFromJSON(t *testing.T) {
 	}
 }
 
+// TestUsageCountsInRange: a count the engine reports goes into the ledger only from 0 to
+// 10,000,000; outside that range the row stores none, as for a missing report.
+func TestUsageCountsInRange(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-range"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+	seen := map[string]bool{}
+	for i, tc := range []struct {
+		prompt, completion string
+		want               [2]any
+	}{
+		{"9223372036854775807", "1", [2]any{nil, 1}},
+		{"-1", "5", [2]any{nil, 5}},
+		{"10000000", "10000001", [2]any{10000000, nil}},
+		{"0", "-9223372036854775808", [2]any{0, nil}},
+	} {
+		res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
+		f := a.nextReq()
+		answer := `{"choices":[],"usage":{"prompt_tokens":` + tc.prompt + `,"completion_tokens":` + tc.completion + `}}`
+		a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
+			proto.Frame{T: "body", ID: f.ID, Body: []byte(answer)}, proto.Frame{T: "end", ID: f.ID})
+		if r := recv(t, res); r.status != 200 {
+			t.Fatalf("call %d: %d %q", i, r.status, r.body)
+		}
+		var rows []store.Usage
+		waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == i+1 })
+		var u store.Usage
+		for _, r := range rows { // rows within a second come back in id order: take the new one
+			if !seen[r.ID] {
+				u, seen[r.ID] = r, true
+			}
+		}
+		if got := [2]any{ptr(u.PromptTokens), ptr(u.CompletionTokens)}; got != tc.want {
+			t.Errorf("reported %s and %s: stored %v, want %v", tc.prompt, tc.completion, got, tc.want)
+		}
+	}
+	if _, err := e.st.LedgerTotals(t.Context(), true); err != nil {
+		t.Fatalf("totals: %v", err)
+	}
+}
+
 func TestKeyLimits(t *testing.T) {
 	fc := newFakeClock()
 	e := newEnv(t, fc)
