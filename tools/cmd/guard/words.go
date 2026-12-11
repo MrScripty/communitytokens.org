@@ -114,7 +114,7 @@ func (c *checker) scanSets(n syntax.Node) {
 				c.noteSet(m.Param.Value)
 			}
 		case *syntax.BinaryArithm:
-			if w, ok := m.X.(*syntax.Word); ok && arithAssign[m.Op] {
+			if w, ok := m.X.(*syntax.Word); ok && arithAssign(m.Op) {
 				c.noteSet(w.Lit())
 			}
 		case *syntax.UnaryArithm:
@@ -127,11 +127,17 @@ func (c *checker) scanSets(n syntax.Node) {
 	})
 }
 
-var arithAssign = map[syntax.BinAritOperator]bool{
-	syntax.Assgn: true, syntax.AddAssgn: true, syntax.SubAssgn: true, syntax.MulAssgn: true,
-	syntax.QuoAssgn: true, syntax.RemAssgn: true, syntax.AndAssgn: true, syntax.OrAssgn: true,
-	syntax.XorAssgn: true, syntax.ShlAssgn: true, syntax.ShrAssgn: true, syntax.AndBoolAssgn: true,
-	syntax.OrBoolAssgn: true, syntax.XorBoolAssgn: true, syntax.PowAssgn: true,
+// arithAssign reports an arithmetic operator that assigns its left side.
+func arithAssign(op syntax.BinAritOperator) bool {
+	//nolint:exhaustive // the default clause answers every other operator, and any a later parser adds, as no assignment
+	switch op {
+	case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn, syntax.RemAssgn,
+		syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn, syntax.AndBoolAssgn,
+		syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
+		return true
+	default:
+		return false
+	}
 }
 
 // builtinSets notes the variables a builtin sets by name: read, getopts,

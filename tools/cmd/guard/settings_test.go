@@ -107,7 +107,6 @@ func TestSettingsGuardFailsClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 		if c.script != "" {
-			//nolint:gosec // G306: the test sets the launcher's execute bit per case
 			if err := os.WriteFile(filepath.Join(hooks, "guard-bash.sh"), []byte(c.script), c.mode); err != nil {
 				t.Fatal(err)
 			}
