@@ -39,174 +39,50 @@ mkrepo() {
 mkrepo "${work}/feat" feat/x
 mkrepo "${work}/main" main
 
-# --- guard-bash.sh -----------------------------------------------------------
+# --- guard-bash.sh launcher ----------------------------------------------------
+# The rules live in tools/cmd/guard and are tested there (go -C tools test
+# ./...); this checks the launcher: build on first use, allow, deny, and exit 2
+# when the guard cannot be built.
 
-# run_guard <cwd> <command>: sets guard_out and guard_rc.
-run_guard() {
+# guard_json <command>: hook input for the feature repository.
+guard_json() {
+  jq -n --arg c "${1}" --arg d "${work}/feat" '{tool_name:"Bash",cwd:$d,tool_input:{command:$c}}'
+}
+
+# launch <launcher> <command> [PATH]: runs the launcher on a hook input and
+# sets l_rc, l_out and l_err.
+launch() {
   local json
-  json=$(jq -n --arg c "${2}" --arg d "${1}" '{tool_name:"Bash",cwd:$d,tool_input:{command:$c}}')
-  guard_rc=0
-  guard_out=$(printf '%s' "${json}" | "${guard}" 2>/dev/null) || guard_rc=$?
+  json=$(guard_json "${2}")
+  l_rc=0
+  printf '%s' "${json}" | env PATH="${3:-${PATH}}" "${1}" >"${work}/out" 2>"${work}/err" || l_rc=$?
+  l_out=$(cat "${work}/out")
+  l_err=$(cat "${work}/err")
 }
 
-# classify: sets verdict to deny when the last guard run printed a well-formed denial.
-classify() {
-  verdict=other
-  if [[ "${guard_rc}" -eq 0 ]] &&
-    jq -e '.hookSpecificOutput.hookEventName == "PreToolUse"
-      and .hookSpecificOutput.permissionDecision == "deny"
-      and (.hookSpecificOutput.permissionDecisionReason | length > 0)' \
-      <<<"${guard_out}" >/dev/null 2>&1; then
-    verdict=deny
-  fi
-}
+launch "${guard}" 'git status'
+if [[ "${l_rc}" -eq 0 && -z "${l_out}" ]]; then pass; else fail "launcher should allow git status (rc ${l_rc}): ${l_out} ${l_err}"; fi
+launch "${guard}" 'git push origin main'
+decision=$(jq -r '.hookSpecificOutput.permissionDecision' <<<"${l_out:-null}" 2>/dev/null || true)
+if [[ "${l_rc}" -eq 0 && "${decision}" == deny ]]; then pass; else fail "launcher should deny a push to main (rc ${l_rc}): ${l_out} ${l_err}"; fi
 
-allow() { # allow <command> [cwd]
-  run_guard "${2:-${work}/feat}" "${1}"
-  if [[ "${guard_rc}" -eq 0 && -z "${guard_out}" ]]; then pass; else fail "should allow: ${1} (rc ${guard_rc}: ${guard_out})"; fi
-}
+# A copy of the launcher and the guard sources, with a syntax error planted.
+broken="${work}/broken"
+mkdir -p "${broken}/.claude/hooks" "${broken}/tools"
+cp -p "${guard}" "${broken}/.claude/hooks/"
+cp -R "${root}/tools/cmd" "${root}/tools/go.mod" "${root}/tools/go.sum" "${broken}/tools/"
+launch "${broken}/.claude/hooks/guard-bash.sh" 'git status'
+if [[ "${l_rc}" -eq 0 ]]; then pass; else fail "the launcher should build a copy of the guard (rc ${l_rc}): ${l_err}"; fi
+printf 'package main\n\nfunc broken( {\n' >"${broken}/tools/cmd/guard/zz_broken.go"
+launch "${broken}/.claude/hooks/guard-bash.sh" 'git status'
+if [[ "${l_rc}" -eq 2 && -n "${l_err}" && -z "${l_out}" ]]; then pass; else fail "a broken build should exit 2 with a reason (rc ${l_rc}): ${l_err}"; fi
 
-deny() { # deny <command> [cwd]
-  run_guard "${2:-${work}/feat}" "${1}"
-  classify
-  if [[ "${verdict}" == deny ]]; then pass; else fail "should deny: ${1} (rc ${guard_rc}: ${guard_out})"; fi
-}
-
-# --no-verify and -n
-deny 'git commit --no-verify -m x'
-deny 'git commit -m x --no-verify'
-deny 'git commit -n -m x'
-deny 'git commit -anm x'
-deny 'git commit --no-verif -m x'
-deny 'git -C /tmp commit -n -m x'
-deny 'git push --no-verify'
-deny 'git push --no-verify origin feat/x'
-allow 'git commit -m x'
-allow 'git commit -am "x"'
-allow 'git commit -m "docs: the --no-verify rule"'
-allow 'git commit -m "note on -n"'
-allow 'git commit -mnote'
-allow 'echo "git commit --no-verify"'
-allow "git log --grep 'git push origin main'"
-
-# push to main
-deny 'git push origin main'
-deny 'git push origin HEAD:main'
-deny 'git push origin refs/heads/main'
-deny 'git push origin :main'
-deny 'git push origin feat/x:main'
-deny 'git push origin feat/x:refs/heads/main'
-deny 'git push -u origin main'
-deny 'git push origin +feat/x:main'
-deny 'git push --delete origin main'
-deny 'git push --all'
-deny 'git push --mirror'
-deny 'git push' "${work}/main"
-deny 'git push origin' "${work}/main"
-deny 'git push origin HEAD' "${work}/main"
-allow 'git push'
-allow 'git push origin'
-allow 'git push origin HEAD'
-allow 'git push -u origin feat/x'
-allow 'git push origin feat/x'
-allow 'git push origin HEAD:feat/x'
-allow 'git push origin feat/main'
-allow 'git push origin main-fix'
-allow 'git push origin :other'
-allow 'git push --delete origin other'
-allow 'echo "git push origin main"'
-
-# force pushes
-deny 'git push --force origin other'
-deny 'git push -f origin other'
-deny 'git push --force-with-lease origin other'
-deny 'git push --force-with-lease=other:abc origin other'
-deny 'git push origin +other'
-deny 'git push origin +feat/x:other'
-deny 'git push --force origin main'
-deny 'git push -f origin HEAD:main'
-deny 'git push -fu origin other'
-deny 'git push --force' "${work}/main"
-allow 'git push --force origin feat/x'
-allow 'git push -f origin feat/x'
-allow 'git push --force-with-lease'
-allow 'git push --force-with-lease origin feat/x'
-allow 'git push origin +feat/x'
-allow 'git push --force origin HEAD'
-
-# gh pr merge and gh api writes
-deny 'gh pr merge 5'
-deny 'gh pr merge --squash'
-deny 'gh pr merge 5 --auto'
-deny 'gh -R o/r pr merge 5'
-deny 'gh --repo o/r pr merge 5'
-deny 'gh api -X PUT repos/o/r/contents/f'
-deny 'gh api --method=DELETE repos/o/r/git/refs/heads/x'
-deny 'gh api --method POST repos/o/r/git/refs'
-deny 'gh api -XPATCH repos/o/r/git/refs/heads/x'
-deny 'gh api repos/o/r/git/refs -f ref=refs/heads/x'
-deny 'gh api repos/o/r/contents/f -F content=@f'
-deny 'gh api -X put repos/o/r/contents/f'
-allow 'gh pr create --title t --body b'
-allow 'gh pr view 5'
-allow 'gh pr checks 5'
-allow 'echo "gh pr merge 5"'
-allow 'grep -n "gh pr merge" notes.txt'
-allow 'gh api repos/o/r/contents/f'
-allow 'gh api repos/o/r/git/refs/heads/x'
-allow 'gh api -X GET repos/o/r/contents/f -f ref=main'
-allow 'gh api -X POST repos/o/r/issues -f title=x'
-allow 'gh api repos/o/r/pulls -f title=x'
-allow 'gh api -X PUT repos/o/r/actions/secrets/x'
-
-# chained, wrapped and quoted forms
-deny 'echo hi && git push origin main'
-deny 'ls; git commit -n -m x'
-deny 'false || git push origin main'
-deny 'true | git push origin main'
-deny 'git status
-git push origin main'
-deny 'bash -c "git push origin main"'
-deny "bash -c 'git push origin main'"
-deny "sh -c 'gh pr merge 3'"
-deny "bash -lc 'echo a; git commit --no-verify -m x'"
-deny "bash -c \"bash -c 'git push origin main'\""
-deny 'FOO=1 git push origin main'
-deny 'env X=1 git push origin main'
-deny 'sudo -n git push origin main'
-deny 'time git push origin main'
-deny '/usr/bin/git push origin main'
-deny '(git push origin main)'
-# shellcheck disable=SC2016 # the dollar signs are literal test input, not expansions
-deny 'x=$(git push origin main)'
-# shellcheck disable=SC2016 # the backticks are literal test input
-deny 'echo `git push origin main`'
-# shellcheck disable=SC2016 # literal test input
-deny 'echo "$(git push origin main)"'
-deny 'git push origin "main"'
-deny "git push origin 'HEAD:main'"
-deny 'git push origin ma\in'
-deny 'if true; then git push origin main; fi'
-deny 'eval "git push origin main"'
-deny 'git push origin main 2>&1'
-allow 'echo hi && git push origin feat/x'
-allow 'git commit -m x && git push origin feat/x'
-allow "bash -c 'git status'"
-allow 'bash script.sh'
-allow 'ls | grep main'
-allow 'git status'
-allow ''
-
-# input the guard cannot parse is denied
-for bad in 'not json' '{}' '{"tool_input":{}}' '{"tool_input":{"command":5}}' ''; do
-  guard_rc=0
-  guard_out=$(printf '%s' "${bad}" | "${guard}" 2>/dev/null) || guard_rc=$?
-  classify
-  if [[ "${verdict}" == deny ]]; then pass; else fail "should deny unparseable input: ${bad} (rc ${guard_rc}: ${guard_out})"; fi
-done
-run_guard "${work}/feat" "git commit -m 'unterminated"
-classify
-if [[ "${verdict}" == deny ]]; then pass; else fail "should deny an unterminated quote"; fi
+# No go on PATH: exit 2.
+nogo="${work}/nogo"
+mkdir -p "${nogo}"
+for t in bash cat shasum dirname mkdir; do ln -s "$(command -v "${t}" || true)" "${nogo}/${t}"; done
+launch "${guard}" 'git status' "${nogo}"
+if [[ "${l_rc}" -eq 2 && "${l_err}" == *'go is not on PATH'* ]]; then pass; else fail "no go should exit 2 (rc ${l_rc}): ${l_err}"; fi
 
 # --- stop-check.sh -----------------------------------------------------------
 
@@ -228,10 +104,16 @@ g "${stoprepo}" add check.sh
 g "${stoprepo}" commit -q -m stub
 
 # run_stop <json>: sets stop_out, stop_rc, and calls (the stub's call count).
+# The input's cwd is a subdirectory of the stub repository; CLAUDE_PROJECT_DIR
+# names another repository, so the hook must follow the cwd. ${JQ_BIN} picks
+# jq or the python3 fallback.
+mkdir -p "${stoprepo}/sub"
 run_stop() {
+  local json
   stop_rc=0
   rm -f "${stoprepo}/check.calls"
-  stop_out=$(printf '%s' "${1}" | CLAUDE_PROJECT_DIR="${stoprepo}" "${stopper}" 2>/dev/null) || stop_rc=$?
+  json=$(jq -c --arg d "${stoprepo}/sub" '. + {cwd:$d}' <<<"${1}")
+  stop_out=$(printf '%s' "${json}" | JQ="${JQ_BIN:-/usr/bin/jq}" CLAUDE_PROJECT_DIR="${work}/feat" "${stopper}" 2>/dev/null) || stop_rc=$?
   calls=0
   if [[ -f "${stoprepo}/check.calls" ]]; then calls=$(grep -c '' "${stoprepo}/check.calls"); fi
 }
@@ -266,6 +148,18 @@ else
 fi
 run_stop '{"hook_event_name":"SubagentStop","stop_hook_active":false}'
 expect_stop "SubagentStop failing blocks" 1 yes
+rm -f "${stoprepo}/make-fail"
+
+# The python3 fallback for reading the input.
+JQ_BIN=/nonexistent
+run_stop '{"hook_event_name":"Stop","stop_hook_active":true}'
+expect_stop "python3 fallback honours stop_hook_active" 0 no
+run_stop '{"hook_event_name":"Stop","stop_hook_active":false}'
+expect_stop "python3 fallback runs the check on a dirty tree" 1 no
+touch "${stoprepo}/make-fail"
+run_stop '{"hook_event_name":"Stop","stop_hook_active":false}'
+expect_stop "python3 fallback blocks a failing check" 1 yes
+JQ_BIN=/usr/bin/jq
 rm -f "${stoprepo}/dirty" "${stoprepo}/make-fail"
 
 # --- git hooks in a scratch repository ---------------------------------------

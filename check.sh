@@ -24,7 +24,7 @@
 #                docs/lint-baseline.md exactly; actionlint and action pins on
 #                workflows
 #   types        CGO_ENABLED=0 go build and go vet for four targets
-#   test         go test -race -shuffle=on with coverage; on macOS inside
+#   test         go test -race -shuffle=on with coverage, then the tools module's tests; on macOS inside
 #                sandbox-exec, which refuses Ollama (11434), LM Studio (1234)
 #                and every non-loopback address; total coverage at or above
 #                scripts/coverage-floor
@@ -422,6 +422,11 @@ stage_test() {
   "${HERMETIC[@]}" go test -race -shuffle=on -count=1 -timeout=120s -coverprofile="${tmp}/cover.out" ./... || rc=$?
   if [[ "${rc}" -ne 0 ]]; then
     problem "go test failed (exit ${rc})"
+    return 0
+  fi
+  # The tools module (tools/cmd/guard) is a separate module; ./... above skips it.
+  if ! "${HERMETIC[@]}" go -C tools test -race -shuffle=on -count=1 -timeout=120s ./...; then
+    problem "go test failed in the tools module"
     return 0
   fi
   total=$(go tool cover -func="${tmp}/cover.out" | awk '$1 == "total:" { sub(/%$/, "", $NF); print $NF }')

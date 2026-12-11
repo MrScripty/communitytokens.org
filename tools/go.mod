@@ -6,6 +6,8 @@ toolchain go1.27.5
 
 tool golang.org/x/vuln/cmd/govulncheck
 
+require mvdan.cc/sh/v3 v3.14.1
+
 require (
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
