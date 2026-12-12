@@ -763,6 +763,9 @@ func TestPageCopy(t *testing.T) {
 	if want := []string{"1999: The People Shared Music.", "2026: The People Share Compute.", "The Next Frontier: Community-Powered Intelligence."}; strings.Join(lines, "|") != strings.Join(want, "|") {
 		t.Errorf("headline lines %q, want %q", lines, want)
 	}
+	if n := strings.Count(html, `<span class="year">The Next Frontier:</span> Community-Powered Intelligence.`); n != 2 {
+		t.Errorf("the Next Frontier label is green like the years in %d of the 2 headline copies", n)
+	}
 	for _, want := range append([]string{
 		"<title>Community Compute Dashboard</title>",
 		">Community Compute Dashboard<",
