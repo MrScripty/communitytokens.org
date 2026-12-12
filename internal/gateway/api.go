@@ -45,6 +45,7 @@ const (
 	settingKeysPaused = "keys_paused" // "1" while admin pause-keys is on
 	settingKeyRate    = "key_rate"    // keys per address per hour, set by admin key-rate
 	settingMaxTokens  = "max_tokens"  // the answer cap, set by admin max-tokens (Proxy.maxTokens)
+	settingDonateURL  = "donate_url"  // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
@@ -60,7 +61,10 @@ type Gateway struct {
 	// scheme and port of the site's public URL, set by SetOrigin: the site is
 	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
 	scheme, port string
-	donateURL    string // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
+	donateURL    string     // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
+	donateMu     sync.Mutex // held while the donate setting is read, so one read serves every request in capTTL
+	donateAt     time.Time  // when donateSet was read; zero before the first read
+	donateSet    string     // the donate_url setting as the settings table gave it at donateAt
 
 	hub   *Hub
 	proxy *Proxy
@@ -863,7 +867,8 @@ func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // SetDonateURL sets the Stripe payment link GET /api/site gives the page, as `ct-gateway serve
-// --donate-url` passes it; "" leaves the page without a Donate link.
+// --donate-url` passes it; "" leaves the page without a Donate link. The link is the value while
+// admin donate-url has set nothing; a setting overrides it.
 func (g *Gateway) SetDonateURL(link string) error {
 	if link != "" {
 		if err := checkDonateURL(link); err != nil {
@@ -872,6 +877,29 @@ func (g *Gateway) SetDonateURL(link string) error {
 	}
 	g.donateURL = link
 	return nil
+}
+
+// donateLinkNow is the donate link the pages get: admin donate-url's setting, or the --donate-url
+// flag's value while the setting is unset, unreadable or holds a link the checks refuse. It reads
+// the database at most once in capTTL, so a change applies within capTTL.
+func (g *Gateway) donateLinkNow(ctx context.Context) (string, error) {
+	g.donateMu.Lock()
+	defer g.donateMu.Unlock()
+	now := g.now()
+	if age := now.Sub(g.donateAt); g.donateAt.IsZero() || age < 0 || age >= capTTL {
+		v, err := g.st.Setting(ctx, settingDonateURL)
+		if err != nil {
+			// The flag's link answers, and the next read waits a full capTTL so an outage does
+			// not make every request retry under donateMu.
+			log.Printf("donate_url setting: %v", err)
+			v = ""
+		}
+		g.donateSet, g.donateAt = v, now
+	}
+	if g.donateSet != "" && checkDonateURL(g.donateSet) == nil {
+		return g.donateSet, nil
+	}
+	return g.donateURL, nil
 }
 
 // donateLink is the pages' DONATE_RE (web/chat/messenger.js, and 7d's common.js): https, the host
@@ -901,7 +929,12 @@ func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "max_tokens setting", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, siteView{DonateURL: g.donateURL, MaxTokens: n})
+	link, err := g.donateLinkNow(context.WithoutCancel(r.Context()))
+	if err != nil {
+		internalError(w, "donate_url setting", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, siteView{DonateURL: link, MaxTokens: n})
 }
 
 // siteView is /api/site, and /_/site on a box host.
