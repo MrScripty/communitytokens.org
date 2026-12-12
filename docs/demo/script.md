@@ -19,7 +19,7 @@ The stage enrollment is a re-enrollment: `sevslaptop` is enrolled from this lapt
 ### The morning of the demo, from home
 
 6. **Raise the key limit.** `deploy/admin.sh key-rate 300` prints "300 keys an hour from one address". The venue's Wi-Fi puts the whole room behind one address, the default is 5 keys an hour, and Sev's own phone counts toward it. SSH to the gateway answers only from the home address, so every `admin.sh` step happens before leaving.
-7. **Set the answer cap for the demo hour.** `deploy/admin.sh max-tokens 1024` prints "1024 tokens per answer", or `deploy/admin.sh max-tokens 2048` prints "2048 tokens per answer" and lets a long answer run twice as far. On 11 December two answers stopped at 1,024 tokens after 20 to 25 s each, about 45 tokens a second, so a 2,048-token answer holds a slot for about 45 s. The gateway applies the cap within 2 seconds, and the messenger's line under a cut answer names it.
+7. **Set the answer cap for the demo hour.** `deploy/admin.sh max-tokens 1024` prints "1024 tokens per answer", or `deploy/admin.sh max-tokens 2048` prints "2048 tokens per answer" and lets a long answer run twice as far. The default is 4096; this step lowers it for the hour. On 11 December two answers stopped at 1,024 tokens after 20 to 25 s each, about 45 tokens a second, so a 2,048-token answer holds a slot for about 45 s. The gateway applies the cap within 2 seconds, and the messenger's line under a cut answer names it.
 8. **Leave the live tests alone.** Run `test/e2e/e2e.sh` and the live walk at least an hour before doors, or skip them: each run takes keys from this address.
 
 ### At the venue, 15 minutes before the slot
@@ -120,7 +120,7 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
 - **Say.** "Offline within a second. The ledger keeps every call it served."
 - **Measured.** Rehearsal: the phone's messenger read "test-rehearsal is offline" 2.1 s after Ctrl-C; the dashboard's cards refresh every 2 seconds.
 
-After the talk, `~/.communitytokens/bin/ct-agent run` brings the box back for the room. Back home, `deploy/admin.sh key-rate 5` returns the limit to its default, and `deploy/admin.sh max-tokens N` sets the answer cap to the everyday value Sev chooses, a whole number from 1 to 8192 (`max-tokens 1024` is the default).
+After the talk, `~/.communitytokens/bin/ct-agent run` brings the box back for the room. Back home, `deploy/admin.sh key-rate 5` returns the limit to its default, and `deploy/admin.sh max-tokens 4096` sets the answer cap back to 4096, the default (a whole number from 1 to 32768 is accepted).
 
 ## Prompts
 

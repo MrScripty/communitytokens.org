@@ -33,9 +33,9 @@ import (
 )
 
 // nativeMaxTokens is the answer length when a request carries no usable max_tokens. The gateway
-// always sets one, at most its answer cap (1024 until admin max-tokens sets another, up to 8192);
+// always sets one, at most its answer cap (4096 until admin max-tokens sets another, up to 32768);
 // this keeps an unshaped request from running unbounded.
-const nativeMaxTokens = 1024
+const nativeMaxTokens = 4096
 
 // nativeRequest is the body of Ollama's POST /api/chat. The agent writes every key itself, so no
 // key a caller sent reaches the engine, in any spelling.

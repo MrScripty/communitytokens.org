@@ -27,8 +27,8 @@ import (
 
 const (
 	MaxBody          = 1 << 20 // request body limit
-	DefaultMaxTokens = 1024    // the answer cap (max_tokens) until admin max-tokens sets one: the demo spec's value
-	maxTokensCeiling = 8192    // the highest answer cap admin max-tokens takes
+	DefaultMaxTokens = 4096    // the answer cap (max_tokens) until admin max-tokens sets one
+	maxTokensCeiling = 32768   // the highest answer cap admin max-tokens takes
 
 	capTTL = 2 * time.Second // the answer cap is read from the database at most once in this time
 )

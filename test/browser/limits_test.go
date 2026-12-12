@@ -139,20 +139,20 @@ func cutOffWalk(t *testing.T, vp chatViewport) {
 	strip := &siteStrip{}
 	s := startChatSiteWith(t, strip.wrap)
 	eng, p, key := chatBoxHostWith(t, vp, s, nil)
-	line1024 := cutLine("1,024")
+	line4096 := cutLine("4,096")
 
 	// 1. An answer that ends with finish_reason "length" gets the line, under its token line, with
-	// the cap the box host's status gives: 1024 until an admin sets another.
+	// the cap the box host's status gives: 4096 until an admin sets another.
 	const story = "Tell me a long story."
 	const opening = "Once upon a time, a laptop shared its model."
 	eng.answerWith(story, chatCanned{chunks: []string{"Once upon a time, ", "a laptop shared its model."}, finish: "length",
-		prompt: 50, completion: 1024})
+		prompt: 50, completion: 4096})
 	p.send(story, false)
 	p.waitAnswered(1, 15*time.Second)
-	p.waitCutOffs("the cut-off line", line1024+"|enabled")
+	p.waitCutOffs("the cut-off line", line4096+"|enabled")
 	if got := p.eval("the lines' order", `(() => { const last = `+jsConvo+`.lastElementChild, prev = last.previousElementSibling;
 		return last.className + " | " + prev.className + " | " + prev.textContent; })()`); !strings.HasPrefix(got,
-		"cutoff | meta | 50 prompt and 1,024 completion tokens") {
+		"cutoff | meta | 50 prompt and 4,096 completion tokens") {
 		t.Errorf("the cut-off line is not the last line, under the token line: %q", got)
 	}
 	checkChatPage(t, p)
@@ -170,7 +170,7 @@ func cutOffWalk(t *testing.T, vp chatViewport) {
 		!strings.HasSuffix(lines[3], "): "+more) {
 		t.Errorf("after Continue the lines read %q", lines)
 	}
-	p.waitCutOffs("Continue used", line1024+"|none")
+	p.waitCutOffs("Continue used", line4096+"|none")
 	reqs := eng.requests()
 	var turns []string
 	for _, m := range reqs[len(reqs)-1].Messages {
@@ -184,26 +184,26 @@ func cutOffWalk(t *testing.T, vp chatViewport) {
 	// 3. Completion tokens equal to the cap, without a finish_reason, get the line too. Another
 	// message takes the button away as it is sent, before its answer comes.
 	const count = "Count the stars."
-	eng.answerWith(count, chatCanned{chunks: []string{"One, two, three."}, completion: 1024})
+	eng.answerWith(count, chatCanned{chunks: []string{"One, two, three."}, completion: 4096})
 	p.send(count, true)
 	p.waitAnswered(3, 15*time.Second)
-	p.waitCutOffs("completion tokens at the cap", line1024+"|none", line1024+"|enabled")
+	p.waitCutOffs("completion tokens at the cap", line4096+"|none", line4096+"|enabled")
 	const thanks = "Thanks, that is enough."
 	eng.answer(thanks, true, "You are ", "welcome.")
 	p.send(thanks, false)
-	p.waitCutOffs("another message sent", line1024+"|none", line1024+"|none")
+	p.waitCutOffs("another message sent", line4096+"|none", line4096+"|none")
 	eng.step <- struct{}{}
 	p.waitAnswered(4, 15*time.Second)
-	p.waitCutOffs("an answer that ended by itself", line1024+"|none", line1024+"|none")
+	p.waitCutOffs("an answer that ended by itself", line4096+"|none", line4096+"|none")
 
 	// 4. An answer cut inside a code block ends drawn as code, with the line under it.
 	const program = "Write the whole program."
 	eng.answerWith(program, chatCanned{chunks: []string{"Here is the program:\n\n```python\nfor star in sky:\n", "    print(star)\n"},
-		finish: "length", completion: 1024})
+		finish: "length", completion: 4096})
 	p.send(program, false)
 	p.waitAnswered(5, 15*time.Second)
 	p.tree("an answer cut inside a code block", `p["Here is the program:"],pre.code[code["for star in sky:\n    print(star)"]]`, 5*time.Second)
-	p.waitCutOffs("cut inside a code block", line1024+"|none", line1024+"|none", line1024+"|enabled")
+	p.waitCutOffs("cut inside a code block", line4096+"|none", line4096+"|none", line4096+"|enabled")
 	checkChatPage(t, p)
 	p.snap("cut-off-code", "")
 
@@ -215,9 +215,9 @@ func cutOffWalk(t *testing.T, vp chatViewport) {
 	p.send(slowly, false)
 	p.wait("the coding answer streaming", jsConvo+`.textContent.includes("First,")`, 10*time.Second)
 	p.click(`.contact[data-preset="creative"]`)
-	p.waitCutOffs("another contact's answer streaming", line1024+"|none", line1024+"|none", line1024+"|disabled")
+	p.waitCutOffs("another contact's answer streaming", line4096+"|none", line4096+"|none", line4096+"|disabled")
 	eng.step <- struct{}{}
-	p.waitCutOffs("another contact's answer ended", line1024+"|none", line1024+"|none", line1024+"|enabled")
+	p.waitCutOffs("another contact's answer ended", line4096+"|none", line4096+"|none", line4096+"|enabled")
 
 	// 6. admin max-tokens changes the number the line names: the box host reads it from its status.
 	if err := gateway.Admin(t.Context(), s.st, []string{"max-tokens", "2048"}, io.Discard); err != nil {

@@ -38,9 +38,9 @@ func TestShapeRequest(t *testing.T) {
 		t.Helper()
 		return shapeCap(t, body, DefaultMaxTokens)
 	}
-	t.Run("default cap is 1024", func(t *testing.T) {
-		if DefaultMaxTokens != 1024 {
-			t.Fatalf("DefaultMaxTokens %d, want the demo spec's 1024", DefaultMaxTokens)
+	t.Run("default cap is 4096", func(t *testing.T) {
+		if DefaultMaxTokens != 4096 {
+			t.Fatalf("DefaultMaxTokens %d, want the demo spec's 4096", DefaultMaxTokens)
 		}
 	})
 	t.Run("a cap the admin set", func(t *testing.T) {
@@ -64,9 +64,9 @@ func TestShapeRequest(t *testing.T) {
 			{100, `{"model":"m1"}`, "max_tokens", 100.0},
 			{100, `{"model":"m1","num_predict":500}`, "num_predict", nil},
 			{100, `{"model":"m1","num_predict":100}`, "num_predict", 100.0},
-			{8192, `{"model":"m1","max_tokens":8192}`, "max_tokens", 8192.0},
-			{8192, `{"model":"m1","max_tokens":9000}`, "max_tokens", 8192.0},
-			{8192, `{"model":"m1"}`, "max_tokens", 8192.0},
+			{32768, `{"model":"m1","max_tokens":32768}`, "max_tokens", 32768.0},
+			{32768, `{"model":"m1","max_tokens":40000}`, "max_tokens", 32768.0},
+			{32768, `{"model":"m1"}`, "max_tokens", 32768.0},
 			{1, `{"model":"m1","max_tokens":5}`, "max_tokens", 1.0},
 		} {
 			if got := shapeCap(t, tc.body, tc.cap)[tc.key]; got != tc.want {
@@ -83,15 +83,15 @@ func TestShapeRequest(t *testing.T) {
 		}
 	})
 	t.Run("max_tokens capped", func(t *testing.T) {
-		if m := shape(t, `{"model":"m1","max_tokens":5000,"messages":[]}`); m["max_tokens"] != 1024.0 {
+		if m := shape(t, `{"model":"m1","max_tokens":5000,"messages":[]}`); m["max_tokens"] != 4096.0 {
 			t.Fatalf("%v", m["max_tokens"])
 		}
-		if m := shape(t, `{"model":"m1","max_completion_tokens":5000}`); m["max_completion_tokens"] != 1024.0 {
+		if m := shape(t, `{"model":"m1","max_completion_tokens":5000}`); m["max_completion_tokens"] != 4096.0 {
 			t.Fatalf("%v", m["max_completion_tokens"])
 		}
 	})
 	t.Run("max_tokens default", func(t *testing.T) {
-		if m := shape(t, `{"model":"m1"}`); m["max_tokens"] != 1024.0 {
+		if m := shape(t, `{"model":"m1"}`); m["max_tokens"] != 4096.0 {
 			t.Fatalf("%v", m["max_tokens"])
 		}
 	})
@@ -734,7 +734,7 @@ func TestModelsFromCard(t *testing.T) {
 // TestMaxTokensSetting: admin max-tokens changes the answer cap the serving gateway applies, with
 // no restart. The gateway reads the setting at most once in 2 seconds, so a chat completion adds no
 // database read of its own, and a change applies to the calls and the pages within those 2 seconds.
-// A value outside 1 to 8192 in the database counts as unset: the default, 1024.
+// A value outside 1 to 32768 in the database counts as unset: the default, 4096.
 func TestMaxTokensSetting(t *testing.T) {
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {
@@ -792,11 +792,11 @@ func TestMaxTokensSetting(t *testing.T) {
 		}
 	}
 
-	check("before any admin max-tokens", 1024)
+	check("before any admin max-tokens", 4096)
 	if out := e.mustAdmin("max-tokens", "2048"); out != "2048 tokens per answer\n" {
 		t.Errorf("admin output %q", out)
 	}
-	check("at the moment of the change, read less than 2 s ago", 1024)
+	check("at the moment of the change, read less than 2 s ago", 4096)
 	fc.Advance(2 * time.Second)
 	check("2 s after the change", 2048)
 
@@ -804,16 +804,16 @@ func TestMaxTokensSetting(t *testing.T) {
 	fc.Advance(2 * time.Second)
 	check("2 s after max-tokens 100", 100)
 
-	for _, bad := range []string{"9000", "0", "lots", ""} {
+	for _, bad := range []string{"32769", "0", "lots", ""} {
 		if err := e.st.SetSetting(t.Context(), "max_tokens", bad); err != nil {
 			t.Fatal(err)
 		}
 		fc.Advance(2 * time.Second)
-		if got := sent(0); got != 1024.0 {
-			t.Errorf("setting %q: max_tokens %v, want the default 1024", bad, got)
+		if got := sent(0); got != 4096.0 {
+			t.Errorf("setting %q: max_tokens %v, want the default 4096", bad, got)
 		}
-		if status, site := pages(); status != 1024.0 || site != 1024.0 {
-			t.Errorf("setting %q: /_/status %v, /api/site %v, want the default 1024", bad, status, site)
+		if status, site := pages(); status != 4096.0 || site != 4096.0 {
+			t.Errorf("setting %q: /_/status %v, /api/site %v, want the default 4096", bad, status, site)
 		}
 	}
 }

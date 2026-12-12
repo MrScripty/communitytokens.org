@@ -237,7 +237,7 @@ func TestBoxStatus(t *testing.T) {
 	got.want(t, 200)
 	if v.Status != "offline" || v.Name != "sevslaptop" || v.DisplayName != "Studio laptop" || v.Slots != 2 ||
 		len(v.Models) != 1 || v.Models[0].Name != "qwen4:35b-a3b" || v.Models[0].ContextLength != 1048576 ||
-		v.Models[0].ContextLabel != "model maximum" || v.MaxTokens != 1024 {
+		v.Models[0].ContextLabel != "model maximum" || v.MaxTokens != 4096 {
 		t.Errorf("before connect: %s", got.body)
 	}
 	same("before connect", v, cardOf("sevslaptop"))
@@ -255,7 +255,7 @@ func TestBoxStatus(t *testing.T) {
 		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models", keys)
 	}
 	// The answer cap's key is the one place "token" may appear.
-	public := strings.Replace(string(got.body), `"max_tokens":1024,`, "", 1)
+	public := strings.Replace(string(got.body), `"max_tokens":4096,`, "", 1)
 	for _, private := range []string{"sevs-mbp", "127.0.0.1", "11434", "think", "hostname", "owner", "token", "hash"} {
 		if strings.Contains(public, private) {
 			t.Errorf("status shows %q: %s", private, got.body)
@@ -306,7 +306,7 @@ func TestBoxStatus(t *testing.T) {
 	heldID := a.nextReq().ID
 	e.mustAdmin("disable-box", "sevslaptop")
 	if got, v = status("sevslaptop.communitytokens.org"); got.status != 200 || v.Status != "offline" || v.Name != "sevslaptop" ||
-		v.DisplayName != "" || len(v.Models) != 0 || v.InFlight != 0 || v.Queue != 0 || v.Slots != 2 || v.MaxTokens != 1024 ||
+		v.DisplayName != "" || len(v.Models) != 0 || v.InFlight != 0 || v.Queue != 0 || v.Slots != 2 || v.MaxTokens != 4096 ||
 		!strings.Contains(string(got.body), `"display_name":""`) || !strings.Contains(string(got.body), `"models":[]`) {
 		t.Errorf("disabled box: %d %s", got.status, got.body)
 	}
@@ -337,7 +337,7 @@ func TestBoxSite(t *testing.T) {
 		got := get("GET", "sevslaptop.communitytokens.org", "/_/site").want(t, 200)
 		var site map[string]any
 		got.decode(t, &site)
-		if len(site) != 2 || site["donate_url"] != donate || site["max_tokens"] != 1024.0 {
+		if len(site) != 2 || site["donate_url"] != donate || site["max_tokens"] != 4096.0 {
 			t.Errorf("donate %q: %s", donate, got.body)
 		}
 		if ct, cc := got.hdr.Get("Content-Type"), got.hdr.Get("Cache-Control"); ct != "application/json" || cc != "no-store" {

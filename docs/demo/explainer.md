@@ -36,7 +36,7 @@ Anyone can get a key on the landing page after accepting a notice: the producer'
 
 - **Box subdomains.** Every `<box>.communitytokens.org` points at the gateway, one server in Canada (AWS, ca-central-1), which holds an HTTPS certificate for the name, checks each call's key and limits, sends the call down that box's connection and writes the ledger.
 - **The agent dials out.** ct-agent keeps one outbound WebSocket to the gateway over HTTPS 443 and passes the engine only the model list and chat completions for the shared model. The producer's computer opens no port, and its home address appears in no DNS record.
-- **Limits.** A box runs two calls at once. Up to 20 more wait for up to 90 seconds, then get "box busy". The answer cap is a setting, 1,024 tokens unless set otherwise.
+- **Limits.** A box runs two calls at once. Up to 20 more wait for up to 90 seconds, then get "box busy". The answer cap is a setting, 4,096 tokens unless set otherwise.
 - **Online and offline.** A box goes offline when its connection closes or after 45 seconds of silence.
 
 ## The ledger

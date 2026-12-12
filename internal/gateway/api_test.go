@@ -866,15 +866,15 @@ func TestAdminOutputFails(t *testing.T) {
 	}
 }
 
-// TestAdminMaxTokens: admin max-tokens N stores the answer cap, a whole number from 1 to 8192, and
+// TestAdminMaxTokens: admin max-tokens N stores the answer cap, a whole number from 1 to 32768, and
 // prints "N tokens per answer"; anything else is refused with a message that names the range and
 // leaves the setting as it was. The usage lists the command.
 func TestAdminMaxTokens(t *testing.T) {
 	e := newGatewayEnv(t, nil)
-	if line := "\n  max-tokens N             cap each answer at N tokens, 1 to 8192 (default 1024)\n"; !strings.Contains(AdminUsage, line) {
+	if line := "\n  max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)\n"; !strings.Contains(AdminUsage, line) {
 		t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)
 	}
-	for n, want := range map[string]string{"1": "1 token per answer\n", "8192": "8192 tokens per answer\n", "1024": "1024 tokens per answer\n"} {
+	for n, want := range map[string]string{"1": "1 token per answer\n", "32768": "32768 tokens per answer\n", "4096": "4096 tokens per answer\n"} {
 		if out := e.mustAdmin("max-tokens", n); out != want {
 			t.Errorf("max-tokens %s printed %q, want %q", n, out, want)
 		}
@@ -883,11 +883,11 @@ func TestAdminMaxTokens(t *testing.T) {
 		}
 	}
 	e.mustAdmin("max-tokens", "2048")
-	for _, bad := range [][]string{{"0"}, {"8193"}, {"-1"}, {"1.5"}, {"2k"}, {"1e3"}, {"lots"}, {""}, {}, {"10", "20"},
+	for _, bad := range [][]string{{"0"}, {"32769"}, {"-1"}, {"1.5"}, {"2k"}, {"1e3"}, {"lots"}, {""}, {}, {"10", "20"},
 		{"99999999999999999999"}} {
 		out, err := e.admin(append([]string{"max-tokens"}, bad...)...)
-		if err == nil || !strings.Contains(err.Error(), "1 to 8192") || out != "" {
-			t.Errorf("max-tokens %q: %v, printed %q; want a refusal naming 1 to 8192", bad, err, out)
+		if err == nil || !strings.Contains(err.Error(), "1 to 32768") || out != "" {
+			t.Errorf("max-tokens %q: %v, printed %q; want a refusal naming 1 to 32768", bad, err, out)
 		}
 	}
 	if v, _ := e.st.Setting(t.Context(), "max_tokens"); v != "2048" {

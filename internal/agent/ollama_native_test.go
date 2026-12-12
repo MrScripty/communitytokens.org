@@ -185,7 +185,7 @@ func TestNativeStreamed(t *testing.T) {
 
 // TestNativeNotStreamed: without stream, Ollama is asked not to stream (its own default is to
 // stream) and the answer is one OpenAI chat.completion body with the usage report; with no
-// max_tokens the answer is held to 1024 tokens. Thinking that comes back anyway goes in
+// max_tokens the answer is held to 4096 tokens. Thinking that comes back anyway goes in
 // reasoning, as Ollama's /v1 writes it.
 func TestNativeNotStreamed(t *testing.T) {
 	eng, c, _ := nativeRun(t)
@@ -198,7 +198,7 @@ func TestNativeNotStreamed(t *testing.T) {
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions",
 			`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"`+tc.first+`"}]}`)
 		got := eng.lastBody(t)
-		if got["stream"] != false || got["think"] != false || numPredict(got) != 1024.0 {
+		if got["stream"] != false || got["think"] != false || numPredict(got) != 4096.0 {
 			t.Fatalf("%s: Ollama got %v", tc.first, got)
 		}
 		if a.head.Status != 200 || !strings.HasPrefix(a.head.Header["Content-Type"], "application/json") || a.last.T != "end" {
@@ -260,8 +260,8 @@ func TestNativeLengthStop(t *testing.T) {
 	for body, want := range map[string]float64{
 		`{"model":"qwen4:35b-a3b","max_completion_tokens":7,"messages":[{"role":"user","content":"hi"}]}`:                     7,
 		`{"model":"qwen4:35b-a3b","max_tokens":9,"max_completion_tokens":30,"messages":[{"role":"user","content":"hi"}]}`:     9,
-		`{"model":"qwen4:35b-a3b","max_tokens":-1,"max_completion_tokens":0,"messages":[{"role":"user","content":"hi"}]}`:     1024,
-		`{"model":"qwen4:35b-a3b","max_tokens":12.5,"max_completion_tokens":"8","messages":[{"role":"user","content":"hi"}]}`: 1024,
+		`{"model":"qwen4:35b-a3b","max_tokens":-1,"max_completion_tokens":0,"messages":[{"role":"user","content":"hi"}]}`:     4096,
+		`{"model":"qwen4:35b-a3b","max_tokens":12.5,"max_completion_tokens":"8","messages":[{"role":"user","content":"hi"}]}`: 4096,
 	} {
 		c.do(2, "POST", "/v1/chat/completions", body)
 		if n := numPredict(eng.lastBody(t)); n != want {
@@ -342,7 +342,7 @@ func TestNativeRefusals(t *testing.T) {
 	// null where a value may be left out is left out; a list of stops goes as it is.
 	c.do(51, "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","temperature":null,"stream":null,"stop":["a","b"],"messages":[{"role":"user","content":"hi"}]}`)
 	if got := eng.lastBody(t); got["stream"] != false || got["keep_alive"] != "30m0s" ||
-		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 1024.0, "stop": []any{"a", "b"}}) {
+		!reflect.DeepEqual(got["options"], map[string]any{"num_predict": 4096.0, "stop": []any{"a", "b"}}) {
 		t.Fatalf("Ollama got %v", got)
 	}
 }
