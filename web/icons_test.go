@@ -170,6 +170,34 @@ func iconPrompts(t *testing.T) map[string]string {
 	return sums
 }
 
+// suppliedArt is the prompt_sha256 of an icon cut from supplied art, which no prompt drew.
+const suppliedArt = "supplied"
+
+// suppliedBy maps each icon tools/art/prompts.json marks "supplied" to the script that makes it.
+func suppliedBy(t *testing.T) map[string]string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("..", "tools", "art", "prompts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Icons []struct {
+			ID       string `json:"id"`
+			Supplied string `json:"supplied"`
+		} `json:"icons"`
+	}
+	if err := json.Unmarshal(body, &p); err != nil {
+		t.Fatalf("tools/art/prompts.json: %v", err)
+	}
+	scripts := map[string]string{}
+	for _, ic := range p.Icons {
+		if ic.Supplied != "" {
+			scripts[ic.ID] = ic.Supplied
+		}
+	}
+	return scripts
+}
+
 // banned holds the names the site never carries, put together at run time so that no file in the
 // repository spells them: the first two are the pattern for each, the third a form that pattern
 // must catch.
@@ -236,6 +264,16 @@ func TestIconManifest(t *testing.T) {
 			checkSource(t, ic.ID, strings.TrimPrefix(ic.Source, "/"))
 		}
 		switch want, ok := prompts[ic.ID]; {
+		case ic.PromptSHA256 == suppliedArt:
+			// Cut from supplied art by the script prompts.json names: no prompt drew it.
+			if ok || !drawn {
+				t.Errorf("%s: marked %q, but a prompt drew it or its source is outside /img/icons/", ic.ID, suppliedArt)
+			}
+			if script := suppliedBy(t)[ic.ID]; script == "" {
+				t.Errorf("%s: marked %q, but tools/art/prompts.json names no script that makes it", ic.ID, suppliedArt)
+			} else if _, err := os.Stat(filepath.Join("..", script)); err != nil {
+				t.Errorf("%s: %v", ic.ID, err)
+			}
 		case drawn && !ok:
 			t.Errorf("%s: drawn for the library, but tools/art/prompts.json has no prompt for it", ic.ID)
 		case drawn && ic.PromptSHA256 != want:

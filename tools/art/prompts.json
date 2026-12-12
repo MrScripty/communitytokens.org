@@ -201,33 +201,7 @@
       "id": "eow-logo",
       "group": "marks",
       "alt": "Economy of Wisdom Foundation logo",
-      "from": "web/img/economyofwisdom-logo.png",
-      "redraw": [
-        "...............KKKK.....",
-        "..............KWWWWK....",
-        "....KK...KK..KWWKKWWK...",
-        "...KWWK.KWWK.KWKKKWWK...",
-        "..KWWK.KWWWWKKWWWKWWK...",
-        ".KWWK..KWWWWK.KWWWWK....",
-        ".KWK...KWWWK...KWKK.....",
-        "KWK.....KWWKKKKWWK......",
-        "KWK.....KWWWWWWWK.....KK",
-        "WWK.....KWWWWWKK.....KWW",
-        "WWK....KWWWKKK.......KWW",
-        "WK.....KWWWK..........KW",
-        "WK....KWWWWK..........KW",
-        "WWK..KWWWWWK.........KWW",
-        "WWWKKWWWWWWK.........KWW",
-        "KWWKWWWWWWWK.........KWK",
-        "KWWKKWWWWWWWK........KWK",
-        ".KWWKKKWKWWWK.......KWK.",
-        ".KWWWK.KKWWWWK.....KWWK.",
-        "..KWWWK..KWKWK....KWWK..",
-        "...KWWWKKKKKWKKKKKWWK...",
-        "....KWWWWWKKKKWWWWWK....",
-        ".....KKWWWWWWWWWWKK.....",
-        ".......KKWWWWWWKK......."
-      ]
+      "supplied": "tools/art/eow_logo.py"
     }
   ]
 }

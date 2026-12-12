@@ -51,8 +51,8 @@
     "id": "eow-logo",
     "group": "marks",
     "alt": "Economy of Wisdom Foundation logo",
-    "source": "/img/economyofwisdom-logo.png",
+    "source": "/img/icons/eow-logo.png",
     "master": "/img/icons/eow-logo-24.png",
-    "prompt_sha256": ""
+    "prompt_sha256": "supplied"
   }
 ]

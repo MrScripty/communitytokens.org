@@ -34,6 +34,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE.parent.parent / "web"
 ICONS = WEB / "img" / "icons"
 N = 24
+SUPPLIED = "supplied"  # prompt_sha256 of an icon cut from supplied art, which no prompt drew
 OUTLINE = 1.5
 INK = 0.5
 # A redraw's letters for the palette names in web/style.css; "." is clear.
@@ -151,6 +152,20 @@ def main():
     manifest, rows = [], []
     for ic in spec["icons"]:
         is_drawn = bool(ic.get("subject"))
+        if ic.get("supplied"):
+            # Supplied art: the script it names wrote the source and the master; list them as they are.
+            src = ICONS / (ic["id"] + ".png")
+            rows.append((ic["id"], Image.open(ICONS / (ic["id"] + "-24.png")).convert("RGBA"), None, src))
+            manifest.append({
+                "id": ic["id"],
+                "group": ic["group"],
+                "alt": ic["alt"],
+                "source": "/" + src.relative_to(WEB).as_posix(),
+                "master": "/img/icons/" + ic["id"] + "-24.png",
+                "prompt_sha256": SUPPLIED,
+            })
+            print(f"{ic['id']}: supplied art, made by {ic['supplied']}")
+            continue
         src = ICONS / (ic["id"] + ".png") if is_drawn else WEB.parent / ic["from"]
         sampled = centre(sample(src, names, pal_rgb))
         redrawn = "redraw" in ic

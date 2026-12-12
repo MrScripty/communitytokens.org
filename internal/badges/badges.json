@@ -58,7 +58,7 @@
     "kind": "admin",
     "how_earned": "Granted by the Foundation.",
     "params": {},
-    "art": {"src": "tools/art/src/eow-founder-mark.png", "use": "mark"},
+    "art": {"src": "tools/art/src/eow-founder-banner.png", "use": "badge"},
     "picture": {"name": "eow-founder", "width": 180, "height": 157},
     "shield": {"name": "eow-founder-40", "width": 46, "height": 40}
   },

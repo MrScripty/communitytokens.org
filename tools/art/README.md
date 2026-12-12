@@ -16,8 +16,9 @@ them: id, group, alt text, source, master, and the SHA-256 of the prompt that dr
 | `master.py` | Writes each 24×24 master and `icons.json`; `--sheet` writes a contact sheet for review |
 
 The prompt sent for an icon is its subject, a space, then the shared style. Its SHA-256 is the
-`prompt_sha256` in `icons.json`. The Economy of Wisdom logo comes from
-`web/img/economyofwisdom-logo.png`, which no prompt drew, so its `prompt_sha256` is empty.
+`prompt_sha256` in `icons.json`. The Economy of Wisdom logo is cut from the supplied Member banner
+by `eow_logo.py`, which no prompt drew, so its `prompt_sha256` is `supplied` and its entry in
+`prompts.json` names the script (`"supplied"`). `master.py` lists it as it stands.
 
 ## Make the icons
 
@@ -85,7 +86,7 @@ Every sampled master was looked at and all seven were redrawn:
 | server-stack | Reads; one unit of three keeps its green lights | Three matching units, each with three green lights and two navy vent lines |
 | globe | The white lines vanish and leave a plain blue ball | Cobalt disc, black outline, white equator, two parallels and three meridians, navy shade at the lower right |
 | tools | The wrench's jaw breaks apart and the cobalt handle has no outline | Grey wrench with an open jaw; screwdriver with a grey blade and a cobalt handle, both outlined in black |
-| eow-logo | The figure is unreadable at every ink threshold tried | Traced from the logo on the 24-cell grid and drawn in white, as Ryan's badges draw the mark on cobalt and black: the figure, the raised arm, the globe with a black land mass, the open ring, each inside a black outline |
+| eow-logo | The figure is unreadable at every ink threshold tried | Cut from the supplied Member banner by `eow_logo.py` (11 December 2026 revision): white on clear with a black outline, at 256 px and at 24 px |
 
 The logo's first redraw was black alone: 2.35:1 on cobalt, 1.31:1 on navy and 1.02:1 on night
 (`#000020`), where it vanished. The white mark measures 8.95:1 on
@@ -96,9 +97,18 @@ ring meets the left, right and bottom edges of the 24-pixel square, so the outli
 
 `eow_badges.py SOURCE.png` splits the supplied image of the EoW emblem, the EoW Member banner and
 the EoW Founder shield into three artworks, cutting the black around each with the border flood
-fill on near-black and keeping the black inside. It writes the full-size cuts and the Founder
-shield's logo-and-laurels mark to `tools/art/src/`, which `tools/cmd/badges` reads (a badge's
-`art` in `internal/badges/badges.json`), and the pictures the pages show to `web/img/badges/art/`
+fill on near-black and keeping the black inside. It writes the full-size cuts to
+`tools/art/src/`, which `tools/cmd/badges` reads (a badge's `art` in
+`internal/badges/badges.json`), and the pictures the pages show to `web/img/badges/art/`
 as PNG and lossless WebP at 1x and 2x: the emblem 120 px wide, the Member banner 264 px wide, the
 Founder shield 180 px wide and 40 px tall (`eow-founder-40`). Run it with `python3 -I`; the
 output is the same bytes each time.
+
+`eow_founder.py` makes the 88x31 EoW Founder from the Member cut: the same logo, "EoW" and frame
+shape, with the frame's light and blue rings recoloured to a gold ramp and the face to black, and
+"Member" replaced by "Founder" in Pixelify Sans Bold, set at the height of Member's capitals,
+drawn at 4x and scaled down. It writes `tools/art/src/eow-founder-banner.png`, which the composer
+scales to each size with the filter it uses for Member. `eow_logo.py` cuts the library's eow-logo
+from the same Member cut: white on clear with a black outline, 256 px for the source and 24 px
+for the master. Each takes `--check`, which compares the file on disk with what the script would
+write, byte for byte.
