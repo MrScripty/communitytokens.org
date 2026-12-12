@@ -2714,3 +2714,17 @@ td.none {
 .journey-steps code {
   overflow-wrap: anywhere;
 }
+
+/* On a phone the headline is smaller so the first journey button shows on the first screen. */
+@media (max-width: 599px) {
+  .hero h1 {
+    font-size: 1.25rem;
+  }
+
+  /* The track is shorter with the smaller type, so the loop runs faster to hold about 65 px a second. */
+  @media (prefers-reduced-motion: no-preference) {
+    .hero h1 .ticker-track {
+      animation-duration: 19s;
+    }
+  }
+}
