@@ -2235,7 +2235,7 @@ td.none {
   grid-row: 3;
 }
 
-@media (min-width: 600px) {
+@media (min-width: 1024px) {
   .site-head .window-body {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
