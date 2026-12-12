@@ -2711,6 +2711,10 @@ td.none {
   width: 6.25rem;
 }
 
+#how-it-works {
+  margin-top: var(--gap);
+}
+
 /* The two role buttons under How it works: a label above each, equal widths, centred. */
 
 .roles {
@@ -2738,6 +2742,7 @@ td.none {
   font-weight: 500;
   font-size: 1.1rem;
   text-align: center;
+  color: var(--white); /* on: --cobalt */
 }
 
 .roles .button {
