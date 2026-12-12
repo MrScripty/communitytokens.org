@@ -107,7 +107,7 @@ var links = map[string]bool{
 	"https://economyofwisdom.org/compute-community-centre/": true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":    true,
 	"mailto:sev@economyofwisdom.com":                        true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.communitytokens.org/v1":            true, // the API address the AI user journey shows as text
+	"https://&lt;box&gt;.communitytokens.org/v1":            true, // the API address the AI user section shows as text
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -744,22 +744,17 @@ func TestPageCopy(t *testing.T) {
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
 		`<li><a href="#share-your-computer">Compute provider</a></li>`, `<li><a href="#get-an-api-key">AI user</a></li>`,
-		`<div id="how-it-works" class="journeys">`,
-		`<section id="provider-journey" class="window" aria-labelledby="provider-title">`, `<h2 id="provider-title">Compute provider</h2>`,
-		"Share your computer's AI model with the community.",
-		"Get an invite code with the <a href=\"mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request&amp;",
-		">Request an invite code</a> button.",
-		"Run a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on your computer.",
-		"Fill in the form and press Get the command, then paste the command into Terminal.",
-		"Choose your model's number, type the confirmation code on the page and press Confirm.",
-		"Your card goes online, the ledger counts the tokens your computer serves, and badges and the leaderboard follow.",
-		`<a class="button go" href="#share-your-computer">Share your computer</a>`,
-		`<section id="user-journey" class="window" aria-labelledby="user-title">`, `<h2 id="user-title">AI user</h2>`,
-		"Chat with the community's models or call them from your code.",
-		"Tick the notice and get a key.", "Chat in the messenger.",
+		`<li><a href="#how-it-works">How it works</a></li>`,
+		`<section id="how-it-works" class="window" aria-labelledby="how-title">`, `<h2 id="how-title">How it works</h2>`,
+		"/img/step-share.png", "/img/step-key.png", "/img/step-relay.png", "/img/step-ledger.png",
+		`<p class="role-label">Compute provider</p>`, `<a class="button go" href="#share-your-computer">Share your computer</a>`,
+		`<p class="role-label">AI user</p>`, `<a class="button go" href="#get-an-api-key">Get an API key</a>`,
+		"<li>Request an invite code.</li>",
+		"<li>Run a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer.</li>",
+		"<li>Fill in the form, press Get the command and paste it into Terminal.</li>",
+		"<li>Pick your model, type the confirmation code and press Confirm.</li>",
+		"<li>Read and accept the notice.</li>", "<li>Press Get a key.</li>",
 		"https://&lt;box&gt;.communitytokens.org/v1",
-		"The ledger counts tokens, never your words.",
-		`<a class="button go" href="#get-an-api-key">Get an API key</a>`,
 		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
 			`A public ledger counts the calls a box answered.">`,
 		`<li><a href="/badges">Badges</a></li>`,
@@ -768,12 +763,16 @@ func TestPageCopy(t *testing.T) {
 			t.Errorf("index.html lacks %q", want)
 		}
 	}
-	// The journeys are the first thing under the ticker, ahead of the hero art and buttons.
-	if j, a, s := strings.Index(html, `<div id="how-it-works" class="journeys">`), strings.Index(html, `<div class="window hero-art">`), strings.Index(html, `<div class="hero-side">`); j < 0 || j > a || j > s {
-		t.Errorf("the journeys (at %d) must come before the hero side (%d) and art (%d)", j, s, a)
+	// The hero follows the ticker, then How it works, the two role buttons and the two forms.
+	var at []int
+	for _, m := range []string{"</h1>", `<div class="window hero-art">`, `<section id="how-it-works"`, `<div class="roles"`, `<section id="share-your-computer"`, `<section id="get-an-api-key"`} {
+		at = append(at, strings.Index(html, m))
 	}
-	if h, j := strings.Index(html, "</h1>"), strings.Index(html, `<div id="how-it-works" class="journeys">`); j < h || strings.Contains(html[h:j], "<section") {
-		t.Errorf("the journeys must follow the ticker directly")
+	if !sort.IntsAreSorted(at) || at[0] < 0 {
+		t.Errorf("the page's sections are out of order: %v", at)
+	}
+	if strings.Contains(html, "provider-journey") || strings.Contains(html, "user-journey") || strings.Contains(html, `class="journeys"`) {
+		t.Error("the journey windows are back")
 	}
 	// The headline, verbatim (Sev's and Ryan's words), one line each, in the page's one h1.
 	h1 := regexp.MustCompile(`(?s)<h1\b[^>]*>(.*?)</h1>`).FindAllStringSubmatch(html, -1)
