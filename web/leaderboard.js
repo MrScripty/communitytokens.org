@@ -27,7 +27,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const text = (s) => typeof s === "string";
 
   function validBadge(b) {
-    return !!b && ID_RE.test(b.id) && text(b.label) && ICON_IMG.test(b.icon);
+    return !!b && ID_RE.test(b.id) && text(b.label) && ICON_IMG.test(b.icon) && (b.shield === undefined || CT.validPicture(b.shield));
   }
 
   function validFounding(r) {
@@ -62,6 +62,12 @@ document.addEventListener("DOMContentLoaded", () => {
       return li;
     }
     who.append(el("span", "lb-name", r.display_name || r.box));
+    // A badge with a small picture of its artwork, EoW Founder's gold shield, shows it beside the name.
+    for (const b of r.badges) {
+      if (b.shield) {
+        who.append(CT.picture(b.shield, "lb-shield"));
+      }
+    }
     const badges = el("span", "lb-badges");
     for (const b of r.badges) {
       const img = el("img");

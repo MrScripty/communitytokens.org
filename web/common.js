@@ -292,8 +292,37 @@ window.CT = (function () {
     }
   }
 
+  // The pictures of the Foundation badges' artwork, as /api/badges and /api/leaderboard give them:
+  // a PNG and a WebP at 1x and 2x, a size and the words the picture shows. Every address is checked
+  // against the site's own art folder before it reaches the page.
+  const ART_IMG = /^\/img\/badges\/art\/[a-z0-9-]+(@2x)?\.(png|webp)$/;
+
+  function validPicture(p) {
+    return !!p && [p.png, p.png_2x, p.webp, p.webp_2x].every((u) => typeof u === "string" && ART_IMG.test(u)) &&
+      Number.isInteger(p.width) && p.width > 0 && Number.isInteger(p.height) && p.height > 0 &&
+      typeof p.alt === "string" && p.alt !== "";
+  }
+
+  // picture is a <picture> of the artwork: the WebP when the browser reads it, else the PNG, each at
+  // the screen's density, in an <img> of class cls whose alt text is the words the picture shows.
+  function picture(p, cls) {
+    const wrap = document.createElement("picture");
+    const source = document.createElement("source");
+    source.type = "image/webp";
+    source.srcset = p.webp + " 1x, " + p.webp_2x + " 2x";
+    const img = document.createElement("img");
+    img.className = cls;
+    img.src = p.png;
+    img.srcset = p.png + " 1x, " + p.png_2x + " 2x";
+    img.width = p.width;
+    img.height = p.height;
+    img.alt = p.alt;
+    wrap.append(source, img);
+    return wrap;
+  }
+
   return {
-    $, num, BOX_RE, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
     setSecret, forgetSecret, revealSecret, keyOnClick, siteInfo,
   };
 })();

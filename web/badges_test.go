@@ -66,3 +66,55 @@ func TestBadgeImages(t *testing.T) {
 		}
 	}
 }
+
+// artFiles are the pictures of the Foundation badges' artwork: the emblem that heads their group
+// at 120×130 (it belongs to no badge), and each badge's picture and shield as the manifest sizes
+// them.
+func artPictures() []badges.Picture {
+	out := []badges.Picture{{Name: "eow-emblem", Width: 120, Height: 130}}
+	for _, b := range badges.All() {
+		for _, p := range []*badges.Picture{b.Picture, b.Shield} {
+			if p != nil {
+				out = append(out, *p)
+			}
+		}
+	}
+	return out
+}
+
+// TestBadgeArt: each picture is compiled in and served as a PNG and as a WebP at 1x and 2x, the PNGs
+// at the size the manifest gives and twice it, each file under 300 KB, and revalidated on each load
+// where the badge images keep for a week.
+func TestBadgeArt(t *testing.T) {
+	h := Handler()
+	pics := artPictures()
+	if len(pics) != 4 {
+		t.Fatalf("%d pictures, want the emblem, the Member banner, the Founder shield and its small one", len(pics))
+	}
+	for _, p := range pics {
+		for _, f := range []struct {
+			suffix, ext, ctype string
+			k                  int
+		}{{"", "png", "image/png", 1}, {"@2x", "png", "image/png", 2}, {"", "webp", "image/webp", 1}, {"@2x", "webp", "image/webp", 2}} {
+			name := "/img/badges/art/" + p.Name + f.suffix + "." + f.ext
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", name, nil))
+			if rec.Code != 200 || rec.Header().Get("Content-Type") != f.ctype {
+				t.Errorf("%s: %d %q", name, rec.Code, rec.Header().Get("Content-Type"))
+				continue
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
+				t.Errorf("%s: Cache-Control %q, want no-cache", name, got)
+			}
+			if rec.Body.Len() > 300_000 {
+				t.Errorf("%s is %d bytes, over 300 KB", name, rec.Body.Len())
+			}
+			if f.ext == "png" {
+				cfg, err := png.DecodeConfig(bytes.NewReader(rec.Body.Bytes()))
+				if err != nil || cfg.Width != f.k*p.Width || cfg.Height != f.k*p.Height {
+					t.Errorf("%s is %dx%d (%v), want %dx%d", name, cfg.Width, cfg.Height, err, f.k*p.Width, f.k*p.Height)
+				}
+			}
+		}
+	}
+}

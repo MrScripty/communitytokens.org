@@ -59,6 +59,8 @@ type leaderBadge struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Icon  string `json:"icon"`
+	// Shield is the small picture of the badge's artwork, set only for a badge that has one.
+	Shield *pictureView `json:"shield,omitempty"`
 }
 
 // contributorRow is one box on the contributor board.
@@ -187,7 +189,7 @@ func leaderBadges(as []store.Award) []leaderBadge {
 	out := []leaderBadge{}
 	for _, a := range as {
 		if b, ok := badges.Get(a.Badge); ok {
-			out = append(out, leaderBadge{ID: b.ID, Label: b.Label, Icon: iconImage(b.Icon)})
+			out = append(out, leaderBadge{ID: b.ID, Label: b.Label, Icon: iconImage(b.Icon), Shield: pictureOf(b.Shield, b.Label)})
 		}
 	}
 	return out

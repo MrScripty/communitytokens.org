@@ -1194,6 +1194,30 @@ type libraryBadgeView struct {
 	Image     string `json:"image"`
 	Image2x   string `json:"image_2x"`
 	Image4x   string `json:"image_4x"`
+	// Picture is the badge's large picture, set only for a badge with supplied art.
+	Picture *pictureView `json:"picture,omitempty"`
+}
+
+// pictureView is a picture of a badge's artwork in web/img/badges/art: its PNG and WebP at 1x and
+// 2x, its size at 1x, and the words it shows as alt text.
+type pictureView struct {
+	PNG    string `json:"png"`
+	PNG2x  string `json:"png_2x"`
+	WebP   string `json:"webp"`
+	WebP2x string `json:"webp_2x"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Alt    string `json:"alt"`
+}
+
+// pictureOf is the view of p, with the badge's label as its alt text; nil when the badge has none.
+func pictureOf(p *badges.Picture, alt string) *pictureView {
+	if p == nil {
+		return nil
+	}
+	base := "/img/badges/art/" + p.Name
+	return &pictureView{PNG: base + ".png", PNG2x: base + "@2x.png", WebP: base + ".webp", WebP2x: base + "@2x.webp",
+		Width: p.Width, Height: p.Height, Alt: alt}
 }
 
 // badgeLibrary serves GET /api/badges: every badge in the manifest, in its order. It names no box.
@@ -1202,7 +1226,8 @@ func (g *Gateway) badgeLibrary(w http.ResponseWriter, r *http.Request) {
 	out := make([]libraryBadgeView, 0, len(all))
 	for _, b := range all {
 		out = append(out, libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
-			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x")})
+			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x"),
+			Picture: pictureOf(b.Picture, b.Label)})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

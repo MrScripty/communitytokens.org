@@ -31,7 +31,10 @@ const leaderboardFixture = `{
    "badges": [{"id": "genesis-member", "label": "Genesis Member", "icon": "/img/icons/laurel-24.png"},
               {"id": "gpu-contributor", "label": "GPU Contributor", "icon": "/img/icons/gpu-card-24.png"},
               {"id": "network-node", "label": "Network Node", "icon": "/img/icons/server-stack-24.png"},
-              {"id": "eow-founder", "label": "EoW Founder", "icon": "/img/icons/eow-logo-24.png"}]},
+              {"id": "eow-founder", "label": "EoW Founder", "icon": "/img/icons/eow-logo-24.png",
+               "shield": {"png": "/img/badges/art/eow-founder-40.png", "png_2x": "/img/badges/art/eow-founder-40@2x.png",
+                          "webp": "/img/badges/art/eow-founder-40.webp", "webp_2x": "/img/badges/art/eow-founder-40@2x.webp",
+                          "width": 46, "height": 40, "alt": "EoW Founder"}}]},
   {"rank": 2, "box": "granville", "display_name": "Granville Rig", "class": "Compute Provider", "enrolled_at": "2026-12-11T20:05:00Z",
    "badges": [{"id": "genesis-member", "label": "Genesis Member", "icon": "/img/icons/laurel-24.png"},
               {"id": "compute-provider", "label": "Compute Provider", "icon": "/img/icons/gpu-chip-24.png"}]},
@@ -130,6 +133,22 @@ func TestLeaderboardPage(t *testing.T) {
 			}
 			if len(hall[3].Badges) != 0 {
 				t.Errorf("an awaiting row shows badges %q", hall[3].Badges)
+			}
+			// A founding player whose box holds EoW Founder shows the small gold shield beside its
+			// name, 40 px tall, from the WebP at the screen's density, with its words as alt text;
+			// the other players show none.
+			shields := eval[string](p, "the shields", `JSON.stringify([...document.querySelectorAll("#hall-rows li")].map((li) => [...li.querySelectorAll("img.lb-shield")].map((i) => {
+				const r = i.getBoundingClientRect(), n = li.querySelector(".lb-name").getBoundingClientRect();
+				return { alt: i.alt, src: i.currentSrc.split("/").pop(), ok: i.complete && i.naturalWidth > 0, w: r.width, h: r.height,
+					inWho: !!i.closest(".lb-who"), beside: r.left >= n.right - 1 && r.top < n.bottom && r.bottom > n.top };
+			})))`)
+			file := "eow-founder-40.webp"
+			if vp.scale == 2 {
+				file = "eow-founder-40@2x.webp"
+			}
+			wantShields := `[[{"alt":"EoW Founder","src":"` + file + `","ok":true,"w":46,"h":40,"inWho":true,"beside":true}],[],[],[],[],[],[]]`
+			if shields != wantShields {
+				t.Errorf("the shields read %s, want %s", shields, wantShields)
 			}
 			if st := p.text("#lb-status"); st != "Founding players: 3 | Recruitment: OPEN" {
 				t.Errorf("status line %q", st)

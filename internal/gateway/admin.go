@@ -24,7 +24,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   disable-key ID           disable a key, by id or by the label the ledger shows
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
-  award NAME BADGE [NOTE]  grant an admin badge (eow-founder or community-builder), or restore one revoked
+  award NAME BADGE [NOTE]  grant an admin badge (eow-founder, eow-member or community-builder), or restore one revoked
   revoke NAME BADGE        revoke a box's badge; the rules leave a revoked badge revoked
   badges NAME              list a box's badges, revoked ones marked
   title BOX "TEXT"         set the player class the leaderboard shows for a box, at most 24 characters

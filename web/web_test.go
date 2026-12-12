@@ -235,6 +235,11 @@ func TestAssetsEmbedded(t *testing.T) {
 	for _, name := range badgeFiles() {
 		used["/"+name] = true
 	}
+	for _, p := range artPictures() { // the pages draw these from /api/badges and /api/leaderboard
+		for _, f := range []string{".png", "@2x.png", ".webp", "@2x.webp"} {
+			used["/img/badges/art/"+p.Name+f] = true
+		}
+	}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err

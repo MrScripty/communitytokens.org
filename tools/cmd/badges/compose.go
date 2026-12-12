@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -70,6 +69,27 @@ var (
 	}
 )
 
+// The uses of supplied art (internal/badges.Art): artBadge scales the art to the whole badge image
+// at each size; artMark draws it, scaled once to fit, at the left of a composed badge in place of
+// the 24×24 icon.
+const (
+	artBadge = "badge"
+	artMark  = "mark"
+)
+
+// A mark stands in the box beside the frame's inner ring, no wider than markMaxW and no taller than
+// markMaxH, and the label takes the column to its right.
+const (
+	markMaxW = 40
+	markMaxH = 25
+)
+
+// art is the supplied artwork a badge's image is made from: a PNG under tools/art/src.
+type art struct {
+	Src string `json:"src"`
+	Use string `json:"use"`
+}
+
 // badge is what the composer reads from the manifest; internal/badges reads the rest and checks
 // the whole entry.
 type badge struct {
@@ -77,7 +97,11 @@ type badge struct {
 	Lines []string `json:"lines"`
 	Icon  string   `json:"icon"`
 	Theme string   `json:"theme"`
+	Art   *art     `json:"art"`
 }
+
+// wholeArt reports whether the badge's image is its supplied art, scaled, with nothing composed.
+func (b badge) wholeArt() bool { return b.Art != nil && b.Art.Use == artBadge }
 
 // inputs are everything a badge is composed from.
 type inputs struct {
@@ -85,6 +109,7 @@ type inputs struct {
 	palette     map[string]color.NRGBA // style.css :root colours by name, without the "--"
 	masters     map[string]*image.NRGBA
 	masterPaths map[string]string
+	arts        map[string]*image.NRGBA // supplied art by source path
 	font        *pixelFont
 }
 
@@ -110,12 +135,22 @@ func compose(repo fs.FS) (map[string][]byte, error) {
 	}
 	out := map[string][]byte{}
 	for _, b := range in.badges {
-		m, err := in.draw(b)
-		if err != nil {
-			return nil, err
+		var m *image.NRGBA
+		if !b.wholeArt() {
+			if m, err = in.draw(b); err != nil {
+				return nil, err
+			}
+		} else if _, err := in.draw(b); err != nil {
+			return nil, err // refuses a use the composer lacks
 		}
 		for _, s := range scales {
-			body, err := encode(scale(m, s.k))
+			var img *image.NRGBA
+			if b.wholeArt() {
+				img = resample(in.arts[b.Art.Src], badgeW*s.k, badgeH*s.k)
+			} else {
+				img = scale(m, s.k)
+			}
+			body, err := encode(img)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", b.ID, err)
 			}
@@ -127,7 +162,7 @@ func compose(repo fs.FS) (map[string][]byte, error) {
 
 // load reads the manifest, the icon masters the badges draw, the palette and the label font.
 func load(repo fs.FS) (*inputs, error) {
-	in := &inputs{masters: map[string]*image.NRGBA{}, masterPaths: map[string]string{}}
+	in := &inputs{masters: map[string]*image.NRGBA{}, masterPaths: map[string]string{}, arts: map[string]*image.NRGBA{}}
 	if err := readJSON(repo, manifestPath, &in.badges); err != nil {
 		return nil, err
 	}
@@ -147,6 +182,13 @@ func load(repo fs.FS) (*inputs, error) {
 	for _, b := range in.badges {
 		if b.ID == "" || b.Icon == "" || b.Theme == "" || len(b.Lines) == 0 {
 			return nil, fmt.Errorf("%s: an entry lacks its id, lines, icon or theme", manifestPath)
+		}
+		if b.Art != nil && in.arts[b.Art.Src] == nil {
+			a, err := readArt(repo, b.Art.Src)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", b.ID, err)
+			}
+			in.arts[b.Art.Src] = a
 		}
 		if in.masters[b.Icon] != nil {
 			continue
@@ -210,6 +252,27 @@ func readMaster(repo fs.FS, name string) (*image.NRGBA, error) {
 			if c.A != 0 && c.A != 255 {
 				return nil, fmt.Errorf("%s: pixel (%d,%d) is part clear", name, x, y)
 			}
+			m.SetNRGBA(x, y, c)
+		}
+	}
+	return m, nil
+}
+
+// readArt reads a supplied artwork, in any colours and with its alpha channel.
+func readArt(repo fs.FS, name string) (*image.NRGBA, error) {
+	body, err := fs.ReadFile(repo, name)
+	if err != nil {
+		return nil, err
+	}
+	src, err := png.Decode(bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	r := src.Bounds()
+	m := image.NewNRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	for y := range r.Dy() {
+		for x := range r.Dx() {
+			c, _ := color.NRGBAModel.Convert(src.At(r.Min.X+x, r.Min.Y+y)).(color.NRGBA)
 			m.SetNRGBA(x, y, c)
 		}
 	}
@@ -295,6 +358,17 @@ func (in *inputs) layout(b badge) (layout, error) {
 		return layout{}, fmt.Errorf("%s: icon %q is not loaded", b.ID, b.Icon)
 	}
 	l := layout{icon: image.Rectangle{Min: iconAt, Max: iconAt.Add(image.Pt(iconSize, iconSize))}, inner: face}
+	column, mark := column, b.Art != nil && b.Art.Use == artMark
+	if mark {
+		a := in.arts[b.Art.Src]
+		w, h := markMaxW, a.Rect.Dy()*markMaxW/a.Rect.Dx()
+		if h > markMaxH {
+			w, h = a.Rect.Dx()*markMaxH/a.Rect.Dy(), markMaxH
+		}
+		y := face.Min.Y + (face.Dy()-h)/2
+		l.icon = image.Rect(iconAt.X, y, iconAt.X+w, y+h)
+		column = image.Rect(l.icon.Max.X+1, face.Min.Y, face.Max.X-1, face.Max.Y)
+	}
 	masks := make([]*image.Alpha, n)
 	for i, text := range b.Lines {
 		m, err := in.setLine(text)
@@ -303,7 +377,7 @@ func (in *inputs) layout(b badge) (layout, error) {
 		}
 		masks[i] = m
 	}
-	under := n == 2 && masks[0].Rect.Dx() <= column.Dx() && masks[1].Rect.Dx() > column.Dx()
+	under := !mark && n == 2 && masks[0].Rect.Dx() <= column.Dx() && masks[1].Rect.Dx() > column.Dx()
 	for i, m := range masks {
 		w := m.Rect.Dx()
 		switch {
@@ -347,6 +421,12 @@ func inkRows(m *image.NRGBA) (first, last int) {
 // draw composes a badge at 1x: Windows 98's raised bevel (white over black outside, the theme's
 // inner ring inside), the theme's face, the icon master as drawn, and the label.
 func (in *inputs) draw(b badge) (*image.NRGBA, error) {
+	if b.Art != nil && b.Art.Use != artBadge && b.Art.Use != artMark {
+		return nil, fmt.Errorf("%s: art use %q; the composer has %q and %q", b.ID, b.Art.Use, artBadge, artMark)
+	}
+	if b.wholeArt() {
+		return resample(in.arts[b.Art.Src], badgeW, badgeH), nil
+	}
 	l, err := in.layout(b)
 	if err != nil {
 		return nil, err
@@ -378,6 +458,10 @@ func (in *inputs) draw(b badge) (*image.NRGBA, error) {
 	}
 	fill(l.inner, colours[th.face])
 	master := in.masters[b.Icon]
+	if b.Art != nil {
+		in.drawMark(m, resample(in.arts[b.Art.Src], l.icon.Dx(), l.icon.Dy()), l.icon.Min, colours[th.face])
+		master = image.NewNRGBA(image.Rect(0, 0, iconSize, iconSize))
+	}
 	for y := range iconSize {
 		for x := range iconSize {
 			c := master.NRGBAAt(x, y)
@@ -402,6 +486,31 @@ func (in *inputs) draw(b badge) (*image.NRGBA, error) {
 		}
 	}
 	return m, nil
+}
+
+// The mark is scaled down by a factor of 12 or more, which turns the logo's thin white lines grey.
+// Levels stretch each channel from markBlack to markWhite back over the full range, so the lines
+// read white and the face stays dark.
+const (
+	markBlack = 48
+	markWhite = 176
+)
+
+func levels(v uint8) uint8 {
+	return uint8(min(max((int(v)-markBlack)*255/(markWhite-markBlack), 0), 255))
+}
+
+// drawMark lays the mark on m at its top-left corner at, over the face colour, so a part-clear
+// edge blends into the face.
+func (in *inputs) drawMark(m, mark *image.NRGBA, at image.Point, face color.NRGBA) {
+	for y := range mark.Rect.Dy() {
+		for x := range mark.Rect.Dx() {
+			c := mark.NRGBAAt(x, y)
+			a := int(c.A)
+			blend := func(v, f uint8) uint8 { return clamp(int64((int(v)*a + int(f)*(255-a) + 127) / 255)) }
+			m.SetNRGBA(at.X+x, at.Y+y, color.NRGBA{blend(levels(c.R), face.R), blend(levels(c.G), face.G), blend(levels(c.B), face.B), 255})
+		}
+	}
 }
 
 // scale enlarges m k times, each pixel a k×k square.
@@ -432,7 +541,7 @@ func encode(m *image.NRGBA) ([]byte, error) {
 			i, ok := index[c]
 			if !ok {
 				if len(pal) == 256 {
-					return nil, errors.New("the badge has more than 256 colours")
+					return encodeRGBA(m)
 				}
 				i = next
 				next++
@@ -445,6 +554,16 @@ func encode(m *image.NRGBA) ([]byte, error) {
 	out.Palette = pal
 	var buf bytes.Buffer
 	if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&buf, out); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// encodeRGBA writes m as a true-colour PNG, for supplied art that smoothing gives more than 256
+// colours or part-clear edges.
+func encodeRGBA(m *image.NRGBA) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&buf, m); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
