@@ -150,7 +150,7 @@ flowchart LR
   end
 
   subgraph fv["Fraser Valley community centre"]
-    fgw["Fraser Valley Community Gateway"]
+    fgw["Fraser Valley gateway"]
     fdc["Small data centre<br/>compute provider"]
     fpc["People's computers<br/>compute providers"]
     fuser(["AI users in the Fraser Valley"])
@@ -168,7 +168,7 @@ flowchart LR
   class fgw,vdc,fdc planned
 ```
 
-The diagram shows the plan; yellow boxes have no counterpart that runs today. Only the Vancouver Community Gateway has a counterpart that runs today, the single gateway; the Fraser Valley gateway is the second example named in [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2), and the small data centres, the community centres and the links between gateways are all planned.
+The diagram shows the plan; yellow boxes have no counterpart that runs today. Only the Vancouver Community Gateway has a counterpart that runs today, the single gateway. It runs on AWS today, outside any community centre. The Fraser Valley gateway is the second example named in [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2); its display name is open. The small data centres, the community centres and the links between gateways are all planned.
 
 | Part of the plan | Status | Tracked in |
 |---|---|---|
