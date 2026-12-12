@@ -134,6 +134,53 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 
 [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers secrets and limits in full, and [7-delivery-and-gates.md](7-delivery-and-gates.md) covers CI and deploys.
 
+## Direction: community gateways
+
+This section describes a plan. Nothing in it runs today. Today there is one gateway, on the AWS host described above, and the site shows it as the "Vancouver Community Gateway" (the `gateway_name` setting, [ADR 0009](../adr/0009-operator-settings-in-the-database.md)). Every producer's agent dials out to that one gateway.
+
+The plan is one gateway per community ([#55](https://github.com/economyofwisdom/communitytokens.org/issues/55)). A community gateway sits in a community centre and aggregates the compute its community has nearby, from a small data centre to the computers people share. An AI user connects to the gateway of their own community. Community gateways can also network with each other, so an AI user in one community can reach compute in another.
+
+```mermaid
+flowchart LR
+  subgraph van["Vancouver community centre"]
+    vgw["Vancouver Community Gateway"]
+    vdc["Small data centre<br/>compute provider"]
+    vpc["People's computers<br/>compute providers"]
+    vuser(["AI users in Vancouver"])
+  end
+
+  subgraph fv["Fraser Valley community centre"]
+    fgw["Fraser Valley Community Gateway"]
+    fdc["Small data centre<br/>compute provider"]
+    fpc["People's computers<br/>compute providers"]
+    fuser(["AI users in the Fraser Valley"])
+  end
+
+  vdc -->|"shares compute"| vgw
+  vpc -->|"shares compute"| vgw
+  vuser -->|"connects to the local gateway"| vgw
+  fdc -->|"shares compute"| fgw
+  fpc -->|"shares compute"| fgw
+  fuser -->|"connects to the local gateway"| fgw
+  vgw <-->|"gateway-to-gateway link"| fgw
+
+  classDef planned fill:#fff1c7,stroke:#a07800,color:#111111
+  class fgw,vdc,fdc planned
+```
+
+The diagram shows the plan; yellow boxes have no counterpart that runs today. Only the Vancouver Community Gateway has a counterpart that runs today, the single gateway; the Fraser Valley gateway is the second example named in [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2), and the small data centres, the community centres and the links between gateways are all planned.
+
+| Part of the plan | Status | Tracked in |
+|---|---|---|
+| One gateway per community, each in its community centre, aggregating local compute | Planned | [#55](https://github.com/economyofwisdom/communitytokens.org/issues/55) |
+| Deploy a gateway for a named community | Planned | [#56](https://github.com/economyofwisdom/communitytokens.org/issues/56) |
+| An AI user or compute provider finds and joins the local gateway | Planned | [#57](https://github.com/economyofwisdom/communitytokens.org/issues/57) |
+| Community gateways network with each other | Planned | [#58](https://github.com/economyofwisdom/communitytokens.org/issues/58) |
+| Who runs a community gateway | Planned | [#59](https://github.com/economyofwisdom/communitytokens.org/issues/59) |
+| A direct encrypted tunnel becomes the default connection, with gateways based in communities | Planned | [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2) |
+
+Until the tunnel ships, the call path is the one drawn above: Caddy ends HTTPS on the gateway host, and each call crosses the gateway.
+
 ## Links that leave the site
 
 The pages also carry plain links: the Creative Commons licence (`web/index.html:12`, `:305`), and the Compute Community Centre for the People proposal on the Foundation's site, `https://economyofwisdom.org/compute-community-centre/` (`web/index.html:290`). A visitor's browser opens them when clicked; the system sends those sites nothing.
