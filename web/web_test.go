@@ -767,6 +767,13 @@ func TestPageCopy(t *testing.T) {
 			t.Errorf("index.html lacks %q", want)
 		}
 	}
+	// The journeys are the first thing under the ticker, ahead of the hero art and buttons.
+	if j, a, s := strings.Index(html, `<div id="how-it-works" class="journeys">`), strings.Index(html, `<div class="window hero-art">`), strings.Index(html, `<div class="hero-side">`); j < 0 || j > a || j > s {
+		t.Errorf("the journeys (at %d) must come before the hero side (%d) and art (%d)", j, s, a)
+	}
+	if h, j := strings.Index(html, "</h1>"), strings.Index(html, `<div id="how-it-works" class="journeys">`); j < h || strings.Contains(html[h:j], "<section") {
+		t.Errorf("the journeys must follow the ticker directly")
+	}
 	// The headline, verbatim (Sev's and Ryan's words), one line each, in the page's one h1.
 	h1 := regexp.MustCompile(`(?s)<h1\b[^>]*>(.*?)</h1>`).FindAllStringSubmatch(html, -1)
 	var lines []string

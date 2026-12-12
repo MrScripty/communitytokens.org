@@ -714,7 +714,7 @@ func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.click("the taskbar's "+key, `WB.task(`+jsString(key)+`)`)
 	w.waitState(key, "normal")
 	if w.mobile {
-		w.taskbarWalk(head, art, how, share, key)
+		w.taskbarWalk(head, how, art, share, key)
 	} else {
 		w.taskbarWalk(art, share)
 	}

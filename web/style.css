@@ -575,7 +575,11 @@ html.has-taskbar .window.is-max {
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
     grid-template-areas:
       "head head"
+      "journeys journeys"
       "art side";
+  }
+  .hero .journeys {
+    grid-area: journeys;
   }
   .hero h1 {
     grid-area: head;
