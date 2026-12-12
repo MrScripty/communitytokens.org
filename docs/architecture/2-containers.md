@@ -4,6 +4,8 @@ Community Tokens, an initiative under the Economy of Wisdom Foundation, a not-fo
 
 This page is level 2 of the C4 set. [1-system-context.md](1-system-context.md) draws Community Tokens as one box; this page opens that box and shows the programs and data stores inside it, the programs on each producer's computer, and every connection between them. [README.md](README.md) lists the whole set.
 
+The containers below are the ones that run today, on one gateway. The plan for one gateway per community, linked to each other, is in [Direction: community gateways](1-system-context.md#direction-community-gateways).
+
 ## The containers in one picture
 
 ```mermaid

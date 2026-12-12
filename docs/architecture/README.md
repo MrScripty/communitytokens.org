@@ -10,6 +10,8 @@ Community Tokens, an initiative under the Economy of Wisdom Foundation, a not-fo
 
 The site shows the gateway as the community it serves, "Vancouver Community Gateway" until `ct-gateway admin gateway-name "TEXT"` sets another name; the gateway still runs on AWS, as described here.
 
+A planned direction, one gateway in each community centre, aggregating local compute and linking to the gateways of other communities, is described in [Direction: community gateways](1-system-context.md#direction-community-gateways). It is marked as planned there, with the issue that tracks each part.
+
 ## The system on one page
 
 This picture folds the first two C4 levels into one view. [1-system-context.md](1-system-context.md) and [2-containers.md](2-containers.md) draw each level in full.
@@ -159,6 +161,9 @@ For a first explanation, read this page, then [1-system-context.md](1-system-con
 |---|---|---|
 | producer | A person who enrolls a computer that runs a language model engine and shares one of its models. | `internal/gateway/enroll.go:19-43` |
 | consumer | A person or program that holds a consumer key and calls a box. | `internal/gateway/proxy.go:177-265` |
+| compute provider, AI user | The words the site uses for producer and consumer. The code and these documents keep producer and consumer. | `web/index.html` |
+| community gateway | Planned, not built. A gateway that sits in a community centre, aggregates the community's local compute (small data centres and computers people share) and can network with the gateways of other communities. Today one gateway runs, shown as the "Vancouver Community Gateway". See [Direction: community gateways](1-system-context.md#direction-community-gateways), [#55](https://github.com/economyofwisdom/communitytokens.org/issues/55) and [#58](https://github.com/economyofwisdom/communitytokens.org/issues/58). | none (planned) |
+| community centre | The place in a community where its gateway sits. Planned, as above. | none (planned) |
 | box | An enrolled computer's public name, which is also its address, `https://<box>.communitytokens.org`. A name is 3 to 32 lowercase letters, digits and hyphens; `www`, `api`, `admin`, `mail`, `dl`, `agent` and `status` are reserved. | `internal/store/store.go:28-32`, `internal/gateway/enroll.go:45`, `:86-97` |
 | card | The public description of a box: the hardware and engine the agent detected, the shared models, the name and location the producer declared, and the gateway's counts. The agent sends its machine card (hostname, hardware, engine, models and agent version) when it redeems the enrollment code and in each `hello` frame; the hostname and the engine's address stay off the public card. | `internal/proto/frame.go:28-65`, `internal/agent/agent.go:573-574`, `:1044`, `internal/gateway/api.go:35`, `:406-457` |
 | agent | `ct-agent`, the Go program on the producer's computer, with the commands `enroll`, `run`, `status` and `version`, and `help` for its usage text. | `cmd/ct-agent/main.go:23-33`, `:60-71` |
