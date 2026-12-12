@@ -45,7 +45,7 @@ The agent opens no port on the provider's computer. It connects out to the gatew
 
 - `./check.sh` runs the default gate: format, hygiene, lint, types, tests, secrets and vulnerability checks.
 - `./check.sh browser` runs the browser tests against headless Chrome.
-- `CONTRIBUTING.md` covers branches, commits, merges and flaky tests.
+- `CONTRIBUTING.md` covers branches, commits and pull requests; `docs/operations.md` covers merges, flaky tests, the change freeze and CI outages.
 - `docs/architecture/README.md` introduces the architecture set, and `docs/adr/` holds the decision records.
 
 ## Licence

@@ -1,6 +1,6 @@
 # Delivery and gates
 
-Every change to Community Tokens passes automatic checks on the laptop where it is written, and again on GitHub after each upload. The deploy script then asks GitHub whether every check passed on the exact version it is about to publish, and stops when any did not. Sev Geraskin merges changes into the main line, and the AI agents that help write the code are blocked from merging and from the demo-day override.
+Every change to Community Tokens passes automatic checks on the laptop where it is written, and again on GitHub after each upload. The deploy script then asks GitHub whether every check passed on the exact version it is about to publish, and stops when any did not. Changes reach the main line through a pull request, and the AI agents that help write the code are blocked from merging and from the demo-day override.
 
 Community Tokens is an initiative under the Economy of Wisdom Foundation, a not-for-profit society. This page follows a change from a branch to the gateway host. [4-deployment.md](4-deployment.md) shows the host it lands on, [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) the limits in force once it runs, and [README.md](README.md) the whole set.
 
@@ -10,7 +10,7 @@ In the diagrams, grey boxes are on GitHub or AWS, the systems outside the laptop
 
 ```mermaid
 flowchart TB
-  author["Sev or a Claude Code agent<br/>own worktree, type/slug branch"]
+  author["A contributor or a Claude Code agent<br/>own worktree, type/slug branch"]
 
   subgraph laptop ["Laptop: worktree and hooks"]
     guard["Command guard<br/>checks each Bash and Monitor call an agent makes"]
@@ -59,7 +59,7 @@ flowchart TB
   gatejobs --> cistatus
   selftest --> cistatus
   cistatus -->|"green on the head commit"| pr
-  pr -->|"Sev merges"| mainline
+  pr -->|"the pull request merges"| mainline
   mainline -->|"push"| changes
   branch -->|"clean checkout of a pushed commit"| build
   mainline -->|"clean checkout of a pushed commit"| build
@@ -78,18 +78,18 @@ flowchart TB
 
 | Step | What happens | What holds it | Where |
 |---|---|---|---|
-| 1 | Work starts in a worktree of its own on a `<type>/<slug>` branch from `origin/main`; `./check.sh setup` turns the git hooks on and installs the pinned tools | convention; `setup` sets `core.hooksPath` to `.githooks` | `CONTRIBUTING.md:12-21`, `check.sh:628-632` |
+| 1 | Work starts in a worktree of its own on a `<type>/<slug>` branch from `origin/main`; `./check.sh setup` turns the git hooks on and installs the pinned tools | convention; `setup` sets `core.hooksPath` to `.githooks` | `CONTRIBUTING.md:9-20`, `check.sh:628-632` |
 | 2 | Every Bash command and every Monitor command an agent runs passes the command guard first. The hook command ends `|| exit 2`, so a launcher that is missing or not executable (sh exits 127 or 126) blocks the call as well, and the hook fails closed. A Monitor that opens a WebSocket runs no shell command and passes. The settings also deny agents reading `~/.communitytokens/**` and the release key `~/.ssh/ct_release_ed25519*` | Claude Code PreToolUse hook, matcher `Bash\|Monitor`; `permissions.deny` | `.claude/settings.json:2-22`, `.claude/hooks/guard-bash.sh:1-12`, `tools/cmd/guard/main.go:1-5`, `:29-32`, `:66-80` |
 | 3 | When an agent stops with changes in the tree, `./check.sh default` runs, and a failure blocks the stop once | Stop and SubagentStop hooks | `.claude/settings.json:21-42`, `.claude/hooks/stop-check.sh:20-39` |
 | 4 | `git commit` runs `check.sh precommit`, then `check.sh commit-msg` | `.githooks/pre-commit`, `.githooks/commit-msg` | `.githooks/pre-commit:6`, `.githooks/commit-msg:6` |
 | 5 | `git push -u origin HEAD`: the pre-push hook refuses any update to `main`, and runs `./check.sh default` when the push sends commits | `.githooks/pre-push`; guard rules G3 (`--no-verify`), G4 (hooks on) and G5 to G8 (push forms) | `.githooks/pre-push:11-18`, `tools/cmd/guard/git.go:200`, `tools/cmd/guard/git.go:1048-1087`, `tools/cmd/guard/push.go:17-44` |
 | 6 | The push starts the `ci` workflow: eight gate jobs and `ci-status` | GitHub Actions | `.github/workflows/ci.yml:23-26`, `.github/workflows/ci.yml:42-224` |
-| 7 | A pull request into `main`; Sev merges (squash or merge commit) once `ci-status` is green on the head commit | Sev's practice; repository settings allow squash merges and merge commits, and rebase merges stay off; guard rule H2 denies agents `gh pr merge` | `CONTRIBUTING.md:79-93`, `scripts/repo-settings.sh:36-42`, `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
+| 7 | A pull request into `main`, merged (squash or merge commit) once `ci-status` is green on the head commit | convention; repository settings allow squash merges and merge commits, and rebase merges stay off; guard rule H2 denies agents `gh pr merge` | `CONTRIBUTING.md:35-36`, `docs/operations.md:6-22`, `scripts/repo-settings.sh:36-42`, `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
 | 8 | A release is built on the laptop into `dist/` | `scripts/build.sh` | `scripts/build.sh:28-74` |
 | 9 | `deploy/deploy.sh` runs the release gate, deploys over SSH and checks the site from the laptop | the release gate | `deploy/deploy.sh:209-295`, `deploy/deploy.sh:425-437` |
 | 10 | Every night a second workflow runs the slow stages, probes the live site and compares the repository settings with their wanted values | GitHub Actions | `.github/workflows/nightly.yml:18-22`, `.github/workflows/nightly.yml:36-253` |
 
-The organization is on GitHub's Free plan, where branch protection and rulesets answer HTTP 403, so GitHub itself would accept a direct push to `main` or a merge with a failing `ci-status` (`docs/repo-settings.md:26-38`, `docs/adr/0006-gates-and-the-free-plan.md:17-20`). Three things hold those rules: the pre-push hook and the command guard refuse a push to `main` from the laptop, Sev merges only on a green `ci-status`, and the release gate refuses to deploy a commit without one (`docs/adr/0006-gates-and-the-free-plan.md:72-80`).
+The organization is on GitHub's Free plan, where branch protection and rulesets answer HTTP 403, so GitHub itself would accept a direct push to `main` or a merge with a failing `ci-status` (`docs/repo-settings.md:26-38`, `docs/adr/0006-gates-and-the-free-plan.md:17-20`). Three things hold those rules: the pre-push hook and the command guard refuse a push to `main` from the laptop, the pull request merges only on a green `ci-status`, and the release gate refuses to deploy a commit without one (`docs/adr/0006-gates-and-the-free-plan.md:72-80`).
 
 Production today comes from green `build/demo` commits (`CLAUDE.md:70-79`). The release gate needs the commit on `origin/main`. Until the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, a commit on `origin/build/demo` passes too, and a commit on any other branch never does; the rule tightens by itself when the pull request that carries the line merges to `main` (`deploy/deploy.sh:10-22`, `:53-57`, `:167-201`, `:254-271`).
 
@@ -159,17 +159,17 @@ The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`, `go
 
 ## Review and merge
 
-Sev develops the repository alone with Claude Code agents and has set no reviewer rules, by his choice; the gates, the hooks and CI carry the checks (`CONTRIBUTING.md:3-5`, `docs/adr/0006-gates-and-the-free-plan.md:70-71`).
+Work reaches `main` through a pull request and the repository has no reviewer rules; the gates, the hooks and CI carry the checks (`docs/adr/0006-gates-and-the-free-plan.md:70-71`).
 
 | Rule | What holds it | Where |
 |---|---|---|
 | Work reaches `main` through a pull request | the pre-push hook refuses `refs/heads/main`; the guard refuses `main`, `master`, `HEAD`, ref paths and tag-like names as push targets | `.githooks/pre-push:12-15`, `tools/cmd/guard/push.go:17-44` |
 | The pull request lists the eight definition-of-done items, the gate files it changes and why, and Evidence: the runners' own summary lines and the `ci-status` link | the template; the author ticks each box or writes `n/a` with a reason | `.github/pull_request_template.md:1-24`, `docs/definition-of-done.md:3` |
 | A change to a gate file or to `internal/gateway/hub.go`, `proxy.go` or `enroll.go` gets a fresh agent, with no part in the change, to run the new tests on the base and on the head | the template's Verify it yourself section | `.github/pull_request_template.md:26-28` |
-| Sev merges, with a squash merge or a merge commit, once `ci-status` is green on the head commit | Sev's practice | `CONTRIBUTING.md:87-89`, `docs/repo-settings.md:38` |
+| The pull request merges, with a squash merge or a merge commit, once `ci-status` is green on the head commit | convention | `docs/operations.md:16-18`, `docs/repo-settings.md:38` |
 | Agents are denied `gh pr merge` | guard rule H2: the pair is off the guard's list | `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
 | Squash merges (with the pull request's title and body) and merge commits; rebase merges are off; the branch is deleted on merge; auto-merge is off | repository settings, compared every night | `scripts/repo-settings.sh:36-42`, `.github/workflows/nightly.yml:210-222` |
-| Lowering the coverage floor needs an ADR | written rule | `CONTRIBUTING.md:107`, `scripts/coverage-floor:1-5` |
+| Lowering the coverage floor needs an ADR | written rule | `docs/operations.md:36`, `scripts/coverage-floor:1-5` |
 
 ## The release gate in deploy.sh
 
@@ -227,7 +227,7 @@ sequenceDiagram
 | 10 | Revision | `BUILDINFO` names a revision other than HEAD, so a build from a changed tree (stamped `-dirty`) fails here | `deploy/deploy.sh:281-282`, `scripts/build.sh:28-30` |
 | 11 | Agent version | this laptop's `dist/ct-agent-<os>-<arch> version` prints another version or revision | `deploy/deploy.sh:283-294` |
 
-A failed or cancelled `ci-status` attempt refuses its commit for good, a re-run's pass included, and the way out is a new commit. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; `CONTRIBUTING.md`, "When CI cannot run", gives the way back (`deploy/deploy.sh:21-23`, `docs/adr/0006-gates-and-the-free-plan.md`). A `workflow_dispatch` on a branch's commit cancels the push run still going on it, which counts the same way (`deploy/deploy.sh:24-26`, `.github/workflows/ci.yml:31-36`). Both reads are GETs made with the operator's own `gh` login (`deploy/deploy.sh:215`, `deploy/deploy.sh:236`).
+A failed or cancelled `ci-status` attempt refuses its commit for good, a re-run's pass included, and the way out is a new commit. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; `docs/operations.md`, "When CI cannot run", gives the way back (`deploy/deploy.sh:21-23`, `docs/adr/0006-gates-and-the-free-plan.md`). A `workflow_dispatch` on a branch's commit cancels the push run still going on it, which counts the same way (`deploy/deploy.sh:24-26`, `.github/workflows/ci.yml:31-36`). Both reads are GETs made with the operator's own `gh` login (`deploy/deploy.sh:215`, `deploy/deploy.sh:236`).
 
 Once the gate passes, `deploy.sh` opens one SSH connection with the host key pinned in `deploy/aws/known_hosts` and agent and port forwarding off (`deploy/deploy.sh:107-118`). When SSH fails, it prints this laptop's public address and stops, leaving the security group as it is (`deploy/deploy.sh:144-152`). It uploads twelve files, eight from `dist/` and four from `deploy/`, and starts a deploy job that runs on the host detached from the SSH session and holds the host's deploy lock (`deploy/deploy.sh:298-318`, `deploy/remote.sh:98-107`, `deploy/remote.sh:120-143`). The job installs the release in a new folder, backs up the SQLite database, switches `/opt/ct` to it, restarts `ct-gateway` and runs six health checks; on a failed check it switches back to the previous release, and puts back the units and Caddyfile it replaced, when there is one (`deploy/remote.sh:421-457`, `deploy/remote.sh:483-540`). Back on the laptop, `deploy.sh` asks `https://communitytokens.org/api/boxes` up to 30 times, 2 s apart, then compares the served `/install.sh` and `/dl/SHA256SUMS` byte for byte with `dist/`; a failure starts a rollback job (`deploy/deploy.sh:342-374`, `deploy/deploy.sh:431-434`). [4-deployment.md](4-deployment.md) walks the host side step by step.
 
@@ -314,7 +314,7 @@ Dependabot proposes Go module updates (root and `tools`) and GitHub Actions upda
 
 ## Decisions on record
 
-Each ADR follows the shape ADR 0001 sets: a numbered file, and a Status of `Proposed`, `Accepted by Sev, YYYY-MM-DD` or `Superseded by NNNN` (`docs/adr/0001-record-architecture-decisions.md:24-37`). Seven of the eight read Proposed.
+Each ADR follows the shape ADR 0001 sets: a numbered file, and a Status of `Proposed`, `Accepted by Sev, YYYY-MM-DD` or `Superseded by NNNN` (`docs/adr/0001-record-architecture-decisions.md:24-36`). Seven of the eight read Proposed.
 
 | ADR | Decision | Status | What it sets for delivery | File |
 |---|---|---|---|---|

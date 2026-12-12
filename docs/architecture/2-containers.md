@@ -34,7 +34,7 @@ flowchart TB
 
   le["Let's Encrypt<br/>certificate authority"]
   engine["Ollama, LM Studio, vLLM or llama-server<br/>the producer's model engine,<br/>on the same computer as ct-agent"]
-  admin(["Administrator, Sev<br/>terminal with SSH"])
+  admin(["Administrator<br/>terminal with SSH"])
 
   producer -->|"in the browser: enrolls a box<br/>invite, owner key for a taken name"| pages
   consumer -->|"in the browser: gets a key,<br/>reads the dashboard, chats"| pages
@@ -106,7 +106,7 @@ The parts inside the gateway (hub, proxy, enrollment, site handlers) are on [3-c
 | Technology | SQLite through `modernc.org/sqlite`, a pure Go driver; WAL journal; a 5 s wait when the file is busy; one open connection per process, so the gateway's writes run one at a time | `internal/store/store.go:14`, `internal/store/store.go:72-79` |
 | Responsibility | The lasting record: producer invites, enrollments, boxes, agent connection periods, keys, the usage ledger, settings and the activity journal | `internal/store/store.go:19-52`, `internal/store/store.go:1026-1032` |
 | Listens on | A file, `/var/lib/ct/ct.db`, with no network port; each process that uses it opens the file directly | `deploy/ct-gateway.service:15`, `cmd/ct-gateway/main.go:24` |
-| Talks to | Opened by the serving gateway, and by `ct-gateway admin`, a second process on the same file, when Sev runs `deploy/admin.sh` over SSH. Before each deploy or rollback, the deploy job copies it with SQLite's online backup into `/var/lib/ct/backups` | `internal/store/store.go:66-71`, `deploy/admin.sh:31-40`, `deploy/remote.sh:377-388` |
+| Talks to | Opened by the serving gateway, and by `ct-gateway admin`, a second process on the same file, when the administrator runs `deploy/admin.sh` over SSH. Before each deploy or rollback, the deploy job copies it with SQLite's online backup into `/var/lib/ct/backups` | `internal/store/store.go:66-71`, `deploy/admin.sh:31-40`, `deploy/remote.sh:377-388` |
 | Data it holds | Eight tables: `invites`, `enrollments`, `boxes`, `connections`, `keys`, `usage`, `settings`, `events`. Keys, box tokens, invites, enrollment codes, browser and redeem secrets and confirmation codes are stored as SHA-256 hashes. Private fields: the address a key was requested from (blanked once the key is an hour old), the key's note, and the producer's machine card with its hostname and engine address. The ledger holds counts and timings and keeps no prompt or answer text | `internal/store/store.go:19-52`, `internal/store/store.go:1026-1032`, `internal/gateway/hub.go:125-129`, `internal/gateway/proxy.go:286-287` |
 
 ### Web pages
@@ -157,7 +157,7 @@ The parts inside the agent are on [3-components-agent.md](3-components-agent.md)
 |---|---|---|---|
 | Producer | The landing page to enroll, a terminal for the install command, and the page again to type the confirmation code the agent prints | HTTPS, TCP 443 | `web/index.html:114-223`, `internal/agent/agent.go:592-594` |
 | Consumer | The landing page for a key, then the dashboard and messenger in a browser, or an API client such as `curl` or the OpenAI Python library, the two examples the landing page shows | HTTPS, TCP 443 | `web/index.html:225-276`, `web/app.js:446-469` |
-| Administrator, Sev | `deploy/admin.sh`, which runs `ct-gateway admin` for Community Tokens: invites, the key limit, the answer cap, and disabling a key or a box | SSH, TCP 22, from the one address the security group allows | `internal/gateway/admin.go:14-22`, `deploy/aws/create-infra.sh:41` |
+| Administrator | `deploy/admin.sh`, which runs `ct-gateway admin` for Community Tokens: invites, the key limit, the answer cap, and disabling a key or a box | SSH, TCP 22, from the one address the security group allows | `internal/gateway/admin.go:14-22`, `deploy/aws/create-infra.sh:41` |
 | Let's Encrypt | Issues Caddy's certificates | ACME over HTTPS, from Caddy | `deploy/Caddyfile:7-8` |
 
 ## Each arrow, with its source

@@ -6,7 +6,7 @@ Settings for `economyofwisdom/communitytokens.org`, a private repository in an o
 
 | Setting | Before | Now |
 |---|---|---|
-| Merge commits | allowed | allowed (off at first; allowed again on 2026-12-11 by Sev's decision, so a pull request can land every commit) |
+| Merge commits | allowed | allowed (off at first; allowed again on 2026-12-11 by an owner's decision, so a pull request can land every commit) |
 | Rebase merges | allowed | off |
 | Squash merges | allowed | allowed |
 | Squash commit title | `COMMIT_OR_PR_TITLE` | `PR_TITLE` |
@@ -35,7 +35,7 @@ Read on 2026-12-11. Each answered HTTP 403 with the message `Upgrade to GitHub P
 
 Environments accept creation on this plan, but the `release` environment's tag policy and its place in `release.yml` belong to the release workflow, so it is not created here.
 
-Until the plan changes, nothing blocks a direct push to `main` or a failing `ci-status`. Sev merges only with a green `ci-status`, and the command guard denies agents `gh pr merge`.
+Until the plan changes, nothing blocks a direct push to `main` or a failing `ci-status`. Pull requests merge only with a green `ci-status`, and the command guard denies agents `gh pr merge`.
 
 ## Commands for the Team plan
 
@@ -94,7 +94,7 @@ Also on the Team plan: add the ruleset rows to the `rows` list in `scripts/repo-
 
 The nightly job `repo-settings` runs `./check.sh repo-settings`, which runs `scripts/repo-settings.sh check` with the workflow's `GITHUB_TOKEN` (`contents: read`). That token has no administration permission, so GitHub answers HTTP 403 `Resource not accessible by integration` on the Actions, Dependabot and immutable-release endpoints, and may leave the merge fields out of the repository read. The merge rows come from the repository read, so a token that cannot read them has checked nothing: a 403 on them, or a null or missing field anywhere, is drift and fails the job. The script exits 3 when it found no drift, every merge row read, and only the Actions, Dependabot or immutable-release settings were unreadable. With `REPO_SETTINGS_ALLOW_UNREADABLE=1`, which the job sets, the stage then prints the limitation and passes. Any drift in a setting it could read, or any other API failure, fails the job. Everywhere else exit 3 fails.
 
-The full read runs on a laptop with Sev's `gh` login: `./check.sh repo-settings`. Run it after each settings change and weekly. The nightly job needs no secret or token added to the repository.
+The full read runs on a laptop with an owner's `gh` login: `./check.sh repo-settings`. Run it after each settings change and weekly. The nightly job needs no secret or token added to the repository.
 
 The job could not be dispatched before this branch reaches `main`, because `workflow_dispatch` needs the workflow file on the default branch. Its first scheduled run after the merge is the first live test.
 

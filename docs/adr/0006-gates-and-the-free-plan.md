@@ -107,7 +107,7 @@ holds the rulings made while building them.
   minutes each, with every job rounded up to the whole minute.
 - When the month's minutes run out under a $0 spending limit, no new commit
   gets a green `ci-status`, and the release gate refuses every deploy. The
-  gate has no flag that skips it; `CONTRIBUTING.md`, "When CI cannot run",
+  gate has no flag that skips it; `docs/operations.md`, "When CI cannot run",
   gives the way back: raise the spending limit or wait for the month's
   reset, then push a new commit.
 - `selftest`, the tests of the gate scripts themselves, runs on gate changes,
