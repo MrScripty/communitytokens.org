@@ -651,6 +651,15 @@ func walk(t *testing.T, vp viewport) {
 	})()`); got != "true|5|4|#share-your-computer|#get-an-api-key|anchor" {
 		t.Errorf("journeys at %s: %s", vp.name, got)
 	}
+	// A first-time visitor sees each journey's button without scrolling (on a phone, the first one).
+	journeyButtons := `#provider-journey a.button.go, #user-journey a.button.go`
+	if vp.mobile {
+		journeyButtons = `#provider-journey a.button.go`
+	}
+	if got := eval[[]string](p, "journey buttons", `[...document.querySelectorAll("`+journeyButtons+`")]
+		.filter(a => a.getBoundingClientRect().bottom > window.innerHeight).map(a => a.getAttribute("href"))`); len(got) > 0 {
+		t.Errorf("journey buttons below the first screen at %s: %q", vp.name, got)
+	}
 	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Compute provider: share your computer|AI user: get an API key" {
 		t.Errorf("form window titles %q", got)
 	}
