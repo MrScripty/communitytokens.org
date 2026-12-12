@@ -725,7 +725,7 @@ func TestPageCopy(t *testing.T) {
 	}
 	for _, want := range append([]string{
 		"<title>Community Tokens</title>",
-		"Community Compute. Community Access. Community Empowerment.",
+		"<span>Community Compute.</span> <span>Community Access.</span> <span>Community Empowerment.</span>",
 		"By the People. For the People.",
 		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
 		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
