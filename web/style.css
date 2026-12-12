@@ -522,6 +522,17 @@ html.has-taskbar .window.is-max {
   margin-top: 0.35rem;
 }
 
+.tagline span {
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .tagline {
+    font-size: clamp(1rem, 1.45vw, 1.6rem);
+    white-space: nowrap;
+  }
+}
+
 .people {
   font-family: var(--pixel);
   font-weight: 500;
