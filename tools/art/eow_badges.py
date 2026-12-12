@@ -10,9 +10,8 @@ the EoW Founder shield. For each piece the script removes the black that touches
 It writes:
 
 * tools/art/src/<name>.png: the full-size cut of each piece, the source the badge composer
-  (tools/cmd/badges) reads, and tools/art/src/eow-founder-mark.png, the Founder shield's logo and
-  laurels above its words and ribbon, which the composer draws at the left of the
-  88x31 EoW Founder.
+  (tools/cmd/badges) reads. eow_founder.py makes the 88x31 EoW Founder's banner from the Member
+  cut, and eow_logo.py the library's eow-logo icon.
 * web/img/badges/art/<name>.png and .webp at 1x and 2x (<name>@2x.*) for each size the pages show
   them at: the emblem 120 px wide, the Member banner 264 px wide, the Founder shield 180 px wide,
   and eow-founder-40, the same shield 40 px tall for the leaderboard.
@@ -36,10 +35,6 @@ GAP = 24  # columns of background that separate one artwork from the next
 # The pieces from left to right, with the width of each at 1x, or its height when by_height.
 PIECES = [("eow-emblem", 120, False), ("eow-member", 264, False), ("eow-founder", 180, False)]
 FOUNDER_SMALL = ("eow-founder-40", 40)
-
-# The Founder shield's logo and laurels as fractions of the cut shield (left, top, right, bottom):
-# above its words and ribbon, inside its gold frame.
-MARK_BOX = (0.09, 0.07, 0.91, 0.60)
 
 
 def background(rgb):
@@ -89,13 +84,6 @@ def split(im):
     return pieces
 
 
-def founder_mark(shield):
-    """The shield's logo and laurels, cropped above its words and ribbon."""
-    w, h = shield.size
-    l, t, r, b = MARK_BOX
-    return shield.crop((round(w * l), round(h * t), round(w * r), round(h * b)))
-
-
 def size_at(im, width=None, height=None):
     """The size at 1x for a given width or height, keeping the piece's proportions."""
     if width is not None:
@@ -125,7 +113,6 @@ def main():
         size = size_at(piece, width=width)
         save(sized(piece, size, 1), name)
         save(sized(piece, size, 2), name + "@2x")
-    founder_mark(by_name["eow-founder"]).save(SRC / "eow-founder-mark.png", optimize=True)
     name, height = FOUNDER_SMALL
     size = size_at(by_name["eow-founder"], height=height)
     save(sized(by_name["eow-founder"], size, 1), name)

@@ -601,52 +601,83 @@ func TestMemberBanner(t *testing.T) {
 	}
 }
 
-// TestFounderMark: EoW Founder keeps its gold frame and its label in the site's pixel font, and
-// draws the shield's logo and gold laurels at the left in place of the 24-pixel trace: the mark's
-// square holds gold laurel pixels and white logo pixels, and the 24 pixels of the old icon master
-// are not drawn.
-func TestFounderMark(t *testing.T) {
+// TestFounderBanner: EoW Founder is the Member banner recoloured, so the two read as a pair at
+// every size. The Founder carries a gold frame around a black face and no blue; its logo (the left
+// 40 per cent) is white where Member's is white, and its second word fills about as much of its
+// column with white as Member's does, so the two labels weigh the same.
+func TestFounderBanner(t *testing.T) {
+	files, err := compose(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isWhite := func(c color.NRGBA) bool { return c.A == 255 && c.R > 215 && c.G > 215 && c.B > 215 }
+	for suffix, size := range sizes {
+		f := decode(t, "eow-founder"+suffix, files[path.Join(outDir, "eow-founder"+suffix+".png")])
+		m := decode(t, "eow-member"+suffix, files[path.Join(outDir, "eow-member"+suffix+".png")])
+		if f.Rect.Size() != size {
+			t.Fatalf("eow-founder%s is %v, want %v", suffix, f.Rect.Size(), size)
+		}
+		gold, black, blue := 0, 0, 0
+		for y := range size.Y {
+			for x := range size.X {
+				c := f.NRGBAAt(x, y)
+				switch {
+				case c.A == 255 && c.R > 170 && c.G > 120 && c.B < 90:
+					gold++
+				case c.A == 255 && c.R < 30 && c.G < 30 && c.B < 30:
+					black++
+				case c.A == 255 && int(c.B) > int(c.R)+60:
+					blue++
+				}
+			}
+		}
+		area := size.X * size.Y
+		if gold < area/16 || black < area/5 || blue > 0 {
+			t.Errorf("eow-founder%s: %d gold, %d black and %d blue pixels of %d; want a gold frame round a black face", suffix, gold, black, blue, area)
+		}
+		// Each white pixel of Member's logo is white or nearly so in Founder's.
+		logo := image.Rect(size.X/20, size.Y/6, size.X*2/5, size.Y*5/6)
+		whiteM, whiteBoth := 0, 0
+		for y := logo.Min.Y; y < logo.Max.Y; y++ {
+			for x := logo.Min.X; x < logo.Max.X; x++ {
+				if isWhite(m.NRGBAAt(x, y)) {
+					whiteM++
+					if c := f.NRGBAAt(x, y); c.R > 150 && c.G > 150 && c.B > 150 {
+						whiteBoth++
+					}
+				}
+			}
+		}
+		if whiteM == 0 || float64(whiteBoth) < 0.9*float64(whiteM) {
+			t.Errorf("eow-founder%s: %d of Member's %d white logo pixels are white in Founder", suffix, whiteBoth, whiteM)
+		}
+		// The second word: the lower half of the label column.
+		word := image.Rect(size.X*2/5, size.Y*11/20, size.X*17/20, size.Y*9/10)
+		count := func(img *image.NRGBA) (n int) {
+			for y := word.Min.Y; y < word.Max.Y; y++ {
+				for x := word.Min.X; x < word.Max.X; x++ {
+					if c := img.NRGBAAt(x, y); c.R > 170 && c.G > 170 && c.B > 170 {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		if fw, mw := count(f), count(m); float64(fw) < 0.75*float64(mw) || float64(fw) > 1.25*float64(mw) {
+			t.Errorf("eow-founder%s: %d white pixels in the second word against Member's %d", suffix, fw, mw)
+		}
+	}
 	in, err := load(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var b badge
-	for _, c := range in.badges {
-		if c.ID == "eow-founder" {
-			b = c
+	for _, b := range in.badges {
+		if b.ID == "eow-founder" && !b.wholeArt() {
+			t.Errorf("eow-founder art is %v, want the whole-badge banner", b.Art)
 		}
-	}
-	if b.Art == nil || b.Art.Use != artMark {
-		t.Fatalf("eow-founder art is %v, want a mark", b.Art)
-	}
-	l, err := in.layout(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l.icon.Dx() < 30 || l.icon.Dy() < 20 || !l.icon.In(face) {
-		t.Errorf("the mark's square is %v inside the face %v", l.icon, face)
-	}
-	m, err := in.draw(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gold, white := 0, 0
-	for y := l.icon.Min.Y; y < l.icon.Max.Y; y++ {
-		for x := l.icon.Min.X; x < l.icon.Max.X; x++ {
-			c := m.NRGBAAt(x, y)
-			switch {
-			case c.R > 170 && c.G > 120 && c.B < 110:
-				gold++
-			case c.R > 215 && c.G > 215 && c.B > 215:
-				white++
-			}
+		if b.ID == "eow-founder" && b.Art != nil && b.Art.Src != "tools/art/src/eow-founder-banner.png" {
+			t.Errorf("eow-founder art is %s", b.Art.Src)
 		}
-	}
-	if gold < 40 || white < 40 {
-		t.Errorf("the mark's square holds %d gold and %d white pixels", gold, white)
-	}
-	if len(l.lines) != 2 || l.lines[0].text != "EoW" || l.lines[1].text != "Founder" {
-		t.Errorf("the label is set as %v", l.lines)
 	}
 }
 

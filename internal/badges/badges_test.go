@@ -120,8 +120,8 @@ func TestParseRejects(t *testing.T) {
 }
 
 // TestSuppliedArt: the two Foundation badges that carry supplied art name it. EoW Member is the
-// Member banner scaled to 88×31; EoW Founder draws the shield's logo and laurels at the left of its
-// composed badge. Each badge's picture and EoW Founder's shield are files in web/img/badges/art at
+// Member banner scaled to 88×31; EoW Founder is the same banner recoloured gold and black
+// (tools/art/eow_founder.py), scaled the same way. Each badge's picture and EoW Founder's shield are files in web/img/badges/art at
 // the size the manifest gives, in PNG and WebP at 1x and 2x; the art sources exist.
 func TestSuppliedArt(t *testing.T) {
 	want := map[string]struct {
@@ -130,7 +130,7 @@ func TestSuppliedArt(t *testing.T) {
 		shield  *Picture
 	}{
 		"eow-member":  {Art{"tools/art/src/eow-member.png", ArtBadge}, Picture{"eow-member", 264, 126}, nil},
-		"eow-founder": {Art{"tools/art/src/eow-founder-mark.png", ArtMark}, Picture{"eow-founder", 180, 157}, &Picture{"eow-founder-40", 46, 40}},
+		"eow-founder": {Art{"tools/art/src/eow-founder-banner.png", ArtBadge}, Picture{"eow-founder", 180, 157}, &Picture{"eow-founder-40", 46, 40}},
 	}
 	art := os.DirFS("../../web/img/badges/art")
 	for _, b := range All() {
