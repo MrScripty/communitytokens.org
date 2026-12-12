@@ -23,6 +23,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
   donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
+  gateway-name "TEXT"      name the gateway on the site: 1 to 40 letters, digits, spaces, hyphens and apostrophes (default Vancouver Community Gateway)
+  gateway-name --clear     return to the default name
   disable-key ID           disable a key, by id or by the label the ledger shows
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
@@ -132,6 +134,24 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("donate link set to %s\n", a)
+	case "gateway-name":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if a == "--clear" {
+			if err := st.SetSetting(ctx, settingGatewayName, ""); err != nil {
+				return err
+			}
+			return done("gateway name setting cleared, now %s\n", DefaultGatewayName)
+		}
+		if err := checkGatewayName(a); err != nil {
+			return fmt.Errorf("gateway-name: %w\n%s", err, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingGatewayName, a); err != nil {
+			return err
+		}
+		return done("gateway name set to %s\n", a)
 	case "disable-key":
 		a, err := arg()
 		if err != nil {

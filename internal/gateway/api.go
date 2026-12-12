@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -42,10 +44,11 @@ const (
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
 
-	settingKeysPaused = "keys_paused" // "1" while admin pause-keys is on
-	settingKeyRate    = "key_rate"    // keys per address per hour, set by admin key-rate
-	settingMaxTokens  = "max_tokens"  // the answer cap, set by admin max-tokens (Proxy.maxTokens)
-	settingDonateURL  = "donate_url"  // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
+	settingKeysPaused  = "keys_paused"  // "1" while admin pause-keys is on
+	settingKeyRate     = "key_rate"     // keys per address per hour, set by admin key-rate
+	settingMaxTokens   = "max_tokens"   // the answer cap, set by admin max-tokens (Proxy.maxTokens)
+	settingGatewayName = "gateway_name" // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
+	settingDonateURL   = "donate_url"   // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
@@ -64,6 +67,9 @@ type Gateway struct {
 	donateURL    string     // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
 	donateMu     sync.Mutex // held while the donate setting is read, so one read serves every request in capTTL
 	donateAt     time.Time  // when donateSet was read; zero before the first read
+	nameMu       sync.Mutex // held while the gateway_name setting is read, so one read serves every request in capTTL
+	nameAt       time.Time  // when nameSet was read; zero before the first read
+	nameSet      string     // the gateway_name setting as the settings table gave it at nameAt
 	donateSet    string     // the donate_url setting as the settings table gave it at donateAt
 
 	hub   *Hub
@@ -934,13 +940,58 @@ func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "donate_url setting", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, siteView{DonateURL: link, MaxTokens: n})
+	writeJSON(w, http.StatusOK, siteView{DonateURL: link, MaxTokens: n, GatewayName: g.gatewayNameNow(context.WithoutCancel(r.Context()))})
 }
 
 // siteView is /api/site, and /_/site on a box host.
 type siteView struct {
 	DonateURL string `json:"donate_url"`
 	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 4096 until it is set
+	// GatewayName is the community the gateway serves: admin gateway-name's setting, or DefaultGatewayName.
+	GatewayName string `json:"gateway_name"`
+}
+
+// DefaultGatewayName is the name the pages show for the gateway until admin gateway-name sets another.
+const DefaultGatewayName = "Vancouver Community Gateway"
+
+const maxGatewayName = 40 // characters in a gateway name
+
+// checkGatewayName accepts 1 to maxGatewayName characters that are letters, digits, spaces, hyphens
+// or apostrophes, with no space at either end.
+func checkGatewayName(s string) error {
+	if n := utf8.RuneCountInString(s); n < 1 || n > maxGatewayName {
+		return fmt.Errorf("a gateway name is 1 to %d characters, and this one has %d", maxGatewayName, n)
+	}
+	if s != strings.TrimSpace(s) {
+		return errors.New("a gateway name has no space at either end")
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != ' ' && r != '-' && r != '\'' && r != '\u2019' {
+			return fmt.Errorf("a gateway name holds letters, digits, spaces, hyphens and apostrophes, and %q is none of them", r)
+		}
+	}
+	return nil
+}
+
+// gatewayNameNow is the name the pages show for the gateway: admin gateway-name's setting, or
+// DefaultGatewayName while it is unset, unreadable or holds a name the checks refuse. It reads the
+// database at most once in capTTL, so a change applies within capTTL.
+func (g *Gateway) gatewayNameNow(ctx context.Context) string {
+	g.nameMu.Lock()
+	defer g.nameMu.Unlock()
+	now := g.now()
+	if age := now.Sub(g.nameAt); g.nameAt.IsZero() || age < 0 || age >= capTTL {
+		v, err := g.st.Setting(ctx, settingGatewayName)
+		if err != nil {
+			log.Printf("gateway_name setting: %v", err)
+			v = ""
+		}
+		g.nameSet, g.nameAt = v, now
+	}
+	if g.nameSet != "" && checkGatewayName(g.nameSet) == nil {
+		return g.nameSet
+	}
+	return DefaultGatewayName
 }
 
 // vancouverTZif is America/Vancouver from IANA tzdata 2026f (copied from a system zoneinfo

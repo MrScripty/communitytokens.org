@@ -282,7 +282,7 @@ func TestChatCopy(t *testing.T) {
 			t.Errorf("messenger.html has no %s contact with %s", c.name, c.avatar)
 		}
 	}
-	for _, want := range []string{`"Connected to Community Compute"`, `" is offline"`, `" prompt and "`, `" completion tokens"`,
+	for _, want := range []string{`"Connected to the "`, `" is offline"`, `" prompt and "`, `" completion tokens"`,
 		`", first token in "`, `"Thinking."`, `" Clear the conversation to start again."`,
 		// An answer cut at the token limit, and the turn its Continue button sends.
 		`"This answer stopped at the "`, `"-token limit."`, `"This answer stopped at the token limit."`, `"Continue"`,

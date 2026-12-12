@@ -8,6 +8,8 @@ The set describes the code at commit `9517bad` on `build/demo`: release `2d39279
 
 Community Tokens, an initiative under the Economy of Wisdom Foundation, a not-for-profit society, lets a producer share the language model on their own computer: one command installs `ct-agent`, which connects the computer out to the gateway at communitytokens.org and opens no port. A consumer gets a key on the landing page and calls the producer's box at `https://<box>.communitytokens.org/v1` from code, from Try it on the dashboard or from the messenger, and the gateway checks the key and its limits, then passes each chat call down the connection the producer's computer opened. A public ledger records each relayed call as counts and timings (box, model, tokens in and out, time to first token, duration and status) with no prompt or answer text.
 
+The site shows the gateway as the community it serves, "Vancouver Community Gateway" until `ct-gateway admin gateway-name "TEXT"` sets another name; the gateway still runs on AWS, as described here.
+
 ## The system on one page
 
 This picture folds the first two C4 levels into one view. [1-system-context.md](1-system-context.md) and [2-containers.md](2-containers.md) draw each level in full.

@@ -56,7 +56,7 @@ func chatBoxHostWith(t *testing.T, vp chatViewport, s *chatSite, tune func(*chat
 	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "messenger"}, nil, &k)
 	p := newChatTab(t, vp)
 	p.open(s.boxOrigin + "/#k=" + k.Key)
-	p.wait("connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to Community Compute"`,
+	p.wait("connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway"`,
 		10*time.Second)
 	return eng, p, k.Key
 }

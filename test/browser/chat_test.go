@@ -794,7 +794,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	// 1. The box host, opened with the key in its address, as a card's Chat link does.
 	p := newChatTab(t, vp)
 	p.open(s.boxOrigin + "/#k=" + key)
-	p.wait("connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to Community Compute"`,
+	p.wait("connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway"`,
 		10*time.Second)
 	if got := p.eval("address", `location.href`); got != s.boxOrigin+"/" {
 		t.Errorf("address after load %q, want %q", got, s.boxOrigin+"/")
@@ -1065,7 +1065,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	// 6. The site's /messenger, with the key in its address as the key panel links it: choose a
 	// box and model, and the call goes to the box host from the site's origin.
 	p.open(s.origin + "/messenger#k=" + key)
-	p.wait("connected on the site", `document.querySelector("#status").textContent === "Connected to Community Compute" &&
+	p.wait("connected on the site", `document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway" &&
 		document.querySelector("#box-pick").value === "`+chatBox+`"`, 10*time.Second)
 	if got := p.eval("address", `location.href`); got != s.origin+"/messenger" {
 		t.Errorf("site address after load %q", got)

@@ -992,7 +992,7 @@ func TestDonateURL(t *testing.T) {
 
 	e := newGatewayEnv(t, nil)
 	r := e.do("GET", "/api/site", nil).want(t, 200)
-	if got := jsonKeys(t, r.body); !slices.Equal(got, []string{"donate_url", "max_tokens"}) || !bytes.Contains(r.body, []byte(`"donate_url":""`)) ||
+	if got := jsonKeys(t, r.body); !slices.Equal(got, []string{"donate_url", "gateway_name", "max_tokens"}) || !bytes.Contains(r.body, []byte(`"donate_url":""`)) ||
 		!bytes.Contains(r.body, []byte(`"max_tokens":4096`)) || r.hdr.Get("Cache-Control") != "no-store" {
 		t.Fatalf("unset: %s %v", r.body, r.hdr)
 	}

@@ -159,7 +159,7 @@ func TestDonateFlag(t *testing.T) {
 	r.Host = "communitytokens.org"
 	rec := httptest.NewRecorder()
 	gw.ServeHTTP(rec, r)
-	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"donate_url":"`+link+`","max_tokens":4096}` {
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"donate_url":"`+link+`","max_tokens":4096,"gateway_name":"Vancouver Community Gateway"}` {
 		t.Fatalf("site: %d %s", rec.Code, rec.Body)
 	}
 	for _, bad := range []string{"https://example.org/donate", "http://buy.stripe.com/abc"} {

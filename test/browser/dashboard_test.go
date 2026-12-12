@@ -58,12 +58,13 @@ var (
 type fakeAPI struct {
 	port int
 
-	mu         sync.Mutex
-	boxes      []standIn
-	events     []map[string]any
-	boxesDelay time.Duration // how long /api/boxes takes to answer
-	activityAt []time.Time   // when each /api/activity request arrived
-	hits       map[string]int
+	mu          sync.Mutex
+	boxes       []standIn
+	events      []map[string]any
+	gatewayName string        // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
+	boxesDelay  time.Duration // how long /api/boxes takes to answer
+	activityAt  []time.Time   // when each /api/activity request arrived
+	hits        map[string]int
 }
 
 // hit is how many requests the path has had.
@@ -87,7 +88,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			return
 		}
 		f.mu.Lock()
-		boxes, events, delay := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), f.boxesDelay
+		boxes, events, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), f.boxesDelay, f.gatewayName
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
@@ -119,6 +120,9 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			body = map[string]any{"rows": []any{}, "totals": map[string]any{"boxes": []any{}, "all": map[string]any{}}}
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
+			if gwName != "" {
+				body = map[string]any{"donate_url": "", "gateway_name": gwName}
+			}
 		default:
 			name, ok := strings.CutPrefix(r.URL.Path, "/api/boxes/")
 			for _, c := range f.cards(boxes) {
@@ -442,4 +446,60 @@ func TestActivityFeed(t *testing.T) {
 	}
 	p.snap("console-hardware", "#console-window")
 	p.finish(&site{port: f.port})
+}
+
+// TestNetworkGatewayName: the gateway's node on the map is labelled with the name /api/site gives
+// (the default, Vancouver Community Gateway, and the longest name a setting takes), the label fits
+// the drawing and touches nothing on the projector (1920x1080) and a phone (390x844), and a name
+// the setting changes while the page is open replaces the label. The text is set through
+// textContent, so markup in a name stays text.
+func TestNetworkGatewayName(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	const long = "Fraser Valley Community Gateway Networks" // 40 characters
+	const word = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW" // 40 wide letters, no space to wrap at
+	label := `[...document.querySelectorAll("#net-svg .gateway text tspan")].map((e) => e.textContent).join(" ")`
+	for _, vp := range []viewport{
+		{name: "gateway-name-1920x1080", width: 1920, height: 1080, scale: 1},
+		{name: "gateway-name-390x844", width: 390, height: 844, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.name = "dash"
+			boxes := typical[:5]
+			for _, c := range []struct{ set, want string }{
+				{"", "Vancouver Community Gateway"},
+				{"Vancouver Community Gateway", "Vancouver Community Gateway"},
+				{long, long},
+				{word, word},
+				{"<b>x</b> Gateway", "<b>x</b> Gateway"},
+			} {
+				f.mu.Lock()
+				f.gatewayName = c.set
+				f.mu.Unlock()
+				f.set(boxes, callEvents(boxes))
+				p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+				p.wait("the gateway's label", `document.fonts.status === "loaded" &&
+					document.querySelectorAll('#net-svg .node[data-status="online"]').length === 5 &&
+					`+label+` === `+jsString(c.want), 10*time.Second)
+				pause(t.Context(), 300*time.Millisecond)
+				t.Logf("gateway name %q", c.want)
+				checkNetwork(t, p, boxes)
+				if got := eval[string](p, "the label", label); got != c.want {
+					t.Errorf("%s: gateway label %q, want %q", vp.name, got, c.want)
+				}
+				if c.set == "" {
+					p.snap("gateway-name-map", "#network-window")
+				}
+			}
+			// A name the setting changes while the page is open replaces the label.
+			f.mu.Lock()
+			f.gatewayName = "Surrey Community Gateway"
+			f.mu.Unlock()
+			p.wait("the label follows the setting", label+` === "Surrey Community Gateway"`, 20*time.Second)
+			p.finish(&site{port: f.port})
+		})
+	}
 }
