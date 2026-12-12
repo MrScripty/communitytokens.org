@@ -91,7 +91,8 @@ func TestLandingHowItWorks(t *testing.T) {
 }
 
 // TestHeadFitsAtEveryWidth: from 320 to 1920 px the head never overflows, its tagline never meets
-// the Donate button, and the wordmark is one line that never breaks inside the word.
+// the Donate button, and the wordmark is one line that never breaks inside the word. TestNothingPastTheRightEdge checks
+// the sideways fit element by element.
 func TestHeadFitsAtEveryWidth(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -110,11 +111,51 @@ func TestHeadFitsAtEveryWidth(t *testing.T) {
 				if (t.left < d.right && t.right > d.left && t.top < d.bottom && t.bottom > d.top) out.push("tagline overlaps Donate");
 				const w = document.querySelector("header .wordmark"), lh = parseFloat(getComputedStyle(w).lineHeight);
 				if (Math.round(w.getBoundingClientRect().height / lh) !== 1) out.push("wordmark takes more than one line");
-				if (document.documentElement.scrollWidth > window.innerWidth) out.push("page scrolls sideways: " + document.documentElement.scrollWidth);
 				return out.join("|");
 			})()`); got != "" {
 				t.Errorf("head at %d: %s", w, got)
 			}
 		})
+	}
+}
+
+// TestNothingPastTheRightEdge: at phone and tablet widths no element outside the ticker track and the ledger's scrolling table box has
+// its right edge past the viewport, so no overflow-x: hidden ancestor is hiding a wide layout, and
+// Donate, the tagline, the nav links and the hero buttons sit fully inside. The same holds for the
+// head on every page that shares it.
+func TestNothingPastTheRightEdge(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startSite(t)
+	const js = `(() => {
+		const out = [], W = window.innerWidth;
+		const name = (e) => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (typeof e.className === "string" && e.className.trim() ? "." + e.className.trim().split(/\s+/).join(".") : "");
+		if (document.documentElement.scrollWidth > W) out.push("scrollWidth " + document.documentElement.scrollWidth);
+		for (const e of document.querySelectorAll("body *")) {
+			if (e.closest(".ticker-track, .table-wrap")) continue; // each scrolls inside its own clipped box by design
+			const r = e.getBoundingClientRect();
+			if (r.width > 0 && r.right > W + 1) out.push(name(e) + " right=" + Math.round(r.right));
+		}
+		const must = ["header a.donate-head", "header .tagline", ".menubar a", ".hero-side a.button", ".roles a.button"];
+		for (const sel of must) for (const e of document.querySelectorAll(sel)) {
+			const r = e.getBoundingClientRect();
+			if (r.width === 0 || r.left < -1 || r.right > W + 1) out.push(sel + " not inside: " + Math.round(r.left) + ".." + Math.round(r.right));
+		}
+		return out.slice(0, 12).join("|");
+	})()`
+	for _, w := range []int64{320, 360, 390, 768} {
+		vp := viewport{name: "edge-" + strconv.FormatInt(w, 10), width: w, height: 844, scale: 2, mobile: w < 600}
+		for _, path := range []string{"/", "/badges", "/dashboard", "/donate", "/leaderboard"} {
+			t.Run(vp.name+path, func(t *testing.T) {
+				p := newTab(t, vp)
+				p.do("open the page", chromedp.Navigate(s.origin+path))
+				p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
+				p.wait("images", `[...document.images].every(i => i.complete)`, 10*time.Second)
+				if got := eval[string](p, "edge", js); got != "" {
+					t.Errorf("%s at %d: %s", path, w, got)
+				}
+			})
+		}
 	}
 }
