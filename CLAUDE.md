@@ -21,7 +21,8 @@ December 2026.
 | Plans | `docs/superpowers/plans/`: `2026-12-10-demo.md`, `2026-12-10-gates.md` |
 | Ledgers | `.superpowers/sdd/<date>-<plan>/progress.md` in the worktree that runs the plan: its rulings, task by task. Git ignores them, so a pull request quotes the ruling it rests on |
 | Decisions | `docs/adr/`, in the shape ADR 0001 sets |
-| Branches, commits, merges, flaky tests, the freeze | `CONTRIBUTING.md` |
+| Branches, commits, pull requests | `CONTRIBUTING.md` |
+| Merges, gate changes, flaky tests, the freeze, CI outages | `docs/operations.md` |
 | Deploys | `deploy/`: `deploy.sh`, `install.sh`, the Caddyfile and the units |
 
 ## Rules
@@ -56,7 +57,7 @@ December 2026.
   (`//nolint:errcheck // <reason>`), and a `# shellcheck disable=` gives one.
   The lint stage fails on any finding.
 - A flaky test gets its cause fixed the same day, or goes into quarantine
-  with its seed and an issue (`CONTRIBUTING.md`).
+  with its seed and an issue (`docs/operations.md`).
 - The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`,
   `go.mod`, `internal/agent/agent.go` (its Version line, which
   `scripts/build.sh` and `deploy/deploy.sh` read) and everything under
@@ -75,7 +76,7 @@ December 2026.
   `origin/build/demo` deploys too; a commit on any other branch never does.
   When the organization's Actions minutes run out, no commit gets a green
   `ci-status` and every deploy is refused: stop and report, and follow
-  `CONTRIBUTING.md`, "When CI cannot run".
+  `docs/operations.md`, "When CI cannot run".
   On 16 December `deploy.sh` refuses without `--demo-day-override`, which only
   Sev passes.
   When SSH to the host fails because this computer's address changed, stop

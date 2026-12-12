@@ -20,7 +20,7 @@
 # rollback reads no ci-status: it goes back to a release already served.
 # When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new
 # commit gets a green ci-status, so every deploy is refused, and no flag gets past that.
-# CONTRIBUTING.md, "When CI cannot run", gives the way back.
+# docs/operations.md, "When CI cannot run", gives the way back.
 # A failed or cancelled ci-status attempt refuses its commit for good, a re-run's pass included;
 # the way out is a new commit. Off main, CI cancels a run still going when another starts in its
 # group (ci-<ref>-latest), and a workflow_dispatch on the branch's commit does that to its push run.

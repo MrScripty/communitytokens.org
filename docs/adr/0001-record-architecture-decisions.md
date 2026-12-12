@@ -30,8 +30,7 @@ automated check on numbering and headings to after the demo.
   or the review. Decision names tool versions where a version matters.
   Consequences state the cost and what is given up.
 - Status reads `Proposed`, `Accepted by Sev, YYYY-MM-DD`, or
-  `Superseded by NNNN`. Sev is the one developer and the repo has no reviewer
-  rules, so a record carries no reviewer line.
+  `Superseded by NNNN`. A record carries no reviewer line.
 - A decision changes through a new record that supersedes the old one. The
   old file keeps its text, and its Status names the new number. A correction
   of fact or wording edits the record in place.
