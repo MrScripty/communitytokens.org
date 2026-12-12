@@ -21,6 +21,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-keys on|off        pause or resume consumer key issuance
   key-rate N               allow N consumer keys an hour from one address (default 5)
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
+  donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
+  donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
   disable-key ID           disable a key, by id or by the label the ledger shows
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
@@ -112,6 +114,24 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			unit = "token"
 		}
 		return done("%d %s per answer\n", n, unit)
+	case "donate-url":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if a == "--clear" {
+			if err := st.SetSetting(ctx, settingDonateURL, ""); err != nil {
+				return err
+			}
+			return done("donate link setting cleared\n")
+		}
+		if err := checkDonateURL(a); err != nil {
+			return fmt.Errorf("%w\n%s", err, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingDonateURL, a); err != nil {
+			return err
+		}
+		return done("donate link set to %s\n", a)
 	case "disable-key":
 		a, err := arg()
 		if err != nil {

@@ -1,12 +1,14 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
-# against the live database. Changes apply at once, the answer cap within 2 seconds; the gateway
+# against the live database. Changes apply at once, the answer cap and the donate link within 2 seconds; the gateway
 # needs no restart. An invite prints here once: only its hash is stored.
 #
 # Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   deploy/admin.sh invite "Sev's laptop"
 #   deploy/admin.sh key-rate 40
 #   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 32768; 4096 until set)
+#   deploy/admin.sh donate-url https://buy.stripe.com/...   (the Stripe Donate button; https://donate.stripe.com/... also)
+#   deploy/admin.sh donate-url --clear                       (the --donate-url flag applies again)
 #   deploy/admin.sh title BOX "Infra Architect"   (the leaderboard's player class, at most 24 characters)
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #

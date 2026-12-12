@@ -9,12 +9,14 @@ package browser
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/past5/communitytokens.org/internal/gateway"
 )
 
 func TestDonate(t *testing.T) {
@@ -135,8 +137,9 @@ func donateWalk(t *testing.T, vp viewport) {
 	p.finish(s)
 
 	// ---- /donate with a payment link: the Stripe button, no email line ----
+	// The link is the admin donate-url setting here, not the flag: the page shows it with no restart.
 	s2 := startSite(t)
-	if err := s2.gw.SetDonateURL(donateURL); err != nil {
+	if err := gateway.Admin(t.Context(), s2.st, []string{"donate-url", donateURL}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	q := newTab(t, viewport{name: vp.name + "-link", width: vp.width, height: vp.height, scale: vp.scale, mobile: vp.mobile})
