@@ -9,6 +9,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@[24]x)?\.png$/;
   const ICON_IMG = /^\/img\/icons\/[a-z0-9-]+-24\.png$/;
+  const SOURCE_IMG = /^\/img\/icons\/[a-z0-9-]+\.png$/;
   const KINDS = { rule: "Rule badge", admin: "Foundation badge" };
   // The badges are listed in two groups, rule badges then the Foundation's. The emblem heads the
   // Foundation's: its own picture, 120 by 130 pixels, and the words it shows.
@@ -172,12 +173,27 @@ document.addEventListener("DOMContentLoaded", () => {
       const ul = el("ul", "icon-list");
       for (const ic of list) {
         const img = el("img");
-        img.src = ic.master;
-        img.width = 24;
-        img.height = 24;
         img.alt = "";
+        let pic = img;
+        if (group === "marks" && SOURCE_IMG.test(ic.source)) {
+          // A mark shows its full logo at 96 pixels, the 192-pixel source serving dense screens.
+          const small = ic.source.replace(/\.png$/, "-96");
+          img.src = small + ".png";
+          img.srcset = small + ".png 1x, " + ic.source + " 2x";
+          img.width = 96;
+          img.height = 96;
+          const webp = document.createElement("source");
+          webp.type = "image/webp";
+          webp.srcset = small + ".webp 1x, " + ic.source.replace(/\.png$/, ".webp") + " 2x";
+          pic = document.createElement("picture");
+          pic.append(webp, img);
+        } else {
+          img.src = ic.master;
+          img.width = 24;
+          img.height = 24;
+        }
         const li = el("li");
-        li.append(img, el("p", "icon-alt", ic.alt), el("p", "icon-id", ic.id));
+        li.append(pic, el("p", "icon-alt", ic.alt), el("p", "icon-id", ic.id));
         ul.append(li);
       }
       section.append(h, ul);
