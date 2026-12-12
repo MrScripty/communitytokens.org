@@ -880,8 +880,8 @@ func (g *Gateway) SetDonateURL(link string) error {
 }
 
 // donateLinkNow is the donate link the pages get: admin donate-url's setting, or the --donate-url
-// flag's value while the setting is unset or holds a link the checks refuse. It reads the database
-// at most once in capTTL, so a change applies within capTTL.
+// flag's value while the setting is unset, unreadable or holds a link the checks refuse. It reads
+// the database at most once in capTTL, so a change applies within capTTL.
 func (g *Gateway) donateLinkNow(ctx context.Context) (string, error) {
 	g.donateMu.Lock()
 	defer g.donateMu.Unlock()
@@ -889,7 +889,10 @@ func (g *Gateway) donateLinkNow(ctx context.Context) (string, error) {
 	if age := now.Sub(g.donateAt); g.donateAt.IsZero() || age < 0 || age >= capTTL {
 		v, err := g.st.Setting(ctx, settingDonateURL)
 		if err != nil {
-			return "", err
+			// The flag's link answers, and the next read waits a full capTTL so an outage does
+			// not make every request retry under donateMu.
+			log.Printf("donate_url setting: %v", err)
+			v = ""
 		}
 		g.donateSet, g.donateAt = v, now
 	}

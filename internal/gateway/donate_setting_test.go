@@ -25,7 +25,9 @@ func TestAdminDonateURL(t *testing.T) {
 	const kept = "https://buy.stripe.com/kept"
 	e.mustAdmin("donate-url", kept)
 	for _, bad := range [][]string{{"http://buy.stripe.com/abc"}, {"https://evil.example/abc"}, {"https://buy.stripe.com/abc?x=1"},
-		{"https://buy.stripe.com/"}, {"lots"}, {""}, {}, {"https://buy.stripe.com/a", "https://buy.stripe.com/b"}} {
+		{"https://buy.stripe.com/"}, {"lots"}, {""}, {}, {"https://buy.stripe.com/a", "https://buy.stripe.com/b"},
+		{"javascript:alert(1)"}, {"HTTPS://BUY.STRIPE.COM/x"}, {"https://buy.stripe.com@evil.example/x"},
+		{"https://buy.stripe.com.evil.example/x"}, {"/a/../b"}} {
 		out, err := e.admin(append([]string{"donate-url"}, bad...)...)
 		if err == nil || out != "" || !strings.Contains(err.Error(), "https://buy.stripe.com/...") ||
 			!strings.Contains(err.Error(), "https://donate.stripe.com/...") {
@@ -85,5 +87,35 @@ func TestDonateURLSetting(t *testing.T) {
 	fc.Advance(2 * time.Second)
 	if got := site(); got != flagLink {
 		t.Errorf("bad stored value: %q", got)
+	}
+}
+
+// TestDonateURLHostileForms: the checks refuse each of these, so a later loosening of the pattern
+// (case folding, a URL parser) fails here.
+func TestDonateURLHostileForms(t *testing.T) {
+	for _, bad := range []string{"javascript:alert(1)", "HTTPS://BUY.STRIPE.COM/x", "https://buy.stripe.com@evil.example/x",
+		"https://buy.stripe.com.evil.example/x", "https://buy.stripe.com/x\n", "/a/../b", "https://buy.stripe.com/a/../b"} {
+		if err := checkDonateURL(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// TestDonateLinkSettingReadFails: when the settings read fails the flag's link answers, and the
+// failure is not retried until the cache interval has passed.
+func TestDonateLinkSettingReadFails(t *testing.T) {
+	const flagLink = "https://buy.stripe.com/fromflag"
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, func(g *Gateway) {
+		if err := g.SetDonateURL(flagLink); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := e.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.gw.donateLinkNow(t.Context())
+	if err != nil || got != flagLink {
+		t.Errorf("donateLinkNow with the store closed: %q, %v; want the flag's %q", got, err, flagLink)
 	}
 }

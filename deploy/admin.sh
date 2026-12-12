@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
-# against the live database. Changes apply at once, the answer cap and the donate link within 2 seconds; the gateway
-# needs no restart. An invite prints here once: only its hash is stored.
+# against the live database. Changes apply at once, the answer cap and the donate link within 2
+# seconds; the gateway needs no restart. An invite prints here once: only its hash is stored.
 #
 # Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   deploy/admin.sh invite "Sev's laptop"

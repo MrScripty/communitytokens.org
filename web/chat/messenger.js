@@ -1187,23 +1187,26 @@
       let link = "";
       try {
         const r = await getJSON(ON_SITE ? "/api/site" : "/_/site");
-        if (r.ok && r.data) {
-          link = typeof r.data.donate_url === "string" ? r.data.donate_url : "";
-          if (ON_SITE && capOf(r.data.max_tokens)) {
-            state.maxTokens = r.data.max_tokens;
-          }
+        if (!r.ok || !r.data) {
+          return; // a failed read leaves the line as it was
+        }
+        link = typeof r.data.donate_url === "string" ? r.data.donate_url : "";
+        if (ON_SITE && capOf(r.data.max_tokens)) {
+          state.maxTokens = r.data.max_tokens;
         }
       } catch (e) {
         return;
       }
-      if (!DONATE_RE.test(link)) {
-        return;
-      }
+      const show = DONATE_RE.test(link);
       for (const a of document.querySelectorAll("a[data-donate]")) {
-        a.href = link;
+        if (show) {
+          a.href = link;
+        } else {
+          a.removeAttribute("href");
+        }
       }
       for (const row of document.querySelectorAll("[data-donate-line]")) {
-        row.hidden = false;
+        row.hidden = !show;
       }
     }
 
