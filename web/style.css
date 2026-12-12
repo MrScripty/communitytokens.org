@@ -2452,7 +2452,7 @@ td.none {
 .lb-cols,
 .lb-row {
   display: grid;
-  grid-template-columns: 2.4rem minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  grid-template-columns: 2.4rem minmax(min-content, 1.4fr) minmax(min-content, 1fr) auto;
   gap: 0.2rem 0.9rem;
   align-items: center;
   min-width: 0;
@@ -2531,6 +2531,7 @@ td.none {
 .lb-name,
 .lb-class {
   overflow-wrap: break-word;
+  min-width: min-content;
 }
 
 .lb-badges img {
