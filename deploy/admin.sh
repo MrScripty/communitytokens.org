@@ -6,7 +6,7 @@
 # Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   deploy/admin.sh invite "Sev's laptop"
 #   deploy/admin.sh key-rate 40
-#   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 8192; 1024 until set)
+#   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 32768; 4096 until set)
 #   deploy/admin.sh title BOX "Infra Architect"   (the leaderboard's player class, at most 24 characters)
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #

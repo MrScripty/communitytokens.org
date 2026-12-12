@@ -20,7 +20,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   invite NOTE              make a producer invite and print it; NOTE says who it is for
   pause-keys on|off        pause or resume consumer key issuance
   key-rate N               allow N consumer keys an hour from one address (default 5)
-  max-tokens N             cap each answer at N tokens, 1 to 8192 (default 1024)
+  max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
   disable-key ID           disable a key, by id or by the label the ledger shows
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay

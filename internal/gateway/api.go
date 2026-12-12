@@ -907,7 +907,7 @@ func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
 // siteView is /api/site, and /_/site on a box host.
 type siteView struct {
 	DonateURL string `json:"donate_url"`
-	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 1024 until it is set
+	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 4096 until it is set
 }
 
 // vancouverTZif is America/Vancouver from IANA tzdata 2026f (copied from a system zoneinfo

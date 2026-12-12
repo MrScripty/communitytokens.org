@@ -59,7 +59,7 @@ func fakeSite(t *testing.T) string {
 	})
 	mux.HandleFunc("/api/site", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"donate_url":"","max_tokens":1024}`)
+		_, _ = fmt.Fprint(w, `{"donate_url":"","max_tokens":4096}`)
 	})
 	mux.Handle("/", files)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

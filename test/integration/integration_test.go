@@ -132,7 +132,7 @@ func TestEndToEndStub(t *testing.T) {
 	_ = json.Unmarshal(reqs[0].Body, &native)
 	if want := map[string]any{"model": model, "stream": true, "think": false, "keep_alive": "30m0s",
 		"messages": []any{map[string]any{"role": "user", "content": prompt}},
-		"options":  map[string]any{"num_predict": 1024.0}}; !reflect.DeepEqual(native, want) {
+		"options":  map[string]any{"num_predict": 4096.0}}; !reflect.DeepEqual(native, want) {
 		t.Errorf("engine got %s", reqs[0].Body)
 	}
 	if a := reqs[0].Header.Get("Authorization"); a != "" || strings.Contains(string(reqs[0].Body), key) {
