@@ -636,10 +636,31 @@ func walk(t *testing.T, vp viewport) {
 	})()`); got != "Request an invite code" {
 		t.Errorf("invite request button at %s: %s", vp.name, got)
 	}
+	// The two journey windows: provider on the left, AI user on the right on a wide screen, stacked
+	// on a phone; each carries its steps and a button that goes to its own form.
+	if got := eval[string](p, "journeys", `(() => {
+		const a = document.querySelector("#provider-journey"), b = document.querySelector("#user-journey");
+		if (!a || !b) return "missing";
+		const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+		const side = Math.abs(ra.top - rb.top) < 4 && rb.left > ra.right - 1;
+		const stacked = rb.top >= ra.bottom - 1;
+		const link = (w) => { const l = w.querySelector("a.button.go"); return l ? l.getAttribute("href") : "none"; };
+		const steps = (w) => w.querySelectorAll("ol > li").length;
+		const wide = window.innerWidth >= 1000;
+		return [wide ? side : stacked, steps(a), steps(b), link(a), link(b), document.querySelector("#how-it-works") ? "anchor" : "no anchor"].join("|");
+	})()`); got != "true|5|4|#share-your-computer|#get-an-api-key|anchor" {
+		t.Errorf("journeys at %s: %s", vp.name, got)
+	}
+	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Compute provider: share your computer|AI user: get an API key" {
+		t.Errorf("form window titles %q", got)
+	}
+	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 2).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "Compute provider=#share-your-computer|AI user=#get-an-api-key" {
+		t.Errorf("nav %q", got)
+	}
 	p.snap("page-top", "")
 	p.snap("header", "header.site-head")
 	p.snap("hero", "section.hero")
-	p.snap("how-it-works", "#how-it-works")
+	p.snap("journeys", "#how-it-works")
 	p.snap("share-form", "#share-your-computer")
 	p.snap("get-an-api-key", "#get-an-api-key")
 	p.snap("centre", "#compute-community-centre")

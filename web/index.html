@@ -49,9 +49,8 @@
     </a>
     <nav class="menubar-wrap" aria-label="Sections">
       <ul class="menubar">
-        <li><a href="#how-it-works">How it works</a></li>
-        <li><a href="#share-your-computer">Share your computer</a></li>
-        <li><a href="#get-an-api-key">Get an API key</a></li>
+        <li><a href="#share-your-computer">Compute provider</a></li>
+        <li><a href="#get-an-api-key">AI user</a></li>
         <li><a href="/dashboard">Dashboard</a></li>
         <li><a href="/messenger">Messenger</a></li>
         <li><a href="/badges">Badges</a></li>
@@ -65,6 +64,53 @@
 
 <section class="hero" aria-labelledby="hero-title">
   <h1 id="hero-title" class="ticker" tabindex="0"><span class="ticker-track"><span class="ticker-run"><span class="line"><span class="year">1999:</span> The People Shared Music.</span> <span class="line"><span class="year">2026:</span> The People Share Compute.</span> <span class="line">The Next Frontier: Community-Powered Intelligence.</span></span> <span class="ticker-run" aria-hidden="true"><span class="tick"><span class="year">1999:</span> The People Shared Music.</span> <span class="tick"><span class="year">2026:</span> The People Share Compute.</span> <span class="tick">The Next Frontier: Community-Powered Intelligence.</span></span></span></h1>
+<div id="how-it-works" class="journeys">
+  <section id="provider-journey" class="window" aria-labelledby="provider-title">
+    <div class="titlebar">
+      <h2 id="provider-title">Compute provider</h2>
+      <span class="title-buttons">
+        <button type="button" class="tb-min" aria-label="Minimize Compute provider"><span></span></button>
+        <button type="button" class="tb-max" aria-label="Maximize Compute provider"><span></span></button>
+        <button type="button" class="tb-close" aria-label="Close Compute provider"><span></span></button>
+      </span>
+    </div>
+    <div class="window-body">
+      <picture><source type="image/webp" srcset="/img/step-share.webp"><img src="/img/step-share.png" width="256" height="256" alt="Pixel computer with a heart above it, holding its power plug"></picture>
+      <p class="lede">Share your computer's AI model with the community.</p>
+      <ol class="journey-steps">
+        <li>Get an invite code with the Request an invite code button.</li>
+        <li>Run a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on your computer.</li>
+        <li>Fill in the form and press Get the command, then paste the command into Terminal.</li>
+        <li>Choose your model's number, type the confirmation code on the page and press Confirm.</li>
+        <li>Your card goes online, the ledger counts the tokens your computer serves, and badges and the leaderboard follow.</li>
+      </ol>
+      <p><a class="button go" href="#share-your-computer">Go to the compute provider form</a></p>
+    </div>
+  </section>
+
+  <section id="user-journey" class="window" aria-labelledby="user-title">
+    <div class="titlebar">
+      <h2 id="user-title">AI user</h2>
+      <span class="title-buttons">
+        <button type="button" class="tb-min" aria-label="Minimize AI user"><span></span></button>
+        <button type="button" class="tb-max" aria-label="Maximize AI user"><span></span></button>
+        <button type="button" class="tb-close" aria-label="Close AI user"><span></span></button>
+      </span>
+    </div>
+    <div class="window-body">
+      <picture><source type="image/webp" srcset="/img/step-key.webp"><img src="/img/step-key.png" width="256" height="256" alt="Pixel key beside a flip phone"></picture>
+      <p class="lede">Chat with the community's models or call them from your code.</p>
+      <ol class="journey-steps">
+        <li>Tick the notice and get a key.</li>
+        <li>Chat in the messenger.</li>
+        <li>Or call the API from any OpenAI-compatible client with the base URL <code>https://&lt;box&gt;.communitytokens.org/v1</code> and your key.</li>
+        <li>The ledger counts tokens, never your words.</li>
+      </ol>
+      <p><a class="button go" href="#get-an-api-key">Go to the AI user form</a></p>
+    </div>
+  </section>
+</div>
+
   <div class="hero-side">
     <div class="buttons">
       <a class="button go" href="#share-your-computer">Join the Community</a>
@@ -96,48 +142,13 @@
   </div>
 </section>
 
-<section id="how-it-works" class="window" aria-labelledby="how-title">
-  <div class="titlebar">
-    <h2 id="how-title">How it works</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize How it works"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize How it works"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close How it works"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <ol class="steps">
-      <li>
-        <picture><source type="image/webp" srcset="/img/step-share.webp"><img src="/img/step-share.png" width="256" height="256" alt="Pixel computer with a heart above it, holding its power plug"></picture>
-        <h3>Producers share a computer</h3>
-        <p>A producer runs one command on a computer that serves a local model. The computer connects out to the network and opens no port.</p>
-      </li>
-      <li>
-        <picture><source type="image/webp" srcset="/img/step-key.webp"><img src="/img/step-key.png" width="256" height="256" alt="Pixel key beside a flip phone"></picture>
-        <h3>Consumers get a key and call it</h3>
-        <p>Anyone can get a key on this page and call a box from code, from Try it on the dashboard, or from the messenger.</p>
-      </li>
-      <li>
-        <picture><source type="image/webp" srcset="/img/step-relay.webp"><img src="/img/step-relay.png" width="256" height="256" alt="Pixel computer, relay and phone joined by a green line"></picture>
-        <h3>The network relays each call to the producer's computer</h3>
-        <p>The gateway checks the key and its limits, then passes the call down the connection the producer's computer opened.</p>
-      </li>
-      <li>
-        <picture><source type="image/webp" srcset="/img/step-ledger.webp"><img src="/img/step-ledger.png" width="256" height="256" alt="Pixel ledger scroll with a tick on every line"></picture>
-        <h3>The ledger counts the calls a box answered</h3>
-        <p>A row holds the box, the model, tokens in and out, time to first token and duration, and no prompt or answer text.</p>
-      </li>
-    </ol>
-  </div>
-</section>
-
 <section id="share-your-computer" class="window" aria-labelledby="share-title">
   <div class="titlebar">
-    <h2 id="share-title">Share your computer</h2>
+    <h2 id="share-title">Compute provider: share your computer</h2>
     <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Share your computer"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Share your computer"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Share your computer"><span></span></button>
+      <button type="button" class="tb-min" aria-label="Minimize Compute provider: share your computer"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Compute provider: share your computer"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Compute provider: share your computer"><span></span></button>
     </span>
   </div>
   <div class="window-body">
@@ -250,11 +261,11 @@
 
 <section id="get-an-api-key" class="window" aria-labelledby="key-title">
   <div class="titlebar">
-    <h2 id="key-title">Get an API key</h2>
+    <h2 id="key-title">AI user: get an API key</h2>
     <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Get an API key"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Get an API key"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Get an API key"><span></span></button>
+      <button type="button" class="tb-min" aria-label="Minimize AI user: get an API key"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize AI user: get an API key"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close AI user: get an API key"><span></span></button>
     </span>
   </div>
   <div class="window-body">

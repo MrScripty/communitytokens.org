@@ -575,7 +575,11 @@ html.has-taskbar .window.is-max {
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
     grid-template-areas:
       "head head"
+      "journeys journeys"
       "art side";
+  }
+  .hero .journeys {
+    grid-area: journeys;
   }
   .hero h1 {
     grid-area: head;
@@ -1074,41 +1078,6 @@ pre.code code {
   padding: 0;
   display: grid;
   gap: 0.2rem;
-}
-
-/* How it works */
-
-.steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--gap);
-}
-
-@media (min-width: 620px) {
-  .steps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1100px) {
-  .steps {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.steps li {
-  display: grid;
-  gap: 0.6rem;
-  align-content: start;
-  border: 2px solid;
-  border-color: var(--shade) var(--white) var(--white) var(--shade);
-  padding: 0.9rem;
-}
-
-.steps img {
-  width: 6.25rem;
 }
 
 /* The Compute Community Centre for the People */
@@ -2698,4 +2667,39 @@ td.none {
     color: var(--dim);
     /* on: --night */
   }
+}
+
+/* The two journeys under the ticker */
+
+.journeys {
+  display: grid;
+  gap: var(--gap);
+  align-items: start;
+}
+
+@media (min-width: 1000px) {
+  .journeys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.journeys .window-body {
+  display: grid;
+  gap: 0.8rem;
+  align-content: start;
+}
+
+.journeys .window-body img {
+  width: 5rem;
+}
+
+.journey-steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.journey-steps code {
+  overflow-wrap: anywhere;
 }

@@ -107,6 +107,7 @@ var links = map[string]bool{
 	"https://economyofwisdom.org/compute-community-centre/": true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":    true,
 	"mailto:sev@economyofwisdom.com":                        true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.communitytokens.org/v1":            true, // the API address the AI user journey shows as text
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -728,7 +729,7 @@ func TestPageCopy(t *testing.T) {
 		"By the People. For the People.",
 		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
 		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
-		">How it works<", ">Share your computer<", ">Get an API key<", ">The Compute Community Centre for the People<",
+		">Compute provider: share your computer<", ">AI user: get an API key<", ">The Compute Community Centre for the People<",
 		"Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute " +
 			"Community Centre for the People: a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
@@ -742,8 +743,22 @@ func TestPageCopy(t *testing.T) {
 		`<label for="location">Location (optional)</label>`,
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
-		"Producers share a computer", "Consumers get a key and call it",
-		"The network relays each call to the producer's computer", ">The ledger counts the calls a box answered<",
+		`<li><a href="#share-your-computer">Compute provider</a></li>`, `<li><a href="#get-an-api-key">AI user</a></li>`,
+		`<div id="how-it-works" class="journeys">`,
+		`<section id="provider-journey" class="window" aria-labelledby="provider-title">`, `<h2 id="provider-title">Compute provider</h2>`,
+		"Share your computer's AI model with the community.",
+		"Get an invite code with the Request an invite code button.",
+		"Run a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on your computer.",
+		"Fill in the form and press Get the command, then paste the command into Terminal.",
+		"Choose your model's number, type the confirmation code on the page and press Confirm.",
+		"Your card goes online, the ledger counts the tokens your computer serves, and badges and the leaderboard follow.",
+		`<a class="button go" href="#share-your-computer">Go to the compute provider form</a>`,
+		`<section id="user-journey" class="window" aria-labelledby="user-title">`, `<h2 id="user-title">AI user</h2>`,
+		"Chat with the community's models or call them from your code.",
+		"Tick the notice and get a key.", "Chat in the messenger.",
+		"https://&lt;box&gt;.communitytokens.org/v1",
+		"The ledger counts tokens, never your words.",
+		`<a class="button go" href="#get-an-api-key">Go to the AI user form</a>`,
 		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
 			`A public ledger counts the calls a box answered.">`,
 		`<li><a href="/badges">Badges</a></li>`,
@@ -751,6 +766,13 @@ func TestPageCopy(t *testing.T) {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
 		}
+	}
+	// The journeys are the first thing under the ticker, ahead of the hero art and buttons.
+	if j, a, s := strings.Index(html, `<div id="how-it-works" class="journeys">`), strings.Index(html, `<div class="window hero-art">`), strings.Index(html, `<div class="hero-side">`); j < 0 || j > a || j > s {
+		t.Errorf("the journeys (at %d) must come before the hero side (%d) and art (%d)", j, s, a)
+	}
+	if h, j := strings.Index(html, "</h1>"), strings.Index(html, `<div id="how-it-works" class="journeys">`); j < h || strings.Contains(html[h:j], "<section") {
+		t.Errorf("the journeys must follow the ticker directly")
 	}
 	// The headline, verbatim (Sev's and Ryan's words), one line each, in the page's one h1.
 	h1 := regexp.MustCompile(`(?s)<h1\b[^>]*>(.*?)</h1>`).FindAllStringSubmatch(html, -1)
