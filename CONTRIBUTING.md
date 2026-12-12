@@ -26,7 +26,8 @@ cd ../ct-<topic>
   test, docs, build, ci, deploy, refactor or chore.
 - The git hooks check the subject format and scan for secrets. Keep them on:
   commit and push without `--no-verify`, and when a hook fails, its message
-  says what to fix.
+  says what to fix. The pre-push hook runs `./check.sh` on your working tree
+  as it stands, so commit or stash edits first.
 - Run `./check.sh` before you open a pull request, and `./check.sh browser`
   when you change anything under `web/`.
 
@@ -44,7 +45,8 @@ ideas are welcome.
 
 - `docs/architecture/` describes how the system fits together.
 - `docs/adr/` holds decision records. A decision goes in an ADR, in the pull
-  request that makes it.
+  request that makes it, and a decision that reverses an earlier one
+  supersedes its record.
 - `CLAUDE.md` holds the prose rules for docs, commit messages and site text.
 - `docs/operations.md` covers the release gate, the change freeze, flaky-test
   quarantine, gate files and what to do when CI cannot run.
