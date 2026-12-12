@@ -10,7 +10,7 @@ black outline (OUTLINE_LARGE px at the large size, one pixel on the master) so i
 grounds as well as dark ones. It writes:
 
 * web/img/icons/eow-logo.png and .webp: the large source, 256 x 256, soft edges.
-* web/img/icons/eow-logo-24.png: the 24 x 24 master, whose pixels are clear, white or black.
+* web/img/icons/eow-logo-24.png: the 24 x 24 master, drawn by hand (MASTER_ROWS): its pixels are clear, white or black.
 
 master.py lists the icon in icons.json as supplied art (prompts.json: "supplied").
 
@@ -37,7 +37,30 @@ SIZE = 256  # the large source's side
 MARGIN = 14  # clear space round the mark at the large size, room for its outline
 OUTLINE_LARGE = 5  # outline width at the large size
 N = 24  # the master's side
-THRESHOLD = 0.4  # share of a master cell that is white for the cell to be white
+MASTER_ROWS = [
+    "...............####...",
+    ".......#####..######..",
+    "....###......###.####.",
+    "...##........###.####.",
+    "..##.....###.#......#.",
+    ".##......###.###.####.",
+    "##.......###..##.###..",
+    "##........##.######...",
+    "##......#######.......",
+    "##......######......##",
+    "##.....######.......##",
+    "##....#######.......##",
+    "##...########.......##",
+    "##.....#######......##",
+    "##....#########....###",
+    ".##..###########...##.",
+    "..##..##########..##..",
+    "...##..########.###...",
+    "....###........###....",
+    ".....############.....",
+    "......##########......",
+    "........######........",
+]  # the master's white, drawn by hand on a 22 x 22 grid inside the outline's one-pixel border
 
 
 def logo_mask():
@@ -83,13 +106,16 @@ def large(mask):
     return Image.fromarray(np.rint(out).clip(0, 255).astype(np.uint8), "RGBA")
 
 
-def master(mask):
-    inner = N - 2  # one pixel each side for the outline
-    im = fit(mask, inner)
-    cells = np.zeros((N, N))
-    ox, oy = (N - im.width) // 2, (N - im.height) // 2
-    cells[oy:oy + im.height, ox:ox + im.width] = np.asarray(im) / 255.0
-    white = cells >= THRESHOLD
+def master():
+    """The 24 x 24 master: the hand-drawn white, a one-pixel black outline round it.
+
+    Downsampling the 256 px source leaves a noisy mass at this size, so the figure, the globe and
+    the ring are drawn on the pixel grid with strokes two or more pixels wide.
+    """
+    white = np.zeros((N, N), bool)
+    for y, row in enumerate(MASTER_ROWS):
+        for x, c in enumerate(row):
+            white[y + 1, x + 1] = c == "#"
     around = binary_dilation(white, structure=np.ones((3, 3), bool)) & ~white
     out = np.zeros((N, N, 4), dtype=np.uint8)
     out[white] = (255, 255, 255, 255)
@@ -109,7 +135,7 @@ def files():
     return {
         ICONS / "eow-logo.png": encode(big, format="PNG", optimize=True),
         ICONS / "eow-logo.webp": encode(big, format="WEBP", lossless=True, quality=100, method=6),
-        ICONS / "eow-logo-24.png": encode(master(mask), format="PNG", optimize=True),
+        ICONS / "eow-logo-24.png": encode(master(), format="PNG", optimize=True),
     }
 
 

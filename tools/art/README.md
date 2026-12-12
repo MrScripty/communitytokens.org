@@ -86,7 +86,7 @@ Every sampled master was looked at and all seven were redrawn:
 | server-stack | Reads; one unit of three keeps its green lights | Three matching units, each with three green lights and two navy vent lines |
 | globe | The white lines vanish and leave a plain blue ball | Cobalt disc, black outline, white equator, two parallels and three meridians, navy shade at the lower right |
 | tools | The wrench's jaw breaks apart and the cobalt handle has no outline | Grey wrench with an open jaw; screwdriver with a grey blade and a cobalt handle, both outlined in black |
-| eow-logo | The figure is unreadable at every ink threshold tried | Cut from the supplied Member banner by `eow_logo.py` (11 December 2026 revision): white on clear with a black outline, at 256 px and at 24 px |
+| eow-logo | The figure is unreadable at every ink threshold tried | Cut from the supplied Member banner by `eow_logo.py` (11 December 2026 revision): white on clear with a black outline: the 256 px source is cut from the banner, the 24 px master is drawn by hand (the downsample lost the figure) |
 
 The logo's first redraw was black alone: 2.35:1 on cobalt, 1.31:1 on navy and 1.02:1 on night
 (`#000020`), where it vanished. The white mark measures 8.95:1 on
@@ -109,6 +109,6 @@ shape, with the frame's light and blue rings recoloured to a gold ramp and the f
 "Member" replaced by "Founder" in Pixelify Sans Bold, set at the height of Member's capitals,
 drawn at 4x and scaled down. It writes `tools/art/src/eow-founder-banner.png`, which the composer
 scales to each size with the filter it uses for Member. `eow_logo.py` cuts the library's eow-logo
-from the same Member cut: white on clear with a black outline, 256 px for the source and 24 px
-for the master. Each takes `--check`, which compares the file on disk with what the script would
+from the same Member cut: white on clear with a black outline, 256 px for the source, and a 24 px
+master drawn by hand on the pixel grid, since the downsample of the source loses the figure. Each takes `--check`, which compares the file on disk with what the script would
 write, byte for byte.
