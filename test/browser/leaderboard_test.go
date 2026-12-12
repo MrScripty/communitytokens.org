@@ -157,6 +157,29 @@ func TestLeaderboardPage(t *testing.T) {
 			if len(split) != 0 {
 				t.Errorf("words broken across lines: %q", split)
 			}
+			// The shield overlaps neither the name nor the class, and both stay inside their row.
+			overlaps := eval[[]string](p, "the overlaps", `[...document.querySelectorAll("#hall-rows li")].flatMap((li) => {
+				const row = li.getBoundingClientRect(), out = [];
+				const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+				for (const s of li.querySelectorAll("img.lb-shield")) {
+					const r = s.getBoundingClientRect();
+					for (const c of li.querySelectorAll(".lb-name, .lb-class")) {
+						const t = c.firstChild;
+						if (!t || t.nodeType !== 3) continue;
+						const g = document.createRange();
+						g.selectNodeContents(t);
+						for (const q of g.getClientRects()) if (hit(r, q)) out.push("shield over " + c.textContent);
+					}
+				}
+				for (const c of li.querySelectorAll(".lb-name, .lb-class")) {
+					const r = c.getBoundingClientRect();
+					if (r.left < row.left - 0.5 || r.right > row.right + 0.5) out.push(c.textContent + " leaves its row");
+				}
+				return out;
+			})`)
+			if len(overlaps) != 0 {
+				t.Errorf("hall row overlaps: %q", overlaps)
+			}
 			file := "eow-founder-40.webp"
 			if vp.scale == 2 {
 				file = "eow-founder-40@2x.webp"
