@@ -725,7 +725,7 @@ func TestPageCopy(t *testing.T) {
 	}
 	for _, want := range append([]string{
 		"<title>Community Tokens</title>",
-		"Community Compute. Community Access. Community Empowerment.",
+		"<span>Community Compute.</span> <span>Community Access.</span> <span>Community Empowerment.</span>",
 		"By the People. For the People.",
 		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
 		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
@@ -747,18 +747,19 @@ func TestPageCopy(t *testing.T) {
 		`<div id="how-it-works" class="journeys">`,
 		`<section id="provider-journey" class="window" aria-labelledby="provider-title">`, `<h2 id="provider-title">Compute provider</h2>`,
 		"Share your computer's AI model with the community.",
-		"Get an invite code with the Request an invite code button.",
+		"Get an invite code with the <a href=\"mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request&amp;",
+		">Request an invite code</a> button.",
 		"Run a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on your computer.",
 		"Fill in the form and press Get the command, then paste the command into Terminal.",
 		"Choose your model's number, type the confirmation code on the page and press Confirm.",
 		"Your card goes online, the ledger counts the tokens your computer serves, and badges and the leaderboard follow.",
-		`<a class="button go" href="#share-your-computer">Go to the compute provider form</a>`,
+		`<a class="button go" href="#share-your-computer">Share your computer</a>`,
 		`<section id="user-journey" class="window" aria-labelledby="user-title">`, `<h2 id="user-title">AI user</h2>`,
 		"Chat with the community's models or call them from your code.",
 		"Tick the notice and get a key.", "Chat in the messenger.",
 		"https://&lt;box&gt;.communitytokens.org/v1",
 		"The ledger counts tokens, never your words.",
-		`<a class="button go" href="#get-an-api-key">Go to the AI user form</a>`,
+		`<a class="button go" href="#get-an-api-key">Get an API key</a>`,
 		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
 			`A public ledger counts the calls a box answered.">`,
 		`<li><a href="/badges">Badges</a></li>`,
@@ -784,6 +785,9 @@ func TestPageCopy(t *testing.T) {
 	}
 	if want := []string{"1999: The People Shared Music.", "2026: The People Share Compute.", "The Next Frontier: Community-Powered Intelligence."}; strings.Join(lines, "|") != strings.Join(want, "|") {
 		t.Errorf("headline lines %q, want %q", lines, want)
+	}
+	if n := strings.Count(html, `<span class="year">The Next Frontier:</span> Community-Powered Intelligence.`); n != 2 {
+		t.Errorf("the Next Frontier label is green like the years in %d of the 2 headline copies", n)
 	}
 	for _, want := range append([]string{
 		"<title>Community Compute Dashboard</title>",
