@@ -35,6 +35,7 @@ function main(handed, takeKey) {
   const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, keyOnClick } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
+  const SITE_EVERY = 10000; // the gateway's name, which an admin can change while the page is open
   const CONSOLE_MAX = 200;
   const RECENT_MAX = 6;
   const NET_MAX = 16;
@@ -279,6 +280,50 @@ function main(handed, takeKey) {
   const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
 
   const net = { nodes: new Map(), key: "", links: null, boxes: null, gateway: null, more: null };
+  const GATEWAY_NAME = "Vancouver Community Gateway"; // the default, until /api/site gives the setting
+  const GATEWAY_LINE = 24; // characters a line of the gateway's label holds before it wraps at a space
+  let gatewayName = GATEWAY_NAME;
+
+  // gatewayLines breaks a name into lines of at most GATEWAY_LINE characters at spaces; a word
+  // longer than a line stays whole (layoutNetwork squeezes it to the drawing).
+  function gatewayLines(name) {
+    const lines = [];
+    for (const word of name.split(" ").filter((w) => w)) {
+      const last = lines.length - 1;
+      if (last >= 0 && lines[last].length + 1 + word.length <= GATEWAY_LINE) {
+        lines[last] += " " + word;
+      } else {
+        lines.push(word);
+      }
+    }
+    return lines;
+  }
+
+  // showGatewayName puts the name under the gateway's picture, one tspan to a line, through
+  // textContent. The lines are re-placed by the next layout.
+  function showGatewayName() {
+    const label = net.gateway.label;
+    const lines = gatewayLines(gatewayName);
+    label.replaceChildren(...lines.map((line, i) => {
+      const t = svgEl("tspan", { dy: i ? "1.2em" : "0" }, "");
+      t.textContent = line;
+      return t;
+    }));
+  }
+
+  // pollGatewayName reads the gateway's name from /api/site. A failed read leaves the name as it was.
+  async function pollGatewayName() {
+    const r = await call("GET", "/api/site");
+    const n = r.ok && r.data && typeof r.data.gateway_name === "string" ? r.data.gateway_name : "";
+    const name = n !== "" && n.length <= 40 ? n : GATEWAY_NAME;
+    if (r.ok && name !== gatewayName) {
+      gatewayName = name;
+      if (net.gateway) {
+        showGatewayName();
+        renderNetwork();
+      }
+    }
+  }
 
   function pixelComputer() {
     const g = svgEl("g", {}, "pc");
@@ -310,9 +355,9 @@ function main(handed, takeKey) {
     const gw = svgEl("g", {}, "gateway");
     const img = svgEl("image", { href: "/img/logo.png", width: 88, height: 88, x: 0, y: 0 });
     const label = svgEl("text", { "text-anchor": "middle" }, "net-label");
-    label.textContent = "Gateway";
     gw.append(img, label);
     net.gateway = { g: gw, img: img, label: label };
+    showGatewayName();
     net.more = svgEl("text", { x: 12, y: 0 }, "net-label place");
     svg.replaceChildren(net.links, gw, net.boxes, net.more);
   }
@@ -341,7 +386,7 @@ function main(handed, takeKey) {
     // Online boxes first when there are more than the drawing holds; each keeps its place by name,
     // so a box going offline does not move.
     const shown = cards.slice(0, NET_MAX).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const key = [W, H].concat(shown.map((c) => c.name + "\u0000" + (c.location || ""))).join("\u0001"); // bidi: a layout key, never shown
+    const key = [W, H, gatewayName].concat(shown.map((c) => c.name + "\u0000" + (c.location || ""))).join("\u0001"); // bidi: a layout key, never shown
     if (key !== net.key && W && H) {
       net.key = key;
       layoutNetwork(shown, W, H);
@@ -383,6 +428,17 @@ function main(handed, takeKey) {
     const cx = W / 2;
     const cy = H / 2 - (small ? 8 : 14);
     const gw = net.gateway;
+    // A line wider than the drawing is squeezed to fit it, as the longest name a setting takes can
+    // be (the page's CSP leaves no inline style, so the width goes in textLength).
+    for (const t of gw.label.children) {
+      t.removeAttribute("textLength");
+      t.removeAttribute("lengthAdjust");
+      const room = small ? W - 2 * NET_PAD : Math.floor(W * 0.4); // beside the label, the computers need room
+      if (t.getComputedTextLength() > room) {
+        t.setAttribute("textLength", String(room));
+        t.setAttribute("lengthAdjust", "spacingAndGlyphs");
+      }
+    }
     const gateway = (gs) => {
       gw.img.setAttribute("x", String(cx - gs / 2));
       gw.img.setAttribute("y", String(cy - gs / 2));
@@ -390,6 +446,9 @@ function main(handed, takeKey) {
       gw.img.setAttribute("height", String(gs));
       gw.label.setAttribute("x", String(cx));
       gw.label.setAttribute("y", String(cy + gs / 2 + 20));
+      for (const t of gw.label.children) {
+        t.setAttribute("x", String(cx));
+      }
     };
 
     const names = new Set(shown.map((c) => c.name));
@@ -1515,6 +1574,7 @@ function main(handed, takeKey) {
   const boxesPoller = poller(pollBoxes, EVERY);
   const activityPoller = poller(pollActivity, EVERY);
   const ledgerPoller = poller(pollLedger, LEDGER_EVERY);
+  const gatewayNamePoller = poller(pollGatewayName, SITE_EVERY);
 
   let resizing = 0;
   window.addEventListener("resize", () => {
@@ -1548,5 +1608,6 @@ function main(handed, takeKey) {
   boxesPoller.start();
   activityPoller.start();
   ledgerPoller.start();
+  gatewayNamePoller.start();
   CT.siteInfo();
 }

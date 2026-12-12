@@ -93,7 +93,7 @@ func TestChatStatusTimeout(t *testing.T) {
 		t.Errorf("8 s after a status poll stopped answering the status bar reads %q, %q", p.text("#status"), p.text("#load"))
 	}
 	h.open()
-	p.wait("connected again", status+`.textContent === "Connected to Community Compute"`, 10*time.Second)
+	p.wait("connected again", status+`.textContent === "Connected to the Vancouver Community Gateway"`, 10*time.Second)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, pr := range p.problems {

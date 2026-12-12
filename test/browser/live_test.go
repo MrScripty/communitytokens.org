@@ -201,7 +201,7 @@ func TestLiveWalk(t *testing.T) {
 
 	// The box's own messenger, as a card's Chat link opens it.
 	c.do("open the box's messenger", chromedp.Navigate("https://"+liveBox+"."+liveDomain+"/#k="+key))
-	w.wait(c, "connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to Community Compute"`, 30*time.Second)
+	w.wait(c, "connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway"`, 30*time.Second)
 	if got := eval[string](c, "address", `location.href`); strings.Contains(got, key) {
 		t.Errorf("the address still holds the key")
 	}
@@ -275,7 +275,7 @@ func TestLiveWalk(t *testing.T) {
 				t.Fatalf("%s not back online after the agent thawed:\n%s", liveBox, w.masked(agentOut.String()))
 			}
 		}
-		w.wait(c, "the messenger shows the box back", `document.querySelector("#status").textContent === "Connected to Community Compute"`, 30*time.Second)
+		w.wait(c, "the messenger shows the box back", `document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway"`, 30*time.Second)
 		w.shot(c, "phone-box-back", "", 2500, "The laptop wakes: the agent reconnects by itself")
 		t.Logf("heartbeat: agent frozen -> card offline after %s; thawed -> card online after %s", offlineAfter.Round(10*time.Millisecond),
 			backAfter.Round(10*time.Millisecond))

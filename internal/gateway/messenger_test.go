@@ -337,7 +337,7 @@ func TestBoxSite(t *testing.T) {
 		got := get("GET", "sevslaptop.communitytokens.org", "/_/site").want(t, 200)
 		var site map[string]any
 		got.decode(t, &site)
-		if len(site) != 2 || site["donate_url"] != donate || site["max_tokens"] != 4096.0 {
+		if len(site) != 3 || site["donate_url"] != donate || site["max_tokens"] != 4096.0 || site["gateway_name"] != "Vancouver Community Gateway" {
 			t.Errorf("donate %q: %s", donate, got.body)
 		}
 		if ct, cc := got.hdr.Get("Content-Type"), got.hdr.Get("Cache-Control"); ct != "application/json" || cc != "no-store" {

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,7 +32,13 @@ func TestChatBidi(t *testing.T) {
 		place   = "\u202eVancouver"
 		name    = "xyz"
 		model   = "m1"
+		// gatewayName is what the stand-in site first gives the messenger's status bar; the phone's
+		// run at the end takes the default.
+		gatewayName = "Fraser Valley Community Gateway"
+		defaultName = "Vancouver Community Gateway"
 	)
+	var served atomic.Value // the gateway_name the stand-in site gives now
+	served.Store(gatewayName)
 	card := map[string]any{"name": name, "display_name": display, "location": place, "status": "online", "slots": 2,
 		"in_flight": 0, "queue": 0, "models": []map[string]any{{"name": model}}}
 	chat := web.Chat()
@@ -43,7 +50,7 @@ func TestChatBidi(t *testing.T) {
 		case "/api/boxes":
 			body = []any{card}
 		case "/_/site", "/api/site":
-			body = map[string]any{"donate_url": ""}
+			body = map[string]any{"donate_url": "", "gateway_name": served.Load()}
 		default:
 			chat.ServeHTTP(w, r)
 			return
@@ -66,6 +73,7 @@ func TestChatBidi(t *testing.T) {
 	// The site: the box picker's option.
 	p.open(origin + "/messenger")
 	p.wait("the box listed", `document.querySelector("#box-pick option")?.value === "`+name+`"`, 10*time.Second)
+	p.wait("the site's status names the gateway", `document.querySelector("#status").textContent === "Connected to the `+gatewayName+`"`, 10*time.Second)
 	want := "\u2068" + display + "\u2069 (\u2068" + name + "\u2069) · \u2068" + place + "\u2069"
 	if got := p.eval("the option", `document.querySelector("#box-pick option").textContent`); got != want {
 		t.Errorf("box option %q, want %q", got, want)
@@ -77,6 +85,8 @@ func TestChatBidi(t *testing.T) {
 		mustJSON(t, []string{"BDI:" + display, "#text: (", "BDI:" + name, "#text:)"}) {
 		t.Errorf("box line %s", got)
 	}
+	// The status bar names the gateway as the site's setting gives it, on a box host and on the site.
+	p.wait("the status names the gateway", `document.querySelector("#status").textContent === "Connected to the `+gatewayName+`"`, 10*time.Second)
 	// The box name is drawn after the display name, left to right, whatever the override says.
 	if !p.check("the box name's place", `(() => { const b = document.querySelectorAll("#box-name bdi");
 		return b.length === 2 && b[1].getBoundingClientRect().left >= b[0].getBoundingClientRect().right - 1; })()`) {
@@ -89,10 +99,20 @@ func TestChatBidi(t *testing.T) {
 		}
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	for _, pr := range p.problems {
 		t.Error(pr)
 	}
+	p.mu.Unlock()
+
+	// A phone: the status bar holds the whole line, wrapped.
+	served.Store(defaultName)
+	m := newChatTab(t, chatViewport{name: "gateway-390x844", width: 390, height: 844, scale: 2, mobile: true})
+	m.open(origin + "/")
+	m.wait("the status names the gateway", `document.querySelector("#status").textContent === "Connected to the `+defaultName+`" && document.fonts.status === "loaded"`, 10*time.Second)
+	if !m.check("the status fits its pane", `(() => { const s = document.querySelector("#status"); return s.scrollWidth <= s.clientWidth + 1; })()`) {
+		t.Error("the status line runs past its pane on a phone")
+	}
+	m.snap("status", ".statusbar")
 }
 
 func mustJSON(t *testing.T, v any) string {

@@ -106,6 +106,7 @@
       boxSig: null,
       preset: PRESETS[0],
       busy: null, // {ctl, preset} while an answer streams
+      gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
     };
 
@@ -296,7 +297,7 @@
       } else if (!b) {
         parts = [ON_SITE ? (state.boxesLoaded ? "Waiting for a box to come online." : "Looking for boxes.") : "Checking the box."];
       } else if (b.status === "online") {
-        parts = ["Connected to Community Compute"];
+        parts = ["Connected to the " + state.gatewayName];
         st = "online";
       } else {
         parts = [{ iso: b.name }, " is offline"];
@@ -1191,6 +1192,11 @@
           return; // a failed read leaves the line as it was
         }
         link = typeof r.data.donate_url === "string" ? r.data.donate_url : "";
+        const name = r.data.gateway_name;
+        if (typeof name === "string" && name !== "" && name.length <= 40 && name !== state.gatewayName) {
+          state.gatewayName = name;
+          showStatus();
+        }
         if (ON_SITE && capOf(r.data.max_tokens)) {
           state.maxTokens = r.data.max_tokens;
         }

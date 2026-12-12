@@ -433,7 +433,9 @@ func (w *wbPage) maximizeWalk(name string, scrolls bool) {
 		.map((el) => el.outerHTML.slice(0, 60))`, "[]")
 	// The wheel scrolls the window's body; the page behind it stays where it was.
 	scrollable := w.get("body scrolls", `(() => { const b = WB.body(WB.win(`+n+`)); return String(b.scrollHeight > b.clientHeight + 1); })()`)
-	w.wheel("the wheel over "+name, `WB.body(WB.win(`+n+`))`, 1500)
+	// The wheel turns over the body's first part that scrolls nothing of its own: over a transcript
+	// it would scroll the transcript, and a status line that wraps moves where the body's middle is.
+	w.wheel("the wheel over "+name, `([...WB.body(WB.win(`+n+`)).children].find((e) => e.offsetHeight > 0 && e.scrollHeight <= e.clientHeight + 1) || WB.body(WB.win(`+n+`)))`, 1500)
 	pause(w.t.Context(), 400*time.Millisecond)
 	w.expect("the page's scroll under the wheel", `String(scrollY)`, sy)
 	if scrollable == "true" {
@@ -1166,7 +1168,7 @@ var lookPages = []lookPage{
 	{"dashboard", "/dashboard", `document.querySelector("#dash-status").textContent.startsWith("Live") &&
 		document.querySelectorAll('#net-svg .node[data-status="online"]').length === 5 && document.querySelectorAll("#cards .card").length === 5 &&
 		document.querySelectorAll("#thr-svg .bar").length === 60`},
-	{"messenger", "/messenger", `document.querySelector("#status").textContent === "Connected to Community Compute" &&
+	{"messenger", "/messenger", `document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway" &&
 		document.querySelector("#model-pick").options.length > 0`},
 }
 

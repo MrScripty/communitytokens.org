@@ -56,7 +56,7 @@ func (p *chatTab) reopen(u string) {
 	p.t.Helper()
 	p.open("about:blank")
 	p.open(u)
-	p.wait("connected after a reload", `document.querySelector("#status").textContent === "Connected to Community Compute"`, 10*time.Second)
+	p.wait("connected after a reload", `document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway"`, 10*time.Second)
 }
 
 // siteStrip takes max_tokens out of the site's /api/site while it is on, so the site's messenger
