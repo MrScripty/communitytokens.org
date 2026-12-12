@@ -104,7 +104,7 @@ func TestWindowButtons(t *testing.T) {
 		name, html, script string
 		windows            int
 	}{
-		{"index.html", read(t, "index.html"), "/window-buttons.js", 6},
+		{"index.html", read(t, "index.html"), "/window-buttons.js", 7},
 		{"dashboard.html", read(t, "dashboard.html"), "/window-buttons.js", 11},
 		{"donate.html", read(t, "donate.html"), "/window-buttons.js", 2},
 		{"leaderboard.html", read(t, "leaderboard.html"), "/window-buttons.js", 4},

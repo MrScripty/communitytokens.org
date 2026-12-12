@@ -677,16 +677,16 @@ func TestWindowButtons(t *testing.T) {
 
 func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.open(f.origin()+"/", "true")
-	w.checkChrome(6, siteFace)
+	w.checkChrome(7, siteFace)
 	w.checkMotion()
-	head, art, how, share, key := "CommunityTokens.org", "Community Compute", "How it works", "Share your computer", "Get an API key"
+	head, art, how, share, key := "CommunityTokens.org", "Community Compute", "Compute provider", "Compute provider: share your computer", "AI user: get an API key"
 	centre := "The Compute Community Centre for the People"
 	w.checkFocusRing(how)
 	w.minimizeWalk(head)
 	w.minimizeWalk(share)
 	w.closeWalk(how, key)
 	w.maximizeWalk(head, false)
-	w.maximizeWalk(how, w.mobile)
+	w.maximizeWalk(share, w.mobile)
 	w.maximizeAtEnd(centre)
 	w.doubleClickWalk(how, share, head)
 	w.click("maximize "+art, btn(art, "max"))
@@ -697,14 +697,14 @@ func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.keyboardWalk(share)
 	w.oneAtATime(head, key)
 	// A link to a closed window brings it back; a link out of a maximized window restores it.
-	w.click("close "+how, btn(how, "close"))
-	w.waitState(how, "closed")
-	w.click("the menu's How it works", `document.querySelector('.menubar a[href="#how-it-works"]')`)
-	w.waitState(how, "normal")
+	w.click("close "+share, btn(share, "close"))
+	w.waitState(share, "closed")
+	w.click("the menu's Compute provider", `document.querySelector('.menubar a[href="#share-your-computer"]')`)
+	w.waitState(share, "normal")
 	w.expectTasks()
 	w.click("maximize "+head, btn(head, "max"))
 	w.waitState(head, "max")
-	w.click("the menu's Get an API key", `document.querySelector('.menubar a[href="#get-an-api-key"]')`)
+	w.click("the menu's AI user", `document.querySelector('.menubar a[href="#get-an-api-key"]')`)
 	w.waitState(head, "normal")
 	w.click("minimize "+how, btn(how, "min"))
 	w.click("close "+key, btn(key, "close"))
