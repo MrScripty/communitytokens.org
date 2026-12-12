@@ -91,3 +91,14 @@ The logo's first redraw was black alone: 2.35:1 on cobalt, 1.31:1 on navy and 1.
 (`#000020`), where it vanished. The white mark measures 8.95:1 on
 cobalt and 20.57:1 on night, and its outline carries it on white (21:1) and grey (11.54:1). The
 ring meets the left, right and bottom edges of the 24-pixel square, so the outline stops there.
+
+## Economy of Wisdom badge art
+
+`eow_badges.py SOURCE.png` splits the supplied image of the EoW emblem, the EoW Member banner and
+the EoW Founder shield into three artworks, cutting the black around each with the border flood
+fill on near-black and keeping the black inside. It writes the full-size cuts and the Founder
+shield's logo-and-laurels mark to `tools/art/src/`, which `tools/cmd/badges` reads (a badge's
+`art` in `internal/badges/badges.json`), and the pictures the pages show to `web/img/badges/art/`
+as PNG and lossless WebP at 1x and 2x: the emblem 120 px wide, the Member banner 264 px wide, the
+Founder shield 180 px wide and 40 px tall (`eow-founder-40`). Run it with `python3 -I`; the
+output is the same bytes each time.

@@ -476,6 +476,34 @@ func TestRevokeSticks(t *testing.T) {
 	wantAt(t, e, "sevslaptop", "eow-founder", fc.Now())
 }
 
+// TestAdminEoWMember: the Foundation grants and revokes EoW Member over SSH like its other admin
+// badges; a revoke sticks against a restart's sweep and an award restores it. It is not a rule
+// badge, so no rule awards it, and the usage names it.
+func TestAdminEoWMember(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub)
+	e.enroll("sevslaptop", noGPU("sevs-mbp"), "")
+	if out := e.mustAdmin("award", "sevslaptop", "eow-member", "joined"); out != "box sevslaptop awarded EoW Member\n" {
+		t.Fatalf("award said %q", out)
+	}
+	wantHeld(t, e, "sevslaptop", "eow-member")
+	if out := e.mustAdmin("award", "sevslaptop", "eow-member"); out != "box sevslaptop already holds EoW Member\n" {
+		t.Fatalf("second award said %q", out)
+	}
+	e.mustAdmin("revoke", "sevslaptop", "eow-member")
+	e.hub.sweepBadges(t.Context())
+	wantHeld(t, e, "sevslaptop")
+	fc.Advance(time.Hour)
+	e.mustAdmin("award", "sevslaptop", "eow-member")
+	wantHeld(t, e, "sevslaptop", "eow-member")
+	if !strings.Contains(AdminUsage, "eow-member") {
+		t.Error("the usage does not name eow-member")
+	}
+	if b, ok := badges.Get("eow-member"); !ok || b.Kind != badges.KindAdmin || rules["eow-member"] != nil {
+		t.Errorf("eow-member is %v, %v", b, ok)
+	}
+}
+
 // TestReleaseDropsAwards: re-enrolling a box keeps its awards; release-name takes them and their
 // events with it. A new box under the name starts with none of them: the old box's ledger rows
 // count for nothing, and the new box's GPU card earns GPU Contributor dated from the new box's own

@@ -1871,6 +1871,50 @@ pre.code code {
   }
 }
 
+/* A badge with supplied art shows it large in a fourth column; the Foundation's group opens with
+   the EoW emblem */
+@media (min-width: 1000px) {
+  .badge-entry.has-art {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr) auto;
+  }
+}
+
+.badge-art-cell {
+  min-width: 0;
+}
+
+.badge-art {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: auto;
+}
+
+.badge-group {
+  display: grid;
+  gap: var(--gap);
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.group-head h3 {
+  margin: 0;
+}
+
+.group-emblem {
+  display: block;
+  max-width: none;
+}
+
+.group-entries {
+  display: grid;
+  gap: var(--gap);
+}
+
 /* The badge the address names, as a card's badge opens it */
 .badge-entry.chosen {
   border: 3px solid var(--navy);
@@ -2472,6 +2516,21 @@ td.none {
   flex-wrap: wrap;
   gap: 0.25rem;
   justify-content: flex-end;
+}
+
+/* EoW Founder's small gold shield beside the player's name */
+.lb-shield {
+  display: block;
+  flex: none;
+  width: 46px;
+  height: 40px;
+  max-width: none;
+}
+
+/* Names and classes break between words, so the shield never squeezes a word apart */
+.lb-name,
+.lb-class {
+  overflow-wrap: break-word;
 }
 
 .lb-badges img {

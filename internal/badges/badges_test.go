@@ -1,7 +1,11 @@
 package badges
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	_ "image/png"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -21,6 +25,7 @@ var design = []struct {
 	{"network-node", "Network Node", KindRule, "The box has been online for 24 hours in total.", map[string]int{"hours": 24}},
 	{"public-ai-supporter", "Public AI Supporter", KindRule, "The box has answered 100 calls.", map[string]int{"calls": 100}},
 	{"eow-founder", "EoW Founder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
+	{"eow-member", "EoW Member", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"community-builder", "Community Builder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 }
 
@@ -28,7 +33,7 @@ var design = []struct {
 // web/style.css.
 var themes = []string{"cobalt", "purple", "teal", "gold", "black"}
 
-// TestManifest: the manifest holds the design's seven badges in its order, with their labels,
+// TestManifest: the manifest holds the design's eight badges in its order, with their labels,
 // kinds, how-earned sentences and rule parameters; each draws an icon from the icon library, takes
 // a theme from the mock-ups, and sets its label in one or two lines.
 func TestManifest(t *testing.T) {
@@ -110,6 +115,95 @@ func TestParseRejects(t *testing.T) {
 	} {
 		if _, err := parse([]byte(body)); err == nil {
 			t.Errorf("%s: parse accepted %s", name, body)
+		}
+	}
+}
+
+// TestSuppliedArt: the two Foundation badges that carry supplied art name it. EoW Member is the
+// Member banner scaled to 88×31; EoW Founder draws the shield's logo and laurels at the left of its
+// composed badge. Each badge's picture and EoW Founder's shield are files in web/img/badges/art at
+// the size the manifest gives, in PNG and WebP at 1x and 2x; the art sources exist.
+func TestSuppliedArt(t *testing.T) {
+	want := map[string]struct {
+		art     Art
+		picture Picture
+		shield  *Picture
+	}{
+		"eow-member":  {Art{"tools/art/src/eow-member.png", ArtBadge}, Picture{"eow-member", 264, 126}, nil},
+		"eow-founder": {Art{"tools/art/src/eow-founder-mark.png", ArtMark}, Picture{"eow-founder", 180, 157}, &Picture{"eow-founder-40", 46, 40}},
+	}
+	art := os.DirFS("../../web/img/badges/art")
+	for _, b := range All() {
+		w, ok := want[b.ID]
+		if !ok {
+			if b.Art != nil || b.Picture != nil || b.Shield != nil {
+				t.Errorf("%s carries supplied art", b.ID)
+			}
+			continue
+		}
+		if b.Art == nil || *b.Art != w.art {
+			t.Errorf("%s: art %v, want %v", b.ID, b.Art, w.art)
+		}
+		if b.Picture == nil || *b.Picture != w.picture {
+			t.Errorf("%s: picture %v, want %v", b.ID, b.Picture, w.picture)
+		}
+		if (b.Shield == nil) != (w.shield == nil) || (w.shield != nil && *b.Shield != *w.shield) {
+			t.Errorf("%s: shield %v, want %v", b.ID, b.Shield, w.shield)
+		}
+		if _, err := os.Stat("../../" + w.art.Src); err != nil {
+			t.Errorf("%s: %v", b.ID, err)
+		}
+		for _, p := range []*Picture{b.Picture, b.Shield} {
+			if p == nil {
+				continue
+			}
+			for _, f := range []struct {
+				suffix, ext string
+				k           int
+			}{{"", "png", 1}, {"@2x", "png", 2}, {"", "webp", 1}, {"@2x", "webp", 2}} {
+				name := p.Name + f.suffix + "." + f.ext
+				body, err := fs.ReadFile(art, name)
+				if err != nil {
+					t.Errorf("%s: %v", b.ID, err)
+					continue
+				}
+				cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
+				if f.ext == "png" && (err != nil || cfg.Width != f.k*p.Width || cfg.Height != f.k*p.Height) {
+					t.Errorf("%s is %dx%d (%v), want %dx%d", name, cfg.Width, cfg.Height, err, f.k*p.Width, f.k*p.Height)
+				}
+				if f.ext == "webp" {
+					if len(body) == 0 {
+						t.Errorf("%s is empty", name)
+					}
+				}
+				if len(body) > 300_000 {
+					t.Errorf("%s is %d bytes, over 300 KB", name, len(body))
+				}
+			}
+		}
+	}
+	if got := ArtAlt("eow-emblem"); got != "EoW" {
+		t.Errorf("ArtAlt(eow-emblem) = %q", got)
+	}
+}
+
+// TestParseArt: art takes a source under tools/art/src and a use of badge or mark; a picture or a
+// shield takes a name and a positive size.
+func TestParseArt(t *testing.T) {
+	base := `{"id":"a-b","label":"A B","lines":["A","B"],"icon":"globe","theme":"teal","kind":"admin","how_earned":"x.",%s}`
+	for body, ok := range map[string]bool{
+		`"art":{"src":"tools/art/src/a.png","use":"badge"}`:                                            true,
+		`"art":{"src":"tools/art/src/a.png","use":"mark"},"picture":{"name":"a","width":9,"height":9}`: true,
+		`"art":{"src":"tools/art/src/a.png","use":"frame"}`:                                            false,
+		`"art":{"src":"../a.png","use":"badge"}`:                                                       false,
+		`"art":{"src":"","use":"badge"}`:                                                               false,
+		`"picture":{"name":"a","width":0,"height":9}`:                                                  false,
+		`"picture":{"name":"A b","width":9,"height":9}`:                                                false,
+		`"shield":{"name":"a","width":9,"height":-1}`:                                                  false,
+	} {
+		_, err := parse([]byte("[" + strings.Replace(base, "%s", body, 1) + "]"))
+		if (err == nil) != ok {
+			t.Errorf("%s: parse error %v, want ok=%v", body, err, ok)
 		}
 	}
 }

@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html leaderboard.html common.js app.js dashboard.js badges.js donate.js leaderboard.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html common.js app.js dashboard.js badges.js donate.js leaderboard.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
 var files embed.FS
 
 // badgeCache lets a browser keep a badge image for a week. Producers embed the badges on their
@@ -68,7 +68,7 @@ func Handler() http.Handler {
 		switch {
 		case strings.HasPrefix(name, "fonts/"):
 			f.cache = "public, max-age=86400"
-		case strings.HasPrefix(name, "img/badges/"):
+		case strings.HasPrefix(name, "img/badges/") && !strings.HasPrefix(name, "img/badges/art/"):
 			f.cache = badgeCache
 		}
 		switch name {

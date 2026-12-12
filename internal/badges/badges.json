@@ -57,7 +57,22 @@
     "theme": "gold",
     "kind": "admin",
     "how_earned": "Granted by the Foundation.",
-    "params": {}
+    "params": {},
+    "art": {"src": "tools/art/src/eow-founder-mark.png", "use": "mark"},
+    "picture": {"name": "eow-founder", "width": 180, "height": 157},
+    "shield": {"name": "eow-founder-40", "width": 46, "height": 40}
+  },
+  {
+    "id": "eow-member",
+    "label": "EoW Member",
+    "lines": ["EoW", "Member"],
+    "icon": "eow-logo",
+    "theme": "cobalt",
+    "kind": "admin",
+    "how_earned": "Granted by the Foundation.",
+    "params": {},
+    "art": {"src": "tools/art/src/eow-member.png", "use": "badge"},
+    "picture": {"name": "eow-member", "width": 264, "height": 126}
   },
   {
     "id": "community-builder",

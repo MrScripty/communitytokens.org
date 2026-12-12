@@ -25,7 +25,45 @@ const (
 	KindAdmin = "admin"
 )
 
-// Badge is one entry of the manifest.
+// The uses of supplied art. A badge's art is its whole 88×31 image scaled from the source
+// (ArtBadge), or a mark the composer draws at the left of a composed badge in place of an icon
+// (ArtMark).
+const (
+	ArtBadge = "badge"
+	ArtMark  = "mark"
+)
+
+// Art names the supplied artwork a badge's image is made from: a file under tools/art/src, from the
+// repository root, and how the composer uses it.
+type Art struct {
+	Src string `json:"src"`
+	Use string `json:"use"`
+}
+
+// Picture is a large picture of a badge's artwork in web/img/badges/art, named without its scale
+// or extension: <name>.png and <name>.webp at the size here, and <name>@2x.png and <name>@2x.webp at
+// twice it.
+type Picture struct {
+	Name   string `json:"name"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// ArtAlt is the words a picture of the artwork called name shows, for its alt text: the emblem's
+// own words are "EoW".
+func ArtAlt(name string) string {
+	if name == "eow-emblem" {
+		return "EoW"
+	}
+	if b, ok := Get(name); ok {
+		return b.Label
+	}
+	return ""
+}
+
+// Badge is one entry of the manifest. Art, Picture and Shield are set only on a badge with supplied
+// artwork: Picture is the large picture the badges page shows beside it, and Shield the small one
+// the leaderboard shows beside a player who holds it.
 type Badge struct {
 	ID        string         `json:"id"`
 	Label     string         `json:"label"`
@@ -35,6 +73,9 @@ type Badge struct {
 	Kind      string         `json:"kind"`
 	HowEarned string         `json:"how_earned"`
 	Params    map[string]int `json:"params"`
+	Art       *Art           `json:"art,omitempty"`
+	Picture   *Picture       `json:"picture,omitempty"`
+	Shield    *Picture       `json:"shield,omitempty"`
 }
 
 //go:embed badges.json
@@ -67,6 +108,16 @@ func Get(id string) (Badge, bool) {
 func (b Badge) clone() Badge {
 	b.Lines = slices.Clone(b.Lines)
 	b.Params = maps.Clone(b.Params)
+	if b.Art != nil {
+		a := *b.Art
+		b.Art = &a
+	}
+	for _, p := range []**Picture{&b.Picture, &b.Shield} {
+		if *p != nil {
+			c := **p
+			*p = &c
+		}
+	}
 	return b
 }
 
@@ -108,7 +159,29 @@ func parse(data []byte) ([]Badge, error) {
 		case b.Kind == KindAdmin && len(b.Params) > 0:
 			return nil, fmt.Errorf("%s: an admin badge has no rule to take parameters", b.ID)
 		}
+		if err := b.checkArt(); err != nil {
+			return nil, fmt.Errorf("%s: %w", b.ID, err)
+		}
 		seen[b.ID] = true
 	}
 	return all, nil
+}
+
+var (
+	artPattern  = regexp.MustCompile(`^tools/art/src/[a-z0-9-]+\.png$`)
+	namePattern = idPattern
+)
+
+// checkArt refuses art that names a file outside tools/art/src or a use the composer lacks, and a
+// picture or shield without a name and a size.
+func (b Badge) checkArt() error {
+	if b.Art != nil && (!artPattern.MatchString(b.Art.Src) || (b.Art.Use != ArtBadge && b.Art.Use != ArtMark)) {
+		return fmt.Errorf("art %+v: want a source tools/art/src/<name>.png and a use of %q or %q", *b.Art, ArtBadge, ArtMark)
+	}
+	for _, p := range []*Picture{b.Picture, b.Shield} {
+		if p != nil && (!namePattern.MatchString(p.Name) || p.Width < 1 || p.Height < 1) {
+			return fmt.Errorf("picture %+v: want a name and a positive size", *p)
+		}
+	}
+	return nil
 }

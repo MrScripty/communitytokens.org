@@ -1122,8 +1122,12 @@ func TestBadgesAPI(t *testing.T) {
 	}
 	for i, b := range all {
 		g := got[i]
-		if f := fieldsOf(g); !slices.Equal(f, []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label"}) {
-			t.Errorf("badge %d fields %q", i, f)
+		wantFields := []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label"}
+		if b.Picture != nil {
+			wantFields = []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label", "picture"}
+		}
+		if f := fieldsOf(g); !slices.Equal(f, wantFields) {
+			t.Errorf("badge %d fields %q, want %q", i, f, wantFields)
 		}
 		images := map[string]string{"image": "/img/badges/" + b.ID + ".png", "image_2x": "/img/badges/" + b.ID + "@2x.png",
 			"image_4x": "/img/badges/" + b.ID + "@4x.png"}
@@ -1138,6 +1142,39 @@ func TestBadgesAPI(t *testing.T) {
 				t.Errorf("%s %s: %v", b.ID, k, err)
 			}
 		}
+	}
+	// A badge with supplied art carries its picture: PNG and WebP at 1x and 2x, the size, and the
+	// words the picture shows as its alt text.
+	pictures := map[string]map[string]any{
+		"eow-founder": {"png": "/img/badges/art/eow-founder.png", "png_2x": "/img/badges/art/eow-founder@2x.png",
+			"webp": "/img/badges/art/eow-founder.webp", "webp_2x": "/img/badges/art/eow-founder@2x.webp", "width": 180.0, "height": 157.0, "alt": "EoW Founder"},
+		"eow-member": {"png": "/img/badges/art/eow-member.png", "png_2x": "/img/badges/art/eow-member@2x.png",
+			"webp": "/img/badges/art/eow-member.webp", "webp_2x": "/img/badges/art/eow-member@2x.webp", "width": 264.0, "height": 126.0, "alt": "EoW Member"},
+	}
+	seen := 0
+	for _, g := range got {
+		id, _ := g["id"].(string)
+		want, ok := pictures[id]
+		if !ok {
+			if _, has := g["picture"]; has {
+				t.Errorf("%v carries a picture", g["id"])
+			}
+			continue
+		}
+		seen++
+		pic, _ := g["picture"].(map[string]any)
+		if fmt.Sprint(pic) != fmt.Sprint(want) {
+			t.Errorf("%v picture %v, want %v", g["id"], pic, want)
+		}
+		for _, k := range []string{"png", "png_2x", "webp", "webp_2x"} {
+			name, _ := want[k].(string)
+			if _, err := os.Stat(filepath.Join("..", "..", "web", filepath.FromSlash(name))); err != nil {
+				t.Errorf("%v %s: %v", g["id"], k, err)
+			}
+		}
+	}
+	if seen != len(pictures) {
+		t.Errorf("%d badges with pictures, want %d", seen, len(pictures))
 	}
 	for _, leak := range []string{"test-e2e", "sevslaptop", "first producer", "awarded", "params"} {
 		if bytes.Contains(r.body, []byte(leak)) {

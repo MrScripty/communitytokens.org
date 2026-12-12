@@ -38,7 +38,7 @@ func TestComposeDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(in.badges) != 7 || len(first) != 3*len(in.badges) {
+	if len(in.badges) != 8 || len(first) != 3*len(in.badges) {
 		t.Fatalf("composed %d files for %d badges", len(first), len(in.badges))
 	}
 	committed := map[string]bool{}
@@ -47,6 +47,9 @@ func TestComposeDeterministic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		if e.IsDir() {
+			continue // art/ holds the pictures the pages show, which the composer does not write
+		}
 		committed[path.Join(outDir, e.Name())] = true
 		if _, ok := first[path.Join(outDir, e.Name())]; !ok {
 			t.Errorf("%s/%s is not a badge the manifest lists", outDir, e.Name())
@@ -77,21 +80,37 @@ func TestComposeDeterministic(t *testing.T) {
 				t.Errorf("%s is %v, want %v", name, m.Rect.Size(), sizes[suffix])
 				continue
 			}
+			// Supplied art is drawn in its own colours: a whole-badge image anywhere, a mark inside
+			// the square the composer sets it in.
+			var art image.Rectangle
+			if b.Art != nil && b.Art.Use == artMark {
+				l, err := in.layout(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				art = scaleRect(l.icon, sizes[suffix].X/badgeW)
+			}
 			for y := range m.Rect.Dy() {
 				for x := range m.Rect.Dx() {
 					c := m.NRGBAAt(x, y)
+					if b.Art != nil && b.Art.Use == artBadge || image.Pt(x, y).In(art) {
+						continue
+					}
 					if c.A != 255 || !palette[c] {
 						t.Fatalf("%s: pixel (%d,%d) is %v, which is not opaque in a colour style.css names", name, x, y, c)
 					}
 				}
 			}
-			switch suffix {
-			case "":
+			switch {
+			case suffix == "":
 				one = m
-			default:
-				if one != nil && !nearest(one, m) {
-					t.Errorf("%s is not %s scaled by nearest neighbour", name, b.ID+".png")
+			case b.Art != nil && b.Art.Use == artBadge:
+				// Whole-badge art is scaled from its source at each size, not from the 1x.
+				if one != nil && nearest(one, m) {
+					t.Errorf("%s is the 1x scaled by nearest neighbour, not scaled from the source", name)
 				}
+			case one != nil && !nearest(one, m):
+				t.Errorf("%s is not %s scaled by nearest neighbour", name, b.ID+".png")
 			}
 		}
 	}
@@ -110,6 +129,9 @@ func TestLabelCrisp(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, b := range in.badges {
+		if b.wholeArt() {
+			continue
+		}
 		l, err := in.layout(b)
 		if err != nil {
 			t.Fatalf("%s: %v", b.ID, err)
@@ -142,7 +164,10 @@ func TestLabelCrisp(t *testing.T) {
 			if !mask.Rect.In(l.inner) {
 				t.Errorf("%s: line %q at %v leaves the face %v", b.ID, line.text, mask.Rect, l.inner)
 			}
-			if line.mask.Rect.Overlaps(l.icon) && !iconClear(in.masters[b.Icon], l.icon, line.mask.Rect) {
+			if b.Art != nil && line.mask.Rect.Overlaps(l.icon) {
+				t.Errorf("%s: line %q at %v runs into the mark at %v", b.ID, line.text, line.mask.Rect, l.icon)
+			}
+			if line.mask.Rect.Overlaps(l.icon) && b.Art == nil && !iconClear(in.masters[b.Icon], l.icon, line.mask.Rect) {
 				t.Errorf("%s: line %q at %v runs into the icon's pixels at %v", b.ID, line.text, line.mask.Rect, l.icon)
 			}
 		}
@@ -272,6 +297,9 @@ func TestThemes(t *testing.T) {
 		if r := contrast(text, fill); r < 4.5 {
 			t.Errorf("%s: the label on %s is %.2f:1", b.ID, b.Theme, r)
 		}
+		if b.wholeArt() {
+			continue
+		}
 		m := in.masters[b.Icon]
 		opaque, shows := 0, 0
 		for y := range m.Rect.Dy() {
@@ -300,6 +328,7 @@ var sheet = map[string]struct{ face, ring string }{
 	"network-node":        {face: "purple"},
 	"public-ai-supporter": {face: "cobalt"},
 	"eow-founder":         {face: "black", ring: "gold"},
+	"eow-member":          {face: "cobalt"},
 	"community-builder":   {face: "purple"},
 }
 
@@ -323,6 +352,9 @@ func TestSheet(t *testing.T) {
 		if !ok {
 			t.Errorf("%s is not on the sheet", b.ID)
 			continue
+		}
+		if b.wholeArt() {
+			continue // the supplied banner draws its own frame
 		}
 		m, err := in.draw(b)
 		if err != nil {
@@ -402,7 +434,7 @@ func hueLight(c color.NRGBA) (hue, light float64) {
 	return math.Mod(60*hue+360, 360), light
 }
 
-// TestRun: the command writes the 21 files under the root it is given, and fails with a message
+// TestRun: the command writes the 24 files under the root it is given, and fails with a message
 // when the root lacks the manifest.
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
@@ -415,6 +447,9 @@ func TestRun(t *testing.T) {
 	}
 	for _, b := range in.badges {
 		copyFile(t, in.masterPaths[b.Icon], dir)
+		if b.Art != nil {
+			copyFile(t, b.Art.Src, dir)
+		}
 	}
 	var out, errs bytes.Buffer
 	if code := run([]string{"-root", dir}, &out, &errs); code != 0 {
@@ -431,7 +466,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("%s: written %d bytes (%v), want the %d composed", name, len(got), err, len(body))
 		}
 	}
-	if !strings.Contains(out.String(), "21 files") {
+	if !strings.Contains(out.String(), "24 files") {
 		t.Errorf("run said %q", out.String())
 	}
 	errs.Reset()
@@ -523,5 +558,125 @@ func copyFile(t *testing.T, name, dir string) {
 	}
 	if err := os.WriteFile(dst, body, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// scaleRect is r at k times its size.
+func scaleRect(r image.Rectangle, k int) image.Rectangle {
+	return image.Rect(r.Min.X*k, r.Min.Y*k, r.Max.X*k, r.Max.Y*k)
+}
+
+// TestMemberBanner: EoW Member is the supplied banner scaled with a smoothing filter to each size,
+// so the words stay legible at 1x: the 1x holds the banner's white lettering and its blue face in
+// bulk, and its edges are smoothed, with more than the handful of colours a nearest-neighbour copy
+// of a 24-pixel master would hold.
+func TestMemberBanner(t *testing.T) {
+	files, err := compose(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for suffix, size := range sizes {
+		m := decode(t, "eow-member"+suffix, files[path.Join(outDir, "eow-member"+suffix+".png")])
+		if m.Rect.Size() != size {
+			t.Fatalf("eow-member%s is %v, want %v", suffix, m.Rect.Size(), size)
+		}
+		white, blue := 0, 0
+		colours := map[color.NRGBA]bool{}
+		for y := range m.Rect.Dy() {
+			for x := range m.Rect.Dx() {
+				c := m.NRGBAAt(x, y)
+				colours[c] = true
+				switch {
+				case c.A == 255 && c.R > 215 && c.G > 215 && c.B > 215:
+					white++
+				case c.A == 255 && c.B > c.R+40 && c.B > c.G+20:
+					blue++
+				}
+			}
+		}
+		area := size.X * size.Y
+		if white < area/25 || blue < area/5 || len(colours) < 100 {
+			t.Errorf("eow-member%s: %d white and %d blue pixels of %d and %d colours; the lettering or the face is missing", suffix, white, blue, area, len(colours))
+		}
+	}
+}
+
+// TestFounderMark: EoW Founder keeps its gold frame and its label in the site's pixel font, and
+// draws the shield's logo and gold laurels at the left in place of the 24-pixel trace: the mark's
+// square holds gold laurel pixels and white logo pixels, and the 24 pixels of the old icon master
+// are not drawn.
+func TestFounderMark(t *testing.T) {
+	in, err := load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b badge
+	for _, c := range in.badges {
+		if c.ID == "eow-founder" {
+			b = c
+		}
+	}
+	if b.Art == nil || b.Art.Use != artMark {
+		t.Fatalf("eow-founder art is %v, want a mark", b.Art)
+	}
+	l, err := in.layout(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.icon.Dx() < 30 || l.icon.Dy() < 20 || !l.icon.In(face) {
+		t.Errorf("the mark's square is %v inside the face %v", l.icon, face)
+	}
+	m, err := in.draw(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gold, white := 0, 0
+	for y := l.icon.Min.Y; y < l.icon.Max.Y; y++ {
+		for x := l.icon.Min.X; x < l.icon.Max.X; x++ {
+			c := m.NRGBAAt(x, y)
+			switch {
+			case c.R > 170 && c.G > 120 && c.B < 110:
+				gold++
+			case c.R > 215 && c.G > 215 && c.B > 215:
+				white++
+			}
+		}
+	}
+	if gold < 40 || white < 40 {
+		t.Errorf("the mark's square holds %d gold and %d white pixels", gold, white)
+	}
+	if len(l.lines) != 2 || l.lines[0].text != "EoW" || l.lines[1].text != "Founder" {
+		t.Errorf("the label is set as %v", l.lines)
+	}
+}
+
+// TestSuppliedArtRefused: art that is missing, not a PNG or put to an unknown use is refused with
+// its badge named.
+func TestSuppliedArtRefused(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{manifestPath, iconsPath, fontPath, stylePath} {
+		copyFile(t, name, dir)
+	}
+	in, err := load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range in.badges {
+		copyFile(t, in.masterPaths[b.Icon], dir)
+	}
+	// No art files at all: the first badge that names one fails, by name.
+	var out, errs bytes.Buffer
+	if code := run([]string{"-root", dir}, &out, &errs); code == 0 || !strings.Contains(errs.String(), "tools/art/src/") {
+		t.Errorf("art missing: exit %d, %q", code, errs.String())
+	}
+	for _, b := range in.badges {
+		if b.Art != nil {
+			copyFile(t, b.Art.Src, dir)
+		}
+	}
+	bad := in.badges[0]
+	bad.Art = &art{Src: "tools/art/src/eow-member.png", Use: "frame"}
+	if _, err := in.draw(bad); err == nil || !strings.Contains(err.Error(), bad.ID) {
+		t.Errorf("an unknown use: %v", err)
 	}
 }

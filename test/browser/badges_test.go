@@ -44,7 +44,7 @@ var badgeViewports = []viewport{
 
 // badgeSite is a gateway over a database with history, as the demo's will hold it: sevslaptop,
 // created on 9 December, has a card that reports a GPU, 25 hours online and 100 consumer calls,
-// and the Foundation granted it both admin badges, so it holds all seven; studio holds Genesis
+// and the Foundation granted it both admin badges, so it holds every badge but EoW Member, seven of the eight; studio holds Genesis
 // Member and Community Builder; garage, created after the Genesis deadline, holds none. The boxes
 // are written straight into the store with fixed creation times, so the awards are the same on
 // any day the test runs.
@@ -94,8 +94,8 @@ func badgeSite(t *testing.T) *site {
 		var out bytes.Buffer
 		must(gateway.Admin(ctx, s.st, args, &out))
 	}
-	if got := awardIDs(t, s, box); len(got) != len(badges.All()) {
-		t.Fatalf("%s holds %q, want every badge", box, got)
+	if got := awardIDs(t, s, box); len(got) != len(badges.All())-1 {
+		t.Fatalf("%s holds %q, want every badge but EoW Member", box, got)
 	}
 	return s
 }
@@ -268,6 +268,11 @@ func TestBadgesPage(t *testing.T) {
 		Label     string `json:"label"`
 		Kind      string `json:"kind"`
 		HowEarned string `json:"how_earned"`
+		Picture   *struct {
+			PNG, PNG2x, WebP, WebP2x string
+			Width, Height            float64
+			Alt                      string
+		} `json:"picture"`
 	}
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/badges", nil)
 	if err != nil {
@@ -301,6 +306,12 @@ func TestBadgesPage(t *testing.T) {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
 			p.name = "page"
+			if dir := os.Getenv("CT_BADGES_SHOTS"); dir != "" {
+				if err := os.MkdirAll(dir, 0o750); err != nil { //nolint:gosec // G703: dir is the operator's own CT_BADGES_SHOTS, a test setting
+					t.Fatal(err)
+				}
+				p.dir = dir
+			}
 			p.do("open /badges", chromedp.Navigate(s.origin+"/badges"))
 			ready := `document.fonts.status === "loaded" && document.querySelectorAll(".badge-entry").length === ` + fmt.Sprint(len(lib)) + ` &&
 				document.querySelectorAll(".icon-list li").length === ` + fmt.Sprint(len(icons)) + ` &&
@@ -346,6 +357,7 @@ func TestBadgesPage(t *testing.T) {
 					t.Errorf("%s shows %s (a file %v px wide) at %vx%v, want %s%s at 176x62", b.ID, g.Src, g.File, g.Width, g.Height, b.ID, suffix)
 				}
 			}
+			checkArt(t, p, vp, lib2art(lib))
 			if got := p.text("#embed-for"); got != "To show a badge on your own site, copy its code and put your box's name in place of YOUR-BOX." {
 				t.Errorf("the line above the badges reads %q", got)
 			}
@@ -398,6 +410,7 @@ func TestBadgesPage(t *testing.T) {
 			checkCode(t, p)
 			p.snap("top", "")
 			p.snap("badges", "#badges-window")
+			p.snap("foundation", "#group-admin")
 			p.snap("icons", "#icons-window")
 
 			// Copy copies the code as shown.
@@ -443,5 +456,93 @@ func TestBadgesPage(t *testing.T) {
 			p.snap("page-full", "body")
 			p.finish(s)
 		})
+	}
+}
+
+// artWant is a badge's picture as /api/badges gives it.
+type artWant struct {
+	ID, Alt, PNG, PNG2x, WebP, WebP2x string
+	Width, Height                     float64
+}
+
+// lib2art lists the badges that have a picture.
+func lib2art(lib []struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Kind      string `json:"kind"`
+	HowEarned string `json:"how_earned"`
+	Picture   *struct {
+		PNG, PNG2x, WebP, WebP2x string
+		Width, Height            float64
+		Alt                      string
+	} `json:"picture"`
+}) []artWant {
+	var out []artWant
+	for _, b := range lib {
+		if b.Picture != nil {
+			out = append(out, artWant{b.ID, b.Picture.Alt, b.Picture.PNG, b.Picture.PNG2x, b.Picture.WebP, b.Picture.WebP2x, b.Picture.Width, b.Picture.Height})
+		}
+	}
+	return out
+}
+
+// checkArt: on /badges each badge with supplied art shows its picture beside its row, at the size
+// the manifest gives, from the WebP file at the screen's density, with the badge's words as alt
+// text; the other rows show none; and the EoW emblem heads the Foundation badges group, 120 px wide
+// with the alt text "EoW", before the group's first row. Nothing runs past the screen.
+func checkArt(t *testing.T, p *tab, vp viewport, want []artWant) {
+	t.Helper()
+	if len(want) != 2 {
+		t.Fatalf("%d badges carry a picture, want EoW Founder and EoW Member", len(want))
+	}
+	type shown struct {
+		Alt, Src          string
+		File, W, H, Right float64
+	}
+	var got map[string]shown
+	raw := run(p, "the pictures", chromedp.Evaluate[string](`(async () => { `+fileWidthJS+` const out = {};
+		for (const e of document.querySelectorAll(".badge-entry")) {
+			const img = e.querySelector("img.badge-art");
+			if (img) {
+				const r = img.getBoundingClientRect();
+				out[e.id] = { alt: img.alt, src: img.currentSrc, file: await fileWidth(img.currentSrc), w: r.width, h: r.height, right: r.right };
+			}
+		}
+		return JSON.stringify(out); })()`, chromedp.EvalAwaitPromise))
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatal(err)
+	}
+	suffix := ""
+	if vp.scale == 2 {
+		suffix = "@2x"
+	}
+	if len(got) != len(want) {
+		t.Errorf("%d rows show a picture, want %d: %v", len(got), len(want), got)
+	}
+	for _, w := range want {
+		g, ok := got[w.ID]
+		if !ok {
+			t.Errorf("%s shows no picture", w.ID)
+			continue
+		}
+		file := strings.TrimSuffix(w.WebP, ".webp") + suffix + ".webp"
+		if g.Alt != w.Alt || !strings.HasSuffix(g.Src, file) || g.File != w.Width*float64(vp.scale) || g.W != w.Width || g.H != w.Height || g.Right > float64(vp.width) {
+			t.Errorf("%s shows %+v, want alt %q from %s, %v px wide at %vx%v", w.ID, g, w.Alt, file, w.Width*float64(vp.scale), w.Width, w.Height)
+		}
+	}
+	emblem := eval[string](p, "the emblem", `(() => { const g = document.getElementById("group-admin"); const i = g && g.querySelector("img.group-emblem");
+		if (!i) { return "none"; }
+		const r = i.getBoundingClientRect(), first = g.querySelector(".badge-entry");
+		return [i.alt, i.complete && i.naturalWidth > 0, r.width, r.height, i.currentSrc.split("/").pop(),
+			!!(i.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING), g.querySelector("h3").textContent].join("|"); })()`)
+	file := "eow-emblem.webp"
+	if vp.scale == 2 {
+		file = "eow-emblem@2x.webp"
+	}
+	if wantE := "EoW|true|120|130|" + file + "|true|Foundation badges"; emblem != wantE {
+		t.Errorf("the Foundation group's emblem reads %q, want %q", emblem, wantE)
+	}
+	if n := eval[int](p, "the emblems", `document.querySelectorAll("img.group-emblem").length`); n != 1 {
+		t.Errorf("%d emblems on the page, want 1", n)
 	}
 }

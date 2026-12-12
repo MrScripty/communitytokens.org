@@ -10,6 +10,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@[24]x)?\.png$/;
   const ICON_IMG = /^\/img\/icons\/[a-z0-9-]+-24\.png$/;
   const KINDS = { rule: "Rule badge", admin: "Foundation badge" };
+  // The badges are listed in two groups, rule badges then the Foundation's. The emblem heads the
+  // Foundation's: its own picture, 120 by 130 pixels, and the words it shows.
+  const GROUP_HEADINGS = { rule: "Rule badges", admin: "Foundation badges" };
+  const EMBLEM = { png: "/img/badges/art/eow-emblem.png", png_2x: "/img/badges/art/eow-emblem@2x.png",
+    webp: "/img/badges/art/eow-emblem.webp", webp_2x: "/img/badges/art/eow-emblem@2x.webp", width: 120, height: 130, alt: "EoW" };
   // The design's groups, in its order, with the heading each takes.
   const GROUPS = [["mascots", "Mascots"], ["compute", "Compute"], ["servers", "Servers"], ["network", "Network"],
     ["contribution", "Contribution"], ["status", "Status"], ["people", "People"], ["data", "Data"], ["tools", "Tools"],
@@ -49,7 +54,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function validBadge(b) {
     return !!b && ID_RE.test(b.id) && typeof b.label === "string" && typeof b.how_earned === "string" &&
-      Object.prototype.hasOwnProperty.call(KINDS, b.kind) && [b.image, b.image_2x, b.image_4x].every((p) => BADGE_IMG.test(p));
+      Object.prototype.hasOwnProperty.call(KINDS, b.kind) && [b.image, b.image_2x, b.image_4x].every((p) => BADGE_IMG.test(p)) &&
+      (b.picture === undefined || CT.validPicture(b.picture));
   }
 
   // badgeEntry is one badge: its image at twice its size (the 4x on dense screens), its label,
@@ -78,7 +84,31 @@ document.addEventListener("DOMContentLoaded", () => {
     row.append(code, copy);
     embed.append(el("p", "label", "Code for your site"), row);
     entry.append(img, text, embed);
+    // A badge with supplied art shows it large beside its row.
+    if (b.picture) {
+      entry.classList.add("has-art");
+      const cell = el("div", "badge-art-cell");
+      cell.append(CT.picture(b.picture, "badge-art"));
+      entry.append(cell);
+    }
     return entry;
+  }
+
+  // group is one kind of badge under its heading; the Foundation's group opens with the EoW emblem.
+  function group(kind, list) {
+    const section = el("section", "badge-group");
+    section.id = "group-" + kind;
+    const head = el("div", "group-head");
+    if (kind === "admin") {
+      head.append(CT.picture(EMBLEM, "group-emblem"));
+    }
+    const h = el("h3", "", GROUP_HEADINGS[kind]);
+    h.id = "group-" + kind + "-title";
+    section.setAttribute("aria-labelledby", h.id);
+    head.append(h);
+    section.append(head, el("div", "group-entries"));
+    section.lastChild.append(...list.map(badgeEntry));
+    return section;
   }
 
   // choose marks the badge the address names (#<id>) and scrolls to it.
@@ -106,7 +136,9 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     say($("badges-error"), "", false);
-    $("badge-list").replaceChildren(...r.data.filter(validBadge).map(badgeEntry));
+    const valid = r.data.filter(validBadge);
+    $("badge-list").replaceChildren(...Object.keys(KINDS).map((kind) => [kind, valid.filter((b) => b.kind === kind)])
+      .filter(([, list]) => list.length > 0).map(([kind, list]) => group(kind, list)));
     // The fonts set the heights above the entry, so it is scrolled to once they are in.
     document.fonts.ready.then(choose);
   }

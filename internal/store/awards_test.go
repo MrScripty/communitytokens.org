@@ -399,3 +399,25 @@ func TestCountedCallsFinishTimes(t *testing.T) {
 		}
 	}
 }
+
+// TestAwardEoWMember: EoW Member is awarded, revoked and restored like any badge the manifest lists.
+func TestAwardEoWMember(t *testing.T) {
+	s, _ := openTest(t)
+	t0 := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	must(t, s.InsertBox(t.Context(), Box{Name: "sevslaptop", CreatedAt: t0}))
+	a := Award{Box: "sevslaptop", Badge: "eow-member", AwardedAt: t0.Add(time.Hour), Source: SourceAdmin, Note: "joined"}
+	if ok, err := s.Award(t.Context(), a); err != nil || !ok {
+		t.Fatalf("award: %v, %v", ok, err)
+	}
+	must(t, s.Revoke(t.Context(), "sevslaptop", "eow-member", t0.Add(2*time.Hour)))
+	if as, err := s.Awards(t.Context(), "sevslaptop"); err != nil || len(as) != 0 {
+		t.Errorf("after the revoke: %v, %v", as, err)
+	}
+	a.AwardedAt, a.Note = t0.Add(3*time.Hour), "restored"
+	if ok, err := s.Award(t.Context(), a); err != nil || !ok {
+		t.Fatalf("restore: %v, %v", ok, err)
+	}
+	if as, err := s.Awards(t.Context(), "sevslaptop"); err != nil || awardIDs(as)[0] != "eow-member" {
+		t.Errorf("after the restore: %v, %v", as, err)
+	}
+}

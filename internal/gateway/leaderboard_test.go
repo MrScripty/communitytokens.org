@@ -42,7 +42,7 @@ func (e *gwEnv) seedBox(name, display string, created time.Time, held ...string)
 	}
 	for i, b := range held {
 		src := store.SourceRule
-		if b == "eow-founder" || b == "community-builder" {
+		if b == "eow-founder" || b == "eow-member" || b == "community-builder" {
 			src = store.SourceAdmin
 		}
 		if _, err := e.st.Award(ctx, store.Award{Box: name, Badge: b, AwardedAt: created.Add(time.Duration(i) * time.Minute), Source: src}); err != nil {
@@ -140,6 +140,48 @@ func TestLeaderboardFounding(t *testing.T) {
 	fc.Advance(3 * time.Second)
 	if got := e.board().Founding[2].Class; got != "Genesis Member" {
 		t.Errorf("cleared title leaves %q", got)
+	}
+}
+
+// TestLeaderboardShield: a founding player whose box holds EoW Founder carries the small gold
+// shield on that badge, 40 px tall, with the words it shows as alt text; the badges that have no
+// supplied art carry none, and the payload holds no shield for a box without EoW Founder.
+func TestLeaderboardShield(t *testing.T) {
+	fc := clockAt(beforeDeadline)
+	e := newGatewayEnv(t, fc, quietHub)
+	t0 := beforeDeadline
+	e.seedBox("alpha", "Alpha", t0, "genesis-member", "eow-founder")
+	e.seedBox("bravo", "Bravo", t0.Add(time.Minute), "genesis-member", "eow-member")
+	e.seedBox("charlie", "Charlie", t0.Add(2*time.Minute), "genesis-member")
+	r := e.do("GET", "/api/leaderboard", nil).want(t, 200)
+	var raw struct {
+		Founding []struct {
+			Box    string
+			Badges []map[string]any
+		}
+	}
+	r.decode(t, &raw)
+	if len(raw.Founding) != 3 {
+		t.Fatalf("%d founding rows: %s", len(raw.Founding), r.body)
+	}
+	for _, row := range raw.Founding {
+		for _, b := range row.Badges {
+			sh, has := b["shield"]
+			if want := b["id"] == "eow-founder"; has != want {
+				t.Errorf("%s: %v has a shield %v, want %v", row.Box, b["id"], has, want)
+			}
+			if !has {
+				continue
+			}
+			want := map[string]any{"png": "/img/badges/art/eow-founder-40.png", "png_2x": "/img/badges/art/eow-founder-40@2x.png",
+				"webp": "/img/badges/art/eow-founder-40.webp", "webp_2x": "/img/badges/art/eow-founder-40@2x.webp", "width": 46.0, "height": 40.0, "alt": "EoW Founder"}
+			if fmt.Sprint(sh) != fmt.Sprint(want) {
+				t.Errorf("%s: shield %v, want %v", row.Box, sh, want)
+			}
+		}
+	}
+	if got := raw.Founding[1].Badges[1]["label"]; got != "EoW Member" {
+		t.Errorf("bravo's second badge %v", got)
 	}
 }
 
