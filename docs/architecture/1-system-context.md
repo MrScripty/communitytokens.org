@@ -136,7 +136,7 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 
 ## Direction: community gateways
 
-This section describes a plan. Nothing in it runs today. Today there is one gateway, on the AWS host described above, and the site shows it as the "Vancouver Community Gateway" (the `gateway_name` setting, [ADR 0009](../adr/0009-operator-settings-in-the-database.md)). Every producer's agent dials out to that one gateway.
+This section describes a plan. Today there is one gateway, on the AWS host described above, and the site shows it as the "Vancouver Community Gateway" (the `gateway_name` setting, [ADR 0009](../adr/0009-operator-settings-in-the-database.md)). Every producer's agent dials out to that one gateway.
 
 The plan is one gateway per community ([#55](https://github.com/economyofwisdom/communitytokens.org/issues/55)). A community gateway sits in a community centre and aggregates the compute its community has nearby, from a small data centre to the computers people share. An AI user connects to the gateway of their own community. Community gateways can also network with each other, so an AI user in one community can reach compute in another.
 
@@ -168,7 +168,7 @@ flowchart LR
   class fgw,vdc,fdc planned
 ```
 
-The diagram shows the plan; yellow boxes have no counterpart that runs today. Only the Vancouver Community Gateway has a counterpart that runs today, the single gateway. It runs on AWS today, outside any community centre. The Fraser Valley gateway is the second example named in [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2); its display name is open. The small data centres, the community centres and the links between gateways are all planned.
+Yellow boxes are planned. The Vancouver Community Gateway and the people's computers run today, with the gateway on AWS outside any community centre. The Fraser Valley gateway is the second example named in [#2](https://github.com/economyofwisdom/communitytokens.org/issues/2); its display name is open. The community centres, the small data centres and the links between gateways are planned.
 
 | Part of the plan | Status | Tracked in |
 |---|---|---|
