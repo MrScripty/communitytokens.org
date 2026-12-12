@@ -679,9 +679,9 @@ func TestWindowButtons(t *testing.T) {
 
 func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.open(f.origin()+"/", "true")
-	w.checkChrome(7, siteFace)
+	w.checkChrome(6, siteFace)
 	w.checkMotion()
-	head, art, how, share, key := "CommunityTokens.org", "Community Compute", "Compute provider", "Compute provider: share your computer", "AI user: get an API key"
+	head, art, how, share, key := "CommunityTokens.org", "Community Compute", "How it works", "Compute provider: share your computer", "AI user: get an API key"
 	centre := "The Compute Community Centre for the People"
 	w.checkFocusRing(how)
 	w.minimizeWalk(head)
@@ -716,7 +716,7 @@ func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.click("the taskbar's "+key, `WB.task(`+jsString(key)+`)`)
 	w.waitState(key, "normal")
 	if w.mobile {
-		w.taskbarWalk(head, how, art, share, key)
+		w.taskbarWalk(head, art, how, share, key)
 	} else {
 		w.taskbarWalk(art, share)
 	}
