@@ -2521,9 +2521,16 @@ td.none {
 /* EoW Founder's small gold shield beside the player's name */
 .lb-shield {
   display: block;
+  flex: none;
   width: 46px;
   height: 40px;
   max-width: none;
+}
+
+/* Names and classes break between words, so the shield never squeezes a word apart */
+.lb-name,
+.lb-class {
+  overflow-wrap: break-word;
 }
 
 .lb-badges img {

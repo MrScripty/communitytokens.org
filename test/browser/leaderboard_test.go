@@ -142,6 +142,21 @@ func TestLeaderboardPage(t *testing.T) {
 				return { alt: i.alt, src: i.currentSrc.split("/").pop(), ok: i.complete && i.naturalWidth > 0, w: r.width, h: r.height,
 					inWho: !!i.closest(".lb-who"), beside: r.left >= n.right - 1 && r.top < n.bottom && r.bottom > n.top };
 			})))`)
+			// No name and no class breaks inside a word, the shield's row included.
+			split := eval[[]string](p, "the split words", `[...document.querySelectorAll("#hall-rows .lb-name, #hall-rows .lb-class")].flatMap((e) => {
+				const t = e.firstChild, out = [];
+				if (!t || t.nodeType !== 3) return out;
+				for (const m of t.data.matchAll(/\S+/g)) {
+					const g = document.createRange();
+					g.setStart(t, m.index);
+					g.setEnd(t, m.index + m[0].length);
+					if (g.getClientRects().length > 1) out.push(m[0]);
+				}
+				return out;
+			})`)
+			if len(split) != 0 {
+				t.Errorf("words broken across lines: %q", split)
+			}
 			file := "eow-founder-40.webp"
 			if vp.scale == 2 {
 				file = "eow-founder-40@2x.webp"
