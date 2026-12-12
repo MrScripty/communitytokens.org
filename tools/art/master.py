@@ -153,9 +153,15 @@ def main():
     for ic in spec["icons"]:
         is_drawn = bool(ic.get("subject"))
         if ic.get("supplied"):
-            # Supplied art: the script it names wrote the source and the master; list them as they are.
+            # Supplied art: the script it names wrote the source (and the master, unless it is redrawn here).
             src = ICONS / (ic["id"] + ".png")
-            rows.append((ic["id"], Image.open(ICONS / (ic["id"] + "-24.png")).convert("RGBA"), None, src))
+            if "redraw" in ic:
+                # The large source is cut from the art; the master is drawn by hand for 24 pixels.
+                im = to_image(drawn(ic["redraw"], names), pal_rgb)
+                im.save(ICONS / (ic["id"] + "-24.png"))
+            else:
+                im = Image.open(ICONS / (ic["id"] + "-24.png")).convert("RGBA")
+            rows.append((ic["id"], im, None, src))
             manifest.append({
                 "id": ic["id"],
                 "group": ic["group"],

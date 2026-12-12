@@ -82,8 +82,50 @@ func iconFiles(t *testing.T) []string {
 	for _, ic := range icons {
 		src := strings.TrimPrefix(ic.Source, "/")
 		names = append(names, strings.TrimPrefix(ic.Master, "/"), src, strings.TrimSuffix(src, ".png")+".webp")
+		if ic.Group == marksGroup {
+			names = append(names, markSmall(ic)+".png", markSmall(ic)+".webp")
+		}
 	}
 	return names
+}
+
+// marksGroup is the group whose tiles show the large source at full size, 96 CSS pixels, in place
+// of the 24-pixel master. Its source is 192 pixels, twice the tile, and a 96-pixel copy sits beside
+// it as <id>-96.png and .webp.
+const marksGroup = "marks"
+
+// markSmall is the compiled-in name, with no extension, of a mark's 96-pixel copy.
+func markSmall(ic icon) string {
+	return "img/icons/" + ic.ID + "-96"
+}
+
+// maxMarkBytes caps each file of a mark's pictures.
+const maxMarkBytes = 200 * 1024
+
+// checkMark: a mark's source is 192 pixels square, its small copy 96, each as PNG and WebP, none
+// over maxMarkBytes.
+func checkMark(t *testing.T, ic icon) {
+	t.Helper()
+	for _, c := range []struct {
+		base string
+		side int
+	}{{strings.TrimSuffix(strings.TrimPrefix(ic.Source, "/"), ".png"), 192}, {markSmall(ic), 96}} {
+		for _, ext := range []string{".png", ".webp"} {
+			body, err := fs.ReadFile(files, c.base+ext)
+			if err != nil {
+				t.Errorf("%s: %s%s is not compiled in", ic.ID, c.base, ext)
+				continue
+			}
+			if len(body) > maxMarkBytes {
+				t.Errorf("%s: %s%s is %d bytes, over %d", ic.ID, c.base, ext, len(body), maxMarkBytes)
+			}
+			if ext == ".png" {
+				if cfg, err := png.DecodeConfig(bytes.NewReader(body)); err != nil || cfg.Width != c.side || cfg.Height != c.side {
+					t.Errorf("%s: %s%s is %d×%d (%v), want %d×%d", ic.ID, c.base, ext, cfg.Width, cfg.Height, err, c.side, c.side)
+				}
+			}
+		}
+	}
 }
 
 // rootColours maps each colour style.css names in :root to its hex, "#" and six digits.
@@ -262,6 +304,9 @@ func TestIconManifest(t *testing.T) {
 			t.Errorf("%s: source %q is not a PNG of the site", ic.ID, ic.Source)
 		default:
 			checkSource(t, ic.ID, strings.TrimPrefix(ic.Source, "/"))
+		}
+		if ic.Group == marksGroup {
+			checkMark(t, ic)
 		}
 		switch want, ok := prompts[ic.ID]; {
 		case ic.PromptSHA256 == suppliedArt:

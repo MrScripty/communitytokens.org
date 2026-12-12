@@ -257,7 +257,7 @@ func TestBadgeRow(t *testing.T) {
 // earned, and the code that shows it on another site, which Copy copies. The code links to the
 // card of the box named in ?box= when the page is opened from a card, and has YOUR-BOX in its
 // place otherwise; the entry named in the address is marked and scrolled to. The icon library
-// follows by group, each master at four times its size with its description and id.
+// follows by group, each master at four times its size and each mark at full size, with its description and id.
 func TestBadgesPage(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -362,7 +362,7 @@ func TestBadgesPage(t *testing.T) {
 				t.Errorf("the line above the badges reads %q", got)
 			}
 
-			// The icon library, by group in the design's order, each master at 4x with its words.
+			// The icon library, by group in the design's order, each master at 4x and each mark at full size, with its words.
 			var groups []struct {
 				Group string
 				Icons []struct {
@@ -386,7 +386,11 @@ func TestBadgesPage(t *testing.T) {
 			for _, g := range order {
 				for _, ic := range icons {
 					if ic.Group == g {
-						want = append(want, strings.ToUpper(g[:1])+g[1:]+" "+ic.ID+" "+ic.Master+" "+ic.Alt)
+						src := ic.Master
+						if g == "marks" {
+							src = "/img/icons/" + ic.ID + "-96.png"
+						}
+						want = append(want, strings.ToUpper(g[:1])+g[1:]+" "+ic.ID+" "+src+" "+ic.Alt)
 					}
 				}
 			}
@@ -394,8 +398,13 @@ func TestBadgesPage(t *testing.T) {
 			for _, g := range groups {
 				for _, ic := range g.Icons {
 					shown = append(shown, g.Group+" "+ic.ID+" "+ic.Src+" "+ic.Caption)
-					if ic.Natural != 24 || ic.Width != 96 {
-						t.Errorf("%s: a %v px master drawn %v px wide, want 24 at 96", ic.ID, ic.Natural, ic.Width)
+					// A master shows at 4x; a mark shows its 96-pixel source (192 for dense screens) at 1x.
+					natural := 24.0
+					if g.Group == "Marks" {
+						natural = 96
+					}
+					if ic.Natural != natural || ic.Width != 96 {
+						t.Errorf("%s: a %v px picture drawn %v px wide, want %v at 96", ic.ID, ic.Natural, ic.Width, natural)
 					}
 				}
 			}
