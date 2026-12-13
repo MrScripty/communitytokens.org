@@ -253,7 +253,7 @@ func TestMeterTranscriptionSeconds(t *testing.T) {
 	}
 }
 
-// TestMediaAccountingEndToEnd exercises real image, Kokoro speech (WAV + MP3 fallback), and
+// TestMediaAccountingEndToEnd exercises image, Kokoro speech (WAV + MP3 fallback), and
 // Whisper transcription (SRT + verbose_json) calls through the Proxy and verifies SQLite rows,
 // /api/ledger rows + totals + disclosed equivalent_formula, edge cases, and raw token separation.
 func TestMediaAccountingEndToEnd(t *testing.T) {
@@ -346,7 +346,7 @@ func TestMediaAccountingEndToEnd(t *testing.T) {
 		t.Fatalf("whisper srt failed: %d %s", res.status, res.body)
 	}
 
-	// 8. Whisper returning JSON with explicit engine usage -> stores real engine tokens, keeps equivalent_tokens nil.
+	// 8. Whisper returning JSON with explicit engine usage -> stores the engine tokens, keeps equivalent_tokens nil.
 	if res := doCall("/v1/audio/transcriptions", formCT, formBody,
 		200, "application/json", []byte(`{"text":"hello","duration":4.5,"usage":{"input_tokens":120,"output_tokens":15}}`)); res.status != 200 {
 		t.Fatalf("whisper json with usage failed: %d %s", res.status, res.body)
@@ -375,7 +375,7 @@ func TestMediaAccountingEndToEnd(t *testing.T) {
 		t.Fatalf("got %d ledger rows, want 9", len(resp.Rows))
 	}
 
-	// Newest row is #8 (whisper with real engine usage).
+	// Newest row is #8 (whisper with engine usage).
 	r8 := resp.Rows[0]
 	if r8.PromptTokens == nil || *r8.PromptTokens != 120 || r8.CompletionTokens == nil || *r8.CompletionTokens != 15 {
 		t.Fatalf("whisper with engine usage tokens: %+v", r8)

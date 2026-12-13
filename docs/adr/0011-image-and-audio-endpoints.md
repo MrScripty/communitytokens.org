@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. Superseded by 0014 in two decisions: running the token meter only on `application/json` and `text/event-stream` responses (0014 meters every relayed response, binary image and audio included), and leaving image and audio calls without a token figure, the option this record turned down as estimating token counts (0014 records measured media units and a disclosed equivalent in tokens, in a column of their own). The rest of this record stands.
 
 ## Context
 
