@@ -1074,3 +1074,37 @@ func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 		}
 	}
 }
+
+// TestVouchPages: the key page shows a new key's public label, a vouch link and the key's vouch
+// status, and the dashboard holds a vouch window, closed until opened, whose owner key field is a
+// password field the browser does not fill or keep. The dashboard takes a #vouch= fragment and
+// removes it from the address, as it does a #k= key.
+func TestVouchPages(t *testing.T) {
+	index, app := read(t, "index.html"), read(t, "app.js")
+	for _, want := range []string{`id="key-public-label"`, `id="key-vouch-link"`, `>Copy vouch link<`, `id="key-vouch-status"`,
+		`id="key-vouch-refresh"`} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{`/dashboard#vouch=`, `/api/vouches?subject_type=key&subject_id=`, `Not vouched yet.`} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
+	for _, want := range []string{`<dialog id="vouch-window"`, `<input id="vouch-owner-key" type="password" autocomplete="off"`,
+		`<label for="vouch-owner-key">`, `<label for="vouch-subject"`, `id="vouch-mine"`, `id="vouch-open"`, `data-f="vouch"`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	if strings.Contains(dash, `<dialog id="vouch-window" open`) {
+		t.Error("the vouch window starts open")
+	}
+	for _, want := range []string{`/api/vouches/mine`, `/^#vouch=([^&]*)$/`, `showModal()`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+}

@@ -226,6 +226,7 @@
     <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 2 seconds.</p>
     <p id="key-held" class="keyline" hidden>Try it on each card uses your key until you close the page.</p>
     <p id="key-missing" class="keyline">To use Try it, <a href="/#get-an-api-key">get an API key on the home page</a> and open the dashboard from its link.</p>
+    <p class="keyline trust-line"><span>Community trust: box owners vouch for the keys and boxes they trust.</span> <button type="button" id="vouch-open">Vouch or revoke</button></p>
     <p id="cards-error" class="message" role="status"></p>
     <p id="cards-empty" class="empty" hidden>A card appears here when a producer shares a computer.</p>
     <div id="cards" class="cards"></div>
@@ -291,6 +292,44 @@
 
 </div>
 
+<dialog id="vouch-window" class="vouch-window" aria-labelledby="vouch-title">
+  <div class="titlebar">
+    <h2 id="vouch-title">Vouch for a key or a box</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-close" id="vouch-close" aria-label="Close Vouch for a key or a box"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <form id="vouch-form" novalidate>
+      <p class="hint">A box owner vouches for a key or a box they trust. A box that serves only vouched keys then takes that key.</p>
+      <fieldset class="vouch-kind">
+        <legend>Vouch for</legend>
+        <div class="check"><input type="radio" name="vouch-kind" id="vouch-kind-key" value="key" checked><label for="vouch-kind-key">A key, by its label</label></div>
+        <div class="check"><input type="radio" name="vouch-kind" id="vouch-kind-box" value="box"><label for="vouch-kind-box">A box, by its name</label></div>
+      </fieldset>
+      <div class="field">
+        <label for="vouch-subject" id="vouch-subject-label">Key label</label>
+        <input id="vouch-subject" type="text" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="vouch-subject-hint">
+        <p class="hint" id="vouch-subject-hint">The 6 characters after ctk_ that the key's holder sent you.</p>
+      </div>
+      <div class="field">
+        <label for="vouch-owner-key">Your box's owner key</label>
+        <input id="vouch-owner-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="vouch-owner-hint">
+        <p class="hint" id="vouch-owner-hint">The home page showed it once, when you shared your computer. This page keeps it until you close or reload the page.</p>
+      </div>
+      <div class="actions">
+        <button type="submit" class="go" id="vouch-give">Vouch</button>
+        <button type="button" id="vouch-revoke">Revoke</button>
+      </div>
+      <p id="vouch-result" class="message" role="status"></p>
+    </form>
+    <h3 id="vouch-mine-title">Your vouches</h3>
+    <p id="vouch-mine-note" class="hint">Enter your owner key, then press Show your vouches.</p>
+    <ul id="vouch-mine" class="vouch-mine" aria-labelledby="vouch-mine-title"></ul>
+    <button type="button" id="vouch-mine-load">Show your vouches</button>
+  </div>
+</dialog>
+
 <template id="card-template">
   <article class="card">
     <header class="card-head">
@@ -316,6 +355,7 @@
     </dl>
     <div class="card-links">
       <a class="button go" data-f="chat">Chat</a>
+      <button type="button" data-f="vouch">Vouch</button>
     </div>
     <form class="try" data-f="try" novalidate>
       <h4>Try it</h4>
