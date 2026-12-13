@@ -28,7 +28,7 @@ Three constraints shaped the design:
   - `/v1/audio/transcriptions`: `application/json`, `text/plain`, `text/vtt`, `application/x-subrip`, `text/srt`
 - Raise the agent WebSocket `readLimit` from 4 MiB to 16 MiB so a 10 MiB multipart audio upload fits in a base64-encoded `req` frame. Responses already stream in 32 KiB `body` frames.
 - Run the token meter only on `application/json` and `text/event-stream` responses so binary image and audio payloads bypass in-memory JSON buffering. Every relayed media call still counts toward rate limits, box slots and the public usage ledger (with `NULL` token counts when the engine sends none).
-- Bump `agent.Version` to `0.1.4`.
+- Bump `agent.Version` to `0.1.6` and allow `ct-agent run --slots 1` (carried on `proto.Card.Slots`, clamped by the hub to `1..Hub.Slots`) so single-GPU image or audio rigs queue extra callers cleanly at the gateway instead of contending locally.
 
 ## Consequences
 

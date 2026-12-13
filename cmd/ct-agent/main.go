@@ -95,11 +95,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		})
 	}
 	keepAlive := new(time.Duration)
+	slots := new(int)
 	if cmd == "run" {
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
 			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
 				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+
 				"reaches; other models keep the engine's own setting")
+		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 	}
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
@@ -117,6 +119,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
+	if *slots < 0 || *slots > 2 {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: --slots must be between 0 and 2\n")
+		fs.Usage()
+		return 2
+	}
 	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
@@ -124,7 +131,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	modelArg := strings.Join(models, ",")
-	env := agent.Env{ConfigPath: *configPath, Out: stdout, EngineURL: *engineURL, KeepAlive: *keepAlive}
+	env := agent.Env{ConfigPath: *configPath, Out: stdout, EngineURL: *engineURL, KeepAlive: *keepAlive, Slots: *slots}
 	switch cmd {
 	case "enroll":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })

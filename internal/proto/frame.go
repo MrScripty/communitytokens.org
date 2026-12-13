@@ -36,6 +36,9 @@ type Card struct {
 	Engine       EngineInfo
 	Models       []Model
 	AgentVersion string
+	// Slots caps concurrent calls the gateway relays to this box (1 to Hub.Slots). 0 uses the
+	// gateway's default.
+	Slots int `json:"slots,omitempty"`
 }
 
 type Hardware struct {

@@ -192,6 +192,22 @@ func (h *Hub) running(box string) int {
 	return 0
 }
 
+// boxSlots returns the concurrent-call limit for b (caller holds h.mu): the card's Slots when
+// between 1 and h.Slots, otherwise h.Slots.
+func (h *Hub) boxSlots(b *boxState) int {
+	if b != nil && b.card != nil && b.card.Slots >= 1 && b.card.Slots <= h.Slots {
+		return b.card.Slots
+	}
+	return h.Slots
+}
+
+// slotsFor returns the active slot cap for box: the card's Slots (1..h.Slots) when set, else h.Slots.
+func (h *Hub) slotsFor(box string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.boxSlots(h.boxes[box])
+}
+
 func (h *Hub) lastSeen(box string) time.Time {
 	h.mu.Lock()
 	var ac *agentConn
@@ -223,6 +239,9 @@ func (h *Hub) models(box string) []proto.Model {
 func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bool) {
 	card := *c
 	card.Hardware = plausibleHardware(card.Hardware)
+	if card.Slots < 1 || card.Slots > h.Slots {
+		card.Slots = 0
+	}
 	now := h.now()
 	h.mu.Lock()
 	b := h.box(box)
@@ -594,7 +613,7 @@ func (h *Hub) acquire(ctx context.Context, name string, owner bool) error {
 		h.mu.Unlock()
 		return ErrOffline
 	}
-	if b.running < h.Slots && len(b.waiting) == 0 {
+	if b.running < h.boxSlots(b) && len(b.waiting) == 0 {
 		b.running++
 		h.mu.Unlock()
 		return nil
@@ -663,7 +682,7 @@ func (h *Hub) release(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b := h.boxes[name]
-	if len(b.waiting) > 0 {
+	if len(b.waiting) > 0 && b.running <= h.boxSlots(b) {
 		w := b.waiting[0]
 		b.waiting = slices.Delete(b.waiting, 0, 1)
 		close(w.ready)

@@ -40,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.5"
+	Version  = "0.1.6"
 	Revision = "dev"
 )
 
@@ -161,6 +161,8 @@ type Env struct {
 	// call. 0 sends none, which leaves Ollama's own setting; ct-agent run passes DefaultKeepAlive
 	// unless --keep-alive says otherwise.
 	KeepAlive time.Duration
+	// Slots caps concurrent calls the gateway relays to this box (1..2); 0 uses the gateway default.
+	Slots int
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -1086,7 +1088,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		_, native = r.relay.native[m.Name]
 		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
 	}
-	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version}
+	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version, Slots: env.Slots}
 	return nil
 }
 

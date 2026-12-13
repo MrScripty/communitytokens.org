@@ -375,3 +375,20 @@ func TestChatMediaSupport(t *testing.T) {
 		}
 	}
 }
+
+// TestChatQueueAndRetryUX verifies the messenger shows live wait/queue status with an elapsed
+// timer and offers a Try again button on 429/503 contention errors.
+func TestChatQueueAndRetryUX(t *testing.T) {
+	js, css := readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`function startWaiting(`, `setInterval(`, `clearInterval(`,
+		`"Waiting in line on "`, `function addRetry(`, `"Try again"`, `"retry-bar"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	if !strings.Contains(css, `.retry-bar`) {
+		t.Error("messenger.css lacks .retry-bar")
+	}
+}
