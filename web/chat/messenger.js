@@ -90,6 +90,8 @@
       clear: $("clear"),
       transcript: $("transcript"),
       message: $("message"),
+      cmdList: $("cmd-list"),
+      cmdAnnounce: $("cmd-announce"),
       send: $("send"),
       stop: $("stop"),
       status: $("status"),
@@ -516,6 +518,22 @@
       return text;
     }
 
+    // cmdLine adds a distinct local command answer labelled for screen readers as Messenger.
+    function cmdLine(p) {
+      const c = convos[p.id].el;
+      const h = c.querySelector(".hint");
+      if (h) {
+        h.remove();
+      }
+      const ln = el("div", "line cmd");
+      ln.setAttribute("role", "note");
+      ln.setAttribute("aria-label", "Messenger");
+      const text = el("span", "text");
+      ln.append(el("span", "who", "Messenger (" + clock() + "): "), text);
+      c.append(ln);
+      return text;
+    }
+
     function note(p, cls, text) {
       const n = el("p", cls, text);
       convos[p.id].el.append(n);
@@ -894,6 +912,209 @@
       return s;
     }
 
+    // ---- Commands (#38) ----
+
+    const GROUP_ORDER = ["general", "network", "community", "conversation", "social"];
+    const GROUP_TITLES = {
+      general: "General",
+      network: "Network",
+      community: "Community",
+      conversation: "Conversation",
+      social: "Social",
+    };
+    const LINGO = [
+      ["BRB", "Be right back"],
+      ["BBL", "Be back later"],
+      ["BBS", "Be back soon"],
+      ["WB", "Welcome back"],
+      ["GTG", "Got to go"],
+      ["TTYL", "Talk to you later"],
+      ["BTW", "By the way"],
+      ["ROFL", "Rolling on the floor laughing"],
+      ["LOL", "Laughing out loud"],
+      ["IMO", "In my opinion"],
+      ["IMHO", "In my humble opinion"],
+      ["AFAIK", "As far as I know"],
+      ["IDK", "I do not know"],
+      ["TMI", "Too much information"],
+    ];
+
+    // COMMANDS is the single registry of slash commands. Each entry holds name, group, usage,
+    // one-line help, handler and callsModel so later commands add one entry.
+    const COMMANDS = [
+      {
+        name: "help",
+        group: "general",
+        usage: "/help [command]",
+        help: "List commands by group and classic chat abbreviations.",
+        callsModel: false,
+        handler: runHelp,
+      },
+    ];
+
+    function findCommand(name) {
+      const want = name.toLowerCase();
+      return COMMANDS.find((c) => c.name === want) || null;
+    }
+
+    function editDistance(a, b) {
+      const dp = Array.from({ length: a.length + 1 }, (_, i) => i);
+      for (let j = 1; j <= b.length; j++) {
+        let prev = dp[0];
+        dp[0] = j;
+        for (let i = 1; i <= a.length; i++) {
+          const tmp = dp[i];
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          dp[i] = Math.min(dp[i] + 1, dp[i - 1] + 1, prev + cost);
+          prev = tmp;
+        }
+      }
+      return dp[a.length];
+    }
+
+    function closestCommand(name) {
+      const target = name.toLowerCase();
+      let best = COMMANDS[0];
+      let bestDist = Infinity;
+      for (const c of COMMANDS) {
+        const d = editDistance(target, c.name);
+        if (d < bestDist) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      return best;
+    }
+
+    function runHelp(p, arg) {
+      const out = cmdLine(p);
+      const topic = arg.replace(/^\/+/, "").split(/\s+/)[0].toLowerCase();
+      if (topic) {
+        const cmd = findCommand(topic);
+        if (!cmd) {
+          const best = closestCommand(topic);
+          render(out, "Unknown command: /" + topic + ". Closest command: /" + best.name + ". Type /help to list all commands.", true);
+          return;
+        }
+        const detail = cmd.usage + " (" + (GROUP_TITLES[cmd.group] || cmd.group) + ")\n" +
+          cmd.help + "\n" + (cmd.callsModel ? "Calls the model." : "Local command: calls no model.");
+        render(out, detail, true);
+        return;
+      }
+
+      const intro = el("p", "", "Commands start with /. Start a line with // to send a message that begins with /.");
+      out.append(intro);
+
+      const groups = new Map();
+      for (const g of GROUP_ORDER) {
+        groups.set(g, []);
+      }
+      for (const c of COMMANDS) {
+        if (!groups.has(c.group)) {
+          groups.set(c.group, []);
+        }
+        groups.get(c.group).push(c);
+      }
+      for (const [g, list] of groups.entries()) {
+        if (!list.length) {
+          continue;
+        }
+        out.append(el("p", "cmd-heading", GROUP_TITLES[g] || g));
+        const ul = el("ul", "cmd-list-out");
+        for (const c of list) {
+          const li = el("li");
+          li.append(el("code", "", c.usage), " ", c.help);
+          ul.append(li);
+        }
+        out.append(ul);
+      }
+
+      out.append(el("p", "cmd-heading", "Classic chat abbreviations"));
+      const dl = el("dl", "cmd-glossary");
+      for (const [abbr, meaning] of LINGO) {
+        dl.append(el("dt", "", abbr), el("dd", "", meaning));
+      }
+      out.append(dl);
+    }
+
+    const cmdState = { open: false, items: [], active: -1 };
+
+    function closeAutocomplete() {
+      if (!cmdState.open && ui.cmdList.hidden) {
+        return;
+      }
+      cmdState.open = false;
+      cmdState.items = [];
+      cmdState.active = -1;
+      ui.cmdList.hidden = true;
+      ui.cmdList.replaceChildren();
+      ui.message.setAttribute("aria-expanded", "false");
+      ui.message.removeAttribute("aria-activedescendant");
+      setText(ui.cmdAnnounce, "");
+    }
+
+    function setAutocompleteActive(index) {
+      if (!cmdState.items.length) {
+        return;
+      }
+      const n = cmdState.items.length;
+      cmdState.active = ((index % n) + n) % n;
+      const opts = ui.cmdList.querySelectorAll('[role="option"]');
+      for (let i = 0; i < opts.length; i++) {
+        opts[i].setAttribute("aria-selected", i === cmdState.active ? "true" : "false");
+      }
+      const activeItem = cmdState.items[cmdState.active];
+      const activeEl = opts[cmdState.active];
+      if (activeEl) {
+        ui.message.setAttribute("aria-activedescendant", activeEl.id);
+        activeEl.scrollIntoView({ block: "nearest" });
+      }
+      setText(ui.cmdAnnounce, "/" + activeItem.name + ": " + activeItem.help + " (" + (cmdState.active + 1) + " of " + n + ")");
+    }
+
+    function chooseAutocomplete(index) {
+      const item = cmdState.items[index];
+      if (!item) {
+        return;
+      }
+      ui.message.value = "/" + item.name;
+      closeAutocomplete();
+      ui.message.focus();
+      const end = ui.message.value.length;
+      ui.message.setSelectionRange(end, end);
+    }
+
+    function updateAutocomplete() {
+      const val = ui.message.value;
+      if (!/^\/[A-Za-z0-9_-]*$/.test(val)) {
+        closeAutocomplete();
+        return;
+      }
+      const prefix = val.slice(1).toLowerCase();
+      const matches = COMMANDS.filter((c) => c.name.startsWith(prefix));
+      if (!matches.length) {
+        closeAutocomplete();
+        return;
+      }
+      cmdState.items = matches;
+      cmdState.open = true;
+      ui.cmdList.replaceChildren(...matches.map((c, i) => {
+        const opt = el("div", "cmd-opt");
+        opt.id = "cmd-opt-" + c.name;
+        opt.setAttribute("role", "option");
+        opt.setAttribute("aria-selected", "false");
+        opt.append(el("span", "cmd-opt-name", "/" + c.name), el("span", "cmd-opt-help", c.help));
+        opt.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          chooseAutocomplete(i);
+        });
+        return opt;
+      }));
+      ui.cmdList.hidden = false;
+      ui.message.setAttribute("aria-expanded", "true");
+      setAutocompleteActive(0);
+    }
+
     // ---- Sending ----
 
     function showButtons() {
@@ -928,10 +1149,34 @@
       }
       const p = state.preset;
       const typed = asked === undefined;
-      const text = typed ? ui.message.value.trim() : asked;
+      let text = typed ? ui.message.value.trim() : asked;
       if (!text) {
         ui.message.focus();
         return;
+      }
+      if (typed) {
+        closeAutocomplete();
+        if (text.startsWith("//")) {
+          text = text.slice(1);
+        } else if (/^\/[A-Za-z]/.test(text)) {
+          const sp = text.search(/\s/);
+          const cmdName = (sp < 0 ? text.slice(1) : text.slice(1, sp)).toLowerCase();
+          const cmdArg = sp < 0 ? "" : text.slice(sp + 1).trim();
+          const cmd = findCommand(cmdName);
+          if (!cmd) {
+            const best = closestCommand(cmdName);
+            const out = cmdLine(p);
+            render(out, "Unknown command: " + text + ". Closest command: /" + best.name + ". Type /help to list all commands.", true);
+            scrollDown(true);
+            ui.message.focus();
+            return;
+          }
+          ui.message.value = "";
+          cmd.handler(p, cmdArg, text);
+          scrollDown(true);
+          ui.message.focus();
+          return;
+        }
       }
       if (!key) {
         ui.keyNote.textContent = "Paste an API key first.";
@@ -1121,7 +1366,31 @@
     }
 
     ui.send.addEventListener("click", () => send());
+    ui.message.addEventListener("input", updateAutocomplete);
+    ui.message.addEventListener("blur", closeAutocomplete);
     ui.message.addEventListener("keydown", (e) => {
+      if (cmdState.open) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setAutocompleteActive(cmdState.active + 1);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setAutocompleteActive(cmdState.active - 1);
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          chooseAutocomplete(cmdState.active >= 0 ? cmdState.active : 0);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeAutocomplete();
+          return;
+        }
+      }
       if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
         e.preventDefault();
         send();

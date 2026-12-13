@@ -627,6 +627,47 @@ label,
   color: var(--them);
 }
 
+.cmd {
+  padding: 0.45rem 0.65rem;
+  background: var(--code);
+  border-left: 4px solid var(--navy);
+  white-space: normal;
+}
+
+.cmd .who {
+  color: var(--navy);
+}
+
+.cmd-heading {
+  margin: 0.45rem 0 0.2rem;
+  font-weight: 700;
+}
+
+.cmd-list-out {
+  margin: 0.2rem 0 0;
+  padding-left: 1.4rem;
+}
+
+.cmd-list-out li {
+  margin: 0.15rem 0;
+}
+
+.cmd-glossary {
+  margin: 0.25rem 0 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.15rem 0.75rem;
+}
+
+.cmd-glossary dt {
+  font-family: var(--mono);
+  font-weight: 700;
+}
+
+.cmd-glossary dd {
+  margin: 0;
+}
+
 .meta,
 .hint {
   margin: -0.25rem 0 0.7rem;
@@ -713,9 +754,61 @@ label,
   gap: 0.5rem;
 }
 
+.compose-input {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .compose textarea {
   resize: vertical;
   min-height: 3.4rem;
+}
+
+.cmd-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  margin-bottom: 2px;
+  z-index: 10;
+  max-height: 12rem;
+  overflow-y: auto;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+}
+
+.cmd-opt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.6rem;
+  padding: 0.35rem 0.55rem;
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.cmd-opt-name {
+  font-family: var(--mono);
+  font-weight: 700;
+}
+
+.cmd-opt-help {
+  color: var(--quiet);
+}
+
+.cmd-opt[aria-selected="true"] {
+  background: var(--navy);
+  color: var(--paper);
+}
+
+.cmd-opt[aria-selected="true"] .cmd-opt-help {
+  color: var(--paper);
 }
 
 .compose-buttons {
