@@ -287,12 +287,6 @@ window.CT = (function () {
       a.href = link;
       a.hidden = false;
     }
-    // The head's Donate image opens the Stripe page in a new tab; without a link it stays on /donate.
-    for (const a of document.querySelectorAll("header a.donate-head")) {
-      a.href = link;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-    }
     for (const p of document.querySelectorAll("[data-donate-line]")) {
       p.hidden = false;
     }

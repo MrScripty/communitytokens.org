@@ -150,4 +150,22 @@ func TestSiteInfoFallback(t *testing.T) {
 	if got := strings.TrimSpace(read(t, "donate.js")); !strings.Contains(got, "CT.siteInfo()") {
 		t.Errorf("donate.js does not ask for the site's settings: %q", got)
 	}
+	if strings.Contains(js, "header a.donate-head") {
+		t.Error("common.js should keep header a.donate-head pointing to /donate instead of rewriting it")
+	}
+}
+
+// TestNavSupportLink verifies every page's navigation bar links to /donate ("Support").
+func TestNavSupportLink(t *testing.T) {
+	for page, want := range map[string]string{
+		"index.html":       `<li><a href="/donate">Support</a></li>`,
+		"dashboard.html":   `<li><a class="button" href="/donate">Support</a></li>`,
+		"badges.html":      `<li><a href="/donate">Support</a></li>`,
+		"leaderboard.html": `<li><a href="/donate">Support</a></li>`,
+		"donate.html":      `<li><a href="/donate" aria-current="page">Support</a></li>`,
+	} {
+		if !strings.Contains(read(t, page), want) {
+			t.Errorf("%s lacks Support nav link %q", page, want)
+		}
+	}
 }

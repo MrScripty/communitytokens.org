@@ -169,9 +169,9 @@ func donateWalk(t *testing.T, vp viewport) {
 	q.finish(s2)
 }
 
-// TestDonateHeadDirect: with a payment link set, the head Donate link on every page that carries
-// it opens the Stripe page in a new tab and keeps its image and name; with none set it stays a
-// link to /donate.
+// TestDonateHeadDirect: with or without a payment link set, the head Donate image and the nav
+// Support link on every page open /donate (SupportPublicAI.exe), while the footer Donate link
+// carries the Stripe payment URL when one is configured.
 func TestDonateHeadDirect(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -181,9 +181,14 @@ func TestDonateHeadDirect(t *testing.T) {
 		{name: "donate-direct-390x844", width: 390, height: 844, scale: 2, mobile: true},
 	} {
 		t.Run(vp.name, func(t *testing.T) {
-			const probe = `(() => { const a = document.querySelector("header a.donate-head"), i = a && a.querySelector("img");
-				return a ? { href: a.href, target: a.target, rel: a.rel, label: a.getAttribute("aria-label"), alt: i ? i.alt : "",
-					loaded: !!i && i.complete && i.naturalWidth > 0 } : {}; })()`
+			const probe = `(() => {
+				const a = document.querySelector("header a.donate-head"), i = a && a.querySelector("img");
+				const nav = document.querySelector('header nav a[href="/donate"]');
+				return { href: a ? a.href : "", target: a ? a.target : "", rel: a ? a.rel : "",
+					label: a ? a.getAttribute("aria-label") : "", alt: i ? i.alt : "",
+					loaded: !!i && i.complete && i.naturalWidth > 0,
+					navText: nav ? nav.textContent.trim() : "" };
+			})()`
 			for _, link := range []string{donateURL, ""} {
 				s := startSite(t)
 				if err := s.gw.SetDonateURL(link); err != nil {
@@ -194,23 +199,18 @@ func TestDonateHeadDirect(t *testing.T) {
 					what := fmt.Sprintf("%s with link %q", path, link)
 					p.do("open "+path, chromedp.Navigate(s.origin+path))
 					p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
-					want := s.origin + "/donate"
 					if link != "" {
-						want = link
-						p.wait(what+" head link", `document.querySelector("header a.donate-head").href === "`+link+`"`, 5*time.Second)
+						p.wait(what+" footer link", `document.querySelector("[data-donate-line] a").href === "`+link+`"`, 5*time.Second)
 					} else {
 						pause(t.Context(), 500*time.Millisecond) // /api/site has answered
 					}
+					want := s.origin + "/donate"
 					got := eval[map[string]any](p, what, probe)
-					if got["href"] != want || got["label"] != "Donate" || got["alt"] != "Donate" || got["loaded"] != true {
-						t.Errorf("%s: head link %v, want href %s", what, got, want)
+					if got["href"] != want || got["label"] != "Donate" || got["alt"] != "Donate" || got["loaded"] != true || got["navText"] != "Support" {
+						t.Errorf("%s: head/nav link %v, want href %s and Support nav", what, got, want)
 					}
-					wantTarget, wantRel := "", ""
-					if link != "" {
-						wantTarget, wantRel = "_blank", "noopener noreferrer"
-					}
-					if got["target"] != wantTarget || got["rel"] != wantRel {
-						t.Errorf("%s: head link opens %q rel %q, want %q %q", what, got["target"], got["rel"], wantTarget, wantRel)
+					if got["target"] != "" || got["rel"] != "" {
+						t.Errorf("%s: head link opens %q rel %q, want same tab", what, got["target"], got["rel"])
 					}
 				}
 			}
