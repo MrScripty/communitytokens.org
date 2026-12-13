@@ -181,6 +181,9 @@ function main(handed, takeKey) {
     stat("calls_all_text", finite(s.calls_all) ? "of " + num(s.calls_all) + " total" : "");
     stat("tokens_today", n(s.tokens_today));
     stat("tokens_all", n(s.tokens_all));
+    stat("images_created_all", n(s.images_created_all));
+    stat("images_created_unit", s.images_created_all === 1 ? "image" : "images");
+    stat("seconds_transcribed_all", n(s.seconds_transcribed_all));
     lastThroughput = Array.isArray(s.throughput) ? s.throughput : [];
     renderThroughput();
   }
@@ -1505,11 +1508,15 @@ function main(handed, takeKey) {
     return v === null || v === undefined ? "none" : num(v);
   }
 
+  const tenths = new Intl.NumberFormat("en-CA", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
   function formatAudioSecs(v) {
-    return (Math.round(v * 10) / 10).toFixed(1) + " s";
+    return tenths.format(v) + " s";
   }
 
-  function mediaRowText(r) {
+  // mediaUnits is one image or audio call's units, measured by the gateway or reported by the
+  // engine; "" on a chat row.
+  function mediaUnits(r) {
     if (!r || !finite(r.media_qty) || r.media_qty <= 0) {
       return "";
     }
@@ -1517,10 +1524,11 @@ function main(handed, takeKey) {
       return plural(Math.round(r.media_qty), "image", "images");
     }
     if (r.media_unit === "second") {
-      return formatAudioSecs(r.media_qty) + (r.media_kind === "speech" ? " speech" : " audio");
+      const what = { speech: " of speech", transcription: " transcribed" }[r.media_kind] || " of audio";
+      return formatAudioSecs(r.media_qty) + what;
     }
     if (r.media_unit === "character") {
-      return plural(Math.round(r.media_qty), "char", "chars");
+      return plural(Math.round(r.media_qty), "character", "characters");
     }
     return "";
   }
@@ -1531,9 +1539,22 @@ function main(handed, takeKey) {
       parts.push(plural(t.images_generated, "image", "images"));
     }
     if (t && finite(t.audio_seconds) && t.audio_seconds > 0) {
-      parts.push(formatAudioSecs(t.audio_seconds) + " audio");
+      parts.push(formatAudioSecs(t.audio_seconds) + " of audio");
+    }
+    if (t && finite(t.speech_characters) && t.speech_characters > 0) {
+      parts.push(plural(t.speech_characters, "character", "characters"));
     }
     return parts;
+  }
+
+  // mediaText is a Media cell: the measured units, then the disclosed equivalent labelled as one.
+  // Both are absent on a chat row, which leaves the cell blank.
+  function mediaText(units, eq) {
+    const parts = units ? [units] : [];
+    if (finite(eq) && eq > 0) {
+      parts.push(num(eq) + " eq. tokens");
+    }
+    return parts.join(" · ");
   }
 
   function servedText(u) {
@@ -1553,23 +1574,6 @@ function main(handed, takeKey) {
     return parts.join(", ");
   }
 
-  function totalsTokensText(t) {
-    const hasTok = finite(t.tokens_served) && t.tokens_served > 0;
-    const hasEq = finite(t.equivalent_tokens) && t.equivalent_tokens > 0;
-    const mp = mediaParts(t);
-    if (!hasEq && !mp.length) {
-      return n(t.tokens_served);
-    }
-    let text = hasTok ? num(t.tokens_served) : "";
-    if (hasEq) {
-      text += (text ? " (+" : "") + num(t.equivalent_tokens) + " eq." + (text ? ")" : "");
-    }
-    if (mp.length) {
-      text += (text ? " · " : "") + mp.join(", ");
-    }
-    return text || n(t.tokens_served);
-  }
-
   function totalsRow(t, name, tag) {
     const tr = document.createElement("tr");
     const head = cell(tag || "td", name, "", "lead");
@@ -1581,7 +1585,8 @@ function main(handed, takeKey) {
       cell("td", n(t.requests_served), "Requests", "num"),
       cell("td", n(t.prompt_tokens), "Prompt tokens", "num"),
       cell("td", n(t.completion_tokens), "Completion tokens", "num"),
-      cell("td", totalsTokensText(t), "Tokens", "num")
+      cell("td", n(t.tokens_served), "Tokens", "num"),
+      cell("td", mediaText(mediaParts(t).join(", "), t.equivalent_tokens), "Media")
     );
     return tr;
   }
@@ -1592,7 +1597,7 @@ function main(handed, takeKey) {
     if (!tb.length) {
       const tr = document.createElement("tr");
       const td = cell("td", "Totals appear after the first call.", "", "none");
-      td.colSpan = 5;
+      td.colSpan = 6;
       tr.append(td);
       tb.push(tr);
     }
@@ -1608,20 +1613,15 @@ function main(handed, takeKey) {
       const tc = cell("td", "", "Time", "lead");
       tc.append(time);
       const failed = finite(r.status) && (r.status < 200 || r.status >= 300);
-      const mediaTxt = r.prompt_tokens == null && r.completion_tokens == null ? mediaRowText(r) : "";
-      const promptTxt = mediaTxt || count(r.prompt_tokens);
-      const promptEmpty = !mediaTxt && r.prompt_tokens == null;
-      const eqTxt = r.prompt_tokens == null && r.completion_tokens == null && finite(r.equivalent_tokens)
-        ? num(r.equivalent_tokens) + " eq." : "";
-      const compTxt = eqTxt || count(r.completion_tokens);
-      const compEmpty = !eqTxt && r.completion_tokens == null;
+      const units = mediaUnits(r);
       tr.append(
         tc,
         cell("td", r.box || "", "Box"),
         cell("td", r.model || "none", "Model", r.model ? "" : "none"),
         cell("td", r.key || "", "Key"),
-        cell("td", promptTxt, "Prompt tokens", "num" + (promptEmpty ? " none" : "")),
-        cell("td", compTxt, "Completion tokens", "num" + (compEmpty ? " none" : "")),
+        cell("td", count(r.prompt_tokens), "Prompt tokens", "num" + (r.prompt_tokens == null ? " none" : "")),
+        cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
+        cell("td", units ? mediaText(units, r.equivalent_tokens) : "", "Media"),
         cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
         cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
         cell("td", finite(r.status) ? String(r.status) : DASH, "Status", "num" + (failed ? " failed" : ""))
@@ -1631,7 +1631,7 @@ function main(handed, takeKey) {
     if (!rows.length) {
       const tr = document.createElement("tr");
       const td = cell("td", "Calls appear here as they happen.", "", "none");
-      td.colSpan = 9;
+      td.colSpan = 10;
       tr.append(td);
       rows.push(tr);
     }

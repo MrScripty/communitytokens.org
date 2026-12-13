@@ -83,6 +83,7 @@
       <li><span class="stat-label">Calls today</span><span class="stat-value"><span data-stat="calls_today">–</span> <span class="stat-of" data-stat="calls_all_text"></span></span></li>
       <li><span class="stat-label">Community Tokens served today</span><span class="stat-value" data-stat="tokens_today">–</span></li>
       <li><span class="stat-label">Community Tokens served, all time</span><span class="stat-value" data-stat="tokens_all">–</span></li>
+      <li><span class="stat-label">Media created, all time</span><span class="stat-value"><span data-stat="images_created_all">–</span> <span class="stat-of" data-stat="images_created_unit">images</span> <span class="stat-of">·</span> <span data-stat="seconds_transcribed_all">–</span> <span class="stat-of">s&nbsp;transcribed</span></span></li>
     </ul>
   </div>
 </section>
@@ -253,7 +254,7 @@
     <div class="table-wrap" role="region" aria-labelledby="totals-title" tabindex="0">
       <table id="totals" class="stack">
         <thead>
-          <tr><th scope="col">Box</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">Tokens</th></tr>
+          <tr><th scope="col">Box</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">Tokens</th><th scope="col">Media</th></tr>
         </thead>
         <tbody id="totals-body"></tbody>
         <tfoot id="totals-foot"></tfoot>
@@ -264,12 +265,12 @@
     <div class="table-wrap" role="region" aria-labelledby="rows-title" tabindex="0">
       <table id="rows" class="stack">
         <thead>
-          <tr><th scope="col">Time</th><th scope="col">Box</th><th scope="col">Model</th><th scope="col">Key</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">First token</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Status</th></tr>
+          <tr><th scope="col">Time</th><th scope="col">Box</th><th scope="col">Model</th><th scope="col">Key</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col">Media</th><th scope="col" class="num">First token</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Status</th></tr>
         </thead>
         <tbody id="rows-body"></tbody>
       </table>
     </div>
-    <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Text token counts come from each engine's own report. Image and audio calls show measured units with disclosed equivalent tokens (v1: 1,500 per image, 30 per audio second, 1 per 4 speech characters when duration is unavailable).</p>
+    <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Token counts come from each engine's own report and are never estimated. Media shows the units of each image and audio call, measured by the gateway or reported by the engine, and an equivalent in tokens at disclosed rates (v1: 1,500 per image, 30 per audio second, 1 per 4 speech characters when the audio's length is unknown).</p>
   </div>
 </section>
 

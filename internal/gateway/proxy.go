@@ -527,6 +527,7 @@ type meter struct {
 	skip      bool   // the current line or JSON body is too long and is being skipped
 	body      []byte // a JSON response, read for usage/media counts when it ends
 	head      []byte // first wavHeaderLimit bytes of a binary audio response for RIFF/WAVE header parsing
+	images    imageKeys
 	respBytes int64
 	usage     *usageReport
 }
@@ -552,6 +553,9 @@ type sseChunk struct {
 
 func (m *meter) feed(b []byte) {
 	m.respBytes += int64(len(b))
+	if m.req.path == pathImagesGenerations {
+		m.images.feed(b, m.sse)
+	}
 	if !m.sse {
 		if m.jsonBody {
 			if !m.skip {
@@ -648,40 +652,66 @@ func (m *meter) tokens() (prompt, completion *int) {
 
 // media returns factual media measurements for successful (2xx) non-text calls and, when the
 // engine reported no token counts of its own, the disclosed v1 equivalent token count.
+// transcript reports whether a transcription call's answer is a transcript: a JSON answer held in
+// the buffer whose top-level text is a string, or a plain text, SubRip or WebVTT answer. A JSON
+// answer past the buffer and a stream cannot be checked, so they count as none, as do a chat-only
+// box's JSON error, a chat answer and an HTML page.
+func (m *meter) transcript() bool {
+	switch {
+	case m.jsonBody:
+		var v struct {
+			Text *string `json:"text"`
+		}
+		return m.body != nil && json.Unmarshal(m.body, &v) == nil && v.Text != nil
+	case m.sse:
+		return false
+	}
+	switch m.respType {
+	case "text/plain", "text/vtt", "application/x-subrip", "text/srt", "application/srt":
+		return true
+	}
+	return false
+}
+
 func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *float64, eq *int) {
 	if status < 200 || status > 299 || m.respBytes <= 0 {
 		return "", "", nil, nil
 	}
 	switch m.req.path {
 	case pathImagesGenerations:
+		// The images the answer delivered; never the n the consumer asked for.
 		count := 0
-		if m.jsonBody && m.body != nil {
-			var v struct {
-				Data []json.RawMessage `json:"data"`
-			}
-			if json.Unmarshal(m.body, &v) == nil && len(v.Data) >= 1 && len(v.Data) <= MaxImageN {
-				count = len(v.Data)
-			}
-		} else if strings.HasPrefix(m.respType, "image/") {
+		switch {
+		case m.jsonBody && m.body != nil:
+			count = deliveredImages(m.body)
+		case strings.HasPrefix(m.respType, "image/"):
 			count = 1
-		} else if (m.skip || m.sse) && m.req.imageN >= 1 && m.req.imageN <= MaxImageN {
-			count = m.req.imageN
+		case m.jsonBody || m.sse: // a JSON answer past the buffer, or a stream
+			count = m.images.count()
 		}
-		if count > 0 {
+		if count >= 1 && count <= MaxImageN {
 			q := float64(count)
 			kind, unit, qty = store.MediaKindImage, store.MediaUnitImage, &q
 		}
 	case pathAudioSpeech:
+		// Speech is credited only on an audio answer: a parsed WAV header, or an audio/* type.
 		if sec, ok := wavDurationSeconds(m.head, m.respBytes); ok {
 			q := max(store.RoundTenth(sec), 0.1)
 			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitSecond, &q
-		} else if m.req.runes > 0 {
+		} else if strings.HasPrefix(m.respType, "audio/") && m.req.runes > 0 {
 			q := float64(m.req.runes)
 			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitCharacter, &q
 		}
 	case pathAudioTranscriptions:
+		// Seconds count only on a transcript (m.transcript). The gateway's measurement of the
+		// upload wins; the engine's duration counts only for an upload the gateway cannot measure.
+		if !m.transcript() {
+			break
+		}
 		var sec float64
-		if m.jsonBody && m.body != nil {
+		if plausibleDuration(m.req.audioSec) {
+			sec = m.req.audioSec
+		} else if m.jsonBody && m.body != nil {
 			var v struct {
 				Duration *float64     `json:"duration"`
 				Usage    *usageReport `json:"usage"`
@@ -693,9 +723,6 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 					sec = *v.Usage.Seconds
 				}
 			}
-		}
-		if sec == 0 && plausibleDuration(m.req.audioSec) {
-			sec = m.req.audioSec
 		}
 		if sec > 0 {
 			q := max(store.RoundTenth(sec), 0.1)
