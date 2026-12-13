@@ -719,8 +719,10 @@ func TestLedgerMedia(t *testing.T) {
 	}
 }
 
-// TestStatsMedia: Community Stats shows the images created and the seconds transcribed, all time,
-// as /api/stats gives them, in one tile: "Media created, all time", "N images · M s transcribed".
+// TestStatsMedia: Community Stats shows the images created and the seconds transcribed since the
+// gateway began measuring media on 13 December 2026, as /api/stats gives them, in one tile:
+// "Media since 13 Dec", "N images · M s transcribed". Calls before then hold no media
+// units, so the tile claims no more than that date.
 // A field the API lacks shows a dash, and 0 shows only when the API says 0. The tiles stay one row
 // on the projector and a laptop; the live windows still fit the projector, the taskbar showing on
 // a 1040-high screen included; and on a phone every label and figure shows whole.
@@ -751,7 +753,7 @@ func TestStatsMedia(t *testing.T) {
 			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
 			p.wait("the media figures", `document.fonts.status === "loaded" && `+images+` === "4,321" && `+secs+` === "98,765.4"`, 15*time.Second)
 			pause(t.Context(), 300*time.Millisecond)
-			if got := eval[[]string](p, "the media tile", `[`+tile+`.querySelector(".stat-label").textContent, `+value+`]`); !slices.Equal(got, []string{"Media created, all time", "4,321 images · 98,765.4 s transcribed"}) {
+			if got := eval[[]string](p, "the media tile", `[`+tile+`.querySelector(".stat-label").textContent, `+value+`]`); !slices.Equal(got, []string{"Media since 13 Dec", "4,321 images · 98,765.4 s transcribed"}) {
 				t.Errorf("the media tile reads %q", got)
 			}
 			if !vp.mobile {
