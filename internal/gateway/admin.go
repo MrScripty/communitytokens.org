@@ -27,6 +27,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   gateway-name --clear     return to the default name
   disable-key ID           disable a key, by id or by the label the ledger shows
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
+  rotate-owner-key NAME    issue a new owner key for a box and disable the old one; badges, token and ledger stay
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
   award NAME BADGE [NOTE]  grant an admin badge (eow-founder, eow-member or community-builder), or restore one revoked
   revoke NAME BADGE        revoke a box's badge; the rules leave a revoked badge revoked
@@ -38,7 +39,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request (the answer cap at most once in 2
-// seconds), so it applies without a restart. It prints an invite to out and nothing else secret.
+// seconds), so it applies without a restart. It prints an invite or rotated owner key to out and
+// nothing else secret.
 func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
 	return runAdmin(ctx, st, args, out, time.Now)
 }
@@ -178,6 +180,23 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("box %s disabled; its agent is dropped within 15 seconds\n", a)
+	case "rotate-owner-key":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		secret := newKey()
+		k := store.Key{ID: newKeyID(), Label: keyLabel(secret), Hash: hashSecret(secret), OwnerBox: a, CreatedAt: now().UTC()}
+		if _, err := st.RotateOwnerKey(ctx, a, k); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", a)
+		} else if errors.Is(err, store.ErrBoxDisabled) {
+			return fmt.Errorf("box %s is disabled", a)
+		} else if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, secret); err != nil {
+			return fmt.Errorf("the new owner key was stored and the previous one disabled, but writing it failed (%w): it is shown nowhere else, so rotate again", err)
+		}
 	case "release-name":
 		a, err := arg()
 		if err != nil {
