@@ -1293,18 +1293,23 @@ pre.code code {
 
 @media (min-width: 1200px) {
   .stat-tiles {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr)) repeat(2, minmax(0, 1.6fr));
+    gap: 0.4rem;
+  }
+  /* The stats are one slim row: the body keeps less padding than other windows. */
+  #stats-window .window-body {
+    padding: 0.4rem;
   }
 }
 
 .stat-tiles li {
   border: 2px solid;
   border-color: var(--shade) var(--white) var(--white) var(--shade);
-  padding: 0.25rem 0.6rem 0.35rem;
+  padding: 0.1rem 0.5rem 0.2rem;
   display: flex;
   flex-direction: column-reverse;
   justify-content: start;
-  gap: 0.1rem;
+  gap: 0;
   min-width: 0;
 }
 
@@ -1312,7 +1317,7 @@ pre.code code {
 .stat-value {
   font-family: var(--term);
   font-weight: 400;
-  font-size: clamp(2.2rem, 2.7vw, 2.7rem);
+  font-size: clamp(1.7rem, 2vw, 2.1rem);
   line-height: 1;
   color: var(--navy);
   overflow-wrap: anywhere;
@@ -1329,7 +1334,7 @@ pre.code code {
 
 .stat-label {
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.1;
 }
 
 .screen-body {
@@ -2130,7 +2135,7 @@ td.none {
    leaves. */
 @media (min-width: 1700px) and (min-height: 1040px) {
   .dash-grid {
-    grid-template-rows: auto minmax(18rem, 1fr) auto;
+    grid-template-rows: auto minmax(15rem, 1fr) auto;
   }
   .dash {
     grid-template-rows: auto minmax(auto, 1fr) auto auto auto;
@@ -2187,7 +2192,7 @@ td.none {
     min-height: calc(100vh - 24px - var(--taskbar));
   }
   html.has-taskbar .dash-grid {
-    grid-template-rows: auto minmax(16.8rem, 1fr) auto;
+    grid-template-rows: auto minmax(13.8rem, 1fr) auto;
   }
   html.has-taskbar .dash-grid > .window:not(.is-max) > .window-body {
     padding-block: 0.5rem;

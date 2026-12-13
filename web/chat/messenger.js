@@ -1417,6 +1417,7 @@
       btn.addEventListener("click", () => speakText(p, answer, actions));
       actions.append(btn);
       convos[p.id].el.append(actions);
+      scrollDown(false); // as note does, so a reader at the end stays at the end
     }
 
     // transcribeAudio sends an audio clip to POST /v1/audio/transcriptions and puts the result
@@ -1704,10 +1705,10 @@
         if (first) {
           meta += ", first token in " + secs(first - t0);
         }
-        note(p, "meta", meta);
         if (answer) {
-          addSpeakButton(p, answer);
+          addSpeakButton(p, answer); // above the token line, which stays right above a cut-off or context warning
         }
+        note(p, "meta", meta);
         const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
         if (finish === "length" || (cap > 0 && completion === cap)) {
           cutOff(p, cap);
