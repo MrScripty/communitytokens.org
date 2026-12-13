@@ -251,7 +251,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "could not read the request body")
 		return
 	}
-	req, model, stream, err := p.prepareRelay(sctx, r, box, body)
+	req, model, stream, rm, err := p.prepareRelay(sctx, r, box, body)
 	if errors.Is(err, ErrTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
 		return
@@ -265,7 +265,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, stream, req, start)
+	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, stream, req, rm, start)
 	p.ledger(sctx, box, key.ID, model, start, status, m)
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -282,45 +282,45 @@ func isRelayedPath(path string) bool {
 	return false
 }
 
-func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, error) {
+func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
 	shared := p.hub.models(box)
 	switch r.URL.Path {
 	case pathChatCompletions:
 		maxTokens, err := p.maxTokens(sctx)
 		if err != nil {
 			log.Printf("max_tokens setting: %v", err)
-			return proto.Frame{}, "", false, errInternal
+			return proto.Frame{}, "", false, requestMedia{}, errInternal
 		}
 		shaped, model, err := ShapeRequest(body, shared, maxTokens)
 		if err != nil {
-			return proto.Frame{}, "", false, err
+			return proto.Frame{}, "", false, requestMedia{}, err
 		}
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
-			Header: map[string]string{"Content-Type": "application/json"}}, model, streamed(shaped), nil
+			Header: map[string]string{"Content-Type": "application/json"}}, model, streamed(shaped), requestMedia{path: r.URL.Path}, nil
 	case pathImagesGenerations:
 		shaped, model, err := ShapeImageRequest(body, shared)
 		if err != nil {
-			return proto.Frame{}, "", false, err
+			return proto.Frame{}, "", false, requestMedia{}, err
 		}
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
-			Header: map[string]string{"Content-Type": "application/json"}}, model, false, nil
+			Header: map[string]string{"Content-Type": "application/json"}}, model, false, extractRequestMedia(r.URL.Path, "", shaped), nil
 	case pathAudioSpeech:
 		shaped, model, err := ShapeSpeechRequest(body, shared)
 		if err != nil {
-			return proto.Frame{}, "", false, err
+			return proto.Frame{}, "", false, requestMedia{}, err
 		}
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
-			Header: map[string]string{"Content-Type": "application/json"}}, model, false, nil
+			Header: map[string]string{"Content-Type": "application/json"}}, model, false, extractRequestMedia(r.URL.Path, "", shaped), nil
 	case pathAudioTranscriptions:
 		ct := r.Header.Get("Content-Type")
 		model, err := CheckTranscriptionRequest(ct, body, shared)
 		if err != nil {
-			return proto.Frame{}, "", false, err
+			return proto.Frame{}, "", false, requestMedia{}, err
 		}
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: body,
-			Header: map[string]string{"Content-Type": ct}}, model, false, nil
+			Header: map[string]string{"Content-Type": ct}}, model, false, extractRequestMedia(r.URL.Path, ct, body), nil
 	default:
-		return proto.Frame{}, "", false, errors.New("not found")
+		return proto.Frame{}, "", false, requestMedia{}, errors.New("not found")
 	}
 }
 
@@ -355,6 +355,7 @@ func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time
 			ttft := int(m.first.Sub(start).Milliseconds())
 			u.TTFTMS = &ttft
 		}
+		u.MediaKind, u.MediaUnit, u.MediaQty, u.EquivalentTokens = m.media(status, u.PromptTokens != nil || u.CompletionTokens != nil)
 	}
 	if err := p.st.InsertUsage(ctx, u); err != nil {
 		log.Printf("box %s: ledger: %v", box, err) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
@@ -391,7 +392,7 @@ func streamed(shaped []byte) bool {
 // relay sends req through the hub and copies the response to w. stream says the call asked for a
 // streamed answer (Hub.Do). It returns the status for the ledger, the meter that watched the body
 // (nil when no head arrived), and whether the handler must abort the connection.
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner, stream bool, req proto.Frame, start time.Time) (int, *meter, bool) {
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool) {
 	ctx := r.Context()
 	s, err := p.hub.Do(ctx, box, owner, stream, req)
 	if err != nil {
@@ -423,11 +424,14 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 	}
 	w.Header().Set("Content-Type", ct)
 	mt := mediaType(ct)
-	var m *meter
-	if mt == "application/json" || mt == "text/event-stream" {
-		m = &meter{now: p.now, sse: mt == "text/event-stream"}
+	m := &meter{
+		now:      p.now,
+		sse:      mt == "text/event-stream",
+		jsonBody: mt == "application/json",
+		respType: mt,
+		req:      rm,
 	}
-	if m != nil && m.sse {
+	if m.sse {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.WriteHeader(status)
@@ -442,7 +446,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 			}
 		}
 		if len(b) > 0 {
-			if _, err := w.Write(b); err != nil {
+			if _, err := w.Write(b); err != nil { //nolint:gosec // G705: Content-Type is restricted by allowedResponseType to non-executable types with X-Content-Type-Options: nosniff
 				return err
 			}
 		}
@@ -463,15 +467,13 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 			if ctx.Err() != nil {
 				return statusOf(ctx.Err()), m, false
 			}
-			if m == nil || !m.sse {
+			if !m.sse {
 				return statusOf(err), m, true
 			}
 			_ = out([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
 			return statusOf(err), m, false
 		}
-		if m != nil {
-			m.feed(chunk) // before the consumer can see it, so the first-token time is not late
-		}
+		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
 		if out(chunk) != nil {
 			return statusOf(context.Canceled), m, false
 		}
@@ -512,21 +514,29 @@ func mediaType(v string) string {
 
 const maxLine = MaxBody // longest SSE line or JSON body the meter reads; longer ones are skipped
 
-// meter watches a response for the engine's usage report and, on a stream, the first token.
-// It never keeps the text.
+// meter watches a response for the engine's usage report, first token timing on streams, and
+// factual media measurements (image count or WAV audio duration). It never keeps prompt or answer text.
 type meter struct {
-	sse   bool
-	now   func() time.Time
-	first time.Time
-	line  []byte // a partial SSE line
-	skip  bool   // the current line is too long and is being skipped
-	body  []byte // a JSON response, read for usage when it ends
-	usage *usageReport
+	sse       bool
+	jsonBody  bool
+	respType  string
+	req       requestMedia
+	now       func() time.Time
+	first     time.Time
+	line      []byte // a partial SSE line
+	skip      bool   // the current line or JSON body is too long and is being skipped
+	body      []byte // a JSON response, read for usage/media counts when it ends
+	head      []byte // first wavHeaderLimit bytes of a binary audio response for RIFF/WAVE header parsing
+	respBytes int64
+	usage     *usageReport
 }
 
 type usageReport struct {
-	PromptTokens     *int `json:"prompt_tokens"`
-	CompletionTokens *int `json:"completion_tokens"`
+	PromptTokens     *int     `json:"prompt_tokens"`
+	CompletionTokens *int     `json:"completion_tokens"`
+	InputTokens      *int     `json:"input_tokens"`
+	OutputTokens     *int     `json:"output_tokens"`
+	Seconds          *float64 `json:"seconds"`
 }
 
 type sseChunk struct {
@@ -541,12 +551,21 @@ type sseChunk struct {
 }
 
 func (m *meter) feed(b []byte) {
+	m.respBytes += int64(len(b))
 	if !m.sse {
-		if !m.skip {
-			m.body = append(m.body, b...)
-			if len(m.body) > maxLine {
-				m.body, m.skip = nil, true
+		if m.jsonBody {
+			if !m.skip {
+				m.body = append(m.body, b...)
+				if len(m.body) > maxLine {
+					m.body, m.skip = nil, true
+				}
 			}
+		} else if m.req.path == pathAudioSpeech && len(m.head) < wavHeaderLimit {
+			need := wavHeaderLimit - len(m.head)
+			if len(b) < need {
+				need = len(b)
+			}
+			m.head = append(m.head, b[:need]...)
 		}
 		return
 	}
@@ -603,9 +622,10 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 const maxReportedTokens = 10_000_000
 
 // tokens returns the engine's reported counts, nil when it reported none or a count outside 0 to
-// maxReportedTokens.
+// maxReportedTokens. Accepts both Chat (prompt_tokens/completion_tokens) and OpenAI media
+// (input_tokens/output_tokens) usage shapes.
 func (m *meter) tokens() (prompt, completion *int) {
-	if !m.sse && m.body != nil {
+	if m.jsonBody && m.body != nil {
 		var v struct {
 			Usage *usageReport `json:"usage"`
 		}
@@ -616,7 +636,76 @@ func (m *meter) tokens() (prompt, completion *int) {
 	if m.usage == nil {
 		return nil, nil
 	}
-	return plausibleCount(m.usage.PromptTokens), plausibleCount(m.usage.CompletionTokens)
+	p, c := m.usage.PromptTokens, m.usage.CompletionTokens
+	if p == nil {
+		p = m.usage.InputTokens
+	}
+	if c == nil {
+		c = m.usage.OutputTokens
+	}
+	return plausibleCount(p), plausibleCount(c)
+}
+
+// media returns factual media measurements for successful (2xx) non-text calls and, when the
+// engine reported no token counts of its own, the disclosed v1 equivalent token count.
+func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *float64, eq *int) {
+	if status < 200 || status > 299 || m.respBytes <= 0 {
+		return "", "", nil, nil
+	}
+	switch m.req.path {
+	case pathImagesGenerations:
+		count := 0
+		if m.jsonBody && m.body != nil {
+			var v struct {
+				Data []json.RawMessage `json:"data"`
+			}
+			if json.Unmarshal(m.body, &v) == nil && len(v.Data) >= 1 && len(v.Data) <= MaxImageN {
+				count = len(v.Data)
+			}
+		} else if strings.HasPrefix(m.respType, "image/") {
+			count = 1
+		} else if (m.skip || m.sse) && m.req.imageN >= 1 && m.req.imageN <= MaxImageN {
+			count = m.req.imageN
+		}
+		if count > 0 {
+			q := float64(count)
+			kind, unit, qty = store.MediaKindImage, store.MediaUnitImage, &q
+		}
+	case pathAudioSpeech:
+		if sec, ok := wavDurationSeconds(m.head, m.respBytes); ok {
+			q := max(store.RoundTenth(sec), 0.1)
+			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitSecond, &q
+		} else if m.req.runes > 0 {
+			q := float64(m.req.runes)
+			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitCharacter, &q
+		}
+	case pathAudioTranscriptions:
+		var sec float64
+		if m.jsonBody && m.body != nil {
+			var v struct {
+				Duration *float64     `json:"duration"`
+				Usage    *usageReport `json:"usage"`
+			}
+			if json.Unmarshal(m.body, &v) == nil {
+				if v.Duration != nil && plausibleDuration(*v.Duration) {
+					sec = *v.Duration
+				} else if v.Usage != nil && v.Usage.Seconds != nil && plausibleDuration(*v.Usage.Seconds) {
+					sec = *v.Usage.Seconds
+				}
+			}
+		}
+		if sec == 0 && plausibleDuration(m.req.audioSec) {
+			sec = m.req.audioSec
+		}
+		if sec > 0 {
+			q := max(store.RoundTenth(sec), 0.1)
+			kind, unit, qty = store.MediaKindTranscription, store.MediaUnitSecond, &q
+		}
+	}
+	if qty != nil && !engineTokens {
+		eq = store.EquivalentTokensFor(unit, *qty)
+	}
+	return kind, unit, qty, eq
 }
 
 // plausibleCount is n when it is from 0 to maxReportedTokens, otherwise nil.
