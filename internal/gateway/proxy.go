@@ -26,11 +26,19 @@ import (
 )
 
 const (
-	MaxBody          = 1 << 20 // request body limit
-	DefaultMaxTokens = 4096    // the answer cap (max_tokens) until admin max-tokens sets one
-	maxTokensCeiling = 32768   // the highest answer cap admin max-tokens takes
+	MaxBody          = 1 << 20  // JSON request body limit
+	MaxAudioBody     = 10 << 20 // multipart audio upload limit for transcriptions
+	MaxImageN        = 4        // maximum images per /v1/images/generations call
+	DefaultMaxTokens = 4096     // the answer cap (max_tokens) until admin max-tokens sets one
+	maxTokensCeiling = 32768    // the highest answer cap admin max-tokens takes
 
 	capTTL = 2 * time.Second // the answer cap is read from the database at most once in this time
+
+	pathModels              = "/v1/models"
+	pathChatCompletions     = "/v1/chat/completions"
+	pathImagesGenerations   = "/v1/images/generations"
+	pathAudioSpeech         = "/v1/audio/speech"
+	pathAudioTranscriptions = "/v1/audio/transcriptions"
 )
 
 // ErrTooLarge is ShapeRequest's error for a body over MaxBody.
@@ -41,9 +49,9 @@ var boxNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 func validBoxName(s string) bool { return len(s) >= 3 && len(s) <= 32 && boxNameRE.MatchString(s) }
 
 // Proxy serves each box's OpenAI-compatible API at <box>.<Domain>: it checks the consumer's key
-// and limits, shapes the request, relays it through the hub, and writes one ledger row per chat
-// completion. Only GET /v1/models (answered from the box's card) and POST /v1/chat/completions
-// are served.
+// and limits, shapes or checks the request, relays it through the hub, and writes one ledger row
+// per call. GET /v1/models is answered from the box's card; POST /v1/chat/completions,
+// /v1/images/generations, /v1/audio/speech, and /v1/audio/transcriptions are relayed to the agent.
 type Proxy struct {
 	Domain      string // box hosts are <box>.<Domain>
 	AllowOrigin string // the landing page, which calls boxes from the browser
@@ -191,8 +199,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}
-	chat := r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions"
-	if !chat && (r.Method != http.MethodGet || r.URL.Path != "/v1/models") {
+	relayed := r.Method == http.MethodPost && isRelayedPath(r.URL.Path)
+	if !relayed && (r.Method != http.MethodGet || r.URL.Path != pathModels) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
@@ -204,7 +212,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid key")
 		return
 	}
-	if chat && !p.allow(key.ID, start) { // model lists do not count toward the limits
+	if relayed && !p.allow(key.ID, start) { // model lists do not count toward the limits
 		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}
@@ -225,42 +233,94 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
-		if chat {
+		if relayed {
 			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil)
 		}
 		return
 	}
-	if !chat {
+	if !relayed {
 		p.writeModels(w, box)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
+	limit := int64(MaxBody)
+	if r.URL.Path == pathAudioTranscriptions {
+		limit = MaxAudioBody
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "could not read the request body")
 		return
 	}
-	maxTokens, err := p.maxTokens(sctx)
-	if err != nil {
-		log.Printf("max_tokens setting: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	shaped, model, err := ShapeRequest(body, p.hub.models(box), maxTokens)
+	req, model, stream, err := p.prepareRelay(sctx, r, box, body)
 	if errors.Is(err, ErrTooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
 		return
 	}
 	if err != nil {
+		if errors.Is(err, errInternal) {
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	req := proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
-		Header: map[string]string{"Content-Type": "application/json"}}
 
-	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, streamed(shaped), req, start)
+	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, stream, req, start)
 	p.ledger(sctx, box, key.ID, model, start, status, m)
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
+	}
+}
+
+var errInternal = errors.New("internal error")
+
+func isRelayedPath(path string) bool {
+	switch path {
+	case pathChatCompletions, pathImagesGenerations, pathAudioSpeech, pathAudioTranscriptions:
+		return true
+	}
+	return false
+}
+
+func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, error) {
+	shared := p.hub.models(box)
+	switch r.URL.Path {
+	case pathChatCompletions:
+		maxTokens, err := p.maxTokens(sctx)
+		if err != nil {
+			log.Printf("max_tokens setting: %v", err)
+			return proto.Frame{}, "", false, errInternal
+		}
+		shaped, model, err := ShapeRequest(body, shared, maxTokens)
+		if err != nil {
+			return proto.Frame{}, "", false, err
+		}
+		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
+			Header: map[string]string{"Content-Type": "application/json"}}, model, streamed(shaped), nil
+	case pathImagesGenerations:
+		shaped, model, err := ShapeImageRequest(body, shared)
+		if err != nil {
+			return proto.Frame{}, "", false, err
+		}
+		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
+			Header: map[string]string{"Content-Type": "application/json"}}, model, false, nil
+	case pathAudioSpeech:
+		shaped, model, err := ShapeSpeechRequest(body, shared)
+		if err != nil {
+			return proto.Frame{}, "", false, err
+		}
+		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
+			Header: map[string]string{"Content-Type": "application/json"}}, model, false, nil
+	case pathAudioTranscriptions:
+		ct := r.Header.Get("Content-Type")
+		model, err := CheckTranscriptionRequest(ct, body, shared)
+		if err != nil {
+			return proto.Frame{}, "", false, err
+		}
+		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: body,
+			Header: map[string]string{"Content-Type": ct}}, model, false, nil
+	default:
+		return proto.Frame{}, "", false, errors.New("not found")
 	}
 }
 
@@ -350,19 +410,24 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 	if status < 200 || status > 599 {
 		status = http.StatusBadGateway
 	}
-	// The agent may serve only JSON or SSE on a box name; anything else, HTML included, goes out
-	// as JSON, so a modified agent cannot serve a page from the Foundation's domain.
+	// The agent may serve only safe non-executable media types for this endpoint; anything else,
+	// HTML and SVG included, goes out as JSON, so a modified agent cannot serve a page from the
+	// Foundation's domain.
 	ct := "application/json"
 	for k, v := range s.Head.Header {
 		if http.CanonicalHeaderKey(k) == "Content-Type" {
-			if mt := mediaType(v); mt == "application/json" || mt == "text/event-stream" {
+			if allowedResponseType(req.Path, mediaType(v)) {
 				ct = v
 			}
 		}
 	}
 	w.Header().Set("Content-Type", ct)
-	m := &meter{now: p.now, sse: mediaType(ct) == "text/event-stream"}
-	if m.sse {
+	mt := mediaType(ct)
+	var m *meter
+	if mt == "application/json" || mt == "text/event-stream" {
+		m = &meter{now: p.now, sse: mt == "text/event-stream"}
+	}
+	if m != nil && m.sse {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.WriteHeader(status)
@@ -377,7 +442,6 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 			}
 		}
 		if len(b) > 0 {
-			//nolint:gosec // G705: the body goes out as JSON or an event stream with nosniff, never HTML (above)
 			if _, err := w.Write(b); err != nil {
 				return err
 			}
@@ -399,17 +463,45 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 			if ctx.Err() != nil {
 				return statusOf(ctx.Err()), m, false
 			}
-			if !m.sse {
+			if m == nil || !m.sse {
 				return statusOf(err), m, true
 			}
 			_ = out([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
 			return statusOf(err), m, false
 		}
-		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
+		if m != nil {
+			m.feed(chunk) // before the consumer can see it, so the first-token time is not late
+		}
 		if out(chunk) != nil {
 			return statusOf(context.Canceled), m, false
 		}
 	}
+}
+
+// allowedResponseType reports whether mt is an allowed non-executable Content-Type for path.
+func allowedResponseType(path, mt string) bool {
+	switch path {
+	case pathChatCompletions:
+		return mt == "application/json" || mt == "text/event-stream"
+	case pathImagesGenerations:
+		switch mt {
+		case "application/json", "image/png", "image/jpeg", "image/webp":
+			return true
+		}
+	case pathAudioSpeech:
+		switch mt {
+		case "application/json", "application/octet-stream",
+			"audio/mpeg", "audio/wav", "audio/x-wav", "audio/ogg", "audio/opus",
+			"audio/flac", "audio/aac", "audio/mp4", "audio/webm", "audio/pcm":
+			return true
+		}
+	case pathAudioTranscriptions:
+		switch mt {
+		case "application/json", "text/plain", "text/vtt":
+			return true
+		}
+	}
+	return false
 }
 
 // mediaType returns a Content-Type's media type, lowercased, without parameters.
@@ -647,4 +739,77 @@ func capTokens(raw json.RawMessage, maxTokens int) json.RawMessage {
 		return raw
 	}
 	return json.RawMessage(strconv.Itoa(maxTokens))
+}
+
+func checkJSONModel(body []byte, shared []proto.Model) (map[string]json.RawMessage, string, error) {
+	if len(body) > MaxBody {
+		return nil, "", ErrTooLarge
+	}
+	var req map[string]json.RawMessage
+	if err := json.Unmarshal(body, &req); err != nil || req == nil {
+		return nil, "", errors.New("request body must be a JSON object")
+	}
+	if !proto.ModelKeyOnce(body) {
+		return nil, "", errors.New(`request must name the model once, as "model"`)
+	}
+	var model string
+	if json.Unmarshal(req["model"], &model) != nil || model == "" {
+		return nil, "", errors.New("model is required")
+	}
+	for i := range shared {
+		if shared[i].Name == model {
+			return req, model, nil
+		}
+	}
+	return nil, "", fmt.Errorf("model not shared: %s", model)
+}
+
+// ShapeImageRequest validates a POST /v1/images/generations body: it requires a shared model
+// spelled once as "model", refuses case-folded variants of "n", and checks that an explicit "n"
+// is a whole number from 1 to MaxImageN. Valid bodies are returned unchanged.
+func ShapeImageRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
+	req, model, err := checkJSONModel(body, shared)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, k := range slices.Sorted(maps.Keys(req)) {
+		if k != "n" && strings.EqualFold(k, "n") {
+			return nil, "", fmt.Errorf("key %q must be spelled %q", k, "n")
+		}
+	}
+	if raw, ok := req["n"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if !withinCap(raw, MaxImageN) {
+			return nil, "", fmt.Errorf("n must be a whole number from 1 to %d", MaxImageN)
+		}
+	}
+	return body, model, nil
+}
+
+// ShapeSpeechRequest validates a POST /v1/audio/speech body: it requires a shared model spelled
+// once as "model" within MaxBody and returns valid bodies unchanged.
+func ShapeSpeechRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
+	_, model, err := checkJSONModel(body, shared)
+	if err != nil {
+		return nil, "", err
+	}
+	return body, model, nil
+}
+
+// CheckTranscriptionRequest validates a multipart/form-data POST /v1/audio/transcriptions request:
+// body length up to MaxAudioBody, single "model" field naming a shared model, and a non-empty
+// "file" part.
+func CheckTranscriptionRequest(contentType string, body []byte, shared []proto.Model) (string, error) {
+	if len(body) > MaxAudioBody {
+		return "", ErrTooLarge
+	}
+	model, err := proto.MultipartModel(contentType, body)
+	if err != nil {
+		return "", err
+	}
+	for i := range shared {
+		if shared[i].Name == model {
+			return model, nil
+		}
+	}
+	return "", fmt.Errorf("model not shared: %s", model)
 }

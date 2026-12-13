@@ -2,8 +2,9 @@
 //
 // Enroll trades the enrollment code from communitytokens.org for the box's token once the producer
 // confirms in the browser. Run keeps one outbound websocket to the gateway and relays only
-// GET /v1/models and POST /v1/chat/completions, for the shared models only, to the engine on
-// 127.0.0.1. Nothing else on the computer is reachable through it.
+// GET /v1/models and POST /v1/chat/completions, /v1/images/generations, /v1/audio/speech, and
+// /v1/audio/transcriptions, for the shared models only, to the engine on 127.0.0.1. Nothing else
+// on the computer is reachable through it.
 package agent
 
 import (
@@ -39,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.3"
+	Version  = "0.1.4"
 	Revision = "dev"
 )
 
@@ -55,7 +56,7 @@ const DefaultKeepAlive = 30 * time.Minute
 const (
 	enrollWait     = 10 * time.Minute // an enrollment's life: Confirm comes within it
 	maxBackoff     = 30 * time.Second
-	readLimit      = 4 << 20 // a req frame carries up to 1 MB of body in base64
+	readLimit      = 16 << 20 // a req frame carries up to 10 MiB of multipart audio in base64
 	dialTimeout    = 15 * time.Second
 	welcomeTimeout = 10 * time.Second
 	sendTimeout    = 10 * time.Second
@@ -1367,8 +1368,12 @@ func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req pr
 		rl.models(ctx, send, req.ID)
 	case req.Method == http.MethodPost && req.Path == "/v1/chat/completions":
 		rl.chat(ctx, send, req)
+	case req.Method == http.MethodPost && (req.Path == "/v1/images/generations" || req.Path == "/v1/audio/speech"):
+		rl.jsonPost(ctx, send, req)
+	case req.Method == http.MethodPost && req.Path == "/v1/audio/transcriptions":
+		rl.transcription(ctx, send, req)
 	default:
-		rl.say("refused %q %q: only the model list and chat completions are shared", req.Method, req.Path)
+		rl.say("refused %q %q: endpoint not shared", req.Method, req.Path)
 		reply(send, req.ID, http.StatusNotFound, "not found")
 	}
 }
@@ -1463,17 +1468,17 @@ func (rl *relay) fail(ctx context.Context, send func(proto.Frame) error, id uint
 	_ = send(proto.Frame{T: "error", ID: id, Err: msg})
 }
 
-// chat relays POST /v1/chat/completions to the engine for a shared model and streams the answer
-// back as it comes. It prints the model and, when done, the engine's token counts; never text.
-func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+// checkSharedJSON verifies a JSON request body names a single shared model and returns both the
+// parsed object and model name. On failure it writes the 400 error reply and returns ok=false.
+func (rl *relay) checkSharedJSON(send func(proto.Frame) error, req proto.Frame) (map[string]json.RawMessage, string, bool) {
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(req.Body, &body); err != nil || body == nil {
 		reply(send, req.ID, http.StatusBadRequest, "request body must be a JSON object")
-		return
+		return nil, "", false
 	}
 	if !proto.ModelKeyOnce(req.Body) { // the gateway refuses these first; the agent checks for itself
 		reply(send, req.ID, http.StatusBadRequest, `request must name the model once, as "model"`)
-		return
+		return nil, "", false
 	}
 	var model string
 	if raw, ok := body["model"]; ok {
@@ -1481,11 +1486,21 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 	}
 	if model == "" {
 		reply(send, req.ID, http.StatusBadRequest, "model is required")
-		return
+		return nil, "", false
 	}
 	if !rl.shared[model] {
 		rl.say("refused a call for %q: not shared", model)
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
+		return nil, "", false
+	}
+	return body, model, true
+}
+
+// chat relays POST /v1/chat/completions to the engine for a shared model and streams the answer
+// back as it comes. It prints the model and, when done, the engine's token counts; never text.
+func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	body, model, ok := rl.checkSharedJSON(send, req)
+	if !ok {
 		return
 	}
 	via := ""
@@ -1498,22 +1513,59 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		// thinking left on, so the field works as it does for every other model.
 		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request"
 	}
-	n := rl.seq.Add(1)
-	start := time.Now()
-	rl.say("request %d: %s%s", n, model, via)
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+"/v1/chat/completions", bytes.NewReader(req.Body))
-	if err != nil {
-		reply(send, req.ID, http.StatusInternalServerError, "internal error")
+	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via)
+}
+
+// jsonPost relays POST /v1/images/generations and POST /v1/audio/speech for a shared model.
+func (rl *relay) jsonPost(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	_, model, ok := rl.checkSharedJSON(send, req)
+	if !ok {
 		return
 	}
-	hreq.Header.Set("Content-Type", "application/json")
+	rl.forward(ctx, send, req.ID, req.Path, "application/json", req.Body, model+" ("+req.Path+")")
+}
+
+// transcription relays multipart/form-data POST /v1/audio/transcriptions for a shared model,
+// preserving the Content-Type boundary and raw body bytes.
+func (rl *relay) transcription(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	var ct string
+	for k, v := range req.Header {
+		if http.CanonicalHeaderKey(k) == "Content-Type" {
+			ct = v
+			break
+		}
+	}
+	model, err := proto.MultipartModel(ct, req.Body)
+	if err != nil {
+		reply(send, req.ID, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !rl.shared[model] {
+		rl.say("refused a call for %q: not shared", model)
+		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
+		return
+	}
+	rl.forward(ctx, send, req.ID, req.Path, ct, req.Body, model+" ("+req.Path+")")
+}
+
+// forward streams one validated POST call to rl.base+path and relays its response in chunks.
+func (rl *relay) forward(ctx context.Context, send func(proto.Frame) error, id uint64, path, contentType string, body []byte, label string) {
+	n := rl.seq.Add(1)
+	start := time.Now()
+	rl.say("request %d: %s", n, label)
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+path, bytes.NewReader(body))
+	if err != nil {
+		reply(send, id, http.StatusInternalServerError, "internal error")
+		return
+	}
+	hreq.Header.Set("Content-Type", contentType)
 	resp, err := rl.client.Do(hreq)
 	if err != nil {
-		rl.fail(ctx, send, req.ID, n, "engine unavailable", err)
+		rl.fail(ctx, send, id, n, "engine unavailable", err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }() // before EOF this closes the engine connection, which ends the generation
-	head := proto.Frame{T: "head", ID: req.ID, Status: resp.StatusCode}
+	head := proto.Frame{T: "head", ID: id, Status: resp.StatusCode}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		head.Header = map[string]string{"Content-Type": ct}
 	}
@@ -1527,7 +1579,7 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		k, rerr := resp.Body.Read(buf)
 		if k > 0 {
 			m.feed(buf[:k])
-			if send(proto.Frame{T: "body", ID: req.ID, Body: buf[:k]}) != nil {
+			if send(proto.Frame{T: "body", ID: id, Body: buf[:k]}) != nil {
 				rl.say("request %d cancelled", n)
 				return
 			}
@@ -1536,11 +1588,11 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 			break
 		}
 		if rerr != nil {
-			rl.fail(ctx, send, req.ID, n, "engine stopped mid-answer", rerr)
+			rl.fail(ctx, send, id, n, "engine stopped mid-answer", rerr)
 			return
 		}
 	}
-	if send(proto.Frame{T: "end", ID: req.ID}) != nil {
+	if send(proto.Frame{T: "end", ID: id}) != nil {
 		return
 	}
 	m.finish()
@@ -1560,7 +1612,10 @@ type meter struct {
 
 func newMeter(contentType string) *meter {
 	mt, _, _ := mime.ParseMediaType(contentType)
-	return &meter{sse: mt == "text/event-stream"}
+	return &meter{
+		sse:      mt == "text/event-stream",
+		overflow: mt != "text/event-stream" && mt != "application/json",
+	}
 }
 
 func (m *meter) feed(b []byte) {
