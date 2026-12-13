@@ -99,7 +99,7 @@ func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 		now = time.Now
 	}
 	h := &Hub{Slots: 2, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
-		OfflineAfter: 45 * time.Second, FirstByte: 120 * time.Second, Total: 10 * time.Minute,
+		OfflineAfter: 45 * time.Second, FirstByte: 5 * time.Minute, Total: 10 * time.Minute,
 		SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{},
 		conns: map[*agentConn]struct{}{}, quit: make(chan struct{})}
 	// No agent is connected to a hub that is starting, so rows a previous run left open end now.
@@ -616,6 +616,13 @@ func (h *Hub) release(name string) {
 // so the proxy can still answer with an error status. The caller reads the body with Next and
 // must Close the stream.
 func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (*Stream, error) {
+	return h.DoWithin(ctx, box, owner, req, h.FirstByte)
+}
+
+// DoWithin is Do with its own wait for the first body frame. A batch call (no stream) has no
+// first token: its first body frame is the whole answer, so the proxy passes Total and the call
+// may take as long as any call may.
+func (h *Hub) DoWithin(ctx context.Context, box string, owner bool, req proto.Frame, firstByteWait time.Duration) (*Stream, error) {
 	if err := h.acquire(ctx, box, owner); err != nil {
 		return nil, err
 	}
@@ -636,7 +643,7 @@ func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (
 		s.Close()
 		return nil, ErrWentOffline
 	}
-	firstByte := time.NewTimer(h.FirstByte)
+	firstByte := time.NewTimer(firstByteWait)
 	defer firstByte.Stop()
 	for {
 		s.mu.Lock()

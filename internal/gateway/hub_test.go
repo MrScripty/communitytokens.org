@@ -719,6 +719,33 @@ func TestTotalTimeout(t *testing.T) {
 	}
 }
 
+// TestBatchWaitsPastFirstByte: a batch call (no stream) has no first token, so its whole answer
+// may arrive after FirstByte and still succeed; it times out only at Total. A stream keeps the
+// FirstByte limit (TestFirstByteTimeout).
+func TestBatchWaitsPastFirstByte(t *testing.T) {
+	e := newEnv(t, nil, func(h *Hub) { h.FirstByte = 200 * time.Millisecond; h.Total = 1500 * time.Millisecond })
+	const box = "test-batch"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
+	f := a.nextReq()
+	select { // past FirstByte, inside Total
+	case <-time.After(500 * time.Millisecond):
+	case <-t.Context().Done():
+	}
+	a.answer(f.ID, "ok")
+	if r := recv(t, res); r.status != 200 {
+		t.Fatalf("batch answer after FirstByte: %d %q, want 200", r.status, r.body)
+	}
+
+	res = e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
+	a.nextReq()
+	expectError(t, recv(t, res), 504, "box timed out") // nothing within Total
+	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+}
+
 func TestFirstByteTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name string

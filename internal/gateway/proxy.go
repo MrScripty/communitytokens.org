@@ -323,7 +323,14 @@ func (p *Proxy) key(r *http.Request) (store.Key, error) {
 // must abort the connection.
 func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner bool, req proto.Frame, start time.Time) (int, *meter, bool) {
 	ctx := r.Context()
-	s, err := p.hub.Do(ctx, box, owner, req)
+	wait := p.hub.FirstByte
+	var sb struct {
+		Stream bool `json:"stream"`
+	}
+	if json.Unmarshal(req.Body, &sb) == nil && !sb.Stream {
+		wait = p.hub.Total // a batch answer arrives whole: it may take as long as any call may
+	}
+	s, err := p.hub.DoWithin(ctx, box, owner, req, wait)
 	if err != nil {
 		status := statusOf(err)
 		if ctx.Err() == nil {
