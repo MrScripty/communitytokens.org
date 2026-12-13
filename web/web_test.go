@@ -1090,6 +1090,24 @@ func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 	}
 }
 
+// TestSupportersPage verifies /donate carries the three participation pathways (Producers,
+// Consumers, Supporters), explains what community support funds, and keeps the non-tax-receipt
+// and voluntary-contribution disclosures beside the live Stripe/email controls.
+func TestSupportersPage(t *testing.T) {
+	page := read(t, "donate.html")
+	for _, want := range []string{
+		`SupportPublicAI.exe`,
+		`<h3>Producers</h3>`, `<h3>Consumers</h3>`, `<h3>Supporters</h3>`,
+		`<h3>Compute &amp; Hosting</h3>`, `<h3>People &amp; Craft</h3>`, `<h3>Community &amp; Stewardship</h3>`,
+		`does not issue tax receipts`,
+		`confers no ownership, governance rights or compute credits`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("donate.html lacks %q", want)
+		}
+	}
+}
+
 // TestVouchPages: the key page shows a new key's public label, a vouch link and the key's vouch
 // status, and the dashboard holds a vouch window, closed until opened, whose owner key field is a
 // password field marked autocomplete="off" (Chrome may still offer to save it). The dashboard takes
