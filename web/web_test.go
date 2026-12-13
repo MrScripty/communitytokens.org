@@ -1028,3 +1028,26 @@ func TestProviderToolWarning(t *testing.T) {
 		}
 	}
 }
+
+// TestDashboardMediaAccountingDisclosure verifies the dashboard discloses the v1 media equivalent
+// token formula and renders factual media units and equivalent tokens separately in the ledger and
+// exported JSON report.
+func TestDashboardMediaAccountingDisclosure(t *testing.T) {
+	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
+	for _, want := range []string{
+		`Text token counts come from each engine's own report.`,
+		`1,500 per image, 30 per audio second, 1 per 4 speech characters`,
+	} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`function mediaRowText(`, `function servedText(`, `function totalsTokensText(`,
+		`equivalent_formula:`, `equivalent_tokens:`, `media_qty:`, `media_unit:`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+}

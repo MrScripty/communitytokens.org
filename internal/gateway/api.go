@@ -500,18 +500,30 @@ type modelView struct {
 	ContextLabel  string `json:"context_label"` // "served" or "model maximum"; empty from an agent older than 8b
 }
 
-// totalsView counts served requests (2xx rows) and the tokens the engine reported for them.
+// totalsView counts served requests (2xx rows), engine-reported tokens, factual measured media
+// units (images and audio seconds), and disclosed equivalent tokens for media rows.
 type totalsView struct {
-	Box              string `json:"box,omitempty"`
-	Requests         int    `json:"requests_served"`
-	PromptTokens     int64  `json:"prompt_tokens"`
-	CompletionTokens int64  `json:"completion_tokens"`
-	Tokens           int64  `json:"tokens_served"`
+	Box              string  `json:"box,omitempty"`
+	Requests         int     `json:"requests_served"`
+	PromptTokens     int64   `json:"prompt_tokens"`
+	CompletionTokens int64   `json:"completion_tokens"`
+	Tokens           int64   `json:"tokens_served"`
+	Images           int64   `json:"images_generated,omitempty"`
+	AudioSeconds     float64 `json:"audio_seconds,omitempty"`
+	EquivalentTokens int64   `json:"equivalent_tokens,omitempty"`
 }
 
 func totalsOf(t store.Totals) totalsView {
-	return totalsView{Box: t.Box, Requests: t.Requests, PromptTokens: t.PromptTokens,
-		CompletionTokens: t.CompletionTokens, Tokens: t.PromptTokens + t.CompletionTokens}
+	return totalsView{
+		Box:              t.Box,
+		Requests:         t.Requests,
+		PromptTokens:     t.PromptTokens,
+		CompletionTokens: t.CompletionTokens,
+		Tokens:           t.PromptTokens + t.CompletionTokens,
+		Images:           t.Images,
+		AudioSeconds:     store.RoundTenth(t.AudioSeconds),
+		EquivalentTokens: t.EquivalentTokens,
+	}
 }
 
 // The largest hardware figures a card may report. The agent reads memory from the system and GPU
@@ -831,6 +843,10 @@ type ledgerRowView struct {
 	DurationMS       int       `json:"duration_ms"`
 	Status           int       `json:"status"`
 	Test             bool      `json:"test"`
+	MediaKind        string    `json:"media_kind,omitempty"`
+	MediaUnit        string    `json:"media_unit,omitempty"`
+	MediaQty         *float64  `json:"media_qty,omitempty"`
+	EquivalentTokens *int      `json:"equivalent_tokens,omitempty"`
 }
 
 // ledger serves the newest rows (limit, default 50) and totals per box. Every call a box answered,
@@ -855,17 +871,20 @@ func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var resp struct {
-		Rows   []ledgerRowView `json:"rows"`
-		Totals struct {
+		EquivalentFormula store.EquivalentFormula `json:"equivalent_formula"`
+		Rows              []ledgerRowView         `json:"rows"`
+		Totals            struct {
 			All   totalsView   `json:"all"`
 			Boxes []totalsView `json:"boxes"`
 		} `json:"totals"`
 	}
+	resp.EquivalentFormula = store.CurrentEquivalentFormula()
 	resp.Rows = make([]ledgerRowView, 0, len(rows))
 	for _, u := range rows {
 		resp.Rows = append(resp.Rows, ledgerRowView{ID: u.ID, TS: u.TS, Box: u.Box, Model: u.Model, Key: u.KeyLabel,
 			PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens, TTFTMS: u.TTFTMS,
-			DurationMS: u.DurationMS, Status: u.Status, Test: u.Test})
+			DurationMS: u.DurationMS, Status: u.Status, Test: u.Test,
+			MediaKind: u.MediaKind, MediaUnit: u.MediaUnit, MediaQty: u.MediaQty, EquivalentTokens: u.EquivalentTokens})
 	}
 	resp.Totals.Boxes = make([]totalsView, 0, len(totals))
 	var all store.Totals
@@ -874,6 +893,9 @@ func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 		all.Requests += t.Requests
 		all.PromptTokens += t.PromptTokens
 		all.CompletionTokens += t.CompletionTokens
+		all.Images += t.Images
+		all.AudioSeconds += t.AudioSeconds
+		all.EquivalentTokens += t.EquivalentTokens
 	}
 	resp.Totals.All = totalsOf(all)
 	writeJSON(w, http.StatusOK, resp)

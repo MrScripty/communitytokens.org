@@ -1266,9 +1266,7 @@ function main(handed, takeKey) {
     }
     setText(f.hours, hoursText(c));
     const u = c.usage || {};
-    setText(f.served, finite(u.requests_served) && finite(u.tokens_served)
-      ? plural(u.requests_served, "request", "requests") + ", " + plural(u.tokens_served, "token", "tokens")
-      : DASH);
+    setText(f.served, servedText(u));
     setText(f.queue, finite(c.queue) && finite(c.in_flight) ? num(c.queue) + " waiting, " + num(c.in_flight) + " running" : DASH);
     setText(f.address, c.api_base || "");
     // Chat opens the box's messenger. Its plain address shows on hover; the key, when this page
@@ -1493,6 +1491,71 @@ function main(handed, takeKey) {
     return v === null || v === undefined ? "none" : num(v);
   }
 
+  function formatAudioSecs(v) {
+    return (Math.round(v * 10) / 10).toFixed(1) + " s";
+  }
+
+  function mediaRowText(r) {
+    if (!r || !finite(r.media_qty) || r.media_qty <= 0) {
+      return "";
+    }
+    if (r.media_unit === "image") {
+      return plural(Math.round(r.media_qty), "image", "images");
+    }
+    if (r.media_unit === "second") {
+      return formatAudioSecs(r.media_qty) + (r.media_kind === "speech" ? " speech" : " audio");
+    }
+    if (r.media_unit === "character") {
+      return plural(Math.round(r.media_qty), "char", "chars");
+    }
+    return "";
+  }
+
+  function mediaParts(t) {
+    const parts = [];
+    if (t && finite(t.images_generated) && t.images_generated > 0) {
+      parts.push(plural(t.images_generated, "image", "images"));
+    }
+    if (t && finite(t.audio_seconds) && t.audio_seconds > 0) {
+      parts.push(formatAudioSecs(t.audio_seconds) + " audio");
+    }
+    return parts;
+  }
+
+  function servedText(u) {
+    if (!finite(u.requests_served) || !finite(u.tokens_served)) {
+      return DASH;
+    }
+    const parts = [plural(u.requests_served, "request", "requests")];
+    const hasEq = finite(u.equivalent_tokens) && u.equivalent_tokens > 0;
+    const mp = mediaParts(u);
+    if (u.tokens_served > 0 || (!hasEq && !mp.length)) {
+      parts.push(plural(u.tokens_served, "token", "tokens"));
+    }
+    parts.push(...mp);
+    if (hasEq) {
+      parts.push((u.tokens_served > 0 ? "+" : "") + num(u.equivalent_tokens) + " eq. tokens");
+    }
+    return parts.join(", ");
+  }
+
+  function totalsTokensText(t) {
+    const hasTok = finite(t.tokens_served) && t.tokens_served > 0;
+    const hasEq = finite(t.equivalent_tokens) && t.equivalent_tokens > 0;
+    const mp = mediaParts(t);
+    if (!hasEq && !mp.length) {
+      return n(t.tokens_served);
+    }
+    let text = hasTok ? num(t.tokens_served) : "";
+    if (hasEq) {
+      text += (text ? " (+" : "") + num(t.equivalent_tokens) + " eq." + (text ? ")" : "");
+    }
+    if (mp.length) {
+      text += (text ? " · " : "") + mp.join(", ");
+    }
+    return text || n(t.tokens_served);
+  }
+
   function totalsRow(t, name, tag) {
     const tr = document.createElement("tr");
     const head = cell(tag || "td", name, "", "lead");
@@ -1504,7 +1567,7 @@ function main(handed, takeKey) {
       cell("td", n(t.requests_served), "Requests", "num"),
       cell("td", n(t.prompt_tokens), "Prompt tokens", "num"),
       cell("td", n(t.completion_tokens), "Completion tokens", "num"),
-      cell("td", n(t.tokens_served), "Tokens", "num")
+      cell("td", totalsTokensText(t), "Tokens", "num")
     );
     return tr;
   }
@@ -1531,13 +1594,20 @@ function main(handed, takeKey) {
       const tc = cell("td", "", "Time", "lead");
       tc.append(time);
       const failed = finite(r.status) && (r.status < 200 || r.status >= 300);
+      const mediaTxt = r.prompt_tokens == null && r.completion_tokens == null ? mediaRowText(r) : "";
+      const promptTxt = mediaTxt || count(r.prompt_tokens);
+      const promptEmpty = !mediaTxt && r.prompt_tokens == null;
+      const eqTxt = r.prompt_tokens == null && r.completion_tokens == null && finite(r.equivalent_tokens)
+        ? num(r.equivalent_tokens) + " eq." : "";
+      const compTxt = eqTxt || count(r.completion_tokens);
+      const compEmpty = !eqTxt && r.completion_tokens == null;
       tr.append(
         tc,
         cell("td", r.box || "", "Box"),
         cell("td", r.model || "none", "Model", r.model ? "" : "none"),
         cell("td", r.key || "", "Key"),
-        cell("td", count(r.prompt_tokens), "Prompt tokens", "num" + (r.prompt_tokens == null ? " none" : "")),
-        cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
+        cell("td", promptTxt, "Prompt tokens", "num" + (promptEmpty ? " none" : "")),
+        cell("td", compTxt, "Completion tokens", "num" + (compEmpty ? " none" : "")),
         cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
         cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
         cell("td", finite(r.status) ? String(r.status) : DASH, "Status", "num" + (failed ? " failed" : ""))
@@ -1617,6 +1687,10 @@ function main(handed, takeKey) {
       model: typeof r.model === "string" ? r.model : null,
       prompt_tokens: finite(r.prompt_tokens) ? r.prompt_tokens : null,
       completion_tokens: finite(r.completion_tokens) ? r.completion_tokens : null,
+      media_kind: typeof r.media_kind === "string" && r.media_kind ? r.media_kind : null,
+      media_unit: typeof r.media_unit === "string" && r.media_unit ? r.media_unit : null,
+      media_qty: finite(r.media_qty) ? r.media_qty : null,
+      equivalent_tokens: finite(r.equivalent_tokens) ? r.equivalent_tokens : null,
       ttft_ms_including_queue: finite(r.ttft_ms_including_queue) ? r.ttft_ms_including_queue : null,
       duration_ms: finite(r.duration_ms) ? r.duration_ms : null,
       status: finite(r.status) ? r.status : null,
@@ -1673,6 +1747,7 @@ function main(handed, takeKey) {
         leaderboard: boardR.ok && boardR.data ? boardR.data : null,
         ledger: ledgerR.ok && ledgerR.data
           ? {
+            equivalent_formula: ledgerR.data.equivalent_formula || null,
             totals: ledgerR.data.totals || null,
             status_counts: statusCountsOf(rows),
             rows: rows,
