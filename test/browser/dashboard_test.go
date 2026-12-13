@@ -62,6 +62,7 @@ type fakeAPI struct {
 	boxes       []standIn
 	events      []map[string]any
 	ledgerRows  []map[string]any
+	ledgerTotal map[string]any // the totals /api/ledger gives; nil gives no boxes and an empty all
 	gatewayName string         // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
 	boxesDelay  time.Duration  // how long /api/boxes takes to answer
 	activityAt  []time.Time    // when each /api/activity request arrived
@@ -91,7 +92,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		}
 		f.mu.Lock()
 		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
-		board := f.leaderboard
+		board, ledgerTotal := f.leaderboard, f.ledgerTotal
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
@@ -124,7 +125,11 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			if rows == nil {
 				rows = []map[string]any{}
 			}
-			body = map[string]any{"rows": rows, "totals": map[string]any{"boxes": []any{}, "all": map[string]any{}}}
+			totals := ledgerTotal
+			if totals == nil {
+				totals = map[string]any{"boxes": []any{}, "all": map[string]any{}}
+			}
+			body = map[string]any{"rows": rows, "totals": totals}
 		case "/api/leaderboard":
 			body = board
 			if board == nil {
@@ -602,6 +607,105 @@ func TestDashboardNetworkReportDownload(t *testing.T) {
 		t.Errorf("unreported image metrics must remain null: %+v", report.Ledger.Rows)
 	}
 	p.finish(&site{port: f.port})
+}
+
+// TestLedgerMedia: the Ledger's token columns hold only the counts an engine reported, "none" where
+// it reported none. An image or audio call shows the units the gateway measured, and the disclosed
+// equivalent labelled eq. tokens, in a Media column of its own, blank on chat rows. The totals'
+// Tokens column is the engine count alone, and their Media column holds the media totals. On the
+// projector's table and in the phone's labelled cells.
+func TestLedgerMedia(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	ts := time.Now().UTC().Format(time.RFC3339)
+	row := func(id, model string, prompt, completion any, status int, media ...any) map[string]any {
+		r := map[string]any{"id": id, "ts": ts, "box": "sevslaptop", "model": model, "key": "abc123",
+			"prompt_tokens": prompt, "completion_tokens": completion, "ttft_ms_including_queue": nil, "duration_ms": 1500, "status": status}
+		if len(media) == 4 {
+			r["media_kind"], r["media_unit"], r["media_qty"] = media[0], media[1], media[2]
+			if media[3] != nil {
+				r["equivalent_tokens"] = media[3]
+			}
+		}
+		return r
+	}
+	mediaTotals := map[string]any{"requests_served": 5, "prompt_tokens": 240, "completion_tokens": 55, "tokens_served": 295,
+		"images_generated": 2, "audio_seconds": 7.7, "equivalent_tokens": 3346}
+	all := map[string]any{"requests_served": 8, "prompt_tokens": 840, "completion_tokens": 355, "tokens_served": 1195,
+		"images_generated": 2, "audio_seconds": 7.7, "equivalent_tokens": 3346}
+	boxTotals := map[string]any{"box": "sevslaptop"}
+	for k, v := range mediaTotals {
+		boxTotals[k] = v
+	}
+	f.mu.Lock()
+	f.ledgerRows = []map[string]any{
+		row("r1", "qwen4:35b-a3b", 120, 40, 200),
+		row("r2", "z-image-turbo", nil, nil, 200, "image", "image", 2, 3000),
+		row("r3", "whisper-large-v3", 120, 15, 200, "transcription", "second", 4.5, nil),
+		row("r4", "kokoro-82m", nil, nil, 200, "speech", "second", 3.2, 96),
+		row("r5", "kokoro-82m", nil, nil, 200, "speech", "character", 1000, 250),
+		row("r6", "z-image-turbo", nil, nil, 503),
+	}
+	f.ledgerTotal = map[string]any{
+		"boxes": []any{boxTotals, map[string]any{"box": "studio", "requests_served": 3, "prompt_tokens": 600, "completion_tokens": 300, "tokens_served": 900}},
+		"all":   all,
+	}
+	f.mu.Unlock()
+	f.set(typical[:2], callEvents(typical[:2]))
+
+	cells := func(body string, labels ...string) string {
+		return `[...document.querySelectorAll("` + body + ` tr")].map((tr) => ` + jsString(strings.Join(labels, "|")) + `.split("|")
+			.map((l) => { const c = tr.querySelector('[data-label="' + l + '"]'); return c ? c.textContent : "(no " + l + " cell)"; }).join("|"))`
+	}
+	wantRows := []string{
+		"120|40|",
+		"none|none|2 images · 3,000 eq. tokens",
+		"120|15|4.5 s transcribed",
+		"none|none|3.2 s of speech · 96 eq. tokens",
+		"none|none|1,000 characters · 250 eq. tokens",
+		"none|none|",
+	}
+	mediaAll := "2 images, 7.7 s of audio · 3,346 eq. tokens"
+	wantTotals := []string{"295|" + mediaAll, "900|"}
+	wantFoot := []string{"1,195|" + mediaAll}
+	for _, vp := range []viewport{
+		{name: "ledger-media-1920x1080", width: 1920, height: 1080, scale: 1},
+		{name: "ledger-media-390x844", width: 390, height: 844, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.name = "dash"
+			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+			p.wait("the ledger", `document.fonts.status === "loaded" && document.querySelectorAll("#rows-body tr").length === 6 &&
+				document.querySelectorAll("#totals-body tr").length === 2`, 15*time.Second)
+			heads := eval[[]string](p, "headers", `["#totals", "#rows"].map((t) => [...document.querySelectorAll(t + " thead th")].map((th) => th.textContent).join("|"))`)
+			if want := "Box|Requests|Prompt tokens|Completion tokens|Tokens|Media"; heads[0] != want {
+				t.Errorf("totals headers %q, want %q", heads[0], want)
+			}
+			if want := "Time|Box|Model|Key|Prompt tokens|Completion tokens|Media|First token|Duration|Status"; heads[1] != want {
+				t.Errorf("rows headers %q, want %q", heads[1], want)
+			}
+			if got := eval[[]string](p, "rows", cells("#rows-body", "Prompt tokens", "Completion tokens", "Media")); !slices.Equal(got, wantRows) {
+				t.Errorf("rows:\n got %q\nwant %q", got, wantRows)
+			}
+			if got := eval[[]string](p, "totals", cells("#totals-body", "Tokens", "Media")); !slices.Equal(got, wantTotals) {
+				t.Errorf("totals:\n got %q\nwant %q", got, wantTotals)
+			}
+			if got := eval[[]string](p, "all boxes", cells("#totals-foot", "Tokens", "Media")); !slices.Equal(got, wantFoot) {
+				t.Errorf("all boxes:\n got %q\nwant %q", got, wantFoot)
+			}
+			if vp.mobile {
+				if got := eval[string](p, "phone label", `getComputedStyle(document.querySelector('#rows-body tr:nth-child(2) [data-label="Media"]'), "::before").content`); got != `"Media"` {
+					t.Errorf("the phone's Media cell is labelled %s", got)
+				}
+			}
+			checkPage(t, p)
+			p.snap("ledger-media", "#usage-ledger")
+			p.finish(&site{port: f.port})
+		})
+	}
 }
 
 // contributorRows is the contributors of /api/leaderboard as the gateway serves them: each box with
