@@ -217,7 +217,7 @@ func TestMessengerVouchedOnlyLast(t *testing.T) {
 			body = map[string]any{"donate_url": ""}
 		default:
 			for _, c := range cards {
-				if r.URL.Path == "/api/boxes/"+c["name"].(string) {
+				if name, _ := c["name"].(string); r.URL.Path == "/api/boxes/"+name {
 					body = c
 				}
 			}
