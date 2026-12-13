@@ -67,8 +67,7 @@ type NoEngineError struct {
 
 func (e *NoEngineError) Error() string {
 	return "no AI model is running on this computer.\n" +
-		"Start Ollama, LM Studio, vLLM or llama.cpp's llama-server with a model, then run this command again, " +
-		"or press Get the command for a new one after 10 minutes.\n" +
+		"Start Ollama, LM Studio, vLLM or llama.cpp's llama-server with a model, then run this command again.\n" +
 		"(Looked for " + e.Looked + ".)"
 }
 

@@ -944,3 +944,30 @@ func readerFaults(text string) []string {
 	}
 	return faults
 }
+
+// TestProviderOrder: the model step leads the how-list, and the note sits between the command
+// title and the command itself.
+func TestProviderOrder(t *testing.T) {
+	b, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	order := func(parts ...string) {
+		t.Helper()
+		at := -1
+		for _, p := range parts {
+			i := strings.Index(page, p)
+			if i < 0 || i <= at {
+				t.Fatalf("%q is missing or out of order", p)
+			}
+			at = i
+		}
+	}
+	order("<li>Start a model in Ollama", "<li>Request an invite code.</li>")
+	order(`id="command-note"`, `id="command"`)
+	i := strings.Index(page, `id="command-note"`)
+	if h := strings.LastIndex(page[:i], "<h3"); h < 0 || strings.Contains(page[h:i], "</div>") {
+		t.Fatal("the note does not follow the command title")
+	}
+}

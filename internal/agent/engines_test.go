@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -141,5 +142,23 @@ func TestNoEngineErrorListsEngines(t *testing.T) {
 		if !strings.Contains(err.Error(), port) {
 			t.Errorf("error %q does not name port %s", err, port)
 		}
+	}
+}
+
+// TestEnrollClosedEngineURL: an engine address with nothing behind it says how to fix it once.
+func TestEnrollClosedEngineURL(t *testing.T) {
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := "http://" + l.Addr().String()
+	_ = l.Close()
+	env, _ := newTestEnv(t, u)
+	err = Enroll(context.Background(), env, "somecode", "http://127.0.0.1:1", "")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if n := strings.Count(err.Error(), "run the command again"); n != 1 {
+		t.Fatalf("%d mentions of running the command again in %q", n, err)
 	}
 }
