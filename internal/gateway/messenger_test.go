@@ -188,6 +188,7 @@ type boxStatusJSON struct {
 	Queue        int      `json:"queue"`
 	MaxTokens    int      `json:"max_tokens"`
 	Capabilities []string `json:"capabilities"`
+	AllowTools   bool     `json:"allow_tools"`
 	Models       []struct {
 		Name          string `json:"name"`
 		Parameters    string `json:"parameters"`
@@ -253,8 +254,8 @@ func TestBoxStatus(t *testing.T) {
 	for k := range raw {
 		keys = append(keys, k)
 	}
-	if len(raw) != 9 {
-		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities", keys)
+	if len(raw) != 10 {
+		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities, allow_tools", keys)
 	}
 	// The answer cap's key is the one place "token" may appear.
 	public := strings.Replace(string(got.body), `"max_tokens":4096,`, "", 1)
@@ -416,6 +417,7 @@ func TestBoxCapabilities(t *testing.T) {
 
 	mediaCard := testCard("media-host")
 	mediaCard.Capabilities = []string{"images", "bogus", "chat", "images"}
+	mediaCard.AllowTools = true
 	en := e.enroll("mediabox", mediaCard, "Media")
 
 	// Legacy card without capabilities reports [] on both /api/boxes/{name} and /_/status.
@@ -439,15 +441,15 @@ func TestBoxCapabilities(t *testing.T) {
 	r = httptest.NewRequestWithContext(t.Context(), "GET", "/api/boxes/mediabox", nil)
 	r.Host = "communitytokens.org"
 	e.serve(r).want(t, 200).decode(t, &mediaView)
-	if !slices.Equal(mediaView.Capabilities, []string{proto.CapChat, proto.CapImages}) {
-		t.Fatalf("card capabilities %v, want [chat images]", mediaView.Capabilities)
+	if !slices.Equal(mediaView.Capabilities, []string{proto.CapChat, proto.CapImages}) || !mediaView.AllowTools {
+		t.Fatalf("card capabilities %v allow_tools %v, want [chat images] true", mediaView.Capabilities, mediaView.AllowTools)
 	}
 
 	var st boxStatusJSON
 	r = httptest.NewRequestWithContext(t.Context(), "GET", "/_/status", nil)
 	r.Host = "mediabox.communitytokens.org"
 	e.serve(r).want(t, 200).decode(t, &st)
-	if !slices.Equal(st.Capabilities, []string{proto.CapChat, proto.CapImages}) {
-		t.Fatalf("status capabilities %v, want [chat images]", st.Capabilities)
+	if !slices.Equal(st.Capabilities, []string{proto.CapChat, proto.CapImages}) || !st.AllowTools {
+		t.Fatalf("status capabilities %v allow_tools %v, want [chat images] true", st.Capabilities, st.AllowTools)
 	}
 }

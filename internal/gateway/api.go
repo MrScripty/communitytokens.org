@@ -437,6 +437,7 @@ type cardView struct {
 	Engine       engineView   `json:"engine"`       // detected by the agent
 	Models       []modelView  `json:"models"`       // detected from the engine
 	Capabilities []string     `json:"capabilities"` // OpenAI endpoints detected on the engine; empty from older agents
+	AllowTools   bool         `json:"allow_tools"`  // producer opt-in for client-side tool-calling fields
 	AgentVersion string       `json:"agent_version"`
 	Usage        totalsView   `json:"usage"`  // from the ledger: 2xx rows since the box was created
 	Badges       []badgeView  `json:"badges"` // the badges the box holds, in award order; none on a test box's card
@@ -619,7 +620,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-		Capabilities: capabilitiesOf(c.Capabilities), AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
+		Capabilities: capabilitiesOf(c.Capabilities), AllowTools: c.AllowTools, AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	if g.hub.Online(b.Name) {
 		v.Status = "online"

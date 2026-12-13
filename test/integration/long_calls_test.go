@@ -54,8 +54,9 @@ func TestLongCallsKeepTheConnection(t *testing.T) {
 		Hardware: func(context.Context) (proto.Hardware, error) {
 			return proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, OS: "macOS 26.1", Arch: "arm64"}, nil
 		},
-		Hostname:  func() string { return "kk-macbook" },
-		PollEvery: 100 * time.Millisecond,
+		Hostname:   func() string { return "kk-macbook" },
+		PollEvery:  100 * time.Millisecond,
+		AllowTools: true, // this test exercises the /v1 passthrough using a tools request
 	}
 	key := enroll(t, s, s.url, box, model, env, out)
 	eng.mu.Lock()

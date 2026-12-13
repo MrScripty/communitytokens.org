@@ -88,6 +88,7 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 	}
 	models := g.hub.models(b.Name)
 	caps := g.hub.capabilities(b.Name)
+	allowTools := g.hub.allowTools(b.Name)
 	if models == nil && b.CardJSON != "" { // offline since the gateway started: the card saved at the last hello
 		var c proto.Card
 		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
@@ -95,9 +96,11 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 		}
 		models = c.Models
 		caps = c.Capabilities
+		allowTools = c.AllowTools
 	}
 	v.Models = modelsOf(models)
 	v.Capabilities = capabilitiesOf(caps)
+	v.AllowTools = allowTools
 	return v
 }
 
@@ -114,6 +117,7 @@ type boxStatusView struct {
 	MaxTokens    int         `json:"max_tokens"` // the answer cap, the site's (admin max-tokens): a disabled box shows it too
 	Models       []modelView `json:"models"`
 	Capabilities []string    `json:"capabilities"`
+	AllowTools   bool        `json:"allow_tools"`
 }
 
 // messenger serves the messenger on the apex: the page at /messenger and its files under /_/,

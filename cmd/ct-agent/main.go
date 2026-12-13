@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/agent"
+	"github.com/past5/communitytokens.org/internal/proto"
 )
 
 const usage = `ct-agent shares a model on this computer through communitytokens.org.
@@ -96,6 +97,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	keepAlive := new(time.Duration)
 	slots := new(int)
+	allowTools := new(bool)
+	allowEndpointsRaw := new(string)
+	if cmd == "enroll" || cmd == "configure" || cmd == "run" {
+		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
+		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions, or all)")
+	}
 	if cmd == "run" {
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
 			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
@@ -124,6 +131,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
+	var allowToolsSet, allowEndpointsSet bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "allow-tools":
+			allowToolsSet = true
+		case "allow-endpoints":
+			allowEndpointsSet = true
+		}
+	})
+	allowEndpoints, epErr := parseEndpointsFlag(*allowEndpointsRaw)
+	if epErr != nil {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: %v\n", epErr)
+		fs.Usage()
+		return 2
+	}
 	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
@@ -131,7 +153,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	modelArg := strings.Join(models, ",")
-	env := agent.Env{ConfigPath: *configPath, Out: stdout, EngineURL: *engineURL, KeepAlive: *keepAlive, Slots: *slots}
+	env := agent.Env{
+		ConfigPath:        *configPath,
+		Out:               stdout,
+		EngineURL:         *engineURL,
+		KeepAlive:         *keepAlive,
+		Slots:             *slots,
+		AllowTools:        *allowTools,
+		AllowToolsSet:     allowToolsSet,
+		AllowEndpoints:    allowEndpoints,
+		AllowEndpointsSet: allowEndpointsSet,
+	}
 	switch cmd {
 	case "enroll":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
@@ -193,4 +225,28 @@ func promptInput(stdin *os.File, openTTY func() (*os.File, error)) (in io.Reader
 		return nil, keep
 	}
 	return stdin, keep
+}
+
+// parseEndpointsFlag validates --allow-endpoints: empty or "all" clears restrictions; otherwise
+// every comma-separated token must be a known capability (chat, images, speech, transcriptions).
+func parseEndpointsFlag(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.EqualFold(trimmed, "all") {
+		return nil, nil
+	}
+	var out []string
+	for _, part := range strings.Split(trimmed, ",") {
+		p := strings.ToLower(strings.TrimSpace(part))
+		if p == "" {
+			continue
+		}
+		if len(proto.NormalizeCapabilities([]string{p})) == 0 {
+			return nil, fmt.Errorf("--allow-endpoints: unknown endpoint %q (choose from chat, images, speech, transcriptions, or all)", p)
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("--allow-endpoints: specify at least one endpoint (chat, images, speech, transcriptions, or all)")
+	}
+	return proto.NormalizeCapabilities(out), nil
 }

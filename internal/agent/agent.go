@@ -40,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.7"
+	Version  = "0.1.8"
 	Revision = "dev"
 )
 
@@ -78,11 +78,13 @@ var ErrNotEnrolled = errors.New("not enrolled")
 // Config is what enroll saves and run reads, at ~/.communitytokens/config.json with mode 0600.
 // Token is the box token: it lets this computer serve the box, and it is never printed.
 type Config struct {
-	Server        string   `json:"server"`
-	Box           string   `json:"box"`
-	Token         string   `json:"token"`
-	Models        []string `json:"models"`
-	EngineBaseURL string   `json:"engine_base_url"`
+	Server         string   `json:"server"`
+	Box            string   `json:"box"`
+	Token          string   `json:"token"`
+	Models         []string `json:"models"`
+	EngineBaseURL  string   `json:"engine_base_url"`
+	AllowTools     bool     `json:"allow_tools,omitempty"`
+	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
 }
 
 // DefaultConfigPath is ~/.communitytokens/config.json.
@@ -167,6 +169,17 @@ type Env struct {
 	KeepAlive time.Duration
 	// Slots caps concurrent calls the gateway relays to this box (1..2); 0 uses the gateway default.
 	Slots int
+	// AllowTools opts into forwarding client-side OpenAI tool-calling fields (tools, tool_choice,
+	// functions, function_call). Default false: ct-agent refuses tool fields locally.
+	AllowTools bool
+	// AllowToolsSet records that AllowTools was explicitly passed (e.g. --allow-tools=false on
+	// configure or run), overriding a saved Config.AllowTools value.
+	AllowToolsSet bool
+	// AllowEndpoints restricts which endpoints ct-agent relays (subset of chat, images, speech,
+	// transcriptions). Empty means allow every endpoint detected on the engine.
+	AllowEndpoints []string
+	// AllowEndpointsSet records that AllowEndpoints was explicitly passed, overriding Config.AllowEndpoints.
+	AllowEndpointsSet bool
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -735,8 +748,8 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		}
 	}
 
-	caps := engine.ProbeCapabilities(ctx, client, info)
-	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps}
+	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), env.AllowEndpoints)
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: env.AllowTools}
 	body := map[string]any{"code": code, "card": card}
 	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
 		body["box_token"] = old.Token
@@ -763,7 +776,8 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
-	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL}
+	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
+		AllowTools: env.AllowTools, AllowEndpoints: proto.NormalizeCapabilities(env.AllowEndpoints)}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
@@ -832,6 +846,12 @@ func Configure(ctx context.Context, env Env, model string) error {
 
 	cfg.EngineBaseURL = info.BaseURL
 	cfg.Models = modelNames(chosen)
+	if env.AllowToolsSet || env.AllowTools {
+		cfg.AllowTools = env.AllowTools
+	}
+	if env.AllowEndpointsSet {
+		cfg.AllowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
+	}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
@@ -900,6 +920,14 @@ func Status(ctx context.Context, env Env) error {
 	env.printf("Server: %s\n", cfg.Server)
 	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
 	env.printf("Shared models: %s\n", strings.Join(cfg.Models, ", "))
+	if cfg.AllowTools {
+		env.printf("Tool calls: enabled\n")
+	} else {
+		env.printf("Tool calls: disabled\n")
+	}
+	if eps := proto.NormalizeCapabilities(cfg.AllowEndpoints); len(eps) > 0 {
+		env.printf("Allowed endpoints: %s\n", strings.Join(eps, ", "))
+	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		env.printf("Engine: %v\n", err)
 	} else if info, models, err := engine.DetectAt(ctx, strings.TrimSuffix(cfg.EngineBaseURL, "/")); err != nil {
@@ -1064,9 +1092,21 @@ func (r *runner) prepare(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
+	allowTools := cfg.AllowTools || env.AllowTools
+	if env.AllowToolsSet {
+		allowTools = env.AllowTools
+	}
+	allowEndpoints := proto.NormalizeCapabilities(cfg.AllowEndpoints)
+	if env.AllowEndpointsSet {
+		allowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
+	}
+	epSet := map[string]bool{}
+	for _, ep := range allowEndpoints {
+		epSet[ep] = true
+	}
 	old := r.relay
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, say: r.say}
+		keepAlive: env.KeepAlive, allowTools: allowTools, endpoints: epSet, say: r.say}
 	if old != nil {
 		r.relay.seq.Store(old.seq.Load())
 	}
@@ -1075,6 +1115,14 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	r.say("engine: %s", engineLine(info))
 	r.say("%s", serverSideToolWarning)
+	if allowTools {
+		r.say("tool calls: enabled (--allow-tools)")
+	} else {
+		r.say("tool calls: disabled (pass --allow-tools to enable)")
+	}
+	if len(allowEndpoints) > 0 {
+		r.say("allowed endpoints: %s", strings.Join(allowEndpoints, ", "))
+	}
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
 		served, why = nativeChat(ctx, env, r.say, client, info, base)
@@ -1096,8 +1144,9 @@ func (r *runner) prepare(ctx context.Context) error {
 		_, native = r.relay.native[m.Name]
 		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
 	}
-	caps := engine.ProbeCapabilities(ctx, client, info)
-	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version, Slots: env.Slots, Capabilities: caps}
+	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
+		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools}
 	return nil
 }
 
@@ -1402,16 +1451,108 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 // unless they carry a field that translation would drop (carriedNatively): those, and chats for
 // every other model, go to /v1/chat/completions unchanged.
 type relay struct {
-	base      string
-	client    *http.Client
-	shared    map[string]bool
-	native    map[string]int // model: the num_ctx its calls ask for
-	keepAlive time.Duration  // sent with each native chat; 0 sends none
-	say       func(format string, args ...any)
-	seq       atomic.Int64
+	base       string
+	client     *http.Client
+	shared     map[string]bool
+	native     map[string]int  // model: the num_ctx its calls ask for
+	keepAlive  time.Duration   // sent with each native chat; 0 sends none
+	allowTools bool            // producer opt-in for client-side OpenAI tool-calling fields
+	endpoints  map[string]bool // empty allows all endpoints; otherwise only listed capability names
+	say        func(format string, args ...any)
+	seq        atomic.Int64
+}
+
+// filterCapabilities intersects probed capabilities with a producer's endpoint allowlist.
+// When allow is empty, probed is returned unchanged. When probed is empty, nil is returned
+// so the agent never advertises endpoints the engine did not report.
+func filterCapabilities(probed, allow []string) []string {
+	allowed := proto.NormalizeCapabilities(allow)
+	if len(allowed) == 0 {
+		return probed
+	}
+	if len(probed) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(allowed))
+	for _, c := range allowed {
+		set[c] = true
+	}
+	var out []string
+	for _, c := range probed {
+		if set[c] {
+			out = append(out, c)
+		}
+	}
+	return proto.NormalizeCapabilities(out)
+}
+
+func endpointCapability(path string) string {
+	switch path {
+	case "/v1/chat/completions":
+		return proto.CapChat
+	case "/v1/images/generations":
+		return proto.CapImages
+	case "/v1/audio/speech":
+		return proto.CapSpeech
+	case "/v1/audio/transcriptions":
+		return proto.CapTranscriptions
+	default:
+		return ""
+	}
+}
+
+var (
+	agentBlockedIntegrationKeys = []string{"integrations", "mcp_servers"}
+	agentToolKeys               = []string{"tools", "tool_choice", "functions", "function_call"}
+)
+
+// checkChatPolicy enforces the producer's local security policy on a raw JSON chat completion body.
+// Scanning the raw token stream catches duplicate top-level keys (such as "tools":[...],"tools":null)
+// that map unmarshaling would overwrite. Vendor server-side MCP/integration keys are always refused
+// with highest priority, and client-side tool-calling keys are refused unless --allow-tools is set.
+// A JSON null value counts as absent for tool keys.
+func (rl *relay) checkChatPolicy(rawBody []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(rawBody))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return ""
+	}
+	var toolErr string
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "request body must be a JSON object"
+		}
+		k, ok := keyTok.(string)
+		if !ok {
+			return "request body must be a JSON object"
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return "request body must be a JSON object"
+		}
+		for _, b := range agentBlockedIntegrationKeys {
+			if strings.EqualFold(k, b) {
+				return "server-side tool integrations are not permitted on this box"
+			}
+		}
+		if !rl.allowTools && toolErr == "" {
+			for _, tk := range agentToolKeys {
+				if strings.EqualFold(k, tk) && !bytes.Equal(bytes.TrimSpace(val), []byte("null")) {
+					toolErr = "tool calls are disabled on this box"
+				}
+			}
+		}
+	}
+	return toolErr
 }
 
 func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
+	if capName := endpointCapability(req.Path); capName != "" && len(rl.endpoints) > 0 && !rl.endpoints[capName] {
+		rl.say("refused %q %q: endpoint disabled by producer", req.Method, req.Path)
+		reply(send, req.ID, http.StatusNotFound, "endpoint not shared on this box")
+		return
+	}
 	switch {
 	case req.Method == http.MethodGet && req.Path == "/v1/models":
 		rl.models(ctx, send, req.ID)
@@ -1550,6 +1691,11 @@ func (rl *relay) checkSharedJSON(send func(proto.Frame) error, req proto.Frame) 
 func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req proto.Frame) {
 	body, model, ok := rl.checkSharedJSON(send, req)
 	if !ok {
+		return
+	}
+	if msg := rl.checkChatPolicy(req.Body); msg != "" {
+		rl.say("refused chat for %s: %s", model, msg)
+		reply(send, req.ID, http.StatusBadRequest, msg)
 		return
 	}
 	via := ""
