@@ -178,8 +178,8 @@ These name things and open nothing.
 | Calls running at once | 2 | `internal/gateway/hub.go:97` |
 | Calls waiting | 20; when the list is full, an owner-key call takes the place of the consumer who arrived last | `internal/gateway/hub.go:97`, `:483-508` |
 | Longest wait for a slot | 90 s, then 429 "box busy" | `internal/gateway/hub.go:97`, `:512-539` |
-| Wait for the first answer bytes | 120 s, then 504 | `internal/gateway/hub.go:98`, `:562-610` |
-| Longest call, counted from the relay | 10 minutes. The 120 s first-byte wait has ended long before, so the response head (the engine's status, usually 200) has gone out: a JSON answer is cut off and a stream ends with a `data:` error event. The ledger records 504. | `internal/gateway/hub.go:98`, `:575`; `internal/gateway/proxy.go:260-264`, `:353`, `:383-391` |
+| Wait for the first answer bytes | 5 minutes for a stream, then 504; a batch call waits up to the 10-minute limit | `internal/gateway/hub.go:98`, `:562-610` |
+| Longest call, counted from the relay | 10 minutes. The first-byte wait (5 minutes for a stream) has ended long before, so the response head (the engine's status, usually 200) has gone out: a JSON answer is cut off and a stream ends with a `data:` error event. The ledger records 504. | `internal/gateway/hub.go:98`, `:575`; `internal/gateway/proxy.go:260-264`, `:353`, `:383-391` |
 | Answer bytes held for a slow consumer | 8 MiB. The response head has gone out by then: a JSON answer is cut off and a stream ends with a `data:` error event, "consumer too slow". The ledger records 502. | `internal/gateway/hub.go:47`, `:656-657`; `internal/gateway/proxy.go:260-264`, `:353`, `:383-391` |
 | Largest message read from an agent | 4 MiB | `internal/gateway/hub.go:46`, `:340` |
 | Time for an agent's first `hello` | 10 s | `internal/gateway/hub.go:45`, `:356-362` |
