@@ -2413,6 +2413,63 @@ td.none {
   font-size: 1.25rem;
 }
 
+.donate-note {
+  max-width: 42rem;
+  color: var(--muted);
+  /* on: --grey */
+}
+
+.support-section {
+  display: grid;
+  gap: 1rem;
+}
+
+.support-intro {
+  max-width: 46rem;
+}
+
+.support-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+}
+
+@media (min-width: 760px) {
+  .support-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.support-card {
+  background: var(--light);
+  color: var(--black);
+  /* on: --light */
+  border: 2px solid;
+  border-color: var(--white) var(--dark) var(--dark) var(--white);
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.support-card h3 {
+  color: var(--navy);
+  /* on: --light */
+}
+
+.support-card p {
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.support-card .button {
+  align-self: start;
+}
+
 /* The leaderboard: a night screen in each window, rows in a grid, trophy marks drawn from borders
    and fills. Colours name the night ground they sit on. */
 
