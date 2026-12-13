@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -32,9 +33,27 @@ func shownSubject(subjectType, subjectID, sent string) string {
 	return subjectID
 }
 
+// givenVouchView is one vouch in GET /api/vouches/mine: the subject as a person names it, the box
+// name or the key's label, so a row can go back to POST /api/vouches/revoke as it is.
+type givenVouchView struct {
+	SubjectType string    `json:"subject_type"`
+	SubjectID   string    `json:"subject_id"`
+	VouchedAt   time.Time `json:"vouched_at"`
+}
+
+type myVouchesResp struct {
+	Voucher string           `json:"voucher"`
+	Vouches []givenVouchView `json:"vouches"`
+}
+
 // authOwnerBox verifies Authorization: Bearer <key> belongs to an active, non-disabled owner key
-// whose box is also enabled, returning the owner's key and box name.
+// whose box is also enabled, returning the owner's key and box name. A consumer key gets 403.
 func (g *Gateway) authOwnerBox(ctx context.Context, w http.ResponseWriter, r *http.Request) (store.Key, bool) {
+	return g.authOwnerBoxAs(ctx, w, r, http.StatusForbidden)
+}
+
+// authOwnerBoxAs is authOwnerBox answering notOwner to a key that holds no box.
+func (g *Gateway) authOwnerBoxAs(ctx context.Context, w http.ResponseWriter, r *http.Request, notOwner int) (store.Key, bool) {
 	raw, ok := bearer(r)
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "invalid key")
@@ -50,7 +69,7 @@ func (g *Gateway) authOwnerBox(ctx context.Context, w http.ResponseWriter, r *ht
 		return store.Key{}, false
 	}
 	if k.OwnerBox == "" {
-		writeError(w, http.StatusForbidden, "only an enrolled box owner key can vouch")
+		writeError(w, notOwner, "only an enrolled box owner key can vouch")
 		return store.Key{}, false
 	}
 	if k.OwnerBox == store.VoucherSteward {
@@ -209,6 +228,28 @@ func (g *Gateway) revokeVouch(w http.ResponseWriter, r *http.Request) {
 		Count:       len(vouchers),
 		Vouchers:    vouchers,
 	})
+}
+
+// myVouches answers a box owner with the vouches their box has given that stand (GET
+// /api/vouches/mine). A key is named by its label: a key id goes only to the operator and the key
+// holder. The list holds only the owner's own vouches, so the caller proves the owner key first; a
+// consumer key gets 401, as it is no credential for this list.
+func (g *Gateway) myVouches(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	owner, ok := g.authOwnerBoxAs(sctx, w, r, http.StatusUnauthorized)
+	if !ok {
+		return
+	}
+	given, err := g.st.VouchesGiven(sctx, owner.OwnerBox)
+	if err != nil {
+		internalError(w, "list given vouches", err)
+		return
+	}
+	out := myVouchesResp{Voucher: owner.OwnerBox, Vouches: []givenVouchView{}}
+	for _, v := range given {
+		out.Vouches = append(out.Vouches, givenVouchView{SubjectType: v.SubjectType, SubjectID: v.Shown, VouchedAt: v.VouchedAt})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // getVouches returns the public active vouchers (box names and steward only) for a box or key.

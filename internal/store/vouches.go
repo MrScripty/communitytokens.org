@@ -104,6 +104,35 @@ func (s *Store) CountActiveVouches(ctx context.Context, subjectType, subjectID s
 	return n, err
 }
 
+// GivenVouch is one standing vouch a voucher gave: the subject's type, the subject as a person
+// names it (the box name, or the key's 6-character label, never its id), and when it was given.
+type GivenVouch struct {
+	SubjectType, Shown string
+	VouchedAt          time.Time
+}
+
+// VouchesGiven returns the vouches voucher gave that are not revoked, newest first, for subjects
+// that still exist and are enabled: a box by its name, a key by its label. A key without a label
+// cannot be named, so it is left out.
+func (s *Store) VouchesGiven(ctx context.Context, voucher string) ([]GivenVouch, error) {
+	out := []GivenVouch{}
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var g GivenVouch
+		var at int64
+		if err := rows.Scan(&g.SubjectType, &g.Shown, &at); err != nil {
+			return err
+		}
+		g.VouchedAt = time.Unix(at, 0).UTC()
+		out = append(out, g)
+		return nil
+	}, `SELECT v.subject_type, COALESCE(k.label, b.name), v.vouched_at FROM vouches v
+	    LEFT JOIN keys k ON v.subject_type='key' AND k.id=v.subject_id AND k.disabled=0 AND k.label<>''
+	    LEFT JOIN boxes b ON v.subject_type='box' AND b.name=v.subject_id AND b.disabled=0
+	    WHERE v.voucher=? AND v.revoked_at IS NULL AND COALESCE(k.label, b.name) IS NOT NULL
+	    ORDER BY v.vouched_at DESC, v.subject_type, COALESCE(k.label, b.name)`, voucher)
+	return out, err
+}
+
 // BoxVouchCountsAll returns the active vouch count for every box that holds at least one active
 // vouch whose voucher counts (voucherCounts).
 func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {

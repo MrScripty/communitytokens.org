@@ -338,3 +338,100 @@ func TestAdminVouchByDisabledOwnerKey(t *testing.T) {
 		t.Fatalf("key_friend count %d %v, want 1", n, err)
 	}
 }
+
+// TestMyVouches: GET /api/vouches/mine answers a box owner with the vouches their box has given
+// that stand, newest first: each subject's type, the box name or the key's 6-character label, and
+// when the vouch was given. It leaves out revoked vouches, other boxes' and the steward's vouches,
+// and subjects that are disabled, and never answers a key id. A missing, unknown or disabled key
+// gets 401, and so does a consumer key, which has no box to vouch with.
+func TestMyVouches(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	bobEn := e.enroll("bob", testCard("bob-host"), "Bob Rig")
+	e.enroll("carol", testCard("carol-host"), "Carol Rig")
+	daveEn := e.enroll("dave", testCard("dave-host"), "Dave Rig")
+	for _, k := range []store.Key{
+		{ID: "key_friend", Label: "fr2345", Hash: hashSecret("ctk_fr2345friend")},
+		{ID: "key_gone", Label: "go6789", Hash: hashSecret("ctk_go6789gone")},
+		{ID: "key_off", Label: "of2345", Hash: hashSecret("ctk_of2345off")},
+	} {
+		k.CreatedAt = fc.Now()
+		if err := e.st.InsertKey(t.Context(), k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.addKey("key_consumer", "ctk_consumer", "", false)
+	e.addKey("key_disabled", "ctk_disabled", "", true)
+
+	post := func(path, bearerKey, typ, id string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path,
+			strings.NewReader(`{"subject_type":"`+typ+`","subject_id":"`+id+`"}`))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+bearerKey)
+		return e.serve(r)
+	}
+	mine := func(bearerKey string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/vouches/mine", nil)
+		r.Host = "communitytokens.org"
+		if bearerKey != "" {
+			r.Header.Set("Authorization", "Bearer "+bearerKey)
+		}
+		return e.serve(r)
+	}
+	vouch := func(by, typ, id string) {
+		t.Helper()
+		post("/api/vouches", by, typ, id).want(t, http.StatusOK)
+		fc.Advance(time.Minute)
+	}
+	t0 := fc.Now()
+	vouch(aliceEn.ownerKey, "box", "bob")
+	vouch(aliceEn.ownerKey, "key", "fr2345")
+	vouch(aliceEn.ownerKey, "key", "go6789")
+	vouch(aliceEn.ownerKey, "box", "carol")
+	vouch(aliceEn.ownerKey, "key", "of2345")
+	vouch(bobEn.ownerKey, "key", "fr2345")
+	post("/api/vouches/revoke", aliceEn.ownerKey, "key", "go6789").want(t, http.StatusOK)
+	if _, err := e.admin("vouch", "key", "fr2345"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.DisableBox(t.Context(), "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.admin("disable-key", "key_off"); err != nil {
+		t.Fatal(err)
+	}
+
+	type given struct {
+		SubjectType string    `json:"subject_type"`
+		SubjectID   string    `json:"subject_id"`
+		VouchedAt   time.Time `json:"vouched_at"`
+	}
+	var got struct {
+		Voucher string  `json:"voucher"`
+		Vouches []given `json:"vouches"`
+	}
+	resp := mine(aliceEn.ownerKey).want(t, http.StatusOK)
+	resp.decode(t, &got)
+	want := []given{{"key", "fr2345", t0.Add(time.Minute)}, {"box", "bob", t0}}
+	if got.Voucher != "alice" || !slices.EqualFunc(got.Vouches, want, func(a, b given) bool {
+		return a.SubjectType == b.SubjectType && a.SubjectID == b.SubjectID && a.VouchedAt.Equal(b.VouchedAt)
+	}) {
+		t.Errorf("alice's vouches: %s, want voucher alice and %+v", resp.body, want)
+	}
+	if strings.Contains(string(resp.body), "key_") {
+		t.Errorf("GET /api/vouches/mine answered a key id: %s", resp.body)
+	}
+
+	// A box that has given no vouch gets an empty list.
+	resp = mine(daveEn.ownerKey).want(t, http.StatusOK)
+	if !strings.Contains(string(resp.body), `"vouches":[]`) {
+		t.Errorf("dave's vouches: %s, want an empty list", resp.body)
+	}
+
+	mine("").wantError(t, http.StatusUnauthorized, "invalid key")
+	mine("ctk_nobody").wantError(t, http.StatusUnauthorized, "invalid key")
+	mine("ctk_disabled").wantError(t, http.StatusUnauthorized, "invalid key")
+	mine("ctk_consumer").wantError(t, http.StatusUnauthorized, "only an enrolled box owner key can vouch")
+}

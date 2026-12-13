@@ -114,6 +114,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
 	m.HandleFunc("GET /api/vouches", g.getVouches)
+	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
 	m.HandleFunc("POST /api/vouches", g.addVouch)
 	m.HandleFunc("POST /api/vouches/revoke", g.revokeVouch)
 	m.HandleFunc("GET /api/site", g.siteInfo)
