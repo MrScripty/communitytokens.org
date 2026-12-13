@@ -4,6 +4,7 @@
 //	ct-agent configure [--engine URL] [--model NAME] [--config PATH]
 //	ct-agent run [--keep-alive DURATION] [--config PATH]
 //	ct-agent status [--config PATH]
+//	ct-agent rotate-owner-key [--config PATH]
 package main
 
 import (
@@ -34,6 +35,7 @@ Usage:
                                                        through Ollama's native chat, Ollama keeps them
                                                        loaded DURATION after each call (default 30m)
   ct-agent status                                      show the box, the engine and whether the box is online
+  ct-agent rotate-owner-key                            issue a new owner key for this box and disable the old one
   ct-agent version
 
 Each command takes --config PATH (default ~/.communitytokens/config.json).
@@ -43,10 +45,11 @@ Each command takes --config PATH (default ~/.communitytokens/config.json).
 var runAgent = agent.Run
 
 var synopsis = map[string]string{
-	"enroll":    "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
-	"configure": "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--config PATH]",
-	"status":    "ct-agent status [--config PATH]",
+	"enroll":           "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
+	"configure":        "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
+	"run":              "ct-agent run [--keep-alive DURATION] [--config PATH]",
+	"status":           "ct-agent status [--config PATH]",
+	"rotate-owner-key": "ct-agent rotate-owner-key [--config PATH]",
 }
 
 func main() {
@@ -71,7 +74,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "enroll", "configure", "run", "status":
+	case "enroll", "configure", "run", "status", "rotate-owner-key":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -150,7 +153,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
+	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0, "rotate-owner-key": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
@@ -187,6 +190,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = agent.Status(ctx, env)
 		if errors.Is(err, agent.ErrNotEnrolled) {
 			return 1 // Status said why
+		}
+	case "rotate-owner-key":
+		err = agent.RotateOwnerKey(ctx, env)
+		if errors.Is(err, agent.ErrNotEnrolled) {
+			return 1 // RotateOwnerKey said why
 		}
 	}
 	if err != nil {
