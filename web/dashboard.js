@@ -1580,8 +1580,25 @@ function main(handed, takeKey) {
   const ledgerPoller = poller(pollLedger, LEDGER_EVERY);
   const gatewayNamePoller = poller(pollGatewayName, SITE_EVERY);
 
+  // The figures in the stats row set its height, and the windows below take the rest of the
+  // screen: when it changes, the drawings and the console follow as they do on a window resize.
+  if (window.ResizeObserver) {
+    let statsHeight = $("stats-window").offsetHeight;
+    new ResizeObserver(() => {
+      if ($("stats-window").offsetHeight !== statsHeight) {
+        statsHeight = $("stats-window").offsetHeight;
+        window.dispatchEvent(new Event("resize"));
+      }
+    }).observe($("stats-window"));
+  }
+
   let resizing = 0;
   window.addEventListener("resize", () => {
+    // A console at its end stays there when its height changes: the taskbar's coming dispatches this at once.
+    const consoleBox = $("live-console");
+    if (consoleBox.scrollHeight - consoleBox.scrollTop - consoleBox.clientHeight < 48) {
+      consoleBox.scrollTop = consoleBox.scrollHeight;
+    }
     window.cancelAnimationFrame(resizing);
     resizing = window.requestAnimationFrame(() => {
       net.key = "";
