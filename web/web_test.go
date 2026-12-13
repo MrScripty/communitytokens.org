@@ -749,8 +749,9 @@ func TestPageCopy(t *testing.T) {
 		"/img/step-share.png", "/img/step-key.png", "/img/step-relay.png", "/img/step-ledger.png",
 		`<p class="role-label">Compute provider</p>`, `<a class="button go" href="#share-your-computer">Share your computer</a>`,
 		`<p class="role-label">AI user</p>`, `<a class="button go" href="#get-an-api-key">Get an API key</a>`,
+		"<li>Start a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer. The command looks for it.</li>",
 		"<li>Request an invite code.</li>",
-		"<li>Run a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer.</li>",
+		`<p class="hint" id="command-note">Start your model before you paste this.</p>`,
 		"<li>Fill in the form, press Get the command and paste it into Terminal.</li>",
 		"<li>Pick your model, type the confirmation code and press Confirm.</li>",
 		"<li>Read and accept the notice.</li>", "<li>Press Get a key.</li>",
@@ -942,4 +943,31 @@ func readerFaults(text string) []string {
 		}
 	}
 	return faults
+}
+
+// TestProviderOrder: the model step leads the how-list, and the note sits between the command
+// title and the command itself.
+func TestProviderOrder(t *testing.T) {
+	b, err := fs.ReadFile(files, "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(b)
+	order := func(parts ...string) {
+		t.Helper()
+		at := -1
+		for _, p := range parts {
+			i := strings.Index(page, p)
+			if i < 0 || i <= at {
+				t.Fatalf("%q is missing or out of order", p)
+			}
+			at = i
+		}
+	}
+	order("<li>Start a model in Ollama", "<li>Request an invite code.</li>")
+	order(`id="command-note"`, `id="command"`)
+	i := strings.Index(page, `id="command-note"`)
+	if h := strings.LastIndex(page[:i], "<h3"); h < 0 || strings.Contains(page[h:i], "</div>") {
+		t.Fatal("the note does not follow the command title")
+	}
 }

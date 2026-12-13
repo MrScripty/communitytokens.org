@@ -39,7 +39,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.0"
+	Version  = "0.1.1"
 	Revision = "dev"
 )
 
@@ -527,6 +527,10 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		info, models, err = engine.Detect(ctx)
 	}
 	if err != nil {
+		var none *engine.NoEngineError
+		if errors.As(err, &none) {
+			return err
+		}
 		return fmt.Errorf("%w: start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again", err)
 	}
 	if err := checkEngineURL(info.BaseURL); err != nil {

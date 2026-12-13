@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -130,13 +131,34 @@ func TestNoEngineErrorListsEngines(t *testing.T) {
 	if err == nil {
 		t.Skip("an engine runs on this computer")
 	}
-	want := "start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again"
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("error %q lacks %q", err, want)
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	if first != "no AI model is running on this computer." {
+		t.Fatalf("first line %q", first)
 	}
-	for _, addr := range []string{"127.0.0.1:11434", "127.0.0.1:1234", "127.0.0.1:8000", "127.0.0.1:8080"} {
-		if !strings.Contains(err.Error(), addr) {
-			t.Errorf("error %q does not name %s", err, addr)
+	if !strings.Contains(err.Error(), "Start Ollama, LM Studio, vLLM or llama.cpp's llama-server with a model, then run this command again") {
+		t.Fatalf("error %q lacks the action", err)
+	}
+	for _, port := range []string{"11434", "1234", "8000", "8080"} {
+		if !strings.Contains(err.Error(), port) {
+			t.Errorf("error %q does not name port %s", err, port)
 		}
+	}
+}
+
+// TestEnrollClosedEngineURL: an engine address with nothing behind it says how to fix it once.
+func TestEnrollClosedEngineURL(t *testing.T) {
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := "http://" + l.Addr().String()
+	_ = l.Close()
+	env, _ := newTestEnv(t, u)
+	err = Enroll(context.Background(), env, "somecode", "http://127.0.0.1:1", "")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if n := strings.Count(err.Error(), "run the command again"); n != 1 {
+		t.Fatalf("%d mentions of running the command again in %q", n, err)
 	}
 }

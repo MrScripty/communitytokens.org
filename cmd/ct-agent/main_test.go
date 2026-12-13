@@ -157,7 +157,7 @@ func TestRunCommands(t *testing.T) {
 	}{
 		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"help"}, 0, "ct-agent enroll CODE", ""},
-		{[]string{"version"}, 0, "ct-agent 0.1.0 (dev)\n", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.1 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},
 		{[]string{"serve"}, 2, "", `unknown command "serve"`},
 		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},

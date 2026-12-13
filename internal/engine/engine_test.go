@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net"
 	"net/http"
@@ -311,9 +312,20 @@ func TestDetectNone(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	for _, u := range urls {
-		if !strings.Contains(err.Error(), strings.TrimPrefix(u, "http://")) {
-			t.Fatalf("error %q does not name %s", err, u)
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	if first != "no AI model is running on this computer." {
+		t.Fatalf("first line %q", first)
+	}
+	if strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("error %q prints the probe errors", err)
+	}
+	var none *NoEngineError
+	if !errors.As(err, &none) || len(none.Causes) != 4 {
+		t.Fatalf("error %v keeps no probe detail", err)
+	}
+	for i, u := range urls {
+		if !strings.Contains(none.Causes[i].Error(), strings.TrimPrefix(u, "http://")) {
+			t.Fatalf("cause %q does not name %s", none.Causes[i], u)
 		}
 	}
 	if time.Since(start) > 5*time.Second {
@@ -328,7 +340,7 @@ func TestDetectDefaultPortsNamed(t *testing.T) {
 		return // an engine runs on this computer
 	}
 	for _, port := range []string{"11434", "1234", "8000", "8080"} {
-		if !strings.Contains(err.Error(), "127.0.0.1:"+port) {
+		if !strings.Contains(err.Error(), port) {
 			t.Fatalf("error %q lacks port %s", err, port)
 		}
 	}
@@ -509,15 +521,14 @@ func TestUnrelatedServerNotDetected(t *testing.T) {
 	}
 }
 
-// The error names all four addresses.
+// The error names the four ports, on one line after the action.
 func TestDetectNoneNamesFour(t *testing.T) {
 	_, _, err := detect(context.Background(), "http://127.0.0.1:11434", "http://127.0.0.1:1234", "http://127.0.0.1:8000", "http://127.0.0.1:8080")
 	if err == nil {
 		t.Skip("an engine runs on this computer")
 	}
-	for _, want := range []string{"Ollama at 127.0.0.1:11434", "LM Studio at 127.0.0.1:1234", "vLLM at 127.0.0.1:8000", "llama-server at 127.0.0.1:8080"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q lacks %q", err, want)
-		}
+	want := "(Looked for Ollama on port 11434, LM Studio on 1234, vLLM on 8000, llama-server on 8080.)"
+	if lines := strings.Split(err.Error(), "\n"); len(lines) != 3 || lines[2] != want {
+		t.Errorf("error %q lacks the last line %q", err, want)
 	}
 }
