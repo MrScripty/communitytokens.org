@@ -411,3 +411,23 @@ func TestChatImageProgress(t *testing.T) {
 		}
 	}
 }
+
+// TestChatComputeAttribution verifies generated images and audio render a dynamic community
+// compute attribution caption using bidi-isolated provider and model names.
+func TestChatComputeAttribution(t *testing.T) {
+	js, css := readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`function mediaCredit(`, `"figcaption"`, `"media-credit"`,
+		`"Powered by Community Compute · "`, `"Provider: "`, `" · Model: "`, `" · Time: "`,
+		`media-credit-inline`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.media-credit`, `.media-credit-head`, `.media-credit-detail`, `.media-actions`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

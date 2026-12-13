@@ -140,11 +140,17 @@ func TestChatMedia(t *testing.T) {
 	p.wait("connected", `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway"`,
 		10*time.Second)
 
-	// 1. /image renders a decoded blob: image under the live boxPageCSP (both b64_json and raw image/png).
+	// 1. /image renders a decoded blob: image under the live boxPageCSP (both b64_json and raw image/png)
+	// with a community compute attribution caption naming the box, model and gateway.
 	p.send("/image Sunset over Burrard Inlet", true)
-	p.wait("generated image loaded (b64_json)", `(() => {
-		const img = document.querySelector(".convo:not([hidden]) .media-img");
-		return !!img && img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1;
+	p.wait("generated image loaded with attribution (b64_json)", `(() => {
+		const fig = document.querySelector(".convo:not([hidden]) .media-figure");
+		const img = fig && fig.querySelector(".media-img");
+		const cap = fig && fig.querySelector("figcaption.media-credit");
+		return !!img && img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1 &&
+			!!cap && cap.textContent.includes("Powered by Community Compute") &&
+			cap.textContent.includes("Vancouver Community Gateway") &&
+			cap.textContent.includes("qwen4:35b-a3b") && cap.textContent.includes("Provider:");
 	})()`, 10*time.Second)
 
 	p.send("/image raw-png meetup background", true)
@@ -178,11 +184,14 @@ func TestChatMedia(t *testing.T) {
 		return !!a && a.src.startsWith("blob:");
 	})()`, 10*time.Second)
 
-	// 3. /speak renders a standalone blob: <audio> control in the transcript.
+	// 3. /speak renders a standalone blob: <audio> control with attribution in the transcript.
 	p.send("/speak Good evening Vancouver", true)
-	p.wait("/speak audio player", `(() => {
+	p.wait("/speak audio player with attribution", `(() => {
 		const a = document.querySelector(".convo:not([hidden]) .line.media audio.media-audio");
-		return !!a && a.src.startsWith("blob:");
+		const fig = a && a.closest(".media-figure");
+		const cap = fig && fig.querySelector("figcaption.media-credit");
+		return !!a && a.src.startsWith("blob:") && !!cap && cap.textContent.includes("Powered by Community Compute") &&
+			cap.textContent.includes("qwen4:35b-a3b");
 	})()`, 10*time.Second)
 
 	// 4. Audio file upload calls /v1/audio/transcriptions and puts the transcript in #message.
