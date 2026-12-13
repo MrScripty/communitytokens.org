@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -100,7 +101,7 @@ func TestPeerVouchingAndVouchedOnly(t *testing.T) {
 
 	// 5. Unvouched consumer key is refused with 403 on Bob's --vouched-only box.
 	chat := chatBody("qwen4:35b-a3b", "hello", false)
-	if res := e.post("bob", "ctk_unvouched", chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+	if res := e.post("bob", "ctk_unvouched", chat); res.status != 403 || !strings.Contains(res.body, "This box takes vouched keys and box owners only.") {
 		t.Fatalf("unvouched caller: got %d %s, want 403", res.status, res.body)
 	}
 
@@ -137,10 +138,10 @@ func TestPeerVouchingAndVouchedOnly(t *testing.T) {
 	if err := e.st.DisableBox(t.Context(), "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if res := e.post("bob", "ctk_friend_key", chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+	if res := e.post("bob", "ctk_friend_key", chat); res.status != 403 || !strings.Contains(res.body, "This box takes vouched keys and box owners only.") {
 		t.Fatalf("after disabling voucher box alice: got %d %s, want 403", res.status, res.body)
 	}
-	if res := e.post("bob", aliceEn.ownerKey, chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+	if res := e.post("bob", aliceEn.ownerKey, chat); res.status != 403 || !strings.Contains(res.body, "This box takes vouched keys and box owners only.") {
 		t.Fatalf("disabled box owner on vouched-only box: got %d %s, want 403", res.status, res.body)
 	}
 	postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"box","subject_id":"bob"}`).wantError(t, 403, "box is disabled")
@@ -166,8 +167,49 @@ func TestPeerVouchingAndVouchedOnly(t *testing.T) {
 	if err := Admin(t.Context(), e.st, []string{"revoke-vouch", "key", "fr1234"}, &out); err != nil {
 		t.Fatalf("admin revoke-vouch: %v", err)
 	}
-	if res := e.post("bob", "ctk_friend_key", chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+	if res := e.post("bob", "ctk_friend_key", chat); res.status != 403 || !strings.Contains(res.body, "This box takes vouched keys and box owners only.") {
 		t.Fatalf("after revoke: got %d %s, want 403", res.status, res.body)
+	}
+}
+
+// TestVouchedOnlyRefusalNamesLabel: a vouched-only box refuses a caller without a vouch with a
+// message that names the caller's own key label, which is public, and says how to get vouched. The
+// key itself never comes back. A key without a label gets the same advice without one.
+func TestVouchedOnlyRefusalNamesLabel(t *testing.T) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
+	bobCard := testCard("bob-host")
+	bobCard.VouchedOnly = true
+	bobEn := e.enroll("bob", bobCard, "Bob Vouched Rig")
+	bobConn := e.connectCard("bob", bobEn.token, true, &bobCard)
+	defer func() { _ = bobConn.ws.CloseNow() }()
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_stranger", Label: "ab2cde", Hash: hashSecret("ctk_ab2cdestrangerkey"), CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.addKey("key_nolabel", "ctk_nolabel", "", false)
+	chat := chatBody("qwen4:35b-a3b", "hello", false)
+	for _, tc := range []struct{ secret, want string }{
+		{"ctk_ab2cdestrangerkey", "This box takes vouched keys and box owners only. Share your key's label, ab2cde, " +
+			"with someone who runs a box and ask them to vouch for it."},
+		{"ctk_nolabel", "This box takes vouched keys and box owners only. Share your key's label " +
+			"with someone who runs a box and ask them to vouch for it."},
+	} {
+		res := e.post("bob", tc.secret, chat)
+		var body struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(res.body), &body); err != nil {
+			t.Fatalf("%s: answer %q is not JSON: %v", tc.secret, res.body, err)
+		}
+		if res.status != http.StatusForbidden || body.Error.Message != tc.want {
+			t.Errorf("caller %s without a vouch: got %d %q, want 403 %q", tc.secret, res.status, body.Error.Message, tc.want)
+		}
+		if strings.Contains(res.body, tc.secret) {
+			t.Errorf("the refusal echoes the key: %s", res.body)
+		}
 	}
 }
 
@@ -216,7 +258,7 @@ func TestDisabledOwnerKeyVoidsVouches(t *testing.T) {
 	ch := e.postAsync("bob", "ctk_friend_key", chat)
 	select {
 	case res := <-ch:
-		if res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+		if res.status != 403 || !strings.Contains(res.body, "This box takes vouched keys and box owners only.") {
 			t.Fatalf("after disabling alice's owner key: got %d %s, want 403", res.status, res.body)
 		}
 	case f := <-bobConn.reqs:

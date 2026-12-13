@@ -238,7 +238,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !ok {
-			writeError(w, http.StatusForbidden, "this box requires a community-vouched key")
+			writeError(w, http.StatusForbidden, notVouched(key.Label))
 			return
 		}
 	}
@@ -292,6 +292,17 @@ func isRelayedPath(path string) bool {
 		return true
 	}
 	return false
+}
+
+// notVouched is the 403 a vouched-only box gives a caller without a vouch. It names the caller's
+// key label, which the ledger shows anyway, and says how to get vouched; the key never comes back.
+func notVouched(label string) string {
+	share := "Share your key's label"
+	if label != "" {
+		share += ", " + label + ","
+	}
+	return "This box takes vouched keys and box owners only. " + share +
+		" with someone who runs a box and ask them to vouch for it."
 }
 
 // callerVouched reports whether key may call a --vouched-only box: always allowed for the box's

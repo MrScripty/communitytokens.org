@@ -121,7 +121,7 @@ sequenceDiagram
             alt count >= 1
                 Proxy->>Agent: Relay request
             else count == 0
-                Proxy-->>Caller: 403 Forbidden ("this box requires a community-vouched key")
+                Proxy-->>Caller: 403 Forbidden, naming the caller's key label and how to get vouched
             end
         end
     end
