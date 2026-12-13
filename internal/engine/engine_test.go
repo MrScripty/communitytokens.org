@@ -581,25 +581,34 @@ func TestDetectOpenAIStrataAndContext(t *testing.T) {
 		t.Fatalf("owned_by strata: models %+v", models)
 	}
 
-	// Server header fallback with max_model_len when owned_by is generic.
-	strataHeader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Server", "Strata/1.2.0")
-		if r.URL.Path == "/v1/models" {
-			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"qwen4-35b-a3b-unlocked","owned_by":"local","max_model_len":131072}]}`))
-			return
+	// Server header dynamically names any OpenAI-compatible engine that identifies itself
+	// (such as Strata or Warden) without hardcoding each engine name; generic HTTP servers stay generic.
+	for _, tc := range []struct {
+		header, wantName, wantVer string
+	}{
+		{"Strata/1.2.0", "Strata", "1.2.0"},
+		{"Warden/0.3.0", "Warden", "0.3.0"},
+		{"uvicorn", NameGeneric, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Server", tc.header)
+			if r.URL.Path == "/v1/models" {
+				_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"qwen4-35b-a3b-unlocked","owned_by":"local","max_model_len":131072}]}`))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		info, models, err = DetectAt(context.Background(), srv.URL)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("header %q: %v", tc.header, err)
 		}
-		http.NotFound(w, r)
-	}))
-	defer strataHeader.Close()
-	info, models, err = DetectAt(context.Background(), strataHeader.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Name != NameStrata || info.Version != "1.2.0" {
-		t.Fatalf("header strata: info %+v", info)
-	}
-	if len(models) != 1 || models[0].ContextLength != 131072 || models[0].ContextLabel != ContextServed {
-		t.Fatalf("header strata: models %+v", models)
+		if info.Name != tc.wantName || info.Version != tc.wantVer {
+			t.Fatalf("header %q: info %+v, want (%q, %q)", tc.header, info, tc.wantName, tc.wantVer)
+		}
+		if len(models) != 1 || models[0].ContextLength != 131072 || models[0].ContextLabel != ContextServed {
+			t.Fatalf("header %q: models %+v", tc.header, models)
+		}
 	}
 
 	// An unidentified OpenAI server on port 8080 stays generic (nothing hardcoded to the port).

@@ -439,11 +439,9 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			info.Version = ver.Version
 		}
 	default:
-		if srv := hdr.Get("Server"); strings.Contains(strings.ToLower(srv), "strata") {
-			info.Name = NameStrata
-			if _, v, ok := strings.Cut(srv, "/"); ok {
-				info.Version = strings.TrimSpace(strings.Fields(v)[0])
-			}
+		if name, ver := parseServerHeader(hdr.Get("Server")); name != "" {
+			info.Name = name
+			info.Version = ver
 		}
 	}
 	models := make([]proto.Model, 0, len(list.Data))
@@ -466,4 +464,30 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 		models = append(models, m)
 	}
 	return info, models, nil
+}
+
+// genericHTTPServers are common HTTP runtimes or proxies whose Server header names the web
+// framework rather than the model engine behind it.
+var genericHTTPServers = map[string]bool{
+	"aiohttp": true, "apache": true, "caddy": true, "cloudflare": true, "daphne": true,
+	"envoy": true, "go": true, "go-http-client": true, "gunicorn": true, "haproxy": true,
+	"hypercorn": true, "nginx": true, "openresty": true, "python": true, "traefik": true,
+	"uvicorn": true, "waitress": true, "werkzeug": true,
+}
+
+// parseServerHeader reads an RFC 9110 product/version token (such as "Warden/0.3.0" or
+// "Strata/1.2.0") from an HTTP Server header, ignoring generic HTTP runtimes.
+func parseServerHeader(raw string) (name, version string) {
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return "", ""
+	}
+	prod, ver, ok := strings.Cut(fields[0], "/")
+	if !ok || prod == "" || len(prod) > 40 || len(ver) > 40 {
+		return "", ""
+	}
+	if genericHTTPServers[strings.ToLower(prod)] {
+		return "", ""
+	}
+	return prod, ver
 }

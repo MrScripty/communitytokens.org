@@ -18,7 +18,7 @@ flowchart LR
     agent -->|"asks the local model"| model
 ```
 
-The agent opens no port on the provider's computer. It connects out to the gateway and keeps the connection open, and answers travel back the same way. It forwards only to an engine bound on loopback (`127.0.0.1` or `::1`) on the same computer; pass `--engine http://127.0.0.1:<port>` to pick a specific local server, or run `ct-agent configure` to change the saved engine or model without a new enrollment code.
+The agent opens no port on the provider's computer. It connects out to the gateway and keeps the connection open, and answers travel back the same way. It forwards only to an engine bound on loopback (`127.0.0.1` or `::1`) on the same computer; pass `--engine <port>` (or `--engine http://127.0.0.1:<port>`) to pick a specific local server, or run `ct-agent configure` to change the saved engine or model without a new enrollment code.
 
 ## What's in this repo
 

@@ -267,4 +267,28 @@ func TestConfigureUpdatesWithoutCode(t *testing.T) {
 	if err := Configure(context.Background(), badEnv, ""); err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
 		t.Fatalf("non-loopback engine: got %v", err)
 	}
+
+	// Bare port shorthand (--engine <port> or :<port>) resolves to http://127.0.0.1:<port>.
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(strata.srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []string{port, ":" + port} {
+		portEnv, _ := newTestEnv(t, spec)
+		portEnv.ConfigPath = env.ConfigPath
+		if err := Configure(context.Background(), portEnv, "qwen4-35b-a3b-unlocked"); err != nil {
+			t.Fatalf("Configure --engine %q: %v", spec, err)
+		}
+		gotCfg, err := LoadConfig(env.ConfigPath)
+		if err != nil || gotCfg.EngineBaseURL != "http://127.0.0.1:"+port {
+			t.Fatalf("--engine %q saved %+v %v", spec, gotCfg, err)
+		}
+	}
+	for _, bad := range []string{"0", "70000", ":0"} {
+		portEnv, _ := newTestEnv(t, bad)
+		portEnv.ConfigPath = env.ConfigPath
+		if err := Configure(context.Background(), portEnv, ""); err == nil {
+			t.Fatalf("invalid port %q should fail", bad)
+		}
+	}
 }

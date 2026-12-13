@@ -86,7 +86,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
 	}
 	if cmd == "enroll" || cmd == "configure" {
-		fs.StringVar(engineURL, "engine", "", "loopback `URL` of the local engine on 127.0.0.1 or ::1 (for example http://127.0.0.1:8080)")
+		fs.StringVar(engineURL, "engine", "", "local loopback `port or URL` on 127.0.0.1 or ::1 (for example 8080 or http://127.0.0.1:8080)")
 		fs.StringVar(model, "model", "", "the `model` to share; without it ct-agent lists the engine's models and asks")
 	}
 	keepAlive := new(time.Duration)

@@ -523,14 +523,43 @@ func chooseEngine(env Env, found []engine.Detected, wantModel string) (engine.De
 	}
 }
 
+// normalizeEngineURL accepts either a bare loopback port ("8080" or ":8080") or an explicit
+// loopback URL ("http://127.0.0.1:8080"), returning the normalized loopback URL without a trailing
+// slash. Host names and non-loopback addresses are refused by checkEngineURL.
+func normalizeEngineURL(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	portStr := strings.TrimPrefix(s, ":")
+	if portStr != "" && allDigits(portStr) {
+		p, err := strconv.Atoi(portStr)
+		if err != nil || p < 1 || p > 65535 {
+			return "", fmt.Errorf("engine port %q must be between 1 and 65535", raw)
+		}
+		return fmt.Sprintf("http://127.0.0.1:%d", p), nil
+	}
+	if err := checkEngineURL(s); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(s, "/"), nil
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // detectEngine resolves the engine and model list for enroll and configure: env.EngineURL when
-// given (loopback IPs only), otherwise every engine answering on the default loopback ports.
+// given (loopback port or IP only), otherwise every engine answering on the default loopback ports.
 func detectEngine(ctx context.Context, env Env, wantModel string) (proto.EngineInfo, []proto.Model, error) {
 	if env.EngineURL != "" {
-		if err := checkEngineURL(env.EngineURL); err != nil {
+		base, err := normalizeEngineURL(env.EngineURL)
+		if err != nil {
 			return proto.EngineInfo{}, nil, err
 		}
-		info, models, err := engine.DetectAt(ctx, strings.TrimSuffix(env.EngineURL, "/"))
+		info, models, err := engine.DetectAt(ctx, base)
 		if err != nil {
 			return proto.EngineInfo{}, nil, fmt.Errorf("%w: start Ollama, LM Studio, vLLM, llama.cpp's llama-server or another OpenAI-compatible server on this computer and run the command again", err)
 		}
