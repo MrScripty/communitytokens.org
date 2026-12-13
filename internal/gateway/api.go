@@ -606,7 +606,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		}
 	}
 	v := cardView{Name: b.Name, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
-		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.Slots, Status: "offline",
+		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),

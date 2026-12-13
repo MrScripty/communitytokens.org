@@ -82,7 +82,7 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 	if b.Disabled {
 		return v
 	}
-	v.DisplayName, v.InFlight, v.Queue = b.DisplayName, g.hub.running(b.Name), g.hub.Queue(b.Name)
+	v.DisplayName, v.Slots, v.InFlight, v.Queue = b.DisplayName, g.hub.slotsFor(b.Name), g.hub.running(b.Name), g.hub.Queue(b.Name)
 	if g.hub.Online(b.Name) {
 		v.Status = "online"
 	}

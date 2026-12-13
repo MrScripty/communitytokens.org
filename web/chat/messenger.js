@@ -141,7 +141,10 @@
       }
     }
 
-    window.addEventListener("pagehide", () => {
+    window.addEventListener("pagehide", (e) => {
+      if (e.persisted) {
+        return; // mobile bfcache: keep blob: URLs alive while the page may resume
+      }
       for (const p of PRESETS) {
         revokeURLs(convos[p.id]);
       }
@@ -1186,8 +1189,57 @@
       ui.mic.disabled = busy && !rec;
       ui.audioPick.disabled = busy || rec;
       ui.clear.disabled = busy && state.busy.preset === state.preset;
-      for (const b of ui.transcript.querySelectorAll(".cutoff button, .answer-actions button")) {
+      for (const b of ui.transcript.querySelectorAll(".cutoff button, .answer-actions button, .retry-bar button")) {
         b.disabled = busy || rec; // the page sends one request at a time
+      }
+    }
+
+    // startWaiting shows a live elapsed timer and queue status while a box is working or queued.
+    function startWaiting(p, baseLabel, box) {
+      const elNode = note(p, "meta", baseLabel);
+      const started = performance.now();
+      let staticMode = false;
+      const timer = setInterval(() => {
+        if (staticMode) {
+          return;
+        }
+        const elapsed = Math.max(1, Math.floor((performance.now() - started) / 1000));
+        const cur = state.box && state.box.name === box.name ? state.box : null;
+        if (cur && cur.slots > 0 && cur.in_flight >= cur.slots && cur.queue > 0) {
+          setText(elNode, "Waiting in line on " + box.name + " (" + cur.queue + " waiting) · " + elapsed + " s");
+          return;
+        }
+        setText(elNode, baseLabel + " · " + elapsed + " s");
+      }, 1000);
+      return {
+        setStatic: (text) => {
+          staticMode = true;
+          setText(elNode, text);
+        },
+        stop: () => {
+          clearInterval(timer);
+          elNode.remove();
+        },
+      };
+    }
+
+    // addRetry offers a one-click Try again button after a transient contention error (429/503).
+    function addRetry(p, fn) {
+      const bar = el("div", "retry-bar");
+      const btn = el("button", "btn btn-sm", "Try again");
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        bar.remove();
+        fn();
+      });
+      bar.append(btn);
+      convos[p.id].el.append(bar);
+      scrollDown(false);
+    }
+
+    function clearRetries(convo) {
+      for (const bar of convo.el.querySelectorAll(".retry-bar")) {
+        bar.remove();
       }
     }
 
@@ -1248,15 +1300,17 @@
       const box = state.box;
       const model = state.model;
       const convo = convos[p.id];
+      clearRetries(convo);
       line(p, "You", "you").textContent = "/image " + prompt;
       scrollDown(true);
-      const waiting = note(p, "meta", "Generating image on " + box.name + ".");
+      const waiting = startWaiting(p, "Generating image on " + box.name, box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
       let failure = "";
+      let failStatus = 0;
       const blobs = [];
       try {
         const res = await callBox(box.api, "/images/generations", {
@@ -1265,6 +1319,7 @@
           body: JSON.stringify({ model: model, prompt: prompt, n: 1, response_format: "b64_json" }),
         }, ctl.signal);
         if (!res.ok) {
+          failStatus = res.status;
           failure = await readError(res, box);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
@@ -1290,7 +1345,7 @@
         }
       }
       const stopped = ctl.signal.aborted;
-      waiting.remove();
+      waiting.stop();
       state.busy = null;
       convo.el.removeAttribute("aria-busy");
       showButtons();
@@ -1299,6 +1354,9 @@
         note(p, "meta", "Stopped.");
       } else if (failure) {
         note(p, "system", failure);
+        if (failStatus === 429 || failStatus === 503) {
+          addRetry(p, () => runImage(p, prompt));
+        }
       } else {
         const target = line(p, p.name, "media");
         const gallery = el("div", "media-gallery");
@@ -1308,6 +1366,7 @@
           const img = el("img", "media-img");
           img.src = url;
           img.alt = "Generated image " + (idx + 1);
+          img.addEventListener("load", () => scrollDown(true));
           const save = el("a", "btn btn-sm", "Save");
           save.href = url;
           save.download = "image-" + (idx + 1) + "." + item.ext;
@@ -1317,6 +1376,7 @@
         target.append(gallery);
         const count = blobs.length === 1 ? "1 image" : blobs.length + " images";
         note(p, "meta", "Generated " + count + " in " + secs(performance.now() - t0));
+        scrollDown(true);
       }
       scrollDown(false);
       statusPoller.now();
@@ -1333,13 +1393,15 @@
       const box = state.box;
       const model = state.model;
       const convo = convos[p.id];
-      const waiting = note(p, "meta", "Generating speech on " + box.name + ".");
+      clearRetries(convo);
+      const waiting = startWaiting(p, "Generating speech on " + box.name, box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
       let failure = "";
+      let failStatus = 0;
       let audioBlob = null;
       let ext = "mp3";
       try {
@@ -1349,6 +1411,7 @@
           body: JSON.stringify({ model: model, input: text, voice: "alloy", response_format: "mp3" }),
         }, ctl.signal);
         if (!res.ok) {
+          failStatus = res.status;
           failure = await readError(res, box);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
@@ -1365,7 +1428,7 @@
         }
       }
       const stopped = ctl.signal.aborted;
-      waiting.remove();
+      waiting.stop();
       state.busy = null;
       convo.el.removeAttribute("aria-busy");
       showButtons();
@@ -1374,6 +1437,9 @@
         note(p, "meta", "Stopped.");
       } else if (failure) {
         note(p, "system", failure);
+        if (failStatus === 429 || failStatus === 503) {
+          addRetry(p, () => speakText(p, text, mountEl));
+        }
       } else if (audioBlob) {
         const url = trackURL(convo, audioBlob);
         const audio = el("audio", "media-audio");
@@ -1440,13 +1506,15 @@
       const box = state.box;
       const model = state.model;
       const convo = convos[p.id];
-      const waiting = note(p, "meta", "Transcribing audio on " + box.name + ".");
+      clearRetries(convo);
+      const waiting = startWaiting(p, "Transcribing audio on " + box.name, box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
       let failure = "";
+      let failStatus = 0;
       let transcript = "";
       try {
         const fd = new FormData();
@@ -1457,6 +1525,7 @@
           body: fd,
         }, ctl.signal);
         if (!res.ok) {
+          failStatus = res.status;
           failure = await readError(res, box);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
@@ -1476,7 +1545,7 @@
         }
       }
       const stopped = ctl.signal.aborted;
-      waiting.remove();
+      waiting.stop();
       state.busy = null;
       convo.el.removeAttribute("aria-busy");
       showButtons();
@@ -1485,6 +1554,9 @@
         note(p, "meta", "Stopped.");
       } else if (failure) {
         note(p, "system", failure);
+        if (failStatus === 429 || failStatus === 503) {
+          addRetry(p, () => transcribeAudio(p, blob, filename));
+        }
       } else {
         ui.message.value = ui.message.value ? ui.message.value.trimEnd() + " " + transcript : transcript;
         ui.message.focus();
@@ -1607,13 +1679,14 @@
       for (const b of convo.el.querySelectorAll(".cutoff button")) {
         b.remove(); // a new turn, Continue's own included, ends what the last answer's Continue offered
       }
+      clearRetries(convo);
       const messages = [{ role: "system", content: p.system }].concat(convo.turns, [{ role: "user", content: text }]);
       line(p, "You", "you").textContent = text;
       if (typed) {
         ui.message.value = "";
       }
       scrollDown(true);
-      const waiting = note(p, "meta", "Waiting for " + box.name + ".");
+      const waiting = startWaiting(p, "Waiting for " + box.name + ".", box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
@@ -1624,6 +1697,7 @@
       let usage = null;
       let finish = ""; // the engine's finish_reason; "length" when the answer stopped at the cap
       let failure = "";
+      let failStatus = 0;
       let answer = "";
       let answerEl = null;
       const onEvent = (obj) => {
@@ -1643,11 +1717,11 @@
             first = performance.now();
           }
           if (reasoning && !answerEl) { // reasoning before any answer: the model is thinking
-            setText(waiting, "Thinking.");
+            waiting.setStatic("Thinking.");
           }
           if (content) {
             if (!answerEl) {
-              waiting.remove();
+              waiting.stop();
               answerEl = line(p, p.name, "them");
             }
             answer += content;
@@ -1666,6 +1740,7 @@
           body: JSON.stringify({ model: model, messages: messages, stream: true }),
         }, ctl.signal);
         if (!res.ok) {
+          failStatus = res.status;
           failure = await readError(res, box);
         } else if ((res.headers.get("Content-Type") || "").includes("text/event-stream")) {
           await readStream(res, onEvent);
@@ -1681,7 +1756,7 @@
       if (answerEl) { // the answer has ended, done, cut short or stopped: a fence still open is code
         render(answerEl, answer, true);
       }
-      waiting.remove();
+      waiting.stop();
       state.busy = null;
       convo.el.removeAttribute("aria-busy");
       showButtons();
@@ -1693,6 +1768,9 @@
         note(p, "meta", answer ? "Stopped." : "Stopped before the first token.");
       } else if (failure) {
         note(p, "system", failure); // the turn stays out of the history
+        if (failStatus === 429 || failStatus === 503) {
+          addRetry(p, () => send(text));
+        }
       } else {
         if (!answerEl) {
           answerEl = line(p, p.name, "them");

@@ -158,7 +158,7 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"help"}, 0, "127.0.0.1", ""},
-		{[]string{"version"}, 0, "ct-agent 0.1.5 (dev)\n", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.6 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},
 		{[]string{"serve"}, 2, "", `unknown command "serve"`},
 		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},
@@ -175,6 +175,37 @@ func TestRunCommands(t *testing.T) {
 		code := run(context.Background(), tc.args, &out, &errOut)
 		if code != tc.code || !strings.Contains(out.String(), tc.out) || !strings.Contains(errOut.String(), tc.errOut) {
 			t.Errorf("%q: exit %d\nstdout %q\nstderr %q", tc.args, code, out.String(), errOut.String())
+		}
+	}
+}
+
+func TestSlotsFlag(t *testing.T) {
+	var got []int
+	runAgent = func(_ context.Context, env agent.Env) error {
+		got = append(got, env.Slots)
+		return nil
+	}
+	t.Cleanup(func() { runAgent = agent.Run })
+	config := filepath.Join(t.TempDir(), "config.json")
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		want   int
+		errOut string
+	}{
+		{[]string{"run", "--config", config}, 0, 0, ""},
+		{[]string{"run", "--slots", "1", "--config", config}, 0, 1, ""},
+		{[]string{"run", "--slots=2", "--config", config}, 0, 2, ""},
+		{[]string{"run", "--slots", "-1", "--config", config}, 2, 0, "--slots must be between 0 and 2"},
+		{[]string{"run", "--slots", "3", "--config", config}, 2, 0, "--slots must be between 0 and 2"},
+		{[]string{"run", "--slots", "lots", "--config", config}, 2, 0, `invalid value "lots" for flag -slots`},
+	} {
+		got = nil
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), tc.args, &out, &errOut)
+		ran := code == 0
+		if code != tc.code || !strings.Contains(errOut.String(), tc.errOut) || (ran && !reflect.DeepEqual(got, []int{tc.want})) || (!ran && got != nil) {
+			t.Errorf("%q: exit %d, got %v\nstderr %q", tc.args, code, got, errOut.String())
 		}
 	}
 }
