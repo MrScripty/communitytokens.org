@@ -1121,6 +1121,8 @@ type statsView struct {
 	CallsAll              int          `json:"calls_all"`
 	TokensToday           int64        `json:"tokens_today"`
 	TokensAll             int64        `json:"tokens_all"`
+	EquivalentTokensToday int64        `json:"equivalent_tokens_today,omitempty"`
+	EquivalentTokensAll   int64        `json:"equivalent_tokens_all,omitempty"`
 	ImagesCreatedAll      int64        `json:"images_created_all"`
 	SecondsTranscribedAll float64      `json:"seconds_transcribed_all"` // rounded to 0.1 s
 	Throughput            []minuteView `json:"throughput"`
@@ -1220,6 +1222,7 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 		if !hidden(t.Box) {
 			v.CallsToday += t.Requests
 			v.TokensToday += t.PromptTokens + t.CompletionTokens
+			v.EquivalentTokensToday += t.EquivalentTokens
 		}
 	}
 	all, err := g.st.LedgerTotals(ctx, false)
@@ -1230,6 +1233,7 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 		if !hidden(t.Box) {
 			v.CallsAll += t.Requests
 			v.TokensAll += t.PromptTokens + t.CompletionTokens
+			v.EquivalentTokensAll += t.EquivalentTokens
 			v.ImagesCreatedAll += t.Images
 			v.SecondsTranscribedAll += t.TranscribedSeconds
 		}
