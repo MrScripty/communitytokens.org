@@ -527,6 +527,7 @@ type meter struct {
 	skip      bool   // the current line or JSON body is too long and is being skipped
 	body      []byte // a JSON response, read for usage/media counts when it ends
 	head      []byte // first wavHeaderLimit bytes of a binary audio response for RIFF/WAVE header parsing
+	images    imageKeys
 	respBytes int64
 	usage     *usageReport
 }
@@ -552,6 +553,9 @@ type sseChunk struct {
 
 func (m *meter) feed(b []byte) {
 	m.respBytes += int64(len(b))
+	if m.req.path == pathImagesGenerations {
+		m.images.feed(b, m.sse)
+	}
 	if !m.sse {
 		if m.jsonBody {
 			if !m.skip {
@@ -654,20 +658,22 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 	}
 	switch m.req.path {
 	case pathImagesGenerations:
+		// The images the answer delivered; never the n the consumer asked for.
 		count := 0
-		if m.jsonBody && m.body != nil {
+		switch {
+		case m.jsonBody && m.body != nil:
 			var v struct {
 				Data []json.RawMessage `json:"data"`
 			}
-			if json.Unmarshal(m.body, &v) == nil && len(v.Data) >= 1 && len(v.Data) <= MaxImageN {
+			if json.Unmarshal(m.body, &v) == nil {
 				count = len(v.Data)
 			}
-		} else if strings.HasPrefix(m.respType, "image/") {
+		case strings.HasPrefix(m.respType, "image/"):
 			count = 1
-		} else if (m.skip || m.sse) && m.req.imageN >= 1 && m.req.imageN <= MaxImageN {
-			count = m.req.imageN
+		case m.jsonBody || m.sse: // a JSON answer past the buffer, or a stream
+			count = m.images.count()
 		}
-		if count > 0 {
+		if count >= 1 && count <= MaxImageN {
 			q := float64(count)
 			kind, unit, qty = store.MediaKindImage, store.MediaUnitImage, &q
 		}

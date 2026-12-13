@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -88,6 +89,91 @@ func TestWAVDurationSeconds(t *testing.T) {
 	}
 }
 
+// oversizeImageJSON is an images answer past the meter's buffer that delivers k base64 images.
+func oversizeImageJSON(k int) []byte {
+	var b bytes.Buffer
+	b.WriteString(`{"created":1,"data":[`)
+	for i := range k {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"b64_json":"`)
+		b.Write(bytes.Repeat([]byte("QUFB"), MaxBody/4/k+64))
+		b.WriteString(`"}`)
+	}
+	b.WriteString(`]}`)
+	return b.Bytes()
+}
+
+// meterFor is the meter relay builds for a response of media type mt to a request rm.
+func meterFor(mt string, rm requestMedia) *meter {
+	return &meter{now: (&meterClock{}).now, sse: mt == "text/event-stream", jsonBody: mt == "application/json", respType: mt, req: rm}
+}
+
+// feedIn feeds body to m in frames of size bytes.
+func feedIn(m *meter, body []byte, size int) {
+	for rest := body; len(rest) > 0; {
+		n := min(size, len(rest))
+		m.feed(rest[:n])
+		rest = rest[n:]
+	}
+}
+
+// TestMeterImageCount: an image call records the images its answer delivered. An answer past the
+// meter's buffer, and a stream, are counted by their "b64_json" keys as they pass, a key cut
+// across frames included; a stream's partial images add none. An answer that delivers no image
+// the meter can count records no image units, and the n the consumer asked for is never the count.
+func TestMeterImageCount(t *testing.T) {
+	huge := strings.Repeat("QUFB", MaxBody/4+64)
+	for _, tc := range []struct {
+		name, mt string
+		n        int // the n the consumer asked for
+		body     string
+		want     float64 // 0: no image units
+	}{
+		{"oversize JSON, 1 of 3 asked", "application/json", 3, string(oversizeImageJSON(1)), 1},
+		{"oversize JSON, 2 of 4 asked", "application/json", 4, string(oversizeImageJSON(2)), 2},
+		{"oversize JSON, 4 delivered", "application/json", 4, string(oversizeImageJSON(4)), 4},
+		{"oversize JSON, more than MaxImageN", "application/json", 4, string(oversizeImageJSON(MaxImageN + 1)), 0},
+		{"oversize JSON, spaced key", "application/json", 2, "{\n  \"data\": [ {\"b64_json\" :\t\"" + huge + "\"} ]\n}", 1},
+		{"oversize JSON, URL answer", "application/json", 2, `{"data":[{"url":"https://x/` + huge + `"}]}`, 0},
+		{"oversize JSON, b64_json as a value", "application/json", 2, `{"response_format":"b64_json","data":[{"url":"` + huge + `"}]}`, 0},
+		{"small JSON", "application/json", 3, `{"created":1,"data":[{"b64_json":"QUFB"},{"b64_json":"QUFB"}]}`, 2},
+		{"stream, 1 of 2 asked", "text/event-stream", 2,
+			"data: {\"type\":\"image_generation.progress\",\"step\":1,\"total_steps\":3}\n\n" +
+				"data: {\"type\":\"image_generation.completed\",\"b64_json\":\"QUFB\"}\n\ndata: [DONE]\n\n", 1},
+		{"stream, partial image then the image", "text/event-stream", 1,
+			"data: {\"type\":\"image_generation.partial_image\",\"b64_json\":\"QUFB\",\"partial_image_index\":0}\n\n" +
+				"data: {\"type\":\"image_generation.completed\",\"b64_json\":\"QUFB\"}\n\n", 1},
+		{"stream, data array", "text/event-stream", 3, "data: {\"data\":[{\"b64_json\":\"QUFB\"},{\"b64_json\":\"QUFB\"}]}\n\n", 2},
+		{"stream, oversize line", "text/event-stream", 2, "data: {\"type\":\"image_generation.completed\",\"b64_json\":\"" + huge + "\"}\n\ndata: [DONE]\n\n", 1},
+		{"stream, progress alone", "text/event-stream", 1, "data: {\"type\":\"image_generation.progress\",\"step\":1,\"total_steps\":3}\n\n", 0},
+	} {
+		sizes := []int{7, 4096, len(tc.body)}
+		if len(tc.body) < 1<<16 {
+			sizes = append(sizes, 1)
+		}
+		for _, size := range sizes {
+			m := meterFor(tc.mt, extractRequestMedia(pathImagesGenerations, "", []byte(`{"model":"z","prompt":"p","n":`+strconv.Itoa(tc.n)+`}`)))
+			feedIn(m, []byte(tc.body), size)
+			kind, unit, qty, eq := m.media(200, false)
+			got := 0.0
+			if qty != nil {
+				got = *qty
+			}
+			if tc.want == 0 {
+				if qty != nil || kind != "" || unit != "" || eq != nil {
+					t.Errorf("%s in frames of %d: %q %q %v, want no image units", tc.name, size, kind, unit, got)
+				}
+				continue
+			}
+			if got != tc.want || unit != store.MediaUnitImage || kind != store.MediaKindImage {
+				t.Errorf("%s in frames of %d: %q %q %v, want %v images", tc.name, size, kind, unit, got, tc.want)
+			}
+		}
+	}
+}
+
 // TestMediaAccountingEndToEnd exercises real image, Kokoro speech (WAV + MP3 fallback), and
 // Whisper transcription (SRT + verbose_json) calls through the Proxy and verifies SQLite rows,
 // /api/ledger rows + totals + disclosed equivalent_formula, edge cases, and raw token separation.
@@ -130,11 +216,11 @@ func TestMediaAccountingEndToEnd(t *testing.T) {
 		t.Fatalf("image call failed: %d %s", res.status, res.body)
 	}
 
-	// 2. Large base64 JSON image response > MaxBody (1 MiB) triggers meter.skip and falls back to validated n=1.
+	// 2. A base64 JSON answer past MaxBody (1 MiB) that delivers 1 of the 3 images asked records 1 image.
 	largeImg := append([]byte(`{"created":1,"data":[{"b64_json":"`), bytes.Repeat([]byte("A"), MaxBody+64)...)
 	largeImg = append(largeImg, []byte(`"}]}`)...)
 	if res := doCall("/v1/images/generations", "application/json",
-		[]byte(`{"model":"z-image-turbo","prompt":"large"}`),
+		[]byte(`{"model":"z-image-turbo","prompt":"large","n":3}`),
 		200, "application/json", largeImg); res.status != 200 {
 		t.Fatalf("large image call failed: %d", res.status)
 	}

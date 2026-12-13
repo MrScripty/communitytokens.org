@@ -21,7 +21,6 @@ const (
 // before relaying. It never stores prompts, speech text, or audio bytes.
 type requestMedia struct {
 	path     string
-	imageN   int     // validated "n" on /v1/images/generations (1..MaxImageN)
 	runes    int     // UTF-8 rune count of "input" on /v1/audio/speech
 	audioSec float64 // WAV duration parsed from uploaded "file" on /v1/audio/transcriptions
 }
@@ -29,8 +28,6 @@ type requestMedia struct {
 func extractRequestMedia(path, contentType string, body []byte) requestMedia {
 	rm := requestMedia{path: path}
 	switch path {
-	case pathImagesGenerations:
-		rm.imageN = requestImageCount(body)
 	case pathAudioSpeech:
 		rm.runes = requestSpeechRunes(body)
 	case pathAudioTranscriptions:
@@ -41,14 +38,74 @@ func extractRequestMedia(path, contentType string, body []byte) requestMedia {
 	return rm
 }
 
-func requestImageCount(body []byte) int {
-	var v struct {
-		N *int `json:"n"`
+// imageKeys counts the "b64_json" keys of an image answer as it streams, so an answer past the
+// meter's buffer, or a stream, still gives the number of images it delivered. Base64 holds no
+// quote character, so the quoted name appears only as a key or as a short string value, and the
+// colon after it tells the key. On a stream, a line that names a partial image adds none: it
+// previews an image the stream delivers later. State carries across frames, so a key cut between
+// two frames counts once.
+type imageKeys struct {
+	key         int  // bytes of imageKeyName matched so far
+	colon       bool // imageKeyName matched; a colon makes it a key
+	partial     int  // bytes of partialImageName matched so far
+	linePartial bool // the current stream line names a partial image
+	line        int  // keys on the current stream line, or in the whole answer when it is not a stream
+	n           int  // keys on finished stream lines that name no partial image
+}
+
+const (
+	imageKeyName     = `"b64_json"`
+	partialImageName = "partial_image" // image_generation.partial_image and partial_image_index
+)
+
+// nextMatch advances a match of pat by c. On a mismatch it restarts at pat[0], which is exact for
+// the two names matched here: neither repeats its first byte except as its last.
+func nextMatch(pat string, i int, c byte) int {
+	if c == pat[i] {
+		return i + 1
 	}
-	if json.Unmarshal(body, &v) == nil && v.N != nil && *v.N >= 1 && *v.N <= MaxImageN {
-		return *v.N
+	if c == pat[0] {
+		return 1
 	}
-	return 1
+	return 0
+}
+
+func (k *imageKeys) feed(b []byte, sse bool) {
+	for _, c := range b {
+		if k.colon {
+			switch c {
+			case ':':
+				k.line++
+				k.colon = false
+			case ' ', '\t', '\r', '\n': // JSON whitespace; a stream's line end clears colon below
+			default:
+				k.colon = false
+			}
+		}
+		if k.key = nextMatch(imageKeyName, k.key, c); k.key == len(imageKeyName) {
+			k.key, k.colon = 0, true
+		}
+		if !sse {
+			continue
+		}
+		if k.partial = nextMatch(partialImageName, k.partial, c); k.partial == len(partialImageName) {
+			k.partial, k.linePartial = 0, true
+		}
+		if c == '\n' {
+			if !k.linePartial {
+				k.n += k.line
+			}
+			k.line, k.linePartial, k.key, k.partial, k.colon = 0, false, 0, 0, false
+		}
+	}
+}
+
+// count is the number of images the answer delivered as far as it was read.
+func (k *imageKeys) count() int {
+	if k.linePartial {
+		return k.n
+	}
+	return k.n + k.line
 }
 
 func requestSpeechRunes(body []byte) int {
