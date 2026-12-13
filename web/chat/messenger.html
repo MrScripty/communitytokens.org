@@ -89,8 +89,12 @@
         </div>
         <div id="transcript" class="transcript" role="log" aria-labelledby="chat-name" tabindex="0"></div>
         <div class="compose">
-          <label for="message" class="visually-hidden">Message</label>
-          <textarea id="message" rows="2" placeholder="Type a message. Enter sends it; Shift and Enter starts a new line."></textarea>
+          <div class="compose-input">
+            <label for="message" class="visually-hidden">Message</label>
+            <div id="cmd-list" class="cmd-list" role="listbox" aria-label="Commands" hidden></div>
+            <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Type a message or /help. Enter sends it; Shift and Enter starts a new line."></textarea>
+            <p id="cmd-announce" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
+          </div>
           <div class="compose-buttons">
             <button id="send" class="btn btn-go" type="button">Send</button>
             <button id="stop" class="btn" type="button" disabled>Stop</button>

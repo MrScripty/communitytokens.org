@@ -1262,3 +1262,180 @@ func checkChatPage(t *testing.T, p *chatTab) {
 		}
 	}
 }
+
+// TestChatCommands checks #38: the slash command line, autocomplete listbox, /help with its
+// lingo glossary, unknown-command hint, // escape and zero network calls for local commands,
+// on both a box host and the site's /messenger at desktop and phone sizes.
+func TestChatCommands(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	for _, vp := range []chatViewport{
+		{name: "1920x1080", width: 1920, height: 1080, scale: 1},
+		{name: "390x844", width: 390, height: 844, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) { chatCommandsWalk(t, vp) })
+	}
+}
+
+func chatCommandsWalk(t *testing.T, vp chatViewport) {
+	s := startChatSite(t)
+	eng := startChatEngine(t)
+	out := &chatBuffer{}
+	env := chatEnroll(t, s, eng.url, out)
+	runCtx, stopAgent := context.WithCancel(context.Background())
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		if err := agent.Run(runCtx, env); err != nil {
+			t.Errorf("run: %v", err)
+		}
+	}()
+	t.Cleanup(func() {
+		stopAgent()
+		<-ran
+	})
+	var k struct {
+		Key string `json:"key"`
+	}
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "commands"}, nil, &k)
+	key := k.Key
+
+	p := newChatTab(t, vp)
+
+	checkOrigin := func(label, pageURL string, withKey bool) {
+		p.open(pageURL)
+		p.wait("connected "+label, `document.fonts.status === "loaded" && document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway"`, 10*time.Second)
+
+		// Snapshot network count before running local commands.
+		nonPollRequests := func() []string {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			var reqs []string
+			for _, u := range p.urls {
+				pu, err := url.Parse(u)
+				if err != nil {
+					continue
+				}
+				switch pu.Path {
+				case "/_/status", "/_/site", "/_/img/logo-32.png", "/api/boxes", "/api/site", "/api/boxes/" + chatBox:
+					continue
+				}
+				reqs = append(reqs, u)
+			}
+			return reqs
+		}
+		beforeReqs := len(nonPollRequests())
+		beforeEngine := len(eng.requests())
+
+		// 1. Typing / opens the listbox and announces the selection; Escape closes it.
+		p.typeInto("#message", "/")
+		p.wait("listbox open", `!document.querySelector("#cmd-list").hidden && document.querySelector("#message").getAttribute("aria-expanded") === "true"`, 5*time.Second)
+		if !p.check("listbox role and active option", `document.querySelector("#cmd-list").getAttribute("role") === "listbox" &&
+			document.querySelectorAll('#cmd-list [role="option"]').length >= 1 &&
+			document.querySelector('#cmd-list [role="option"][aria-selected="true"]') !== null &&
+			document.querySelector("#message").getAttribute("aria-activedescendant") !== "" &&
+			document.querySelector("#cmd-announce").textContent.includes("/help")`) {
+			t.Errorf("%s: autocomplete listbox attributes or announcement missing", label)
+		}
+		checkChatPage(t, p)
+
+		// Escape closes the listbox.
+		p.typeInto("#message", kb.Escape)
+		if !p.check("listbox closed after escape", `document.querySelector("#cmd-list").hidden && document.querySelector("#message").getAttribute("aria-expanded") === "false"`) {
+			t.Errorf("%s: Escape did not close autocomplete", label)
+		}
+
+		// 2. Typing /he narrows to /help; ArrowDown + Tab chooses /help.
+		p.do("clear message", chromedp.Evaluate[chromedp.Void](`document.querySelector("#message").value = ""`))
+		p.typeInto("#message", "/he")
+		p.wait("narrowed listbox", `!document.querySelector("#cmd-list").hidden && document.querySelectorAll('#cmd-list [role="option"]').length === 1`, 5*time.Second)
+		p.typeInto("#message", kb.ArrowDown+kb.Tab)
+		if got := p.eval("value after Tab", `document.querySelector("#message").value`); got != "/help" {
+			t.Errorf("%s: value after Tab %q, want /help", label, got)
+		}
+		if !p.check("listbox closed after Tab", `document.querySelector("#cmd-list").hidden`) {
+			t.Errorf("%s: Tab did not close autocomplete", label)
+		}
+
+		// 3. Enter runs /help locally with no network request and lists commands + 14 abbreviations.
+		p.typeInto("#message", kb.Enter)
+		p.wait("/help answer", `document.querySelectorAll(".convo:not([hidden]) .line.cmd").length >= 1`, 5*time.Second)
+		helpText := p.eval("/help text", `document.querySelector(".convo:not([hidden]) .line.cmd").textContent`)
+		if !p.check("cmd label", `document.querySelector(".convo:not([hidden]) .line.cmd").getAttribute("aria-label") === "Messenger"`) {
+			t.Errorf("%s: command output missing screen-reader label", label)
+		}
+		for _, want := range []string{"/help", "BRB", "BBL", "BBS", "WB", "GTG", "TTYL", "BTW", "ROFL", "LOL", "IMO", "IMHO", "AFAIK", "IDK", "TMI"} {
+			if !strings.Contains(helpText, want) {
+				t.Errorf("%s: /help output missing %q", label, want)
+			}
+		}
+		if got := strings.TrimSpace(p.eval("message cleared after /help", `document.querySelector("#message").value`)); got != "" {
+			t.Errorf("%s: message box not cleared after /help: %q", label, got)
+		}
+
+		// 4. /help help shows usage for one command.
+		p.do("clear message before /help help", chromedp.Evaluate[chromedp.Void](`document.querySelector("#message").value = ""`))
+		p.send("/help help", true)
+		p.wait("/help help answer", `document.querySelectorAll(".convo:not([hidden]) .line.cmd").length >= 2`, 5*time.Second)
+		oneHelp := p.eval("/help help text", `[...document.querySelectorAll(".convo:not([hidden]) .line.cmd")].pop().textContent`)
+		if !strings.Contains(oneHelp, "/help [command]") {
+			t.Errorf("%s: /help help output %q missing usage", label, oneHelp)
+		}
+
+		// 5. Unknown command suggests closest command, escapes markup, and keeps input in box.
+		p.send("/halp <b>raw</b>", true)
+		p.wait("unknown command hint", `document.querySelectorAll(".convo:not([hidden]) .line.cmd").length >= 3`, 5*time.Second)
+		unkText := p.eval("unknown text", `[...document.querySelectorAll(".convo:not([hidden]) .line.cmd")].pop().textContent`)
+		if !strings.Contains(unkText, "/help") || !strings.Contains(unkText, "<b>raw</b>") {
+			t.Errorf("%s: unknown command hint %q missing /help or escaped text", label, unkText)
+		}
+		if !p.check("no raw b element", `document.querySelector(".convo:not([hidden]) .line.cmd b") === null`) {
+			t.Errorf("%s: unknown command output rendered raw HTML", label)
+		}
+		if got := p.eval("kept in message box", `document.querySelector("#message").value`); got != "/halp <b>raw</b>" {
+			t.Errorf("%s: unknown command did not stay in message box: %q", label, got)
+		}
+
+		// Zero new non-poll network requests and zero engine calls from all local commands.
+		if got := len(nonPollRequests()); got != beforeReqs {
+			t.Errorf("%s: local commands made %d unexpected requests: %q", label, got-beforeReqs, nonPollRequests()[beforeReqs:])
+		}
+		if got := len(eng.requests()); got != beforeEngine {
+			t.Errorf("%s: local commands reached the engine %d times", label, got-beforeEngine)
+		}
+
+		// 6. // escape sends a message starting with a single / to the model.
+		if withKey {
+			p.do("clear message for //", chromedp.Evaluate[chromedp.Void](`document.querySelector("#message").value = ""`))
+			p.send("//hello world", true)
+			p.waitAnswered(1, 15*time.Second)
+			rs := eng.requests()
+			if len(rs) != beforeEngine+1 {
+				t.Fatalf("%s: //hello world made %d engine calls, want 1", label, len(rs)-beforeEngine)
+			}
+			last := rs[len(rs)-1]
+			if got := last.Messages[len(last.Messages)-1].Content; got != "/hello world" {
+				t.Errorf("%s: //hello world sent %q to model, want /hello world", label, got)
+			}
+		}
+
+		checkChatPage(t, p)
+	}
+
+	// Box host without a key (local commands work before pasting a key), site /messenger with key,
+	// then box host with key (real document navigation between each).
+	checkOrigin("box host no key", s.boxOrigin+"/", false)
+	checkOrigin("site /messenger", s.origin+"/messenger#k="+key, true)
+	checkOrigin("box host with key", s.boxOrigin+"/#k="+key, true)
+
+	p.collectCSP()
+	for _, v := range p.csp {
+		p.fail("CSP violation: %s", v)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, pr := range p.problems {
+		t.Error(pr)
+	}
+}
