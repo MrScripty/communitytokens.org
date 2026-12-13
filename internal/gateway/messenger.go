@@ -53,7 +53,7 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		internalError(w, "box "+name, err)
+		internalError(w, "box", err)
 		return
 	}
 	switch r.URL.Path {
