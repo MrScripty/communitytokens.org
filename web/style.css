@@ -79,6 +79,12 @@ html {
   .link.serving {
     animation: flow 0.6s linear infinite;
   }
+  .bubble::after {
+    transition: left 0.2s steps(4, end);
+  }
+  .mascot-row picture[data-speaking="true"] img {
+    animation: mascot-talk 0.7s steps(2, end) 6;
+  }
   @keyframes blink {
     50% {
       opacity: 0.2;
@@ -87,6 +93,15 @@ html {
   @keyframes flow {
     to {
       stroke-dashoffset: -16;
+    }
+  }
+  @keyframes mascot-talk {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-4px);
     }
   }
 }
@@ -721,12 +736,12 @@ html.has-taskbar .window.is-max {
 .mascots {
   display: flex;
   align-items: end;
-  gap: clamp(0.5rem, 2vw, 1.5rem);
+  gap: clamp(0.35rem, 1.5vw, 1.1rem);
   margin-top: clamp(1.2rem, 2.5vw, 2rem);
 }
 
 .mascots img {
-  width: clamp(4.5rem, 7vw, 7rem);
+  width: clamp(3.6rem, 6.2vw, 6.2rem);
 }
 
 .hero-art .window-body {
@@ -1699,7 +1714,7 @@ pre.code code {
 .bubble::after {
   content: "";
   position: absolute;
-  left: 2.2rem;
+  left: 1.1rem;
   bottom: -0.95rem;
   width: 0.9rem;
   height: 0.9rem;
@@ -1710,14 +1725,30 @@ pre.code code {
   /* no text */
 }
 
+.bubble[data-speaker="bunny"]::after {
+  left: 1.1rem;
+}
+
+.bubble[data-speaker="bear"]::after {
+  left: 4.55rem;
+}
+
+.bubble[data-speaker="critter"]::after {
+  left: 8rem;
+}
+
+.bubble[data-speaker="wizard"]::after {
+  left: 11.45rem;
+}
+
 .mascot-row {
   display: flex;
   align-items: end;
-  gap: 0.5rem;
+  gap: 0.45rem;
 }
 
 .mascot-row img {
-  width: 3.5rem;
+  width: 3rem;
 }
 
 .mascot-line {

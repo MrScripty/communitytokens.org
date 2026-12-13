@@ -69,6 +69,7 @@ type fakeAPI struct {
 	boxesDelay  time.Duration  // how long /api/boxes takes to answer
 	activityAt  []time.Time    // when each /api/activity request arrived
 	leaderboard map[string]any // the /api/leaderboard a test sets; nil gives an empty board
+	banter      map[string]any // the /api/banter a test sets; nil gives idle bunny
 	hits        map[string]int
 }
 
@@ -94,7 +95,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		}
 		f.mu.Lock()
 		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
-		board, ledgerTotal, statsSet := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet)
+		board, ledgerTotal, statsSet, banter := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet), maps.Clone(f.banter)
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
@@ -144,6 +145,11 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			body = board
 			if board == nil {
 				body = map[string]any{"founding": []any{}, "contributors": []any{}, "founding_count": 0, "slots": 7}
+			}
+		case "/api/banter":
+			body = banter
+			if banter == nil {
+				body = map[string]any{"speaker": "bunny", "text": ""}
 			}
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
@@ -900,6 +906,54 @@ func TestTopBoxesFollowLeaderboard(t *testing.T) {
 	setBoard()
 	p.wait("the empty line", tops+`.length === 0 && !document.querySelector("#top-empty").hidden`, 15*time.Second)
 	p.finish(&site{port: f.port})
+}
+
+// TestMascotBanterLive: Powered by People shows all four mascots (bunny, bear, critter, wizard
+// lizard), defaults cleanly to the static motto when /api/banter is idle, and updates live when
+// /api/banter serves a new turn (moving the speech bubble pointer and setting data-speaking on
+// the active mascot).
+func TestMascotBanterLive(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	f.set(typical[:3], callEvents(typical[:3]))
+	setBanter := func(b map[string]any) {
+		f.mu.Lock()
+		f.banter = b
+		f.mu.Unlock()
+	}
+	for _, vp := range []viewport{
+		{name: "banter-1920x1080", width: 1920, height: 1080, scale: 1},
+		{name: "banter-390x844", width: 390, height: 844, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			setBanter(nil)
+			p := newTab(t, vp)
+			p.name = "dash"
+			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+			p.wait("all four mascots loaded", `document.fonts.status === "loaded" &&
+				document.querySelectorAll(".mascot-row img").length === 4 &&
+				[...document.querySelectorAll(".mascot-row img")].every((img) => img.complete && img.naturalWidth > 0)`, 15*time.Second)
+
+			setBanter(map[string]any{
+				"speaker": "wizard",
+				"text":    "Keep your VRAM warm, friends, fresh pixels ahead!",
+				"box":     "apr",
+				"turn":    1,
+			})
+			p.wait("wizard live banter", `document.querySelector("#mascot-bubble").dataset.speaker === "wizard" &&
+				document.querySelector("#mascot-bubble").textContent.includes("Keep your VRAM warm") &&
+				document.querySelector('.mascot-row picture[data-mascot="wizard"]').dataset.speaking === "true" &&
+				document.querySelector("#mascot-line").textContent === "Live banter via apr"`, 15*time.Second)
+			pause(t.Context(), 250*time.Millisecond)
+			checkPage(t, p)
+			checkFits(t, p)
+			checkTextSizes(t, p)
+			p.snap("mascots-wizard", "#mascots-window")
+			p.finish(&site{port: f.port})
+		})
+	}
 }
 
 // commas writes n as en-CA does: 26186 as 26,186.
