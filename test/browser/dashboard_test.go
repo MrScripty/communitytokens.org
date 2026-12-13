@@ -61,6 +61,7 @@ type fakeAPI struct {
 	mu          sync.Mutex
 	boxes       []standIn
 	events      []map[string]any
+	ledgerRows  []map[string]any
 	gatewayName string        // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
 	boxesDelay  time.Duration // how long /api/boxes takes to answer
 	activityAt  []time.Time   // when each /api/activity request arrived
@@ -88,7 +89,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			return
 		}
 		f.mu.Lock()
-		boxes, events, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), f.boxesDelay, f.gatewayName
+		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
@@ -117,7 +118,13 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			}
 			body = map[string]any{"events": list, "next_after": next}
 		case "/api/ledger":
-			body = map[string]any{"rows": []any{}, "totals": map[string]any{"boxes": []any{}, "all": map[string]any{}}}
+			rows := ledgerRows
+			if rows == nil {
+				rows = []map[string]any{}
+			}
+			body = map[string]any{"rows": rows, "totals": map[string]any{"boxes": []any{}, "all": map[string]any{}}}
+		case "/api/leaderboard":
+			body = map[string]any{"boxes": []any{}}
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
 			if gwName != "" {
@@ -503,4 +510,91 @@ func TestNetworkGatewayName(t *testing.T) {
 			p.finish(&site{port: f.port})
 		})
 	}
+}
+
+// TestDashboardNetworkReportDownload clicks the dashboard's Download network report (.json) button
+// on a mobile viewport and verifies the exported JSON contains live stats, boxes, status counts,
+// explicit coverage metadata, null for unreported token counts, and zero key fragments.
+func TestDashboardNetworkReportDownload(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	ts := time.Now().UTC().Format(time.RFC3339)
+	f.mu.Lock()
+	f.ledgerRows = []map[string]any{
+		{"id": "req_1", "ts": ts, "box": "sevslaptop", "model": "qwen4:35b-a3b", "key": "abc123",
+			"prompt_tokens": 120, "completion_tokens": 40, "ttft_ms_including_queue": 350, "duration_ms": 1500, "status": 200},
+		{"id": "req_2", "ts": ts, "box": "sevslaptop", "model": "z-image-turbo", "key": "def456",
+			"prompt_tokens": nil, "completion_tokens": nil, "ttft_ms_including_queue": nil, "duration_ms": 21000, "status": 200},
+		{"id": "req_3", "ts": ts, "box": "sevslaptop", "model": "z-image-turbo", "key": "ghi789",
+			"prompt_tokens": nil, "completion_tokens": nil, "ttft_ms_including_queue": nil, "duration_ms": 50, "status": 503},
+	}
+	f.mu.Unlock()
+	f.set(typical[:2], callEvents(typical[:2]))
+
+	p := newTab(t, viewport{name: "report-390x844", width: 390, height: 844, scale: 2, mobile: true})
+	p.name = "dash"
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("Live", `document.querySelector("#dash-status").textContent.startsWith("Live")`, 10*time.Second)
+
+	// Capture the generated JSON blob without triggering an OS save dialog.
+	eval[string](p, "capture blob", `(() => {
+		window.__capturedReport = null;
+		const orig = URL.createObjectURL.bind(URL);
+		URL.createObjectURL = (blob) => {
+			blob.text().then((txt) => { window.__capturedReport = txt; });
+			return orig(blob);
+		};
+		return "ok";
+	})()`)
+	p.do("click download report", chromedp.Click(chromedp.CSS("#download-report")))
+	p.wait("report downloaded", `!!window.__capturedReport && document.querySelector("#report-status").textContent.includes("Downloaded communitytokens-report-")`, 10*time.Second)
+
+	raw := eval[string](p, "read captured report", `window.__capturedReport`)
+	for _, secret := range []string{"abc123", "def456", "ghi789", `"key":`} {
+		if strings.Contains(raw, secret) {
+			t.Errorf("exported report leaked %q", secret)
+		}
+	}
+	var report struct {
+		SchemaVersion int    `json:"schema_version"`
+		GeneratedAt   string `json:"generated_at"`
+		GatewayName   string `json:"gateway_name"`
+		Window        struct {
+			LedgerLimit     int  `json:"ledger_limit"`
+			LedgerRowCount  int  `json:"ledger_row_count"`
+			LedgerTruncated bool `json:"ledger_truncated"`
+		} `json:"reporting_window"`
+		Boxes  []map[string]any `json:"boxes"`
+		Ledger struct {
+			StatusCounts struct {
+				Succeeded2xx   int `json:"succeeded_2xx"`
+				Unavailable503 int `json:"unavailable_503"`
+			} `json:"status_counts"`
+			Rows []map[string]any `json:"rows"`
+		} `json:"ledger"`
+	}
+	if err := json.Unmarshal([]byte(raw), &report); err != nil {
+		t.Fatalf("invalid exported JSON: %v\n%s", err, raw)
+	}
+	if report.SchemaVersion != 1 || report.GatewayName != "Vancouver Community Gateway" {
+		t.Errorf("metadata: %+v", report)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, report.GeneratedAt); err != nil {
+		t.Errorf("generated_at %q: %v", report.GeneratedAt, err)
+	}
+	if report.Window.LedgerLimit != 500 || report.Window.LedgerRowCount != 3 || report.Window.LedgerTruncated {
+		t.Errorf("reporting_window: %+v", report.Window)
+	}
+	if len(report.Boxes) != 2 {
+		t.Errorf("boxes count %d, want 2", len(report.Boxes))
+	}
+	if report.Ledger.StatusCounts.Succeeded2xx != 2 || report.Ledger.StatusCounts.Unavailable503 != 1 {
+		t.Errorf("status_counts: %+v", report.Ledger.StatusCounts)
+	}
+	if len(report.Ledger.Rows) != 3 || report.Ledger.Rows[1]["prompt_tokens"] != nil || report.Ledger.Rows[1]["ttft_ms_including_queue"] != nil {
+		t.Errorf("unreported image metrics must remain null: %+v", report.Ledger.Rows)
+	}
+	p.finish(&site{port: f.port})
 }

@@ -994,3 +994,26 @@ func TestDashboardAggregateStats(t *testing.T) {
 		}
 	}
 }
+
+// TestDashboardNetworkReport verifies the dashboard exposes a CSP-safe one-tap JSON telemetry
+// report download built from the existing public read-only API endpoints without key fragments.
+func TestDashboardNetworkReport(t *testing.T) {
+	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "style.css")
+	for _, want := range []string{`id="download-report"`, `id="report-status"`, `Download network report (.json)`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`function downloadNetworkReport(`, `function sanitizeLedgerRow(`, `function statusCountsOf(`,
+		`schema_version: 1`, `reporting_window:`, `ledger_truncated:`, `communitytokens-report-`,
+		`URL.createObjectURL(`, `URL.revokeObjectURL(`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	if !strings.Contains(css, `.ledger-actions`) {
+		t.Error("style.css lacks .ledger-actions")
+	}
+}
