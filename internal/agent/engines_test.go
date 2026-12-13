@@ -176,11 +176,11 @@ func TestChooseModelLatestTag(t *testing.T) {
 	env, _ := newTestEnv(t, "")
 	info := proto.EngineInfo{Name: "Ollama"}
 	models := []proto.Model{{Name: "embed:latest"}, {Name: "qwen4-35b-a3b-unlocked:latest"}}
-	i, err := chooseModel(env, info, models, "qwen4-35b-a3b-unlocked")
-	if err != nil || i != 1 {
-		t.Fatalf("got (%d, %v), want (1, nil)", i, err)
+	got, err := chooseModels(env, info, models, "qwen4-35b-a3b-unlocked")
+	if err != nil || len(got) != 1 || got[0].Name != "qwen4-35b-a3b-unlocked:latest" {
+		t.Fatalf("got (%+v, %v), want [qwen4-35b-a3b-unlocked:latest]", got, err)
 	}
-	if _, err := chooseModel(env, info, models, "qwen4-35b-a3b-unlocked:q8"); err == nil {
+	if _, err := chooseModels(env, info, models, "qwen4-35b-a3b-unlocked:q8"); err == nil {
 		t.Fatal("explicit missing tag should fail")
 	}
 }
