@@ -9,9 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/past5/communitytokens.org/internal/proto"
 )
 
 func fixture(t *testing.T, name string) []byte {
@@ -643,5 +646,119 @@ func TestDetectAllMultipleEngines(t *testing.T) {
 	}
 	if found[1].Info.Name != NameStrata || !found[1].HasLoaded {
 		t.Errorf("second engine %+v, want serving Strata", found[1])
+	}
+}
+
+func TestProbeCapabilities(t *testing.T) {
+	// Ollama reports chat only without probing /v1/*.
+	ollamaHits := 0
+	olSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ollamaHits++
+		http.NotFound(w, r)
+	}))
+	defer olSrv.Close()
+	got := ProbeCapabilities(t.Context(), olSrv.Client(), proto.EngineInfo{Name: "Ollama", BaseURL: olSrv.URL})
+	if !slices.Equal(got, []string{proto.CapChat}) || ollamaHits != 0 {
+		t.Fatalf("ollama: caps %v hits %d, want [chat] and 0 hits", got, ollamaHits)
+	}
+
+	// OpenAPI spec (/openapi.json) reports exact mounted endpoints in one GET.
+	oaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/openapi.json" {
+			_, _ = w.Write([]byte(`{"paths":{"/v1/audio/speech":{},"\/v1\/audio\/transcriptions":{}}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer oaSrv.Close()
+	got = ProbeCapabilities(t.Context(), oaSrv.Client(), proto.EngineInfo{Name: NameGeneric, BaseURL: oaSrv.URL})
+	if !slices.Equal(got, []string{proto.CapSpeech, proto.CapTranscriptions}) {
+		t.Fatalf("openapi: caps %v, want [speech transcriptions]", got)
+	}
+
+	// Go ServeMux OPTIONS probe (405 Allow: POST) discovers endpoints without running POST handlers.
+	postCalled := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { postCalled++ })
+	mux.HandleFunc("POST /v1/images/generations", func(w http.ResponseWriter, r *http.Request) { postCalled++ })
+	muxSrv := httptest.NewServer(mux)
+	defer muxSrv.Close()
+	got = ProbeCapabilities(t.Context(), muxSrv.Client(), proto.EngineInfo{Name: NameGeneric, BaseURL: muxSrv.URL})
+	if !slices.Equal(got, []string{proto.CapChat, proto.CapImages}) || postCalled != 0 {
+		t.Fatalf("servemux: caps %v postCalled %d, want [chat images] and 0 POST calls", got, postCalled)
+	}
+
+	// Python BaseHTTPRequestHandler (OPTIONS -> 501) falls back to 1-byte malformed JSON POST probe.
+	pySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			http.Error(w, "unsupported", http.StatusNotImplemented)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/images/generations" {
+			http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer pySrv.Close()
+	got = ProbeCapabilities(t.Context(), pySrv.Client(), proto.EngineInfo{Name: NameGeneric, BaseURL: pySrv.URL})
+	if !slices.Equal(got, []string{proto.CapImages}) {
+		t.Fatalf("python 501 fallback: caps %v, want [images]", got)
+	}
+
+	// Catch-all CORS middleware (OPTIONS /* -> 204) is detected by the control probe and falls back to POST.
+	corsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/audio/transcriptions" {
+			http.Error(w, `{"error":"multipart required"}`, http.StatusUnsupportedMediaType)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer corsSrv.Close()
+	got = ProbeCapabilities(t.Context(), corsSrv.Client(), proto.EngineInfo{Name: NameGeneric, BaseURL: corsSrv.URL})
+	if !slices.Equal(got, []string{proto.CapTranscriptions}) {
+		t.Fatalf("cors fallback: caps %v, want [transcriptions]", got)
+	}
+
+	// Global 405 OPTIONS rejection (catch-all middleware) is caught by the control probe and falls back to POST.
+	global405 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/audio/speech" {
+			http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer global405.Close()
+	got = ProbeCapabilities(t.Context(), global405.Client(), proto.EngineInfo{Name: NameGeneric, BaseURL: global405.URL})
+	if !slices.Equal(got, []string{proto.CapSpeech}) {
+		t.Fatalf("global 405 fallback: caps %v, want [speech]", got)
+	}
+
+	// Server returning 404 to OPTIONS on POST-only routes falls back cleanly to POST probe.
+	opt404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/images/generations" {
+			http.Error(w, `{"error":"invalid JSON"}`, http.StatusUnprocessableEntity)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer opt404.Close()
+	got = ProbeCapabilities(t.Context(), opt404.Client(), proto.EngineInfo{Name: NameGeneric, BaseURL: opt404.URL})
+	if !slices.Equal(got, []string{proto.CapImages}) {
+		t.Fatalf("options 404 fallback: caps %v, want [images]", got)
+	}
+
+	// NormalizeCapabilities filters unknown entries, deduplicates and preserves canonical order.
+	norm := proto.NormalizeCapabilities([]string{"bogus", "transcriptions", "IMAGES", "images", "chat"})
+	if !slices.Equal(norm, []string{proto.CapChat, proto.CapImages, proto.CapTranscriptions}) {
+		t.Fatalf("normalize: %v", norm)
 	}
 }

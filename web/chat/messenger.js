@@ -88,6 +88,7 @@
       chatAvatar: $("chat-avatar"),
       chatName: $("chat-name"),
       chatRuns: $("chat-runs"),
+      chatCaps: $("chat-caps"),
       clear: $("clear"),
       transcript: $("transcript"),
       message: $("message"),
@@ -202,8 +203,31 @@
       return Number.isInteger(v) && v > 0 ? v : 0;
     }
 
-    function setBox(card, api) {
-      const models = Array.isArray(card.models) ? card.models.map((m) => (m && typeof m.name === "string" ? m.name : "")).filter(Boolean) : [];
+    const CAP_ORDER = ["chat", "images", "speech", "transcriptions"];
+    const CAP_LABELS = {
+      chat: "Chat",
+      images: "Images",
+      speech: "Speech",
+      transcriptions: "Transcribe",
+    };
+    const CAP_WORDS = {
+      chat: "chat",
+      images: "image generation",
+      speech: "speech synthesis",
+      transcriptions: "audio transcription",
+    };
+
+    function capsOf(card) {
+      const raw = Array.isArray(card && card.capabilities) ? card.capabilities : [];
+      return CAP_ORDER.filter((c) => raw.includes(c));
+    }
+
+    function boxModels(card) {
+      return Array.isArray(card && card.models) ? card.models.map((m) => (m && typeof m.name === "string" ? m.name : "")).filter(Boolean) : [];
+    }
+
+    function cardToBox(card, api) {
+      const models = boxModels(card);
       // Each model's context as the card gives it: the served figure, or the model's maximum when
       // the engine does not say what it serves.
       const contexts = new Map();
@@ -212,10 +236,7 @@
           contexts.set(m.name, m.context_length);
         }
       }
-      if (capOf(card.max_tokens)) { // a box host's status; the site's cards carry none
-        state.maxTokens = card.max_tokens;
-      }
-      state.box = {
+      return {
         name: String(card.name || ""),
         display_name: String(card.display_name || ""),
         status: card.status === "online" ? "online" : "offline",
@@ -224,8 +245,72 @@
         queue: Number.isFinite(card.queue) ? card.queue : 0,
         models: models,
         contexts: contexts,
+        capabilities: capsOf(card),
         api: api,
       };
+    }
+
+    // boxSupports reports whether box advertises cap. An older agent that reports no capabilities
+    // defaults to chat only, without claiming media endpoints until reported.
+    function boxSupports(box, cap) {
+      if (!box) {
+        return false;
+      }
+      const caps = capsOf(box);
+      if (caps.length === 0) {
+        return cap === "chat";
+      }
+      return caps.includes(cap);
+    }
+
+    // resolveTarget chooses the box and model to handle cap ("chat", "images", "speech",
+    // "transcriptions"). It uses the chosen box when compatible (including legacy agents that
+    // report no capabilities), and on /messenger automatically routes to a compatible online box
+    // when the chosen box does not advertise that capability.
+    function resolveTarget(cap) {
+      const cur = state.box;
+      if (cur) {
+        const caps = cur.capabilities;
+        if (caps.includes(cap)) {
+          return state.model && cur.api ? { box: cur, model: state.model, routed: false } : null;
+        }
+        if (caps.length === 0) {
+          if (cap !== "chat" && ON_SITE) {
+            const mediaBox = state.boxes.find((b) => b.name !== cur.name && b.status === "online" && capsOf(b).includes(cap) && boxModels(b).length > 0 && b.api_base);
+            if (mediaBox) {
+              const box = cardToBox(mediaBox, String(mediaBox.api_base));
+              return { box: box, model: box.models[0], routed: true };
+            }
+          }
+          return state.model && cur.api ? { box: cur, model: state.model, routed: false } : null;
+        }
+      }
+      if (ON_SITE) {
+        const match = state.boxes.find((b) => b.status === "online" && boxSupports(b, cap) && boxModels(b).length > 0 && b.api_base);
+        if (match) {
+          const box = cardToBox(match, String(match.api_base));
+          return { box: box, model: box.models[0], routed: !cur || box.name !== cur.name };
+        }
+      }
+      return null;
+    }
+
+    function unsupportedMessage(cap) {
+      const word = CAP_WORDS[cap] || cap;
+      if (ON_SITE) {
+        return "Online boxes do not support " + word + " right now.";
+      }
+      if (state.box && state.box.capabilities.includes("images") && cap === "chat") {
+        return state.box.name + " does not support chat. Use /image <prompt>.";
+      }
+      return (state.box ? state.box.name : "This box") + " does not support " + word + ".";
+    }
+
+    function setBox(card, api) {
+      if (capOf(card.max_tokens)) { // a box host's status; the site's cards carry none
+        state.maxTokens = card.max_tokens;
+      }
+      state.box = cardToBox(card, api);
       state.checkFailed = "";
       fillModels();
       showStatus();
@@ -251,15 +336,34 @@
       showRuns();
     });
 
-    // runsParts is the line under each contact: the box and model it runs on.
-    function runsParts() {
+    // runsParts is the line under each contact: the chat-capable box and model it runs on, or a
+    // clear capability note when the chosen box serves media only.
+    function runsParts(preset) {
       if (!state.box) {
         return [ON_SITE ? "Choose a box above." : "Checking the box."];
+      }
+      if (boxSupports(state.box, "chat")) {
+        if (!state.model) {
+          return ["on ", { iso: state.box.name }, ", which lists no model yet"];
+        }
+        return ["on ", { iso: state.box.name }, " · ", { iso: state.model }];
+      }
+      const chatTarget = resolveTarget("chat");
+      if (chatTarget) {
+        const base = ["on ", { iso: chatTarget.box.name }, " · ", { iso: chatTarget.model }];
+        if (preset && preset.id === "creative" && state.box.capabilities.includes("images")) {
+          base.push(" · /image on ", { iso: state.box.name });
+        }
+        return base;
       }
       if (!state.model) {
         return ["on ", { iso: state.box.name }, ", which lists no model yet"];
       }
-      return ["on ", { iso: state.box.name }, " · ", { iso: state.model }];
+      const labels = state.box.capabilities.map((c) => CAP_LABELS[c]).filter(Boolean).join(", ");
+      if (state.box.capabilities.includes("images")) {
+        return ["on ", { iso: state.box.name }, " · ", { iso: state.model }, " (", labels, " only: use /image)"];
+      }
+      return ["on ", { iso: state.box.name }, " · ", { iso: state.model }, " (", labels, " only)"];
     }
 
     // setText, setParts and setData write only a change, so a poll that finds the box as it was
@@ -303,12 +407,32 @@
       }
     }
 
-    function showRuns() {
-      const parts = runsParts();
-      for (const el of ui.contacts.querySelectorAll("[data-f=runs]")) {
-        setParts(el, parts);
+    function showCaps() {
+      const caps = state.box ? state.box.capabilities : [];
+      const sig = caps.join(",");
+      if (ui.chatCaps.dataset.sig === sig) {
+        return;
       }
-      setParts(ui.chatRuns, parts);
+      ui.chatCaps.dataset.sig = sig;
+      if (caps.length === 0) {
+        ui.chatCaps.hidden = true;
+        ui.chatCaps.replaceChildren();
+        return;
+      }
+      ui.chatCaps.replaceChildren(...caps.map((c) => el("span", "cap-badge", CAP_LABELS[c] || c)));
+      ui.chatCaps.hidden = false;
+    }
+
+    function showRuns() {
+      for (const b of ui.contacts.querySelectorAll(".contact")) {
+        const preset = PRESETS.find((x) => x.id === b.dataset.preset) || null;
+        const target = b.querySelector("[data-f=runs]");
+        if (target) {
+          setParts(target, runsParts(preset));
+        }
+      }
+      setParts(ui.chatRuns, runsParts(state.preset));
+      showCaps();
       setData(ui.contacts, "status", state.box ? state.box.status : "offline");
       if (!ON_SITE && state.box) {
         const b = state.box;
@@ -391,6 +515,7 @@
         if (r.status === 404) { // disabled or released since it was listed
           const b = state.box;
           setBox({ name: b.name, display_name: b.display_name, status: "offline", slots: b.slots, in_flight: 0, queue: 0,
+            capabilities: b.capabilities,
             models: b.models.map((n) => ({ name: n, context_length: b.contexts.get(n) })) }, b.api);
           return;
         }
@@ -419,8 +544,10 @@
       }
       fillBoxes();
       if (!state.box && state.boxes.length > 0) {
-        chooseBox(state.boxes[0].name);
+        const preferred = state.boxes.find((b) => boxSupports(b, "chat")) || state.boxes[0];
+        chooseBox(preferred.name);
       }
+      showRuns();
       showStatus();
     }
 
@@ -429,6 +556,10 @@
       let s = c.display_name ? isolated(c.display_name) + " (" + isolated(c.name) + ")" : isolated(c.name);
       if (c.location) {
         s += " · " + isolated(c.location);
+      }
+      const caps = capsOf(c);
+      if (caps.some((k) => k !== "chat")) {
+        s += " · " + caps.map((k) => CAP_LABELS[k]).join(", ");
       }
       return s;
     }
@@ -483,6 +614,7 @@
       ui.chatAvatar.src = p.avatar;
       ui.chatName.textContent = p.name;
       ui.message.placeholder = "Message " + p.name + ". Enter sends it; Shift and Enter starts a new line.";
+      showRuns();
       showButtons();
       scrollDown(true);
     }
@@ -972,19 +1104,30 @@
       return fetch(api + path, Object.assign({}, init, { headers: headers, signal: signal, cache: "no-store" }));
     }
 
-    // checkReady verifies a key, box and model are selected before calling the box API.
-    function checkReady() {
+    // checkReady verifies a key and a compatible box and model exist for cap before calling the
+    // box API, returning { box, model, routed } or null.
+    function checkReady(p, cap) {
       if (!key) {
         ui.keyNote.textContent = "Paste an API key first.";
         ui.key.focus();
-        return false;
+        return null;
       }
-      if (!state.box || !state.model || !state.box.api) {
+      if (!state.box && (!ON_SITE || state.boxes.length === 0)) {
         ui.keyNote.textContent = ON_SITE ? "Choose a box and a model first." : "This box lists no model yet.";
-        return false;
+        return null;
+      }
+      const target = resolveTarget(cap);
+      if (!target) {
+        if (state.box && !state.model) {
+          ui.keyNote.textContent = ON_SITE ? "Choose a box and a model first." : "This box lists no model yet.";
+          return null;
+        }
+        ui.keyNote.textContent = "";
+        note(p, "system", unsupportedMessage(cap));
+        return null;
       }
       ui.keyNote.textContent = "";
-      return true;
+      return target;
     }
 
     // COMMANDS is the single registry of slash commands. Each entry holds name, group, usage,
@@ -1357,11 +1500,12 @@
         render(cmdLine(p), "Usage: /image <prompt>", true);
         return;
       }
-      if (!checkReady()) {
+      const target = checkReady(p, "images");
+      if (!target) {
         return;
       }
-      const box = state.box;
-      const model = state.model;
+      const box = target.box;
+      const model = target.model;
       const convo = convos[p.id];
       clearRetries(convo);
       line(p, "You", "you").textContent = "/image " + prompt;
@@ -1477,11 +1621,12 @@
       if (!text || state.busy || state.recorder) {
         return;
       }
-      if (!checkReady()) {
+      const target = checkReady(p, "speech");
+      if (!target) {
         return;
       }
-      const box = state.box;
-      const model = state.model;
+      const box = target.box;
+      const model = target.model;
       const convo = convos[p.id];
       clearRetries(convo);
       const waiting = startWaiting(p, "Generating speech on " + box.name, box);
@@ -1598,11 +1743,12 @@
         note(p, "system", "Audio clip must be 10 MB or smaller.");
         return;
       }
-      if (!checkReady()) {
+      const target = checkReady(p, "transcriptions");
+      if (!target) {
         return;
       }
-      const box = state.box;
-      const model = state.model;
+      const box = target.box;
+      const model = target.model;
       const convo = convos[p.id];
       clearRetries(convo);
       const waiting = startWaiting(p, "Transcribing audio on " + box.name, box);
@@ -1679,7 +1825,7 @@
         note(p, "system", "This browser cannot record from a microphone. Use Audio file instead.");
         return;
       }
-      if (!checkReady()) {
+      if (!checkReady(p, "transcriptions")) {
         return;
       }
       let stream;
@@ -1768,11 +1914,12 @@
           return;
         }
       }
-      if (!checkReady()) {
+      const target = checkReady(p, "chat");
+      if (!target) {
         return;
       }
-      const box = state.box;
-      const model = state.model;
+      const box = target.box;
+      const model = target.model;
       const cap = state.maxTokens; // the cap this answer runs under, as the page last heard it
       const context = box.contexts.get(model) || 0; // the model's context, 0 when the card gives none
       const convo = convos[p.id];

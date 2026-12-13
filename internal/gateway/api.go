@@ -431,11 +431,12 @@ type cardView struct {
 	HoursOnline  float64      `json:"hours_online"`
 	Queue        int          `json:"queue"`
 	InFlight     int          `json:"in_flight"`
-	Location     string       `json:"location"` // declared by the producer at enrollment; "" when none
-	Slots        int          `json:"slots"`    // requests the box serves at once; in_flight of slots are in use
-	Hardware     hardwareView `json:"hardware"` // detected by the agent
-	Engine       engineView   `json:"engine"`   // detected by the agent
-	Models       []modelView  `json:"models"`   // detected from the engine
+	Location     string       `json:"location"`     // declared by the producer at enrollment; "" when none
+	Slots        int          `json:"slots"`        // requests the box serves at once; in_flight of slots are in use
+	Hardware     hardwareView `json:"hardware"`     // detected by the agent
+	Engine       engineView   `json:"engine"`       // detected by the agent
+	Models       []modelView  `json:"models"`       // detected from the engine
+	Capabilities []string     `json:"capabilities"` // OpenAI endpoints detected on the engine; empty from older agents
 	AgentVersion string       `json:"agent_version"`
 	Usage        totalsView   `json:"usage"`  // from the ledger: 2xx rows since the box was created
 	Badges       []badgeView  `json:"badges"` // the badges the box holds, in award order; none on a test box's card
@@ -550,6 +551,14 @@ func modelsOf(ms []proto.Model) []modelView {
 	return out
 }
 
+func capabilitiesOf(caps []string) []string {
+	out := proto.NormalizeCapabilities(caps)
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
 func isTest(box string) bool { return strings.HasPrefix(box, "test-") }
 
 // cards returns the cards of the enabled boxes keep accepts, online first, then by name.
@@ -610,7 +619,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-		AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
+		Capabilities: capabilitiesOf(c.Capabilities), AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	if g.hub.Online(b.Name) {
 		v.Status = "online"

@@ -40,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.6"
+	Version  = "0.1.7"
 	Revision = "dev"
 )
 
@@ -730,7 +730,8 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		}
 	}
 
-	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version}
+	caps := engine.ProbeCapabilities(ctx, client, info)
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps}
 	body := map[string]any{"code": code, "card": card}
 	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
 		body["box_token"] = old.Token
@@ -1088,7 +1089,8 @@ func (r *runner) prepare(ctx context.Context) error {
 		_, native = r.relay.native[m.Name]
 		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
 	}
-	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version, Slots: env.Slots}
+	caps := engine.ProbeCapabilities(ctx, client, info)
+	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version, Slots: env.Slots, Capabilities: caps}
 	return nil
 }
 

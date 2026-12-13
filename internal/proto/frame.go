@@ -29,6 +29,35 @@ type Frame struct {
 	Card   *Card             `json:"card,omitempty"` // hello only
 }
 
+// Capability names reported on Card.Capabilities and exposed on /api/boxes and /_/status.
+const (
+	CapChat           = "chat"
+	CapImages         = "images"
+	CapSpeech         = "speech"
+	CapTranscriptions = "transcriptions"
+)
+
+var canonicalCapabilities = []string{CapChat, CapImages, CapSpeech, CapTranscriptions}
+
+// NormalizeCapabilities keeps only the known capability names, deduplicated in canonical order.
+// Returns nil when none are present so omitempty stays clean on the wire.
+func NormalizeCapabilities(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(in))
+	for _, c := range in {
+		seen[strings.ToLower(strings.TrimSpace(c))] = true
+	}
+	var out []string
+	for _, c := range canonicalCapabilities {
+		if seen[c] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // Card describes a producer's computer, engine and shared models.
 type Card struct {
 	Hostname     string
@@ -39,6 +68,9 @@ type Card struct {
 	// Slots caps concurrent calls the gateway relays to this box (1 to Hub.Slots). 0 uses the
 	// gateway's default.
 	Slots int `json:"slots,omitempty"`
+	// Capabilities lists the OpenAI endpoints this box's engine serves (chat, images, speech,
+	// transcriptions). Empty from older agents.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 type Hardware struct {

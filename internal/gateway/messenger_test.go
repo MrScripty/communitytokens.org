@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -179,14 +180,15 @@ func TestMessengerWithoutChat(t *testing.T) {
 }
 
 type boxStatusJSON struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"display_name"`
-	Status      string `json:"status"`
-	Slots       int    `json:"slots"`
-	InFlight    int    `json:"in_flight"`
-	Queue       int    `json:"queue"`
-	MaxTokens   int    `json:"max_tokens"`
-	Models      []struct {
+	Name         string   `json:"name"`
+	DisplayName  string   `json:"display_name"`
+	Status       string   `json:"status"`
+	Slots        int      `json:"slots"`
+	InFlight     int      `json:"in_flight"`
+	Queue        int      `json:"queue"`
+	MaxTokens    int      `json:"max_tokens"`
+	Capabilities []string `json:"capabilities"`
+	Models       []struct {
 		Name          string `json:"name"`
 		Parameters    string `json:"parameters"`
 		Quantization  string `json:"quantization"`
@@ -251,8 +253,8 @@ func TestBoxStatus(t *testing.T) {
 	for k := range raw {
 		keys = append(keys, k)
 	}
-	if len(raw) != 8 {
-		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models", keys)
+	if len(raw) != 9 {
+		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities", keys)
 	}
 	// The answer cap's key is the one place "token" may appear.
 	public := strings.Replace(string(got.body), `"max_tokens":4096,`, "", 1)
@@ -402,4 +404,50 @@ func TestBoxPageKeepsAPI(t *testing.T) {
 		t.Fatalf("first line before the end %q %v", line, err)
 	}
 	a.send(proto.Frame{T: "body", ID: id, Body: []byte("data: [DONE]\n\n")}, proto.Frame{T: "end", ID: id})
+}
+
+// TestBoxCapabilities verifies the gateway sanitizes agent-reported capabilities, exposes them on
+// /api/boxes, /api/boxes/{name} and /_/status, and returns an empty JSON array (never null) for
+// older agents that report none.
+func TestBoxCapabilities(t *testing.T) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
+	legacyCard := testCard("legacy-host")
+	e.enroll("legacybox", legacyCard, "Legacy")
+
+	mediaCard := testCard("media-host")
+	mediaCard.Capabilities = []string{"images", "bogus", "chat", "images"}
+	en := e.enroll("mediabox", mediaCard, "Media")
+
+	// Legacy card without capabilities reports [] on both /api/boxes/{name} and /_/status.
+	var legacyView cardView
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/boxes/legacybox", nil)
+	r.Host = "communitytokens.org"
+	resp := e.serve(r).want(t, 200)
+	if !strings.Contains(string(resp.body), `"capabilities":[]`) {
+		t.Fatalf("legacy card lacks empty capabilities array: %s", resp.body)
+	}
+	resp.decode(t, &legacyView)
+	if len(legacyView.Capabilities) != 0 {
+		t.Fatalf("legacy capabilities %v", legacyView.Capabilities)
+	}
+
+	// Media box connects with unsanitized capabilities; gateway normalizes and exposes them.
+	a := e.connectCard("mediabox", en.token, true, &mediaCard)
+	defer func() { _ = a.ws.CloseNow() }()
+
+	var mediaView cardView
+	r = httptest.NewRequestWithContext(t.Context(), "GET", "/api/boxes/mediabox", nil)
+	r.Host = "communitytokens.org"
+	e.serve(r).want(t, 200).decode(t, &mediaView)
+	if !slices.Equal(mediaView.Capabilities, []string{proto.CapChat, proto.CapImages}) {
+		t.Fatalf("card capabilities %v, want [chat images]", mediaView.Capabilities)
+	}
+
+	var st boxStatusJSON
+	r = httptest.NewRequestWithContext(t.Context(), "GET", "/_/status", nil)
+	r.Host = "mediabox.communitytokens.org"
+	e.serve(r).want(t, 200).decode(t, &st)
+	if !slices.Equal(st.Capabilities, []string{proto.CapChat, proto.CapImages}) {
+		t.Fatalf("status capabilities %v, want [chat images]", st.Capabilities)
+	}
 }
