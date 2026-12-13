@@ -720,13 +720,13 @@ func TestLedgerMedia(t *testing.T) {
 	}
 }
 
-// TestStatsMedia: Community Stats shows the images created and the seconds transcribed since the
-// gateway began measuring media on 13 December 2026, as /api/stats gives them, in one tile:
-// "Media since 13 Dec", "N images · M s transcribed". Calls before then hold no media
-// units, so the tile claims no more than that date.
+// TestStatsMedia: Community Stats shows equivalent tokens (all time) in its own column as a
+// clean figure without a "+" or "eq." suffix, and images created and seconds transcribed in one
+// tile ("Media, all time", "N images · M s transcribed"), as /api/stats gives them.
 // A field the API lacks shows a dash, and 0 shows only when the API says 0. The tiles stay one row
-// on the projector and a laptop; the live windows still fit the projector, the taskbar showing on
-// a 1040-high screen included; and on a phone every label and figure shows whole.
+// on the projector and a laptop, align cleanly across top and bottom edges, keep the live windows
+// fitting the projector (the taskbar showing on a 1040-high screen included), and show every label
+// and figure whole on a phone.
 func TestStatsMedia(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -738,6 +738,8 @@ func TestStatsMedia(t *testing.T) {
 		f.statsSet = s
 		f.mu.Unlock()
 	}
+	eq := `document.querySelector('[data-stat="equivalent_tokens_all"]').textContent`
+	eqTile := `document.querySelector('[data-stat="equivalent_tokens_all"]').closest("li")`
 	images := `document.querySelector('[data-stat="images_created_all"]').textContent`
 	secs := `document.querySelector('[data-stat="seconds_transcribed_all"]').textContent`
 	tile := `document.querySelector('[data-stat="images_created_all"]').closest("li")`
@@ -752,14 +754,23 @@ func TestStatsMedia(t *testing.T) {
 			p := newTab(t, vp)
 			p.name = "dash"
 			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
-			p.wait("the media figures", `document.fonts.status === "loaded" && `+images+` === "4,321" && `+secs+` === "98,765.4"`, 15*time.Second)
+			p.wait("the media figures", `document.fonts.status === "loaded" && `+eq+` === "456,789" && `+images+` === "4,321" && `+secs+` === "98,765.4"`, 15*time.Second)
 			pause(t.Context(), 300*time.Millisecond)
-			if got := eval[[]string](p, "the media tile", `[`+tile+`.querySelector(".stat-label").textContent, `+value+`]`); !slices.Equal(got, []string{"Media since 13 Dec", "4,321 images · 98,765.4 s transcribed"}) {
+			if got := eval[[]string](p, "the equivalent tokens tile", `[`+eqTile+`.querySelector(".stat-label").textContent, `+eq+`]`); !slices.Equal(got, []string{"Equivalent tokens, all time", "456,789"}) {
+				t.Errorf("the equivalent tokens tile reads %q", got)
+			}
+			if got := eval[[]string](p, "the token tiles", `[document.querySelector('[data-stat="tokens_today"]').textContent, document.querySelector('[data-stat="tokens_all"]').textContent]`); !slices.Equal(got, []string{"123,456", "9,876,543"}) {
+				t.Errorf("the token tiles read %q", got)
+			}
+			if got := eval[[]string](p, "the media tile", `[`+tile+`.querySelector(".stat-label").textContent, `+value+`]`); !slices.Equal(got, []string{"Media, all time", "4,321 images · 98,765.4 s transcribed"}) {
 				t.Errorf("the media tile reads %q", got)
 			}
 			if !vp.mobile {
 				if rows := eval[int](p, "tile rows", `new Set([...document.querySelectorAll(".stat-tiles li")].map((li) => Math.round(li.getBoundingClientRect().top))).size`); rows != 1 {
 					t.Errorf("the stat tiles take %d rows at %dx%d, want 1", rows, vp.width, vp.height)
+				}
+				if tops := eval[int](p, "value tops", `new Set([...document.querySelectorAll(".stat-tiles .stat-value")].map((el) => Math.round(el.getBoundingClientRect().top))).size`); tops != 1 {
+					t.Errorf("the stat values align to %d top edges at %dx%d, want 1", tops, vp.width, vp.height)
 				}
 			}
 			if cut := eval[[]string](p, "cut tiles", `[...document.querySelectorAll(".stat-tiles .stat-label, .stat-tiles .stat-value")]
@@ -776,12 +787,12 @@ func TestStatsMedia(t *testing.T) {
 				p.snap("screen", "")
 			}
 
-			setStats(map[string]any{"images_created_all": 0, "seconds_transcribed_all": 0})
-			p.wait("0 where the API says 0", images+` === "0" && `+secs+` === "0" && `+value+` === "0 images · 0 s transcribed"`, 15*time.Second)
+			setStats(map[string]any{"equivalent_tokens_all": 0, "images_created_all": 0, "seconds_transcribed_all": 0})
+			p.wait("0 where the API says 0", eq+` === "0" && `+images+` === "0" && `+secs+` === "0" && `+value+` === "0 images · 0 s transcribed"`, 15*time.Second)
 			setStats(map[string]any{"images_created_all": 1, "seconds_transcribed_all": 2.5})
 			p.wait("one image", value+` === "1 image · 2.5 s transcribed"`, 15*time.Second)
-			setStats(map[string]any{"images_created_all": nil, "seconds_transcribed_all": nil})
-			p.wait("a dash where the API lacks the field", images+` === "–" && `+secs+` === "–"`, 15*time.Second)
+			setStats(map[string]any{"equivalent_tokens_all": nil, "images_created_all": nil, "seconds_transcribed_all": nil})
+			p.wait("a dash where the API lacks the field", eq+` === "–" && `+images+` === "–" && `+secs+` === "–"`, 15*time.Second)
 
 			if vp.width == 1920 {
 				// A 1080 projector less a browser's bar, with the taskbar showing: the live windows
