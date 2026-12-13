@@ -83,6 +83,17 @@ func TestWAVDurationSeconds(t *testing.T) {
 		t.Fatalf("forged PCM byteRate=1 should be rejected, got %v s", sec)
 	}
 
+	// A format tag other than PCM (1) or IEEE float (3) gives no duration: the header's byte rate
+	// is the only rate it states, and nothing the gateway reads checks it.
+	for _, tag := range []uint16{0, 2, 0x11, 0x55, 0xFFFE} {
+		other := append([]byte(nil), wav...)
+		binary.LittleEndian.PutUint16(other[20:22], tag)
+		binary.LittleEndian.PutUint32(other[28:32], 1000) // the lowest byte rate the old check took
+		if sec, ok := wavDurationSeconds(other[:min(len(other), wavHeaderLimit)], int64(len(other))); ok {
+			t.Errorf("format tag %#x: got %v s from the header's byte rate, want no duration", tag, sec)
+		}
+	}
+
 	// Non-WAV returns false.
 	if _, ok := wavDurationSeconds([]byte("ID3\x04\x00mp3data"), 1024); ok {
 		t.Fatal("MP3 bytes should not parse as WAV")

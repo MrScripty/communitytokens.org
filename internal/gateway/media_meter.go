@@ -160,10 +160,12 @@ func multipartAudioWAVSeconds(contentType string, body []byte) (float64, bool) {
 }
 
 // wavDurationSeconds parses a RIFF/WAVE header (head) and returns the audio duration in seconds.
-// For PCM (format 1) and IEEE float (format 3), byte rate is derived from channels, sample rate
-// and bits per sample (rejecting forged header byteRate mismatches); for compressed formats a
-// plausible minimum byte rate is enforced. When totalBytes > 0, dataSize is bounded by
-// totalBytes - dataOffset so a forged RIFF header cannot inflate reported duration.
+// Only PCM (format 1) and IEEE float (format 3) give one: their byte rate is derived from
+// channels, sample rate and bits per sample, and a header byte rate that differs is refused.
+// Every other format tag gives none. When totalBytes > 0, dataSize is bounded by
+// totalBytes - dataOffset, so the duration is at most the delivered bytes at the declared rate.
+// A header can still declare a lower rate than its audio holds, down to 4,000 bytes per second
+// (8-bit mono at 4 kHz), so the result is bounded by the bytes delivered and maxAudioSeconds.
 func wavDurationSeconds(head []byte, totalBytes int64) (float64, bool) {
 	if len(head) < 12 || string(head[0:4]) != "RIFF" || string(head[8:12]) != "WAVE" {
 		return 0, false
@@ -204,11 +206,8 @@ func wavDurationSeconds(head []byte, totalBytes int64) (float64, bool) {
 					return 0, false
 				}
 				byteRate = expected
-			default:
-				if hdrRate < 1000 {
-					return 0, false
-				}
-				byteRate = hdrRate
+			default: // compressed or extensible: only the header's byte rate states a rate
+				return 0, false
 			}
 			haveFmt = true
 		case "data":
