@@ -762,6 +762,34 @@ label,
   height: 2.2rem;
 }
 
+.media-credit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--mid);
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.media-credit-head {
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.media-credit-detail,
+.media-credit-inline {
+  color: var(--quiet);
+}
+
+.media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .compose-media {
   display: flex;
   flex-wrap: wrap;

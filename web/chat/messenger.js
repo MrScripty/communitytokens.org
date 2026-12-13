@@ -1332,6 +1332,25 @@
       return failed(box, res.status, data);
     }
 
+    // mediaCredit returns a <figcaption class="media-credit"> recognizing the community compute
+    // provider, model, generation time and gateway behind a generated media artifact.
+    function mediaCredit(box, model, elapsed) {
+      const cap = el("figcaption", "media-credit");
+      const head = el("span", "media-credit-head", "Powered by Community Compute · " + state.gatewayName);
+      const detail = el("span", "media-credit-detail");
+      const provider = box.display_name ? [{ iso: box.display_name }, " (", { iso: box.name }, ")"] : [{ iso: box.name }];
+      const parts = ["Provider: "].concat(provider);
+      if (model) {
+        parts.push(" · Model: ", { iso: model });
+      }
+      if (elapsed) {
+        parts.push(" · Time: ", elapsed);
+      }
+      setParts(detail, parts);
+      cap.append(head, detail);
+      return cap;
+    }
+
     // runImage calls POST /v1/images/generations and displays returned images from blob: URLs.
     async function runImage(p, prompt) {
       if (!prompt) {
@@ -1426,6 +1445,7 @@
           addRetry(p, () => runImage(p, prompt));
         }
       } else {
+        const elapsed = secs(performance.now() - t0);
         const target = line(p, p.name, "media");
         const gallery = el("div", "media-gallery");
         blobs.forEach((item, idx) => {
@@ -1435,15 +1455,17 @@
           img.src = url;
           img.alt = "Generated image " + (idx + 1);
           img.addEventListener("load", () => scrollDown(true));
+          const actions = el("div", "media-actions");
           const save = el("a", "btn btn-sm", "Save");
           save.href = url;
           save.download = "image-" + (idx + 1) + "." + item.ext;
-          fig.append(img, save);
+          actions.append(save);
+          fig.append(img, mediaCredit(box, model, elapsed), actions);
           gallery.append(fig);
         });
         target.append(gallery);
         const count = blobs.length === 1 ? "1 image" : blobs.length + " images";
-        note(p, "meta", "Generated " + count + " in " + secs(performance.now() - t0));
+        note(p, "meta", "Generated " + count + " in " + elapsed);
         scrollDown(true);
       }
       scrollDown(false);
@@ -1509,6 +1531,7 @@
           addRetry(p, () => speakText(p, text, mountEl));
         }
       } else if (audioBlob) {
+        const elapsed = secs(performance.now() - t0);
         const url = trackURL(convo, audioBlob);
         const audio = el("audio", "media-audio");
         audio.controls = true;
@@ -1517,16 +1540,23 @@
         save.href = url;
         save.download = "speech." + ext;
         if (mountEl) {
-          for (const old of mountEl.querySelectorAll("audio, a")) {
+          for (const old of mountEl.querySelectorAll("audio, a, .media-credit-inline")) {
             old.remove();
           }
-          mountEl.append(audio, save);
+          const credit = el("span", "media-credit-inline");
+          const provider = box.display_name ? [{ iso: box.display_name }, " (", { iso: box.name }, ")"] : [{ iso: box.name }];
+          setParts(credit, ["Provider: "].concat(provider, model ? [" · ", { iso: model }] : [], [" · ", elapsed]));
+          mountEl.append(audio, save, credit);
         } else {
           const target = line(p, p.name, "media");
           const wrap = el("div", "media-gallery");
-          wrap.append(audio, save);
+          const fig = el("figure", "media-figure");
+          const actions = el("div", "media-actions");
+          actions.append(save);
+          fig.append(audio, mediaCredit(box, model, elapsed), actions);
+          wrap.append(fig);
           target.append(wrap);
-          note(p, "meta", "Generated speech in " + secs(performance.now() - t0));
+          note(p, "meta", "Generated speech in " + elapsed);
         }
         audio.play().catch(() => {});
       }
@@ -1628,7 +1658,9 @@
       } else {
         ui.message.value = ui.message.value ? ui.message.value.trimEnd() + " " + transcript : transcript;
         ui.message.focus();
-        note(p, "meta", "Transcribed in " + secs(performance.now() - t0));
+        const m = note(p, "meta", "");
+        const provider = box.display_name ? [{ iso: box.display_name }, " (", { iso: box.name }, ")"] : [{ iso: box.name }];
+        setParts(m, ["Transcribed in ", secs(performance.now() - t0), " on "].concat(provider, model ? [" · ", { iso: model }] : []));
       }
       scrollDown(false);
       statusPoller.now();
