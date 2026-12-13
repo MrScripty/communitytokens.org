@@ -454,7 +454,8 @@ type site struct {
 	hub  *gateway.Hub
 }
 
-func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-chan time.Time) *site {
+// startSite starts the site; tune changes the hub's limits before it serves.
+func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-chan time.Time, tune ...func(*gateway.Hub)) *site {
 	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
@@ -462,6 +463,9 @@ func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-c
 	}
 	hub := gateway.NewHub(t.Context(), st, now)
 	hub.After = after
+	for _, f := range tune {
+		f(hub)
+	}
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain
 	gw := gateway.NewGateway(hub, proxy)
@@ -559,9 +563,10 @@ type cardModel struct {
 }
 
 type cardView struct {
-	Status      string `json:"status"`
-	DisplayName string `json:"display_name"`
-	Location    string `json:"location"`
+	Status      string     `json:"status"`
+	LastSeen    *time.Time `json:"last_seen"`
+	DisplayName string     `json:"display_name"`
+	Location    string     `json:"location"`
 	Hardware    struct {
 		Chip     string `json:"chip"`
 		MemoryGB int    `json:"memory_gb"`
@@ -793,17 +798,22 @@ func streamChat(t *testing.T, s *site, box, key string, body map[string]any) cha
 	return res
 }
 
-// fakeClock is the hub's clock in TestEndToEndStub: its timestamps and the heartbeat move only
-// when the test advances it.
+// fakeClock is the hub's clock in TestEndToEndStub, and the hub's and the agent's in
+// TestLongCallsKeepTheConnection: its timestamps, heartbeats and limits move only when the test
+// advances it.
 type fakeClock struct {
 	mu     sync.Mutex
 	t      time.Time
 	timers []fakeTimer
+	nextID int
 }
 
+// fakeTimer sends on ch (After) or calls f (AfterFunc) at at.
 type fakeTimer struct {
 	at time.Time
 	ch chan time.Time
+	f  func()
+	id int
 }
 
 func newFakeClock() *fakeClock { return &fakeClock{t: time.Date(2026, 12, 16, 19, 0, 0, 0, time.UTC)} }
@@ -822,8 +832,65 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 		ch <- c.t
 		return ch
 	}
-	c.timers = append(c.timers, fakeTimer{c.t.Add(d), ch})
+	c.timers = append(c.timers, fakeTimer{at: c.t.Add(d), ch: ch})
 	return ch
+}
+
+// AfterFunc calls f once the clock has moved d on, unless stop runs first.
+func (c *fakeClock) AfterFunc(d time.Duration, f func()) (stop func() bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nextID++
+	id := c.nextID
+	c.timers = append(c.timers, fakeTimer{at: c.t.Add(d), f: f, id: id})
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i, tm := range c.timers {
+			if tm.f != nil && tm.id == id {
+				c.timers = slices.Delete(c.timers, i, i+1)
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// waiting counts the After timers due within d: the heartbeats, when d is their interval.
+func (c *fakeClock) waiting(d time.Duration) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, tm := range c.timers {
+		if tm.ch != nil && !tm.at.After(c.t.Add(d)) {
+			n++
+		}
+	}
+	return n
+}
+
+// advance moves the clock by d and fires the timers now due; the AfterFunc calls have returned when
+// it returns.
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	var calls []func()
+	keep := c.timers[:0]
+	for _, tm := range c.timers {
+		switch {
+		case tm.at.After(c.t):
+			keep = append(keep, tm)
+		case tm.f != nil:
+			calls = append(calls, tm.f)
+		default:
+			tm.ch <- c.t
+		}
+	}
+	c.timers = keep
+	c.mu.Unlock()
+	for _, f := range calls {
+		f()
+	}
 }
 
 // advanceWhenWaiting moves the clock by d once the heartbeat waits on it, firing timers now due.
@@ -834,18 +901,7 @@ func (c *fakeClock) advanceWhenWaiting(t *testing.T, d time.Duration) {
 		defer c.mu.Unlock()
 		return len(c.timers) > 0
 	})
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
-	keep := c.timers[:0]
-	for _, tm := range c.timers {
-		if tm.at.After(c.t) {
-			keep = append(keep, tm)
-		} else {
-			tm.ch <- c.t
-		}
-	}
-	c.timers = keep
+	c.advance(d)
 }
 
 // link relays TCP from the agent to the gateway. Frozen, nothing passes either way, a closed

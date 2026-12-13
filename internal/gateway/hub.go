@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -55,16 +57,20 @@ type Hub struct {
 	QueueWait    time.Duration // longest wait for a slot
 	PingEvery    time.Duration // heartbeat interval; 0 turns the heartbeat off
 	OfflineAfter time.Duration // silence after which a box is offline and its connection closes
-	FirstByte    time.Duration // longest wait for the first body frame after the request is relayed
-	Total        time.Duration // longest request, counted from when it is relayed
+	FirstByte    time.Duration // longest wait for a streamed answer's first body frame after the request is relayed
+	Total        time.Duration // longest request, counted from when it is relayed; a batch call waits up to this
 	SendTimeout  time.Duration // deadline for each frame written to an agent
 	CardEvery    time.Duration // a hello after a connection's first replaces the box's card at most this often
 	// After fires after d on the hub's clock. It drives the queue wait and the heartbeat, so tests
 	// can pair it with the now func passed to NewHub.
 	After func(d time.Duration) <-chan time.Time
+	// AfterFunc calls f after d on the same clock unless the stop it returns runs first; stop
+	// reports whether it stopped the call. It drives the first-byte and total limits.
+	AfterFunc func(d time.Duration, f func()) (stop func() bool)
 
 	st     *store.Store
 	now    func() time.Time
+	logf   func(format string, args ...any) // the hub's lines on agent connections; log.Printf outside tests
 	nextID atomic.Uint64
 	// checkBadges checks a box's rule badges after something they count has changed for it; NewGateway
 	// sets it to Gateway.checkBadges before the gateway serves. Nil checks nothing.
@@ -92,6 +98,9 @@ type waiter struct {
 	err   error
 }
 
+// afterFunc is Hub.AfterFunc on the wall clock.
+func afterFunc(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+
 // NewHub returns a hub with the production limits. now is the clock for timestamps and timers; ctx
 // carries the startup write that closes stale connection rows.
 func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
@@ -100,7 +109,8 @@ func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 	}
 	h := &Hub{Slots: 2, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
 		OfflineAfter: 45 * time.Second, FirstByte: 5 * time.Minute, Total: 10 * time.Minute,
-		SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second, After: time.After, st: st, now: now, boxes: map[string]*boxState{},
+		SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second, After: time.After, AfterFunc: afterFunc,
+		st: st, now: now, logf: log.Printf, boxes: map[string]*boxState{},
 		conns: map[*agentConn]struct{}{}, quit: make(chan struct{})}
 	// No agent is connected to a hub that is starting, so rows a previous run left open end now.
 	if err := st.CloseOpenConnections(ctx, now()); err != nil {
@@ -125,7 +135,7 @@ func (h *Hub) Close() {
 	}
 	h.mu.Unlock()
 	for _, ac := range conns {
-		_ = ac.ws.CloseNow()
+		ac.closeWith("the gateway is shutting down")
 	}
 	h.wg.Wait()
 }
@@ -280,11 +290,27 @@ func (h *Hub) StartBadgeSweep(ctx context.Context) {
 
 // send writes one frame with its own deadline, so a consumer going away never interrupts a write
 // (an interrupted write closes the websocket) and a stalled agent cannot block senders for long:
-// the frame takes ctx's values and none of its cancellation.
+// the frame takes ctx's values and none of its cancellation. A write that fails closes the
+// connection, with the failure as the reason the close line gives; one on a connection already
+// closed leaves the reason to whatever closed it, and a frame that cannot be encoded never reached
+// the socket, so the connection stays.
 func (h *Hub) send(ctx context.Context, ac *agentConn, f proto.Frame) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.SendTimeout)
 	defer cancel()
-	return ac.codec.Send(ctx, f)
+	err := ac.codec.Send(ctx, f)
+	var badType *json.UnsupportedTypeError
+	var badValue *json.UnsupportedValueError
+	var badMarshal *json.MarshalerError
+	switch {
+	case err == nil, errors.Is(err, net.ErrClosed):
+	case errors.As(err, &badType), errors.As(err, &badValue), errors.As(err, &badMarshal):
+		log.Printf("box %s: encoding a %s frame: %v", ac.box, f.T, err) //nolint:gosec // G706: ac.box is an enrolled box's name (lowercase letters, digits and hyphens); f.T is the hub's own frame type
+	case errors.Is(err, context.DeadlineExceeded):
+		ac.closeWith(fmt.Sprintf("a %s frame took longer than the %v send timeout", f.T, h.SendTimeout))
+	default:
+		ac.closeWith(fmt.Sprintf("sending a %s frame failed: %v", f.T, err))
+	}
+	return err
 }
 
 // agentConn is one agent's websocket.
@@ -300,6 +326,45 @@ type agentConn struct {
 	streams map[uint64]*Stream
 	closed  bool
 	seen    time.Time
+	why     string // why the hub closed the connection, for the close line; "" while open or when the agent's side ended it
+}
+
+// closeWith closes the connection, with why as the reason the close line gives unless an earlier
+// close gave one.
+func (ac *agentConn) closeWith(why string) {
+	ac.mu.Lock()
+	if ac.why == "" {
+		ac.why = why
+	}
+	ac.mu.Unlock()
+	_ = ac.ws.CloseNow()
+}
+
+// closeReason is why the connection ended: the reason the hub closed it with, or else what ended
+// the reader, err.
+func (ac *agentConn) closeReason(err error) string {
+	ac.mu.Lock()
+	why := ac.why
+	ac.mu.Unlock()
+	if why != "" {
+		return why
+	}
+	var ce websocket.CloseError
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &ce):
+		return fmt.Sprintf("the agent closed it: %v %q", ce.Code, ce.Reason)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection ended without a close frame (" + err.Error() + ")"
+	case errors.Is(err, websocket.ErrMessageTooBig):
+		return fmt.Sprintf("the agent sent a frame over the %d MiB limit", agentReadLimit>>20)
+	case errors.As(err, &se), errors.As(err, &te):
+		return "the agent sent a frame the gateway cannot read: " + err.Error()
+	case err == nil:
+		return "the reader ended"
+	}
+	return "reading from the agent failed: " + err.Error()
 }
 
 func (ac *agentConn) touch(t time.Time) {
@@ -430,10 +495,10 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	old := b.conn
 	b.conn = ac
 	h.mu.Unlock()
-	if old != nil {
-		_ = old.ws.CloseNow() // the agent reconnected; the old connection's reader cleans up
+	if old != nil { // the agent reconnected, or a second agent runs on the token; the old connection's reader cleans up
+		old.closeWith("replaced by a new connection on the same box token")
 	}
-	log.Printf("box %s: online", box.Name)
+	h.logf("box %s: online", box.Name)
 	if h.PingEvery > 0 {
 		h.wg.Add(1) // this handler's own count is held, so Close cannot be past Wait
 		go func() {
@@ -442,7 +507,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 
-	h.read(ctx, ac)
+	readErr := h.read(ctx, ac)
 
 	h.mu.Lock()
 	if b.conn == ac {
@@ -454,16 +519,17 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	if err := h.st.CloseConnection(ctx, connID, h.now()); err != nil {
 		log.Printf("box %s: recording disconnect: %v", box.Name, err)
 	}
-	log.Printf("box %s: connection closed", box.Name)
+	h.logf("box %s: connection closed after %v: %s", box.Name, h.now().Sub(connected).Round(time.Second), ac.closeReason(readErr))
 	h.checkBox(ctx, box.Name) // the time online may have passed a threshold
 }
 
-// read routes the agent's frames until the connection ends. It is the connection's only reader.
-func (h *Hub) read(ctx context.Context, ac *agentConn) {
+// read routes the agent's frames until the connection ends, and returns the error that ended it.
+// It is the connection's only reader.
+func (h *Hub) read(ctx context.Context, ac *agentConn) error {
 	for {
 		f, err := ac.codec.Recv(ctx)
 		if err != nil {
-			return
+			return err
 		}
 		ac.touch(h.now())
 		switch f.T {
@@ -501,8 +567,7 @@ func (h *Hub) heartbeat(ctx context.Context, ac *agentConn) {
 		}
 		now := h.now()
 		if now.Sub(ac.lastSeen()) >= h.OfflineAfter {
-			log.Printf("box %s: no heartbeat for %v", ac.box, h.OfflineAfter)
-			_ = ac.ws.CloseNow()
+			ac.closeWith(fmt.Sprintf("no heartbeat: no frame from the agent for %v", h.OfflineAfter))
 			return
 		}
 		if now.Sub(lastPing) < h.PingEvery {
@@ -510,12 +575,10 @@ func (h *Hub) heartbeat(ctx context.Context, ac *agentConn) {
 		}
 		lastPing = now
 		if b, err := h.st.GetBox(ctx, ac.box); errors.Is(err, store.ErrNoRows) || err == nil && (b.Disabled || b.TokenHash != ac.tokenHash) {
-			log.Printf("box %s: disabled, released or re-enrolled, closing", ac.box)
-			_ = ac.ws.CloseNow()
+			ac.closeWith("the box was disabled, released or enrolled again")
 			return
 		}
-		if err := h.send(ctx, ac, proto.Frame{T: "ping"}); err != nil {
-			_ = ac.ws.CloseNow()
+		if h.send(ctx, ac, proto.Frame{T: "ping"}) != nil { // send has closed the connection
 			return
 		}
 	}
@@ -611,18 +674,14 @@ func (h *Hub) release(name string) {
 
 // Do relays req to box's agent and returns once the response head and its first body frame have
 // arrived, or the response has ended. It waits for a slot first (owner requests ahead of
-// consumers). Errors: ErrOffline, ErrBusy, ErrWentOffline, ErrTimeout (no body within FirstByte,
-// even after a head), *AgentError, or ctx's error. Nothing has reached the consumer when Do fails,
-// so the proxy can still answer with an error status. The caller reads the body with Next and
-// must Close the stream.
-func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (*Stream, error) {
-	return h.DoWithin(ctx, box, owner, req, h.FirstByte)
-}
-
-// DoWithin is Do with its own wait for the first body frame. A batch call (no stream) has no
-// first token: its first body frame is the whole answer, so the proxy passes Total and the call
-// may take as long as any call may.
-func (h *Hub) DoWithin(ctx context.Context, box string, owner bool, req proto.Frame, firstByteWait time.Duration) (*Stream, error) {
+// consumers). stream says the call asked for a streamed answer: only then does FirstByte bound the
+// wait for the first body frame. A batch answer's first body frame is the whole answer, which a
+// large model can take minutes to write, so a batch call waits up to Total, as every call's slot
+// does. Errors: ErrOffline, ErrBusy, ErrWentOffline, ErrTimeout (a stream with no body within
+// FirstByte, even after a head, or any call past Total), *AgentError, or ctx's error. Nothing has
+// reached the consumer when Do fails, so the proxy can still answer with an error status. The
+// caller reads the body with Next and must Close the stream.
+func (h *Hub) Do(ctx context.Context, box string, owner, stream bool, req proto.Frame) (*Stream, error) {
 	if err := h.acquire(ctx, box, owner); err != nil {
 		return nil, err
 	}
@@ -635,16 +694,24 @@ func (h *Hub) DoWithin(ctx context.Context, box string, owner bool, req proto.Fr
 		return nil, ErrOffline
 	}
 	s.mu.Lock()
-	s.total = time.AfterFunc(h.Total, func() { s.finish(ErrTimeout, false) })
+	s.stopTotal = h.AfterFunc(h.Total, func() { s.finish(ErrTimeout, false) })
 	s.mu.Unlock()
+	firstByte := make(chan struct{}) // closed at FirstByte for a stream; a batch call's stays open
+	var stop func() bool
+	if stream {
+		stop = h.AfterFunc(h.FirstByte, func() { close(firstByte) })
+	} else { // an engine that hangs holds this slot until Total: the operator's log says so at FirstByte
+		stop = h.AfterFunc(h.FirstByte, func() {
+			h.logf("box %s: batch call %d has had no answer for %v; the %v limit ends it", box, s.id, h.FirstByte, h.Total)
+		})
+	}
+	defer stop()
 	req.T, req.ID = "req", s.id
 	if err := h.send(ctx, ac, req); err != nil {
 		s.finish(ErrWentOffline, true)
 		s.Close()
 		return nil, ErrWentOffline
 	}
-	firstByte := time.NewTimer(firstByteWait)
-	defer firstByte.Stop()
 	for {
 		s.mu.Lock()
 		head, body, done, err := s.head, len(s.chunks) > 0, s.done, s.err
@@ -662,7 +729,7 @@ func (h *Hub) DoWithin(ctx context.Context, box string, owner bool, req proto.Fr
 		}
 		select {
 		case <-s.notify:
-		case <-firstByte.C:
+		case <-firstByte:
 			s.Close()
 			return nil, ErrTimeout
 		case <-ctx.Done():
@@ -686,10 +753,10 @@ type Stream struct {
 	head      *proto.Frame
 	chunks    [][]byte
 	buffered  int
-	done      bool  // no more chunks will arrive
-	err       error // why: nil after a clean end
-	agentDone bool  // the agent has finished this request, so Close sends no cancel
-	total     *time.Timer
+	done      bool        // no more chunks will arrive
+	err       error       // why: nil after a clean end
+	agentDone bool        // the agent has finished this request, so Close sends no cancel
+	stopTotal func() bool // stops the Total limit's timer
 	notify    chan struct{}
 	closeOnce sync.Once
 }
@@ -779,8 +846,8 @@ func (s *Stream) Next(ctx context.Context) ([]byte, error) {
 func (s *Stream) Close() {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
-		if s.total != nil {
-			s.total.Stop()
+		if s.stopTotal != nil {
+			s.stopTotal()
 		}
 		cancel := !s.agentDone
 		if !s.done {

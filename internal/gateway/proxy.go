@@ -257,7 +257,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req := proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
 		Header: map[string]string{"Content-Type": "application/json"}}
 
-	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, req, start)
+	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, streamed(shaped), req, start)
 	p.ledger(sctx, box, key.ID, model, start, status, m)
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -318,19 +318,22 @@ func (p *Proxy) key(r *http.Request) (store.Key, error) {
 	return k, err
 }
 
-// relay sends req through the hub and copies the response to w. It returns the status for the
-// ledger, the meter that watched the body (nil when no head arrived), and whether the handler
-// must abort the connection.
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner bool, req proto.Frame, start time.Time) (int, *meter, bool) {
+// streamed reports whether a shaped chat completion body asks for a streamed answer, as the engine
+// reads it: ShapeRequest has refused any other spelling of "stream".
+func streamed(shaped []byte) bool {
+	var v struct {
+		Stream json.RawMessage `json:"stream"`
+	}
+	var on bool
+	return json.Unmarshal(shaped, &v) == nil && json.Unmarshal(v.Stream, &on) == nil && on
+}
+
+// relay sends req through the hub and copies the response to w. stream says the call asked for a
+// streamed answer (Hub.Do). It returns the status for the ledger, the meter that watched the body
+// (nil when no head arrived), and whether the handler must abort the connection.
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner, stream bool, req proto.Frame, start time.Time) (int, *meter, bool) {
 	ctx := r.Context()
-	wait := p.hub.FirstByte
-	var sb struct {
-		Stream bool `json:"stream"`
-	}
-	if json.Unmarshal(req.Body, &sb) == nil && !sb.Stream {
-		wait = p.hub.Total // a batch answer arrives whole: it may take as long as any call may
-	}
-	s, err := p.hub.DoWithin(ctx, box, owner, req, wait)
+	s, err := p.hub.Do(ctx, box, owner, stream, req)
 	if err != nil {
 		status := statusOf(err)
 		if ctx.Err() == nil {
