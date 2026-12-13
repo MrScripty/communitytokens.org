@@ -1019,14 +1019,19 @@ func TestDashboardNetworkReport(t *testing.T) {
 	}
 }
 
-// TestProviderToolWarning verifies the landing page warns compute providers to disable server-side
-// MCP and tool execution on the shared model server.
-func TestProviderToolWarning(t *testing.T) {
-	index := read(t, "index.html")
-	for _, want := range []string{`id="provider-tool-note"`, `server-side MCP and tool execution disabled`} {
-		if !strings.Contains(index, want) {
-			t.Errorf("index.html lacks %q", want)
-		}
+// TestEnrollBoxAddressSingleLine verifies the landing page omits the removed server-side MCP
+// banner (now enforced by default in ct-agent) and styles the box address preview to stay on one
+// line without overflowing narrow columns.
+func TestEnrollBoxAddressSingleLine(t *testing.T) {
+	index, css := read(t, "index.html"), read(t, "style.css")
+	if strings.Contains(index, `id="provider-tool-note"`) {
+		t.Error("index.html should not contain provider-tool-note")
+	}
+	if !strings.Contains(css, "grid-template-columns: repeat(2, minmax(0, 1fr));") {
+		t.Error("style.css should lay out .fields.four in two columns on wider screens")
+	}
+	if !strings.Contains(css, ".addr {\n  display: inline-block;\n  max-width: 100%;") {
+		t.Error("style.css should keep .addr as a bounded inline-block so yourbox.communitytokens.org stays on one line")
 	}
 }
 

@@ -815,9 +815,9 @@ button:disabled {
   gap: 1rem;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 720px) {
   .fields.four {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
 }
@@ -871,6 +871,8 @@ input[aria-invalid="true"] {
 }
 
 .addr {
+  display: inline-block;
+  max-width: 100%;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -1330,6 +1332,15 @@ pre.code code {
   font-size: 1rem;
   color: var(--muted);
   /* on: --grey */
+}
+
+.stat-media {
+  overflow-wrap: break-word;
+}
+
+.stat-part {
+  display: inline-block;
+  max-width: 100%;
 }
 
 .stat-label {
