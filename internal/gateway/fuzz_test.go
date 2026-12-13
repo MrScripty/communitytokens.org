@@ -138,9 +138,10 @@ func FuzzMeter(f *testing.F) {
 		if len(data) > maxLine {
 			t.Skip("a line over the limit is cut where the frames end")
 		}
-		whole := &meter{sse: sse, now: (&meterClock{}).now}
+		// relay sets jsonBody on every application/json answer; without it the body is never read.
+		whole := &meter{sse: sse, jsonBody: !sse, now: (&meterClock{}).now}
 		whole.feed(data)
-		pieces := &meter{sse: sse, now: (&meterClock{}).now}
+		pieces := &meter{sse: sse, jsonBody: !sse, now: (&meterClock{}).now}
 		rest := data
 		for _, c := range cuts {
 			n := min(int(c), len(rest))
@@ -155,6 +156,13 @@ func FuzzMeter(f *testing.F) {
 				ptr(pp), ptr(pc), !pieces.first.IsZero())
 		}
 		if !sse {
+			// A JSON body's usage report reaches the parser: a plausible prompt count is read.
+			var v struct {
+				Usage *usageReport `json:"usage"`
+			}
+			if json.Unmarshal(data, &v) == nil && v.Usage != nil && plausibleCount(v.Usage.PromptTokens) != nil && wp == nil {
+				t.Fatalf("a JSON body's usage report went unread: %s", data)
+			}
 			return
 		}
 		pieces.feed([]byte("\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":9}}\n"))

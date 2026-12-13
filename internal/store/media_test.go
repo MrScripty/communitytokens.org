@@ -94,6 +94,16 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Compressed speech: the request's characters, with no seconds to add.
+	charQty := 1000.0
+	if err := st.InsertUsage(ctx, Usage{
+		ID: "u-tts-mp3", TS: now.Add(1500 * time.Millisecond), Box: "media-box", KeyID: "key_u1", Model: "kokoro",
+		DurationMS: 800, Status: 200,
+		MediaKind: MediaKindSpeech, MediaUnit: MediaUnitCharacter, MediaQty: &charQty,
+		EquivalentTokens: EquivalentTokensFor(MediaUnitCharacter, charQty),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Failed 503 media row must not count toward totals.
 	if err := st.InsertUsage(ctx, Usage{
 		ID: "u-fail", TS: now.Add(5 * time.Second), Box: "media-box", KeyID: "key_u1", Model: "z-image-turbo",
@@ -106,8 +116,8 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 5 {
-		t.Fatalf("got %d rows, want 5", len(rows))
+	if len(rows) != 6 {
+		t.Fatalf("got %d rows, want 6", len(rows))
 	}
 	// Newest non-failed row is u-tts (index 1).
 	tts := rows[1]
@@ -125,14 +135,35 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEq := int64(3000 + 4920 + 162)
-	if tot.Requests != 4 || tot.PromptTokens != 100 || tot.CompletionTokens != 50 ||
+	wantEq := int64(3000 + 4920 + 162 + 250)
+	if tot.Requests != 5 || tot.PromptTokens != 100 || tot.CompletionTokens != 50 ||
 		tot.Images != 2 || RoundTenth(tot.AudioSeconds) != 169.4 || tot.EquivalentTokens != wantEq {
-		t.Fatalf("BoxTotal: %+v (want req=4 pt=100 ct=50 img=2 audio=169.4 eq=%d)", tot, wantEq)
+		t.Fatalf("BoxTotal: %+v (want req=5 pt=100 ct=50 img=2 audio=169.4 eq=%d)", tot, wantEq)
 	}
 
 	lt, err := st.LedgerTotals(ctx, false)
 	if err != nil || len(lt) != 1 || lt[0].Images != 2 || RoundTenth(lt[0].AudioSeconds) != 169.4 || lt[0].EquivalentTokens != wantEq {
 		t.Fatalf("LedgerTotals: %+v %v", lt, err)
+	}
+
+	// Seconds transcribed count transcription rows alone: the 5.4 s of speech stays out.
+	if tot.TranscribedSeconds != 164 || lt[0].TranscribedSeconds != 164 {
+		t.Fatalf("transcribed seconds: BoxTotal %v, LedgerTotals %v; want 164", tot.TranscribedSeconds, lt[0].TranscribedSeconds)
+	}
+	since, err := st.LedgerTotalsSince(ctx, now, false)
+	if err != nil || len(since) != 1 || since[0].TranscribedSeconds != 164 || since[0].Images != 2 {
+		t.Fatalf("LedgerTotalsSince: %+v %v", since, err)
+	}
+	all, err := st.BoxTotals(ctx)
+	if err != nil || all["media-box"].TranscribedSeconds != 164 {
+		t.Fatalf("BoxTotals: %+v %v", all, err)
+	}
+
+	// Speech characters have a total of their own, so the equivalent tokens of compressed speech
+	// show beside the unit they came from.
+	if tot.SpeechCharacters != 1000 || lt[0].SpeechCharacters != 1000 || since[0].SpeechCharacters != 1000 ||
+		all["media-box"].SpeechCharacters != 1000 {
+		t.Fatalf("speech characters: BoxTotal %d, LedgerTotals %d, LedgerTotalsSince %d, BoxTotals %d; want 1000",
+			tot.SpeechCharacters, lt[0].SpeechCharacters, since[0].SpeechCharacters, all["media-box"].SpeechCharacters)
 	}
 }

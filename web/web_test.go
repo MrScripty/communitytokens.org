@@ -981,14 +981,17 @@ func TestDashboardAggregateStats(t *testing.T) {
 		`data-stat="gpu_cores_shared"`, `data-stat="gpu_cores_total_text"`,
 		`data-stat="keys_today"`, `data-stat="keys_all_text"`,
 		`data-stat="calls_today"`, `data-stat="calls_all_text"`,
-		`data-stat="tokens_today"`, `data-stat="tokens_all"`,
+		`data-stat="tokens_today"`, `data-stat="eq_tokens_today_text"`,
+		`data-stat="tokens_all"`, `data-stat="eq_tokens_all_text"`,
+		`data-stat="images_created_all"`, `data-stat="seconds_transcribed_all"`,
 	} {
 		if !strings.Contains(dash, slot) {
 			t.Errorf("dashboard.html is missing %s", slot)
 		}
 	}
 	js := read(t, "dashboard.js")
-	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all"} {
+	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all",
+		"equivalent_tokens_today", "equivalent_tokens_all", "images_created_all", "seconds_transcribed_all"} {
 		if !strings.Contains(js, "s."+field) {
 			t.Errorf("dashboard.js does not read s.%s", field)
 		}
@@ -1018,14 +1021,19 @@ func TestDashboardNetworkReport(t *testing.T) {
 	}
 }
 
-// TestProviderToolWarning verifies the landing page warns compute providers to disable server-side
-// MCP and tool execution on the shared model server.
-func TestProviderToolWarning(t *testing.T) {
-	index := read(t, "index.html")
-	for _, want := range []string{`id="provider-tool-note"`, `server-side MCP and tool execution disabled`} {
-		if !strings.Contains(index, want) {
-			t.Errorf("index.html lacks %q", want)
-		}
+// TestEnrollBoxAddressSingleLine verifies the landing page omits the removed server-side MCP
+// banner (now enforced by default in ct-agent) and styles the box address preview to stay on one
+// line without overflowing narrow columns.
+func TestEnrollBoxAddressSingleLine(t *testing.T) {
+	index, css := read(t, "index.html"), read(t, "style.css")
+	if strings.Contains(index, `id="provider-tool-note"`) {
+		t.Error("index.html should not contain provider-tool-note")
+	}
+	if !strings.Contains(css, "grid-template-columns: repeat(2, minmax(0, 1fr));") {
+		t.Error("style.css should lay out .fields.four in two columns on wider screens")
+	}
+	if !strings.Contains(css, ".addr {\n  display: inline-block;\n  max-width: 100%;") {
+		t.Error("style.css should keep .addr as a bounded inline-block so yourbox.communitytokens.org stays on one line")
 	}
 }
 
@@ -1052,21 +1060,27 @@ func TestDashboardPeerTrust(t *testing.T) {
 	}
 }
 
-// TestDashboardMediaAccountingDisclosure verifies the dashboard discloses the v1 media equivalent
-// token formula and renders factual media units and equivalent tokens separately in the ledger and
-// exported JSON report.
+// TestDashboardMediaAccountingDisclosure: the Ledger's token columns hold engine counts alone, and
+// both tables carry a Media column of their own for the media units and the disclosed equivalent;
+// the hint says who measured the units and keeps the v1 formula. The exported JSON report carries
+// both.
 func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
 	for _, want := range []string{
-		`Text token counts come from each engine's own report.`,
+		`Token counts come from each engine's own report and are never estimated.`,
+		// A transcription of an upload the gateway cannot measure records the engine's duration.
+		`Media shows the units of each image and audio call, measured by the gateway or reported by the engine,`,
 		`1,500 per image, 30 per audio second, 1 per 4 speech characters`,
+		`<th scope="col" class="num">Tokens</th><th scope="col">Media</th></tr>`,
+		`<th scope="col" class="num">Completion tokens</th><th scope="col">Media</th><th scope="col" class="num">First token</th>`,
 	} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
 	for _, want := range []string{
-		`function mediaRowText(`, `function servedText(`, `function totalsTokensText(`,
+		`cell("td", count(r.prompt_tokens), "Prompt tokens"`, `cell("td", count(r.completion_tokens), "Completion tokens"`,
+		`cell("td", n(t.tokens_served), "Tokens"`, `"Media")`,
 		`equivalent_formula:`, `equivalent_tokens:`, `media_qty:`, `media_unit:`,
 	} {
 		if !strings.Contains(js, want) {

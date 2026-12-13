@@ -108,19 +108,23 @@ func jsonKeys(t *testing.T, b []byte) []string {
 }
 
 type statsJSON struct {
-	BoxesOnline    int   `json:"boxes_online"`
-	BoxesTotal     int   `json:"boxes_total"`
-	MemoryGBShared int   `json:"memory_gb_shared"`
-	MemoryGBTotal  int   `json:"memory_gb_total"`
-	GPUCoresShared int   `json:"gpu_cores_shared"`
-	GPUCoresTotal  int   `json:"gpu_cores_total"`
-	ModelsShared   int   `json:"models_shared"`
-	KeysToday      int   `json:"keys_today"`
-	KeysAll        int   `json:"keys_all"`
-	CallsToday     int   `json:"calls_today"`
-	CallsAll       int   `json:"calls_all"`
-	TokensToday    int64 `json:"tokens_today"`
-	TokensAll      int64 `json:"tokens_all"`
+	BoxesOnline    int      `json:"boxes_online"`
+	BoxesTotal     int      `json:"boxes_total"`
+	MemoryGBShared int      `json:"memory_gb_shared"`
+	MemoryGBTotal  int      `json:"memory_gb_total"`
+	GPUCoresShared int      `json:"gpu_cores_shared"`
+	GPUCoresTotal  int      `json:"gpu_cores_total"`
+	ModelsShared   int      `json:"models_shared"`
+	KeysToday      int      `json:"keys_today"`
+	KeysAll        int      `json:"keys_all"`
+	CallsToday     int      `json:"calls_today"`
+	CallsAll       int      `json:"calls_all"`
+	TokensToday    int64    `json:"tokens_today"`
+	TokensAll      int64    `json:"tokens_all"`
+	EqTokensToday  int64    `json:"equivalent_tokens_today"`
+	EqTokensAll    int64    `json:"equivalent_tokens_all"`
+	ImagesAll      *int64   `json:"images_created_all"`
+	TranscribedAll *float64 `json:"seconds_transcribed_all"`
 	Throughput     []struct {
 		Minute           time.Time `json:"minute"`
 		CompletionTokens int64     `json:"completion_tokens"`
@@ -205,7 +209,8 @@ func TestStats(t *testing.T) {
 		t.Errorf("Cache-Control %q", cc)
 	}
 	want := []string{"boxes_online", "boxes_total", "calls_all", "calls_today", "gpu_cores_shared", "gpu_cores_total",
-		"keys_all", "keys_today", "memory_gb_shared", "memory_gb_total", "models_shared", "throughput", "tokens_all", "tokens_today"}
+		"images_created_all", "keys_all", "keys_today", "memory_gb_shared", "memory_gb_total", "models_shared",
+		"seconds_transcribed_all", "throughput", "tokens_all", "tokens_today"}
 	if got := jsonKeys(t, r.body); !slices.Equal(got, want) {
 		t.Fatalf("fields %q, want %q", got, want)
 	}
@@ -242,6 +247,67 @@ func TestStats(t *testing.T) {
 		t.Fatalf("a card names its slots, so Compute Load reads in_flight of slots: %v", cards)
 	}
 	e.do("POST", "/api/stats", map[string]any{}).want(t, 404)
+}
+
+// TestStatsMedia: images created and seconds transcribed, all time, are summed from the media rows
+// the gateway recorded, over the rows tokens_all counts: served (2xx) calls, a released name's
+// included, test boxes and disabled boxes left out. Seconds of speech are not transcription. Before
+// any media call both figures are 0, and the fields are there.
+func TestStatsMedia(t *testing.T) {
+	fc := clockAt(demoNow)
+	e := newGatewayEnv(t, fc, quietHub)
+	e.online("sevslaptop", cardWith("sevs-mbp", 48, 40, "z-image-turbo"))
+	e.online("test-e2e", cardWith("ci-runner", 512, 80, "z-image-turbo"))
+	e.online("bad-box", cardWith("bad-host", 256, 60, "z-image-turbo"))
+	e.mustAdmin("disable-box", "bad-box")
+
+	var s statsJSON
+	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
+	if s.ImagesAll == nil || *s.ImagesAll != 0 || s.TranscribedAll == nil || *s.TranscribedAll != 0 {
+		t.Fatalf("before any media call: images %v, seconds %v; want 0 and 0", s.ImagesAll, s.TranscribedAll)
+	}
+
+	media := func(id, box string, ts time.Time, status int, kind, unit string, qty float64) {
+		t.Helper()
+		u := store.Usage{ID: id, TS: ts, Box: box, KeyID: "k-dash", Model: "z-image-turbo", DurationMS: 900, Status: status,
+			Test: strings.HasPrefix(box, "test-"), MediaKind: kind, MediaUnit: unit, MediaQty: &qty,
+			EquivalentTokens: store.EquivalentTokensFor(unit, qty)}
+		if err := e.st.InsertUsage(t.Context(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	media("i1", "sevslaptop", demoNow.Add(-time.Minute), 200, store.MediaKindImage, store.MediaUnitImage, 2)
+	media("i2", "sevslaptop", demoDay.Add(-time.Hour), 200, store.MediaKindImage, store.MediaUnitImage, 1) // yesterday: all time counts it
+	media("i3", "sevslaptop", demoNow.Add(-50*time.Second), 503, store.MediaKindImage, store.MediaUnitImage, 3)
+	media("i4", "gone", demoDay.Add(time.Hour), 200, store.MediaKindImage, store.MediaUnitImage, 1) // a released name: it was served
+	media("i5", "test-e2e", demoNow.Add(-40*time.Second), 200, store.MediaKindImage, store.MediaUnitImage, 4)
+	media("i6", "bad-box", demoNow.Add(-30*time.Second), 200, store.MediaKindImage, store.MediaUnitImage, 4)
+	media("s1", "sevslaptop", demoNow.Add(-20*time.Second), 200, store.MediaKindTranscription, store.MediaUnitSecond, 4.5)
+	media("s2", "sevslaptop", demoDay.Add(-2*time.Hour), 200, store.MediaKindTranscription, store.MediaUnitSecond, 1.3)
+	media("s3", "sevslaptop", demoNow.Add(-10*time.Second), 200, store.MediaKindSpeech, store.MediaUnitSecond, 3.2)
+	media("s4", "sevslaptop", demoNow.Add(-9*time.Second), 200, store.MediaKindSpeech, store.MediaUnitCharacter, 1000)
+	media("s5", "test-e2e", demoNow.Add(-8*time.Second), 200, store.MediaKindTranscription, store.MediaUnitSecond, 60)
+	media("s6", "bad-box", demoNow.Add(-7*time.Second), 200, store.MediaKindTranscription, store.MediaUnitSecond, 60)
+	media("s7", "sevslaptop", demoNow.Add(-6*time.Second), 500, store.MediaKindTranscription, store.MediaUnitSecond, 60)
+
+	fc.Advance(statsTTL)
+	s = statsJSON{}
+	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
+	if s.ImagesAll == nil || *s.ImagesAll != 4 || s.TranscribedAll == nil || *s.TranscribedAll != 5.8 {
+		t.Fatalf("images %v, seconds transcribed %v; want 4 and 5.8", deref(s.ImagesAll), deref(s.TranscribedAll))
+	}
+	if s.TokensToday != 0 || s.TokensAll != 0 || s.EqTokensToday != 4981 || s.EqTokensAll != 6520 {
+		t.Fatalf("tokens today/all=%d/%d eq today/all=%d/%d; want 0/0 and 4981/6520",
+			s.TokensToday, s.TokensAll, s.EqTokensToday, s.EqTokensAll)
+	}
+}
+
+// deref is *p, or nil when p is nil, for a message.
+func deref[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 // statsComputations reads how many times the stats were computed.
