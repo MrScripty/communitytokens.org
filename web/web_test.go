@@ -798,7 +798,7 @@ func TestPageCopy(t *testing.T) {
 		`<span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span>`,
 		`<p id="load-empty" class="empty">Waiting for a box to come online.</p>`,
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
-		`<p id="top-empty" class="empty">A box appears here once it serves a call.</p>`,
+		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
 		`<p id="net-places">Places are as each producer declared them.</p>`,
 		"Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
 		"Community Tokens served today", "Community Tokens served, all time",

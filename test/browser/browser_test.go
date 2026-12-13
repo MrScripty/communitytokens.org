@@ -675,7 +675,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Error("the console font VT323 did not load")
 	}
 	for sel, want := range map[string]string{"#net-empty": "Waiting for a box to come online.", "#load-empty": "Waiting for a box to come online.",
-		"#activity-empty": "Events appear here as boxes come online and serve calls.", "#top-empty": "A box appears here once it serves a call.",
+		"#activity-empty": "Events appear here as boxes come online and serve calls.", "#top-empty": "A box appears here once it answers a call.",
 		"#console-empty":             "Waiting for the first event.",
 		`[data-stat="boxes_online"]`: "0", `[data-stat="calls_today"]`: "0", "#thr-now": "0"} {
 		if got := d.text(sel); got != want {
@@ -1057,7 +1057,7 @@ func walk(t *testing.T, vp viewport) {
 	d.wait("the activity and top boxes", `[...document.querySelectorAll("#activity li")].length >= 2 &&
 		document.querySelectorAll("#activity li")[0].textContent.endsWith(`+jsString(box+" received the Compute Provider badge")+`) &&
 		document.querySelectorAll("#activity li")[1].textContent.endsWith(`+jsString(box+" served 32 tokens")+`) &&
-		document.querySelector('#tops li[data-box="`+box+`"]')?.textContent === "1`+box+`32 tokens, 1 call"`, 3*live)
+		document.querySelector('#tops li[data-box="`+box+`"]')?.textContent === "1`+box+`1 call, 32 tokens"`, 3*live)
 	d.wait("Compute Provider on the card", `[...document.querySelectorAll("`+card+` .badge-row a")].map((a) => a.hash).join(" ") === `+jsString(badgeRow()), 3*live)
 	if held := badgeRow(); !strings.HasSuffix(held, "#compute-provider") {
 		t.Errorf("%s holds %q after the consumer's call, want Compute Provider last", box, held)
