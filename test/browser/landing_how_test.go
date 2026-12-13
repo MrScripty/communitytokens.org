@@ -119,6 +119,48 @@ func TestHeadFitsAtEveryWidth(t *testing.T) {
 	}
 }
 
+// TestHeadTaglineFitsItsColumn: on wide screens the tagline's text (measured with a Range over its
+// text nodes, since the element's own box stays inside its column while the text spills out) stays
+// inside the column, clear of the Donate link, and no element in the head scrolls sideways.
+func TestHeadTaglineFitsItsColumn(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startSite(t)
+	type wide struct {
+		w     int64
+		scale float64
+	}
+	for _, c := range []wide{{1024, 1}, {1280, 1}, {1440, 1}, {1680, 1}, {1920, 1}, {2560, 1}, {3440, 1}, {1920, 2}} {
+		vp := viewport{name: "tagline-" + strconv.FormatInt(c.w, 10) + "x" + strconv.FormatFloat(c.scale, 'f', 0, 64), width: c.w, height: 1080, scale: c.scale}
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.do("open the page", chromedp.Navigate(s.origin+"/"))
+			p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
+			p.wait("images", `[...document.images].every(i => i.complete)`, 10*time.Second)
+			if got := eval[string](p, "tagline", `(() => {
+				const out = [], tg = document.querySelector("header .tagline");
+				const col = tg.parentElement.getBoundingClientRect(), d = document.querySelector("header a.donate-head").getBoundingClientRect();
+				const r = document.createRange();
+				r.selectNodeContents(tg);
+				for (const q of r.getClientRects()) {
+					if (q.right > col.right + 0.5) out.push("text right " + Math.round(q.right) + " past column " + Math.round(col.right));
+					if (q.left < d.right && q.right > d.left && q.top < d.bottom && q.bottom > d.top) out.push("text meets Donate");
+				}
+				for (const e of document.querySelectorAll("header, header *")) {
+					if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0) out.push(e.tagName.toLowerCase() + "." + e.className + " scrolls " + e.scrollWidth + ">" + e.clientWidth);
+				}
+				for (const sp of tg.querySelectorAll("span")) {
+					if (sp.getClientRects().length > 1) out.push("a phrase breaks inside: " + sp.textContent);
+				}
+				return out.join("|");
+			})()`); got != "" {
+				t.Errorf("tagline at %d (scale %v): %s", c.w, c.scale, got)
+			}
+		})
+	}
+}
+
 // TestNothingPastTheRightEdge: at phone and tablet widths no element outside the ticker track and the ledger's scrolling table box has
 // its right edge past the viewport, so no overflow-x: hidden ancestor is hiding a wide layout, and
 // Donate, the tagline, the nav links and the hero buttons sit fully inside. The same holds for the
