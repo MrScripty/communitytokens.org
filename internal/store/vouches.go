@@ -112,12 +112,3 @@ func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {
 	    GROUP BY v.subject_id`, VouchSubjectBox, VoucherSteward)
 	return counts, err
 }
-
-// ClearBoxVouches revokes all active vouches granted to or by box (called when a box name is released).
-func (s *Store) ClearBoxVouches(ctx context.Context, box string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE vouches SET revoked_at=?
-		 WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
-		at.Unix(), VouchSubjectBox, box, box)
-	return err
-}
