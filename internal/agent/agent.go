@@ -40,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.10"
+	Version  = "0.1.11"
 	Revision = "dev"
 )
 
@@ -995,50 +995,6 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Box status: %v\n", apiError(status, body))
 	}
 	env.printf("Configuration: %s\n", env.ConfigPath)
-	return nil
-}
-
-// RotateOwnerKey authenticates to the gateway with this box's saved ctb_ token, rotates the box's
-// owner key without needing the previous owner key or an admin, and prints the new ctk_ owner key
-// once. The owner key is never saved to the configuration file.
-func RotateOwnerKey(ctx context.Context, env Env) error {
-	env, err := env.withDefaults()
-	if err != nil {
-		return err
-	}
-	cfg, err := LoadConfig(env.ConfigPath)
-	if errors.Is(err, ErrNotEnrolled) {
-		env.printf("Not enrolled: no configuration at %s.\n", env.ConfigPath)
-		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
-		return ErrNotEnrolled
-	}
-	if err != nil {
-		return err
-	}
-	server, err := checkServer(cfg.Server)
-	if err != nil {
-		return fmt.Errorf("%s: %w", env.ConfigPath, err)
-	}
-	if cfg.Box == "" || cfg.Token == "" {
-		return fmt.Errorf("%s lacks a box or token: enroll again from communitytokens.org", env.ConfigPath)
-	}
-	status, body, err := env.call(ctx, http.MethodPost, server+"/api/agent/rotate-owner-key",
-		map[string]string{"box": cfg.Box}, map[string]string{"Authorization": "Bearer " + cfg.Token})
-	if err != nil {
-		return fmt.Errorf("cannot reach %s: %w", server, err)
-	}
-	if status != http.StatusOK {
-		return apiError(status, body)
-	}
-	var resp struct {
-		Box      string `json:"box"`
-		OwnerKey string `json:"owner_key"`
-	}
-	if json.Unmarshal(body, &resp) != nil || resp.OwnerKey == "" {
-		return errors.New("the gateway's answer lacks the new owner key")
-	}
-	env.printf("Box: %s\n", cfg.Box)
-	env.printf("New owner key (shown once; the previous owner key is now disabled):\n%s\n", resp.OwnerKey)
 	return nil
 }
 
