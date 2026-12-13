@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -981,6 +982,151 @@ func TestReconnectReplacesConnection(t *testing.T) {
 	if r := recv(t, res); r.status != 200 {
 		t.Fatalf("on the new connection: %d %q", r.status, r.body)
 	}
+}
+
+// logLines collects the hub's lines on agent connections.
+type logLines struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logLines) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+// closed waits for box's first "connection closed" line and returns it.
+func (l *logLines) closed(t *testing.T, box string) string {
+	t.Helper()
+	var line string
+	waitFor(t, box+"'s close line", func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, s := range l.lines {
+			if strings.HasPrefix(s, "box "+box+": connection closed") {
+				line = s
+				return true
+			}
+		}
+		return false
+	})
+	return line
+}
+
+// stallListener hands out server connections whose writes hang once stalled is set, as a write to
+// an agent whose network has stopped taking data does, until the connection is closed.
+type stallListener struct {
+	net.Listener
+	stalled atomic.Bool
+}
+
+func (l *stallListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &stallConn{Conn: c, stalled: &l.stalled, gone: make(chan struct{})}, nil
+}
+
+type stallConn struct {
+	net.Conn
+	stalled *atomic.Bool
+	gone    chan struct{} // closed by Close
+	once    sync.Once
+}
+
+func (c *stallConn) Write(p []byte) (int, error) {
+	if c.stalled.Load() {
+		<-c.gone
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *stallConn) Close() error {
+	c.once.Do(func() { close(c.gone) })
+	return c.Conn.Close()
+}
+
+// TestCloseReasonLogged: the hub's line for a closed agent connection says how long it was up
+// and why it closed, so a box that keeps dropping shows its cause in the gateway's log.
+func TestCloseReasonLogged(t *testing.T) {
+	const box = "test-why"
+	start := func(t *testing.T, fc *fakeClock, tune ...func(*Hub)) (*env, *logLines) {
+		lines := &logLines{}
+		e := newEnv(t, fc, append([]func(*Hub){func(h *Hub) { h.logf = lines.logf }}, tune...)...)
+		e.addBox(box, "tok")
+		return e, lines
+	}
+	want := func(t *testing.T, line, suffix string) {
+		t.Helper()
+		if !strings.HasPrefix(line, "box "+box+": connection closed after ") || !strings.HasSuffix(line, suffix) {
+			t.Fatalf("close line %q, want it to end %q", line, suffix)
+		}
+	}
+
+	t.Run("agent stopped", func(t *testing.T) {
+		e, lines := start(t, nil)
+		a := e.connect(box, "tok", true, m1)
+		_ = a.ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
+		want(t, lines.closed(t, box), `: the agent closed it: StatusNormalClosure "ct-agent stopped"`)
+	})
+	t.Run("no close frame", func(t *testing.T) {
+		e, lines := start(t, nil)
+		a := e.connect(box, "tok", true, m1)
+		_ = a.ws.CloseNow()
+		line := lines.closed(t, box)
+		if !strings.Contains(line, ": the connection ended without a close frame (") || !strings.Contains(line, "EOF") {
+			t.Fatalf("close line %q", line)
+		}
+	})
+	t.Run("replaced", func(t *testing.T) {
+		e, lines := start(t, nil)
+		old := e.connect(box, "tok", true, m1)
+		e.connect(box, "tok", true, m1)
+		<-old.done
+		want(t, lines.closed(t, box), ": replaced by a new connection on the same box token")
+	})
+	t.Run("heartbeat", func(t *testing.T) {
+		fc := newFakeClock()
+		e, lines := start(t, fc)
+		e.connect(box, "tok", false, m1)
+		for _, d := range []time.Duration{15 * time.Second, 15 * time.Second, 15 * time.Second} {
+			waitFor(t, "heartbeat timer", func() bool { return fc.Pending() == 1 })
+			fc.Advance(d)
+		}
+		if line := lines.closed(t, box); line != "box "+box+": connection closed after 45s: no heartbeat: no frame from the agent for 45s" {
+			t.Fatalf("close line %q", line)
+		}
+	})
+	t.Run("send timeout", func(t *testing.T) {
+		fc := newFakeClock()
+		e, lines := start(t, fc, func(h *Hub) { h.SendTimeout = 100 * time.Millisecond })
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sl := &stallListener{Listener: l}
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(e.hub.ServeAgent))
+		_ = srv.Listener.Close()
+		srv.Listener = sl
+		srv.Start()
+		t.Cleanup(srv.Close)
+		t.Cleanup(e.hub.Close) // runs first, so srv.Close has no agent to wait for
+		via := *e
+		via.srv = srv
+		a := via.connect(box, "tok", true, m1)
+		sl.stalled.Store(true)
+		waitFor(t, "heartbeat timer", func() bool { return fc.Pending() == 1 })
+		fc.Advance(15 * time.Second) // the ping's write hangs
+		want(t, lines.closed(t, box), "after 15s: a ping frame took longer than the 100ms send timeout")
+		select {
+		case <-a.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("connection not closed")
+		}
+	})
 }
 
 // TestHelloCardWrites: a hello after the one that opens the connection replaces the box's card

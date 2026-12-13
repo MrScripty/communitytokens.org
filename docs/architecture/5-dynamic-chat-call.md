@@ -242,7 +242,7 @@ sequenceDiagram
     consumer->>proxy: chat call in that window
     proxy->>hub: Do: slot taken
     hub-xagent: req frame, unanswered
-    hub->>hub: 45 s since the last frame: log no heartbeat, close the socket
+    hub->>hub: 45 s since the last frame: close the socket, reason no heartbeat
     hub->>hub: read loop ends, box marked offline
     hub-->>proxy: open streams fail: box went offline
     proxy->>store: usage row, status 503
@@ -269,8 +269,8 @@ sequenceDiagram
 | 1 to 4 | Each side sends `ping` every 15 s and answers a `ping` with `pong`, one outstanding at a time. Any frame received, of any type, counts as a sign of life. The heartbeat is these JSON frames: we haven't found a WebSocket control ping (`.Ping(`) in `internal/` or `cmd/`. | `internal/gateway/hub.go:412-422`, `internal/gateway/hub.go:461`, `internal/agent/agent.go:1102`, `internal/agent/agent.go:1123-1133` |
 | 5 | The gateway keeps pinging on its 15 s schedule, and the pings get no answer. | `internal/gateway/hub.go:434-465` |
 | 6 to 8 | A call in this window takes a slot and its `req` goes to a connection that cannot answer. It waits for its first body until the close at step 9. The live test sent no call in this window. | `internal/gateway/hub.go:562-609`, `docs/demo/test-log.md:88` |
-| 9 | The gateway's heartbeat waits the smaller of 15 s and the time left until 45 s of silence. At 45 s it logs `no heartbeat` and closes the socket. | `internal/gateway/hub.go:437-450` |
-| 10 | The hub's read loop ends and the box's connection is cleared, so the box shows offline. | `internal/gateway/hub.go:390-396` |
+| 9 | The gateway's heartbeat waits the smaller of 15 s and the time left until 45 s of silence. At 45 s it closes the socket with the reason `no heartbeat`. | `internal/gateway/hub.go:437-450` |
+| 10 | The hub's read loop ends and the box's connection is cleared, so the box shows offline. The gateway logs `box <name>: connection closed after <time up>: <reason>`. The reason is the hub's own when the hub closed the socket: `no heartbeat`, a send past the 10 s send timeout, a newer connection on the same box token, a disabled, released or re-enrolled box, Confirm, or shutdown. Otherwise it is how the agent's side ended: the agent's close frame and its text (`ct-agent stopped` on Ctrl-C), or a connection that ended without one (the agent's process ended, the agent closed the socket itself, or the network cut it), or a frame the gateway cannot read. | `internal/gateway/hub.go:390-396` |
 | 11 | Every open stream on that connection fails with `box went offline`. | `internal/gateway/hub.go:397`, `internal/gateway/hub.go:287-297` |
 | 12, 13 | The proxy writes the ledger row with 503 and answers 503 `box went offline` as JSON, since no head had arrived. A call that was already streaming gets the final SSE error event instead. | `internal/gateway/proxy.go:143-144`, `internal/gateway/proxy.go:260-261`, `internal/gateway/proxy.go:322-327`, `internal/gateway/proxy.go:383-391` |
 | 14 | `CloseConnection` sets `disconnected_at` and, when no other row is open for the box, writes a `box_offline` event. | `internal/gateway/hub.go:399-401`, `internal/store/store.go:264-289` |

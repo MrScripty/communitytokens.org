@@ -548,7 +548,7 @@ func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"box": box, "token": token})
 }
 
-// drop closes box's agent connection, if one is up.
+// drop closes box's agent connection, if one is up: Confirm has voided its token.
 func (h *Hub) drop(box string) {
 	h.mu.Lock()
 	var ac *agentConn
@@ -557,6 +557,6 @@ func (h *Hub) drop(box string) {
 	}
 	h.mu.Unlock()
 	if ac != nil {
-		_ = ac.ws.CloseNow()
+		ac.closeWith("Confirm enrolled the box again, which voids the token it connected with")
 	}
 }
