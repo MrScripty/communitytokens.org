@@ -64,6 +64,7 @@
   // A poll that has not finished by then counts as failed, so a dead connection (a phone moving
   // off the venue's Wi-Fi) shows in the status bar within seconds instead of old figures.
   const READ_TIMEOUT = 5000;
+  const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // matches gateway MaxAudioBody (10 MiB)
   const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
 
   document.addEventListener("DOMContentLoaded", start);
@@ -92,6 +93,9 @@
       message: $("message"),
       cmdList: $("cmd-list"),
       cmdAnnounce: $("cmd-announce"),
+      mic: $("mic"),
+      audioPick: $("audio-pick"),
+      audioFile: $("audio-file"),
       send: $("send"),
       stop: $("stop"),
       status: $("status"),
@@ -108,6 +112,7 @@
       boxSig: null,
       preset: PRESETS[0],
       busy: null, // {ctl, preset} while an answer streams
+      recorder: null, // {mr, stream, chunks, preset} while recording from the microphone
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
     };
@@ -120,9 +125,27 @@
       el.dataset.preset = p.id;
       el.hidden = p !== state.preset;
       ui.transcript.append(el);
-      convos[p.id] = { turns: [], el: el, warned: false }; // warned: the context warning has shown
+      convos[p.id] = { turns: [], el: el, warned: false, urls: [] }; // warned: the context warning has shown
       hint(p);
     }
+
+    function trackURL(convo, blob) {
+      const u = URL.createObjectURL(blob);
+      convo.urls.push(u);
+      return u;
+    }
+
+    function revokeURLs(convo) {
+      while (convo.urls.length) {
+        URL.revokeObjectURL(convo.urls.pop());
+      }
+    }
+
+    window.addEventListener("pagehide", () => {
+      for (const p of PRESETS) {
+        revokeURLs(convos[p.id]);
+      }
+    });
 
     // ---- Key ----
 
@@ -939,6 +962,28 @@
       ["TMI", "Too much information"],
     ];
 
+    // callBox is the page's one box-API fetch: chat completions, image generation, speech and
+    // transcription all go through it with the current key and cancellation signal.
+    function callBox(api, path, init, signal) {
+      const headers = Object.assign({ Authorization: "Bearer " + key }, init.headers || {});
+      return fetch(api + path, Object.assign({}, init, { headers: headers, signal: signal, cache: "no-store" }));
+    }
+
+    // checkReady verifies a key, box and model are selected before calling the box API.
+    function checkReady() {
+      if (!key) {
+        ui.keyNote.textContent = "Paste an API key first.";
+        ui.key.focus();
+        return false;
+      }
+      if (!state.box || !state.model || !state.box.api) {
+        ui.keyNote.textContent = ON_SITE ? "Choose a box and a model first." : "This box lists no model yet.";
+        return false;
+      }
+      ui.keyNote.textContent = "";
+      return true;
+    }
+
     // COMMANDS is the single registry of slash commands. Each entry holds name, group, usage,
     // one-line help, handler and callsModel so later commands add one entry.
     const COMMANDS = [
@@ -949,6 +994,22 @@
         help: "List commands by group and classic chat abbreviations.",
         callsModel: false,
         handler: runHelp,
+      },
+      {
+        name: "image",
+        group: "general",
+        usage: "/image <prompt>",
+        help: "Generate an image with the selected model.",
+        callsModel: true,
+        handler: runImage,
+      },
+      {
+        name: "speak",
+        group: "general",
+        usage: "/speak <text>",
+        help: "Read text aloud with the selected audio model.",
+        callsModel: true,
+        handler: runSpeak,
       },
     ];
 
@@ -1119,12 +1180,368 @@
 
     function showButtons() {
       const busy = state.busy !== null;
-      ui.send.disabled = busy;
+      const rec = state.recorder !== null;
+      ui.send.disabled = busy || rec;
       ui.stop.disabled = !busy;
+      ui.mic.disabled = busy && !rec;
+      ui.audioPick.disabled = busy || rec;
       ui.clear.disabled = busy && state.busy.preset === state.preset;
-      for (const b of ui.transcript.querySelectorAll(".cutoff button")) {
-        b.disabled = busy; // the page sends one message at a time
+      for (const b of ui.transcript.querySelectorAll(".cutoff button, .answer-actions button")) {
+        b.disabled = busy || rec; // the page sends one request at a time
       }
+    }
+
+    function base64ToBlob(b64, mime) {
+      const raw = atob(b64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) {
+        bytes[i] = raw.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mime });
+    }
+
+    function imageExt(mime) {
+      if (mime.includes("jpeg")) {
+        return "jpg";
+      }
+      if (mime.includes("webp")) {
+        return "webp";
+      }
+      return "png";
+    }
+
+    function audioExt(mime) {
+      if (mime.includes("wav")) {
+        return "wav";
+      }
+      if (mime.includes("ogg")) {
+        return "ogg";
+      }
+      if (mime.includes("flac")) {
+        return "flac";
+      }
+      return "mp3";
+    }
+
+    async function readError(res, box) {
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = null;
+      }
+      if (res.status === 401) {
+        forgetKey("The box refused this key. Paste another one.");
+      }
+      return failed(box, res.status, data);
+    }
+
+    // runImage calls POST /v1/images/generations and displays returned images from blob: URLs.
+    async function runImage(p, prompt) {
+      if (!prompt) {
+        render(cmdLine(p), "Usage: /image <prompt>", true);
+        return;
+      }
+      if (!checkReady()) {
+        return;
+      }
+      const box = state.box;
+      const model = state.model;
+      const convo = convos[p.id];
+      line(p, "You", "you").textContent = "/image " + prompt;
+      scrollDown(true);
+      const waiting = note(p, "meta", "Generating image on " + box.name + ".");
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+      const t0 = performance.now();
+      let failure = "";
+      const blobs = [];
+      try {
+        const res = await callBox(box.api, "/images/generations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model, prompt: prompt, n: 1, response_format: "b64_json" }),
+        }, ctl.signal);
+        if (!res.ok) {
+          failure = await readError(res, box);
+        } else {
+          const ct = (res.headers.get("Content-Type") || "").toLowerCase();
+          if (ct.startsWith("image/png") || ct.startsWith("image/jpeg") || ct.startsWith("image/webp")) {
+            const b = await res.blob();
+            blobs.push({ blob: b, ext: imageExt(ct) });
+          } else {
+            const data = await res.json();
+            const items = data && Array.isArray(data.data) ? data.data : [];
+            for (const item of items) {
+              if (item && typeof item.b64_json === "string" && item.b64_json) {
+                blobs.push({ blob: base64ToBlob(item.b64_json, "image/png"), ext: "png" });
+              }
+            }
+            if (!blobs.length) {
+              failure = box.name + ": no inline image data returned.";
+            }
+          }
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          failure = "Could not reach " + box.name + ".";
+        }
+      }
+      const stopped = ctl.signal.aborted;
+      waiting.remove();
+      state.busy = null;
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+
+      if (stopped) {
+        note(p, "meta", "Stopped.");
+      } else if (failure) {
+        note(p, "system", failure);
+      } else {
+        const target = line(p, p.name, "media");
+        const gallery = el("div", "media-gallery");
+        blobs.forEach((item, idx) => {
+          const url = trackURL(convo, item.blob);
+          const fig = el("figure", "media-figure");
+          const img = el("img", "media-img");
+          img.src = url;
+          img.alt = "Generated image " + (idx + 1);
+          const save = el("a", "btn btn-sm", "Save");
+          save.href = url;
+          save.download = "image-" + (idx + 1) + "." + item.ext;
+          fig.append(img, save);
+          gallery.append(fig);
+        });
+        target.append(gallery);
+        const count = blobs.length === 1 ? "1 image" : blobs.length + " images";
+        note(p, "meta", "Generated " + count + " in " + secs(performance.now() - t0));
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    // speakText calls POST /v1/audio/speech and mounts a playable audio control using a blob: URL.
+    async function speakText(p, text, mountEl) {
+      if (!text || state.busy || state.recorder) {
+        return;
+      }
+      if (!checkReady()) {
+        return;
+      }
+      const box = state.box;
+      const model = state.model;
+      const convo = convos[p.id];
+      const waiting = note(p, "meta", "Generating speech on " + box.name + ".");
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+      const t0 = performance.now();
+      let failure = "";
+      let audioBlob = null;
+      let ext = "mp3";
+      try {
+        const res = await callBox(box.api, "/audio/speech", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model, input: text, voice: "alloy", response_format: "mp3" }),
+        }, ctl.signal);
+        if (!res.ok) {
+          failure = await readError(res, box);
+        } else {
+          const ct = (res.headers.get("Content-Type") || "").toLowerCase();
+          if (ct.includes("application/json")) {
+            failure = await readError(res, box);
+          } else {
+            audioBlob = await res.blob();
+            ext = audioExt(ct);
+          }
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          failure = "Could not reach " + box.name + ".";
+        }
+      }
+      const stopped = ctl.signal.aborted;
+      waiting.remove();
+      state.busy = null;
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+
+      if (stopped) {
+        note(p, "meta", "Stopped.");
+      } else if (failure) {
+        note(p, "system", failure);
+      } else if (audioBlob) {
+        const url = trackURL(convo, audioBlob);
+        const audio = el("audio", "media-audio");
+        audio.controls = true;
+        audio.src = url;
+        const save = el("a", "btn btn-sm", "Save");
+        save.href = url;
+        save.download = "speech." + ext;
+        if (mountEl) {
+          for (const old of mountEl.querySelectorAll("audio, a")) {
+            old.remove();
+          }
+          mountEl.append(audio, save);
+        } else {
+          const target = line(p, p.name, "media");
+          const wrap = el("div", "media-gallery");
+          wrap.append(audio, save);
+          target.append(wrap);
+          note(p, "meta", "Generated speech in " + secs(performance.now() - t0));
+        }
+        audio.play().catch(() => {});
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    function runSpeak(p, arg) {
+      if (!arg) {
+        render(cmdLine(p), "Usage: /speak <text>", true);
+        return;
+      }
+      line(p, "You", "you").textContent = "/speak " + arg;
+      scrollDown(true);
+      speakText(p, arg, null);
+    }
+
+    function addSpeakButton(p, answer) {
+      const actions = el("div", "answer-actions");
+      const btn = el("button", "btn btn-sm", "Speak");
+      btn.type = "button";
+      btn.addEventListener("click", () => speakText(p, answer, actions));
+      actions.append(btn);
+      convos[p.id].el.append(actions);
+    }
+
+    // transcribeAudio sends an audio clip to POST /v1/audio/transcriptions and puts the result
+    // in the message box so the user can review or send it.
+    async function transcribeAudio(p, blob, filename) {
+      if (state.busy) {
+        return;
+      }
+      if (!blob || !blob.size) {
+        note(p, "system", "The audio clip is empty.");
+        return;
+      }
+      if (blob.size > MAX_AUDIO_BYTES) {
+        note(p, "system", "Audio clip must be 10 MB or smaller.");
+        return;
+      }
+      if (!checkReady()) {
+        return;
+      }
+      const box = state.box;
+      const model = state.model;
+      const convo = convos[p.id];
+      const waiting = note(p, "meta", "Transcribing audio on " + box.name + ".");
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+      const t0 = performance.now();
+      let failure = "";
+      let transcript = "";
+      try {
+        const fd = new FormData();
+        fd.append("model", model);
+        fd.append("file", blob, filename || "recording.webm");
+        const res = await callBox(box.api, "/audio/transcriptions", {
+          method: "POST",
+          body: fd,
+        }, ctl.signal);
+        if (!res.ok) {
+          failure = await readError(res, box);
+        } else {
+          const ct = (res.headers.get("Content-Type") || "").toLowerCase();
+          if (ct.includes("application/json")) {
+            const data = await res.json();
+            transcript = data && typeof data.text === "string" ? data.text.trim() : "";
+          } else {
+            transcript = (await res.text()).trim();
+          }
+          if (!transcript) {
+            failure = box.name + ": no transcript returned.";
+          }
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          failure = "Could not reach " + box.name + ".";
+        }
+      }
+      const stopped = ctl.signal.aborted;
+      waiting.remove();
+      state.busy = null;
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+
+      if (stopped) {
+        note(p, "meta", "Stopped.");
+      } else if (failure) {
+        note(p, "system", failure);
+      } else {
+        ui.message.value = ui.message.value ? ui.message.value.trimEnd() + " " + transcript : transcript;
+        ui.message.focus();
+        note(p, "meta", "Transcribed in " + secs(performance.now() - t0));
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    async function toggleMic() {
+      const p = state.preset;
+      if (state.recorder) {
+        state.recorder.mr.stop();
+        return;
+      }
+      if (state.busy) {
+        return;
+      }
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof MediaRecorder === "undefined") {
+        note(p, "system", "This browser cannot record from a microphone. Use Audio file instead.");
+        return;
+      }
+      if (!checkReady()) {
+        return;
+      }
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e) {
+        note(p, "system", "Microphone access was denied.");
+        return;
+      }
+      const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");
+      const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const chunks = [];
+      state.recorder = { mr: mr, stream: stream, chunks: chunks, preset: p };
+      ui.mic.setAttribute("aria-pressed", "true");
+      ui.mic.textContent = "Stop rec";
+      showButtons();
+      mr.addEventListener("dataavailable", (e) => {
+        if (e.data && e.data.size > 0) {
+          chunks.push(e.data);
+        }
+      });
+      mr.addEventListener("stop", () => {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        const rec = state.recorder;
+        state.recorder = null;
+        ui.mic.setAttribute("aria-pressed", "false");
+        ui.mic.textContent = "Record";
+        showButtons();
+        const type = mr.mimeType || mime || "audio/webm";
+        const ext = type.includes("mp4") ? "m4a" : "webm";
+        transcribeAudio(rec ? rec.preset : p, new Blob(chunks, { type: type }), "recording." + ext);
+      });
+      mr.start();
     }
 
     // cutOff puts the line under an answer that stopped at the token limit, cap (0 when the page
@@ -1178,16 +1595,9 @@
           return;
         }
       }
-      if (!key) {
-        ui.keyNote.textContent = "Paste an API key first.";
-        ui.key.focus();
+      if (!checkReady()) {
         return;
       }
-      if (!state.box || !state.model || !state.box.api) {
-        ui.keyNote.textContent = ON_SITE ? "Choose a box and a model first." : "This box lists no model yet.";
-        return;
-      }
-      ui.keyNote.textContent = "";
       const box = state.box;
       const model = state.model;
       const cap = state.maxTokens; // the cap this answer runs under, as the page last heard it
@@ -1249,24 +1659,13 @@
         }
       };
       try {
-        const res = await fetch(box.api + "/chat/completions", {
+        const res = await callBox(box.api, "/chat/completions", {
           method: "POST",
-          headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model: model, messages: messages, stream: true }),
-          signal: ctl.signal,
-          cache: "no-store",
-        });
+        }, ctl.signal);
         if (!res.ok) {
-          let data = null;
-          try {
-            data = await res.json();
-          } catch (e) {
-            data = null;
-          }
-          failure = failed(box, res.status, data);
-          if (res.status === 401) {
-            forgetKey("The box refused this key. Paste another one.");
-          }
+          failure = await readError(res, box);
         } else if ((res.headers.get("Content-Type") || "").includes("text/event-stream")) {
           await readStream(res, onEvent);
         } else {
@@ -1306,6 +1705,9 @@
           meta += ", first token in " + secs(first - t0);
         }
         note(p, "meta", meta);
+        if (answer) {
+          addSpeakButton(p, answer);
+        }
         const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
         if (finish === "length" || (cap > 0 && completion === cap)) {
           cutOff(p, cap);
@@ -1366,6 +1768,15 @@
     }
 
     ui.send.addEventListener("click", () => send());
+    ui.mic.addEventListener("click", () => toggleMic());
+    ui.audioPick.addEventListener("click", () => ui.audioFile.click());
+    ui.audioFile.addEventListener("change", () => {
+      const f = ui.audioFile.files && ui.audioFile.files[0];
+      ui.audioFile.value = "";
+      if (f) {
+        transcribeAudio(state.preset, f, f.name);
+      }
+    });
     ui.message.addEventListener("input", updateAutocomplete);
     ui.message.addEventListener("blur", closeAutocomplete);
     ui.message.addEventListener("keydown", (e) => {
@@ -1405,6 +1816,7 @@
       if (state.busy && state.busy.preset === state.preset) {
         return;
       }
+      revokeURLs(convos[state.preset.id]);
       convos[state.preset.id].turns = [];
       convos[state.preset.id].warned = false; // a new conversation, warned afresh near the context
       hint(state.preset);

@@ -697,6 +697,64 @@ label,
   margin-left: 0.4rem;
 }
 
+.btn-sm {
+  padding: 0.15rem 0.55rem;
+}
+
+.answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin: -0.35rem 0 0.7rem;
+}
+
+.media-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+}
+
+.media-figure {
+  margin: 0;
+  padding: 0.35rem;
+  background: var(--code);
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-width: 100%;
+}
+
+.media-img {
+  display: block;
+  max-width: min(100%, 28rem);
+  max-height: 28rem;
+  height: auto;
+  border: 1px solid var(--mid);
+}
+
+.media-audio {
+  max-width: 100%;
+  height: 2.2rem;
+}
+
+.compose-media {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.3rem;
+}
+
+#mic[aria-pressed="true"] {
+  background: var(--them);
+  color: var(--paper);
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+}
+
 /* An answer's Markdown: paragraphs, headings as bold lines, lists and code. The first paragraph
    runs on from the speaker's name; a code block keeps its lines and scrolls sideways. */
 .text > p,

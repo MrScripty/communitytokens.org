@@ -11,8 +11,8 @@ import (
 const localOrigin = "http://communitytokens.localhost:8080"
 
 func wantCSP(connect string) string {
-	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
-		"connect-src 'self' " + connect + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
+		"media-src 'self' blob:; connect-src 'self' " + connect + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
 // localEnv is a gateway on the .localhost domain with the local origin, as
