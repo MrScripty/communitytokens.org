@@ -303,6 +303,13 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			if err != nil {
 				return err
 			}
+			counts, err := st.VoucherCounts(ctx, by)
+			if err != nil {
+				return err
+			}
+			if !counts {
+				return fmt.Errorf("the owner key of box %s is disabled or missing, so its vouches would not count", by)
+			}
 		}
 		var subID string
 		switch stType {

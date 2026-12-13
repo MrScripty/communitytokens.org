@@ -69,6 +69,15 @@ func (s *Store) RevokeVouch(ctx context.Context, subjectType, subjectID, voucher
 const voucherCounts = `(v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0
   AND (b.owner_key_id='' OR EXISTS (SELECT 1 FROM keys k WHERE k.id=b.owner_key_id AND k.disabled=0))))`
 
+// VoucherCounts reports whether a vouch from voucher would count now (voucherCounts).
+func (s *Store) VoucherCounts(ctx context.Context, voucher string) (bool, error) {
+	var ok bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM (SELECT ? AS voucher) v WHERE `+voucherCounts+`)`,
+		voucher, VoucherSteward).Scan(&ok)
+	return ok, err
+}
+
 // ActiveVouchers returns the sorted list of active vouchers for (subjectType, subjectID): the
 // vouches not revoked whose voucher counts (voucherCounts).
 func (s *Store) ActiveVouchers(ctx context.Context, subjectType, subjectID string) ([]string, error) {

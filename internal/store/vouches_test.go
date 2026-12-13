@@ -148,6 +148,13 @@ func TestVouchesFromDisabledOwnerKey(t *testing.T) {
 		if n, err := st.CountActiveVouches(ctx, VouchSubjectKey, "key_friend"); err != nil || n != keyN {
 			t.Errorf("%s: key_friend count %d %v, want %d", when, n, err, keyN)
 		}
+		// VoucherCounts applies the same rule to a voucher on its own: alice counts while her owner
+		// key is enabled; bob, with no owner key, and the steward always count; a missing box never does.
+		for voucher, want := range map[string]bool{"alice": keyN == 1, "bob": true, VoucherSteward: true, "nobody": false} {
+			if ok, err := st.VoucherCounts(ctx, voucher); err != nil || ok != want {
+				t.Errorf("%s: VoucherCounts(%s) %v %v, want %v", when, voucher, ok, err, want)
+			}
+		}
 		if vs, err := st.ActiveVouchers(ctx, VouchSubjectBox, "carol"); err != nil || !slices.Equal(vs, carolVouchers) {
 			t.Errorf("%s: carol vouchers %v %v, want %v", when, vs, err, carolVouchers)
 		}

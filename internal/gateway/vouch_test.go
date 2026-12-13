@@ -257,3 +257,42 @@ func TestVouchAnswersKeepKeyIDs(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminVouchByDisabledOwnerKey: ct-gateway admin vouch refuses a BY box whose owner key is
+// disabled, since that box's vouches do not count, and records nothing. Once the key is enabled
+// again the same command records a vouch that counts.
+func TestAdminVouchByDisabledOwnerKey(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_friend", Label: "fr1234", Hash: hashSecret("ctk_friend_key"), CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	aliceKey, err := e.st.KeyByHash(t.Context(), hashSecret(aliceEn.ownerKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Admin(t.Context(), e.st, []string{"disable-key", aliceKey.ID}, &out); err != nil {
+		t.Fatalf("admin disable-key: %v", err)
+	}
+	out.Reset()
+	err = Admin(t.Context(), e.st, []string{"vouch", "key", "fr1234", "alice"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "owner key") {
+		t.Fatalf("admin vouch BY a box whose owner key is disabled: got %v (%q), want an error naming the owner key", err, out.String())
+	}
+
+	// The admin has no enable-key, so the test re-enables the key in the database. A row left by
+	// the refused command would count from here on.
+	e.exec(`UPDATE keys SET disabled=0 WHERE id=?`, aliceKey.ID)
+	if n, err := e.st.CountActiveVouches(t.Context(), store.VouchSubjectKey, "key_friend"); err != nil || n != 0 {
+		t.Fatalf("after the refused vouch: key_friend count %d %v, want 0", n, err)
+	}
+	if err := Admin(t.Context(), e.st, []string{"vouch", "key", "fr1234", "alice"}, &out); err != nil {
+		t.Fatalf("admin vouch BY alice with her owner key enabled: %v", err)
+	}
+	if n, err := e.st.CountActiveVouches(t.Context(), store.VouchSubjectKey, "key_friend"); err != nil || n != 1 {
+		t.Fatalf("key_friend count %d %v, want 1", n, err)
+	}
+}
