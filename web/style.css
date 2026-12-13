@@ -1287,32 +1287,44 @@ pre.code code {
   gap: 0.6rem;
 }
 
+.stat-tiles li {
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.2rem 0.45rem 0.25rem;
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: space-between;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.stat-tile-wide {
+  grid-column: 1 / -1;
+}
+
 @media (min-width: 700px) {
   .stat-tiles {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .stat-tile-wide {
+    grid-column: auto;
   }
 }
 
 @media (min-width: 1200px) {
   .stat-tiles {
-    grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.1fr) minmax(0, 0.98fr) minmax(0, 0.98fr) minmax(0, 0.86fr) minmax(0, 1.56fr) minmax(0, 1.78fr) minmax(0, 1.78fr);
-    gap: 0.4rem;
+    grid-template-columns:
+      minmax(0, 0.95fr) minmax(0, 1.11fr) minmax(0, 0.99fr) minmax(0, 0.99fr) minmax(0, 0.91fr)
+      minmax(0, 1.35fr) minmax(0, 1.35fr) minmax(0, 1.11fr) minmax(0, 1.82fr);
+    gap: 0.2rem;
+  }
+  .stat-tiles li {
+    padding: 0.12rem 0.3rem 0.18rem;
   }
   /* The stats are one slim row: the body keeps less padding than other windows. */
   #stats-window .window-body {
-    padding: 0.4rem;
+    padding: 0.35rem;
   }
-}
-
-.stat-tiles li {
-  border: 2px solid;
-  border-color: var(--shade) var(--white) var(--white) var(--shade);
-  padding: 0.1rem 0.5rem 0.2rem;
-  display: flex;
-  flex-direction: column-reverse;
-  justify-content: start;
-  gap: 0;
-  min-width: 0;
 }
 
 /* Figures are set in VT323: Pixelify Sans draws 5, 8, 2 and 0 like S, B, Z and O. */

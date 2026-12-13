@@ -1100,10 +1100,10 @@ func dayStart(t time.Time) time.Time {
 // hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Keys are
 // consumer keys issued (today and all time). Calls and tokens count served calls (2xx) and the
 // tokens their engines reported (prompt plus completion), both today and all time; "today" is
-// since midnight in Vancouver, by when the call arrived. Images created and seconds transcribed
-// (all time) sum the media units recorded on the same served rows as tokens_all: the images the
-// gateway counted, and the seconds it measured in the upload or, for an upload it cannot measure,
-// the engine reported.
+// since midnight in Vancouver, by when the call arrived. Equivalent tokens (all time), images
+// created and seconds transcribed (all time) sum the media accounting recorded on the same served
+// rows as tokens_all: the images the gateway counted, the seconds it measured in the upload or,
+// for an upload it cannot measure, the engine reported, and the disclosed v1 equivalent tokens.
 // Throughput is the last 60 minutes, oldest first, by the minute each served call finished; the
 // last minute is the current one, still filling. Test boxes and disabled boxes are left out of
 // every figure.
@@ -1122,7 +1122,7 @@ type statsView struct {
 	TokensToday           int64        `json:"tokens_today"`
 	TokensAll             int64        `json:"tokens_all"`
 	EquivalentTokensToday int64        `json:"equivalent_tokens_today,omitempty"`
-	EquivalentTokensAll   int64        `json:"equivalent_tokens_all,omitempty"`
+	EquivalentTokensAll   int64        `json:"equivalent_tokens_all"`
 	ImagesCreatedAll      int64        `json:"images_created_all"`
 	SecondsTranscribedAll float64      `json:"seconds_transcribed_all"` // rounded to 0.1 s
 	Throughput            []minuteView `json:"throughput"`

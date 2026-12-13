@@ -122,7 +122,7 @@ type statsJSON struct {
 	TokensToday    int64    `json:"tokens_today"`
 	TokensAll      int64    `json:"tokens_all"`
 	EqTokensToday  int64    `json:"equivalent_tokens_today"`
-	EqTokensAll    int64    `json:"equivalent_tokens_all"`
+	EqTokensAll    *int64   `json:"equivalent_tokens_all"`
 	ImagesAll      *int64   `json:"images_created_all"`
 	TranscribedAll *float64 `json:"seconds_transcribed_all"`
 	Throughput     []struct {
@@ -208,7 +208,7 @@ func TestStats(t *testing.T) {
 	if cc := r.hdr.Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control %q", cc)
 	}
-	want := []string{"boxes_online", "boxes_total", "calls_all", "calls_today", "gpu_cores_shared", "gpu_cores_total",
+	want := []string{"boxes_online", "boxes_total", "calls_all", "calls_today", "equivalent_tokens_all", "gpu_cores_shared", "gpu_cores_total",
 		"images_created_all", "keys_all", "keys_today", "memory_gb_shared", "memory_gb_total", "models_shared",
 		"seconds_transcribed_all", "throughput", "tokens_all", "tokens_today"}
 	if got := jsonKeys(t, r.body); !slices.Equal(got, want) {
@@ -263,8 +263,8 @@ func TestStatsMedia(t *testing.T) {
 
 	var s statsJSON
 	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
-	if s.ImagesAll == nil || *s.ImagesAll != 0 || s.TranscribedAll == nil || *s.TranscribedAll != 0 {
-		t.Fatalf("before any media call: images %v, seconds %v; want 0 and 0", s.ImagesAll, s.TranscribedAll)
+	if s.ImagesAll == nil || *s.ImagesAll != 0 || s.TranscribedAll == nil || *s.TranscribedAll != 0 || s.EqTokensAll == nil || *s.EqTokensAll != 0 {
+		t.Fatalf("before any media call: images %v, seconds %v, eq %v; want 0, 0 and 0", s.ImagesAll, s.TranscribedAll, s.EqTokensAll)
 	}
 
 	media := func(id, box string, ts time.Time, status int, kind, unit string, qty float64) {
@@ -296,9 +296,9 @@ func TestStatsMedia(t *testing.T) {
 	if s.ImagesAll == nil || *s.ImagesAll != 4 || s.TranscribedAll == nil || *s.TranscribedAll != 5.8 {
 		t.Fatalf("images %v, seconds transcribed %v; want 4 and 5.8", deref(s.ImagesAll), deref(s.TranscribedAll))
 	}
-	if s.TokensToday != 0 || s.TokensAll != 0 || s.EqTokensToday != 4981 || s.EqTokensAll != 6520 {
-		t.Fatalf("tokens today/all=%d/%d eq today/all=%d/%d; want 0/0 and 4981/6520",
-			s.TokensToday, s.TokensAll, s.EqTokensToday, s.EqTokensAll)
+	if s.TokensToday != 0 || s.TokensAll != 0 || s.EqTokensToday != 4981 || s.EqTokensAll == nil || *s.EqTokensAll != 6520 {
+		t.Fatalf("tokens today/all=%d/%d eq today/all=%d/%v; want 0/0 and 4981/6520",
+			s.TokensToday, s.TokensAll, s.EqTokensToday, deref(s.EqTokensAll))
 	}
 }
 
