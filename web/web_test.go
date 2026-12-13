@@ -1077,8 +1077,8 @@ func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 
 // TestVouchPages: the key page shows a new key's public label, a vouch link and the key's vouch
 // status, and the dashboard holds a vouch window, closed until opened, whose owner key field is a
-// password field the browser does not fill or keep. The dashboard takes a #vouch= fragment and
-// removes it from the address, as it does a #k= key.
+// password field marked autocomplete="off" (Chrome may still offer to save it). The dashboard takes
+// a #vouch= fragment and removes it from the address, as it does a #k= key.
 func TestVouchPages(t *testing.T) {
 	index, app := read(t, "index.html"), read(t, "app.js")
 	for _, want := range []string{`id="key-public-label"`, `id="key-vouch-link"`, `>Copy vouch link<`, `id="key-vouch-status"`,
@@ -1105,6 +1105,35 @@ func TestVouchPages(t *testing.T) {
 	for _, want := range []string{`/api/vouches/mine`, `/^#vouch=([^&]*)$/`, `showModal()`} {
 		if !strings.Contains(js, want) {
 			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+}
+
+// TestVouchFriction covers what a first-time user and a box owner meet on the way to a vouch: the
+// key page's private field is a note, so "label" means only the public label; the examples a new
+// key copies name an open box when one is online; the vouch window tells a key holder where to get
+// vouched, asks a box owner for the label alone, and refuses a pasted key in the page; "Your
+// vouches" shows only its latest answer; and a row's Revoke leaves the form as it was.
+func TestVouchFriction(t *testing.T) {
+	index, app := read(t, "index.html"), read(t, "app.js")
+	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
+	checks := []struct {
+		name, text, want string
+		has              bool
+	}{
+		{"index.html", index, `>Note (optional)<`, true},
+		{"index.html", index, `>Label (optional)<`, false},
+		{"app.js", app, `!c.vouched_only`, true},
+		{"dashboard.html", dash, `<p class="hint" id="vouch-get-vouched">`, true},
+		{"dashboard.html", dash, `The 6 characters after ctk_`, false},
+		{"dashboard.js", js, `The 6 characters after ctk_`, false},
+		{"dashboard.js", js, `That is a key, which its holder keeps private.`, true},
+		{"dashboard.js", js, `seq !== mineSeq`, true},
+		{"dashboard.js", js, `sendVouch(true, kind, name)`, true},
+	}
+	for _, c := range checks {
+		if strings.Contains(c.text, c.want) != c.has {
+			t.Errorf("%s: contains %q is %v, want %v", c.name, c.want, !c.has, c.has)
 		}
 	}
 }

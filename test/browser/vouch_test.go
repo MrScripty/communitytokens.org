@@ -1,4 +1,4 @@
-// Getting vouched and vouching in headless Chrome, against a real gateway: the key page shows a new
+// Getting vouched and vouching in headless Chrome, against a running gateway: the key page shows a new
 // key's label, vouch link and vouch status, and the dashboard's vouch window gives, lists and
 // revokes vouches with a box's owner key. The messenger, when it picks a box itself, picks an open
 // box before a vouched-only one. Only with CT_BROWSER=1:

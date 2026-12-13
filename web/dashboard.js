@@ -1870,7 +1870,7 @@ function main(handed, takeKey) {
     owner: $("vouch-owner-key"), result: $("vouch-result"), mine: $("vouch-mine"), mineNote: $("vouch-mine-note"), opener: null,
   };
   const VOUCH_KINDS = {
-    key: { label: "Key label", hint: "The 6 characters after ctk_ that the key's holder sent you." },
+    key: { label: "Key label", hint: "The 6-character label the key's holder sent you. Ask for the label only: the key stays with its holder." },
     box: { label: "Box name", hint: "The name under the title on the box's card." },
   };
   const VOUCH_REFUSALS = {
@@ -1926,12 +1926,20 @@ function main(handed, takeKey) {
     return who.length < 2 ? who.join("") : who.slice(0, -1).join(", ") + " and " + who[who.length - 1];
   }
 
-  async function sendVouch(revoke) {
-    const kind = vouchKind();
-    const subject = vw.subject.value.trim();
+  // sendVouch vouches or revokes for the form's subject, or for rowKind and rowSubject when a row
+  // of Your vouches asks, which leaves the form as it was.
+  async function sendVouch(revoke, rowKind, rowSubject) {
+    const kind = rowKind || vouchKind();
+    const subject = rowSubject || vw.subject.value.trim();
     const ownerKey = vw.owner.value.trim();
     if (!subject) {
       say(vw.result, kind === "key" ? "Enter the key's label." : "Enter the box's name.", true);
+      vw.subject.focus();
+      return;
+    }
+    if (kind === "key" && /^ctk_/i.test(subject)) {
+      say(vw.result, "That is a key, which its holder keeps private. Ask them for its 6-character label, and tell them to make a new key, since this one has been shared.", true);
+      vw.subject.value = "";
       vw.subject.focus();
       return;
     }
@@ -1962,8 +1970,11 @@ function main(handed, takeKey) {
   });
   $("vouch-revoke").addEventListener("click", () => sendVouch(true));
 
-  // loadMine lists the vouches the owner key's box has given that stand, each with Revoke.
+  // loadMine lists the vouches the owner key's box has given that stand, each with Revoke. Only the
+  // latest call's answer is shown, so a slow older answer cannot replace a newer list.
+  let mineSeq = 0;
   async function loadMine() {
+    const seq = ++mineSeq;
     const ownerKey = vw.owner.value.trim();
     if (!ownerKey) {
       vw.mine.replaceChildren();
@@ -1971,6 +1982,9 @@ function main(handed, takeKey) {
       return;
     }
     const r = await call("GET", "/api/vouches/mine", { headers: { Authorization: "Bearer " + ownerKey } });
+    if (seq !== mineSeq) {
+      return;
+    }
     if (!r.ok || !r.data || !Array.isArray(r.data.vouches)) {
       vw.mine.replaceChildren();
       say(vw.mineNote, refusal(r), true);
@@ -1989,9 +2003,7 @@ function main(handed, takeKey) {
       b.textContent = "Revoke";
       b.setAttribute("aria-label", "Revoke your vouch for " + kind + " " + name);
       b.addEventListener("click", async () => {
-        setVouchKind(kind);
-        vw.subject.value = name;
-        await sendVouch(true);
+        await sendVouch(true, kind, name);
         if (!vw.win.contains(document.activeElement)) {
           $("vouch-mine-load").focus();
         }

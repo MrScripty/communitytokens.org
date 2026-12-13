@@ -470,7 +470,10 @@
     if (!consumerKey) {
       return;
     }
-    const card = cards.find((c) => c.status === "online") || cards[0];
+    // An open box first, so a new key's first call is not refused; a vouched-only box only when
+    // no open box is online.
+    const online = cards.filter((c) => c.status === "online");
+    const card = online.find((c) => !c.vouched_only) || online[0] || cards[0];
     let base = location.protocol + "//BOX." + siteHost + "/v1";
     let model = "MODEL";
     if (card && SAFE_BASE.test(card.api_base || "")) {

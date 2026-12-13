@@ -302,6 +302,7 @@
   <div class="window-body">
     <form id="vouch-form" novalidate>
       <p class="hint">A box owner vouches for a key or a box they trust. A box that serves only vouched keys then takes that key.</p>
+      <p class="hint" id="vouch-get-vouched">Want to use a box that serves only vouched keys? <a href="/#get-an-api-key">Get a key on the home page</a> and send its label to someone who runs a box.</p>
       <fieldset class="vouch-kind">
         <legend>Vouch for</legend>
         <div class="check"><input type="radio" name="vouch-kind" id="vouch-kind-key" value="key" checked><label for="vouch-kind-key">A key, by its label</label></div>
@@ -310,7 +311,7 @@
       <div class="field">
         <label for="vouch-subject" id="vouch-subject-label">Key label</label>
         <input id="vouch-subject" type="text" maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="vouch-subject-hint">
-        <p class="hint" id="vouch-subject-hint">The 6 characters after ctk_ that the key's holder sent you.</p>
+        <p class="hint" id="vouch-subject-hint">The 6-character label the key's holder sent you. Ask for the label only: the key stays with its holder.</p>
       </div>
       <div class="field">
         <label for="vouch-owner-key">Your box's owner key</label>
