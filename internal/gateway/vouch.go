@@ -16,10 +16,20 @@ type vouchReq struct {
 
 type vouchResp struct {
 	SubjectType string   `json:"subject_type"`
-	SubjectID   string   `json:"subject_id"`
+	SubjectID   string   `json:"subject_id"` // the subject as the caller named it (shownSubject)
 	Voucher     string   `json:"voucher,omitempty"`
 	Count       int      `json:"count"`
 	Vouchers    []string `json:"vouchers"`
+}
+
+// shownSubject is the subject_id an answer carries: the box name for a box, and for a key the
+// reference the caller sent, trimmed. A caller who named a key by its ledger label gets the label
+// back, since a key id goes only to the operator and the key holder.
+func shownSubject(subjectType, subjectID, sent string) string {
+	if subjectType == store.VouchSubjectKey {
+		return strings.TrimSpace(sent)
+	}
+	return subjectID
 }
 
 // authOwnerBox verifies Authorization: Bearer <key> belongs to an active, non-disabled owner key
@@ -152,7 +162,7 @@ func (g *Gateway) addVouch(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, vouchResp{
 		SubjectType: stType,
-		SubjectID:   subID,
+		SubjectID:   shownSubject(stType, subID, req.SubjectID),
 		Voucher:     owner.OwnerBox,
 		Count:       len(vouchers),
 		Vouchers:    vouchers,
@@ -194,7 +204,7 @@ func (g *Gateway) revokeVouch(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, vouchResp{
 		SubjectType: stType,
-		SubjectID:   subID,
+		SubjectID:   shownSubject(stType, subID, req.SubjectID),
 		Voucher:     owner.OwnerBox,
 		Count:       len(vouchers),
 		Vouchers:    vouchers,
@@ -215,14 +225,9 @@ func (g *Gateway) getVouches(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "list vouchers", err)
 		return
 	}
-	// Echo the caller's own ref for keys so unauthenticated label lookups do not disclose internal key ids.
-	shownID := subID
-	if stType == store.VouchSubjectKey {
-		shownID = rawID
-	}
 	writeJSON(w, http.StatusOK, vouchResp{
 		SubjectType: stType,
-		SubjectID:   shownID,
+		SubjectID:   shownSubject(stType, subID, rawID),
 		Count:       len(vouchers),
 		Vouchers:    vouchers,
 	})

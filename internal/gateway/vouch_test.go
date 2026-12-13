@@ -231,3 +231,29 @@ func TestDisabledOwnerKeyVoidsVouches(t *testing.T) {
 	e.exec(`UPDATE keys SET disabled=0 WHERE id=?`, aliceKey.ID)
 	allowed("alice's owner key enabled again")
 }
+
+// TestVouchAnswersKeepKeyIDs: POST /api/vouches and POST /api/vouches/revoke answer a box owner
+// who named a consumer key by its ledger label with that label, since a key id goes only to the
+// operator and the key holder.
+func TestVouchAnswersKeepKeyIDs(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_friend", Label: "fr1234", Hash: hashSecret("ctk_friend_key"), CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/vouches", "/api/vouches/revoke"} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path,
+			strings.NewReader(`{"subject_type":"key","subject_id":" fr1234 "}`))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+aliceEn.ownerKey)
+		resp := e.serve(r).want(t, 200)
+		var vr vouchResp
+		resp.decode(t, &vr)
+		if vr.SubjectID != "fr1234" || strings.Contains(string(resp.body), "key_friend") {
+			t.Errorf("%s answered %s, want subject_id fr1234 and no key id", path, resp.body)
+		}
+	}
+}
