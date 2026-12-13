@@ -1097,7 +1097,9 @@ func dayStart(t time.Time) time.Time {
 // consumer keys issued (today and all time). Calls and tokens count served calls (2xx) and the
 // tokens their engines reported (prompt plus completion), both today and all time; "today" is
 // since midnight in Vancouver, by when the call arrived. Images created and seconds transcribed
-// (all time) sum the media units the gateway measured on the same served rows as tokens_all.
+// (all time) sum the media units recorded on the same served rows as tokens_all: the images the
+// gateway counted, and the seconds it measured in the upload or, for an upload it cannot measure,
+// the engine reported.
 // Throughput is the last 60 minutes, oldest first, by the minute each served call finished; the
 // last minute is the current one, still filling. Test boxes and disabled boxes are left out of
 // every figure.

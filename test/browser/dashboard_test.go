@@ -620,7 +620,7 @@ func TestDashboardNetworkReportDownload(t *testing.T) {
 }
 
 // TestLedgerMedia: the Ledger's token columns hold only the counts an engine reported, "none" where
-// it reported none. An image or audio call shows the units the gateway measured, and the disclosed
+// it reported none. An image or audio call shows its media units, and the disclosed
 // equivalent labelled eq. tokens, in a Media column of its own, blank on chat rows. The totals'
 // Tokens column is the engine count alone, and their Media column holds the media totals. On the
 // projector's table and in the phone's labelled cells.

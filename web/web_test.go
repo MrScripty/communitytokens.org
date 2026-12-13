@@ -1031,12 +1031,15 @@ func TestProviderToolWarning(t *testing.T) {
 }
 
 // TestDashboardMediaAccountingDisclosure: the Ledger's token columns hold engine counts alone, and
-// both tables carry a Media column of their own for the measured units and the disclosed
-// equivalent; the hint keeps the v1 formula. The exported JSON report carries both.
+// both tables carry a Media column of their own for the media units and the disclosed equivalent;
+// the hint says who measured the units and keeps the v1 formula. The exported JSON report carries
+// both.
 func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
 	for _, want := range []string{
 		`Token counts come from each engine's own report and are never estimated.`,
+		// A transcription of an upload the gateway cannot measure records the engine's duration.
+		`Media shows the units of each image and audio call, measured by the gateway or reported by the engine,`,
 		`1,500 per image, 30 per audio second, 1 per 4 speech characters`,
 		`<th scope="col" class="num">Tokens</th><th scope="col">Media</th></tr>`,
 		`<th scope="col" class="num">Completion tokens</th><th scope="col">Media</th><th scope="col" class="num">First token</th>`,

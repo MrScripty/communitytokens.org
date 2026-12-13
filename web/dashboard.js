@@ -1514,7 +1514,8 @@ function main(handed, takeKey) {
     return tenths.format(v) + " s";
   }
 
-  // mediaUnits is what the gateway measured on one image or audio call; "" on a chat row.
+  // mediaUnits is one image or audio call's units, measured by the gateway or reported by the
+  // engine; "" on a chat row.
   function mediaUnits(r) {
     if (!r || !finite(r.media_qty) || r.media_qty <= 0) {
       return "";
