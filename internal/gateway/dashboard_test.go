@@ -111,10 +111,14 @@ type statsJSON struct {
 	BoxesOnline    int   `json:"boxes_online"`
 	BoxesTotal     int   `json:"boxes_total"`
 	MemoryGBShared int   `json:"memory_gb_shared"`
+	MemoryGBTotal  int   `json:"memory_gb_total"`
 	GPUCoresShared int   `json:"gpu_cores_shared"`
+	GPUCoresTotal  int   `json:"gpu_cores_total"`
 	ModelsShared   int   `json:"models_shared"`
 	KeysToday      int   `json:"keys_today"`
+	KeysAll        int   `json:"keys_all"`
 	CallsToday     int   `json:"calls_today"`
+	CallsAll       int   `json:"calls_all"`
 	TokensToday    int64 `json:"tokens_today"`
 	TokensAll      int64 `json:"tokens_all"`
 	Throughput     []struct {
@@ -134,10 +138,12 @@ func TestHardwareFiguresPlausible(t *testing.T) {
 	e.online("sevslaptop", cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b"))
 	e.online("boaster", cardWith("boast-host", 1_000_000_000, 1<<40, "m1"))
 	e.online("sinker", cardWith("sink-host", -64, -40, "m2"))
+	e.enroll("offboast", cardWith("off-boast", 1_000_000_000, 1<<40, "m3"), "")
 	var s statsJSON
 	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
-	if s.MemoryGBShared != 48 || s.GPUCoresShared != 40 {
-		t.Errorf("shared memory %d GB, %d GPU cores; want 48 and 40", s.MemoryGBShared, s.GPUCoresShared)
+	if s.MemoryGBShared != 48 || s.GPUCoresShared != 40 || s.MemoryGBTotal != 48 || s.GPUCoresTotal != 40 {
+		t.Errorf("shared memory %d/%d GB, %d/%d GPU cores; want 48/48 and 40/40",
+			s.MemoryGBShared, s.MemoryGBTotal, s.GPUCoresShared, s.GPUCoresTotal)
 	}
 	for box, want := range map[string][2]int{"sevslaptop": {48, 40}, "boaster": {0, 0}, "sinker": {0, 0}} {
 		var c cardJSON
@@ -198,17 +204,18 @@ func TestStats(t *testing.T) {
 	if cc := r.hdr.Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control %q", cc)
 	}
-	want := []string{"boxes_online", "boxes_total", "calls_today", "gpu_cores_shared", "keys_today", "memory_gb_shared",
-		"models_shared", "throughput", "tokens_all", "tokens_today"}
+	want := []string{"boxes_online", "boxes_total", "calls_all", "calls_today", "gpu_cores_shared", "gpu_cores_total",
+		"keys_all", "keys_today", "memory_gb_shared", "memory_gb_total", "models_shared", "throughput", "tokens_all", "tokens_today"}
 	if got := jsonKeys(t, r.body); !slices.Equal(got, want) {
 		t.Fatalf("fields %q, want %q", got, want)
 	}
 	var s statsJSON
 	r.decode(t, &s)
-	got := []int64{int64(s.BoxesOnline), int64(s.BoxesTotal), int64(s.MemoryGBShared), int64(s.GPUCoresShared),
-		int64(s.ModelsShared), int64(s.KeysToday), int64(s.CallsToday), s.TokensToday, s.TokensAll}
-	if wantN := []int64{2, 3, 112, 40, 2, 2, 7, 152, 3152}; !slices.Equal(got, wantN) {
-		t.Fatalf("online, total, memory, cores, models, keys, calls, tokens today, tokens all:\n got %v\nwant %v", got, wantN)
+	got := []int64{int64(s.BoxesOnline), int64(s.BoxesTotal), int64(s.MemoryGBShared), int64(s.MemoryGBTotal),
+		int64(s.GPUCoresShared), int64(s.GPUCoresTotal), int64(s.ModelsShared),
+		int64(s.KeysToday), int64(s.KeysAll), int64(s.CallsToday), int64(s.CallsAll), s.TokensToday, s.TokensAll}
+	if wantN := []int64{2, 3, 112, 128, 40, 50, 2, 2, 3, 7, 8, 152, 3152}; !slices.Equal(got, wantN) {
+		t.Fatalf("online, total, memory shared/total, cores shared/total, models, keys today/all, calls today/all, tokens today/all:\n got %v\nwant %v", got, wantN)
 	}
 	if len(s.Throughput) != 60 {
 		t.Fatalf("%d minutes, want 60", len(s.Throughput))

@@ -169,9 +169,13 @@ function main(handed, takeKey) {
     stat("boxes_online", n(s.boxes_online));
     stat("boxes_total_text", finite(s.boxes_total) ? "of " + num(s.boxes_total) + " enrolled" : "");
     stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
+    stat("memory_gb_total_text", finite(s.memory_gb_total) ? "of " + num(s.memory_gb_total) + " GB total" : "");
     stat("gpu_cores_shared", n(s.gpu_cores_shared));
+    stat("gpu_cores_total_text", finite(s.gpu_cores_total) ? "of " + num(s.gpu_cores_total) + " total" : "");
     stat("keys_today", n(s.keys_today));
+    stat("keys_all_text", finite(s.keys_all) ? "of " + num(s.keys_all) + " total" : "");
     stat("calls_today", n(s.calls_today));
+    stat("calls_all_text", finite(s.calls_all) ? "of " + num(s.calls_all) + " total" : "");
     stat("tokens_today", n(s.tokens_today));
     stat("tokens_all", n(s.tokens_all));
     lastThroughput = Array.isArray(s.throughput) ? s.throughput : [];

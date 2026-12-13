@@ -1017,20 +1017,26 @@ func dayStart(t time.Time) time.Time {
 	return time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, vancouver).UTC()
 }
 
-// statsView is /api/stats: counted from the database and the hub, never estimated. Boxes and what
-// they share come from the cards of the boxes online now. Keys are consumer keys issued. Calls and
-// tokens count served calls (2xx) and the tokens their engines reported (prompt plus completion);
-// "today" is since midnight in Vancouver, by when the call arrived. Throughput is the last 60
-// minutes, oldest first, by the minute each served call finished; the last minute is the current
-// one, still filling. Test boxes and disabled boxes are left out of every figure.
+// statsView is /api/stats: counted from the database and the hub, never estimated. Live hardware
+// totals (memory_gb_shared, gpu_cores_shared) come from the cards of boxes online now; enrolled
+// hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Keys are
+// consumer keys issued (today and all time). Calls and tokens count served calls (2xx) and the
+// tokens their engines reported (prompt plus completion), both today and all time; "today" is
+// since midnight in Vancouver, by when the call arrived. Throughput is the last 60 minutes, oldest
+// first, by the minute each served call finished; the last minute is the current one, still
+// filling. Test boxes and disabled boxes are left out of every figure.
 type statsView struct {
 	BoxesOnline    int          `json:"boxes_online"`
 	BoxesTotal     int          `json:"boxes_total"`
 	MemoryGBShared int          `json:"memory_gb_shared"`
+	MemoryGBTotal  int          `json:"memory_gb_total"`
 	GPUCoresShared int          `json:"gpu_cores_shared"`
+	GPUCoresTotal  int          `json:"gpu_cores_total"`
 	ModelsShared   int          `json:"models_shared"` // distinct model names
 	KeysToday      int          `json:"keys_today"`
+	KeysAll        int          `json:"keys_all"`
 	CallsToday     int          `json:"calls_today"`
+	CallsAll       int          `json:"calls_all"`
 	TokensToday    int64        `json:"tokens_today"`
 	TokensAll      int64        `json:"tokens_all"`
 	Throughput     []minuteView `json:"throughput"`
@@ -1093,10 +1099,6 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 			continue
 		}
 		v.BoxesTotal++
-		if !g.hub.Online(b.Name) {
-			continue
-		}
-		v.BoxesOnline++
 		var c proto.Card
 		if b.CardJSON != "" {
 			if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
@@ -1104,6 +1106,12 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 			}
 		}
 		hw := plausibleHardware(c.Hardware)
+		v.MemoryGBTotal += hw.MemoryGB
+		v.GPUCoresTotal += hw.GPUCores
+		if !g.hub.Online(b.Name) {
+			continue
+		}
+		v.BoxesOnline++
 		v.MemoryGBShared += hw.MemoryGB
 		v.GPUCoresShared += hw.GPUCores
 		for _, m := range c.Models {
@@ -1115,6 +1123,9 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 
 	day := dayStart(now)
 	if v.KeysToday, err = g.st.CountEvents(ctx, store.EventKeyIssued, day); err != nil {
+		return v, err
+	}
+	if v.KeysAll, err = g.st.CountEvents(ctx, store.EventKeyIssued, time.Unix(0, 0)); err != nil {
 		return v, err
 	}
 	today, err := g.st.LedgerTotalsSince(ctx, day, false)
@@ -1133,6 +1144,7 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 	}
 	for _, t := range all {
 		if !hidden(t.Box) {
+			v.CallsAll += t.Requests
 			v.TokensAll += t.PromptTokens + t.CompletionTokens
 		}
 	}

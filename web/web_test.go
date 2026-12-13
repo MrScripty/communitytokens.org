@@ -971,3 +971,26 @@ func TestProviderOrder(t *testing.T) {
 		t.Fatal("the note does not follow the command title")
 	}
 }
+
+// TestDashboardAggregateStats verifies the Community Stats tiles show both live and total
+// figures for hardware shared, and both today and total figures for keys, calls and tokens.
+func TestDashboardAggregateStats(t *testing.T) {
+	dash := read(t, "dashboard.html")
+	for _, slot := range []string{
+		`data-stat="memory_gb_shared"`, `data-stat="memory_gb_total_text"`,
+		`data-stat="gpu_cores_shared"`, `data-stat="gpu_cores_total_text"`,
+		`data-stat="keys_today"`, `data-stat="keys_all_text"`,
+		`data-stat="calls_today"`, `data-stat="calls_all_text"`,
+		`data-stat="tokens_today"`, `data-stat="tokens_all"`,
+	} {
+		if !strings.Contains(dash, slot) {
+			t.Errorf("dashboard.html is missing %s", slot)
+		}
+	}
+	js := read(t, "dashboard.js")
+	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all"} {
+		if !strings.Contains(js, "s."+field) {
+			t.Errorf("dashboard.js does not read s.%s", field)
+		}
+	}
+}

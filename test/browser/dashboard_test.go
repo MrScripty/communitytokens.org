@@ -188,8 +188,9 @@ func (f *fakeAPI) stats(boxes []standIn) map[string]any {
 		thr = append(thr, map[string]any{"minute": now.Add(time.Duration(i-59) * time.Minute).Format(time.RFC3339), "completion_tokens": 1000 + 97*i, "calls": 3})
 	}
 	return map[string]any{"boxes_online": len(boxes), "boxes_total": len(boxes), "memory_gb_shared": 16 * len(boxes),
-		"gpu_cores_shared": 10 * len(boxes), "models_shared": 1, "keys_today": 12, "calls_today": 345, "tokens_today": 123456,
-		"tokens_all": 9876543, "throughput": thr}
+		"memory_gb_total": 16 * len(boxes), "gpu_cores_shared": 10 * len(boxes), "gpu_cores_total": 10 * len(boxes),
+		"models_shared": 1, "keys_today": 12, "keys_all": 42, "calls_today": 345, "calls_all": 1234,
+		"tokens_today": 123456, "tokens_all": 9876543, "throughput": thr}
 }
 
 // callEvents is one served call per box, oldest first, ids from 1.
