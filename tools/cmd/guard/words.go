@@ -95,9 +95,11 @@ func (c *checker) noteSetUnknown() {
 }
 
 // scanSets notes every assignment in a parsed input before it is walked:
-// NAME=, declarations, for loops, ${NAME:=...} and arithmetic assignments.
-// The builtins that set a variable they name (read, printf -v and the like)
-// are noted where they run, by builtinSets.
+// NAME=, declarations, for loops, ${NAME:=...}, arithmetic assignments,
+// indirect arithmetic expressions (which bash evaluates recursively, so a
+// variable can assign IFS), arithmetic [[ tests and declare -i. The builtins
+// that set a variable they name (read, printf -v and the like) are noted
+// where they run, by builtinSets.
 func (c *checker) scanSets(n syntax.Node) {
 	syntax.Walk(n, func(m syntax.Node) bool {
 		switch m := m.(type) {
@@ -121,10 +123,101 @@ func (c *checker) scanSets(n syntax.Node) {
 			if w, ok := m.X.(*syntax.Word); ok && (m.Op == syntax.Inc || m.Op == syntax.Dec) {
 				c.noteSet(w.Lit())
 			}
+		case *syntax.ArithmExp:
+			if arithmHasVar(m.X) {
+				c.noteSetUnknown()
+			}
+		case *syntax.ArithmCmd:
+			if arithmHasVar(m.X) {
+				c.noteSetUnknown()
+			}
+		case *syntax.LetClause:
+			for _, ex := range m.Exprs {
+				if arithmHasVar(ex) {
+					c.noteSetUnknown()
+				}
+			}
+		case *syntax.BinaryTest:
+			if isArithTestOp(m.Op) {
+				if !isPureIntTest(m.X) || !isPureIntTest(m.Y) {
+					c.noteSetUnknown()
+				}
+			}
+		case *syntax.DeclClause:
+			for _, as := range m.Args {
+				if as.Naked && as.Value != nil {
+					if lit := as.Value.Lit(); isIntFlag(lit) {
+						c.noteSetUnknown()
+					}
+				}
+			}
 		default:
 		}
 		return true
 	})
+}
+
+// isPureInt reports a decimal integer literal with no variable or expression.
+func isPureInt(s string) bool {
+	if s == "" {
+		return false
+	}
+	if s[0] == '+' || s[0] == '-' {
+		s = s[1:]
+		if s == "" {
+			return false
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// arithmHasVar reports whether an arithmetic expression references any
+// variable or non-numeric word, which bash evaluates recursively as
+// arithmetic and can therefore assign IFS.
+func arithmHasVar(ex syntax.ArithmExpr) bool {
+	if ex == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(ex, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		if w, ok := n.(*syntax.Word); ok {
+			if !isPureInt(w.Lit()) {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func isArithTestOp(op syntax.BinTestOperator) bool {
+	//nolint:exhaustive // every other test operator compares strings or files, not arithmetic
+	switch op {
+	case syntax.TsEql, syntax.TsNeq, syntax.TsLss, syntax.TsLeq, syntax.TsGtr, syntax.TsGeq:
+		return true
+	default:
+		return false
+	}
+}
+
+func isPureIntTest(te syntax.TestExpr) bool {
+	w, ok := te.(*syntax.Word)
+	return ok && isPureInt(w.Lit())
+}
+
+// isIntFlag reports a declaration option cluster that enables the -i integer
+// attribute, such as -i, -xi or -ir.
+func isIntFlag(s string) bool {
+	return strings.HasPrefix(s, "-") && !strings.HasPrefix(s, "--") && strings.Contains(s[1:], "i")
 }
 
 // arithAssign reports an arithmetic operator that assigns its left side.
@@ -148,12 +241,30 @@ func arithAssign(op syntax.BinAritOperator) bool {
 func (c *checker) builtinSets(base string, args []field) {
 	note := func(name string) {
 		c.noteSet(name)
+		if name == "GLOBIGNORE" && base != "unset" {
+			c.deny("E1", "GLOBIGNORE changes glob matching so patterns can match hidden files", "")
+		}
 		if promptVars[name] && base != "unset" && base != "let" {
 			c.denyf("E2", "", "%s is set by %s to text the guard has not seen, and bash expands it, substitutions included, each time it prints it", name, base)
 		}
 	}
 	switch base {
-	case "read", "getopts", "mapfile", "readarray", "unset", "let", "wait":
+	case "let":
+		for _, a := range args {
+			if a.dyn {
+				c.noteSetUnknown()
+				continue
+			}
+			if !isPureInt(a.val) {
+				c.noteSetUnknown()
+			}
+			if ifsArithAssignRE.MatchString(a.val) {
+				c.deny("E1", "assigning IFS in arithmetic changes word splitting for later commands", "")
+			}
+			name, _, _ := strings.Cut(a.val, "=")
+			note(strings.TrimSpace(name))
+		}
+	case "read", "getopts", "mapfile", "readarray", "unset", "wait":
 		for _, a := range args {
 			if a.dyn {
 				c.noteSetUnknown()

@@ -559,9 +559,10 @@ func TestRuleG4(t *testing.T) {
 		{"git rm --cached", mk(func(*fakeRepo) {}), "git rm --cached .githooks/pre-commit && git commit -m x", ""},
 		{"git -C rm", mk(func(*fakeRepo) {}), "cd /tmp && git -C /fx/feat rm .githooks/pre-commit && git -C /fx/feat commit -m x", "G4"},
 		{"git rm from a subdirectory", mk(func(*fakeRepo) {}), "cd docs && git rm ../.githooks/pre-push && git push -u origin HEAD", "G4"},
-		// Accepted denials (ADR 0007): a path not written out may name a hook.
-		{"git rm of a variable path", mk(func(*fakeRepo) {}), `git rm "$f" && git commit -m x`, "G4"},
-		{"git mv of a variable path", mk(func(*fakeRepo) {}), `git mv "$f" docs/ && git push -u origin HEAD`, "G4"},
+		// Issue #32: a variable path in a write position may name a guard file,
+		// so C9 denies at the write, before G4 at the commit.
+		{"git rm of a variable path", mk(func(*fakeRepo) {}), `git rm "$f" && git commit -m x`, "C9"},
+		{"git mv of a variable path", mk(func(*fakeRepo) {}), `git mv "$f" docs/ && git push -u origin HEAD`, "C9"},
 		{"git mv into the hooks", mk(func(*fakeRepo) {}), "git mv x.sh .githooks/pre-commit && git commit -m x", "G4"},
 		{"git checkout path from the index", mk(func(*fakeRepo) {}), "git checkout -- .githooks && git commit -m x", "G4"},
 		{"git checkout the top from the index", mk(func(*fakeRepo) {}), "git checkout -- . && git commit -m x", ""},
@@ -613,13 +614,15 @@ func TestRuleG4(t *testing.T) {
 		// Final review, finding 4: writes through paths that are not
 		// written out, globs, recursive writers and the config a linked
 		// worktree reads.
-		{"loop variable", mk(func(*fakeRepo) {}), "for h in .githooks/*; do chmod -x \"$h\"; done && git commit -m 'fix: x'", "G4"},
+		// Issue #32: a variable path in a write position denies at the write
+		// under C9, before G4 at the commit.
+		{"loop variable", mk(func(*fakeRepo) {}), "for h in .githooks/*; do chmod -x \"$h\"; done && git commit -m 'fix: x'", "C9"},
 		{"variable directory", mk(func(*fakeRepo) {}), "d=.githooks && chmod -x \"$d\"/pre-commit && git commit -m 'fix: x'", "G4"},
 		{"dot glob", mk(func(*fakeRepo) {}), "rm -f .*/pre-commit && git commit -m 'fix: x'", "G4"},
 		{"bracket glob", mk(func(*fakeRepo) {}), "chmod -x .[g]ithooks/pre-commit && git commit -m 'fix: x'", "G4"},
 		{"star glob", mk(func(*fakeRepo) {}), "chmod -x .git*/pre-push && git push -u origin HEAD", "G4"},
 		{"common dir config", mk(func(*fakeRepo) {}), "sed -i '' 's#= .githooks#= /dev/null#' \"$(git rev-parse --git-common-dir)/config\" && git commit -m 'fix: x'", "G4"},
-		{"redirect to a loop variable", mk(func(*fakeRepo) {}), "for h in .githooks/*; do : > \"$h\"; done; git commit -m x", "G4"},
+		{"redirect to a loop variable", mk(func(*fakeRepo) {}), "for h in .githooks/*; do : > \"$h\"; done; git commit -m x", "C9"},
 		{"recursive chmod of the top", mk(func(*fakeRepo) {}), "chmod -R -x . && git commit -m x", "C9"},
 		{"recursive chmod of the hooks", mk(func(*fakeRepo) {}), "chmod -R -x .githooks && git commit -m x", "G4"},
 		{"recursive chmod of a parent", mk(func(*fakeRepo) {}), "cd docs && chmod -R -x .. && git -C /fx/feat commit -m x", "C9"},

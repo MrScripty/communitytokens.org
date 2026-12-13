@@ -285,8 +285,10 @@ func (c *checker) stmtBody(s *syntax.Stmt) {
 		c.substitutions(cmd)
 	case *syntax.TestClause:
 		c.substitutions(cmd)
+		c.testClause(cmd)
 	case *syntax.LetClause:
 		c.substitutions(cmd)
+		c.letClause(cmd)
 	case *syntax.DeclClause:
 		c.declClause(cmd)
 	case *syntax.TimeClause:
@@ -394,7 +396,7 @@ func (c *checker) redirectEffects(redirs []*syntax.Redirect) {
 			}
 		case r.Op == syntax.RdrIn:
 			for _, f := range c.fieldsOf([]*syntax.Word{r.Word}) {
-				c.secretPath(f)
+				c.secretReadFile(f, false)
 			}
 		case r.Op == syntax.WordHdoc || r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc:
 			if text, ok := c.stdinText(r); ok {
@@ -434,22 +436,33 @@ func stdinRedirect(redirs []*syntax.Redirect) *syntax.Redirect {
 func (c *checker) declClause(d *syntax.DeclClause) {
 	c.substitutions(d)
 	nameref := false
+	integer := false
 	for _, as := range d.Args {
 		if c.err != nil {
 			return
 		}
 		switch {
 		case !as.Naked:
+			if integer && as.Name != nil {
+				if as.Name.Value == "IFS" {
+					c.deny("E1", "declaring IFS with -i evaluates assignments as arithmetic and changes word splitting", "")
+					return
+				}
+				if val, ok := c.literal(as.Value); ok && ifsArithAssignRE.MatchString(val) {
+					c.deny("E1", "assigning IFS in an integer declaration changes word splitting for later commands", "")
+					return
+				}
+			}
 			if nameref && as.Name != nil {
 				target, ok := c.literal(as.Value)
 				c.namerefTarget(as.Name.Value, target, ok)
 			}
 			c.assign(as)
 		case as.Name != nil:
-			c.declField(field{val: as.Name.Value}, &nameref)
+			c.declField(field{val: as.Name.Value}, &nameref, &integer)
 		case as.Value != nil:
 			for _, f := range c.fieldsOf([]*syntax.Word{as.Value}) {
-				c.declField(f, &nameref)
+				c.declField(f, &nameref, &integer)
 				if c.err != nil {
 					return
 				}
@@ -461,8 +474,9 @@ func (c *checker) declClause(d *syntax.DeclClause) {
 
 func (c *checker) declArgs(args []field) {
 	nameref := false
+	integer := false
 	for _, f := range args {
-		c.declField(f, &nameref)
+		c.declField(f, &nameref, &integer)
 		if c.err != nil {
 			return
 		}
@@ -473,7 +487,7 @@ func (c *checker) declArgs(args []field) {
 // with no value exports or keeps a value the guard has not seen (one set by
 // printf -v, read or ${NAME:=...}), so it is checked as not written out;
 // NAME+=value is too, since the result holds the old value.
-func (c *checker) declField(f field, nameref *bool) {
+func (c *checker) declField(f field, nameref, integer *bool) {
 	const what = "a declare, export, local or readonly argument is not written out, so the variable it sets cannot be checked"
 	if f.dyn {
 		name, _, hasEq := strings.Cut(f.prefix, "=")
@@ -487,8 +501,14 @@ func (c *checker) declField(f field, nameref *bool) {
 	}
 	v := f.val
 	if strings.HasPrefix(v, "-") || strings.HasPrefix(v, "+") {
-		if strings.HasPrefix(v, "-") && strings.Contains(v, "n") {
-			*nameref = true // declare -n: a name for another variable
+		if strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "--") {
+			if strings.Contains(v, "n") {
+				*nameref = true // declare -n: a name for another variable
+			}
+			if strings.Contains(v, "i") {
+				*integer = true
+				c.noteSetUnknown()
+			}
 		}
 		return
 	}
@@ -504,6 +524,16 @@ func (c *checker) declField(f field, nameref *bool) {
 	}
 	if !validName(name) {
 		return
+	}
+	if *integer {
+		if name == "IFS" {
+			c.deny("E1", "declaring IFS with -i evaluates assignments as arithmetic and changes word splitting", "")
+			return
+		}
+		if hasEq && ifsArithAssignRE.MatchString(val) {
+			c.deny("E1", "assigning IFS in an integer declaration changes word splitting for later commands", "")
+			return
+		}
 	}
 	if *nameref && hasEq {
 		c.namerefTarget(name, val, true)
@@ -553,7 +583,7 @@ func validName(s string) bool { return nameRE.MatchString(s) }
 
 func guardedVar(name string) bool {
 	return strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "GH_") || name == "GITHUB_TOKEN" ||
-		name == "BASH_ENV" || name == "ENV" || cmdVars[name] || promptVars[name]
+		name == "BASH_ENV" || name == "ENV" || name == "GLOBIGNORE" || cmdVars[name] || promptVars[name]
 }
 
 // checkEnv applies E1 and E2 to NAME=VALUE; static is false when the value
@@ -615,6 +645,8 @@ func (c *checker) checkEnv(name, val string, static bool) {
 		if bad := c.scriptPathProblem(val); bad != "" {
 			c.denyf("E1", "", "%s %s", name, bad)
 		}
+	case name == "GLOBIGNORE":
+		c.deny("E1", "GLOBIGNORE changes glob matching so patterns can match hidden files", "")
 	default:
 	}
 }
@@ -747,9 +779,17 @@ func (c *checker) exec(args []field, redirs []*syntax.Redirect) {
 		c.parallel(rest)
 	case base == "cd" || base == "pushd" || base == "popd":
 		c.cd(base, rest)
+	case base == "shopt":
+		c.shopt(rest)
+	case base == "set":
+		c.setBuiltin(rest)
 	case declBuiltins[base]:
 		c.declArgs(rest)
 	default:
+		c.secretReaderFiles(base, rest)
+		if c.err != nil {
+			return
+		}
 		if gateWriters[base] {
 			c.gateWriter(base, rest)
 		}
@@ -980,15 +1020,24 @@ func (c *checker) secretPath(f field) { c.secretRead(f, false) }
 
 // secretRead is C9: a word that names ~/.communitytokens or anything in
 // it, or the release key under any name it starts (the .pub key aside),
-// whether written out, a glob that can match them, or a path that is not
-// written out but holds their names. recursive is set for a command that
+// whether written out, a glob that can match them, or a path built from
+// variables that can match them. recursive is set for a command that
 // reads a whole directory, which then denies on a directory that holds
 // them too.
 func (c *checker) secretRead(f field, recursive bool) {
 	const what = "the release key and ~/.communitytokens are Sev's to read"
 	if f.dyn {
-		pat, ok := c.globPattern(f.word)
-		if (ok && c.secretPattern(pat, recursive)) || (!ok && mentionsSecret(f.prefix+" "+f.suffix)) {
+		if pat, ok := c.globPattern(f.word); ok {
+			if c.secretPattern(pat, recursive) {
+				c.deny("C9", what, "")
+			}
+			return
+		}
+		if pat, ok := c.wildcardPattern(f.word); ok && c.secretPattern(pat, recursive) {
+			c.deny("C9", what, "")
+			return
+		}
+		if mentionsSecret(f.prefix + " " + f.suffix) {
 			c.deny("C9", what, "")
 		}
 		return
@@ -1016,6 +1065,162 @@ func (c *checker) secretRead(f field, recursive bool) {
 	}
 }
 
+// secretReadFile is C9 for a file operand of a file-reading command or an
+// input redirect: in addition to secretRead, a path built from variables
+// whose directory cannot be resolved outside the secret paths denies.
+func (c *checker) secretReadFile(f field, recursive bool) {
+	c.secretRead(f, recursive)
+	if c.err != nil || !f.dyn {
+		return
+	}
+	if _, ok := c.globPattern(f.word); ok {
+		return
+	}
+	if c.wildcardCanReachSecret(f.word, recursive) {
+		c.deny("C9", "a file name built from variables cannot be checked against the release key and ~/.communitytokens", "the file path written out")
+	}
+}
+
+// secretReaderFiles applies secretReadFile to the file operands of commands
+// that read file contents.
+func (c *checker) secretReaderFiles(base string, args []field) {
+	recursive := recursiveReader(base, args)
+	switch base {
+	case "cat", "head", "tail", "less", "more", "od", "xxd", "base64", "shasum", "sha256sum", "file", "stat", "strings":
+		for _, a := range args {
+			if !a.dyn && (strings.HasPrefix(a.val, "-") || a.val == "-") {
+				continue
+			}
+			c.secretReadFile(a, recursive)
+		}
+	case "dd":
+		for _, a := range args {
+			if a.dyn && strings.HasPrefix(a.prefix, "if=") {
+				c.deny("C9", "a file name built from variables cannot be checked against the release key and ~/.communitytokens", "the file path written out")
+				return
+			}
+		}
+	case "cp", "scp", "rsync", "ditto":
+		var operands []field
+		for _, a := range args {
+			if !a.dyn && strings.HasPrefix(a.val, "-") {
+				continue
+			}
+			operands = append(operands, a)
+		}
+		for i := 0; i < len(operands)-1; i++ {
+			c.secretReadFile(operands[i], recursive)
+		}
+	default:
+	}
+}
+
+var ifsArithAssignRE = regexp.MustCompile(`\bIFS\s*(?:[+\-*/%&|^]?=|\+\+|--)`)
+
+// letClause denies a direct arithmetic assignment to IFS in a let clause.
+func (c *checker) letClause(cmd *syntax.LetClause) {
+	for _, ex := range cmd.Exprs {
+		if c.err != nil {
+			return
+		}
+		if arithAssignsIFS(ex) {
+			c.deny("E1", "assigning IFS in arithmetic changes word splitting for later commands", "")
+			return
+		}
+	}
+}
+
+// testClause denies a direct arithmetic assignment to IFS inside [[ ... ]].
+func (c *checker) testClause(cmd *syntax.TestClause) {
+	syntax.Walk(cmd, func(n syntax.Node) bool {
+		if c.err != nil {
+			return false
+		}
+		bt, ok := n.(*syntax.BinaryTest)
+		if !ok || !isArithTestOp(bt.Op) {
+			return true
+		}
+		for _, side := range []syntax.TestExpr{bt.X, bt.Y} {
+			if w, ok := side.(*syntax.Word); ok && ifsArithAssignRE.MatchString(wordSource(w)) {
+				c.deny("E1", "assigning IFS in an arithmetic test changes word splitting for later commands", "")
+				return false
+			}
+		}
+		return true
+	})
+}
+
+func arithAssignsIFS(ex syntax.ArithmExpr) bool {
+	found := false
+	syntax.Walk(ex, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch m := n.(type) {
+		case *syntax.BinaryArithm:
+			if w, ok := m.X.(*syntax.Word); ok && arithAssign(m.Op) && w.Lit() == "IFS" {
+				found = true
+			}
+		case *syntax.UnaryArithm:
+			if w, ok := m.X.(*syntax.Word); ok && (m.Op == syntax.Inc || m.Op == syntax.Dec) && w.Lit() == "IFS" {
+				found = true
+			}
+		case *syntax.Word:
+			if ifsArithAssignRE.MatchString(wordSource(m)) {
+				found = true
+			}
+		default:
+		}
+		return !found
+	})
+	return found
+}
+
+// shopt denies shell option changes (-s, -u) and dynamic arguments (E1).
+// Read-only queries (shopt, shopt -q, shopt -p) stay allowed.
+func (c *checker) shopt(args []field) {
+	for _, a := range args {
+		if a.dyn {
+			c.deny("E1", "a shopt argument is not written out, so the guard cannot tell whether it changes shell options", "")
+			return
+		}
+		if a.val == "--" {
+			return
+		}
+		if strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") && strings.ContainsAny(a.val[1:], "su") {
+			c.deny("E1", "shopt -s and shopt -u change shell expansion options such as dotglob and extglob", "")
+			return
+		}
+	}
+}
+
+// setBuiltin denies set -o and set +o option changes (E1). Bare set -o,
+// set -x, set -a and set -- stay allowed.
+func (c *checker) setBuiltin(args []field) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a.dyn {
+			if a.prefix == "" || strings.HasPrefix(a.prefix, "-") || strings.HasPrefix(a.prefix, "+") {
+				c.deny("E1", "a set option is not written out, so the guard cannot tell whether it changes shell options", "")
+				return
+			}
+			return
+		}
+		v := a.val
+		if v == "--" || v == "-" || (!strings.HasPrefix(v, "-") && !strings.HasPrefix(v, "+")) {
+			return
+		}
+		for k := 1; k < len(v); k++ {
+			if v[k] == 'o' {
+				if k+1 < len(v) || i+1 < len(args) {
+					c.deny("E1", "set -o and set +o change shell options that alter how commands expand", "")
+					return
+				}
+			}
+		}
+	}
+}
+
 func mentionsSecret(s string) bool {
 	s = strings.ToLower(s)
 	return strings.Contains(s, ".communitytokens") || strings.Contains(s, "ct_release_ed25519")
@@ -1023,41 +1228,88 @@ func mentionsSecret(s string) bool {
 
 // secretPattern reports whether an absolute path pattern can name the
 // secret directory or anything in it, or the release key; with recursive,
-// a directory above either counts too. Segments compare as bash globs do,
-// case-insensitively, as the file system does.
+// a directory above either counts too. Segments compare case-insensitively,
+// matching leading dots and globstar (**) conservatively.
 func (c *checker) secretPattern(pat string, recursive bool) bool {
 	segs := splitPath(pat)
 	dir := splitPath(escapeGlob(filepath.Join(c.env.home, ".communitytokens")))
 	key := splitPath(escapeGlob(filepath.Join(c.env.home, ".ssh", "ct_release_ed25519")))
-	prefix := func(target []string, n int) bool {
-		for i := 0; i < n; i++ {
-			if !segMatch(segs[i], unescape(target[i], false)) {
-				return false
-			}
-		}
+	targetDir := unescapeSegs(dir)
+	targetKey := unescapeSegs(key)
+	if matchSegsPrefix(segs, targetDir) {
 		return true
 	}
-	if len(segs) >= len(dir) && prefix(dir, len(dir)) {
+	if matchSegsKey(segs, targetKey) {
 		return true
-	}
-	if len(segs) == len(key) && prefix(key, len(key)-1) {
-		last := segs[len(segs)-1]
-		if globIndex(last) >= 0 {
-			if segMatch(last, "ct_release_ed25519") {
-				return true
-			}
-		} else if l := strings.ToLower(unescape(last, false)); strings.HasPrefix(l, "ct_release_ed25519") && l != "ct_release_ed25519.pub" {
-			return true
-		}
 	}
 	if recursive {
-		for _, target := range [][]string{dir, key} {
-			if len(segs) < len(target) && prefix(target, len(segs)) {
+		for _, target := range [][]string{targetDir, targetKey} {
+			if len(segs) < len(target) && matchSegsExact(segs, target[:len(segs)]) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func unescapeSegs(segs []string) []string {
+	out := make([]string, len(segs))
+	for i, s := range segs {
+		out[i] = unescape(s, false)
+	}
+	return out
+}
+
+// matchSegsPrefix reports whether patSegs can match target or a path under it.
+func matchSegsPrefix(patSegs, target []string) bool {
+	if len(target) == 0 {
+		return true
+	}
+	if len(patSegs) == 0 {
+		return false
+	}
+	if patSegs[0] == "**" {
+		return matchSegsPrefix(patSegs[1:], target) || matchSegsPrefix(patSegs, target[1:])
+	}
+	return segMatch(patSegs[0], target[0]) && matchSegsPrefix(patSegs[1:], target[1:])
+}
+
+// matchSegsExact reports whether patSegs can match target exactly.
+func matchSegsExact(patSegs, target []string) bool {
+	if len(patSegs) == 0 {
+		return len(target) == 0
+	}
+	if patSegs[0] == "**" {
+		if matchSegsExact(patSegs[1:], target) {
+			return true
+		}
+		return len(target) > 0 && matchSegsExact(patSegs, target[1:])
+	}
+	if len(target) == 0 {
+		return false
+	}
+	return segMatch(patSegs[0], target[0]) && matchSegsExact(patSegs[1:], target[1:])
+}
+
+// matchSegsKey matches the release key directory and key filename (excluding .pub).
+func matchSegsKey(patSegs, targetKey []string) bool {
+	if len(patSegs) == 0 || len(targetKey) == 0 {
+		return false
+	}
+	last := patSegs[len(patSegs)-1]
+	dirPat := patSegs[:len(patSegs)-1]
+	keyDir := targetKey[:len(targetKey)-1]
+	if last == "**" {
+		return matchSegsPrefix(patSegs, keyDir)
+	}
+	if !matchSegsExact(dirPat, keyDir) {
+		return false
+	}
+	if globIndex(last) >= 0 {
+		return segMatch(last, "ct_release_ed25519")
+	}
+	l := strings.ToLower(unescape(last, false))
+	return strings.HasPrefix(l, "ct_release_ed25519") && l != "ct_release_ed25519.pub"
 }
 
 func splitPath(p string) []string {
@@ -1070,14 +1322,15 @@ func splitPath(p string) []string {
 	return out
 }
 
-// segMatch matches one path segment pattern against a name as bash does:
-// a leading dot only by a written dot.
+// segMatch matches one path segment pattern against a name conservatively,
+// including leading dots so dotglob, extglob or GLOBIGNORE cannot hide a
+// dot-prefixed name.
 func segMatch(pattern, name string) bool {
+	if pattern == "**" {
+		return true
+	}
 	if globIndex(pattern) < 0 {
 		return strings.EqualFold(unescape(pattern, false), name)
-	}
-	if strings.HasPrefix(name, ".") && !strings.HasPrefix(pattern, ".") {
-		return false
 	}
 	pattern = strings.ReplaceAll(pattern, "[!", "[^") // bash's negated class
 	ok, err := filepath.Match(strings.ToLower(pattern), strings.ToLower(name))

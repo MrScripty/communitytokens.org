@@ -891,6 +891,25 @@ func (c *checker) optionWriter(base string, args []field) {
 	if nonexec[base] || quietBuiltins[base] {
 		return
 	}
+	for i := 0; i < len(args); i++ {
+		if c.err != nil {
+			return
+		}
+		a := args[i]
+		if !a.dyn && (a.val == "-o" || a.val == "-O" || a.val == "--output") && i+1 < len(args) {
+			c.guardWrite(args[i+1], false)
+			c.recordWrite(args[i+1], false)
+			if c.err != nil {
+				return
+			}
+		} else if a.dyn && (strings.HasPrefix(a.prefix, "-o") || strings.HasPrefix(a.prefix, "-O") || strings.HasPrefix(a.prefix, "--output=")) {
+			c.guardWrite(a, false)
+			c.recordWrite(a, false)
+			if c.err != nil {
+				return
+			}
+		}
+	}
 	for _, f := range unknownTargets(args) {
 		if c.err != nil {
 			return
@@ -1008,9 +1027,8 @@ var settingsRE = regexp.MustCompile(`^settings.*\.json$`)
 // moving, changing the mode of or overwriting one denies, since the hook
 // that runs the guard lives there. tree is set for a command that writes
 // everything under the path, which then denies on a directory that holds
-// the repository's or the home directory's .claude. A path that is not
-// written out denies when its static text names .claude, or when the input
-// names .claude anywhere and the path may end in one of guardFileNames.
+// the repository's or the home directory's .claude. A path built from
+// variables denies unless its static last segment rules out guard files.
 func (c *checker) guardWrite(f field, tree bool) {
 	if c.err != nil {
 		return
@@ -1019,22 +1037,34 @@ func (c *checker) guardWrite(f field, tree bool) {
 	switch {
 	case f.dyn:
 		if pat, ok := c.globPattern(f.word); ok {
-			hit = guardPattern(pat)
+			hit = guardPattern(pat) || (globDotDot(pat) && (tree || patMayNameGuard(pat)))
 		} else {
 			hit = strings.Contains(strings.ToLower(f.prefix+" "+f.suffix), ".claude") ||
-				(c.mentionsClaude() && (tree || mayNameFile(f, guardFileNames)))
+				tree || mayNameGuardFile(f)
 		}
 	default:
 		if abs, known := c.resolve(f.val); known {
 			hit = guardFile(abs) || (tree && c.holdsGuardFiles(abs))
 		} else {
+			base := strings.ToLower(baseName(f.val))
 			hit = strings.Contains(strings.ToLower(f.val), ".claude") ||
-				(c.mentionsClaude() && guardFileNames[strings.ToLower(baseName(f.val))])
+				tree || guardFileNames[base] || settingsRE.MatchString(base)
 		}
 	}
 	if hit {
 		c.deny("C9", "the guard's hook files and the Claude Code settings are Sev's to change", "")
 	}
+}
+
+func mayNameGuardFile(f field) bool {
+	if mayNameFile(f, guardFileNames) {
+		return true
+	}
+	i := strings.LastIndex(f.suffix, "/")
+	if i < 0 {
+		return true
+	}
+	return settingsRE.MatchString(strings.ToLower(f.suffix[i+1:]))
 }
 
 func (c *checker) mentionsClaude() bool { return strings.Contains(strings.ToLower(c.raw), ".claude") }
@@ -1054,10 +1084,21 @@ func guardFile(abs string) bool {
 	return false
 }
 
-// guardPattern is guardFile for a glob pattern.
+// guardPattern is guardFile for a glob pattern, including ** (globstar).
 func guardPattern(pat string) bool {
 	segs := splitPath(pat)
 	for i, s := range segs {
+		if s == "**" {
+			if i == len(segs)-1 {
+				return true
+			}
+			for _, rem := range segs[i+1:] {
+				if segMayNameGuard(rem) {
+					return true
+				}
+			}
+			continue
+		}
 		if !segMatch(s, ".claude") {
 			continue
 		}
@@ -1067,6 +1108,23 @@ func guardPattern(pat string) bool {
 		}
 	}
 	return false
+}
+
+func patMayNameGuard(pat string) bool {
+	segs := splitPath(pat)
+	if len(segs) == 0 {
+		return true
+	}
+	return segMayNameGuard(segs[len(segs)-1])
+}
+
+func segMayNameGuard(seg string) bool {
+	for name := range guardFileNames {
+		if segMatch(seg, name) {
+			return true
+		}
+	}
+	return segMatch(seg, "settings.json") || segMatch(seg, "settings.local.json")
 }
 
 // holdsGuardFiles reports a directory that holds the home directory's or
@@ -1173,8 +1231,8 @@ func mayNameFile(f field, names map[string]bool) bool {
 
 // globPattern returns the absolute pattern a word globs, every other part of
 // it written out: quoted text and static expansions with their glob
-// characters escaped, ~ as the home directory. ok is false when the word
-// holds no glob or needs other runtime state.
+// characters escaped, ~ as the home directory, and extglob patterns as *.
+// ok is false when the word holds no glob or needs other runtime state.
 func (c *checker) globPattern(w *syntax.Word) (string, bool) {
 	if w == nil {
 		return "", false
@@ -1201,6 +1259,9 @@ func (c *checker) globPattern(w *syntax.Word) (string, bool) {
 				return "", false
 			}
 			b.WriteString(escapeGlob(p.Value))
+		case *syntax.ExtGlob:
+			glob = true
+			b.WriteByte('*')
 		default:
 			vals, ok := c.staticFields(&syntax.Word{Parts: []syntax.WordPart{p}})
 			if !ok || len(vals) != 1 {
@@ -1220,6 +1281,97 @@ func (c *checker) globPattern(w *syntax.Word) (string, bool) {
 		pat = c.st.dir + "/" + pat
 	}
 	return filepath.Clean(pat), true
+}
+
+// wildcardPattern builds an absolute path pattern from a dynamic word by
+// turning each non-static part into * while preserving written-out text,
+// static expansions ($HOME, $PWD) and leading ~. ok is false when the word
+// starts with a dynamic part or needs an unknown current directory.
+func (c *checker) wildcardPattern(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", false
+	}
+	var b strings.Builder
+	startsDyn := false
+	for i, p := range w.Parts {
+		first := i == 0
+		switch p := p.(type) {
+		case *syntax.Lit:
+			v := p.Value
+			if first && strings.HasPrefix(v, "~") {
+				if c.changed["HOME"] || (v != "~" && !strings.HasPrefix(v, "~/")) {
+					return "", false
+				}
+				b.WriteString(escapeGlob(c.env.home))
+				v = v[1:]
+			}
+			b.WriteString(v)
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				if first {
+					startsDyn = true
+				}
+				b.WriteByte('*')
+				continue
+			}
+			b.WriteString(escapeGlob(p.Value))
+		case *syntax.DblQuoted:
+			for j, dp := range p.Parts {
+				subFirst := first && j == 0
+				if lit, ok := dp.(*syntax.Lit); ok {
+					b.WriteString(escapeGlob(lit.Value))
+					continue
+				}
+				vals, ok := c.staticFields(&syntax.Word{Parts: []syntax.WordPart{dp}})
+				if ok && len(vals) == 1 {
+					b.WriteString(escapeGlob(vals[0]))
+					continue
+				}
+				if subFirst {
+					startsDyn = true
+				}
+				b.WriteByte('*')
+			}
+		case *syntax.ExtGlob:
+			if first {
+				startsDyn = true
+			}
+			b.WriteByte('*')
+		default:
+			vals, ok := c.staticFields(&syntax.Word{Parts: []syntax.WordPart{p}})
+			if ok && len(vals) == 1 {
+				b.WriteString(escapeGlob(vals[0]))
+				continue
+			}
+			if first {
+				startsDyn = true
+			}
+			b.WriteByte('*')
+		}
+	}
+	pat := b.String()
+	if startsDyn {
+		return "", false
+	}
+	if !strings.HasPrefix(pat, "/") {
+		if !c.st.dirOK {
+			return "", false
+		}
+		pat = c.st.dir + "/" + pat
+	}
+	return filepath.Clean(pat), true
+}
+
+// wildcardCanReachSecret reports whether a dynamic file operand may reach
+// ~/.communitytokens or ~/.ssh/ct_release_ed25519: true when its static
+// prefix cannot be resolved outside them (including any word that starts
+// with a variable, or a word that holds a variable in a relative path).
+func (c *checker) wildcardCanReachSecret(w *syntax.Word, recursive bool) bool {
+	pat, ok := c.wildcardPattern(w)
+	if !ok {
+		return true
+	}
+	return c.secretPattern(pat, recursive)
 }
 
 func escapeGlob(s string) string {

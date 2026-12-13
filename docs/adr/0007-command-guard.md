@@ -46,9 +46,11 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   expansions count as splitting even inside double quotes. The guard answers
   IFS, HOME and PWD itself, so `$IFS` is dynamic everywhere, and an input
   that assigns IFS, HOME or PWD anywhere (an assignment, a declaration, a for
-  loop, `read`, `printf -v`, `${NAME:=...}` or arithmetic) is read with that
-  variable unknown from its start: after an IFS assignment every unquoted
-  expansion is dynamic, since bash splits it on the new value.
+  loop, `read`, `printf -v`, `${NAME:=...}`, arithmetic, `let`, an arithmetic
+  `[[` test or `declare -i`) is read with that variable unknown from its
+  start: after an IFS assignment every unquoted expansion is dynamic, since
+  bash splits it on the new value. Direct arithmetic or `-i` assignments to
+  `IFS` deny under E1.
 - Commands (C1 to C9). Names compare by basename, case-insensitively. Nine
   prefixes peel by exact grammars; bash, sh, zsh, dash and ksh are parsed
   through `-c`, scripts and quoted here-documents; other shells, `eval`,
@@ -61,8 +63,10 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   values are checked as commands. `--demo-day-override` and
   `sign-release.sh` deny, and so does any word naming `~/.communitytokens`
   or anything in it, or the release key under any name it starts (the
-  `.pub` key aside): written out, as a glob that can match them, as a path
-  not written out that holds their names, or as an assignment's value. A
+  `.pub` key aside): written out, as a glob (including `extglob`, `globstar`
+  and leading-dot matches), as a path built from variables that can match
+  them, as a dynamic file operand to a file reader or input redirect, or as
+  an assignment's value. A
   command that reads whole directories (`grep -r`, `rg`, `tar`, `cp -r`,
   `find -exec` and the like) also denies on a directory above them, the
   current one included. `.claude/settings.json` denies the Read tool both
@@ -72,16 +76,21 @@ transcribed from git 2.41.0 and gh 2.105.0 (`tools/cmd/guard/testdata/tables.txt
   target, a redirect, `git rm`, `mv`, `checkout` and `restore` with such a
   path, a `find` writer that can reach them, and a recursive writer (`rm
   -r`, `chmod -R`, a recursive copy) on a directory that holds them. A path
-  that is not written out denies when it holds `.claude`, or when the input
-  names `.claude` and the path may end in one of those names. Writes by
+  built from variables denies in a write position unless its static last
+  segment rules out guard files. Writes by
   option count too: `sort -o`, `base64 -o`, `gofmt`, `goimports` and
   `shfmt -w`, `yq -i`, the output operand of `uniq` and `xxd`, sed's `w`
-  command, and any written-out argument of a command the guard does not
-  know (`curl -o`, `go build -o`, an editor) that names those files.
-- Variables (E1, E2). `GIT_*` and `GH_*` names follow an allowlist in every
+  command, output options (`-o`, `-O`, `--output`) on commands the guard
+  does not know, and any written-out argument of an unknown command (`curl
+  -o`, `go build -o`, an editor) that names those files.
+- Variables and shell options (E1, E2). `GIT_*` and `GH_*` names follow an
+  allowlist in every
   assignment and declaration, including `export` and `declare` reached
   through `builtin`, `command` or quoting, and a bare `export NAME`, whose
   value the guard has not seen; `BASH_ENV` and `ENV` take the script rule;
+  `GLOBIGNORE`, `shopt -s` and `shopt -u` (or dynamic `shopt` arguments),
+  and `set -o` and `set +o` option changes deny under E1, while read-only
+  `shopt` queries and bare `set -o` stay open;
   editor and pager variables, `MANPAGER`, `BROWSER`, `LESSOPEN` and
   `LESSCLOSE` are checked as commands. `PS0`, `PS1`, `PS2` and `PS4`, which
   bash expands when it prints them (`PS4` under `set -x`), are checked as
@@ -161,6 +170,14 @@ such as `sudo "$(command -v make)" install` or `docker build -t "$tag" .`
 commit or push after a file command or redirect whose path is not written
 out, such as `printf x > "$tmp" && git commit -F "$tmp"` (write the path
 out, or run them in separate calls).
+Issue #32 adopts the static-resolution rule for the four re-review bypass
+classes: `shopt -s`/`-u` and `set -o`/`+o` changes, `GLOBIGNORE`,
+arithmetic and `-i` assignments to `IFS`, globs matching dot-prefixed C9
+paths (including `extglob` and `globstar`), and variable file names in C9
+read or write positions (such as `find . -name x | xargs rm -f "$TMP"` or
+`du -sh ~/*`, moving the existing corpus false-denial count from 4 to 6).
+Writes to paths whose static last segment rules out guard files, such as
+`rm -f "$TMPDIR/x.log"`, stay open.
 
 ### Parked classes
 
