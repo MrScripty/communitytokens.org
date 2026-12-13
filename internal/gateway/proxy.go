@@ -678,10 +678,11 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 			kind, unit, qty = store.MediaKindImage, store.MediaUnitImage, &q
 		}
 	case pathAudioSpeech:
+		// Speech is credited only on an audio answer: a parsed WAV header, or an audio/* type.
 		if sec, ok := wavDurationSeconds(m.head, m.respBytes); ok {
 			q := max(store.RoundTenth(sec), 0.1)
 			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitSecond, &q
-		} else if m.req.runes > 0 {
+		} else if strings.HasPrefix(m.respType, "audio/") && m.req.runes > 0 {
 			q := float64(m.req.runes)
 			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitCharacter, &q
 		}

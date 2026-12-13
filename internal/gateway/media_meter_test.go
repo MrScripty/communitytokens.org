@@ -185,6 +185,39 @@ func TestMeterImageCount(t *testing.T) {
 	}
 }
 
+// TestMeterSpeechUnits: speech is credited only on an audio answer: seconds from a WAV header the
+// gateway parsed, or the request's characters on another audio/* answer. A JSON or text answer
+// with status 200, such as a chat-only box's error, records no speech.
+func TestMeterSpeechUnits(t *testing.T) {
+	wav := makeTestWAV(24000, 1, 16, 2000)
+	mp3 := []byte("ID3\x04\x00fake-mp3-audio")
+	for _, tc := range []struct {
+		name, mt string
+		body     []byte
+		unit     string
+		want     float64 // 0: no speech
+	}{
+		{"WAV", "audio/wav", wav, store.MediaUnitSecond, 2},
+		{"WAV as octet-stream", "application/octet-stream", wav, store.MediaUnitSecond, 2},
+		{"MP3", "audio/mpeg", mp3, store.MediaUnitCharacter, 16},
+		{"Opus", "audio/ogg", []byte("OggS\x00fake-opus"), store.MediaUnitCharacter, 16},
+		{"JSON error", "application/json", []byte(`{"error":{"message":"this box serves chat only"}}`), "", 0},
+		{"JSON chat answer", "application/json", []byte(`{"choices":[{"message":{"content":"hi"}}]}`), "", 0},
+		{"octet-stream that is not WAV", "application/octet-stream", mp3, "", 0},
+	} {
+		m := meterFor(tc.mt, extractRequestMedia(pathAudioSpeech, "", []byte(`{"model":"kokoro-82m","input":"Hello Vancouver!"}`)))
+		feedIn(m, tc.body, 5)
+		kind, unit, qty, eq := m.media(200, false)
+		got := 0.0
+		if qty != nil {
+			got = *qty
+		}
+		if got != tc.want || unit != tc.unit || (tc.want != 0) != (kind == store.MediaKindSpeech) || (tc.want == 0) != (eq == nil) {
+			t.Errorf("%s: %q %q %v, want %q %v", tc.name, kind, unit, got, tc.unit, tc.want)
+		}
+	}
+}
+
 // TestMeterTranscriptionSeconds: a transcription records the seconds the gateway measured in the
 // upload when it can parse it, whatever the engine reports; the engine's duration counts only for
 // an upload the gateway cannot measure.
