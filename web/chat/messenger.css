@@ -710,6 +710,26 @@ label,
   margin: -0.35rem 0 0.7rem;
 }
 
+.progress-wrap {
+  margin: -0.25rem 0 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.progress-wrap .meta {
+  margin: 0;
+}
+
+.media-progress {
+  width: min(100%, 22rem);
+  height: 0.9rem;
+  accent-color: var(--navy);
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+  background: var(--paper);
+}
+
 .media-gallery {
   display: flex;
   flex-wrap: wrap;

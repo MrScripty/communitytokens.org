@@ -23,7 +23,7 @@ Three constraints shaped the design:
 - Keep chat-only shaping (`max_tokens`, `stream_options`, `think_off`) scoped exclusively to `POST /v1/chat/completions`.
 - Enforce a per-endpoint allowlist of non-executable response media types in `Proxy.relay`, falling back to `application/json` for any other type (including `text/html` and `image/svg+xml`):
   - `/v1/chat/completions`: `application/json`, `text/event-stream`
-  - `/v1/images/generations`: `application/json`, `image/png`, `image/jpeg`, `image/webp`
+  - `/v1/images/generations`: `application/json`, `text/event-stream`, `image/png`, `image/jpeg`, `image/webp`
   - `/v1/audio/speech`: `application/json`, `application/octet-stream`, `audio/mpeg`, `audio/wav`, `audio/x-wav`, `audio/ogg`, `audio/opus`, `audio/flac`, `audio/aac`, `audio/mp4`, `audio/webm`, `audio/pcm`
   - `/v1/audio/transcriptions`: `application/json`, `text/plain`, `text/vtt`, `application/x-subrip`, `text/srt`
 - Raise the agent WebSocket `readLimit` from 4 MiB to 16 MiB so a 10 MiB multipart audio upload fits in a base64-encoded `req` frame. Responses already stream in 32 KiB `body` frames.

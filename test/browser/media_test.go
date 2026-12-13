@@ -57,8 +57,27 @@ func TestChatMedia(t *testing.T) {
 		_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3}}\n\n")
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	})
+	sseStep := make(chan struct{})
 	mux.HandleFunc("POST /v1/images/generations", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if strings.Contains(string(b), "sse-progress") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			f, _ := w.(http.Flusher)
+			send := func(line string) {
+				_, _ = io.WriteString(w, "data: "+line+"\n\n")
+				if f != nil {
+					f.Flush()
+				}
+			}
+			send(`{"type":"image_generation.progress","step":1,"total_steps":3}`)
+			send(`{"type":"image_generation.progress","step":2,"total_steps":3}`)
+			<-sseStep
+			send(`{"type":"image_generation.progress","step":3,"total_steps":3,"stage":"decoding"}`)
+			send(fmt.Sprintf(`{"type":"image_generation.completed","b64_json":%q}`, base64.StdEncoding.EncodeToString(tinyPNG)))
+			send(`[DONE]`)
+			return
+		}
 		if strings.Contains(string(b), "raw-png") {
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(tinyPNG)
@@ -133,6 +152,20 @@ func TestChatMedia(t *testing.T) {
 		const imgs = document.querySelectorAll(".convo:not([hidden]) .media-img");
 		const img = imgs[1];
 		return imgs.length === 2 && !!img && img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1;
+	})()`, 10*time.Second)
+
+	// 1b. SSE streaming image progress updates <progress> across steps then displays final PNG.
+	p.send("/image sse-progress Vancouver", true)
+	p.wait("SSE progress step 2 of 3", `(() => {
+		const bar = document.querySelector(".convo:not([hidden]) progress.media-progress");
+		const label = document.querySelector(".convo:not([hidden]) .progress-wrap .meta");
+		return !!bar && bar.max === 3 && bar.value === 2 && !!label && label.textContent.includes("step 2 of 3");
+	})()`, 10*time.Second)
+	close(sseStep)
+	p.wait("SSE completed image loaded", `(() => {
+		const imgs = document.querySelectorAll(".convo:not([hidden]) .media-img");
+		const img = imgs[2];
+		return imgs.length === 3 && !!img && img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1;
 	})()`, 10*time.Second)
 
 	// 2. Chat answer gets a Speak button; clicking it mounts a blob: <audio> control.
