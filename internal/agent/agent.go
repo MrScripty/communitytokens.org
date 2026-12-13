@@ -755,10 +755,28 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		}
 	}
 
-	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), env.AllowEndpoints)
-	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: env.AllowTools, VouchedOnly: env.VouchedOnly}
+	// A re-enrollment keeps each producer control saved in config.json unless this command passed
+	// its flag, as configure and run do, so enrolling again without --vouched-only leaves a
+	// vouched-only box vouched-only. A computer with no configuration takes the flags as given.
+	allowTools, allowEndpoints, vouchedOnly := env.AllowTools, proto.NormalizeCapabilities(env.AllowEndpoints), env.VouchedOnly
+	old, oldErr := LoadConfig(env.ConfigPath)
+	if oldErr == nil {
+		allowTools = old.AllowTools || env.AllowTools
+		if env.AllowToolsSet {
+			allowTools = env.AllowTools
+		}
+		if !env.AllowEndpointsSet {
+			allowEndpoints = proto.NormalizeCapabilities(old.AllowEndpoints)
+		}
+		vouchedOnly = old.VouchedOnly || env.VouchedOnly
+		if env.VouchedOnlySet {
+			vouchedOnly = env.VouchedOnly
+		}
+	}
+	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
-	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
+	if oldErr == nil && old.Server == server && old.Token != "" {
 		body["box_token"] = old.Token
 	}
 	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
@@ -784,7 +802,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
-		AllowTools: env.AllowTools, AllowEndpoints: proto.NormalizeCapabilities(env.AllowEndpoints), VouchedOnly: env.VouchedOnly}
+		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
