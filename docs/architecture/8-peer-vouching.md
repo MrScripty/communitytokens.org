@@ -53,7 +53,7 @@ Each vouch row in SQLite (`internal/store/store.go`, `internal/store/vouches.go`
 | `vouched_at` | Unix timestamp | When the latest vouch was given |
 | `revoked_at` | Unix timestamp or `NULL` | When the latest vouch was revoked; `NULL` while it stands |
 
-One row holds each subject and voucher pair. A new vouch after a revoke overwrites `vouched_at` and clears `revoked_at`, so the row keeps only the latest vouch and revoke times and holds no history.
+One row holds each subject and voucher pair. A new vouch after a revoke overwrites `vouched_at` and clears `revoked_at`, so the row keeps the latest vouch time, and a revoke time only while that vouch stays revoked. The row holds no history.
 
 A vouch counts while its voucher is `steward`, or a box that exists, is enabled (`boxes.disabled = 0`), and has no owner key or an enabled one (`boxes.owner_key_id` names a key with `keys.disabled = 0`). The three queries that count vouches (`ActiveVouchers`, `CountActiveVouches`, `BoxVouchCountsAll`) share this check. Disabling a compromised box (`ct-gateway admin disable-box`) or its owner key (`ct-gateway admin disable-key`) stops every vouch it gave from counting at the next read. `ct-gateway admin vouch` refuses a BY box whose vouches would not count: a missing or disabled box, or one whose owner key is disabled. The admin has no command to enable a key; a key enabled again in the database gets its box's vouches back.
 

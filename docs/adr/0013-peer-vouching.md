@@ -11,7 +11,7 @@ Issue #90, "trust: design community-level peer KYC (peer vouching without storin
 ## Decision
 
 - **Zero-PII vouches table (`vouches`):**
-  - SQLite stores only `(subject_type, subject_id, voucher, vouched_at, revoked_at)`. `subject_type` is `box` or `key`; `subject_id` is an enrolled box name or an opaque key id (`key_...`); `voucher` is an enrolled box name or `steward`. One row holds each subject and voucher pair, with the times of its latest vouch and latest revoke.
+  - SQLite stores only `(subject_type, subject_id, voucher, vouched_at, revoked_at)`. `subject_type` is `box` or `key`; `subject_id` is an enrolled box name or an opaque key id (`key_...`); `voucher` is an enrolled box name or `steward`. One row holds each subject and voucher pair, with the time of its latest vouch, and a revoke time only while that vouch stays revoked: a new vouch clears the revoke time.
   - Legal names, emails, addresses and identity documents stay out of storage and out of every API response.
 - **Who can vouch:**
   - The holder of an enabled box's owner key, sent as `Authorization: Bearer <owner key>`, may vouch for another enabled box (`POST /api/vouches`) or for a consumer key named by its key id or its unique 6-character ledger label, and may revoke their own vouch (`POST /api/vouches/revoke`). The answer names the subject as the caller sent it: a caller who sent a label gets the label back, and the key id stays with the operator and the key holder.
