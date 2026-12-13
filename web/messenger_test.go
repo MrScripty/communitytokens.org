@@ -345,3 +345,33 @@ func TestChatFont(t *testing.T) {
 		t.Error("the font's type")
 	}
 }
+
+// TestChatMediaSupport verifies the messenger wires up /image, /speak, a Speak button on answers,
+// and microphone/file transcription using blob: object URLs under the strict CSP.
+func TestChatMediaSupport(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="mic"`, `id="audio-pick"`, `id="audio-file"`, `type="file"`, `accept="audio/*"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`name: "image"`, `name: "speak"`,
+		`"/images/generations"`, `"/audio/speech"`, `"/audio/transcriptions"`,
+		`URL.createObjectURL(`, `URL.revokeObjectURL(`,
+		`answer-actions`, `"Speak"`, `MediaRecorder`, `new FormData()`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.media-gallery`, `.media-img`, `.media-audio`, `.answer-actions`, `#mic[aria-pressed="true"]`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

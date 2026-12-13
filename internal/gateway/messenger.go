@@ -17,11 +17,12 @@ import (
 // the same page at /messenger and its files under /_/. Only GET and HEAD reach it: every other
 // method and path on a box host keeps the Proxy's answer, /v1/* included.
 
-// boxPageCSP is the policy on a box host's messenger: everything from the box host itself. The
-// page calls only its own host (/v1/* with the consumer's key, /_/status and /_/site), and it
-// submits no form, so a page whose script failed cannot send a typed key or message anywhere.
-const boxPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; " +
-	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+// boxPageCSP is the policy on a box host's messenger: everything from the box host itself, plus
+// same-origin blob: URLs created by messenger.js for generated images and speech audio. The page
+// calls only its own host (/v1/* with the consumer's key, /_/status and /_/site), and it submits
+// no form, so a page whose script failed cannot send a typed key or message anywhere.
+const boxPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; " +
+	"media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 // isMessengerPath reports whether a box host's request is the messenger's: GET or HEAD of / or
 // of anything under /_/.

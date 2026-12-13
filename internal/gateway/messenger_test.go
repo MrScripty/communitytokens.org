@@ -16,8 +16,8 @@ import (
 // /_/ from Gateway.Chat, and the box's status at /_/status; the apex serves the same page at
 // /messenger. Every other path on a box host keeps the Proxy's answer.
 
-const wantBoxPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; " +
-	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+const wantBoxPageCSP = "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; " +
+	"media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 // echoChat stands in for web.Chat: it names the path it was asked for.
 var echoChat = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

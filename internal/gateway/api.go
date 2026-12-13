@@ -233,8 +233,8 @@ func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.p
 // csp is the site's Content-Security-Policy: every resource from the site itself, and calls to
 // the boxes, which the page's Try it makes from the browser.
 func (g *Gateway) csp() string {
-	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; " +
-		"connect-src 'self' " + g.hostURL("*."+g.proxy.Domain) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
+		"media-src 'self' blob:; connect-src 'self' " + g.hostURL("*."+g.proxy.Domain) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
 // tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www and every

@@ -93,6 +93,11 @@
             <label for="message" class="visually-hidden">Message</label>
             <div id="cmd-list" class="cmd-list" role="listbox" aria-label="Commands" hidden></div>
             <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Type a message or /help. Enter sends it; Shift and Enter starts a new line."></textarea>
+            <div class="compose-media">
+              <button id="mic" class="btn btn-sm" type="button" aria-pressed="false">Record</button>
+              <button id="audio-pick" class="btn btn-sm" type="button">Audio file</button>
+              <input id="audio-file" type="file" accept="audio/*" aria-label="Choose an audio file to transcribe" hidden>
+            </div>
             <p id="cmd-announce" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
           </div>
           <div class="compose-buttons">
