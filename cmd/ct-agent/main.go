@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -81,13 +82,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stdout)
 	}
 	configPath := fs.String("config", "", "configuration `file` (default ~/.communitytokens/config.json)")
-	server, engineURL, model := new(string), new(string), new(string)
+	server, engineURL := new(string), new(string)
+	var models []string
 	if cmd == "enroll" {
 		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
 	}
 	if cmd == "enroll" || cmd == "configure" {
 		fs.StringVar(engineURL, "engine", "", "local loopback `port or URL` on 127.0.0.1 or ::1 (for example 8080 or http://127.0.0.1:8080)")
-		fs.StringVar(model, "model", "", "the `model` to share; without it ct-agent lists the engine's models and asks")
+		fs.Func("model", "the `model` (or comma-separated models, or all) to share; may be repeated; without it ct-agent lists the engine's models and asks", func(v string) error {
+			models = append(models, v)
+			return nil
+		})
 	}
 	keepAlive := new(time.Duration)
 	if cmd == "run" {
@@ -118,17 +123,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	modelArg := strings.Join(models, ",")
 	env := agent.Env{ConfigPath: *configPath, Out: stdout, EngineURL: *engineURL, KeepAlive: *keepAlive}
 	switch cmd {
 	case "enroll":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
 		env.In = in
-		err = agent.Enroll(ctx, env, pos[0], *server, *model)
+		err = agent.Enroll(ctx, env, pos[0], *server, modelArg)
 		done()
 	case "configure":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
 		env.In = in
-		err = agent.Configure(ctx, env, *model)
+		err = agent.Configure(ctx, env, modelArg)
 		done()
 	case "run":
 		err = runAgent(ctx, env)

@@ -268,6 +268,8 @@ func TestMediaRelayAndContentTypes(t *testing.T) {
 		{"application/json", "application/json", []byte(`{"text":"welcome to vancouver"}`)},
 		{"text/plain; charset=utf-8", "text/plain; charset=utf-8", []byte("welcome to vancouver\n")},
 		{"text/vtt; charset=utf-8", "text/vtt; charset=utf-8", []byte("WEBVTT\n\n00:00.000 --> 00:02.000\nwelcome\n")},
+		{"application/x-subrip; charset=utf-8", "application/x-subrip; charset=utf-8", []byte("1\n00:00:00,000 --> 00:00:02,000\nwelcome\n")},
+		{"text/srt", "text/srt", []byte("1\n00:00:00,000 --> 00:00:02,000\nwelcome\n")},
 		{"text/html", "application/json", []byte("<html>nope</html>")},
 	} {
 		f, out := doCall("/v1/audio/transcriptions", formCT, formBody, tc.sent, tc.body)
@@ -289,7 +291,7 @@ func TestMediaRelayAndContentTypes(t *testing.T) {
 	}
 
 	// 4. Ledger recorded every media call with its model and NULL tokens.
-	const wantRows = 6 + 7 + 4
+	const wantRows = 6 + 7 + 6
 	var rows []store.Usage
 	waitFor(t, "media ledger rows", func() bool {
 		rows, _ = e.st.ListUsage(t.Context(), box)
@@ -305,7 +307,7 @@ func TestMediaRelayAndContentTypes(t *testing.T) {
 			t.Errorf("row %+v: want nil token counts when engine sent no usage", row)
 		}
 	}
-	if seenModels["z-image-turbo"] != 6 || seenModels["kokoro-82m"] != 7 || seenModels["whisper-large-v3"] != 4 {
+	if seenModels["z-image-turbo"] != 6 || seenModels["kokoro-82m"] != 7 || seenModels["whisper-large-v3"] != 6 {
 		t.Fatalf("ledger model counts %v", seenModels)
 	}
 

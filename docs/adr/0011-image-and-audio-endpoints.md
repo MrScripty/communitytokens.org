@@ -25,7 +25,7 @@ Three constraints shaped the design:
   - `/v1/chat/completions`: `application/json`, `text/event-stream`
   - `/v1/images/generations`: `application/json`, `image/png`, `image/jpeg`, `image/webp`
   - `/v1/audio/speech`: `application/json`, `application/octet-stream`, `audio/mpeg`, `audio/wav`, `audio/x-wav`, `audio/ogg`, `audio/opus`, `audio/flac`, `audio/aac`, `audio/mp4`, `audio/webm`, `audio/pcm`
-  - `/v1/audio/transcriptions`: `application/json`, `text/plain`, `text/vtt`
+  - `/v1/audio/transcriptions`: `application/json`, `text/plain`, `text/vtt`, `application/x-subrip`, `text/srt`
 - Raise the agent WebSocket `readLimit` from 4 MiB to 16 MiB so a 10 MiB multipart audio upload fits in a base64-encoded `req` frame. Responses already stream in 32 KiB `body` frames.
 - Run the token meter only on `application/json` and `text/event-stream` responses so binary image and audio payloads bypass in-memory JSON buffering. Every relayed media call still counts toward rate limits, box slots and the public usage ledger (with `NULL` token counts when the engine sends none).
 - Bump `agent.Version` to `0.1.4`.

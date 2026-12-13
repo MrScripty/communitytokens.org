@@ -497,7 +497,7 @@ func allowedResponseType(path, mt string) bool {
 		}
 	case pathAudioTranscriptions:
 		switch mt {
-		case "application/json", "text/plain", "text/vtt":
+		case "application/json", "text/plain", "text/vtt", "application/x-subrip", "text/srt":
 			return true
 		}
 	}

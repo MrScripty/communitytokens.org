@@ -40,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.4"
+	Version  = "0.1.5"
 	Revision = "dev"
 )
 
@@ -483,9 +483,9 @@ func chooseEngine(env Env, found []engine.Detected, wantModel string) (engine.De
 	if len(found) == 1 {
 		return found[0], nil
 	}
-	if wantModel != "" {
+	if wantModel != "" && !strings.EqualFold(strings.TrimSpace(wantModel), "all") {
 		for _, d := range found {
-			if matchModelIndex(d.Models, wantModel) >= 0 {
+			if _, err := resolveModelList(d.Info, d.Models, wantModel, false); err == nil {
 				return d, nil
 			}
 		}
@@ -585,18 +585,57 @@ func detectEngine(ctx context.Context, env Env, wantModel string) (proto.EngineI
 	return picked.Info, picked.Models, nil
 }
 
-// chooseModel returns the index of the model to share: want when it is given, otherwise the
-// producer's answer to "Share which model? [1]" (Enter takes 1).
-func chooseModel(env Env, info proto.EngineInfo, models []proto.Model, want string) (int, error) {
-	if want != "" {
-		if i := matchModelIndex(models, want); i >= 0 {
-			return i, nil
+// resolveModelList resolves a model specification ("name", "a,b", "all", or when allowNumbers is
+// set, 1-based indices such as "1" or "1,2") against models, deduplicating in selection order.
+func resolveModelList(info proto.EngineInfo, models []proto.Model, raw string, allowNumbers bool) ([]proto.Model, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("no model chosen")
+	}
+	if i := matchModelIndex(models, trimmed); i >= 0 {
+		return []proto.Model{models[i]}, nil
+	}
+	if strings.EqualFold(trimmed, "all") {
+		return slices.Clone(models), nil
+	}
+	parts := strings.Split(trimmed, ",")
+	seen := map[int]bool{}
+	var picked []proto.Model
+	for _, p := range parts {
+		tok := strings.TrimSpace(p)
+		if tok == "" {
+			return nil, fmt.Errorf("empty model name in %q", raw)
 		}
-		return 0, fmt.Errorf("model %s is not in %s, which has: %s", want, info.Name, strings.Join(modelNames(models), ", "))
+		idx := -1
+		if allowNumbers {
+			if n, err := strconv.Atoi(tok); err == nil && n >= 1 && n <= len(models) {
+				idx = n - 1
+			}
+		}
+		if idx < 0 {
+			idx = matchModelIndex(models, tok)
+		}
+		if idx < 0 {
+			return nil, fmt.Errorf("model %s is not in %s, which has: %s", tok, info.Name, strings.Join(modelNames(models), ", "))
+		}
+		if !seen[idx] {
+			seen[idx] = true
+			picked = append(picked, models[idx])
+		}
+	}
+	return picked, nil
+}
+
+// chooseModels returns the models to share: want when it is given (a single name, comma-separated
+// names, or "all"), otherwise the producer's answer to "Share which model? [1]" (Enter takes 1;
+// comma-separated numbers like "1,2" or "all" share multiple models).
+func chooseModels(env Env, info proto.EngineInfo, models []proto.Model, want string) ([]proto.Model, error) {
+	if want != "" {
+		return resolveModelList(info, models, want, false)
 	}
 	if env.In == nil {
 		env.printf("Share which model? [1] 1 (no terminal to ask)\n")
-		return 0, nil
+		return []proto.Model{models[0]}, nil
 	}
 	r := bufio.NewReader(env.In)
 	for {
@@ -604,20 +643,17 @@ func chooseModel(env Env, info proto.EngineInfo, models []proto.Model, want stri
 		line, err := r.ReadString('\n')
 		ans := strings.TrimSpace(line)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return 0, err
+			return nil, err
 		}
 		if ans == "" {
-			return 0, nil
+			return []proto.Model{models[0]}, nil
 		}
-		if n, e := strconv.Atoi(ans); e == nil && n >= 1 && n <= len(models) {
-			return n - 1, nil
-		}
-		if i := matchModelIndex(models, ans); i >= 0 {
-			return i, nil
+		if picked, rerr := resolveModelList(info, models, ans, true); rerr == nil {
+			return picked, nil
 		}
 		env.printf("Type a number from 1 to %d, or press Enter for 1.\n", len(models))
 		if err != nil {
-			return 0, errors.New("no model chosen")
+			return nil, errors.New("no model chosen")
 		}
 	}
 }
@@ -672,26 +708,27 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	for i, m := range models {
 		env.printf("  %d. %s\n", i+1, modelLine(m))
 	}
-	i, err := chooseModel(env, info, models, model)
+	chosen, err := chooseModels(env, info, models, model)
 	if err != nil {
 		return err
 	}
-	shared := models[i]
 	client := engineClient()
-	var read bool
-	if shared.ThinkOff, _, read = thinkOff(ctx, client, info, shared.Name, env.ShowWait); !read {
-		env.printf("Could not read %s's details; thinking stays on.\n", shared.Name)
-	}
-	// The card keeps the context detection read, as run's first hello does: what the engine serves
-	// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
-	// chat asks for no other context, so the two agree whenever the model's load state is the same.
-	if c := contextText(shared); c != "" {
-		env.printf("Sharing %s: %s.\n", shared.Name, c)
-	} else {
-		env.printf("Sharing %s.\n", shared.Name)
+	for i := range chosen {
+		var read bool
+		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
+			env.printf("Could not read %s's details; thinking stays on.\n", chosen[i].Name)
+		}
+		// The card keeps the context detection read, as run's first hello does: what the engine serves
+		// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
+		// chat asks for no other context, so the two agree whenever the model's load state is the same.
+		if c := contextText(chosen[i]); c != "" {
+			env.printf("Sharing %s: %s.\n", chosen[i].Name, c)
+		} else {
+			env.printf("Sharing %s.\n", chosen[i].Name)
+		}
 	}
 
-	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: []proto.Model{shared}, AgentVersion: Version}
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version}
 	body := map[string]any{"code": code, "card": card}
 	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
 		body["box_token"] = old.Token
@@ -718,7 +755,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
-	cfg := Config{Server: server, Box: box, Token: token, Models: []string{shared.Name}, EngineBaseURL: info.BaseURL}
+	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
@@ -772,19 +809,20 @@ func Configure(ctx context.Context, env Env, model string) error {
 	for i, m := range models {
 		env.printf("  %d. %s\n", i+1, modelLine(m))
 	}
-	i, err := chooseModel(env, info, models, model)
+	chosen, err := chooseModels(env, info, models, model)
 	if err != nil {
 		return err
 	}
-	shared := models[i]
-	if c := contextText(shared); c != "" {
-		env.printf("Sharing %s: %s.\n", shared.Name, c)
-	} else {
-		env.printf("Sharing %s.\n", shared.Name)
+	for _, shared := range chosen {
+		if c := contextText(shared); c != "" {
+			env.printf("Sharing %s: %s.\n", shared.Name, c)
+		} else {
+			env.printf("Sharing %s.\n", shared.Name)
+		}
 	}
 
 	cfg.EngineBaseURL = info.BaseURL
-	cfg.Models = []string{shared.Name}
+	cfg.Models = modelNames(chosen)
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
