@@ -1,10 +1,13 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,20 +18,29 @@ import (
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
-// TestLongCallsKeepTheConnection runs what kk-macbook ran on 13 December 2026, with the heartbeat
-// figures divided by 75 and the agent's 10 s send timeout as it ships: a 2-slot box with two batch
-// calls in flight, an engine that sends nothing, headers included, until each answer is done, the
-// gateway pinging every 200 ms and giving up after 600 ms of silence, the agent the same. Each
-// answer takes 2.5 s, over four silence windows, and a streamed call passes the first-byte limit
-// and is cancelled. The box keeps its one connection throughout: the relay closes nothing while
-// calls wait on the engine, while an answer goes out, or when the gateway cancels a call. An
-// agent whose read loop waited on the engine fails it with 503.
+// TestLongCallsKeepTheConnection runs the completion path kk-macbook's closes lined up with on 13
+// December 2026, through the agent and gateway as they ship, at the production figures, on one
+// fake clock that both sides' heartbeats and the hub's limits run on: a 2-slot box, the gateway
+// and the agent each pinging every 15 s and giving up after 45 s with no frame, the agent's 10 s
+// send timeout as it ships (on the wall clock). Two batch calls wait on an engine that sends nothing, headers
+// included, through two minutes of pings. Then a native answer of 600 KB goes out as one body
+// frame, the shape the agent makes of Ollama's /api/chat answer, with head and end around it; a
+// minute later a /v1 answer of the same size goes out in 32 KiB frames, the shape the passthrough
+// relays. A streamed call then passes the 5-minute first-byte limit and the gateway cancels it.
+// The box keeps its one connection and the gateway logs no close. The test reproduced none of
+// kk-macbook's closes: it guards the completion path and rules it out under these conditions.
 func TestLongCallsKeepTheConnection(t *testing.T) {
-	const box, model = "longcalls", "qwen4:35b-a3b"
-	beat := 200 * time.Millisecond
-	s := startSite(t, time.Now, time.After, func(h *gateway.Hub) {
-		h.PingEvery, h.OfflineAfter, h.FirstByte = beat, 3*beat, 1500*time.Millisecond
-	})
+	const box, model, answer = "longcalls", "qwen4:35b-a3b", 600 << 10
+	logs := &lockedBuffer{} // the hub's lines go to the standard logger
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	clock := newFakeClock()
+	s := startSite(t, clock.Now, clock.After, func(h *gateway.Hub) { h.AfterFunc = clock.AfterFunc })
+	if h := s.hub; h.Slots != 2 || h.PingEvery != 15*time.Second || h.OfflineAfter != 45*time.Second ||
+		h.FirstByte != 5*time.Minute || h.Total != 10*time.Minute || h.SendTimeout != 10*time.Second {
+		t.Fatalf("hub limits are not the production figures: %d slots, ping %v, offline %v, first byte %v, total %v, send %v",
+			h.Slots, h.PingEvery, h.OfflineAfter, h.FirstByte, h.Total, h.SendTimeout)
+	}
 	eng := NewStubEngine(engineFixture(t, "ollama-tags.json"), map[string][]byte{
 		model:          engineFixture(t, "ollama-show-qwen4-35b-a3b.json"),
 		"qwen2.5:0.5b": engineFixture(t, "ollama-show-qwen2.5-0.5b.json"),
@@ -44,60 +56,112 @@ func TestLongCallsKeepTheConnection(t *testing.T) {
 		},
 		Hostname:  func() string { return "kk-macbook" },
 		PollEvery: 100 * time.Millisecond,
-		PingEvery: beat,
-		Silence:   3 * beat,
 	}
 	key := enroll(t, s, s.url, box, model, env, out)
 	eng.mu.Lock()
-	eng.Think = 2500 * time.Millisecond
+	eng.Hold, eng.Pad = make(chan struct{}), answer
 	eng.mu.Unlock()
+	env.Now, env.After = clock.Now, clock.After // PingEvery 15 s and Silence 45 s, as they ship
 	runAgent(t, env)
 	waitFor(t, "the box online", 10*time.Second, func() bool { return s.hub.Online(box) })
 
-	call := func(stream bool) <-chan int {
-		ch := make(chan int, 1)
-		b, _ := json.Marshal(map[string]any{"model": model, "stream": stream,
-			"messages": []map[string]string{{"role": "user", "content": "Write a long story."}}})
+	connected := func(what string) {
+		t.Helper()
+		cs, err := s.st.ListConnections(t.Context(), box)
+		if err != nil || len(cs) != 1 || cs[0].DisconnectedAt != nil || !s.hub.Online(box) {
+			t.Fatalf("%s: connections %+v %v, want the one, still open\nagent:\n%s\ngateway:\n%s", what, cs, err, out, logs)
+		}
+	}
+	// beats moves the clock on 15 s n times, each once both heartbeats wait on it, and waits for the
+	// gateway to hear from the agent at the new time.
+	beats := func(what string, n int) {
+		t.Helper()
+		for range n {
+			waitFor(t, "both heartbeats", 5*time.Second, func() bool { return clock.waiting(15*time.Second) == 2 })
+			clock.advance(15 * time.Second)
+			now := clock.Now()
+			waitFor(t, "a frame from the agent", 5*time.Second, func() bool {
+				c := s.card(t, box)
+				return c.LastSeen != nil && c.LastSeen.Equal(now)
+			})
+		}
+		connected(what)
+	}
+	type reply struct {
+		code int
+		body []byte
+	}
+	call := func(body map[string]any) <-chan reply {
+		ch := make(chan reply, 1)
+		body["model"] = model
+		body["messages"] = []map[string]string{{"role": "user", "content": "Write a long story."}}
+		b, _ := json.Marshal(body)
 		go func() {
 			resp, err := http.DefaultClient.Do(s.boxRequest(context.Background(), box, http.MethodPost, "/v1/chat/completions", key, b))
 			if err != nil {
-				ch <- 0
+				ch <- reply{}
 				return
 			}
-			_, _ = io.Copy(io.Discard, resp.Body)
+			rb, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			ch <- resp.StatusCode
+			ch <- reply{resp.StatusCode, rb}
 		}()
 		return ch
 	}
-	first := call(false)
-	pause(t.Context(), 500*time.Millisecond)
-	second := call(false)
-	for i, ch := range []<-chan int{first, second} {
+	answered := func(what string, ch <-chan reply) {
+		t.Helper()
 		select {
-		case code := <-ch:
-			if code != http.StatusOK {
-				t.Fatalf("batch call %d: %d\n%s", i+1, code, out)
+		case r := <-ch:
+			if r.code != http.StatusOK || len(r.body) < answer || !bytes.Contains(r.body, []byte(" more more")) {
+				t.Fatalf("%s: %d, %d bytes\nagent:\n%s\ngateway:\n%s", what, r.code, len(r.body), out, logs)
 			}
 		case <-time.After(15 * time.Second):
-			t.Fatalf("batch call %d got no answer\n%s", i+1, out)
+			t.Fatalf("%s got no answer\nagent:\n%s\ngateway:\n%s", what, out, logs)
 		}
 	}
+	chats := func(n int) {
+		t.Helper()
+		waitFor(t, "the calls at the engine", 5*time.Second, func() bool { return len(eng.Requests()) == n })
+	}
+
+	native := call(map[string]any{"stream": false})
+	chats(1)
+	passthrough := call(map[string]any{"stream": false, // tools take the /v1 passthrough
+		"tools": []any{map[string]any{"type": "function", "function": map[string]any{"name": "read_file", "parameters": map[string]any{"type": "object"}}}}})
+	chats(2)
+	if r := eng.Requests(); r[0].Path != "/api/chat" || r[1].Path != "/v1/chat/completions" {
+		t.Fatalf("engine paths %s and %s, want /api/chat and /v1/chat/completions", r[0].Path, r[1].Path)
+	}
+	beats("two batch calls waiting on the engine", 8)
+
+	eng.Hold <- struct{}{} // the native answer: head, one 600 KB body frame, end
+	answered("the native batch call", native)
+	beats("one batch call answered, one waiting", 4)
+
+	eng.Hold <- struct{}{} // the /v1 answer: head, 32 KiB body frames, end
+	answered("the passthrough batch call", passthrough)
+	beats("both batch calls answered", 4)
+
+	streamed := call(map[string]any{"stream": true})
+	chats(3)
+	beats("a streamed call waiting for its first byte", 20) // 5 minutes
 	select {
-	case code := <-call(true):
-		if code != http.StatusGatewayTimeout {
-			t.Fatalf("streamed call past the first-byte limit: %d\n%s", code, out)
+	case r := <-streamed:
+		if r.code != http.StatusGatewayTimeout {
+			t.Fatalf("streamed call past the first-byte limit: %d %s", r.code, r.body)
 		}
 	case <-time.After(15 * time.Second):
-		t.Fatalf("streamed call got no answer\n%s", out)
+		t.Fatalf("streamed call got no answer\nagent:\n%s", out)
 	}
-	pause(t.Context(), 4*beat) // a close the cancel caused would land by now
+	waitFor(t, "the agent's cancel", 5*time.Second, func() bool { return strings.Contains(out.String(), "request 3 cancelled") })
+	beats("after the cancel", 4)
 
-	cs, err := s.st.ListConnections(t.Context(), box)
-	if err != nil || len(cs) != 1 || cs[0].DisconnectedAt != nil || !s.hub.Online(box) {
-		t.Fatalf("connections %+v %v, want the one, still open\n%s", cs, err, out)
+	if strings.Contains(logs.String(), "connection closed") {
+		t.Fatalf("the gateway logged a close:\n%s", logs)
 	}
-	if strings.Contains(out.String(), "disconnected") || strings.Contains(out.String(), "no word from the gateway") {
-		t.Fatalf("the agent lost its connection:\n%s", out)
+	for _, s := range []string{"disconnected", "no word from the gateway", "sending a ping failed"} {
+		if strings.Contains(out.String(), s) {
+			t.Fatalf("the agent lost its connection:\n%s", out)
+		}
 	}
 }

@@ -27,10 +27,14 @@ type StubEngine struct {
 	// report. Set it between calls.
 	NoCounts bool
 
-	// Think holds every chat back this long before the engine sends anything, headers included, as
-	// a large model on a laptop takes minutes over a batch answer. A caller that goes away first
-	// gets nothing. Set it between calls.
-	Think time.Duration
+	// Hold, when set, holds every chat back before the engine sends anything, headers included,
+	// until the test sends on it, one send per chat, as a large model on a laptop takes minutes over
+	// a batch answer. A caller that goes away first gets nothing. Set it before the calls.
+	Hold chan struct{}
+
+	// Pad adds this many bytes of text to a batch answer's content, as a long answer has. Set it
+	// before the calls.
+	Pad int
 
 	srv      *httptest.Server
 	tags     []byte
@@ -95,9 +99,9 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning, think := e.Reasoning, e.Think
+	reasoning, hold, pad := e.Reasoning, e.Hold, e.Pad
 	e.mu.Unlock()
-	if !thinkFor(r, think) {
+	if !holdFor(r, hold) {
 		return
 	}
 	var req struct {
@@ -112,7 +116,7 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	usage := map[string]int{"prompt_tokens": StubPromptTokens, "completion_tokens": completion, "total_tokens": StubPromptTokens + completion}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json")
-		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "")}
+		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "") + padding(pad)}
 		if len(reasoning) > 0 {
 			msg["reasoning"] = strings.Join(reasoning, "")
 		}
@@ -180,9 +184,9 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning, noCounts, think := e.Reasoning, e.NoCounts, e.Think
+	reasoning, noCounts, hold, pad := e.Reasoning, e.NoCounts, e.Hold, e.Pad
 	e.mu.Unlock()
-	if !thinkFor(r, think) {
+	if !holdFor(r, hold) {
 		return
 	}
 	req := struct {
@@ -210,7 +214,7 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		delete(final, "eval_count")
 	}
 	if req.Stream != nil && !*req.Stream {
-		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "")}
+		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "") + padding(pad)}
 		if len(reasoning) > 0 {
 			msg["thinking"] = strings.Join(reasoning, "")
 		}
@@ -253,17 +257,24 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(line(final))
 }
 
-// thinkFor waits d before the engine answers r, and reports false when r's caller went away first.
-func thinkFor(r *http.Request, d time.Duration) bool {
-	if d <= 0 {
+// holdFor waits for a send on hold, when set, before the engine answers r, and reports false when
+// r's caller went away first.
+func holdFor(r *http.Request, hold chan struct{}) bool {
+	if hold == nil {
 		return true
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
 	select {
-	case <-t.C:
+	case <-hold:
 		return true
 	case <-r.Context().Done():
 		return false
 	}
+}
+
+// padding is n bytes of words.
+func padding(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return strings.Repeat(" more", n/5+1)[:n]
 }

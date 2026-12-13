@@ -39,7 +39,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.2"
+	Version  = "0.1.3"
 	Revision = "dev"
 )
 
@@ -155,6 +155,7 @@ type Env struct {
 	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
 	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
 	Now        func() time.Time
+	After      func(time.Duration) <-chan time.Time // the heartbeat's waits, on Now's clock; nil is time.After
 	// KeepAlive is how long Ollama keeps a model served through its native chat loaded after each
 	// call. 0 sends none, which leaves Ollama's own setting; ct-agent run passes DefaultKeepAlive
 	// unless --keep-alive says otherwise.
@@ -199,6 +200,9 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.Now == nil {
 		e.Now = time.Now
+	}
+	if e.After == nil {
+		e.After = time.After
 	}
 	return e, nil
 }
@@ -1263,23 +1267,23 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 	)
 	lastSeen.Store(r.env.Now().UnixNano())
 	bg.Add(2)
-	go func() { // heartbeat
+	go func() { // heartbeat; a close it decides on carries its reason, which the gateway's log shows
 		defer bg.Done()
-		t := time.NewTicker(r.env.PingEvery)
-		defer t.Stop()
 		for {
 			select {
 			case <-stop:
 				return
-			case <-t.C:
+			case <-r.env.After(r.env.PingEvery):
 			}
 			if quiet := r.env.Now().Sub(time.Unix(0, lastSeen.Load())); quiet >= r.env.Silence {
-				r.say("no word from the gateway for %s", quiet.Round(time.Second))
-				_ = ws.CloseNow()
+				why := fmt.Sprintf("no word from the gateway for %s", quiet.Round(time.Second))
+				r.say("%s", why)
+				_ = ws.Close(websocket.StatusGoingAway, why)
 				return
 			}
-			if send(proto.Frame{T: "ping"}) != nil {
-				_ = ws.CloseNow()
+			if err := send(proto.Frame{T: "ping"}); err != nil {
+				r.say("sending a ping failed: %v", err)
+				_ = ws.Close(websocket.StatusGoingAway, "sending a ping failed")
 				return
 			}
 		}

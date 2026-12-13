@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,16 +22,20 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// fakeClock drives the hub's queue wait and heartbeat in tests.
+// fakeClock drives the hub's queue wait, heartbeat, first-byte and total limits in tests.
 type fakeClock struct {
 	mu     sync.Mutex
 	t      time.Time
 	timers []fakeTimer
+	nextID int
 }
 
+// fakeTimer sends on ch (After) or calls f (AfterFunc) at at.
 type fakeTimer struct {
 	at time.Time
 	ch chan time.Time
+	f  func()
+	id int
 }
 
 func newFakeClock() *fakeClock { return &fakeClock{t: time.Unix(1_800_000_000, 0).UTC()} }
@@ -49,23 +54,53 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 		ch <- c.t
 		return ch
 	}
-	c.timers = append(c.timers, fakeTimer{c.t.Add(d), ch})
+	c.timers = append(c.timers, fakeTimer{at: c.t.Add(d), ch: ch})
 	return ch
 }
 
-func (c *fakeClock) Advance(d time.Duration) {
+// AfterFunc calls f once the clock has moved d on, unless stop runs first; stop reports whether it
+// stopped the call.
+func (c *fakeClock) AfterFunc(d time.Duration, f func()) (stop func() bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.nextID++
+	id := c.nextID
+	c.timers = append(c.timers, fakeTimer{at: c.t.Add(d), f: f, id: id})
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i, tm := range c.timers {
+			if tm.id == id {
+				c.timers = slices.Delete(c.timers, i, i+1)
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// Advance moves the clock on by d and fires the timers due by then. The AfterFunc calls due have
+// returned when Advance returns.
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
 	c.t = c.t.Add(d)
+	var calls []func()
 	keep := c.timers[:0]
 	for _, tm := range c.timers {
-		if tm.at.After(c.t) {
+		switch {
+		case tm.at.After(c.t):
 			keep = append(keep, tm)
-		} else {
+		case tm.f != nil:
+			calls = append(calls, tm.f)
+		default:
 			tm.ch <- c.t
 		}
 	}
 	c.timers = keep
+	c.mu.Unlock()
+	for _, f := range calls {
+		f()
+	}
 }
 
 func (c *fakeClock) Pending() int {
@@ -84,7 +119,8 @@ type env struct {
 }
 
 // newEnv starts a hub and proxy behind one test server. With fc set, the hub and proxy read time
-// from it and the queue wait and heartbeat run on it. tune changes hub limits before the server starts.
+// from it and the queue wait, heartbeat, first-byte and total limits run on it. tune changes hub
+// limits before the server starts.
 func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
@@ -98,7 +134,7 @@ func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 	}
 	h := NewHub(t.Context(), st, now)
 	if fc != nil {
-		h.After = fc.After
+		h.After, h.AfterFunc = fc.After, fc.AfterFunc
 	}
 	for _, f := range tune {
 		f(h)
@@ -720,33 +756,6 @@ func TestTotalTimeout(t *testing.T) {
 	}
 }
 
-// TestBatchWaitsPastFirstByte: a batch call (no stream) has no first token, so its whole answer
-// may arrive after FirstByte and still succeed; it times out only at Total. A stream keeps the
-// FirstByte limit (TestFirstByteTimeout).
-func TestBatchWaitsPastFirstByte(t *testing.T) {
-	e := newEnv(t, nil, func(h *Hub) { h.FirstByte = 200 * time.Millisecond; h.Total = 1500 * time.Millisecond })
-	const box = "test-batch"
-	e.addBox(box, "tok")
-	e.addKey("k1", "ctk_one", "", false)
-	a := e.connect(box, "tok", true, m1)
-
-	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
-	f := a.nextReq()
-	select { // past FirstByte, inside Total
-	case <-time.After(500 * time.Millisecond):
-	case <-t.Context().Done():
-	}
-	a.answer(f.ID, "ok")
-	if r := recv(t, res); r.status != 200 {
-		t.Fatalf("batch answer after FirstByte: %d %q, want 200", r.status, r.body)
-	}
-
-	res = e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
-	a.nextReq()
-	expectError(t, recv(t, res), 504, "box timed out") // nothing within Total
-	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
-}
-
 func TestFirstByteTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -794,23 +803,53 @@ func TestFirstByteTimeout(t *testing.T) {
 	}
 }
 
+// limitsOnTheClock starts an env whose first-byte and total limits run at their production values
+// on fc, with no heartbeat, since the clock jumps minutes at a time. lines collects the hub's log.
+func limitsOnTheClock(t *testing.T, fc *fakeClock, box string) (*env, *fakeAgent, *logLines) {
+	t.Helper()
+	if h := NewHub(t.Context(), newEnv(t, nil).st, nil); h.FirstByte != 5*time.Minute || h.Total != 10*time.Minute {
+		t.Fatalf("production first byte %v and total %v, want 5m and 10m", h.FirstByte, h.Total)
+	}
+	lines := &logLines{}
+	e := newEnv(t, fc, func(h *Hub) { h.PingEvery, h.logf = 0, lines.logf })
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	return e, e.connect(box, "tok", true, m1), lines
+}
+
+// expectCancel waits for the agent to be told to cancel request id.
+func expectCancel(t *testing.T, a *fakeAgent, id uint64) {
+	t.Helper()
+	select {
+	case got := <-a.cancels:
+		if got != id {
+			t.Fatalf("cancel %d want %d", got, id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("agent saw no cancel")
+	}
+}
+
 // TestFirstByteStreamsOnly: FirstByte bounds the wait for the first body frame of a streamed
 // answer only. A batch answer's first body frame is the whole answer, which a large model can take
 // two minutes or more to write, so a batch call waits up to Total: one answered 121 s after it was
 // relayed, on the hub's clock, gets 200, and its ledger row has a duration and no first-token time.
-// A stream with no first byte in 120 s still gets 504.
+// A stream with no first byte within FirstByte (5 minutes) still gets 504, and not a second sooner.
+// Each limit is a timer on the hub's clock, so the clock's pending timers show which have fired.
 func TestFirstByteStreamsOnly(t *testing.T) {
 	fc := newFakeClock()
-	e := newEnv(t, fc, func(h *Hub) { h.PingEvery, h.FirstByte = 0, 120*time.Second }) // no heartbeat: the clock jumps minutes at a time
 	const box = "test-batch"
-	e.addBox(box, "tok")
-	e.addKey("k1", "ctk_one", "", false)
-	a := e.connect(box, "tok", true, m1)
+	e, a, _ := limitsOnTheClock(t, fc, box)
 
 	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
-	f := a.nextReq()
+	f := a.nextReq() // the limits are set before the request goes out
+	if n := fc.Pending(); n != 2 {
+		t.Fatalf("%d timers for a batch call, want 2: Total, and the line at FirstByte", n)
+	}
 	fc.Advance(121 * time.Second)
-	pause(t.Context(), 50*time.Millisecond) // a timeout due by now has answered already
+	if n := fc.Pending(); n != 2 {
+		t.Fatalf("%d timers 121 s into a batch call, want 2: none has fired", n)
+	}
 	const whole = `{"choices":[{"index":0,"message":{"role":"assistant","content":"Hi"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}`
 	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
 		proto.Frame{T: "body", ID: f.ID, Body: []byte(whole)}, proto.Frame{T: "end", ID: f.ID})
@@ -822,59 +861,68 @@ func TestFirstByteStreamsOnly(t *testing.T) {
 	if u := rows[0]; u.Status != 200 || u.TTFTMS != nil || u.DurationMS != 121_000 || u.CompletionTokens == nil || *u.CompletionTokens != 1 {
 		t.Fatalf("batch ledger row %+v", u)
 	}
+	waitFor(t, "the finished call's timers stopped", func() bool { return fc.Pending() == 0 })
 
 	res = e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
 	g := a.nextReq()
-	fc.Advance(119 * time.Second)
-	pause(t.Context(), 50*time.Millisecond)
+	fc.Advance(5*time.Minute - time.Second)
+	if n := fc.Pending(); n != 2 {
+		t.Fatalf("%d timers a second before FirstByte, want 2: FirstByte and Total", n)
+	}
 	select {
 	case r := <-res:
-		t.Fatalf("stream ended before 120 s: %d %q", r.status, r.body)
+		t.Fatalf("stream ended before FirstByte: %d %q", r.status, r.body)
 	default:
 	}
-	fc.Advance(time.Second)
+	fc.Advance(time.Second) // FirstByte fires within Advance
 	expectError(t, recv(t, res), 504, "box timed out")
-	select {
-	case id := <-a.cancels:
-		if id != g.ID {
-			t.Fatalf("cancel %d want %d", id, g.ID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("agent saw no cancel")
-	}
+	expectCancel(t, a, g.ID)
 	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 2 })
 	for _, u := range rows {
-		if u.Status == 504 && u.DurationMS != 120_000 {
+		if u.Status == 504 && u.DurationMS != 300_000 {
 			t.Fatalf("stream ledger row %+v", u)
 		}
 	}
+	waitFor(t, "the timed-out call's timers stopped", func() bool { return fc.Pending() == 0 })
 }
 
-// TestBatchTotalTimeout: a batch call the agent never answers ends at Total, which bounds every
-// slot, and FirstByte does not end it sooner.
+// TestBatchTotalTimeout: a batch call the agent never answers ends at Total (10 minutes), which
+// bounds every slot, and not a second sooner; FirstByte does not end it. At FirstByte the gateway
+// logs that the call is still waiting, so an operator sees an engine that hangs while it holds a
+// slot.
 func TestBatchTotalTimeout(t *testing.T) {
-	e := newEnv(t, nil, func(h *Hub) { h.FirstByte, h.Total = 100*time.Millisecond, 400*time.Millisecond })
+	fc := newFakeClock()
 	const box = "test-batch-total"
-	e.addBox(box, "tok")
-	e.addKey("k1", "ctk_one", "", false)
-	a := e.connect(box, "tok", true, m1)
+	e, a, lines := limitsOnTheClock(t, fc, box)
 
-	start := time.Now()
 	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
 	f := a.nextReq()
-	expectError(t, recv(t, res), 504, "box timed out")
-	if d := time.Since(start); d < 400*time.Millisecond || d > 3*time.Second {
-		t.Errorf("ended after %v, want about 400ms", d)
+	fc.Advance(5 * time.Minute)
+	want := fmt.Sprintf("box %s: batch call %d has had no answer for 5m0s; the 10m0s limit ends it", box, f.ID)
+	lines.mu.Lock()
+	logged := slices.Contains(lines.lines, want)
+	lines.mu.Unlock()
+	if !logged {
+		t.Fatalf("lines %q, want %q", lines.lines, want)
+	}
+	fc.Advance(5*time.Minute - time.Second)
+	if n := fc.Pending(); n != 1 {
+		t.Fatalf("%d timers a second before Total, want 1: Total", n)
 	}
 	select {
-	case id := <-a.cancels:
-		if id != f.ID {
-			t.Fatalf("cancel %d want %d", id, f.ID)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("agent saw no cancel")
+	case r := <-res:
+		t.Fatalf("batch call ended before Total: %d %q", r.status, r.body)
+	default:
 	}
+	fc.Advance(time.Second) // Total fires within Advance
+	expectError(t, recv(t, res), 504, "box timed out")
+	expectCancel(t, a, f.ID)
 	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+	var rows []store.Usage
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 1 })
+	if u := rows[0]; u.Status != 504 || u.DurationMS != 600_000 || u.TTFTMS != nil {
+		t.Fatalf("ledger row %+v", u)
+	}
 }
 
 func TestHubClose(t *testing.T) {
@@ -1127,6 +1175,33 @@ func TestCloseReasonLogged(t *testing.T) {
 			t.Fatal("connection not closed")
 		}
 	})
+}
+
+// TestSendEncodeErrorKeepsTheConnection: a frame that cannot be encoded never reaches the socket, so
+// send fails it and leaves the connection, and every call in flight on it, alone.
+func TestSendEncodeErrorKeepsTheConnection(t *testing.T) {
+	e := newEnv(t, nil)
+	const box = "test-encode"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+	e.hub.mu.Lock()
+	ac := e.hub.boxes[box].conn
+	e.hub.mu.Unlock()
+	bad := proto.Frame{T: "hello", Card: &proto.Card{Models: []proto.Model{{Name: "m1", ThinkOff: json.RawMessage("{")}}}}
+	if err := e.hub.send(t.Context(), ac, bad); err == nil {
+		t.Fatal("an invalid frame was sent")
+	}
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+	a.answer(a.nextReq().ID, "ok")
+	if r := recv(t, res); r.status != 200 {
+		t.Fatalf("after the encode error: %d %q", r.status, r.body)
+	}
+	select {
+	case <-a.done:
+		t.Fatal("the connection closed")
+	default:
+	}
 }
 
 // TestHelloCardWrites: a hello after the one that opens the connection replaces the box's card

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -469,6 +470,7 @@ type gwConn struct {
 	frames chan proto.Frame // everything after hello except pings
 	pings  atomic.Int32
 	done   chan struct{} // closed when the connection ends
+	ended  error         // what ended the gateway's read; set before done closes
 }
 
 func newFakeGateway(t *testing.T) *fakeGateway {
@@ -532,6 +534,7 @@ func (c *gwConn) read(ctx context.Context, g *fakeGateway) {
 	for {
 		f, err := c.c.Recv(ctx)
 		if err != nil {
+			c.ended = err
 			return
 		}
 		if f.T == "ping" {
@@ -1039,28 +1042,95 @@ func TestSingleRunPerConfig(t *testing.T) {
 }
 
 // TestHeartbeat: the agent pings every PingEvery; a gateway silent for Silence is gone, so the
-// agent closes and reconnects.
+// agent closes and reconnects. Its close frame says why, so the gateway's log shows which side
+// ended the connection. The heartbeat runs on Env.After at the production figures.
 func TestHeartbeat(t *testing.T) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
-	env, _ := newTestEnv(t, "")
-	env.PingEvery, env.Silence = 20*time.Millisecond, 300*time.Millisecond
+	env, out := newTestEnv(t, "")
+	clock := &afterClock{testClock: testClock{t: time.Date(2026, 12, 16, 19, 0, 0, 0, time.UTC)}}
+	env.Now, env.After = clock.Now, clock.After // PingEvery 15 s and Silence 45 s, as they ship
 	env.Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
 	startRun(t, env)
 	c1 := gw.next(t)
-	waitFor(t, "pings answered", func() bool { return c1.pings.Load() >= 5 })
+	for i := int32(1); i <= 4; i++ { // a minute of answered pings
+		if !clock.step(t, 15*time.Second, c1.done) {
+			t.Fatal("closed while the gateway answers")
+		}
+		waitFor(t, "ping answered", func() bool { return c1.pings.Load() >= i })
+	}
 	select {
 	case <-c1.done:
 		t.Fatal("closed while the gateway answers")
 	default:
 	}
 	gw.silent.Store(true)
-	select {
-	case <-c1.done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("kept a silent connection")
+	for i := 0; clock.step(t, 15*time.Second, c1.done); i++ { // unanswered pings, then the close at 45 s
+		if i == 4 {
+			t.Fatal("kept a silent connection")
+		}
 	}
+	var ce websocket.CloseError
+	if !errors.As(c1.ended, &ce) || ce.Code != websocket.StatusGoingAway || ce.Reason != "no word from the gateway for 45s" {
+		t.Fatalf("the gateway read %v, want the agent's close frame with its reason", c1.ended)
+	}
+	waitOut(t, out, "no word from the gateway for 45s")
 	gw.next(t)
+}
+
+// afterClock is a testClock with timers, for the agent's heartbeat.
+type afterClock struct {
+	testClock
+	tmu    sync.Mutex
+	timers []afterTimer
+}
+
+type afterTimer struct {
+	at time.Time
+	ch chan time.Time
+}
+
+func (c *afterClock) After(d time.Duration) <-chan time.Time {
+	c.tmu.Lock()
+	defer c.tmu.Unlock()
+	ch := make(chan time.Time, 1)
+	c.timers = append(c.timers, afterTimer{c.Now().Add(d), ch})
+	return ch
+}
+
+// step waits for the heartbeat's timer, then moves the clock on by d and fires the timers due. It
+// reports false, and moves nothing, when the connection ends first.
+func (c *afterClock) step(t *testing.T, d time.Duration, done <-chan struct{}) bool {
+	t.Helper()
+	ended := false
+	waitFor(t, "the heartbeat's timer", func() bool {
+		select {
+		case <-done:
+			ended = true
+			return true
+		default:
+		}
+		c.tmu.Lock()
+		defer c.tmu.Unlock()
+		return len(c.timers) > 0
+	})
+	if ended {
+		return false
+	}
+	c.Advance(d)
+	now := c.Now()
+	c.tmu.Lock()
+	defer c.tmu.Unlock()
+	keep := c.timers[:0]
+	for _, tm := range c.timers {
+		if tm.at.After(now) {
+			keep = append(keep, tm)
+		} else {
+			tm.ch <- now
+		}
+	}
+	c.timers = keep
+	return true
 }
 
 // TestReloadsTokenOn401: re-enrolling the box in another terminal while run is open saves a new
