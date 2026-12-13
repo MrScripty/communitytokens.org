@@ -97,7 +97,7 @@ func TestOpenAIEnginesRelayThroughV1(t *testing.T) {
 			if err := wait(t, errc); err != nil {
 				t.Fatalf("enroll: %v\n%s", err, out)
 			}
-			for _, want := range []string{tc.line + eng.srv.URL + "\n", "Sharing " + tc.model + ": context " + strconv.Itoa(tc.ctx) + " (served).\n"} {
+			for _, want := range []string{tc.line + eng.srv.URL + "\n", serverSideToolWarning + "\n", "Sharing " + tc.model + ": context " + strconv.Itoa(tc.ctx) + " (served).\n"} {
 				if !strings.Contains(out.String(), want) {
 					t.Errorf("enroll output lacks %q:\n%s", want, out)
 				}

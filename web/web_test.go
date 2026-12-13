@@ -1017,3 +1017,14 @@ func TestDashboardNetworkReport(t *testing.T) {
 		t.Error("style.css lacks .ledger-actions")
 	}
 }
+
+// TestProviderToolWarning verifies the landing page warns compute providers to disable server-side
+// MCP and tool execution on the shared model server.
+func TestProviderToolWarning(t *testing.T) {
+	index := read(t, "index.html")
+	for _, want := range []string{`id="provider-tool-note"`, `server-side MCP and tool execution disabled`} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+}
