@@ -71,7 +71,17 @@ func nextMatch(pat string, i int, c byte) int {
 }
 
 func (k *imageKeys) feed(b []byte, sse bool) {
-	for _, c := range b {
+	for i := 0; i < len(b); i++ {
+		if k.key == 0 && k.partial == 0 && !k.colon {
+			// While idle, only a byte that starts a name, or a stream's line end, changes the
+			// state: jump to the next one, past the base64 that makes up most of an image answer.
+			j := nextStart(b[i:], sse)
+			if j < 0 {
+				return
+			}
+			i += j
+		}
+		c := b[i]
 		if k.colon {
 			switch c {
 			case ':':
@@ -98,6 +108,27 @@ func (k *imageKeys) feed(b []byte, sse bool) {
 			k.line, k.linePartial, k.key, k.partial, k.colon = 0, false, 0, 0, false
 		}
 	}
+}
+
+// nextStart is the index in b of the next byte that starts imageKeyName, or on a stream also
+// partialImageName or a line end; -1 when there is none. It searches up to the next 'p' first, so
+// the work stays in proportion to the bytes it passes.
+func nextStart(b []byte, sse bool) int {
+	if !sse {
+		return bytes.IndexByte(b, imageKeyName[0])
+	}
+	w := b
+	p := bytes.IndexByte(b, partialImageName[0])
+	if p >= 0 {
+		w = b[:p]
+	}
+	first := p
+	for _, c := range []byte{imageKeyName[0], '\n'} {
+		if j := bytes.IndexByte(w, c); j >= 0 && (first < 0 || j < first) {
+			first = j
+		}
+	}
+	return first
 }
 
 // count is the number of images the answer delivered as far as it was read.
