@@ -158,7 +158,7 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"help"}, 0, "127.0.0.1", ""},
-		{[]string{"version"}, 0, "ct-agent 0.1.7 (dev)\n", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.8 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},
 		{[]string{"serve"}, 2, "", `unknown command "serve"`},
 		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},
@@ -207,5 +207,45 @@ func TestSlotsFlag(t *testing.T) {
 		if code != tc.code || !strings.Contains(errOut.String(), tc.errOut) || (ran && !reflect.DeepEqual(got, []int{tc.want})) || (!ran && got != nil) {
 			t.Errorf("%q: exit %d, got %v\nstderr %q", tc.args, code, got, errOut.String())
 		}
+	}
+}
+
+func TestProducerControlFlags(t *testing.T) {
+	var seen []agent.Env
+	runAgent = func(_ context.Context, env agent.Env) error {
+		seen = append(seen, env)
+		return nil
+	}
+	t.Cleanup(func() { runAgent = agent.Run })
+	config := filepath.Join(t.TempDir(), "config.json")
+
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"run", "--allow-tools", "--allow-endpoints", "images,chat", "--config", config}, &out, &errOut); code != 0 {
+		t.Fatalf("valid flags failed: %d %s", code, errOut.String())
+	}
+	if len(seen) != 1 || !seen[0].AllowTools || !seen[0].AllowToolsSet || !seen[0].AllowEndpointsSet ||
+		strings.Join(seen[0].AllowEndpoints, ",") != "chat,images" {
+		t.Fatalf("unexpected env: %+v", seen)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := run(context.Background(), []string{"run", "--allow-endpoints", "all", "--config", config}, &out, &errOut); code != 0 {
+		t.Fatalf("--allow-endpoints all failed: %d %s", code, errOut.String())
+	}
+	if len(seen) != 2 || !seen[1].AllowEndpointsSet || len(seen[1].AllowEndpoints) != 0 {
+		t.Fatalf("all should clear endpoints: %+v", seen[1])
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := run(context.Background(), []string{"run", "--allow-endpoints", "chat,bogus", "--config", config}, &out, &errOut); code != 2 {
+		t.Fatalf("invalid endpoint should exit 2, got %d (%s)", code, errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if code := run(context.Background(), []string{"run", "--allow-endpoints", ",", "--config", config}, &out, &errOut); code != 2 {
+		t.Fatalf("comma-only --allow-endpoints should exit 2, got %d (%s)", code, errOut.String())
 	}
 }

@@ -71,6 +71,9 @@ type Card struct {
 	// Capabilities lists the OpenAI endpoints this box's engine serves (chat, images, speech,
 	// transcriptions). Empty from older agents.
 	Capabilities []string `json:"capabilities,omitempty"`
+	// AllowTools reports whether the producer opted into forwarding client-side OpenAI tool-calling
+	// fields (tools, tool_choice, functions, function_call). Default false on ct-agent 0.1.8+.
+	AllowTools bool `json:"allow_tools,omitempty"`
 }
 
 type Hardware struct {

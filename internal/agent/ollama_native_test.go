@@ -23,9 +23,17 @@ import (
 // connection and the agent's output.
 func nativeRun(t *testing.T) (*stubEngine, *gwConn, *syncBuf) {
 	t.Helper()
+	return nativeRunWith(t, nil)
+}
+
+func nativeRunWith(t *testing.T, tweak func(*Env)) (*stubEngine, *gwConn, *syncBuf) {
+	t.Helper()
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")
 	env.KeepAlive = DefaultKeepAlive
+	if tweak != nil {
+		tweak(&env)
+	}
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
 	startRun(t, env)
 	c := gw.next(t)
@@ -393,7 +401,7 @@ func TestNativeKeepAlive(t *testing.T) {
 // so tools, a response format, the caller's thinking choice and log probabilities work as they do
 // for any other model on the box. "think": false is what the native chat sends, and stays native.
 func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
-	eng, c, out := nativeRun(t)
+	eng, c, out := nativeRunWith(t, func(e *Env) { e.AllowTools = true })
 	msg := `"messages":[{"role":"user","content":"hi"}]`
 	for i, extra := range []string{
 		`"tools":[{"type":"function","function":{"name":"weather","parameters":{"type":"object"}}}]`,
@@ -456,7 +464,7 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 // TestPassthroughWithoutThinkOff: a model whose card leaves thinking alone keeps the /v1
 // passthrough, its body unchanged.
 func TestPassthroughWithoutThinkOff(t *testing.T) {
-	eng, c, _ := nativeRun(t)
+	eng, c, _ := nativeRunWith(t, func(e *Env) { e.AllowTools = true })
 	before := eng.hitList()
 	body := `{"model":"qwen2.5:0.5b","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":64,"tools":[]}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
