@@ -55,8 +55,8 @@ type Hub struct {
 	QueueWait    time.Duration // longest wait for a slot
 	PingEvery    time.Duration // heartbeat interval; 0 turns the heartbeat off
 	OfflineAfter time.Duration // silence after which a box is offline and its connection closes
-	FirstByte    time.Duration // longest wait for the first body frame after the request is relayed
-	Total        time.Duration // longest request, counted from when it is relayed
+	FirstByte    time.Duration // longest wait for a streamed answer's first body frame after the request is relayed
+	Total        time.Duration // longest request, counted from when it is relayed; a batch call waits up to this
 	SendTimeout  time.Duration // deadline for each frame written to an agent
 	CardEvery    time.Duration // a hello after a connection's first replaces the box's card at most this often
 	// After fires after d on the hub's clock. It drives the queue wait and the heartbeat, so tests
@@ -611,18 +611,14 @@ func (h *Hub) release(name string) {
 
 // Do relays req to box's agent and returns once the response head and its first body frame have
 // arrived, or the response has ended. It waits for a slot first (owner requests ahead of
-// consumers). Errors: ErrOffline, ErrBusy, ErrWentOffline, ErrTimeout (no body within FirstByte,
-// even after a head), *AgentError, or ctx's error. Nothing has reached the consumer when Do fails,
-// so the proxy can still answer with an error status. The caller reads the body with Next and
-// must Close the stream.
-func (h *Hub) Do(ctx context.Context, box string, owner bool, req proto.Frame) (*Stream, error) {
-	return h.DoWithin(ctx, box, owner, req, h.FirstByte)
-}
-
-// DoWithin is Do with its own wait for the first body frame. A batch call (no stream) has no
-// first token: its first body frame is the whole answer, so the proxy passes Total and the call
-// may take as long as any call may.
-func (h *Hub) DoWithin(ctx context.Context, box string, owner bool, req proto.Frame, firstByteWait time.Duration) (*Stream, error) {
+// consumers). stream says the call asked for a streamed answer: only then does FirstByte bound the
+// wait for the first body frame. A batch answer's first body frame is the whole answer, which a
+// large model can take minutes to write, so a batch call waits up to Total, as every call's slot
+// does. Errors: ErrOffline, ErrBusy, ErrWentOffline, ErrTimeout (a stream with no body within
+// FirstByte, even after a head, or any call past Total), *AgentError, or ctx's error. Nothing has
+// reached the consumer when Do fails, so the proxy can still answer with an error status. The
+// caller reads the body with Next and must Close the stream.
+func (h *Hub) Do(ctx context.Context, box string, owner, stream bool, req proto.Frame) (*Stream, error) {
 	if err := h.acquire(ctx, box, owner); err != nil {
 		return nil, err
 	}
@@ -637,14 +633,16 @@ func (h *Hub) DoWithin(ctx context.Context, box string, owner bool, req proto.Fr
 	s.mu.Lock()
 	s.total = time.AfterFunc(h.Total, func() { s.finish(ErrTimeout, false) })
 	s.mu.Unlock()
+	var firstByte <-chan time.Time // nil for a batch call, which s.total alone bounds
+	if stream {
+		firstByte = h.After(h.FirstByte)
+	}
 	req.T, req.ID = "req", s.id
 	if err := h.send(ctx, ac, req); err != nil {
 		s.finish(ErrWentOffline, true)
 		s.Close()
 		return nil, ErrWentOffline
 	}
-	firstByte := time.NewTimer(firstByteWait)
-	defer firstByte.Stop()
 	for {
 		s.mu.Lock()
 		head, body, done, err := s.head, len(s.chunks) > 0, s.done, s.err
@@ -662,7 +660,7 @@ func (h *Hub) DoWithin(ctx context.Context, box string, owner bool, req proto.Fr
 		}
 		select {
 		case <-s.notify:
-		case <-firstByte.C:
+		case <-firstByte:
 			s.Close()
 			return nil, ErrTimeout
 		case <-ctx.Done():

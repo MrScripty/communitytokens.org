@@ -87,7 +87,7 @@ sequenceDiagram
     ollama-->>agent: answer streams as it is generated
     agent->>hub: head frame: status 200, text/event-stream
     agent->>hub: body frame: first piece
-    hub-->>proxy: Do returns: head and first body (stream within 5 min; batch within 10 min)
+    hub-->>proxy: Do returns: head and first body within 5 min (streamed)
     proxy-->>caddy: 200 text/event-stream, headers flushed
     caddy-->>consumer: headers passed on at once
     loop each piece, starting with the one from step 12
@@ -121,7 +121,7 @@ sequenceDiagram
 | 10 | Ollama streams NDJSON lines on `/api/chat`, or SSE on `/v1/chat/completions`. | `internal/agent/ollama_native.go:600-602`, `internal/agent/agent.go:1341-1344` |
 | 11 | `head` carries the engine's status and `Content-Type`. For a streamed call on the native path, a 200 from the engine goes out as 200 `text/event-stream`. | `internal/agent/agent.go:1333-1337`, `internal/agent/ollama_native.go:558`, `internal/agent/ollama_native.go:596` |
 | 12 | `body` carries up to 32 KiB of what the engine sent (passthrough) or one translated SSE event (native). | `internal/agent/agent.go:1342-1351`, `internal/agent/ollama_native.go:599` |
-| 13 | `Do` returns once a head and a first body have arrived. A stream that has neither within 5 minutes gets 504 `box timed out`; a batch call (no `stream`) has its whole answer as its first body, so it waits up to the 10-minute limit. | `internal/gateway/hub.go:583-609` |
+| 13 | `Do` returns once a head and a first body have arrived. For a streamed call, 5 minutes without them is 504 `box timed out`. A batch call's first body is the whole answer, so it waits up to the 10 minute Total (ADR 0010). | `internal/gateway/hub.go:583-609` |
 | 14 | The proxy keeps the head's status, keeps `Content-Type` only when it is JSON or SSE (anything else goes out as JSON), adds `Cache-Control: no-cache` for SSE, then writes and flushes the headers, within a 30 s write deadline that every later write and flush gets too (`Proxy.WriteTimeout`). | `internal/gateway/proxy.go:331-380`, `internal/gateway/proxy.go:52-54`, `internal/gateway/proxy.go:98` |
 | 15 | Caddy passes the headers on at once. | `deploy/Caddyfile:54-56` |
 | 16 | `Stream.Next` returns the buffered pieces in order. | `internal/gateway/hub.go:686-712` |
@@ -327,8 +327,8 @@ The request id comes from one counter the hub shares across all boxes (`internal
 | Heartbeat | 15 s | both | the welcome, then each ping | each interval | sends `ping`; the gateway also reads the box row and closes the connection when the box was disabled, released or enrolled again | `internal/gateway/hub.go:97`, `internal/gateway/hub.go:452-465`, `internal/agent/agent.go:191-193`, `internal/agent/agent.go:1087-1106` |
 | Offline | 45 s | both | the last frame received | no frame for 45 s | the gateway closes at 45 s and marks the box offline; the agent closes at its first 15 s tick at or after 45 s and reconnects; open calls get 503 `box went offline` | `internal/gateway/hub.go:98`, `internal/gateway/hub.go:437-451`, `internal/agent/agent.go:194-196`, `internal/agent/agent.go:1097-1100` |
 | Queue wait | 90 s | gateway | the call joining the wait list | no slot in 90 s | 429 `box busy`; nothing reaches the agent | `internal/gateway/hub.go:97`, `internal/gateway/hub.go:509`, `internal/gateway/hub.go:516-517` |
-| First byte | 5 min for a stream; 10 min for a batch call | gateway | the `req` frame being sent | no head with a first body in that time | 504 `box timed out`; `cancel` to the agent | `internal/gateway/hub.go:98`, `internal/gateway/hub.go:583`, `internal/gateway/hub.go:602-604` |
-| Total | 10 min | gateway | the `req` frame being sent; queue time is left out | the call still running at 10 minutes | the final SSE event `box timed out`, a ledger row with 504, and `cancel` to the agent | `internal/gateway/hub.go:59`, `internal/gateway/hub.go:98`, `internal/gateway/hub.go:575`, `internal/gateway/hub.go:722-732` |
+| First byte | 5 min, streamed calls only | gateway | the `req` frame being sent | no head with a first body in 5 min | 504 `box timed out`; `cancel` to the agent. A batch call waits up to Total (ADR 0010) | `internal/gateway/hub.go:98`, `internal/gateway/hub.go:583`, `internal/gateway/hub.go:602-604` |
+| Total | 10 min | gateway | the `req` frame being sent; queue time is left out | the call still running at 10 minutes | the final SSE event `box timed out`, or 504 `box timed out` for a batch call with no answer yet; a ledger row with 504, and `cancel` to the agent | `internal/gateway/hub.go:59`, `internal/gateway/hub.go:98`, `internal/gateway/hub.go:575`, `internal/gateway/hub.go:722-732` |
 
 Other limits on this path:
 

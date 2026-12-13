@@ -793,6 +793,89 @@ func TestFirstByteTimeout(t *testing.T) {
 	}
 }
 
+// TestFirstByteStreamsOnly: FirstByte bounds the wait for the first body frame of a streamed
+// answer only. A batch answer's first body frame is the whole answer, which a large model can take
+// two minutes or more to write, so a batch call waits up to Total: one answered 121 s after it was
+// relayed, on the hub's clock, gets 200, and its ledger row has a duration and no first-token time.
+// A stream with no first byte in 120 s still gets 504.
+func TestFirstByteStreamsOnly(t *testing.T) {
+	fc := newFakeClock()
+	e := newEnv(t, fc, func(h *Hub) { h.PingEvery, h.FirstByte = 0, 120*time.Second }) // no heartbeat: the clock jumps minutes at a time
+	const box = "test-batch"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
+	f := a.nextReq()
+	fc.Advance(121 * time.Second)
+	pause(t.Context(), 50*time.Millisecond) // a timeout due by now has answered already
+	const whole = `{"choices":[{"index":0,"message":{"role":"assistant","content":"Hi"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}`
+	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
+		proto.Frame{T: "body", ID: f.ID, Body: []byte(whole)}, proto.Frame{T: "end", ID: f.ID})
+	if r := recv(t, res); r.status != 200 || r.body != whole {
+		t.Fatalf("batch answer after 121 s: %d %q", r.status, r.body)
+	}
+	var rows []store.Usage
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 1 })
+	if u := rows[0]; u.Status != 200 || u.TTFTMS != nil || u.DurationMS != 121_000 || u.CompletionTokens == nil || *u.CompletionTokens != 1 {
+		t.Fatalf("batch ledger row %+v", u)
+	}
+
+	res = e.postAsync(box, "ctk_one", chatBody("m1", "q", true))
+	g := a.nextReq()
+	fc.Advance(119 * time.Second)
+	pause(t.Context(), 50*time.Millisecond)
+	select {
+	case r := <-res:
+		t.Fatalf("stream ended before 120 s: %d %q", r.status, r.body)
+	default:
+	}
+	fc.Advance(time.Second)
+	expectError(t, recv(t, res), 504, "box timed out")
+	select {
+	case id := <-a.cancels:
+		if id != g.ID {
+			t.Fatalf("cancel %d want %d", id, g.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("agent saw no cancel")
+	}
+	waitFor(t, "ledger row", func() bool { rows, _ = e.st.ListUsage(t.Context(), box); return len(rows) == 2 })
+	for _, u := range rows {
+		if u.Status == 504 && u.DurationMS != 120_000 {
+			t.Fatalf("stream ledger row %+v", u)
+		}
+	}
+}
+
+// TestBatchTotalTimeout: a batch call the agent never answers ends at Total, which bounds every
+// slot, and FirstByte does not end it sooner.
+func TestBatchTotalTimeout(t *testing.T) {
+	e := newEnv(t, nil, func(h *Hub) { h.FirstByte, h.Total = 100*time.Millisecond, 400*time.Millisecond })
+	const box = "test-batch-total"
+	e.addBox(box, "tok")
+	e.addKey("k1", "ctk_one", "", false)
+	a := e.connect(box, "tok", true, m1)
+
+	start := time.Now()
+	res := e.postAsync(box, "ctk_one", chatBody("m1", "q", false))
+	f := a.nextReq()
+	expectError(t, recv(t, res), 504, "box timed out")
+	if d := time.Since(start); d < 400*time.Millisecond || d > 3*time.Second {
+		t.Errorf("ended after %v, want about 400ms", d)
+	}
+	select {
+	case id := <-a.cancels:
+		if id != f.ID {
+			t.Fatalf("cancel %d want %d", id, f.ID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("agent saw no cancel")
+	}
+	waitFor(t, "slot freed", func() bool { return e.hub.running(box) == 0 })
+}
+
 func TestHubClose(t *testing.T) {
 	e := newEnv(t, nil)
 	const box = "test-close"
