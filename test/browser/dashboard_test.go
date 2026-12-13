@@ -62,9 +62,10 @@ type fakeAPI struct {
 	boxes       []standIn
 	events      []map[string]any
 	ledgerRows  []map[string]any
-	gatewayName string        // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
-	boxesDelay  time.Duration // how long /api/boxes takes to answer
-	activityAt  []time.Time   // when each /api/activity request arrived
+	gatewayName string         // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
+	boxesDelay  time.Duration  // how long /api/boxes takes to answer
+	activityAt  []time.Time    // when each /api/activity request arrived
+	leaderboard map[string]any // the /api/leaderboard a test sets; nil gives an empty board
 	hits        map[string]int
 }
 
@@ -90,6 +91,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		}
 		f.mu.Lock()
 		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
+		board := f.leaderboard
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
@@ -124,7 +126,10 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			}
 			body = map[string]any{"rows": rows, "totals": map[string]any{"boxes": []any{}, "all": map[string]any{}}}
 		case "/api/leaderboard":
-			body = map[string]any{"boxes": []any{}}
+			body = board
+			if board == nil {
+				body = map[string]any{"founding": []any{}, "contributors": []any{}, "founding_count": 0, "slots": 7}
+			}
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
 			if gwName != "" {
@@ -597,4 +602,103 @@ func TestDashboardNetworkReportDownload(t *testing.T) {
 		t.Errorf("unreported image metrics must remain null: %+v", report.Ledger.Rows)
 	}
 	p.finish(&site{port: f.port})
+}
+
+// contributorRows is the contributors of /api/leaderboard as the gateway serves them: each box with
+// its calls from consumers, its tokens and its hours online, ranked in the order given.
+func contributorRows(rows ...struct {
+	box           string
+	calls, tokens int
+}) []any {
+	out := []any{}
+	for i, r := range rows {
+		out = append(out, map[string]any{"rank": i + 1, "box": r.box, "display_name": r.box, "calls": r.calls, "tokens": r.tokens, "hours_online": 2.5})
+	}
+	return out
+}
+
+// TestTopBoxesFollowLeaderboard: the dashboard's Top boxes are the first five of the leaderboard's
+// Top Contributors, in its order and with its figures (calls from consumers, then tokens), whatever
+// order the cards' own totals would give. The stand-in cards rank sevslaptop first by tokens served,
+// and the leaderboard leaves it out, as it leaves out calls a producer makes to their own box. A new
+// order on the leaderboard reaches the dashboard, and an empty board shows the empty line.
+func TestTopBoxesFollowLeaderboard(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	type row = struct {
+		box           string
+		calls, tokens int
+	}
+	f := startFakeAPI(t)
+	boxes := typical
+	f.set(boxes, callEvents(boxes))
+	board := []row{
+		{"richmond-garage", 120, 26186},
+		{"strathcona-hub", 72, 56833},
+		{"eastvan-studio-mini", 54, 57105},
+		{"burnaby-lab-tower", 46, 42150},
+		{"kitsilano-library-desk", 11, 7226},
+		{"northshore-den", 6, 199932},
+	}
+	setBoard := func(rows ...row) {
+		f.mu.Lock()
+		f.leaderboard = map[string]any{"founding": []any{}, "contributors": contributorRows(rows...), "founding_count": 0, "slots": 7}
+		f.mu.Unlock()
+	}
+	tops := `[...document.querySelectorAll("#tops li")]`
+	order := tops + `.map((li) => li.dataset.box).join(",")`
+	want := func(rows []row) string {
+		names := []string{}
+		for _, r := range rows {
+			names = append(names, r.box)
+		}
+		return strings.Join(names, ",")
+	}
+
+	// On the projector the window has a fixed height and fit keeps the rows it shows, the first ones;
+	// on a phone the window grows and shows all five.
+	prefix := `((o, w) => o.length > 0 && (w + ",").startsWith(o + ","))(` + order + `, ` + jsString(want(board[:5])) + `)`
+	proj := newTab(t, viewport{name: "top-boxes-1920x1080", width: 1920, height: 1080, scale: 1})
+	proj.name = "dash"
+	setBoard(board...)
+	proj.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	proj.wait("the leaderboard's first rows", prefix, 15*time.Second)
+	t.Logf("projector shows %q", eval[string](proj, "the rows", order))
+	proj.snap("top-boxes", "#top-window")
+	proj.finish(&site{port: f.port})
+
+	p := newTab(t, viewport{name: "top-boxes-390x844", width: 390, height: 844, scale: 2, mobile: true})
+	p.name = "dash"
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("the leaderboard's first five", order+` === `+jsString(want(board[:5])), 15*time.Second)
+	texts := eval[[]string](p, "the rows", tops+`.map((li) => li.textContent)`)
+	for i, r := range board[:5] {
+		calls, tokens := commas(r.calls)+" calls", commas(r.tokens)+" tokens"
+		if i >= len(texts) || !strings.Contains(texts[i], r.box) || !strings.Contains(texts[i], calls) || !strings.Contains(texts[i], tokens) {
+			t.Errorf("row %d: %q, want %s with %s and %s", i+1, texts[i], r.box, calls, tokens)
+		}
+	}
+	if eval[bool](p, "the empty line", `!document.querySelector("#top-empty").hidden`) {
+		t.Error("the empty line shows beside a full list")
+	}
+
+	// A new order on the leaderboard reaches the dashboard.
+	next := []row{board[1], board[0], board[3], board[2], board[5]}
+	setBoard(next...)
+	p.wait("the leaderboard's new order", order+` === `+jsString(want(next)), 15*time.Second)
+
+	// An empty board empties the list and shows the empty line.
+	setBoard()
+	p.wait("the empty line", tops+`.length === 0 && !document.querySelector("#top-empty").hidden`, 15*time.Second)
+	p.finish(&site{port: f.port})
+}
+
+// commas writes n as en-CA does: 26186 as 26,186.
+func commas(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }

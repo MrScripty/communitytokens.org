@@ -1,5 +1,6 @@
 // Community Compute Dashboard. Every figure on it comes from the gateway's API: /api/stats,
-// /api/boxes (the cards and the badges each box holds), /api/activity and /api/ledger. Every
+// /api/boxes (the cards and the badges each box holds), /api/activity, /api/ledger and
+// /api/leaderboard (Top boxes, the first rows of the leaderboard's Top Contributors). Every
 // value goes into the page as text (textContent); a key handed over in the address lives in this
 // script's memory, and the browser's history keeps the address it came in (ledger ruling 7e).
 "use strict";
@@ -35,6 +36,8 @@ function main(handed, takeKey) {
   const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, keyOnClick } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
+  const TOP_EVERY = 5000; // Top boxes, as often as the leaderboard page reads /api/leaderboard
+  const TOP_ROWS = 5;
   const SITE_EVERY = 10000; // the gateway's name, which an admin can change while the page is open
   const CONSOLE_MAX = 200;
   const RECENT_MAX = 6;
@@ -252,7 +255,6 @@ function main(handed, takeKey) {
     }
     renderNetwork();
     renderLoad();
-    renderTop();
     renderCards(cards);
     if (firstCards) {
       firstCards = false;
@@ -855,19 +857,30 @@ function main(handed, takeKey) {
     fit($("loads"), (k) => "and " + plural(k, "more box", "more boxes") + " online");
   }
 
+  // pollTop shows the first rows of the leaderboard's Top Contributors, in its order and with its
+  // figures: the calls a box answered for consumers, then the tokens they served. Calls a producer
+  // makes to their own box count on neither board. A failed read leaves the list as it was.
+  let topRows = []; // the rows the last good read gave; a resize draws them again
+  async function pollTop() {
+    const r = await call("GET", "/api/leaderboard");
+    if (!r.ok || !r.data || !Array.isArray(r.data.contributors)) {
+      return;
+    }
+    const whole = (v) => Number.isInteger(v) && v >= 0;
+    topRows = r.data.contributors
+      .filter((c) => c && typeof c.box === "string" && BOX_RE.test(c.box) && whole(c.calls) && whole(c.tokens))
+      .slice(0, TOP_ROWS);
+    renderTop();
+  }
+
   function renderTop() {
-    const served = (c) => (c.usage && finite(c.usage.tokens_served) ? c.usage.tokens_served : 0);
-    const ranked = cards.filter((c) => served(c) > 0)
-      .sort((a, b) => served(b) - served(a) || (a.name < b.name ? -1 : 1))
-      .slice(0, 5);
-    show("top-empty", ranked.length === 0);
-    $("tops").replaceChildren(...ranked.map((c, i) => {
+    show("top-empty", topRows.length === 0);
+    $("tops").replaceChildren(...topRows.map((c, i) => {
       const li = document.createElement("li");
-      li.dataset.box = c.name;
+      li.dataset.box = c.box;
       const body = document.createElement("div");
-      body.append(span("label", c.name), document.createElement("br"),
-        span("", plural(c.usage.tokens_served, "token", "tokens") + ", " +
-          (finite(c.usage.requests_served) ? plural(c.usage.requests_served, "call", "calls") : DASH + " calls")));
+      body.append(span("label", c.box), document.createElement("br"),
+        span("", plural(c.calls, "call", "calls") + ", " + plural(c.tokens, "token", "tokens")));
       li.append(span("rank", String(i + 1)), body);
       return li;
     }));
@@ -1413,6 +1426,7 @@ function main(handed, takeKey) {
     activityPoller.now();
     statsPoller.now();
     boxesPoller.now();
+    topPoller.now();
     if (failure) {
       say(f.meta, failure, true);
       if (!text.data) {
@@ -1713,6 +1727,7 @@ function main(handed, takeKey) {
   const activityPoller = poller(pollActivity, EVERY);
   const ledgerPoller = poller(pollLedger, LEDGER_EVERY);
   const gatewayNamePoller = poller(pollGatewayName, SITE_EVERY);
+  const topPoller = poller(pollTop, TOP_EVERY);
 
   // The figures in the stats row set its height, and the windows below take the rest of the
   // screen: when it changes, the drawings and the console follow as they do on a window resize.
@@ -1764,5 +1779,6 @@ function main(handed, takeKey) {
   activityPoller.start();
   ledgerPoller.start();
   gatewayNamePoller.start();
+  topPoller.start();
   CT.siteInfo();
 }
