@@ -99,7 +99,7 @@ These name things and open nothing.
 
 | Identifier | Form | Who sees it | Where in the code |
 |---|---|---|---|
-| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column; `GET /api/vouches` answers anyone who names a label with the boxes (and `steward`) that vouched for its key, which links the label to those boxes | `internal/gateway/api.go:308-311`, `:898`; `internal/gateway/vouch.go:214-234` |
+| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column; `GET /api/vouches` answers anyone who names a label with the boxes (and `steward`) that vouched for its key, which links the label to those boxes | `internal/gateway/api.go:308-311`, `:898`; `internal/gateway/vouch.go:256-275` |
 | Key id | `key_` and 16 characters | the operator, and the key holder in the key response; the gateway log names the owner key id at Confirm | `internal/gateway/api.go:294`, `:403`; `internal/gateway/enroll.go:494` |
 | Usage id | 32 hex characters | public, in the ledger | `internal/gateway/proxy.go:523-527` |
 | Machine id | SHA-256 of chip, memory and operating system family | stored, shown nowhere | `internal/gateway/enroll.go:99-115` |
@@ -148,7 +148,7 @@ These name things and open nothing.
 
 | Kept | Holds | Who can see it | Where in the code |
 |---|---|---|---|
-| `vouches` | one row per subject and voucher: the subject's type (`box` or `key`), the subject (a box name or a key id), the voucher (a box name or `steward`), the time of the latest vouch, and a revoke time only while that vouch stays revoked, since a new vouch clears it | a box's count of active vouches is public on its card as `vouches`. `GET /api/vouches` answers anyone who names a box, or a key by its label or id, with the box names (and `steward`) whose vouches count, so a key's public label links to the boxes that vouched for it. That answer, and the answers to `POST /api/vouches` and `POST /api/vouches/revoke`, name the subject as the caller sent it: a caller who sent a label gets the label back. The operator reads the whole table in the database | `internal/store/store.go:56-63`; `internal/store/vouches.go:43-123`; `internal/gateway/vouch.go:17-234`; `internal/gateway/api.go:116-118` |
+| `vouches` | one row per subject and voucher: the subject's type (`box` or `key`), the subject (a box name or a key id), the voucher (a box name or `steward`), the time of the latest vouch, and a revoke time only while that vouch stays revoked, since a new vouch clears it | a box's count of active vouches is public on its card as `vouches`. `GET /api/vouches` answers anyone who names a box, or a key by its label or id, with the box names (and `steward`) whose vouches count, so a key's public label links to the boxes that vouched for it. That answer, and the answers to `POST /api/vouches` and `POST /api/vouches/revoke`, name the subject as the caller sent it: a caller who sent a label gets the label back. `GET /api/vouches/mine` answers only the holder of a box's owner key, with the vouches that box gave that stand, each subject as a box name or a key's label and never a key id. The operator reads the whole table in the database | `internal/store/store.go:56-63`; `internal/store/vouches.go:43-152`; `internal/gateway/vouch.go:17-275`; `internal/gateway/api.go:116-119` |
 
 ### What stays out of storage
 

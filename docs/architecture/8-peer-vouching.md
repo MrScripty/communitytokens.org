@@ -4,6 +4,21 @@ Community Tokens provides community-level trust ("peer KYC without ID collection
 
 For the decision record, see [ADR 0013](../adr/0013-peer-vouching.md). For general gateway security and limits, see [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md).
 
+## On the site: get vouched, vouch, revoke
+
+Getting vouched and vouching take a few clicks on a phone or a computer, with no command line.
+
+1. **Get vouched.** After Get a key on the home page (AI user: get an API key), the key panel shows the key's public label, the 6 characters after `ctk_`, with Copy, and a Copy vouch link button. The vouch link is `<origin>/dashboard#vouch=<label>`. The key holder sends the label or the link to someone who runs a box and keeps the key to themselves. The panel shows the key's vouch status from `GET /api/vouches` ("Vouched by 1 box.", "Not vouched yet."), and Check again reads it anew.
+2. **Vouch.** A box owner opens the vouch link, presses Vouch on a box's card, or presses Vouch or revoke on the Community trust line of the dashboard's Compute you can use window. The vouch window opens with the key's label or the box's name filled in. The owner picks a key or a box, enters their box's owner key (the home page showed it once, when they shared their computer) and presses Vouch. The result line names who now vouches, and a refusal says why in plain words: a wrong owner key, a box vouching for itself, a label that matches no key.
+3. **Revoke.** Revoke in the same window takes the box's vouch back.
+4. **Your vouches.** The window lists the vouches the owner's box gave that stand, from `GET /api/vouches/mine`, each with Revoke.
+
+The owner key stays in the window's field, in the page's memory, until the page is closed or reloaded. The page writes it to no cookie, web storage or address, and sends it only in the `Authorization` header. The dashboard takes the vouch link's label and removes it from the address, as it does a `#k=` key. The vouch window stays shut until a person opens it, so the projector's layout keeps its shape. The steward vouches the same way, with their own box's owner key, or over SSH with the admin commands below.
+
+When the messenger picks a box itself, it picks a box that serves any key before a vouched-only one, and a vouched-only box only when no open box can serve.
+
+The API and the admin commands follow.
+
 ## Architecture Overview
 
 ```mermaid
@@ -15,7 +30,7 @@ flowchart LR
     end
 
     subgraph Gateway["ct-gateway"]
-        VAPI["Peer Vouch API (/api/vouches, /api/vouches/revoke)"]
+        VAPI["Peer Vouch API (/api/vouches, /api/vouches/revoke, /api/vouches/mine)"]
         ADM["Admin CLI (vouch, revoke-vouch)"]
         PRX["Box Proxy (vouched_only check)"]
         CARD["Cards & Status (/api/boxes, /_/status)"]
@@ -89,6 +104,7 @@ Rules enforced by `internal/gateway/vouch.go`:
 4. The answers to `POST /api/vouches`, `POST /api/vouches/revoke` and `GET /api/vouches` name the subject as the caller sent it: a caller who sent a label gets the label back, and the key id goes only to the operator and the key holder.
 5. Re-vouching after revocation clears `revoked_at` and updates `vouched_at`.
 6. `GET /api/vouches?subject_type=key&subject_id=<label>` answers anyone, so a key's public ledger label links to the boxes that vouched for it.
+7. `GET /api/vouches/mine` answers the holder of an enabled box's owner key, sent as `Authorization: Bearer <owner key>`, with the vouches that box gave that stand, newest first: each subject's type, the box name or the key's 6-character label, and when it was given. It names no key id, and leaves out a disabled subject and a key without a label. A missing, unknown or disabled key gets 401, and so does a consumer key, which holds no box.
 
 ### 3. Producer `--vouched-only` Access Control Flow
 
@@ -186,5 +202,8 @@ ct-gateway admin revoke-vouch key abc123
 - `internal/gateway/api.go`
 - `internal/gateway/messenger.go`
 - `internal/gateway/admin.go`
+- `web/index.html`
+- `web/app.js`
 - `web/dashboard.html`
 - `web/dashboard.js`
+- `web/chat/messenger.js`

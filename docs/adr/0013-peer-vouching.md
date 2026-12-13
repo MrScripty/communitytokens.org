@@ -26,6 +26,11 @@ Issue #90, "trust: design community-level peer KYC (peer vouching without storin
 - **Public visibility:**
   - `/api/boxes` and `/api/boxes/{name}` show `vouches` (the box's active vouches, the steward's included) and `vouched_only`; `/_/status` shows `vouched_only`; and `GET /api/vouches` answers anyone with the vouchers of a box or a key, as box names and `steward`.
   - Dashboard box cards show a Community trust line only when a box has vouches or sets `vouched_only`.
+  - `GET /api/vouches/mine` answers only a box's owner key, with the vouches that box gave that stand: each subject as a box name or a key's label, never a key id.
+- **On the site, with no command line:**
+  - After Get a key, the key page shows the key's public label with Copy, a Copy vouch link button for `<origin>/dashboard#vouch=<label>`, and the key's vouch status from `GET /api/vouches` with Check again. The key holder shares the label or the link and keeps the key.
+  - The dashboard's vouch window opens from the vouch link, from each card's Vouch button and from the Community trust line. A box owner enters their box's owner key there to vouch, revoke and see Your vouches (`GET /api/vouches/mine`). The key stays in the page's memory and goes only in the `Authorization` header; the label leaves the address, as a `#k=` key does. The steward vouches the same way with their own box's owner key, so the site has no steward login.
+  - The messenger, picking a box itself, picks an open box before a vouched-only one.
 
 ## Consequences
 
