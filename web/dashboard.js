@@ -1248,10 +1248,10 @@ function main(handed, takeKey) {
     }
     const trustParts = [];
     if (finite(c.vouches) && c.vouches > 0) {
-      trustParts.push("Vouched by " + plural(c.vouches, "peer", "peers"));
+      trustParts.push(plural(c.vouches, "vouch", "vouches"));
     }
     if (c.vouched_only) {
-      trustParts.push("Vouched keys only");
+      trustParts.push("Vouched keys and box owners only");
     }
     show(f["trust-fact"], trustParts.length > 0);
     setText(f.trust, trustParts.join(" · "));

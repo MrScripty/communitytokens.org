@@ -218,6 +218,32 @@ func TestEnrollKeepsProducerControls(t *testing.T) {
 	}
 }
 
+// TestVouchedOnlyAccessLines: run and status say what a vouched-only box takes: vouched keys and
+// the keys of box owners.
+func TestVouchedOnlyAccessLines(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, out := newTestEnv(t, "")
+	env.VouchedOnly, env.VouchedOnlySet = true, true
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+	startRun(t, env)
+	if c := gw.next(t); !c.hello.Card.VouchedOnly {
+		t.Fatal("Card.VouchedOnly should be true")
+	}
+	waitOut(t, out, "access: vouched keys and box owners only (--vouched-only)")
+
+	senv, sout := newTestEnv(t, "")
+	if err := SaveConfig(senv.ConfigPath, Config{Server: "http://127.0.0.1:1", Box: "sevslaptop", Token: "ctt_test",
+		Models: []string{"qwen4:35b-a3b"}, EngineBaseURL: eng.srv.URL, VouchedOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Status(context.Background(), senv); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sout.String(), "Access: vouched keys and box owners only\n") {
+		t.Fatalf("status output lacks the access line:\n%s", sout)
+	}
+}
+
 func TestFilterCapabilitiesEmptyProbed(t *testing.T) {
 	if got := filterCapabilities(nil, []string{proto.CapChat, proto.CapImages}); len(got) != 0 {
 		t.Fatalf("filterCapabilities(nil, allow) = %v, want empty", got)

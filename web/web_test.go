@@ -1030,7 +1030,8 @@ func TestProviderToolWarning(t *testing.T) {
 }
 
 // TestDashboardPeerTrust verifies box cards render community vouch counts and vouched-only
-// status dynamically when present.
+// status dynamically when present. The count calls itself vouches, since the steward's vouch
+// counts too, and the access line names both kinds of key a vouched-only box takes.
 func TestDashboardPeerTrust(t *testing.T) {
 	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
 	for _, want := range []string{`data-f="trust-fact"`, `data-f="trust"`, `Community trust`} {
@@ -1038,9 +1039,15 @@ func TestDashboardPeerTrust(t *testing.T) {
 			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
-	for _, want := range []string{`c.vouches`, `c.vouched_only`, `Vouched by `, `Vouched keys only`} {
+	for _, want := range []string{`c.vouches`, `c.vouched_only`, `plural(c.vouches, "vouch", "vouches")`,
+		`Vouched keys and box owners only`} {
 		if !strings.Contains(js, want) {
 			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	for _, gone := range []string{`Vouched by `, `"peers"`, `Vouched keys only`} {
+		if strings.Contains(js, gone) {
+			t.Errorf("dashboard.js still has %q", gone)
 		}
 	}
 }

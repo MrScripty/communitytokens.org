@@ -957,7 +957,7 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Allowed endpoints: %s\n", strings.Join(eps, ", "))
 	}
 	if cfg.VouchedOnly {
-		env.printf("Access: community-vouched keys only\n")
+		env.printf("Access: vouched keys and box owners only\n")
 	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		env.printf("Engine: %v\n", err)
@@ -1159,7 +1159,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		r.say("allowed endpoints: %s", strings.Join(allowEndpoints, ", "))
 	}
 	if vouchedOnly {
-		r.say("access: community-vouched keys only (--vouched-only)")
+		r.say("access: vouched keys and box owners only (--vouched-only)")
 	}
 	served, why := true, ""
 	if len(r.relay.native) > 0 {

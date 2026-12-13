@@ -252,7 +252,7 @@ func (h *Hub) allowTools(box string) *bool {
 	return nil
 }
 
-// vouchedOnly reports whether box's latest hello card restricts callers to vouched keys.
+// vouchedOnly reports whether box's latest hello card restricts callers to vouched keys and box owner keys.
 func (h *Hub) vouchedOnly(box string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

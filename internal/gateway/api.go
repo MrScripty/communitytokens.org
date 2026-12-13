@@ -443,7 +443,7 @@ type cardView struct {
 	Capabilities []string     `json:"capabilities"` // OpenAI endpoints detected on the engine; empty from older agents
 	// AllowTools is the producer's opt-in for client-side tool calls, left out for agents before 0.1.8.
 	AllowTools   *bool       `json:"allow_tools,omitempty"`
-	Vouches      int         `json:"vouches"`      // active peer vouches from enabled community boxes or steward
+	Vouches      int         `json:"vouches"`      // active vouches, the steward's included (store.CountActiveVouches)
 	VouchedOnly  bool        `json:"vouched_only"` // producer restricts callers to vouched keys or box owners
 	AgentVersion string      `json:"agent_version"`
 	Usage        totalsView  `json:"usage"`  // from the ledger: 2xx rows since the box was created
