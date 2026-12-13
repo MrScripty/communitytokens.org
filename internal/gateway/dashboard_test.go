@@ -121,6 +121,8 @@ type statsJSON struct {
 	CallsAll       int      `json:"calls_all"`
 	TokensToday    int64    `json:"tokens_today"`
 	TokensAll      int64    `json:"tokens_all"`
+	EqTokensToday  int64    `json:"equivalent_tokens_today"`
+	EqTokensAll    int64    `json:"equivalent_tokens_all"`
 	ImagesAll      *int64   `json:"images_created_all"`
 	TranscribedAll *float64 `json:"seconds_transcribed_all"`
 	Throughput     []struct {
@@ -268,7 +270,8 @@ func TestStatsMedia(t *testing.T) {
 	media := func(id, box string, ts time.Time, status int, kind, unit string, qty float64) {
 		t.Helper()
 		u := store.Usage{ID: id, TS: ts, Box: box, KeyID: "k-dash", Model: "z-image-turbo", DurationMS: 900, Status: status,
-			Test: strings.HasPrefix(box, "test-"), MediaKind: kind, MediaUnit: unit, MediaQty: &qty}
+			Test: strings.HasPrefix(box, "test-"), MediaKind: kind, MediaUnit: unit, MediaQty: &qty,
+			EquivalentTokens: store.EquivalentTokensFor(unit, qty)}
 		if err := e.st.InsertUsage(t.Context(), u); err != nil {
 			t.Fatal(err)
 		}
@@ -292,6 +295,10 @@ func TestStatsMedia(t *testing.T) {
 	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
 	if s.ImagesAll == nil || *s.ImagesAll != 4 || s.TranscribedAll == nil || *s.TranscribedAll != 5.8 {
 		t.Fatalf("images %v, seconds transcribed %v; want 4 and 5.8", deref(s.ImagesAll), deref(s.TranscribedAll))
+	}
+	if s.TokensToday != 0 || s.TokensAll != 0 || s.EqTokensToday != 4981 || s.EqTokensAll != 6520 {
+		t.Fatalf("tokens today/all=%d/%d eq today/all=%d/%d; want 0/0 and 4981/6520",
+			s.TokensToday, s.TokensAll, s.EqTokensToday, s.EqTokensAll)
 	}
 }
 

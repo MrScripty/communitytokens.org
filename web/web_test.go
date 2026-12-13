@@ -981,7 +981,8 @@ func TestDashboardAggregateStats(t *testing.T) {
 		`data-stat="gpu_cores_shared"`, `data-stat="gpu_cores_total_text"`,
 		`data-stat="keys_today"`, `data-stat="keys_all_text"`,
 		`data-stat="calls_today"`, `data-stat="calls_all_text"`,
-		`data-stat="tokens_today"`, `data-stat="tokens_all"`,
+		`data-stat="tokens_today"`, `data-stat="eq_tokens_today_text"`,
+		`data-stat="tokens_all"`, `data-stat="eq_tokens_all_text"`,
 		`data-stat="images_created_all"`, `data-stat="seconds_transcribed_all"`,
 	} {
 		if !strings.Contains(dash, slot) {
@@ -989,7 +990,8 @@ func TestDashboardAggregateStats(t *testing.T) {
 		}
 	}
 	js := read(t, "dashboard.js")
-	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all", "images_created_all", "seconds_transcribed_all"} {
+	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all",
+		"equivalent_tokens_today", "equivalent_tokens_all", "images_created_all", "seconds_transcribed_all"} {
 		if !strings.Contains(js, "s."+field) {
 			t.Errorf("dashboard.js does not read s.%s", field)
 		}

@@ -180,7 +180,9 @@ function main(handed, takeKey) {
     stat("calls_today", n(s.calls_today));
     stat("calls_all_text", finite(s.calls_all) ? "of " + num(s.calls_all) + " total" : "");
     stat("tokens_today", n(s.tokens_today));
+    stat("eq_tokens_today_text", finite(s.equivalent_tokens_today) && s.equivalent_tokens_today > 0 ? "+" + num(s.equivalent_tokens_today) + " eq." : "");
     stat("tokens_all", n(s.tokens_all));
+    stat("eq_tokens_all_text", finite(s.equivalent_tokens_all) && s.equivalent_tokens_all > 0 ? "+" + num(s.equivalent_tokens_all) + " eq." : "");
     stat("images_created_all", n(s.images_created_all));
     stat("images_created_unit", s.images_created_all === 1 ? "image" : "images");
     stat("seconds_transcribed_all", n(s.seconds_transcribed_all));
