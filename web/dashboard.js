@@ -182,6 +182,7 @@ function main(handed, takeKey) {
     stat("tokens_today", n(s.tokens_today));
     stat("tokens_all", n(s.tokens_all));
     stat("images_created_all", n(s.images_created_all));
+    stat("images_created_unit", s.images_created_all === 1 ? "image" : "images");
     stat("seconds_transcribed_all", n(s.seconds_transcribed_all));
     lastThroughput = Array.isArray(s.throughput) ? s.throughput : [];
     renderThroughput();

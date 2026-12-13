@@ -719,9 +719,10 @@ func TestLedgerMedia(t *testing.T) {
 }
 
 // TestStatsMedia: Community Stats shows the images created and the seconds transcribed, all time,
-// as /api/stats gives them. A field the API lacks shows a dash, and 0 shows only when the API says
-// 0. The tiles stay one row on the projector and a laptop, the live windows still fit the
-// projector, and on a phone every label and figure shows whole.
+// as /api/stats gives them, in one tile: "Media created, all time", "N images · M s transcribed".
+// A field the API lacks shows a dash, and 0 shows only when the API says 0. The tiles stay one row
+// on the projector and a laptop; the live windows still fit the projector, the taskbar showing on
+// a 1040-high screen included; and on a phone every label and figure shows whole.
 func TestStatsMedia(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -735,6 +736,8 @@ func TestStatsMedia(t *testing.T) {
 	}
 	images := `document.querySelector('[data-stat="images_created_all"]').textContent`
 	secs := `document.querySelector('[data-stat="seconds_transcribed_all"]').textContent`
+	tile := `document.querySelector('[data-stat="images_created_all"]').closest("li")`
+	value := tile + `.querySelector(".stat-value").textContent.replace(/\s+/g, " ")`
 	for _, vp := range []viewport{
 		{name: "stats-media-1920x1080", width: 1920, height: 1080, scale: 1},
 		{name: "stats-media-1512x860", width: 1512, height: 860, scale: 1},
@@ -747,6 +750,9 @@ func TestStatsMedia(t *testing.T) {
 			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
 			p.wait("the media figures", `document.fonts.status === "loaded" && `+images+` === "4,321" && `+secs+` === "98,765.4"`, 15*time.Second)
 			pause(t.Context(), 300*time.Millisecond)
+			if got := eval[[]string](p, "the media tile", `[`+tile+`.querySelector(".stat-label").textContent, `+value+`]`); !slices.Equal(got, []string{"Media created, all time", "4,321 images · 98,765.4 s transcribed"}) {
+				t.Errorf("the media tile reads %q", got)
+			}
 			if !vp.mobile {
 				if rows := eval[int](p, "tile rows", `new Set([...document.querySelectorAll(".stat-tiles li")].map((li) => Math.round(li.getBoundingClientRect().top))).size`); rows != 1 {
 					t.Errorf("the stat tiles take %d rows at %dx%d, want 1", rows, vp.width, vp.height)
@@ -767,9 +773,25 @@ func TestStatsMedia(t *testing.T) {
 			}
 
 			setStats(map[string]any{"images_created_all": 0, "seconds_transcribed_all": 0})
-			p.wait("0 where the API says 0", images+` === "0" && `+secs+` === "0"`, 15*time.Second)
+			p.wait("0 where the API says 0", images+` === "0" && `+secs+` === "0" && `+value+` === "0 images · 0 s transcribed"`, 15*time.Second)
+			setStats(map[string]any{"images_created_all": 1, "seconds_transcribed_all": 2.5})
+			p.wait("one image", value+` === "1 image · 2.5 s transcribed"`, 15*time.Second)
 			setStats(map[string]any{"images_created_all": nil, "seconds_transcribed_all": nil})
 			p.wait("a dash where the API lacks the field", images+` === "–" && `+secs+` === "–"`, 15*time.Second)
+
+			if vp.width == 1920 {
+				// A 1080 projector less a browser's bar, with the taskbar showing: the live windows
+				// still fit, and the network drawing keeps its floor.
+				setStats(nil)
+				p.wait("the media figures again", images+` === "4,321"`, 15*time.Second)
+				p.do("close the Ledger", chromedp.Click(chromedp.CSS("#usage-ledger .tb-close")))
+				p.wait("the taskbar", `!!document.querySelector(".taskbar") && document.querySelector(".taskbar").getClientRects().length > 0`, 5*time.Second)
+				p.do("resize to 1920x1040", chromedp.EmulateViewport(1920, 1040, chromedp.EmulateScale(vp.scale)))
+				p.wait("the layout at 1920x1040", `innerWidth === 1920 && innerHeight === 1040`, 5*time.Second)
+				pause(t.Context(), 300*time.Millisecond)
+				checkFits(t, p)
+				p.snap("taskbar-1920x1040", "")
+			}
 			p.finish(&site{port: f.port})
 		})
 	}
