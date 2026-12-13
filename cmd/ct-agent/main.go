@@ -1,6 +1,7 @@
 // Command ct-agent shares a model on this computer through communitytokens.org.
 //
-//	ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]
+//	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]
+//	ct-agent configure [--engine URL] [--model NAME] [--config PATH]
 //	ct-agent run [--keep-alive DURATION] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
@@ -21,9 +22,12 @@ import (
 )
 
 const usage = `ct-agent shares a model on this computer through communitytokens.org.
+It forwards only to an engine bound on loopback (127.0.0.1 or ::1) on this computer.
 
 Usage:
-  ct-agent enroll CODE [--server URL] [--model NAME]   enroll this computer with the code from the page
+  ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME]
+                                                       enroll this computer with the code from the page
+  ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
   ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
                                                        through Ollama's native chat, Ollama keeps them
                                                        loaded DURATION after each call (default 30m)
@@ -37,9 +41,10 @@ Each command takes --config PATH (default ~/.communitytokens/config.json).
 var runAgent = agent.Run
 
 var synopsis = map[string]string{
-	"enroll": "ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]",
-	"run":    "ct-agent run [--keep-alive DURATION] [--config PATH]",
-	"status": "ct-agent status [--config PATH]",
+	"enroll":    "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
+	"configure": "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
+	"run":       "ct-agent run [--keep-alive DURATION] [--config PATH]",
+	"status":    "ct-agent status [--config PATH]",
 }
 
 func main() {
@@ -64,7 +69,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "enroll", "run", "status":
+	case "enroll", "configure", "run", "status":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -76,9 +81,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.SetOutput(stdout)
 	}
 	configPath := fs.String("config", "", "configuration `file` (default ~/.communitytokens/config.json)")
-	server, model := new(string), new(string)
+	server, engineURL, model := new(string), new(string), new(string)
 	if cmd == "enroll" {
 		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
+	}
+	if cmd == "enroll" || cmd == "configure" {
+		fs.StringVar(engineURL, "engine", "", "local loopback `port or URL` on 127.0.0.1 or ::1 (for example 8080 or http://127.0.0.1:8080)")
 		fs.StringVar(model, "model", "", "the `model` to share; without it ct-agent lists the engine's models and asks")
 	}
 	keepAlive := new(time.Duration)
@@ -104,18 +112,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	want := map[string]int{"enroll": 1, "run": 0, "status": 0}[cmd]
+	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
 	}
 
-	env := agent.Env{ConfigPath: *configPath, Out: stdout, KeepAlive: *keepAlive}
+	env := agent.Env{ConfigPath: *configPath, Out: stdout, EngineURL: *engineURL, KeepAlive: *keepAlive}
 	switch cmd {
 	case "enroll":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
 		env.In = in
 		err = agent.Enroll(ctx, env, pos[0], *server, *model)
+		done()
+	case "configure":
+		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		env.In = in
+		err = agent.Configure(ctx, env, *model)
 		done()
 	case "run":
 		err = runAgent(ctx, env)

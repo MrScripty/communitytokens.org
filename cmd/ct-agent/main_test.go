@@ -155,17 +155,21 @@ func TestRunCommands(t *testing.T) {
 		code        int
 		out, errOut string
 	}{
-		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--model NAME] [--config PATH]", ""},
-		{[]string{"help"}, 0, "ct-agent enroll CODE", ""},
-		{[]string{"version"}, 0, "ct-agent 0.1.1 (dev)\n", ""},
+		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]", ""},
+		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--config PATH]", ""},
+		{[]string{"help"}, 0, "127.0.0.1", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.2 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},
 		{[]string{"serve"}, 2, "", `unknown command "serve"`},
 		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},
 		{[]string{"enroll", "a", "b"}, 2, "", "Usage: ct-agent enroll CODE"},
+		{[]string{"configure", "extra"}, 2, "", "Usage: ct-agent configure"},
 		{[]string{"run", "extra"}, 2, "", "Usage: ct-agent run"},
 		{[]string{"status", "--config", missing}, 1, "Not enrolled: no configuration at " + missing, ""},
+		{[]string{"configure", "--config", missing}, 1, "", "ct-agent: not enrolled: no configuration at " + missing},
 		{[]string{"run", "--config", missing}, 1, "", "ct-agent: not enrolled: no configuration at " + missing},
 		{[]string{"enroll", "CODE", "--server", "http://example.com", "--config", missing}, 1, "", "must use https"},
+		{[]string{"enroll", "CODE", "--engine", "http://192.168.1.5:8080", "--config", missing}, 1, "", "127.0.0.1"},
 	} {
 		var out, errOut bytes.Buffer
 		code := run(context.Background(), tc.args, &out, &errOut)

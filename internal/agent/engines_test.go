@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/engine"
+	"github.com/past5/communitytokens.org/internal/proto"
 )
 
 // openAIEngine is a vLLM or llama-server box built from the documented replies (see
@@ -38,6 +39,11 @@ func newOpenAIEngine(t *testing.T, kind string) *openAIEngine {
 		})
 		m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"llama-3.1-8b","object":"model","created":1735142223,"owned_by":"llamacpp","meta":{"n_ctx_train":131072}}]}`)
+		})
+	case "strata":
+		m.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, `{"version":"0.4.1"}`) })
+		m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen4-35b-a3b-unlocked","object":"model","owned_by":"strata","context_length":131072}]}`)
 		})
 	}
 	m.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +83,7 @@ func TestOpenAIEnginesRelayThroughV1(t *testing.T) {
 	}{
 		{"vllm", engine.NameVLLM, "0.10.2", "qwen2.5-7b", 32768, "Engine: vLLM 0.10.2 at "},
 		{"llama", engine.NameLlama, "", "llama-3.1-8b", 8192, "Engine: llama.cpp llama-server at "},
+		{"strata", engine.NameStrata, "0.4.1", "qwen4-35b-a3b-unlocked", 131072, "Engine: Strata 0.4.1 at "},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			eng, gw := newOpenAIEngine(t, tc.kind), newFakeGateway(t)
@@ -160,5 +167,128 @@ func TestEnrollClosedEngineURL(t *testing.T) {
 	}
 	if n := strings.Count(err.Error(), "run the command again"); n != 1 {
 		t.Fatalf("%d mentions of running the command again in %q", n, err)
+	}
+}
+
+// TestChooseModelLatestTag: a model name without a tag resolves to <name>:latest when no exact
+// match exists; an explicit wrong tag still fails.
+func TestChooseModelLatestTag(t *testing.T) {
+	env, _ := newTestEnv(t, "")
+	info := proto.EngineInfo{Name: "Ollama"}
+	models := []proto.Model{{Name: "embed:latest"}, {Name: "qwen4-35b-a3b-unlocked:latest"}}
+	i, err := chooseModel(env, info, models, "qwen4-35b-a3b-unlocked")
+	if err != nil || i != 1 {
+		t.Fatalf("got (%d, %v), want (1, nil)", i, err)
+	}
+	if _, err := chooseModel(env, info, models, "qwen4-35b-a3b-unlocked:q8"); err == nil {
+		t.Fatal("explicit missing tag should fail")
+	}
+}
+
+// TestChooseEngine: when multiple engines answer, --model picks the matching engine; with no
+// terminal an active/loaded engine beats an idle one; with a terminal the producer picks.
+func TestChooseEngine(t *testing.T) {
+	idleOllama := engine.Detected{
+		Info:      proto.EngineInfo{Name: "Ollama", Version: "0.40.21", BaseURL: "http://127.0.0.1:11434"},
+		Models:    []proto.Model{{Name: "embed-tiny:latest"}},
+		HasLoaded: false,
+	}
+	activeStrata := engine.Detected{
+		Info:      proto.EngineInfo{Name: engine.NameStrata, BaseURL: "http://127.0.0.1:8080"},
+		Models:    []proto.Model{{Name: "qwen4-35b-a3b-unlocked", ContextLength: 131072, ContextLabel: engine.ContextServed}},
+		HasLoaded: true,
+	}
+	both := []engine.Detected{idleOllama, activeStrata}
+
+	// 1. --model matches the second engine automatically.
+	env, _ := newTestEnv(t, "")
+	got, err := chooseEngine(env, both, "qwen4-35b-a3b-unlocked")
+	if err != nil || got.Info.Name != engine.NameStrata {
+		t.Fatalf("by model: got %+v %v", got, err)
+	}
+
+	// 2. No terminal prefers the engine that has a model loaded/serving.
+	env, out := newTestEnv(t, "")
+	env.In = nil
+	got, err = chooseEngine(env, both, "")
+	if err != nil || got.Info.Name != engine.NameStrata {
+		t.Fatalf("no terminal loaded preference: got %+v %v\n%s", got, err, out)
+	}
+
+	// 3. Interactive terminal lets the producer choose engine 2.
+	env, _ = newTestEnv(t, "")
+	env.In = strings.NewReader("2\n")
+	got, err = chooseEngine(env, both, "")
+	if err != nil || got.Info.Name != engine.NameStrata {
+		t.Fatalf("interactive pick 2: got %+v %v", got, err)
+	}
+}
+
+// TestConfigureUpdatesWithoutCode: Configure updates engine_base_url and models in an existing
+// config while keeping server, box and token intact, without burning an enrollment code.
+func TestConfigureUpdatesWithoutCode(t *testing.T) {
+	strata := newOpenAIEngine(t, "strata")
+	env, out := newTestEnv(t, strata.srv.URL)
+	// Before enrollment: ErrNotEnrolled.
+	if err := Configure(context.Background(), env, ""); err == nil || !strings.Contains(err.Error(), "not enrolled") {
+		t.Fatalf("missing config: got %v, want ErrNotEnrolled", err)
+	}
+	// Existing enrollment on Ollama.
+	orig := Config{
+		Server:        "https://communitytokens.org",
+		Box:           "archlinux",
+		Token:         "tok_keep_existing_secret_token",
+		Models:        []string{"embed-tiny:latest"},
+		EngineBaseURL: "http://127.0.0.1:11434",
+	}
+	if err := SaveConfig(env.ConfigPath, orig); err != nil {
+		t.Fatal(err)
+	}
+	// Reconfigure to Strata without any enrollment code.
+	if err := Configure(context.Background(), env, "qwen4-35b-a3b-unlocked"); err != nil {
+		t.Fatalf("Configure: %v\n%s", err, out)
+	}
+	after, err := LoadConfig(env.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Server != orig.Server || after.Box != orig.Box || after.Token != orig.Token {
+		t.Fatalf("identity changed: got %+v, want server/box/token preserved", after)
+	}
+	if after.EngineBaseURL != strata.srv.URL || len(after.Models) != 1 || after.Models[0] != "qwen4-35b-a3b-unlocked" {
+		t.Fatalf("engine/models not updated: %+v", after)
+	}
+	if strings.Contains(out.String(), orig.Token) {
+		t.Error("Configure printed the box token")
+	}
+	// Non-loopback --engine URL is refused.
+	badEnv, _ := newTestEnv(t, "http://192.168.1.5:8080")
+	badEnv.ConfigPath = env.ConfigPath
+	if err := Configure(context.Background(), badEnv, ""); err == nil || !strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("non-loopback engine: got %v", err)
+	}
+
+	// Bare port shorthand (--engine <port> or :<port>) resolves to http://127.0.0.1:<port>.
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(strata.srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []string{port, ":" + port} {
+		portEnv, _ := newTestEnv(t, spec)
+		portEnv.ConfigPath = env.ConfigPath
+		if err := Configure(context.Background(), portEnv, "qwen4-35b-a3b-unlocked"); err != nil {
+			t.Fatalf("Configure --engine %q: %v", spec, err)
+		}
+		gotCfg, err := LoadConfig(env.ConfigPath)
+		if err != nil || gotCfg.EngineBaseURL != "http://127.0.0.1:"+port {
+			t.Fatalf("--engine %q saved %+v %v", spec, gotCfg, err)
+		}
+	}
+	for _, bad := range []string{"0", "70000", ":0"} {
+		portEnv, _ := newTestEnv(t, bad)
+		portEnv.ConfigPath = env.ConfigPath
+		if err := Configure(context.Background(), portEnv, ""); err == nil {
+			t.Fatalf("invalid port %q should fail", bad)
+		}
 	}
 }

@@ -532,3 +532,116 @@ func TestDetectNoneNamesFour(t *testing.T) {
 		t.Errorf("error %q lacks the last line %q", err, want)
 	}
 }
+
+// TestDetectOllamaLoadedFirst: models currently loaded in /api/ps move ahead of unloaded models
+// from /api/tags, so model 1 (the default when pressing Enter or with no terminal) is the model
+// the engine has loaded.
+func TestDetectOllamaLoadedFirst(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			_, _ = w.Write([]byte(`{"version":"0.40.21"}`))
+		case "/api/tags":
+			_, _ = w.Write([]byte(`{"models":[{"name":"unloaded-huge:latest","details":{}},{"name":"active-model:latest","details":{}},{"name":"embed-tiny:latest","details":{}}]}`))
+		case "/api/ps":
+			_, _ = w.Write([]byte(`{"models":[{"name":"active-model:latest","model":"active-model:latest","context_length":32768}]}`))
+		case "/api/show":
+			_, _ = w.Write([]byte(`{"details":{},"model_info":{}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	_, models, err := DetectAt(context.Background(), srv.URL)
+	if err != nil || len(models) != 3 {
+		t.Fatalf("%+v %v", models, err)
+	}
+	if models[0].Name != "active-model:latest" {
+		t.Fatalf("first model %q, want active-model:latest (loaded in /api/ps)", models[0].Name)
+	}
+}
+
+// TestDetectOpenAIStrataAndContext: an OpenAI-compatible server that identifies itself as Strata
+// through owned_by or its Server header is named Strata dynamically (never hardcoded to port 8080),
+// and context_length or max_model_len from /v1/models is reported as served context.
+func TestDetectOpenAIStrataAndContext(t *testing.T) {
+	strataOwned := openAIStub(map[string]string{
+		"/v1/models": `{"object":"list","data":[{"id":"qwen4-35b-a3b-unlocked","object":"model","owned_by":"strata","context_length":131072}]}`,
+		"/version":   `{"version":"0.4.1"}`,
+	})
+	defer strataOwned.Close()
+	info, models, err := DetectAt(context.Background(), strataOwned.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != NameStrata || info.Version != "0.4.1" {
+		t.Fatalf("owned_by strata: info %+v", info)
+	}
+	if len(models) != 1 || models[0].Name != "qwen4-35b-a3b-unlocked" || models[0].ContextLength != 131072 || models[0].ContextLabel != ContextServed {
+		t.Fatalf("owned_by strata: models %+v", models)
+	}
+
+	// Server header dynamically names any OpenAI-compatible engine that identifies itself
+	// (such as Strata or Warden) without hardcoding each engine name; generic HTTP servers stay generic.
+	for _, tc := range []struct {
+		header, wantName, wantVer string
+	}{
+		{"Strata/1.2.0", "Strata", "1.2.0"},
+		{"Warden/0.3.0", "Warden", "0.3.0"},
+		{"uvicorn", NameGeneric, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Server", tc.header)
+			if r.URL.Path == "/v1/models" {
+				_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"qwen4-35b-a3b-unlocked","owned_by":"local","max_model_len":131072}]}`))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		info, models, err = DetectAt(context.Background(), srv.URL)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("header %q: %v", tc.header, err)
+		}
+		if info.Name != tc.wantName || info.Version != tc.wantVer {
+			t.Fatalf("header %q: info %+v, want (%q, %q)", tc.header, info, tc.wantName, tc.wantVer)
+		}
+		if len(models) != 1 || models[0].ContextLength != 131072 || models[0].ContextLabel != ContextServed {
+			t.Fatalf("header %q: models %+v", tc.header, models)
+		}
+	}
+
+	// An unidentified OpenAI server on port 8080 stays generic (nothing hardcoded to the port).
+	generic := openAIStub(map[string]string{
+		"/v1/models": `{"object":"list","data":[{"id":"some-model","owned_by":"someone","context_length":65536}]}`,
+	})
+	defer generic.Close()
+	info, models, err = detect(context.Background(), closedURL(t), closedURL(t), closedURL(t), generic.URL)
+	if err != nil || info.Name != NameGeneric || len(models) != 1 || models[0].ContextLength != 65536 || models[0].ContextLabel != ContextServed {
+		t.Fatalf("generic on 8080: info %+v models %+v err %v", info, models, err)
+	}
+}
+
+// TestDetectAllMultipleEngines: detectAll returns every answering engine across the four ports,
+// recording whether each has a loaded/serving model.
+func TestDetectAllMultipleEngines(t *testing.T) {
+	olIdle := ollamaServer(t) // /api/ps returns 404 -> HasLoaded false
+	defer olIdle.Close()
+	strata := openAIStub(map[string]string{
+		"/v1/models": `{"object":"list","data":[{"id":"qwen4-35b-a3b-unlocked","owned_by":"strata","context_length":131072}]}`,
+	})
+	defer strata.Close()
+	found, err := detectAll(context.Background(), olIdle.URL, closedURL(t), closedURL(t), strata.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 2 {
+		t.Fatalf("got %d engines, want 2: %+v", len(found), found)
+	}
+	if found[0].Info.Name != "Ollama" || found[0].HasLoaded {
+		t.Errorf("first engine %+v, want idle Ollama", found[0])
+	}
+	if found[1].Info.Name != NameStrata || !found[1].HasLoaded {
+		t.Errorf("second engine %+v, want serving Strata", found[1])
+	}
+}
