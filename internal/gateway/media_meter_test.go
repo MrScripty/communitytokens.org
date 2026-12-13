@@ -250,6 +250,16 @@ func TestMeterTranscriptionSeconds(t *testing.T) {
 		{"MP3 upload, engine usage says 4.5 s", mp3CT, mp3Form, "application/json", `{"text":"hi","usage":{"type":"duration","seconds":4.5}}`, 4.5},
 		{"MP3 upload, engine says 9,000 s", mp3CT, mp3Form, "application/json", `{"text":"hi","duration":9000}`, 0},
 		{"MP3 upload, captions", mp3CT, mp3Form, "text/plain", "hi", 0},
+		// Seconds count only on a transcript, however well the upload measured.
+		{"WAV upload, empty transcript", wavCT, wavForm, "application/json", `{"text":""}`, 3},
+		{"WAV upload, WebVTT", wavCT, wavForm, "text/vtt", "WEBVTT\n\n00:00.000 --> 00:03.000\nhi\n", 3},
+		{"WAV upload, plain text", wavCT, wavForm, "text/plain", "hi", 3},
+		{"WAV upload, a chat-only box's JSON error", wavCT, wavForm, "application/json", `{"error":{"message":"Unexpected endpoint"}}`, 0},
+		{"WAV upload, a chat answer", wavCT, wavForm, "application/json", `{"choices":[{"message":{"content":"hi"}}]}`, 0},
+		{"WAV upload, text is null", wavCT, wavForm, "application/json", `{"text":null,"duration":3}`, 0},
+		{"WAV upload, an HTML page", wavCT, wavForm, "text/html", "<html><body>hi</body></html>", 0},
+		{"WAV upload, a stream", wavCT, wavForm, "text/event-stream", "data: {\"type\":\"transcript.text.done\",\"text\":\"hi\"}\n\n", 0},
+		{"WAV upload, JSON past the buffer", wavCT, wavForm, "application/json", `{"text":"` + strings.Repeat("a", MaxBody) + `"}`, 0},
 	} {
 		m := meterFor(tc.mt, extractRequestMedia(pathAudioTranscriptions, tc.reqCT, tc.form))
 		m.feed([]byte(tc.body))

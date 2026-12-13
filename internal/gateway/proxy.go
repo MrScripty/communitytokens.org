@@ -652,6 +652,27 @@ func (m *meter) tokens() (prompt, completion *int) {
 
 // media returns factual media measurements for successful (2xx) non-text calls and, when the
 // engine reported no token counts of its own, the disclosed v1 equivalent token count.
+// transcript reports whether a transcription call's answer is a transcript: a JSON answer held in
+// the buffer whose top-level text is a string, or a plain text, SubRip or WebVTT answer. A JSON
+// answer past the buffer and a stream cannot be checked, so they count as none, as do a chat-only
+// box's JSON error, a chat answer and an HTML page.
+func (m *meter) transcript() bool {
+	switch {
+	case m.jsonBody:
+		var v struct {
+			Text *string `json:"text"`
+		}
+		return m.body != nil && json.Unmarshal(m.body, &v) == nil && v.Text != nil
+	case m.sse:
+		return false
+	}
+	switch m.respType {
+	case "text/plain", "text/vtt", "application/x-subrip", "text/srt", "application/srt":
+		return true
+	}
+	return false
+}
+
 func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *float64, eq *int) {
 	if status < 200 || status > 299 || m.respBytes <= 0 {
 		return "", "", nil, nil
@@ -682,8 +703,11 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitCharacter, &q
 		}
 	case pathAudioTranscriptions:
-		// The gateway's measurement of the upload wins; the engine's duration counts only for an
-		// upload the gateway cannot measure.
+		// Seconds count only on a transcript (m.transcript). The gateway's measurement of the
+		// upload wins; the engine's duration counts only for an upload the gateway cannot measure.
+		if !m.transcript() {
+			break
+		}
 		var sec float64
 		if plausibleDuration(m.req.audioSec) {
 			sec = m.req.audioSec
