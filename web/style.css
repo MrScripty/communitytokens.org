@@ -144,12 +144,14 @@ a {
   /* on: --cobalt --night */
 }
 
-.window a {
+.window a,
+.vouch-window a {
   color: var(--navy);
   /* on: --grey --white --light */
 }
 
-.window a:hover {
+.window a:hover,
+.vouch-window a:hover {
   color: var(--cobalt);
   /* on: --grey --white --light */
 }
@@ -159,7 +161,8 @@ a {
   outline-offset: 2px;
 }
 
-.window :focus-visible {
+.window :focus-visible,
+.vouch-window :focus-visible {
   outline: 3px dotted var(--black);
   outline-offset: 2px;
 }
