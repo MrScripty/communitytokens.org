@@ -74,6 +74,10 @@ var addedColumns = [][3]string{
 	{"enrollments", "location", "TEXT"},                            // the location declared at start; NULL when none was given
 	{"boxes", "location", "TEXT NOT NULL DEFAULT ''"},              // the location its producer declared; "" when none
 	{"boxes", "title", "TEXT NOT NULL DEFAULT ''"},                 // the player class the admin set for the leaderboard; "" when none
+	{"usage", "media_kind", "TEXT NOT NULL DEFAULT ''"},            // image, speech, transcription, or "" for text chat
+	{"usage", "media_unit", "TEXT NOT NULL DEFAULT ''"},            // image, second, character, or ""
+	{"usage", "media_qty", "REAL"},                                 // factual measured media count or duration; NULL when absent
+	{"usage", "equivalent_tokens", "INTEGER"},                      // disclosed equivalent token count for media rows without engine tokens
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -188,6 +192,8 @@ type Key struct {
 }
 
 // Usage is one ledger row. Token counts and TTFTMS are nil when the engine did not report them.
+// MediaKind, MediaUnit and MediaQty hold factual gateway measurements on image and audio calls;
+// EquivalentTokens holds the disclosed v1 equivalent only when the engine reported no tokens.
 type Usage struct {
 	ID               string
 	TS               time.Time
@@ -199,6 +205,10 @@ type Usage struct {
 	DurationMS       int
 	Status           int
 	Test             bool
+	MediaKind        string
+	MediaUnit        string
+	MediaQty         *float64
+	EquivalentTokens *int
 }
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
@@ -395,9 +405,10 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test)
-VALUES(?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
-		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
+		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens)); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)
@@ -425,23 +436,33 @@ func (s *Store) ListUsage(ctx context.Context, box string) ([]Usage, error) {
 	return out, rows.Err()
 }
 
-const usageCols = `u.id,u.ts,u.box,u.key_id,u.model,u.prompt_tokens,u.completion_tokens,u.ttft_ms,u.duration_ms,u.status,u.test`
+const usageCols = `u.id,u.ts,u.box,u.key_id,u.model,u.prompt_tokens,u.completion_tokens,u.ttft_ms,u.duration_ms,u.status,u.test,u.media_kind,u.media_unit,u.media_qty,u.equivalent_tokens`
 
 // scanUsage reads usageCols, then any extra columns into extra.
 func scanUsage(rows *sql.Rows, extra ...any) (Usage, error) {
 	var u Usage
 	var ts int64
-	var p, c, f sql.NullInt64
-	dest := append([]any{&u.ID, &ts, &u.Box, &u.KeyID, &u.Model, &p, &c, &f, &u.DurationMS, &u.Status, &u.Test}, extra...)
+	var p, c, f, eq sql.NullInt64
+	var mq sql.NullFloat64
+	dest := append([]any{&u.ID, &ts, &u.Box, &u.KeyID, &u.Model, &p, &c, &f, &u.DurationMS, &u.Status, &u.Test,
+		&u.MediaKind, &u.MediaUnit, &mq, &eq}, extra...)
 	if err := rows.Scan(dest...); err != nil {
 		return u, err
 	}
 	u.TS = time.Unix(ts, 0).UTC()
 	u.PromptTokens, u.CompletionTokens, u.TTFTMS = intPtr(p), intPtr(c), intPtr(f)
+	u.MediaQty, u.EquivalentTokens = floatPtr(mq), intPtr(eq)
 	return u, nil
 }
 
 func nullInt(p *int) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func nullFloat(p *float64) any {
 	if p == nil {
 		return nil
 	}
@@ -453,6 +474,14 @@ func intPtr(n sql.NullInt64) *int {
 		return nil
 	}
 	v := int(n.Int64)
+	return &v
+}
+
+func floatPtr(n sql.NullFloat64) *float64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Float64
 	return &v
 }
 
@@ -914,11 +943,15 @@ func (s *Store) ListBoxes(ctx context.Context) ([]Box, error) {
 	return out, rows.Err()
 }
 
-// Totals counts a box's served requests (status 2xx) and the tokens its engine reported for them.
+// Totals counts a box's served requests (status 2xx), engine-reported tokens, measured media
+// units (images and audio seconds), and disclosed equivalent tokens for media rows.
 type Totals struct {
 	Box                            string
 	Requests                       int
 	PromptTokens, CompletionTokens int64
+	Images                         int64
+	AudioSeconds                   float64
+	EquivalentTokens               int64
 }
 
 // BoxTotals returns each box's totals since the box was created, so a released name's history
@@ -933,7 +966,7 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 	out := map[string]Totals{}
 	for rows.Next() {
 		var t Totals
-		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens); err != nil {
+		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.EquivalentTokens); err != nil {
 			return nil, err
 		}
 		out[t.Box] = t
@@ -954,11 +987,13 @@ func (s *Store) LedgerTotalsSince(ctx context.Context, since time.Time, includeT
 	return s.totals(ctx, sqlTotalsSince, since.Unix(), includeTest)
 }
 
-// usageSums sums a group's prompt and completion tokens (table alias u) as whole numbers. TOTAL
-// adds in floating point and never fails, where SUM over integers fails the whole query once a
-// sum passes the integer limit; CAST holds the result at that limit. The gateway stores no count
-// above 10,000,000, so a sum is exact until a box has served about 900 million calls.
-const usageSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.completion_tokens) AS INTEGER)`
+// usageSums sums a group's prompt/completion tokens, measured media units and equivalent tokens
+// (table alias u). TOTAL adds in floating point and never fails, where SUM over integers fails the
+// whole query once a sum passes the integer limit; CAST holds the result at that limit.
+const usageSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.completion_tokens) AS INTEGER), ` +
+	`CAST(TOTAL(CASE WHEN u.media_kind='image' THEN u.media_qty ELSE 0 END) AS INTEGER), ` +
+	`TOTAL(CASE WHEN u.media_unit='second' THEN u.media_qty ELSE 0 END), ` +
+	`CAST(TOTAL(u.equivalent_tokens) AS INTEGER)`
 
 // shownBox keeps the usage rows (alias u) of boxes that are not disabled: a released name has no
 // box row, and its rows stay.
@@ -984,7 +1019,7 @@ func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals
 	var out []Totals
 	for rows.Next() {
 		var t Totals
-		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens); err != nil {
+		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.EquivalentTokens); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -1021,7 +1056,7 @@ func (s *Store) LedgerRows(ctx context.Context, limit int, includeTest bool) ([]
 // BoxTotal is BoxTotals for one box: its served rows since it was created, found by usage_box_ts.
 func (s *Store) BoxTotal(ctx context.Context, name string) (Totals, error) {
 	t := Totals{Box: name}
-	err := s.db.QueryRowContext(ctx, sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens)
+	err := s.db.QueryRowContext(ctx, sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.EquivalentTokens)
 	return t, err
 }
 

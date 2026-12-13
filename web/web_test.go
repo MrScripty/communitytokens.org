@@ -798,7 +798,7 @@ func TestPageCopy(t *testing.T) {
 		`<span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span>`,
 		`<p id="load-empty" class="empty">Waiting for a box to come online.</p>`,
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
-		`<p id="top-empty" class="empty">A box appears here once it serves a call.</p>`,
+		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
 		`<p id="net-places">Places are as each producer declared them.</p>`,
 		"Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
 		"Community Tokens served today", "Community Tokens served, all time",
@@ -1048,6 +1048,29 @@ func TestDashboardPeerTrust(t *testing.T) {
 	for _, gone := range []string{`Vouched by `, `"peers"`, `Vouched keys only`} {
 		if strings.Contains(js, gone) {
 			t.Errorf("dashboard.js still has %q", gone)
+		}
+	}
+}
+
+// TestDashboardMediaAccountingDisclosure verifies the dashboard discloses the v1 media equivalent
+// token formula and renders factual media units and equivalent tokens separately in the ledger and
+// exported JSON report.
+func TestDashboardMediaAccountingDisclosure(t *testing.T) {
+	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
+	for _, want := range []string{
+		`Text token counts come from each engine's own report.`,
+		`1,500 per image, 30 per audio second, 1 per 4 speech characters`,
+	} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`function mediaRowText(`, `function servedText(`, `function totalsTokensText(`,
+		`equivalent_formula:`, `equivalent_tokens:`, `media_qty:`, `media_unit:`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("dashboard.js lacks %q", want)
 		}
 	}
 }

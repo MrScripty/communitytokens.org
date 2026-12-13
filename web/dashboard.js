@@ -1,5 +1,6 @@
 // Community Compute Dashboard. Every figure on it comes from the gateway's API: /api/stats,
-// /api/boxes (the cards and the badges each box holds), /api/activity and /api/ledger. Every
+// /api/boxes (the cards and the badges each box holds), /api/activity, /api/ledger and
+// /api/leaderboard (Top boxes, the first rows of the leaderboard's Top Contributors). Every
 // value goes into the page as text (textContent); a key handed over in the address lives in this
 // script's memory, and the browser's history keeps the address it came in (ledger ruling 7e).
 "use strict";
@@ -35,6 +36,8 @@ function main(handed, takeKey) {
   const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, keyOnClick } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
+  const TOP_EVERY = 5000; // Top boxes, as often as the leaderboard page reads /api/leaderboard
+  const TOP_ROWS = 5;
   const SITE_EVERY = 10000; // the gateway's name, which an admin can change while the page is open
   const CONSOLE_MAX = 200;
   const RECENT_MAX = 6;
@@ -252,7 +255,6 @@ function main(handed, takeKey) {
     }
     renderNetwork();
     renderLoad();
-    renderTop();
     renderCards(cards);
     if (firstCards) {
       firstCards = false;
@@ -855,19 +857,30 @@ function main(handed, takeKey) {
     fit($("loads"), (k) => "and " + plural(k, "more box", "more boxes") + " online");
   }
 
+  // pollTop shows the first rows of the leaderboard's Top Contributors, in its order and with its
+  // figures: the calls a box answered for consumers, then the tokens they served. Calls a producer
+  // makes to their own box count on neither board. A failed read leaves the list as it was.
+  let topRows = []; // the rows the last good read gave; a resize draws them again
+  async function pollTop() {
+    const r = await call("GET", "/api/leaderboard");
+    if (!r.ok || !r.data || !Array.isArray(r.data.contributors)) {
+      return;
+    }
+    const whole = (v) => Number.isInteger(v) && v >= 0;
+    topRows = r.data.contributors
+      .filter((c) => c && typeof c.box === "string" && BOX_RE.test(c.box) && whole(c.calls) && whole(c.tokens))
+      .slice(0, TOP_ROWS);
+    renderTop();
+  }
+
   function renderTop() {
-    const served = (c) => (c.usage && finite(c.usage.tokens_served) ? c.usage.tokens_served : 0);
-    const ranked = cards.filter((c) => served(c) > 0)
-      .sort((a, b) => served(b) - served(a) || (a.name < b.name ? -1 : 1))
-      .slice(0, 5);
-    show("top-empty", ranked.length === 0);
-    $("tops").replaceChildren(...ranked.map((c, i) => {
+    show("top-empty", topRows.length === 0);
+    $("tops").replaceChildren(...topRows.map((c, i) => {
       const li = document.createElement("li");
-      li.dataset.box = c.name;
+      li.dataset.box = c.box;
       const body = document.createElement("div");
-      body.append(span("label", c.name), document.createElement("br"),
-        span("", plural(c.usage.tokens_served, "token", "tokens") + ", " +
-          (finite(c.usage.requests_served) ? plural(c.usage.requests_served, "call", "calls") : DASH + " calls")));
+      body.append(span("label", c.box), document.createElement("br"),
+        span("", plural(c.calls, "call", "calls") + ", " + plural(c.tokens, "token", "tokens")));
       li.append(span("rank", String(i + 1)), body);
       return li;
     }));
@@ -1275,9 +1288,7 @@ function main(handed, takeKey) {
     }
     setText(f.hours, hoursText(c));
     const u = c.usage || {};
-    setText(f.served, finite(u.requests_served) && finite(u.tokens_served)
-      ? plural(u.requests_served, "request", "requests") + ", " + plural(u.tokens_served, "token", "tokens")
-      : DASH);
+    setText(f.served, servedText(u));
     setText(f.queue, finite(c.queue) && finite(c.in_flight) ? num(c.queue) + " waiting, " + num(c.in_flight) + " running" : DASH);
     setText(f.address, c.api_base || "");
     // Chat opens the box's messenger. Its plain address shows on hover; the key, when this page
@@ -1422,6 +1433,7 @@ function main(handed, takeKey) {
     activityPoller.now();
     statsPoller.now();
     boxesPoller.now();
+    topPoller.now();
     if (failure) {
       say(f.meta, failure, true);
       if (!text.data) {
@@ -1502,6 +1514,71 @@ function main(handed, takeKey) {
     return v === null || v === undefined ? "none" : num(v);
   }
 
+  function formatAudioSecs(v) {
+    return (Math.round(v * 10) / 10).toFixed(1) + " s";
+  }
+
+  function mediaRowText(r) {
+    if (!r || !finite(r.media_qty) || r.media_qty <= 0) {
+      return "";
+    }
+    if (r.media_unit === "image") {
+      return plural(Math.round(r.media_qty), "image", "images");
+    }
+    if (r.media_unit === "second") {
+      return formatAudioSecs(r.media_qty) + (r.media_kind === "speech" ? " speech" : " audio");
+    }
+    if (r.media_unit === "character") {
+      return plural(Math.round(r.media_qty), "char", "chars");
+    }
+    return "";
+  }
+
+  function mediaParts(t) {
+    const parts = [];
+    if (t && finite(t.images_generated) && t.images_generated > 0) {
+      parts.push(plural(t.images_generated, "image", "images"));
+    }
+    if (t && finite(t.audio_seconds) && t.audio_seconds > 0) {
+      parts.push(formatAudioSecs(t.audio_seconds) + " audio");
+    }
+    return parts;
+  }
+
+  function servedText(u) {
+    if (!finite(u.requests_served) || !finite(u.tokens_served)) {
+      return DASH;
+    }
+    const parts = [plural(u.requests_served, "request", "requests")];
+    const hasEq = finite(u.equivalent_tokens) && u.equivalent_tokens > 0;
+    const mp = mediaParts(u);
+    if (u.tokens_served > 0 || (!hasEq && !mp.length)) {
+      parts.push(plural(u.tokens_served, "token", "tokens"));
+    }
+    parts.push(...mp);
+    if (hasEq) {
+      parts.push((u.tokens_served > 0 ? "+" : "") + num(u.equivalent_tokens) + " eq. tokens");
+    }
+    return parts.join(", ");
+  }
+
+  function totalsTokensText(t) {
+    const hasTok = finite(t.tokens_served) && t.tokens_served > 0;
+    const hasEq = finite(t.equivalent_tokens) && t.equivalent_tokens > 0;
+    const mp = mediaParts(t);
+    if (!hasEq && !mp.length) {
+      return n(t.tokens_served);
+    }
+    let text = hasTok ? num(t.tokens_served) : "";
+    if (hasEq) {
+      text += (text ? " (+" : "") + num(t.equivalent_tokens) + " eq." + (text ? ")" : "");
+    }
+    if (mp.length) {
+      text += (text ? " · " : "") + mp.join(", ");
+    }
+    return text || n(t.tokens_served);
+  }
+
   function totalsRow(t, name, tag) {
     const tr = document.createElement("tr");
     const head = cell(tag || "td", name, "", "lead");
@@ -1513,7 +1590,7 @@ function main(handed, takeKey) {
       cell("td", n(t.requests_served), "Requests", "num"),
       cell("td", n(t.prompt_tokens), "Prompt tokens", "num"),
       cell("td", n(t.completion_tokens), "Completion tokens", "num"),
-      cell("td", n(t.tokens_served), "Tokens", "num")
+      cell("td", totalsTokensText(t), "Tokens", "num")
     );
     return tr;
   }
@@ -1540,13 +1617,20 @@ function main(handed, takeKey) {
       const tc = cell("td", "", "Time", "lead");
       tc.append(time);
       const failed = finite(r.status) && (r.status < 200 || r.status >= 300);
+      const mediaTxt = r.prompt_tokens == null && r.completion_tokens == null ? mediaRowText(r) : "";
+      const promptTxt = mediaTxt || count(r.prompt_tokens);
+      const promptEmpty = !mediaTxt && r.prompt_tokens == null;
+      const eqTxt = r.prompt_tokens == null && r.completion_tokens == null && finite(r.equivalent_tokens)
+        ? num(r.equivalent_tokens) + " eq." : "";
+      const compTxt = eqTxt || count(r.completion_tokens);
+      const compEmpty = !eqTxt && r.completion_tokens == null;
       tr.append(
         tc,
         cell("td", r.box || "", "Box"),
         cell("td", r.model || "none", "Model", r.model ? "" : "none"),
         cell("td", r.key || "", "Key"),
-        cell("td", count(r.prompt_tokens), "Prompt tokens", "num" + (r.prompt_tokens == null ? " none" : "")),
-        cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
+        cell("td", promptTxt, "Prompt tokens", "num" + (promptEmpty ? " none" : "")),
+        cell("td", compTxt, "Completion tokens", "num" + (compEmpty ? " none" : "")),
         cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
         cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
         cell("td", finite(r.status) ? String(r.status) : DASH, "Status", "num" + (failed ? " failed" : ""))
@@ -1626,6 +1710,10 @@ function main(handed, takeKey) {
       model: typeof r.model === "string" ? r.model : null,
       prompt_tokens: finite(r.prompt_tokens) ? r.prompt_tokens : null,
       completion_tokens: finite(r.completion_tokens) ? r.completion_tokens : null,
+      media_kind: typeof r.media_kind === "string" && r.media_kind ? r.media_kind : null,
+      media_unit: typeof r.media_unit === "string" && r.media_unit ? r.media_unit : null,
+      media_qty: finite(r.media_qty) ? r.media_qty : null,
+      equivalent_tokens: finite(r.equivalent_tokens) ? r.equivalent_tokens : null,
       ttft_ms_including_queue: finite(r.ttft_ms_including_queue) ? r.ttft_ms_including_queue : null,
       duration_ms: finite(r.duration_ms) ? r.duration_ms : null,
       status: finite(r.status) ? r.status : null,
@@ -1682,6 +1770,7 @@ function main(handed, takeKey) {
         leaderboard: boardR.ok && boardR.data ? boardR.data : null,
         ledger: ledgerR.ok && ledgerR.data
           ? {
+            equivalent_formula: ledgerR.data.equivalent_formula || null,
             totals: ledgerR.data.totals || null,
             status_counts: statusCountsOf(rows),
             rows: rows,
@@ -1722,6 +1811,7 @@ function main(handed, takeKey) {
   const activityPoller = poller(pollActivity, EVERY);
   const ledgerPoller = poller(pollLedger, LEDGER_EVERY);
   const gatewayNamePoller = poller(pollGatewayName, SITE_EVERY);
+  const topPoller = poller(pollTop, TOP_EVERY);
 
   // The figures in the stats row set its height, and the windows below take the rest of the
   // screen: when it changes, the drawings and the console follow as they do on a window resize.
@@ -1773,5 +1863,6 @@ function main(handed, takeKey) {
   activityPoller.start();
   ledgerPoller.start();
   gatewayNamePoller.start();
+  topPoller.start();
   CT.siteInfo();
 }
