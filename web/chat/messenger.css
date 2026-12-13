@@ -598,6 +598,22 @@ label,
   overflow-wrap: anywhere;
 }
 
+.cap-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+}
+
+.cap-badge {
+  display: inline-block;
+  padding: 0 0.45rem;
+  background: var(--code);
+  color: var(--ink);
+  border: 1px solid var(--mid);
+  font-weight: 700;
+}
+
 .transcript {
   flex: 1 1 auto;
   min-height: 10rem;

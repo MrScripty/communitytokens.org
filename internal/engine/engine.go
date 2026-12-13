@@ -491,3 +491,141 @@ func parseServerHeader(raw string) (name, version string) {
 	}
 	return prod, ver
 }
+
+var capabilityEndpoints = []struct {
+	cap  string
+	path string
+}{
+	{proto.CapChat, "/v1/chat/completions"},
+	{proto.CapImages, "/v1/images/generations"},
+	{proto.CapSpeech, "/v1/audio/speech"},
+	{proto.CapTranscriptions, "/v1/audio/transcriptions"},
+}
+
+// ProbeCapabilities dynamically checks which OpenAI-compatible endpoints the engine at
+// info.BaseURL serves without running inference. Ollama exposes chat completions only. Other
+// OpenAI-compatible servers are checked via GET /openapi.json, then lightweight OPTIONS probes
+// (with a wildcard-CORS control check), falling back to a 1-byte malformed JSON POST probe only
+// when OPTIONS is unsupported (501) or answered by a catch-all CORS handler.
+func ProbeCapabilities(ctx context.Context, client *http.Client, info proto.EngineInfo) []string {
+	if info.Name == "Ollama" {
+		return []string{proto.CapChat}
+	}
+	base := strings.TrimSuffix(info.BaseURL, "/")
+	if base == "" {
+		return nil
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	if caps := probeOpenAPI(ctx, client, base); len(caps) > 0 {
+		return caps
+	}
+	if caps, conclusive := probeOptions(ctx, client, base); conclusive {
+		return caps
+	}
+	return probeInvalidPost(ctx, client, base)
+}
+
+func probeOpenAPI(ctx context.Context, client *http.Client, base string) []string {
+	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, base+"/openapi.json", nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil
+	}
+	var spec struct {
+		Paths map[string]json.RawMessage `json:"paths"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&spec) != nil || len(spec.Paths) == 0 {
+		return nil
+	}
+	var caps []string
+	for _, ep := range capabilityEndpoints {
+		if _, ok := spec.Paths[ep.path]; ok {
+			caps = append(caps, ep.cap)
+		}
+	}
+	return proto.NormalizeCapabilities(caps)
+}
+
+func probeOptions(ctx context.Context, client *http.Client, base string) ([]string, bool) {
+	doOpt := func(path string) (int, string, error) {
+		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(pctx, http.MethodOptions, base+path, nil)
+		if err != nil {
+			return 0, "", err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Allow"), nil
+	}
+	var caps []string
+	var ok2xx []string
+	saw501 := false
+	for _, ep := range capabilityEndpoints {
+		status, allow, err := doOpt(ep.path)
+		if err != nil {
+			return nil, false
+		}
+		switch status {
+		case http.StatusMethodNotAllowed:
+			if allow == "" || strings.Contains(strings.ToUpper(allow), "POST") {
+				caps = append(caps, ep.cap)
+			}
+		case http.StatusOK, http.StatusNoContent:
+			ok2xx = append(ok2xx, ep.cap)
+		case http.StatusNotImplemented:
+			saw501 = true
+		}
+	}
+	if saw501 || (len(caps) == 0 && len(ok2xx) == 0) {
+		return nil, false
+	}
+	// Distinguish per-route OPTIONS handlers from catch-all middleware (CORS 200/204 or global 405).
+	ctrl, _, err := doOpt("/v1/_ct_capability_probe")
+	if err != nil || ctrl == http.StatusOK || ctrl == http.StatusNoContent || ctrl == http.StatusMethodNotAllowed {
+		return nil, false
+	}
+	caps = append(caps, ok2xx...)
+	return proto.NormalizeCapabilities(caps), true
+}
+
+func probeInvalidPost(ctx context.Context, client *http.Client, base string) []string {
+	var caps []string
+	for _, ep := range capabilityEndpoints {
+		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		req, err := http.NewRequestWithContext(pctx, http.MethodPost, base+ep.path, strings.NewReader("{"))
+		if err != nil {
+			cancel()
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		cancel()
+		if err != nil {
+			continue
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusBadRequest, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+			caps = append(caps, ep.cap)
+		}
+	}
+	return proto.NormalizeCapabilities(caps)
+}

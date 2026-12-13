@@ -231,6 +231,16 @@ func (h *Hub) models(box string) []proto.Model {
 	return nil
 }
 
+// capabilities returns the normalized endpoint capabilities from box's latest hello card.
+func (h *Hub) capabilities(box string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b := h.boxes[box]; b != nil && b.card != nil {
+		return slices.Clone(b.card.Capabilities)
+	}
+	return nil
+}
+
 // setCard makes c box's card, in the hub and in the database, with its hardware figures held to
 // what a computer can have (plausibleHardware). The hello that opens a connection always sets the
 // card (opening is true); a later hello sets it only CardEvery or more after the box's card was
@@ -242,6 +252,7 @@ func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bo
 	if card.Slots < 1 || card.Slots > h.Slots {
 		card.Slots = 0
 	}
+	card.Capabilities = proto.NormalizeCapabilities(card.Capabilities)
 	now := h.now()
 	h.mu.Lock()
 	b := h.box(box)

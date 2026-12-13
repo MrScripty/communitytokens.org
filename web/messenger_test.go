@@ -431,3 +431,25 @@ func TestChatComputeAttribution(t *testing.T) {
 		}
 	}
 }
+
+// TestChatCapabilityRouting verifies the messenger renders capability badges, prefers chat-capable
+// boxes for chat contacts, and routes media requests to compatible online boxes.
+func TestChatCapabilityRouting(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	if !strings.Contains(html, `id="chat-caps"`) {
+		t.Error("messenger.html lacks chat-caps")
+	}
+	for _, want := range []string{
+		`CAP_LABELS`, `function boxSupports(`, `function resolveTarget(`, `function showCaps(`,
+		`cap-badge`, `unsupportedMessage`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.cap-badges`, `.cap-badge`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

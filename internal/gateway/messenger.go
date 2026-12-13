@@ -78,7 +78,7 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 // boxStatus is b's /_/status. A disabled box is offline and shows nothing of its card: no display
 // name, models or calls, as /api/boxes/{name} shows no card for it.
 func (g *Gateway) boxStatus(b store.Box) boxStatusView {
-	v := boxStatusView{Name: b.Name, Status: "offline", Slots: g.hub.Slots, Models: []modelView{}}
+	v := boxStatusView{Name: b.Name, Status: "offline", Slots: g.hub.Slots, Models: []modelView{}, Capabilities: []string{}}
 	if b.Disabled {
 		return v
 	}
@@ -87,14 +87,17 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 		v.Status = "online"
 	}
 	models := g.hub.models(b.Name)
+	caps := g.hub.capabilities(b.Name)
 	if models == nil && b.CardJSON != "" { // offline since the gateway started: the card saved at the last hello
 		var c proto.Card
 		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
 			log.Printf("box %s: card: %v", b.Name, err)
 		}
 		models = c.Models
+		caps = c.Capabilities
 	}
 	v.Models = modelsOf(models)
+	v.Capabilities = capabilitiesOf(caps)
 	return v
 }
 
@@ -102,14 +105,15 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 // model list read, so the page needs no call to another host, and the answer cap its cut-off line
 // names. Public, like the card.
 type boxStatusView struct {
-	Name        string      `json:"name"`
-	DisplayName string      `json:"display_name"` // declared by the producer
-	Status      string      `json:"status"`       // online or offline
-	Slots       int         `json:"slots"`
-	InFlight    int         `json:"in_flight"`
-	Queue       int         `json:"queue"`
-	MaxTokens   int         `json:"max_tokens"` // the answer cap, the site's (admin max-tokens): a disabled box shows it too
-	Models      []modelView `json:"models"`
+	Name         string      `json:"name"`
+	DisplayName  string      `json:"display_name"` // declared by the producer
+	Status       string      `json:"status"`       // online or offline
+	Slots        int         `json:"slots"`
+	InFlight     int         `json:"in_flight"`
+	Queue        int         `json:"queue"`
+	MaxTokens    int         `json:"max_tokens"` // the answer cap, the site's (admin max-tokens): a disabled box shows it too
+	Models       []modelView `json:"models"`
+	Capabilities []string    `json:"capabilities"`
 }
 
 // messenger serves the messenger on the apex: the page at /messenger and its files under /_/,
