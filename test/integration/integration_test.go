@@ -454,7 +454,8 @@ type site struct {
 	hub  *gateway.Hub
 }
 
-func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-chan time.Time) *site {
+// startSite starts the site; tune changes the hub's limits before it serves.
+func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-chan time.Time, tune ...func(*gateway.Hub)) *site {
 	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
@@ -462,6 +463,9 @@ func startSite(t *testing.T, now func() time.Time, after func(time.Duration) <-c
 	}
 	hub := gateway.NewHub(t.Context(), st, now)
 	hub.After = after
+	for _, f := range tune {
+		f(hub)
+	}
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain
 	gw := gateway.NewGateway(hub, proxy)

@@ -27,6 +27,11 @@ type StubEngine struct {
 	// report. Set it between calls.
 	NoCounts bool
 
+	// Think holds every chat back this long before the engine sends anything, headers included, as
+	// a large model on a laptop takes minutes over a batch answer. A caller that goes away first
+	// gets nothing. Set it between calls.
+	Think time.Duration
+
 	srv      *httptest.Server
 	tags     []byte
 	show     map[string][]byte
@@ -90,8 +95,11 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning := e.Reasoning
+	reasoning, think := e.Reasoning, e.Think
 	e.mu.Unlock()
+	if !thinkFor(r, think) {
+		return
+	}
 	var req struct {
 		Model  string `json:"model"`
 		Stream bool   `json:"stream"`
@@ -172,8 +180,11 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning, noCounts := e.Reasoning, e.NoCounts
+	reasoning, noCounts, think := e.Reasoning, e.NoCounts, e.Think
 	e.mu.Unlock()
+	if !thinkFor(r, think) {
+		return
+	}
 	req := struct {
 		Model  string `json:"model"`
 		Stream *bool  `json:"stream"`
@@ -240,4 +251,19 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	final["message"] = map[string]string{"role": "assistant", "content": ""}
 	_, _ = w.Write(line(final))
+}
+
+// thinkFor waits d before the engine answers r, and reports false when r's caller went away first.
+func thinkFor(r *http.Request, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-r.Context().Done():
+		return false
+	}
 }
