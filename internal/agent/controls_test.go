@@ -6,8 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -215,6 +218,39 @@ func TestEnrollKeepsProducerControls(t *testing.T) {
 					tc.want.AllowTools, tc.want.VouchedOnly, tc.wantCaps)
 			}
 		})
+	}
+}
+
+// TestEnrollRefusesUnreadableConfig: a config.json that exists but cannot be read stops enroll
+// before it redeems the code, so a typo in a hand-edited file leaves the file as it is and cannot
+// reset vouched_only to the flags' default.
+func TestEnrollRefusesUnreadableConfig(t *testing.T) {
+	eng := newStubEngine(t)
+	var redeemed atomic.Bool
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/enroll/redeem" {
+			redeemed.Store(true)
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(gw.Close)
+	env, _ := newTestEnv(t, eng.srv.URL)
+	broken := []byte(`{"server":"` + gw.URL + `","box":"sevslaptop","token":"ctt_test","vouched_only":true,}`)
+	if err := os.MkdirAll(filepath.Dir(env.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.ConfigPath, broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Enroll(context.Background(), env, "CODE123", gw.URL, "qwen4:35b-a3b")
+	if err == nil || !strings.Contains(err.Error(), env.ConfigPath) {
+		t.Fatalf("Enroll with an unreadable config.json: got %v, want an error naming %s", err, env.ConfigPath)
+	}
+	if redeemed.Load() {
+		t.Error("Enroll redeemed the code although config.json could not be read")
+	}
+	if got, rerr := os.ReadFile(env.ConfigPath); rerr != nil || string(got) != string(broken) {
+		t.Errorf("config.json changed: %q, %v", got, rerr)
 	}
 }
 

@@ -707,6 +707,12 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if code == "" || len(code) > 128 || strings.ContainsAny(code, " \t\r\n/?#&%") {
 		return errors.New("the enrollment code is missing or malformed: copy the whole command from communitytokens.org")
 	}
+	// A config.json that exists but cannot be read stops enroll before the code is redeemed: taking
+	// the flags' defaults in its place would turn off the producer controls it holds.
+	old, oldErr := LoadConfig(env.ConfigPath)
+	if oldErr != nil && !errors.Is(oldErr, ErrNotEnrolled) {
+		return fmt.Errorf("%w: fix the file and enroll again; it holds this computer's box token and producer controls", oldErr)
+	}
 
 	info, models, err := detectEngine(ctx, env, model)
 	if err != nil {
@@ -759,7 +765,6 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	// its flag, as configure and run do, so enrolling again without --vouched-only leaves a
 	// vouched-only box vouched-only. A computer with no configuration takes the flags as given.
 	allowTools, allowEndpoints, vouchedOnly := env.AllowTools, proto.NormalizeCapabilities(env.AllowEndpoints), env.VouchedOnly
-	old, oldErr := LoadConfig(env.ConfigPath)
 	if oldErr == nil {
 		allowTools = old.AllowTools || env.AllowTools
 		if env.AllowToolsSet {
