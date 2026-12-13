@@ -174,6 +174,41 @@ func TestMeterImageCount(t *testing.T) {
 	}
 }
 
+// TestMeterTranscriptionSeconds: a transcription records the seconds the gateway measured in the
+// upload when it can parse it, whatever the engine reports; the engine's duration counts only for
+// an upload the gateway cannot measure.
+func TestMeterTranscriptionSeconds(t *testing.T) {
+	wavCT, wavForm := makeTranscriptionForm(t, "whisper-large-v3", makeTestWAV(16000, 1, 16, 3000))
+	mp3CT, mp3Form := makeTranscriptionForm(t, "whisper-large-v3", []byte("ID3\x04\x00fake-mp3-audio"))
+	for _, tc := range []struct {
+		name, reqCT string
+		form        []byte
+		mt, body    string
+		want        float64 // 0: no seconds
+	}{
+		{"WAV upload, engine says 7,000 s", wavCT, wavForm, "application/json", `{"text":"hi","duration":7000}`, 3},
+		{"WAV upload, engine usage says 7,000 s", wavCT, wavForm, "application/json", `{"text":"hi","usage":{"type":"duration","seconds":7000}}`, 3},
+		{"WAV upload, engine says 4.5 s", wavCT, wavForm, "application/json", `{"text":"hi","duration":4.5}`, 3},
+		{"WAV upload, captions", wavCT, wavForm, "application/x-subrip", "1\n00:00:00,000 --> 00:00:03,000\nhi\n", 3},
+		{"MP3 upload, engine says 4.5 s", mp3CT, mp3Form, "application/json", `{"text":"hi","duration":4.5}`, 4.5},
+		{"MP3 upload, engine usage says 4.5 s", mp3CT, mp3Form, "application/json", `{"text":"hi","usage":{"type":"duration","seconds":4.5}}`, 4.5},
+		{"MP3 upload, engine says 9,000 s", mp3CT, mp3Form, "application/json", `{"text":"hi","duration":9000}`, 0},
+		{"MP3 upload, captions", mp3CT, mp3Form, "text/plain", "hi", 0},
+	} {
+		m := meterFor(tc.mt, extractRequestMedia(pathAudioTranscriptions, tc.reqCT, tc.form))
+		m.feed([]byte(tc.body))
+		kind, unit, qty, _ := m.media(200, false)
+		got := 0.0
+		if qty != nil {
+			got = *qty
+		}
+		if got != tc.want || (tc.want != 0 && (kind != store.MediaKindTranscription || unit != store.MediaUnitSecond)) ||
+			(tc.want == 0 && (kind != "" || unit != "")) {
+			t.Errorf("%s: %q %q %v, want %v s", tc.name, kind, unit, got, tc.want)
+		}
+	}
+}
+
 // TestMediaAccountingEndToEnd exercises real image, Kokoro speech (WAV + MP3 fallback), and
 // Whisper transcription (SRT + verbose_json) calls through the Proxy and verifies SQLite rows,
 // /api/ledger rows + totals + disclosed equivalent_formula, edge cases, and raw token separation.
@@ -304,15 +339,15 @@ func TestMediaAccountingEndToEnd(t *testing.T) {
 	if r8.EquivalentTokens != nil {
 		t.Fatalf("whisper with engine usage must not also set equivalent_tokens: %d", *r8.EquivalentTokens)
 	}
-	if r8.MediaQty == nil || *r8.MediaQty != 4.5 || r8.MediaUnit != store.MediaUnitSecond {
-		t.Fatalf("whisper json duration: %+v", r8)
+	if r8.MediaQty == nil || *r8.MediaQty != 3 || r8.MediaUnit != store.MediaUnitSecond {
+		t.Fatalf("whisper json duration: the 3.0 s upload the gateway measured, whatever the engine says: %+v", r8)
 	}
 
 	// Check totals: 8 2xx requests, 120 prompt, 15 completion, 3 images (2 + 1 large; 0 for empty data/500/empty body),
-	// 9.5 audio seconds (2.0 + 3.0 + 4.5), equivalent tokens = 3000 + 1500 + 60 + 4 + 90 = 4654.
+	// 8.0 audio seconds (2.0 + 3.0 + 3.0), equivalent tokens = 3000 + 1500 + 60 + 4 + 90 = 4654.
 	all := resp.Totals.All
 	if all.Requests != 8 || all.PromptTokens != 120 || all.CompletionTokens != 15 || all.Tokens != 135 ||
-		all.Images != 3 || all.AudioSeconds != 9.5 || all.EquivalentTokens != 4654 {
+		all.Images != 3 || all.AudioSeconds != 8 || all.EquivalentTokens != 4654 {
 		t.Fatalf("unexpected ledger totals.all: %+v", all)
 	}
 

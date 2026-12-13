@@ -686,8 +686,12 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 			kind, unit, qty = store.MediaKindSpeech, store.MediaUnitCharacter, &q
 		}
 	case pathAudioTranscriptions:
+		// The gateway's measurement of the upload wins; the engine's duration counts only for an
+		// upload the gateway cannot measure.
 		var sec float64
-		if m.jsonBody && m.body != nil {
+		if plausibleDuration(m.req.audioSec) {
+			sec = m.req.audioSec
+		} else if m.jsonBody && m.body != nil {
 			var v struct {
 				Duration *float64     `json:"duration"`
 				Usage    *usageReport `json:"usage"`
@@ -699,9 +703,6 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 					sec = *v.Usage.Seconds
 				}
 			}
-		}
-		if sec == 0 && plausibleDuration(m.req.audioSec) {
-			sec = m.req.audioSec
 		}
 		if sec > 0 {
 			q := max(store.RoundTenth(sec), 0.1)
