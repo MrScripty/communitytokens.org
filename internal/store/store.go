@@ -931,13 +931,15 @@ func (s *Store) ListBoxes(ctx context.Context) ([]Box, error) {
 }
 
 // Totals counts a box's served requests (status 2xx), engine-reported tokens, measured media
-// units (images and audio seconds), and disclosed equivalent tokens for media rows.
+// units (images, audio seconds, and the transcription share of those seconds), and disclosed
+// equivalent tokens for media rows.
 type Totals struct {
 	Box                            string
 	Requests                       int
 	PromptTokens, CompletionTokens int64
 	Images                         int64
 	AudioSeconds                   float64
+	TranscribedSeconds             float64
 	EquivalentTokens               int64
 }
 
@@ -953,7 +955,7 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.status BETWEEN 200 AND 299 AND
 	out := map[string]Totals{}
 	for rows.Next() {
 		var t Totals
-		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.EquivalentTokens); err != nil {
+		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.TranscribedSeconds, &t.EquivalentTokens); err != nil {
 			return nil, err
 		}
 		out[t.Box] = t
@@ -980,6 +982,7 @@ func (s *Store) LedgerTotalsSince(ctx context.Context, since time.Time, includeT
 const usageSums = `CAST(TOTAL(u.prompt_tokens) AS INTEGER), CAST(TOTAL(u.completion_tokens) AS INTEGER), ` +
 	`CAST(TOTAL(CASE WHEN u.media_kind='image' THEN u.media_qty ELSE 0 END) AS INTEGER), ` +
 	`TOTAL(CASE WHEN u.media_unit='second' THEN u.media_qty ELSE 0 END), ` +
+	`TOTAL(CASE WHEN u.media_kind='transcription' AND u.media_unit='second' THEN u.media_qty ELSE 0 END), ` +
 	`CAST(TOTAL(u.equivalent_tokens) AS INTEGER)`
 
 // shownBox keeps the usage rows (alias u) of boxes that are not disabled: a released name has no
@@ -1006,7 +1009,7 @@ func (s *Store) totals(ctx context.Context, query string, args ...any) ([]Totals
 	var out []Totals
 	for rows.Next() {
 		var t Totals
-		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.EquivalentTokens); err != nil {
+		if err := rows.Scan(&t.Box, &t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.TranscribedSeconds, &t.EquivalentTokens); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -1043,7 +1046,7 @@ func (s *Store) LedgerRows(ctx context.Context, limit int, includeTest bool) ([]
 // BoxTotal is BoxTotals for one box: its served rows since it was created, found by usage_box_ts.
 func (s *Store) BoxTotal(ctx context.Context, name string) (Totals, error) {
 	t := Totals{Box: name}
-	err := s.db.QueryRowContext(ctx, sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.EquivalentTokens)
+	err := s.db.QueryRowContext(ctx, sqlBoxTotal, name).Scan(&t.Requests, &t.PromptTokens, &t.CompletionTokens, &t.Images, &t.AudioSeconds, &t.TranscribedSeconds, &t.EquivalentTokens)
 	return t, err
 }
 

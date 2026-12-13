@@ -135,4 +135,17 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 	if err != nil || len(lt) != 1 || lt[0].Images != 2 || RoundTenth(lt[0].AudioSeconds) != 169.4 || lt[0].EquivalentTokens != wantEq {
 		t.Fatalf("LedgerTotals: %+v %v", lt, err)
 	}
+
+	// Seconds transcribed count transcription rows alone: the 5.4 s of speech stays out.
+	if tot.TranscribedSeconds != 164 || lt[0].TranscribedSeconds != 164 {
+		t.Fatalf("transcribed seconds: BoxTotal %v, LedgerTotals %v; want 164", tot.TranscribedSeconds, lt[0].TranscribedSeconds)
+	}
+	since, err := st.LedgerTotalsSince(ctx, now, false)
+	if err != nil || len(since) != 1 || since[0].TranscribedSeconds != 164 || since[0].Images != 2 {
+		t.Fatalf("LedgerTotalsSince: %+v %v", since, err)
+	}
+	all, err := st.BoxTotals(ctx)
+	if err != nil || all["media-box"].TranscribedSeconds != 164 {
+		t.Fatalf("BoxTotals: %+v %v", all, err)
+	}
 }

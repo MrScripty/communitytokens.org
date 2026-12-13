@@ -181,6 +181,8 @@ function main(handed, takeKey) {
     stat("calls_all_text", finite(s.calls_all) ? "of " + num(s.calls_all) + " total" : "");
     stat("tokens_today", n(s.tokens_today));
     stat("tokens_all", n(s.tokens_all));
+    stat("images_created_all", n(s.images_created_all));
+    stat("seconds_transcribed_all", n(s.seconds_transcribed_all));
     lastThroughput = Array.isArray(s.throughput) ? s.throughput : [];
     renderThroughput();
   }

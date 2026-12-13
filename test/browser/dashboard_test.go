@@ -8,6 +8,7 @@ package browser
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,7 @@ type fakeAPI struct {
 	events      []map[string]any
 	ledgerRows  []map[string]any
 	ledgerTotal map[string]any // the totals /api/ledger gives; nil gives no boxes and an empty all
+	statsSet    map[string]any // fields of /api/stats a test sets over the defaults; a nil value leaves the field out
 	gatewayName string         // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
 	boxesDelay  time.Duration  // how long /api/boxes takes to answer
 	activityAt  []time.Time    // when each /api/activity request arrived
@@ -92,7 +94,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		}
 		f.mu.Lock()
 		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
-		board, ledgerTotal := f.leaderboard, f.ledgerTotal
+		board, ledgerTotal, statsSet := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet)
 		if r.URL.Path == "/api/activity" {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
@@ -108,7 +110,15 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			}
 			body = f.cards(boxes)
 		case "/api/stats":
-			body = f.stats(boxes)
+			s := f.stats(boxes)
+			for k, v := range statsSet {
+				if v == nil {
+					delete(s, k)
+				} else {
+					s[k] = v
+				}
+			}
+			body = s
 		case "/api/activity":
 			after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 			list := []map[string]any{}
@@ -207,7 +217,7 @@ func (f *fakeAPI) stats(boxes []standIn) map[string]any {
 	return map[string]any{"boxes_online": len(boxes), "boxes_total": len(boxes), "memory_gb_shared": 16 * len(boxes),
 		"memory_gb_total": 16 * len(boxes), "gpu_cores_shared": 10 * len(boxes), "gpu_cores_total": 10 * len(boxes),
 		"models_shared": 1, "keys_today": 12, "keys_all": 42, "calls_today": 345, "calls_all": 1234,
-		"tokens_today": 123456, "tokens_all": 9876543, "throughput": thr}
+		"tokens_today": 123456, "tokens_all": 9876543, "images_created_all": 4321, "seconds_transcribed_all": 98765.4, "throughput": thr}
 }
 
 // callEvents is one served call per box, oldest first, ids from 1.
@@ -703,6 +713,63 @@ func TestLedgerMedia(t *testing.T) {
 			}
 			checkPage(t, p)
 			p.snap("ledger-media", "#usage-ledger")
+			p.finish(&site{port: f.port})
+		})
+	}
+}
+
+// TestStatsMedia: Community Stats shows the images created and the seconds transcribed, all time,
+// as /api/stats gives them. A field the API lacks shows a dash, and 0 shows only when the API says
+// 0. The tiles stay one row on the projector and a laptop, the live windows still fit the
+// projector, and on a phone every label and figure shows whole.
+func TestStatsMedia(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	f.set(typical[:3], callEvents(typical[:3]))
+	setStats := func(s map[string]any) {
+		f.mu.Lock()
+		f.statsSet = s
+		f.mu.Unlock()
+	}
+	images := `document.querySelector('[data-stat="images_created_all"]').textContent`
+	secs := `document.querySelector('[data-stat="seconds_transcribed_all"]').textContent`
+	for _, vp := range []viewport{
+		{name: "stats-media-1920x1080", width: 1920, height: 1080, scale: 1},
+		{name: "stats-media-1512x860", width: 1512, height: 860, scale: 1},
+		{name: "stats-media-390x844", width: 390, height: 844, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			setStats(nil)
+			p := newTab(t, vp)
+			p.name = "dash"
+			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+			p.wait("the media figures", `document.fonts.status === "loaded" && `+images+` === "4,321" && `+secs+` === "98,765.4"`, 15*time.Second)
+			pause(t.Context(), 300*time.Millisecond)
+			if !vp.mobile {
+				if rows := eval[int](p, "tile rows", `new Set([...document.querySelectorAll(".stat-tiles li")].map((li) => Math.round(li.getBoundingClientRect().top))).size`); rows != 1 {
+					t.Errorf("the stat tiles take %d rows at %dx%d, want 1", rows, vp.width, vp.height)
+				}
+			}
+			if cut := eval[[]string](p, "cut tiles", `[...document.querySelectorAll(".stat-tiles .stat-label, .stat-tiles .stat-value")]
+				.filter((s) => s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1 ||
+					s.getBoundingClientRect().right > document.querySelector("#stats-window").getBoundingClientRect().right + 0.5)
+				.map((s) => s.textContent)`); len(cut) > 0 {
+				t.Errorf("cut off at %dx%d: %q", vp.width, vp.height, cut)
+			}
+			checkPage(t, p)
+			checkFits(t, p)
+			checkTextSizes(t, p)
+			p.snap("stats", "#stats-window")
+			if !vp.mobile {
+				p.snap("screen", "")
+			}
+
+			setStats(map[string]any{"images_created_all": 0, "seconds_transcribed_all": 0})
+			p.wait("0 where the API says 0", images+` === "0" && `+secs+` === "0"`, 15*time.Second)
+			setStats(map[string]any{"images_created_all": nil, "seconds_transcribed_all": nil})
+			p.wait("a dash where the API lacks the field", images+` === "–" && `+secs+` === "–"`, 15*time.Second)
 			p.finish(&site{port: f.port})
 		})
 	}

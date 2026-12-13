@@ -982,13 +982,14 @@ func TestDashboardAggregateStats(t *testing.T) {
 		`data-stat="keys_today"`, `data-stat="keys_all_text"`,
 		`data-stat="calls_today"`, `data-stat="calls_all_text"`,
 		`data-stat="tokens_today"`, `data-stat="tokens_all"`,
+		`data-stat="images_created_all"`, `data-stat="seconds_transcribed_all"`,
 	} {
 		if !strings.Contains(dash, slot) {
 			t.Errorf("dashboard.html is missing %s", slot)
 		}
 	}
 	js := read(t, "dashboard.js")
-	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all"} {
+	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all", "images_created_all", "seconds_transcribed_all"} {
 		if !strings.Contains(js, "s."+field) {
 			t.Errorf("dashboard.js does not read s.%s", field)
 		}
