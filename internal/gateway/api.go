@@ -437,11 +437,12 @@ type cardView struct {
 	Engine       engineView   `json:"engine"`       // detected by the agent
 	Models       []modelView  `json:"models"`       // detected from the engine
 	Capabilities []string     `json:"capabilities"` // OpenAI endpoints detected on the engine; empty from older agents
-	AllowTools   bool         `json:"allow_tools"`  // producer opt-in for client-side tool-calling fields
-	AgentVersion string       `json:"agent_version"`
-	Usage        totalsView   `json:"usage"`  // from the ledger: 2xx rows since the box was created
-	Badges       []badgeView  `json:"badges"` // the badges the box holds, in award order; none on a test box's card
-	Test         bool         `json:"test"`
+	// AllowTools is the producer's opt-in for client-side tool calls, left out for agents before 0.1.8.
+	AllowTools   *bool       `json:"allow_tools,omitempty"`
+	AgentVersion string      `json:"agent_version"`
+	Usage        totalsView  `json:"usage"`  // from the ledger: 2xx rows since the box was created
+	Badges       []badgeView `json:"badges"` // the badges the box holds, in award order; none on a test box's card
+	Test         bool        `json:"test"`
 }
 
 // badgeView is a badge a box holds, on its card: the badge, how it is earned, when it was
@@ -560,6 +561,46 @@ func capabilitiesOf(caps []string) []string {
 	return out
 }
 
+// allowToolsSince is the first agent version whose hello card reports allow_tools (ADR 0012).
+var allowToolsSince = [3]int{0, 1, 8}
+
+// allowToolsOf is the allow_tools a view shows for card c: the agent's report from 0.1.8 on, and
+// nil, which leaves the field out, for an older agent or a version it cannot read. An older agent
+// sends no allow_tools and enforces no tool policy, so false would misstate its box.
+func allowToolsOf(c proto.Card) *bool {
+	if !versionAtLeast(c.AgentVersion, allowToolsSince) {
+		return nil
+	}
+	allow := c.AllowTools
+	return &allow
+}
+
+// versionAtLeast reports whether v, a MAJOR.MINOR.PATCH version of digits, is min or later. A
+// version in another form is not.
+func versionAtLeast(v string, min [3]int) bool {
+	parts := strings.Split(v, ".")
+	if len(parts) != len(min) {
+		return false
+	}
+	var got [3]int
+	for i, p := range parts {
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return false
+		}
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		got[i] = n
+	}
+	for i := range got {
+		if got[i] != min[i] {
+			return got[i] > min[i]
+		}
+	}
+	return true
+}
+
 func isTest(box string) bool { return strings.HasPrefix(box, "test-") }
 
 // cards returns the cards of the enabled boxes keep accepts, online first, then by name.
@@ -620,7 +661,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-		Capabilities: capabilitiesOf(c.Capabilities), AllowTools: c.AllowTools, AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
+		Capabilities: capabilitiesOf(c.Capabilities), AllowTools: allowToolsOf(c), AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	if g.hub.Online(b.Name) {
 		v.Status = "online"
