@@ -1631,8 +1631,8 @@ func TestEnrollFlow(t *testing.T) {
 		"This computer: sevs-mbp\n",
 		"Apple M4 Max, 48 GB memory, 40 GPU cores, macOS 26.1, arm64\n",
 		"Engine: Ollama 0.40.21 at " + eng.srv.URL + "\n",
-		"  1. qwen4:35b-a3b: 56.8B, nvfp4, context 1048576 (model maximum)\n",
-		"  2. qwen2.5:0.5b: 494.03M, Q4_K_M, context 4096 (served)\n", // loaded, per the stub's /api/ps
+		"  1. qwen2.5:0.5b: 494.03M, Q4_K_M, context 4096 (served)\n", // loaded first, per the stub's /api/ps
+		"  2. qwen4:35b-a3b: 56.8B, nvfp4, context 1048576 (model maximum)\n",
 		"Share which model? [1] ",
 		"Type a number from 1 to 2, or press Enter for 1.\n",
 		"Sharing qwen4:35b-a3b: context 1048576 (model maximum).\n", // as listed: not loaded, no num_ctx of its own

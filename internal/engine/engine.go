@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -30,8 +31,23 @@ const (
 	NameLMStudio = "LM Studio"
 	NameVLLM     = "vLLM"
 	NameLlama    = "llama.cpp llama-server"
+	NameStrata   = "Strata"
 	NameGeneric  = "OpenAI-compatible server"
 )
+
+// Detected is one engine found during discovery, with its model list and whether it currently has
+// a model loaded or serving.
+type Detected struct {
+	Info      proto.EngineInfo
+	Models    []proto.Model
+	HasLoaded bool
+}
+
+// DetectAll probes Ollama (11434), LM Studio (1234), vLLM (8000) and llama-server / OpenAI-compatible
+// servers (8080) concurrently and returns every answering engine in port order.
+func DetectAll(ctx context.Context) ([]Detected, error) {
+	return detectAll(ctx, OllamaURL, LMStudioURL, VLLMURL, LlamaURL)
+}
 
 // Detect probes Ollama (11434), LM Studio (1234), vLLM (8000) and llama-server (8080), in that
 // order, on their default loopback ports and takes the first that answers.
@@ -43,7 +59,7 @@ func Detect(ctx context.Context) (proto.EngineInfo, []proto.Model, error) {
 // then as an OpenAI-shaped server. A server that none of the replies names is LM Studio on its
 // own port (1234) and an OpenAI-compatible server anywhere else.
 func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
-	info, models, oerr := detectOllama(ctx, base)
+	info, models, _, oerr := detectOllama(ctx, base)
 	if oerr == nil {
 		return info, models, nil
 	}
@@ -74,72 +90,110 @@ func (e *NoEngineError) Error() string {
 func (e *NoEngineError) Unwrap() []error { return e.Causes }
 
 func detect(ctx context.Context, ollamaURL, lmURL, vllmURL, llamaURL string) (proto.EngineInfo, []proto.Model, error) {
-	info, models, oerr := detectOllama(ctx, ollamaURL)
-	if oerr == nil {
-		return info, models, nil
+	found, err := detectAll(ctx, ollamaURL, lmURL, vllmURL, llamaURL)
+	if err != nil {
+		return proto.EngineInfo{}, nil, err
 	}
-	info, models, lerr := detectOpenAI(ctx, lmURL, NameLMStudio)
-	if lerr == nil {
-		return info, models, nil
+	return found[0].Info, found[0].Models, nil
+}
+
+func detectAll(ctx context.Context, ollamaURL, lmURL, vllmURL, llamaURL string) ([]Detected, error) {
+	type result struct {
+		det Detected
+		err error
 	}
-	info, models, verr := detectOpenAI(ctx, vllmURL, NameGeneric)
-	if verr == nil {
-		return info, models, nil
+	results := make([]result, 4)
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		info, models, hasLoaded, err := detectOllama(ctx, ollamaURL)
+		results[0] = result{Detected{Info: info, Models: models, HasLoaded: hasLoaded}, err}
+	}()
+	go func() {
+		defer wg.Done()
+		info, models, err := detectOpenAI(ctx, lmURL, NameLMStudio)
+		results[1] = result{Detected{Info: info, Models: models, HasLoaded: len(models) > 0}, err}
+	}()
+	go func() {
+		defer wg.Done()
+		info, models, err := detectOpenAI(ctx, vllmURL, NameGeneric)
+		results[2] = result{Detected{Info: info, Models: models, HasLoaded: len(models) > 0}, err}
+	}()
+	go func() {
+		defer wg.Done()
+		info, models, err := detectOpenAI(ctx, llamaURL, NameGeneric)
+		results[3] = result{Detected{Info: info, Models: models, HasLoaded: len(models) > 0}, err}
+	}()
+	wg.Wait()
+
+	var found []Detected
+	for _, r := range results {
+		if r.err == nil {
+			found = append(found, r.det)
+		}
 	}
-	info, models, perr := detectOpenAI(ctx, llamaURL, NameGeneric)
-	if perr == nil {
-		return info, models, nil
+	if len(found) > 0 {
+		return found, nil
 	}
 	port := func(u string) string { return u[strings.LastIndex(u, ":")+1:] }
-	return proto.EngineInfo{}, nil, &NoEngineError{
+	return nil, &NoEngineError{
 		Looked: fmt.Sprintf("Ollama on port %s, LM Studio on %s, vLLM on %s, llama-server on %s",
 			port(ollamaURL), port(lmURL), port(vllmURL), port(llamaURL)),
 		Causes: []error{
-			fmt.Errorf("looking for Ollama at %s: %w", strings.TrimPrefix(ollamaURL, "http://"), oerr),
-			fmt.Errorf("looking for LM Studio at %s: %w", strings.TrimPrefix(lmURL, "http://"), lerr),
-			fmt.Errorf("looking for vLLM at %s: %w", strings.TrimPrefix(vllmURL, "http://"), verr),
-			fmt.Errorf("looking for llama-server at %s: %w", strings.TrimPrefix(llamaURL, "http://"), perr),
+			fmt.Errorf("looking for Ollama at %s: %w", strings.TrimPrefix(ollamaURL, "http://"), results[0].err),
+			fmt.Errorf("looking for LM Studio at %s: %w", strings.TrimPrefix(lmURL, "http://"), results[1].err),
+			fmt.Errorf("looking for vLLM at %s: %w", strings.TrimPrefix(vllmURL, "http://"), results[2].err),
+			fmt.Errorf("looking for llama-server at %s: %w", strings.TrimPrefix(llamaURL, "http://"), results[3].err),
 		},
 	}
 }
 
 // get fetches path under base and decodes JSON into out, within the probe timeout.
 func get(ctx context.Context, base, path string, out any) error {
-	return do(ctx, http.MethodGet, base+path, nil, out)
+	_, err := doWithHeader(ctx, http.MethodGet, base+path, nil, out)
+	return err
 }
 
 func do(ctx context.Context, method, url string, body io.Reader, out any) error {
+	_, err := doWithHeader(ctx, method, url, body, out)
+	return err
+}
+
+func doWithHeader(ctx context.Context, method, url string, body io.Reader, out any) (http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: status %d", url, resp.StatusCode)
+		return resp.Header, fmt.Errorf("%s: status %d", url, resp.StatusCode)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return resp.Header, json.NewDecoder(resp.Body).Decode(out)
 }
 
-// detectOllama reads the version, the model list and each model's /api/show. A field neither
-// /api/tags nor /api/show gives stays empty: the card shows only what the engine says.
-func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, error) {
+// detectOllama reads the version, the model list and each model's /api/show. Models currently
+// loaded in /api/ps are placed ahead of unloaded models so the default choice prefers an active
+// model. A field neither /api/tags nor /api/show gives stays empty: the card shows only what the
+// engine says.
+func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.Model, bool, error) {
 	var ver struct {
 		Version string `json:"version"`
 	}
 	if err := get(ctx, base, "/api/version", &ver); err != nil {
-		return proto.EngineInfo{}, nil, err
+		return proto.EngineInfo{}, nil, false, err
 	}
 	if ver.Version == "" { // some other server on Ollama's port
-		return proto.EngineInfo{}, nil, errors.New("no version in the /api/version reply")
+		return proto.EngineInfo{}, nil, false, errors.New("no version in the /api/version reply")
 	}
 	var tags struct {
 		Models []struct {
@@ -152,10 +206,11 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 		} `json:"models"`
 	}
 	if err := get(ctx, base, "/api/tags", &tags); err != nil {
-		return proto.EngineInfo{}, nil, err
+		return proto.EngineInfo{}, nil, false, err
 	}
-	loaded := loadedContexts(ctx, base)
-	models := make([]proto.Model, 0, len(tags.Models))
+	loadedCtx, loadedNames := loadedModels(ctx, base)
+	active := make([]proto.Model, 0, len(tags.Models))
+	idle := make([]proto.Model, 0, len(tags.Models))
 	for _, t := range tags.Models {
 		m := proto.Model{
 			Name:          t.Name,
@@ -181,7 +236,7 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 			served = NumCtx(show.Parameters)
 		}
 		if served == 0 {
-			served = loaded[t.Name]
+			served = loadedCtx[t.Name]
 		}
 		switch {
 		case served > 0:
@@ -189,9 +244,14 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 		case m.ContextLength > 0:
 			m.ContextLabel = ContextMaximum
 		}
-		models = append(models, m)
+		if loadedNames[t.Name] {
+			active = append(active, m)
+		} else {
+			idle = append(idle, m)
+		}
 	}
-	return proto.EngineInfo{Name: "Ollama", Version: ver.Version, BaseURL: base}, models, nil
+	models := append(active, idle...)
+	return proto.EngineInfo{Name: "Ollama", Version: ver.Version, BaseURL: base}, models, len(active) > 0, nil
 }
 
 // The labels of a model's ContextLength.
@@ -200,9 +260,9 @@ const (
 	ContextMaximum = "model maximum" // the longest context the model takes; Ollama may serve less
 )
 
-// loadedContexts reads /api/ps: the context each loaded model was loaded with, by name and by
-// model. Empty when Ollama does not say (an older Ollama, or nothing loaded).
-func loadedContexts(ctx context.Context, base string) map[string]int {
+// loadedModels reads /api/ps: the context each loaded model was loaded with, and the set of
+// loaded model names. Both are empty when Ollama does not say (an older Ollama, or nothing loaded).
+func loadedModels(ctx context.Context, base string) (map[string]int, map[string]bool) {
 	var ps struct {
 		Models []struct {
 			Name          string          `json:"name"`
@@ -210,20 +270,23 @@ func loadedContexts(ctx context.Context, base string) map[string]int {
 			ContextLength json.RawMessage `json:"context_length"`
 		} `json:"models"`
 	}
-	out := map[string]int{}
+	ctxs := map[string]int{}
+	names := map[string]bool{}
 	if get(ctx, base, "/api/ps", &ps) != nil {
-		return out
+		return ctxs, names
 	}
 	for _, m := range ps.Models {
-		if n := wholeNumber(m.ContextLength); n > 0 {
-			for _, name := range []string{m.Model, m.Name} {
-				if name != "" {
-					out[name] = n
+		n := wholeNumber(m.ContextLength)
+		for _, name := range []string{m.Model, m.Name} {
+			if name != "" {
+				names[name] = true
+				if n > 0 {
+					ctxs[name] = n
 				}
 			}
 		}
 	}
-	return out
+	return ctxs, names
 }
 
 // NumCtx reads num_ctx from /api/show's parameters, which Ollama writes one per line as
@@ -327,12 +390,15 @@ func parameterCount(mi map[string]json.RawMessage) string {
 func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo, []proto.Model, error) {
 	var list struct {
 		Data []struct {
-			ID          string `json:"id"`
-			OwnedBy     string `json:"owned_by"`
-			MaxModelLen int    `json:"max_model_len"`
+			ID               string `json:"id"`
+			OwnedBy          string `json:"owned_by"`
+			MaxModelLen      int    `json:"max_model_len"`
+			ContextLength    int    `json:"context_length"`
+			MaxContextLength int    `json:"max_context_length"`
 		} `json:"data"`
 	}
-	if err := get(ctx, base, "/v1/models", &list); err != nil {
+	hdr, err := doWithHeader(ctx, http.MethodGet, base+"/v1/models", nil, &list)
+	if err != nil {
 		return proto.EngineInfo{}, nil, err
 	}
 	if list.Data == nil {
@@ -344,8 +410,9 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 		ownedBy = list.Data[0].OwnedBy
 	}
 	servedCtx := 0
-	switch ownedBy {
-	case "vllm":
+	lowerOwned := strings.ToLower(ownedBy)
+	switch {
+	case lowerOwned == "vllm":
 		info.Name = NameVLLM
 		var ver struct {
 			Version string `json:"version"`
@@ -353,7 +420,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 		if get(ctx, base, "/version", &ver) == nil {
 			info.Version = ver.Version
 		}
-	case "llamacpp":
+	case lowerOwned == "llamacpp":
 		info.Name = NameLlama
 		var props struct {
 			Settings struct {
@@ -363,13 +430,35 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 		if get(ctx, base, "/props", &props) == nil && props.Settings.NCtx > 0 {
 			servedCtx = props.Settings.NCtx
 		}
+	case strings.Contains(lowerOwned, "strata"):
+		info.Name = NameStrata
+		var ver struct {
+			Version string `json:"version"`
+		}
+		if get(ctx, base, "/version", &ver) == nil {
+			info.Version = ver.Version
+		}
+	default:
+		if srv := hdr.Get("Server"); strings.Contains(strings.ToLower(srv), "strata") {
+			info.Name = NameStrata
+			if _, v, ok := strings.Cut(srv, "/"); ok {
+				info.Version = strings.TrimSpace(strings.Fields(v)[0])
+			}
+		}
 	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
 		m := proto.Model{Name: d.ID}
 		n := servedCtx
-		if info.Name == NameVLLM {
-			n = d.MaxModelLen
+		if n <= 0 {
+			switch {
+			case d.MaxModelLen > 0:
+				n = d.MaxModelLen
+			case d.ContextLength > 0:
+				n = d.ContextLength
+			case d.MaxContextLength > 0:
+				n = d.MaxContextLength
+			}
 		}
 		if n > 0 {
 			m.ContextLength, m.ContextLabel = n, ContextServed

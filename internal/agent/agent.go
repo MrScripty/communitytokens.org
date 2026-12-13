@@ -39,7 +39,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.1"
+	Version  = "0.1.2"
 	Revision = "dev"
 )
 
@@ -455,11 +455,107 @@ func formatConfirm(c string) string {
 	return c
 }
 
+// matchModelIndex finds want in models by exact name, or by want+":latest" when want carries no tag.
+func matchModelIndex(models []proto.Model, want string) int {
+	if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == want }); i >= 0 {
+		return i
+	}
+	if !strings.Contains(want, ":") {
+		if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == want+":latest" }); i >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// chooseEngine picks one engine when discovery finds more than one. When wantModel is set and
+// matches a model on one engine, that engine wins; with no terminal, an engine that currently has
+// a model loaded or serving wins; with a terminal, the producer chooses from the list.
+func chooseEngine(env Env, found []engine.Detected, wantModel string) (engine.Detected, error) {
+	if len(found) == 0 {
+		return engine.Detected{}, errors.New("no engine found")
+	}
+	if len(found) == 1 {
+		return found[0], nil
+	}
+	if wantModel != "" {
+		for _, d := range found {
+			if matchModelIndex(d.Models, wantModel) >= 0 {
+				return d, nil
+			}
+		}
+	}
+	defIdx := 0
+	defEngine := found[0]
+	for i, d := range found {
+		if d.HasLoaded {
+			defIdx = i
+			defEngine = d
+			break
+		}
+	}
+	env.printf("Engines found on this computer:\n")
+	for i, d := range found {
+		env.printf("  %d. %s\n", i+1, engineLine(d.Info))
+	}
+	if env.In == nil {
+		env.printf("Use which engine? [%d] %d (no terminal to ask; pass --engine URL to pick another)\n", defIdx+1, defIdx+1)
+		return defEngine, nil
+	}
+	r := bufio.NewReader(env.In)
+	for {
+		env.printf("Use which engine? [%d] ", defIdx+1)
+		line, err := r.ReadString('\n')
+		ans := strings.TrimSpace(line)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return engine.Detected{}, err
+		}
+		if ans == "" {
+			return defEngine, nil
+		}
+		if n, e := strconv.Atoi(ans); e == nil && n >= 1 && n <= len(found) {
+			return found[n-1], nil
+		}
+		env.printf("Type a number from 1 to %d, or press Enter for %d.\n", len(found), defIdx+1)
+		if err != nil {
+			return engine.Detected{}, errors.New("no engine chosen")
+		}
+	}
+}
+
+// detectEngine resolves the engine and model list for enroll and configure: env.EngineURL when
+// given (loopback IPs only), otherwise every engine answering on the default loopback ports.
+func detectEngine(ctx context.Context, env Env, wantModel string) (proto.EngineInfo, []proto.Model, error) {
+	if env.EngineURL != "" {
+		if err := checkEngineURL(env.EngineURL); err != nil {
+			return proto.EngineInfo{}, nil, err
+		}
+		info, models, err := engine.DetectAt(ctx, strings.TrimSuffix(env.EngineURL, "/"))
+		if err != nil {
+			return proto.EngineInfo{}, nil, fmt.Errorf("%w: start Ollama, LM Studio, vLLM, llama.cpp's llama-server or another OpenAI-compatible server on this computer and run the command again", err)
+		}
+		return info, models, nil
+	}
+	found, err := engine.DetectAll(ctx)
+	if err != nil {
+		var none *engine.NoEngineError
+		if errors.As(err, &none) {
+			return proto.EngineInfo{}, nil, err
+		}
+		return proto.EngineInfo{}, nil, fmt.Errorf("%w: start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again", err)
+	}
+	picked, err := chooseEngine(env, found, wantModel)
+	if err != nil {
+		return proto.EngineInfo{}, nil, err
+	}
+	return picked.Info, picked.Models, nil
+}
+
 // chooseModel returns the index of the model to share: want when it is given, otherwise the
 // producer's answer to "Share which model? [1]" (Enter takes 1).
 func chooseModel(env Env, info proto.EngineInfo, models []proto.Model, want string) (int, error) {
 	if want != "" {
-		if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == want }); i >= 0 {
+		if i := matchModelIndex(models, want); i >= 0 {
 			return i, nil
 		}
 		return 0, fmt.Errorf("model %s is not in %s, which has: %s", want, info.Name, strings.Join(modelNames(models), ", "))
@@ -482,7 +578,7 @@ func chooseModel(env Env, info proto.EngineInfo, models []proto.Model, want stri
 		if n, e := strconv.Atoi(ans); e == nil && n >= 1 && n <= len(models) {
 			return n - 1, nil
 		}
-		if i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == ans }); i >= 0 {
+		if i := matchModelIndex(models, ans); i >= 0 {
 			return i, nil
 		}
 		env.printf("Type a number from 1 to %d, or press Enter for 1.\n", len(models))
@@ -516,22 +612,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return errors.New("the enrollment code is missing or malformed: copy the whole command from communitytokens.org")
 	}
 
-	var info proto.EngineInfo
-	var models []proto.Model
-	if env.EngineURL != "" {
-		if err := checkEngineURL(env.EngineURL); err != nil {
-			return err
-		}
-		info, models, err = engine.DetectAt(ctx, strings.TrimSuffix(env.EngineURL, "/"))
-	} else {
-		info, models, err = engine.Detect(ctx)
-	}
+	info, models, err := detectEngine(ctx, env, model)
 	if err != nil {
-		var none *engine.NoEngineError
-		if errors.As(err, &none) {
-			return err
-		}
-		return fmt.Errorf("%w: start Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer and run the command again", err)
+		return err
 	}
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return err
@@ -610,6 +693,69 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	env.printf("Card: %s/#%s\n", server, box)
 	env.printf("Saved the box token in %s\n", env.ConfigPath)
 	env.printf("Serve it with: ct-agent run\n")
+	return nil
+}
+
+// Configure updates the saved engine address and shared model for an already-enrolled box without
+// burning a new enrollment code. Server, box name and box token stay unchanged; the next ct-agent
+// run sends the refreshed hardware, engine and model card to the gateway in its opening hello.
+func Configure(ctx context.Context, env Env, model string) error {
+	env, err := env.withDefaults()
+	if err != nil {
+		return err
+	}
+	cfg, err := LoadConfig(env.ConfigPath)
+	if err != nil {
+		return err
+	}
+	if cfg.Box == "" || cfg.Token == "" || cfg.Server == "" {
+		return fmt.Errorf("%s lacks a box, token or server: enroll again from communitytokens.org", env.ConfigPath)
+	}
+	info, models, err := detectEngine(ctx, env, model)
+	if err != nil {
+		return err
+	}
+	if err := checkEngineURL(info.BaseURL); err != nil {
+		return err
+	}
+	if len(models) == 0 {
+		return fmt.Errorf("%s has no models: load or pull one first", info.Name)
+	}
+	hwInfo, err := env.Hardware(ctx)
+	if err != nil {
+		return fmt.Errorf("reading this computer's hardware: %w", err)
+	}
+	host := env.Hostname()
+	if host == "" {
+		return errors.New("could not read this computer's name")
+	}
+
+	env.printf("Box: %s\n", cfg.Box)
+	env.printf("This computer: %s\n", host)
+	env.printf("  %s\n", hardwareLine(hwInfo))
+	env.printf("Engine: %s\n", engineLine(info))
+	env.printf("Models:\n")
+	for i, m := range models {
+		env.printf("  %d. %s\n", i+1, modelLine(m))
+	}
+	i, err := chooseModel(env, info, models, model)
+	if err != nil {
+		return err
+	}
+	shared := models[i]
+	if c := contextText(shared); c != "" {
+		env.printf("Sharing %s: %s.\n", shared.Name, c)
+	} else {
+		env.printf("Sharing %s.\n", shared.Name)
+	}
+
+	cfg.EngineBaseURL = info.BaseURL
+	cfg.Models = []string{shared.Name}
+	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
+	}
+	env.printf("Updated %s.\n", env.ConfigPath)
+	env.printf("Start or restart ct-agent run to publish the updated card.\n")
 	return nil
 }
 

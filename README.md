@@ -10,7 +10,7 @@ flowchart LR
     user["AI user<br/>messenger or an OpenAI-compatible client"]
     gateway["Vancouver Community Gateway<br/>communitytokens.org"]
     agent["ct-agent<br/>on the provider's computer"]
-    model["Local model server<br/>Ollama, LM Studio, vLLM or llama-server"]
+    model["Local model server<br/>Ollama, LM Studio, vLLM, Strata or llama-server"]
 
     user -->|"chat request with an API key"| gateway
     agent -->|"dials out over a secure WebSocket"| gateway
@@ -18,7 +18,7 @@ flowchart LR
     agent -->|"asks the local model"| model
 ```
 
-The agent opens no port on the provider's computer. It connects out to the gateway and keeps the connection open, and answers travel back the same way.
+The agent opens no port on the provider's computer. It connects out to the gateway and keeps the connection open, and answers travel back the same way. It forwards only to an engine bound on loopback (`127.0.0.1` or `::1`) on the same computer; pass `--engine http://127.0.0.1:<port>` to pick a specific local server, or run `ct-agent configure` to change the saved engine or model without a new enrollment code.
 
 ## What's in this repo
 
@@ -27,7 +27,7 @@ The agent opens no port on the provider's computer. It connects out to the gatew
 | `cmd/ct-gateway` | The gateway program: the web server, the API and the admin commands |
 | `cmd/ct-agent` | The agent that runs on a provider's computer |
 | `internal/agent` | Agent logic: the outbound connection and the calls to the local model server |
-| `internal/engine` | Detects Ollama, LM Studio, vLLM and llama-server and lists their models |
+| `internal/engine` | Detects Ollama, LM Studio, vLLM, Strata, llama-server and other OpenAI-compatible servers and lists their models |
 | `internal/gateway` | Gateway logic: enrolment, the hub of agent connections, request relay, dashboard, leaderboard and badge awards |
 | `internal/proto` | The frames the gateway and the agent exchange |
 | `internal/store` | The SQLite ledger and registry |

@@ -2,12 +2,15 @@
 package hw
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -76,11 +79,88 @@ func ParseLinux(cpuinfo, meminfo, nvidiaSMI string) proto.Hardware {
 			break
 		}
 	}
-	if first, _, _ := strings.Cut(strings.TrimSpace(nvidiaSMI), "\n"); first != "" {
-		name, _, _ := strings.Cut(first, ",")
-		h.GPU = strings.TrimSpace(name)
-	}
+	h.GPU = parseNvidiaGPUs(nvidiaSMI)
 	return h
+}
+
+// parseNvidiaGPUs reads every line of `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`,
+// groups identical (name, VRAM) cards with counts, and orders groups by total VRAM descending so
+// compute GPUs appear ahead of display cards.
+func parseNvidiaGPUs(nvidiaSMI string) string {
+	type gpuKey struct {
+		name   string
+		vramGB int
+	}
+	type gpuGroup struct {
+		gpuKey
+		count    int
+		firstIdx int
+	}
+	index := map[gpuKey]int{}
+	var groups []gpuGroup
+	for idx, line := range strings.Split(nvidiaSMI, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		rawName, rawMem, _ := strings.Cut(line, ",")
+		name := strings.TrimSpace(rawName)
+		if name == "" {
+			continue
+		}
+		k := gpuKey{name: name, vramGB: parseVRAMGB(rawMem)}
+		if pos, ok := index[k]; ok {
+			groups[pos].count++
+		} else {
+			index[k] = len(groups)
+			groups = append(groups, gpuGroup{gpuKey: k, count: 1, firstIdx: idx})
+		}
+	}
+	if len(groups) == 0 {
+		return ""
+	}
+	slices.SortStableFunc(groups, func(a, b gpuGroup) int {
+		if c := cmp.Compare(b.count*b.vramGB, a.count*a.vramGB); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.vramGB, a.vramGB); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.firstIdx, b.firstIdx)
+	})
+	parts := make([]string, 0, len(groups))
+	for _, g := range groups {
+		s := g.name
+		if g.count > 1 {
+			s = fmt.Sprintf("%d× %s", g.count, s)
+		}
+		if g.vramGB > 0 {
+			s = fmt.Sprintf("%s (%d GB)", s, g.vramGB)
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// parseVRAMGB parses an nvidia-smi memory.total field such as "16384 MiB" into whole gigabytes,
+// returning 0 when absent or unparseable.
+func parseVRAMGB(raw string) int {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) < 2 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	switch strings.ToLower(fields[1]) {
+	case "mib", "mb":
+		return int(math.Round(v / 1024))
+	case "gib", "gb":
+		return int(math.Round(v))
+	default:
+		return 0
+	}
 }
 
 // Hostname is the computer's name: on macOS its LocalHostName, which the Sharing settings show.

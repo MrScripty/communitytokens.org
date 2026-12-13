@@ -42,11 +42,35 @@ func TestParseLinux(t *testing.T) {
 	cpu := "processor\t: 0\nmodel name\t: AMD Ryzen 9 7950X 16-Core Processor\n"
 	mem := "MemTotal:       65768204 kB\nMemFree: 1 kB\n"
 	got := ParseLinux(cpu, mem, "NVIDIA GeForce RTX 4090, 24564 MiB\n")
-	want := proto.Hardware{Chip: "AMD Ryzen 9 7950X 16-Core Processor", MemoryGB: 63, GPU: "NVIDIA GeForce RTX 4090"}
+	want := proto.Hardware{Chip: "AMD Ryzen 9 7950X 16-Core Processor", MemoryGB: 63, GPU: "NVIDIA GeForce RTX 4090 (24 GB)"}
 	if got != want {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
 	if g := ParseLinux(cpu, mem, ""); g.GPU != "" {
 		t.Fatalf("gpu %q", g.GPU)
+	}
+}
+
+func TestParseLinuxMultiGPU(t *testing.T) {
+	cpu := "processor\t: 0\nmodel name\t: AMD Ryzen Threadripper PRO 3945WX 12-Cores\n"
+	mem := "MemTotal:       65768204 kB\n"
+	// Display card listed first, two compute GPUs after: compute GPUs lead by total VRAM.
+	smi := strings.Join([]string{
+		"Quadro M2000, 4096 MiB",
+		"NVIDIA V100-SXM2-16GB, 16384 MiB",
+		"NVIDIA V100-SXM2-16GB, 16384 MiB",
+	}, "\n") + "\n"
+	got := ParseLinux(cpu, mem, smi)
+	want := proto.Hardware{
+		Chip:     "AMD Ryzen Threadripper PRO 3945WX 12-Cores",
+		MemoryGB: 63,
+		GPU:      "2× NVIDIA V100-SXM2-16GB (16 GB), Quadro M2000 (4 GB)",
+	}
+	if got != want {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	// Missing or unparseable VRAM omits the GB suffix without dropping the GPU name.
+	if g := ParseLinux(cpu, mem, "Tesla T4, [N/A]\n"); g.GPU != "Tesla T4" {
+		t.Fatalf("unparseable VRAM: got %q, want %q", g.GPU, "Tesla T4")
 	}
 }
