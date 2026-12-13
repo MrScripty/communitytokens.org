@@ -1417,6 +1417,7 @@
       btn.addEventListener("click", () => speakText(p, answer, actions));
       actions.append(btn);
       convos[p.id].el.append(actions);
+      scrollDown(false); // as note does, so a reader at the end stays at the end
     }
 
     // transcribeAudio sends an audio clip to POST /v1/audio/transcriptions and puts the result
