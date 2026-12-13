@@ -83,6 +83,7 @@ type Gateway struct {
 	stats    statsCache
 	board    statsCache // the leaderboard, cached as the stats are
 	cardAggs cardAggCache
+	banter   banterState // ephemeral live mascot banter, in memory only
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -110,6 +111,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
+	m.HandleFunc("GET /api/banter", g.getBanter)
+	m.HandleFunc("POST /api/banter", g.postBanter)
 	m.HandleFunc("GET /api/activity", g.activity)
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)

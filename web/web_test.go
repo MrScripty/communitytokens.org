@@ -1124,6 +1124,33 @@ func TestVouchPages(t *testing.T) {
 	}
 }
 
+// TestDashboardMascotBanter verifies all four mascots (including KK's bearded wizard lizard) are
+// embedded and wired to live /api/banter polling with reduced-motion-safe talk animation.
+func TestDashboardMascotBanter(t *testing.T) {
+	dash, index, js, css := read(t, "dashboard.html"), read(t, "index.html"), read(t, "dashboard.js"), read(t, "style.css")
+	for _, want := range []string{
+		`id="mascot-bubble"`, `data-mascot="bunny"`, `data-mascot="bear"`, `data-mascot="critter"`, `data-mascot="wizard"`,
+		`/img/wizard.png`, `/img/wizard.webp`, `id="mascot-line"`,
+	} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	if !strings.Contains(index, `/img/wizard.png`) || !strings.Contains(index, `/img/wizard.webp`) {
+		t.Error("index.html lacks wizard mascot")
+	}
+	for _, want := range []string{`"/api/banter"`, `function renderBanter(`, `banterPoller.start()`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`@keyframes mascot-talk`, `.bubble[data-speaker="wizard"]::after`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+}
+
 // TestVouchFriction covers what a first-time user and a box owner meet on the way to a vouch: the
 // key page's private field is a note, so "label" means only the public label; the examples a new
 // key copies name an open box when one is online; the vouch window tells a key holder where to get

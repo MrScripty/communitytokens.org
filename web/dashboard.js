@@ -2034,11 +2034,65 @@ function main(handed, takeKey) {
   }
   takeVouch();
 
+  // ---- Live Mascot Banter (Powered by People) ----
+
+  const BANTER_DEFAULT_TEXT = "More compute. More inclusion. More possibilities.";
+  const BANTER_DEFAULT_LINE = "Community Compute, Powered by People";
+  const BANTER_SPEAKERS = new Set(["bunny", "bear", "critter", "wizard"]);
+  let lastBanterTurn = 0;
+
+  function renderBanter(data) {
+    const bubble = $("mascot-bubble");
+    const line = $("mascot-line");
+    if (!bubble || !line) {
+      return;
+    }
+    const text = data && typeof data.text === "string" ? data.text.trim() : "";
+    const speaker = data && BANTER_SPEAKERS.has(data.speaker) ? data.speaker : "bunny";
+    const turn = data && finite(data.turn) ? data.turn : 0;
+    const pics = document.querySelectorAll(".mascot-row picture[data-mascot]");
+    if (!text) {
+      setText(bubble, BANTER_DEFAULT_TEXT);
+      bubble.dataset.speaker = "bunny";
+      setText(line, BANTER_DEFAULT_LINE);
+      for (const pic of pics) {
+        delete pic.dataset.speaking;
+      }
+      lastBanterTurn = 0;
+      return;
+    }
+    setText(bubble, text);
+    bubble.dataset.speaker = speaker;
+    const box = typeof data.box === "string" && BOX_RE.test(data.box) ? data.box : "";
+    setText(line, box ? "Live banter via " + box : BANTER_DEFAULT_LINE);
+    if (turn !== lastBanterTurn) {
+      for (const pic of pics) {
+        delete pic.dataset.speaking;
+      }
+      const active = document.querySelector('.mascot-row picture[data-mascot="' + speaker + '"]');
+      if (active) {
+        void active.offsetWidth;
+        active.dataset.speaking = "true";
+      }
+      lastBanterTurn = turn;
+    }
+  }
+
+  async function pollBanter() {
+    const r = await call("GET", "/api/banter");
+    if (r.ok && r.data) {
+      renderBanter(r.data);
+    }
+  }
+
+  const banterPoller = poller(pollBanter, 4000);
+
   statsPoller.start();
   boxesPoller.start();
   activityPoller.start();
   ledgerPoller.start();
   gatewayNamePoller.start();
   topPoller.start();
+  banterPoller.start();
   CT.siteInfo();
 }
