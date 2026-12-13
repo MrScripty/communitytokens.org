@@ -1762,6 +1762,22 @@ pre.code code {
   font-size: 1.15rem;
 }
 
+.ledger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.ledger-actions .hint {
+  margin: 0;
+}
+
+.ledger-actions .hint:empty {
+  display: none;
+}
+
 .card-box {
   overflow-wrap: anywhere;
 }

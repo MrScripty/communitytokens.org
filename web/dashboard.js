@@ -1566,6 +1566,140 @@ function main(handed, takeKey) {
     $("ledger-updated").textContent = "Updated " + clock(new Date()) + ".";
   }
 
+  // ---- Network report export ----
+
+  const REPORT_LEDGER_LIMIT = 500;
+
+  function reportStamp(d) {
+    const pad = (v) => String(v).padStart(2, "0");
+    return d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + "-" +
+      pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + "Z";
+  }
+
+  function statusCountsOf(rows) {
+    const counts = {
+      succeeded_2xx: 0,
+      busy_429: 0,
+      cancelled_499: 0,
+      unavailable_503: 0,
+      other_4xx: 0,
+      other_5xx: 0,
+      other: 0,
+    };
+    for (const r of rows) {
+      const s = r && finite(r.status) ? r.status : 0;
+      if (s >= 200 && s < 300) {
+        counts.succeeded_2xx++;
+      } else if (s === 429) {
+        counts.busy_429++;
+      } else if (s === 499) {
+        counts.cancelled_499++;
+      } else if (s === 503) {
+        counts.unavailable_503++;
+      } else if (s >= 400 && s < 500) {
+        counts.other_4xx++;
+      } else if (s >= 500 && s < 600) {
+        counts.other_5xx++;
+      } else {
+        counts.other++;
+      }
+    }
+    return counts;
+  }
+
+  // sanitizeLedgerRow keeps operational timings and counts while dropping the key label and test
+  // flag so exported telemetry holds zero key fragments. Missing counts stay null.
+  function sanitizeLedgerRow(r) {
+    return {
+      id: typeof r.id === "string" ? r.id : null,
+      ts: typeof r.ts === "string" ? r.ts : null,
+      box: typeof r.box === "string" ? r.box : null,
+      model: typeof r.model === "string" ? r.model : null,
+      prompt_tokens: finite(r.prompt_tokens) ? r.prompt_tokens : null,
+      completion_tokens: finite(r.completion_tokens) ? r.completion_tokens : null,
+      ttft_ms_including_queue: finite(r.ttft_ms_including_queue) ? r.ttft_ms_including_queue : null,
+      duration_ms: finite(r.duration_ms) ? r.duration_ms : null,
+      status: finite(r.status) ? r.status : null,
+    };
+  }
+
+  async function downloadNetworkReport() {
+    const btn = $("download-report");
+    const note = $("report-status");
+    if (!btn || btn.disabled) {
+      return;
+    }
+    btn.disabled = true;
+    setText(note, "Preparing network report...");
+    try {
+      const [statsR, boxesR, ledgerR, boardR] = await Promise.all([
+        call("GET", "/api/stats"),
+        call("GET", "/api/boxes"),
+        call("GET", "/api/ledger?limit=" + REPORT_LEDGER_LIMIT),
+        call("GET", "/api/leaderboard"),
+      ]);
+      if (!statsR.ok && !boxesR.ok && !ledgerR.ok) {
+        say(note, "Could not reach the server to build the report.", true);
+        return;
+      }
+      const now = new Date();
+      const rawBoxes = boxesR.ok && Array.isArray(boxesR.data)
+        ? boxesR.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test)
+        : null;
+      const rawRows = ledgerR.ok && ledgerR.data && Array.isArray(ledgerR.data.rows)
+        ? ledgerR.data.rows.filter((r) => r && !r.test)
+        : [];
+      const rows = rawRows.map(sanitizeLedgerRow);
+      const report = {
+        schema_version: 1,
+        generated_at: now.toISOString(),
+        gateway_name: gatewayName,
+        public_endpoints: {
+          stats: "/api/stats",
+          boxes: "/api/boxes",
+          ledger: "/api/ledger?limit=" + REPORT_LEDGER_LIMIT,
+          leaderboard: "/api/leaderboard",
+          badges: "/api/badges",
+        },
+        reporting_window: {
+          stats_today_timezone: "America/Vancouver",
+          stats_scope: "live hardware, today (Pacific) and all-time totals",
+          ledger_limit: REPORT_LEDGER_LIMIT,
+          ledger_row_count: rows.length,
+          ledger_truncated: rows.length >= REPORT_LEDGER_LIMIT,
+        },
+        stats: statsR.ok && statsR.data ? statsR.data : null,
+        boxes: rawBoxes,
+        leaderboard: boardR.ok && boardR.data ? boardR.data : null,
+        ledger: ledgerR.ok && ledgerR.data
+          ? {
+            totals: ledgerR.data.totals || null,
+            status_counts: statusCountsOf(rows),
+            rows: rows,
+          }
+          : null,
+      };
+      const filename = "communitytokens-report-" + reportStamp(now) + ".json";
+      const blob = new Blob([JSON.stringify(report, null, 2) + "\n"], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      say(note, "Downloaded " + filename + " (" + num(rows.length) + " recent calls).", false);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  const reportBtn = $("download-report");
+  if (reportBtn) {
+    reportBtn.addEventListener("click", downloadNetworkReport);
+  }
+
   // ---- Start ----
 
   function showKey() {
