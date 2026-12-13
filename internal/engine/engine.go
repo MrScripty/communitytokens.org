@@ -58,6 +58,22 @@ func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model
 	return proto.EngineInfo{}, nil, fmt.Errorf("no engine answers at %s: as Ollama (%w); as an OpenAI-compatible server (%w)", base, oerr, oaerr)
 }
 
+// NoEngineError says in plain words that no model server answered. The four probe errors stay in
+// Causes and on the Unwrap chain for a caller that wants the detail; Error never prints them.
+type NoEngineError struct {
+	Looked string
+	Causes []error
+}
+
+func (e *NoEngineError) Error() string {
+	return "no AI model is running on this computer.\n" +
+		"Start Ollama, LM Studio, vLLM or llama.cpp's llama-server with a model, then run this command again, " +
+		"or press Get the command for a new one after 10 minutes.\n" +
+		"(Looked for " + e.Looked + ".)"
+}
+
+func (e *NoEngineError) Unwrap() []error { return e.Causes }
+
 func detect(ctx context.Context, ollamaURL, lmURL, vllmURL, llamaURL string) (proto.EngineInfo, []proto.Model, error) {
 	info, models, oerr := detectOllama(ctx, ollamaURL)
 	if oerr == nil {
@@ -75,9 +91,17 @@ func detect(ctx context.Context, ollamaURL, lmURL, vllmURL, llamaURL string) (pr
 	if perr == nil {
 		return info, models, nil
 	}
-	short := func(u string) string { return strings.TrimPrefix(u, "http://") }
-	return proto.EngineInfo{}, nil, fmt.Errorf("no local engine found: Ollama at %s (%w); LM Studio at %s (%w); vLLM at %s (%w); llama-server at %s (%w)",
-		short(ollamaURL), oerr, short(lmURL), lerr, short(vllmURL), verr, short(llamaURL), perr)
+	port := func(u string) string { return u[strings.LastIndex(u, ":")+1:] }
+	return proto.EngineInfo{}, nil, &NoEngineError{
+		Looked: fmt.Sprintf("Ollama on port %s, LM Studio on %s, vLLM on %s, llama-server on %s",
+			port(ollamaURL), port(lmURL), port(vllmURL), port(llamaURL)),
+		Causes: []error{
+			fmt.Errorf("looking for Ollama at %s: %w", strings.TrimPrefix(ollamaURL, "http://"), oerr),
+			fmt.Errorf("looking for LM Studio at %s: %w", strings.TrimPrefix(lmURL, "http://"), lerr),
+			fmt.Errorf("looking for vLLM at %s: %w", strings.TrimPrefix(vllmURL, "http://"), verr),
+			fmt.Errorf("looking for llama-server at %s: %w", strings.TrimPrefix(llamaURL, "http://"), perr),
+		},
+	}
 }
 
 // get fetches path under base and decodes JSON into out, within the probe timeout.

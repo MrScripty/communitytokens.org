@@ -155,8 +155,8 @@
     <div class="role-intro">
       <picture><source type="image/webp" srcset="/img/step-share.webp"><img src="/img/step-share.png" width="256" height="256" alt="Pixel computer with a heart above it, holding its power plug"></picture>
       <ol class="how-list">
+        <li>Start a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer. The command looks for it.</li>
         <li>Request an invite code.</li>
-        <li>Run a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer.</li>
         <li>Fill in the form, press Get the command and paste it into Terminal.</li>
         <li>Pick your model, type the confirmation code and press Confirm.</li>
       </ol>
@@ -197,6 +197,7 @@
 
       <div id="enroll-command" class="panel step" hidden>
         <h3 id="command-title" tabindex="-1">Run this command on the computer you want to share</h3>
+        <p class="hint" id="command-note">Start your model before you paste this.</p>
         <div class="copyable">
           <code id="command" class="code"></code>
           <button type="button" class="copy" data-copy="command" aria-label="Copy the command">Copy</button>
