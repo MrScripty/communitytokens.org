@@ -158,7 +158,7 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"help"}, 0, "127.0.0.1", ""},
-		{[]string{"version"}, 0, "ct-agent 0.1.8 (dev)\n", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.9 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},
 		{[]string{"serve"}, 2, "", `unknown command "serve"`},
 		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},
@@ -247,5 +247,22 @@ func TestProducerControlFlags(t *testing.T) {
 	errOut.Reset()
 	if code := run(context.Background(), []string{"run", "--allow-endpoints", ",", "--config", config}, &out, &errOut); code != 2 {
 		t.Fatalf("comma-only --allow-endpoints should exit 2, got %d (%s)", code, errOut.String())
+	}
+}
+
+func TestVouchedOnlyFlag(t *testing.T) {
+	var seen []agent.Env
+	runAgent = func(_ context.Context, env agent.Env) error {
+		seen = append(seen, env)
+		return nil
+	}
+	t.Cleanup(func() { runAgent = agent.Run })
+	config := filepath.Join(t.TempDir(), "config.json")
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"run", "--vouched-only", "--config", config}, &out, &errOut); code != 0 {
+		t.Fatalf("--vouched-only failed: %d %s", code, errOut.String())
+	}
+	if len(seen) != 1 || !seen[0].VouchedOnly || !seen[0].VouchedOnlySet {
+		t.Fatalf("unexpected env: %+v", seen)
 	}
 }

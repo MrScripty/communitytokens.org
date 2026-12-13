@@ -1110,6 +1110,8 @@ function main(handed, takeKey) {
     f.send.setAttribute("aria-label", "Send the prompt to " + name);
     f.answer.setAttribute("aria-label", "Answer from " + name);
     f.chat.setAttribute("aria-label", "Chat with " + name);
+    f.vouch.setAttribute("aria-label", "Vouch for " + name);
+    f.vouch.addEventListener("click", () => openVouch("box", name, f.vouch));
     const chatAddress = () => (entry.card && SAFE_ADDR.test(entry.card.address || "") ? entry.card.address : "");
     keyOnClick(f.chat,
       () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
@@ -1264,6 +1266,15 @@ function main(handed, takeKey) {
       fillBadges(f.badges, c.name, c.badges);
       show(f["badges-fact"], f.badges.childElementCount > 0);
     }
+    const trustParts = [];
+    if (finite(c.vouches) && c.vouches > 0) {
+      trustParts.push(plural(c.vouches, "vouch", "vouches"));
+    }
+    if (c.vouched_only) {
+      trustParts.push("Vouched keys and box owners only");
+    }
+    show(f["trust-fact"], trustParts.length > 0);
+    setText(f.trust, trustParts.join(" · "));
     setText(f.hardware, hardwareText(c.hardware) || "Not reported");
     setText(f.engine, engineText(c.engine) || "Not reported");
     const modelsKey = JSON.stringify(c.models || []);
@@ -1839,7 +1850,9 @@ function main(handed, takeKey) {
   window.addEventListener("hashchange", () => {
     const key = takeKey();
     if (!key) {
-      scrollToCard();
+      if (!takeVouch()) {
+        scrollToCard();
+      }
       return;
     }
     consumerKey = key;
@@ -1850,6 +1863,177 @@ function main(handed, takeKey) {
       }
     }
   });
+
+  // The vouch window: a box owner vouches for a key or a box with the box's owner key, which stays
+  // in the field, in this page's memory, and goes to the API in the Authorization header. It opens
+  // from a card's Vouch button, from the Community trust line and from a vouch link.
+  const vw = {
+    win: $("vouch-window"), subject: $("vouch-subject"), subjectLabel: $("vouch-subject-label"), hint: $("vouch-subject-hint"),
+    owner: $("vouch-owner-key"), result: $("vouch-result"), mine: $("vouch-mine"), mineNote: $("vouch-mine-note"), opener: null,
+  };
+  const VOUCH_KINDS = {
+    key: { label: "Key label", hint: "The 6-character label the key's holder sent you. Ask for the label only: the key stays with its holder." },
+    box: { label: "Box name", hint: "The name under the title on the box's card." },
+  };
+  const VOUCH_REFUSALS = {
+    "invalid key": "That owner key was not accepted. Check it and try again.",
+    "only an enrolled box owner key can vouch": "That is an API key. Vouching takes your box's owner key.",
+    "box is disabled": "Your box is turned off on the network, so it cannot vouch.",
+    "cannot vouch for your own box": "A box cannot vouch for itself.",
+    "cannot vouch for your own key": "An owner key cannot vouch for itself.",
+    "unknown key": "That label matches no key. Check the 6 characters.",
+    "unknown box": "That name matches no box on the network.",
+    "invalid box name": "That is not a valid box name.",
+    "key is disabled": "That key is turned off.",
+    "vouch not found": "Your box has not vouched for that, so there is nothing to revoke.",
+  };
+  const vouchKind = () => ($("vouch-kind-box").checked ? "box" : "key");
+  const refusal = (r) => VOUCH_REFUSALS[r.message] || r.message || "The server refused it.";
+
+  function setVouchKind(kind) {
+    $("vouch-kind-" + kind).checked = true;
+    setText(vw.subjectLabel, VOUCH_KINDS[kind].label);
+    setText(vw.hint, VOUCH_KINDS[kind].hint);
+  }
+  for (const id of ["vouch-kind-key", "vouch-kind-box"]) {
+    $(id).addEventListener("change", () => setVouchKind(vouchKind()));
+  }
+
+  function openVouch(kind, subject, opener) {
+    vw.opener = opener;
+    setVouchKind(kind);
+    vw.subject.value = subject;
+    say(vw.result, "");
+    if (!vw.win.open) {
+      vw.win.showModal();
+    }
+    const owner = vw.owner.value.trim() !== "";
+    (subject ? (owner ? $("vouch-give") : vw.owner) : vw.subject).focus();
+    if (owner) {
+      loadMine();
+    }
+  }
+  // The focus goes back to the button that opened the window, or to the Community trust line's.
+  vw.win.addEventListener("close", () => {
+    const back = vw.opener && vw.opener.isConnected ? vw.opener : $("vouch-open");
+    vw.opener = null;
+    back.focus();
+  });
+  $("vouch-close").addEventListener("click", () => vw.win.close());
+  $("vouch-open").addEventListener("click", (ev) => openVouch(vouchKind(), "", ev.currentTarget));
+
+  // whoText names the vouchers as a person reads them: alice, bob and the steward.
+  function whoText(vouchers) {
+    const who = vouchers.map((v) => (v === "steward" ? "the steward" : String(v)));
+    return who.length < 2 ? who.join("") : who.slice(0, -1).join(", ") + " and " + who[who.length - 1];
+  }
+
+  // sendVouch vouches or revokes for the form's subject, or for rowKind and rowSubject when a row
+  // of Your vouches asks, which leaves the form as it was.
+  async function sendVouch(revoke, rowKind, rowSubject) {
+    const kind = rowKind || vouchKind();
+    const subject = rowSubject || vw.subject.value.trim();
+    const ownerKey = vw.owner.value.trim();
+    if (!subject) {
+      say(vw.result, kind === "key" ? "Enter the key's label." : "Enter the box's name.", true);
+      vw.subject.focus();
+      return;
+    }
+    if (kind === "key" && /^ctk_/i.test(subject)) {
+      say(vw.result, "That is a key, which its holder keeps private. Ask them for its 6-character label, and tell them to make a new key, since this one has been shared.", true);
+      vw.subject.value = "";
+      vw.subject.focus();
+      return;
+    }
+    if (!ownerKey) {
+      say(vw.result, "Enter your box's owner key.", true);
+      vw.owner.focus();
+      return;
+    }
+    say(vw.result, revoke ? "Revoking." : "Vouching.");
+    const r = await call("POST", revoke ? "/api/vouches/revoke" : "/api/vouches",
+      { headers: { Authorization: "Bearer " + ownerKey }, body: { subject_type: kind, subject_id: subject } });
+    if (!r.ok || !r.data || !Array.isArray(r.data.vouchers)) {
+      say(vw.result, refusal(r), true);
+      return;
+    }
+    const named = (r.data.subject_type === "box" ? "box " : "key ") + String(r.data.subject_id || subject);
+    const who = whoText(r.data.vouchers);
+    if (revoke) {
+      say(vw.result, "Revoked: " + named + (who ? " is now vouched by " + who + "." : " holds no vouches now."));
+    } else {
+      say(vw.result, named.charAt(0).toUpperCase() + named.slice(1) + " is now vouched by " + who + ".");
+    }
+    await loadMine();
+  }
+  $("vouch-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    sendVouch(false);
+  });
+  $("vouch-revoke").addEventListener("click", () => sendVouch(true));
+
+  // loadMine lists the vouches the owner key's box has given that stand, each with Revoke. Only the
+  // latest call's answer is shown, so a slow older answer cannot replace a newer list.
+  let mineSeq = 0;
+  async function loadMine() {
+    const seq = ++mineSeq;
+    const ownerKey = vw.owner.value.trim();
+    if (!ownerKey) {
+      vw.mine.replaceChildren();
+      say(vw.mineNote, "Enter your owner key, then press Show your vouches.");
+      return;
+    }
+    const r = await call("GET", "/api/vouches/mine", { headers: { Authorization: "Bearer " + ownerKey } });
+    if (seq !== mineSeq) {
+      return;
+    }
+    if (!r.ok || !r.data || !Array.isArray(r.data.vouches)) {
+      vw.mine.replaceChildren();
+      say(vw.mineNote, refusal(r), true);
+      return;
+    }
+    const box = String(r.data.voucher || "");
+    say(vw.mineNote, r.data.vouches.length > 0 ? "Your box, " + box + ", vouches for these." : "Your box, " + box + ", has given no vouches yet.");
+    vw.mine.replaceChildren(...r.data.vouches.map((v) => {
+      const kind = v.subject_type === "box" ? "box" : "key";
+      const name = String(v.subject_id || "");
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      span.textContent = (kind === "box" ? "Box " : "Key ") + name;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = "Revoke";
+      b.setAttribute("aria-label", "Revoke your vouch for " + kind + " " + name);
+      b.addEventListener("click", async () => {
+        await sendVouch(true, kind, name);
+        if (!vw.win.contains(document.activeElement)) {
+          $("vouch-mine-load").focus();
+        }
+      });
+      li.append(span, " ", b);
+      return li;
+    }));
+  }
+  $("vouch-mine-load").addEventListener("click", loadMine);
+
+  // A vouch link (#vouch=<label>) opens the window for that key; the label leaves the address,
+  // as a key does.
+  function takeVouch() {
+    const m = /^#vouch=([^&]*)$/.exec(location.hash);
+    if (!m) {
+      return false;
+    }
+    let label = "";
+    try {
+      label = decodeURIComponent(m[1]).trim();
+    } catch (e) {
+      label = "";
+    }
+    history.replaceState(null, "", location.pathname + location.search);
+    openVouch("key", /^[a-z2-7]{6}$/.test(label) ? label : "", null);
+    return true;
+  }
+  takeVouch();
 
   statsPoller.start();
   boxesPoller.start();

@@ -199,7 +199,7 @@ window.CT = (function () {
   }
 
   // copyLabel sets a Copy button's label and says msg to a screen reader. The label goes back to
-  // Copy after 2 seconds unless keep is set.
+  // the button's data-idle text, or Copy, after 2 seconds unless keep is set.
   const copyTimers = new WeakMap();
   function copyLabel(btn, label, msg, keep) {
     window.clearTimeout(copyTimers.get(btn));
@@ -209,7 +209,7 @@ window.CT = (function () {
     }
     if (!keep) {
       copyTimers.set(btn, window.setTimeout(() => {
-        btn.textContent = "Copy";
+        btn.textContent = btn.dataset.idle || "Copy";
       }, 2000));
     }
   }

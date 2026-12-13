@@ -230,6 +230,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "box offline")
 		return
 	}
+	if relayed && p.hub.vouchedOnly(box) {
+		ok, verr := p.callerVouched(sctx, box, key)
+		if verr != nil {
+			log.Printf("vouch check %s: %v", box, verr) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusForbidden, notVouched(key.Label))
+			return
+		}
+	}
 
 	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
@@ -280,6 +292,39 @@ func isRelayedPath(path string) bool {
 		return true
 	}
 	return false
+}
+
+// notVouched is the 403 a vouched-only box gives a caller without a vouch. It names the caller's
+// key label, which the ledger shows anyway, and says how to get vouched; the key never comes back.
+func notVouched(label string) string {
+	share := "Share your key's label"
+	if label != "" {
+		share += ", " + label + ","
+	}
+	return "This box takes vouched keys and box owners only. " + share +
+		" with someone who runs a box and ask them to vouch for it."
+}
+
+// callerVouched reports whether key may call a --vouched-only box: always allowed for the box's
+// own owner, any active enabled box owner, or a consumer key with at least one active peer vouch.
+func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (bool, error) {
+	if key.OwnerBox == box {
+		return true, nil
+	}
+	if key.OwnerBox != "" {
+		owner, err := p.st.GetBox(ctx, key.OwnerBox)
+		if err == nil && !owner.Disabled {
+			return true, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
+			return false, err
+		}
+	}
+	n, err := p.st.CountActiveVouches(ctx, store.VouchSubjectKey, key.ID)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {

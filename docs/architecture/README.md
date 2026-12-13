@@ -136,7 +136,7 @@ The C4 model draws software as a set of maps at different zoom levels, the way a
 | Deployment | where each piece runs | the AWS host and its services, and the producer's computer | [4-deployment.md](4-deployment.md) |
 | Dynamic | one flow over time | numbered steps for an enrollment and for one chat call | [5-dynamic-enrollment.md](5-dynamic-enrollment.md), [5-dynamic-chat-call.md](5-dynamic-chat-call.md) |
 
-C4's fourth level, code, is the source files themselves: every document names the file and line behind each box and arrow. Two documents cover topics that cross the levels: security and limits, and delivery.
+C4's fourth level, code, is the source files themselves: every document names the file and line behind each box and arrow. Three documents cover topics that cross the levels: security and limits, delivery, and peer vouching.
 
 ## The documents
 
@@ -152,6 +152,7 @@ C4's fourth level, code, is the source files themselves: every document names th
 | [5-dynamic-chat-call.md](5-dynamic-chat-call.md) | What happens, step by step, when a consumer sends one chat message? |
 | [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) | Which secrets exist, where is each kept, what stays private, and which limits apply? |
 | [7-delivery-and-gates.md](7-delivery-and-gates.md) | Which checks does a change pass on its way from a branch to production? |
+| [8-peer-vouching.md](8-peer-vouching.md) | How do box owners and the steward vouch for boxes and keys, and which keys does a vouched-only box take? |
 
 For a first explanation, read this page, then [1-system-context.md](1-system-context.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md).
 

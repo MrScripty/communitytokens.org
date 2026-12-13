@@ -293,9 +293,9 @@
           <label for="accept">I accept this notice</label>
         </div>
         <div class="field narrow">
-          <label for="key-label">Label (optional)</label>
+          <label for="key-label">Note (optional)</label>
           <input id="key-label" type="text" maxlength="64" autocomplete="off" aria-describedby="key-label-hint">
-          <p class="hint" id="key-label-hint">A note for yourself, such as the device you use. It stays on the server; the dashboard's ledger shows the key's first six characters after ctk_.</p>
+          <p class="hint" id="key-label-hint">A note for yourself, such as the device you use. It stays on the server. Your key's public label shows once the key is made.</p>
         </div>
         <div class="actions">
           <button type="submit" class="go" id="key-button">Get a key</button>
@@ -315,6 +315,24 @@
         <div class="link-row">
           <a class="button go" href="/dashboard" id="key-dashboard">Try it on the dashboard</a>
           <a class="button" href="/messenger" id="key-messenger">Open the messenger</a>
+        </div>
+        <div id="key-vouch" class="vouch-share" hidden>
+          <h4>Get vouched</h4>
+          <p>Some boxes serve only vouched keys. To use them, send this label or the vouch link to someone who runs a box. Keep the key to yourself.</p>
+          <p class="label">Key label</p>
+          <div class="copyable">
+            <code id="key-public-label" class="code"></code>
+            <button type="button" class="copy" data-copy="key-public-label" aria-label="Copy the key label">Copy</button>
+          </div>
+          <p class="label">Vouch link</p>
+          <div class="copyable">
+            <code id="key-vouch-link" class="code"></code>
+            <button type="button" class="copy" data-copy="key-vouch-link" data-idle="Copy vouch link">Copy vouch link</button>
+          </div>
+          <div class="vouch-status">
+            <p id="key-vouch-status" role="status"></p>
+            <button type="button" id="key-vouch-refresh">Check again</button>
+          </div>
         </div>
         <p id="example-note" class="hint"></p>
         <h4>curl</h4>

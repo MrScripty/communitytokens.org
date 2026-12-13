@@ -266,7 +266,8 @@
     // resolveTarget chooses the box and model to handle cap ("chat", "images", "speech",
     // "transcriptions"). It uses the chosen box when compatible (including legacy agents that
     // report no capabilities), and on /messenger automatically routes to a compatible online box
-    // when the chosen box does not advertise that capability.
+    // when the chosen box does not advertise that capability. A box it picks itself is an open one
+    // when an open box can serve (firstOpen).
     function resolveTarget(cap) {
       const cur = state.box;
       if (cur) {
@@ -276,7 +277,7 @@
         }
         if (caps.length === 0) {
           if (cap !== "chat" && ON_SITE) {
-            const mediaBox = state.boxes.find((b) => b.name !== cur.name && b.status === "online" && capsOf(b).includes(cap) && boxModels(b).length > 0 && b.api_base);
+            const mediaBox = firstOpen((b) => b.name !== cur.name && b.status === "online" && capsOf(b).includes(cap) && boxModels(b).length > 0 && b.api_base);
             if (mediaBox) {
               const box = cardToBox(mediaBox, String(mediaBox.api_base));
               return { box: box, model: box.models[0], routed: true };
@@ -286,13 +287,19 @@
         }
       }
       if (ON_SITE) {
-        const match = state.boxes.find((b) => b.status === "online" && boxSupports(b, cap) && boxModels(b).length > 0 && b.api_base);
+        const match = firstOpen((b) => b.status === "online" && boxSupports(b, cap) && boxModels(b).length > 0 && b.api_base);
         if (match) {
           const box = cardToBox(match, String(match.api_base));
           return { box: box, model: box.models[0], routed: !cur || box.name !== cur.name };
         }
       }
       return null;
+    }
+
+    // firstOpen is the first listed box that passes ok and serves any key, or, when no such box
+    // passes, the first that passes and serves only vouched keys.
+    function firstOpen(ok) {
+      return state.boxes.find((b) => ok(b) && !b.vouched_only) || state.boxes.find(ok);
     }
 
     function unsupportedMessage(cap) {
@@ -544,7 +551,7 @@
       }
       fillBoxes();
       if (!state.box && state.boxes.length > 0) {
-        const preferred = state.boxes.find((b) => boxSupports(b, "chat")) || state.boxes[0];
+        const preferred = firstOpen((b) => boxSupports(b, "chat")) || firstOpen(() => true);
         chooseBox(preferred.name);
       }
       showRuns();

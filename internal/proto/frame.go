@@ -74,6 +74,9 @@ type Card struct {
 	// AllowTools reports whether the producer opted into forwarding client-side OpenAI tool-calling
 	// fields (tools, tool_choice, functions, function_call). Default false on ct-agent 0.1.8+.
 	AllowTools bool `json:"allow_tools,omitempty"`
+	// VouchedOnly reports whether the producer restricts callers to peer-vouched keys or active
+	// enrolled box owners. Default false (open to every valid key).
+	VouchedOnly bool `json:"vouched_only,omitempty"`
 }
 
 type Hardware struct {

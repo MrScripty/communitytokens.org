@@ -40,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.8"
+	Version  = "0.1.9"
 	Revision = "dev"
 )
 
@@ -85,6 +85,7 @@ type Config struct {
 	EngineBaseURL  string   `json:"engine_base_url"`
 	AllowTools     bool     `json:"allow_tools,omitempty"`
 	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
+	VouchedOnly    bool     `json:"vouched_only,omitempty"`
 }
 
 // DefaultConfigPath is ~/.communitytokens/config.json.
@@ -180,6 +181,12 @@ type Env struct {
 	AllowEndpoints []string
 	// AllowEndpointsSet records that AllowEndpoints was explicitly passed, overriding Config.AllowEndpoints.
 	AllowEndpointsSet bool
+	// VouchedOnly restricts relayed calls on this box to peer-vouched consumer keys or enrolled
+	// box owners. Default false (open to all keys).
+	VouchedOnly bool
+	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
+	// Config.VouchedOnly.
+	VouchedOnlySet bool
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -700,6 +707,12 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if code == "" || len(code) > 128 || strings.ContainsAny(code, " \t\r\n/?#&%") {
 		return errors.New("the enrollment code is missing or malformed: copy the whole command from communitytokens.org")
 	}
+	// A config.json that exists but cannot be read stops enroll before the code is redeemed: taking
+	// the flags' defaults in its place would turn off the producer controls it holds.
+	old, oldErr := LoadConfig(env.ConfigPath)
+	if oldErr != nil && !errors.Is(oldErr, ErrNotEnrolled) {
+		return fmt.Errorf("%w: fix the file and enroll again; it holds this computer's box token and producer controls", oldErr)
+	}
 
 	info, models, err := detectEngine(ctx, env, model)
 	if err != nil {
@@ -748,10 +761,27 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		}
 	}
 
-	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), env.AllowEndpoints)
-	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: env.AllowTools}
+	// A re-enrollment keeps each producer control saved in config.json unless this command passed
+	// its flag, as configure and run do, so enrolling again without --vouched-only leaves a
+	// vouched-only box vouched-only. A computer with no configuration takes the flags as given.
+	allowTools, allowEndpoints, vouchedOnly := env.AllowTools, proto.NormalizeCapabilities(env.AllowEndpoints), env.VouchedOnly
+	if oldErr == nil {
+		allowTools = old.AllowTools || env.AllowTools
+		if env.AllowToolsSet {
+			allowTools = env.AllowTools
+		}
+		if !env.AllowEndpointsSet {
+			allowEndpoints = proto.NormalizeCapabilities(old.AllowEndpoints)
+		}
+		vouchedOnly = old.VouchedOnly || env.VouchedOnly
+		if env.VouchedOnlySet {
+			vouchedOnly = env.VouchedOnly
+		}
+	}
+	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
-	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
+	if oldErr == nil && old.Server == server && old.Token != "" {
 		body["box_token"] = old.Token
 	}
 	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
@@ -777,7 +807,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
-		AllowTools: env.AllowTools, AllowEndpoints: proto.NormalizeCapabilities(env.AllowEndpoints)}
+		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
@@ -851,6 +881,9 @@ func Configure(ctx context.Context, env Env, model string) error {
 	}
 	if env.AllowEndpointsSet {
 		cfg.AllowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
+	}
+	if env.VouchedOnlySet || env.VouchedOnly {
+		cfg.VouchedOnly = env.VouchedOnly
 	}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
@@ -927,6 +960,9 @@ func Status(ctx context.Context, env Env) error {
 	}
 	if eps := proto.NormalizeCapabilities(cfg.AllowEndpoints); len(eps) > 0 {
 		env.printf("Allowed endpoints: %s\n", strings.Join(eps, ", "))
+	}
+	if cfg.VouchedOnly {
+		env.printf("Access: vouched keys and box owners only\n")
 	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		env.printf("Engine: %v\n", err)
@@ -1113,6 +1149,10 @@ func (r *runner) prepare(ctx context.Context) error {
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
 	}
+	vouchedOnly := cfg.VouchedOnly || env.VouchedOnly
+	if env.VouchedOnlySet {
+		vouchedOnly = env.VouchedOnly
+	}
 	r.say("engine: %s", engineLine(info))
 	r.say("%s", serverSideToolWarning)
 	if allowTools {
@@ -1122,6 +1162,9 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	if len(allowEndpoints) > 0 {
 		r.say("allowed endpoints: %s", strings.Join(allowEndpoints, ", "))
+	}
+	if vouchedOnly {
+		r.say("access: vouched keys and box owners only (--vouched-only)")
 	}
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
@@ -1146,7 +1189,7 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
-		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools}
+		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	return nil
 }
 

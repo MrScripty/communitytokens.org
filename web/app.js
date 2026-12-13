@@ -406,6 +406,7 @@
     say(msg, "");
     consumerKey = r.data.key;
     $("key-value").textContent = consumerKey;
+    showVouch(typeof r.data.label === "string" && /^[a-z2-7]{6}$/.test(r.data.label) ? r.data.label : "");
     btn.textContent = "Get another key";
     await pollCards(); // the examples name the first online box
     renderExamples();
@@ -413,6 +414,48 @@
     reveal($("key-result"), $("key-result-title"));
     cardsPoller.start();
   });
+
+  // The vouch part names the key by its public label, which the ledger shows too, and links to the
+  // dashboard's vouch window with the label in the fragment. The key itself stays out of both.
+  let keyLabel = "";
+  function showVouch(label) {
+    keyLabel = label;
+    show("key-vouch", label !== "");
+    if (!label) {
+      return;
+    }
+    setText($("key-public-label"), label);
+    setText($("key-vouch-link"), location.origin + "/dashboard#vouch=" + label);
+    checkVouches();
+  }
+
+  // checkVouches reads the key's public vouchers: box names, and steward for the network's steward.
+  async function checkVouches() {
+    const label = keyLabel;
+    const status = $("key-vouch-status");
+    say(status, "Checking.");
+    const r = await call("GET", "/api/vouches?subject_type=key&subject_id=" + encodeURIComponent(label));
+    if (label !== keyLabel) {
+      return;
+    }
+    if (!r.ok || !r.data || !Array.isArray(r.data.vouchers)) {
+      say(status, r.message || "Could not check the vouches.", true);
+      return;
+    }
+    const steward = r.data.vouchers.includes("steward");
+    const boxes = r.data.vouchers.filter((v) => v !== "steward").length;
+    const boxText = num(boxes) + (boxes === 1 ? " box" : " boxes");
+    let text = "Not vouched yet.";
+    if (steward && boxes > 0) {
+      text = "Vouched by the steward and " + boxText + ".";
+    } else if (steward) {
+      text = "Vouched by the steward.";
+    } else if (boxes > 0) {
+      text = "Vouched by " + boxText + ".";
+    }
+    say(status, text);
+  }
+  $("key-vouch-refresh").addEventListener("click", checkVouches);
 
   // The examples call the first online box; its card is read only while a key is shown.
   async function pollCards() {
@@ -427,7 +470,10 @@
     if (!consumerKey) {
       return;
     }
-    const card = cards.find((c) => c.status === "online") || cards[0];
+    // An open box first, so a new key's first call is not refused; a vouched-only box only when
+    // no open box is online.
+    const online = cards.filter((c) => c.status === "online");
+    const card = online.find((c) => !c.vouched_only) || online[0] || cards[0];
     let base = location.protocol + "//BOX." + siteHost + "/v1";
     let model = "MODEL";
     if (card && SAFE_BASE.test(card.api_base || "")) {

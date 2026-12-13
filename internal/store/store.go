@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS badge_awards (
   box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
   source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
   PRIMARY KEY (box, badge));
+CREATE TABLE IF NOT EXISTS vouches (
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key')),
+  subject_id TEXT NOT NULL,
+  voucher TEXT NOT NULL,
+  vouched_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  PRIMARY KEY (subject_type, subject_id, voucher));
+CREATE INDEX IF NOT EXISTS vouches_voucher ON vouches(voucher);
 `
 
 // columns added after the first schema, as (table, column, definition)
@@ -891,6 +899,11 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE enrollments SET state='expired' WHERE box=? AND (state IN ('waiting','redeemed')
 OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE vouches SET revoked_at=? WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
+		time.Now().UTC().Unix(), VouchSubjectBox, name, name); err != nil {
 		return err
 	}
 	return tx.Commit()

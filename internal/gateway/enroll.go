@@ -42,7 +42,7 @@ import (
 // records the owner key id of the box it proved, so Confirm accepts it only for that same box. The
 // card proves nothing: every value in it is reported by the agent and most are public.
 
-var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true}
+var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true}
 
 // Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
 // as XXX-XXX and typed on the page.

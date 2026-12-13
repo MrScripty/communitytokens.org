@@ -200,16 +200,18 @@ func enrollOverHTTP(t *testing.T, s *site, name string) {
 	enrollOverHTTPAt(t, s, name, "")
 }
 
-// enrollOverHTTPAt is enrollOverHTTP with a declared location ("" declares none).
-func enrollOverHTTPAt(t *testing.T, s *site, name, location string) {
+// enrollOverHTTPAt is enrollOverHTTP with a declared location ("" declares none). It returns the
+// box's owner key.
+func enrollOverHTTPAt(t *testing.T, s *site, name, location string) string {
 	t.Helper()
-	enrollCardOverHTTP(t, s, name, location, proto.Card{Hostname: "other-" + name,
+	return enrollCardOverHTTP(t, s, name, location, proto.Card{Hostname: "other-" + name,
 		Hardware: proto.Hardware{Chip: "Apple M2", MemoryGB: 16, OS: "macOS 15.7.4"},
 		Engine:   proto.EngineInfo{Name: "Ollama", Version: "0.40.21"}, Models: []proto.Model{{Name: "qwen2.5:0.5b"}}})
 }
 
-// enrollCardOverHTTP is enrollOverHTTPAt with the card the agent would send.
-func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto.Card) {
+// enrollCardOverHTTP is enrollOverHTTPAt with the card the agent would send. It returns the box's
+// owner key.
+func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto.Card) string {
 	t.Helper()
 	var inv bytes.Buffer
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
@@ -249,9 +251,12 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 		ConfirmCode string `json:"confirm_code"`
 	}
 	post("/api/enroll/redeem", map[string]any{"code": st.Code, "card": card}, nil, &rd)
-	var cf map[string]any
+	var cf struct {
+		OwnerKey string `json:"owner_key"`
+	}
 	post("/api/enroll/confirm", map[string]string{"code": st.Code, "confirm_code": rd.ConfirmCode},
 		map[string]string{"X-Browser-Secret": st.BrowserSecret}, &cf)
+	return cf.OwnerKey
 }
 
 // lockedBuffer collects the agent's output, which its goroutines write.

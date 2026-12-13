@@ -113,6 +113,10 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/activity", g.activity)
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
+	m.HandleFunc("GET /api/vouches", g.getVouches)
+	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
+	m.HandleFunc("POST /api/vouches", g.addVouch)
+	m.HandleFunc("POST /api/vouches/revoke", g.revokeVouch)
 	m.HandleFunc("GET /api/site", g.siteInfo)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
@@ -440,6 +444,8 @@ type cardView struct {
 	Capabilities []string     `json:"capabilities"` // OpenAI endpoints detected on the engine; empty from older agents
 	// AllowTools is the producer's opt-in for client-side tool calls, left out for agents before 0.1.8.
 	AllowTools   *bool       `json:"allow_tools,omitempty"`
+	Vouches      int         `json:"vouches"`      // active vouches, the steward's included (store.CountActiveVouches)
+	VouchedOnly  bool        `json:"vouched_only"` // producer restricts callers to vouched keys or box owners
 	AgentVersion string      `json:"agent_version"`
 	Usage        totalsView  `json:"usage"`  // from the ledger: 2xx rows since the box was created
 	Badges       []badgeView `json:"badges"` // the badges the box holds, in award order; none on a test box's card
@@ -677,7 +683,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-		Capabilities: capabilitiesOf(c.Capabilities), AllowTools: allowToolsOf(c), AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
+		Capabilities: capabilitiesOf(c.Capabilities), AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly, AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	if g.hub.Online(b.Name) {
 		v.Status = "online"
@@ -713,8 +719,8 @@ func (g *Gateway) getCard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, g.card(b, agg))
 }
 
-// card is b's card from its row now and agg, its ledger totals, connection history and badges as
-// read.
+// card is b's card from its row now and agg, its ledger totals, connection history, badges and
+// vouches as read.
 func (g *Gateway) card(b store.Box, agg cardAgg) cardView {
 	cs := agg.conns
 	if agg.online && !g.hub.Online(b.Name) && !agg.seen.IsZero() {
@@ -723,7 +729,12 @@ func (g *Gateway) card(b store.Box, agg cardAgg) cardView {
 		seen := agg.seen
 		cs.Disconnected = &seen
 	}
-	return g.cardOf(b, agg.totals, cs, agg.awards)
+	v := g.cardOf(b, agg.totals, cs, agg.awards)
+	v.Vouches = agg.vouches
+	if g.hub.Online(b.Name) {
+		v.VouchedOnly = g.hub.vouchedOnly(b.Name)
+	}
+	return v
 }
 
 // cardAggCache holds the parts of a card read from whole tables: a box's ledger totals, its
@@ -742,12 +753,21 @@ type cardAggCache struct {
 }
 
 type cardAgg struct {
-	at     time.Time
-	totals store.Totals
-	conns  store.ConnStats
-	awards []store.Award // live awards, in award order
-	online bool          // the box was online when this was read
-	seen   time.Time     // and the hub had last heard from it then
+	at      time.Time
+	totals  store.Totals
+	conns   store.ConnStats
+	awards  []store.Award // live awards, in award order
+	vouches int           // active peer vouches for this box
+	online  bool          // the box was online when this was read
+	seen    time.Time     // and the hub had last heard from it then
+}
+
+func (g *Gateway) invalidateCardAgg(box string) {
+	c := &g.cardAggs
+	c.mu.Lock()
+	delete(c.boxes, box)
+	c.all = nil
+	c.mu.Unlock()
 }
 
 // cardAgg returns box's cached totals, connection history and awards, reading them when they are
@@ -770,6 +790,9 @@ func (g *Gateway) cardAgg(ctx context.Context, box string) (cardAgg, error) {
 		return a, err
 	}
 	if a.awards, err = g.st.Awards(ctx, box); err != nil {
+		return a, err
+	}
+	if a.vouches, err = g.st.CountActiveVouches(ctx, store.VouchSubjectBox, box); err != nil {
 		return a, err
 	}
 	if c.boxes == nil {
@@ -804,6 +827,10 @@ func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 	if err != nil {
 		return nil, err
 	}
+	vouches, err := g.st.BoxVouchCountsAll(ctx)
+	if err != nil {
+		return nil, err
+	}
 	all := map[string]cardAgg{}
 	for name, t := range totals {
 		a := all[name]
@@ -818,6 +845,11 @@ func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 	for name, as := range awards { // a box can hold badges with no call or connection, from Confirm or an admin
 		a := all[name]
 		a.awards = as
+		all[name] = a
+	}
+	for name, n := range vouches {
+		a := all[name]
+		a.vouches = n
 		all[name] = a
 	}
 	for name, a := range all {

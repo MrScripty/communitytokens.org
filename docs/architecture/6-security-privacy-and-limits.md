@@ -99,7 +99,7 @@ These name things and open nothing.
 
 | Identifier | Form | Who sees it | Where in the code |
 |---|---|---|---|
-| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column | `internal/gateway/api.go:292`, `:751` |
+| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column; `GET /api/vouches` answers anyone who names a label with the boxes (and `steward`) that vouched for its key, which links the label to those boxes | `internal/gateway/api.go:308-311`, `:898`; `internal/gateway/vouch.go:256-275` |
 | Key id | `key_` and 16 characters | the operator, and the key holder in the key response; the gateway log names the owner key id at Confirm | `internal/gateway/api.go:294`, `:403`; `internal/gateway/enroll.go:494` |
 | Usage id | 32 hex characters | public, in the ledger | `internal/gateway/proxy.go:523-527` |
 | Machine id | SHA-256 of chip, memory and operating system family | stored, shown nowhere | `internal/gateway/enroll.go:99-115` |
@@ -140,7 +140,15 @@ These name things and open nothing.
 | The owner key row | the owner key's hash, id and the producer's client address at Confirm | the operator | `internal/gateway/enroll.go:472-476` |
 | `boxes.token_hash` | SHA-256 of the current box token | the gateway, to check the agent | `internal/store/store.go:28-32`; `internal/gateway/hub.go:310-321` |
 | `connections` | each connect and disconnect time | public as hours online and last seen; the activity journal serves online and offline events for 24 hours | `internal/store/store.go:33-34`; `internal/gateway/api.go:1023-1025` |
-| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models, engine address), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:73-81`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:109-114` |
+| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models, engine address, and the producer controls `allow_tools`, `allow_endpoints` and `vouched_only`), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:78-89`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:109-114` |
+
+### About vouches
+
+[8-peer-vouching.md](8-peer-vouching.md) describes how vouches are given and checked.
+
+| Kept | Holds | Who can see it | Where in the code |
+|---|---|---|---|
+| `vouches` | one row per subject and voucher: the subject's type (`box` or `key`), the subject (a box name or a key id), the voucher (a box name or `steward`), the time of the latest vouch, and a revoke time only while that vouch stays revoked, since a new vouch clears it | a box's count of active vouches is public on its card as `vouches`. `GET /api/vouches` answers anyone who names a box, or a key by its label or id, with the box names (and `steward`) whose vouches count, so a key's public label links to the boxes that vouched for it. That answer, and the answers to `POST /api/vouches` and `POST /api/vouches/revoke`, name the subject as the caller sent it: a caller who sent a label gets the label back. `GET /api/vouches/mine` answers only the holder of a box's owner key, with the vouches that box gave that stand, each subject as a box name or a key's label and never a key id. The operator reads the whole table in the database | `internal/store/store.go:56-63`; `internal/store/vouches.go:43-152`; `internal/gateway/vouch.go:17-275`; `internal/gateway/api.go:116-119` |
 
 ### What stays out of storage
 
@@ -297,7 +305,7 @@ Each row states what the code does today, with its location.
 | 19 | Confirmation codes carry 30 random bits and are stored as plain SHA-256; the other secrets carry 160 bits or more. | `internal/gateway/enroll.go:47-66`, `:352-353`; `internal/gateway/api.go:267-293` |
 | 20 | Two computers holding the same box token replace each other's connection in turn; the run lock covers one configuration file on one computer. | `internal/gateway/hub.go:373-380`; `internal/agent/agent.go:750-753` |
 | 21 | A display name, a location and a model name come from the producer, and the gateway only trims them, so they can hold right-to-left letters or bidirectional controls. The messenger puts each in a `<bdi>` element, or between first-strong isolate characters in a picker option, and the dashboard's card title does the same, so they cannot reorder the words around them. A box name has to match the gateway's name rule before the messenger lists it. | `web/chat/messenger.js:14-15`, `:243-270`, `:397-410`; `web/dashboard.html:240-242` |
-| 22 | ct-agent forwards `/v1/chat/completions` to the producer's local engine on loopback. Plain inference servers (Ollama, llama-server, vLLM) return `tool_calls` to the caller rather than executing them, whereas an MCP-enabled engine or agentic wrapper on that port would expose its local tools to incoming prompts. `ShapeRequest` refuses vendor server-side integration keys (`integrations`, `mcp_servers`) while keeping standard client-side `tools`, and `ct-agent` locally refuses `integrations`/`mcp_servers` as well as non-null `tools`/`tool_choice`/`functions`/`function_call` by default unless the producer passes `--allow-tools` (plus optional `--allow-endpoints`). `ct-agent` also warns producers in the terminal to disable server-side MCP and tool execution on the shared engine. | `internal/gateway/proxy.go:640-643`, `:667-672`; `internal/agent/agent.go:47-49`, `:726`, `:830`, `:1117`, `:1509-1555` |
+| 22 | ct-agent forwards `/v1/chat/completions` to the producer's local engine on loopback. Plain inference servers (Ollama, llama-server, vLLM) return `tool_calls` to the caller rather than executing them, whereas an MCP-enabled engine or agentic wrapper on that port would expose its local tools to incoming prompts. `ShapeRequest` refuses vendor server-side integration keys (`integrations`, `mcp_servers`) while keeping standard client-side `tools`, and `ct-agent` locally refuses `integrations`/`mcp_servers` as well as non-null `tools`/`tool_choice`/`functions`/`function_call` by default unless the producer passes `--allow-tools` (plus optional `--allow-endpoints`). `ct-agent` also warns producers in the terminal to disable server-side MCP and tool execution on the shared engine. | `internal/gateway/proxy.go:801-804`, `:829-833`; `internal/agent/agent.go:47-49`, `:739`, `:860`, `:1157`, `:1552-1598` |
 
 ## Source of truth
 
@@ -306,7 +314,9 @@ Each row states what the code does today, with its location.
 - `internal/gateway/hub.go`
 - `internal/gateway/proxy.go`
 - `internal/gateway/admin.go`
+- `internal/gateway/vouch.go`
 - `internal/store/store.go`
+- `internal/store/vouches.go`
 - `internal/proto/frame.go`
 - `internal/agent/agent.go`
 - `internal/agent/ollama_native.go`
