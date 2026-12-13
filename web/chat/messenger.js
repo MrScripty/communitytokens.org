@@ -1194,31 +1194,75 @@
       }
     }
 
-    // startWaiting shows a live elapsed timer and queue status while a box is working or queued.
-    function startWaiting(p, baseLabel, box) {
-      const elNode = note(p, "meta", baseLabel);
+    // startWaiting shows a live elapsed timer, queue status and optional progress bar while a box
+    // is working or queued.
+    function startWaiting(p, baseLabel, box, withProgress) {
+      let wrap = null;
+      let elNode;
+      let bar = null;
+      if (withProgress) {
+        wrap = el("div", "progress-wrap");
+        elNode = el("p", "meta", baseLabel);
+        bar = el("progress", "media-progress");
+        bar.max = 100;
+        bar.setAttribute("aria-label", "Image generation progress");
+        wrap.append(elNode, bar);
+        convos[p.id].el.append(wrap);
+        scrollDown(true);
+      } else {
+        elNode = note(p, "meta", baseLabel);
+      }
       const started = performance.now();
       let staticMode = false;
-      const timer = setInterval(() => {
+      let stepNow = -1;
+      let stepTotal = 0;
+      let stage = "";
+      const draw = () => {
         if (staticMode) {
           return;
         }
-        const elapsed = Math.max(1, Math.floor((performance.now() - started) / 1000));
-        const cur = state.box && state.box.name === box.name ? state.box : null;
-        if (cur && cur.slots > 0 && cur.in_flight >= cur.slots && cur.queue > 0) {
-          setText(elNode, "Waiting in line on " + box.name + " (" + cur.queue + " waiting) · " + elapsed + " s");
+        const elapsed = Math.floor((performance.now() - started) / 1000);
+        const suffix = elapsed > 0 ? " · " + elapsed + " s" : "";
+        if (stage === "decoding") {
+          setText(elNode, "Decoding image on " + box.name + suffix);
           return;
         }
-        setText(elNode, baseLabel + " · " + elapsed + " s");
-      }, 1000);
+        if (stepTotal > 0 && stepNow >= 0) {
+          const pct = Math.min(100, Math.round((stepNow / stepTotal) * 100));
+          setText(elNode, baseLabel + " · step " + stepNow + " of " + stepTotal + " (" + pct + "%)" + suffix);
+          return;
+        }
+        const cur = state.box && state.box.name === box.name ? state.box : null;
+        if (cur && cur.slots > 0 && cur.in_flight >= cur.slots && cur.queue > 0) {
+          setText(elNode, "Waiting in line on " + box.name + " (" + cur.queue + " waiting)" + (elapsed > 0 ? " · " + elapsed + " s" : ""));
+          return;
+        }
+        setText(elNode, baseLabel + suffix);
+      };
+      const timer = setInterval(draw, 1000);
       return {
         setStatic: (text) => {
           staticMode = true;
           setText(elNode, text);
         },
+        setProgress: (step, total, nextStage) => {
+          staticMode = false;
+          stepNow = Math.max(0, step);
+          stepTotal = total;
+          stage = nextStage || "";
+          if (bar && total > 0) {
+            bar.max = total;
+            bar.value = Math.min(total, stepNow);
+          }
+          draw();
+        },
         stop: () => {
           clearInterval(timer);
-          elNode.remove();
+          if (wrap) {
+            wrap.remove();
+          } else {
+            elNode.remove();
+          }
         },
       };
     }
@@ -1303,7 +1347,7 @@
       clearRetries(convo);
       line(p, "You", "you").textContent = "/image " + prompt;
       scrollDown(true);
-      const waiting = startWaiting(p, "Generating image on " + box.name, box);
+      const waiting = startWaiting(p, "Generating image on " + box.name, box, true);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
@@ -1316,14 +1360,38 @@
         const res = await callBox(box.api, "/images/generations", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: model, prompt: prompt, n: 1, response_format: "b64_json" }),
+          body: JSON.stringify({ model: model, prompt: prompt, n: 1, response_format: "b64_json", stream: true }),
         }, ctl.signal);
         if (!res.ok) {
           failStatus = res.status;
           failure = await readError(res, box);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
-          if (ct.startsWith("image/png") || ct.startsWith("image/jpeg") || ct.startsWith("image/webp")) {
+          if (ct.includes("text/event-stream")) {
+            await readStream(res, (obj) => {
+              if (obj.error) {
+                failure = failed(box, 0, obj);
+                return;
+              }
+              if (typeof obj.step === "number" && typeof obj.total_steps === "number" && obj.total_steps > 0) {
+                waiting.setProgress(obj.step, obj.total_steps, typeof obj.stage === "string" ? obj.stage : "");
+              } else if (typeof obj.progress === "number" && Number.isFinite(obj.progress)) {
+                waiting.setProgress(Math.round(obj.progress * 100), 100, typeof obj.stage === "string" ? obj.stage : "");
+              }
+              if (obj.type === "image_generation.completed" && typeof obj.b64_json === "string" && obj.b64_json) {
+                blobs.push({ blob: base64ToBlob(obj.b64_json, "image/png"), ext: "png" });
+              } else if (Array.isArray(obj.data)) {
+                for (const item of obj.data) {
+                  if (item && typeof item.b64_json === "string" && item.b64_json) {
+                    blobs.push({ blob: base64ToBlob(item.b64_json, "image/png"), ext: "png" });
+                  }
+                }
+              }
+            });
+            if (!failure && !blobs.length) {
+              failure = box.name + ": no inline image data returned.";
+            }
+          } else if (ct.startsWith("image/png") || ct.startsWith("image/jpeg") || ct.startsWith("image/webp")) {
             const b = await res.blob();
             blobs.push({ blob: b, ext: imageExt(ct) });
           } else {

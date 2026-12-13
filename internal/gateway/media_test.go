@@ -202,14 +202,16 @@ func TestMediaRelayAndContentTypes(t *testing.T) {
 		}
 	}
 
-	// 1. Images: JSON and safe raster types allowed; HTML and SVG forced to application/json.
+	// 1. Images: JSON, SSE progress streams, and safe raster types allowed; HTML and SVG forced to application/json.
 	imgReq := []byte(`{"model":"z-image-turbo","prompt":"sunset","n":3}`)
 	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00, 0xff}
+	sseBytes := []byte("data: {\"type\":\"image_generation.progress\",\"step\":1,\"total_steps\":2}\n\ndata: {\"type\":\"image_generation.completed\",\"b64_json\":\"AA==\"}\n\ndata: [DONE]\n\n")
 	for _, tc := range []struct {
 		sent, served string
 		body         []byte
 	}{
 		{"application/json", "application/json", []byte(`{"created":1,"data":[{"b64_json":"AA=="}]}`)},
+		{"text/event-stream", "text/event-stream", sseBytes},
 		{"image/png", "image/png", pngBytes},
 		{"image/jpeg", "image/jpeg", []byte{0xff, 0xd8, 0xff, 0xd9}},
 		{"image/webp", "image/webp", []byte("RIFF\x00\x00\x00\x00WEBP")},
@@ -291,7 +293,7 @@ func TestMediaRelayAndContentTypes(t *testing.T) {
 	}
 
 	// 4. Ledger recorded every media call with its model and NULL tokens.
-	const wantRows = 6 + 7 + 6
+	const wantRows = 7 + 7 + 6
 	var rows []store.Usage
 	waitFor(t, "media ledger rows", func() bool {
 		rows, _ = e.st.ListUsage(t.Context(), box)
@@ -307,7 +309,7 @@ func TestMediaRelayAndContentTypes(t *testing.T) {
 			t.Errorf("row %+v: want nil token counts when engine sent no usage", row)
 		}
 	}
-	if seenModels["z-image-turbo"] != 6 || seenModels["kokoro-82m"] != 7 || seenModels["whisper-large-v3"] != 6 {
+	if seenModels["z-image-turbo"] != 7 || seenModels["kokoro-82m"] != 7 || seenModels["whisper-large-v3"] != 6 {
 		t.Fatalf("ledger model counts %v", seenModels)
 	}
 

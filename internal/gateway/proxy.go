@@ -485,7 +485,7 @@ func allowedResponseType(path, mt string) bool {
 		return mt == "application/json" || mt == "text/event-stream"
 	case pathImagesGenerations:
 		switch mt {
-		case "application/json", "image/png", "image/jpeg", "image/webp":
+		case "application/json", "text/event-stream", "image/png", "image/jpeg", "image/webp":
 			return true
 		}
 	case pathAudioSpeech:

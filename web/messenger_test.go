@@ -392,3 +392,22 @@ func TestChatQueueAndRetryUX(t *testing.T) {
 		t.Error("messenger.css lacks .retry-bar")
 	}
 }
+
+// TestChatImageProgress verifies the messenger requests streamed image progress and renders a
+// CSP-safe native <progress> bar while handling SSE progress and completion events.
+func TestChatImageProgress(t *testing.T) {
+	js, css := readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`el("progress", "media-progress")`, `aria-label`, `"Image generation progress"`,
+		`setProgress`, `image_generation.completed`, `total_steps`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.progress-wrap`, `.media-progress`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
