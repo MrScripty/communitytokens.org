@@ -435,3 +435,82 @@ func TestMyVouches(t *testing.T) {
 	mine("ctk_disabled").wantError(t, http.StatusUnauthorized, "invalid key")
 	mine("ctk_consumer").wantError(t, http.StatusUnauthorized, "only an enrolled box owner key can vouch")
 }
+
+// TestAdminRotateOwnerKey: ct-gateway admin rotate-owner-key issues a fresh ctk_ owner key for an
+// active box, disables the previous owner key, preserves badges, box token and vouches given, and
+// lets the new key vouch and view vouches right away while the old key is rejected with 401.
+func TestAdminRotateOwnerKey(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	e.mustAdmin("award", "alice", "eow-founder", "founder")
+	e.addKey("key_friend", "ctk_fr3456friendkey", "", false)
+	if err := e.st.AddVouch(t.Context(), store.VouchSubjectKey, "key_friend", "alice", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.st.GetBox(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeAwards, err := e.st.Awards(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := Admin(t.Context(), e.st, []string{"rotate-owner-key", "alice"}, &out); err != nil {
+		t.Fatalf("rotate-owner-key: %v", err)
+	}
+	newOwnerKey := strings.TrimSpace(out.String())
+	if !keyRE.MatchString(newOwnerKey) || newOwnerKey == aliceEn.ownerKey {
+		t.Fatalf("rotated owner key %q (old %q)", newOwnerKey, aliceEn.ownerKey)
+	}
+
+	// Box token, badges and prior vouches survive rotation.
+	after, err := e.st.GetBox(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.TokenHash != before.TokenHash || after.OwnerKeyID == before.OwnerKeyID {
+		t.Fatalf("box token/owner after rotate: before %+v, after %+v", before, after)
+	}
+	if afterAwards, err := e.st.Awards(t.Context(), "alice"); err != nil || !slices.Equal(afterAwards, beforeAwards) {
+		t.Fatalf("alice awards after rotate: got %+v (%v), want %+v", afterAwards, err, beforeAwards)
+	}
+	if n, err := e.st.CountActiveVouches(t.Context(), store.VouchSubjectKey, "key_friend"); err != nil || n != 1 {
+		t.Fatalf("alice's prior vouch count = %d %v, want 1", n, err)
+	}
+
+	// Old owner key is immediately rejected; new owner key can list and add vouches.
+	req := func(method, path, bearer, body string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+bearer)
+		return e.serve(r)
+	}
+	req(http.MethodGet, "/api/vouches/mine", aliceEn.ownerKey, "").wantError(t, http.StatusUnauthorized, "invalid key")
+	req(http.MethodPost, "/api/vouches", aliceEn.ownerKey, `{"subject_type":"key","subject_id":"fr3456"}`).wantError(t, http.StatusUnauthorized, "invalid key")
+
+	req(http.MethodGet, "/api/vouches/mine", newOwnerKey, "").want(t, http.StatusOK)
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_second", Label: "se7890", Hash: hashSecret("ctk_se7890secondkey"), CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req(http.MethodPost, "/api/vouches", newOwnerKey, `{"subject_type":"key","subject_id":"se7890"}`).want(t, http.StatusOK)
+
+	// Error cases: unknown box, disabled box, missing argument, broken output writer.
+	if err := Admin(t.Context(), e.st, []string{"rotate-owner-key", "nobody"}, &out); err == nil || !strings.Contains(err.Error(), "no box") {
+		t.Fatalf("unknown box: %v", err)
+	}
+	if err := Admin(t.Context(), e.st, []string{"rotate-owner-key"}, &out); err == nil {
+		t.Fatal("missing argument succeeded")
+	}
+	if err := Admin(t.Context(), e.st, []string{"rotate-owner-key", "alice"}, failingWriter{}); err == nil || !strings.Contains(err.Error(), "broken pipe") {
+		t.Fatalf("failing writer: %v", err)
+	}
+	e.mustAdmin("disable-box", "alice")
+	if err := Admin(t.Context(), e.st, []string{"rotate-owner-key", "alice"}, &out); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("disabled box: %v", err)
+	}
+}

@@ -491,9 +491,10 @@ var ErrNoRows = sql.ErrNoRows
 
 // Errors from the enrollment and admin methods.
 var (
-	ErrNameTaken  = errors.New("box name is taken")
-	ErrInviteUsed = errors.New("invite already used")
-	ErrStale      = errors.New("enrollment is not in the state this step needs")
+	ErrNameTaken   = errors.New("box name is taken")
+	ErrInviteUsed  = errors.New("invite already used")
+	ErrStale       = errors.New("enrollment is not in the state this step needs")
+	ErrBoxDisabled = errors.New("box is disabled")
 )
 
 // Invite is one producer invite. Code is the SHA-256 of what the admin handed out.
@@ -865,6 +866,46 @@ func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, err
 		return nil
 	}, `SELECT e.box, COUNT(*), CAST(TOTAL(u.prompt_tokens)+TOTAL(u.completion_tokens) AS INTEGER) `+sqlCountedEveryBox+` GROUP BY e.box`)
 	return out, err
+}
+
+// RotateOwnerKey replaces an active box's owner key in one transaction: inserts the new owner key,
+// disables every previous owner key of the box (keeping owner_box set so historical self-calls stay
+// excluded from consumer totals and consumer key counts), points boxes.owner_key_id at the new key,
+// and expires any unconfirmed enrollment proven with the old owner key. Badges, box token, ledger
+// rows and vouches given stay intact. Returns sql.ErrNoRows if unknown or ErrBoxDisabled if disabled.
+func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var oldKeyID string
+	var disabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT owner_key_id, disabled FROM boxes WHERE name=?`, name).Scan(&oldKeyID, &disabled); err != nil {
+		return "", err
+	}
+	if disabled {
+		return "", ErrBoxDisabled
+	}
+	k.OwnerBox = name
+	k.Disabled = false
+	if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE keys SET disabled=1 WHERE owner_box=? AND id<>?`, name, k.ID); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET owner_key_id=? WHERE name=?`, k.ID, name); err != nil {
+		return "", err
+	}
+	if oldKeyID != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE enrollments SET state='expired' WHERE box=? AND proof=? AND state IN ('waiting','redeemed')`,
+			name, oldKeyID); err != nil {
+			return "", err
+		}
+	}
+	return oldKeyID, tx.Commit()
 }
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
@@ -1574,11 +1615,13 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 const (
 	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
 WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND u.ts>=b.created_at`
+AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+AND u.ts>=b.created_at`
 	// sqlCountedEveryBox is sqlCounted for all boxes at once, with no box to bind.
 	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
 WHERE e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND u.ts>=b.created_at`
+AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+AND u.ts>=b.created_at`
 	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
 	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`
 )

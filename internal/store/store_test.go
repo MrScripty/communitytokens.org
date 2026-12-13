@@ -357,3 +357,102 @@ func TestKeyAddressesForgotten(t *testing.T) {
 		t.Errorf("open blanked an address within the hour: %q", got)
 	}
 }
+
+func TestRotateOwnerKey(t *testing.T) {
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
+	must(t, err)
+	defer func() { _ = s.Close() }()
+	ctx := t.Context()
+	now := time.Now().Truncate(time.Second).UTC()
+
+	must(t, s.InsertKey(ctx, Key{ID: "k-old", Label: "oldkey", Hash: "h-old", OwnerBox: "sev", CreatedAt: now.Add(-time.Hour)}))
+	ok, err := s.InsertKeyLimited(ctx, Key{ID: "k-user", Label: "usr123", Hash: "h-user", CreatedAt: now.Add(-time.Hour), IP: "203.0.113.1"}, now.Add(-2*time.Hour), 10)
+	must(t, err)
+	if !ok {
+		t.Fatal("InsertKeyLimited refused consumer key")
+	}
+	must(t, s.InsertBox(ctx, Box{
+		Name: "sev", DisplayName: "Sev", OwnerKeyID: "k-old", TokenHash: "tok-hash",
+		MachineID: "m1", CreatedAt: now.Add(-time.Hour),
+	}))
+	_, err = s.Award(ctx, Award{Box: "sev", Badge: "eow-founder", AwardedAt: now.Add(-30 * time.Minute), Source: SourceAdmin})
+	must(t, err)
+	must(t, s.AddVouch(ctx, VouchSubjectKey, "k-user", "sev", now.Add(-20*time.Minute)))
+	// A self-call made under the old owner key must stay excluded from counted calls after rotation.
+	pt, ct := 10, 20
+	must(t, s.InsertUsage(ctx, Usage{
+		ID: "u-self", TS: now.Add(-15 * time.Minute), Box: "sev", KeyID: "k-old",
+		Model: "qwen", PromptTokens: &pt, CompletionTokens: &ct, DurationMS: 100, Status: 200,
+	}))
+	must(t, s.InsertUsage(ctx, Usage{
+		ID: "u-user", TS: now.Add(-10 * time.Minute), Box: "sev", KeyID: "k-user",
+		Model: "qwen", PromptTokens: &pt, CompletionTokens: &ct, DurationMS: 100, Status: 200,
+	}))
+	// An unconfirmed enrollment proven with the old owner key expires when the key rotates.
+	must(t, s.InsertEnrollment(ctx, Enrollment{
+		Code: "enr-1", Box: "sev", DisplayName: "Sev", Proof: "k-old",
+		BrowserSecretHash: "bh", State: "waiting", ExpiresAt: now.Add(time.Hour),
+	}))
+
+	oldID, err := s.RotateOwnerKey(ctx, "sev", Key{ID: "k-new", Label: "newkey", Hash: "h-new", CreatedAt: now})
+	must(t, err)
+	if oldID != "k-old" {
+		t.Fatalf("oldID = %q, want k-old", oldID)
+	}
+
+	b, err := s.GetBox(ctx, "sev")
+	must(t, err)
+	if b.OwnerKeyID != "k-new" || b.TokenHash != "tok-hash" || !b.CreatedAt.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("box after rotate = %+v", b)
+	}
+	oldKey, err := s.GetKey(ctx, "k-old")
+	must(t, err)
+	if !oldKey.Disabled || oldKey.OwnerBox != "sev" {
+		t.Fatalf("old key = %+v, want disabled=true and owner_box=sev", oldKey)
+	}
+	newKey, err := s.GetKey(ctx, "k-new")
+	must(t, err)
+	if newKey.Disabled || newKey.OwnerBox != "sev" || newKey.Hash != "h-new" {
+		t.Fatalf("new key = %+v", newKey)
+	}
+
+	// Badges, vouches given, and consumer key counts stay intact.
+	awards, err := s.Awards(ctx, "sev")
+	must(t, err)
+	if len(awards) != 1 || awards[0].Badge != "eow-founder" {
+		t.Fatalf("awards = %+v, want eow-founder preserved", awards)
+	}
+	if n, err := s.CountActiveVouches(ctx, VouchSubjectKey, "k-user"); err != nil || n != 1 {
+		t.Fatalf("vouches on k-user = %d %v, want 1", n, err)
+	}
+	if keysAll, err := s.CountEvents(ctx, EventKeyIssued, time.Time{}); err != nil || keysAll != 1 {
+		t.Fatalf("consumer key count = %d %v, want 1 (owner keys excluded)", keysAll, err)
+	}
+
+	// Historical self-call with k-old stays excluded from rule badges and leaderboard totals.
+	calls, _, _, err := s.CountedCalls(ctx, "sev", 1)
+	must(t, err)
+	if calls != 1 {
+		t.Fatalf("CountedCalls = %d, want 1 (old owner self-call excluded)", calls)
+	}
+	totals, err := s.CountedTotals(ctx)
+	must(t, err)
+	if totals["sev"].Calls != 1 || totals["sev"].Tokens != 30 {
+		t.Fatalf("CountedTotals[sev] = %+v, want 1 call / 30 tokens", totals["sev"])
+	}
+
+	en, err := s.GetEnrollment(ctx, "enr-1")
+	must(t, err)
+	if en.State != "expired" {
+		t.Fatalf("pending enrollment state = %q, want expired", en.State)
+	}
+
+	// Unknown and disabled boxes return clear errors.
+	if _, err := s.RotateOwnerKey(ctx, "nobody", Key{ID: "k-x", Hash: "hx", CreatedAt: now}); !errors.Is(err, ErrNoRows) {
+		t.Fatalf("unknown box: err = %v, want ErrNoRows", err)
+	}
+	must(t, s.DisableBox(ctx, "sev"))
+	if _, err := s.RotateOwnerKey(ctx, "sev", Key{ID: "k-y", Hash: "hy", CreatedAt: now}); !errors.Is(err, ErrBoxDisabled) {
+		t.Fatalf("disabled box: err = %v, want ErrBoxDisabled", err)
+	}
+}
