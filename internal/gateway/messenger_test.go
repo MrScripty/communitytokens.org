@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/past5/communitytokens.org/internal/agent"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -254,8 +255,10 @@ func TestBoxStatus(t *testing.T) {
 	for k := range raw {
 		keys = append(keys, k)
 	}
-	if len(raw) != 10 {
-		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities, allow_tools", keys)
+	// The test card's agent is 0.1.0, which predates allow_tools, so the field is left out
+	// (TestAllowToolsByAgentVersion).
+	if len(raw) != 9 {
+		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities", keys)
 	}
 	// The answer cap's key is the one place "token" may appear.
 	public := strings.Replace(string(got.body), `"max_tokens":4096,`, "", 1)
@@ -418,6 +421,7 @@ func TestBoxCapabilities(t *testing.T) {
 	mediaCard := testCard("media-host")
 	mediaCard.Capabilities = []string{"images", "bogus", "chat", "images"}
 	mediaCard.AllowTools = true
+	mediaCard.AgentVersion = "0.1.8" // the first agent to report allow_tools
 	en := e.enroll("mediabox", mediaCard, "Media")
 
 	// Legacy card without capabilities reports [] on both /api/boxes/{name} and /_/status.
@@ -441,7 +445,7 @@ func TestBoxCapabilities(t *testing.T) {
 	r = httptest.NewRequestWithContext(t.Context(), "GET", "/api/boxes/mediabox", nil)
 	r.Host = "communitytokens.org"
 	e.serve(r).want(t, 200).decode(t, &mediaView)
-	if !slices.Equal(mediaView.Capabilities, []string{proto.CapChat, proto.CapImages}) || !mediaView.AllowTools {
+	if !slices.Equal(mediaView.Capabilities, []string{proto.CapChat, proto.CapImages}) || mediaView.AllowTools == nil || !*mediaView.AllowTools {
 		t.Fatalf("card capabilities %v allow_tools %v, want [chat images] true", mediaView.Capabilities, mediaView.AllowTools)
 	}
 
@@ -451,5 +455,98 @@ func TestBoxCapabilities(t *testing.T) {
 	e.serve(r).want(t, 200).decode(t, &st)
 	if !slices.Equal(st.Capabilities, []string{proto.CapChat, proto.CapImages}) || !st.AllowTools {
 		t.Fatalf("status capabilities %v allow_tools %v, want [chat images] true", st.Capabilities, st.AllowTools)
+	}
+}
+
+// TestAllowToolsByAgentVersion: /api/boxes, /api/boxes/{name} and /_/status show allow_tools as an
+// agent of 0.1.8 or later reported it. They leave the field out for an older agent, which sends
+// none and enforces no tool policy, and for an agent version the gateway cannot read (ADR 0012).
+// The status of a connected box, read from the hub's card, follows the same rule.
+func TestAllowToolsByAgentVersion(t *testing.T) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
+	cases := []struct {
+		box, version string
+		allow        bool
+		want         string // the raw allow_tools value; "" when the field is left out
+	}{
+		{"oldbox", "0.1.7", false, ""},
+		{"oldclaimbox", "0.1.7", true, ""},
+		{"firstbox", "0.1.8", false, "false"},
+		{"optinbox", "0.1.8", true, "true"},
+		{"patchbox", "0.1.10", false, "false"},
+		{"minorbox", "0.2.0", true, "true"},
+		{"majorbox", "1.0.0", false, "false"},
+		{"emptybox", "", false, ""},
+		{"devbox", "dev", true, ""},
+		{"shortbox", "0.2", true, ""},
+	}
+	field := func(what string, body []byte) string {
+		t.Helper()
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(body, &raw); err != nil {
+			t.Fatalf("%s: %v: %s", what, err, body)
+		}
+		return string(raw["allow_tools"])
+	}
+	get := func(host, path string) []byte {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
+		r.Host = host
+		return e.serve(r).want(t, 200).body
+	}
+	cards := map[string]proto.Card{}
+	tokens := map[string]string{}
+	for _, c := range cases {
+		card := testCard(c.box + "-host")
+		card.AgentVersion, card.AllowTools = c.version, c.allow
+		cards[c.box] = card
+		tokens[c.box] = e.enroll(c.box, card, "").token
+	}
+
+	check := func(when string) {
+		t.Helper()
+		var list []json.RawMessage
+		if err := json.Unmarshal(get("communitytokens.org", "/api/boxes"), &list); err != nil {
+			t.Fatalf("%s: list: %v", when, err)
+		}
+		listed := map[string]string{}
+		for _, raw := range list {
+			var n struct {
+				Name string `json:"name"`
+			}
+			if err := json.Unmarshal(raw, &n); err != nil {
+				t.Fatalf("%s: list entry: %v", when, err)
+			}
+			listed[n.Name] = field(when+" list", raw)
+		}
+		for _, c := range cases {
+			if got, ok := listed[c.box]; !ok || got != c.want {
+				t.Errorf("%s: /api/boxes %s (agent %q, allow %v): allow_tools %q (listed %v), want %q", when, c.box, c.version, c.allow, got, ok, c.want)
+			}
+			if got := field(when+" card", get("communitytokens.org", "/api/boxes/"+c.box)); got != c.want {
+				t.Errorf("%s: /api/boxes/%s (agent %q, allow %v): allow_tools %q, want %q", when, c.box, c.version, c.allow, got, c.want)
+			}
+			if got := field(when+" status", get(c.box+".communitytokens.org", "/_/status")); got != c.want {
+				t.Errorf("%s: /_/status on %s (agent %q, allow %v): allow_tools %q, want %q", when, c.box, c.version, c.allow, got, c.want)
+			}
+		}
+	}
+
+	check("offline")
+	for _, c := range cases {
+		card := cards[c.box]
+		a := e.connectCard(c.box, tokens[c.box], true, &card)
+		defer func() { _ = a.ws.CloseNow() }()
+	}
+	check("online")
+}
+
+// TestAllowToolsReadsAgentVersion: the gateway reads the version this repository's agent sends as
+// one that reports allow_tools. An agent version in a form versionAtLeast cannot read would leave
+// allow_tools off every card of the boxes that run it.
+func TestAllowToolsReadsAgentVersion(t *testing.T) {
+	if !versionAtLeast(agent.Version, allowToolsSince) {
+		t.Fatalf("agent version %q: the gateway leaves allow_tools out for it; want %d.%d.%d or later in MAJOR.MINOR.PATCH digits",
+			agent.Version, allowToolsSince[0], allowToolsSince[1], allowToolsSince[2])
 	}
 }

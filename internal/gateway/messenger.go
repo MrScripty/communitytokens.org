@@ -96,7 +96,7 @@ func (g *Gateway) boxStatus(b store.Box) boxStatusView {
 		}
 		models = c.Models
 		caps = c.Capabilities
-		allowTools = c.AllowTools
+		allowTools = allowToolsOf(c)
 	}
 	v.Models = modelsOf(models)
 	v.Capabilities = capabilitiesOf(caps)
@@ -117,7 +117,7 @@ type boxStatusView struct {
 	MaxTokens    int         `json:"max_tokens"` // the answer cap, the site's (admin max-tokens): a disabled box shows it too
 	Models       []modelView `json:"models"`
 	Capabilities []string    `json:"capabilities"`
-	AllowTools   bool        `json:"allow_tools"`
+	AllowTools   *bool       `json:"allow_tools,omitempty"` // left out for agents before 0.1.8 (allowToolsOf)
 }
 
 // messenger serves the messenger on the apex: the page at /messenger and its files under /_/,

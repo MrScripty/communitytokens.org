@@ -20,13 +20,13 @@ Producers need local control inside `ct-agent` itself so they do not rely solely
   - Producers may pass `--allow-endpoints chat,images` (any subset of `chat`, `images`, `speech`, `transcriptions`, or `all` to clear).
   - `ct-agent` enforces the allowlist locally (returning HTTP 404 for disabled endpoints) and intersects probed `Card.Capabilities` with it (returning empty when nothing was probed) so the gateway and Public AI Messenger only route permitted endpoints to the box.
 - **Public card visibility and backward compatibility:**
-  - `proto.Card.AllowTools` (`allow_tools`, `omitempty`) is reported on `/api/boxes`, `/api/boxes/{name}`, and `/_/status`.
-  - Older agents (`<= 0.1.7`) omit `allow_tools` and continue running unchanged; newer agents advertise `allow_tools: true` only when the producer opted in.
+  - `/api/boxes`, `/api/boxes/{name}` and `/_/status` show `allow_tools` as an agent of `0.1.8` or later reports it in `proto.Card.AllowTools` (`allow_tools`, `omitempty`), and leave the field out for an older agent or for an agent version the gateway cannot read. A `0.1.8` agent with tool calls off sends no `allow_tools` either, so the gateway reads the card's agent version to tell the two apart.
+  - Older agents (`<= 0.1.7`) send no `allow_tools`, enforce no tool policy and continue running unchanged; newer agents advertise `allow_tools: true` only when the producer opted in.
 
 ## Consequences
 
 - Producers gain local, fail-closed control over tool-calling fields and endpoints without opening ports or depending exclusively on gateway checks.
-- API users who need client-side tool calls can check `allow_tools: true` on `/api/boxes` and select opted-in boxes.
+- API users who need client-side tool calls can check `allow_tools: true` on `/api/boxes` and select opted-in boxes. A card without `allow_tools` belongs to an older agent, which relays tool-calling fields with no local check, or to an agent whose version the gateway cannot read.
 - Local enforcement inside `ct-agent` cannot inspect tools hard-wired inside a wrapper that runs on plain prompts; the warning from #89 remains active in `ct-agent` and setup documentation.
 
 ## Options turned down

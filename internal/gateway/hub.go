@@ -241,14 +241,15 @@ func (h *Hub) capabilities(box string) []string {
 	return nil
 }
 
-// allowTools reports whether box's latest hello card opted into client-side tool calls.
-func (h *Hub) allowTools(box string) bool {
+// allowTools is allowToolsOf box's latest hello card: whether the producer opted into client-side
+// tool calls, or nil when allowToolsOf leaves the field out or the hub holds no card.
+func (h *Hub) allowTools(box string) *bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if b := h.boxes[box]; b != nil && b.card != nil {
-		return b.card.AllowTools
+		return allowToolsOf(*b.card)
 	}
-	return false
+	return nil
 }
 
 // setCard makes c box's card, in the hub and in the database, with its hardware figures held to
