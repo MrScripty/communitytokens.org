@@ -1,6 +1,6 @@
 # ct-agent components
 
-ct-agent is the small program a producer runs on their own computer, beside the engine that runs the language model (Ollama, LM Studio, vLLM or llama.cpp's llama-server). It opens one connection out to the Community Tokens gateway and keeps it open; consumers' chat requests arrive back down that connection. The agent's allowlist passes the engine two kinds of request only, "list the shared models" and "answer this chat", and the gateway sends it chats alone, because the gateway answers a consumer's model list itself from the box's card. This page names the parts inside the agent, the commands a producer types, and the settings file it keeps.
+ct-agent is the small program a producer runs on their own computer, beside the engine that runs the local model (Ollama, LM Studio, vLLM, Strata, llama.cpp's llama-server, or an OpenAI-compatible image or audio server). It opens one connection out to the Community Tokens gateway and keeps it open; consumers' requests arrive back down that connection. The agent's allowlist passes the engine only five OpenAI endpoints: `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/images/generations`, `POST /v1/audio/speech` and `POST /v1/audio/transcriptions`, for the shared models only. The gateway answers `GET /v1/models` itself from the box's card and relays the four `POST` endpoints to the agent. This page names the parts inside the agent, the commands a producer types, and the settings file it keeps.
 
 Community Tokens, an initiative under the Economy of Wisdom Foundation, runs the gateway at communitytokens.org. This page is C4 level 3 for the agent. The level above it is [2-containers.md](2-containers.md), the gateway's own parts are in [3-components-gateway.md](3-components-gateway.md), and the order of messages is in [5-dynamic-enrollment.md](5-dynamic-enrollment.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md). The index is [README.md](README.md).
 
@@ -40,7 +40,7 @@ flowchart LR
       subgraph serving["Serving path"]
         ws["WebSocket client<br/>coder/websocket v1.8.14"]
         codec["Frame codec<br/>JSON text frames,<br/>one writer at a time"]
-        allow["Request allowlist<br/>GET /v1/models,<br/>POST /v1/chat/completions,<br/>shared models only"]
+        allow["Request allowlist<br/>GET /v1/models, POST /v1/chat/completions,<br/>/v1/images/generations, /v1/audio/speech,<br/>/v1/audio/transcriptions (shared models only)"]
         pass["Ollama passthrough<br/>the engine's /v1 API"]
         native["Native chat translation<br/>to Ollama /api/chat,<br/>think false"]
         eclient["Engine client<br/>loopback IPs only,<br/>no proxy, no redirects"]

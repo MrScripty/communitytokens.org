@@ -1,8 +1,10 @@
 package proto
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -154,6 +156,94 @@ func TestModelKeyOnce(t *testing.T) {
 	} {
 		if got := ModelKeyOnce([]byte(body)); got != ok {
 			t.Errorf("ModelKeyOnce(%s) = %v, want %v", body, got, ok)
+		}
+	}
+}
+
+// TestMultipartModel verifies multipart/form-data parsing for audio transcriptions: it extracts
+// the single "model" field, requires a non-empty "file" part, and refuses duplicate or
+// differently cased model fields without mutating the body.
+func TestMultipartModel(t *testing.T) {
+	makeForm := func(fields [][2]string, files [][3]string) (string, []byte) {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		for _, f := range fields {
+			if err := w.WriteField(f[0], f[1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, f := range files {
+			p, err := w.CreateFormFile(f[0], f[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.Write([]byte(f[2])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return w.FormDataContentType(), buf.Bytes()
+	}
+
+	t.Run("valid form", func(t *testing.T) {
+		ct, body := makeForm([][2]string{{"model", "whisper-large-v3"}, {"response_format", "vtt"}}, [][3]string{{"file", "clip.wav", "RIFFdata"}})
+		before := append([]byte(nil), body...)
+		model, err := MultipartModel(ct, body)
+		if err != nil || model != "whisper-large-v3" {
+			t.Fatalf("got (%q, %v), want (%q, nil)", model, err, "whisper-large-v3")
+		}
+		if !bytes.Equal(body, before) {
+			t.Fatal("MultipartModel mutated the request body")
+		}
+	})
+
+	t.Run("file before model", func(t *testing.T) {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		p, _ := w.CreateFormFile("file", "clip.mp3")
+		_, _ = p.Write([]byte{0xff, 0xfb, 0x90, 0x00})
+		_ = w.WriteField("model", "whisper-1")
+		_ = w.Close()
+		model, err := MultipartModel(w.FormDataContentType(), buf.Bytes())
+		if err != nil || model != "whisper-1" {
+			t.Fatalf("got (%q, %v), want (%q, nil)", model, err, "whisper-1")
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		ct   string
+		body []byte
+		want string
+	}{
+		{"wrong content type", "application/json", []byte(`{"model":"whisper-1"}`), "multipart/form-data"},
+		{"missing boundary", "multipart/form-data", []byte("--x--"), "multipart/form-data"},
+		{"malformed body", "multipart/form-data; boundary=abc", []byte("not multipart"), "malformed multipart"},
+	} {
+		if _, err := MultipartModel(tc.ct, tc.body); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name   string
+		fields [][2]string
+		files  [][3]string
+		want   string
+	}{
+		{"duplicate model", [][2]string{{"model", "a"}, {"model", "b"}}, [][3]string{{"file", "a.wav", "x"}}, `request must name the model once, as "model"`},
+		{"case variant model", [][2]string{{"Model", "a"}}, [][3]string{{"file", "a.wav", "x"}}, `request must name the model once, as "model"`},
+		{"model plus case variant", [][2]string{{"model", "a"}, {"MODEL", "b"}}, [][3]string{{"file", "a.wav", "x"}}, `request must name the model once, as "model"`},
+		{"missing model", [][2]string{{"language", "en"}}, [][3]string{{"file", "a.wav", "x"}}, "model is required"},
+		{"empty model", [][2]string{{"model", "   "}}, [][3]string{{"file", "a.wav", "x"}}, "model is required"},
+		{"missing file", [][2]string{{"model", "whisper-1"}}, nil, "file is required"},
+		{"empty file", [][2]string{{"model", "whisper-1"}}, [][3]string{{"file", "empty.wav", ""}}, "file is required"},
+	} {
+		ct, body := makeForm(tc.fields, tc.files)
+		if _, err := MultipartModel(ct, body); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
 		}
 	}
 }

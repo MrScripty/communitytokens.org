@@ -3,7 +3,7 @@
 Community Tokens, an initiative under the Economy of Wisdom Foundation.
 Site: https://communitytokens.org
 
-A Compute provider shares the local AI model on their computer with the community through the community gateway ("Share your computer"). An AI user gets an API key ("Get an API key"), then chats in the messenger or calls an OpenAI-compatible API. The gateway relays each request to a provider's computer and counts the tokens, which feed the dashboard, the badges and the leaderboard.
+A Compute provider shares the local AI model on their computer with the community through the community gateway ("Share your computer"). An AI user gets an API key ("Get an API key"), then chats in the messenger or calls the box's OpenAI-compatible API (`/v1/models`, `/v1/chat/completions`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`). The gateway relays each request to a provider's computer and counts calls and reported tokens, which feed the dashboard, the badges and the leaderboard.
 
 ```mermaid
 flowchart LR

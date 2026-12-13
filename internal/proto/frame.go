@@ -5,6 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"strings"
 	"sync"
 
@@ -92,6 +96,70 @@ func ModelKeyOnce(b []byte) bool {
 		}
 	}
 	return n <= 1
+}
+
+// MultipartModel inspects a multipart/form-data body without mutating it, returning the single
+// "model" form field and verifying a non-empty "file" part is present. Both the gateway and the
+// agent call it before forwarding POST /v1/audio/transcriptions.
+func MultipartModel(contentType string, body []byte) (string, error) {
+	mt, params, err := mime.ParseMediaType(contentType)
+	if err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
+		return "", errors.New("request must be multipart/form-data with a boundary")
+	}
+	const maxModelBytes = 512
+	mr := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	var model string
+	var seenPart, seenModel, hasFile bool
+	for {
+		p, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", errors.New("malformed multipart request")
+		}
+		seenPart = true
+		name := p.FormName()
+		switch {
+		case strings.EqualFold(name, "model"):
+			if name != "model" || seenModel {
+				_ = p.Close()
+				return "", errors.New(`request must name the model once, as "model"`)
+			}
+			b, rerr := io.ReadAll(io.LimitReader(p, maxModelBytes+1))
+			_ = p.Close()
+			if rerr != nil {
+				return "", errors.New("malformed multipart request")
+			}
+			if len(b) > maxModelBytes {
+				return "", errors.New("model name too long")
+			}
+			model = strings.TrimSpace(string(b))
+			seenModel = true
+		case name == "file":
+			var one [1]byte
+			n, rerr := p.Read(one[:])
+			_ = p.Close()
+			if rerr != nil && !errors.Is(rerr, io.EOF) {
+				return "", errors.New("malformed multipart request")
+			}
+			if n > 0 {
+				hasFile = true
+			}
+		default:
+			_ = p.Close()
+		}
+	}
+	if !seenPart {
+		return "", errors.New("malformed multipart request")
+	}
+	if model == "" {
+		return "", errors.New("model is required")
+	}
+	if !hasFile {
+		return "", errors.New("file is required")
+	}
+	return model, nil
 }
 
 // Codec sends and receives Frames as JSON text messages over a websocket.
