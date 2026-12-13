@@ -44,6 +44,10 @@ var (
 	Revision = "dev"
 )
 
+// serverSideToolWarning reminds producers to share only a plain model server without server-side
+// MCP or tool execution enabled on the shared loopback port.
+const serverSideToolWarning = "Note: point ct-agent at a plain model server with server-side MCP and tool execution disabled."
+
 // DefaultServer is the gateway an agent enrolls with unless told otherwise.
 const DefaultServer = "https://communitytokens.org"
 
@@ -706,6 +710,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	env.printf("This computer: %s\n", host)
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
+	env.printf("%s\n", serverSideToolWarning)
 	env.printf("Models:\n")
 	for i, m := range models {
 		env.printf("  %d. %s\n", i+1, modelLine(m))
@@ -808,6 +813,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	env.printf("This computer: %s\n", host)
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
+	env.printf("%s\n", serverSideToolWarning)
 	env.printf("Models:\n")
 	for i, m := range models {
 		env.printf("  %d. %s\n", i+1, modelLine(m))
@@ -1068,6 +1074,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		r.relay.shared[m.Name] = true
 	}
 	r.say("engine: %s", engineLine(info))
+	r.say("%s", serverSideToolWarning)
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
 		served, why = nativeChat(ctx, env, r.say, client, info, base)

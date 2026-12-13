@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -815,5 +816,23 @@ func TestMaxTokensSetting(t *testing.T) {
 		if status, site := pages(); status != 4096.0 || site != 4096.0 {
 			t.Errorf("setting %q: /_/status %v, /api/site %v, want the default 4096", bad, status, site)
 		}
+	}
+}
+
+// TestShapeRequestBlocksServerSideIntegrations verifies ShapeRequest refuses vendor-specific
+// server-side MCP/integration keys (including case variants) while allowing standard client-side
+// OpenAI "tools" definitions to pass through.
+func TestShapeRequestBlocksServerSideIntegrations(t *testing.T) {
+	shared := []proto.Model{{Name: "qwen4:35b-a3b"}}
+	for _, key := range []string{"integrations", "Integrations", "integration\u017f", "mcp_servers", "MCP_SERVERS", "mcp_\u017ferver\u017f"} {
+		body := fmt.Sprintf(`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],%q:[{"type":"ephemeral_mcp"}]}`, key)
+		if _, _, err := ShapeRequest([]byte(body), shared, 4096); err == nil || !strings.Contains(err.Error(), "not permitted") {
+			t.Errorf("key %q: err %v, want not permitted", key, err)
+		}
+	}
+	clientTools := `{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"weather"}}]}`
+	shaped, model, err := ShapeRequest([]byte(clientTools), shared, 4096)
+	if err != nil || model != "qwen4:35b-a3b" || !strings.Contains(string(shaped), `"tools"`) {
+		t.Fatalf("standard client-side tools must pass through: model=%q err=%v body=%s", model, err, shaped)
 	}
 }

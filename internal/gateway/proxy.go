@@ -637,6 +637,11 @@ func newID() string {
 var shapedKeys = []string{"max_tokens", "max_completion_tokens", "num_predict", "options", "n", "stream",
 	"stream_options", "think", "reasoning_effort"}
 
+// blockedIntegrationKeys are vendor-specific top-level request keys that ask a local engine or
+// wrapper to execute MCP servers or server-side tool integrations on the producer's machine.
+// Standard client-side "tools" / "tool_choice" stay allowed so API callers can run their own tools.
+var blockedIntegrationKeys = []string{"integrations", "mcp_servers"}
+
 // ShapeRequest applies the box limits to a chat completion body: it requires a shared model, named
 // once and spelled exactly "model" (the proxy calls it before the queue), refuses any other key it
 // sets spelled otherwise, caps max_tokens (and max_completion_tokens) at maxTokens, the answer cap
@@ -660,6 +665,11 @@ func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, str
 	// reads as k, the long s as s), the last one winning. The map is encoded with its keys sorted,
 	// which puts a non-ASCII variant after the key set here, so the engine would read the variant.
 	for _, k := range slices.Sorted(maps.Keys(req)) {
+		for _, b := range blockedIntegrationKeys {
+			if strings.EqualFold(k, b) {
+				return nil, "", fmt.Errorf("key %q is not permitted: server-side tool integrations are disabled", k)
+			}
+		}
 		for _, s := range shapedKeys {
 			if k != s && strings.EqualFold(k, s) {
 				return nil, "", fmt.Errorf("key %q must be spelled %q", k, s)
