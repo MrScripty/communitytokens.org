@@ -99,7 +99,7 @@ These name things and open nothing.
 
 | Identifier | Form | Who sees it | Where in the code |
 |---|---|---|---|
-| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column | `internal/gateway/api.go:292`, `:751` |
+| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column; `GET /api/vouches` answers anyone who names a label with the boxes (and `steward`) that vouched for its key, which links the label to those boxes | `internal/gateway/api.go:292`, `:751`; `internal/gateway/vouch.go:215-234` |
 | Key id | `key_` and 16 characters | the operator, and the key holder in the key response; the gateway log names the owner key id at Confirm | `internal/gateway/api.go:294`, `:403`; `internal/gateway/enroll.go:494` |
 | Usage id | 32 hex characters | public, in the ledger | `internal/gateway/proxy.go:523-527` |
 | Machine id | SHA-256 of chip, memory and operating system family | stored, shown nowhere | `internal/gateway/enroll.go:99-115` |
@@ -141,6 +141,14 @@ These name things and open nothing.
 | `boxes.token_hash` | SHA-256 of the current box token | the gateway, to check the agent | `internal/store/store.go:28-32`; `internal/gateway/hub.go:310-321` |
 | `connections` | each connect and disconnect time | public as hours online and last seen; the activity journal serves online and offline events for 24 hours | `internal/store/store.go:33-34`; `internal/gateway/api.go:1023-1025` |
 | On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models, engine address), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:73-81`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:109-114` |
+
+### About vouches
+
+[8-peer-vouching.md](8-peer-vouching.md) describes how vouches are given and checked.
+
+| Kept | Holds | Who can see it | Where in the code |
+|---|---|---|---|
+| `vouches` | one row per subject and voucher: the subject's type (`box` or `key`), the subject (a box name or a key id), the voucher (a box name or `steward`), and the times of the latest vouch and the latest revoke | a box's count of active vouches is public on its card as `vouches`. `GET /api/vouches` answers anyone who names a box, or a key by its label or id, with the box names (and `steward`) whose vouches count, so a key's public label links to the boxes that vouched for it. That answer, and the answers to `POST /api/vouches` and `POST /api/vouches/revoke`, name the subject as the caller sent it: a caller who sent a label gets the label back. The operator reads the whole table in the database | `internal/store/store.go:56-63`; `internal/store/vouches.go:43-114`; `internal/gateway/vouch.go:17-234`; `internal/gateway/api.go:116-118` |
 
 ### What stays out of storage
 

@@ -6,33 +6,41 @@ Proposed
 
 ## Context
 
-Community compute requires mutual trust without building a surveillance identity database. Consumers want to know that a shared box belongs to an established community member, and producers who share specialized rigs want optional control to serve only trusted community callers rather than arbitrary anonymous keys. Collecting government IDs, legal names, or email addresses would violate the project's privacy principles and create an unnecessary liability.
+Issue #90, "trust: design community-level peer KYC (peer vouching without storing IDs)", asks for community trust that stores no identity. Community compute needs mutual trust without a surveillance identity database. Consumers want to know that a shared box belongs to an established community member. Producers who share specialized rigs want an optional control that serves only callers the community knows. Collecting government IDs, legal names or email addresses would break the project's privacy principles and create a liability the project does not need.
 
 ## Decision
 
-- **Zero-PII peer vouching table (`vouches`):**
-  - SQLite stores only `(subject_type, subject_id, voucher, vouched_at, revoked_at)` where `subject_type` is `box` or `key`, `subject_id` is an enrolled box name or opaque key id (`key_...`), and `voucher` is an active enrolled box name or `steward`.
-  - Legal names, emails, addresses, and identity documents stay out of storage and out of every API response.
+- **Zero-PII vouches table (`vouches`):**
+  - SQLite stores only `(subject_type, subject_id, voucher, vouched_at, revoked_at)`. `subject_type` is `box` or `key`; `subject_id` is an enrolled box name or an opaque key id (`key_...`); `voucher` is an enrolled box name or `steward`. One row holds each subject and voucher pair, with the times of its latest vouch and latest revoke.
+  - Legal names, emails, addresses and identity documents stay out of storage and out of every API response.
 - **Who can vouch:**
-  - Any active, enabled box owner authenticating with `Authorization: Bearer <owner-key>` may vouch for another enabled box (`POST /api/vouches`) or for a consumer key (by key id or unique public ledger label), and may revoke their own vouch (`POST /api/vouches/revoke`).
-  - Self-vouching is refused.
-  - Gateway operators may also record or revoke vouches via `ct-gateway admin vouch` and `ct-gateway admin revoke-vouch`.
-  - Disabling a voucher box or releasing its name automatically excludes its vouches from active counts.
+  - The holder of an enabled box's owner key, sent as `Authorization: Bearer <owner key>`, may vouch for another enabled box (`POST /api/vouches`) or for a consumer key named by its key id or its unique 6-character ledger label, and may revoke their own vouch (`POST /api/vouches/revoke`). The answer names the subject as the caller sent it: a caller who sent a label gets the label back, and the key id stays with the operator and the key holder.
+  - Self-vouching is refused in two cases: an owner key vouching for its own box, and an owner key vouching for itself. `ct-gateway admin vouch` refuses the same two when BY names a box.
+  - Gateway operators record or revoke vouches with `ct-gateway admin vouch` and `ct-gateway admin revoke-vouch`, as `steward` unless BY names a box.
+  - A vouch counts while its voucher is `steward`, or a box that exists, is enabled, and has no owner key or an enabled one. Disabling the voucher box (`admin disable-box`) or its owner key (`admin disable-key`) stops its vouches counting, and enabling the key again restores them. Releasing a box name (`admin release-name`) revokes the vouches given to that box and by it.
 - **Producer `--vouched-only` access control:**
-  - Producers may opt into restricting callers via `ct-agent run --vouched-only` (or `enroll`/`configure --vouched-only`, persisted in `config.json` and sent on `Card.VouchedOnly`).
-  - The gateway enforces `VouchedOnly` in `Proxy.ServeHTTP` before queueing or relaying: calls succeed for the box's own owner key, for any other active enrolled box owner key, or for any consumer key with at least one active peer vouch. Unvouched callers receive HTTP 403 (`this box requires a community-vouched key`).
-  - Existing boxes default to open (`vouched_only: false`), preserving full backward compatibility.
+  - ct-agent 0.1.9 is the first agent with `--vouched-only`. `run --vouched-only` applies to that run; `enroll --vouched-only` and `configure --vouched-only` save the setting in `config.json`. The agent sends it on `Card.VouchedOnly`. Agents before 0.1.9 send no setting, and their boxes stay open.
+  - `enroll` keeps each producer control saved in `config.json` (`vouched_only`, `allow_tools`, `allow_endpoints`) unless the command passes that control's flag, so enrolling again without `--vouched-only` leaves a vouched-only box vouched-only. `--vouched-only=false` turns it off.
+  - The gateway enforces the setting in `Proxy.ServeHTTP` before it queues or relays a call. A call passes with the box's own owner key, with the owner key of any other enabled box, or with a consumer key that holds at least one vouch that counts. Other callers get HTTP 403 (`this box requires a community-vouched key`). The agent makes no check of its own, so a gateway older than this release ignores the setting and serves the box open, for example after `deploy.sh --rollback`.
+  - Boxes stay open by default (`vouched_only: false`).
 - **Public visibility:**
-  - `/api/boxes` and `/api/boxes/{name}` expose `vouches` (count of active peer vouches) and `vouched_only`; `/_/status` exposes `vouched_only`; and `GET /api/vouches` returns the public voucher list (box names and `steward` only).
-  - Dashboard box cards display community trust status only when a box has active vouches or enables `vouched_only`.
+  - `/api/boxes` and `/api/boxes/{name}` show `vouches` (the box's active vouches, the steward's included) and `vouched_only`; `/_/status` shows `vouched_only`; and `GET /api/vouches` answers anyone with the vouchers of a box or a key, as box names and `steward`.
+  - Dashboard box cards show a Community trust line only when a box has vouches or sets `vouched_only`.
 
 ## Consequences
 
-- Communities gain practical peer-to-peer trust ("community KYC without ID collection") while keeping zero personal data in SQLite or logs.
-- Producers gain optional caller gating (`--vouched-only`) directly controlled from their own `ct-agent` configuration.
-- Peer vouching establishes the foundation for cross-gateway trust and peer introductions (#18, #58, #59).
+- Communities gain peer-to-peer trust ("community KYC without ID collection") while SQLite and the logs hold no personal data.
+- Producers gain optional caller gating (`--vouched-only`) from their own `ct-agent` configuration.
+- Costs:
+  - The owner key of any enabled box passes every vouched-only box without a vouch.
+  - One active vouch from any box owner opens every vouched-only box to a consumer key, and an owner can vouch for consumer keys they hold themselves.
+  - `GET /api/vouches` is public. Anyone who reads a key's label in the ledger can ask which boxes vouched for that key, which links the label to those boxes.
+  - Each call to a vouched-only box adds store reads: the caller's owner box and, for a consumer key, its count of vouches that count.
+  - `admin disable-key` on an owner key now also stops that box's vouches counting.
+  - The gate lives in the gateway: a gateway rolled back to a release before this one serves every vouched-only box open.
+- Peer vouching lays the ground for cross-gateway trust and peer introductions (#18, #58, #59).
 
 ## Options turned down
 
-- **Government ID or email-based KYC.** Storing personal documents or email addresses introduces privacy risk and regulatory liability while conflicting with Community Tokens' minimal-data model.
-- **Operator-only allowlists.** Requiring a central steward to approve every caller creates a bottleneck and fails to reflect peer-to-peer community trust.
+- **Government ID or email-based KYC.** Storing personal documents or email addresses brings privacy risk and regulatory liability, and conflicts with Community Tokens' minimal-data model.
+- **Operator-only allowlists.** A central steward who approves every caller becomes a bottleneck, and the list would leave out peer-to-peer community trust.
