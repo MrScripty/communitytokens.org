@@ -527,9 +527,14 @@ html.has-taskbar .window.is-max {
 }
 
 @media (min-width: 1024px) {
+  /* Capped by the head's text column, which stops growing with the window, so the line fits
+     the column on any screen. It wraps only between the three phrases. */
+  .site-head .window-body > div {
+    container-type: inline-size;
+  }
+
   .tagline {
-    font-size: clamp(1rem, 1.45vw, 1.6rem);
-    white-space: nowrap;
+    font-size: min(clamp(1rem, 1.45vw, 1.6rem), 2.7cqi);
   }
 }
 
