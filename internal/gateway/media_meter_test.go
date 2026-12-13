@@ -130,10 +130,12 @@ func feedIn(m *meter, body []byte, size int) {
 	}
 }
 
-// TestMeterImageCount: an image call records the images its answer delivered. An answer past the
-// meter's buffer, and a stream, are counted by their "b64_json" keys as they pass, a key cut
-// across frames included; a stream's partial images add none. An answer that delivers no image
-// the meter can count records no image units, and the n the consumer asked for is never the count.
+// TestMeterImageCount: an image call records the images its answer delivered. A buffered answer
+// counts the data items that hold a non-empty b64_json or url string. An answer past the meter's
+// buffer, and a stream, are counted by their "b64_json" keys whose value is a non-empty string, as
+// they pass, a key cut across frames included; a stream's partial images add none. An answer that
+// delivers no image the meter can count records no image units, and the n the consumer asked for is
+// never the count.
 func TestMeterImageCount(t *testing.T) {
 	huge := strings.Repeat("QUFB", MaxBody/4+64)
 	for _, tc := range []struct {
@@ -149,7 +151,17 @@ func TestMeterImageCount(t *testing.T) {
 		{"oversize JSON, spaced key", "application/json", 2, "{\n  \"data\": [ {\"b64_json\" :\t\"" + huge + "\"} ]\n}", 1},
 		{"oversize JSON, URL answer", "application/json", 2, `{"data":[{"url":"https://x/` + huge + `"}]}`, 0},
 		{"oversize JSON, b64_json as a value", "application/json", 2, `{"response_format":"b64_json","data":[{"url":"` + huge + `"}]}`, 0},
+		{"oversize JSON, null b64_json beside data URLs", "application/json", 2,
+			`{"data":[{"b64_json":null,"url":"data:image/png;base64,` + huge + `"},{"b64_json" : null,"url":"x"}]}`, 0},
+		{"oversize JSON, an empty b64_json and an image", "application/json", 2, `{"data":[{"b64_json":""},{"b64_json": "` + huge + `"}]}`, 1},
+		{"oversize JSON, escaped first byte", "application/json", 1, `{"data":[{"b64_json":"\/9j` + huge + `"}]}`, 1},
 		{"small JSON", "application/json", 3, `{"created":1,"data":[{"b64_json":"QUFB"},{"b64_json":"QUFB"}]}`, 2},
+		{"small JSON, URL answer", "application/json", 1, `{"data":[{"url":"https://x/1.png"}]}`, 1},
+		{"small JSON, empty items", "application/json", 2, `{"data":[{},{}]}`, 0},
+		{"small JSON, an error item", "application/json", 1, `{"data":[{"error":"x"}]}`, 0},
+		{"small JSON, null and empty images", "application/json", 3, `{"data":[{"b64_json":null},{"b64_json":""},{"url":""},{"b64_json":"QUFB"}]}`, 1},
+		{"small JSON, an item that is no object", "application/json", 2, `{"data":["QUFB",{"b64_json":"QUFB"}]}`, 1},
+		{"stream, null image", "text/event-stream", 1, "data: {\"type\":\"image_generation.completed\",\"b64_json\":null}\n\n", 0},
 		{"stream, 1 of 2 asked", "text/event-stream", 2,
 			"data: {\"type\":\"image_generation.progress\",\"step\":1,\"total_steps\":3}\n\n" +
 				"data: {\"type\":\"image_generation.completed\",\"b64_json\":\"QUFB\"}\n\ndata: [DONE]\n\n", 1},

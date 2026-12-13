@@ -38,25 +38,46 @@ func extractRequestMedia(path, contentType string, body []byte) requestMedia {
 	return rm
 }
 
-// imageKeys counts the "b64_json" keys of an image answer as it streams, so an answer past the
-// meter's buffer, or a stream, still gives the number of images it delivered. Base64 holds no
-// quote character, so the quoted name appears only as a key or as a short string value, and the
-// colon after it tells the key. On a stream, a line that names a partial image adds none: it
-// previews an image the stream delivers later. State carries across frames, so a key cut between
-// two frames counts once.
+// imageKeys counts the "b64_json" keys of an image answer that hold an image as it streams, so an
+// answer past the meter's buffer, or a stream, still gives the number of images it delivered.
+// Base64 holds no quote character, so the quoted name appears only as a key or as a short string
+// value, and the colon after it tells the key. A key counts when its value is a string with at
+// least one byte: null, an empty string or any other value delivered no image. On a stream, a line
+// that names a partial image adds none: it previews an image the stream delivers later. State
+// carries across frames, so a key cut between two frames counts once.
 type imageKeys struct {
 	key         int  // bytes of imageKeyName matched so far
-	colon       bool // imageKeyName matched; a colon makes it a key
+	after       int  // how far past a matched imageKeyName the value has come: afterNone to afterQuote
 	partial     int  // bytes of partialImageName matched so far
 	linePartial bool // the current stream line names a partial image
-	line        int  // keys on the current stream line, or in the whole answer when it is not a stream
-	n           int  // keys on finished stream lines that name no partial image
+	line        int  // images on the current stream line, or in the whole answer when it is not a stream
+	n           int  // images on finished stream lines that name no partial image
 }
 
 const (
 	imageKeyName     = `"b64_json"`
 	partialImageName = "partial_image" // image_generation.partial_image and partial_image_index
 )
+
+// The steps from a matched imageKeyName to the first byte of its string value.
+const (
+	afterNone  = iota
+	afterKey   // imageKeyName matched; a colon makes it a key
+	afterColon // the key's colon; a quote opens a string value
+	afterQuote // the value's opening quote; any byte but a closing quote makes it an image
+)
+
+// nextAfter is the step after c when the step is at and wants want: the next step on want, the
+// same step on JSON whitespace, and afterNone on any other byte.
+func nextAfter(at int, c, want byte) int {
+	switch c {
+	case want:
+		return at + 1
+	case ' ', '\t', '\r', '\n': // a stream's line end clears the step in feed
+		return at
+	}
+	return afterNone
+}
 
 // nextMatch advances a match of pat by c. On a mismatch it restarts at pat[0], which is exact for
 // the two names matched here: neither repeats its first byte except as its last.
@@ -72,7 +93,7 @@ func nextMatch(pat string, i int, c byte) int {
 
 func (k *imageKeys) feed(b []byte, sse bool) {
 	for i := 0; i < len(b); i++ {
-		if k.key == 0 && k.partial == 0 && !k.colon {
+		if k.key == 0 && k.partial == 0 && k.after == afterNone {
 			// While idle, only a byte that starts a name, or a stream's line end, changes the
 			// state: jump to the next one, past the base64 that makes up most of an image answer.
 			j := nextStart(b[i:], sse)
@@ -82,18 +103,19 @@ func (k *imageKeys) feed(b []byte, sse bool) {
 			i += j
 		}
 		c := b[i]
-		if k.colon {
-			switch c {
-			case ':':
+		switch k.after {
+		case afterKey:
+			k.after = nextAfter(afterKey, c, ':')
+		case afterColon:
+			k.after = nextAfter(afterColon, c, '"')
+		case afterQuote:
+			if c != '"' {
 				k.line++
-				k.colon = false
-			case ' ', '\t', '\r', '\n': // JSON whitespace; a stream's line end clears colon below
-			default:
-				k.colon = false
 			}
+			k.after = afterNone
 		}
 		if k.key = nextMatch(imageKeyName, k.key, c); k.key == len(imageKeyName) {
-			k.key, k.colon = 0, true
+			k.key, k.after = 0, afterKey
 		}
 		if !sse {
 			continue
@@ -105,7 +127,7 @@ func (k *imageKeys) feed(b []byte, sse bool) {
 			if !k.linePartial {
 				k.n += k.line
 			}
-			k.line, k.linePartial, k.key, k.partial, k.colon = 0, false, 0, 0, false
+			k.line, k.linePartial, k.key, k.partial, k.after = 0, false, 0, 0, afterNone
 		}
 	}
 }
@@ -137,6 +159,29 @@ func (k *imageKeys) count() int {
 		return k.n
 	}
 	return k.n + k.line
+}
+
+// deliveredImages counts the items of a buffered JSON image answer's data array that hold an
+// image: a non-empty b64_json or url string. An empty object, an error item, a null image or an
+// item that is no object delivered no image.
+func deliveredImages(body []byte) int {
+	var v struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(body, &v) != nil {
+		return 0
+	}
+	n := 0
+	for _, raw := range v.Data {
+		var item struct {
+			B64JSON string `json:"b64_json"`
+			URL     string `json:"url"`
+		}
+		if json.Unmarshal(raw, &item) == nil && (item.B64JSON != "" || item.URL != "") {
+			n++
+		}
+	}
+	return n
 }
 
 func requestSpeechRunes(body []byte) int {

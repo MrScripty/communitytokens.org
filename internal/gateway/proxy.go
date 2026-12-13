@@ -662,12 +662,7 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 		count := 0
 		switch {
 		case m.jsonBody && m.body != nil:
-			var v struct {
-				Data []json.RawMessage `json:"data"`
-			}
-			if json.Unmarshal(m.body, &v) == nil {
-				count = len(v.Data)
-			}
+			count = deliveredImages(m.body)
 		case strings.HasPrefix(m.respType, "image/"):
 			count = 1
 		case m.jsonBody || m.sse: // a JSON answer past the buffer, or a stream
