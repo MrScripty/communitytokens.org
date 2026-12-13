@@ -85,6 +85,7 @@ type Config struct {
 	EngineBaseURL  string   `json:"engine_base_url"`
 	AllowTools     bool     `json:"allow_tools,omitempty"`
 	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
+	VouchedOnly    bool     `json:"vouched_only,omitempty"`
 }
 
 // DefaultConfigPath is ~/.communitytokens/config.json.
@@ -180,6 +181,12 @@ type Env struct {
 	AllowEndpoints []string
 	// AllowEndpointsSet records that AllowEndpoints was explicitly passed, overriding Config.AllowEndpoints.
 	AllowEndpointsSet bool
+	// VouchedOnly restricts relayed calls on this box to peer-vouched consumer keys or enrolled
+	// box owners. Default false (open to all keys).
+	VouchedOnly bool
+	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
+	// Config.VouchedOnly.
+	VouchedOnlySet bool
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -749,7 +756,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), env.AllowEndpoints)
-	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: env.AllowTools}
+	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: env.AllowTools, VouchedOnly: env.VouchedOnly}
 	body := map[string]any{"code": code, "card": card}
 	if old, err := LoadConfig(env.ConfigPath); err == nil && old.Server == server && old.Token != "" {
 		body["box_token"] = old.Token
@@ -777,7 +784,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		return err
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
-		AllowTools: env.AllowTools, AllowEndpoints: proto.NormalizeCapabilities(env.AllowEndpoints)}
+		AllowTools: env.AllowTools, AllowEndpoints: proto.NormalizeCapabilities(env.AllowEndpoints), VouchedOnly: env.VouchedOnly}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
@@ -851,6 +858,9 @@ func Configure(ctx context.Context, env Env, model string) error {
 	}
 	if env.AllowEndpointsSet {
 		cfg.AllowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
+	}
+	if env.VouchedOnlySet || env.VouchedOnly {
+		cfg.VouchedOnly = env.VouchedOnly
 	}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
@@ -927,6 +937,9 @@ func Status(ctx context.Context, env Env) error {
 	}
 	if eps := proto.NormalizeCapabilities(cfg.AllowEndpoints); len(eps) > 0 {
 		env.printf("Allowed endpoints: %s\n", strings.Join(eps, ", "))
+	}
+	if cfg.VouchedOnly {
+		env.printf("Access: community-vouched keys only\n")
 	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		env.printf("Engine: %v\n", err)
@@ -1113,6 +1126,10 @@ func (r *runner) prepare(ctx context.Context) error {
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
 	}
+	vouchedOnly := cfg.VouchedOnly || env.VouchedOnly
+	if env.VouchedOnlySet {
+		vouchedOnly = env.VouchedOnly
+	}
 	r.say("engine: %s", engineLine(info))
 	r.say("%s", serverSideToolWarning)
 	if allowTools {
@@ -1122,6 +1139,9 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	if len(allowEndpoints) > 0 {
 		r.say("allowed endpoints: %s", strings.Join(allowEndpoints, ", "))
+	}
+	if vouchedOnly {
+		r.say("access: community-vouched keys only (--vouched-only)")
 	}
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
@@ -1146,7 +1166,7 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
-		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools}
+		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	return nil
 }
 

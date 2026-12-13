@@ -1,0 +1,229 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+type vouchReq struct {
+	SubjectType string `json:"subject_type"` // "box" or "key"
+	SubjectID   string `json:"subject_id"`   // box name, or key id / unique ledger label
+}
+
+type vouchResp struct {
+	SubjectType string   `json:"subject_type"`
+	SubjectID   string   `json:"subject_id"`
+	Voucher     string   `json:"voucher,omitempty"`
+	Count       int      `json:"count"`
+	Vouchers    []string `json:"vouchers"`
+}
+
+// authOwnerBox verifies Authorization: Bearer <key> belongs to an active, non-disabled owner key
+// whose box is also enabled, returning the owner's key and box name.
+func (g *Gateway) authOwnerBox(ctx context.Context, w http.ResponseWriter, r *http.Request) (store.Key, bool) {
+	raw, ok := bearer(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid key")
+		return store.Key{}, false
+	}
+	k, err := g.st.KeyByHash(ctx, hashSecret(raw))
+	if errors.Is(err, store.ErrNoRows) || (err == nil && k.Disabled) {
+		writeError(w, http.StatusUnauthorized, "invalid key")
+		return store.Key{}, false
+	}
+	if err != nil {
+		internalError(w, "vouch auth", err)
+		return store.Key{}, false
+	}
+	if k.OwnerBox == "" {
+		writeError(w, http.StatusForbidden, "only an enrolled box owner key can vouch")
+		return store.Key{}, false
+	}
+	if k.OwnerBox == store.VoucherSteward {
+		writeError(w, http.StatusForbidden, "reserved voucher name")
+		return store.Key{}, false
+	}
+	b, err := g.st.GetBox(ctx, k.OwnerBox)
+	if errors.Is(err, store.ErrNoRows) || (err == nil && b.Disabled) {
+		writeError(w, http.StatusForbidden, "box is disabled")
+		return store.Key{}, false
+	}
+	if err != nil {
+		internalError(w, "vouch owner box", err)
+		return store.Key{}, false
+	}
+	return k, true
+}
+
+// resolveVouchSubject validates (subjectType, rawID) and returns the canonical subjectID
+// stored in the vouches table. On failure it writes the HTTP error response and returns ok=false.
+// For publicRead (unauthenticated GET /api/vouches), disabled keys answer 404 (matching disabled
+// boxes) to avoid acting as a disabled-key oracle.
+func (g *Gateway) resolveVouchSubject(ctx context.Context, w http.ResponseWriter, subjectType, rawID string, publicRead bool) (string, bool) {
+	id := strings.TrimSpace(rawID)
+	switch subjectType {
+	case store.VouchSubjectBox:
+		if !validBoxName(id) {
+			writeError(w, http.StatusBadRequest, "invalid box name")
+			return "", false
+		}
+		b, err := g.st.GetBox(ctx, id)
+		if errors.Is(err, store.ErrNoRows) || (err == nil && b.Disabled) {
+			writeError(w, http.StatusNotFound, "unknown box")
+			return "", false
+		}
+		if err != nil {
+			internalError(w, "resolve vouch box", err)
+			return "", false
+		}
+		return b.Name, true
+	case store.VouchSubjectKey:
+		if id == "" || len(id) > 64 {
+			writeError(w, http.StatusBadRequest, "key id or label is required")
+			return "", false
+		}
+		k, err := g.st.ResolveKeyRef(ctx, id)
+		if errors.Is(err, store.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "unknown key")
+			return "", false
+		}
+		if errors.Is(err, store.ErrAmbiguousKey) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return "", false
+		}
+		if err != nil {
+			internalError(w, "resolve vouch key", err)
+			return "", false
+		}
+		if k.Disabled {
+			if publicRead {
+				writeError(w, http.StatusNotFound, "unknown key")
+			} else {
+				writeError(w, http.StatusBadRequest, "key is disabled")
+			}
+			return "", false
+		}
+		return k.ID, true
+	default:
+		writeError(w, http.StatusBadRequest, `subject_type must be "box" or "key"`)
+		return "", false
+	}
+}
+
+// addVouch lets an active box owner vouch for another box or a consumer key (POST /api/vouches).
+func (g *Gateway) addVouch(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	owner, ok := g.authOwnerBox(sctx, w, r)
+	if !ok {
+		return
+	}
+	var req vouchReq
+	if !decodeJSON(w, r, maxJSONBody, &req) {
+		return
+	}
+	stType := strings.TrimSpace(req.SubjectType)
+	subID, ok := g.resolveVouchSubject(sctx, w, stType, req.SubjectID, false)
+	if !ok {
+		return
+	}
+	if stType == store.VouchSubjectBox && subID == owner.OwnerBox {
+		writeError(w, http.StatusBadRequest, "cannot vouch for your own box")
+		return
+	}
+	if stType == store.VouchSubjectKey && subID == owner.ID {
+		writeError(w, http.StatusBadRequest, "cannot vouch for your own key")
+		return
+	}
+	if err := g.st.AddVouch(sctx, stType, subID, owner.OwnerBox, g.now().UTC()); err != nil {
+		internalError(w, "add vouch", err)
+		return
+	}
+	if stType == store.VouchSubjectBox {
+		g.invalidateCardAgg(subID)
+	}
+	vouchers, err := g.st.ActiveVouchers(sctx, stType, subID)
+	if err != nil {
+		internalError(w, "list vouchers", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, vouchResp{
+		SubjectType: stType,
+		SubjectID:   subID,
+		Voucher:     owner.OwnerBox,
+		Count:       len(vouchers),
+		Vouchers:    vouchers,
+	})
+}
+
+// revokeVouch lets a box owner revoke their active vouch (POST /api/vouches/revoke).
+func (g *Gateway) revokeVouch(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	owner, ok := g.authOwnerBox(sctx, w, r)
+	if !ok {
+		return
+	}
+	var req vouchReq
+	if !decodeJSON(w, r, maxJSONBody, &req) {
+		return
+	}
+	stType := strings.TrimSpace(req.SubjectType)
+	subID, ok := g.resolveVouchSubject(sctx, w, stType, req.SubjectID, false)
+	if !ok {
+		return
+	}
+	err := g.st.RevokeVouch(sctx, stType, subID, owner.OwnerBox, g.now().UTC())
+	if errors.Is(err, store.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "vouch not found")
+		return
+	}
+	if err != nil {
+		internalError(w, "revoke vouch", err)
+		return
+	}
+	if stType == store.VouchSubjectBox {
+		g.invalidateCardAgg(subID)
+	}
+	vouchers, err := g.st.ActiveVouchers(sctx, stType, subID)
+	if err != nil {
+		internalError(w, "list vouchers", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, vouchResp{
+		SubjectType: stType,
+		SubjectID:   subID,
+		Voucher:     owner.OwnerBox,
+		Count:       len(vouchers),
+		Vouchers:    vouchers,
+	})
+}
+
+// getVouches returns the public active vouchers (box names and steward only) for a box or key.
+func (g *Gateway) getVouches(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	stType := strings.TrimSpace(r.URL.Query().Get("subject_type"))
+	rawID := strings.TrimSpace(r.URL.Query().Get("subject_id"))
+	subID, ok := g.resolveVouchSubject(sctx, w, stType, rawID, true)
+	if !ok {
+		return
+	}
+	vouchers, err := g.st.ActiveVouchers(sctx, stType, subID)
+	if err != nil {
+		internalError(w, "list vouchers", err)
+		return
+	}
+	// Echo the caller's own ref for keys so unauthenticated label lookups do not disclose internal key ids.
+	shownID := subID
+	if stType == store.VouchSubjectKey {
+		shownID = rawID
+	}
+	writeJSON(w, http.StatusOK, vouchResp{
+		SubjectType: stType,
+		SubjectID:   shownID,
+		Count:       len(vouchers),
+		Vouchers:    vouchers,
+	})
+}

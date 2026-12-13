@@ -190,6 +190,7 @@ type boxStatusJSON struct {
 	MaxTokens    int      `json:"max_tokens"`
 	Capabilities []string `json:"capabilities"`
 	AllowTools   bool     `json:"allow_tools"`
+	VouchedOnly  bool     `json:"vouched_only"`
 	Models       []struct {
 		Name          string `json:"name"`
 		Parameters    string `json:"parameters"`
@@ -255,10 +256,10 @@ func TestBoxStatus(t *testing.T) {
 	for k := range raw {
 		keys = append(keys, k)
 	}
-	// The test card's agent is 0.1.0, which predates allow_tools, so the field is left out
+	// The test card's agent is 0.1.0, which predates allow_tools, so that field is left out
 	// (TestAllowToolsByAgentVersion).
-	if len(raw) != 9 {
-		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities", keys)
+	if len(raw) != 10 {
+		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities, vouched_only", keys)
 	}
 	// The answer cap's key is the one place "token" may appear.
 	public := strings.Replace(string(got.body), `"max_tokens":4096,`, "", 1)

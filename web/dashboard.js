@@ -1246,6 +1246,15 @@ function main(handed, takeKey) {
       fillBadges(f.badges, c.name, c.badges);
       show(f["badges-fact"], f.badges.childElementCount > 0);
     }
+    const trustParts = [];
+    if (finite(c.vouches) && c.vouches > 0) {
+      trustParts.push("Vouched by " + plural(c.vouches, "peer", "peers"));
+    }
+    if (c.vouched_only) {
+      trustParts.push("Vouched keys only");
+    }
+    show(f["trust-fact"], trustParts.length > 0);
+    setText(f.trust, trustParts.join(" · "));
     setText(f.hardware, hardwareText(c.hardware) || "Not reported");
     setText(f.engine, engineText(c.engine) || "Not reported");
     const modelsKey = JSON.stringify(c.models || []);

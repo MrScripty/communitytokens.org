@@ -99,9 +99,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	slots := new(int)
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
+	vouchedOnly := new(bool)
 	if cmd == "enroll" || cmd == "configure" || cmd == "run" {
 		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions, or all)")
+		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
 	if cmd == "run" {
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
@@ -131,13 +133,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	var allowToolsSet, allowEndpointsSet bool
+	var allowToolsSet, allowEndpointsSet, vouchedOnlySet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "allow-tools":
 			allowToolsSet = true
 		case "allow-endpoints":
 			allowEndpointsSet = true
+		case "vouched-only":
+			vouchedOnlySet = true
 		}
 	})
 	allowEndpoints, epErr := parseEndpointsFlag(*allowEndpointsRaw)
@@ -163,6 +167,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		AllowToolsSet:     allowToolsSet,
 		AllowEndpoints:    allowEndpoints,
 		AllowEndpointsSet: allowEndpointsSet,
+		VouchedOnly:       *vouchedOnly,
+		VouchedOnlySet:    vouchedOnlySet,
 	}
 	switch cmd {
 	case "enroll":

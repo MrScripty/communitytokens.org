@@ -252,6 +252,16 @@ func (h *Hub) allowTools(box string) *bool {
 	return nil
 }
 
+// vouchedOnly reports whether box's latest hello card restricts callers to vouched keys.
+func (h *Hub) vouchedOnly(box string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b := h.boxes[box]; b != nil && b.card != nil {
+		return b.card.VouchedOnly
+	}
+	return false
+}
+
 // setCard makes c box's card, in the hub and in the database, with its hardware figures held to
 // what a computer can have (plausibleHardware). The hello that opens a connection always sets the
 // card (opening is true); a later hello sets it only CardEvery or more after the box's card was

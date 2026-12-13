@@ -1,0 +1,172 @@
+package gateway
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+// TestPeerVouchingAndVouchedOnly exercises the full zero-PII peer vouching lifecycle:
+// owner-key authentication, reserved steward name, self-vouch rejection, consumer-key vouching by
+// public label, ambiguous label rejection, card vouches count and vouched_only flag, Proxy 403
+// gating for unvouched keys, revocation, disabled-voucher invalidation, and admin CLI commands.
+func TestPeerVouchingAndVouchedOnly(t *testing.T) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
+	if !reservedNames[store.VoucherSteward] {
+		t.Fatal("steward must be a reserved box name")
+	}
+
+	aliceCard := testCard("alice-host")
+	aliceEn := e.enroll("alice", aliceCard, "Alice Rig")
+
+	bobCard := testCard("bob-host")
+	bobCard.VouchedOnly = true
+	bobEn := e.enroll("bob", bobCard, "Bob Vouched Rig")
+
+	// Connect bob in --vouched-only mode.
+	bobConn := e.connectCard("bob", bobEn.token, true, &bobCard)
+	defer func() { _ = bobConn.ws.CloseNow() }()
+
+	// Issue consumer keys, including a unique public ledger label and a colliding label pair.
+	now := time.Now().UTC()
+	e.addKey("key_unvouched", "ctk_unvouched", "", false)
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_friend", Label: "fr1234", Hash: hashSecret("ctk_friend_key"), CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_dup_a", Label: "dup888", Hash: hashSecret("ctk_dup_a"), CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_dup_b", Label: "dup888", Hash: hashSecret("ctk_dup_b"), CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.addKey("key_disabled", "ctk_disabled_key", "", true)
+
+	postJSON := func(path, bearerKey, body string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		if bearerKey != "" {
+			r.Header.Set("Authorization", "Bearer "+bearerKey)
+		}
+		return e.serve(r)
+	}
+
+	// 1. Regular consumer keys cannot vouch (403); missing key is 401.
+	postJSON("/api/vouches", "", `{"subject_type":"box","subject_id":"bob"}`).wantError(t, 401, "invalid key")
+	postJSON("/api/vouches", "ctk_unvouched", `{"subject_type":"box","subject_id":"bob"}`).wantError(t, 403, "only an enrolled box owner key can vouch")
+
+	// 2. Self-vouching is refused for both own box and own owner key (400).
+	postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"box","subject_id":"alice"}`).wantError(t, 400, "cannot vouch for your own box")
+	aliceKey, err := e.st.KeyByHash(t.Context(), hashSecret(aliceEn.ownerKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"key","subject_id":"`+aliceKey.ID+`"}`).wantError(t, 400, "cannot vouch for your own key")
+
+	// 3. Ambiguous 6-char public label returns 400 without leaking key ids; revoking non-existent vouch returns 404.
+	ambResp := postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"key","subject_id":"dup888"}`)
+	ambResp.wantError(t, 400, "multiple keys")
+	if strings.Contains(string(ambResp.body), "key_dup_a") || strings.Contains(string(ambResp.body), "key_dup_b") {
+		t.Fatalf("ambiguous label error leaked key ids: %s", string(ambResp.body))
+	}
+	postJSON("/api/vouches/revoke", aliceEn.ownerKey, `{"subject_type":"box","subject_id":"bob"}`).wantError(t, 404, "vouch not found")
+
+	// 4. Alice vouches for Bob's box (twice, idempotent) -> Bob's card reflects vouches=1 and vouched_only=true.
+	var vr vouchResp
+	postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"box","subject_id":"bob"}`).want(t, 200).decode(t, &vr)
+	postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"box","subject_id":"bob"}`).want(t, 200).decode(t, &vr)
+	if vr.Count != 1 || !slices.Equal(vr.Vouchers, []string{"alice"}) {
+		t.Fatalf("box vouch resp: %+v", vr)
+	}
+	var bobView cardView
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/boxes/bob", nil)
+	r.Host = "communitytokens.org"
+	e.serve(r).want(t, 200).decode(t, &bobView)
+	if bobView.Vouches != 1 || !bobView.VouchedOnly {
+		t.Fatalf("bob card: vouches=%d vouched_only=%v", bobView.Vouches, bobView.VouchedOnly)
+	}
+
+	// 5. Unvouched consumer key is refused with 403 on Bob's --vouched-only box.
+	chat := chatBody("qwen4:35b-a3b", "hello", false)
+	if res := e.post("bob", "ctk_unvouched", chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+		t.Fatalf("unvouched caller: got %d %s, want 403", res.status, res.body)
+	}
+
+	// 6. Active enrolled box owner (Alice) is allowed on Bob's --vouched-only box.
+	ch := e.postAsync("bob", aliceEn.ownerKey, chat)
+	bobConn.answer(bobConn.nextReq().ID, "welcome alice")
+	if res := recv(t, ch); res.status != 200 {
+		t.Fatalf("owner caller on vouched-only box: %d %s", res.status, res.body)
+	}
+
+	// 7. Alice vouches for friend's consumer key by its 6-char public ledger label -> friend is allowed on Bob's box.
+	postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"key","subject_id":"fr1234"}`).want(t, 200).decode(t, &vr)
+	if vr.Count != 1 || !slices.Equal(vr.Vouchers, []string{"alice"}) {
+		t.Fatalf("key vouch resp: %+v", vr)
+	}
+	ch = e.postAsync("bob", "ctk_friend_key", chat)
+	bobConn.answer(bobConn.nextReq().ID, "welcome friend")
+	if res := recv(t, ch); res.status != 200 {
+		t.Fatalf("vouched consumer on vouched-only box: %d %s", res.status, res.body)
+	}
+
+	// 8. Public GET /api/vouches by label does not disclose internal key_id, and disabled keys return 404.
+	getR := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/vouches?subject_type=key&subject_id=fr1234", nil)
+	getR.Host = "communitytokens.org"
+	e.serve(getR).want(t, 200).decode(t, &vr)
+	if vr.SubjectID != "fr1234" || vr.Count != 1 || !slices.Equal(vr.Vouchers, []string{"alice"}) {
+		t.Fatalf("GET /api/vouches: %+v", vr)
+	}
+	disR := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/vouches?subject_type=key&subject_id=key_disabled", nil)
+	disR.Host = "communitytokens.org"
+	e.serve(disR).wantError(t, 404, "unknown key")
+
+	// 9. Disabling voucher box Alice immediately invalidates Alice's vouches and blocks Alice's owner key.
+	if err := e.st.DisableBox(t.Context(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.post("bob", "ctk_friend_key", chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+		t.Fatalf("after disabling voucher box alice: got %d %s, want 403", res.status, res.body)
+	}
+	if res := e.post("bob", aliceEn.ownerKey, chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+		t.Fatalf("disabled box owner on vouched-only box: got %d %s, want 403", res.status, res.body)
+	}
+	postJSON("/api/vouches", aliceEn.ownerKey, `{"subject_type":"box","subject_id":"bob"}`).wantError(t, 403, "box is disabled")
+
+	// 10. Admin CLI steward vouch grants access, and revoke-vouch removes it (even revoking disabled alice's vouch works).
+	var out bytes.Buffer
+	if err := Admin(t.Context(), e.st, []string{"revoke-vouch", "key", "fr1234", "alice"}, &out); err != nil {
+		t.Fatalf("admin revoke-vouch for disabled voucher box: %v", err)
+	}
+	out.Reset()
+	if err := Admin(t.Context(), e.st, []string{"vouch", "key", "fr1234"}, &out); err != nil {
+		t.Fatalf("admin vouch: %v", err)
+	}
+	if !strings.Contains(out.String(), "vouched key key_friend by steward") {
+		t.Errorf("admin vouch output: %q", out.String())
+	}
+	ch = e.postAsync("bob", "ctk_friend_key", chat)
+	bobConn.answer(bobConn.nextReq().ID, "welcome steward-vouched friend")
+	if res := recv(t, ch); res.status != 200 {
+		t.Fatalf("steward-vouched consumer: %d %s", res.status, res.body)
+	}
+	out.Reset()
+	if err := Admin(t.Context(), e.st, []string{"revoke-vouch", "key", "fr1234"}, &out); err != nil {
+		t.Fatalf("admin revoke-vouch: %v", err)
+	}
+	if res := e.post("bob", "ctk_friend_key", chat); res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+		t.Fatalf("after revoke: got %d %s, want 403", res.status, res.body)
+	}
+}

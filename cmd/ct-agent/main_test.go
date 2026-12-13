@@ -249,3 +249,20 @@ func TestProducerControlFlags(t *testing.T) {
 		t.Fatalf("comma-only --allow-endpoints should exit 2, got %d (%s)", code, errOut.String())
 	}
 }
+
+func TestVouchedOnlyFlag(t *testing.T) {
+	var seen []agent.Env
+	runAgent = func(_ context.Context, env agent.Env) error {
+		seen = append(seen, env)
+		return nil
+	}
+	t.Cleanup(func() { runAgent = agent.Run })
+	config := filepath.Join(t.TempDir(), "config.json")
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"run", "--vouched-only", "--config", config}, &out, &errOut); code != 0 {
+		t.Fatalf("--vouched-only failed: %d %s", code, errOut.String())
+	}
+	if len(seen) != 1 || !seen[0].VouchedOnly || !seen[0].VouchedOnlySet {
+		t.Fatalf("unexpected env: %+v", seen)
+	}
+}

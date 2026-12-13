@@ -1,0 +1,119 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+// Peer vouching subjects and the built-in gateway steward voucher name.
+const (
+	VouchSubjectBox = "box"
+	VouchSubjectKey = "key"
+	VoucherSteward  = "steward"
+)
+
+// ErrAmbiguousKey reports that a short public ledger label matches more than one key.
+var ErrAmbiguousKey = errors.New("label matches multiple keys; give the key id")
+
+// ResolveKeyRef looks up a key by its exact id or, failing that, by a unique ledger label.
+// Returns sql.ErrNoRows when no key matches, or ErrAmbiguousKey when a label matches multiple keys.
+func (s *Store) ResolveKeyRef(ctx context.Context, ref string) (Key, error) {
+	k, err := s.GetKey(ctx, ref)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return k, err
+	}
+	var ids []string
+	if qerr := scanRows(ctx, s.db, scanString(&ids), `SELECT id FROM keys WHERE label=?`, ref); qerr != nil {
+		return Key{}, qerr
+	}
+	switch len(ids) {
+	case 0:
+		return Key{}, sql.ErrNoRows
+	case 1:
+		return s.GetKey(ctx, ids[0])
+	default:
+		return Key{}, ErrAmbiguousKey
+	}
+}
+
+// AddVouch records or restores an active peer vouch from voucher for (subjectType, subjectID).
+// Only opaque box names, key ids, the steward identifier and timestamps are stored.
+func (s *Store) AddVouch(ctx context.Context, subjectType, subjectID, voucher string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO vouches(subject_type, subject_id, voucher, vouched_at, revoked_at)
+		 VALUES(?, ?, ?, ?, NULL)
+		 ON CONFLICT(subject_type, subject_id, voucher)
+		 DO UPDATE SET vouched_at=excluded.vouched_at, revoked_at=NULL`,
+		subjectType, subjectID, voucher, at.Unix())
+	return err
+}
+
+// RevokeVouch revokes an active vouch from voucher for (subjectType, subjectID).
+// Returns sql.ErrNoRows when no active vouch exists.
+func (s *Store) RevokeVouch(ctx context.Context, subjectType, subjectID, voucher string, at time.Time) error {
+	err := changed(s.db.ExecContext(ctx,
+		`UPDATE vouches SET revoked_at=? WHERE subject_type=? AND subject_id=? AND voucher=? AND revoked_at IS NULL`,
+		at.Unix(), subjectType, subjectID, voucher))
+	if errors.Is(err, ErrStale) {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
+// ActiveVouchers returns the sorted list of active vouchers for (subjectType, subjectID),
+// excluding any voucher box that has been disabled or removed.
+func (s *Store) ActiveVouchers(ctx context.Context, subjectType, subjectID string) ([]string, error) {
+	var out []string
+	err := scanRows(ctx, s.db, scanString(&out),
+		`SELECT v.voucher FROM vouches v
+		 WHERE v.subject_type=? AND v.subject_id=? AND v.revoked_at IS NULL
+		   AND (v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0))
+		 ORDER BY v.voucher`,
+		subjectType, subjectID, VoucherSteward)
+	if out == nil {
+		out = []string{}
+	}
+	return out, err
+}
+
+// CountActiveVouches returns the number of active vouches for (subjectType, subjectID),
+// excluding disabled or removed voucher boxes.
+func (s *Store) CountActiveVouches(ctx context.Context, subjectType, subjectID string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM vouches v
+		 WHERE v.subject_type=? AND v.subject_id=? AND v.revoked_at IS NULL
+		   AND (v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0))`,
+		subjectType, subjectID, VoucherSteward).Scan(&n)
+	return n, err
+}
+
+// BoxVouchCountsAll returns the active vouch count for every box that holds at least one active
+// vouch from an enabled box or steward.
+func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {
+	counts := map[string]int{}
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var box string
+		var n int
+		if err := rows.Scan(&box, &n); err != nil {
+			return err
+		}
+		counts[box] = n
+		return nil
+	}, `SELECT v.subject_id, COUNT(*) FROM vouches v
+	    WHERE v.subject_type=? AND v.revoked_at IS NULL
+	      AND (v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0))
+	    GROUP BY v.subject_id`, VouchSubjectBox, VoucherSteward)
+	return counts, err
+}
+
+// ClearBoxVouches revokes all active vouches granted to or by box (called when a box name is released).
+func (s *Store) ClearBoxVouches(ctx context.Context, box string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE vouches SET revoked_at=?
+		 WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
+		at.Unix(), VouchSubjectBox, box, box)
+	return err
+}

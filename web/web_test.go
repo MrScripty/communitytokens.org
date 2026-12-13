@@ -1028,3 +1028,19 @@ func TestProviderToolWarning(t *testing.T) {
 		}
 	}
 }
+
+// TestDashboardPeerTrust verifies box cards render community vouch counts and vouched-only
+// status dynamically when present.
+func TestDashboardPeerTrust(t *testing.T) {
+	dash, js := read(t, "dashboard.html"), read(t, "dashboard.js")
+	for _, want := range []string{`data-f="trust-fact"`, `data-f="trust"`, `Community trust`} {
+		if !strings.Contains(dash, want) {
+			t.Errorf("dashboard.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{`c.vouches`, `c.vouched_only`, `Vouched by `, `Vouched keys only`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("dashboard.js lacks %q", want)
+		}
+	}
+}

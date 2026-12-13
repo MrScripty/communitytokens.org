@@ -32,7 +32,9 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   revoke NAME BADGE        revoke a box's badge; the rules leave a revoked badge revoked
   badges NAME              list a box's badges, revoked ones marked
   title BOX "TEXT"         set the player class the leaderboard shows for a box, at most 24 characters
-  title BOX --clear        remove the title, so the class comes from the box's badges`
+  title BOX --clear        remove the title, so the class comes from the box's badges
+  vouch box|key ID [BY]    record a zero-PII peer vouch for a box or key (default BY: steward)
+  revoke-vouch box|key ID [BY]  revoke an active peer vouch (default BY: steward)`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request (the answer cap at most once in 2
@@ -281,6 +283,74 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return done("box %s title cleared\n", box)
 		}
 		return done("box %s titled %s\n", box, text)
+	case "vouch", "revoke-vouch":
+		if len(rest) < 2 || len(rest) > 3 {
+			return fmt.Errorf("%s needs box|key ID [BY]\n%s", cmd, AdminUsage)
+		}
+		stType, ref := strings.TrimSpace(rest[0]), strings.TrimSpace(rest[1])
+		by := store.VoucherSteward
+		if len(rest) == 3 {
+			by = strings.TrimSpace(rest[2])
+			if by == "" {
+				return fmt.Errorf("%s: voucher cannot be empty\n%s", cmd, AdminUsage)
+			}
+		}
+		if cmd == "vouch" && by != store.VoucherSteward {
+			vb, err := st.GetBox(ctx, by)
+			if errors.Is(err, store.ErrNoRows) || (err == nil && vb.Disabled) {
+				return fmt.Errorf("no active voucher box %s", by)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		var subID string
+		switch stType {
+		case store.VouchSubjectBox:
+			b, err := st.GetBox(ctx, ref)
+			if errors.Is(err, store.ErrNoRows) {
+				return fmt.Errorf("no box %s", ref)
+			}
+			if err != nil {
+				return err
+			}
+			if cmd == "vouch" && b.Disabled {
+				return fmt.Errorf("box %s is disabled", ref)
+			}
+			if b.Name == by {
+				return errors.New("cannot vouch for the same box")
+			}
+			subID = b.Name
+		case store.VouchSubjectKey:
+			k, err := st.ResolveKeyRef(ctx, ref)
+			if errors.Is(err, store.ErrNoRows) {
+				return fmt.Errorf("no key %s", ref)
+			}
+			if err != nil {
+				return err
+			}
+			if cmd == "vouch" && k.Disabled {
+				return fmt.Errorf("key %s is disabled", ref)
+			}
+			if cmd == "vouch" && k.OwnerBox != "" && k.OwnerBox == by {
+				return errors.New("cannot vouch for your own key")
+			}
+			subID = k.ID
+		default:
+			return fmt.Errorf("%s takes box or key as its first argument\n%s", cmd, AdminUsage)
+		}
+		if cmd == "vouch" {
+			if err := st.AddVouch(ctx, stType, subID, by, now().UTC()); err != nil {
+				return err
+			}
+			return done("vouched %s %s by %s\n", stType, subID, by)
+		}
+		if err := st.RevokeVouch(ctx, stType, subID, by, now().UTC()); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no active vouch on %s %s by %s", stType, subID, by)
+		} else if err != nil {
+			return err
+		}
+		return done("revoked vouch on %s %s by %s\n", stType, subID, by)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}
