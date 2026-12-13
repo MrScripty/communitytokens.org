@@ -406,6 +406,14 @@ func TestMediaAccountingEndToEnd(t *testing.T) {
 		all.Images != 3 || all.AudioSeconds != 8 || all.EquivalentTokens != 4654 {
 		t.Fatalf("unexpected ledger totals.all: %+v", all)
 	}
+	// The MP3 speech call's 16 characters have a total of their own, in all and in the box's row.
+	if all.SpeechCharacters != 16 || len(resp.Totals.Boxes) != 1 || resp.Totals.Boxes[0].SpeechCharacters != 16 {
+		t.Fatalf("speech characters: all %d, boxes %+v; want 16", all.SpeechCharacters, resp.Totals.Boxes)
+	}
+	if !strings.Contains(string(e.serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://communitytokens.org/api/ledger?limit=20", nil)).body), `"speech_characters":16`) {
+		t.Fatal(`/api/ledger lacks "speech_characters":16`)
+	}
 
 	// Verify zero prompt/speech/transcript text leaked anywhere in the ledger JSON.
 	raw := e.serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://communitytokens.org/api/ledger?limit=20", nil)).body

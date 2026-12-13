@@ -622,7 +622,8 @@ func TestDashboardNetworkReportDownload(t *testing.T) {
 // TestLedgerMedia: the Ledger's token columns hold only the counts an engine reported, "none" where
 // it reported none. An image or audio call shows its media units, and the disclosed
 // equivalent labelled eq. tokens, in a Media column of its own, blank on chat rows. The totals'
-// Tokens column is the engine count alone, and their Media column holds the media totals. On the
+// Tokens column is the engine count alone, and their Media column holds the media totals, the
+// characters of compressed speech included. On the
 // projector's table and in the phone's labelled cells.
 func TestLedgerMedia(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
@@ -642,9 +643,9 @@ func TestLedgerMedia(t *testing.T) {
 		return r
 	}
 	mediaTotals := map[string]any{"requests_served": 5, "prompt_tokens": 240, "completion_tokens": 55, "tokens_served": 295,
-		"images_generated": 2, "audio_seconds": 7.7, "equivalent_tokens": 3346}
+		"images_generated": 2, "audio_seconds": 7.7, "speech_characters": 1000, "equivalent_tokens": 3346}
 	all := map[string]any{"requests_served": 8, "prompt_tokens": 840, "completion_tokens": 355, "tokens_served": 1195,
-		"images_generated": 2, "audio_seconds": 7.7, "equivalent_tokens": 3346}
+		"images_generated": 2, "audio_seconds": 7.7, "speech_characters": 1000, "equivalent_tokens": 3346}
 	boxTotals := map[string]any{"box": "sevslaptop"}
 	for k, v := range mediaTotals {
 		boxTotals[k] = v
@@ -677,7 +678,7 @@ func TestLedgerMedia(t *testing.T) {
 		"none|none|1,000 characters · 250 eq. tokens",
 		"none|none|",
 	}
-	mediaAll := "2 images, 7.7 s of audio · 3,346 eq. tokens"
+	mediaAll := "2 images, 7.7 s of audio, 1,000 characters · 3,346 eq. tokens"
 	wantTotals := []string{"295|" + mediaAll, "900|"}
 	wantFoot := []string{"1,195|" + mediaAll}
 	for _, vp := range []viewport{

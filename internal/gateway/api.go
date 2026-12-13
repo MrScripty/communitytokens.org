@@ -501,8 +501,9 @@ type modelView struct {
 	ContextLabel  string `json:"context_label"` // "served" or "model maximum"; empty from an agent older than 8b
 }
 
-// totalsView counts served requests (2xx rows), engine-reported tokens, factual measured media
-// units (images and audio seconds), and disclosed equivalent tokens for media rows.
+// totalsView counts served requests (2xx rows), engine-reported tokens, media units (images,
+// audio seconds, and the characters of speech whose audio length the gateway cannot read), and
+// disclosed equivalent tokens for media rows.
 type totalsView struct {
 	Box              string  `json:"box,omitempty"`
 	Requests         int     `json:"requests_served"`
@@ -511,6 +512,7 @@ type totalsView struct {
 	Tokens           int64   `json:"tokens_served"`
 	Images           int64   `json:"images_generated,omitempty"`
 	AudioSeconds     float64 `json:"audio_seconds,omitempty"`
+	SpeechCharacters int64   `json:"speech_characters,omitempty"`
 	EquivalentTokens int64   `json:"equivalent_tokens,omitempty"`
 }
 
@@ -523,6 +525,7 @@ func totalsOf(t store.Totals) totalsView {
 		Tokens:           t.PromptTokens + t.CompletionTokens,
 		Images:           t.Images,
 		AudioSeconds:     store.RoundTenth(t.AudioSeconds),
+		SpeechCharacters: t.SpeechCharacters,
 		EquivalentTokens: t.EquivalentTokens,
 	}
 }
@@ -896,6 +899,7 @@ func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 		all.CompletionTokens += t.CompletionTokens
 		all.Images += t.Images
 		all.AudioSeconds += t.AudioSeconds
+		all.SpeechCharacters += t.SpeechCharacters
 		all.EquivalentTokens += t.EquivalentTokens
 	}
 	resp.Totals.All = totalsOf(all)

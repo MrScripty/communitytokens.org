@@ -1541,6 +1541,9 @@ function main(handed, takeKey) {
     if (t && finite(t.audio_seconds) && t.audio_seconds > 0) {
       parts.push(formatAudioSecs(t.audio_seconds) + " of audio");
     }
+    if (t && finite(t.speech_characters) && t.speech_characters > 0) {
+      parts.push(plural(t.speech_characters, "character", "characters"));
+    }
     return parts;
   }
 
