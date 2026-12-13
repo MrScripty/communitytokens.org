@@ -170,3 +170,64 @@ func TestPeerVouchingAndVouchedOnly(t *testing.T) {
 		t.Fatalf("after revoke: got %d %s, want 403", res.status, res.body)
 	}
 }
+
+// TestDisabledOwnerKeyVoidsVouches: ct-gateway admin disable-key on a voucher's owner key stops
+// its vouches counting, so a consumer key it vouched for is refused on a vouched-only box, and
+// re-enabling the key restores them.
+func TestDisabledOwnerKeyVoidsVouches(t *testing.T) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
+	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	bobCard := testCard("bob-host")
+	bobCard.VouchedOnly = true
+	bobEn := e.enroll("bob", bobCard, "Bob Vouched Rig")
+	bobConn := e.connectCard("bob", bobEn.token, true, &bobCard)
+	defer func() { _ = bobConn.ws.CloseNow() }()
+	if err := e.st.InsertKey(t.Context(), store.Key{
+		ID: "key_friend", Label: "fr1234", Hash: hashSecret("ctk_friend_key"), CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	aliceKey, err := e.st.KeyByHash(t.Context(), hashSecret(aliceEn.ownerKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/vouches",
+		strings.NewReader(`{"subject_type":"key","subject_id":"fr1234"}`))
+	r.Host = "communitytokens.org"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+aliceEn.ownerKey)
+	e.serve(r).want(t, 200)
+
+	chat := chatBody("qwen4:35b-a3b", "hello", false)
+	allowed := func(when string) {
+		t.Helper()
+		ch := e.postAsync("bob", "ctk_friend_key", chat)
+		bobConn.answer(bobConn.nextReq().ID, "welcome friend")
+		if res := recv(t, ch); res.status != 200 {
+			t.Fatalf("%s: got %d %s, want 200", when, res.status, res.body)
+		}
+	}
+	allowed("vouched by alice")
+
+	var out bytes.Buffer
+	if err := Admin(t.Context(), e.st, []string{"disable-key", aliceKey.ID}, &out); err != nil {
+		t.Fatalf("admin disable-key: %v", err)
+	}
+	ch := e.postAsync("bob", "ctk_friend_key", chat)
+	select {
+	case res := <-ch:
+		if res.status != 403 || !strings.Contains(res.body, "this box requires a community-vouched key") {
+			t.Fatalf("after disabling alice's owner key: got %d %s, want 403", res.status, res.body)
+		}
+	case f := <-bobConn.reqs:
+		bobConn.answer(f.ID, "relayed")
+		res := recv(t, ch)
+		t.Fatalf("after disabling alice's owner key: the call reached the box (%d), want 403", res.status)
+	case <-time.After(5 * time.Second):
+		t.Fatal("after disabling alice's owner key: no response")
+	}
+
+	// The admin has no enable-key, so the test re-enables the key in the database.
+	e.exec(`UPDATE keys SET disabled=0 WHERE id=?`, aliceKey.ID)
+	allowed("alice's owner key enabled again")
+}

@@ -62,14 +62,20 @@ func (s *Store) RevokeVouch(ctx context.Context, subjectType, subjectID, voucher
 	return err
 }
 
-// ActiveVouchers returns the sorted list of active vouchers for (subjectType, subjectID),
-// excluding any voucher box that has been disabled or removed.
+// voucherCounts is the condition under which vouch row v counts, with VoucherSteward as its one
+// argument: the voucher is the steward, or a box that exists, is enabled, and has no owner key or
+// an enabled one. Disabling the box's owner key stops its vouches counting; enabling it again
+// restores them.
+const voucherCounts = `(v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0
+  AND (b.owner_key_id='' OR EXISTS (SELECT 1 FROM keys k WHERE k.id=b.owner_key_id AND k.disabled=0))))`
+
+// ActiveVouchers returns the sorted list of active vouchers for (subjectType, subjectID): the
+// vouches not revoked whose voucher counts (voucherCounts).
 func (s *Store) ActiveVouchers(ctx context.Context, subjectType, subjectID string) ([]string, error) {
 	var out []string
 	err := scanRows(ctx, s.db, scanString(&out),
 		`SELECT v.voucher FROM vouches v
-		 WHERE v.subject_type=? AND v.subject_id=? AND v.revoked_at IS NULL
-		   AND (v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0))
+		 WHERE v.subject_type=? AND v.subject_id=? AND v.revoked_at IS NULL AND `+voucherCounts+`
 		 ORDER BY v.voucher`,
 		subjectType, subjectID, VoucherSteward)
 	if out == nil {
@@ -78,20 +84,19 @@ func (s *Store) ActiveVouchers(ctx context.Context, subjectType, subjectID strin
 	return out, err
 }
 
-// CountActiveVouches returns the number of active vouches for (subjectType, subjectID),
-// excluding disabled or removed voucher boxes.
+// CountActiveVouches returns the number of active vouches for (subjectType, subjectID): the
+// vouches not revoked whose voucher counts (voucherCounts).
 func (s *Store) CountActiveVouches(ctx context.Context, subjectType, subjectID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM vouches v
-		 WHERE v.subject_type=? AND v.subject_id=? AND v.revoked_at IS NULL
-		   AND (v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0))`,
+		 WHERE v.subject_type=? AND v.subject_id=? AND v.revoked_at IS NULL AND `+voucherCounts,
 		subjectType, subjectID, VoucherSteward).Scan(&n)
 	return n, err
 }
 
 // BoxVouchCountsAll returns the active vouch count for every box that holds at least one active
-// vouch from an enabled box or steward.
+// vouch whose voucher counts (voucherCounts).
 func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {
 	counts := map[string]int{}
 	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
@@ -103,8 +108,7 @@ func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {
 		counts[box] = n
 		return nil
 	}, `SELECT v.subject_id, COUNT(*) FROM vouches v
-	    WHERE v.subject_type=? AND v.revoked_at IS NULL
-	      AND (v.voucher=? OR EXISTS (SELECT 1 FROM boxes b WHERE b.name=v.voucher AND b.disabled=0))
+	    WHERE v.subject_type=? AND v.revoked_at IS NULL AND `+voucherCounts+`
 	    GROUP BY v.subject_id`, VouchSubjectBox, VoucherSteward)
 	return counts, err
 }

@@ -104,3 +104,69 @@ func TestVouchesLifecycleAndDisabledVoucherExclusion(t *testing.T) {
 		t.Fatalf("carol after releasing alice (bob disabled, steward remains): count=%d err=%v, want 1", cn, err)
 	}
 }
+
+// TestVouchesFromDisabledOwnerKey: a vouch counts only while its voucher box is enabled and the
+// box's owner key, when it has one, is enabled too. Re-enabling the key restores its vouches.
+func TestVouchesFromDisabledOwnerKey(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	now := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	for _, b := range []Box{
+		{Name: "alice", OwnerKeyID: "key_alice", CreatedAt: now},
+		{Name: "bob", CreatedAt: now}, // no owner key
+		{Name: "carol", CreatedAt: now},
+	} {
+		if err := st.InsertBox(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, k := range []Key{
+		{ID: "key_alice", Label: "ali123", Hash: "h1", OwnerBox: "alice", CreatedAt: now},
+		{ID: "key_friend", Label: "fr1234", Hash: "h2", CreatedAt: now},
+	} {
+		if err := st.InsertKey(ctx, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, v := range []struct{ typ, id, by string }{
+		{VouchSubjectKey, "key_friend", "alice"},
+		{VouchSubjectBox, "carol", "alice"},
+		{VouchSubjectBox, "carol", "bob"},
+	} {
+		if err := st.AddVouch(ctx, v.typ, v.id, v.by, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check := func(when string, keyN int, carolVouchers []string) {
+		t.Helper()
+		if n, err := st.CountActiveVouches(ctx, VouchSubjectKey, "key_friend"); err != nil || n != keyN {
+			t.Errorf("%s: key_friend count %d %v, want %d", when, n, err, keyN)
+		}
+		if vs, err := st.ActiveVouchers(ctx, VouchSubjectBox, "carol"); err != nil || !slices.Equal(vs, carolVouchers) {
+			t.Errorf("%s: carol vouchers %v %v, want %v", when, vs, err, carolVouchers)
+		}
+		if n, err := st.CountActiveVouches(ctx, VouchSubjectBox, "carol"); err != nil || n != len(carolVouchers) {
+			t.Errorf("%s: carol count %d %v, want %d", when, n, err, len(carolVouchers))
+		}
+		if all, err := st.BoxVouchCountsAll(ctx); err != nil || all["carol"] != len(carolVouchers) {
+			t.Errorf("%s: BoxVouchCountsAll %v %v, want carol %d", when, all, err, len(carolVouchers))
+		}
+	}
+	check("before", 1, []string{"alice", "bob"})
+
+	if _, err := st.DisableKey(ctx, "key_alice"); err != nil {
+		t.Fatal(err)
+	}
+	check("owner key disabled", 0, []string{"bob"})
+
+	if _, err := st.db.ExecContext(ctx, `UPDATE keys SET disabled=0 WHERE id=?`, "key_alice"); err != nil {
+		t.Fatal(err)
+	}
+	check("owner key enabled again", 1, []string{"alice", "bob"})
+}
