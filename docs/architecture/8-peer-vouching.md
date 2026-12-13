@@ -158,6 +158,8 @@ flowchart TD
 
 The box proxy reads the store on each call to a vouched-only box, so a revoke or a disable applies to the next call. Cards read their vouch counts at most once every 2 s (`cardAggTTL`).
 
+**Owner key recovery:** A box owner who loses their owner key can ask the operator to run `ct-gateway admin rotate-owner-key <box>`, which mints a fresh owner key once and disables the previous one while keeping the box token, badges, ledger history and active vouches intact. A box token from `config.json` alone cannot mint an owner key over HTTP; self-service rotation requires hardware-backed Secure Enclave / TPM 2.0 proof (#117).
+
 ## Example Commands
 
 ```sh

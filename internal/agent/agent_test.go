@@ -3,8 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2025,67 +2023,6 @@ func TestStatusNotEnrolled(t *testing.T) {
 	err := Status(context.Background(), env)
 	if err == nil || !strings.Contains(out.String(), "Not enrolled") || !strings.Contains(out.String(), env.ConfigPath) {
 		t.Fatalf("%v: %s", err, out)
-	}
-}
-
-// TestRotateOwnerKey: RotateOwnerKey uses the saved box token from config.json to rotate the box's
-// owner key directly from the producer's computer, prints the new ctk_ key once, never writes it
-// to config.json, and fails cleanly when not enrolled or when the gateway rejects the box token.
-func TestRotateOwnerKey(t *testing.T) {
-	env, out := newTestEnv(t, "")
-	if err := RotateOwnerKey(context.Background(), env); !errors.Is(err, ErrNotEnrolled) || !strings.Contains(out.String(), "Not enrolled") {
-		t.Fatalf("not enrolled: err=%v out=%s", err, out)
-	}
-
-	gw := newTestGateway(t)
-	tok := "ctb_agentrotatetest"
-	oldHash := sha256.Sum256([]byte("ctk_oldownerkey00000000000000000000"))
-	tokHash := sha256.Sum256([]byte(tok))
-	now := time.Now().UTC()
-	if err := gw.st.InsertKey(t.Context(), store.Key{
-		ID: "key_old", Label: "oldown", Hash: hex.EncodeToString(oldHash[:]), OwnerBox: "sevslaptop", CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.st.InsertBox(t.Context(), store.Box{
-		Name: "sevslaptop", DisplayName: "Sev", OwnerKeyID: "key_old",
-		TokenHash: hex.EncodeToString(tokHash[:]), CreatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	env, out = newTestEnv(t, "")
-	if err := SaveConfig(env.ConfigPath, Config{
-		Server: gw.srv.URL, Box: "sevslaptop", Token: tok,
-		EngineBaseURL: "http://127.0.0.1:11434", Models: []string{"qwen2.5:0.5b"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := RotateOwnerKey(t.Context(), env); err != nil {
-		t.Fatalf("RotateOwnerKey: %v", err)
-	}
-	text := out.String()
-	var newKey string
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "ctk_") {
-			newKey = strings.TrimSpace(line)
-		}
-	}
-	if newKey == "" || !strings.Contains(text, "Box: sevslaptop") {
-		t.Fatalf("unexpected RotateOwnerKey output:\n%s", text)
-	}
-	rawCfg, err := os.ReadFile(env.ConfigPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(rawCfg), newKey) {
-		t.Fatalf("config.json must never store the owner key: %s", rawCfg)
-	}
-
-	// Verify the rotated owner key actually authenticates against /api/vouches/mine.
-	status, body := gw.call(t, http.MethodGet, "/api/vouches/mine", nil, "Authorization", "Bearer "+newKey)
-	if status != http.StatusOK {
-		t.Fatalf("GET /api/vouches/mine with rotated key: %d %s", status, body)
 	}
 }
 

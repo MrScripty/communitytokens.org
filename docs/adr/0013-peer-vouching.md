@@ -42,6 +42,7 @@ Issue #90, "trust: design community-level peer KYC (peer vouching without storin
   - `GET /api/vouches` is public. Anyone who reads a key's label in the ledger can ask which boxes vouched for that key, which links the label to those boxes.
   - Each call to a vouched-only box adds store reads: the caller's owner box and, for a consumer key, its count of vouches that count.
   - `admin disable-key` on an owner key now also stops that box's vouches counting.
+  - `admin rotate-owner-key <box>` recovers a lost owner key without disturbing badges, box token or active vouches; a box token in `config.json` alone cannot mint an owner key (self-service rotation waits for hardware-backed Secure Enclave / TPM 2.0 proof, #117).
   - The gate lives in the gateway: a gateway rolled back to a release before this one serves every vouched-only box open.
 - Peer vouching lays the ground for cross-gateway trust and peer introductions (#18, #58, #59).
 

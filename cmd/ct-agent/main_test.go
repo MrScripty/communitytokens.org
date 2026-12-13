@@ -158,7 +158,7 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--config PATH]", ""},
 		{[]string{"help"}, 0, "127.0.0.1", ""},
-		{[]string{"version"}, 0, "ct-agent 0.1.10 (dev)\n", ""},
+		{[]string{"version"}, 0, "ct-agent 0.1.11 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},
 		{[]string{"serve"}, 2, "", `unknown command "serve"`},
 		{[]string{"enroll"}, 2, "", "Usage: ct-agent enroll CODE"},
@@ -267,15 +267,9 @@ func TestVouchedOnlyFlag(t *testing.T) {
 	}
 }
 
-func TestRotateOwnerKeyCommand(t *testing.T) {
+func TestRotateOwnerKeyCommandRemoved(t *testing.T) {
 	var out, errOut bytes.Buffer
-	if code := run(context.Background(), []string{"rotate-owner-key", "--help"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "ct-agent rotate-owner-key") {
-		t.Fatalf("rotate-owner-key --help: code=%d out=%q err=%q", code, out.String(), errOut.String())
-	}
-	out.Reset()
-	errOut.Reset()
-	config := filepath.Join(t.TempDir(), "missing.json")
-	if code := run(context.Background(), []string{"rotate-owner-key", "--config", config}, &out, &errOut); code != 1 || !strings.Contains(out.String(), "Not enrolled") {
-		t.Fatalf("rotate-owner-key without config: code=%d out=%q err=%q", code, out.String(), errOut.String())
+	if code := run(context.Background(), []string{"rotate-owner-key"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), `unknown command "rotate-owner-key"`) {
+		t.Fatalf("rotate-owner-key should be rejected until hardware-backed proof (#117): code=%d out=%q err=%q", code, out.String(), errOut.String())
 	}
 }

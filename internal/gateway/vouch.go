@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -272,60 +271,5 @@ func (g *Gateway) getVouches(w http.ResponseWriter, r *http.Request) {
 		SubjectID:   shownSubject(stType, subID, rawID),
 		Count:       len(vouchers),
 		Vouchers:    vouchers,
-	})
-}
-
-// agentRotateOwnerKey lets an enrolled box rotate its own owner key without admin intervention or
-// the previous owner key (POST /api/agent/rotate-owner-key). The caller authenticates with its
-// active ctb_ box token (Authorization: Bearer) and names its box in the JSON body; the gateway
-// disables the previous owner key, preserves the box token, badges, ledger and vouches, and returns
-// the new ctk_ owner key once.
-func (g *Gateway) agentRotateOwnerKey(w http.ResponseWriter, r *http.Request) {
-	sctx := context.WithoutCancel(r.Context())
-	raw, ok := bearer(r)
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "invalid box token")
-		return
-	}
-	b, err := g.st.BoxByTokenHash(sctx, hashSecret(raw))
-	if errors.Is(err, store.ErrNoRows) {
-		writeError(w, http.StatusUnauthorized, "invalid box token")
-		return
-	}
-	if err != nil {
-		internalError(w, "agent rotate owner key auth", err)
-		return
-	}
-	if b.Disabled {
-		writeError(w, http.StatusForbidden, "box is disabled")
-		return
-	}
-	var req struct {
-		Box string `json:"box"`
-	}
-	if !decodeJSON(w, r, maxJSONBody, &req) {
-		return
-	}
-	if strings.TrimSpace(req.Box) != b.Name {
-		writeError(w, http.StatusBadRequest, "box name does not match token")
-		return
-	}
-	secret := newKey()
-	k := store.Key{ID: newKeyID(), Label: keyLabel(secret), Hash: hashSecret(secret), OwnerBox: b.Name, CreatedAt: g.now().UTC()}
-	if _, err := g.st.RotateOwnerKey(sctx, b.Name, k); errors.Is(err, store.ErrNoRows) {
-		writeError(w, http.StatusUnauthorized, "invalid box token")
-		return
-	} else if errors.Is(err, store.ErrBoxDisabled) {
-		writeError(w, http.StatusForbidden, "box is disabled")
-		return
-	} else if err != nil {
-		internalError(w, "agent rotate owner key", err)
-		return
-	}
-	log.Printf("box %s: owner key rotated by agent (new key %s)", b.Name, k.ID)
-	writeJSON(w, http.StatusOK, map[string]string{
-		"box":       b.Name,
-		"owner_key": secret,
-		"label":     k.Label,
 	})
 }

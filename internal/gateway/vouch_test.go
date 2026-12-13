@@ -515,91 +515,28 @@ func TestAdminRotateOwnerKey(t *testing.T) {
 	}
 }
 
-// TestAgentRotateOwnerKey: POST /api/agent/rotate-owner-key lets an enrolled box rotate its own
-// owner key using its ctb_ box token (no admin and no previous owner key needed). The old owner
-// key is disabled at once, badges and prior vouches survive, and the new owner key can vouch right
-// away. Consumer keys, owner keys, mismatched box names, disabled boxes and box-host calls fail.
-func TestAgentRotateOwnerKey(t *testing.T) {
+// TestBoxTokenCannotRotateOwnerKey: a box token from config.json alone cannot mint a new owner
+// key over HTTP (POST /api/agent/rotate-owner-key returns 404). Self-service rotation waits for
+// hardware-backed Secure Enclave / TPM 2.0 proof (#117).
+func TestBoxTokenCannotRotateOwnerKey(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
-	e.mustAdmin("award", "alice", "eow-founder", "founder")
-	if err := e.st.InsertKey(t.Context(), store.Key{
-		ID: "key_friend", Label: "fr9012", Hash: hashSecret("ctk_fr9012friendkey"), CreatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.st.AddVouch(t.Context(), store.VouchSubjectKey, "key_friend", "alice", time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
 	before, err := e.st.GetBox(t.Context(), "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeAwards, err := e.st.Awards(t.Context(), "alice")
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	call := func(host, bearer, body string) apiResp {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/agent/rotate-owner-key", strings.NewReader(body))
-		r.Host = host
-		r.Header.Set("Content-Type", "application/json")
-		if bearer != "" {
-			r.Header.Set("Authorization", "Bearer "+bearer)
-		}
-		return e.serve(r)
-	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/agent/rotate-owner-key", strings.NewReader(`{"box":"alice"}`))
+	r.Host = "communitytokens.org"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+aliceEn.token)
+	e.serve(r).want(t, http.StatusNotFound)
 
-	// Rejects missing token, consumer key, owner key (must be box token), wrong box name, and box host.
-	call("communitytokens.org", "", `{"box":"alice"}`).wantError(t, http.StatusUnauthorized, "invalid box token")
-	call("communitytokens.org", "ctk_fr9012friendkey", `{"box":"alice"}`).wantError(t, http.StatusUnauthorized, "invalid box token")
-	call("communitytokens.org", aliceEn.ownerKey, `{"box":"alice"}`).wantError(t, http.StatusUnauthorized, "invalid box token")
-	call("communitytokens.org", aliceEn.token, `{"box":"other"}`).wantError(t, http.StatusBadRequest, "box name")
-	call("communitytokens.org", aliceEn.token, `{}`).wantError(t, http.StatusBadRequest, "box name")
-	call("alice.communitytokens.org", aliceEn.token, `{"box":"alice"}`).want(t, http.StatusNotFound)
-
-	// Valid box token rotates the owner key without needing the old owner key.
-	resp := call("communitytokens.org", aliceEn.token, `{"box":"alice"}`).want(t, http.StatusOK)
-	if cc := resp.hdr.Get("Cache-Control"); cc != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", cc)
-	}
-	var got struct {
-		Box      string `json:"box"`
-		OwnerKey string `json:"owner_key"`
-		Label    string `json:"label"`
-	}
-	resp.decode(t, &got)
-	if got.Box != "alice" || !keyRE.MatchString(got.OwnerKey) || got.OwnerKey == aliceEn.ownerKey || got.Label != got.OwnerKey[4:10] {
-		t.Fatalf("rotate response = %+v (old %q)", got, aliceEn.ownerKey)
-	}
-
-	// Box token, badges and prior vouches survive rotation.
 	after, err := e.st.GetBox(t.Context(), "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.TokenHash != before.TokenHash || after.OwnerKeyID == before.OwnerKeyID {
-		t.Fatalf("box after agent rotate: before %+v, after %+v", before, after)
+	if after.OwnerKeyID != before.OwnerKeyID {
+		t.Fatalf("owner key changed from %q to %q", before.OwnerKeyID, after.OwnerKeyID)
 	}
-	if afterAwards, err := e.st.Awards(t.Context(), "alice"); err != nil || !slices.Equal(afterAwards, beforeAwards) {
-		t.Fatalf("alice awards after rotate: got %+v (%v), want %+v", afterAwards, err, beforeAwards)
-	}
-	if n, err := e.st.CountActiveVouches(t.Context(), store.VouchSubjectKey, "key_friend"); err != nil || n != 1 {
-		t.Fatalf("prior vouch count = %d %v, want 1", n, err)
-	}
-
-	// Old owner key is immediately rejected; new owner key can view and add vouches.
-	vouchCall := func(method, path, bearer, body string) apiResp {
-		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
-		r.Host = "communitytokens.org"
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Authorization", "Bearer "+bearer)
-		return e.serve(r)
-	}
-	vouchCall(http.MethodGet, "/api/vouches/mine", aliceEn.ownerKey, "").wantError(t, http.StatusUnauthorized, "invalid key")
-	vouchCall(http.MethodGet, "/api/vouches/mine", got.OwnerKey, "").want(t, http.StatusOK)
-
-	// Disabled box cannot rotate its owner key.
-	e.mustAdmin("disable-box", "alice")
-	call("communitytokens.org", aliceEn.token, `{"box":"alice"}`).wantError(t, http.StatusForbidden, "disabled")
 }
