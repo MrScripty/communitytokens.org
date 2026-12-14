@@ -13,6 +13,15 @@ document.addEventListener("DOMContentLoaded", () => {
     "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
     "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
     "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+    "gemma-4-E2B-it-q4f16_1-MLC",
+    "Qwen3.5-4B-q4f16_1-MLC",
+    "Mistral-7B-Instruct-v0.3-q4f16_1-MLC",
+    "Llama-3.1-8B-Instruct-q4f16_1-MLC",
+    "DeepSeek-R1-Distill-Llama-8B-q4f16_1-MLC",
+    "Qwen2.5-7B-Instruct-q4f16_1-MLC",
+    "Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC",
+    "Qwen3-8B-q4f16_1-MLC",
+    "Qwen3.5-9B-q4f16_1-MLC",
   ]);
 
   const CPU_CATALOG = {

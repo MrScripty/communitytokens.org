@@ -83,19 +83,34 @@
     </dl>
 
     <div class="bn-panel">
-      <h3>1. Choose and load a small local model</h3>
+      <h3>1. Choose and load a local model</h3>
       <div class="bn-form-row">
         <label class="bn-field">
           <span>Model</span>
           <select id="bn-model">
-            <option value="SmolLM2-360M-Instruct-q4f16_1-MLC" selected>SmolLM2 360M Instruct (WebGPU + WASM · ~376 MB VRAM · fastest)</option>
-            <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (WebGPU + WASM · ~945 MB VRAM)</option>
-            <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 1.5B Instruct (WebGPU + WASM · ~1.6 GB VRAM)</option>
-            <option value="SmolLM2-1.7B-Instruct-q4f16_1-MLC">SmolLM2 1.7B Instruct (WebGPU + WASM · ~1.8 GB VRAM)</option>
-            <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (WebGPU + WASM · ~2.5 GB VRAM)</option>
-            <option value="browser-ai">Browser built-in on-device AI (0 MB download, Chrome/Edge)</option>
-            <option value="stories15M-wasm">TinyStories 15M CPU fallback (WebAssembly only · 60 MB)</option>
-            <option value="local-bin-wasm">Load local Llama2 .bin + tokenizer.bin from disk (CPU WASM)</option>
+            <optgroup label="Phone &amp; fast WebGPU (376 MB - 2.5 GB VRAM)">
+              <option value="SmolLM2-360M-Instruct-q4f16_1-MLC" selected>SmolLM2 360M Instruct (WebGPU + WASM · ~376 MB VRAM · fastest)</option>
+              <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (WebGPU + WASM · ~945 MB VRAM)</option>
+              <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 1.5B Instruct (WebGPU + WASM · ~1.6 GB VRAM)</option>
+              <option value="SmolLM2-1.7B-Instruct-q4f16_1-MLC">SmolLM2 1.7B Instruct (WebGPU + WASM · ~1.8 GB VRAM)</option>
+              <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (WebGPU + WASM · ~2.5 GB VRAM)</option>
+            </optgroup>
+            <optgroup label="Laptop &amp; Desktop WebGPU (3.4 - 6.4 GB VRAM)">
+              <option value="gemma-4-E2B-it-q4f16_1-MLC">Gemma 4 E2B Instruct (WebGPU + WASM · ~3.4 GB VRAM)</option>
+              <option value="Qwen3.5-4B-q4f16_1-MLC">Qwen 3.5 4B (WebGPU + WASM · ~3.9 GB VRAM)</option>
+              <option value="Mistral-7B-Instruct-v0.3-q4f16_1-MLC">Mistral 7B Instruct v0.3 (WebGPU + WASM · ~4.6 GB VRAM)</option>
+              <option value="Llama-3.1-8B-Instruct-q4f16_1-MLC">Llama 3.1 8B Instruct (WebGPU + WASM · ~5.0 GB VRAM)</option>
+              <option value="DeepSeek-R1-Distill-Llama-8B-q4f16_1-MLC">DeepSeek-R1 Distill Llama 8B (WebGPU + WASM · ~5.0 GB VRAM)</option>
+              <option value="Qwen2.5-7B-Instruct-q4f16_1-MLC">Qwen 2.5 7B Instruct (WebGPU + WASM · ~5.1 GB VRAM)</option>
+              <option value="Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 7B Instruct (WebGPU + WASM · ~5.1 GB VRAM)</option>
+              <option value="Qwen3-8B-q4f16_1-MLC">Qwen 3 8B (WebGPU + WASM · ~5.7 GB VRAM)</option>
+              <option value="Qwen3.5-9B-q4f16_1-MLC">Qwen 3.5 9B (WebGPU + WASM · ~6.4 GB VRAM)</option>
+            </optgroup>
+            <optgroup label="Built-in &amp; CPU WebAssembly fallbacks">
+              <option value="browser-ai">Browser built-in on-device AI (0 MB download, Chrome/Edge)</option>
+              <option value="stories15M-wasm">TinyStories 15M CPU fallback (WebAssembly only · 60 MB)</option>
+              <option value="local-bin-wasm">Load local Llama2 .bin + tokenizer.bin from disk (CPU WASM)</option>
+            </optgroup>
           </select>
         </label>
         <button type="button" id="bn-load" class="button go">Load model</button>

@@ -1227,3 +1227,25 @@ func TestProducerReferrals(t *testing.T) {
 		}
 	}
 }
+
+// TestBrowserNodeModelCatalog checks that every WebGPU MLC model option in browser-node.html is
+// listed in WEBGPU_MODELS in browser-node.js and exists in the vendored WebLLM prebuilt catalog.
+func TestBrowserNodeModelCatalog(t *testing.T) {
+	page := read(t, "browser-node.html")
+	js := read(t, "browser-node.js")
+	vendor := read(t, "vendor/web-llm.js")
+	optRE := regexp.MustCompile(`<option value="([^"]+-MLC)"`)
+	matches := optRE.FindAllStringSubmatch(page, -1)
+	if len(matches) < 14 {
+		t.Fatalf("expected at least 14 WebGPU MLC options in browser-node.html, found %d", len(matches))
+	}
+	for _, m := range matches {
+		id := m[1]
+		if !strings.Contains(js, `"`+id+`"`) {
+			t.Errorf("browser-node.js WEBGPU_MODELS missing %q", id)
+		}
+		if !strings.Contains(vendor, `model_id:"`+id+`"`) && !strings.Contains(vendor, `model_id: "`+id+`"`) {
+			t.Errorf("vendor/web-llm.js missing prebuilt model_id %q", id)
+		}
+	}
+}
