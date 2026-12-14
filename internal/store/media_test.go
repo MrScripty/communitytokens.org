@@ -16,6 +16,8 @@ func TestEquivalentTokensFor(t *testing.T) {
 	}{
 		{MediaUnitImage, 1, 1500, true},
 		{MediaUnitImage, 3, 4500, true},
+		{MediaUnitVideo, 1, 15000, true},
+		{MediaUnitVideo, 2, 30000, true},
 		{MediaUnitSecond, 5.4, 162, true},
 		{MediaUnitSecond, 164.0, 4920, true},
 		{MediaUnitSecond, 0.01, 1, true}, // minimum 1 for positive duration
@@ -104,6 +106,15 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	vidQty := 1.0
+	if err := st.InsertUsage(ctx, Usage{
+		ID: "u-vid", TS: now.Add(2500 * time.Millisecond), Box: "media-box", KeyID: "key_u1", Model: "wan2.1",
+		DurationMS: 90000, Status: 200,
+		MediaKind: MediaKindVideo, MediaUnit: MediaUnitVideo, MediaQty: &vidQty,
+		EquivalentTokens: EquivalentTokensFor(MediaUnitVideo, vidQty),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// Failed 503 media row must not count toward totals.
 	if err := st.InsertUsage(ctx, Usage{
 		ID: "u-fail", TS: now.Add(5 * time.Second), Box: "media-box", KeyID: "key_u1", Model: "z-image-turbo",
@@ -116,8 +127,8 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 6 {
-		t.Fatalf("got %d rows, want 6", len(rows))
+	if len(rows) != 7 {
+		t.Fatalf("got %d rows, want 7", len(rows))
 	}
 	// Newest non-failed row is u-tts (index 1).
 	tts := rows[1]
@@ -135,14 +146,14 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantEq := int64(3000 + 4920 + 162 + 250)
-	if tot.Requests != 5 || tot.PromptTokens != 100 || tot.CompletionTokens != 50 ||
-		tot.Images != 2 || RoundTenth(tot.AudioSeconds) != 169.4 || tot.EquivalentTokens != wantEq {
-		t.Fatalf("BoxTotal: %+v (want req=5 pt=100 ct=50 img=2 audio=169.4 eq=%d)", tot, wantEq)
+	wantEq := int64(3000 + 15000 + 4920 + 162 + 250)
+	if tot.Requests != 6 || tot.PromptTokens != 100 || tot.CompletionTokens != 50 ||
+		tot.Images != 2 || tot.Videos != 1 || RoundTenth(tot.AudioSeconds) != 169.4 || tot.EquivalentTokens != wantEq {
+		t.Fatalf("BoxTotal: %+v (want req=6 pt=100 ct=50 img=2 vid=1 audio=169.4 eq=%d)", tot, wantEq)
 	}
 
 	lt, err := st.LedgerTotals(ctx, false)
-	if err != nil || len(lt) != 1 || lt[0].Images != 2 || RoundTenth(lt[0].AudioSeconds) != 169.4 || lt[0].EquivalentTokens != wantEq {
+	if err != nil || len(lt) != 1 || lt[0].Images != 2 || lt[0].Videos != 1 || RoundTenth(lt[0].AudioSeconds) != 169.4 || lt[0].EquivalentTokens != wantEq {
 		t.Fatalf("LedgerTotals: %+v %v", lt, err)
 	}
 
@@ -151,11 +162,11 @@ func TestUsageMediaPersistenceAndTotals(t *testing.T) {
 		t.Fatalf("transcribed seconds: BoxTotal %v, LedgerTotals %v; want 164", tot.TranscribedSeconds, lt[0].TranscribedSeconds)
 	}
 	since, err := st.LedgerTotalsSince(ctx, now, false)
-	if err != nil || len(since) != 1 || since[0].TranscribedSeconds != 164 || since[0].Images != 2 {
+	if err != nil || len(since) != 1 || since[0].TranscribedSeconds != 164 || since[0].Images != 2 || since[0].Videos != 1 {
 		t.Fatalf("LedgerTotalsSince: %+v %v", since, err)
 	}
 	all, err := st.BoxTotals(ctx)
-	if err != nil || all["media-box"].TranscribedSeconds != 164 {
+	if err != nil || all["media-box"].TranscribedSeconds != 164 || all["media-box"].Videos != 1 {
 		t.Fatalf("BoxTotals: %+v %v", all, err)
 	}
 

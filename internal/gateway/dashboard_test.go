@@ -124,6 +124,7 @@ type statsJSON struct {
 	EqTokensToday  int64    `json:"equivalent_tokens_today"`
 	EqTokensAll    *int64   `json:"equivalent_tokens_all"`
 	ImagesAll      *int64   `json:"images_created_all"`
+	VideosAll      *int64   `json:"videos_created_all"`
 	TranscribedAll *float64 `json:"seconds_transcribed_all"`
 	Throughput     []struct {
 		Minute           time.Time `json:"minute"`
@@ -210,7 +211,7 @@ func TestStats(t *testing.T) {
 	}
 	want := []string{"boxes_online", "boxes_total", "calls_all", "calls_today", "equivalent_tokens_all", "gpu_cores_shared", "gpu_cores_total",
 		"images_created_all", "keys_all", "keys_today", "memory_gb_shared", "memory_gb_total", "models_shared",
-		"seconds_transcribed_all", "throughput", "tokens_all", "tokens_today"}
+		"seconds_transcribed_all", "throughput", "tokens_all", "tokens_today", "videos_created_all"}
 	if got := jsonKeys(t, r.body); !slices.Equal(got, want) {
 		t.Fatalf("fields %q, want %q", got, want)
 	}
