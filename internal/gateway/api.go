@@ -128,6 +128,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /mcp", g.mcpMethodNotAllowed)
 	m.HandleFunc("GET /api/activity", g.activity)
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
+	m.HandleFunc("GET /api/stickers", g.stickerLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
 	m.HandleFunc("GET /api/vouches", g.getVouches)
 	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
@@ -459,13 +460,50 @@ type cardView struct {
 	Models       []modelView  `json:"models"`       // detected from the engine
 	Capabilities []string     `json:"capabilities"` // OpenAI endpoints detected on the engine; empty from older agents
 	// AllowTools is the producer's opt-in for client-side tool calls, left out for agents before 0.1.8.
-	AllowTools   *bool       `json:"allow_tools,omitempty"`
-	Vouches      int         `json:"vouches"`      // active vouches, the steward's included (store.CountActiveVouches)
-	VouchedOnly  bool        `json:"vouched_only"` // producer restricts callers to vouched keys or box owners
-	AgentVersion string      `json:"agent_version"`
-	Usage        totalsView  `json:"usage"`  // from the ledger: 2xx rows since the box was created
-	Badges       []badgeView `json:"badges"` // the badges the box holds, in award order; none on a test box's card
-	Test         bool        `json:"test"`
+	AllowTools       *bool         `json:"allow_tools,omitempty"`
+	Vouches          int           `json:"vouches"`      // active vouches, the steward's included (store.CountActiveVouches)
+	VouchedOnly      bool          `json:"vouched_only"` // producer restricts callers to vouched keys or box owners
+	AgentVersion     string        `json:"agent_version"`
+	Usage            totalsView    `json:"usage"`             // from the ledger: 2xx rows since the box was created
+	Badges           []badgeView   `json:"badges"`            // the badges the box holds, in award order; none on a test box's card
+	ModalityStickers []stickerView `json:"modality_stickers"` // live capability stickers derived from Capabilities (older agents default to text)
+	Test             bool          `json:"test"`
+}
+
+// stickerView is one modality sticker on /api/stickers and on a box's card.
+type stickerView struct {
+	ID           string   `json:"id"`
+	Modality     string   `json:"modality"`
+	Label        string   `json:"label"`
+	Alt          string   `json:"alt"`
+	Description  string   `json:"description"`
+	Capabilities []string `json:"capabilities"`
+	Image        string   `json:"image"`
+	Image2x      string   `json:"image_2x"`
+	Image4x      string   `json:"image_4x"`
+}
+
+func stickerViewOf(s badges.Sticker) stickerView {
+	return stickerView{
+		ID:           s.ID,
+		Modality:     s.Modality,
+		Label:        s.Label,
+		Alt:          s.Alt,
+		Description:  s.Description,
+		Capabilities: s.Capabilities,
+		Image:        badgeImage(s.ID, ""),
+		Image2x:      badgeImage(s.ID, "@2x"),
+		Image4x:      badgeImage(s.ID, "@4x"),
+	}
+}
+
+func stickerViews(caps []string) []stickerView {
+	all := badges.StickersForCapabilities(caps)
+	out := make([]stickerView, 0, len(all))
+	for _, s := range all {
+		out = append(out, stickerViewOf(s))
+	}
+	return out
 }
 
 // badgeView is a badge a box holds, on its card: the badge, how it is earned, when it was
@@ -694,12 +732,14 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 			log.Printf("box %s: card: %v", b.Name, err)
 		}
 	}
+	caps := capabilitiesOf(c.Capabilities)
 	v := cardView{Name: b.Name, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-		Capabilities: capabilitiesOf(c.Capabilities), AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly, AgentVersion: c.AgentVersion, Usage: totalsOf(t), Badges: badgeViews(b.Name, as), Test: isTest(b.Name)}
+		Capabilities: caps, AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly, AgentVersion: c.AgentVersion,
+		Usage: totalsOf(t), Badges: badgeViews(b.Name, as), ModalityStickers: stickerViews(caps), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	if g.hub.Online(b.Name) {
 		v.Status = "online"
@@ -1463,6 +1503,16 @@ func (g *Gateway) badgeLibrary(w http.ResponseWriter, r *http.Request) {
 		out = append(out, libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
 			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x"),
 			Picture: pictureOf(b.Picture, b.Label)})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// stickerLibrary serves GET /api/stickers: every modality sticker in manifest order.
+func (g *Gateway) stickerLibrary(w http.ResponseWriter, r *http.Request) {
+	all := badges.Stickers()
+	out := make([]stickerView, 0, len(all))
+	for _, s := range all {
+		out = append(out, stickerViewOf(s))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

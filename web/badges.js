@@ -123,9 +123,9 @@ document.addEventListener("DOMContentLoaded", () => {
     return section;
   }
 
-  // choose marks the badge the address names (#<id>) and scrolls to it.
+  // choose marks the badge or modality sticker the address names (#<id>) and scrolls to it.
   function choose() {
-    for (const e of document.querySelectorAll(".badge-entry.chosen")) {
+    for (const e of document.querySelectorAll(".badge-entry.chosen, .sticker-entry.chosen")) {
       e.classList.remove("chosen");
     }
     let id = "";
@@ -135,10 +135,58 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const entry = ID_RE.test(id) ? document.getElementById(id) : null;
-    if (entry && entry.classList.contains("badge-entry")) {
+    if (entry && (entry.classList.contains("badge-entry") || entry.classList.contains("sticker-entry"))) {
       entry.classList.add("chosen");
       entry.scrollIntoView({ block: "start" });
     }
+  }
+
+  function stickerEntry(s) {
+    const entry = el("article", "sticker-entry");
+    entry.id = s.id;
+    const img = el("img", "badge-big");
+    img.src = s.image_2x;
+    const img4 = s.image_4x && BADGE_IMG.test(s.image_4x) ? s.image_4x : s.image_2x;
+    img.srcset = s.image_2x + " 1x, " + img4 + " 2x";
+    img.width = 176;
+    img.height = 62;
+    img.alt = s.alt;
+    img.title = s.alt + ": " + s.description;
+    const text = el("div", "badge-text");
+    const kind = el("p", "badge-kind");
+    kind.append(el("span", "src", "Modality sticker"));
+    if (Array.isArray(s.capabilities) && s.capabilities.length > 0) {
+      kind.append(document.createTextNode(" · " + s.capabilities.join(", ")));
+    }
+    text.append(el("h3", "", s.label), kind, el("p", "badge-how", s.description));
+    const embed = el("div", "embed");
+    const row = el("div", "copyable");
+    const code = el("code", "code", embedCode({ id: s.id, label: s.alt, image: s.image }));
+    code.id = "embed-" + s.id;
+    const copy = el("button", "copy", "Copy");
+    copy.type = "button";
+    copy.dataset.copy = code.id;
+    copy.setAttribute("aria-label", "Copy the code for " + s.label + " sticker");
+    row.append(code, copy);
+    embed.append(el("p", "label", "Code for your site"), row);
+    entry.append(img, text, embed);
+    return entry;
+  }
+
+  async function loadStickers() {
+    const listEl = $("sticker-list");
+    if (!listEl) {
+      return;
+    }
+    const r = await call("GET", "/api/stickers");
+    if (!r.ok || !Array.isArray(r.data)) {
+      say($("stickers-error"), r.message || "The modality stickers did not load.", true);
+      return;
+    }
+    say($("stickers-error"), "", false);
+    const valid = r.data.filter(CT.validSticker);
+    listEl.replaceChildren(...valid.map(stickerEntry));
+    document.fonts.ready.then(choose);
   }
 
   async function loadBadges() {
@@ -215,6 +263,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("hashchange", choose);
   loadBadges();
+  loadStickers();
   loadIcons();
   CT.siteInfo();
 });

@@ -103,9 +103,10 @@ type badge struct {
 // wholeArt reports whether the badge's image is its supplied art, scaled, with nothing composed.
 func (b badge) wholeArt() bool { return b.Art != nil && b.Art.Use == artBadge }
 
-// inputs are everything a badge is composed from.
+// inputs are everything a badge or modality sticker is composed from.
 type inputs struct {
 	badges      []badge
+	stickers    []sticker
 	palette     map[string]color.NRGBA // style.css :root colours by name, without the "--"
 	masters     map[string]*image.NRGBA
 	masterPaths map[string]string
@@ -157,6 +158,19 @@ func compose(repo fs.FS) (map[string][]byte, error) {
 			out[path.Join(outDir, b.ID+s.suffix+".png")] = body
 		}
 	}
+	for _, st := range in.stickers {
+		m, err := in.drawSticker(st)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range scales {
+			body, err := encode(scale(m, s.k))
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", st.ID, err)
+			}
+			out[path.Join(outDir, st.ID+s.suffix+".png")] = body
+		}
+	}
 	return out, nil
 }
 
@@ -164,6 +178,9 @@ func compose(repo fs.FS) (map[string][]byte, error) {
 func load(repo fs.FS) (*inputs, error) {
 	in := &inputs{masters: map[string]*image.NRGBA{}, masterPaths: map[string]string{}, arts: map[string]*image.NRGBA{}}
 	if err := readJSON(repo, manifestPath, &in.badges); err != nil {
+		return nil, err
+	}
+	if err := readJSON(repo, stickersManifestPath, &in.stickers); err != nil {
 		return nil, err
 	}
 	var icons []struct {
