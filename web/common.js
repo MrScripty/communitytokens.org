@@ -287,6 +287,13 @@ window.CT = (function () {
       a.href = link;
       a.hidden = false;
     }
+    // Every Donate button opens Stripe directly in a new tab when a payment link is set; the nav
+    // Support link leads to /donate (and the head Donate button falls back there with no link).
+    for (const a of document.querySelectorAll("header a.donate-head")) {
+      a.href = link;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
     for (const p of document.querySelectorAll("[data-donate-line]")) {
       p.hidden = false;
     }
