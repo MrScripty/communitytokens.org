@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "window-buttons.js"}
+	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "hero.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -32,6 +32,8 @@ func TestHandler(t *testing.T) {
 		"/donate.js":                           "text/javascript; charset=utf-8",
 		"/showcase":                            "text/html; charset=utf-8",
 		"/showcase.js":                         "text/javascript; charset=utf-8",
+		"/hero":                                "text/html; charset=utf-8",
+		"/hero.js":                             "text/javascript; charset=utf-8",
 		"/window-buttons.js":                   "text/javascript; charset=utf-8",
 		"/common.js":                           "text/javascript; charset=utf-8",
 		"/app.js":                              "text/javascript; charset=utf-8",
@@ -79,7 +81,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -124,6 +126,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)

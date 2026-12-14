@@ -23,11 +23,22 @@ document.addEventListener("DOMContentLoaded", () => {
   // The code stands in this for the box's name until the producer puts theirs in.
   const PLACEHOLDER = "YOUR-BOX";
 
-  // The box the codes link to: ?box=<name> when the page was opened from that box's card.
+  // The box the codes link to: ?box=<name> when the page was opened from that box's card or site.
   const asked = new URLSearchParams(location.search).get("box") || "";
   const box = asked.length <= 63 && BOX_RE.test(asked) ? asked : "";
-  setText($("embed-for"), box ? "Each code links to the card of " + box + " on the dashboard."
-    : "To show a badge on your own site, copy its code and put your box's name in place of " + PLACEHOLDER + ".");
+  const embedFor = $("embed-for");
+  if (box) {
+    embedFor.replaceChildren(
+      document.createTextNode("Each code links to the verified hero profile of " + box + ". "),
+      (() => {
+        const a = el("a", "button", "Open " + box + " hero profile");
+        a.href = "/hero/" + encodeURIComponent(box);
+        return a;
+      })()
+    );
+  } else {
+    setText(embedFor, "To show a badge on your own site, copy its code and put your box's name in place of " + PLACEHOLDER + ". Each badge links to that box's verified hero profile.");
+  }
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -45,11 +56,11 @@ document.addEventListener("DOMContentLoaded", () => {
     return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   }
 
-  // embedCode is a link to the box's card around the badge's 88x31 image, on the site's own
-  // address, with the label as the image's text.
+  // embedCode is a link to the box's verified hero profile around the badge's 88x31 image,
+  // on the site's own address, with the label as the image's text.
   function embedCode(b) {
     const site = location.origin;
-    return '<a href="' + attr(site + "/dashboard#" + (box || PLACEHOLDER)) + '"><img src="' + attr(site + b.image) +
+    return '<a href="' + attr(site + "/hero/" + (box || PLACEHOLDER)) + '"><img src="' + attr(site + b.image) +
       '" width="88" height="31" alt="' + attr(b.label) + '"></a>';
   }
 

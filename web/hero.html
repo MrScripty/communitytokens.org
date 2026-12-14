@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hero Profile · Community Tokens</title>
+<meta name="description" content="Verified Community Tokens contributor profile, live compute record, awarded pixel badges and website footer embed generator.">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
+<link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
+<script src="/hero.js" defer></script>
+<script src="/window-buttons.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the hero profile</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+
+<div class="page">
+
+<header class="window site-head">
+  <div class="titlebar">
+    <p class="title">CommunityTokens.org</p>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <a href="/" aria-label="Community Tokens home">
+      <picture>
+        <source type="image/webp" srcset="/img/logo.webp">
+        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
+      </picture>
+    </a>
+    <div>
+      <h1 id="hero-wordmark" class="wordmark">Hero Profile</h1>
+      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    </div>
+    <a class="donate-head" href="/donate" aria-label="Donate">
+      <picture>
+        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
+        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
+      </picture>
+    </a>
+    <nav class="menubar-wrap" aria-label="Pages">
+      <ul class="menubar">
+        <li><a href="/">Home</a></li>
+        <li><a href="/#how-it-works">How it works</a></li>
+        <li><a href="/#share-your-computer">Compute provider</a></li>
+        <li><a href="/dashboard">Dashboard</a></li>
+        <li><a href="/messenger">Messenger</a></li>
+        <li><a href="/badges">Badges</a></li>
+        <li><a href="/leaderboard">Leaderboard</a></li>
+        <li><a href="/donate">Support</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="page-main">
+
+<section id="hero-window" class="window" aria-labelledby="hero-title">
+  <div class="titlebar">
+    <h2 id="hero-title">HeroProfile.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize HeroProfile.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize HeroProfile.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close HeroProfile.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body hero-body">
+    <p id="hero-error" class="message" role="status"></p>
+
+    <div id="hero-directory" class="hero-directory" hidden>
+      <p class="lede">Select a community compute hero to view their verified contribution record, awarded pixel badges and website footer embed code.</p>
+      <ul id="hero-dir-list" class="hero-dir-list"></ul>
+    </div>
+
+    <div id="hero-profile" class="hero-profile" hidden>
+      <div class="hero-banner">
+        <div class="hero-identity">
+          <div class="hero-name-row">
+            <h3 id="hero-name" class="hero-name"></h3>
+            <span id="hero-shields" class="hero-shields"></span>
+            <span id="hero-status" class="hero-status"></span>
+          </div>
+          <p id="hero-meta" class="hero-meta"></p>
+          <p id="hero-desc" class="hero-desc" hidden></p>
+          <p id="hero-vouch-line" class="hero-vouch-line"></p>
+        </div>
+        <div class="hero-actions">
+          <a id="hero-chat-link" class="button go" hidden>Chat with this box</a>
+          <a id="hero-dash-link" class="button" href="/dashboard">View on Dashboard</a>
+          <button type="button" id="hero-copy-link" class="button">Copy hero link</button>
+        </div>
+      </div>
+
+      <dl id="hero-stats" class="hero-stats"></dl>
+    </div>
+  </div>
+</section>
+
+<section id="hero-badges-window" class="window" aria-labelledby="hero-badges-title" hidden>
+  <div class="titlebar">
+    <h2 id="hero-badges-title">HeroBadges.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize HeroBadges.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize HeroBadges.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close HeroBadges.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body hero-badges-body">
+    <p id="hero-badges-intro" class="lede"></p>
+    <div id="hero-badges-list" class="badge-list"></div>
+  </div>
+</section>
+
+<section id="hero-embed-window" class="window" aria-labelledby="hero-embed-title" hidden>
+  <div class="titlebar">
+    <h2 id="hero-embed-title">CommunityBadges.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize CommunityBadges.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize CommunityBadges.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close CommunityBadges.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body embed-gen">
+    <p class="lede">Pick the awarded badges to display in your website footer. Visitors who click any badge arrive directly on this verified hero profile.</p>
+    <fieldset class="embed-picks">
+      <legend>Badges to include</legend>
+      <div id="embed-checks" class="embed-checks"></div>
+    </fieldset>
+    <label class="embed-mode">
+      <input type="checkbox" id="embed-single-link" checked>
+      Wrap the badge strip in one link (compact footer layout)
+    </label>
+    <div class="embed-preview-box">
+      <p class="label">Footer preview</p>
+      <div id="embed-preview" class="embed-preview"></div>
+    </div>
+    <div class="embed">
+      <p class="label">HTML embed code</p>
+      <div class="copyable">
+        <code id="embed-bundle" class="code"></code>
+        <button type="button" class="copy" data-copy="embed-bundle" aria-label="Copy HTML embed code">Copy</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="window site-foot">
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
+      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
+    </picture>
+    <div class="foot-text">
+      <p class="label">An initiative under the Economy of Wisdom Foundation</p>
+      <p>© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a></p>
+      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    </div>
+  </div>
+</footer>
+
+</div>
+</body>
+</html>

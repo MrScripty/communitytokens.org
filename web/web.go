@@ -14,12 +14,20 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html leaderboard.html showcase.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html showcase.html hero.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase.js hero.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
 var files embed.FS
+
+var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)
+
+func isHeroBoxPath(p string) bool {
+	m := heroBoxPathRE.FindStringSubmatch(p)
+	return len(m) >= 2 && len(m[1]) >= 3 && len(m[1]) <= 32
+}
 
 // badgeCache lets a browser keep a badge image for a week. Producers embed the badges on their
 // own sites, so each view need not reach the gateway; the URLs carry no version, so a corrected
@@ -84,6 +92,8 @@ func Handler() http.Handler {
 			name = "donate"
 		case "showcase.html":
 			name = "showcase"
+		case "hero.html":
+			name = "hero"
 		}
 		byPath["/"+name] = f
 		return nil
@@ -93,6 +103,9 @@ func Handler() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, ok := byPath[r.URL.Path]
+		if !ok && isHeroBoxPath(r.URL.Path) {
+			f, ok = byPath["/hero"]
+		}
 		if !ok {
 			http.NotFound(w, r)
 			return
