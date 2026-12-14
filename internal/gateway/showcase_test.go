@@ -112,4 +112,16 @@ func TestShowcasePublishPreviewAndSandbox(t *testing.T) {
 
 	// Unknown slug answers 404.
 	get("/api/showcase/missing/preview").want(t, http.StatusNotFound)
+
+	// Restarting the gateway against the same SQLite database preserves published showcases.
+	hub2 := NewHub(t.Context(), e.st, fc.Now)
+	t.Cleanup(hub2.Close)
+	gw2 := NewGateway(hub2, NewProxy(hub2))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/showcase", nil)
+	req.Host = "communitytokens.org"
+	gw2.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"icon-library"`) || !strings.Contains(rec.Body.String(), `"api-user-demo"`) {
+		t.Fatalf("after restart /api/showcase = %d %s", rec.Code, rec.Body.String())
+	}
 }
