@@ -1,24 +1,67 @@
-# Contributing to communitytokens.org
+<div align="center">
 
-Welcome, and thank you for helping build Public AI. Community Tokens is an initiative under the Economy of Wisdom Foundation, and bug reports, fixes, docs, tests, examples and feature ideas from the community all have a home here.
+<img src="web/img/bunny.png" width="56" alt="Bunny">
+<img src="web/img/bear.png" width="56" alt="Bear">
+<img src="web/img/critter.png" width="56" alt="Critter">
+<img src="web/img/wizard.png" width="56" alt="Wizard Lizard">
+&nbsp;&nbsp;
+<img src="web/img/economyofwisdom-logo.png" width="56" alt="Economy of Wisdom Foundation">
 
-By participating in this project, you agree to abide by the [Code of Conduct](CODE_OF_CONDUCT.md).
+# Contributing to CommunityTokens.org
 
-## Getting started
+**Welcome aboard.** Ideas, bug fixes, tests, docs, retro UI polish and multi-node examples from the community all belong here.
 
-Fork the repository on GitHub (or create a worktree if you have push access) and run the one-time setup:
+<p>
+  <img src="web/img/badges/community-builder@2x.png" width="88" height="31" alt="Community Builder">
+  <img src="web/img/badges/eow-member@2x.png" width="88" height="31" alt="EoW Member">
+  <img src="web/img/badges/public-ai-supporter@2x.png" width="88" height="31" alt="Public AI Supporter">
+</p>
+
+</div>
+
+By participating, you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+
+---
+
+## Pick your quest
+
+<table>
+  <tr>
+    <td align="center" width="25%" valign="top">
+      <img src="web/img/critter.png" width="52" alt="Bug Hunter"><br>
+      <strong>Squash a bug</strong><br>
+      File a <a href=".github/ISSUE_TEMPLATE/bug_report.yml">Bug report</a> or send a fix with a failing-first test.
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="web/img/wizard.png" width="52" alt="Feature Wizard"><br>
+      <strong>Build a feature</strong><br>
+      Pitch an idea in a <a href=".github/ISSUE_TEMPLATE/feature_request.yml">Feature request</a> or grab an open issue.
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="web/img/bear.png" width="52" alt="Docs and Examples"><br>
+      <strong>Docs and examples</strong><br>
+      Add agent scripts under <code>examples/</code>, improve guides or refine tests.
+    </td>
+    <td align="center" width="25%" valign="top">
+      <img src="web/img/bunny.png" width="52" alt="Artwork and Badges"><br>
+      <strong>Badges and art</strong><br>
+      Coordinate new pixel badges or mascots in an issue first (see <a href="LICENSE-ARTWORK">LICENSE-ARTWORK</a>).
+    </td>
+  </tr>
+</table>
+
+---
+
+## 3-step local setup
 
 ```sh
 git clone https://github.com/<your-handle>/communitytokens.org.git
 cd communitytokens.org
-git remote add upstream https://github.com/economyofwisdom/communitytokens.org.git
-git checkout -b <type>/<slug>
-./check.sh setup
+git checkout -b feat/your-idea
+./check.sh setup   # turns on git hooks + installs pinned tools into .tools/
 ```
 
-`./check.sh setup` enables the repository git hooks and installs the pinned tools into `.tools/`. It needs `go` on your `PATH`.
-
-For maintainers working in worktrees:
+Maintainers working in git worktrees:
 
 ```sh
 git fetch origin
@@ -27,48 +70,31 @@ cd ../ct-<topic>
 ./check.sh setup
 ```
 
-## Making a change
+---
 
-- **Branch names:** Use `<type>/<slug>`, for example `fix/leaderboard-contrast` or `feat/video-stats`.
-- **Commit messages:** Use Conventional Commits in the form `<type>: <summary>` or `<type>(<scope>): <summary>` (72 characters or fewer), with `type` one of `feat`, `fix`, `test`, `docs`, `build`, `ci`, `deploy`, `refactor` or `chore`.
-- **Keep git hooks enabled:** Commit and push without `--no-verify`. The hooks verify commit formatting, scan for secrets and run `./check.sh` before push.
-- **Attribution lines:** Keep commits and pull request bodies free of automated attribution lines (such as `Co-Authored-By` trailers for tools or "Generated with" footers); the `commit-msg` hook rejects them.
-- **Tests first:** Write a test that reproduces the bug or exercises the new behaviour before implementing the change. Tests run inside a loopback sandbox and must stay offline-safe.
-- **Local checks before opening a PR:**
-  - Run `./check.sh` and confirm all seven stages pass (`fmt`, `hygiene`, `lint`, `types`, `test`, `secrets`, `vulns`).
-  - Run `./check.sh browser` whenever you change files under `web/` or `test/browser/`.
-  - Check `CLAUDE.md` for house prose rules on docs and user-facing text (Canadian spelling, plain sentences, zero em dashes).
-- **Privacy and honesty invariants:**
-  - Keep prompt and answer text out of SQLite, logs and Caddy logs.
-  - Display only measured, detected or explicitly declared figures on the dashboard and ledger.
-- **Architecture decisions:** When introducing or changing an architectural decision, add a record under `docs/adr/` in the same pull request.
+## Pull request rules at a glance
 
-## Pull requests and review gates
+| Rule | What to do |
+|---|---|
+| **Branch name** | `<type>/<slug>` (for example `fix/leaderboard-links`, `feat/video-stats`) |
+| **Commit subject** | Conventional Commit, <= 72 chars: `<type>: <summary>` or `<type>(<scope>): <summary>` (`feat`, `fix`, `test`, `docs`, `build`, `ci`, `deploy`, `refactor`, `chore`) |
+| **Git hooks** | Keep them on: commit and push without `--no-verify`, and leave out automated tool attribution trailers (`commit-msg` rejects them) |
+| **Local gates** | Run `./check.sh` (all 7 stages must pass). Run `./check.sh browser` whenever you edit `web/` or `test/browser/` |
+| **Tests first** | Write a test that reproduces the bug or verifies the feature. Tests run offline on loopback |
+| **Privacy & honesty** | Keep prompt/answer text out of SQLite and logs. Show only measured, detected or declared figures on the dashboard and ledger |
+| **Decisions & prose** | Add an ADR in `docs/adr/` when making or reversing an architectural decision; follow the Canadian prose rules in `CLAUDE.md` |
+| **Review & merge gates** | PRs to `main` require a green `ci-status`, resolved review threads and **1 maintainer approval** (repository administrators hold bypass authority on `main` for maintainer work and releases) |
 
-1. Open a pull request targeting `main` and fill in `.github/pull_request_template.md`.
-2. GitHub Actions runs all required checks and reports the `ci-status` summary check.
-3. **Branch protection rules on `main`:**
-   - Direct pushes to `main` are blocked for non-administrators.
-   - Pull requests must pass `ci-status` and be up to date with `main`.
-   - Community pull requests require at least **one approving review** from a maintainer and resolved review threads before merging.
-   - Repository administrators have bypass privileges on `main` so maintainers can land routine fixes and releases without blocking on a second reviewer.
-4. Keep pull requests focused on one logical change so review stays fast and clear.
+---
 
-## Questions, bugs and ideas
+## Helpful links
 
-- Use the [Bug report](.github/ISSUE_TEMPLATE/bug_report.yml) form for reproducible problems.
-- Use the [Feature request](.github/ISSUE_TEMPLATE/feature_request.yml) form for new ideas or proposals.
-- For security vulnerabilities, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
-
-## Where things live
-
-- `docs/architecture/` explains the system level by level.
-- `docs/adr/` holds architecture decision records.
-- `docs/operations.md` covers the release gate, flaky-test handling, gate files and CI outages.
-- `docs/repo-settings.md` records GitHub repository settings and branch rulesets.
-- `CLAUDE.md` holds repository conventions and house prose rules.
+- **Architecture & ADRs:** [`docs/architecture/`](docs/architecture/) and [`docs/adr/`](docs/adr/)
+- **Operations & gates:** [`docs/operations.md`](docs/operations.md) and [`docs/repo-settings.md`](docs/repo-settings.md)
+- **Security reports:** Follow [`SECURITY.md`](SECURITY.md) privately instead of opening a public issue
+- **Support the Foundation:** [https://communitytokens.org/donate](https://communitytokens.org/donate)
 
 ## Licences
 
-- Source code contributions are licensed under **GNU AGPL-3.0** (`LICENSE`).
-- Original artwork, mascots, badges and branding assets under `web/img/`, `web/chat/img/` and `tools/art/` are covered separately by **CC BY-NC-ND 4.0** (`LICENSE-ARTWORK`). Please coordinate with maintainers in an issue before submitting new artwork assets.
+- Source code contributions fall under **GNU AGPL-3.0** ([`LICENSE`](LICENSE)).
+- Original artwork, mascots, badges and branding assets under `web/img/`, `web/chat/img/` and `tools/art/` are covered separately under **CC BY-NC-ND 4.0** ([`LICENSE-ARTWORK`](LICENSE-ARTWORK)).
