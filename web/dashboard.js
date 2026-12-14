@@ -393,10 +393,19 @@ function main(handed, takeKey) {
     const svg = $("net-svg");
     const W = svg.clientWidth;
     const H = svg.clientHeight;
-    // Online boxes first when there are more than the drawing holds; each keeps its place by name,
-    // so a box going offline does not move.
-    const shown = cards.slice(0, NET_MAX).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const key = [W, H, gatewayName].concat(shown.map((c) => c.name + "\u0000" + (c.location || ""))).join("\u0001"); // bidi: a layout key, never shown
+    // Combine dedicated boxes and online vouched browser tabs, keeping each kind clearly labeled.
+    const tabEntries = browserNodes.map((bn) => ({
+      name: bn.id,
+      location: "WASM tab",
+      status: "online",
+      in_flight: bn.busy ? 1 : 0,
+      isBrowserNode: true,
+      displayName: bn.display_name || bn.id,
+      model: bn.model || "wasm",
+    }));
+    const combined = cards.concat(tabEntries);
+    const shown = combined.slice(0, NET_MAX).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const key = [W, H, gatewayName].concat(shown.map((c) => c.name + "\u0000" + (c.location || "") + "\u0000" + (c.isBrowserNode ? "w" : "d"))).join("\u0001"); // bidi: a layout key, never shown
     if (key !== net.key && W && H) {
       net.key = key;
       layoutNetwork(shown, W, H);
@@ -408,17 +417,20 @@ function main(handed, takeKey) {
       }
       const online = c.status === "online";
       const serving = online && finite(c.in_flight) && c.in_flight > 0;
+      const kind = c.isBrowserNode ? "wasm-tab" : "dedicated";
       for (const el of [node.g, node.link]) {
         el.setAttribute("data-status", online ? "online" : "offline");
+        el.setAttribute("data-kind", kind);
         el.classList.toggle("serving", serving);
       }
     }
     const online = cards.filter((c) => c.status === "online");
-    show("net-empty", online.length === 0);
+    show("net-empty", online.length === 0 && browserNodes.length === 0);
     const sentence = (list) => list.map((c) => c.name + (c.location ? " (" + isolated(c.location) + ")" : "")).join(", ");
     const offline = cards.filter((c) => c.status !== "online");
     setText($("net-summary"),
-      plural(online.length, "box", "boxes") + " online." +
+      plural(online.length, "box", "boxes") + " online" +
+      (browserNodes.length ? " and " + plural(browserNodes.length, "vouched browser tab", "vouched browser tabs") + " online." : ".") +
       (online.length ? " Online: " + sentence(online) + "." : "") +
       (offline.length ? " Offline: " + sentence(offline) + "." : ""));
   }
@@ -480,7 +492,9 @@ function main(handed, takeKey) {
       }
       node.name = c.name;
       node.loc = typeof c.location === "string" ? c.location : ""; // bidi: shown through isolated() and place()
-      node.tip.textContent = c.name + (node.loc ? " · " + isolated(node.loc) : "");
+      node.tip.textContent = c.isBrowserNode
+        ? isolated(c.displayName || c.name) + " (Vouched browser tab · " + (c.model || "wasm") + ")"
+        : c.name + (node.loc ? " · " + isolated(node.loc) : "");
       node.forms = labelForms(node);
       return node;
     });
@@ -2123,6 +2137,9 @@ function main(handed, takeKey) {
     }
   }
 
+  let browserNodes = [];
+  const browserNodeCalls = new Map();
+
   function renderBrowserNodes(nodes) {
     const list = $("dash-bn-list");
     const empty = $("dash-bn-empty");
@@ -2131,40 +2148,57 @@ function main(handed, takeKey) {
     }
     const valid = Array.isArray(nodes) ? nodes : [];
     empty.hidden = valid.length > 0;
-    const cards = valid.map((n) => {
+    const items = valid.map((bn) => {
       const card = document.createElement("article");
       card.className = "bn-card";
       const head = document.createElement("div");
       head.className = "bn-card-head";
       const title = document.createElement("strong");
-      title.textContent = n.display_name || n.id;
+      title.textContent = bn.display_name || bn.id;
       const pill = document.createElement("span");
-      pill.className = n.busy ? "bn-pill busy" : "bn-pill online";
-      pill.textContent = n.busy ? "BUSY (1/1)" : "WASM TAB";
+      pill.className = bn.busy ? "bn-pill busy" : "bn-pill online";
+      pill.textContent = bn.busy ? "SERVING (1/1)" : "WASM TAB";
       head.append(title, pill);
       const trust = document.createElement("p");
       trust.className = "bn-card-trust";
-      const vouchers = Array.isArray(n.vouched_by) && n.vouched_by.length ? " · Voucher: " + n.vouched_by.join(", ") : "";
-      trust.textContent = (n.trust_label || "Vouched browser tab") + vouchers;
+      const vouchers = Array.isArray(bn.vouched_by) && bn.vouched_by.length ? " · Voucher: " + bn.vouched_by.join(", ") : "";
+      trust.textContent = (bn.trust_label || "Vouched browser tab") + vouchers;
       const meta = document.createElement("p");
       meta.className = "bn-card-meta";
-      const served = typeof n.calls_served === "number" ? String(n.calls_served) : "–";
-      meta.textContent = "Model: " + (n.model || "wasm") + " · " + (n.engine || "WebAssembly") + " · Calls: " + served;
-      card.append(head, trust, meta);
+      const served = typeof bn.calls_served === "number" ? String(bn.calls_served) : "–";
+      meta.textContent = "Model: " + (bn.model || "wasm") + " · " + (bn.engine || "WebAssembly") + " · Calls: " + served;
+      const actions = document.createElement("div");
+      actions.className = "bn-card-actions";
+      const chatLink = document.createElement("a");
+      chatLink.className = "button go";
+      chatLink.href = "/messenger?tab=" + encodeURIComponent(bn.id);
+      chatLink.textContent = "Chat in Messenger";
+      actions.append(chatLink);
+      card.append(head, trust, meta, actions);
       return card;
     });
-    list.replaceChildren(...cards);
+    list.replaceChildren(...items);
   }
 
   async function pollBrowserNodes() {
     const r = await call("GET", "/api/browser-nodes");
     if (r.ok && Array.isArray(r.data)) {
-      renderBrowserNodes(r.data);
+      browserNodes = r.data.filter((bn) => bn && typeof bn.id === "string" && bn.id.startsWith("tab-"));
+      renderBrowserNodes(browserNodes);
+      renderNetwork();
+      for (const bn of browserNodes) {
+        const prev = browserNodeCalls.get(bn.id);
+        const cur = typeof bn.calls_served === "number" ? bn.calls_served : 0;
+        if (prev !== undefined && cur > prev) {
+          flash(bn.id);
+        }
+        browserNodeCalls.set(bn.id, cur);
+      }
     }
   }
 
   const banterPoller = poller(pollBanter, 4000);
-  const browserNodesPoller = poller(pollBrowserNodes, 4000);
+  const browserNodesPoller = poller(pollBrowserNodes, EVERY);
 
   statsPoller.start();
   boxesPoller.start();

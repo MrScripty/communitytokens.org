@@ -271,6 +271,9 @@
         contexts: contexts,
         capabilities: capsOf(card),
         api: api,
+        isBrowserNode: Boolean(card.isBrowserNode),
+        trustLabel: String(card.trustLabel || ""),
+        vouchedBy: Array.isArray(card.vouchedBy) ? card.vouchedBy : [],
       };
     }
 
@@ -320,10 +323,12 @@
       return null;
     }
 
-    // firstOpen is the first listed box that passes ok and serves any key, or, when no such box
-    // passes, the first that passes and serves only vouched keys.
+    // firstOpen prefers dedicated boxes over ephemeral browser tabs unless no dedicated box matches.
     function firstOpen(ok) {
-      return state.boxes.find((b) => ok(b) && !b.vouched_only) || state.boxes.find(ok);
+      return state.boxes.find((b) => !b.isBrowserNode && ok(b) && !b.vouched_only)
+        || state.boxes.find((b) => !b.isBrowserNode && ok(b))
+        || state.boxes.find((b) => ok(b) && !b.vouched_only)
+        || state.boxes.find(ok);
     }
 
     function unsupportedMessage(cap) {
@@ -376,6 +381,10 @@
       if (boxSupports(state.box, "chat")) {
         if (!state.model) {
           return ["on ", { iso: state.box.name }, ", which lists no model yet"];
+        }
+        if (state.box.isBrowserNode) {
+          const v = state.box.vouchedBy.length ? " · Voucher: " + state.box.vouchedBy.join(", ") : "";
+          return ["on ", { iso: state.box.display_name || state.box.name }, " [Vouched browser tab", v, "] · ", { iso: state.model }];
         }
         return ["on ", { iso: state.box.name }, " · ", { iso: state.model }];
       }
@@ -538,12 +547,58 @@
       showStatus();
     }
 
-    // The site: the chosen box's card.
+    function browserNodeToCard(bn) {
+      const id = String(bn.id || "");
+      return {
+        name: id,
+        display_name: String(bn.display_name || id), // bidi: copied as data; isolated when shown
+        status: "online",
+        location: "WASM tab",
+        slots: 1,
+        in_flight: bn.busy ? 1 : 0,
+        queue: 0,
+        capabilities: ["chat"],
+        models: [{ name: String(bn.model || "browser-wasm") }],
+        api_base: "/api/browser-nodes/" + encodeURIComponent(id) + "/v1",
+        isBrowserNode: true,
+        trustLabel: String(bn.trust_label || "Vouched browser tab"),
+        vouchedBy: Array.isArray(bn.vouched_by) ? bn.vouched_by.filter((v) => typeof v === "string" && v) : [],
+      };
+    }
+
+    // The site: the chosen box's card (or browser node state when a vouched browser tab is selected).
     async function checkChosen() {
       if (!state.box) {
         return;
       }
       const name = state.box.name;
+      if (state.box.isBrowserNode) {
+        try {
+          const r = await getJSON("/api/browser-nodes");
+          if (!state.box || state.box.name !== name) {
+            return;
+          }
+          if (r.ok && Array.isArray(r.data)) {
+            const hit = r.data.find((bn) => bn && bn.id === name);
+            if (hit) {
+              const card = browserNodeToCard(hit);
+              setBox(card, card.api_base);
+              return;
+            }
+            const b = state.box;
+            setBox({
+              name: b.name, display_name: b.display_name, status: "offline", slots: 1, in_flight: 0, queue: 0, // bidi: copied as data; isolated when shown
+              capabilities: ["chat"], models: b.models.map((m) => ({ name: m })), isBrowserNode: true,
+              trustLabel: b.trustLabel, vouchedBy: b.vouchedBy,
+            }, b.api);
+            return;
+          }
+        } catch (e) {
+          state.checkFailed = "Could not check " + name + ".";
+        }
+        showStatus();
+        return;
+      }
       try {
         const r = await getJSON("/api/boxes/" + encodeURIComponent(name));
         if (!state.box || state.box.name !== name) {
@@ -567,14 +622,20 @@
       showStatus();
     }
 
-    // The site: every online box that is not a test box.
+    const requestedTab = new URLSearchParams(location.search).get("tab") || "";
+
+    // The site: every online dedicated box plus opt-in online vouched browser tabs.
     async function listBoxes() {
       try {
-        const r = await getJSON("/api/boxes");
+        const [r, bnRes] = await Promise.all([getJSON("/api/boxes"), getJSON("/api/browser-nodes").catch(() => ({ ok: false }))]);
         if (!r.ok || !Array.isArray(r.data)) {
           throw new Error("boxes");
         }
-        state.boxes = r.data.filter((c) => c && c.status === "online" && !c.test && typeof c.name === "string" && BOX_RE.test(c.name));
+        const dedicated = r.data.filter((c) => c && c.status === "online" && !c.test && typeof c.name === "string" && BOX_RE.test(c.name));
+        const tabs = bnRes && bnRes.ok && Array.isArray(bnRes.data)
+          ? bnRes.data.filter((bn) => bn && typeof bn.id === "string" && /^tab-[a-f0-9]+$/.test(bn.id)).map(browserNodeToCard)
+          : [];
+        state.boxes = dedicated.concat(tabs);
         state.boxesLoaded = true;
       } catch (e) {
         if (!state.box) {
@@ -585,7 +646,8 @@
       }
       fillBoxes();
       if (!state.box && state.boxes.length > 0) {
-        const preferred = firstOpen((b) => boxSupports(b, "chat")) || firstOpen(() => true);
+        const wantedTab = requestedTab && state.boxes.find((b) => b.isBrowserNode && b.name === requestedTab);
+        const preferred = wantedTab || firstOpen((b) => boxSupports(b, "chat")) || firstOpen(() => true);
         chooseBox(preferred.name);
       }
       showRuns();
@@ -594,6 +656,10 @@
 
     // boxLabel is a box's option in the picker: each of its producer strings isolated.
     function boxLabel(c) {
+      if (c.isBrowserNode) {
+        const m = c.models && c.models[0] ? c.models[0].name : "wasm";
+        return "[WASM TAB] " + isolated(c.display_name || c.name) + " · " + isolated(m);
+      }
       let s = c.display_name ? isolated(c.display_name) + " (" + isolated(c.name) + ")" : isolated(c.name);
       if (c.location) {
         s += " · " + isolated(c.location);
