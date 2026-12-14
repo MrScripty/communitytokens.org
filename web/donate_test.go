@@ -150,8 +150,8 @@ func TestSiteInfoFallback(t *testing.T) {
 	if got := strings.TrimSpace(read(t, "donate.js")); !strings.Contains(got, "CT.siteInfo()") {
 		t.Errorf("donate.js does not ask for the site's settings: %q", got)
 	}
-	if strings.Contains(js, "header a.donate-head") {
-		t.Error("common.js should keep header a.donate-head pointing to /donate instead of rewriting it")
+	if !strings.Contains(js, "header a.donate-head") {
+		t.Error("common.js should point header a.donate-head directly to Stripe when donate_url is set")
 	}
 }
 
