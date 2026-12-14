@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS showcases (
   updated_at INTEGER NOT NULL,
   html TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS showcases_updated ON showcases(updated_at DESC);
+CREATE TABLE IF NOT EXISTS browser_tabs (
+  id TEXT PRIMARY KEY,
+  key_id TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  connected_at INTEGER NOT NULL);
 `
 
 // columns added after the first schema, as (table, column, definition)
@@ -1783,4 +1789,20 @@ func (s *Store) OnlineSeconds(ctx context.Context, box string, threshold time.Du
 		open += e.delta
 	}
 	return total.Seconds(), reached, nil
+}
+
+// RecordBrowserTab records an authenticated vouched browser tab session so aggregate tab counts
+// persist across disconnects and gateway restarts.
+func (s *Store) RecordBrowserTab(ctx context.Context, id, keyID, displayName, model string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT OR REPLACE INTO browser_tabs(id,key_id,display_name,model,connected_at) VALUES(?,?,?,?,?)`,
+		id, keyID, displayName, model, at.Unix())
+	return err
+}
+
+// CountBrowserTabs returns the all-time count of vouched browser tabs added to the network.
+func (s *Store) CountBrowserTabs(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM browser_tabs`).Scan(&n)
+	return n, err
 }

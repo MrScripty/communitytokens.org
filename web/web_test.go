@@ -983,6 +983,7 @@ func TestProviderOrder(t *testing.T) {
 func TestDashboardAggregateStats(t *testing.T) {
 	dash := read(t, "dashboard.html")
 	for _, slot := range []string{
+		`data-stat="browser_tabs_text"`,
 		`data-stat="memory_gb_shared"`, `data-stat="memory_gb_total_text"`,
 		`data-stat="gpu_cores_shared"`, `data-stat="gpu_cores_total_text"`,
 		`data-stat="keys_today"`, `data-stat="keys_all_text"`,
@@ -997,7 +998,7 @@ func TestDashboardAggregateStats(t *testing.T) {
 		}
 	}
 	js := read(t, "dashboard.js")
-	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all",
+	for _, field := range []string{"browser_tabs_online", "browser_tabs_all", "memory_gb_total", "gpu_cores_total", "keys_all", "calls_all",
 		"equivalent_tokens_all", "images_created_all", "videos_created_all", "seconds_transcribed_all"} {
 		if !strings.Contains(js, "s."+field) {
 			t.Errorf("dashboard.js does not read s.%s", field)

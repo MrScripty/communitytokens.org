@@ -171,6 +171,13 @@ function main(handed, takeKey) {
     const s = r.data;
     stat("boxes_online", n(s.boxes_online));
     stat("boxes_total_text", finite(s.boxes_total) ? "of " + num(s.boxes_total) + " enrolled" : "");
+    stat("browser_tabs_text", finite(s.browser_tabs_online) && finite(s.browser_tabs_all)
+      ? "+ " + num(s.browser_tabs_online) + "/" + num(s.browser_tabs_all) + (s.browser_tabs_all === 1 ? " tab" : " tabs")
+      : "");
+    const bnSummary = $("dash-bn-summary");
+    if (bnSummary && finite(s.browser_tabs_online) && finite(s.browser_tabs_all)) {
+      bnSummary.textContent = "Online now: " + num(s.browser_tabs_online) + " · Tabs added all time: " + num(s.browser_tabs_all);
+    }
     stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
     stat("memory_gb_total_text", finite(s.memory_gb_total) ? "of " + num(s.memory_gb_total) + " GB total" : "");
     stat("gpu_cores_shared", n(s.gpu_cores_shared));
@@ -2175,7 +2182,8 @@ function main(handed, takeKey) {
       const meta = document.createElement("p");
       meta.className = "bn-card-meta";
       const served = typeof bn.calls_served === "number" ? String(bn.calls_served) : "–";
-      meta.textContent = "Model: " + (bn.model || "wasm") + " · " + (bn.engine || "WebAssembly") + " · Calls: " + served;
+      const toks = typeof bn.tokens_served === "number" ? num(bn.tokens_served) : "–";
+      meta.textContent = "Model: " + (bn.model || "wasm") + " · " + (bn.engine || "WebAssembly") + " · Calls: " + served + " · Tokens: " + toks;
       const apiLine = document.createElement("p");
       apiLine.className = "bn-card-meta";
       const apiCode = document.createElement("code");
