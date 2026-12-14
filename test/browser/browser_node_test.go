@@ -156,12 +156,17 @@ func TestBrowserNodeLiveWebGPUSmolLM2(t *testing.T) {
 	ctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
-	if err := chromedp.Do(ctx,
-		chromedp.Navigate(s.origin+"/browser-node"),
+	modelID := strings.TrimSpace(os.Getenv("CT_LIVE_MODEL"))
+	actions := []chromedp.Action[chromedp.Void]{
+		chromedp.Navigate(s.origin + "/browser-node"),
 		chromedp.WaitVisible(chromedp.CSS("#bn-load")),
-		chromedp.Sleep(1*time.Second),
-		chromedp.Click(chromedp.CSS("#bn-load")),
-	); err != nil {
+		chromedp.Sleep(1 * time.Second),
+	}
+	if modelID != "" {
+		actions = append(actions, chromedp.SetValue(chromedp.CSS("#bn-model"), modelID))
+	}
+	actions = append(actions, chromedp.Click(chromedp.CSS("#bn-load")))
+	if err := chromedp.Do(ctx, actions...); err != nil {
 		t.Fatalf("open & click Load model: %v", err)
 	}
 

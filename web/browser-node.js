@@ -166,14 +166,21 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!hasWebGPU) {
       throw new Error("WebGPU is unavailable in this browser. Use Chrome, Edge, or Safari with WebGPU enabled, or select the CPU WASM fallback.");
     }
+    let lastProgress = 0;
     const onProgress = (report) => {
+      if (report && typeof report.progress === "number" && report.progress > lastProgress) {
+        lastProgress = report.progress;
+      }
       if (report && typeof report.text === "string") {
         say($("bn-load-status"), report.text, false);
       }
     };
+    // Prefer Origin Private File System (OPFS) so multi-GB models (3B-9B) avoid Chrome's Cache API
+    // cross-origin redirect failure and IndexedDB's ~1.3 GB transaction abort limit.
+    const hasOPFS = !!(navigator.storage && typeof navigator.storage.getDirectory === "function");
     const engineConfig = {
       initProgressCallback: onProgress,
-      appConfig: Object.assign({}, prebuiltAppConfig, { cacheBackend: "indexeddb" }),
+      appConfig: Object.assign({}, prebuiltAppConfig, { cacheBackend: hasOPFS ? "opfs" : "indexeddb" }),
     };
     let mlc = null;
     let worker = null;
@@ -185,8 +192,16 @@ document.addEventListener("DOMContentLoaded", () => {
         try { worker.terminate(); } catch (e) {}
         worker = null;
       }
+      lastProgress = 0;
       say($("bn-load-status"), "Loading " + modelId + " directly on WebGPU...", false);
       mlc = await CreateMLCEngine(modelId, engineConfig);
+    }
+    if (lastProgress < 1) {
+      try { await mlc.unload(); } catch (e) {}
+      if (worker) {
+        try { worker.terminate(); } catch (e) {}
+      }
+      throw new Error("Model load aborted before finishing (browser storage quota or network interrupted). Free disk space or choose a smaller model.");
     }
     return {
       kind: "webgpu-webllm",
