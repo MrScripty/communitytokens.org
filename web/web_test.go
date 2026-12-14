@@ -990,7 +990,7 @@ func TestDashboardAggregateStats(t *testing.T) {
 		`data-stat="tokens_today"`,
 		`data-stat="tokens_all"`,
 		`data-stat="equivalent_tokens_all"`,
-		`data-stat="images_created_all"`, `data-stat="seconds_transcribed_all"`,
+		`data-stat="images_created_all"`, `data-stat="videos_created_all"`, `data-stat="seconds_transcribed_all"`,
 	} {
 		if !strings.Contains(dash, slot) {
 			t.Errorf("dashboard.html is missing %s", slot)
@@ -998,7 +998,7 @@ func TestDashboardAggregateStats(t *testing.T) {
 	}
 	js := read(t, "dashboard.js")
 	for _, field := range []string{"memory_gb_total", "gpu_cores_total", "keys_all", "calls_all",
-		"equivalent_tokens_all", "images_created_all", "seconds_transcribed_all"} {
+		"equivalent_tokens_all", "images_created_all", "videos_created_all", "seconds_transcribed_all"} {
 		if !strings.Contains(js, "s."+field) {
 			t.Errorf("dashboard.js does not read s.%s", field)
 		}
@@ -1076,8 +1076,8 @@ func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 	for _, want := range []string{
 		`Token counts come from each engine's own report and are never estimated.`,
 		// A transcription of an upload the gateway cannot measure records the engine's duration.
-		`Media shows the units of each image and audio call, measured by the gateway or reported by the engine,`,
-		`1,500 per image, 30 per audio second, 1 per 4 speech characters`,
+		`Media shows the units of each image, video and audio call, measured by the gateway or reported by the engine,`,
+		`1,500 per image, 15,000 per video, 30 per audio second, 1 per 4 speech characters`,
 		`<th scope="col" class="num">Tokens</th><th scope="col">Media</th></tr>`,
 		`<th scope="col" class="num">Completion tokens</th><th scope="col">Media</th><th scope="col" class="num">First token</th>`,
 	} {

@@ -24,6 +24,7 @@ const (
 const (
 	EquivalentFormulaVersion = "v1"
 	EqTokensPerImage         = 1500
+	EqTokensPerVideo         = 15000
 	EqTokensPerAudioSecond   = 30
 	EqCharsPerToken          = 4
 	maxEquivalentTokens      = 10_000_000
@@ -34,6 +35,7 @@ const (
 type EquivalentFormula struct {
 	Version             string `json:"version"`
 	ImageTokens         int    `json:"image_tokens"`
+	VideoTokens         int    `json:"video_tokens"`
 	AudioSecondTokens   int    `json:"audio_second_tokens"`
 	SpeechCharsPerToken int    `json:"speech_chars_per_token"`
 }
@@ -43,6 +45,7 @@ func CurrentEquivalentFormula() EquivalentFormula {
 	return EquivalentFormula{
 		Version:             EquivalentFormulaVersion,
 		ImageTokens:         EqTokensPerImage,
+		VideoTokens:         EqTokensPerVideo,
 		AudioSecondTokens:   EqTokensPerAudioSecond,
 		SpeechCharsPerToken: EqCharsPerToken,
 	}
@@ -63,6 +66,8 @@ func EquivalentTokensFor(unit string, qty float64) *int {
 	switch unit {
 	case MediaUnitImage:
 		f = math.Round(qty * EqTokensPerImage)
+	case MediaUnitVideo:
+		f = math.Round(qty * EqTokensPerVideo)
 	case MediaUnitSecond:
 		f = math.Round(qty * EqTokensPerAudioSecond)
 	case MediaUnitCharacter:

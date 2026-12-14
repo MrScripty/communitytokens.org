@@ -389,6 +389,7 @@ func TestMediaAccountingEndToEnd(t *testing.T) {
 
 	if resp.EquivalentFormula.Version != store.EquivalentFormulaVersion ||
 		resp.EquivalentFormula.ImageTokens != store.EqTokensPerImage ||
+		resp.EquivalentFormula.VideoTokens != store.EqTokensPerVideo ||
 		resp.EquivalentFormula.AudioSecondTokens != store.EqTokensPerAudioSecond ||
 		resp.EquivalentFormula.SpeechCharsPerToken != store.EqCharsPerToken {
 		t.Fatalf("unexpected equivalent_formula: %+v", resp.EquivalentFormula)

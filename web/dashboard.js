@@ -184,6 +184,8 @@ function main(handed, takeKey) {
     stat("equivalent_tokens_all", n(s.equivalent_tokens_all));
     stat("images_created_all", n(s.images_created_all));
     stat("images_created_unit", s.images_created_all === 1 ? "image" : "images");
+    stat("videos_created_all", n(s.videos_created_all));
+    stat("videos_created_unit", s.videos_created_all === 1 ? "video" : "videos");
     stat("seconds_transcribed_all", n(s.seconds_transcribed_all));
     lastThroughput = Array.isArray(s.throughput) ? s.throughput : [];
     renderThroughput();
@@ -1251,6 +1253,7 @@ function main(handed, takeKey) {
       const tip = s.alt + ": " + s.description;
       const a = document.createElement("a");
       a.href = "/badges?box=" + encodeURIComponent(name) + "#" + s.id;
+      a.setAttribute("aria-label", tip);
       a.title = tip;
       const img = document.createElement("img");
       img.src = s.image;
@@ -1577,14 +1580,17 @@ function main(handed, takeKey) {
     return tenths.format(v) + " s";
   }
 
-  // mediaUnits is one image or audio call's units, measured by the gateway or reported by the
-  // engine; "" on a chat row.
+  // mediaUnits is one image, video or audio call's units, measured by the gateway or reported by
+  // the engine; "" on a chat row.
   function mediaUnits(r) {
     if (!r || !finite(r.media_qty) || r.media_qty <= 0) {
       return "";
     }
     if (r.media_unit === "image") {
       return plural(Math.round(r.media_qty), "image", "images");
+    }
+    if (r.media_unit === "video") {
+      return plural(Math.round(r.media_qty), "video", "videos");
     }
     if (r.media_unit === "second") {
       const what = { speech: " of speech", transcription: " transcribed" }[r.media_kind] || " of audio";
@@ -1600,6 +1606,9 @@ function main(handed, takeKey) {
     const parts = [];
     if (t && finite(t.images_generated) && t.images_generated > 0) {
       parts.push(plural(t.images_generated, "image", "images"));
+    }
+    if (t && finite(t.videos_generated) && t.videos_generated > 0) {
+      parts.push(plural(t.videos_generated, "video", "videos"));
     }
     if (t && finite(t.audio_seconds) && t.audio_seconds > 0) {
       parts.push(formatAudioSecs(t.audio_seconds) + " of audio");

@@ -1333,7 +1333,7 @@ pre.code code {
   .stat-tiles {
     grid-template-columns:
       minmax(0, 0.95fr) minmax(0, 1.11fr) minmax(0, 0.99fr) minmax(0, 0.99fr) minmax(0, 0.91fr)
-      minmax(0, 1.35fr) minmax(0, 1.35fr) minmax(0, 1.11fr) minmax(0, 1.82fr);
+      minmax(0, 1.35fr) minmax(0, 1.35fr) minmax(0, 1.11fr) minmax(0, 2.00fr);
     gap: 0.2rem;
   }
   .stat-tiles li {
@@ -2299,6 +2299,12 @@ td.none {
   }
   html.has-taskbar .dash-grid > .window:not(.is-max) > .window-body {
     padding-block: 0.5rem;
+  }
+  .stat-value {
+    font-size: clamp(1.45rem, 1.65vw, 1.75rem);
+  }
+  .stat-media {
+    line-height: 0.92;
   }
 }
 

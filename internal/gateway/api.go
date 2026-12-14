@@ -589,8 +589,8 @@ type modelView struct {
 }
 
 // totalsView counts served requests (2xx rows), engine-reported tokens, media units (images,
-// audio seconds, and the characters of speech whose audio length the gateway cannot read), and
-// disclosed equivalent tokens for media rows.
+// videos, audio seconds, and the characters of speech whose audio length the gateway cannot read),
+// and disclosed equivalent tokens for media rows.
 type totalsView struct {
 	Box              string  `json:"box,omitempty"`
 	Requests         int     `json:"requests_served"`
@@ -598,6 +598,7 @@ type totalsView struct {
 	CompletionTokens int64   `json:"completion_tokens"`
 	Tokens           int64   `json:"tokens_served"`
 	Images           int64   `json:"images_generated,omitempty"`
+	Videos           int64   `json:"videos_generated,omitempty"`
 	AudioSeconds     float64 `json:"audio_seconds,omitempty"`
 	SpeechCharacters int64   `json:"speech_characters,omitempty"`
 	EquivalentTokens int64   `json:"equivalent_tokens,omitempty"`
@@ -611,6 +612,7 @@ func totalsOf(t store.Totals) totalsView {
 		CompletionTokens: t.CompletionTokens,
 		Tokens:           t.PromptTokens + t.CompletionTokens,
 		Images:           t.Images,
+		Videos:           t.Videos,
 		AudioSeconds:     store.RoundTenth(t.AudioSeconds),
 		SpeechCharacters: t.SpeechCharacters,
 		EquivalentTokens: t.EquivalentTokens,
@@ -1013,6 +1015,7 @@ func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 		all.PromptTokens += t.PromptTokens
 		all.CompletionTokens += t.CompletionTokens
 		all.Images += t.Images
+		all.Videos += t.Videos
 		all.AudioSeconds += t.AudioSeconds
 		all.SpeechCharacters += t.SpeechCharacters
 		all.EquivalentTokens += t.EquivalentTokens
@@ -1239,6 +1242,7 @@ type statsView struct {
 	EquivalentTokensToday int64        `json:"equivalent_tokens_today,omitempty"`
 	EquivalentTokensAll   int64        `json:"equivalent_tokens_all"`
 	ImagesCreatedAll      int64        `json:"images_created_all"`
+	VideosCreatedAll      int64        `json:"videos_created_all"`
 	SecondsTranscribedAll float64      `json:"seconds_transcribed_all"` // rounded to 0.1 s
 	Throughput            []minuteView `json:"throughput"`
 }
@@ -1350,6 +1354,7 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 			v.TokensAll += t.PromptTokens + t.CompletionTokens
 			v.EquivalentTokensAll += t.EquivalentTokens
 			v.ImagesCreatedAll += t.Images
+			v.VideosCreatedAll += t.Videos
 			v.SecondsTranscribedAll += t.TranscribedSeconds
 		}
 	}

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -122,13 +123,46 @@ func TestVideoRelaySyncAsyncAndMetering(t *testing.T) {
 			if r.MediaUnit != store.MediaUnitVideo || r.MediaQty == nil || *r.MediaQty != 1 {
 				t.Errorf("video row media = (%q, %q, %v), want (video, video, 1)", r.MediaKind, r.MediaUnit, r.MediaQty)
 			}
-			if r.EquivalentTokens != nil {
-				t.Errorf("video row equivalent_tokens = %v, want nil until rate is set", *r.EquivalentTokens)
+			if r.EquivalentTokens == nil || *r.EquivalentTokens != store.EqTokensPerVideo {
+				t.Errorf("video row equivalent_tokens = %v, want %d", r.EquivalentTokens, store.EqTokensPerVideo)
 			}
 		}
 	}
 	if videoRows != 2 {
 		t.Errorf("video media rows = %d, want 2 (sync mp4 + async content mp4)", videoRows)
+	}
+
+	// Verify store.BoxTotal and /api/ledger aggregate videos_generated + equivalent_tokens.
+	wantEq := int64(2 * store.EqTokensPerVideo)
+	bt, err := e.st.BoxTotal(t.Context(), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bt.Videos != 2 || bt.EquivalentTokens != wantEq {
+		t.Errorf("BoxTotal videos=%d eq=%d, want 2 and %d", bt.Videos, bt.EquivalentTokens, wantEq)
+	}
+	gw := NewGateway(e.hub, e.proxy)
+	rec := httptest.NewRecorder()
+	ledReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/ledger?limit=10&include_test=1", nil)
+	ledReq.Host = "communitytokens.org"
+	gw.ServeHTTP(rec, ledReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/api/ledger status = %d", rec.Code)
+	}
+	var ledResp struct {
+		EquivalentFormula store.EquivalentFormula `json:"equivalent_formula"`
+		Totals            struct {
+			All totalsView `json:"all"`
+		} `json:"totals"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&ledResp); err != nil {
+		t.Fatal(err)
+	}
+	if ledResp.EquivalentFormula.VideoTokens != store.EqTokensPerVideo {
+		t.Errorf("equivalent_formula.video_tokens = %d, want %d", ledResp.EquivalentFormula.VideoTokens, store.EqTokensPerVideo)
+	}
+	if ledResp.Totals.All.Videos != 2 || ledResp.Totals.All.EquivalentTokens != wantEq {
+		t.Errorf("/api/ledger totals.all videos=%d eq=%d, want 2 and %d", ledResp.Totals.All.Videos, ledResp.Totals.All.EquivalentTokens, wantEq)
 	}
 
 	// 5. Invalid video job paths answer 404 before reaching the agent.
@@ -163,5 +197,31 @@ func TestMCPListVideoBoxes(t *testing.T) {
 	res := e.serve(r).want(t, http.StatusOK)
 	if !strings.Contains(string(res.body), `"krugpalace"`) || !strings.Contains(string(res.body), `"wan2.1-t2v-1.3b"`) {
 		t.Fatalf("MCP ct_list_boxes videos = %s", res.body)
+	}
+}
+
+func TestVideoStatsAggregate(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	card := testCard("krugpalace")
+	card.Capabilities = []string{proto.CapVideos}
+	e.enroll("krugpalace", card, "Krugpalace")
+
+	vidQty := 1.0
+	if err := e.st.InsertUsage(t.Context(), store.Usage{
+		ID: "u-vid-1", TS: fc.Now(), Box: "krugpalace", KeyID: "k1", Model: "wan2.1-t2v-1.3b",
+		DurationMS: 90000, Status: 200,
+		MediaKind: store.MediaKindVideo, MediaUnit: store.MediaUnitVideo, MediaQty: &vidQty,
+		EquivalentTokens: store.EquivalentTokensFor(store.MediaUnitVideo, vidQty),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/stats", nil)
+	r.Host = "communitytokens.org"
+	var st statsView
+	e.serve(r).want(t, http.StatusOK).decode(t, &st)
+	if st.VideosCreatedAll != 1 || st.EquivalentTokensAll != store.EqTokensPerVideo {
+		t.Fatalf("/api/stats videos=%d eq=%d, want 1 and %d", st.VideosCreatedAll, st.EquivalentTokensAll, store.EqTokensPerVideo)
 	}
 }
