@@ -3134,6 +3134,20 @@ td.none {
   text-underline-offset: 2px;
 }
 
+.window .lb-screen a.hero-link {
+  color: var(--white);
+  text-decoration: none;
+  /* on: --night */
+}
+
+.window .lb-screen a.hero-link:hover,
+.window .lb-screen a.hero-link:focus-visible {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  /* on: --night */
+}
+
 .hero-body,
 .hero-badges-body,
 .embed-gen {
