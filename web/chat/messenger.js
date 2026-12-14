@@ -1926,7 +1926,7 @@
           candidates.push({ name: c.name, display: isolated(c.display_name) || c.name, api: String(c.api_base), model: mName, ctx: ctxLen });
         }
       }
-      if (!candidates.length && state.box && state.box.online && state.box.api && state.model && boxSupports(state.box, "chat")) {
+      if (!candidates.length && state.box && state.box.status === "online" && state.box.api && state.model && boxSupports(state.box, "chat")) {
         candidates.push({
           name: state.box.name,
           display: isolated(state.box.display_name) || state.box.name,
@@ -1942,6 +1942,7 @@
       const panel = candidates.slice(0, 5);
       const convo = convos[p.id];
       clearRetries(convo);
+      line(p, "You", "you").textContent = "/council " + prompt;
       note(p, "meta", "Council: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
       const waiting = startWaiting(p, "Running council across " + panel.map((b) => b.name).join(", "), state.box);
       const ctl = new AbortController();
@@ -1983,7 +1984,7 @@
           const dt = secs(performance.now() - bt0);
           replies.push({ box: b, text: text, elapsed: dt });
           const out = line(p, "Council · " + b.display + " (" + b.model + " · " + dt + ")", "them");
-          renderMarkdown(out, text);
+          render(out, text, true);
           scrollDown(true);
         } catch (e) {
           if (!ctl.signal.aborted) {
@@ -2022,7 +2023,7 @@
               : "";
             if (synText) {
               const out = line(p, "Council Consensus (via " + judge.name + ")", "them");
-              renderMarkdown(out, synText);
+              render(out, synText, true);
               note(p, "meta", "Council finished across " + replies.length + " nodes in " + secs(performance.now() - t0));
               scrollDown(true);
             }

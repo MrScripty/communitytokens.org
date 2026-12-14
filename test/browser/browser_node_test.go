@@ -136,6 +136,58 @@ func TestBrowserNodeAndRecentFeaturesE2E(t *testing.T) {
 	waitText("#hero-meta", "Vancouver, BC")
 }
 
+// TestMessengerCouncilE2E exercises /council end-to-end in real headless Chrome across two live
+// online chat nodes, verifying parallel node answers and final consensus synthesis render cleanly.
+func TestMessengerCouncilE2E(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+
+	s := startSite(t)
+	s.gw.Chat = web.Chat()
+	ownerKey := enrollOverHTTPAt(t, s, box, "Vancouver")
+
+	keyAlpha, keyAlphaID := issueTestKey(t, s.origin, "Council Alpha Friend")
+	if err := s.st.AddVouch(t.Context(), store.VouchSubjectKey, keyAlphaID, box, time.Now()); err != nil {
+		t.Fatalf("add vouch alpha: %v", err)
+	}
+	keyBeta, keyBetaID := issueTestKey(t, s.origin, "Council Beta Friend")
+	if err := s.st.AddVouch(t.Context(), store.VouchSubjectKey, keyBetaID, box, time.Now()); err != nil {
+		t.Fatalf("add vouch beta: %v", err)
+	}
+
+	_, stopAlpha := connectStubBrowserTab(t, s.origin, keyAlpha, "Council Alpha", "SmolLM2-360M-Instruct-q4f16_1-MLC")
+	defer stopAlpha()
+	_, stopBeta := connectStubBrowserTab(t, s.origin, keyBeta, "Council Beta", "Qwen2.5-0.5B-Instruct-q4f16_1-MLC")
+	defer stopBeta()
+
+	vp := viewport{name: "1440x900", width: 1440, height: 900, scale: 1}
+	p := newTab(t, vp)
+	defer p.finish(s)
+
+	waitText := func(sel, want string) {
+		t.Helper()
+		p.wait(sel+" contains "+want,
+			`(() => { const el = document.querySelector(`+strconv.Quote(sel)+`); return Boolean(el && el.textContent.includes(`+strconv.Quote(want)+`)); })()`,
+			15*time.Second)
+	}
+
+	p.do("open /messenger", chromedp.Navigate(s.origin+"/messenger"))
+	waitText("#box-pick", "Council Alpha")
+	waitText("#box-pick", "Council Beta")
+
+	p.typeInto("#key", ownerKey)
+	p.click("#key-use")
+	p.typeInto("#message", "/council What makes community AI resilient?")
+	p.click("#send")
+
+	waitText("#transcript", "/council What makes community AI resilient?")
+	waitText("#transcript", "Streaming live from Council Alpha WebGPU!")
+	waitText("#transcript", "Streaming live from Council Beta WebGPU!")
+	waitText("#transcript", "Council Consensus (via ")
+	waitText("#transcript", "Council finished across 2 nodes")
+}
+
 // TestBrowserNodeLiveWebGPUSmolLM2 loads the real SmolLM2-360M-Instruct model from Hugging Face
 // into IndexedDB in real headless Chrome on WebGPU and streams a real answer locally.
 // Gated behind CT_LIVE_WEBGPU=1 because it downloads ~250 MB from Hugging Face.
