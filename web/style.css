@@ -1446,6 +1446,11 @@ pre.code code {
   stroke-dasharray: 6 6;
 }
 
+.link[data-kind="wasm-tab"] {
+  stroke: var(--gold);
+  stroke-dasharray: 4 4;
+}
+
 .link.serving {
   stroke-width: 6;
   stroke-dasharray: 10 6;
@@ -1469,6 +1474,14 @@ pre.code code {
 
 .node[data-status="offline"] .px-g {
   fill: var(--shade);
+}
+
+.node[data-kind="wasm-tab"] .screen {
+  fill: var(--gold);
+}
+
+.node[data-kind="wasm-tab"] .net-label {
+  fill: var(--gold);
 }
 
 .node.serving .screen,
@@ -1509,6 +1522,11 @@ pre.code code {
 
 .key-dot.off {
   background: var(--shade);
+  /* no text */
+}
+
+.key-dot.wasm {
+  background: var(--gold);
   /* no text */
 }
 
@@ -3577,4 +3595,11 @@ td.none {
   font-size: 0.9rem;
   color: var(--black);
   /* on: --white */
+}
+
+.bn-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.25rem;
 }
