@@ -83,7 +83,8 @@ type Gateway struct {
 	stats    statsCache
 	board    statsCache // the leaderboard, cached as the stats are
 	cardAggs cardAggCache
-	banter   banterState // ephemeral live mascot banter, in memory only
+	banter   banterState   // ephemeral live mascot banter, in memory only
+	showcase showcaseState // ephemeral community-built portfolios, in memory only
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -113,6 +114,12 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/banter", g.getBanter)
 	m.HandleFunc("POST /api/banter", g.postBanter)
+	m.HandleFunc("GET /api/showcase", g.listShowcase)
+	m.HandleFunc("POST /api/showcase", g.postShowcase)
+	m.HandleFunc("GET /api/showcase/{id}/preview", g.previewShowcase)
+	m.HandleFunc("GET /api/showcase/{id}/download", g.downloadShowcase)
+	m.HandleFunc("POST /mcp", g.handleMCP)
+	m.HandleFunc("GET /mcp", g.mcpMethodNotAllowed)
 	m.HandleFunc("GET /api/activity", g.activity)
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
@@ -145,7 +152,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Content-Security-Policy", g.csp())
 	hd.Set("Referrer-Policy", "no-referrer")
-	if strings.HasPrefix(r.URL.Path, "/api/") {
+	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		w.Header().Set("Cache-Control", "no-store") // responses carry secrets shown once
 	}
 	g.mux.ServeHTTP(w, r)

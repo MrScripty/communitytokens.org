@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Showcase · Community Tokens</title>
+<meta name="description" content="Live landing pages, icon libraries and portfolios generated locally across multiple Community Tokens boxes and rendered in a script-free sandbox.">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
+<link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
+<script src="/showcase.js" defer></script>
+<script src="/window-buttons.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the showcase</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+
+<div class="page">
+
+<header class="window site-head">
+  <div class="titlebar">
+    <p class="title">CommunityTokens.org</p>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <a href="/" aria-label="Community Tokens home">
+      <picture>
+        <source type="image/webp" srcset="/img/logo.webp">
+        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
+      </picture>
+    </a>
+    <div>
+      <h1 class="wordmark">Community Showcase</h1>
+      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    </div>
+    <a class="donate-head" href="/donate" aria-label="Donate">
+      <picture>
+        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
+        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
+      </picture>
+    </a>
+    <nav class="menubar-wrap" aria-label="Pages">
+      <ul class="menubar">
+        <li><a href="/">Home</a></li>
+        <li><a href="/#how-it-works">How it works</a></li>
+        <li><a href="/#share-your-computer">Compute provider</a></li>
+        <li><a href="/dashboard">Dashboard</a></li>
+        <li><a href="/messenger">Messenger</a></li>
+        <li><a href="/leaderboard">Leaderboard</a></li>
+        <li><a href="/showcase" aria-current="page">Showcase</a></li>
+        <li><a href="/donate">Support</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="page-main">
+
+<section id="showcase-window" class="window" aria-labelledby="showcase-title">
+  <div class="titlebar">
+    <h2 id="showcase-title">CommunityShowcase.exe</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize CommunityShowcase.exe"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize CommunityShowcase.exe"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close CommunityShowcase.exe"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body showcase-body">
+    <p class="lede">Portfolios, icon libraries and landing pages generated across multiple community boxes: one box reasons and writes HTML through the gateway MCP endpoint, while another creates the artwork.</p>
+    <div class="showcase-toolbar">
+      <button type="button" id="showcase-refresh" class="button">Refresh</button>
+      <p id="showcase-status" class="showcase-status" role="status">Loading community portfolios...</p>
+    </div>
+    <div id="showcase-list" class="showcase-list"></div>
+  </div>
+</section>
+
+</main>
+
+<footer class="window site-foot">
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
+      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
+    </picture>
+    <div class="foot-text">
+      <p class="label">An initiative under the Economy of Wisdom Foundation</p>
+      <p>© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a></p>
+      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    </div>
+  </div>
+</footer>
+
+</div>
+</body>
+</html>

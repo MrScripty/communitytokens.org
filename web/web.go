@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html leaderboard.html common.js app.js dashboard.js badges.js donate.js leaderboard.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html showcase.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase.js window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
 var files embed.FS
 
 // badgeCache lets a browser keep a badge image for a week. Producers embed the badges on their
@@ -82,6 +82,8 @@ func Handler() http.Handler {
 			name = "leaderboard"
 		case "donate.html":
 			name = "donate"
+		case "showcase.html":
+			name = "showcase"
 		}
 		byPath["/"+name] = f
 		return nil

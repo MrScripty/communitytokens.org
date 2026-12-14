@@ -162,6 +162,7 @@ func TestNavSupportLink(t *testing.T) {
 		"dashboard.html":   `<li><a class="button" href="/donate">Support</a></li>`,
 		"badges.html":      `<li><a href="/donate">Support</a></li>`,
 		"leaderboard.html": `<li><a href="/donate">Support</a></li>`,
+		"showcase.html":    `<li><a href="/donate">Support</a></li>`,
 		"donate.html":      `<li><a href="/donate" aria-current="page">Support</a></li>`,
 	} {
 		if !strings.Contains(read(t, page), want) {
