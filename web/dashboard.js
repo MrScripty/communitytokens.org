@@ -33,7 +33,7 @@
 
 function main(handed, takeKey) {
   let consumerKey = handed;
-  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, keyOnClick } = CT;
+  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, copyText, keyOnClick } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
   const TOP_EVERY = 5000; // Top boxes, as often as the leaderboard page reads /api/leaderboard
@@ -1111,6 +1111,10 @@ function main(handed, takeKey) {
     f.chat.setAttribute("aria-label", "Chat with " + name);
     f.vouch.setAttribute("aria-label", "Vouch for " + name);
     f.vouch.addEventListener("click", () => openVouch("box", name, f.vouch));
+    f.invite.setAttribute("aria-label", "Copy invite link for " + name);
+    f.invite.addEventListener("click", () => {
+      copyText(f.invite, location.origin + "/?ref=" + encodeURIComponent(name) + "#share-your-computer");
+    });
     const chatAddress = () => (entry.card && SAFE_ADDR.test(entry.card.address || "") ? entry.card.address : "");
     keyOnClick(f.chat,
       () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),

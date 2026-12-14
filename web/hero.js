@@ -335,6 +335,13 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     };
 
+    const inviteBtn = $("hero-copy-invite");
+    if (inviteBtn) {
+      inviteBtn.onclick = () => {
+        CT.copyText(inviteBtn, location.origin + "/?ref=" + encodeURIComponent(card.name) + "#share-your-computer");
+      };
+    }
+
     // Self-service owner profile editing (PATCH /api/boxes/{name}).
     const editToggle = $("hero-edit-toggle");
     const editPanel = $("hero-edit-panel");

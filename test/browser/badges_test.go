@@ -94,8 +94,8 @@ func badgeSite(t *testing.T) *site {
 		var out bytes.Buffer
 		must(gateway.Admin(ctx, s.st, args, &out))
 	}
-	if got := awardIDs(t, s, box); len(got) != len(badges.All())-1 {
-		t.Fatalf("%s holds %q, want every badge but EoW Member", box, got)
+	if got := awardIDs(t, s, box); len(got) != len(badges.All())-2 {
+		t.Fatalf("%s holds %q, want every badge but EoW Member and Friend Bringer", box, got)
 	}
 	return s
 }

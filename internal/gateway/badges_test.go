@@ -651,3 +651,129 @@ func TestBadgeSweep(t *testing.T) {
 		t.Fatal("Close did not stop the sweep")
 	}
 }
+
+// TestFriendBringerReferralFlow verifies the full producer referral lifecycle: enrolling with a
+// valid referred_by persists it on boxes, re-enrolling preserves it, self-referrals and unknown
+// referrers cannot trigger awards, owner/error/test calls do not award Friend Bringer, and the
+// first non-owner 2xx served call on the referred box immediately awards Friend Bringer to the
+// referring box idempotently.
+func TestFriendBringerReferralFlow(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub)
+	ctx := t.Context()
+
+	// Helper to run the full HTTP enrollment flow with an optional referred_by and owner key.
+	enrollRef := func(box string, card proto.Card, ref, ownerKey string) enrolled {
+		t.Helper()
+		inv := e.invite()
+		body := map[string]any{"invite": inv, "box": box, "display_name": box}
+		if ref != "" {
+			body["referred_by"] = ref
+		}
+		if ownerKey != "" {
+			body["owner_key"] = ownerKey
+		}
+		var st startJSON
+		e.do("POST", "/api/enroll/start", body).want(t, 200).decode(t, &st)
+		var rd struct {
+			RedeemSecret string `json:"redeem_secret"`
+		}
+		e.redeem(st.Code, &card).want(t, 200).decode(t, &rd)
+		var cf confirmJSON
+		e.confirm(st.Code, st.BrowserSecret).want(t, 200).decode(t, &cf)
+		var tk tokenJSON
+		e.token(st.Code, rd.RedeemSecret).want(t, 200).decode(t, &tk)
+		return enrolled{ownerKey: cf.OwnerKey, token: tk.Token}
+	}
+
+	// KK enrolls kk-box first.
+	e.enroll("kk-box", noGPU("kk-host"), "")
+	wantHeld(t, e, "kk-box")
+
+	// Self-referral and unknown referrer are ignored cleanly and cannot award badges.
+	selfCard := noGPU("self-host")
+	selfEn := enrollRef("self-box", selfCard, "self-box", "")
+	if b, err := e.st.GetBox(ctx, "self-box"); err != nil || b.ReferredBy != "" {
+		t.Fatalf("self-box referred_by = %q (%v), want empty", b.ReferredBy, err)
+	}
+	unkEn := enrollRef("unk-box", noGPU("unk-host"), "does-not-exist", "")
+	if b, err := e.st.GetBox(ctx, "unk-box"); err != nil || b.ReferredBy != "" {
+		t.Fatalf("unk-box referred_by = %q (%v), want empty", b.ReferredBy, err)
+	}
+	_ = unkEn
+
+	// Friend enrolls pal-box using KK's invite link (mixed-case + whitespace normalized).
+	palCard := noGPU("pal-host")
+	palEn := enrollRef("pal-box", palCard, "  KK-BOX ", "")
+	if b, err := e.st.GetBox(ctx, "pal-box"); err != nil || b.ReferredBy != "kk-box" {
+		t.Fatalf("pal-box referred_by = %q (%v), want kk-box", b.ReferredBy, err)
+	}
+
+	// Re-enrolling pal-box without referred_by (or with another referrer) keeps kk-box.
+	palRe := enrollRef("pal-box", palCard, "self-box", palEn.ownerKey)
+	if b, err := e.st.GetBox(ctx, "pal-box"); err != nil || b.ReferredBy != "kk-box" {
+		t.Fatalf("pal-box referred_by after re-enroll = %q (%v), want kk-box", b.ReferredBy, err)
+	}
+
+	// Connect pal-box and self-box.
+	palAgent := e.connectCard("pal-box", palRe.token, true, &palCard)
+	selfAgent := e.connectCard("self-box", selfEn.token, true, &selfCard)
+
+	var consumer keyResp
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &consumer)
+
+	// Consumer call on self-box awards compute-provider to self-box, never friend-bringer.
+	if got := e.chat("self-box", consumer.Key, selfAgent); got != 200 {
+		t.Fatalf("self-box consumer call: %d", got)
+	}
+	wantHeld(t, e, "self-box", "compute-provider")
+	wantHeld(t, e, "kk-box")
+
+	// Owner self-call, non-2xx call, and test row on pal-box must NOT award friend-bringer.
+	fc.Advance(time.Minute)
+	if got := e.chat("pal-box", palEn.ownerKey, palAgent); got != 200 {
+		t.Fatalf("pal-box owner call: %d", got)
+	}
+	e.ledgerRow("err1", "pal-box", consumer.KeyID, fc.Now(), 100, 503, false)
+	e.ledgerRow("tst1", "pal-box", consumer.KeyID, fc.Now(), 100, 200, true)
+	e.hub.sweepBadges(ctx)
+	wantHeld(t, e, "pal-box")
+	wantHeld(t, e, "kk-box")
+
+	// First real consumer 2xx call on pal-box awards compute-provider to pal-box AND friend-bringer to kk-box.
+	fc.Advance(time.Minute + 400*time.Millisecond)
+	start := fc.Now()
+	res := e.postAsync("pal-box", consumer.Key, chatBody("qwen4:35b-a3b", "hi", true))
+	req := palAgent.nextReq()
+	fc.Advance(250 * time.Millisecond)
+	palAgent.answer(req.ID, "hello")
+	if r := recv(t, res); r.status != 200 {
+		t.Fatalf("pal-box first consumer call: %d %s", r.status, r.body)
+	}
+	finished := start.Add(250 * time.Millisecond)
+	wantHeld(t, e, "pal-box", "compute-provider")
+	wantHeld(t, e, "kk-box", "friend-bringer")
+	wantAt(t, e, "kk-box", "friend-bringer", finished)
+
+	// Subsequent calls stay idempotent and preserve the original award timestamp.
+	fc.Advance(time.Minute)
+	if got := e.chat("pal-box", consumer.Key, palAgent); got != 200 {
+		t.Fatalf("pal-box second consumer call: %d", got)
+	}
+	e.hub.sweepBadges(ctx)
+	wantHeld(t, e, "kk-box", "friend-bringer")
+	wantAt(t, e, "kk-box", "friend-bringer", finished)
+
+	// /api/badges lists friend-bringer and /api/boxes/kk-box includes it.
+	var lib []libraryBadgeView
+	e.do("GET", "/api/badges", nil).want(t, 200).decode(t, &lib)
+	if !slices.ContainsFunc(lib, func(b libraryBadgeView) bool { return b.ID == "friend-bringer" && b.Kind == badges.KindRule }) {
+		t.Fatalf("/api/badges does not list rule badge friend-bringer")
+	}
+	fc.Advance(cardAggTTL)
+	var card cardView
+	e.do("GET", "/api/boxes/kk-box", nil).want(t, 200).decode(t, &card)
+	if !slices.ContainsFunc(card.Badges, func(b badgeView) bool { return b.ID == "friend-bringer" }) {
+		t.Fatalf("/api/boxes/kk-box badges = %+v, want friend-bringer", card.Badges)
+	}
+}

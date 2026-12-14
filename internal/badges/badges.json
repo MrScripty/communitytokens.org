@@ -50,6 +50,16 @@
     "params": {"calls": 100}
   },
   {
+    "id": "friend-bringer",
+    "label": "Friend Bringer",
+    "lines": ["Friend", "Bringer"],
+    "icon": "globe",
+    "theme": "purple",
+    "kind": "rule",
+    "how_earned": "A box enrolled through this box's invite link answered its first call for another key.",
+    "params": {"referrals": 1}
+  },
+  {
     "id": "eow-founder",
     "label": "EoW Founder",
     "lines": ["EoW", "Founder"],

@@ -36,27 +36,37 @@ var rules = map[string]rule{
 	"gpu-contributor":     gpuRule,
 	"network-node":        onlineRule,
 	"public-ai-supporter": callsRule,
+	"friend-bringer":      referralRule,
 }
 
 // checkBadges awards box every rule badge whose rule its records now meet. It skips a badge the box
 // has a row for, revoked ones included, so a revoke sticks. A box that no longer exists has none.
+// When box was referred by another box, it also checks that referrer's rule badges so Friend
+// Bringer lands as soon as the referred box serves its first counted call.
 func (g *Gateway) checkBadges(ctx context.Context, box string) {
-	if err := g.awardRules(ctx, box); err != nil {
+	ref, err := g.awardRules(ctx, box)
+	if err != nil {
 		log.Printf("box %s: badges: %v", box, err) //nolint:gosec // G706: box is an enrolled box's name, which passed boxNameRule (lowercase letters, digits and hyphens), or passed validBoxName in the proxy; err comes from the store
+		return
+	}
+	if ref != "" && ref != box {
+		if _, err := g.awardRules(ctx, ref); err != nil {
+			log.Printf("box %s: badges: %v", ref, err) //nolint:gosec // G706: ref is an enrolled box's name from boxes.referred_by; err comes from the store
+		}
 	}
 }
 
-func (g *Gateway) awardRules(ctx context.Context, name string) error {
+func (g *Gateway) awardRules(ctx context.Context, name string) (string, error) {
 	b, err := g.st.GetBox(ctx, name)
 	if errors.Is(err, store.ErrNoRows) {
-		return nil // released since
+		return "", nil // released since
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	rows, err := g.st.AwardRows(ctx, name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	held := map[string]bool{}
 	for _, a := range rows {
@@ -70,20 +80,20 @@ func (g *Gateway) awardRules(ctx context.Context, name string) error {
 		}
 		at, met, err := r(ctx, g, b, bd.Params, now)
 		if err != nil {
-			return fmt.Errorf("%s: %w", bd.ID, err)
+			return "", fmt.Errorf("%s: %w", bd.ID, err)
 		}
 		if !met {
 			continue
 		}
 		added, err := g.st.Award(ctx, store.Award{Box: name, Badge: bd.ID, AwardedAt: at, Source: store.SourceRule})
 		if err != nil {
-			return fmt.Errorf("%s: %w", bd.ID, err)
+			return "", fmt.Errorf("%s: %w", bd.ID, err)
 		}
 		if added {
 			log.Printf("box %s: earned %s", name, bd.ID) //nolint:gosec // G706: name is an enrolled box's name, which passed boxNameRule (lowercase letters, digits and hyphens); bd.ID is from the compiled-in manifest
 		}
 	}
-	return nil
+	return b.ReferredBy, nil
 }
 
 // callsRule: the box has answered p["calls"] counted calls, since the moment the last of those
@@ -144,4 +154,14 @@ func onlineRule(ctx context.Context, g *Gateway, b store.Box, p map[string]int, 
 		return time.Time{}, false, err
 	}
 	return *at, true, nil
+}
+
+// referralRule: at least p["referrals"] boxes enrolled through b's invite link have answered a
+// counted call, since the moment the p["referrals"]-th such box finished its first counted call.
+func referralRule(ctx context.Context, g *Gateway, b store.Box, p map[string]int, _ time.Time) (time.Time, bool, error) {
+	_, nth, err := g.st.ActivatedReferrals(ctx, b.Name, p["referrals"])
+	if err != nil || nth == nil {
+		return time.Time{}, false, err
+	}
+	return *nth, true, nil
 }

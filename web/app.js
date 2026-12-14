@@ -47,6 +47,20 @@
 
   // ---- Share your computer ----
 
+  const rawRef = (new URLSearchParams(location.search).get("ref") || "").trim().toLowerCase();
+  const referredBy = rawRef.length >= 3 && rawRef.length <= 32 && BOX_RE.test(rawRef) ? rawRef : "";
+  if (referredBy) {
+    const note = $("referral-note");
+    const who = document.createElement("strong");
+    who.textContent = referredBy;
+    note.replaceChildren(
+      document.createTextNode("Invited by "),
+      who,
+      document.createTextNode(": once your computer answers its first call for another key, they receive the Friend Bringer badge.")
+    );
+    show(note, true);
+  }
+
   const en = { code: "", secret: "", state: "", invite: "", box: "", display: "", lastMessage: "" };
   const statusPoller = poller(pollStatus, STATUS_EVERY);
 
@@ -136,6 +150,9 @@
     }
     if (ownerKey) {
       body.owner_key = ownerKey;
+    }
+    if (referredBy && referredBy !== f.box) {
+      body.referred_by = referredBy;
     }
     const r = await call("POST", "/api/enroll/start", { body: body });
     buttons.forEach((b) => (b.disabled = false));

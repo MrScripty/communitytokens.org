@@ -93,6 +93,8 @@ var addedColumns = [][3]string{
 	{"usage", "media_unit", "TEXT NOT NULL DEFAULT ''"},            // image, second, character, or ""
 	{"usage", "media_qty", "REAL"},                                 // factual measured media count or duration; NULL when absent
 	{"usage", "equivalent_tokens", "INTEGER"},                      // disclosed equivalent token count for media rows without engine tokens
+	{"enrollments", "referred_by", "TEXT NOT NULL DEFAULT ''"},     // box name of the producer who referred this enrollment; "" when none
+	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -189,11 +191,12 @@ func addColumn(ctx context.Context, db *sql.DB, table, column, def string) error
 func (s *Store) Close() error { return s.db.Close() }
 
 // Box is one enrolled computer. Location is the place its producer declared at enrollment, "" when none.
+// ReferredBy is the box whose invite link referred this box at its initial enrollment, "" when none.
 type Box struct {
 	Name, DisplayName, Description, OwnerKeyID, TokenHash, MachineID, CardJSON string
 	CreatedAt                                                                  time.Time
 	Disabled                                                                   bool
-	Location, Title                                                            string
+	Location, Title, ReferredBy                                                string
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -228,18 +231,18 @@ type Usage struct {
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
-location) VALUES(?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
-		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location)
+location,referred_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
+		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy)
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -551,25 +554,26 @@ type Enrollment struct {
 	ConfirmHash                         string
 	ConfirmTries                        int
 	Location                            *string
+	ReferredBy                          string
 }
 
 func (s *Store) InsertEnrollment(ctx context.Context, e Enrollment) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO enrollments(code,box,display_name,browser_secret_hash,redeem_secret_hash,
-machine_json,state,expires_at,box_token_hash,invite,proof,location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
+machine_json,state,expires_at,box_token_hash,invite,proof,location,referred_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Code, e.Box, e.DisplayName,
 		e.BrowserSecretHash, e.RedeemSecretHash, e.MachineJSON, e.State, e.ExpiresAt.Unix(), e.BoxTokenHash, e.Invite, e.Proof,
-		nullString(e.Location))
+		nullString(e.Location), e.ReferredBy)
 	return err
 }
 
 const enrollmentCols = `code,box,display_name,browser_secret_hash,redeem_secret_hash,machine_json,state,
-expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries,location`
+expires_at,box_token_hash,invite,proof,confirm_hash,confirm_tries,location,referred_by`
 
 func scanEnrollment(row interface{ Scan(...any) error }) (Enrollment, error) {
 	var e Enrollment
 	var exp int64
 	var loc sql.NullString
 	err := row.Scan(&e.Code, &e.Box, &e.DisplayName, &e.BrowserSecretHash, &e.RedeemSecretHash, &e.MachineJSON, &e.State, &exp,
-		&e.BoxTokenHash, &e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries, &loc)
+		&e.BoxTokenHash, &e.Invite, &e.Proof, &e.ConfirmHash, &e.ConfirmTries, &loc, &e.ReferredBy)
 	e.ExpiresAt = time.Unix(exp, 0).UTC()
 	if loc.Valid {
 		e.Location = &loc.String
@@ -667,11 +671,11 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 		return "", false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var box, display, machine, invite, state, proof string
+	var box, display, machine, invite, state, proof, referredBy string
 	var exp int64
 	var loc sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT box,display_name,machine_json,invite,state,expires_at,proof,location FROM enrollments WHERE code=?`,
-		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp, &proof, &loc)
+	err = tx.QueryRowContext(ctx, `SELECT box,display_name,machine_json,invite,state,expires_at,proof,location,referred_by FROM enrollments WHERE code=?`,
+		c.Code).Scan(&box, &display, &machine, &invite, &state, &exp, &proof, &loc, &referredBy)
 	if err != nil {
 		return "", false, err
 	}
@@ -695,8 +699,18 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 		if display == "" {
 			display = box
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at,enrollment,location)
-VALUES(?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix(), c.Code, loc.String); err != nil {
+		ref := ""
+		if referredBy != "" && referredBy != box {
+			var disabled bool
+			rerr := tx.QueryRowContext(ctx, `SELECT disabled FROM boxes WHERE name=?`, referredBy).Scan(&disabled)
+			if rerr == nil && !disabled {
+				ref = referredBy
+			} else if rerr != nil && !errors.Is(rerr, sql.ErrNoRows) {
+				return "", false, rerr
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO boxes(name,display_name,owner_key_id,machine_id,card_json,created_at,enrollment,location,referred_by)
+VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix(), c.Code, loc.String, ref); err != nil {
 			return "", false, err
 		}
 		if err := markConfirmed(ctx, tx, c); err != nil {
@@ -1690,6 +1704,40 @@ func (s *Store) CountedCalls(ctx context.Context, box string, n int) (count int,
 	}
 	t := time.UnixMilli(ms).UTC()
 	return count, &t, first, nil
+}
+
+const sqlActivatedReferrals = `SELECT MIN(e.ts) AS first_ts
+FROM boxes r
+JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0 AND substr(b.name,1,5)<>'test-' AND b.created_at>=r.created_at
+JOIN events e ON e.box=b.name AND e.kind='call'
+JOIN usage u ON u.id=e.ref
+WHERE r.name=? AND u.status BETWEEN 200 AND 299 AND u.test=0
+AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+AND u.ts>=b.created_at
+GROUP BY b.name
+ORDER BY first_ts, b.name`
+
+// ActivatedReferrals counts the enabled, non-test boxes referred by referrer (created at or after
+// referrer was created, excluding self-referrals) that have answered at least one counted call, and
+// returns when the n-th such box finished its first counted call (nil when fewer than n have).
+func (s *Store) ActivatedReferrals(ctx context.Context, referrer string, n int) (int, *time.Time, error) {
+	var times []time.Time
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var ms int64
+		if err := rows.Scan(&ms); err != nil {
+			return err
+		}
+		times = append(times, time.UnixMilli(ms).UTC())
+		return nil
+	}, sqlActivatedReferrals, referrer)
+	if err != nil {
+		return 0, nil, err
+	}
+	if n < 1 || len(times) < n {
+		return len(times), nil, nil
+	}
+	t := times[n-1]
+	return len(times), &t, nil
 }
 
 // OnlineSeconds sums box's connection durations, an open connection counted up to now, and returns
