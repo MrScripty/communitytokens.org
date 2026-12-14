@@ -34,6 +34,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   badges NAME              list a box's badges, revoked ones marked
   title BOX "TEXT"         set the player class the leaderboard shows for a box, at most 24 characters
   title BOX --clear        remove the title, so the class comes from the box's badges
+  profile BOX [--name "TEXT"] [--location "TEXT"] [--description "TEXT"]
+                           update a box's display name, city, or description without re-enrolling
   vouch box|key ID [BY]    record a zero-PII peer vouch for a box or key (default BY: steward)
   revoke-vouch box|key ID [BY]  revoke an active peer vouch (default BY: steward)`
 
@@ -302,6 +304,46 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return done("box %s title cleared\n", box)
 		}
 		return done("box %s titled %s\n", box, text)
+	case "profile":
+		if len(rest) < 3 {
+			return fmt.Errorf("profile needs BOX and at least one of --name, --location, or --description\n%s", AdminUsage)
+		}
+		boxName := strings.TrimSpace(rest[0])
+		if !validBoxName(boxName) {
+			return fmt.Errorf("invalid box name %q", boxName)
+		}
+		var disp, loc, desc *string
+		for i := 1; i < len(rest); i++ {
+			if i+1 >= len(rest) {
+				return fmt.Errorf("profile flag %s needs a value\n%s", rest[i], AdminUsage)
+			}
+			val := rest[i+1]
+			switch rest[i] {
+			case "--name", "--display-name":
+				v := cleanBanterText(val, maxBoxDisplayName)
+				disp = &v
+			case "--location", "--city":
+				v := cleanBanterText(val, maxBoxLocation)
+				loc = &v
+			case "--description":
+				v := cleanBanterText(val, maxBoxDescription)
+				desc = &v
+			default:
+				return fmt.Errorf("unknown profile flag %q\n%s", rest[i], AdminUsage)
+			}
+			i++
+		}
+		if disp == nil && loc == nil && desc == nil {
+			return fmt.Errorf("profile needs at least one of --name, --location, or --description\n%s", AdminUsage)
+		}
+		b, err := st.UpdateBoxProfile(ctx, boxName, disp, loc, desc)
+		if errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no enabled box %s", boxName)
+		}
+		if err != nil {
+			return err
+		}
+		return done("%s: display_name=%q location=%q description=%q\n", b.Name, b.DisplayName, b.Location, b.Description)
 	case "vouch", "revoke-vouch":
 		if len(rest) < 2 || len(rest) > 3 {
 			return fmt.Errorf("%s needs box|key ID [BY]\n%s", cmd, AdminUsage)

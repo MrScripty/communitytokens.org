@@ -325,7 +325,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const copyBtn = $("hero-copy-link");
-    copyBtn.addEventListener("click", () => {
+    copyBtn.onclick = () => {
       const shareURL = location.origin + "/hero/" + encodeURIComponent(card.name);
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(shareURL).then(() => {
@@ -333,7 +333,76 @@ document.addEventListener("DOMContentLoaded", () => {
           setTimeout(() => { copyBtn.textContent = "Copy hero link"; }, 1800);
         }).catch(() => {});
       }
-    });
+    };
+
+    // Self-service owner profile editing (PATCH /api/boxes/{name}).
+    const editToggle = $("hero-edit-toggle");
+    const editPanel = $("hero-edit-panel");
+    const editKey = $("edit-owner-key");
+    const editDisp = $("edit-display-name");
+    const editLoc = $("edit-location");
+    const editDesc = $("edit-description");
+    const editSave = $("edit-save");
+    const editCancel = $("edit-cancel");
+    const editStatus = $("edit-status");
+    if (editToggle && editPanel) {
+      editDisp.value = card.display_name || "";
+      editLoc.value = card.location || "";
+      editDesc.value = card.description || "";
+      editToggle.onclick = () => {
+        editPanel.hidden = !editPanel.hidden;
+        say(editStatus, "", false);
+        if (!editPanel.hidden) {
+          editDisp.value = card.display_name || "";
+          editLoc.value = card.location || "";
+          editDesc.value = card.description || "";
+          editKey.focus();
+        }
+      };
+      editCancel.onclick = () => {
+        editKey.value = "";
+        editPanel.hidden = true;
+        say(editStatus, "", false);
+      };
+      editSave.onclick = async () => {
+        const key = editKey.value.trim();
+        if (!key) {
+          say(editStatus, "Paste this box's owner key first.", true);
+          editKey.focus();
+          return;
+        }
+        editSave.disabled = true;
+        say(editStatus, "Saving...", false);
+        try {
+          const res = await fetch("/api/boxes/" + encodeURIComponent(card.name), {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer " + key,
+            },
+            body: JSON.stringify({
+              display_name: editDisp.value.trim(),
+              location: editLoc.value.trim(),
+              description: editDesc.value.trim(),
+            }),
+          });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            const msg = data && data.error && data.error.message ? data.error.message : "Could not update profile.";
+            say(editStatus, msg, true);
+            return;
+          }
+          editKey.value = "";
+          editPanel.hidden = true;
+          say(editStatus, "", false);
+          await loadHero(card.name);
+        } catch (e) {
+          say(editStatus, "Could not reach the gateway.", true);
+        } finally {
+          editSave.disabled = false;
+        }
+      };
+    }
 
     // Verified contribution stats.
     const statsEl = $("hero-stats");

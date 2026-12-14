@@ -3199,6 +3199,50 @@ td.none {
   gap: 0.5rem;
 }
 
+.hero-edit-panel {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  background: var(--white);
+  color: var(--black);
+  border: 2px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+}
+
+.hero-edit-intro {
+  margin: 0;
+  color: var(--muted);
+  /* on: --white */
+}
+
+.hero-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.65rem 0.9rem;
+}
+
+.hero-edit-field {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.hero-edit-field input {
+  padding: 0.35rem 0.45rem;
+  font: inherit;
+  background: var(--white);
+  color: var(--black);
+  border: 2px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+}
+
+.hero-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
 .hero-stats {
   margin: 0;
   display: grid;

@@ -844,6 +844,35 @@ func (s *Store) SetBoxTitle(ctx context.Context, name, title string) error {
 	return err
 }
 
+// UpdateBoxProfile updates the declared display_name, location, and/or description of an enabled
+// box without touching its token, owner key, badges, ledger, or vouches. Nil fields stay as they
+// are. Returns ErrNoRows if the box is unknown or disabled.
+func (s *Store) UpdateBoxProfile(ctx context.Context, name string, displayName, location, description *string) (Box, error) {
+	b, err := s.GetBox(ctx, name)
+	if err != nil {
+		return Box{}, err
+	}
+	if b.Disabled {
+		return Box{}, sql.ErrNoRows
+	}
+	if displayName != nil {
+		b.DisplayName = *displayName
+	}
+	if location != nil {
+		b.Location = *location
+	}
+	if description != nil {
+		b.Description = *description
+	}
+	err = changed(s.db.ExecContext(ctx,
+		`UPDATE boxes SET display_name=?, location=?, description=? WHERE name=? AND disabled=0`,
+		b.DisplayName, b.Location, b.Description, name))
+	if errors.Is(err, ErrStale) {
+		return Box{}, sql.ErrNoRows
+	}
+	return b, err
+}
+
 // CountedTotal is what a box's counted calls served: how many, and the tokens their engines
 // reported (prompt plus completion).
 type CountedTotal struct {
