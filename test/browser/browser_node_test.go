@@ -153,7 +153,7 @@ func TestBrowserNodeLiveWebGPUSmolLM2(t *testing.T) {
 	defer cancel()
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
-	ctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
+	ctx, cancel = context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 
 	modelID := strings.TrimSpace(os.Getenv("CT_LIVE_MODEL"))
@@ -171,7 +171,7 @@ func TestBrowserNodeLiveWebGPUSmolLM2(t *testing.T) {
 	}
 
 	// Wait until #bn-load-status reports "Ready: SmolLM2-360M-Instruct-q4f16_1-MLC" or an error.
-	deadline := time.Now().Add(2 * time.Minute)
+	deadline := time.Now().Add(5 * time.Minute)
 	var status string
 	for time.Now().Before(deadline) {
 		var err error

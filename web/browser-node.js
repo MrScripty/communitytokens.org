@@ -4,6 +4,41 @@
 // peer-vouched key or box owner key.
 import { CreateWebWorkerMLCEngine, CreateMLCEngine, prebuiltAppConfig } from "/vendor/web-llm.js";
 
+// Mirror the worker's Cache.add() -> fetch() + Cache.put() + one-shot quota fallback for the
+// main-thread WebGPU fallback path so multi-GB Hugging Face downloads never abort on quota.
+if (typeof Cache !== "undefined" && Cache.prototype && typeof Cache.prototype.add === "function") {
+  const origMatch = Cache.prototype.match;
+  const ephemeral = new Map();
+  Cache.prototype.add = async function addViaFetch(request) {
+    const req = request instanceof Request ? request : new Request(request);
+    const resp = await fetch(req);
+    if (!resp.ok) {
+      throw new TypeError("Failed to fetch " + req.url + " (" + resp.status + ")");
+    }
+    const buf = await resp.arrayBuffer();
+    const ct = resp.headers.get("content-type") || "application/octet-stream";
+    const mkResp = () => new Response(buf, {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers: { "content-type": ct },
+    });
+    try {
+      await this.put(req, mkResp());
+    } catch (e) {
+      ephemeral.set(req.url, mkResp());
+    }
+  };
+  Cache.prototype.match = async function matchWithFallback(request, options) {
+    const url = typeof request === "string" ? request : request && request.url;
+    if (url && ephemeral.has(url)) {
+      const hit = ephemeral.get(url);
+      ephemeral.delete(url);
+      return hit;
+    }
+    return origMatch.call(this, request, options);
+  };
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   const { $, setText, say, call, poller } = window.CT;
 
@@ -175,12 +210,13 @@ document.addEventListener("DOMContentLoaded", () => {
         say($("bn-load-status"), report.text, false);
       }
     };
-    // Prefer Origin Private File System (OPFS) so multi-GB models (3B-9B) avoid Chrome's Cache API
-    // cross-origin redirect failure and IndexedDB's ~1.3 GB transaction abort limit.
-    const hasOPFS = !!(navigator.storage && typeof navigator.storage.getDirectory === "function");
+    // Use Cache Storage backed by our fetch() + Cache.put() shim so multi-GB models (3B-9B)
+    // bypass Chrome's Cache.add() cross-origin redirect failure, IndexedDB's ~1.3 GB transaction
+    // abort, and OPFS's InvalidStateError handle races on concurrent/retried loads.
+    const hasCache = typeof caches !== "undefined" && typeof caches.open === "function";
     const engineConfig = {
       initProgressCallback: onProgress,
-      appConfig: Object.assign({}, prebuiltAppConfig, { cacheBackend: hasOPFS ? "opfs" : "indexeddb" }),
+      appConfig: Object.assign({}, prebuiltAppConfig, { cacheBackend: hasCache ? "cache" : "indexeddb" }),
     };
     let mlc = null;
     let worker = null;
