@@ -38,7 +38,7 @@ func TestComposeDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(in.badges) != 8 || len(first) != 3*len(in.badges) {
+	if len(in.badges) != 9 || len(first) != 3*len(in.badges) {
 		t.Fatalf("composed %d files for %d badges", len(first), len(in.badges))
 	}
 	committed := map[string]bool{}
@@ -327,6 +327,7 @@ var sheet = map[string]struct{ face, ring string }{
 	"gpu-contributor":     {face: "teal"},
 	"network-node":        {face: "purple"},
 	"public-ai-supporter": {face: "cobalt"},
+	"friend-bringer":      {face: "purple"},
 	"eow-founder":         {face: "black", ring: "gold"},
 	"eow-member":          {face: "cobalt"},
 	"community-builder":   {face: "purple"},
@@ -434,7 +435,7 @@ func hueLight(c color.NRGBA) (hue, light float64) {
 	return math.Mod(60*hue+360, 360), light
 }
 
-// TestRun: the command writes the 24 files under the root it is given, and fails with a message
+// TestRun: the command writes the 27 files under the root it is given, and fails with a message
 // when the root lacks the manifest.
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
@@ -466,7 +467,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("%s: written %d bytes (%v), want the %d composed", name, len(got), err, len(body))
 		}
 	}
-	if !strings.Contains(out.String(), "24 files") {
+	if !strings.Contains(out.String(), "27 files") {
 		t.Errorf("run said %q", out.String())
 	}
 	errs.Reset()

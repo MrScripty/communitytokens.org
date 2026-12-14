@@ -24,6 +24,7 @@ var design = []struct {
 	{"gpu-contributor", "GPU Contributor", KindRule, "The box's card reports a GPU.", map[string]int{}},
 	{"network-node", "Network Node", KindRule, "The box has been online for 24 hours in total.", map[string]int{"hours": 24}},
 	{"public-ai-supporter", "Public AI Supporter", KindRule, "The box has answered 100 calls.", map[string]int{"calls": 100}},
+	{"friend-bringer", "Friend Bringer", KindRule, "A box enrolled through this box's invite link answered its first call for another key.", map[string]int{"referrals": 1}},
 	{"eow-founder", "EoW Founder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"eow-member", "EoW Member", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"community-builder", "Community Builder", KindAdmin, "Granted by the Foundation.", map[string]int{}},

@@ -218,6 +218,8 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		// the box; absent keeps a re-enrolled box's own, "" clears it. Read raw, so a value that
 		// is not a string gets the location rule rather than the decoder's message.
 		Location json.RawMessage `json:"location"`
+		// ReferredBy is the box whose invite link brought this producer in; optional.
+		ReferredBy string `json:"referred_by"`
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
 		return
@@ -264,11 +266,21 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		}
 		proof = b.OwnerKeyID
 	}
+	var referredBy string
+	if ref := strings.ToLower(strings.TrimSpace(req.ReferredBy)); ref != "" && ref != box && validBoxName(ref) {
+		rb, rerr := g.st.GetBox(sctx, ref)
+		if rerr == nil && !rb.Disabled {
+			referredBy = rb.Name
+		} else if rerr != nil && !errors.Is(rerr, store.ErrNoRows) {
+			internalError(w, "enroll start", rerr)
+			return
+		}
+	}
 	display := clip(req.DisplayName) // empty: Confirm keeps the box's own, or uses the name
 	code, browser := newSecret(""), newSecret(prefixSecret)
 	expires := time.Unix(g.now().Add(enrollTTL).Unix(), 0).UTC() // stored to the second
 	e := store.Enrollment{Code: hashSecret(code), Box: box, DisplayName: display, BrowserSecretHash: hashSecret(browser),
-		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof, Location: location}
+		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof, Location: location, ReferredBy: referredBy}
 	if err := g.st.InsertEnrollment(sctx, e); err != nil {
 		internalError(w, "enroll start", err)
 		return
