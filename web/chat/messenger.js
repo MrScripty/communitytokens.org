@@ -1276,6 +1276,14 @@
         callsModel: true,
         handler: runSpeak,
       },
+      {
+        name: "council",
+        group: "general",
+        usage: "/council <prompt>",
+        help: "Ask online chat boxes in parallel and synthesize a consensus answer (MoA).",
+        callsModel: true,
+        handler: runCouncil,
+      },
     ];
 
     function findCommand(name) {
@@ -1884,6 +1892,157 @@
         out.append(fig);
         note(p, "meta", "Generated video in " + elapsed);
         scrollDown(true);
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    // runCouncil fans out a prompt concurrently across online chat boxes (Mixture-of-Agents),
+    // shows each node's answer as it completes, then asks the strongest responding box to
+    // synthesize a consensus answer citing each contributor.
+    async function runCouncil(p, arg) {
+      const prompt = (arg || "").trim();
+      if (!prompt) {
+        note(p, "system", "Usage: /council <prompt>");
+        return;
+      }
+      if (!key) {
+        ui.keyNote.textContent = "Paste an API key first.";
+        ui.key.focus();
+        return;
+      }
+      if (state.busy || state.recorder) {
+        return;
+      }
+      const candidates = [];
+      for (const c of state.boxes) {
+        if (!c || c.status !== "online" || !boxSupports(c, "chat") || !Array.isArray(c.models) || !c.models.length || !c.api_base) {
+          continue;
+        }
+        const m0 = c.models[0];
+        const mName = typeof m0 === "string" ? m0 : (m0 && m0.name ? m0.name : "");
+        const ctxLen = m0 && typeof m0.context_length === "number" ? m0.context_length : 0;
+        if (mName) {
+          candidates.push({ name: c.name, display: isolated(c.display_name) || c.name, api: String(c.api_base), model: mName, ctx: ctxLen });
+        }
+      }
+      if (!candidates.length && state.box && state.box.online && state.box.api && state.model && boxSupports(state.box, "chat")) {
+        candidates.push({
+          name: state.box.name,
+          display: isolated(state.box.display_name) || state.box.name,
+          api: state.box.api,
+          model: state.model,
+          ctx: state.box.contexts.get(state.model) || 0,
+        });
+      }
+      if (!candidates.length) {
+        note(p, "system", "Online chat boxes are required for /council.");
+        return;
+      }
+      const panel = candidates.slice(0, 5);
+      const convo = convos[p.id];
+      clearRetries(convo);
+      note(p, "meta", "Council: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
+      const waiting = startWaiting(p, "Running council across " + panel.map((b) => b.name).join(", "), state.box);
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+      const t0 = performance.now();
+
+      const replies = [];
+      const jobs = panel.map(async (b) => {
+        const bt0 = performance.now();
+        try {
+          const res = await callBox(b.api, "/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: b.model,
+              messages: [
+                { role: "system", content: "You are one node in a distributed community AI council. Give a concise, high-signal answer." },
+                { role: "user", content: prompt },
+              ],
+              max_tokens: 400,
+              stream: false,
+            }),
+          }, ctl.signal);
+          if (!res.ok) {
+            const msg = await readError(res, b);
+            note(p, "meta", b.name + " skipped: " + msg);
+            return;
+          }
+          const data = await res.json();
+          const text = data && Array.isArray(data.choices) && data.choices[0] && data.choices[0].message
+            ? String(data.choices[0].message.content || "").trim()
+            : "";
+          if (!text) {
+            note(p, "meta", b.name + " returned an empty answer.");
+            return;
+          }
+          const dt = secs(performance.now() - bt0);
+          replies.push({ box: b, text: text, elapsed: dt });
+          const out = line(p, "Council · " + b.display + " (" + b.model + " · " + dt + ")", "them");
+          renderMarkdown(out, text);
+          scrollDown(true);
+        } catch (e) {
+          if (!ctl.signal.aborted) {
+            note(p, "meta", b.name + " did not reply.");
+          }
+        }
+      });
+
+      await Promise.allSettled(jobs);
+
+      if (!ctl.signal.aborted && replies.length >= 2) {
+        replies.sort((a, b) => b.box.ctx - a.box.ctx);
+        const judge = replies[0].box;
+        note(p, "meta", "Council: synthesizing consensus on " + judge.name + " (" + judge.model + ")...");
+        const dossier = replies.map((r, i) =>
+          "Node " + (i + 1) + " (" + r.box.name + ", " + r.box.model + "):\n" + r.text
+        ).join("\n\n");
+        try {
+          const synRes = await callBox(judge.api, "/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: judge.model,
+              messages: [
+                { role: "system", content: "You are the consensus synthesizer for a distributed community AI council. Combine the strongest points from the node answers below, resolve contradictions, and briefly credit which box names contributed key insights." },
+                { role: "user", content: "Original question:\n" + prompt + "\n\nIndependent node answers:\n" + dossier },
+              ],
+              max_tokens: 600,
+              stream: false,
+            }),
+          }, ctl.signal);
+          if (synRes.ok) {
+            const synData = await synRes.json();
+            const synText = synData && Array.isArray(synData.choices) && synData.choices[0] && synData.choices[0].message
+              ? String(synData.choices[0].message.content || "").trim()
+              : "";
+            if (synText) {
+              const out = line(p, "Council Consensus (via " + judge.name + ")", "them");
+              renderMarkdown(out, synText);
+              note(p, "meta", "Council finished across " + replies.length + " nodes in " + secs(performance.now() - t0));
+              scrollDown(true);
+            }
+          }
+        } catch (e) {
+          if (!ctl.signal.aborted) {
+            note(p, "meta", "Consensus synthesis step could not reach " + judge.name + ".");
+          }
+        }
+      } else if (!ctl.signal.aborted && replies.length === 0) {
+        note(p, "system", "Council could not get a reply from the online boxes.");
+      }
+
+      const stopped = ctl.signal.aborted;
+      waiting.stop();
+      state.busy = null;
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+      if (stopped) {
+        note(p, "meta", "Stopped.");
       }
       scrollDown(false);
       statusPoller.now();

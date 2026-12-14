@@ -491,3 +491,17 @@ func TestChatGroupRoomsAndUX(t *testing.T) {
 		}
 	}
 }
+
+// TestChatCouncilSupport verifies /council fans out across online chat boxes via callBox and
+// synthesizes a consensus answer without adding extra fetch sites.
+func TestChatCouncilSupport(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{
+		`name: "council"`, `usage: "/council <prompt>"`, `async function runCouncil(`,
+		`Promise.allSettled(jobs)`, `Council Consensus (via `,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+}
