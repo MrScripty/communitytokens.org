@@ -61,6 +61,21 @@ CREATE TABLE IF NOT EXISTS vouches (
   revoked_at INTEGER,
   PRIMARY KEY (subject_type, subject_id, voucher));
 CREATE INDEX IF NOT EXISTS vouches_voucher ON vouches(voucher);
+CREATE TABLE IF NOT EXISTS showcases (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  owner_box TEXT NOT NULL DEFAULT '',
+  publisher TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  code_box TEXT NOT NULL DEFAULT '',
+  code_model TEXT NOT NULL DEFAULT '',
+  image_box TEXT NOT NULL DEFAULT '',
+  image_model TEXT NOT NULL DEFAULT '',
+  item_count INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  html TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS showcases_updated ON showcases(updated_at DESC);
 `
 
 // columns added after the first schema, as (table, column, definition)

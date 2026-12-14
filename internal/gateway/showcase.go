@@ -51,12 +51,6 @@ type showcaseMeta struct {
 	DownloadURL string    `json:"download_url"`
 }
 
-type showcaseEntry struct {
-	meta    showcaseMeta
-	ownerID string // canonical publisher key: "box:<name>" or "key:<id>"
-	html    string
-}
-
 // authShowcasePublisher accepts any active box owner key (whose box is enabled) OR any active
 // peer-vouched consumer API key, so actual Community Tokens API users can publish portfolios
 // using the same single CT_API_KEY they use for /v1/chat/completions and /v1/images/generations.
@@ -103,21 +97,41 @@ func (g *Gateway) authShowcasePublisher(ctx context.Context, w http.ResponseWrit
 	return "key:" + k.ID, "", pub, true
 }
 
-// showcaseState holds ephemeral published community portfolios strictly in gateway memory.
-// Nothing is written to SQLite or logged.
+// showcaseState holds per-publisher rate-limit timestamps; published portfolios persist in SQLite.
 type showcaseState struct {
-	mu      sync.Mutex
-	entries []showcaseEntry      // newest first, capped at maxShowcaseItems
-	lastBy  map[string]time.Time // owner box -> last publish time
+	mu     sync.Mutex
+	lastBy map[string]time.Time // ownerID -> last publish time
 }
 
-func (g *Gateway) listShowcase(w http.ResponseWriter, _ *http.Request) {
-	g.showcase.mu.Lock()
-	out := make([]showcaseMeta, len(g.showcase.entries))
-	for i, e := range g.showcase.entries {
-		out[i] = e.meta
+func showcaseMetaOf(sc store.Showcase) showcaseMeta {
+	return showcaseMeta{
+		ID:          sc.ID,
+		Title:       sc.Title,
+		Summary:     sc.Summary,
+		OwnerBox:    sc.OwnerBox,
+		Publisher:   sc.Publisher,
+		CodeBox:     sc.CodeBox,
+		CodeModel:   sc.CodeModel,
+		ImageBox:    sc.ImageBox,
+		ImageModel:  sc.ImageModel,
+		ItemCount:   sc.ItemCount,
+		UpdatedAt:   sc.UpdatedAt,
+		PreviewURL:  "/api/showcase/" + sc.ID + "/preview",
+		DownloadURL: "/api/showcase/" + sc.ID + "/download",
 	}
-	g.showcase.mu.Unlock()
+}
+
+func (g *Gateway) listShowcase(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	rows, err := g.st.ListShowcases(sctx)
+	if err != nil {
+		internalError(w, "list showcase", err)
+		return
+	}
+	out := make([]showcaseMeta, len(rows))
+	for i, sc := range rows {
+		out[i] = showcaseMetaOf(sc)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -195,68 +209,53 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "slow down: wait 5 seconds between showcase updates")
 		return
 	}
-	existingIdx := -1
-	for i, e := range g.showcase.entries {
-		if e.meta.ID == slug {
-			if e.ownerID != ownerID {
-				g.showcase.mu.Unlock()
-				writeError(w, http.StatusForbidden, "that showcase slug belongs to another publisher")
-				return
-			}
-			existingIdx = i
-			break
-		}
-	}
-	g.showcase.lastBy[ownerID] = now
-	entry := showcaseEntry{
-		ownerID: ownerID,
-		meta: showcaseMeta{
-			ID:          slug,
-			Title:       title,
-			Summary:     summary,
-			OwnerBox:    ownerBox,
-			Publisher:   publisher,
-			CodeBox:     codeBox,
-			CodeModel:   cleanBanterText(req.CodeModel, maxShowcaseModel),
-			ImageBox:    imageBox,
-			ImageModel:  cleanBanterText(req.ImageModel, maxShowcaseModel),
-			ItemCount:   itemCount,
-			UpdatedAt:   now,
-			PreviewURL:  "/api/showcase/" + slug + "/preview",
-			DownloadURL: "/api/showcase/" + slug + "/download",
-		},
-		html: html,
-	}
-	if existingIdx >= 0 {
-		// Move updated portfolio to the front.
-		g.showcase.entries = append(g.showcase.entries[:existingIdx], g.showcase.entries[existingIdx+1:]...)
-	}
-	g.showcase.entries = append([]showcaseEntry{entry}, g.showcase.entries...)
-	if len(g.showcase.entries) > maxShowcaseItems {
-		g.showcase.entries = g.showcase.entries[:maxShowcaseItems]
-	}
 	g.showcase.mu.Unlock()
 
-	writeJSON(w, http.StatusOK, entry.meta)
+	sc := store.Showcase{
+		ID:         slug,
+		OwnerID:    ownerID,
+		OwnerBox:   ownerBox,
+		Publisher:  publisher,
+		Title:      title,
+		Summary:    summary,
+		CodeBox:    codeBox,
+		CodeModel:  cleanBanterText(req.CodeModel, maxShowcaseModel),
+		ImageBox:   imageBox,
+		ImageModel: cleanBanterText(req.ImageModel, maxShowcaseModel),
+		ItemCount:  itemCount,
+		UpdatedAt:  now,
+		HTML:       html,
+	}
+	if err := g.st.UpsertShowcase(sctx, sc, maxShowcaseItems); errors.Is(err, store.ErrShowcaseOwner) {
+		writeError(w, http.StatusForbidden, "that showcase slug belongs to another publisher")
+		return
+	} else if err != nil {
+		internalError(w, "save showcase", err)
+		return
+	}
+
+	g.showcase.mu.Lock()
+	g.showcase.lastBy[ownerID] = now
+	g.showcase.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, showcaseMetaOf(sc))
 }
 
-func (g *Gateway) findShowcase(id string) (showcaseEntry, bool) {
+func (g *Gateway) findShowcase(ctx context.Context, id string) (store.Showcase, bool) {
 	if !validShowcaseSlug(id) {
-		return showcaseEntry{}, false
+		return store.Showcase{}, false
 	}
-	g.showcase.mu.Lock()
-	defer g.showcase.mu.Unlock()
-	for _, e := range g.showcase.entries {
-		if e.meta.ID == id {
-			return e, true
-		}
+	sc, err := g.st.GetShowcase(ctx, id)
+	if err != nil {
+		return store.Showcase{}, false
 	}
-	return showcaseEntry{}, false
+	return sc, true
 }
 
 // previewShowcase serves a published portfolio's HTML inside a strict non-script browser sandbox.
 func (g *Gateway) previewShowcase(w http.ResponseWriter, r *http.Request) {
-	entry, ok := g.findShowcase(r.PathValue("id"))
+	sctx := context.WithoutCancel(r.Context())
+	sc, ok := g.findShowcase(sctx, r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "unknown showcase")
 		return
@@ -267,12 +266,13 @@ func (g *Gateway) previewShowcase(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(entry.html))
+	_, _ = w.Write([]byte(sc.HTML))
 }
 
 // downloadShowcase serves a published portfolio's self-contained HTML file as a download attachment.
 func (g *Gateway) downloadShowcase(w http.ResponseWriter, r *http.Request) {
-	entry, ok := g.findShowcase(r.PathValue("id"))
+	sctx := context.WithoutCancel(r.Context())
+	sc, ok := g.findShowcase(sctx, r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "unknown showcase")
 		return
@@ -280,9 +280,9 @@ func (g *Gateway) downloadShowcase(w http.ResponseWriter, r *http.Request) {
 	hd := w.Header()
 	hd.Set("Content-Security-Policy", showcasePreviewCSP)
 	hd.Set("Content-Type", "text/html; charset=utf-8")
-	hd.Set("Content-Disposition", `attachment; filename="`+entry.meta.ID+`.html"`)
+	hd.Set("Content-Disposition", `attachment; filename="`+sc.ID+`.html"`)
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(entry.html))
+	_, _ = w.Write([]byte(sc.HTML))
 }
