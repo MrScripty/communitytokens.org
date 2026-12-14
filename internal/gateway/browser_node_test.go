@@ -199,6 +199,22 @@ func TestBrowserNodeAdmissionRelayAndRevocation(t *testing.T) {
 		t.Fatalf("unexpected SSE body: %s", streamRes.body)
 	}
 
+	// Verify /api/stats aggregates both browser tab counts and tokens served by browser tabs
+	// (2 calls above: 6+4=10 tokens each -> 20 tokens total, 1 live tab, 1 tab added all time).
+	var st statsView
+	req(http.MethodGet, "/api/stats", "", "").want(t, http.StatusOK).decode(t, &st)
+	if st.BrowserTabsOnline != 1 || st.BrowserTabsAll != 1 {
+		t.Fatalf("/api/stats browser tabs online=%d all=%d, want 1 and 1", st.BrowserTabsOnline, st.BrowserTabsAll)
+	}
+	if st.CallsAll != 2 || st.CallsToday != 2 || st.TokensAll != 20 || st.TokensToday != 20 {
+		t.Fatalf("/api/stats calls/tokens = (%d/%d, %d/%d), want (2/2, 20/20)", st.CallsToday, st.CallsAll, st.TokensToday, st.TokensAll)
+	}
+	var nodesAfter []browserNodeView
+	req(http.MethodGet, "/api/browser-nodes", "", "").want(t, http.StatusOK).decode(t, &nodesAfter)
+	if len(nodesAfter) != 1 || nodesAfter[0].CallsServed != 2 || nodesAfter[0].TokensServed != 20 {
+		t.Fatalf("browser node view after 2 calls = %+v", nodesAfter)
+	}
+
 	// 7. Revoking the vouch immediately rejects further calls and disconnects the tab.
 	if err := e.st.RevokeVouch(t.Context(), store.VouchSubjectKey, "key_browser_friend", "sev", fc.Now()); err != nil {
 		t.Fatal(err)

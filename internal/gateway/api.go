@@ -1228,6 +1228,8 @@ func dayStart(t time.Time) time.Time {
 type statsView struct {
 	BoxesOnline           int          `json:"boxes_online"`
 	BoxesTotal            int          `json:"boxes_total"`
+	BrowserTabsOnline     int          `json:"browser_tabs_online"`
+	BrowserTabsAll        int          `json:"browser_tabs_all"`
 	MemoryGBShared        int          `json:"memory_gb_shared"`
 	MemoryGBTotal         int          `json:"memory_gb_total"`
 	GPUCoresShared        int          `json:"gpu_cores_shared"`
@@ -1325,6 +1327,13 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 	}
 	hidden := func(box string) bool { return isTest(box) || disabled[box] }
 	v.ModelsShared = len(models)
+	v.BrowserTabsOnline = g.countOnlineBrowserTabs()
+	if v.BrowserTabsAll, err = g.st.CountBrowserTabs(ctx); err != nil {
+		return v, err
+	}
+	if v.BrowserTabsAll < v.BrowserTabsOnline {
+		v.BrowserTabsAll = v.BrowserTabsOnline
+	}
 
 	day := dayStart(now)
 	if v.KeysToday, err = g.st.CountEvents(ctx, store.EventKeyIssued, day); err != nil {

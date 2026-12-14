@@ -1332,8 +1332,8 @@ pre.code code {
 @media (min-width: 1200px) {
   .stat-tiles {
     grid-template-columns:
-      minmax(0, 0.95fr) minmax(0, 1.11fr) minmax(0, 0.99fr) minmax(0, 0.99fr) minmax(0, 0.91fr)
-      minmax(0, 1.35fr) minmax(0, 1.35fr) minmax(0, 1.11fr) minmax(0, 2.00fr);
+      minmax(0, 1.18fr) minmax(0, 1.06fr) minmax(0, 0.99fr) minmax(0, 0.99fr) minmax(0, 0.91fr)
+      minmax(0, 1.30fr) minmax(0, 1.30fr) minmax(0, 1.06fr) minmax(0, 2.00fr);
     gap: 0.2rem;
   }
   .stat-tiles li {

@@ -110,6 +110,8 @@ func jsonKeys(t *testing.T, b []byte) []string {
 type statsJSON struct {
 	BoxesOnline    int      `json:"boxes_online"`
 	BoxesTotal     int      `json:"boxes_total"`
+	TabsOnline     int      `json:"browser_tabs_online"`
+	TabsAll        int      `json:"browser_tabs_all"`
 	MemoryGBShared int      `json:"memory_gb_shared"`
 	MemoryGBTotal  int      `json:"memory_gb_total"`
 	GPUCoresShared int      `json:"gpu_cores_shared"`
@@ -209,7 +211,7 @@ func TestStats(t *testing.T) {
 	if cc := r.hdr.Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control %q", cc)
 	}
-	want := []string{"boxes_online", "boxes_total", "calls_all", "calls_today", "equivalent_tokens_all", "gpu_cores_shared", "gpu_cores_total",
+	want := []string{"boxes_online", "boxes_total", "browser_tabs_all", "browser_tabs_online", "calls_all", "calls_today", "equivalent_tokens_all", "gpu_cores_shared", "gpu_cores_total",
 		"images_created_all", "keys_all", "keys_today", "memory_gb_shared", "memory_gb_total", "models_shared",
 		"seconds_transcribed_all", "throughput", "tokens_all", "tokens_today", "videos_created_all"}
 	if got := jsonKeys(t, r.body); !slices.Equal(got, want) {

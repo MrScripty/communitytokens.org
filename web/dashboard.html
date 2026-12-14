@@ -77,7 +77,7 @@
   </div>
   <div class="window-body">
     <ul class="stat-tiles">
-      <li><span class="stat-label">Boxes online</span><span class="stat-value"><span data-stat="boxes_online">–</span> <span class="stat-of stat-part" data-stat="boxes_total_text"></span></span></li>
+      <li><span class="stat-label">Boxes online</span><span class="stat-value"><span data-stat="boxes_online">–</span> <span class="stat-of stat-part" data-stat="boxes_total_text"></span> <span class="stat-of stat-part" data-stat="browser_tabs_text"></span></span></li>
       <li><span class="stat-label">Memory shared</span><span class="stat-value"><span data-stat="memory_gb_shared">–</span> <span class="stat-of stat-part" data-stat="memory_gb_total_text"></span></span></li>
       <li><span class="stat-label">GPU cores shared</span><span class="stat-value"><span data-stat="gpu_cores_shared">–</span> <span class="stat-of stat-part" data-stat="gpu_cores_total_text"></span></span></li>
       <li><span class="stat-label">Keys issued today</span><span class="stat-value"><span data-stat="keys_today">–</span> <span class="stat-of stat-part" data-stat="keys_all_text"></span></span></li>
@@ -248,6 +248,7 @@
   </div>
   <div class="window-body">
     <p class="lede">Ephemeral browser tabs running small WebAssembly or on-device models, each admitted with a peer-vouched key or box owner key. Kept separate from dedicated boxes and default chat routing. <a class="button" href="/browser-node">Open BrowserNode.exe</a></p>
+    <p id="dash-bn-summary" class="keyline" role="status"></p>
     <p id="dash-bn-empty" class="empty">Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</p>
     <div id="dash-bn-list" class="bn-grid"></div>
   </div>

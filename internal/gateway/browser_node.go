@@ -26,17 +26,18 @@ const (
 	nodeKindDedicated = "dedicated"
 	nodeKindWasmTab   = "wasm-tab"
 
-	maxBrowserNodes      = 32
-	maxBrowserTickets    = 64
-	browserTicketTTL     = 45 * time.Second
-	browserAuthTimeout   = 10 * time.Second
-	browserCallTimeout   = 90 * time.Second
-	browserReadLimit     = 1 << 20
-	browserMaxTokensCap  = 1024
-	browserPingEvery     = 25 * time.Second
-	browserMaxChatBody   = 256 << 10
-	browserMaxTextField  = 64
-	browserMaxEngineText = 64
+	maxBrowserNodes          = 32
+	maxBrowserTickets        = 64
+	browserTicketTTL         = 45 * time.Second
+	browserAuthTimeout       = 10 * time.Second
+	browserCallTimeout       = 90 * time.Second
+	browserReadLimit         = 1 << 20
+	browserMaxTokensCap      = 1024
+	browserMaxReportedTokens = 16_384
+	browserPingEvery         = 25 * time.Second
+	browserMaxChatBody       = 256 << 10
+	browserMaxTextField      = 64
+	browserMaxEngineText     = 64
 )
 
 type browserNodeTicket struct {
@@ -86,7 +87,8 @@ type browserNode struct {
 	activeReqID string
 	activeCh    chan browserNodeEvent
 
-	callsServed atomic.Int64
+	callsServed  atomic.Int64
+	tokensServed atomic.Int64
 }
 
 func (n *browserNode) sendJSON(ctx context.Context, v any) error {
@@ -194,6 +196,7 @@ type browserNodeView struct {
 	Slots        int       `json:"slots"`
 	Busy         bool      `json:"busy"`
 	CallsServed  int64     `json:"calls_served"`
+	TokensServed int64     `json:"tokens_served"`
 	ConnectedAt  time.Time `json:"connected_at"`
 	APIBase      string    `json:"api_base"`
 	Endpoint     string    `json:"endpoint"`
@@ -221,6 +224,7 @@ func (n *browserNode) view(baseURL string) browserNodeView {
 		Slots:        1,
 		Busy:         n.isBusy(),
 		CallsServed:  n.callsServed.Load(),
+		TokensServed: n.tokensServed.Load(),
 		ConnectedAt:  n.connectedAt,
 		APIBase:      baseURL + "/api/browser-nodes/" + n.id + "/v1",
 		Endpoint:     "/api/browser-nodes/" + n.id + "/v1/chat/completions",
@@ -452,6 +456,10 @@ func (g *Gateway) serveBrowserAgent(w http.ResponseWriter, r *http.Request) {
 	g.browserNodes.byKey[node.keyID] = node.id
 	g.browserNodes.mu.Unlock()
 
+	if err := g.st.RecordBrowserTab(context.WithoutCancel(ctx), node.id, node.keyID, node.displayName, node.model, now); err != nil {
+		log.Printf("browser node %s: record tab: %v", node.id, err)
+	}
+
 	if replaced != nil {
 		replaced.failActive("replaced by a newer browser tab on the same key")
 		replaced.cancel()
@@ -538,6 +546,51 @@ func (g *Gateway) listBrowserNodeViews() []browserNodeView {
 		return strings.Compare(a.ID, b.ID)
 	})
 	return out
+}
+
+func (g *Gateway) countOnlineBrowserTabs() int {
+	g.browserNodes.mu.Lock()
+	defer g.browserNodes.mu.Unlock()
+	return len(g.browserNodes.nodes)
+}
+
+func (g *Gateway) recordBrowserUsage(ctx context.Context, node *browserNode, keyID, model string, started, firstTokenAt time.Time, promptToks, compToks int) {
+	var ptPtr, ctPtr *int
+	var totalToks int64
+	if promptToks > 0 && promptToks <= browserMaxReportedTokens {
+		p := promptToks
+		ptPtr = &p
+		totalToks += int64(p)
+	}
+	if compToks > 0 && compToks <= browserMaxReportedTokens {
+		c := compToks
+		ctPtr = &c
+		totalToks += int64(c)
+	}
+	var ttft *int
+	if !firstTokenAt.IsZero() {
+		ms := max(int(firstTokenAt.Sub(started).Milliseconds()), 0)
+		ttft = &ms
+	}
+	durMS := max(int(g.now().Sub(started).Milliseconds()), 0)
+	node.callsServed.Add(1)
+	if totalToks > 0 {
+		node.tokensServed.Add(totalToks)
+	}
+	if err := g.st.InsertUsage(ctx, store.Usage{
+		ID:               newID(),
+		TS:               started,
+		Box:              node.id,
+		KeyID:            keyID,
+		Model:            model,
+		PromptTokens:     ptPtr,
+		CompletionTokens: ctPtr,
+		TTFTMS:           ttft,
+		DurationMS:       durMS,
+		Status:           http.StatusOK,
+	}); err != nil {
+		log.Printf("browser node %s: usage: %v", node.id, err)
+	}
 }
 
 func (g *Gateway) listBrowserNodes(w http.ResponseWriter, _ *http.Request) {
@@ -662,8 +715,10 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	created := g.now().Unix()
+	started := g.now()
+	created := started.Unix()
 	completionID := "chatcmpl-" + randomHex(8)
+	var firstTokenAt time.Time
 
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -680,6 +735,9 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 				case "chunk":
 					if ev.Delta == "" {
 						continue
+					}
+					if firstTokenAt.IsZero() {
+						firstTokenAt = g.now()
 					}
 					wroteAny = true
 					chunk, _ := json.Marshal(map[string]any{
@@ -700,6 +758,9 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 					}
 				case "done":
 					if !wroteAny && ev.Content != "" {
+						if firstTokenAt.IsZero() {
+							firstTokenAt = g.now()
+						}
 						chunk, _ := json.Marshal(map[string]any{
 							"id":            completionID,
 							"object":        "chat.completion.chunk",
@@ -730,12 +791,17 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 							"delta":         map[string]any{},
 							"finish_reason": finish,
 						}},
+						"usage": map[string]any{
+							"prompt_tokens":     ev.PromptTokens,
+							"completion_tokens": ev.CompletionTokens,
+							"total_tokens":      ev.PromptTokens + ev.CompletionTokens,
+						},
 					})
 					_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", finalChunk)
 					if flusher != nil {
 						flusher.Flush()
 					}
-					node.callsServed.Add(1)
+					g.recordBrowserUsage(sctx, node, callerKey.ID, model, started, firstTokenAt, ev.PromptTokens, ev.CompletionTokens)
 					return
 				case "error":
 					if !wroteAny {
@@ -760,8 +826,14 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 		case ev := <-ch:
 			switch ev.Type {
 			case "chunk":
+				if ev.Delta != "" && firstTokenAt.IsZero() {
+					firstTokenAt = g.now()
+				}
 				buf.WriteString(ev.Delta)
 			case "done":
+				if firstTokenAt.IsZero() {
+					firstTokenAt = g.now()
+				}
 				content := buf.String()
 				if content == "" {
 					content = ev.Content
@@ -770,7 +842,7 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 				if finish == "" {
 					finish = "stop"
 				}
-				node.callsServed.Add(1)
+				g.recordBrowserUsage(sctx, node, callerKey.ID, model, started, firstTokenAt, ev.PromptTokens, ev.CompletionTokens)
 				writeJSON(w, http.StatusOK, map[string]any{
 					"id":            completionID,
 					"object":        "chat.completion",
