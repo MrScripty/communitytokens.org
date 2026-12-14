@@ -5,7 +5,7 @@
 <img src="web/img/critter.png" width="56" alt="Critter">
 <img src="web/img/wizard.png" width="56" alt="Wizard Lizard">
 &nbsp;&nbsp;
-<img src="web/img/economyofwisdom-logo.png" width="56" alt="Economy of Wisdom Foundation">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/economyofwisdom-logo-dark.png"><img src="web/img/economyofwisdom-logo.png" width="56" alt="Economy of Wisdom Foundation"></picture>
 
 # Contributing to CommunityTokens.org
 
