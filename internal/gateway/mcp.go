@@ -187,6 +187,16 @@ var mcpToolCatalog = []mcpToolDef{
 		},
 		Annotations: mcpReadOnlyHints,
 	},
+	{
+		Name:        "ct_list_browser_nodes",
+		Description: "List currently online vouched WebAssembly/WebGPU browser tabs (node_kind: wasm-tab) with their trust label, voucher boxes, model, engine, GPU, busy state, and opt-in chat endpoint.",
+		InputSchema: map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{},
+			"additionalProperties": false,
+		},
+		Annotations: mcpReadOnlyHints,
+	},
 }
 
 func (g *Gateway) mcpMethodNotAllowed(w http.ResponseWriter, _ *http.Request) {
@@ -485,6 +495,13 @@ func (g *Gateway) callMCPTool(ctx context.Context, name string, rawArgs json.Raw
 			SubjectID:   shownSubject(stType, canonicalID, rawID),
 			Count:       len(vouchers),
 			Vouchers:    vouchers,
+		}), nil
+
+	case "ct_list_browser_nodes":
+		nodes := g.listBrowserNodeViews()
+		return mcpJSONResult(map[string]any{
+			"count": len(nodes),
+			"nodes": nodes,
 		}), nil
 
 	default:

@@ -99,7 +99,7 @@ func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
 	// ping returns {}.
 	callMCP(`{"jsonrpc":"2.0","id":"p1","method":"ping"}`).want(t, http.StatusOK)
 
-	// tools/list returns all 6 read-only tools.
+	// tools/list returns all 7 read-only tools.
 	listRes := callMCP(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`).want(t, http.StatusOK)
 	var listWrap struct {
 		Result struct {
@@ -107,8 +107,8 @@ func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
 		} `json:"result"`
 	}
 	listRes.decode(t, &listWrap)
-	if len(listWrap.Result.Tools) != 6 {
-		t.Fatalf("tools/list count = %d, want 6", len(listWrap.Result.Tools))
+	if len(listWrap.Result.Tools) != 7 {
+		t.Fatalf("tools/list count = %d, want 7", len(listWrap.Result.Tools))
 	}
 	for _, td := range listWrap.Result.Tools {
 		if !td.Annotations.ReadOnlyHint || td.Annotations.DestructiveHint {

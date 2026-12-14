@@ -3390,3 +3390,191 @@ td.none {
   border: 2px solid;
   border-color: var(--dark) var(--white) var(--white) var(--dark);
 }
+
+/* BrowserNode.exe: local WebAssembly worker & vouched browser tabs */
+.bn-body {
+  display: grid;
+  gap: 1rem;
+}
+
+.bn-caps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.bn-cap {
+  background: var(--white);
+  color: var(--black);
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.55rem 0.7rem;
+}
+
+.bn-cap dt {
+  font-family: var(--pixel);
+  font-size: 0.85rem;
+  color: var(--navy);
+  /* on: --white */
+}
+
+.bn-cap dd {
+  margin: 0.2rem 0 0;
+  font-weight: 700;
+  color: var(--black);
+  /* on: --white */
+}
+
+.bn-panel {
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  background: var(--light);
+  color: var(--black);
+  padding: 0.8rem 1rem;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.bn-panel h3 {
+  margin: 0;
+}
+
+.bn-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  align-items: flex-end;
+}
+
+.bn-share-grid,
+.bn-local-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.7rem;
+}
+
+.bn-field {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.bn-grow {
+  flex: 1 1 18rem;
+}
+
+.bn-field span {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--black);
+  /* on: --light */
+}
+
+.bn-field input,
+.bn-field select {
+  font: inherit;
+  padding: 0.4rem 0.5rem;
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  background: var(--white);
+  color: var(--black);
+}
+
+.bn-output {
+  margin: 0;
+  padding: 0.7rem 0.85rem;
+  background: var(--night);
+  color: var(--green);
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  font-family: var(--term);
+  font-size: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 4.5rem;
+}
+
+.bn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.bn-pill {
+  display: inline-block;
+  font-family: var(--pixel);
+  font-size: 0.85rem;
+  padding: 0.15rem 0.55rem;
+  border: 2px solid var(--dark);
+  background: var(--grey);
+  color: var(--black);
+}
+
+.bn-pill.online {
+  background: var(--green);
+  color: var(--black);
+}
+
+.bn-pill.busy {
+  background: var(--navy);
+  color: var(--white);
+}
+
+.bn-log-wrap {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.bn-log {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  list-style: none;
+  background: var(--white);
+  color: var(--black);
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  max-height: 9rem;
+  overflow-y: auto;
+  font-family: var(--term);
+  font-size: 0.95rem;
+}
+
+.bn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.8rem;
+}
+
+.bn-card {
+  background: var(--white);
+  color: var(--black);
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.75rem 0.9rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.bn-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bn-card-trust {
+  margin: 0;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--navy);
+  /* on: --white */
+}
+
+.bn-card-meta {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--black);
+  /* on: --white */
+}
