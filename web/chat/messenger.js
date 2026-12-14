@@ -203,18 +203,20 @@
       return Number.isInteger(v) && v > 0 ? v : 0;
     }
 
-    const CAP_ORDER = ["chat", "images", "speech", "transcriptions"];
+    const CAP_ORDER = ["chat", "images", "speech", "transcriptions", "videos"];
     const CAP_LABELS = {
       chat: "Chat",
       images: "Images",
       speech: "Speech",
       transcriptions: "Transcribe",
+      videos: "Videos",
     };
     const CAP_WORDS = {
       chat: "chat",
       images: "image generation",
       speech: "speech synthesis",
       transcriptions: "audio transcription",
+      videos: "video generation",
     };
 
     function capsOf(card) {
@@ -369,6 +371,9 @@
       const labels = state.box.capabilities.map((c) => CAP_LABELS[c]).filter(Boolean).join(", ");
       if (state.box.capabilities.includes("images")) {
         return ["on ", { iso: state.box.name }, " · ", { iso: state.model }, " (", labels, " only: use /image)"];
+      }
+      if (state.box.capabilities.includes("videos")) {
+        return ["on ", { iso: state.box.name }, " · ", { iso: state.model }, " (", labels, " only: use /video)"];
       }
       return ["on ", { iso: state.box.name }, " · ", { iso: state.model }, " (", labels, " only)"];
     }
@@ -1157,6 +1162,14 @@
         handler: runImage,
       },
       {
+        name: "video",
+        group: "general",
+        usage: "/video <prompt>",
+        help: "Generate a short video clip with an available video model.",
+        callsModel: true,
+        handler: runVideo,
+      },
+      {
         name: "speak",
         group: "general",
         usage: "/speak <text>",
@@ -1617,6 +1630,157 @@
         target.append(gallery);
         const count = blobs.length === 1 ? "1 image" : blobs.length + " images";
         note(p, "meta", "Generated " + count + " in " + elapsed);
+        scrollDown(true);
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    function videoExt(ct) {
+      if (ct.includes("webm")) {
+        return "webm";
+      }
+      if (ct.includes("quicktime")) {
+        return "mov";
+      }
+      return "mp4";
+    }
+
+    function waitAbortable(ms, signal) {
+      return new Promise((resolve) => {
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        const t = setTimeout(resolve, ms);
+        signal.addEventListener("abort", () => {
+          clearTimeout(t);
+          resolve();
+        }, { once: true });
+      });
+    }
+
+    // runVideo calls POST /v1/videos and handles both synchronous video/* responses and
+    // OpenAI/ComfyUI async job polling (GET /v1/videos/{id} -> GET /v1/videos/{id}/content).
+    async function runVideo(p, prompt) {
+      if (!prompt) {
+        render(cmdLine(p), "Usage: /video <prompt>", true);
+        return;
+      }
+      const target = checkReady(p, "videos");
+      if (!target) {
+        return;
+      }
+      const box = target.box;
+      const model = target.model;
+      const convo = convos[p.id];
+      clearRetries(convo);
+      line(p, "You", "you").textContent = "/video " + prompt;
+      scrollDown(true);
+      const waiting = startWaiting(p, "Generating video on " + box.name, box, true);
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+      const t0 = performance.now();
+      let failure = "";
+      let failStatus = 0;
+      let clip = null;
+      try {
+        const res = await callBox(box.api, "/videos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model, prompt: prompt }),
+        }, ctl.signal);
+        if (!res.ok) {
+          failStatus = res.status;
+          failure = await readError(res, box);
+        } else {
+          const ct = (res.headers.get("Content-Type") || "").toLowerCase();
+          if (ct.startsWith("video/") || ct.startsWith("application/octet-stream")) {
+            clip = { blob: await res.blob(), ext: videoExt(ct) };
+          } else {
+            const data = await res.json();
+            const inline = (data && typeof data.b64_json === "string" && data.b64_json) ||
+              (data && Array.isArray(data.data) && data.data[0] && typeof data.data[0].b64_json === "string" ? data.data[0].b64_json : "");
+            if (inline) {
+              clip = { blob: base64ToBlob(inline, "video/mp4"), ext: "mp4" };
+            } else if (data && typeof data.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(data.id)) {
+              const jobId = data.id;
+              let jobStatus = String(data.status || "queued").toLowerCase();
+              while (!ctl.signal.aborted && jobStatus !== "completed" && jobStatus !== "succeeded") {
+                if (jobStatus === "failed" || jobStatus === "cancelled" || jobStatus === "canceled") {
+                  failure = box.name + ": video job " + jobStatus + ".";
+                  break;
+                }
+                await waitAbortable(2000, ctl.signal);
+                if (ctl.signal.aborted) {
+                  break;
+                }
+                const poll = await callBox(box.api, "/videos/" + encodeURIComponent(jobId), { method: "GET" }, ctl.signal);
+                if (!poll.ok) {
+                  failStatus = poll.status;
+                  failure = await readError(poll, box);
+                  break;
+                }
+                const info = await poll.json();
+                jobStatus = String((info && info.status) || "").toLowerCase();
+                if (info && typeof info.progress === "number" && Number.isFinite(info.progress)) {
+                  const pct = info.progress <= 1 ? Math.round(info.progress * 100) : Math.round(info.progress);
+                  waiting.setProgress(pct, 100, jobStatus);
+                }
+              }
+              if (!failure && !ctl.signal.aborted) {
+                const dl = await callBox(box.api, "/videos/" + encodeURIComponent(jobId) + "/content", { method: "GET" }, ctl.signal);
+                if (!dl.ok) {
+                  failStatus = dl.status;
+                  failure = await readError(dl, box);
+                } else {
+                  const dlCT = (dl.headers.get("Content-Type") || "").toLowerCase();
+                  clip = { blob: await dl.blob(), ext: videoExt(dlCT) };
+                }
+              }
+            } else {
+              failure = box.name + ": no video data or job id returned.";
+            }
+          }
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          failure = "Could not reach " + box.name + ".";
+        }
+      }
+      const stopped = ctl.signal.aborted;
+      waiting.stop();
+      state.busy = null;
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+
+      if (stopped) {
+        note(p, "meta", "Stopped.");
+      } else if (failure) {
+        note(p, "system", failure);
+        if (failStatus === 429 || failStatus === 503) {
+          addRetry(p, () => runVideo(p, prompt));
+        }
+      } else if (clip) {
+        const elapsed = secs(performance.now() - t0);
+        const out = line(p, p.name, "media");
+        const url = trackURL(convo, clip.blob);
+        const fig = el("figure", "media-figure");
+        const vid = el("video", "media-video");
+        vid.controls = true;
+        vid.playsInline = true;
+        vid.src = url;
+        vid.addEventListener("loadedmetadata", () => scrollDown(true));
+        const actions = el("div", "media-actions");
+        const save = el("a", "btn btn-sm", "Save");
+        save.href = url;
+        save.download = "video." + clip.ext;
+        actions.append(save);
+        fig.append(vid, mediaCredit(box, model, elapsed), actions);
+        out.append(fig);
+        note(p, "meta", "Generated video in " + elapsed);
         scrollDown(true);
       }
       scrollDown(false);

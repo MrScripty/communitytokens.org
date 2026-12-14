@@ -35,9 +35,46 @@ const (
 	CapImages         = "images"
 	CapSpeech         = "speech"
 	CapTranscriptions = "transcriptions"
+	CapVideos         = "videos"
 )
 
-var canonicalCapabilities = []string{CapChat, CapImages, CapSpeech, CapTranscriptions}
+var canonicalCapabilities = []string{CapChat, CapImages, CapSpeech, CapTranscriptions, CapVideos}
+
+// ValidVideoJobPath reports whether path is an async video job status (/v1/videos/{id}) or
+// content download (/v1/videos/{id}/content) route with a safe single-segment job ID.
+func ValidVideoJobPath(path string) (jobID string, isContent, ok bool) {
+	rest, cut := strings.CutPrefix(path, "/v1/videos/")
+	if !cut || rest == "" {
+		return "", false, false
+	}
+	if id, hasContent := strings.CutSuffix(rest, "/content"); hasContent {
+		if !validVideoJobID(id) {
+			return "", false, false
+		}
+		return id, true, true
+	}
+	if !validVideoJobID(rest) {
+		return "", false, false
+	}
+	return rest, false, true
+}
+
+func validVideoJobID(id string) bool {
+	if len(id) < 1 || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlphaNum {
+			return false
+		}
+		if !isAlphaNum && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return !strings.Contains(id, "..")
+}
 
 // NormalizeCapabilities keeps only the known capability names, deduplicated in canonical order.
 // Returns nil when none are present so omitempty stays clean on the wire.

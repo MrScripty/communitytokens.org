@@ -39,6 +39,7 @@ const (
 	pathImagesGenerations   = "/v1/images/generations"
 	pathAudioSpeech         = "/v1/audio/speech"
 	pathAudioTranscriptions = "/v1/audio/transcriptions"
+	pathVideos              = "/v1/videos"
 )
 
 // ErrTooLarge is ShapeRequest's error for a body over MaxBody.
@@ -199,7 +200,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown box")
 		return
 	}
-	relayed := r.Method == http.MethodPost && isRelayedPath(r.URL.Path)
+	_, videoContent, videoJob := proto.ValidVideoJobPath(r.URL.Path)
+	isVideoGet := r.Method == http.MethodGet && videoJob
+	relayed := (r.Method == http.MethodPost && isRelayedPath(r.URL.Path)) || isVideoGet
 	if !relayed && (r.Method != http.MethodGet || r.URL.Path != pathModels) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
@@ -212,7 +215,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid key")
 		return
 	}
-	if relayed && !p.allow(key.ID, start) { // model lists do not count toward the limits
+	// Model lists and async video status/download follow-ups do not burn generation quotas.
+	if relayed && !isVideoGet && !p.allow(key.ID, start) {
 		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}
@@ -243,9 +247,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Record a ledger row for relayed calls, skipping intermediate async video status polls
+	// (GET /v1/videos/{id}) while recording both creation (POST /v1/videos) and delivery (/content).
+	recordLedger := relayed && (!isVideoGet || videoContent)
 	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
-		if relayed {
+		if recordLedger {
 			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil)
 		}
 		return
@@ -254,14 +261,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.writeModels(w, box)
 		return
 	}
-	limit := int64(MaxBody)
-	if r.URL.Path == pathAudioTranscriptions {
-		limit = MaxAudioBody
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "could not read the request body")
-		return
+	var body []byte
+	if r.Method == http.MethodPost {
+		limit := int64(MaxBody)
+		if r.URL.Path == pathAudioTranscriptions {
+			limit = MaxAudioBody
+		}
+		body, err = io.ReadAll(io.LimitReader(r.Body, limit+1))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "could not read the request body")
+			return
+		}
 	}
 	req, model, stream, rm, err := p.prepareRelay(sctx, r, box, body)
 	if errors.Is(err, ErrTooLarge) {
@@ -278,7 +288,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, stream, req, rm, start)
-	p.ledger(sctx, box, key.ID, model, start, status, m)
+	if recordLedger {
+		p.ledger(sctx, box, key.ID, model, start, status, m)
+	}
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
 	}
@@ -288,7 +300,7 @@ var errInternal = errors.New("internal error")
 
 func isRelayedPath(path string) bool {
 	switch path {
-	case pathChatCompletions, pathImagesGenerations, pathAudioSpeech, pathAudioTranscriptions:
+	case pathChatCompletions, pathImagesGenerations, pathAudioSpeech, pathAudioTranscriptions, pathVideos:
 		return true
 	}
 	return false
@@ -364,7 +376,17 @@ func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, 
 		}
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: body,
 			Header: map[string]string{"Content-Type": ct}}, model, false, extractRequestMedia(r.URL.Path, ct, body), nil
+	case pathVideos:
+		shaped, model, err := ShapeVideoRequest(body, shared)
+		if err != nil {
+			return proto.Frame{}, "", false, requestMedia{}, err
+		}
+		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
+			Header: map[string]string{"Content-Type": "application/json"}}, model, false, requestMedia{path: r.URL.Path}, nil
 	default:
+		if _, _, ok := proto.ValidVideoJobPath(r.URL.Path); ok && r.Method == http.MethodGet {
+			return proto.Frame{Method: r.Method, Path: r.URL.Path}, "", false, requestMedia{path: r.URL.Path}, nil
+		}
 		return proto.Frame{}, "", false, requestMedia{}, errors.New("not found")
 	}
 }
@@ -546,6 +568,21 @@ func allowedResponseType(path, mt string) bool {
 		switch mt {
 		case "application/json", "text/plain", "text/vtt", "application/x-subrip", "text/srt":
 			return true
+		}
+	case pathVideos:
+		switch mt {
+		case "application/json", "text/event-stream", "video/mp4", "video/webm", "video/quicktime", "application/octet-stream":
+			return true
+		}
+	default:
+		if _, isContent, ok := proto.ValidVideoJobPath(path); ok {
+			if isContent {
+				switch mt {
+				case "video/mp4", "video/webm", "video/quicktime", "application/octet-stream", "application/json":
+					return true
+				}
+			}
+			return mt == "application/json" || mt == "text/event-stream"
 		}
 	}
 	return false
@@ -773,6 +810,16 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 			q := max(store.RoundTenth(sec), 0.1)
 			kind, unit, qty = store.MediaKindTranscription, store.MediaUnitSecond, &q
 		}
+	case pathVideos:
+		if strings.HasPrefix(m.respType, "video/") {
+			q := 1.0
+			kind, unit, qty = store.MediaKindVideo, store.MediaUnitVideo, &q
+		}
+	default:
+		if _, isContent, ok := proto.ValidVideoJobPath(m.req.path); ok && isContent && strings.HasPrefix(m.respType, "video/") {
+			q := 1.0
+			kind, unit, qty = store.MediaKindVideo, store.MediaUnitVideo, &q
+		}
 	}
 	if qty != nil && !engineTokens {
 		eq = store.EquivalentTokensFor(unit, *qty)
@@ -959,6 +1006,17 @@ func ShapeImageRequest(body []byte, shared []proto.Model) ([]byte, string, error
 // ShapeSpeechRequest validates a POST /v1/audio/speech body: it requires a shared model spelled
 // once as "model" within MaxBody and returns valid bodies unchanged.
 func ShapeSpeechRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
+	_, model, err := checkJSONModel(body, shared)
+	if err != nil {
+		return nil, "", err
+	}
+	return body, model, nil
+}
+
+// ShapeVideoRequest validates a POST /v1/videos body: it requires a shared model spelled once
+// as "model" within MaxBody and returns valid bodies unchanged so engine-specific options
+// (prompt, seed, preview, duration, size) pass through intact.
+func ShapeVideoRequest(body []byte, shared []proto.Model) ([]byte, string, error) {
 	_, model, err := checkJSONModel(body, shared)
 	if err != nil {
 		return nil, "", err

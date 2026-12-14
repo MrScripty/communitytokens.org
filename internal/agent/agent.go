@@ -40,7 +40,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.11"
+	Version  = "0.1.12"
 	Revision = "dev"
 )
 
@@ -1539,7 +1539,12 @@ func endpointCapability(path string) string {
 		return proto.CapSpeech
 	case "/v1/audio/transcriptions":
 		return proto.CapTranscriptions
+	case "/v1/videos":
+		return proto.CapVideos
 	default:
+		if _, _, ok := proto.ValidVideoJobPath(path); ok {
+			return proto.CapVideos
+		}
 		return ""
 	}
 }
@@ -1601,8 +1606,10 @@ func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req pr
 		rl.models(ctx, send, req.ID)
 	case req.Method == http.MethodPost && req.Path == "/v1/chat/completions":
 		rl.chat(ctx, send, req)
-	case req.Method == http.MethodPost && (req.Path == "/v1/images/generations" || req.Path == "/v1/audio/speech"):
+	case req.Method == http.MethodPost && (req.Path == "/v1/images/generations" || req.Path == "/v1/audio/speech" || req.Path == "/v1/videos"):
 		rl.jsonPost(ctx, send, req)
+	case req.Method == http.MethodGet && func() bool { _, _, ok := proto.ValidVideoJobPath(req.Path); return ok }():
+		rl.forwardMethod(ctx, send, req.ID, http.MethodGet, req.Path, "", nil, req.Path)
 	case req.Method == http.MethodPost && req.Path == "/v1/audio/transcriptions":
 		rl.transcription(ctx, send, req)
 	default:
@@ -1788,15 +1795,26 @@ func (rl *relay) transcription(ctx context.Context, send func(proto.Frame) error
 
 // forward streams one validated POST call to rl.base+path and relays its response in chunks.
 func (rl *relay) forward(ctx context.Context, send func(proto.Frame) error, id uint64, path, contentType string, body []byte, label string) {
+	rl.forwardMethod(ctx, send, id, http.MethodPost, path, contentType, body, label)
+}
+
+// forwardMethod streams one validated HTTP call to rl.base+path and relays its response in chunks.
+func (rl *relay) forwardMethod(ctx context.Context, send func(proto.Frame) error, id uint64, method, path, contentType string, body []byte, label string) {
 	n := rl.seq.Add(1)
 	start := time.Now()
 	rl.say("request %d: %s", n, label)
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+path, bytes.NewReader(body))
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	hreq, err := http.NewRequestWithContext(ctx, method, rl.base+path, bodyReader)
 	if err != nil {
 		reply(send, id, http.StatusInternalServerError, "internal error")
 		return
 	}
-	hreq.Header.Set("Content-Type", contentType)
+	if contentType != "" {
+		hreq.Header.Set("Content-Type", contentType)
+	}
 	resp, err := rl.client.Do(hreq)
 	if err != nil {
 		rl.fail(ctx, send, id, n, "engine unavailable", err)
