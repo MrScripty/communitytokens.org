@@ -56,6 +56,13 @@
       avatar: "/_/img/logo-128.png",
       system: "You are a research assistant: help explore questions and summarize what is known, and say when you are unsure.",
     },
+    {
+      id: "group",
+      name: "Co-Create Room",
+      avatar: "/_/img/logo-128.png",
+      system: "You are participating in a co-creative group chat room on CommunityTokens.org with multiple humans and community AI models. Be concise, collaborative, and build directly on what the participants wrote.",
+      isGroup: true,
+    },
   ];
 
   const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
@@ -85,19 +92,33 @@
       boxName: $("box-name"),
       modelPick: $("model-pick"),
       contacts: $("contacts"),
+      groupContactItem: $("group-contact-item"),
       chatAvatar: $("chat-avatar"),
       chatName: $("chat-name"),
       chatRuns: $("chat-runs"),
       chatCaps: $("chat-caps"),
       clear: $("clear"),
+      roomBar: $("room-bar"),
+      roomHandle: $("room-handle"),
+      roomJoinControls: $("room-join-controls"),
+      roomActiveControls: $("room-active-controls"),
+      roomNew: $("room-new"),
+      roomCodeIn: $("room-code-in"),
+      roomJoin: $("room-join"),
+      roomCodeBadge: $("room-code-badge"),
+      roomCopy: $("room-copy"),
+      roomLeave: $("room-leave"),
+      roomMeta: $("room-meta"),
       transcript: $("transcript"),
       message: $("message"),
       cmdList: $("cmd-list"),
       cmdAnnounce: $("cmd-announce"),
       mic: $("mic"),
+      micLabel: $("mic-label"),
       audioPick: $("audio-pick"),
       audioFile: $("audio-file"),
       send: $("send"),
+      askAI: $("ask-ai"),
       stop: $("stop"),
       status: $("status"),
       load: $("load"),
@@ -116,6 +137,7 @@
       recorder: null, // {mr, stream, chunks, preset} while recording from the microphone
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
+      room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null },
     };
 
     // One conversation per contact: the turns sent as history, and the lines on the screen.
@@ -475,10 +497,17 @@
     // getJSON reads one of the site's answers. It throws when the server cannot be reached or has
     // not answered, body included, within READ_TIMEOUT; each caller shows that as a failed check.
     async function getJSON(url) {
+      const body = arguments.length > 1 ? arguments[1] : undefined;
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), READ_TIMEOUT);
+      const init = { cache: "no-store", signal: ctl.signal };
+      if (body !== undefined) {
+        init.method = "POST";
+        init.headers = { "Content-Type": "application/json" };
+        init.body = JSON.stringify(body);
+      }
       try {
-        const res = await fetch(url, { cache: "no-store", signal: ctl.signal });
+        const res = await fetch(url, init);
         let data = null;
         try {
           data = await res.json(); // the same signal bounds the body
@@ -624,8 +653,12 @@
         convos[q.id].el.hidden = q !== p;
       }
       ui.chatAvatar.src = p.avatar;
-      ui.chatName.textContent = p.name;
-      ui.message.placeholder = "Message " + p.name + ". Enter sends it; Shift and Enter starts a new line.";
+      ui.chatName.textContent = p.isGroup && state.room.code ? state.room.title + " (" + state.room.code + ")" : p.name;
+      ui.roomBar.hidden = !p.isGroup;
+      ui.clear.hidden = !!p.isGroup;
+      ui.message.placeholder = p.isGroup
+        ? "Message the room (Enter sends, Shift+Enter newline; start with @ai or click Ask AI to bring in the selected model)."
+        : "Message " + p.name + ". Enter sends it; Shift and Enter starts a new line.";
       showRuns();
       showButtons();
       scrollDown(true);
@@ -1347,7 +1380,10 @@
     function showButtons() {
       const busy = state.busy !== null;
       const rec = state.recorder !== null;
-      ui.send.disabled = busy || rec;
+      const inGroup = !!state.preset.isGroup;
+      ui.send.disabled = busy || rec || (inGroup && !state.room.code);
+      ui.askAI.hidden = !inGroup;
+      ui.askAI.disabled = busy || rec || !state.room.code;
       ui.stop.disabled = !busy;
       ui.mic.disabled = busy && !rec;
       ui.audioPick.disabled = busy || rec;
@@ -2011,7 +2047,9 @@
       const chunks = [];
       state.recorder = { mr: mr, stream: stream, chunks: chunks, preset: p };
       ui.mic.setAttribute("aria-pressed", "true");
-      ui.mic.textContent = "Stop rec";
+      if (ui.micLabel) {
+        ui.micLabel.textContent = "Stop";
+      }
       showButtons();
       mr.addEventListener("dataavailable", (e) => {
         if (e.data && e.data.size > 0) {
@@ -2025,7 +2063,9 @@
         const rec = state.recorder;
         state.recorder = null;
         ui.mic.setAttribute("aria-pressed", "false");
-        ui.mic.textContent = "Record";
+        if (ui.micLabel) {
+          ui.micLabel.textContent = "Voice";
+        }
         showButtons();
         const type = mr.mimeType || mime || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : "webm";
@@ -2055,6 +2095,10 @@
         return;
       }
       const p = state.preset;
+      if (p.isGroup && asked === undefined) {
+        sendRoomInput();
+        return;
+      }
       const typed = asked === undefined;
       let text = typed ? ui.message.value.trim() : asked;
       if (!text) {
@@ -2264,7 +2308,302 @@
       }
     }
 
+    // ---- Co-Creative Group Rooms (ephemeral in-memory SSE rooms on /messenger) ----
+
+    const groupPreset = PRESETS.find((x) => x.isGroup);
+
+    function roomAuthor() {
+      const typed = ui.roomHandle ? ui.roomHandle.value.trim() : "";
+      if (typed) {
+        return typed;
+      }
+      const fallback = "Guest-" + String(Math.floor(100 + Math.random() * 900));
+      if (ui.roomHandle) {
+        ui.roomHandle.value = fallback;
+      }
+      return fallback;
+    }
+
+    function updateRoomUI(statusMsg) {
+      const rm = state.room;
+      const joined = !!rm.code;
+      ui.roomJoinControls.hidden = joined;
+      ui.roomActiveControls.hidden = !joined;
+      if (joined) {
+        ui.roomCodeBadge.textContent = rm.code;
+        if (state.preset.isGroup) {
+          ui.chatName.textContent = (rm.title || "Co-Create Room") + " (" + rm.code + ")";
+        }
+        const who = rm.members.length ? "Participants: " + rm.members.join(", ") : "Share the invite link to collaborate live.";
+        ui.roomMeta.textContent = statusMsg ? statusMsg + " · " + who : who;
+      } else {
+        if (state.preset.isGroup) {
+          ui.chatName.textContent = "Co-Create Room";
+        }
+        ui.roomMeta.textContent = statusMsg || "Start a room or enter a room code to co-create with people and community models.";
+      }
+      showButtons();
+    }
+
+    function appendRoomMessage(m) {
+      if (!m || !groupPreset || state.room.seen.has(m.id)) {
+        return;
+      }
+      state.room.seen.add(m.id);
+      state.room.messages.push(m);
+      if (m.kind === "human" && m.author && !state.room.members.includes(m.author)) {
+        state.room.members.push(m.author);
+      }
+      const me = ui.roomHandle ? ui.roomHandle.value.trim() : "";
+      const isMe = m.kind === "human" && me && m.author.toLowerCase() === me.toLowerCase();
+      const cls = m.kind === "ai" ? "them" : (isMe ? "you" : "them");
+      const label = m.kind === "ai"
+        ? (m.box && m.model ? m.box + " · " + m.model : (m.author || "AI"))
+        : (m.author || "Guest");
+      const body = line(groupPreset, label, cls);
+      if (m.kind === "ai") {
+        render(body, m.text || "", true);
+      } else {
+        body.textContent = m.text || "";
+      }
+      scrollDown(true);
+    }
+
+    function leaveRoom(msg) {
+      if (state.room.es) {
+        state.room.es.close();
+        state.room.es = null;
+      }
+      state.room.code = "";
+      state.room.title = "";
+      state.room.members = [];
+      state.room.messages = [];
+      state.room.seen = new Set();
+      if (groupPreset) {
+        convos[groupPreset.id].el.replaceChildren();
+        note(groupPreset, "meta", msg || "Create a new room or enter a room code above to start collaborating.");
+      }
+      updateRoomUI(msg || "");
+    }
+
+    async function joinRoom(rawCode) {
+      const code = String(rawCode || "").trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9-]{2,31}$/.test(code)) {
+        updateRoomUI("Enter a valid room code (for example cedar-4821).");
+        return;
+      }
+      if (state.room.es) {
+        state.room.es.close();
+        state.room.es = null;
+      }
+      updateRoomUI("Joining " + code + "...");
+      const r = await getJSON("/api/rooms/" + encodeURIComponent(code));
+      if (!r.ok || !r.data) {
+        updateRoomUI(r.data && r.data.error && r.data.error.message ? r.data.error.message : "Room not found or expired.");
+        return;
+      }
+      const snap = r.data;
+      state.room.code = snap.code;
+      state.room.title = snap.title || "Co-Create Room";
+      state.room.members = Array.isArray(snap.members) ? snap.members.slice() : [];
+      state.room.messages = [];
+      state.room.seen = new Set();
+      convos[groupPreset.id].el.replaceChildren();
+      note(groupPreset, "meta", "Joined room " + snap.code + ". Messages are temporary and disappear when idle. Your API key stays on this page.");
+      for (const m of Array.isArray(snap.messages) ? snap.messages : []) {
+        appendRoomMessage(m);
+      }
+      const es = new EventSource("/api/rooms/" + encodeURIComponent(snap.code) + "/stream");
+      state.room.es = es;
+      es.addEventListener("snapshot", (ev) => {
+        try {
+          const s = JSON.parse(ev.data);
+          if (Array.isArray(s.members)) {
+            state.room.members = s.members.slice();
+          }
+          for (const m of Array.isArray(s.messages) ? s.messages : []) {
+            appendRoomMessage(m);
+          }
+          updateRoomUI("Connected live");
+        } catch (e) {}
+      });
+      es.addEventListener("message", (ev) => {
+        try {
+          appendRoomMessage(JSON.parse(ev.data));
+          updateRoomUI("Connected live");
+        } catch (e) {}
+      });
+      es.addEventListener("error", () => {
+        updateRoomUI("Reconnecting...");
+      });
+      updateRoomUI("Connected live");
+      ui.message.focus();
+    }
+
+    async function createNewRoom() {
+      const handle = roomAuthor();
+      updateRoomUI("Creating room...");
+      try {
+        const r = await getJSON("/api/rooms", { title: "Co-Create Room", handle: handle });
+        if (!r.ok || !r.data || !r.data.code) {
+          updateRoomUI("Could not create a room right now.");
+          return;
+        }
+        await joinRoom(r.data.code);
+      } catch (e) {
+        updateRoomUI("Could not reach the gateway to create a room.");
+      }
+    }
+
+    async function postToRoom(payload) {
+      if (!state.room.code) {
+        return false;
+      }
+      try {
+        const r = await getJSON("/api/rooms/" + encodeURIComponent(state.room.code) + "/messages", payload);
+        if (!r.ok || !r.data) {
+          note(groupPreset, "system", (r.data && r.data.error && r.data.error.message) || "Could not send to room.");
+          return false;
+        }
+        appendRoomMessage(r.data);
+        updateRoomUI("Connected live");
+        return true;
+      } catch (e) {
+        note(groupPreset, "system", "Could not reach the room.");
+        return false;
+      }
+    }
+
+    async function askRoomAI(extraPrompt) {
+      if (!state.room.code || state.busy) {
+        return;
+      }
+      const target = checkReady(groupPreset, "chat");
+      if (!target) {
+        return;
+      }
+      const box = target.box;
+      const model = target.model;
+      const history = state.room.messages.slice(-24).map((m) => ({
+        role: m.kind === "ai" ? "assistant" : "user",
+        content: m.kind === "ai" ? m.text : (m.author + ": " + m.text),
+      }));
+      if (extraPrompt) {
+        history.push({ role: "user", content: roomAuthor() + ": " + extraPrompt });
+      }
+      if (!history.length) {
+        note(groupPreset, "meta", "Write a message first, then click Ask AI.");
+        return;
+      }
+      const messages = [{ role: "system", content: groupPreset.system }].concat(history);
+      const waiting = startWaiting(groupPreset, "Asking " + box.name + " (" + model + ") for the room.", box);
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: groupPreset };
+      showButtons();
+      let answer = "";
+      let failure = "";
+      try {
+        const res = await callBox(box.api, "/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: model, messages: messages, stream: true }),
+        }, ctl.signal);
+        if (!res.ok) {
+          failure = await readError(res, box);
+        } else {
+          await readStream(res, (obj) => {
+            if (obj.error) {
+              failure = failed(box, 0, obj);
+              return;
+            }
+            const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
+            const delta = ch && (ch.delta || ch.message);
+            if (delta && typeof delta.content === "string") {
+              answer += delta.content;
+            }
+          });
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          failure = "Could not reach " + box.name + ".";
+        }
+      }
+      const stopped = ctl.signal.aborted;
+      waiting.stop();
+      state.busy = null;
+      showButtons();
+      if (stopped) {
+        note(groupPreset, "meta", "Stopped.");
+        return;
+      }
+      if (failure) {
+        note(groupPreset, "system", failure);
+        return;
+      }
+      if (answer.trim()) {
+        await postToRoom({
+          author: model,
+          kind: "ai",
+          box: box.name,
+          model: model,
+          text: answer.trim(),
+        });
+      }
+    }
+
+    async function sendRoomInput() {
+      if (!state.room.code) {
+        updateRoomUI("Create or join a room first.");
+        return;
+      }
+      const text = ui.message.value.trim();
+      if (!text) {
+        ui.message.focus();
+        return;
+      }
+      ui.message.value = "";
+      const askMatch = /^@ai\b\s*(.*)$/i.exec(text);
+      const author = roomAuthor();
+      const ok = await postToRoom({ author: author, kind: "human", text: text });
+      if (ok && askMatch) {
+        await askRoomAI("");
+      }
+      ui.message.focus();
+    }
+
     ui.send.addEventListener("click", () => send());
+    ui.askAI.addEventListener("click", () => {
+      const pending = ui.message.value.trim();
+      if (pending) {
+        ui.message.value = "";
+        postToRoom({ author: roomAuthor(), kind: "human", text: pending }).then((ok) => {
+          if (ok) {
+            askRoomAI("");
+          }
+        });
+      } else {
+        askRoomAI("");
+      }
+    });
+    ui.roomNew.addEventListener("click", () => createNewRoom());
+    ui.roomJoin.addEventListener("click", () => joinRoom(ui.roomCodeIn.value));
+    ui.roomCodeIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        joinRoom(ui.roomCodeIn.value);
+      }
+    });
+    ui.roomLeave.addEventListener("click", () => leaveRoom("Left the room."));
+    ui.roomCopy.addEventListener("click", () => {
+      if (!state.room.code || !navigator.clipboard || !navigator.clipboard.writeText) {
+        return;
+      }
+      const link = location.origin + "/messenger#room=" + encodeURIComponent(state.room.code);
+      navigator.clipboard.writeText(link).then(() => {
+        ui.roomCopy.textContent = "Copied!";
+        setTimeout(() => { ui.roomCopy.textContent = "Copy invite link"; }, 1800);
+      }).catch(() => {});
+    });
     ui.mic.addEventListener("click", () => toggleMic());
     ui.audioPick.addEventListener("click", () => ui.audioFile.click());
     ui.audioFile.addEventListener("change", () => {
@@ -2397,6 +2736,9 @@
     const statusPoller = poller(ON_SITE ? checkChosen : checkBox, STATUS_EVERY);
     if (ON_SITE) {
       ui.boxPickWrap.hidden = false;
+      if (ui.groupContactItem) {
+        ui.groupContactItem.hidden = false;
+      }
       poller(listBoxes, BOXES_EVERY).now();
       poller(siteInfo, BOXES_EVERY).now();
     } else {
@@ -2404,7 +2746,13 @@
       siteInfo();
     }
     statusPoller.now();
-    choosePreset(state.preset.id);
+    const roomParam = ON_SITE ? new URLSearchParams(location.hash.replace(/^#/, "")).get("room") : "";
+    if (ON_SITE && roomParam && /^[a-z0-9][a-z0-9-]{2,31}$/.test(roomParam.toLowerCase())) {
+      choosePreset("group");
+      joinRoom(roomParam);
+    } else {
+      choosePreset(state.preset.id);
+    }
     showStatus();
   }
 

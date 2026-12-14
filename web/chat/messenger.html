@@ -75,6 +75,11 @@
             <span class="contact-name">Research Assistant</span>
             <span class="contact-runs" data-f="runs"></span>
           </button></li>
+          <li id="group-contact-item" hidden><button class="contact" type="button" data-preset="group" aria-pressed="false">
+            <img src="/_/img/logo-128.png" alt="" width="64" height="64">
+            <span class="contact-name">Co-Create Room</span>
+            <span class="contact-runs" data-f="runs">Group chat with people + AI</span>
+          </button></li>
         </ul>
       </nav>
 
@@ -88,6 +93,24 @@
           </div>
           <button id="clear" class="btn" type="button">Clear conversation</button>
         </div>
+        <div id="room-bar" class="room-bar" hidden>
+          <div class="room-row">
+            <label for="room-handle">Name:</label>
+            <input id="room-handle" class="room-input" type="text" maxlength="32" autocomplete="off" placeholder="Your name">
+            <span id="room-join-controls" class="room-controls">
+              <button id="room-new" class="btn btn-sm btn-go" type="button">New room</button>
+              <label for="room-code-in" class="visually-hidden">Room code</label>
+              <input id="room-code-in" class="room-input room-code-input" type="text" maxlength="32" autocomplete="off" placeholder="room-code">
+              <button id="room-join" class="btn btn-sm" type="button">Join</button>
+            </span>
+            <span id="room-active-controls" class="room-controls" hidden>
+              <strong id="room-code-badge" class="room-badge"></strong>
+              <button id="room-copy" class="btn btn-sm" type="button">Copy invite link</button>
+              <button id="room-leave" class="btn btn-sm" type="button">Leave</button>
+            </span>
+          </div>
+          <p id="room-meta" class="room-meta" role="status"></p>
+        </div>
         <div id="transcript" class="transcript" role="log" aria-labelledby="chat-name" tabindex="0"></div>
         <div class="compose">
           <div class="compose-input">
@@ -95,14 +118,21 @@
             <div id="cmd-list" class="cmd-list" role="listbox" aria-label="Commands" hidden></div>
             <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Type a message or /help. Enter sends it; Shift and Enter starts a new line."></textarea>
             <div class="compose-media">
-              <button id="mic" class="btn btn-sm" type="button" aria-pressed="false">Record</button>
+              <button id="mic" class="btn btn-sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
+                <svg class="mic-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                  <rect x="6" y="1" width="4" height="8" rx="2" fill="currentColor"/>
+                  <path d="M4 7v1a4 4 0 0 0 8 0V7h-1.5v1a2.5 2.5 0 0 1-5 0V7H4zm3.25 5.9V14H5v1.5h6V14H8.75v-1.1h-1.5z" fill="currentColor"/>
+                </svg>
+                <span id="mic-label">Voice</span>
+              </button>
               <button id="audio-pick" class="btn btn-sm" type="button">Audio file</button>
               <input id="audio-file" type="file" accept="audio/*" aria-label="Choose an audio file to transcribe" hidden>
             </div>
             <p id="cmd-announce" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
           </div>
           <div class="compose-buttons">
-            <button id="send" class="btn btn-go" type="button">Send</button>
+            <button id="send" class="btn btn-go" type="button" title="Send message (Enter)">Send</button>
+            <button id="ask-ai" class="btn" type="button" hidden>Ask AI</button>
             <button id="stop" class="btn" type="button" disabled>Stop</button>
           </div>
         </div>
