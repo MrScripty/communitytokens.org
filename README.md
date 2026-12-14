@@ -2,7 +2,7 @@
 
 <a href="https://communitytokens.org"><img src="web/img/logo.png" width="96" alt="Community Tokens logo"></a>
 &nbsp;&nbsp;&nbsp;&nbsp;
-<a href="https://economyofwisdom.org/compute-community-centre/"><img src="web/img/economyofwisdom-logo.png" width="96" alt="Economy of Wisdom Foundation logo"></a>
+<a href="https://economyofwisdom.org/compute-community-centre/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/economyofwisdom-logo-dark.png"><img src="web/img/economyofwisdom-logo.png" width="96" alt="Economy of Wisdom Foundation logo"></picture></a>
 
 # CommunityTokens.org
 
