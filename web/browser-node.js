@@ -2,7 +2,7 @@
 // instruction-tuned chat models on the browser's GPU, plus Chrome built-in AI and a first-party
 // CPU WebAssembly Llama2 fallback. Runs locally for anyone; community sharing requires a
 // peer-vouched key or box owner key.
-import { CreateWebWorkerMLCEngine, CreateMLCEngine } from "/vendor/web-llm.js";
+import { CreateWebWorkerMLCEngine, CreateMLCEngine, prebuiltAppConfig } from "/vendor/web-llm.js";
 
 document.addEventListener("DOMContentLoaded", () => {
   const { $, setText, say, call, poller } = window.CT;
@@ -162,18 +162,22 @@ document.addEventListener("DOMContentLoaded", () => {
         say($("bn-load-status"), report.text, false);
       }
     };
+    const engineConfig = {
+      initProgressCallback: onProgress,
+      appConfig: Object.assign({}, prebuiltAppConfig, { cacheBackend: "indexeddb" }),
+    };
     let mlc = null;
     let worker = null;
     try {
       worker = new Worker("/browser-node-worker.js", { type: "module" });
-      mlc = await CreateWebWorkerMLCEngine(worker, modelId, { initProgressCallback: onProgress });
+      mlc = await CreateWebWorkerMLCEngine(worker, modelId, engineConfig);
     } catch (workerErr) {
       if (worker) {
         try { worker.terminate(); } catch (e) {}
         worker = null;
       }
       say($("bn-load-status"), "Loading " + modelId + " directly on WebGPU...", false);
-      mlc = await CreateMLCEngine(modelId, { initProgressCallback: onProgress });
+      mlc = await CreateMLCEngine(modelId, engineConfig);
     }
     return {
       kind: "webgpu-webllm",
@@ -701,7 +705,8 @@ document.addEventListener("DOMContentLoaded", () => {
           setShareUI(true, "LIVE · " + msg.id);
           say($("bn-share-status"), "Connected as " + msg.id + " (" + msg.trust_label + vouched + "). Keep this tab open to serve community calls.", false);
           const epLine = $("bn-endpoint-line");
-          epLine.textContent = "Opt-in chat endpoint: " + location.origin + msg.endpoint;
+          const apiBase = msg.api_base || (location.origin + "/api/browser-nodes/" + encodeURIComponent(msg.id) + "/v1");
+          epLine.textContent = "OpenAI API base: " + apiBase;
           epLine.hidden = false;
           addLog("Online as " + msg.id + vouched);
           pollPool();

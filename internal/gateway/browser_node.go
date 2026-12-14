@@ -195,10 +195,11 @@ type browserNodeView struct {
 	Busy         bool      `json:"busy"`
 	CallsServed  int64     `json:"calls_served"`
 	ConnectedAt  time.Time `json:"connected_at"`
+	APIBase      string    `json:"api_base"`
 	Endpoint     string    `json:"endpoint"`
 }
 
-func (n *browserNode) view() browserNodeView {
+func (n *browserNode) view(baseURL string) browserNodeView {
 	vouchers := slices.Clone(n.vouchedBy)
 	if vouchers == nil {
 		vouchers = []string{}
@@ -221,6 +222,7 @@ func (n *browserNode) view() browserNodeView {
 		Busy:         n.isBusy(),
 		CallsServed:  n.callsServed.Load(),
 		ConnectedAt:  n.connectedAt,
+		APIBase:      baseURL + "/api/browser-nodes/" + n.id + "/v1",
 		Endpoint:     "/api/browser-nodes/" + n.id + "/v1/chat/completions",
 	}
 }
@@ -474,6 +476,7 @@ func (g *Gateway) serveBrowserAgent(w http.ResponseWriter, r *http.Request) {
 		"node_kind":   nodeKindWasmTab,
 		"trust_label": node.trustLabel,
 		"vouched_by":  node.vouchedBy,
+		"api_base":    g.baseURL() + "/api/browser-nodes/" + node.id + "/v1",
 		"endpoint":    "/api/browser-nodes/" + node.id + "/v1/chat/completions",
 	}); err != nil {
 		return
@@ -518,11 +521,12 @@ func (g *Gateway) serveBrowserAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) listBrowserNodeViews() []browserNodeView {
+	base := g.baseURL()
 	g.browserNodes.mu.Lock()
 	defer g.browserNodes.mu.Unlock()
 	out := make([]browserNodeView, 0, len(g.browserNodes.nodes))
 	for _, n := range g.browserNodes.nodes {
-		out = append(out, n.view())
+		out = append(out, n.view(base))
 	}
 	slices.SortFunc(out, func(a, b browserNodeView) int {
 		if !a.ConnectedAt.Equal(b.ConnectedAt) {
@@ -538,6 +542,29 @@ func (g *Gateway) listBrowserNodeViews() []browserNodeView {
 
 func (g *Gateway) listBrowserNodes(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, g.listBrowserNodeViews())
+}
+
+// listBrowserNodeModels answers GET /api/browser-nodes/{id}/v1/models in OpenAI list format so
+// standard OpenAI SDKs configured with base_url=https://<host>/api/browser-nodes/<id>/v1 can
+// discover the browser tab's model cleanly.
+func (g *Gateway) listBrowserNodeModels(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	g.browserNodes.mu.Lock()
+	node := g.browserNodes.nodes[id]
+	g.browserNodes.mu.Unlock()
+	if node == nil {
+		writeError(w, http.StatusNotFound, "browser node is not online")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"object": "list",
+		"data": []map[string]any{{
+			"id":       node.model,
+			"object":   "model",
+			"created":  node.connectedAt.Unix(),
+			"owned_by": node.id,
+		}},
+	})
 }
 
 // proxyBrowserNodeChat relays an explicit opt-in OpenAI-compatible chat completion to one live

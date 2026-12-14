@@ -2167,6 +2167,11 @@ function main(handed, takeKey) {
       meta.className = "bn-card-meta";
       const served = typeof bn.calls_served === "number" ? String(bn.calls_served) : "–";
       meta.textContent = "Model: " + (bn.model || "wasm") + " · " + (bn.engine || "WebAssembly") + " · Calls: " + served;
+      const apiLine = document.createElement("p");
+      apiLine.className = "bn-card-meta";
+      const apiCode = document.createElement("code");
+      apiCode.textContent = bn.api_base || (location.origin + "/api/browser-nodes/" + encodeURIComponent(bn.id) + "/v1");
+      apiLine.append("API: ", apiCode);
       const actions = document.createElement("div");
       actions.className = "bn-card-actions";
       const chatLink = document.createElement("a");
@@ -2174,7 +2179,7 @@ function main(handed, takeKey) {
       chatLink.href = "/messenger?tab=" + encodeURIComponent(bn.id);
       chatLink.textContent = "Chat in Messenger";
       actions.append(chatLink);
-      card.append(head, trust, meta, actions);
+      card.append(head, trust, meta, apiLine, actions);
       return card;
     });
     list.replaceChildren(...items);

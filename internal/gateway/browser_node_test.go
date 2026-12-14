@@ -148,6 +148,24 @@ func TestBrowserNodeAdmissionRelayAndRevocation(t *testing.T) {
 	if len(nodes) != 1 || nodes[0].ID != sess.ID || nodes[0].NodeKind != nodeKindWasmTab || nodes[0].GPU != "Apple M4" {
 		t.Fatalf("browser nodes list = %+v", nodes)
 	}
+	wantAPIBase := "https://communitytokens.org/api/browser-nodes/" + sess.ID + "/v1"
+	if nodes[0].APIBase != wantAPIBase {
+		t.Fatalf("browser node api_base = %q, want %q", nodes[0].APIBase, wantAPIBase)
+	}
+
+	// OpenAI-compatible GET /api/browser-nodes/{id}/v1/models lists the active model.
+	var modelsOut struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID      string `json:"id"`
+			OwnedBy string `json:"owned_by"`
+		} `json:"data"`
+	}
+	req(http.MethodGet, "/api/browser-nodes/"+sess.ID+"/v1/models", "", "").want(t, http.StatusOK).decode(t, &modelsOut)
+	if modelsOut.Object != "list" || len(modelsOut.Data) != 1 || modelsOut.Data[0].ID != "stories15M-wasm" || modelsOut.Data[0].OwnedBy != sess.ID {
+		t.Fatalf("browser node /v1/models = %+v", modelsOut)
+	}
+	req(http.MethodGet, "/api/browser-nodes/tab-missing/v1/models", "", "").want(t, http.StatusNotFound)
 
 	mcpRes := req(http.MethodPost, "/mcp",
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ct_list_browser_nodes","arguments":{}}}`, "").
