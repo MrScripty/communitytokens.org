@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	github.com/chromedp/cdproto v0.160.12
-	github.com/chromedp/chromedp v0.24.0
+	github.com/chromedp/chromedp v0.24.1
 	github.com/coder/websocket v1.8.15
 	modernc.org/sqlite v1.63.0
 )
