@@ -1,6 +1,6 @@
 # Repository settings
 
-Settings for `economyofwisdom/communitytokens.org`, a private repository in an organization on GitHub's Free plan (ADR 0006). `scripts/repo-settings.sh apply` sets what the plan allows, and `scripts/repo-settings.sh check` (also `./check.sh repo-settings`) reads each setting and names every drift. The tests in `scripts/test/test_repo_settings.sh` run `check` against a stubbed `gh`.
+Settings for `economyofwisdom/communitytokens.org` in the Economy of Wisdom Foundation organization (ADR 0006, ADR 0015). `scripts/repo-settings.sh apply` sets the repository options, and `scripts/repo-settings.sh check` (also `./check.sh repo-settings`) reads each setting and names every drift. The tests in `scripts/test/test_repo_settings.sh` run `check` against a stubbed `gh`.
 
 ## Applied on 2026-12-11
 
@@ -37,34 +37,26 @@ Environments accept creation on this plan, but the `release` environment's tag p
 
 Until the plan changes, nothing blocks a direct push to `main` or a failing `ci-status`. Pull requests merge only with a green `ci-status`, and the command guard denies agents `gh pr merge`.
 
-## Commands for the Team plan
+## Public repository rulesets (ADR 0015)
 
-Run these once the organization's nonprofit Team plan arrives, then run `scripts/repo-settings.sh check`.
-
-The main ruleset, without the status check at first. Requiring `ci-status` before `ci.yml` has passed once on `main` would block every merge.
+Once the repository is public, GitHub enables rulesets on the Free plan. The `main` ruleset requires pull requests, one approving review, resolved review threads and a green `ci-status` check (GitHub Actions `integration_id: 15368`), while granting Repository Admin (`actor_id: 5`) bypass authority so the administrator can merge without a second approval:
 
 ```sh
 gh api -X POST repos/economyofwisdom/communitytokens.org/rulesets --input - <<'JSON'
 {"name":"main","target":"branch","enforcement":"active",
  "conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},
- "bypass_actors":[],
+ "bypass_actors":[{"actor_id":5,"actor_type":"RepositoryRole","bypass_mode":"always"}],
  "rules":[
   {"type":"deletion"},
   {"type":"non_fast_forward"},
-  {"type":"required_linear_history"},
-  {"type":"pull_request","parameters":{"required_approving_review_count":0,
-   "dismiss_stale_reviews_on_push":false,"require_code_owner_review":false,
-   "require_last_push_approval":false,"required_review_thread_resolution":false,
-   "allowed_merge_methods":["squash","merge"]}}]}
+  {"type":"pull_request","parameters":{"required_approving_review_count":1,
+   "dismiss_stale_reviews_on_push":true,"require_code_owner_review":false,
+   "require_last_push_approval":false,"required_review_thread_resolution":true,
+   "allowed_merge_methods":["squash","merge"]}},
+  {"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,
+   "do_not_enforce_on_create":false,
+   "required_status_checks":[{"context":"ci-status","integration_id":15368}]}}]}
 JSON
-```
-
-After `ci-status` has passed on `main`, find the ruleset's id with `gh api repos/economyofwisdom/communitytokens.org/rulesets --jq '.[] | select(.name=="main") | .id'` and PUT the same body to `rulesets/<id>` with this rule added to `rules`. Integration 15368 is the GitHub Actions app, so a commit status posted with an admin token cannot satisfy it.
-
-```json
-{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,
- "do_not_enforce_on_create":false,
- "required_status_checks":[{"context":"ci-status","integration_id":15368}]}}
 ```
 
 The release tag ruleset:

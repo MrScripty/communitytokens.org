@@ -1,0 +1,53 @@
+name: Bug report
+description: Report a reproducible problem in ct-gateway, ct-agent, BrowserNode.exe or the web UI
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug. For security vulnerabilities, use **Security -> Report a vulnerability** instead of a public issue (see `SECURITY.md`).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - ct-gateway
+        - ct-agent
+        - BrowserNode.exe (/browser-node)
+        - Public AI Messenger (/messenger)
+        - Dashboard / HeroProfile / Badges / Leaderboard
+        - MCP server (/mcp)
+        - Docs / Scripts / Deploy
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Run ...
+        3. See error ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, browser (if web/BrowserNode), Go or ct-agent version, local model engine.
+      placeholder: |
+        - OS: macOS / Linux / Windows
+        - Browser: Chrome / Safari / Firefox
+        - Engine: Ollama / LM Studio / WebGPU
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant console output or logs. Remove any API keys (`ctk_...`) or private tokens before posting.

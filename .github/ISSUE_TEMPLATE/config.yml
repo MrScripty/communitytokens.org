@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/economyofwisdom/communitytokens.org/security/advisories/new
+    about: Please report security issues privately rather than in public issues.
+  - name: Support Public AI (Donate)
+    url: https://communitytokens.org/donate
+    about: Voluntary donations supporting Community Tokens under the Economy of Wisdom Foundation.
+  - name: Community Tokens live network
+    url: https://communitytokens.org
+    about: Share compute, get an API key, open the dashboard or chat in Public AI Messenger.

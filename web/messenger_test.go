@@ -131,7 +131,7 @@ func TestChatKeepsToCSP(t *testing.T) {
 	}
 	// The only addresses on another site are the licence's links, which load nothing.
 	for _, m := range regexp.MustCompile(`https?://[^"'\s<>]+`).FindAllString(html, -1) {
-		if m != "https://creativecommons.org/licenses/by-nc-nd/4.0/" {
+		if m != "https://www.gnu.org/licenses/agpl-3.0.en.html" && m != "https://creativecommons.org/licenses/by-nc-nd/4.0/" {
 			t.Errorf("messenger.html names %q", m)
 		}
 	}
@@ -255,8 +255,8 @@ func TestChatCopy(t *testing.T) {
 		"Public AI. By the People. For the People.",
 		"Community Tokens, an initiative under the Economy of Wisdom Foundation",
 		"© 2026 Economy of Wisdom Foundation",
-		`<a rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">Licensed under CC BY-NC-ND 4.0</a>`,
-		`<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">`,
+		`Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>`,
+		`<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">`,
 		"Do not send personal or confidential information.",
 		"Clear conversation", ">Send<", ">Stop<",
 	} {

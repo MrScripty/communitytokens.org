@@ -145,3 +145,37 @@ func TestExplainerKeyAndLedger(t *testing.T) {
 		t.Errorf("demo/explainer.md lacks %q", want)
 	}
 }
+
+// TestOpenSourceCommunityFiles verifies the dual-licence files (AGPL-3.0 for code, CC BY-NC-ND 4.0
+// for artwork) and community health files stay intact (ADR 0015).
+func TestOpenSourceCommunityFiles(t *testing.T) {
+	readRoot := func(rel string) string {
+		t.Helper()
+		b, err := fs.ReadFile(os.DirFS(".."), rel)
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		return string(b)
+	}
+	checks := []struct {
+		file, want string
+	}{
+		{"LICENSE", "GNU AFFERO GENERAL PUBLIC LICENSE"},
+		{"LICENSE-ARTWORK", "Attribution-NonCommercial-NoDerivatives 4.0 International"},
+		{"LICENSE-ARTWORK", "web/img/badges/"},
+		{"README.md", "https://communitytokens.org/donate"},
+		{"README.md", "AGPL-3.0"},
+		{"README.md", "LICENSE-ARTWORK"},
+		{"CONTRIBUTING.md", "CODE_OF_CONDUCT.md"},
+		{"CONTRIBUTING.md", "SECURITY.md"},
+		{"CONTRIBUTING.md", "AGPL-3.0"},
+		{"CODE_OF_CONDUCT.md", "Contributor Covenant"},
+		{"SECURITY.md", "sev@economyofwisdom.com"},
+		{".github/FUNDING.yml", "https://communitytokens.org/donate"},
+	}
+	for _, c := range checks {
+		if !strings.Contains(readRoot(c.file), c.want) {
+			t.Errorf("%s lacks %q", c.file, c.want)
+		}
+	}
+}
