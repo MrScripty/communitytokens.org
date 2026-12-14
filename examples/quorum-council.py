@@ -407,11 +407,11 @@ def run_arena(args: argparse.Namespace, api_key: str, chat_nodes: list[dict[str,
         return 1
 
     gw = args.gateway.rstrip("/")
-    room_code = args.room_code.strip().upper()
+    room_code = args.room_code.strip().lower()
     if not room_code:
         created = http_json(
             gw + "/api/rooms",
-            payload={"title": args.room_title},
+            payload={"title": args.room_title, "handle": "Orchestrator"},
             timeout=20,
         )
         room_code = str(created.get("code") or "")
@@ -426,7 +426,7 @@ def run_arena(args: argparse.Namespace, api_key: str, chat_nodes: list[dict[str,
 
     http_json(
         gw + f"/api/rooms/{room_code}/messages",
-        payload={"sender": "Orchestrator", "role": "human", "text": args.prompt},
+        payload={"author": "Orchestrator", "kind": "human", "text": args.prompt},
         timeout=20,
     )
 
@@ -434,7 +434,7 @@ def run_arena(args: argparse.Namespace, api_key: str, chat_nodes: list[dict[str,
         node = panel[turn % len(panel)]
         room = http_json(gw + f"/api/rooms/{room_code}", timeout=20)
         recent = (room.get("messages") or [])[-10:]
-        transcript = "\n".join(f"{m.get('sender', '?')}: {m.get('text', '')}" for m in recent)
+        transcript = "\n".join(f"{m.get('author', '?')}: {m.get('text', '')}" for m in recent)
         try:
             reply, dt = call_chat(
                 node,
@@ -454,7 +454,7 @@ def run_arena(args: argparse.Namespace, api_key: str, chat_nodes: list[dict[str,
             if reply:
                 http_json(
                     gw + f"/api/rooms/{room_code}/messages",
-                    payload={"sender": node["name"], "role": "ai", "box": node["name"], "model": node["model"], "text": reply},
+                    payload={"author": node["name"], "kind": "ai", "box": node["name"], "model": node["model"], "text": reply},
                     timeout=20,
                 )
                 print(f"[turn {turn+1}/{args.max_turns}] {node['name']} ({dt:.1f}s): {reply}")
