@@ -1119,7 +1119,7 @@ function main(handed, takeKey) {
     keyOnClick(f.chat,
       () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
       () => chatAddress() + "/");
-    const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "" };
+    const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "", stickers: "" };
     f.try.addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (entry.ctl) {
@@ -1226,6 +1226,32 @@ function main(handed, takeKey) {
     ul.replaceChildren(...items);
   }
 
+  // fillStickers shows a card's live modality stickers at 88x31, the 2x image on dense screens.
+  // Each links to its entry on /badges with accessible alt text and a tooltip naming what the box can do.
+  function fillStickers(ul, name, list) {
+    const items = [];
+    for (const s of Array.isArray(list) ? list : []) {
+      if (!CT.validSticker(s)) {
+        continue;
+      }
+      const tip = s.alt + ": " + s.description;
+      const a = document.createElement("a");
+      a.href = "/badges?box=" + encodeURIComponent(name) + "#" + s.id;
+      a.title = tip;
+      const img = document.createElement("img");
+      img.src = s.image;
+      img.srcset = s.image_2x + " 2x";
+      img.width = 88;
+      img.height = 31;
+      img.alt = s.alt;
+      a.append(img);
+      const li = document.createElement("li");
+      li.append(a);
+      items.push(li);
+    }
+    ul.replaceChildren(...items);
+  }
+
   function fillModels(ul, models) {
     const items = [];
     for (const md of models || []) {
@@ -1262,7 +1288,14 @@ function main(handed, takeKey) {
     if (f.place.textContent !== loc) {
       f.place.replaceChildren(place(loc));
     }
-    // The images are made again only when the badges change, so a refresh never reloads them.
+    // The images are made again only when the modality stickers or badges change, so a refresh never reloads them.
+    const stickers = CT.stickersOf(c);
+    const stickersKey = JSON.stringify(stickers.map((s) => s.id));
+    if (stickersKey !== entry.stickers) {
+      entry.stickers = stickersKey;
+      fillStickers(f.stickers, c.name, stickers);
+      show(f["stickers-fact"], f.stickers.childElementCount > 0);
+    }
     const badgesKey = JSON.stringify(c.badges || []);
     if (badgesKey !== entry.badges) {
       entry.badges = badgesKey;
@@ -1764,6 +1797,7 @@ function main(handed, takeKey) {
           ledger: "/api/ledger?limit=" + REPORT_LEDGER_LIMIT,
           leaderboard: "/api/leaderboard",
           badges: "/api/badges",
+          stickers: "/api/stickers",
         },
         reporting_window: {
           stats_today_timezone: "America/Vancouver",

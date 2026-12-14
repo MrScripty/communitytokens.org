@@ -38,8 +38,8 @@ func TestComposeDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(in.badges) != 9 || len(first) != 3*len(in.badges) {
-		t.Fatalf("composed %d files for %d badges", len(first), len(in.badges))
+	if len(in.badges) != 9 || len(in.stickers) != 4 || len(first) != 3*(len(in.badges)+len(in.stickers)) {
+		t.Fatalf("composed %d files for %d badges and %d stickers", len(first), len(in.badges), len(in.stickers))
 	}
 	committed := map[string]bool{}
 	entries, err := fs.ReadDir(repo, outDir)
@@ -111,6 +111,44 @@ func TestComposeDeterministic(t *testing.T) {
 				}
 			case one != nil && !nearest(one, m):
 				t.Errorf("%s is not %s scaled by nearest neighbour", name, b.ID+".png")
+			}
+		}
+	}
+	for _, st := range in.stickers {
+		var one *image.NRGBA
+		for _, suffix := range []string{"", "@2x", "@4x"} {
+			name := path.Join(outDir, st.ID+suffix+".png")
+			got, ok := first[name]
+			if !ok {
+				t.Errorf("%s was not composed", name)
+				continue
+			}
+			if !bytes.Equal(got, second[name]) {
+				t.Errorf("%s: two runs gave different bytes", name)
+			}
+			disk, err := fs.ReadFile(repo, name)
+			switch {
+			case err != nil:
+				t.Errorf("%s is not committed: %v", name, err)
+			case !bytes.Equal(got, disk):
+				t.Errorf("%s: the committed file differs from what the composer makes; run go run ./cmd/badges in tools/", name)
+			}
+			m := decode(t, name, got)
+			if m.Rect.Size() != sizes[suffix] {
+				t.Errorf("%s is %v, want %v", name, m.Rect.Size(), sizes[suffix])
+				continue
+			}
+			for y := range m.Rect.Dy() {
+				for x := range m.Rect.Dx() {
+					if c := m.NRGBAAt(x, y); c.A != 255 {
+						t.Fatalf("%s: pixel (%d,%d) is part clear (%v)", name, x, y, c)
+					}
+				}
+			}
+			if suffix == "" {
+				one = m
+			} else if one != nil && !nearest(one, m) {
+				t.Errorf("%s is not %s scaled by nearest neighbour", name, st.ID+".png")
 			}
 		}
 	}
@@ -435,11 +473,11 @@ func hueLight(c color.NRGBA) (hue, light float64) {
 	return math.Mod(60*hue+360, 360), light
 }
 
-// TestRun: the command writes the 27 files under the root it is given, and fails with a message
-// when the root lacks the manifest.
+// TestRun: the command writes the 39 files (9 badges and 4 modality stickers) under the root it is
+// given, and fails with a message when the root lacks the manifest.
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{manifestPath, iconsPath, fontPath, stylePath} {
+	for _, name := range []string{manifestPath, stickersManifestPath, iconsPath, fontPath, stylePath} {
 		copyFile(t, name, dir)
 	}
 	in, err := load(repo)
@@ -467,7 +505,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("%s: written %d bytes (%v), want the %d composed", name, len(got), err, len(body))
 		}
 	}
-	if !strings.Contains(out.String(), "27 files") {
+	if !strings.Contains(out.String(), "39 files") {
 		t.Errorf("run said %q", out.String())
 	}
 	errs.Reset()
@@ -686,7 +724,7 @@ func TestFounderBanner(t *testing.T) {
 // its badge named.
 func TestSuppliedArtRefused(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{manifestPath, iconsPath, fontPath, stylePath} {
+	for _, name := range []string{manifestPath, stickersManifestPath, iconsPath, fontPath, stylePath} {
 		copyFile(t, name, dir)
 	}
 	in, err := load(repo)
@@ -710,5 +748,40 @@ func TestSuppliedArtRefused(t *testing.T) {
 	bad.Art = &art{Src: "tools/art/src/eow-member.png", Use: "frame"}
 	if _, err := in.draw(bad); err == nil || !strings.Contains(err.Error(), bad.ID) {
 		t.Errorf("an unknown use: %v", err)
+	}
+}
+
+// TestStickersContrastAndGrid: every modality sticker's text lines reach 4.5:1 (WCAG 2.2 AA)
+// against its face colour (and scanline colour when present), and every glyph lies on the font grid.
+func TestStickersContrastAndGrid(t *testing.T) {
+	in, err := load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs := stickerSpecs()
+	for _, st := range in.stickers {
+		spec, ok := specs[st.ID]
+		if !ok {
+			t.Errorf("%s: missing sticker spec", st.ID)
+			continue
+		}
+		for i, col := range []color.NRGBA{spec.line1Col, spec.line2Col} {
+			if r := contrast(col, spec.face); r < 4.5 {
+				t.Errorf("%s line %d contrast on face is %.2f:1, want >= 4.5:1", st.ID, i+1, r)
+			}
+			if spec.scanline.A != 0 {
+				if r := contrast(col, spec.scanline); r < 4.5 {
+					t.Errorf("%s line %d contrast on scanline is %.2f:1, want >= 4.5:1", st.ID, i+1, r)
+				}
+			}
+		}
+		for _, r := range strings.Join(st.Lines, "") {
+			if r == ' ' {
+				continue
+			}
+			if _, err := in.font.bitmap(r); err != nil {
+				t.Errorf("%s: glyph %q failed: %v", st.ID, r, err)
+			}
+		}
 	}
 }

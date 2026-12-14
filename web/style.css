@@ -1887,7 +1887,8 @@ pre.code code {
 
 /* Badges on a card: 88x31 images, the 2x on dense screens, in a row that wraps */
 
-.badge-row {
+.badge-row,
+.sticker-row {
   list-style: none;
   margin: 0.2rem 0 0;
   padding: 0;
@@ -1896,24 +1897,33 @@ pre.code code {
   gap: 0.4rem;
 }
 
-.badge-row a {
+.badge-row a,
+.sticker-row a {
   display: block;
 }
 
-.badge-row img {
+.badge-row img,
+.sticker-row img {
   width: 88px;
   height: 31px;
   max-width: none;
+  image-rendering: pixelated;
+}
+
+.hero-stickers {
+  margin-top: 0.5rem;
 }
 
 /* The badges page: each badge with its code, then the icon library */
 
-.badge-list {
+.badge-list,
+.sticker-list {
   display: grid;
   gap: var(--gap);
 }
 
-.badge-entry {
+.badge-entry,
+.sticker-entry {
   display: grid;
   gap: 0.7rem 1.4rem;
   align-items: start;
@@ -1925,7 +1935,8 @@ pre.code code {
 }
 
 @media (min-width: 1000px) {
-  .badge-entry {
+  .badge-entry,
+  .sticker-entry {
     grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr);
   }
 }
@@ -1975,7 +1986,8 @@ pre.code code {
 }
 
 /* The badge the address names, as a card's badge opens it */
-.badge-entry.chosen {
+.badge-entry.chosen,
+.sticker-entry.chosen {
   border: 3px solid var(--navy);
 }
 
@@ -2434,6 +2446,7 @@ td.none {
   .donate-go:hover img,
   .donate-gift:hover img,
   .badge-row a:hover img,
+  .sticker-row a:hover img,
   .lb-badges a:hover img {
     outline: 3px solid var(--green);
     outline-offset: 1px;

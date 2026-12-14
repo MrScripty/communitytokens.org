@@ -220,6 +220,16 @@ document.addEventListener("DOMContentLoaded", () => {
       top.append(el("span", c.status === "online" ? "hero-pill online" : "hero-pill", c.status === "online" ? "ONLINE" : "OFFLINE"));
       const sub = el("p", "hero-dir-sub", "@" + c.name + (c.location ? " · " + c.location : ""));
       const strip = el("div", "hero-dir-badges");
+      for (const s of CT.stickersOf(c)) {
+        const img = el("img");
+        img.src = s.image;
+        img.srcset = s.image_2x + " 2x";
+        img.width = 88;
+        img.height = 31;
+        img.alt = s.alt;
+        img.title = s.alt + ": " + s.description;
+        strip.append(img);
+      }
       for (const b of (Array.isArray(c.badges) ? c.badges : []).filter(validBadge)) {
         const img = el("img");
         img.src = b.image;
@@ -310,6 +320,29 @@ document.addEventListener("DOMContentLoaded", () => {
       setText($("hero-vouch-line"), "Peer vouched by " + card.vouches + (card.vouches === 1 ? " box" : " boxes"));
     } else {
       setText($("hero-vouch-line"), "Community compute node enrolled on CommunityTokens.org.");
+    }
+
+    // Live modality stickers (what this box can handle right now).
+    const stickersEl = $("hero-stickers");
+    if (stickersEl) {
+      const stickers = CT.stickersOf(card);
+      const stickerItems = stickers.map((s) => {
+        const li = el("li", "");
+        const a = el("a", "");
+        a.href = "/badges?box=" + encodeURIComponent(card.name) + "#" + s.id;
+        a.title = s.alt + ": " + s.description;
+        const img = el("img", "");
+        img.src = s.image;
+        img.srcset = s.image_2x + " 2x";
+        img.width = 88;
+        img.height = 31;
+        img.alt = s.alt;
+        a.append(img);
+        li.append(a);
+        return li;
+      });
+      stickersEl.replaceChildren(...stickerItems);
+      stickersEl.hidden = stickerItems.length === 0;
     }
 
     // Action links.

@@ -340,8 +340,81 @@ window.CT = (function () {
     return wrap;
   }
 
+  // Modality stickers derived from a box's advertised capabilities (chat, images, speech,
+  // transcriptions, videos). An older agent with no reported capabilities defaults to chat.
+  const STICKER_ID = /^modality-[a-z0-9-]+$/;
+  const STICKER_IMG = /^\/img\/badges\/modality-[a-z0-9-]+(@[24]x)?\.png$/;
+  const MODALITY_STICKERS = [
+    {
+      id: "modality-text",
+      modality: "text",
+      label: "Text",
+      alt: "Text chat",
+      description: "Answers text prompts and chat conversations.",
+      capabilities: ["chat"],
+      image: "/img/badges/modality-text.png",
+      image_2x: "/img/badges/modality-text@2x.png",
+      image_4x: "/img/badges/modality-text@4x.png",
+    },
+    {
+      id: "modality-images",
+      modality: "images",
+      label: "Images",
+      alt: "Image generation",
+      description: "Generates pictures from text prompts.",
+      capabilities: ["images"],
+      image: "/img/badges/modality-images.png",
+      image_2x: "/img/badges/modality-images@2x.png",
+      image_4x: "/img/badges/modality-images@4x.png",
+    },
+    {
+      id: "modality-audio",
+      modality: "audio",
+      label: "Audio",
+      alt: "Audio speech and transcription",
+      description: "Transcribes recordings and speaks text aloud.",
+      capabilities: ["speech", "transcriptions"],
+      image: "/img/badges/modality-audio.png",
+      image_2x: "/img/badges/modality-audio@2x.png",
+      image_4x: "/img/badges/modality-audio@4x.png",
+    },
+    {
+      id: "modality-video",
+      modality: "video",
+      label: "Video",
+      alt: "Video generation",
+      description: "Generates short video clips when a box runs a video engine.",
+      capabilities: ["videos"],
+      image: "/img/badges/modality-video.png",
+      image_2x: "/img/badges/modality-video@2x.png",
+      image_4x: "/img/badges/modality-video@4x.png",
+    },
+  ];
+  const KNOWN_CAPS = new Set(["chat", "images", "speech", "transcriptions", "videos"]);
+
+  function validSticker(s) {
+    return !!s && STICKER_ID.test(s.id) && typeof s.label === "string" && typeof s.alt === "string" &&
+      typeof s.description === "string" && STICKER_IMG.test(s.image) && STICKER_IMG.test(s.image_2x) &&
+      (s.image_4x === undefined || STICKER_IMG.test(s.image_4x));
+  }
+
+  function stickersOf(card) {
+    if (card && Array.isArray(card.modality_stickers)) {
+      const fromAPI = card.modality_stickers.filter(validSticker);
+      if (fromAPI.length > 0) {
+        return fromAPI;
+      }
+    }
+    const raw = card && Array.isArray(card.capabilities) ? card.capabilities : [];
+    const have = new Set(raw.map((c) => String(c || "").trim().toLowerCase()).filter((c) => KNOWN_CAPS.has(c)));
+    if (have.size === 0) {
+      have.add("chat");
+    }
+    return MODALITY_STICKERS.filter((s) => s.capabilities.some((c) => have.has(c)));
+  }
+
   return {
-    $, num, BOX_RE, validPicture, picture, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
     setSecret, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo,
   };
 })();
