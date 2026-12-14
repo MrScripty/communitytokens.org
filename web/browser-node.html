@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BrowserNode.exe · Community Tokens</title>
+<meta name="description" content="Run a small local WebAssembly or on-device AI model in your browser tab, and optionally lend it as a vouched community compute worker.">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
+<link rel="stylesheet" href="/style.css">
+<script src="/common.js" defer></script>
+<script src="/browser-node.js" defer></script>
+<script src="/window-buttons.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to BrowserNode.exe</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+
+<div class="page">
+
+<header class="window site-head">
+  <div class="titlebar">
+    <p class="title">CommunityTokens.org</p>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <a href="/" aria-label="Community Tokens home">
+      <picture>
+        <source type="image/webp" srcset="/img/logo.webp">
+        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
+      </picture>
+    </a>
+    <div>
+      <h1 class="wordmark">BrowserNode.exe</h1>
+      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    </div>
+    <a class="donate-head" href="/donate" aria-label="Donate">
+      <picture>
+        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
+        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
+      </picture>
+    </a>
+    <nav class="menubar-wrap" aria-label="Pages">
+      <ul class="menubar">
+        <li><a href="/">Home</a></li>
+        <li><a href="/#share-your-computer">Compute provider</a></li>
+        <li><a href="/dashboard">Dashboard</a></li>
+        <li><a href="/messenger">Messenger</a></li>
+        <li><a href="/badges">Badges</a></li>
+        <li><a href="/leaderboard">Leaderboard</a></li>
+        <li><a href="/donate">Support</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="page-main">
+
+<section id="bn-setup-window" class="window" aria-labelledby="bn-setup-title">
+  <div class="titlebar">
+    <h2 id="bn-setup-title">BrowserNode.exe - Local WebAssembly Worker</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize BrowserNode.exe - Local WebAssembly Worker"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize BrowserNode.exe - Local WebAssembly Worker"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close BrowserNode.exe - Local WebAssembly Worker"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body bn-body">
+    <p class="lede">Run a small model right inside this browser tab using WebAssembly or your browser's built-in on-device AI. Anyone can test a model locally here without a key; sharing your tab to the community pool requires a peer-vouched key or a box owner key so every browser worker stays accountable.</p>
+
+    <dl id="bn-caps" class="bn-caps">
+      <div class="bn-cap"><dt>WebAssembly kernel</dt><dd id="cap-wasm">Checking...</dd></div>
+      <div class="bn-cap"><dt>WebGPU adapter</dt><dd id="cap-webgpu">Checking...</dd></div>
+      <div class="bn-cap"><dt>Browser built-in AI</dt><dd id="cap-builtin">Checking...</dd></div>
+      <div class="bn-cap"><dt>CPU threads</dt><dd id="cap-cores">Checking...</dd></div>
+    </dl>
+
+    <div class="bn-panel">
+      <h3>1. Choose and load a small local model</h3>
+      <div class="bn-form-row">
+        <label class="bn-field">
+          <span>Model</span>
+          <select id="bn-model">
+            <option value="browser-ai">Browser built-in on-device AI (0 MB download, Chrome/Edge)</option>
+            <option value="stories15M-wasm" selected>TinyStories 15M (WebAssembly Llama2, 60 MB cached locally)</option>
+            <option value="stories42M-wasm">TinyStories 42M (WebAssembly Llama2, 168 MB cached locally)</option>
+            <option value="local-bin-wasm">Load local Llama2 .bin + tokenizer.bin from this device</option>
+          </select>
+        </label>
+        <button type="button" id="bn-load" class="button go">Load model</button>
+      </div>
+
+      <div id="bn-local-files" class="bn-local-files" hidden>
+        <label class="bn-field">
+          <span>Model weights (.bin, llama2.c format)</span>
+          <input id="bn-model-file" type="file" accept=".bin">
+        </label>
+        <label class="bn-field">
+          <span>Tokenizer (tokenizer.bin)</span>
+          <input id="bn-tok-file" type="file" accept=".bin">
+        </label>
+      </div>
+
+      <p id="bn-load-status" class="message" role="status"></p>
+    </div>
+
+    <div class="bn-panel">
+      <h3>2. Test locally in this tab (private, key optional)</h3>
+      <div class="bn-form-row">
+        <label class="bn-field bn-grow">
+          <span>Local prompt</span>
+          <input id="bn-test-prompt" type="text" maxlength="400" value="Once upon a time in Vancouver, a tiny glowing computer">
+        </label>
+        <button type="button" id="bn-test-run" class="button" disabled>Run locally</button>
+      </div>
+      <pre id="bn-test-out" class="bn-output" aria-live="polite">Load a model above to generate tokens locally in this browser tab.</pre>
+    </div>
+
+    <div class="bn-panel bn-share-panel">
+      <h3>3. Share this tab as a Vouched Browser Node</h3>
+      <p class="hint">Trust boundary: browser tabs carry the explicit label <strong>Vouched browser tab (wasm-tab)</strong>, stay separate from dedicated boxes and the Founding Heroes leaderboard, serve 1 call at a time, and disconnect at once if the key or peer vouch is revoked.</p>
+      <div class="bn-share-grid">
+        <label class="bn-field">
+          <span>Peer-vouched key or box owner key</span>
+          <input id="bn-share-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_...">
+        </label>
+        <label class="bn-field">
+          <span>Tab display name</span>
+          <input id="bn-display-name" type="text" maxlength="64" placeholder="For example Spare Laptop Tab">
+        </label>
+      </div>
+      <div class="bn-actions">
+        <button type="button" id="bn-share-start" class="button go" disabled>Share this tab</button>
+        <button type="button" id="bn-share-stop" class="button" hidden>Stop sharing</button>
+        <span id="bn-share-pill" class="bn-pill">LOCAL ONLY</span>
+      </div>
+      <p id="bn-share-status" class="message" role="status"></p>
+      <p id="bn-endpoint-line" class="hint" hidden></p>
+      <div class="bn-log-wrap">
+        <p class="label">Session activity (metadata only; prompts stay private)</p>
+        <ol id="bn-log" class="bn-log"></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="bn-live-window" class="window" aria-labelledby="bn-live-title">
+  <div class="titlebar">
+    <h2 id="bn-live-title">Online Vouched Browser Tabs</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Online Vouched Browser Tabs"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Online Vouched Browser Tabs"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Online Vouched Browser Tabs"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <p id="bn-pool-empty" class="empty">Online vouched browser tabs appear here while their contributors keep BrowserNode.exe open.</p>
+    <div id="bn-pool-list" class="bn-grid"></div>
+  </div>
+</section>
+
+</main>
+
+<footer class="window site-foot">
+  <div class="window-body">
+    <picture>
+      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
+      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
+    </picture>
+    <div class="foot-text">
+      <p class="label">An initiative under the Economy of Wisdom Foundation</p>
+      <p>© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a></p>
+      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    </div>
+  </div>
+</footer>
+
+</div>
+</body>
+</html>

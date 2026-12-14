@@ -1,0 +1,775 @@
+package gateway
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+const (
+	nodeKindDedicated = "dedicated"
+	nodeKindWasmTab   = "wasm-tab"
+
+	maxBrowserNodes      = 32
+	maxBrowserTickets    = 64
+	browserTicketTTL     = 45 * time.Second
+	browserAuthTimeout   = 10 * time.Second
+	browserCallTimeout   = 90 * time.Second
+	browserReadLimit     = 1 << 20
+	browserMaxTokensCap  = 1024
+	browserPingEvery     = 25 * time.Second
+	browserMaxChatBody   = 256 << 10
+	browserMaxTextField  = 64
+	browserMaxEngineText = 64
+)
+
+type browserNodeTicket struct {
+	ID          string
+	KeyID       string
+	KeyHash     string
+	OwnerBox    string
+	VouchedBy   []string
+	TrustLabel  string
+	DisplayName string
+	Model       string
+	Engine      string
+	ExpiresAt   time.Time
+}
+
+type browserNodeEvent struct {
+	Type             string `json:"type"`
+	ReqID            string `json:"req_id,omitempty"`
+	Delta            string `json:"delta,omitempty"`
+	Content          string `json:"content,omitempty"`
+	FinishReason     string `json:"finish_reason,omitempty"`
+	Message          string `json:"message,omitempty"`
+	PromptTokens     int    `json:"prompt_tokens,omitempty"`
+	CompletionTokens int    `json:"completion_tokens,omitempty"`
+}
+
+type browserNode struct {
+	id           string
+	keyID        string
+	keyHash      string
+	ownerBox     string
+	vouchedBy    []string
+	trustLabel   string
+	displayName  string
+	model        string
+	engine       string
+	gpu          string
+	capabilities []string
+	connectedAt  time.Time
+
+	ws      *websocket.Conn
+	writeMu sync.Mutex
+	cancel  context.CancelFunc
+
+	callMu      sync.Mutex
+	busy        bool
+	activeReqID string
+	activeCh    chan browserNodeEvent
+
+	callsServed atomic.Int64
+}
+
+func (n *browserNode) sendJSON(ctx context.Context, v any) error {
+	n.writeMu.Lock()
+	defer n.writeMu.Unlock()
+	return wsjson.Write(ctx, n.ws, v)
+}
+
+func (n *browserNode) tryAcquire(reqID string) (chan browserNodeEvent, bool) {
+	n.callMu.Lock()
+	defer n.callMu.Unlock()
+	if n.busy {
+		return nil, false
+	}
+	ch := make(chan browserNodeEvent, 64)
+	n.busy = true
+	n.activeReqID = reqID
+	n.activeCh = ch
+	return ch, true
+}
+
+func (n *browserNode) release(reqID string) {
+	n.callMu.Lock()
+	defer n.callMu.Unlock()
+	if n.activeReqID == reqID {
+		n.busy = false
+		n.activeReqID = ""
+		n.activeCh = nil
+	}
+}
+
+func (n *browserNode) isBusy() bool {
+	n.callMu.Lock()
+	defer n.callMu.Unlock()
+	return n.busy
+}
+
+func (n *browserNode) deliver(ev browserNodeEvent) {
+	n.callMu.Lock()
+	ch := n.activeCh
+	match := n.busy && ev.ReqID != "" && ev.ReqID == n.activeReqID
+	n.callMu.Unlock()
+	if !match || ch == nil {
+		return
+	}
+	select {
+	case ch <- ev:
+	default:
+	}
+}
+
+func (n *browserNode) failActive(msg string) {
+	n.callMu.Lock()
+	ch := n.activeCh
+	reqID := n.activeReqID
+	n.busy = false
+	n.activeReqID = ""
+	n.activeCh = nil
+	n.callMu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- browserNodeEvent{Type: "error", ReqID: reqID, Message: msg}:
+		default:
+		}
+	}
+}
+
+type browserNodeState struct {
+	mu      sync.Mutex
+	tickets map[string]browserNodeTicket
+	nodes   map[string]*browserNode
+	byKey   map[string]string // keyID -> node ID (enforces 1 active tab per vouched key)
+}
+
+func (s *browserNodeState) initLocked() {
+	if s.tickets == nil {
+		s.tickets = map[string]browserNodeTicket{}
+	}
+	if s.nodes == nil {
+		s.nodes = map[string]*browserNode{}
+	}
+	if s.byKey == nil {
+		s.byKey = map[string]string{}
+	}
+}
+
+func (s *browserNodeState) pruneTicketsLocked(now time.Time) {
+	for tok, t := range s.tickets {
+		if now.After(t.ExpiresAt) {
+			delete(s.tickets, tok)
+		}
+	}
+}
+
+type browserNodeView struct {
+	ID           string    `json:"id"`
+	NodeKind     string    `json:"node_kind"`
+	TrustLabel   string    `json:"trust_label"`
+	DisplayName  string    `json:"display_name"`
+	VouchedBy    []string  `json:"vouched_by"`
+	Model        string    `json:"model"`
+	Engine       string    `json:"engine"`
+	GPU          string    `json:"gpu"`
+	Capabilities []string  `json:"capabilities"`
+	Slots        int       `json:"slots"`
+	Busy         bool      `json:"busy"`
+	CallsServed  int64     `json:"calls_served"`
+	ConnectedAt  time.Time `json:"connected_at"`
+	Endpoint     string    `json:"endpoint"`
+}
+
+func (n *browserNode) view() browserNodeView {
+	vouchers := slices.Clone(n.vouchedBy)
+	if vouchers == nil {
+		vouchers = []string{}
+	}
+	caps := slices.Clone(n.capabilities)
+	if len(caps) == 0 {
+		caps = []string{"chat"}
+	}
+	return browserNodeView{
+		ID:           n.id,
+		NodeKind:     nodeKindWasmTab,
+		TrustLabel:   n.trustLabel,
+		DisplayName:  n.displayName,
+		VouchedBy:    vouchers,
+		Model:        n.model,
+		Engine:       n.engine,
+		GPU:          n.gpu,
+		Capabilities: caps,
+		Slots:        1,
+		Busy:         n.isBusy(),
+		CallsServed:  n.callsServed.Load(),
+		ConnectedAt:  n.connectedAt,
+		Endpoint:     "/api/browser-nodes/" + n.id + "/v1/chat/completions",
+	}
+}
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand failed: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
+
+func cleanBrowserText(s string, maxLen int, fallback string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if b.Len() >= maxLen {
+			break
+		}
+		b.WriteRune(r)
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" {
+		return fallback
+	}
+	return out
+}
+
+// verifyBrowserWorkerKeyHash checks that keyHash belongs to an active key that is either an
+// enabled box owner key or a consumer key with at least one active Community KYC peer vouch.
+func (g *Gateway) verifyBrowserWorkerKeyHash(ctx context.Context, keyHash string) (key store.Key, vouchers []string, trustLabel string, status int, msg string) {
+	k, err := g.st.KeyByHash(ctx, keyHash)
+	if errors.Is(err, store.ErrNoRows) || (err == nil && k.Disabled) {
+		return store.Key{}, nil, "", http.StatusUnauthorized, "invalid or disabled key"
+	}
+	if err != nil {
+		log.Printf("browser node key lookup: %v", err)
+		return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
+	}
+	if k.OwnerBox != "" {
+		b, berr := g.st.GetBox(ctx, k.OwnerBox)
+		if errors.Is(berr, store.ErrNoRows) || (berr == nil && b.Disabled) {
+			return store.Key{}, nil, "", http.StatusForbidden, "box is disabled"
+		}
+		if berr != nil {
+			log.Printf("browser node owner box lookup: %v", berr)
+			return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
+		}
+		return k, []string{k.OwnerBox}, "Box owner browser tab", http.StatusOK, ""
+	}
+	vs, err := g.st.ActiveVouchers(ctx, store.VouchSubjectKey, k.ID)
+	if err != nil {
+		log.Printf("browser node vouch lookup: %v", err)
+		return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
+	}
+	if len(vs) == 0 {
+		return store.Key{}, nil, "", http.StatusForbidden, "sharing a browser tab requires a peer-vouched key or a box owner key"
+	}
+	return k, vs, "Vouched browser tab", http.StatusOK, ""
+}
+
+// postBrowserNodeSession validates a peer-vouched consumer key or box owner key and mints a
+// short-lived single-use session token for upgrading GET /agent/browser.
+func (g *Gateway) postBrowserNodeSession(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	raw, ok := bearer(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "a peer-vouched key or box owner key is required")
+		return
+	}
+	keyHash := hashSecret(raw)
+	k, vouchers, trustLabel, status, msg := g.verifyBrowserWorkerKeyHash(sctx, keyHash)
+	if status != http.StatusOK {
+		writeError(w, status, msg)
+		return
+	}
+
+	var req struct {
+		DisplayName string `json:"display_name"`
+		Model       string `json:"model"`
+		Engine      string `json:"engine"`
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxJSONBody+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not read request")
+		return
+	}
+	if len(body) > maxJSONBody {
+		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
+		return
+	}
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON")
+			return
+		}
+	}
+
+	now := g.now()
+	g.browserNodes.mu.Lock()
+	g.browserNodes.initLocked()
+	g.browserNodes.pruneTicketsLocked(now)
+	_, replacing := g.browserNodes.byKey[k.ID]
+	if !replacing && len(g.browserNodes.nodes) >= maxBrowserNodes {
+		g.browserNodes.mu.Unlock()
+		writeError(w, http.StatusServiceUnavailable, "browser node pool is full")
+		return
+	}
+	if len(g.browserNodes.tickets) >= maxBrowserTickets {
+		g.browserNodes.mu.Unlock()
+		writeError(w, http.StatusTooManyRequests, "too many pending browser node sessions")
+		return
+	}
+	id := "tab-" + randomHex(4)
+	tok := "ctb_" + randomHex(24)
+	defaultName := "Browser Tab (" + vouchers[0] + ")"
+	ticket := browserNodeTicket{
+		ID:          id,
+		KeyID:       k.ID,
+		KeyHash:     keyHash,
+		OwnerBox:    k.OwnerBox,
+		VouchedBy:   vouchers,
+		TrustLabel:  trustLabel,
+		DisplayName: cleanBrowserText(req.DisplayName, browserMaxTextField, defaultName),
+		Model:       cleanBrowserText(req.Model, browserMaxTextField, "browser-wasm"),
+		Engine:      cleanBrowserText(req.Engine, browserMaxEngineText, "WebAssembly"),
+		ExpiresAt:   now.Add(browserTicketTTL),
+	}
+	g.browserNodes.tickets[tok] = ticket
+	g.browserNodes.mu.Unlock()
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":                 id,
+		"session_token":      tok,
+		"ws_path":            "/agent/browser",
+		"node_kind":          nodeKindWasmTab,
+		"trust_label":        trustLabel,
+		"vouched_by":         vouchers,
+		"expires_in_seconds": int(browserTicketTTL / time.Second),
+	})
+}
+
+// serveBrowserAgent upgrades GET /agent/browser and authenticates the browser worker using its
+// first JSON frame so session tokens stay out of URLs and server logs.
+func (g *Gateway) serveBrowserAgent(w http.ResponseWriter, r *http.Request) {
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = ws.CloseNow() }()
+	ws.SetReadLimit(browserReadLimit)
+
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+
+	authCtx, authCancel := context.WithTimeout(ctx, browserAuthTimeout)
+	var hello struct {
+		Type        string `json:"type"`
+		Token       string `json:"token"`
+		Model       string `json:"model"`
+		DisplayName string `json:"display_name"`
+		Engine      string `json:"engine"`
+		GPU         string `json:"gpu"`
+	}
+	err = wsjson.Read(authCtx, ws, &hello)
+	authCancel()
+	if err != nil || hello.Type != "auth" || strings.TrimSpace(hello.Token) == "" {
+		_ = ws.Close(websocket.StatusPolicyViolation, "auth frame required")
+		return
+	}
+
+	now := g.now()
+	g.browserNodes.mu.Lock()
+	g.browserNodes.initLocked()
+	g.browserNodes.pruneTicketsLocked(now)
+	ticket, ok := g.browserNodes.tickets[hello.Token]
+	if ok {
+		delete(g.browserNodes.tickets, hello.Token)
+	}
+	g.browserNodes.mu.Unlock()
+	if !ok || now.After(ticket.ExpiresAt) {
+		_ = ws.Close(websocket.StatusPolicyViolation, "invalid or expired session token")
+		return
+	}
+
+	// Re-verify the underlying key and active peer vouches before admitting the tab.
+	_, vouchers, trustLabel, status, _ := g.verifyBrowserWorkerKeyHash(ctx, ticket.KeyHash)
+	if status != http.StatusOK {
+		_ = ws.Close(websocket.StatusPolicyViolation, "key or vouch no longer active")
+		return
+	}
+
+	node := &browserNode{
+		id:           ticket.ID,
+		keyID:        ticket.KeyID,
+		keyHash:      ticket.KeyHash,
+		ownerBox:     ticket.OwnerBox,
+		vouchedBy:    vouchers,
+		trustLabel:   trustLabel,
+		displayName:  cleanBrowserText(hello.DisplayName, browserMaxTextField, ticket.DisplayName),
+		model:        cleanBrowserText(hello.Model, browserMaxTextField, ticket.Model),
+		engine:       cleanBrowserText(hello.Engine, browserMaxEngineText, ticket.Engine),
+		gpu:          cleanBrowserText(hello.GPU, browserMaxEngineText, "Browser CPU/GPU"),
+		capabilities: []string{"chat"},
+		connectedAt:  now,
+		ws:           ws,
+		cancel:       cancel,
+	}
+
+	var replaced *browserNode
+	g.browserNodes.mu.Lock()
+	if oldID, exists := g.browserNodes.byKey[node.keyID]; exists {
+		if old := g.browserNodes.nodes[oldID]; old != nil {
+			replaced = old
+			delete(g.browserNodes.nodes, oldID)
+		}
+	}
+	if len(g.browserNodes.nodes) >= maxBrowserNodes {
+		g.browserNodes.mu.Unlock()
+		_ = ws.Close(websocket.StatusTryAgainLater, "browser node pool is full")
+		return
+	}
+	g.browserNodes.nodes[node.id] = node
+	g.browserNodes.byKey[node.keyID] = node.id
+	g.browserNodes.mu.Unlock()
+
+	if replaced != nil {
+		replaced.failActive("replaced by a newer browser tab on the same key")
+		replaced.cancel()
+		_ = replaced.ws.Close(websocket.StatusNormalClosure, "replaced by newer tab")
+	}
+
+	defer func() {
+		node.failActive("browser tab disconnected")
+		g.browserNodes.mu.Lock()
+		if cur := g.browserNodes.nodes[node.id]; cur == node {
+			delete(g.browserNodes.nodes, node.id)
+		}
+		if curID := g.browserNodes.byKey[node.keyID]; curID == node.id {
+			delete(g.browserNodes.byKey, node.keyID)
+		}
+		g.browserNodes.mu.Unlock()
+	}()
+
+	if err := node.sendJSON(ctx, map[string]any{
+		"type":        "welcome",
+		"id":          node.id,
+		"node_kind":   nodeKindWasmTab,
+		"trust_label": node.trustLabel,
+		"vouched_by":  node.vouchedBy,
+		"endpoint":    "/api/browser-nodes/" + node.id + "/v1/chat/completions",
+	}); err != nil {
+		return
+	}
+
+	pingDone := make(chan struct{})
+	go func() {
+		defer close(pingDone)
+		t := time.NewTicker(browserPingEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				pctx, pcancel := context.WithTimeout(ctx, 5*time.Second)
+				err := node.sendJSON(pctx, map[string]any{"type": "ping"})
+				pcancel()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		<-pingDone
+	}()
+
+	for {
+		var ev browserNodeEvent
+		if err := wsjson.Read(ctx, ws, &ev); err != nil {
+			return
+		}
+		switch ev.Type {
+		case "pong", "ping":
+		case "chunk", "done", "error":
+			node.deliver(ev)
+		}
+	}
+}
+
+func (g *Gateway) listBrowserNodeViews() []browserNodeView {
+	g.browserNodes.mu.Lock()
+	defer g.browserNodes.mu.Unlock()
+	out := make([]browserNodeView, 0, len(g.browserNodes.nodes))
+	for _, n := range g.browserNodes.nodes {
+		out = append(out, n.view())
+	}
+	slices.SortFunc(out, func(a, b browserNodeView) int {
+		if !a.ConnectedAt.Equal(b.ConnectedAt) {
+			if a.ConnectedAt.Before(b.ConnectedAt) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+func (g *Gateway) listBrowserNodes(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, g.listBrowserNodeViews())
+}
+
+// proxyBrowserNodeChat relays an explicit opt-in OpenAI-compatible chat completion to one live
+// vouched browser node. It never intercepts default box routing and enforces slots=1 + live vouch
+// revocation checks before forwarding.
+func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
+	sctx := context.WithoutCancel(r.Context())
+	rawKey, ok := bearer(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "API key required")
+		return
+	}
+	callerKey, err := g.st.KeyByHash(sctx, hashSecret(rawKey))
+	if errors.Is(err, store.ErrNoRows) || (err == nil && callerKey.Disabled) {
+		writeError(w, http.StatusUnauthorized, "invalid API key")
+		return
+	}
+	if err != nil {
+		internalError(w, "browser node caller auth", err)
+		return
+	}
+
+	id := strings.TrimSpace(r.PathValue("id"))
+	g.browserNodes.mu.Lock()
+	node := g.browserNodes.nodes[id]
+	g.browserNodes.mu.Unlock()
+	if node == nil {
+		writeError(w, http.StatusNotFound, "browser node is not online")
+		return
+	}
+
+	// Re-check that the browser worker's key and vouch(es) are still active before forwarding.
+	_, vouchers, _, vStatus, _ := g.verifyBrowserWorkerKeyHash(sctx, node.keyHash)
+	if vStatus != http.StatusOK {
+		node.failActive("vouch or key revoked")
+		node.cancel()
+		_ = node.ws.Close(websocket.StatusPolicyViolation, "vouch or key revoked")
+		writeError(w, http.StatusServiceUnavailable, "browser node is no longer vouched")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, browserMaxChatBody+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not read request body")
+		return
+	}
+	if len(body) > browserMaxChatBody {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	var req struct {
+		Model       string            `json:"model"`
+		Messages    []json.RawMessage `json:"messages"`
+		MaxTokens   int               `json:"max_tokens"`
+		Temperature *float64          `json:"temperature,omitempty"`
+		Stream      bool              `json:"stream"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if len(req.Messages) == 0 {
+		writeError(w, http.StatusBadRequest, "messages are required")
+		return
+	}
+	if req.MaxTokens <= 0 || req.MaxTokens > browserMaxTokensCap {
+		req.MaxTokens = 256
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		model = node.model
+	}
+
+	reqID := "breq_" + randomHex(8)
+	ch, acquired := node.tryAcquire(reqID)
+	if !acquired {
+		writeError(w, http.StatusTooManyRequests, "browser node is busy (1 slot)")
+		return
+	}
+	defer node.release(reqID)
+
+	callCtx, callCancel := context.WithTimeout(r.Context(), browserCallTimeout)
+	defer callCancel()
+
+	if err := node.sendJSON(callCtx, map[string]any{
+		"type":        "req",
+		"req_id":      reqID,
+		"model":       model,
+		"messages":    req.Messages,
+		"max_tokens":  req.MaxTokens,
+		"temperature": req.Temperature,
+		"stream":      req.Stream,
+	}); err != nil {
+		writeError(w, http.StatusBadGateway, "could not reach browser node")
+		return
+	}
+
+	created := g.now().Unix()
+	completionID := "chatcmpl-" + randomHex(8)
+
+	if req.Stream {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Accel-Buffering", "no")
+		flusher, _ := w.(http.Flusher)
+		wroteAny := false
+		for {
+			select {
+			case <-callCtx.Done():
+				return
+			case ev := <-ch:
+				switch ev.Type {
+				case "chunk":
+					if ev.Delta == "" {
+						continue
+					}
+					wroteAny = true
+					chunk, _ := json.Marshal(map[string]any{
+						"id":            completionID,
+						"object":        "chat.completion.chunk",
+						"created":       created,
+						"model":         model,
+						"ct_node_kind":  nodeKindWasmTab,
+						"ct_vouched_by": vouchers,
+						"choices": []map[string]any{{
+							"index": 0,
+							"delta": map[string]any{"content": ev.Delta},
+						}},
+					})
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+					if flusher != nil {
+						flusher.Flush()
+					}
+				case "done":
+					if !wroteAny && ev.Content != "" {
+						chunk, _ := json.Marshal(map[string]any{
+							"id":            completionID,
+							"object":        "chat.completion.chunk",
+							"created":       created,
+							"model":         model,
+							"ct_node_kind":  nodeKindWasmTab,
+							"ct_vouched_by": vouchers,
+							"choices": []map[string]any{{
+								"index": 0,
+								"delta": map[string]any{"content": ev.Content},
+							}},
+						})
+						_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+					}
+					finish := ev.FinishReason
+					if finish == "" {
+						finish = "stop"
+					}
+					finalChunk, _ := json.Marshal(map[string]any{
+						"id":            completionID,
+						"object":        "chat.completion.chunk",
+						"created":       created,
+						"model":         model,
+						"ct_node_kind":  nodeKindWasmTab,
+						"ct_vouched_by": vouchers,
+						"choices": []map[string]any{{
+							"index":         0,
+							"delta":         map[string]any{},
+							"finish_reason": finish,
+						}},
+					})
+					_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", finalChunk)
+					if flusher != nil {
+						flusher.Flush()
+					}
+					node.callsServed.Add(1)
+					return
+				case "error":
+					if !wroteAny {
+						errJSON, _ := json.Marshal(map[string]any{"error": map[string]any{"message": cleanBrowserText(ev.Message, 160, "browser node error")}})
+						_, _ = fmt.Fprintf(w, "data: %s\n\n", errJSON)
+						if flusher != nil {
+							flusher.Flush()
+						}
+					}
+					return
+				}
+			}
+		}
+	}
+
+	var buf strings.Builder
+	for {
+		select {
+		case <-callCtx.Done():
+			writeError(w, http.StatusGatewayTimeout, "browser node timed out")
+			return
+		case ev := <-ch:
+			switch ev.Type {
+			case "chunk":
+				buf.WriteString(ev.Delta)
+			case "done":
+				content := buf.String()
+				if content == "" {
+					content = ev.Content
+				}
+				finish := ev.FinishReason
+				if finish == "" {
+					finish = "stop"
+				}
+				node.callsServed.Add(1)
+				writeJSON(w, http.StatusOK, map[string]any{
+					"id":            completionID,
+					"object":        "chat.completion",
+					"created":       created,
+					"model":         model,
+					"ct_node_kind":  nodeKindWasmTab,
+					"ct_vouched_by": vouchers,
+					"choices": []map[string]any{{
+						"index": 0,
+						"message": map[string]any{
+							"role":    "assistant",
+							"content": content,
+						},
+						"finish_reason": finish,
+					}},
+					"usage": map[string]any{
+						"prompt_tokens":     ev.PromptTokens,
+						"completion_tokens": ev.CompletionTokens,
+						"total_tokens":      ev.PromptTokens + ev.CompletionTokens,
+					},
+				})
+				return
+			case "error":
+				writeError(w, http.StatusBadGateway, cleanBrowserText(ev.Message, 160, "browser node error"))
+				return
+			}
+		}
+	}
+}

@@ -27,7 +27,7 @@ var htmlSinks = regexp.MustCompile(`\binnerHTML\b|\bouterHTML\b|\binsertAdjacent
 	`\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b|\bimport\s*\(`)
 
 // ourScripts are web/'s scripts, all written for this site: no third-party library ships.
-var ourScripts = []string{"app.js", "badges.js", "chat/messenger.js", "common.js", "dashboard.js", "donate.js", "hero.js", "leaderboard.js", "showcase.js", "window-buttons.js"}
+var ourScripts = []string{"app.js", "badges.js", "browser-node.js", "chat/messenger.js", "common.js", "dashboard.js", "donate.js", "hero.js", "leaderboard.js", "showcase.js", "window-buttons.js"}
 
 // TestNoHTMLSinks: no script in web/ names an HTML or code sink, and web/ holds only the site's
 // own scripts, so an answer, a card or a ledger row is always text on the page.

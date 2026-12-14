@@ -2123,7 +2123,48 @@ function main(handed, takeKey) {
     }
   }
 
+  function renderBrowserNodes(nodes) {
+    const list = $("dash-bn-list");
+    const empty = $("dash-bn-empty");
+    if (!list || !empty) {
+      return;
+    }
+    const valid = Array.isArray(nodes) ? nodes : [];
+    empty.hidden = valid.length > 0;
+    const cards = valid.map((n) => {
+      const card = document.createElement("article");
+      card.className = "bn-card";
+      const head = document.createElement("div");
+      head.className = "bn-card-head";
+      const title = document.createElement("strong");
+      title.textContent = n.display_name || n.id;
+      const pill = document.createElement("span");
+      pill.className = n.busy ? "bn-pill busy" : "bn-pill online";
+      pill.textContent = n.busy ? "BUSY (1/1)" : "WASM TAB";
+      head.append(title, pill);
+      const trust = document.createElement("p");
+      trust.className = "bn-card-trust";
+      const vouchers = Array.isArray(n.vouched_by) && n.vouched_by.length ? " · Voucher: " + n.vouched_by.join(", ") : "";
+      trust.textContent = (n.trust_label || "Vouched browser tab") + vouchers;
+      const meta = document.createElement("p");
+      meta.className = "bn-card-meta";
+      const served = typeof n.calls_served === "number" ? String(n.calls_served) : "–";
+      meta.textContent = "Model: " + (n.model || "wasm") + " · " + (n.engine || "WebAssembly") + " · Calls: " + served;
+      card.append(head, trust, meta);
+      return card;
+    });
+    list.replaceChildren(...cards);
+  }
+
+  async function pollBrowserNodes() {
+    const r = await call("GET", "/api/browser-nodes");
+    if (r.ok && Array.isArray(r.data)) {
+      renderBrowserNodes(r.data);
+    }
+  }
+
   const banterPoller = poller(pollBanter, 4000);
+  const browserNodesPoller = poller(pollBrowserNodes, 4000);
 
   statsPoller.start();
   boxesPoller.start();
@@ -2132,5 +2173,6 @@ function main(handed, takeKey) {
   gatewayNamePoller.start();
   topPoller.start();
   banterPoller.start();
+  browserNodesPoller.start();
   CT.siteInfo();
 }

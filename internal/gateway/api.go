@@ -77,15 +77,16 @@ type Gateway struct {
 	// st takes each request's context without its cancellation: a store call takes milliseconds and
 	// runs to the end when the client leaves, so a write lands and a figure the cache keeps serves
 	// the next reader.
-	st       *store.Store
-	now      func() time.Time
-	mux      *http.ServeMux
-	stats    statsCache
-	board    statsCache // the leaderboard, cached as the stats are
-	cardAggs cardAggCache
-	banter   banterState   // ephemeral live mascot banter, in memory only
-	showcase showcaseState // ephemeral community-built portfolios, in memory only
-	rooms    roomState     // ephemeral co-creative group chat rooms, in memory only
+	st           *store.Store
+	now          func() time.Time
+	mux          *http.ServeMux
+	stats        statsCache
+	board        statsCache // the leaderboard, cached as the stats are
+	cardAggs     cardAggCache
+	banter       banterState      // ephemeral live mascot banter, in memory only
+	showcase     showcaseState    // ephemeral community-built portfolios, in memory only
+	rooms        roomState        // ephemeral co-creative group chat rooms, in memory only
+	browserNodes browserNodeState // ephemeral vouched WebAssembly browser workers, in memory only
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -124,6 +125,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/rooms/{code}", g.getRoom)
 	m.HandleFunc("POST /api/rooms/{code}/messages", g.postRoomMessage)
 	m.HandleFunc("GET /api/rooms/{code}/stream", g.streamRoom)
+	m.HandleFunc("GET /api/browser-nodes", g.listBrowserNodes)
+	m.HandleFunc("POST /api/browser-nodes/session", g.postBrowserNodeSession)
+	m.HandleFunc("POST /api/browser-nodes/{id}/v1/chat/completions", g.proxyBrowserNodeChat)
 	m.HandleFunc("POST /mcp", g.handleMCP)
 	m.HandleFunc("GET /mcp", g.mcpMethodNotAllowed)
 	m.HandleFunc("GET /api/activity", g.activity)
@@ -140,6 +144,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
+	m.HandleFunc("/agent/browser", g.serveBrowserAgent)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not found") })
 	m.HandleFunc("/internal/", http.NotFound) // never the site's, whatever the site serves
 	m.HandleFunc("/", g.site)
@@ -157,7 +162,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
-	hd.Set("Content-Security-Policy", g.csp())
+	if r.URL.Path == "/browser-node" {
+		hd.Set("Content-Security-Policy", g.browserNodeCSP())
+	} else {
+		hd.Set("Content-Security-Policy", g.csp())
+	}
 	hd.Set("Referrer-Policy", "no-referrer")
 	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		w.Header().Set("Cache-Control", "no-store") // responses carry secrets shown once
@@ -256,6 +265,22 @@ func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.p
 func (g *Gateway) csp() string {
 	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
 		"media-src 'self' blob:; connect-src 'self' " + g.hostURL("*."+g.proxy.Domain) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+}
+
+// browserNodeCSP scopes WebAssembly instantiation ('wasm-unsafe-eval') and WebSocket / model weight
+// fetches strictly to /browser-node so the rest of the site keeps its minimal CSP.
+func (g *Gateway) browserNodeCSP() string {
+	wsScheme := "wss://"
+	if g.scheme == "http" {
+		wsScheme = "ws://"
+	}
+	wsSelf := wsScheme + g.proxy.Domain
+	if g.port != "" {
+		wsSelf = wsScheme + net.JoinHostPort(g.proxy.Domain, g.port)
+	}
+	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
+		"media-src 'self' blob:; connect-src 'self' " + wsSelf + " https://huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cas-bridge.xethub.hf.co; " +
+		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
 // tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www and every
@@ -444,6 +469,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 // Card JSON. The hostname (a machine id input), the engine's URL and ThinkOff stay private.
 type cardView struct {
 	Name         string       `json:"name"`
+	NodeKind     string       `json:"node_kind"` // "dedicated" for enrolled ct-agent boxes
 	Address      string       `json:"address"`
 	APIBase      string       `json:"api_base"`
 	DisplayName  string       `json:"display_name"` // declared by the producer
@@ -733,7 +759,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		}
 	}
 	caps := capabilitiesOf(c.Capabilities)
-	v := cardView{Name: b.Name, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
+	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
