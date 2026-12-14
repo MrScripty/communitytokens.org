@@ -1,13 +1,69 @@
-# Community Tokens
+<div align="center">
 
+<a href="https://communitytokens.org"><img src="web/img/logo.png" width="96" alt="Community Tokens logo"></a>
+&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="https://economyofwisdom.org/compute-community-centre/"><img src="web/img/economyofwisdom-logo.png" width="96" alt="Economy of Wisdom Foundation logo"></a>
+
+# CommunityTokens.org
+
+**1999: The People Shared Music. 2026: The People Share Compute.**
 **Public AI. By the People. For the People.**
 
-Community Tokens is an initiative under the [Economy of Wisdom Foundation](https://economyofwisdom.org/compute-community-centre/).
-Live network: https://communitytokens.org
+*An open-source initiative under the [Economy of Wisdom Foundation](https://economyofwisdom.org/compute-community-centre/)*
 
-Community members share local AI models from their own computers (and optionally from vouched browser tabs) through a lightweight community gateway. AI users request an API key and talk to those models in Public AI Messenger, over standard OpenAI-compatible HTTP endpoints, or through the built-in MCP server. The gateway relays requests without storing prompt or answer text, and records counts and timings for the public dashboard, badges and leaderboard.
+<p>
+  <a href="https://communitytokens.org"><strong>Live Network</strong></a> ·
+  <a href="https://communitytokens.org/dashboard"><strong>Dashboard</strong></a> ·
+  <a href="https://communitytokens.org/messenger"><strong>Messenger</strong></a> ·
+  <a href="https://communitytokens.org/browser-node"><strong>BrowserNode.exe</strong></a> ·
+  <a href="https://communitytokens.org/badges"><strong>Badges</strong></a> ·
+  <a href="https://communitytokens.org/leaderboard"><strong>Leaderboard</strong></a> ·
+  <a href="https://communitytokens.org/donate"><strong>Donate</strong></a>
+</p>
 
-## How it works
+<p>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/genesis-member@2x.png" width="88" height="31" alt="Genesis Member"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/compute-provider@2x.png" width="88" height="31" alt="Compute Provider"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/gpu-contributor@2x.png" width="88" height="31" alt="GPU Contributor"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/friend-bringer@2x.png" width="88" height="31" alt="Friend Bringer"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-text@2x.png" width="88" height="31" alt="Text"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-images@2x.png" width="88" height="31" alt="Images"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-audio@2x.png" width="88" height="31" alt="Audio"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-video@2x.png" width="88" height="31" alt="Video"></a>
+</p>
+
+<a href="https://communitytokens.org"><img src="web/img/hero.png" width="760" alt="Community Tokens Vancouver retro pixel banner"></a>
+
+</div>
+
+---
+
+## How Public AI works
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="web/img/step-share.png" width="64" alt="Share your computer"><br>
+      <strong>1. Share compute</strong><br>
+      Connect a Mac, PC or GPU rig with <code>ct-agent</code> (or open <code>BrowserNode.exe</code>). Zero open ports.
+    </td>
+    <td align="center" width="25%">
+      <img src="web/img/step-key.png" width="64" alt="Get an API key"><br>
+      <strong>2. Grab a key</strong><br>
+      Get a free community key at <a href="https://communitytokens.org/#get-an-api-key">communitytokens.org</a>.
+    </td>
+    <td align="center" width="25%">
+      <img src="web/img/step-relay.png" width="64" alt="Relay over WSS"><br>
+      <strong>3. Talk to local AI</strong><br>
+      Chat in Messenger, call OpenAI-compatible <code>/v1</code> endpoints, or connect via MCP.
+    </td>
+    <td align="center" width="25%">
+      <img src="web/img/step-ledger.png" width="64" alt="Public ledger"><br>
+      <strong>4. Transparent ledger</strong><br>
+      Prompts stay private (zero storage). Counts and timings feed live stats, badges and the Hall of Fame.
+    </td>
+  </tr>
+</table>
 
 ```mermaid
 flowchart LR
@@ -15,107 +71,126 @@ flowchart LR
     gateway["Community Gateway<br/>communitytokens.org"]
     agent["ct-agent<br/>dedicated box (outbound WSS)"]
     tab["BrowserNode.exe<br/>vouched WebGPU/WASM tab"]
-    model["Local engine<br/>Ollama, LM Studio, vLLM, Strata,<br/>llama-server, ComfyUI, Whisper, Kokoro"]
+    model["Local engines<br/>Ollama, LM Studio, vLLM, Strata,<br/>llama-server, ComfyUI, Whisper, Kokoro"]
 
-    user -->|"API key + OpenAI request"| gateway
+    user -->|"API key + OpenAI call"| gateway
     agent -->|"dials out over WSS"| gateway
     gateway -.->|"relayed request"| agent
     agent -->|"loopback only (127.0.0.1)"| model
     tab -->|"vouched WSS (opt-in)"| gateway
 ```
 
-- **Outbound only:** `ct-agent` opens zero inbound ports on a provider's computer. It dials out over TLS WebSocket to the gateway and forwards only to engines bound on loopback (`127.0.0.1` or `::1`).
-- **Privacy by design:** Prompt and answer text stays out of the database, gateway logs and Caddy logs. The SQLite ledger records token counts, measured media units and timings only.
-- **Accountable trust:** Compute providers enroll with an invite code and can vouch for keys and boxes they trust (Community KYC). Vouched browser tabs (`BrowserNode.exe`) require a peer-vouched key or box owner key and stay clearly labelled as `wasm-tab`.
+---
 
-## Use the network
+## Jump in
 
-### 1. Share a dedicated computer (Compute provider)
+<table>
+  <tr>
+    <td align="center" width="33%" valign="top">
+      <img src="web/img/bear.png" width="76" alt="Compute Provider Bear"><br>
+      <strong>Share a dedicated box</strong><br><br>
+      Run Ollama, LM Studio, vLLM, Whisper, Kokoro or a video rig on loopback, then enrol at <a href="https://communitytokens.org/#share-your-computer">Share your computer</a>.<br><br>
+      Outbound WSS only. Change models or media ports later with <code>ct-agent configure</code>.
+    </td>
+    <td align="center" width="33%" valign="top">
+      <img src="web/img/critter.png" width="76" alt="BrowserNode Critter"><br>
+      <strong>Share a browser tab</strong><br><br>
+      Open <a href="https://communitytokens.org/browser-node">BrowserNode.exe</a> in desktop Chrome, Edge or Brave to run WebGPU models locally with zero install.<br><br>
+      Connect with a peer-vouched key to serve an opt-in API at <code>/api/browser-nodes/&lt;tab-id&gt;/v1</code>.
+    </td>
+    <td align="center" width="33%" valign="top">
+      <img src="web/img/bunny.png" width="76" alt="AI User Bunny"><br>
+      <strong>Use Public AI</strong><br><br>
+      Chat in <a href="https://communitytokens.org/messenger">Public AI Messenger</a> (1-on-1, voice, Co-Create rooms) or point any OpenAI SDK at <code>https://&lt;box&gt;.communitytokens.org/v1</code>.<br><br>
+      Supports chat, images, speech, transcription, video and MCP (<code>/mcp</code>).
+    </td>
+  </tr>
+</table>
 
-1. Run a local OpenAI-compatible engine such as Ollama, LM Studio, vLLM, Strata, llama-server, Whisper, Kokoro or a video server on loopback.
-2. Visit https://communitytokens.org/#share-your-computer, enter your invite code and box name, and run the one-line `install.sh` command shown on the page.
-3. Pass `--engine <port>` (or `--engine http://127.0.0.1:<port>`) to pick a specific local server, or run `ct-agent configure` later to change the saved engine, model, slots or media endpoints without re-enrolling.
+---
 
-### 2. Share a browser tab (`BrowserNode.exe`)
+## Hack on it locally
 
-Visit https://communitytokens.org/browser-node in a WebGPU browser (Chrome, Edge or Safari) to test local WebGPU/WebAssembly models privately with zero setup, or connect with a peer-vouched key to offer an opt-in browser tab worker at `https://communitytokens.org/api/browser-nodes/<tab-id>/v1`.
-
-### 3. Call models as an AI user
-
-Request a key at https://communitytokens.org/#get-an-api-key, then use any of:
-
-- **Public AI Messenger:** https://communitytokens.org/messenger (1-on-1 chat, voice transcription, Co-Create group rooms, opt-in browser tabs)
-- **OpenAI-compatible API:** `https://<box>.communitytokens.org/v1` with `Authorization: Bearer ctk_your_key`
-  - `GET /v1/models`
-  - `POST /v1/chat/completions` (streaming and non-streaming)
-  - `POST /v1/images/generations`
-  - `POST /v1/audio/speech` and `POST /v1/audio/transcriptions`
-  - `POST /v1/videos` (sync clip or async job + `/v1/videos/{id}` + `/v1/videos/{id}/content`)
-- **MCP server:** `POST https://communitytokens.org/mcp` for model/box discovery and Community Showcase publishing.
-
-## Develop locally
-
-Prerequisites: Go (version in `go.mod`) and `git`. Optional: Google Chrome for `./check.sh browser`.
+Needs Go (version in `go.mod`) and `git`. Optional: Google Chrome for `./check.sh browser`.
 
 ```sh
 git clone https://github.com/economyofwisdom/communitytokens.org.git
 cd communitytokens.org
-./check.sh setup
-./check.sh
+./check.sh setup   # enables git hooks + installs pinned tools into .tools/
+./check.sh         # fmt, hygiene, lint, types, race tests, gitleaks, govulncheck
 ```
 
-- `./check.sh setup` enables the repository git hooks and installs pinned lint/security tools into `.tools/`.
-- `./check.sh` runs the seven default gates (format, hygiene, lint, types, tests with race detector, secrets scan and vulnerability check).
-- `./check.sh browser` runs the end-to-end tests in headless Chrome against an in-process gateway.
-- `./test.sh` runs the extended suite (selftest, integration, browser, engine, fuzz and soak).
-
-To run a local gateway on your machine:
+Run a local gateway on your own machine:
 
 ```sh
-go run ./cmd/ct-gateway serve --listen 127.0.0.1:8080 --domain communitytokens.localhost --origin http://communitytokens.localhost:8080 --db ./dev.db
+go run ./cmd/ct-gateway serve \
+  --listen 127.0.0.1:8080 \
+  --domain communitytokens.localhost \
+  --origin http://communitytokens.localhost:8080 \
+  --db ./dev.db
 ```
 
-## Repository layout
+<details>
+<summary><strong>Explore the repository layout</strong></summary>
 
 | Folder | What it holds |
 |---|---|
-| `cmd/ct-gateway` | Gateway binary: web server, OpenAI proxy, MCP server, WebSocket hub and admin CLI |
-| `cmd/ct-agent` | Provider agent binary: enrollment, outbound WSS tunnel and loopback engine forwarding |
-| `internal/agent` | Agent connection lifecycle, heartbeat, local engine forwarding and configuration |
-| `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, llama-server and media servers |
+| `cmd/ct-gateway` | Gateway binary: web UI, OpenAI proxy, MCP server, WSS hub and admin CLI |
+| `cmd/ct-agent` | Provider agent: enrolment, outbound WSS tunnel and loopback forwarding |
+| `internal/agent` | Agent connection lifecycle, heartbeat, forwarding and configuration |
+| `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, llama-server and media engines |
 | `internal/gateway` | Enrolment, hub, proxy, media metering, browser nodes, rooms, showcase, badges, leaderboard |
 | `internal/proto` | Wire frames shared by the gateway and agent |
 | `internal/store` | SQLite ledger, box registry, vouches, awards, showcases and browser-tab counts |
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
 | `internal/hw` | Hardware detection for box cards |
-| `web/` | Static site: landing page, dashboard, messenger, BrowserNode.exe, HeroProfile.exe, showcase, badges, leaderboard, donate |
-| `examples/` | Community agent examples (multi-node portfolio builder, Modelfiles) |
+| `web/` | Retro Windows-98 site: landing page, dashboard, messenger, BrowserNode.exe, HeroProfile.exe, showcase, badges, leaderboard, donate |
+| `examples/` | Multi-node agent examples (portfolio builder, Modelfiles) |
 | `deploy/` | Production deploy script, `install.sh`, Caddyfile and systemd units |
-| `docs/` | `architecture/`, `adr/` (architecture decision records), `operations.md`, `repo-settings.md` |
+| `docs/` | Architecture guides, ADRs (`docs/adr/`), `operations.md` and `repo-settings.md` |
 | `test/` | Integration, end-to-end and headless Chrome browser tests |
-| `tools/` | Separate Go module holding the command guard and badge art composer |
+| `tools/` | Command guard and pixel badge composer |
 | `scripts/` | Build, gate-tool, coverage-floor and repository-settings scripts |
 
-## Contributing and community
+</details>
 
-Contributions from the community are welcome: bug fixes, tests, docs, examples and feature ideas all belong here.
-
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) for branch naming, commit format, local gates and the pull request review process.
-- Read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards.
-- Report security issues privately by following [SECURITY.md](SECURITY.md).
-- Pull requests into `main` must pass the `ci-status` gate and receive one maintainer review (repository administrators may merge directly to keep maintenance and releases moving).
+---
 
 ## Support Public AI
 
-Community Tokens is operated by the **Economy of Wisdom Foundation**, a not-for-profit society. You can support the community gateway and public infrastructure by sharing compute, contributing code, or making a voluntary donation:
+<div align="center">
 
-- **Donate:** https://communitytokens.org/donate
-- Note: The Economy of Wisdom Foundation is a not-for-profit society and does not issue tax receipts.
+<a href="https://communitytokens.org/donate"><img src="web/img/donate/support-public-ai-680.png" width="460" alt="Support Public AI. By the People. For the People."></a>
+<br><br>
+<a href="https://communitytokens.org/donate"><img src="web/img/donate/donate-button-240.png" width="180" alt="Donate to Community Tokens"></a>
 
-## Licences
+<p>
+  <strong>Donate:</strong> <a href="https://communitytokens.org/donate">https://communitytokens.org/donate</a><br>
+  <sub>Operated by the Economy of Wisdom Foundation, a not-for-profit society (does not issue tax receipts).</sub>
+</p>
 
-This repository uses two licences so the software stays free and open while community artwork keeps its original protection:
+</div>
+
+---
+
+## Community, governance and licences
+
+<div align="center">
+  <img src="web/img/bunny.png" width="52" alt="Bunny">
+  <img src="web/img/bear.png" width="52" alt="Bear">
+  <img src="web/img/critter.png" width="52" alt="Critter">
+  <img src="web/img/wizard.png" width="52" alt="Wizard Lizard">
+  <br>
+  <em>Nerd Nodes Unite!</em>
+</div>
+
+- **Contribute:** Read [CONTRIBUTING.md](CONTRIBUTING.md) (branch rules, local gates and PR review workflow).
+- **Community standards:** Read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+- **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
+- **PR gates:** Pull requests to `main` must pass `ci-status` and receive one maintainer approval (repository administrators may merge directly to keep maintenance and releases moving).
+
+### Licences
 
 - **Source code (`LICENSE`):** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE). Copyright 2026 Economy of Wisdom Foundation.
-- **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Applies to original visual assets under `web/img/`, `web/chat/img/` and `tools/art/`, including April's mascots, pixel badges and stickers.
-- **Third-party components:** Third-party Go modules, web fonts (`web/fonts/OFL-*.txt`) and the vendored `@mlc-ai/web-llm` bundle (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) retain their own licences.
+- **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/`, including April's mascots, pixel badges, stickers and banners.
+- **Third-party components:** Go modules, web fonts (`web/fonts/OFL-*.txt`) and vendored `@mlc-ai/web-llm` (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) keep their own licences.
