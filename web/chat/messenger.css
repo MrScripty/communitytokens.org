@@ -74,16 +74,17 @@ h2 {
 /* ---- The desktop and the window ---- */
 
 .desktop {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 1rem;
+  align-items: stretch;
+  gap: 0.3rem;
+  padding: 0.25rem;
 }
 
 .window {
-  width: min(1560px, 100%);
+  width: 100%;
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   background: var(--grey);
@@ -95,13 +96,13 @@ h2 {
 
 @media (min-width: 821px) {
   .window {
-    height: calc(100vh - 8.6rem);
-    min-height: 34rem;
+    height: calc(100dvh - 4.4rem);
+    min-height: 28rem;
   }
 
   /* The footer's Donate line, once shown, takes one more line of the screen. */
   .desktop:has([data-donate-line]:not([hidden])) .window {
-    height: calc(100vh - 10.3rem);
+    height: calc(100dvh - 5.6rem);
   }
 }
 
@@ -820,6 +821,69 @@ label,
   align-items: center;
   gap: 0.35rem;
   margin-top: 0.3rem;
+}
+
+.btn-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.mic-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+}
+
+.room-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem 0.6rem;
+  background: var(--light);
+  border-bottom: 2px solid var(--mid);
+}
+
+.room-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.55rem;
+}
+
+.room-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.room-input {
+  width: 9.5rem;
+  padding: 0.2rem 0.4rem;
+  font: inherit;
+  font-size: 0.9rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid;
+  border-color: var(--mid) var(--light) var(--light) var(--mid);
+}
+
+.room-code-input {
+  width: 8rem;
+  font-family: var(--mono);
+}
+
+.room-badge {
+  padding: 0.15rem 0.45rem;
+  font-family: var(--mono);
+  background: var(--navy);
+  color: var(--paper);
+}
+
+.room-meta {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--quiet);
 }
 
 #mic[aria-pressed="true"] {

@@ -470,3 +470,24 @@ func TestChatVideoSupport(t *testing.T) {
 		t.Error("messenger.css lacks .media-video")
 	}
 }
+
+// TestChatGroupRoomsAndUX verifies co-creative group rooms, full-screen maximized layout,
+// Enter-to-send composer, and inline microphone icon button.
+func TestChatGroupRoomsAndUX(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{`id="room-bar"`, `id="ask-ai"`, `class="mic-icon"`, `title="Send message (Enter)"`, `Co-Create Room`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{`/api/rooms`, `new EventSource(`, `async function askRoomAI(`, `async function sendRoomInput(`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.room-bar`, `.btn-mic`, `width: 100%;`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

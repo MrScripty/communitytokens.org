@@ -6,3 +6,5 @@ dist/
 .tools/
 __pycache__/
 *.pyc
+portfolio/
+drafts/

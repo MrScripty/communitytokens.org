@@ -85,6 +85,7 @@ type Gateway struct {
 	cardAggs cardAggCache
 	banter   banterState   // ephemeral live mascot banter, in memory only
 	showcase showcaseState // ephemeral community-built portfolios, in memory only
+	rooms    roomState     // ephemeral co-creative group chat rooms, in memory only
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -118,6 +119,10 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/showcase", g.postShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/preview", g.previewShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/download", g.downloadShowcase)
+	m.HandleFunc("POST /api/rooms", g.createRoom)
+	m.HandleFunc("GET /api/rooms/{code}", g.getRoom)
+	m.HandleFunc("POST /api/rooms/{code}/messages", g.postRoomMessage)
+	m.HandleFunc("GET /api/rooms/{code}/stream", g.streamRoom)
 	m.HandleFunc("POST /mcp", g.handleMCP)
 	m.HandleFunc("GET /mcp", g.mcpMethodNotAllowed)
 	m.HandleFunc("GET /api/activity", g.activity)
