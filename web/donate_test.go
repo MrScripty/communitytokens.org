@@ -86,7 +86,7 @@ func TestDonatePage(t *testing.T) {
 		`<p class="donate-mail" data-donate-fallback hidden>To give now, email <a href="mailto:sev@economyofwisdom.com">sev@economyofwisdom.com</a>.</p>`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
 			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
-		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>`,
+		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
 		`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`,
 		`<link rel="stylesheet" href="/style.css">`,
 	} {
