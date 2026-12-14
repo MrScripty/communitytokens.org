@@ -162,7 +162,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
-	if r.URL.Path == "/browser-node" {
+	if r.URL.Path == "/browser-node" || r.URL.Path == "/browser-node-worker.js" {
 		hd.Set("Content-Security-Policy", g.browserNodeCSP())
 	} else {
 		hd.Set("Content-Security-Policy", g.csp())
@@ -278,8 +278,8 @@ func (g *Gateway) browserNodeCSP() string {
 	if g.port != "" {
 		wsSelf = wsScheme + net.JoinHostPort(g.proxy.Domain, g.port)
 	}
-	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
-		"media-src 'self' blob:; connect-src 'self' " + wsSelf + " https://huggingface.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cas-bridge.xethub.hf.co; " +
+	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
+		"media-src 'self' blob:; connect-src 'self' " + wsSelf + " https://huggingface.co https://hf.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cas-bridge.xethub.hf.co https://raw.githubusercontent.com; " +
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 

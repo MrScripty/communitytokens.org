@@ -1,6 +1,8 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"os"
 	"regexp"
@@ -26,19 +28,25 @@ var htmlSinks = regexp.MustCompile(`\binnerHTML\b|\bouterHTML\b|\binsertAdjacent
 	`\bdocument\s*\.\s*write(ln)?\b|\bcreateContextualFragment\b|\bsetHTMLUnsafe\b|\bparseHTMLUnsafe\b|\bsrcdoc\b|` +
 	`\beval\s*\(|\bnew\s+Function\b|\bimportScripts\b|\bimport\s*\(`)
 
-// ourScripts are web/'s scripts, all written for this site: no third-party library ships.
-var ourScripts = []string{"app.js", "badges.js", "browser-node.js", "chat/messenger.js", "common.js", "dashboard.js", "donate.js", "hero.js", "leaderboard.js", "showcase.js", "window-buttons.js"}
+// ourScripts are web/'s first-party scripts.
+var ourScripts = []string{"app.js", "badges.js", "browser-node-worker.js", "browser-node.js", "chat/messenger.js", "common.js", "dashboard.js", "donate.js", "hero.js", "leaderboard.js", "showcase.js", "window-buttons.js"}
 
-// TestNoHTMLSinks: no script in web/ names an HTML or code sink, and web/ holds only the site's
-// own scripts, so an answer, a card or a ledger row is always text on the page.
+// pinnedVendorScripts are self-hosted third-party browser runtimes allowed only on /browser-node,
+// pinned by exact SHA-256 so nothing unauthorized can be added or altered.
+var pinnedVendorScripts = map[string]string{
+	"vendor/web-llm.js": "2655840c7eb90cd8b310a3e3394a91fae30d20012fd8274e9291d688e88325b5",
+}
+
+// TestNoHTMLSinks: no first-party script in web/ names an HTML or code sink, and any vendored
+// runtime under web/vendor/ matches its pinned SHA-256.
 func TestNoHTMLSinks(t *testing.T) {
 	var found []string
+	var foundVendor []string
 	dir := os.DirFS(".")
 	err := fs.WalkDir(dir, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(name, ".js") {
 			return err
 		}
-		found = append(found, name)
 		b, err := fs.ReadFile(dir, name)
 		if err != nil {
 			return err
@@ -46,6 +54,15 @@ func TestNoHTMLSinks(t *testing.T) {
 		if len(b) == 0 {
 			t.Errorf("%s is empty", name)
 		}
+		if wantSum, ok := pinnedVendorScripts[name]; ok {
+			foundVendor = append(foundVendor, name)
+			sum := sha256.Sum256(b)
+			if got := hex.EncodeToString(sum[:]); got != wantSum {
+				t.Errorf("%s SHA-256 = %s, want pinned %s", name, got, wantSum)
+			}
+			return nil
+		}
+		found = append(found, name)
 		for i, line := range strings.Split(string(b), "\n") {
 			if m := htmlSinks.FindString(line); m != "" {
 				t.Errorf("%s:%d uses %q: build nodes with createElement and put text in with textContent", name, i+1, m)
@@ -59,6 +76,9 @@ func TestNoHTMLSinks(t *testing.T) {
 	slices.Sort(found)
 	if !slices.Equal(found, ourScripts) {
 		t.Errorf("web/ holds the scripts %q, want %q: a new script is added to ourScripts once it is checked", found, ourScripts)
+	}
+	if len(foundVendor) != len(pinnedVendorScripts) {
+		t.Errorf("web/ holds vendor scripts %q, want all %d pinned entries", foundVendor, len(pinnedVendorScripts))
 	}
 }
 

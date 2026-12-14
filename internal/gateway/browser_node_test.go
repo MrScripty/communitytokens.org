@@ -199,6 +199,12 @@ func TestBrowserNodeCSPIsolation(t *testing.T) {
 	if !strings.Contains(bn.hdr.Get("Content-Security-Policy"), "'wasm-unsafe-eval'") {
 		t.Fatalf("/browser-node CSP missing wasm-unsafe-eval: %q", bn.hdr.Get("Content-Security-Policy"))
 	}
+	rw := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/browser-node-worker.js", nil)
+	rw.Host = "communitytokens.org"
+	wk := e.serve(rw)
+	if !strings.Contains(wk.hdr.Get("Content-Security-Policy"), "'wasm-unsafe-eval'") {
+		t.Fatalf("/browser-node-worker.js CSP missing wasm-unsafe-eval: %q", wk.hdr.Get("Content-Security-Policy"))
+	}
 	r2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r2.Host = "communitytokens.org"
 	home := e.serve(r2)

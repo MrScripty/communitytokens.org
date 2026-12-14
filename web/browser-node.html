@@ -12,7 +12,7 @@
 <link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">
 <link rel="stylesheet" href="/style.css">
 <script src="/common.js" defer></script>
-<script src="/browser-node.js" defer></script>
+<script type="module" src="/browser-node.js" defer></script>
 <script src="/window-buttons.js" defer></script>
 </head>
 <body>
@@ -65,11 +65,11 @@
 
 <section id="bn-setup-window" class="window" aria-labelledby="bn-setup-title">
   <div class="titlebar">
-    <h2 id="bn-setup-title">BrowserNode.exe - Local WebAssembly Worker</h2>
+    <h2 id="bn-setup-title">BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker</h2>
     <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize BrowserNode.exe - Local WebAssembly Worker"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize BrowserNode.exe - Local WebAssembly Worker"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close BrowserNode.exe - Local WebAssembly Worker"><span></span></button>
+      <button type="button" class="tb-min" aria-label="Minimize BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker"><span></span></button>
     </span>
   </div>
   <div class="window-body bn-body">
@@ -88,10 +88,14 @@
         <label class="bn-field">
           <span>Model</span>
           <select id="bn-model">
+            <option value="SmolLM2-360M-Instruct-q4f16_1-MLC" selected>SmolLM2 360M Instruct (WebGPU + WASM · ~376 MB VRAM · fastest)</option>
+            <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (WebGPU + WASM · ~945 MB VRAM)</option>
+            <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 1.5B Instruct (WebGPU + WASM · ~1.6 GB VRAM)</option>
+            <option value="SmolLM2-1.7B-Instruct-q4f16_1-MLC">SmolLM2 1.7B Instruct (WebGPU + WASM · ~1.8 GB VRAM)</option>
+            <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (WebGPU + WASM · ~2.5 GB VRAM)</option>
             <option value="browser-ai">Browser built-in on-device AI (0 MB download, Chrome/Edge)</option>
-            <option value="stories15M-wasm" selected>TinyStories 15M (WebAssembly Llama2, 60 MB cached locally)</option>
-            <option value="stories42M-wasm">TinyStories 42M (WebAssembly Llama2, 168 MB cached locally)</option>
-            <option value="local-bin-wasm">Load local Llama2 .bin + tokenizer.bin from this device</option>
+            <option value="stories15M-wasm">TinyStories 15M CPU fallback (WebAssembly only · 60 MB)</option>
+            <option value="local-bin-wasm">Load local Llama2 .bin + tokenizer.bin from disk (CPU WASM)</option>
           </select>
         </label>
         <button type="button" id="bn-load" class="button go">Load model</button>
@@ -116,7 +120,7 @@
       <div class="bn-form-row">
         <label class="bn-field bn-grow">
           <span>Local prompt</span>
-          <input id="bn-test-prompt" type="text" maxlength="400" value="Once upon a time in Vancouver, a tiny glowing computer">
+          <input id="bn-test-prompt" type="text" maxlength="400" value="In two sentences, explain why community-owned public AI matters.">
         </label>
         <button type="button" id="bn-test-run" class="button" disabled>Run locally</button>
       </div>

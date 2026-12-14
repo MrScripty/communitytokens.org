@@ -1,28 +1,31 @@
-// BrowserNode.exe: first-party WebAssembly Llama2 transformer + browser built-in AI worker that
-// can run locally in any tab and optionally join the community pool via a peer-vouched key.
-// Uses zero third-party scripts and zero HTML sinks.
-"use strict";
+// BrowserNode.exe: WebGPU + WebAssembly (WebLLM) worker supporting SmolLM2 and Qwen 2.5
+// instruction-tuned chat models on the browser's GPU, plus Chrome built-in AI and a first-party
+// CPU WebAssembly Llama2 fallback. Runs locally for anyone; community sharing requires a
+// peer-vouched key or box owner key.
+import { CreateWebWorkerMLCEngine, CreateMLCEngine } from "/vendor/web-llm.js";
 
 document.addEventListener("DOMContentLoaded", () => {
-  const { $, setText, say, call, poller } = CT;
+  const { $, setText, say, call, poller } = window.CT;
 
-  const MODEL_CATALOG = {
+  const WEBGPU_MODELS = new Set([
+    "SmolLM2-360M-Instruct-q4f16_1-MLC",
+    "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+    "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+    "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
+    "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+  ]);
+
+  const CPU_CATALOG = {
     "stories15M-wasm": {
-      label: "TinyStories 15M (WASM)",
+      label: "TinyStories 15M (CPU WASM)",
       weightsURL: "https://huggingface.co/karpathy/tinyllamas/resolve/main/stories15M.bin",
-      tokURL: "https://huggingface.co/karpathy/tinyllamas/resolve/main/tokenizer.bin",
-      cacheName: "ct-browser-node-v1",
-    },
-    "stories42M-wasm": {
-      label: "TinyStories 42M (WASM)",
-      weightsURL: "https://huggingface.co/karpathy/tinyllamas/resolve/main/stories42M.bin",
       tokURL: "https://huggingface.co/karpathy/tinyllamas/resolve/main/tokenizer.bin",
       cacheName: "ct-browser-node-v1",
     },
   };
 
   // Audited minimal MVP WebAssembly module exporting dot(aPtr, bPtr, n) -> f32 over imported
-  // linear memory env.mem. Used by the in-browser transformer and verified at startup.
+  // linear memory env.mem, verified at startup and used by the CPU fallback transformer.
   const DOT_WASM_BODY = [
     0x02, 0x01, 0x7d, 0x01, 0x7f,
     0x02, 0x40,
@@ -48,9 +51,10 @@ document.addEventListener("DOMContentLoaded", () => {
   ]);
 
   let wasmKernel = null;
+  let hasWebGPU = false;
   let detectedGPU = "Browser CPU";
   let builtInAvailable = false;
-  let activeEngine = null; // { kind, modelName, engineLabel, generate(prompt, maxTokens, temp, onToken) }
+  let activeEngine = null; // { kind, modelName, engineLabel, unload?, generate(messages, maxTokens, temp, onToken) }
   let shareWS = null;
   let wakeLock = null;
   let busy = false;
@@ -86,7 +90,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const check = instance.exports.dot(0, 16, 4);
       if (Math.abs(check - 70) < 0.001) {
         wasmKernel = { mem, f32, dot: instance.exports.dot };
-        setText($("cap-wasm"), "Verified (dot_f32 OK)");
+        setText($("cap-wasm"), "Verified (WASM + WebLLM ready)");
       } else {
         setText($("cap-wasm"), "Self-test mismatch");
       }
@@ -101,18 +105,19 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const adapter = await navigator.gpu.requestAdapter();
         if (adapter) {
+          hasWebGPU = true;
           const info = adapter.info || (typeof adapter.requestAdapterInfo === "function" ? await adapter.requestAdapterInfo() : null);
           const name = info ? [info.vendor, info.architecture, info.description].filter(Boolean).join(" ") : "";
-          detectedGPU = name ? name + " (WebGPU)" : "WebGPU available";
+          detectedGPU = name ? name + " (WebGPU)" : "WebGPU GPU";
           setText($("cap-webgpu"), detectedGPU);
         } else {
-          setText($("cap-webgpu"), "CPU fallback (adapter unavailable)");
+          setText($("cap-webgpu"), "Unavailable (use CPU WASM fallback)");
         }
       } catch (e) {
-        setText($("cap-webgpu"), "CPU fallback");
+        setText($("cap-webgpu"), "Unavailable (use CPU WASM fallback)");
       }
     } else {
-      setText($("cap-webgpu"), "CPU fallback (WebGPU off)");
+      setText($("cap-webgpu"), "Unavailable in this browser");
     }
 
     if (typeof window.LanguageModel === "object" && typeof window.LanguageModel.availability === "function") {
@@ -124,11 +129,96 @@ document.addEventListener("DOMContentLoaded", () => {
         setText($("cap-builtin"), "Unavailable in this browser");
       }
     } else {
-      setText($("cap-builtin"), "Unavailable (use WebAssembly model)");
+      setText($("cap-builtin"), "Unavailable (use WebGPU model)");
     }
   }
 
-  // First-party llama2.c F32 transformer forward pass with WASM dot-product acceleration.
+  function normalizeMessages(input) {
+    if (typeof input === "string") {
+      return [{ role: "user", content: input }];
+    }
+    if (!Array.isArray(input) || input.length === 0) {
+      return [{ role: "user", content: "" }];
+    }
+    const out = [];
+    for (const m of input) {
+      if (!m || typeof m.content !== "string") continue;
+      const role = m.role === "system" || m.role === "assistant" ? m.role : "user";
+      out.push({ role, content: m.content });
+    }
+    return out.length ? out : [{ role: "user", content: "" }];
+  }
+
+  function promptFromMessages(messages) {
+    return normalizeMessages(messages).map((m) => m.content.trim()).filter(Boolean).join("\n");
+  }
+
+  async function createWebLLMEngine(modelId) {
+    if (!hasWebGPU) {
+      throw new Error("WebGPU is unavailable in this browser. Use Chrome, Edge, or Safari with WebGPU enabled, or select the CPU WASM fallback.");
+    }
+    const onProgress = (report) => {
+      if (report && typeof report.text === "string") {
+        say($("bn-load-status"), report.text, false);
+      }
+    };
+    let mlc = null;
+    let worker = null;
+    try {
+      worker = new Worker("/browser-node-worker.js", { type: "module" });
+      mlc = await CreateWebWorkerMLCEngine(worker, modelId, { initProgressCallback: onProgress });
+    } catch (workerErr) {
+      if (worker) {
+        try { worker.terminate(); } catch (e) {}
+        worker = null;
+      }
+      say($("bn-load-status"), "Loading " + modelId + " directly on WebGPU...", false);
+      mlc = await CreateMLCEngine(modelId, { initProgressCallback: onProgress });
+    }
+    return {
+      kind: "webgpu-webllm",
+      modelName: modelId,
+      engineLabel: "WebGPU + WebAssembly (WebLLM)",
+      async unload() {
+        try { await mlc.unload(); } catch (e) {}
+        if (worker) {
+          try { worker.terminate(); } catch (e) {}
+        }
+      },
+      async generate(messages, maxTokens, temp, onToken) {
+        const msgs = normalizeMessages(messages);
+        const chunks = await mlc.chat.completions.create({
+          messages: msgs,
+          max_tokens: Math.max(1, Math.min(maxTokens || 256, 1024)),
+          temperature: typeof temp === "number" ? temp : 0.7,
+          stream: true,
+          stream_options: { include_usage: true },
+        });
+        let content = "";
+        let promptTokens = 0;
+        let completionTokens = 0;
+        for await (const chunk of chunks) {
+          const delta = chunk && chunk.choices && chunk.choices[0] && chunk.choices[0].delta
+            ? (chunk.choices[0].delta.content || "")
+            : "";
+          if (delta) {
+            content += delta;
+            if (onToken) onToken(delta);
+          }
+          if (chunk && chunk.usage) {
+            promptTokens = chunk.usage.prompt_tokens || promptTokens;
+            completionTokens = chunk.usage.completion_tokens || completionTokens;
+          }
+        }
+        if (!completionTokens && content) {
+          completionTokens = Math.max(1, Math.round(content.length / 4));
+        }
+        return { content, promptTokens, completionTokens };
+      },
+    };
+  }
+
+  // First-party llama2.c F32 transformer forward pass (CPU WebAssembly fallback).
   function createLlama2Engine(modelName, weightsBuf, tokBuf) {
     const hdr = new Int32Array(weightsBuf, 0, 7);
     const dim = hdr[0];
@@ -161,10 +251,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const w2 = take(nLayers * hiddenDim * dim);
     const w3 = take(nLayers * dim * hiddenDim);
     const rmsFinal = take(dim);
-    off += seqLen * headSize * 4; // skip freq_cis_real + freq_cis_imag
+    off += seqLen * headSize * 4;
     const wcls = sharedWeights ? tokenEmb : take(vocabSize * dim);
 
-    // Parse llama2.c tokenizer.bin (max_token_length + vocabSize * (f32 score, i32 len, utf8 bytes)).
     const tView = new DataView(tokBuf);
     const decoder = new TextDecoder("utf-8");
     let toff = 4;
@@ -183,7 +272,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function encode(text) {
-      const tokens = [1]; // BOS
+      const tokens = [1];
       const clean = text.length > 0 ? " " + text : "";
       for (const ch of clean) {
         const id = strToId.get(ch);
@@ -222,12 +311,8 @@ document.addEventListener("DOMContentLoaded", () => {
       return piece;
     }
 
-    // Ensure WASM scratch memory can hold two rows of max(dim, hiddenDim) floats.
     const maxRow = Math.max(dim, hiddenDim);
-    let useWasmDot = false;
-    if (wasmKernel && maxRow * 2 * 4 <= wasmKernel.mem.buffer.byteLength) {
-      useWasmDot = true;
-    }
+    const useWasmDot = Boolean(wasmKernel && maxRow * 2 * 4 <= wasmKernel.mem.buffer.byteLength);
 
     function matmul(out, x, w, wOff, n, d) {
       if (useWasmDot) {
@@ -289,7 +374,6 @@ document.addEventListener("DOMContentLoaded", () => {
         matmul(q, xb, wq, l * dim * dim, dim, dim);
         matmul(keyCache.subarray(kOff, kOff + kvDim), xb, wk, l * dim * kvDim, dim, kvDim);
         matmul(valCache.subarray(vOff, vOff + kvDim), xb, wv, l * dim * kvDim, dim, kvDim);
-
         for (let i = 0; i < dim; i += 2) {
           const headDim = i % headSize;
           const freq = 1 / Math.pow(10000, headDim / headSize);
@@ -307,7 +391,6 @@ document.addEventListener("DOMContentLoaded", () => {
             keyCache[kOff + i + 1] = k0 * fci + k1 * fcr;
           }
         }
-
         for (let h = 0; h < nHeads; h++) {
           const qOff = h * headSize;
           const attOff = h * seqLen;
@@ -326,10 +409,8 @@ document.addEventListener("DOMContentLoaded", () => {
             for (let i = 0; i < headSize; i++) xb[qOff + i] += a * valCache[vtOff + i];
           }
         }
-
         matmul(xb2, xb, wo, l * dim * dim, dim, dim);
         for (let i = 0; i < dim; i++) x[i] += xb2[i];
-
         rmsnorm(xb, x, rmsFfn, l * dim, dim);
         matmul(hb, xb, w1, l * dim * hiddenDim, dim, hiddenDim);
         matmul(hb2, xb, w3, l * dim * hiddenDim, dim, hiddenDim);
@@ -366,8 +447,9 @@ document.addEventListener("DOMContentLoaded", () => {
     return {
       kind: "wasm-llama2",
       modelName,
-      engineLabel: useWasmDot ? "WebAssembly dot_f32 + Llama2" : "Browser TypedArray Llama2",
-      async generate(prompt, maxTokens, temp, onToken) {
+      engineLabel: useWasmDot ? "WebAssembly dot_f32 (CPU)" : "Browser CPU",
+      async generate(messages, maxTokens, temp, onToken) {
+        const prompt = promptFromMessages(messages);
         const promptTokens = encode(prompt);
         const steps = Math.min(seqLen - 1, promptTokens.length + Math.max(1, Math.min(maxTokens || 96, 160)));
         let token = promptTokens[0];
@@ -425,9 +507,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const loadBtn = $("bn-load");
     loadBtn.disabled = true;
     try {
-      if (choice === "browser-ai") {
+      if (activeEngine && typeof activeEngine.unload === "function") {
+        await activeEngine.unload();
+        activeEngine = null;
+      }
+      if (WEBGPU_MODELS.has(choice)) {
+        say($("bn-load-status"), "Initializing WebGPU + WebAssembly for " + choice + "...", false);
+        activeEngine = await createWebLLMEngine(choice);
+      } else if (choice === "browser-ai") {
         if (!builtInAvailable || typeof window.LanguageModel !== "object") {
-          throw new Error("Browser built-in AI (LanguageModel) is unavailable here. Pick a WebAssembly model instead.");
+          throw new Error("Browser built-in AI (LanguageModel) is unavailable here. Pick a WebGPU or CPU WASM model instead.");
         }
         say($("bn-load-status"), "Starting browser built-in on-device AI session...", false);
         const session = await window.LanguageModel.create();
@@ -435,7 +524,8 @@ document.addEventListener("DOMContentLoaded", () => {
           kind: "browser-ai",
           modelName: "browser-ondevice-ai",
           engineLabel: "Browser Built-in On-Device AI",
-          async generate(prompt, _maxTokens, _temp, onToken) {
+          async generate(messages, _maxTokens, _temp, onToken) {
+            const prompt = promptFromMessages(messages);
             let full = "";
             if (typeof session.promptStreaming === "function") {
               const stream = session.promptStreaming(prompt);
@@ -465,7 +555,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const [wBuf, tBuf] = await Promise.all([wf.arrayBuffer(), tf.arrayBuffer()]);
         activeEngine = createLlama2Engine(wf.name.replace(/\.bin$/i, "") + "-wasm", wBuf, tBuf);
       } else {
-        const spec = MODEL_CATALOG[choice];
+        const spec = CPU_CATALOG[choice];
         const [wBuf, tBuf] = await Promise.all([
           fetchCachedBuffer(spec.cacheName, spec.weightsURL, spec.label + " weights"),
           fetchCachedBuffer(spec.cacheName, spec.tokURL, spec.label + " tokenizer"),
@@ -483,16 +573,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function promptFromMessages(messages) {
-    if (!Array.isArray(messages) || messages.length === 0) return "";
-    const parts = [];
-    for (const m of messages) {
-      if (!m || typeof m.content !== "string") continue;
-      parts.push(m.content.trim());
-    }
-    return parts.join("\n").trim();
-  }
-
   async function runLocalTest() {
     if (!activeEngine || busy) return;
     const prompt = $("bn-test-prompt").value.trim();
@@ -503,11 +583,12 @@ document.addEventListener("DOMContentLoaded", () => {
     outEl.textContent = "";
     const started = performance.now();
     try {
-      const res = await activeEngine.generate(prompt, 96, 0.7, (delta) => {
+      const res = await activeEngine.generate([{ role: "user", content: prompt }], 256, 0.7, (delta) => {
         outEl.textContent += delta;
       });
       const secs = ((performance.now() - started) / 1000).toFixed(2);
-      addLog("Local test: " + res.completionTokens + " tokens in " + secs + " s");
+      const tps = Number(secs) > 0 ? " (" + (res.completionTokens / Number(secs)).toFixed(1) + " tok/s)" : "";
+      addLog("Local test: " + res.completionTokens + " tokens in " + secs + " s" + tps);
     } catch (e) {
       outEl.textContent = "Error: " + (e && e.message ? e.message : "generation failed");
     } finally {
@@ -616,7 +697,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (msg.type === "welcome") {
           await acquireWakeLock();
-          const vouched = Array.isArray(msg.vouched_by) && msg.vouched_by.length ? " · Vouched by " + msg.vouched_by.join(", ") : "";
+          const vouched = Array.isArray(msg.vouched_by) && msg.vouched_by.length ? " · Voucher: " + msg.vouched_by.join(", ") : "";
           setShareUI(true, "LIVE · " + msg.id);
           say($("bn-share-status"), "Connected as " + msg.id + " (" + msg.trust_label + vouched + "). Keep this tab open to serve community calls.", false);
           const epLine = $("bn-endpoint-line");
@@ -634,8 +715,7 @@ document.addEventListener("DOMContentLoaded", () => {
           busy = true;
           const started = performance.now();
           try {
-            const prompt = promptFromMessages(msg.messages);
-            const res = await activeEngine.generate(prompt, msg.max_tokens || 128, msg.temperature, (delta) => {
+            const res = await activeEngine.generate(msg.messages, msg.max_tokens || 256, msg.temperature, (delta) => {
               if (ws.readyState === WebSocket.OPEN && delta) {
                 ws.send(JSON.stringify({ type: "chunk", req_id: msg.req_id, delta }));
               }
@@ -699,12 +779,12 @@ document.addEventListener("DOMContentLoaded", () => {
       head.append(el("strong", "", n.display_name || n.id));
       head.append(el("span", n.busy ? "bn-pill busy" : "bn-pill online", n.busy ? "BUSY (1/1)" : "WASM TAB"));
       const vouchText = Array.isArray(n.vouched_by) && n.vouched_by.length
-        ? (n.trust_label || "Vouched browser tab") + " · Vouched by " + n.vouched_by.join(", ")
+        ? (n.trust_label || "Vouched browser tab") + " · Voucher: " + n.vouched_by.join(", ")
         : (n.trust_label || "Vouched browser tab");
       card.append(
         head,
         el("p", "bn-card-trust", vouchText),
-        el("p", "bn-card-meta", "Model: " + (n.model || "wasm") + " · Engine: " + (n.engine || "WebAssembly")),
+        el("p", "bn-card-meta", "Model: " + (n.model || "wasm") + " · Engine: " + (n.engine || "WebGPU + WASM")),
         el("p", "bn-card-meta", "Device: " + (n.gpu || "Browser") + " · Calls served: " + String(n.calls_served || 0))
       );
       return card;
@@ -731,5 +811,5 @@ document.addEventListener("DOMContentLoaded", () => {
   probeHardware();
   const poolPoller = poller(pollPool, 4000);
   poolPoller.start();
-  CT.siteInfo();
+  window.CT.siteInfo();
 });
