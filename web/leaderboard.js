@@ -61,7 +61,9 @@ document.addEventListener("DOMContentLoaded", () => {
       li.append(who, el("span", "lb-class", "Awaiting player"), el("span", "lb-badges"));
       return li;
     }
-    who.append(el("span", "lb-name", r.display_name || r.box));
+    const nameLink = el("a", "lb-name hero-link", r.display_name || r.box);
+    nameLink.href = "/hero/" + encodeURIComponent(r.box);
+    who.append(nameLink);
     // A badge with a small picture of its artwork, EoW Founder's gold shield, shows it beside the name.
     for (const b of r.badges) {
       if (b.shield) {
@@ -84,7 +86,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function contributorRow(r) {
     const li = el("li", "lb-row");
-    li.append(el("span", "lb-rank", two(r.rank)), el("span", "lb-who", r.display_name || r.box),
+    const who = el("span", "lb-who");
+    const link = el("a", "hero-link", r.display_name || r.box);
+    link.href = "/hero/" + encodeURIComponent(r.box);
+    who.append(link);
+    li.append(el("span", "lb-rank", two(r.rank)), who,
       figure(num(r.calls), r.calls === 1 ? "call" : "calls"),
       figure(num(r.tokens), r.tokens === 1 ? "token" : "tokens"),
       figure(r.hours_online.toFixed(1) + " h", "online"));
