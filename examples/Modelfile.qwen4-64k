@@ -1,0 +1,6 @@
+# Create a 64K-context variant of qwen4:35b-a3b for tool use, reasoning, and MCP workflows:
+#   ollama create qwen4-64k -f examples/Modelfile.qwen4-64k
+#
+# Or set OLLAMA_CONTEXT_LENGTH=65536 on Ollama directly so qwen4:35b-a3b itself serves 64K.
+FROM qwen4:35b-a3b
+PARAMETER num_ctx 65536
