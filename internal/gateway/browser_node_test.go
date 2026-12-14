@@ -196,8 +196,11 @@ func TestBrowserNodeCSPIsolation(t *testing.T) {
 	r1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/browser-node", nil)
 	r1.Host = "communitytokens.org"
 	bn := e.serve(r1)
-	if !strings.Contains(bn.hdr.Get("Content-Security-Policy"), "'wasm-unsafe-eval'") {
-		t.Fatalf("/browser-node CSP missing wasm-unsafe-eval: %q", bn.hdr.Get("Content-Security-Policy"))
+	bnCSP := bn.hdr.Get("Content-Security-Policy")
+	for _, want := range []string{"'wasm-unsafe-eval'", "https://*.hf.co", "https://*.huggingface.co", "https://raw.githubusercontent.com"} {
+		if !strings.Contains(bnCSP, want) {
+			t.Fatalf("/browser-node CSP missing %q: %q", want, bnCSP)
+		}
 	}
 	rw := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/browser-node-worker.js", nil)
 	rw.Host = "communitytokens.org"

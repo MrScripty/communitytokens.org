@@ -279,7 +279,7 @@ func (g *Gateway) browserNodeCSP() string {
 		wsSelf = wsScheme + net.JoinHostPort(g.proxy.Domain, g.port)
 	}
 	return "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
-		"media-src 'self' blob:; connect-src 'self' " + wsSelf + " https://huggingface.co https://hf.co https://cdn-lfs.huggingface.co https://cdn-lfs-us-1.huggingface.co https://cas-bridge.xethub.hf.co https://raw.githubusercontent.com; " +
+		"media-src 'self' blob:; connect-src 'self' blob: " + wsSelf + " https://huggingface.co https://*.huggingface.co https://hf.co https://*.hf.co https://raw.githubusercontent.com; " +
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
