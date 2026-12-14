@@ -383,3 +383,147 @@ func TestChatCapabilityRouting(t *testing.T) {
 		return !!t && t.textContent.includes("Routed to chat box.");
 	})()`, 10*time.Second)
 }
+
+// TestChatDualModelAudioRouting verifies that a dual-model audio box advertising both TTS and STT
+// (for example kokoro first, whisper second) routes /v1/audio/transcriptions to whisper and
+// /v1/audio/speech to kokoro, both when auto-routed from a chat box and when selected directly.
+func TestChatDualModelAudioRouting(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startChatSite(t)
+
+	audioMux := http.NewServeMux()
+	audioMux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"kokoro","object":"model"},{"id":"whisper","object":"model"}]}`)
+	})
+	audioMux.HandleFunc("POST /v1/audio/speech", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if !strings.Contains(string(b), `"kokoro"`) {
+			http.Error(w, `{"error":{"message":"expected kokoro for speech"}}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write(tinyWAV)
+	})
+	audioMux.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var gotModel string
+		for {
+			part, perr := mr.NextPart()
+			if perr == io.EOF {
+				break
+			}
+			if perr != nil {
+				http.Error(w, perr.Error(), http.StatusBadRequest)
+				return
+			}
+			data, _ := io.ReadAll(io.LimitReader(part, 1<<20))
+			if part.FormName() == "model" {
+				gotModel = strings.TrimSpace(string(data))
+			}
+			_ = part.Close()
+		}
+		if gotModel != "whisper" {
+			http.Error(w, `{"error":{"message":"Audio request could not be completed"}}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"Whisper heard you loud and clear"}`)
+	})
+	audioEng := httptest.NewServer(audioMux)
+	t.Cleanup(audioEng.Close)
+
+	chatMux := http.NewServeMux()
+	chatMux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen4:35b-a3b","object":"model"}]}`)
+	})
+	chatMux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Chat online.\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+	chatEng := httptest.NewServer(chatMux)
+	t.Cleanup(chatEng.Close)
+
+	startBox := func(boxName, displayName, url, model string) {
+		env := chatEnrollNamed(t, s, boxName, displayName, url, model)
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := agent.Run(ctx, env); err != nil {
+				t.Errorf("run %s: %v", boxName, err)
+			}
+		}()
+		t.Cleanup(func() {
+			stop()
+			<-done
+		})
+	}
+	startBox("kk-audio", "Audio M2", audioEng.URL, "kokoro,whisper")
+	startBox("zzz-chat", "Chat Node", chatEng.URL, "qwen4:35b-a3b")
+
+	for deadline := time.Now().Add(10 * time.Second); ; pause(t.Context(), 100*time.Millisecond) {
+		req, rerr := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/boxes", nil)
+		if rerr == nil {
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if strings.Contains(string(b), `"kk-audio"`) && strings.Contains(string(b), `"whisper"`) &&
+					strings.Contains(string(b), `"zzz-chat"`) && strings.Count(string(b), `"status":"online"`) >= 2 {
+					break
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for dual-model audio and chat boxes online")
+		}
+	}
+
+	var k struct {
+		Key string `json:"key"`
+	}
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "audio-routing"}, nil, &k)
+
+	vp := chatViewport{name: "audio-1920x1080", width: 1920, height: 1080, scale: 1}
+	p := newChatTab(t, vp)
+	p.open(s.origin + "/messenger#k=" + k.Key)
+	p.wait("auto-picked chat box", `document.querySelector("#box-pick").value === "zzz-chat"`, 10*time.Second)
+
+	wavPath := filepath.Join(t.TempDir(), "clip.wav")
+	if err := os.WriteFile(wavPath, tinyWAV, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 1. Auto-routed from zzz-chat -> kk-audio picks whisper (not kokoro).
+	p.do("upload audio clip from chat box", chromedp.SetUploadFiles(chromedp.CSS("#audio-file"), []string{wavPath}))
+	p.wait("whisper transcript filled", `document.querySelector("#message").value === "Whisper heard you loud and clear"`, 10*time.Second)
+
+	// 2. /speak auto-routed from zzz-chat -> kk-audio picks kokoro.
+	p.eval("clear message input", `document.querySelector("#message").value = ""`)
+	p.send("/speak Testing kokoro speech", true)
+	p.wait("kokoro speech audio loaded", `(() => {
+		const a = document.querySelector(".convo:not([hidden]) .line.media audio.media-audio");
+		const cap = a && a.closest(".media-figure") && a.closest(".media-figure").querySelector("figcaption.media-credit");
+		return !!a && a.src.startsWith("blob:") && !!cap && cap.textContent.includes("kokoro");
+	})()`, 10*time.Second)
+
+	// 3. Even when kk-audio is directly selected (with kokoro active in #model-pick), transcription still picks whisper.
+	p.eval("select kk-audio", `(() => {
+		const pick = document.querySelector("#box-pick");
+		pick.value = "kk-audio";
+		pick.dispatchEvent(new Event("change"));
+		return pick.value;
+	})()`)
+	p.wait("kk-audio selected with kokoro default", `document.querySelector("#box-pick").value === "kk-audio" && document.querySelector("#model-pick").value === "kokoro"`, 10*time.Second)
+	p.eval("clear message input again", `document.querySelector("#message").value = ""`)
+	p.do("upload audio clip on kk-audio", chromedp.SetUploadFiles(chromedp.CSS("#audio-file"), []string{wavPath}))
+	p.wait("whisper transcript filled on kk-audio", `document.querySelector("#message").value === "Whisper heard you loud and clear"`, 10*time.Second)
+}

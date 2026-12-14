@@ -290,6 +290,50 @@
       return caps.includes(cap);
     }
 
+    const CAP_MODEL_RE = {
+      transcriptions: /whisper|transcrib|stt|asr|parakeet|moonshine|sensevoice/i,
+      speech: /kokoro|tts|speech|piper|bark|chatterbox|orpheus|f5[-_]?tts|cosyvoice|marvis/i,
+      images: /flux|sdxl|sd3|stable[-_ ]?diffusion|z[-_]?image|kolors|imagen|dall|pixart|hidream|qwen[-_]?image/i,
+      videos: /\bwan\b|wan2|ltx|mochi|hunyuan[-_]?video|cogvideo|veo|sora|video|t2v|i2v/i,
+    };
+
+    // pickModelForCap selects the matching model on a multi-model box for cap so boxes advertising
+    // multiple modalities (for example kokoro for speech and whisper for transcriptions) route each
+    // endpoint to its matching model instead of blindly using models[0].
+    function pickModelForCap(models, cap, preferred) {
+      if (!Array.isArray(models) || models.length === 0) {
+        return preferred || "";
+      }
+      if (models.length === 1) {
+        return models[0];
+      }
+      const re = CAP_MODEL_RE[cap];
+      if (re) {
+        if (preferred && models.includes(preferred) && re.test(preferred)) {
+          return preferred;
+        }
+        const match = models.find((m) => re.test(m));
+        if (match) {
+          return match;
+        }
+        const other = Object.keys(CAP_MODEL_RE).filter((k) => k !== cap).map((k) => CAP_MODEL_RE[k]);
+        const neutral = models.find((m) => !other.some((o) => o.test(m)));
+        if (neutral) {
+          return neutral;
+        }
+      } else if (cap === "chat") {
+        const mediaREs = Object.values(CAP_MODEL_RE);
+        if (preferred && models.includes(preferred) && !mediaREs.some((o) => o.test(preferred))) {
+          return preferred;
+        }
+        const chatModel = models.find((m) => !mediaREs.some((o) => o.test(m)));
+        if (chatModel) {
+          return chatModel;
+        }
+      }
+      return (preferred && models.includes(preferred)) ? preferred : models[0];
+    }
+
     // resolveTarget chooses the box and model to handle cap ("chat", "images", "speech",
     // "transcriptions"). It uses the chosen box when compatible (including legacy agents that
     // report no capabilities), and on /messenger automatically routes to a compatible online box
@@ -300,24 +344,24 @@
       if (cur) {
         const caps = cur.capabilities;
         if (caps.includes(cap)) {
-          return state.model && cur.api ? { box: cur, model: state.model, routed: false } : null;
+          return state.model && cur.api ? { box: cur, model: pickModelForCap(cur.models, cap, state.model), routed: false } : null;
         }
         if (caps.length === 0) {
           if (cap !== "chat" && ON_SITE) {
             const mediaBox = firstOpen((b) => b.name !== cur.name && b.status === "online" && capsOf(b).includes(cap) && boxModels(b).length > 0 && b.api_base);
             if (mediaBox) {
               const box = cardToBox(mediaBox, String(mediaBox.api_base));
-              return { box: box, model: box.models[0], routed: true };
+              return { box: box, model: pickModelForCap(box.models, cap, ""), routed: true };
             }
           }
-          return state.model && cur.api ? { box: cur, model: state.model, routed: false } : null;
+          return state.model && cur.api ? { box: cur, model: pickModelForCap(cur.models, cap, state.model), routed: false } : null;
         }
       }
       if (ON_SITE) {
         const match = firstOpen((b) => b.status === "online" && boxSupports(b, cap) && boxModels(b).length > 0 && b.api_base);
         if (match) {
           const box = cardToBox(match, String(match.api_base));
-          return { box: box, model: box.models[0], routed: !cur || box.name !== cur.name };
+          return { box: box, model: pickModelForCap(box.models, cap, ""), routed: !cur || box.name !== cur.name };
         }
       }
       return null;
@@ -2162,6 +2206,63 @@
       scrollDown(false); // as note does, so a reader at the end stays at the end
     }
 
+    function encodeWavMono16(samples, sampleRate) {
+      const buf = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buf);
+      const writeStr = (off, s) => {
+        for (let i = 0; i < s.length; i++) {
+          view.setUint8(off + i, s.charCodeAt(i));
+        }
+      };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, samples.length * 2, true);
+      let off = 44;
+      for (let i = 0; i < samples.length; i++, off += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+      return new Blob([buf], { type: "audio/wav" });
+    }
+
+    async function recordingToWav(blob, fallbackName) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC || typeof window.OfflineAudioContext !== "function") {
+        return { blob: blob, filename: fallbackName };
+      }
+      let ac = null;
+      try {
+        ac = new AC();
+        const raw = await blob.arrayBuffer();
+        const decoded = await ac.decodeAudioData(raw);
+        const rate = 16000;
+        const frames = Math.max(1, Math.ceil(decoded.duration * rate));
+        const off = new OfflineAudioContext(1, frames, rate);
+        const src = off.createBufferSource();
+        src.buffer = decoded;
+        src.connect(off.destination);
+        src.start(0);
+        const rendered = await off.startRendering();
+        return { blob: encodeWavMono16(rendered.getChannelData(0), rate), filename: "recording.wav" };
+      } catch (e) {
+        return { blob: blob, filename: fallbackName };
+      } finally {
+        if (ac && typeof ac.close === "function") {
+          ac.close().catch(() => {});
+        }
+      }
+    }
+
     // transcribeAudio sends an audio clip to POST /v1/audio/transcriptions and puts the result
     // in the message box so the user can review or send it.
     async function transcribeAudio(p, blob, filename) {
@@ -2282,7 +2383,7 @@
           chunks.push(e.data);
         }
       });
-      mr.addEventListener("stop", () => {
+      mr.addEventListener("stop", async () => {
         for (const track of stream.getTracks()) {
           track.stop();
         }
@@ -2295,7 +2396,9 @@
         showButtons();
         const type = mr.mimeType || mime || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : "webm";
-        transcribeAudio(rec ? rec.preset : p, new Blob(chunks, { type: type }), "recording." + ext);
+        const rawBlob = new Blob(chunks, { type: type });
+        const prepared = await recordingToWav(rawBlob, "recording." + ext);
+        transcribeAudio(rec ? rec.preset : p, prepared.blob, prepared.filename);
       });
       mr.start();
     }
