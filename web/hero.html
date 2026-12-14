@@ -97,6 +97,34 @@
           <a id="hero-chat-link" class="button go" hidden>Chat with this box</a>
           <a id="hero-dash-link" class="button" href="/dashboard">View on Dashboard</a>
           <button type="button" id="hero-copy-link" class="button">Copy hero link</button>
+          <button type="button" id="hero-edit-toggle" class="button">Edit profile</button>
+        </div>
+      </div>
+
+      <div id="hero-edit-panel" class="hero-edit-panel" hidden>
+        <p class="hero-edit-intro">Box owners can update their display name, city and description without re-enrolling. Paste this box's owner key below; it stays on this page for this request only.</p>
+        <div class="hero-edit-grid">
+          <label class="hero-edit-field">
+            <span>Box owner key</span>
+            <input id="edit-owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_...">
+          </label>
+          <label class="hero-edit-field">
+            <span>Display name</span>
+            <input id="edit-display-name" type="text" maxlength="64" placeholder="For example M4 Max MacBook Pro">
+          </label>
+          <label class="hero-edit-field">
+            <span>City / location</span>
+            <input id="edit-location" type="text" maxlength="64" placeholder="For example Vancouver">
+          </label>
+          <label class="hero-edit-field">
+            <span>Description</span>
+            <input id="edit-description" type="text" maxlength="160" placeholder="Optional short note about this box">
+          </label>
+        </div>
+        <div class="hero-edit-actions">
+          <button type="button" id="edit-save" class="button go">Save profile</button>
+          <button type="button" id="edit-cancel" class="button">Cancel</button>
+          <p id="edit-status" class="message" role="status"></p>
         </div>
       </div>
 

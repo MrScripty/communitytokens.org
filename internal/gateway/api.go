@@ -110,6 +110,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/keys", g.issueKey)
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
+	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/banter", g.getBanter)
