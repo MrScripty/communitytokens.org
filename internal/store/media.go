@@ -7,6 +7,7 @@ const (
 	MediaKindImage         = "image"
 	MediaKindSpeech        = "speech"
 	MediaKindTranscription = "transcription"
+	MediaKindVideo         = "video"
 )
 
 // MediaUnit values paired with MediaQty on non-text ledger rows.
@@ -14,6 +15,7 @@ const (
 	MediaUnitImage     = "image"
 	MediaUnitSecond    = "second"
 	MediaUnitCharacter = "character"
+	MediaUnitVideo     = "video"
 )
 
 // Disclosed deterministic conversion rates for equivalent tokens (v1).

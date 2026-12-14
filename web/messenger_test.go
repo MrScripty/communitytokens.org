@@ -453,3 +453,20 @@ func TestChatCapabilityRouting(t *testing.T) {
 		}
 	}
 }
+
+// TestChatVideoSupport verifies the messenger wires /video for both synchronous video/* responses
+// and async job polling (/v1/videos/{id} -> /v1/videos/{id}/content), styled with .media-video.
+func TestChatVideoSupport(t *testing.T) {
+	js, css := readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`videos: "Videos"`, `name: "video"`, `usage: "/video <prompt>"`, `async function runVideo(`,
+		`"/videos"`, `"/content"`, `el("video", "media-video")`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	if !strings.Contains(css, `.media-video`) {
+		t.Error("messenger.css lacks .media-video")
+	}
+}

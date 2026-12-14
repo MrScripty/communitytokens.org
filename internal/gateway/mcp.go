@@ -92,7 +92,7 @@ var mcpToolCatalog = []mcpToolDef{
 	},
 	{
 		Name:        "ct_list_boxes",
-		Description: "List enrolled community compute boxes with status, hardware, engine, shared models, capabilities (chat, images, speech, transcriptions), allow_tools, vouched_only, vouches, and usage totals.",
+		Description: "List enrolled community compute boxes with status, hardware, engine, shared models, capabilities (chat, images, speech, transcriptions, videos), allow_tools, vouched_only, vouches, and usage totals.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -103,7 +103,7 @@ var mcpToolCatalog = []mcpToolDef{
 				},
 				"capability": map[string]any{
 					"type":        "string",
-					"enum":        []string{"chat", "images", "speech", "transcriptions"},
+					"enum":        []string{"chat", "images", "speech", "transcriptions", "videos"},
 					"description": "Return only boxes advertising this capability.",
 				},
 				"allow_tools_only": map[string]any{
@@ -300,8 +300,8 @@ func (g *Gateway) callMCPTool(ctx context.Context, name string, rawArgs json.Raw
 			return mcpErrorResult(`status must be "online", "offline", or "all"`), nil
 		}
 		capFilter := strings.ToLower(strings.TrimSpace(args.Capability))
-		if capFilter != "" && !slices.Contains([]string{"chat", "images", "speech", "transcriptions"}, capFilter) {
-			return mcpErrorResult(`capability must be "chat", "images", "speech", or "transcriptions"`), nil
+		if capFilter != "" && !slices.Contains([]string{"chat", "images", "speech", "transcriptions", "videos"}, capFilter) {
+			return mcpErrorResult(`capability must be "chat", "images", "speech", "transcriptions", or "videos"`), nil
 		}
 		cs, err := g.cards(ctx, func(b store.Box) bool { return !isTest(b.Name) })
 		if err != nil {

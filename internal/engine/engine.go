@@ -500,6 +500,7 @@ var capabilityEndpoints = []struct {
 	{proto.CapImages, "/v1/images/generations"},
 	{proto.CapSpeech, "/v1/audio/speech"},
 	{proto.CapTranscriptions, "/v1/audio/transcriptions"},
+	{proto.CapVideos, "/v1/videos"},
 }
 
 // ProbeCapabilities dynamically checks which OpenAI-compatible endpoints the engine at
