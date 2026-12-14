@@ -1,0 +1,23 @@
+name: Feature request
+description: Propose a new capability, improvement or community idea
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem or opportunity does this address?
+      description: Describe the use case for compute providers, AI users or the community.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Share how you imagine this working, including any UI, API or CLI ideas.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or trade-offs
+      description: Optional notes on privacy, safety, backwards compatibility or simpler alternatives.

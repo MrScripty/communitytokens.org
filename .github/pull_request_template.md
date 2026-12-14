@@ -13,7 +13,7 @@
 - [ ] 5. Prompt and answer text stays out of storage and logs: the gateway and the agent write none of it to the database, a log or Caddy's logs, and ledger rows hold counts and timings.
 - [ ] 6. Every figure on a card, the dashboard or the ledger was detected by the agent, declared by the producer (and marked declared), or counted by the gateway. A value the API lacks shows blank or a dash, and token counts the engine did not report stay empty.
 - [ ] 7. Production deploys run from a commit whose `ci-status` is green: `deploy/deploy.sh` runs on a clean tree at a commit on `origin/main` with at least one `ci-status` check run, every one of them successful. Until the `deploy.sh` on `origin/main` holds the release gate, a commit on `origin/build/demo` deploys too.
-- [ ] 8. The change carries out a plan task or a ledger ruling, named in the pull request's What changed. Work outside both goes into the plan or the ledger first.
+- [ ] 8. The change carries out a plan task, ledger ruling or open GitHub issue, named in the pull request's What changed. Work outside these goes into an issue, plan or ledger first.
 
 ## Gate changes
 

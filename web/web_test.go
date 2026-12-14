@@ -109,6 +109,7 @@ func read(t *testing.T, name string) string {
 // browser loads nothing from them (a <link rel="license"> is not fetched).
 var links = map[string]bool{
 	"https://economyofwisdom.org/compute-community-centre/": true,
+	"https://www.gnu.org/licenses/agpl-3.0.en.html":         true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":    true,
 	"mailto:sev@economyofwisdom.com":                        true, // the donation page's line for giving by email
 	"https://&lt;box&gt;.communitytokens.org/v1":            true, // the API address the AI user section shows as text
@@ -719,8 +720,8 @@ func TestPageCopy(t *testing.T) {
 		`lang="en-CA"`,
 		"Community Tokens, an initiative under the Economy of Wisdom Foundation",
 		"An initiative under the Economy of Wisdom Foundation",
-		`© 2026 Economy of Wisdom Foundation · Licensed under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" rel="license">CC BY-NC-ND 4.0</a>`,
-		`<link rel="license" href="https://creativecommons.org/licenses/by-nc-nd/4.0/">`,
+		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>`,
+		`<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
 			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
 		`<link rel="stylesheet" href="/style.css">`,

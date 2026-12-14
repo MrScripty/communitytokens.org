@@ -6,7 +6,8 @@ Producers share a computer's local language model through `ct-agent`, which
 dials out to the gateway; consumers call `<box>.communitytokens.org` with a
 key; a public ledger counts the calls a box answered. One Go module, plus the
 tools module in `tools/`, which holds the command guard. The repo is
-`economyofwisdom/communitytokens.org`, private. The demo is on Wednesday 16
+`economyofwisdom/communitytokens.org`, public (code under AGPL-3.0, artwork
+under CC BY-NC-ND 4.0; ADR 0015). The demo is on Wednesday 16
 December 2026.
 
 ## Definition of done
