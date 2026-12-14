@@ -127,6 +127,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/rooms/{code}/stream", g.streamRoom)
 	m.HandleFunc("GET /api/browser-nodes", g.listBrowserNodes)
 	m.HandleFunc("POST /api/browser-nodes/session", g.postBrowserNodeSession)
+	m.HandleFunc("GET /api/browser-nodes/{id}/v1/models", g.listBrowserNodeModels)
 	m.HandleFunc("POST /api/browser-nodes/{id}/v1/chat/completions", g.proxyBrowserNodeChat)
 	m.HandleFunc("POST /mcp", g.handleMCP)
 	m.HandleFunc("GET /mcp", g.mcpMethodNotAllowed)
