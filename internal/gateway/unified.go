@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -25,16 +26,80 @@ import (
 )
 
 const (
-	unifiedModelAuto = "auto"
-	videoJobTTL      = 2 * time.Hour
-	maxTrackedVideos = 1024
-	browserPrefix    = "browser:"
-	wasmPrefix       = "wasm:"
-	headerNodeKind   = "X-CT-Node-Kind"
-	headerExposeList = "X-CT-Box, X-CT-Model, X-CT-Node-Kind"
-	unifiedOwnedBy   = "communitytokens"
-	nodeKindAny      = "any"
+	unifiedModelAuto     = "auto"
+	videoJobTTL          = 2 * time.Hour
+	maxTrackedVideos     = 1024
+	browserPrefix        = "browser:"
+	wasmPrefix           = "wasm:"
+	headerNodeKind       = "X-CT-Node-Kind"
+	headerExposeList     = "X-CT-Box, X-CT-Model, X-CT-Node-Kind"
+	unifiedOwnedBy       = "communitytokens"
+	nodeKindAny          = "any"
+	visionFailCooldown   = 2 * time.Minute // cooldown when a replica rejects an image_url chat call with 400/422
+	replicaFailCooldown  = 30 * time.Second
+	failoverErrBodyLimit = 8 << 10 // max error body bytes buffered from a failed replica during failover
+	maxCooldownEntries   = 512
 )
+
+type replicaCooldownKey struct {
+	box    string
+	model  string
+	vision bool
+}
+
+type replicaHealthState struct {
+	mu        sync.Mutex
+	cooldowns map[replicaCooldownKey]time.Time
+}
+
+func (rh *replicaHealthState) recordFailure(box, model string, visionOnly bool, now time.Time) {
+	ttl := replicaFailCooldown
+	if visionOnly {
+		ttl = visionFailCooldown
+	}
+	rh.mu.Lock()
+	defer rh.mu.Unlock()
+	if rh.cooldowns == nil {
+		rh.cooldowns = map[replicaCooldownKey]time.Time{}
+	}
+	if len(rh.cooldowns) >= maxCooldownEntries {
+		for k, exp := range rh.cooldowns {
+			if !now.Before(exp) {
+				delete(rh.cooldowns, k)
+			}
+		}
+	}
+	rh.cooldowns[replicaCooldownKey{box: box, model: model, vision: visionOnly}] = now.Add(ttl)
+}
+
+func (rh *replicaHealthState) clear(box, model string, hasImages bool) {
+	rh.mu.Lock()
+	defer rh.mu.Unlock()
+	if rh.cooldowns == nil {
+		return
+	}
+	delete(rh.cooldowns, replicaCooldownKey{box: box, model: model, vision: false})
+	if hasImages {
+		delete(rh.cooldowns, replicaCooldownKey{box: box, model: model, vision: true})
+	}
+}
+
+func (rh *replicaHealthState) inCooldown(box, model string, hasImages bool, now time.Time) bool {
+	rh.mu.Lock()
+	defer rh.mu.Unlock()
+	if rh.cooldowns == nil {
+		return false
+	}
+	if exp, ok := rh.cooldowns[replicaCooldownKey{box: box, model: model, vision: false}]; ok && now.Before(exp) {
+		return true
+	}
+	if hasImages {
+		if exp, ok := rh.cooldowns[replicaCooldownKey{box: box, model: model, vision: true}]; ok && now.Before(exp) {
+			return true
+		}
+	}
+	return false
+}
 
 var toolCallKeys = []string{"tools", "tool_choice", "functions", "function_call"}
 
@@ -170,7 +235,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reqModel, hasTools, err := extractRequestedModel(r.URL.Path, r.Header.Get("Content-Type"), body)
+	reqModel, hasTools, hasImages, err := extractRequestedModel(r.URL.Path, r.Header.Get("Content-Type"), body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -221,7 +286,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	g.dispatchUnified(w, r, key, reqModel, body, cands, start)
+	g.dispatchUnified(w, r, key, reqModel, body, cands, hasImages, start)
 }
 
 type unifiedCandidate struct {
@@ -552,7 +617,78 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 	return cands, skippedVouched, skippedTools, nil
 }
 
-func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqModel string, body []byte, cands []unifiedCandidate, start time.Time) {
+type failedUnifiedAttempt struct {
+	status      int
+	contentType string
+	box         string
+	model       string
+	body        []byte
+}
+
+func normalizedStreamStatus(status int) int {
+	if status == 0 {
+		return http.StatusOK
+	}
+	if status < 200 || status > 599 {
+		return http.StatusBadGateway
+	}
+	return status
+}
+
+func shouldFailoverStatus(status int, hasImages bool) bool {
+	if status >= 500 && status <= 599 {
+		return true
+	}
+	if status == http.StatusTooManyRequests {
+		return true
+	}
+	return hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
+}
+
+func captureFailedStream(ctx context.Context, path, box, model string, s *Stream) *failedUnifiedAttempt {
+	defer s.Close()
+	status := normalizedStreamStatus(s.Head.Status)
+	ct := "application/json"
+	for k, v := range s.Head.Header {
+		if http.CanonicalHeaderKey(k) == "Content-Type" && allowedResponseType(path, mediaType(v)) {
+			ct = v
+		}
+	}
+	var buf bytes.Buffer
+	for buf.Len() < failoverErrBodyLimit {
+		chunk, err := s.Next(ctx)
+		if err != nil {
+			break
+		}
+		remain := failoverErrBodyLimit - buf.Len()
+		if len(chunk) > remain {
+			chunk = chunk[:remain]
+		}
+		_, _ = buf.Write(chunk)
+	}
+	return &failedUnifiedAttempt{
+		status:      status,
+		contentType: ct,
+		box:         box,
+		model:       model,
+		body:        buf.Bytes(),
+	}
+}
+
+func writeFailedAttempt(w http.ResponseWriter, f *failedUnifiedAttempt) {
+	w.Header().Set("Content-Type", f.contentType)
+	w.Header().Set("X-CT-Box", f.box)
+	if f.model != "" {
+		w.Header().Set("X-CT-Model", f.model)
+	}
+	w.Header().Set(headerNodeKind, nodeKindDedicated)
+	w.WriteHeader(f.status)
+	if len(f.body) > 0 {
+		_, _ = w.Write(f.body)
+	}
+}
+
+func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqModel string, body []byte, cands []unifiedCandidate, hasImages bool, start time.Time) {
 	p := g.proxy
 	ctx := r.Context()
 	sctx := context.WithoutCancel(ctx)
@@ -594,53 +730,113 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 		return prepared{cand: cand, frame: frame, model: model, stream: stream, rm: rm}, nil
 	}
 
-	var busy []prepared
-	var lastErr error
-	var lastBox, lastModel string
-
-	// Pass 1: try every candidate non-blockingly so saturated or disconnecting boxes fail over immediately.
+	// Partition candidates into healthy and recently cooled replicas so healthy boxes are tried
+	// (including Pass 2 queueing when busy) before any fast-failing cooled replica is retried.
+	now := p.now()
+	var healthy, cooled []unifiedCandidate
 	for _, cand := range cands {
-		if ctx.Err() != nil {
-			break
-		}
-		prep, err := prepareFor(cand)
-		if err != nil {
-			if errors.Is(err, errInternal) {
-				writeError(w, http.StatusInternalServerError, "internal error")
-				return
-			}
-			lastErr, lastBox, lastModel = err, cand.box, cand.model
-			continue
-		}
-		s, err := p.hub.TryDo(ctx, cand.box, key.OwnerBox == cand.box, prep.stream, prep.frame)
-		if err == nil {
-			g.finishUnifiedStream(sctx, w, r, key, prep.cand.box, prep.model, s, prep.frame, prep.rm, start)
-			return
-		}
-		lastErr, lastBox, lastModel = err, cand.box, prep.model
-		if errors.Is(err, ErrBusy) {
-			busy = append(busy, prep)
-			continue
-		}
-		if ctx.Err() != nil {
-			break
+		if g.replicaHealth.inCooldown(cand.box, cand.model, hasImages, now) {
+			cooled = append(cooled, cand)
+		} else {
+			healthy = append(healthy, cand)
 		}
 	}
 
-	// Pass 2: every live candidate was busy; queue on the least-loaded candidate (and fail over if it drops).
-	for _, prep := range busy {
-		if ctx.Err() != nil {
-			break
+	var lastErr error
+	var lastBox, lastModel string
+	var lastFailed *failedUnifiedAttempt
+
+	handleStream := func(prep prepared, s *Stream, hasMore bool) bool {
+		status := normalizedStreamStatus(s.Head.Status)
+		if shouldFailoverStatus(status, hasImages) {
+			visionOnly := hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
+			g.replicaHealth.recordFailure(prep.cand.box, prep.model, visionOnly, p.now())
+			if hasMore {
+				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s)
+				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil)
+				return false
+			}
+		} else if status >= 200 && status <= 299 {
+			g.replicaHealth.clear(prep.cand.box, prep.model, hasImages)
 		}
-		s, err := p.hub.Do(ctx, prep.cand.box, key.OwnerBox == prep.cand.box, prep.stream, prep.frame)
-		if err == nil {
-			g.finishUnifiedStream(sctx, w, r, key, prep.cand.box, prep.model, s, prep.frame, prep.rm, start)
-			return
+		g.finishUnifiedStream(sctx, w, r, key, prep.cand.box, prep.model, s, prep.frame, prep.rm, start)
+		return true
+	}
+
+	tryGroup := func(group []unifiedCandidate, moreAfter bool) (handled, internalErr bool) {
+		var busy []prepared
+		// Pass 1: try every candidate in this group non-blockingly so saturated or disconnecting
+		// boxes fail over immediately.
+		for i, cand := range group {
+			if ctx.Err() != nil {
+				return false, false
+			}
+			prep, err := prepareFor(cand)
+			if err != nil {
+				if errors.Is(err, errInternal) {
+					return false, true
+				}
+				lastErr, lastBox, lastModel = err, cand.box, cand.model
+				continue
+			}
+			s, err := p.hub.TryDo(ctx, cand.box, key.OwnerBox == cand.box, prep.stream, prep.frame)
+			if err == nil {
+				hasMore := i+1 < len(group) || len(busy) > 0 || moreAfter
+				if handleStream(prep, s, hasMore) {
+					return true, false
+				}
+				continue
+			}
+			lastErr, lastBox, lastModel = err, cand.box, prep.model
+			if errors.Is(err, ErrBusy) {
+				busy = append(busy, prep)
+				continue
+			}
+			if ctx.Err() != nil {
+				return false, false
+			}
+			g.replicaHealth.recordFailure(cand.box, prep.model, false, p.now())
 		}
-		lastErr, lastBox, lastModel = err, prep.cand.box, prep.model
-		if ctx.Err() != nil {
-			break
+
+		// Pass 2: every live candidate in this group was busy; queue on the least-loaded one
+		// (and fail over if it drops or rejects the request).
+		for i, prep := range busy {
+			if ctx.Err() != nil {
+				return false, false
+			}
+			s, err := p.hub.Do(ctx, prep.cand.box, key.OwnerBox == prep.cand.box, prep.stream, prep.frame)
+			if err == nil {
+				hasMore := i+1 < len(busy) || moreAfter
+				if handleStream(prep, s, hasMore) {
+					return true, false
+				}
+				continue
+			}
+			lastErr, lastBox, lastModel = err, prep.cand.box, prep.model
+			if ctx.Err() != nil {
+				return false, false
+			}
+			g.replicaHealth.recordFailure(prep.cand.box, prep.model, false, p.now())
 		}
+		return false, false
+	}
+
+	if handled, intErr := tryGroup(healthy, len(cooled) > 0); handled {
+		return
+	} else if intErr {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if handled, intErr := tryGroup(cooled, false); handled {
+		return
+	} else if intErr {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+
+	if ctx.Err() == nil && lastFailed != nil {
+		writeFailedAttempt(w, lastFailed)
+		return
 	}
 
 	status := http.StatusServiceUnavailable
@@ -1004,24 +1200,51 @@ func (g *Gateway) serveUnifiedBrowserChat(sctx context.Context, w http.ResponseW
 	g.serveBrowserNodeChat(w, r, chosen, callerKey, vouchers, rewritten)
 }
 
-func extractRequestedModel(path, contentType string, body []byte) (string, bool, error) {
+func chatMessagesHaveImages(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var msgs []struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw, &msgs) != nil {
+		return false
+	}
+	for _, m := range msgs {
+		var parts []struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(m.Content, &parts) != nil {
+			continue
+		}
+		for _, p := range parts {
+			if p.Type == "image_url" || p.Type == "input_image" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func extractRequestedModel(path, contentType string, body []byte) (string, bool, bool, error) {
 	if path == pathAudioTranscriptions {
 		model, err := proto.MultipartModel(contentType, body)
-		return model, false, err
+		return model, false, false, err
 	}
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(body, &req); err != nil || req == nil {
-		return "", false, errors.New("request body must be a JSON object")
+		return "", false, false, errors.New("request body must be a JSON object")
 	}
 	if !proto.ModelKeyOnce(body) {
-		return "", false, errors.New(`request must name the model once, as "model"`)
+		return "", false, false, errors.New(`request must name the model once, as "model"`)
 	}
 	hasTools := false
+	hasImages := false
 	for _, k := range slices.Sorted(maps.Keys(req)) {
 		if path == pathChatCompletions {
 			for _, b := range blockedIntegrationKeys {
 				if strings.EqualFold(k, b) {
-					return "", false, fmt.Errorf("key %q is not permitted: server-side tool integrations are disabled", k)
+					return "", false, false, fmt.Errorf("key %q is not permitted: server-side tool integrations are disabled", k)
 				}
 			}
 			for _, tk := range toolCallKeys {
@@ -1031,11 +1254,14 @@ func extractRequestedModel(path, contentType string, body []byte) (string, bool,
 			}
 		}
 	}
+	if path == pathChatCompletions {
+		hasImages = chatMessagesHaveImages(req["messages"])
+	}
 	var model string
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
-		return "", false, errors.New("model is required")
+		return "", false, false, errors.New("model is required")
 	}
-	return model, hasTools, nil
+	return model, hasTools, hasImages, nil
 }
 
 func rewriteJSONModel(body []byte, model string) ([]byte, error) {

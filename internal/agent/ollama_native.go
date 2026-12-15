@@ -51,8 +51,9 @@ type nativeRequest struct {
 }
 
 type nativeMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string   `json:"role"`
+	Content string   `json:"content"`
+	Images  []string `json:"images,omitempty"`
 }
 
 // carriedNatively reports whether toNative carries every field of a chat completion body. It
@@ -60,11 +61,12 @@ type nativeMessage struct {
 // stream, and three fields only in the form the native chat gives anyway: stream_options asking
 // for usage alone (the native answer always reports it), n of 1, and "think": false (the gateway
 // adds it from the card when the caller sets neither think nor reasoning_effort). A message
-// carries a role and content: text, or text parts. A null counts as left out. Any other field,
-// tools, response_format, the caller's think or reasoning_effort and logprobs among them, or an
-// image part, is one the translation would drop, so relay.chat sends such a request through the
-// /v1 passthrough unchanged. A body toNative refuses as malformed counts as carried, so the caller
-// gets toNative's 400.
+// carries a role and content: text, text parts, or base64 data-URI image_url parts (which Ollama's
+// /api/chat takes in messages[].images so vision models keep thinking off). A null counts as left
+// out. Any other field, tools, response_format, the caller's think or reasoning_effort and
+// logprobs among them, or a remote image URL or non-auto detail, is one the translation would
+// drop, so relay.chat sends such a request through the /v1 passthrough unchanged. A body toNative
+// refuses as malformed counts as carried, so the caller gets toNative's 400.
 func carriedNatively(body map[string]json.RawMessage) bool {
 	for k, v := range body {
 		if isNull(v) {
@@ -112,13 +114,19 @@ func carriedNatively(body map[string]json.RawMessage) bool {
 				for _, p := range parts {
 					var typ string
 					_ = json.Unmarshal(p["type"], &typ)
-					if typ != "text" {
-						return false
-					}
-					for pk := range p {
-						if pk != "type" && pk != "text" {
+					switch typ {
+					case "text":
+						for pk := range p {
+							if pk != "type" && pk != "text" {
+								return false
+							}
+						}
+					case "image_url":
+						if _, ok := parseNativeImagePart(p); !ok {
 							return false
 						}
+					default:
+						return false
 					}
 				}
 			default:
@@ -146,11 +154,11 @@ func toNative(body map[string]json.RawMessage, model string, numCtx int) (native
 		if json.Unmarshal(m["role"], &role) != nil || role == "" {
 			return nr, errors.New("each message needs a role")
 		}
-		text, err := messageText(m["content"])
+		text, images, err := messageParts(m["content"])
 		if err != nil {
 			return nr, err
 		}
-		nr.Messages = append(nr.Messages, nativeMessage{Role: role, Content: text})
+		nr.Messages = append(nr.Messages, nativeMessage{Role: role, Content: text, Images: images})
 	}
 	n := 0
 	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
@@ -188,32 +196,88 @@ func toNative(body map[string]json.RawMessage, model string, numCtx int) (native
 	return nr, nil
 }
 
-// messageText is a message's content as text: a string, nothing (null or absent), or a list of
-// parts whose text parts are joined with newlines. A part that is not text is refused rather than
-// dropped, so the model never answers about something it was not shown; an image part never gets
-// here, since carriedNatively sends its request through the /v1 passthrough.
-func messageText(raw json.RawMessage) (string, error) {
+// parseNativeImagePart checks whether an OpenAI content part is an image_url carrying a base64
+// data URI (`data:image/...;base64,<payload>`) with no unsupported options, returning the raw
+// base64 payload Ollama's /api/chat expects in messages[].images.
+func parseNativeImagePart(p map[string]json.RawMessage) (string, bool) {
+	for pk, pv := range p {
+		if pk != "type" && pk != "image_url" && !isNull(pv) {
+			return "", false
+		}
+	}
+	var img map[string]json.RawMessage
+	if json.Unmarshal(p["image_url"], &img) != nil {
+		return "", false
+	}
+	for ik, iv := range img {
+		if isNull(iv) || ik == "url" {
+			continue
+		}
+		if ik == "detail" {
+			var detail string
+			if json.Unmarshal(iv, &detail) == nil && (detail == "" || detail == "auto") {
+				continue
+			}
+		}
+		return "", false
+	}
+	var rawURL string
+	if json.Unmarshal(img["url"], &rawURL) != nil {
+		return "", false
+	}
+	comma := strings.IndexByte(rawURL, ',')
+	if comma < 0 {
+		return "", false
+	}
+	header := strings.ToLower(strings.TrimSpace(rawURL[:comma]))
+	if !strings.HasPrefix(header, "data:image/") || !strings.HasSuffix(header, ";base64") {
+		return "", false
+	}
+	payload := strings.TrimSpace(rawURL[comma+1:])
+	if payload == "" {
+		return "", false
+	}
+	return payload, true
+}
+
+// messageParts extracts a message's text (joined with newlines) and optional base64 images from
+// content: a string, nothing (null or absent), or a list of text and base64 data-URI image_url
+// parts. Any other part is refused rather than dropped.
+func messageParts(raw json.RawMessage) (string, []string, error) {
 	if len(raw) == 0 || isNull(raw) {
-		return "", nil
+		return "", nil, nil
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return s, nil
+		return s, nil, nil
 	}
 	var parts []map[string]json.RawMessage
 	if json.Unmarshal(raw, &parts) != nil {
-		return "", errors.New("message content must be text or a list of text parts")
+		return "", nil, errors.New("message content must be text or a list of text parts")
 	}
 	texts := make([]string, 0, len(parts))
+	var images []string
 	for _, p := range parts {
-		var typ, text string
+		var typ string
 		_ = json.Unmarshal(p["type"], &typ)
-		if typ != "text" || json.Unmarshal(p["text"], &text) != nil {
-			return "", errors.New("this model takes text only: send content as text or text parts")
+		switch typ {
+		case "text":
+			var text string
+			if json.Unmarshal(p["text"], &text) != nil {
+				return "", nil, errors.New("this model takes text only: send content as text or text parts")
+			}
+			texts = append(texts, text)
+		case "image_url":
+			b64, ok := parseNativeImagePart(p)
+			if !ok {
+				return "", nil, errors.New("image_url part must be a base64 data:image/... URI")
+			}
+			images = append(images, b64)
+		default:
+			return "", nil, errors.New("this model takes text only: send content as text or text parts")
 		}
-		texts = append(texts, text)
 	}
-	return strings.Join(texts, "\n"), nil
+	return strings.Join(texts, "\n"), images, nil
 }
 
 // wholeTokens reads a token count: a whole number of at least 1.
