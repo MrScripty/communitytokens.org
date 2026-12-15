@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -72,6 +73,16 @@ type Proxy struct {
 	capMu sync.Mutex // held while the answer cap is read, so one read serves every request in capTTL
 	capAt time.Time  // when capN was read; zero before the first read
 	capN  int        // the answer cap as the settings table gave it at capAt
+
+	rr          atomic.Int64
+	videoJobsMu sync.Mutex
+	videoJobs   map[string]videoJobRoute
+}
+
+type videoJobRoute struct {
+	box       string
+	model     string
+	createdAt time.Time
 }
 
 // maxTokens is the answer cap: admin max-tokens' setting, or DefaultMaxTokens while it is unset or
@@ -107,15 +118,19 @@ func NewProxy(h *Hub) *Proxy {
 		PerMinute: 20, PerDay: 200, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
 }
 
-// boxName reads the box from Host (<box>.<Domain>). X-CT-Box is honoured only when Host is an
-// IP address or localhost, which is how tests and local runs address a box.
+// boxName reads the box from Host (<box>.<Domain> or <box>.gateway.<Domain>). X-CT-Box is
+// honoured only when Host is an IP address or localhost, which is how tests and local runs address
+// a box.
 func (p *Proxy) boxName(r *http.Request) string {
 	host := strings.ToLower(r.Host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
+	host = strings.TrimSuffix(host, ".")
 	name := ""
-	if sub, ok := strings.CutSuffix(host, "."+p.Domain); ok {
+	if sub, ok := strings.CutSuffix(host, ".gateway."+p.Domain); ok {
+		name = sub
+	} else if sub, ok := strings.CutSuffix(host, "."+p.Domain); ok {
 		name = sub
 	} else if net.ParseIP(host) != nil || host == "localhost" {
 		name = strings.ToLower(r.Header.Get("X-CT-Box"))
@@ -190,6 +205,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Access-Control-Allow-Origin", p.AllowOrigin)
 	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	hd.Set("Access-Control-Expose-Headers", "X-CT-Box, X-CT-Model")
 	hd.Set("X-Content-Type-Options", "nosniff")
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -287,7 +303,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, m, abort := p.relay(w, r, box, key.OwnerBox == box, stream, req, rm, start)
+	status, m, abort := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
 	if recordLedger {
 		p.ledger(sctx, box, key.ID, model, start, status, m)
 	}
@@ -459,7 +475,7 @@ func streamed(shaped []byte) bool {
 // relay sends req through the hub and copies the response to w. stream says the call asked for a
 // streamed answer (Hub.Do). It returns the status for the ledger, the meter that watched the body
 // (nil when no head arrived), and whether the handler must abort the connection.
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool) {
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool) {
 	ctx := r.Context()
 	s, err := p.hub.Do(ctx, box, owner, stream, req)
 	if err != nil {
@@ -469,6 +485,11 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 		}
 		return status, nil, false
 	}
+	return p.relayStream(w, r, box, model, s, req, rm, start)
+}
+
+func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool) {
+	ctx := r.Context()
 	defer s.Close()
 
 	status := s.Head.Status
@@ -490,6 +511,10 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box string, owner,
 		}
 	}
 	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-CT-Box", box)
+	if model != "" {
+		w.Header().Set("X-CT-Model", model)
+	}
 	mt := mediaType(ct)
 	m := &meter{
 		now:      p.now,

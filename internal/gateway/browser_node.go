@@ -589,7 +589,7 @@ func (g *Gateway) recordBrowserUsage(ctx context.Context, node *browserNode, key
 		DurationMS:       durMS,
 		Status:           http.StatusOK,
 	}); err != nil {
-		log.Printf("browser node %s: usage: %v", node.id, err)
+		log.Printf("browser node %s: usage: %v", node.id, err) //nolint:gosec // G706: node.id is generated server-side as tab-<hex>
 	}
 }
 
@@ -668,6 +668,28 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return
 	}
+	g.serveBrowserNodeChat(w, r, node, callerKey, vouchers, body)
+}
+
+func (g *Gateway) listOnlineBrowserNodes() []*browserNode {
+	g.browserNodes.mu.Lock()
+	defer g.browserNodes.mu.Unlock()
+	out := make([]*browserNode, 0, len(g.browserNodes.nodes))
+	for _, n := range g.browserNodes.nodes {
+		out = append(out, n)
+	}
+	slices.SortFunc(out, func(a, b *browserNode) int {
+		return strings.Compare(a.id, b.id)
+	})
+	return out
+}
+
+func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, node *browserNode, callerKey store.Key, vouchers []string, body []byte) {
+	sctx := context.WithoutCancel(r.Context())
+	if len(body) > browserMaxChatBody {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
 	var req struct {
 		Model       string            `json:"model"`
 		Messages    []json.RawMessage `json:"messages"`
@@ -721,6 +743,9 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 	var firstTokenAt time.Time
 
 	if req.Stream {
+		w.Header().Set("X-CT-Box", node.id)
+		w.Header().Set("X-CT-Model", model)
+		w.Header().Set("X-CT-Node-Kind", nodeKindWasmTab)
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Accel-Buffering", "no")
@@ -843,6 +868,9 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 					finish = "stop"
 				}
 				g.recordBrowserUsage(sctx, node, callerKey.ID, model, started, firstTokenAt, ev.PromptTokens, ev.CompletionTokens)
+				w.Header().Set("X-CT-Box", node.id)
+				w.Header().Set("X-CT-Model", model)
+				w.Header().Set("X-CT-Node-Kind", nodeKindWasmTab)
 				writeJSON(w, http.StatusOK, map[string]any{
 					"id":            completionID,
 					"object":        "chat.completion",

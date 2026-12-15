@@ -153,12 +153,26 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.isGatewayHost(r) {
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			g.serveUnified(w, r)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
 	if !g.isApex(r) {
 		if g.Chat != nil && isMessengerPath(r) {
 			g.boxPage(w, r)
 			return
 		}
 		g.proxy.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/") {
+		g.serveUnified(w, r)
 		return
 	}
 	hd := w.Header()
@@ -181,6 +195,16 @@ func (g *Gateway) Internal() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /internal/tls-ask", g.tlsAsk)
 	return m
+}
+
+// isGatewayHost reports whether r targets the unified gateway subdomain (gateway.<Domain>).
+func (g *Gateway) isGatewayHost(r *http.Request) bool {
+	host := strings.ToLower(r.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	return host == "gateway."+g.proxy.Domain
 }
 
 // isApex reports whether r is for the site: the apex domain or www. For local runs, an IP address
@@ -284,17 +308,23 @@ func (g *Gateway) browserNodeCSP() string {
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
-// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www and every
-// enrolled box name, 404 for anything else.
+// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www, gateway,
+// and every enrolled box name (under <box>.<domain> or <box>.gateway.<domain>), 404 otherwise.
 func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain"))), ".")
 	apex := g.proxy.Domain
-	if d == apex || d == "www."+apex {
+	if d == apex || d == "www."+apex || d == "gateway."+apex {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if name, ok := strings.CutSuffix(d, "."+apex); ok && validBoxName(name) {
+	name := ""
+	if sub, ok := strings.CutSuffix(d, ".gateway."+apex); ok {
+		name = sub
+	} else if sub, ok := strings.CutSuffix(d, "."+apex); ok {
+		name = sub
+	}
+	if validBoxName(name) {
 		_, err := g.st.GetBox(sctx, name)
 		if err == nil {
 			w.WriteHeader(http.StatusOK)
