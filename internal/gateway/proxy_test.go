@@ -399,6 +399,10 @@ func TestUsageCountsInRange(t *testing.T) {
 func TestKeyLimits(t *testing.T) {
 	fc := newFakeClock()
 	e := newEnv(t, fc)
+	if e.proxy.PerMinute != DefaultPerMinute || e.proxy.PerDay != DefaultPerDay {
+		t.Fatalf("NewProxy defaults: got %d/min %d/day, want %d/min %d/day",
+			e.proxy.PerMinute, e.proxy.PerDay, DefaultPerMinute, DefaultPerDay)
+	}
 	const box = "test-limits" // no agent: requests pass the limits and find the box offline
 	e.addBox(box, "tok")
 	e.addKey("k1", "ctk_one", "", false)
@@ -408,17 +412,18 @@ func TestKeyLimits(t *testing.T) {
 	for i := 1; i <= 25; i++ { // model lists do not count toward the limits
 		expectError(t, e.get(box, "/v1/models", "ctk_one"), 503, "box offline")
 	}
-	for i := 1; i <= 20; i++ {
+	for i := 1; i <= DefaultPerMinute; i++ {
 		expectError(t, e.post(box, "ctk_one", body), 503, "box offline")
 	}
 	expectError(t, e.post(box, "ctk_one", body), 429, "rate limit")
 	expectError(t, e.get(box, "/v1/models", "ctk_one"), 503, "box offline")
 	expectError(t, e.get(box, "/v1/models", "ctk_off"), 401, "invalid key")
-	for w := 1; w < 10; w++ { // nine more minutes of 20 make 200 in the day
-		fc.Advance(61 * time.Second)
-		for i := 1; i <= 20; i++ {
-			expectError(t, e.post(box, "ctk_one", body), 503, "box offline")
-		}
+
+	// Verify the rolling 24-hour cap and 24-hour reset with a tighter PerDay so the test stays fast.
+	e.proxy.PerDay = DefaultPerMinute * 2
+	fc.Advance(61 * time.Second)
+	for i := 1; i <= DefaultPerMinute; i++ {
+		expectError(t, e.post(box, "ctk_one", body), 503, "box offline")
 	}
 	fc.Advance(61 * time.Second)
 	expectError(t, e.post(box, "ctk_one", body), 429, "rate limit")
@@ -428,6 +433,48 @@ func TestKeyLimits(t *testing.T) {
 	expectError(t, e.post(box, "ctk_off", body), 401, "invalid key")
 	expectError(t, e.post(box, "ctk_unknown", body), 401, "invalid key")
 	expectError(t, e.post(box, "", body), 401, "invalid key")
+}
+
+// TestRateLimitSetting verifies admin rate-limit changes per-key limits on a live gateway within
+// capTTL (2 s) without restarting, works on both per-box and unified /v1 paths, and --clear
+// restores the defaults (120/min and 2000/day).
+func TestRateLimitSetting(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+	e.addKey("key_consumer", "ctk_consumer", "", false)
+	body := chatBody("qwen4:35b-a3b", "hi", false)
+
+	if e.proxy.PerMinute != 120 || e.proxy.PerDay != 2000 {
+		t.Fatalf("production defaults: got %d/min %d/day, want 120/min 2000/day", e.proxy.PerMinute, e.proxy.PerDay)
+	}
+	if out := e.mustAdmin("rate-limit", "2", "3"); out != "2/min and 3/day per key\n" {
+		t.Fatalf("admin output %q", out)
+	}
+	fc.Advance(2 * time.Second)
+
+	// Per-box endpoint respects the new 2/min limit.
+	expectError(t, e.post("sevslaptop", "ctk_consumer", body), 503, "box offline")
+	expectError(t, e.post("sevslaptop", "ctk_consumer", body), 503, "box offline")
+	expectError(t, e.post("sevslaptop", "ctk_consumer", body), 429, "rate limit")
+
+	// Next minute: 3rd request succeeds, 4th hits the 3/day limit (including on unified gateway).
+	fc.Advance(61 * time.Second)
+	expectError(t, e.post("sevslaptop", "ctk_consumer", body), 503, "box offline")
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	r.Host = "gateway.communitytokens.org"
+	r.Header.Set("Authorization", "Bearer ctk_consumer")
+	r.Header.Set("Content-Type", "application/json")
+	if got := e.serve(r); got.status != 429 || !strings.Contains(string(got.body), "rate limit") {
+		t.Fatalf("unified 4th request past 3/day: got %d %s, want 429 rate limit", got.status, got.body)
+	}
+
+	// Clearing restores the default 120/min and 2000/day limits within 2 seconds.
+	if out := e.mustAdmin("rate-limit", "--clear"); out != "rate limit cleared (default 120/min and 2000/day per key)\n" {
+		t.Fatalf("clear output %q", out)
+	}
+	fc.Advance(2 * time.Second)
+	expectError(t, e.post("sevslaptop", "ctk_consumer", body), 503, "box offline")
 }
 
 // TestModelKeyBeforeQueue: the gateway refuses a body that names its model in a second spelling or

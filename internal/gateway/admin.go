@@ -21,6 +21,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-keys on|off        pause or resume consumer key issuance
   key-rate N               allow N consumer keys an hour from one address (default 5)
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
+  rate-limit PER_MIN PER_DAY  allow PER_MIN calls/min (1 to 10000) and PER_DAY calls/day (PER_MIN to 1000000) per key (default 120/2000)
+  rate-limit --clear       return to the default per-key rate limits (120/min and 2000/day)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
   donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
   gateway-name "TEXT"      name the gateway on the site: 1 to 40 letters, digits, spaces, hyphens and apostrophes (default Vancouver Community Gateway)
@@ -122,6 +124,31 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			unit = "token"
 		}
 		return done("%d %s per answer\n", n, unit)
+	case "rate-limit":
+		if len(rest) == 1 && strings.TrimSpace(rest[0]) == "--clear" {
+			if err := st.SetSetting(ctx, settingPerMinute, ""); err != nil {
+				return err
+			}
+			if err := st.SetSetting(ctx, settingPerDay, ""); err != nil {
+				return err
+			}
+			return done("rate limit cleared (default %d/min and %d/day per key)\n", DefaultPerMinute, DefaultPerDay)
+		}
+		if len(rest) != 2 {
+			return fmt.Errorf("rate-limit takes PER_MIN PER_DAY (or --clear)\n%s", AdminUsage)
+		}
+		perMin, err1 := strconv.Atoi(strings.TrimSpace(rest[0]))
+		perDay, err2 := strconv.Atoi(strings.TrimSpace(rest[1]))
+		if err1 != nil || err2 != nil || perMin < 1 || perMin > perMinuteCeiling || perDay < perMin || perDay > perDayCeiling {
+			return fmt.Errorf("rate-limit takes PER_MIN (1 to %d) and PER_DAY (PER_MIN to %d)\n%s", perMinuteCeiling, perDayCeiling, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingPerMinute, strconv.Itoa(perMin)); err != nil {
+			return err
+		}
+		if err := st.SetSetting(ctx, settingPerDay, strconv.Itoa(perDay)); err != nil {
+			return err
+		}
+		return done("%d/min and %d/day per key\n", perMin, perDay)
 	case "donate-url":
 		a, err := arg()
 		if err != nil {

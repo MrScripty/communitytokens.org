@@ -145,7 +145,13 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// One rate-limit hit per unified call, regardless of how many boxes failover tries.
-	if !p.allow(key.ID, start) {
+	ok, err := p.allow(sctx, key.ID, start)
+	if err != nil {
+		log.Printf("unified rate limit: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !ok {
 		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}

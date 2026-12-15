@@ -32,6 +32,10 @@ const (
 	MaxImageN        = 4        // maximum images per /v1/images/generations call
 	DefaultMaxTokens = 4096     // the answer cap (max_tokens) until admin max-tokens sets one
 	maxTokensCeiling = 32768    // the highest answer cap admin max-tokens takes
+	DefaultPerMinute = 120      // requests per key per rolling minute until admin rate-limit sets one
+	DefaultPerDay    = 2000     // requests per key per rolling 24 hours until admin rate-limit sets one
+	perMinuteCeiling = 10000    // highest per-minute limit admin rate-limit takes
+	perDayCeiling    = 1000000  // highest per-day limit admin rate-limit takes
 
 	capTTL = 2 * time.Second // the answer cap is read from the database at most once in this time
 
@@ -74,6 +78,11 @@ type Proxy struct {
 	capAt time.Time  // when capN was read; zero before the first read
 	capN  int        // the answer cap as the settings table gave it at capAt
 
+	rateMu  sync.Mutex // held while rate-limit overrides are read, cached for capTTL
+	rateAt  time.Time  // when rateMin/rateDay were read; zero before the first read
+	rateMin int        // cached per-minute override (0 means fall back to PerMinute)
+	rateDay int        // cached per-day override (0 means fall back to PerDay)
+
 	rr          atomic.Int64
 	videoJobsMu sync.Mutex
 	videoJobs   map[string]videoJobRoute
@@ -113,10 +122,47 @@ func maxTokensOf(v string) int {
 	return DefaultMaxTokens
 }
 
+// rateLimits returns the active per-minute and per-day limits per key: admin rate-limit overrides
+// when set in SQLite (cached for capTTL), otherwise p.PerMinute and p.PerDay.
+func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
+	p.rateMu.Lock()
+	defer p.rateMu.Unlock()
+	now := p.now()
+	if age := now.Sub(p.rateAt); p.rateAt.IsZero() || age < 0 || age >= capTTL {
+		vm, err := p.st.Setting(ctx, settingPerMinute)
+		if err != nil {
+			return 0, 0, err
+		}
+		vd, err := p.st.Setting(ctx, settingPerDay)
+		if err != nil {
+			return 0, 0, err
+		}
+		p.rateMin = boundedSetting(vm, 1, perMinuteCeiling)
+		p.rateDay = boundedSetting(vd, 1, perDayCeiling)
+		p.rateAt = now
+	}
+	perMin, perDay := p.PerMinute, p.PerDay
+	if p.rateMin > 0 {
+		perMin = p.rateMin
+	}
+	if p.rateDay > 0 {
+		perDay = p.rateDay
+	}
+	return perMin, perDay, nil
+}
+
+// boundedSetting parses a whole number in [lo, hi], returning 0 when unset or out of range.
+func boundedSetting(v string, lo, hi int) int {
+	if n, err := strconv.Atoi(v); err == nil && n >= lo && n <= hi {
+		return n
+	}
+	return 0
+}
+
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
-		PerMinute: 20, PerDay: 200, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
+		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
 }
 
 // boxName reads the box from Host (<box>.<Domain> or <box>.gateway.<Domain>). X-CT-Box is
@@ -177,8 +223,13 @@ func statusOf(err error) int {
 	return http.StatusBadGateway
 }
 
-// allow counts one request for key id at now, or refuses it past PerMinute or PerDay.
-func (p *Proxy) allow(id string, now time.Time) bool {
+// allow counts one request for key id at now, or refuses it past the active per-minute or per-day
+// limit.
+func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, error) {
+	perMin, perDay, err := p.rateLimits(ctx)
+	if err != nil {
+		return false, err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	hs := p.hits[id]
@@ -191,12 +242,12 @@ func (p *Proxy) allow(id string, now time.Time) bool {
 	for j := len(hs) - 1; j >= 0 && now.Sub(hs[j]) < time.Minute; j-- {
 		minute++
 	}
-	if minute >= p.PerMinute || len(hs) >= p.PerDay {
+	if minute >= perMin || len(hs) >= perDay {
 		p.hits[id] = hs
-		return false
+		return false, nil
 	}
 	p.hits[id] = append(hs, now)
-	return true
+	return true, nil
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -233,9 +284,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Model lists and async video status/download follow-ups do not burn generation quotas.
-	if relayed && !isVideoGet && !p.allow(key.ID, start) {
-		writeError(w, http.StatusTooManyRequests, "rate limit")
-		return
+	if relayed && !isVideoGet {
+		ok, err := p.allow(sctx, key.ID, start)
+		if err != nil {
+			log.Printf("rate limit: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusTooManyRequests, "rate limit")
+			return
+		}
 	}
 	b, err := p.st.GetBox(sctx, box)
 	if errors.Is(err, store.ErrNoRows) {
