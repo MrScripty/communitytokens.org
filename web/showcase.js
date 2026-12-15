@@ -30,6 +30,22 @@
     return span;
   }
 
+  function renderNodeChip(n) {
+    var span = el("span", "showcase-chip");
+    if (n.role) {
+      var roleLabel = n.role.charAt(0).toUpperCase() + n.role.slice(1);
+      span.append(el("strong", "", roleLabel + ": "));
+    }
+    var link = document.createElement("a");
+    link.href = "/hero/" + encodeURIComponent(n.box);
+    link.textContent = n.box;
+    span.append(link);
+    if (n.model) {
+      span.append(document.createTextNode(" (" + n.model + ")"));
+    }
+    return span;
+  }
+
   function renderPortfolio(item) {
     var card = el("article", "showcase-card");
 
@@ -60,16 +76,23 @@
     card.append(head);
 
     var provenance = el("div", "showcase-provenance");
-    if (item.code_box) {
-      var codeText = item.code_box + (item.code_model ? " (" + item.code_model + ")" : "");
-      provenance.append(renderMetaLine("Code box", codeText));
-    }
-    if (item.image_box) {
-      var imgText = item.image_box + (item.image_model ? " (" + item.image_model + ")" : "");
-      provenance.append(renderMetaLine("Image box", imgText));
+    var nodes = Array.isArray(item.nodes) && item.nodes.length > 0 ? item.nodes : [];
+    if (nodes.length > 0) {
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i] && nodes[i].box) {
+          provenance.append(renderNodeChip(nodes[i]));
+        }
+      }
+    } else {
+      if (item.code_box) {
+        provenance.append(renderNodeChip({ box: item.code_box, model: item.code_model || "", role: "code" }));
+      }
+      if (item.image_box) {
+        provenance.append(renderNodeChip({ box: item.image_box, model: item.image_model || "", role: "images" }));
+      }
     }
     if (typeof item.item_count === "number" && item.item_count > 0) {
-      provenance.append(renderMetaLine("Creations", item.item_count === 1 ? "1 item" : item.item_count + " items"));
+      provenance.append(renderMetaLine("Items", item.item_count === 1 ? "1 item" : item.item_count + " items"));
     }
     var ts = formatTime(item.updated_at);
     if (ts) {
@@ -99,14 +122,14 @@
       .then(function (items) {
         if (!Array.isArray(items) || items.length === 0) {
           lastKey = "";
-          statusEl.textContent = "Ready for multi-node builds. Run examples/portfolio-builder.py with --publish to post a live portfolio here.";
+          statusEl.textContent = "Ready for community builds. Publish any self-contained HTML build via POST /api/showcase.";
           listEl.replaceChildren();
           return;
         }
         var key = items.map(function (it) { return it.id + "@" + it.updated_at + ":" + it.item_count; }).join("|");
         statusEl.textContent = items.length === 1
-          ? "Showing 1 live community portfolio (script-free sandbox)."
-          : "Showing " + items.length + " live community portfolios (script-free sandbox).";
+          ? "Showing 1 live community build (script-free sandbox)."
+          : "Showing " + items.length + " live community builds (script-free sandbox).";
         if (!force && key === lastKey) return;
         lastKey = key;
         var nodes = items.map(renderPortfolio);
