@@ -79,16 +79,17 @@ type Gateway struct {
 	// st takes each request's context without its cancellation: a store call takes milliseconds and
 	// runs to the end when the client leaves, so a write lands and a figure the cache keeps serves
 	// the next reader.
-	st           *store.Store
-	now          func() time.Time
-	mux          *http.ServeMux
-	stats        statsCache
-	board        statsCache // the leaderboard, cached as the stats are
-	cardAggs     cardAggCache
-	banter       banterState      // ephemeral live mascot banter, in memory only
-	showcase     showcaseState    // ephemeral community-built portfolios, in memory only
-	rooms        roomState        // ephemeral co-creative group chat rooms, in memory only
-	browserNodes browserNodeState // ephemeral vouched WebAssembly browser workers, in memory only
+	st            *store.Store
+	now           func() time.Time
+	mux           *http.ServeMux
+	stats         statsCache
+	board         statsCache // the leaderboard, cached as the stats are
+	cardAggs      cardAggCache
+	banter        banterState        // ephemeral live mascot banter, in memory only
+	showcase      showcaseState      // ephemeral community-built portfolios, in memory only
+	rooms         roomState          // ephemeral co-creative group chat rooms, in memory only
+	browserNodes  browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
+	replicaHealth replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
