@@ -708,8 +708,11 @@ func TestRouting(t *testing.T) {
 		{"127.0.0.1:8080", "/api/boxes", "", 200, ""}, // local runs: an address without X-CT-Box is the apex
 		{"sevslaptop.communitytokens.org", "/api/boxes", "", 404, "not found"},
 		{"sevslaptop.communitytokens.org", "/v1/models", "", 401, "invalid key"},
+		{"sevslaptop.gateway.communitytokens.org", "/v1/models", "", 401, "invalid key"},
 		{"127.0.0.1:8080", "/v1/models", "sevslaptop", 401, "invalid key"},
-		{"communitytokens.org", "/v1/models", "", 404, ""},
+		{"communitytokens.org", "/v1/models", "", 401, "invalid key"},
+		{"gateway.communitytokens.org", "/v1/models", "", 401, "invalid key"},
+		{"gateway.communitytokens.org", "/api/boxes", "", 404, "not found"},
 		{"communitytokens.org", "/agent/connect", "", 401, ""},
 		{"sevslaptop.communitytokens.org", "/agent/connect", "", 404, "not found"},
 		{"evil.example", "/api/boxes", "", 404, "unknown box"},

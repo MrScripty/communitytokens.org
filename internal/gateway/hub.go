@@ -262,6 +262,40 @@ func (h *Hub) vouchedOnly(box string) bool {
 	return false
 }
 
+type boxSnapshot struct {
+	name         string
+	models       []proto.Model
+	capabilities []string
+	allowTools   *bool
+	vouchedOnly  bool
+	running      int
+	queue        int
+	slots        int
+}
+
+// onlineSnapshots returns a point-in-time view of every currently connected box in the hub.
+func (h *Hub) onlineSnapshots() []boxSnapshot {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]boxSnapshot, 0, len(h.boxes))
+	for name, b := range h.boxes {
+		if b == nil || b.conn == nil || b.card == nil {
+			continue
+		}
+		out = append(out, boxSnapshot{
+			name:         name,
+			models:       slices.Clone(b.card.Models),
+			capabilities: slices.Clone(b.card.Capabilities),
+			allowTools:   allowToolsOf(*b.card),
+			vouchedOnly:  b.card.VouchedOnly,
+			running:      b.running,
+			queue:        len(b.waiting),
+			slots:        h.boxSlots(b),
+		})
+	}
+	return out
+}
+
 // setCard makes c box's card, in the hub and in the database, with its hardware figures held to
 // what a computer can have (plausibleHardware). The hello that opens a connection always sets the
 // card (opening is true); a later hello sets it only CardEvery or more after the box's card was
@@ -638,7 +672,7 @@ func (h *Hub) heartbeat(ctx context.Context, ac *agentConn) {
 // acquire takes one of box's slots, waiting up to QueueWait behind the requests already waiting.
 // An owner's request waits ahead of every consumer's; when the wait list is full it takes the
 // place of the consumer who arrived last.
-func (h *Hub) acquire(ctx context.Context, name string, owner bool) error {
+func (h *Hub) acquire(ctx context.Context, name string, owner, wait bool) error {
 	h.mu.Lock()
 	b := h.boxes[name]
 	if b == nil || b.conn == nil {
@@ -649,6 +683,10 @@ func (h *Hub) acquire(ctx context.Context, name string, owner bool) error {
 		b.running++
 		h.mu.Unlock()
 		return nil
+	}
+	if !wait {
+		h.mu.Unlock()
+		return ErrBusy
 	}
 	if len(b.waiting) >= h.MaxWaiting {
 		last := -1 // the consumer who arrived last
@@ -733,7 +771,17 @@ func (h *Hub) release(name string) {
 // reached the consumer when Do fails, so the proxy can still answer with an error status. The
 // caller reads the body with Next and must Close the stream.
 func (h *Hub) Do(ctx context.Context, box string, owner, stream bool, req proto.Frame) (*Stream, error) {
-	if err := h.acquire(ctx, box, owner); err != nil {
+	return h.do(ctx, box, owner, stream, req, true)
+}
+
+// TryDo is Do without waiting in the box's queue: when every slot is busy it returns ErrBusy at
+// once so the unified router can fail over to another online box.
+func (h *Hub) TryDo(ctx context.Context, box string, owner, stream bool, req proto.Frame) (*Stream, error) {
+	return h.do(ctx, box, owner, stream, req, false)
+}
+
+func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.Frame, wait bool) (*Stream, error) {
+	if err := h.acquire(ctx, box, owner, wait); err != nil {
 		return nil, err
 	}
 	h.mu.Lock()
