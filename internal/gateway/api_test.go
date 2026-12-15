@@ -898,6 +898,45 @@ func TestAdminMaxTokens(t *testing.T) {
 	}
 }
 
+// TestAdminRateLimit verifies admin rate-limit validates bounds, persists both settings, supports
+// --clear, and refuses invalid arguments without modifying stored values.
+func TestAdminRateLimit(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	if !strings.Contains(AdminUsage, "rate-limit PER_MIN PER_DAY") {
+		t.Errorf("AdminUsage lacks rate-limit:\n%s", AdminUsage)
+	}
+	if out := e.mustAdmin("rate-limit", "150", "3000"); out != "150/min and 3000/day per key\n" {
+		t.Errorf("rate-limit printed %q", out)
+	}
+	if v, _ := e.st.Setting(t.Context(), settingPerMinute); v != "150" {
+		t.Errorf("per-minute setting %q, want 150", v)
+	}
+	if v, _ := e.st.Setting(t.Context(), settingPerDay); v != "3000" {
+		t.Errorf("per-day setting %q, want 3000", v)
+	}
+	for _, bad := range [][]string{{}, {"100"}, {"0", "100"}, {"100", "50"}, {"10001", "20000"}, {"100", "1000001"}, {"-1", "100"}, {"abc", "100"}, {"100", "200", "300"}} {
+		out, err := e.admin(append([]string{"rate-limit"}, bad...)...)
+		if err == nil || out != "" {
+			t.Errorf("rate-limit %q: err=%v out=%q; want refusal", bad, err, out)
+		}
+	}
+	if v, _ := e.st.Setting(t.Context(), settingPerMinute); v != "150" {
+		t.Errorf("refused rate-limit changed per-minute to %q", v)
+	}
+	if v, _ := e.st.Setting(t.Context(), settingPerDay); v != "3000" {
+		t.Errorf("refused rate-limit changed per-day to %q", v)
+	}
+	if out := e.mustAdmin("rate-limit", "--clear"); out != "rate limit cleared (default 120/min and 2000/day per key)\n" {
+		t.Errorf("rate-limit --clear printed %q", out)
+	}
+	if v, _ := e.st.Setting(t.Context(), settingPerMinute); v != "" {
+		t.Errorf("after --clear, per-minute setting %q, want empty", v)
+	}
+	if v, _ := e.st.Setting(t.Context(), settingPerDay); v != "" {
+		t.Errorf("after --clear, per-day setting %q, want empty", v)
+	}
+}
+
 // TestInternalRoutesNotProxied: the public handler answers 404 for internal routes on every host,
 // even with a landing page that would answer any path (ruling 7).
 func TestInternalRoutesNotProxied(t *testing.T) {
