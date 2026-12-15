@@ -435,12 +435,13 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 			t.Errorf("%s: the engine got %s", extra, got)
 		}
 	}
-	// Messages too: a name, tool calls, a tool's answer and an image all go to /v1.
+	// Messages too: a name, tool calls, a tool's answer and a remote image URL all go to /v1.
 	for i, m := range []string{
 		`{"role":"user","content":"hi","name":"sev"}`,
 		`{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"weather","arguments":"{}"}}]}`,
 		`{"role":"tool","tool_call_id":"c1","content":"sunny"}`,
-		`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}`,
+		`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"https://example.com/pic.png"}}]}`,
+		`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"high"}}]}`,
 	} {
 		body := `{"model":"qwen4:35b-a3b","stream":false,"messages":[` + m + `]}`
 		before := eng.hitList()
@@ -458,6 +459,42 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
 			t.Errorf("%s: the engine saw %q", extra, after)
 		}
+	}
+}
+
+// TestNativeCarriesDataURIImages verifies base64 data-URI image_url parts are translated into
+// Ollama's native /api/chat messages[].images array so vision calls keep think: false.
+func TestNativeCarriesDataURIImages(t *testing.T) {
+	eng, c, _ := nativeRun(t)
+	body := `{"model":"qwen4:35b-a3b","stream":false,"max_tokens":350,"messages":[{"role":"user","content":[{"type":"text","text":"describe both"},{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAAA"}},{"type":"image_url","image_url":{"url":"data:image/png;base64,BBBB","detail":"auto"}}]}]}`
+	before := eng.hitList()
+	a := c.do(1, "POST", "/v1/chat/completions", body)
+	if a.head.Status != 200 {
+		t.Fatalf("status %d: %s", a.head.Status, a.body())
+	}
+	if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
+		t.Fatalf("expected POST /api/chat, got %q", after)
+	}
+	eng.mu.Lock()
+	raw := eng.bodies[len(eng.bodies)-1]
+	eng.mu.Unlock()
+	var got struct {
+		Model    string `json:"model"`
+		Think    bool   `json:"think"`
+		Messages []struct {
+			Role    string   `json:"role"`
+			Content string   `json:"content"`
+			Images  []string `json:"images"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode native body: %v (%s)", err, raw)
+	}
+	if got.Model != "qwen4:35b-a3b" || got.Think {
+		t.Fatalf("got model=%q think=%v, want qwen4:35b-a3b think=false", got.Model, got.Think)
+	}
+	if len(got.Messages) != 1 || got.Messages[0].Content != "describe both" || !slices.Equal(got.Messages[0].Images, []string{"AAAA", "BBBB"}) {
+		t.Fatalf("unexpected native messages: %+v", got.Messages)
 	}
 }
 

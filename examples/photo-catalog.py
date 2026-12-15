@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import ssl
 import struct
 import subprocess
 import sys
@@ -42,6 +43,26 @@ import urllib.request
 DEFAULT_BASE_URL = "https://gateway.communitytokens.org/v1"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic"}
 MAX_IMAGE_BYTES_DEFAULT = 220_000  # ~293 KB base64, comfortably below gateway 1 MiB MaxBody
+
+
+def default_ssl_context() -> ssl.SSLContext:
+    """Build an SSLContext that works on macOS python.org installs lacking linked certs."""
+    ctx = ssl.create_default_context()
+    if ctx.cert_store_stats().get("x509_ca", 0) == 0:
+        for candidate in ("/etc/ssl/cert.pem",):
+            if os.path.isfile(candidate):
+                ctx.load_verify_locations(cafile=candidate)
+                return ctx
+        try:
+            import certifi  # type: ignore[import-not-found]
+
+            ctx.load_verify_locations(cafile=certifi.where())
+        except Exception:
+            pass
+    return ctx
+
+
+_SSL_CTX = default_ssl_context()
 
 
 def http_json(
@@ -61,7 +82,7 @@ def http_json(
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=hdrs, method="POST" if data is not None else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             resp_headers = {k.lower(): v for k, v in resp.headers.items()}
             return (json.loads(raw) if raw.strip() else {}), resp_headers
@@ -494,7 +515,7 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="Optional max number of photos to process (0 = all)")
     ap.add_argument("--max-dim", type=int, default=768, help="Max image width/height in pixels before upload (default: 768)")
     ap.add_argument("--max-bytes", type=int, default=MAX_IMAGE_BYTES_DEFAULT, help="Target max encoded bytes per photo")
-    ap.add_argument("--max-tokens", type=int, default=350, help="Max completion tokens per photo (default: 350)")
+    ap.add_argument("--max-tokens", type=int, default=1200, help="Max completion tokens per photo (default: 1200)")
     ap.add_argument("--retries", type=int, default=2, help="Retries per photo on transient errors (default: 2)")
     ap.add_argument("--timeout", type=int, default=120, help="Per-photo HTTP timeout in seconds (default: 120)")
     ap.add_argument("--title", default="Community Photo Archive", help="Title for the generated README.md")
@@ -584,9 +605,10 @@ def main() -> int:
                 if item is not None:
                     results[idx] = item
                     attr = item["attribution"]
+                    warn = "" if item["metadata"].get("caption") else " [warn: empty caption]"
                     print(
                         f"[{done_count:>2}/{len(photos)}] {path.name} -> {attr['node']} "
-                        f"({attr['model']}, {attr['elapsed_sec']:.2f}s) | {item['metadata']['title']}"
+                        f"({attr['model']}, {attr['elapsed_sec']:.2f}s) | {item['metadata']['title']}{warn}"
                     )
                 else:
                     errors.append({"file": path.name, "error": last_err})
