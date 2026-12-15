@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1170,5 +1172,239 @@ func TestUnifiedNodeListAndBodyAttribution(t *testing.T) {
 	gotDirect := e.serve(rd)
 	if gotDirect.status != 200 || strings.Contains(string(gotDirect.body), `"communitytokens"`) {
 		t.Fatalf("direct per-box response should stay unchanged: %d %s", gotDirect.status, gotDirect.body)
+	}
+}
+
+func unifiedVisionBody(model string) []byte {
+	return []byte(fmt.Sprintf(`{"model":%q,"stream":false,"messages":[{"role":"user","content":[{"type":"text","text":"describe"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}`, model))
+}
+
+// TestUnifiedVisionFailoverAndCooldown verifies Issue #180: when one replica rejects an image_url
+// chat call with HTTP 400 (e.g. text-only vLLM), the unified router fails over to a healthy
+// replica, puts the rejecting replica in a vision-only cooldown (leaving plain-text routing
+// unaffected), recovers after the cooldown expires, and still returns 400 when every replica
+// rejects the request.
+func TestUnifiedVisionFailoverAndCooldown(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, func(g *Gateway) {
+		g.hub.PingEvery = 0
+	})
+	cText := unifiedCard("host-text", []string{"qwen3.5:4b"}, []string{"chat"})
+	cVis := unifiedCard("host-vis", []string{"qwen3.5:4b"}, []string{"chat"})
+	enText := e.enroll("box-textonly", cText, "")
+	enVis := e.enroll("box-vision", cVis, "")
+
+	var textOnlyAcceptImages atomic.Bool
+	var visionAcceptImages atomic.Bool
+	visionAcceptImages.Store(true)
+	var textOnlyVisionHits atomic.Int32
+	var textOnlyTextHits atomic.Int32
+	var visionHits atomic.Int32
+
+	serveFakeAgent(t, e.connectCard("box-textonly", enText.token, true, &cText), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		if strings.Contains(string(req.Body), `"image_url"`) {
+			textOnlyVisionHits.Add(1)
+			if !textOnlyAcceptImages.Load() {
+				return 400, map[string]string{"Content-Type": "application/json"},
+					[][]byte{[]byte(`{"error":{"message":"At most 0 image(s) may be provided in one prompt."}}`)}
+			}
+			return 200, map[string]string{"Content-Type": "application/json"},
+				[][]byte{[]byte(`{"choices":[{"message":{"content":"vision-from-textonly"}}],"usage":{"prompt_tokens":5,"completion_tokens":3}}`)}
+		}
+		textOnlyTextHits.Add(1)
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"text-from-textonly"}}],"usage":{"prompt_tokens":2,"completion_tokens":2}}`)}
+	})
+	serveFakeAgent(t, e.connectCard("box-vision", enVis.token, true, &cVis), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		if strings.Contains(string(req.Body), `"image_url"`) {
+			visionHits.Add(1)
+			if !visionAcceptImages.Load() {
+				return 400, map[string]string{"Content-Type": "application/json"},
+					[][]byte{[]byte(`{"error":{"message":"invalid image payload"}}`)}
+			}
+		}
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"ok-from-vision"}}],"usage":{"prompt_tokens":5,"completion_tokens":3}}`)}
+	})
+
+	key := issueConsumerKey(t, e)
+
+	// 1. Six vision calls all succeed on box-vision; box-textonly is hit at most once before cooldown.
+	for i := range 6 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedVisionBody("qwen3.5:4b")))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		got := e.serve(r)
+		if got.status != 200 || got.hdr.Get("X-CT-Box") != "box-vision" {
+			t.Fatalf("vision call %d: got %d box=%q body=%s", i, got.status, got.hdr.Get("X-CT-Box"), got.body)
+		}
+		if !strings.Contains(string(got.body), `"communitytokens":{"node":"box-vision","model":"qwen3.5:4b","node_kind":"dedicated"}`) {
+			t.Fatalf("vision call %d missing attribution: %s", i, got.body)
+		}
+	}
+	if hits := textOnlyVisionHits.Load(); hits > 1 {
+		t.Fatalf("box-textonly received %d vision hits during cooldown, want <= 1", hits)
+	}
+
+	// 2. Plain text calls still route to box-textonly normally (not penalized by vision cooldown).
+	for i := range 4 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedChatBody("qwen3.5:4b")))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		if got := e.serve(r); got.status != 200 {
+			t.Fatalf("text call %d: %d %s", i, got.status, got.body)
+		}
+	}
+	if textOnlyTextHits.Load() == 0 {
+		t.Fatalf("expected plain-text calls to still reach box-textonly during vision cooldown")
+	}
+
+	// 3. After cooldown expires and box-textonly enables vision, it rejoins the vision pool.
+	textOnlyAcceptImages.Store(true)
+	fc.Advance(3 * time.Minute)
+	before := textOnlyVisionHits.Load()
+	for i := range 4 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedVisionBody("qwen3.5:4b")))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		if got := e.serve(r); got.status != 200 {
+			t.Fatalf("recovered vision call %d: %d %s", i, got.status, got.body)
+		}
+	}
+	if textOnlyVisionHits.Load() <= before {
+		t.Fatalf("expected box-textonly to rejoin vision pool after cooldown expiry")
+	}
+
+	// 4. When every replica rejects an image request with 400, the caller gets 400.
+	textOnlyAcceptImages.Store(false)
+	visionAcceptImages.Store(false)
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedVisionBody("qwen3.5:4b")))
+	r.Host = "gateway.communitytokens.org"
+	r.Header.Set("Authorization", "Bearer "+key)
+	if got := e.serve(r); got.status != 400 {
+		t.Fatalf("all-400 vision call: got %d %s, want 400", got.status, got.body)
+	}
+}
+
+// TestUnifiedFastFailAvoidsCooledWhileHealthyBusy verifies that when the healthy vision replica
+// has all slots busy and the cooled text-only replica is idle, a new vision call queues on the
+// healthy replica rather than hammering the cooled fast-failing replica.
+func TestUnifiedFastFailAvoidsCooledWhileHealthyBusy(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	cText := unifiedCard("host-text", []string{"qwen3.5:4b"}, []string{"chat"})
+	cVis := unifiedCard("host-vis", []string{"qwen3.5:4b"}, []string{"chat"}, func(c *proto.Card) {
+		c.Slots = 1
+	})
+	enText := e.enroll("box-textonly", cText, "")
+	enVis := e.enroll("box-vision", cVis, "")
+
+	var textOnlyHits atomic.Int32
+	serveFakeAgent(t, e.connectCard("box-textonly", enText.token, true, &cText), func(proto.Frame) (int, map[string]string, [][]byte) {
+		textOnlyHits.Add(1)
+		return 400, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"error":{"message":"At most 0 image(s)"}}`)}
+	})
+
+	gate := make(chan struct{})
+	firstEntered := make(chan struct{}, 1)
+	var callNum atomic.Int32
+	serveFakeAgent(t, e.connectCard("box-vision", enVis.token, true, &cVis), func(proto.Frame) (int, map[string]string, [][]byte) {
+		if callNum.Add(1) == 2 { // hold the second call (first concurrent batch item)
+			firstEntered <- struct{}{}
+			<-gate
+		}
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}`)}
+	})
+
+	key := issueConsumerKey(t, e)
+
+	// Warm-up call puts box-textonly into vision cooldown (whether round-robin picked it or not,
+	// send 2 calls so box-textonly gets tried once if needed, then verify no further hits).
+	for i := range 2 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedVisionBody("qwen3.5:4b")))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		if got := e.serve(r); got.status != 200 {
+			t.Fatalf("warmup %d: %d %s", i, got.status, got.body)
+		}
+		if textOnlyHits.Load() > 0 {
+			break
+		}
+	}
+	// Reset call counter so the next call blocks inside box-vision.
+	callNum.Store(1)
+	hitsBefore := textOnlyHits.Load()
+
+	var wg sync.WaitGroup
+	resCh := make(chan apiResp, 2)
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedVisionBody("qwen3.5:4b")))
+			r.Host = "gateway.communitytokens.org"
+			r.Header.Set("Authorization", "Bearer "+key)
+			resCh <- e.serve(r)
+		}()
+	}
+	<-firstEntered
+	deadline := time.After(2 * time.Second)
+	tick := time.NewTicker(2 * time.Millisecond)
+	defer tick.Stop()
+	for e.hub.Queue("box-vision") < 1 {
+		select {
+		case <-deadline:
+			t.Fatal("second concurrent vision call did not queue on box-vision")
+		case <-tick.C:
+		}
+	}
+	close(gate)
+	wg.Wait()
+	close(resCh)
+
+	for got := range resCh {
+		if got.status != 200 || got.hdr.Get("X-CT-Box") != "box-vision" {
+			t.Fatalf("concurrent vision call: got %d box=%q body=%s", got.status, got.hdr.Get("X-CT-Box"), got.body)
+		}
+	}
+	if textOnlyHits.Load() != hitsBefore {
+		t.Fatalf("cooled box-textonly was hit %d extra time(s) while box-vision was busy", textOnlyHits.Load()-hitsBefore)
+	}
+}
+
+// TestUnified5xxFailoverAndCooldown verifies that a replica returning HTTP 500 fails over to a
+// healthy replica and enters a short cooldown so subsequent calls avoid it.
+func TestUnified5xxFailoverAndCooldown(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	cBad := unifiedCard("host-bad", []string{"qwen3:8b"}, []string{"chat"})
+	cGood := unifiedCard("host-good", []string{"qwen3:8b"}, []string{"chat"})
+	enBad := e.enroll("box-bad", cBad, "")
+	enGood := e.enroll("box-good", cGood, "")
+
+	var badHits atomic.Int32
+	serveFakeAgent(t, e.connectCard("box-bad", enBad.token, true, &cBad), func(proto.Frame) (int, map[string]string, [][]byte) {
+		badHits.Add(1)
+		return 500, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"error":{"message":"cuda oom"}}`)}
+	})
+	serveFakeAgent(t, e.connectCard("box-good", enGood.token, true, &cGood), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"healthy"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)}
+	})
+
+	key := issueConsumerKey(t, e)
+	for i := range 5 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedChatBody("qwen3:8b")))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		got := e.serve(r)
+		if got.status != 200 || got.hdr.Get("X-CT-Box") != "box-good" {
+			t.Fatalf("call %d: got %d box=%q body=%s", i, got.status, got.hdr.Get("X-CT-Box"), got.body)
+		}
+	}
+	if badHits.Load() > 1 {
+		t.Fatalf("box-bad received %d hits during 5xx cooldown, want <= 1", badHits.Load())
 	}
 }
