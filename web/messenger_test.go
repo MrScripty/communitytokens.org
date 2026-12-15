@@ -197,6 +197,9 @@ func TestChatKey(t *testing.T) {
 	if !strings.Contains(html, `id="get-key"`) || !strings.Contains(js, `"/#get-an-api-key"`) {
 		t.Error("no link to get a key on the site")
 	}
+	if !strings.Contains(js, `rest.startsWith("gateway.")`) {
+		t.Error("siteOrigin() does not strip optional gateway. subdomain for <box>.gateway.<domain> hosts")
+	}
 }
 
 // TestChatReadTimeout: every poll (the box's status, the chosen card, the list of boxes, the

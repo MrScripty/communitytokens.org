@@ -3086,13 +3086,16 @@
   }
 
   // siteOrigin is the site's address: this page's own on the site, or a box host's without its
-  // first label (sevslaptop.communitytokens.org is on communitytokens.org).
+  // box (and optional gateway) labels (sevslaptop.communitytokens.org and
+  // sevslaptop.gateway.communitytokens.org are both on communitytokens.org).
   function siteOrigin() {
     if (ON_SITE) {
       return location.origin;
     }
     const host = location.host;
     const dot = host.indexOf(".");
-    return location.protocol + "//" + (dot > 0 ? host.slice(dot + 1) : host);
+    const rest = dot > 0 ? host.slice(dot + 1) : host;
+    const apex = rest.startsWith("gateway.") && rest.indexOf(".", 8) > 0 ? rest.slice(8) : rest;
+    return location.protocol + "//" + apex;
   }
 })();

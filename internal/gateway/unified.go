@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,65 @@ const (
 )
 
 var toolCallKeys = []string{"tools", "tool_choice", "functions", "function_call"}
+
+var capModelRE = map[string]*regexp.Regexp{
+	"transcriptions": regexp.MustCompile(`(?i)whisper|transcrib|stt|asr|parakeet|moonshine|sensevoice`),
+	"speech":         regexp.MustCompile(`(?i)kokoro|tts|speech|piper|bark|chatterbox|orpheus|f5[-_]?tts|cosyvoice|marvis`),
+	"images":         regexp.MustCompile(`(?i)flux|sdxl|sd3|stable[-_ ]?diffusion|z[-_]?image|kolors|imagen|dall|pixart|hidream|qwen[-_]?image`),
+	"videos":         regexp.MustCompile(`(?i)\bwan\b|wan2|ltx|mochi|hunyuan[-_]?video|cogvideo|veo|sora|video|t2v|i2v`),
+}
+
+func looksNonChatModel(name string) bool {
+	for _, re := range capModelRE {
+		if re.MatchString(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// pickAutoModel selects the matching concrete model on a box for model="auto" so dual-model boxes
+// (for example kokoro + whisper) route each endpoint to its matching model, and legacy agents with
+// empty capabilities serving an image/audio/video model are not selected for chat.
+func pickAutoModel(models []proto.Model, reqCap string, declaredCaps []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	if reqCap == "chat" {
+		for _, m := range models {
+			if m.Name != "" && !looksNonChatModel(m.Name) {
+				return m.Name
+			}
+		}
+		if len(proto.NormalizeCapabilities(declaredCaps)) == 0 {
+			return ""
+		}
+		return models[0].Name
+	}
+	if re, ok := capModelRE[reqCap]; ok {
+		for _, m := range models {
+			if m.Name != "" && re.MatchString(m.Name) {
+				return m.Name
+			}
+		}
+		for _, m := range models {
+			if m.Name == "" {
+				continue
+			}
+			matchesOther := false
+			for otherCap, otherRE := range capModelRE {
+				if otherCap != reqCap && otherRE.MatchString(m.Name) {
+					matchesOther = true
+					break
+				}
+			}
+			if !matchesOther {
+				return m.Name
+			}
+		}
+	}
+	return models[0].Name
+}
 
 // serveUnified handles the pool-level OpenAI-compatible /v1 API on gateway.<Domain> and <Domain>.
 // It keeps per-box endpoints untouched while routing across online dedicated boxes (and opt-in
@@ -374,7 +434,7 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		}
 		concrete := ""
 		if reqModel == unifiedModelAuto {
-			concrete = snap.models[0].Name
+			concrete = pickAutoModel(snap.models, reqCap, snap.capabilities)
 		} else {
 			for _, m := range snap.models {
 				if m.Name == reqModel {
@@ -563,7 +623,7 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 			ID string `json:"id"`
 		}
 		if json.Unmarshal(m.body, &v) == nil && v.ID != "" {
-			g.proxy.rememberVideoJob(v.ID, box, model)
+			g.proxy.rememberVideoJob(v.ID, box, model, key.ID)
 		}
 	}
 	g.proxy.ledger(sctx, box, key.ID, model, start, status, m)
@@ -572,7 +632,7 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 	}
 }
 
-func (p *Proxy) rememberVideoJob(jobID, box, model string) {
+func (p *Proxy) rememberVideoJob(jobID, box, model, keyID string) {
 	now := p.now()
 	p.videoJobsMu.Lock()
 	defer p.videoJobsMu.Unlock()
@@ -596,7 +656,7 @@ func (p *Proxy) rememberVideoJob(jobID, box, model string) {
 			delete(p.videoJobs, oldestID)
 		}
 	}
-	p.videoJobs[jobID] = videoJobRoute{box: box, model: model, createdAt: now}
+	p.videoJobs[jobID] = videoJobRoute{box: box, model: model, keyID: keyID, createdAt: now}
 }
 
 func (p *Proxy) lookupVideoJob(jobID string) (videoJobRoute, bool) {
@@ -617,7 +677,7 @@ func (p *Proxy) lookupVideoJob(jobID string) (videoJobRoute, bool) {
 func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key, jobID string, isContent bool, start time.Time) {
 	p := g.proxy
 	route, ok := p.lookupVideoJob(jobID)
-	if !ok {
+	if !ok || (route.keyID != "" && route.keyID != key.ID && key.OwnerBox != route.box) {
 		writeError(w, http.StatusNotFound, "unknown video job")
 		return
 	}

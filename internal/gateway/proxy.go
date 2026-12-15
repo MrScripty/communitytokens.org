@@ -82,6 +82,7 @@ type Proxy struct {
 type videoJobRoute struct {
 	box       string
 	model     string
+	keyID     string
 	createdAt time.Time
 }
 

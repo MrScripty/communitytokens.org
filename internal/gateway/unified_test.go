@@ -877,3 +877,115 @@ func TestUnifiedRateLimitCountedOnceAcrossFailover(t *testing.T) {
 		t.Fatalf("3rd call past PerMinute=2: got %d %s, want 429", got.status, got.body)
 	}
 }
+
+// TestUnifiedReviewHardening verifies capability-aware model="auto" selection on dual-model audio
+// boxes (kokoro + whisper), exclusion of legacy empty-capability image boxes from auto chat, and
+// key-scoped ownership checks on unified async video job follow-ups.
+func TestUnifiedReviewHardening(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+
+	cAudio := unifiedCard("audio-h", []string{"kokoro", "whisper"}, []string{"speech", "transcriptions"})
+	cLegacyImg := unifiedCard("legacy-img-h", []string{"z-image-turbo"}, nil)
+	cChat := unifiedCard("chat-h", []string{"qwen3:8b"}, []string{"chat"})
+	cVid := unifiedCard("vid-h", []string{"ltx-video"}, []string{"videos"})
+
+	enAudio := e.enroll("dual-audio", cAudio, "")
+	enLegacy := e.enroll("legacy-img", cLegacyImg, "")
+	enChat := e.enroll("chat-ok", cChat, "")
+	enVid := e.enroll("vid-scoped", cVid, "")
+
+	serveFakeAgent(t, e.connectCard("dual-audio", enAudio.token, true, &cAudio), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		if req.Path == pathAudioTranscriptions {
+			m, err := proto.MultipartModel(req.Header["Content-Type"], req.Body)
+			if err != nil || m != "whisper" {
+				return 400, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"error":{"message":"expected whisper"}}`)}
+			}
+			return 200, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"text":"heard whisper"}`)}
+		}
+		if req.Path == pathAudioSpeech {
+			if !strings.Contains(string(req.Body), `"model":"kokoro"`) {
+				return 400, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"error":{"message":"expected kokoro"}}`)}
+			}
+			return 200, map[string]string{"Content-Type": "audio/mpeg"}, [][]byte{[]byte("ID3ok")}
+		}
+		return 404, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"error":{"message":"not found"}}`)}
+	})
+	serveFakeAgent(t, e.connectCard("legacy-img", enLegacy.token, true, &cLegacyImg), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 404, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"error":{"message":"image only"}}`)}
+	})
+	serveFakeAgent(t, e.connectCard("chat-ok", enChat.token, true, &cChat), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"chat-ok"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)}
+	})
+	serveFakeAgent(t, e.connectCard("vid-scoped", enVid.token, true, &cVid), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		if req.Method == http.MethodPost {
+			return 200, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"id":"vid_scoped_1","status":"queued"}`)}
+		}
+		if req.Path == "/v1/videos/vid_scoped_1" {
+			return 200, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"id":"vid_scoped_1","status":"completed"}`)}
+		}
+		return 200, map[string]string{"Content-Type": "video/mp4"}, [][]byte{[]byte("ftypmp42ok")}
+	})
+
+	key1 := issueConsumerKey(t, e)
+	key2 := issueConsumerKey(t, e)
+
+	// 1. Dual-model audio box: auto transcription chooses whisper, auto speech chooses kokoro.
+	mct, mbody := multipartUpload(t, "auto")
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/transcriptions", bytes.NewReader(mbody))
+	r.Host = "gateway.communitytokens.org"
+	r.Header.Set("Authorization", "Bearer "+key1)
+	r.Header.Set("Content-Type", mct)
+	if got := e.serve(r); got.status != 200 || got.hdr.Get("X-CT-Model") != "whisper" {
+		t.Fatalf("dual-audio auto transcription: %d model=%q body=%s", got.status, got.hdr.Get("X-CT-Model"), got.body)
+	}
+
+	r = httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/speech", bytes.NewReader([]byte(`{"model":"auto","input":"hello"}`)))
+	r.Host = "gateway.communitytokens.org"
+	r.Header.Set("Authorization", "Bearer "+key1)
+	r.Header.Set("Content-Type", "application/json")
+	if got := e.serve(r); got.status != 200 || got.hdr.Get("X-CT-Model") != "kokoro" {
+		t.Fatalf("dual-audio auto speech: %d model=%q body=%s", got.status, got.hdr.Get("X-CT-Model"), got.body)
+	}
+
+	// 2. Legacy capabilities:[] image box is never picked for auto chat across round-robin turns.
+	for i := range 6 {
+		r = httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedChatBody("auto")))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key1)
+		if got := e.serve(r); got.status != 200 || got.hdr.Get("X-CT-Box") != "chat-ok" {
+			t.Fatalf("auto chat %d: %d box=%q body=%s", i, got.status, got.hdr.Get("X-CT-Box"), got.body)
+		}
+	}
+
+	// 3. Unified async video follow-ups are scoped to the creating key (or box owner).
+	r = httptest.NewRequestWithContext(t.Context(), "POST", "/v1/videos", bytes.NewReader([]byte(`{"model":"auto","prompt":"aurora"}`)))
+	r.Host = "gateway.communitytokens.org"
+	r.Header.Set("Authorization", "Bearer "+key1)
+	if got := e.serve(r); got.status != 200 {
+		t.Fatalf("video create: %d %s", got.status, got.body)
+	}
+
+	for _, path := range []string{"/v1/videos/vid_scoped_1", "/v1/videos/vid_scoped_1/content"} {
+		other := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
+		other.Host = "gateway.communitytokens.org"
+		other.Header.Set("Authorization", "Bearer "+key2)
+		if got := e.serve(other); got.status != 404 {
+			t.Fatalf("other key GET %s: got %d want 404", path, got.status)
+		}
+
+		mine := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
+		mine.Host = "gateway.communitytokens.org"
+		mine.Header.Set("Authorization", "Bearer "+key1)
+		if got := e.serve(mine); got.status != 200 {
+			t.Fatalf("creating key GET %s: got %d %s", path, got.status, got.body)
+		}
+	}
+
+	ownerReq := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/videos/vid_scoped_1", nil)
+	ownerReq.Host = "gateway.communitytokens.org"
+	ownerReq.Header.Set("Authorization", "Bearer "+enVid.ownerKey)
+	if got := e.serve(ownerReq); got.status != 200 {
+		t.Fatalf("box owner GET video status: got %d %s", got.status, got.body)
+	}
+}
