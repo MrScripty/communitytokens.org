@@ -21,14 +21,14 @@ Issue #166 asks for a unified OpenAI-compatible router so callers can treat the 
   - `/internal/tls-ask` approves `gateway.<domain>` and `<box>.gateway.<domain>` (for enrolled boxes) alongside the apex, `www.<domain>` and `<box>.<domain>`. Existing Route 53 wildcard DNS (`*.communitytokens.org`) and Caddy on-demand TLS cover these hostnames with no infrastructure change required.
   - `Gateway.boxURL` keeps returning `scheme://<box>.<domain>` so existing cards, enrollment links and browser tests remain backward compatible.
 - **Least-loaded fleet routing with pre-first-byte failover:**
-  - `GET /v1/models` returns the deduplicated union of models across eligible online dedicated boxes with `replicas` and `capabilities`, plus the virtual `auto` alias.
+  - `GET /v1/models` returns the deduplicated union of models across eligible online dedicated boxes with `replicas`, `nodes` and `capabilities`, plus the virtual `auto` alias and a top-level `nodes` summary listing each online node with its `node_kind`, `models` and `capabilities`.
   - `POST` calls to `/v1/chat/completions`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/videos` rank eligible online dedicated boxes by free slot availability first, then lowest `in_flight + queue`, with round-robin tie-breaking.
   - `model: "auto"` picks the best eligible box and capability-matching concrete model (for example `whisper` for transcriptions and `kokoro` for speech on dual-model audio boxes, while skipping legacy `capabilities: []` boxes serving only non-chat models) and rewrites the request body before relaying.
   - Chat requests carrying client-side tool-calling fields filter out agents (`0.1.8+`) whose card reports `allow_tools: false`.
   - When multiple candidates exist, Pass 1 attempts non-blocking slot acquisition (`TryDo`) across ranked candidates, failing over automatically on saturation (`ErrBusy`) or pre-first-byte failure (`ErrOffline`, `ErrWentOffline`, `ErrTimeout`, `*AgentError`). When every candidate is busy, Pass 2 queues on the least-loaded candidate (`Do`).
   - Rate limits apply once per unified request, and failed pre-first-byte failover attempts leave consumer responses clean.
 - **Observability, attribution and async video follow-ups:**
-  - Unified responses include `X-CT-Box` and `X-CT-Model` headers (exposed via `Access-Control-Expose-Headers`) and attribute ledger rows, media metering and badge checks to the serving box.
+  - Unified responses include `X-CT-Box`, `X-CT-Model` and `X-CT-Node-Kind` headers (exposed via `Access-Control-Expose-Headers`), inject a top-level `communitytokens` object (`{"node", "model", "node_kind"}`) into 2xx JSON and SSE responses, and attribute ledger rows, media metering and badge checks to the serving box.
   - Async `POST /v1/videos` responses that return a job `id` record an ephemeral in-memory mapping `jobID -> (box, model, keyID)` (pruned by TTL, storing zero prompt or media data) so subsequent `GET /v1/videos/{id}` and `GET /v1/videos/{id}/content` calls on the unified endpoint route back to the originating box only for the creating key (or box owner).
 - **Opt-in `BrowserNode.exe` (`wasm-tab`) boundary:**
   - Dedicated `ct-agent` boxes handle default unified routing. Test boxes (`test-*`) stay excluded from fleet routing.

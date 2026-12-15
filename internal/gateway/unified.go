@@ -275,6 +275,12 @@ func (g *Gateway) disabledBoxSet(ctx context.Context) (map[string]bool, error) {
 	return out, nil
 }
 
+type unifiedAttribution struct {
+	Node     string `json:"node"`
+	Model    string `json:"model"`
+	NodeKind string `json:"node_kind"`
+}
+
 func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key) {
 	disabled, err := g.disabledBoxSet(sctx)
 	if err != nil {
@@ -286,11 +292,19 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 
 	type agg struct {
 		replicas int
+		nodes    []string
 		caps     map[string]bool
+	}
+	type unifiedNodeItem struct {
+		Name         string   `json:"name"`
+		NodeKind     string   `json:"node_kind"`
+		Models       []string `json:"models"`
+		Capabilities []string `json:"capabilities"`
 	}
 	byModel := map[string]*agg{}
 	fleetCaps := map[string]bool{}
-	eligibleBoxes := 0
+	var fleetNodes []string
+	var nodeItems []unifiedNodeItem
 
 	nodeKind := strings.ToLower(strings.TrimSpace(r.Header.Get(headerNodeKind)))
 	if nodeKind != nodeKindWasmTab {
@@ -308,26 +322,37 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 					continue
 				}
 			}
-			eligibleBoxes++
 			caps := effectiveCapabilities(snap.capabilities)
 			for _, capName := range caps {
 				fleetCaps[capName] = true
 			}
 			seen := map[string]bool{}
+			var nodeModels []string
 			for _, m := range snap.models {
 				if m.Name == "" || seen[m.Name] {
 					continue
 				}
 				seen[m.Name] = true
+				nodeModels = append(nodeModels, m.Name)
 				entry := byModel[m.Name]
 				if entry == nil {
 					entry = &agg{caps: map[string]bool{}}
 					byModel[m.Name] = entry
 				}
 				entry.replicas++
+				entry.nodes = append(entry.nodes, snap.name)
 				for _, capName := range caps {
 					entry.caps[capName] = true
 				}
+			}
+			if len(nodeModels) > 0 {
+				fleetNodes = append(fleetNodes, snap.name)
+				nodeItems = append(nodeItems, unifiedNodeItem{
+					Name:         snap.name,
+					NodeKind:     nodeKindDedicated,
+					Models:       nodeModels,
+					Capabilities: caps,
+				})
 			}
 		}
 	}
@@ -337,46 +362,66 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 			if bn.model == "" {
 				continue
 			}
-			eligibleBoxes++
 			fleetCaps["chat"] = true
+			fleetNodes = append(fleetNodes, bn.id)
+			nodeItems = append(nodeItems, unifiedNodeItem{
+				Name:         bn.id,
+				NodeKind:     nodeKindWasmTab,
+				Models:       []string{bn.model},
+				Capabilities: []string{"chat"},
+			})
 			entry := byModel[bn.model]
 			if entry == nil {
 				entry = &agg{caps: map[string]bool{}}
 				byModel[bn.model] = entry
 			}
 			entry.replicas++
+			entry.nodes = append(entry.nodes, bn.id)
 			entry.caps["chat"] = true
 		}
 	}
+
+	slices.Sort(fleetNodes)
+	slices.SortFunc(nodeItems, func(a, b unifiedNodeItem) int {
+		return strings.Compare(a.Name, b.Name)
+	})
 
 	type unifiedModelItem struct {
 		ID           string   `json:"id"`
 		Object       string   `json:"object"`
 		OwnedBy      string   `json:"owned_by"`
 		Replicas     int      `json:"replicas"`
+		Nodes        []string `json:"nodes"`
 		Capabilities []string `json:"capabilities"`
 	}
 	out := struct {
 		Object string             `json:"object"`
 		Data   []unifiedModelItem `json:"data"`
-	}{Object: "list", Data: []unifiedModelItem{}}
+		Nodes  []unifiedNodeItem  `json:"nodes"`
+	}{Object: "list", Data: []unifiedModelItem{}, Nodes: nodeItems}
+	if out.Nodes == nil {
+		out.Nodes = []unifiedNodeItem{}
+	}
 
-	if eligibleBoxes > 0 {
+	if len(fleetNodes) > 0 {
 		out.Data = append(out.Data, unifiedModelItem{
 			ID:           unifiedModelAuto,
 			Object:       "model",
 			OwnedBy:      unifiedOwnedBy,
-			Replicas:     eligibleBoxes,
+			Replicas:     len(fleetNodes),
+			Nodes:        fleetNodes,
 			Capabilities: sortedCapKeys(fleetCaps),
 		})
 	}
 	for _, id := range slices.Sorted(maps.Keys(byModel)) {
 		entry := byModel[id]
+		slices.Sort(entry.nodes)
 		out.Data = append(out.Data, unifiedModelItem{
 			ID:           id,
 			Object:       "model",
 			OwnedBy:      unifiedOwnedBy,
 			Replicas:     entry.replicas,
+			Nodes:        entry.nodes,
 			Capabilities: sortedCapKeys(entry.caps),
 		})
 	}
@@ -617,7 +662,9 @@ func isHubRelayErr(err error) bool {
 }
 
 func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key, box, model string, s *Stream, req proto.Frame, rm requestMedia, start time.Time) {
-	status, m, abort := g.proxy.relayStream(w, r, box, model, s, req, rm, start)
+	uw := newUnifiedResponseWriter(w, box, model, nodeKindDedicated)
+	status, m, abort := g.proxy.relayStream(uw, r, box, model, s, req, rm, start)
+	uw.flushTail()
 	if r.URL.Path == pathVideos && status >= 200 && status <= 299 && m != nil && m.jsonBody && len(m.body) > 0 {
 		var v struct {
 			ID string `json:"id"`
@@ -629,6 +676,200 @@ func (g *Gateway) finishUnifiedStream(sctx context.Context, w http.ResponseWrite
 	g.proxy.ledger(sctx, box, key.ID, model, start, status, m)
 	if abort {
 		panic(http.ErrAbortHandler)
+	}
+}
+
+type attrMode int
+
+const (
+	attrModePass attrMode = iota
+	attrModeJSON
+	attrModeSSE
+)
+
+// unifiedResponseWriter wraps an http.ResponseWriter for unified /v1 responses to attach
+// X-CT-Node-Kind and inject top-level "communitytokens":{node,model,node_kind} attribution into
+// 2xx JSON objects and SSE JSON data chunks without buffering full response bodies.
+type unifiedResponseWriter struct {
+	w         http.ResponseWriter
+	nodeKind  string
+	attrField []byte // `"communitytokens":{"node":...,"model":...,"node_kind":...}`
+	mode      attrMode
+	wroteHead bool
+	seenBrace bool
+	prefixBuf []byte
+	sseBuf    []byte
+}
+
+func newUnifiedResponseWriter(w http.ResponseWriter, box, model, nodeKind string) *unifiedResponseWriter {
+	enc, _ := json.Marshal(unifiedAttribution{Node: box, Model: model, NodeKind: nodeKind})
+	return &unifiedResponseWriter{
+		w:         w,
+		nodeKind:  nodeKind,
+		attrField: append([]byte(`"communitytokens":`), enc...),
+	}
+}
+
+func (u *unifiedResponseWriter) Header() http.Header         { return u.w.Header() }
+func (u *unifiedResponseWriter) Unwrap() http.ResponseWriter { return u.w }
+
+func (u *unifiedResponseWriter) WriteHeader(status int) {
+	if u.wroteHead {
+		return
+	}
+	u.wroteHead = true
+	if u.nodeKind != "" {
+		u.w.Header().Set(headerNodeKind, u.nodeKind)
+	}
+	if status >= 200 && status <= 299 {
+		switch mediaType(u.w.Header().Get("Content-Type")) {
+		case "application/json":
+			u.mode = attrModeJSON
+		case "text/event-stream":
+			u.mode = attrModeSSE
+		}
+	}
+	u.w.WriteHeader(status)
+}
+
+func isJSONSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+func (u *unifiedResponseWriter) writeRaw(b []byte) (int, error) {
+	return u.w.Write(b) //nolint:gosec // G705: Content-Type is restricted by allowedResponseType to non-executable types with X-Content-Type-Options: nosniff
+}
+
+func (u *unifiedResponseWriter) Write(p []byte) (int, error) {
+	if !u.wroteHead {
+		u.WriteHeader(http.StatusOK)
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	switch u.mode {
+	case attrModeJSON:
+		return u.writeJSON(p)
+	case attrModeSSE:
+		return u.writeSSE(p)
+	case attrModePass:
+		return u.writeRaw(p)
+	}
+	return u.writeRaw(p)
+}
+
+func (u *unifiedResponseWriter) writeJSON(p []byte) (int, error) {
+	origLen := len(p)
+	i := 0
+	if !u.seenBrace {
+		for i < len(p) && isJSONSpace(p[i]) {
+			u.prefixBuf = append(u.prefixBuf, p[i])
+			i++
+		}
+		if i == len(p) {
+			return origLen, nil
+		}
+		if p[i] != '{' {
+			u.mode = attrModePass
+			if len(u.prefixBuf) > 0 {
+				if _, err := u.writeRaw(u.prefixBuf); err != nil {
+					return 0, err
+				}
+				u.prefixBuf = nil
+			}
+			if _, err := u.writeRaw(p[i:]); err != nil {
+				return 0, err
+			}
+			return origLen, nil
+		}
+		u.seenBrace = true
+		u.prefixBuf = append(u.prefixBuf, '{')
+		i++
+	}
+	for i < len(p) && isJSONSpace(p[i]) {
+		u.prefixBuf = append(u.prefixBuf, p[i])
+		i++
+	}
+	if i == len(p) {
+		return origLen, nil
+	}
+	u.mode = attrModePass
+	var out bytes.Buffer
+	out.Grow(len(u.prefixBuf) + len(u.attrField) + 1 + len(p) - i)
+	out.Write(u.prefixBuf)
+	out.Write(u.attrField)
+	if p[i] != '}' {
+		out.WriteByte(',')
+	}
+	out.Write(p[i:])
+	u.prefixBuf = nil
+	if _, err := u.writeRaw(out.Bytes()); err != nil {
+		return 0, err
+	}
+	return origLen, nil
+}
+
+func (u *unifiedResponseWriter) injectSSELine(line []byte) []byte {
+	trimmed := bytes.TrimSuffix(line, []byte("\r"))
+	rest, ok := bytes.CutPrefix(trimmed, []byte("data:"))
+	if !ok {
+		return line
+	}
+	payload := bytes.TrimSpace(rest)
+	if len(payload) < 2 || payload[0] != '{' {
+		return line
+	}
+	// Find first non-whitespace byte after '{'.
+	j := 1
+	for j < len(payload) && isJSONSpace(payload[j]) {
+		j++
+	}
+	if j >= len(payload) {
+		return line
+	}
+	var out bytes.Buffer
+	out.Grow(len(line) + len(u.attrField) + 2)
+	out.WriteString("data: {")
+	out.Write(u.attrField)
+	if payload[j] != '}' {
+		out.WriteByte(',')
+	}
+	out.Write(payload[j:])
+	if bytes.HasSuffix(line, []byte("\r")) {
+		out.WriteByte('\r')
+	}
+	return out.Bytes()
+}
+
+func (u *unifiedResponseWriter) writeSSE(p []byte) (int, error) {
+	u.sseBuf = append(u.sseBuf, p...)
+	var out bytes.Buffer
+	for {
+		nl := bytes.IndexByte(u.sseBuf, '\n')
+		if nl < 0 {
+			break
+		}
+		line := u.sseBuf[:nl]
+		out.Write(u.injectSSELine(line))
+		out.WriteByte('\n')
+		u.sseBuf = u.sseBuf[nl+1:]
+	}
+	if out.Len() > 0 {
+		if _, err := u.writeRaw(out.Bytes()); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}
+
+func (u *unifiedResponseWriter) flushTail() {
+	if len(u.prefixBuf) > 0 {
+		_, _ = u.writeRaw(u.prefixBuf)
+		u.prefixBuf = nil
+	}
+	if len(u.sseBuf) > 0 {
+		_, _ = u.writeRaw(u.injectSSELine(u.sseBuf))
+		u.sseBuf = nil
 	}
 }
 
@@ -709,7 +950,9 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 		return
 	}
 	frame := proto.Frame{Method: r.Method, Path: r.URL.Path}
-	status, m, abort := p.relay(w, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
+	uw := newUnifiedResponseWriter(w, route.box, route.model, nodeKindDedicated)
+	status, m, abort := p.relay(uw, r, route.box, route.model, key.OwnerBox == route.box, false, frame, requestMedia{path: r.URL.Path}, start)
+	uw.flushTail()
 	if isContent {
 		p.ledger(sctx, route.box, key.ID, route.model, start, status, m)
 	}
