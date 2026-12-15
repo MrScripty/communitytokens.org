@@ -766,12 +766,13 @@ func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, n
 					}
 					wroteAny = true
 					chunk, _ := json.Marshal(map[string]any{
-						"id":            completionID,
-						"object":        "chat.completion.chunk",
-						"created":       created,
-						"model":         model,
-						"ct_node_kind":  nodeKindWasmTab,
-						"ct_vouched_by": vouchers,
+						"id":              completionID,
+						"object":          "chat.completion.chunk",
+						"created":         created,
+						"model":           model,
+						"communitytokens": unifiedAttribution{Node: node.id, Model: model, NodeKind: nodeKindWasmTab},
+						"ct_node_kind":    nodeKindWasmTab,
+						"ct_vouched_by":   vouchers,
 						"choices": []map[string]any{{
 							"index": 0,
 							"delta": map[string]any{"content": ev.Delta},
@@ -787,12 +788,13 @@ func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, n
 							firstTokenAt = g.now()
 						}
 						chunk, _ := json.Marshal(map[string]any{
-							"id":            completionID,
-							"object":        "chat.completion.chunk",
-							"created":       created,
-							"model":         model,
-							"ct_node_kind":  nodeKindWasmTab,
-							"ct_vouched_by": vouchers,
+							"id":              completionID,
+							"object":          "chat.completion.chunk",
+							"created":         created,
+							"model":           model,
+							"communitytokens": unifiedAttribution{Node: node.id, Model: model, NodeKind: nodeKindWasmTab},
+							"ct_node_kind":    nodeKindWasmTab,
+							"ct_vouched_by":   vouchers,
 							"choices": []map[string]any{{
 								"index": 0,
 								"delta": map[string]any{"content": ev.Content},
@@ -805,12 +807,13 @@ func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, n
 						finish = "stop"
 					}
 					finalChunk, _ := json.Marshal(map[string]any{
-						"id":            completionID,
-						"object":        "chat.completion.chunk",
-						"created":       created,
-						"model":         model,
-						"ct_node_kind":  nodeKindWasmTab,
-						"ct_vouched_by": vouchers,
+						"id":              completionID,
+						"object":          "chat.completion.chunk",
+						"created":         created,
+						"model":           model,
+						"communitytokens": unifiedAttribution{Node: node.id, Model: model, NodeKind: nodeKindWasmTab},
+						"ct_node_kind":    nodeKindWasmTab,
+						"ct_vouched_by":   vouchers,
 						"choices": []map[string]any{{
 							"index":         0,
 							"delta":         map[string]any{},
@@ -872,12 +875,13 @@ func (g *Gateway) serveBrowserNodeChat(w http.ResponseWriter, r *http.Request, n
 				w.Header().Set("X-CT-Model", model)
 				w.Header().Set("X-CT-Node-Kind", nodeKindWasmTab)
 				writeJSON(w, http.StatusOK, map[string]any{
-					"id":            completionID,
-					"object":        "chat.completion",
-					"created":       created,
-					"model":         model,
-					"ct_node_kind":  nodeKindWasmTab,
-					"ct_vouched_by": vouchers,
+					"id":              completionID,
+					"object":          "chat.completion",
+					"created":         created,
+					"model":           model,
+					"communitytokens": unifiedAttribution{Node: node.id, Model: model, NodeKind: nodeKindWasmTab},
+					"ct_node_kind":    nodeKindWasmTab,
+					"ct_vouched_by":   vouchers,
 					"choices": []map[string]any{{
 						"index": 0,
 						"message": map[string]any{

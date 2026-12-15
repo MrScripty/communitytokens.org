@@ -989,3 +989,186 @@ func TestUnifiedReviewHardening(t *testing.T) {
 		t.Fatalf("box owner GET video status: got %d %s", got.status, got.body)
 	}
 }
+
+// TestUnifiedNodeListAndBodyAttribution verifies that GET /v1/models lists nodes per model and a
+// top-level nodes summary (with each node's models and capabilities), and that unified JSON/SSE
+// responses include the serving communitytokens.{node,model,node_kind} attribution in the body.
+func TestUnifiedNodeListAndBodyAttribution(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	cA := unifiedCard("host-a", []string{"qwen3:8b"}, []string{"chat"})
+	cB := unifiedCard("host-b", []string{"qwen3:8b", "llama3:8b"}, []string{"chat"})
+	cImg := unifiedCard("host-img", []string{"z-image-turbo"}, []string{"images"})
+	cVouched := unifiedCard("host-v", []string{"private-70b"}, []string{"chat"}, func(c *proto.Card) {
+		c.VouchedOnly = true
+	})
+
+	enA := e.enroll("box-a", cA, "")
+	enB := e.enroll("box-b", cB, "")
+	enImg := e.enroll("box-img", cImg, "")
+	enV := e.enroll("box-vouched", cVouched, "")
+
+	serveFakeAgent(t, e.connectCard("box-a", enA.token, true, &cA), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		if strings.Contains(string(req.Body), `"stream":true`) {
+			return 200, map[string]string{"Content-Type": "text/event-stream"}, [][]byte{
+				[]byte(`data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}` + "\n\n"),
+				[]byte("data: [DONE]\n\n"),
+			}
+		}
+		// Split opening brace across chunks to exercise streaming JSON object injection.
+		return 200, map[string]string{"Content-Type": "application/json"}, [][]byte{
+			[]byte("  { "),
+			[]byte(`"choices":[{"message":{"content":"from-a"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`),
+		}
+	})
+	serveFakeAgent(t, e.connectCard("box-b", enB.token, true, &cB), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		if strings.Contains(string(req.Body), `"stream":true`) {
+			return 200, map[string]string{"Content-Type": "text/event-stream"}, [][]byte{
+				[]byte(`data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}` + "\n\n"),
+				[]byte("data: [DONE]\n\n"),
+			}
+		}
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"from-b"}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)}
+	})
+	serveFakeAgent(t, e.connectCard("box-img", enImg.token, true, &cImg), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"data":[{"b64_json":"AAAA"}]}`)}
+	})
+	e.connectCard("box-vouched", enV.token, true, &cVouched)
+
+	const tabModel = "stories15M-wasm"
+	tabID, stopTab := connectTestBrowserNode(t, e, enA.ownerKey, tabModel)
+	defer stopTab()
+
+	key := issueConsumerKey(t, e)
+
+	// 1. GET /v1/models includes data[].nodes and top-level nodes[] with models and capabilities.
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/models", nil)
+	r.Host = "gateway.communitytokens.org"
+	r.Header.Set("Authorization", "Bearer "+key)
+	got := e.serve(r)
+	if got.status != 200 {
+		t.Fatalf("GET /v1/models: %d %s", got.status, got.body)
+	}
+	var list struct {
+		Data []struct {
+			ID           string   `json:"id"`
+			Nodes        []string `json:"nodes"`
+			Replicas     int      `json:"replicas"`
+			Capabilities []string `json:"capabilities"`
+		} `json:"data"`
+		Nodes []struct {
+			Name         string   `json:"name"`
+			NodeKind     string   `json:"node_kind"`
+			Models       []string `json:"models"`
+			Capabilities []string `json:"capabilities"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(got.body, &list); err != nil {
+		t.Fatalf("decode /v1/models: %v", err)
+	}
+	nodesByModel := map[string][]string{}
+	for _, m := range list.Data {
+		nodesByModel[m.ID] = m.Nodes
+	}
+	if strings.Join(nodesByModel["qwen3:8b"], ",") != "box-a,box-b" {
+		t.Errorf("qwen3:8b nodes = %v, want [box-a box-b]", nodesByModel["qwen3:8b"])
+	}
+	if strings.Join(nodesByModel["llama3:8b"], ",") != "box-b" {
+		t.Errorf("llama3:8b nodes = %v, want [box-b]", nodesByModel["llama3:8b"])
+	}
+	if strings.Join(nodesByModel["auto"], ",") != "box-a,box-b,box-img" {
+		t.Errorf("auto nodes = %v, want [box-a box-b box-img]", nodesByModel["auto"])
+	}
+	if len(list.Nodes) != 3 {
+		t.Fatalf("top-level nodes len = %d, want 3: %+v", len(list.Nodes), list.Nodes)
+	}
+	if list.Nodes[0].Name != "box-a" || list.Nodes[0].NodeKind != "dedicated" || strings.Join(list.Nodes[0].Models, ",") != "qwen3:8b" {
+		t.Errorf("nodes[0] = %+v", list.Nodes[0])
+	}
+	if list.Nodes[1].Name != "box-b" || strings.Join(list.Nodes[1].Models, ",") != "qwen3:8b,llama3:8b" {
+		t.Errorf("nodes[1] = %+v", list.Nodes[1])
+	}
+
+	// With X-CT-Node-Kind: any, top-level nodes[] also includes the online wasm-tab browser node.
+	rAny := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/models", nil)
+	rAny.Host = "gateway.communitytokens.org"
+	rAny.Header.Set("Authorization", "Bearer "+key)
+	rAny.Header.Set("X-CT-Node-Kind", "any")
+	gotAny := e.serve(rAny)
+	if gotAny.status != 200 || !strings.Contains(string(gotAny.body), tabID) || !strings.Contains(string(gotAny.body), `"node_kind":"wasm-tab"`) {
+		t.Fatalf("GET /v1/models any: %d %s", gotAny.status, gotAny.body)
+	}
+
+	// 2. Unified non-streaming chat returns communitytokens.{node,model,node_kind} in JSON body.
+	for i := range 2 {
+		rc := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedChatBody("qwen3:8b")))
+		rc.Host = "gateway.communitytokens.org"
+		rc.Header.Set("Authorization", "Bearer "+key)
+		res := e.serve(rc)
+		if res.status != 200 {
+			t.Fatalf("chat %d: %d %s", i, res.status, res.body)
+		}
+		var body struct {
+			CT struct {
+				Node     string `json:"node"`
+				Model    string `json:"model"`
+				NodeKind string `json:"node_kind"`
+			} `json:"communitytokens"`
+			Choices []any `json:"choices"`
+		}
+		if err := json.Unmarshal(res.body, &body); err != nil {
+			t.Fatalf("chat %d invalid JSON %s: %v", i, res.body, err)
+		}
+		wantBox := res.hdr.Get("X-CT-Box")
+		if body.CT.Node != wantBox || body.CT.Model != "qwen3:8b" || body.CT.NodeKind != "dedicated" || len(body.Choices) != 1 {
+			t.Fatalf("chat %d attribution mismatch: hdrBox=%q body=%+v", i, wantBox, body)
+		}
+		if res.hdr.Get("X-CT-Node-Kind") != "dedicated" {
+			t.Errorf("chat %d X-CT-Node-Kind = %q, want dedicated", i, res.hdr.Get("X-CT-Node-Kind"))
+		}
+	}
+
+	// 3. Unified streaming SSE injects communitytokens into JSON data chunks and keeps [DONE].
+	rs := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions",
+		bytes.NewReader([]byte(`{"model":"qwen3:8b","stream":true,"messages":[{"role":"user","content":"hi"}]}`)))
+	rs.Host = "gateway.communitytokens.org"
+	rs.Header.Set("Authorization", "Bearer "+key)
+	gotStream := e.serve(rs)
+	if gotStream.status != 200 {
+		t.Fatalf("stream: %d %s", gotStream.status, gotStream.body)
+	}
+	streamBox := gotStream.hdr.Get("X-CT-Box")
+	if !strings.Contains(string(gotStream.body), `"communitytokens":{"node":"`+streamBox+`","model":"qwen3:8b","node_kind":"dedicated"}`) ||
+		!strings.Contains(string(gotStream.body), "data: [DONE]") {
+		t.Fatalf("stream body missing attribution or DONE:\n%s", gotStream.body)
+	}
+
+	// 4. Unified images JSON response includes communitytokens attribution.
+	ri := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/images/generations",
+		bytes.NewReader([]byte(`{"model":"auto","prompt":"sunset"}`)))
+	ri.Host = "gateway.communitytokens.org"
+	ri.Header.Set("Authorization", "Bearer "+key)
+	gotImg := e.serve(ri)
+	if gotImg.status != 200 || !strings.Contains(string(gotImg.body), `"communitytokens":{"node":"box-img","model":"z-image-turbo","node_kind":"dedicated"}`) {
+		t.Fatalf("image attribution: %d %s", gotImg.status, gotImg.body)
+	}
+
+	// 5. Unified browser:auto chat returns communitytokens.{node,model,node_kind:wasm-tab}.
+	rb := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedChatBody("browser:auto")))
+	rb.Host = "gateway.communitytokens.org"
+	rb.Header.Set("Authorization", "Bearer "+key)
+	gotBr := e.serve(rb)
+	if gotBr.status != 200 || !strings.Contains(string(gotBr.body), `"communitytokens":{"node":"`+tabID+`","model":"stories15M-wasm","node_kind":"wasm-tab"}`) {
+		t.Fatalf("browser attribution: %d %s", gotBr.status, gotBr.body)
+	}
+
+	// 6. Direct per-box endpoint stays unchanged (no body mutation).
+	rd := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedChatBody("qwen3:8b")))
+	rd.Host = "box-b.communitytokens.org"
+	rd.Header.Set("Authorization", "Bearer "+key)
+	gotDirect := e.serve(rd)
+	if gotDirect.status != 200 || strings.Contains(string(gotDirect.body), `"communitytokens"`) {
+		t.Fatalf("direct per-box response should stay unchanged: %d %s", gotDirect.status, gotDirect.body)
+	}
+}
