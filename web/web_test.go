@@ -1259,6 +1259,7 @@ func TestBrowserNodeModelCatalog(t *testing.T) {
 func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 	index := read(t, "index.html")
 	app := read(t, "app.js")
+	css := read(t, "style.css")
 	checks := []struct {
 		name string
 		text string
@@ -1270,6 +1271,8 @@ func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 		{"index.html hero boxes strip", index, `id="home-hero-boxes"`},
 		{"app.js showcase fetch", app, `"/api/showcase"`},
 		{"app.js hero link", app, `"/hero/" + encodeURIComponent(`},
+		{"app.js lead spotlight card", app, `home-showcase-card--lead`},
+		{"style.css spotlight frame height", css, `.home-showcase-card--lead .home-showcase-frame`},
 	}
 	for _, c := range checks {
 		if !strings.Contains(c.text, c.want) {
