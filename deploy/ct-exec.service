@@ -54,13 +54,17 @@ LockPersonality=yes
 # MemoryDenyWriteExecute stays off: wazero's compiler maps executable memory for the plugins it runs.
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
 
 # Network: the internet and nothing on this computer's own networks. The deny list holds the
-# private, loopback, link-local and carrier NAT ranges that internal/fetch refuses to dial. A
-# resolver on one of them needs its own IPAddressAllow= line.
+# private, loopback, link-local and carrier NAT ranges that internal/fetch refuses to dial. The
+# allow list opens the systemd-resolved stub resolver, 127.0.0.53 and 127.0.0.54, which Ubuntu
+# Server's /etc/resolv.conf names; the pure-Go resolver sends its queries there. An address on
+# both lists is allowed. A resolver on another private address needs its own IPAddressAllow= line.
 RestrictAddressFamilies=AF_INET AF_INET6
 IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 ::1/128 fc00::/7 fe80::/10
+IPAddressAllow=127.0.0.53/32 127.0.0.54/32
 
 [Install]
 WantedBy=multi-user.target

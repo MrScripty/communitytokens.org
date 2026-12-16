@@ -41,11 +41,12 @@ Hand the token to the operator through a private channel.
 
 ### Steps for the operator on Linux
 
-1. Make the user and its directory, as root.
+1. Make the user and its directory, and the binary's folder owned by root, as root. The node account can write its own directory and cannot replace its program.
 
    ```
    useradd --system --create-home --home-dir /var/lib/ct-exec --shell /usr/sbin/nologin ct-exec
-   install -d -m 0700 -o ct-exec -g ct-exec /var/lib/ct-exec /opt/ct-exec
+   install -d -m 0700 -o ct-exec -g ct-exec /var/lib/ct-exec
+   install -d -m 0755 -o root -g root /opt/ct-exec
    ```
 
 2. Download the binary for this computer and check it against `SHA256SUMS`. Use `arm64` or `amd64` for `ARCH`.
@@ -84,16 +85,17 @@ Hand the token to the operator through a private channel.
    sudo -u ct-exec /opt/ct-exec/ct-exec plugins --dir /var/lib/ct-exec
    ```
 
-7. Install the unit `deploy/ct-exec.service` and start the node.
+7. Download the unit `deploy/ct-exec.service` from the repository, install it and start the node, as root.
 
    ```
-   install -m 0644 ct-exec.service /etc/systemd/system/ct-exec.service
+   curl -fsSLo /etc/systemd/system/ct-exec.service https://raw.githubusercontent.com/economyofwisdom/communitytokens.org/main/deploy/ct-exec.service
+   chmod 0644 /etc/systemd/system/ct-exec.service
    systemctl daemon-reload
    systemctl enable --now ct-exec.service
    journalctl -u ct-exec.service -n 20 --no-pager
    ```
 
-   The journal shows the node's output lines. The unit denies the node every address on private, loopback, link-local and carrier NAT ranges, and it leaves `MemoryDenyWriteExecute` off, since wazero's compiler maps executable memory. A resolver on a private range needs an `IPAddressAllow=` line.
+   The journal shows the node's output lines. The unit denies the node every address on private, loopback, link-local and carrier NAT ranges, and allows 127.0.0.53 and 127.0.0.54, the systemd-resolved stub resolver that Ubuntu Server's `/etc/resolv.conf` names. A resolver on another private address needs an `IPAddressAllow=` line of its own. The unit leaves `MemoryDenyWriteExecute` off, since wazero's compiler maps executable memory. The unit has not yet run on a Linux host; check the journal for a `connected to` line after the first start. When the node stops on a fatal error it exits with status 78 and the unit stays stopped: re-run `enroll`, then `systemctl start ct-exec.service`.
 
 ### Steps for the operator on macOS
 
@@ -152,6 +154,20 @@ Check a line against the gateway's published key:
 3. To tie a receipt to its arguments, hash the arguments as the gateway sent them with SHA-256 and compare the hex with `args_sha256`.
 
 The call id in a receipt is the id of the ledger row at the gateway, so the steward can match a receipt to a row with `ct-gateway admin tool-calls`.
+
+`receipts.jsonl` grows by one line per call and has no size bound. The node opens the file for each line, so a rotated file is replaced by a new one at the next call. On Linux, a logrotate file such as `/etc/logrotate.d/ct-exec` keeps a year of monthly files:
+
+```
+/var/lib/ct-exec/receipts.jsonl {
+    su ct-exec ct-exec
+    monthly
+    rotate 12
+    compress
+    missingok
+    notifempty
+}
+```
+
 
 ## Kill switches
 
