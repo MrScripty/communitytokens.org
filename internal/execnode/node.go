@@ -33,7 +33,11 @@ import (
 type Env struct {
 	Dir, Version string
 	Out          io.Writer
-	Now          func() time.Time // the clock receipts are checked against; nil means time.Now
+	// Now is the node's clock: receipts are checked against it, and the silence limit and the
+	// recheck count on it. nil means time.Now.
+	Now func() time.Time
+	// After waits on Now's clock for the silence limit and the recheck; nil means time.After.
+	After func(time.Duration) <-chan time.Time
 
 	// Backoff is the wait before the attempt-th reconnection, counting from 0; nil means 1 s
 	// doubling up to 60 s.
@@ -45,6 +49,9 @@ type Env struct {
 	Recheck time.Duration
 	// Cache holds compiled modules; nil means a new one.
 	Cache *sandbox.Cache
+
+	// load loads one module; nil means sandbox.Load. Tests replace it.
+	load func(ctx context.Context, c *sandbox.Cache, wasm []byte, lim plugin.Limits) (*sandbox.Plugin, error)
 }
 
 const (
@@ -57,7 +64,6 @@ const (
 	receiptSkew     = 120 * time.Second
 	replayWindow    = 5 * time.Minute
 	nodeReadLimit   = 1 << 20 // a call frame carries at most 16 384 bytes of arguments and a receipt
-	receiptVersion  = 1
 	connectPath     = "/exec/connect"
 	userAgentPrefix = "ct-exec/"
 )
@@ -83,6 +89,9 @@ func Run(ctx context.Context, env Env) error {
 	}
 	if env.Now == nil {
 		env.Now = time.Now
+	}
+	if env.After == nil {
+		env.After = time.After
 	}
 	if env.Backoff == nil {
 		env.Backoff = backoff
@@ -141,7 +150,7 @@ type node struct {
 	mu       sync.Mutex
 	cfg      Config
 	stamp    string
-	gen      *generation
+	plugins  map[string]*held     // the plugins calls may use, by name
 	seen     map[string]time.Time // receipt call ids accepted in the last replayWindow
 	retiring sync.WaitGroup
 
@@ -151,11 +160,11 @@ type node struct {
 	inflight  atomic.Int64
 }
 
-// generation is one load of the plugins. A reload starts a new one; the old one closes its
-// plugins once its calls in flight have ended.
-type generation struct {
-	plugins map[string]Loaded
-	calls   sync.WaitGroup
+// held is one loaded plugin and its calls in flight. Once it leaves the node's set, through a
+// reload or a disable, it closes after those calls have ended.
+type held struct {
+	Loaded
+	calls sync.WaitGroup
 }
 
 func (n *node) printf(format string, args ...any) {
@@ -195,9 +204,19 @@ func (n *node) stampNow() string {
 	return b.String()
 }
 
+// enrolledConfig reads config.json and refuses one with no server or token.
+func (n *node) enrolledConfig() (Config, error) {
+	cfg, err := LoadConfig(n.env.Dir)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && (cfg.Server == "" || cfg.Token == "") {
+		err = errors.New("the node is not enrolled: run ct-exec enroll")
+	}
+	return cfg, err
+}
+
 // reload loads the configuration and the plugins again when the files changed, or always when
-// force is set, and retires the previous generation. A configuration it cannot read is an error
-// on the first load and a printed line afterwards, when the node keeps what it has.
+// force is set, and retires the plugins it replaces. A configuration it cannot read is an error
+// on the first load and a printed line afterwards, when the node keeps what it has. It runs at
+// start and on the recheck goroutine, never on the reader, since loading compiles modules.
 func (n *node) reload(ctx context.Context, force bool) error {
 	n.reloadMu.Lock()
 	defer n.reloadMu.Unlock()
@@ -208,10 +227,7 @@ func (n *node) reload(ctx context.Context, force bool) error {
 	if same && !force {
 		return nil
 	}
-	cfg, err := LoadConfig(n.env.Dir)
-	if errors.Is(err, fs.ErrNotExist) || err == nil && (cfg.Server == "" || cfg.Token == "") {
-		err = errors.New("the node is not enrolled: run ct-exec enroll")
-	}
+	cfg, err := n.enrolledConfig()
 	if err != nil {
 		if force {
 			return &fatalError{msg: "reading the configuration: " + err.Error()}
@@ -227,18 +243,36 @@ func (n *node) reload(ctx context.Context, force bool) error {
 		n.printf("reload: reading the secrets: %v; plugins that need one are skipped", err)
 		secrets = map[string]string{}
 	}
-	loaded, skipped := LoadPlugins(ctx, n.env.Dir, cfg.Enabled, secrets, n.cache, n.userAgent())
-	gen := &generation{plugins: map[string]Loaded{}}
+	opts := defaultLoadOptions()
+	if n.env.load != nil {
+		opts.load = n.env.load
+	}
+	loaded, skipped := loadPlugins(ctx, n.env.Dir, cfg.Enabled, secrets, n.cache, n.userAgent(), opts)
+	set := map[string]*held{}
+	var unused []*held
 	names := make([]string, 0, len(loaded))
+	n.mu.Lock()
+	// config.json is read again under the lock, as follow reads it, so a disable written while the
+	// modules loaded is not undone by this swap.
+	if cur, err := n.enrolledConfig(); err == nil {
+		cfg = cur
+	}
 	for _, l := range loaded {
-		gen.plugins[l.Manifest.Name] = l
+		h := &held{Loaded: l}
+		if !slices.Contains(cfg.Enabled, l.Manifest.Name) {
+			unused = append(unused, h)
+			continue
+		}
+		set[l.Manifest.Name] = h
 		names = append(names, l.Manifest.Name)
 	}
-	n.mu.Lock()
-	old := n.gen
-	n.gen, n.cfg, n.stamp = gen, cfg, stamp
+	old := n.plugins
+	n.plugins, n.cfg, n.stamp = set, cfg, stamp
 	n.mu.Unlock()
-	n.retire(ctx, old)
+	for _, h := range old {
+		unused = append(unused, h)
+	}
+	n.retire(ctx, unused...)
 	n.printf("plugins loaded: %d (%s)", len(names), strings.Join(names, ", "))
 	for _, s := range skipped {
 		n.printf("plugin %s skipped: %s", s.Name, s.Reason)
@@ -246,40 +280,38 @@ func (n *node) reload(ctx context.Context, force bool) error {
 	return nil
 }
 
-// retire closes g's plugins once its calls in flight have ended. The close runs to its end when
+// retire closes each plugin once its calls in flight have ended. Each one has left the node's set
+// under n.mu, so no call adds to its count after the wait begins. The close runs to its end when
 // ctx ends.
-func (n *node) retire(ctx context.Context, g *generation) {
-	if g == nil {
-		return
-	}
+func (n *node) retire(ctx context.Context, hs ...*held) {
 	cctx := context.WithoutCancel(ctx)
-	n.retiring.Go(func() {
-		g.calls.Wait()
-		for _, l := range g.plugins {
-			_ = l.Plugin.Close(cctx)
-		}
-	})
+	for _, h := range hs {
+		n.retiring.Go(func() {
+			h.calls.Wait()
+			_ = h.Plugin.Close(cctx)
+		})
+	}
 }
 
-// retireAll retires the current generation and waits until every plugin is closed.
+// retireAll retires every plugin and waits until each one is closed.
 func (n *node) retireAll(ctx context.Context) {
 	n.mu.Lock()
-	g := n.gen
-	n.gen = nil
+	old := n.plugins
+	n.plugins = nil
 	n.mu.Unlock()
-	n.retire(ctx, g)
+	for _, h := range old {
+		n.retire(ctx, h)
+	}
 	n.retiring.Wait()
 }
 
-// card is the hello card for the current generation.
+// card is the hello card for the plugins calls may use.
 func (n *node) card() *proto.NodeCard {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	c := &proto.NodeCard{Version: n.env.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, MaxCalls: n.cfg.maxCalls(), Plugins: []proto.NodePlugin{}}
-	if n.gen != nil {
-		for name, l := range n.gen.plugins {
-			c.Plugins = append(c.Plugins, proto.NodePlugin{Name: name, SHA256: l.Manifest.SHA256})
-		}
+	for name, h := range n.plugins {
+		c.Plugins = append(c.Plugins, proto.NodePlugin{Name: name, SHA256: h.Manifest.SHA256})
 	}
 	slices.SortFunc(c.Plugins, func(a, b proto.NodePlugin) int { return strings.Compare(a.Name, b.Name) })
 	return c
@@ -336,7 +368,7 @@ func (n *node) session(ctx context.Context) (connected bool, err error) {
 		return false, err
 	}
 	n.printf("connected to %s as %s", cfg.Server, c.name)
-	c.lastSeen.Store(time.Now().UnixNano())
+	c.lastSeen.Store(n.env.Now().UnixNano())
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel()
@@ -421,42 +453,39 @@ func (n *node) pin(key ed25519.PublicKey) error {
 	return nil
 }
 
-// watch closes the connection once no frame has arrived for the silence limit.
+// watch closes the connection once no frame has arrived for the silence limit, on the node's clock.
 func (n *node) watch(ctx context.Context, c *conn) {
 	for {
-		left := time.Until(time.Unix(0, c.lastSeen.Load()).Add(n.env.Silence))
+		left := time.Unix(0, c.lastSeen.Load()).Add(n.env.Silence).Sub(n.env.Now())
 		if left <= 0 {
 			why := fmt.Sprintf("no frame from the gateway for %v", n.env.Silence)
 			c.why.Store(&why)
 			_ = c.ws.CloseNow()
 			return
 		}
-		t := time.NewTimer(left)
 		select {
 		case <-ctx.Done():
-			t.Stop()
 			return
-		case <-t.C:
+		case <-n.env.After(left):
 		}
 	}
 }
 
-// recheck reloads on a change every Recheck. A changed server or token ends the connection, so
-// the next one uses them.
+// recheck reloads on a change every Recheck, on the node's clock. A changed server or token ends
+// the connection, so the next one uses them.
 func (n *node) recheck(ctx context.Context, c *conn, end context.CancelFunc) {
-	t := time.NewTicker(n.env.Recheck)
-	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-n.env.After(n.env.Recheck):
 		}
 		n.refresh(ctx, c, end)
 	}
 }
 
-// refresh reloads when the files changed and tells the gateway the new card.
+// refresh reloads when the files changed and tells the gateway the new card. It runs on the
+// recheck goroutine.
 func (n *node) refresh(ctx context.Context, c *conn, end context.CancelFunc) {
 	n.mu.Lock()
 	stamp := n.stamp
@@ -465,16 +494,66 @@ func (n *node) refresh(ctx context.Context, c *conn, end context.CancelFunc) {
 		return
 	}
 	_ = n.reload(ctx, false) // reload reports its own trouble; it returns an error only when forced
-	cfg := n.config()
-	if strings.TrimRight(cfg.Server, "/") != strings.TrimRight(c.server, "/") || cfg.Token != c.token {
-		why := "the server or token in config.json changed"
-		c.why.Store(&why)
-		end()
+	if n.endOnNewServer(c, end) {
 		return
 	}
 	if err := c.send(ctx, proto.ToolFrame{T: "hello", Node: n.card()}); err != nil {
 		_ = c.ws.CloseNow()
 	}
+}
+
+// follow applies config.json before a call, on the reader: it drops the plugins config.json no
+// longer enables, so a disable applies on the next call, and ends the connection when the server
+// or token changed. It loads no module, so a call waits for no compile; the recheck loads new and
+// changed plugins.
+func (n *node) follow(ctx context.Context, c *conn, end context.CancelFunc) {
+	n.mu.Lock()
+	stamp := n.stamp
+	n.mu.Unlock()
+	if n.stampNow() == stamp {
+		return
+	}
+	n.mu.Lock()
+	cfg, err := n.enrolledConfig() // the recheck reports a configuration it cannot read
+	var dropped []*held
+	if err == nil {
+		for name, h := range n.plugins {
+			if !slices.Contains(cfg.Enabled, name) {
+				delete(n.plugins, name)
+				dropped = append(dropped, h)
+			}
+		}
+		n.cfg = cfg
+	}
+	n.mu.Unlock()
+	if err != nil {
+		return
+	}
+	n.retire(ctx, dropped...)
+	for _, h := range dropped {
+		n.printf("plugin %s switched off", h.Manifest.Name)
+	}
+	if n.endOnNewServer(c, end) {
+		return
+	}
+	if len(dropped) > 0 {
+		if err := c.send(ctx, proto.ToolFrame{T: "hello", Node: n.card()}); err != nil {
+			_ = c.ws.CloseNow()
+		}
+	}
+}
+
+// endOnNewServer ends the connection when the server or token in the configuration differs from
+// the connection's, so the next one uses them.
+func (n *node) endOnNewServer(c *conn, end context.CancelFunc) bool {
+	cfg := n.config()
+	if strings.TrimRight(cfg.Server, "/") == strings.TrimRight(c.server, "/") && cfg.Token == c.token {
+		return false
+	}
+	why := "the server or token in config.json changed"
+	c.why.Store(&why)
+	end()
+	return true
 }
 
 // serve reads frames until the connection ends. end ends the connection.
@@ -484,12 +563,12 @@ func (n *node) serve(ctx context.Context, c *conn, end context.CancelFunc) error
 		if err != nil {
 			return err
 		}
-		c.lastSeen.Store(time.Now().UnixNano())
+		c.lastSeen.Store(n.env.Now().UnixNano())
 		switch f.T {
 		case "ping":
 			go func() { _ = c.send(ctx, proto.ToolFrame{T: "pong"}) }()
 		case "call":
-			n.refresh(ctx, c, end)
+			n.follow(ctx, c, end)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -515,35 +594,31 @@ func (n *node) admit(ctx context.Context, c *conn, f proto.ToolFrame) {
 		return
 	}
 	n.mu.Lock()
-	g := n.gen
-	var l Loaded
-	ok := false
-	if g != nil {
-		l, ok = g.plugins[f.Tool]
-	}
-	if ok && l.Manifest.SHA256 == f.SHA256 {
-		g.calls.Add(1)
+	h, ok := n.plugins[f.Tool]
+	match := ok && h.Manifest.SHA256 == f.SHA256
+	if match {
+		h.calls.Add(1)
 	}
 	n.mu.Unlock()
 	switch {
 	case !ok:
 		refuse(proto.ToolErrUnknown)
 		return
-	case l.Manifest.SHA256 != f.SHA256:
+	case !match:
 		refuse(proto.ToolErrHash)
 		return
 	}
 	if err := n.keepReceipt(f); err != nil {
-		g.calls.Done()
+		h.calls.Done()
 		n.printf("keeping a receipt failed: %v", err)
 		refuse(proto.ToolErrSandbox)
 		return
 	}
 	n.inflight.Add(1)
 	go func() {
-		defer g.calls.Done()
+		defer h.calls.Done()
 		defer n.inflight.Add(-1)
-		res, err := l.Plugin.Call(ctx, f.Args, l.Guard.Session())
+		res, err := h.Plugin.Call(ctx, f.Args, h.Guard.Session())
 		out := proto.ToolFrame{T: "result", ID: f.ID}
 		status := "ok"
 		switch {
@@ -598,7 +673,7 @@ func (n *node) checkReceipt(c *conn, f proto.ToolFrame) bool {
 	sum := sha256.Sum256(f.Args)
 	now := n.env.Now()
 	ts := time.Unix(r.TS, 0)
-	if r.V != receiptVersion || r.KeyID != proto.GatewayKeyID(c.key) || r.Node != c.name || r.Tool != f.Tool ||
+	if r.V != proto.ReceiptVersion || r.KeyID != proto.GatewayKeyID(c.key) || r.Node != c.name || r.Tool != f.Tool ||
 		r.PluginSHA256 != f.SHA256 || r.ArgsSHA256 != hex.EncodeToString(sum[:]) || r.Call == "" ||
 		ts.Before(now.Add(-receiptSkew)) || ts.After(now.Add(receiptSkew)) {
 		return false

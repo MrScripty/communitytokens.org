@@ -131,7 +131,7 @@ Hand the token to the operator through a private channel.
 | `ct-exec run` | Connects and serves calls until Ctrl-C. It exits with status 78 when it stops on a fatal error: the gateway's key changed, the gateway does not know the node token, or the configuration cannot be read. The unit then stays stopped until the operator re-runs `enroll` and starts it again. |
 | `ct-exec version` | Prints the version and the revision. |
 
-Each command except `version` takes `--dir PATH`. The node rereads its configuration, secrets and plugin files every five seconds, so `enable`, `disable` and `secret` apply without a restart.
+Each command except `version` takes `--dir PATH`. The node rereads its configuration, secrets and plugin files every five seconds, so `enable`, `disable` and `secret` apply without a restart. Before each call it also rereads `config.json`, so a `disable` applies on the next call.
 
 ## Receipts
 
