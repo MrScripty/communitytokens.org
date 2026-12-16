@@ -198,7 +198,7 @@ func callWithin(t *testing.T, p *Plugin, args string, f Fetcher, limit time.Dura
 }
 
 // A guest asleep in poll_oneoff reaches no check of the context, so the sleep itself ends at
-// the call's deadline.
+// the call's deadline, and the plugin answers its next call.
 func TestCallDeadlineWhileAsleep(t *testing.T) {
 	lim := limits()
 	lim.TimeoutMS = 200
@@ -210,6 +210,11 @@ func TestCallDeadlineWhileAsleep(t *testing.T) {
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("err = %v, want ErrTimeout", err)
 	}
+	// The deadline covers the whole call: the instance's start, the guest's Go runtime start and
+	// its main. Under -race on a slow runner a call with no sleep at all takes 80 ms to 1.1 s, so
+	// the next call runs under the default deadline: it checks that the plugin answers after a cut
+	// sleep, and leaves the 200 ms budget to the cut alone.
+	p.timeout = time.Duration(limits().TimeoutMS) * time.Millisecond
 	if got := mustText(t, p, `{"do":"sleep","n":1}`, nil); got != "woke" {
 		t.Fatalf("a short sleep after the timeout = %q, want woke", got)
 	}
