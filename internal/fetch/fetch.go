@@ -124,7 +124,7 @@ type target struct {
 }
 
 // Fetch performs one request JSON and answers with one response JSON, or {"error":"<code>"} at
-// the first check that fails. The checks run in the order the plan's table gives.
+// the first check that fails. The checks run in the order of ADR 0021's table.
 func (s *Session) Fetch(ctx context.Context, req []byte) []byte {
 	out, code := s.fetch(ctx, req)
 	if code != "" {
@@ -239,7 +239,7 @@ func parse(raw []byte) (target, bool) {
 	return target{method: r.Method, host: host, port: port, url: &out, headers: headers, body: r.Body}, true
 }
 
-// do applies checks 5 to 9 on one connection to the checked address.
+// do applies checks 6 to 10 on one connection to the checked address.
 func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, string) {
 	tr := &http.Transport{
 		Proxy: nil,
