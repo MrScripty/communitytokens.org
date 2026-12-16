@@ -1166,16 +1166,13 @@ func TestCloseReasonLogged(t *testing.T) {
 		e, lines := start(t, nil)
 		a := e.connect(box, "tok", true, m1)
 		_ = a.ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
-		want(t, lines.closed(t, box), `: the agent closed it: StatusNormalClosure "ct-agent stopped"`)
+		want(t, lines.closed(t, box), ": the agent closed it with status StatusNormalClosure")
 	})
 	t.Run("no close frame", func(t *testing.T) {
 		e, lines := start(t, nil)
 		a := e.connect(box, "tok", true, m1)
 		_ = a.ws.CloseNow()
-		line := lines.closed(t, box)
-		if !strings.Contains(line, ": the connection ended without a close frame (") || !strings.Contains(line, "EOF") {
-			t.Fatalf("close line %q", line)
-		}
+		want(t, lines.closed(t, box), ": the connection ended without a close frame")
 	})
 	t.Run("replaced", func(t *testing.T) {
 		e, lines := start(t, nil)

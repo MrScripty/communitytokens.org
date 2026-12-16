@@ -1,0 +1,215 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// wsConn is the connection core Hub and NodeHub share: one peer's websocket, why the hub closed
+// it, when the peer was last heard and whether the hub's close has returned. agentConn and
+// nodeConn embed it and add their own routing.
+type wsConn struct {
+	ws          *websocket.Conn
+	peer        string        // "agent" or "node", for the close line
+	label       string        // "box <name>" or "node <name>", for log lines
+	limit       int64         // the read limit, for the close line
+	done        chan struct{} // closed when the connection has ended
+	pongPending atomic.Bool
+
+	wmu    sync.Mutex
+	opened time.Time
+	seen   time.Time
+	why    string // why the hub closed the connection, for the close line; "" while open or when the peer ended it
+	shut   bool   // the hub's CloseNow has returned, so no later write reaches the peer
+}
+
+// newWSConn wraps ws, accepted from peer, and sets its read limit.
+func newWSConn(ws *websocket.Conn, peer, label string, limit int64) wsConn {
+	ws.SetReadLimit(limit)
+	return wsConn{ws: ws, peer: peer, label: label, limit: limit, done: make(chan struct{})}
+}
+
+// closeWith closes the connection, with why as the reason the close line gives unless an earlier
+// close gave one.
+func (c *wsConn) closeWith(why string) {
+	c.wmu.Lock()
+	if c.why == "" {
+		c.why = why
+	}
+	c.wmu.Unlock()
+	c.shutNow()
+}
+
+// shutNow closes the socket and then records that it is closed.
+func (c *wsConn) shutNow() {
+	_ = c.ws.CloseNow()
+	c.wmu.Lock()
+	c.shut = true
+	c.wmu.Unlock()
+}
+
+// ended reports whether the hub's CloseNow had returned, so a write that starts now sends no
+// byte. A finished reader alone does not count: the socket can still be open.
+func (c *wsConn) ended() bool {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return c.shut
+}
+
+// closeReason is why the connection ended: the reason the hub closed it with, or else what ended
+// the reader, err. It names no text the peer sent: a close frame's reason and a decode error's
+// detail stay out of the log.
+func (c *wsConn) closeReason(err error) string {
+	c.wmu.Lock()
+	why := c.why
+	c.wmu.Unlock()
+	if why != "" {
+		return why
+	}
+	var ce websocket.CloseError
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &ce):
+		return fmt.Sprintf("the %s closed it with status %v", c.peer, ce.Code)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection ended without a close frame"
+	case errors.Is(err, websocket.ErrMessageTooBig):
+		return fmt.Sprintf("the %s sent a frame over the %d MiB limit", c.peer, c.limit>>20)
+	case errors.As(err, &se), errors.As(err, &te):
+		return "the " + c.peer + " sent a frame the gateway cannot read"
+	case err == nil:
+		return "the reader ended"
+	}
+	return "reading from the " + c.peer + " failed"
+}
+
+// open records t as the time the connection came online and the peer was last heard.
+func (c *wsConn) open(t time.Time) {
+	c.wmu.Lock()
+	c.opened, c.seen = t, t
+	c.wmu.Unlock()
+}
+
+func (c *wsConn) touch(t time.Time) {
+	c.wmu.Lock()
+	c.seen = t
+	c.wmu.Unlock()
+}
+
+func (c *wsConn) lastSeen() time.Time {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return c.seen
+}
+
+// closedLine is the hub's line for the ended connection: how long it was up at now and why it
+// ended, readErr being what ended the reader.
+func (c *wsConn) closedLine(now time.Time, readErr error) string {
+	c.wmu.Lock()
+	opened := c.opened
+	c.wmu.Unlock()
+	return fmt.Sprintf("%s: connection closed after %v: %s", c.label, now.Sub(opened).Round(time.Second), c.closeReason(readErr))
+}
+
+// send runs write, which writes one frame of type typ, with its own deadline, so a caller going
+// away never interrupts a write (an interrupted write closes the websocket) and a stalled peer
+// cannot block senders for long: write gets ctx's values and none of its cancellation. A write
+// that fails closes the connection, with the failure as the reason the close line gives; one on a
+// connection already closed leaves the reason to whatever closed it, and a frame that cannot be
+// encoded never reached the socket, so the connection stays.
+func (c *wsConn) send(ctx context.Context, timeout time.Duration, typ string, write func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	err := write(ctx)
+	var badType *json.UnsupportedTypeError
+	var badValue *json.UnsupportedValueError
+	var badMarshal *json.MarshalerError
+	switch {
+	case err == nil, errors.Is(err, net.ErrClosed):
+	case errors.As(err, &badType), errors.As(err, &badValue), errors.As(err, &badMarshal):
+		log.Printf("%s: encoding a %s frame failed", c.label, typ) //nolint:gosec // G706: c.label is an enrolled box's or node's name (lowercase letters, digits and hyphens); typ is the hub's own frame type
+	case errors.Is(err, context.DeadlineExceeded):
+		c.closeWith(fmt.Sprintf("a %s frame took longer than the %v send timeout", typ, timeout))
+	default:
+		c.closeWith(fmt.Sprintf("sending a %s frame failed", typ))
+	}
+	return err
+}
+
+// pong answers the peer's ping with send, one answer at a time: a ping that arrives while the
+// last pong is being written gets none. A failed write closes the websocket, which ends the reader.
+func (c *wsConn) pong(send func() error) {
+	if c.pongPending.CompareAndSwap(false, true) {
+		go func() {
+			_ = send()
+			c.pongPending.Store(false)
+		}()
+	}
+}
+
+// pulse is a hub's heartbeat: its interval, the silence after which a peer is offline, and the
+// hub's clock.
+type pulse struct {
+	every, offline time.Duration
+	now            func() time.Time
+	after          func(time.Duration) <-chan time.Time
+}
+
+// heartbeat pings the peer every p.every and closes the connection once nothing has arrived for
+// p.offline. At each ping it first runs recheck, which reads the peer's row: a non-empty answer
+// closes the connection with that reason. ping returns an error when its send has closed the
+// connection. heartbeat returns when the connection ends or it closes it.
+func (c *wsConn) heartbeat(p pulse, recheck func() string, ping func() error) {
+	lastPing := p.now()
+	for {
+		wait := p.every
+		if left := c.lastSeen().Add(p.offline).Sub(p.now()); left < wait {
+			wait = left
+		}
+		select {
+		case <-c.done:
+			return
+		case <-p.after(wait):
+		}
+		now := p.now()
+		if now.Sub(c.lastSeen()) >= p.offline {
+			c.closeWith(fmt.Sprintf("no heartbeat: no frame from the %s for %v", c.peer, p.offline))
+			return
+		}
+		if now.Sub(lastPing) < p.every {
+			continue
+		}
+		lastPing = now
+		if why := recheck(); why != "" {
+			c.closeWith(why)
+			return
+		}
+		if ping() != nil {
+			return
+		}
+	}
+}
+
+// startHeartbeat runs heartbeat in its own goroutine, counted in wg, when p.every is above 0. The
+// caller holds a count in wg, so a hub's Close cannot be past Wait.
+func (c *wsConn) startHeartbeat(wg *sync.WaitGroup, p pulse, recheck func() string, ping func() error) {
+	if p.every <= 0 {
+		return
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		c.heartbeat(p, recheck, ping)
+	}()
+}
