@@ -521,9 +521,8 @@ type cardView struct {
 	Capabilities []string     `json:"capabilities"` // OpenAI endpoints detected on the engine; empty from older agents
 	// AllowTools is the producer's opt-in for client-side tool calls, left out for agents before 0.1.8.
 	AllowTools       *bool         `json:"allow_tools,omitempty"`
-	Vouches          int           `json:"vouches"`      // active vouches, the steward's included (store.CountActiveVouches)
-	VouchedOnly      bool          `json:"vouched_only"` // producer restricts callers to vouched keys or box owners
-	AgentVersion     string        `json:"agent_version"`
+	Vouches          int           `json:"vouches"`           // active vouches, the steward's included (store.CountActiveVouches)
+	VouchedOnly      bool          `json:"vouched_only"`      // producer restricts callers to vouched keys or box owners
 	Usage            totalsView    `json:"usage"`             // from the ledger: 2xx rows since the box was created
 	Badges           []badgeView   `json:"badges"`            // the badges the box holds, in award order; none on a test box's card
 	ModalityStickers []stickerView `json:"modality_stickers"` // live capability stickers derived from Capabilities (older agents default to text)
@@ -609,8 +608,7 @@ type hardwareView struct {
 }
 
 type engineView struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name string `json:"name"`
 }
 
 type modelView struct {
@@ -729,7 +727,7 @@ func hardwareOf(h proto.Hardware) hardwareView {
 		c := h.GPUCores
 		cores = &c
 	}
-	return hardwareView{Chip: h.Chip, MemoryGB: h.MemoryGB, GPU: h.GPU, GPUCores: cores, OS: h.OS, Arch: h.Arch}
+	return hardwareView{Chip: h.Chip, MemoryGB: h.MemoryGB, GPU: h.GPU, GPUCores: cores, OS: osFamily(h.OS), Arch: h.Arch}
 }
 
 func modelsOf(ms []proto.Model) []modelView {
@@ -853,8 +851,8 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
-		Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models),
-		Capabilities: caps, AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly, AgentVersion: c.AgentVersion,
+		Engine: engineView{Name: c.Engine.Name}, Models: modelsOf(c.Models),
+		Capabilities: caps, AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly,
 		Usage: totalsOf(t), Badges: badgeViews(b.Name, as), ModalityStickers: stickerViews(caps), Test: isTest(b.Name)}
 	v.Usage.Box = ""
 	if g.hub.Online(b.Name) {
