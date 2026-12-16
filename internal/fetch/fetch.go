@@ -49,6 +49,7 @@ const (
 	codeTooLarge        = "too_large"
 	codeTimeout         = "timeout"
 	codeSecretReflected = "secret_reflected"
+	codeBadResponse     = "bad_response"
 	errorPrefix, suffix = `{"error":"`, `"}`
 )
 
@@ -59,6 +60,7 @@ var guestHeaders = map[string]bool{"Accept": true, "Accept-Language": true, "Con
 type Guard struct {
 	manifest  plugin.Manifest
 	secrets   map[string]string
+	scan      map[string][]string // per secret name: the value and its fields of minSecretBytes or more
 	userAgent string
 
 	// Seams for this package's tests. resolve answers a host's addresses; dial connects to one
@@ -70,18 +72,39 @@ type Guard struct {
 
 // New returns a guard for the plugin m. secrets maps each secret name in the manifest to the
 // operator's value, and userAgent is the User-Agent every request carries. New keeps its own copy
-// of secrets, and refuses a secret the manifest names that is shorter than minSecretBytes. A
-// secret the operator has not set is refused at each request with not_allowed.
+// of secrets. It refuses a secret the manifest names that starts or ends with a space or tab,
+// which the transport trims on the wire, or that holds no field of minSecretBytes or more, split
+// on spaces and tabs. A secret the operator has not set is refused at each request with
+// not_allowed.
 func New(m plugin.Manifest, secrets map[string]string, userAgent string) (*Guard, error) {
+	scan := map[string][]string{}
 	for _, name := range m.Secrets {
-		if v, ok := secrets[name]; ok && len(v) < minSecretBytes {
-			return nil, fmt.Errorf("fetch: secret %s is shorter than %d bytes", name, minSecretBytes)
+		v, ok := secrets[name]
+		if !ok {
+			continue
 		}
+		if v != strings.Trim(v, " \t") {
+			return nil, fmt.Errorf("fetch: secret %s starts or ends with a space or tab", name)
+		}
+		var long []string
+		for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == '\t' }) {
+			if len(f) >= minSecretBytes {
+				long = append(long, f)
+			}
+		}
+		if len(long) == 0 {
+			return nil, fmt.Errorf("fetch: secret %s holds no field of %d bytes", name, minSecretBytes)
+		}
+		if long[0] != v {
+			long = append(long, v)
+		}
+		scan[name] = long
 	}
 	d := &net.Dialer{Control: checkSocket}
 	return &Guard{
 		manifest:  m,
 		secrets:   maps.Clone(secrets),
+		scan:      scan,
 		userAgent: userAgent,
 		resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
@@ -117,7 +140,7 @@ type response struct {
 type target struct {
 	method, host string
 	port         int
-	secret       string // the operator's value sent on this request, or empty
+	secret       []string // the operator's value sent on this request and its long fields, or nil
 	url          *url.URL
 	headers      http.Header
 	body         []byte
@@ -152,7 +175,7 @@ func (s *Session) fetch(ctx context.Context, raw []byte) ([]byte, string) {
 			return nil, codeNotAllowed
 		}
 		t.headers.Set(h.SecretHeader, v)
-		t.secret = v
+		t.secret = g.scan[h.Secret]
 	}
 	addrs, err := g.resolve(ctx, t.host)
 	if err != nil {
@@ -239,7 +262,7 @@ func parse(raw []byte) (target, bool) {
 	return target{method: r.Method, host: host, port: port, url: &out, headers: headers, body: r.Body}, true
 }
 
-// do applies checks 6 to 10 on one connection to the checked address.
+// do applies checks 6 to 11 on one connection to the checked address.
 func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, string) {
 	tr := &http.Transport{
 		Proxy: nil,
@@ -281,8 +304,12 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return nil, codeRedirect
 	}
-	rawCT := resp.Header.Get("Content-Type")
-	ct, ok := contentType(rawCT)
+	// The transport removes Content-Encoding when it undoes gzip. One that is left is a coding
+	// the scan of step 11 could not read through.
+	if resp.Header.Get("Content-Encoding") != "" {
+		return nil, codeBadResponse
+	}
+	ct, ok := contentType(resp.Header.Get("Content-Type"))
 	if !ok {
 		return nil, codeBadContentType
 	}
@@ -296,7 +323,7 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 		}
 		return nil, codeUnreachable
 	}
-	if t.secret != "" && (bytes.Contains(b, []byte(t.secret)) || strings.Contains(rawCT, t.secret) || strings.Contains(ct, t.secret)) {
+	if reflects(t.secret, b, ct) {
 		return nil, codeSecretReflected
 	}
 	out, err := json.Marshal(response{Status: resp.StatusCode, ContentType: ct, Body: base64.StdEncoding.EncodeToString(b)})
@@ -304,6 +331,17 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 		return nil, codeUnreachable
 	}
 	return out, ""
+}
+
+// reflects reports whether the body, or the media type in any case, holds one of the secret's
+// strings.
+func reflects(secret []string, body []byte, mediaType string) bool {
+	for _, s := range secret {
+		if bytes.Contains(body, []byte(s)) || strings.Contains(mediaType, strings.ToLower(s)) {
+			return true
+		}
+	}
+	return false
 }
 
 // readBody reads at most limit+1 bytes from r. It answers the body and true when the body fits,
@@ -320,18 +358,15 @@ func readBody(r io.Reader, limit int) ([]byte, bool) {
 	return b, true
 }
 
-// contentType accepts text/*, application/json and any type ending in +json, and answers it in
-// canonical form.
+// contentType accepts text/*, application/json and any type ending in +json, and answers the
+// media type alone, in lower case, with its parameters dropped.
 func contentType(v string) (string, bool) {
-	mt, params, err := mime.ParseMediaType(v)
+	mt, _, err := mime.ParseMediaType(v)
 	if err != nil {
 		return "", false
 	}
 	if !strings.HasPrefix(mt, "text/") && mt != "application/json" && !strings.HasSuffix(mt, "+json") {
 		return "", false
-	}
-	if s := mime.FormatMediaType(mt, params); s != "" {
-		return s, true
 	}
 	return mt, true
 }

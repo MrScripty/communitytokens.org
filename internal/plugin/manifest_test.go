@@ -372,6 +372,14 @@ func TestAllowsPathPrefix(t *testing.T) {
 		{"/v1/a%zzb", false},
 		{"/v1/a%", false},
 		{"//v1/forecast", false},
+		{"/v1/a..b", true},
+		{"/v1/.well-known", true},
+		{"/v1/%c0%ae%c0%ae/admin", false},
+		{"/v1/%ff", false},
+		{"/v1/..%20/admin", false},
+		{"/v1/.../admin", false},
+		{"/v1/%20./admin", false},
+		{"/v1/%20%20/admin", false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {

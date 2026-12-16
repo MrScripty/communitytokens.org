@@ -215,7 +215,7 @@ func TestFetchAllowsManifestHost(t *testing.T) {
 	g, rec := newGuard(t, testManifest(), srv, publicAddr)
 	got := g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/v1/now?city=x", nil, nil))
 	a, body := decode(t, got)
-	if a.Error != "" || a.Status != 201 || a.ContentType != "application/json; charset=utf-8" || string(body) != `{"temp":21}` {
+	if a.Error != "" || a.Status != 201 || a.ContentType != "application/json" || string(body) != `{"temp":21}` {
 		t.Fatalf("answer %+v body %q", a, body)
 	}
 	if d := rec.dials(); len(d) != 1 || d[0] != "93.184.216.34:443" {
@@ -430,11 +430,11 @@ func TestFetchFollowsNoRedirect(t *testing.T) {
 func TestFetchContentTypes(t *testing.T) {
 	cases := map[string]string{
 		"text/plain":                       "text/plain",
-		"text/html; charset=utf-8":         "text/html; charset=utf-8",
+		"text/html; charset=utf-8":         "text/html",
 		"application/json":                 "application/json",
 		"APPLICATION/JSON":                 "application/json",
 		"application/problem+json":         "application/problem+json",
-		"application/vnd.api+json; v=2":    "application/vnd.api+json; v=2",
+		"application/vnd.api+json; v=2":    "application/vnd.api+json",
 		"image/png":                        "",
 		"application/octet-stream":         "",
 		"application/jsonx":                "",
@@ -702,38 +702,101 @@ func TestFetchNoConnectionReuse(t *testing.T) {
 // A host that echoes the request's headers would hand the operator's secret to the plugin. The
 // answer is refused before the guest sees it.
 func TestFetchSecretReflected(t *testing.T) {
+	const cred = "sk-operator-credential-0123456789" //nolint:gosec // G101: a made-up credential for a loopback test server
+	echo := func(r *http.Request) string { return r.Header.Get("X-Api-Key") }
 	tests := []struct {
-		name string
-		h    http.HandlerFunc
+		name   string
+		header string // the manifest's secret header; empty is X-Api-Key
+		secret string // the operator's value; empty is testSecret
+		h      http.HandlerFunc
+		want   string // the error code; empty is a 200 answer that holds no secret
 	}{
-		{"in the body", func(w http.ResponseWriter, r *http.Request) {
+		{name: "in the body alone", h: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/plain")
-			_, _ = io.WriteString(w, "you sent "+r.Header.Get("X-Api-Key")+" to "+r.URL.Path) //nolint:gosec // G705: the test server echoes the header on purpose, to a test client
-		}},
-		{"in the content type", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/plain; echo="+r.Header.Get("X-Api-Key"))
-		}},
-		{"in a JSON body", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, "you sent "+echo(r)+" to "+r.URL.Path) //nolint:gosec // G705: the test server echoes the header on purpose, to a test client
+		}, want: "secret_reflected"},
+		{name: "in a JSON body", h: func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"headers":{"X-Api-Key":"`+r.Header.Get("X-Api-Key")+`"}}`) //nolint:gosec // G705: the test server echoes the header on purpose, to a test client
+			_, _ = io.WriteString(w, `{"headers":{"X-Api-Key":"`+echo(r)+`"}}`)
+		}, want: "secret_reflected"},
+		{name: "in the media type alone", h: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/"+echo(r))
+		}, want: "secret_reflected"},
+		{name: "in the media type, upper case", h: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/"+strings.ToUpper(echo(r)))
+		}, want: "secret_reflected"},
+		// The guest gets the media type with its parameters dropped, so a parameter carries nothing.
+		{name: "in a parameter", h: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; echo="+echo(r))
+		}},
+		{name: "in a quoted parameter", secret: `operator"secret-value-0123456789`, h: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", `text/plain; echo="`+strings.ReplaceAll(echo(r), `"`, `\"`)+`"`)
+		}},
+		// The credential of "Bearer <credential>", echoed without its scheme.
+		{name: "a credential without its scheme", header: "Authorization", secret: "Bearer " + cred, h: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"error":"invalid api key: `+strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+`"}`) //nolint:gosec // G705: the test server echoes the header on purpose, to a test client
+		}, want: "secret_reflected"},
+		{name: "part of the secret", h: func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, testSecret[:len(testSecret)-1])
 		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			m := testManifest()
+			secret := testSecret
+			if tc.header != "" {
+				m.Hosts[0].SecretHeader = tc.header
+			}
+			if tc.secret != "" {
+				secret = tc.secret
+			}
 			srv := newTestServer(t, tc.h)
-			g, _ := newGuard(t, testManifest(), srv, publicAddr)
+			seams, _ := newGuard(t, m, srv, publicAddr)
+			g := mustNew(t, m, map[string]string{"API_KEY": secret})
+			g.resolve, g.dial, g.roots = seams.resolve, seams.dial, seams.roots
 			got := g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/any/tenant/path", nil, nil))
-			wantError(t, got, "secret_reflected")
+			if tc.want != "" {
+				wantError(t, got, tc.want)
+				return
+			}
+			a, _ := decode(t, got)
+			if a.Status != 200 || strings.Contains(string(got), "secret-value") {
+				t.Fatalf("answer %s", got)
+			}
 		})
 	}
-	// A body that holds part of the secret passes.
-	srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain")
-		_, _ = io.WriteString(w, testSecret[:len(testSecret)-1])
-	})
-	g, _ := newGuard(t, testManifest(), srv, publicAddr)
-	if a, _ := decode(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil))); a.Status != 200 {
-		t.Fatalf("answer %+v", a)
+}
+
+// New refuses a secret the scan could miss: one with a space or tab at either end, which the
+// transport trims on the wire, and one with no space-separated field of minSecretBytes.
+func TestNewRefusesSecretShape(t *testing.T) {
+	m := testManifest()
+	for _, v := range []string{" " + testSecret, testSecret + " ", "\t" + testSecret, testSecret + "\t", "Bearer short-key", "a b c d e f g h i j k l"} {
+		if _, err := New(m, map[string]string{"API_KEY": v}, testUA); err == nil {
+			t.Errorf("New accepted %q", v)
+		}
+	}
+	for _, v := range []string{"Bearer " + testSecret, "Token\t" + testSecret, testSecret} {
+		if _, err := New(m, map[string]string{"API_KEY": v}, testUA); err != nil {
+			t.Errorf("New refused %q: %v", v, err)
+		}
+	}
+}
+
+// A content coding the transport did not undo would hand the guest bytes the scan cannot read.
+func TestFetchRefusesContentEncoding(t *testing.T) {
+	for _, enc := range []string{"deflate", "br", "identity, gzip"} {
+		t.Run(enc, func(t *testing.T) {
+			srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/plain")
+				w.Header().Set("Content-Encoding", enc)
+				_, _ = io.WriteString(w, "x")
+			})
+			g, _ := newGuard(t, testManifest(), srv, publicAddr)
+			wantError(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil)), "bad_response")
+		})
 	}
 }
 

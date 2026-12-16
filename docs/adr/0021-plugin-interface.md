@@ -35,6 +35,11 @@ darwin/arm64 measured what the plan relies on:
 - The module exports `_start`, imports WASI preview 1 functions and `ct.fetch` and
   `ct.fetch_read` alone, and declares at most one table of at most 65 536 entries. `Load`
   refuses any other module.
+- `Load` refuses a module that uses reference types. Go needs no flag. A toolchain that turns
+  reference types on by default, such as Rust 1.82 and later on LLVM 19, builds modules that
+  `Load` refuses; such a plugin is built with the feature off, for Rust with
+  `-C target-feature=-reference-types` and a standard library rebuilt the same way
+  (`-Z build-std`). The Rust build is untested here.
 
 **The host.** `internal/sandbox` holds wazero; the depguard rule `wazero` keeps it there, and the
 rule `gatewaytools` keeps `internal/gateway` and `cmd/ct-gateway` from importing the sandbox, the
@@ -53,7 +58,11 @@ the gateway, the store or the agent, `fetchside` keeps the fetch from importing 
 - Outcomes: a result, a tool error, `ErrTimeout`, `ErrTooLarge` or `ErrCrashed`, or the caller's
   context error when the caller cancels. A node maps any error other than the three sentinels to
   `proto.ToolErrSandbox`.
-- `Close` ends a call still running in the plugin with `ErrCrashed`, and every later call fails.
+- `Close` cancels the plugin's lifetime context, which ends every running call through its
+  context with `ErrCrashed`, waits for those calls to return, and then closes the runtime. A call
+  asleep or waiting on its `Fetcher` wakes too; a `Fetcher` returns when its context ends. Every
+  later call answers `ErrCrashed`. Closing through the context is the path wazero keeps free of
+  races with a guest inside a WASI call.
 
 **Host memory outside the cap.** The memory cap counts the guest's linear memory alone.
 
@@ -97,9 +106,10 @@ that call's `Fetcher`. The checks run in this order, and the first that fails an
 | 5 | Every address passes `AddrAllowed` | `address_refused` |
 | 6 | A TLS 1.2 or later connection to the first address, checked again by the dialler, with a certificate for the manifest's host from the system roots. HTTP/1.1, no proxy, no connection reuse | `unreachable` |
 | 7 | The status is outside 300 to 399; the guard follows no redirect | `redirect` |
-| 8 | The content type is `text/*`, `application/json` or ends in `+json`; the guest gets it in canonical form | `bad_content_type` |
-| 9 | The body, after gzip, is at most `limits.max_response_bytes` | `too_large` |
-| 10 | Neither the body nor the content type holds the secret sent on this request | `secret_reflected` |
+| 8 | The response carries no `Content-Encoding` the transport left undecoded; the transport asks for gzip and undoes it | `bad_response` |
+| 9 | The content type is `text/*`, `application/json` or ends in `+json`; the guest gets the media type alone, in lower case, with its parameters dropped | `bad_content_type` |
+| 10 | The body, after gzip, is at most `limits.max_response_bytes` | `too_large` |
+| 11 | The body holds neither the secret sent on this request nor any field of 16 bytes or more in it, split on spaces and tabs, and the media type holds none of them in any case | `secret_reflected` |
 
 The call's deadline covers every step from 4 on, and a step that fails after it has passed answers
 `timeout`. Every error answer is a fixed text that holds nothing from the request.
@@ -107,18 +117,22 @@ The call's deadline covers every step from 4 on, and a step that fails after it 
 - The guest may set `Accept`, `Accept-Language` and `Content-Type`; every other header it sends is
   dropped. The node sets `User-Agent`, and the operator's secret header when the host has one.
 - `path_prefix` is checked on the path as decoded. A path with an encoded slash or backslash, a
-  dot segment (also with a `;` parameter), an empty segment before the last, a control character,
-  or a `%` or backslash after decoding matches no prefix. A host without `path_prefix` matches every
+  segment of dots and spaces alone (also with a `;` parameter), an empty segment before the last,
+  a control character, invalid UTF-8, or a `%` or backslash after decoding matches no prefix.
+  Look-alike characters in valid UTF-8, such as full-width dots, pass, and stay under the prefix on
+  a server that reads them as written. A host without `path_prefix` matches every
   path. A prefix is `/` or an absolute path of at most 256 bytes with no dot segment, empty segment,
   trailing slash, escape or `;`, and `/v1` holds `/v1` and `/v1/...` and leaves out `/v1x`.
-- `New` refuses an operator secret shorter than 16 bytes, so the scan of step 10 cannot match
-  ordinary text, and keeps its own copy of the secrets.
+- `New` refuses an operator secret with a space or tab at either end, which the transport trims
+  on the wire, and one with no field of 16 bytes or more, so the scan of step 11 cannot match
+  ordinary text. The credential in `Bearer <credential>` is such a field. `New` keeps its own copy
+  of the secrets and their fields.
 
 Every code a guest can see, and the side that sends it:
 
 | Code | Sent by |
 |---|---|
-| `bad_request`, `too_many_requests`, `not_allowed`, `address_refused`, `unreachable`, `redirect`, `bad_content_type`, `too_large`, `timeout`, `secret_reflected` | the checked fetch |
+| `bad_request`, `too_many_requests`, `not_allowed`, `address_refused`, `unreachable`, `redirect`, `bad_response`, `bad_content_type`, `too_large`, `timeout`, `secret_reflected` | the checked fetch |
 | `not_allowed` | the sandbox, for a call with no `Fetcher` |
 | `too_large` | the sandbox, for a response whose length an int32 cannot carry |
 | `bad_request` | plugkit, when the request does not encode or `ct.fetch` returns -1 |
@@ -127,7 +141,7 @@ Every code a guest can see, and the side that sends it:
 
 **What a secret gives a plugin.** A host with a secret gives the plugin that key's authority on the
 host for the listed methods and, with `path_prefix`, the listed paths. The plugin chooses the rest
-of the URL and the body, and returns what it reads to its caller. Step 10 catches a plain echo of
+of the URL and the body, and returns what it reads to its caller. Step 11 catches a plain echo of
 the key; an encoded echo, such as base64 or a hash, is outside the scan. So an operator approves a
 secret only for a key scoped to that use, on a host with no echo or debug path under the prefix.
 

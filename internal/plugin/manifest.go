@@ -426,9 +426,7 @@ func (m Manifest) Allows(method, scheme, host string, port int, path string) (Ho
 }
 
 // underPrefix reports whether the escaped path, decoded, is prefix or lies below it. It refuses
-// every path a server could read as another: an encoded slash or backslash, a dot segment (also
-// with a ';' parameter), an empty segment before the last, a control character, a backslash or a
-// '%' after decoding, and an escape that does not decode.
+// every path a server could read as another.
 func underPrefix(prefix, escaped string) bool {
 	if prefix == "" {
 		return true
@@ -440,7 +438,7 @@ func underPrefix(prefix, escaped string) bool {
 		return false
 	}
 	p, err := url.PathUnescape(escaped)
-	if err != nil || !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\%") ||
+	if err != nil || !strings.HasPrefix(p, "/") || !utf8.ValidString(p) || strings.ContainsAny(p, "\\%") ||
 		strings.IndexFunc(p, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0 {
 		return false
 	}
@@ -449,7 +447,7 @@ func underPrefix(prefix, escaped string) bool {
 		if seg == "" && i < len(segs)-1 {
 			return false
 		}
-		if name, _, _ := strings.Cut(seg, ";"); name == "." || name == ".." {
+		if name, _, _ := strings.Cut(seg, ";"); name != "" && strings.Trim(name, ". ") == "" {
 			return false
 		}
 	}

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -21,10 +22,16 @@ var toolCode = []string{
 func TestGatewayLinksNoToolCode(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "go", "list", "-deps",
+	cmd := exec.CommandContext(ctx, "go", "list", "-deps",
 		"github.com/past5/communitytokens.org/cmd/ct-gateway",
-		"github.com/past5/communitytokens.org/internal/gateway").Output()
+		"github.com/past5/communitytokens.org/internal/gateway")
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Fatalf("go list -deps: %v: %s", err, exit.Stderr)
+		}
 		t.Fatalf("go list -deps: %v", err)
 	}
 	deps := strings.Fields(string(out))
