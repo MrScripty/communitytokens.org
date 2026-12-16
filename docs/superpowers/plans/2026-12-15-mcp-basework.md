@@ -21,6 +21,7 @@ Each stage is one pull request and leaves working, tested software. A stage bran
 | 3 | `feat/mcp-chain` | One vouch check, the vouch cap, the NSFC hook, the permission chain and plugin tools on `/mcp` |
 | 4 | `feat/mcp-sandbox` | The sandbox, the checked fetch, the plugin kit and the test plugin |
 | 5 | `feat/mcp-exec` | `ct-exec`, the end-to-end test, the build and the release lists |
+| 6 | `feat/mcp-conncore` | One connection core for the agent hub and the node hub, and one rate window |
 
 The design's build order put the plugin kit and the test plugins last. They move into stage 4, since the sandbox's tests need a guest to run. Stage 5 holds the node program and the end-to-end test.
 
@@ -897,6 +898,42 @@ ct-exec version
 - [ ] **Step 5: Commit** `build: ship ct-exec beside the agent`. Gate changes: `scripts/build.sh`, `scripts/test/test_build.sh`, `scripts/test/test_remote_switch.sh`, `deploy/deploy.sh`, `deploy/remote.sh` and `deploy/ct-exec.service`, each with its reason.
 
 Then close the stage.
+
+## Stage 6: One connection core for Hub and NodeHub
+
+Branch `feat/mcp-conncore` off `feat/mcp-exec`, its own pull request. Source: the architecture audit of the stack, findings 1 and 6: `NodeHub` copies `Hub`'s connection lifecycle and the copies have drifted, and the gateway keeps two sliding-window rate limiters.
+
+### Task 6.1: Prove or clear the agent side's missing close state
+
+Files: `internal/gateway/hub_test.go`.
+
+- `nodeConn` records `shut` after `CloseNow` returns, so a send after the hub's close counts as unsent and the call fails over (`nodeConn.ended`, `NodeHub.Call`). `agentConn.closeWith` has no such state.
+- Write a test: start a hub with one agent connection, run the gateway's close hook, then send a prompt to that box. Assert the caller gets the same error a box that is offline gives, and the ledger counts no answered call.
+- If it fails, it is the bug Task 6.2 fixes. If it passes, the agent path has no observable fault: the pull request says so, and the test stays as the guard.
+
+### Task 6.2: `wsConn`, the shared connection core
+
+Files: new `internal/gateway/wsconn.go` and `wsconn_test.go`; `hub.go`, `nodehub.go`.
+
+- `wsConn` holds the socket, `why`, `seen`, `shut`, `done`, and has `closeWith(reason)`, `closeReason(err, peer) string`, `touch`, `lastSeen`, `ended() bool`, `send(ctx, frame) error`, and `heartbeat(ctx, recheck func() bool, ping func() error)`.
+- `agentConn` and `nodeConn` embed it and keep only their routing: `Stream` maps for agents, `chan nodeResult` for nodes, and each hub's `outcome` mapping.
+- `ServeAgent` and `ServeNode` keep their own authentication and their own read loop; the open, ping, timeout and close sequence moves into `wsConn`.
+- One log shape for `closeReason`: the node side's, which leaves out `err.Error()` text and the peer's close text, since both can carry peer data.
+- Tests: `wsconn_test.go` covers close once, close reason, heartbeat drop on a silent peer, send after close (with an injected clock). The existing hub, nodehub and nodestall tests pass unchanged.
+
+### Task 6.3: One rate window
+
+Files: `mcp_guard.go`, `proxy.go`, new `ratewindow.go` and its test.
+
+- One `rateWindow` type: per-minute cap, optional per-day cap, and the idle sweep the MCP one has. `Proxy.allow` and the MCP guard both use it.
+- Tests: a table over both caps and the sweep, on an injected clock. `proxy_test.go` and `mcp_guard_test.go` pass unchanged.
+
+### Acceptance
+
+- `./check.sh` passes on the branch head; `./check.sh integration` and `soak` pass, since both drive the agent hub.
+- `go test -race -count=3 ./internal/gateway/` clean.
+- Net lines removed from `internal/gateway` non-test code: about 150 or more.
+- The pull request's Gate changes section is empty (no gate file touched) and its What changed cites this section.
 
 ## Left for later work
 
