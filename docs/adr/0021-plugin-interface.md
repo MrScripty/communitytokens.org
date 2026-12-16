@@ -113,7 +113,7 @@ that call's `Fetcher`. The checks run in this order, and the first that fails an
 | 7 | The status is outside 300 to 399; the guard follows no redirect | `redirect` |
 | 8 | The response carries no `Content-Encoding` the transport left undecoded; the transport asks for gzip and undoes it | `bad_response` |
 | 9 | The content type is `text/*`, `application/json` or ends in `+json`, with no `charset` or a `charset` of `utf-8` or `us-ascii` in any case, quoted or bare; the guest gets the media type alone, in lower case, with its parameters dropped | `bad_content_type` |
-| 10 | The body, after gzip, is at most `limits.max_response_bytes` | `too_large` |
+| 10 | The body, after gzip, is at most `limits.max_response_bytes`; then it holds no NUL byte | `too_large`; `bad_response` |
 | 11 | The body holds neither the secret sent on this request nor any field of 16 bytes or more in it, split on spaces and tabs, and the media type holds none of them in any case. The scan reads the body and the media type in at most ten ways: as sent, with JSON string escapes decoded, with percent-escapes decoded, with HTML character references decoded, and with each ordered pair of two different decoders composed one level | `secret_reflected` |
 
 The call's deadline covers every step from 4 on, and a step that fails after it has passed answers
@@ -150,6 +150,10 @@ The call's deadline covers every step from 4 on, and a step that fails after it 
   Deeper nesting stays outside the scan, as an encoding the server chose on purpose does.
 - A `charset` other than `utf-8` or `us-ascii` would carry the key in bytes the scan cannot read,
   such as UTF-16, so step 9 refuses it.
+- UTF-16 sent with no `charset`, or under a wrong `charset=utf-8`, carries an ASCII key with a NUL
+  after each byte, which the scan cannot read either. Text and JSON in UTF-8 hold no NUL, and
+  step 9 lets no binary type through, so step 10 refuses a body that holds one with
+  `bad_response`.
 
 Every code a guest can see, and the side that sends it:
 

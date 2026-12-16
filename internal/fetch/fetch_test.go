@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"math/big"
@@ -23,6 +24,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/past5/communitytokens.org/internal/plugin"
 )
@@ -950,6 +952,41 @@ func TestFetchRefusesContentEncoding(t *testing.T) {
 				_, _ = io.WriteString(w, "x")
 			})
 			g, _ := newGuard(t, testManifest(), srv, publicAddr)
+			wantError(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil)), "bad_response")
+		})
+	}
+}
+
+// A UTF-16 body with no charset, or under a wrong charset=utf-8, carries the key with a NUL
+// between its bytes, which the scan of step 11 cannot read. Text and JSON in UTF-8 hold no NUL,
+// so a body with one answers bad_response.
+func TestFetchRefusesNULByte(t *testing.T) {
+	utf16le := func(s string) string {
+		var b []byte
+		for _, u := range utf16.Encode([]rune(s)) {
+			b = binary.LittleEndian.AppendUint16(b, u)
+		}
+		return string(b)
+	}
+	for _, tc := range []struct {
+		name, ctype string
+		body        func(key string) string
+	}{
+		{name: "a UTF-16LE echo with no charset", ctype: "text/plain",
+			body: func(k string) string { return utf16le("you sent " + k) }},
+		{name: "a UTF-16LE echo under charset=utf-8", ctype: "text/plain; charset=utf-8",
+			body: func(k string) string { return utf16le("you sent " + k) }},
+		{name: "one NUL in JSON that echoes nothing", ctype: "application/json",
+			body: func(string) string { return "{\"a\":\"b\x00\"}" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header()["Content-Type"] = []string{tc.ctype}
+				_, _ = io.WriteString(w, tc.body(r.Header.Get("X-Api-Key")))
+			})
+			seams, _ := newGuard(t, testManifest(), srv, publicAddr)
+			g := mustNew(t, testManifest(), map[string]string{"API_KEY": testSecret})
+			g.resolve, g.dial, g.roots = seams.resolve, seams.dial, seams.roots
 			wantError(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil)), "bad_response")
 		})
 	}

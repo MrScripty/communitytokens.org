@@ -331,6 +331,11 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 		}
 		return nil, codeUnreachable
 	}
+	// Text and JSON in UTF-8 hold no NUL. A body with one is most likely UTF-16 sent with no
+	// charset or a wrong one, which carries the key in bytes the scan of step 11 cannot read.
+	if bytes.IndexByte(b, 0) >= 0 {
+		return nil, codeBadResponse
+	}
 	if reflects(t.secret, b, ct) {
 		return nil, codeSecretReflected
 	}
