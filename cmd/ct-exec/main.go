@@ -39,6 +39,12 @@ process list and the shell history.
 // main.revision=...", as the gateway's are.
 var version, revision = "dev", "dev"
 
+// exitConfig is the exit status of a run that stopped on a fatal error (EX_CONFIG): a changed
+// gateway key, a node token the gateway does not know, or a configuration the node cannot read.
+// The systemd unit's RestartPreventExitStatus names it, so the node stays stopped until its
+// operator re-enrols.
+const exitConfig = 78
+
 // runNode serves tool calls; tests stand in for it.
 var runNode = execnode.Run
 
@@ -99,6 +105,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if err := do(ctx, cmd, pos, *dir, *server, stdin, stdout); err != nil {
 		_, _ = fmt.Fprintf(stderr, "ct-exec %s: %v\n", cmd, err)
+		if errors.Is(err, execnode.ErrFatal) {
+			return exitConfig
+		}
 		return 1
 	}
 	return 0

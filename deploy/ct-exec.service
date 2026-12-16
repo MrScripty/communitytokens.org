@@ -15,6 +15,10 @@ Group=ct-exec
 ExecStart=/opt/ct-exec/ct-exec run --dir /var/lib/ct-exec
 Restart=always
 RestartSec=2
+# ct-exec run exits 78 (EX_CONFIG) on a fatal error: a changed gateway key, a node token the
+# gateway does not know, or a configuration it cannot read. Restarting cannot help, so the unit
+# stays stopped until the operator re-enrols and starts it.
+RestartPreventExitStatus=78
 # The node closes its connection and ends the calls in flight when it stops.
 TimeoutStopSec=20
 LimitNOFILE=4096

@@ -62,10 +62,16 @@ const (
 	userAgentPrefix = "ct-exec/"
 )
 
+// ErrFatal matches, under errors.Is, every error that ends Run because retrying cannot help until
+// the operator acts.
+var ErrFatal = errors.New("the node stopped until its operator acts")
+
 // fatalError ends Run: retrying cannot help until the operator acts.
 type fatalError struct{ msg string }
 
 func (e *fatalError) Error() string { return e.msg }
+
+func (e *fatalError) Is(target error) bool { return target == ErrFatal }
 
 // Run connects to the gateway in the configuration, serves calls, and reconnects with backoff,
 // until ctx ends or a fatal error. It returns nil when ctx ends. A fatal error is a welcome whose

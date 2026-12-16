@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -233,9 +234,32 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+// run on a directory with no configuration stops on a fatal error, so it exits with exitConfig and
+// the unit's RestartPreventExitStatus keeps systemd from starting it again.
 func TestRunNeedsEnrollment(t *testing.T) {
 	code, _, errOut := execCmd(t, "", "run", "--dir", t.TempDir())
-	if code == 0 || !strings.Contains(errOut, "enroll") {
-		t.Fatalf("run with no configuration = %d %q", code, errOut)
+	if code != exitConfig || !strings.Contains(errOut, "enroll") {
+		t.Fatalf("run with no configuration = %d %q, want exit %d", code, errOut, exitConfig)
+	}
+}
+
+// A fatal error from the node exits 78 (EX_CONFIG); any other error exits 1.
+func TestRunExitStatus(t *testing.T) {
+	saved := runNode
+	t.Cleanup(func() { runNode = saved })
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"a fatal error", fmt.Errorf("stopped: %w", execnode.ErrFatal), 78},
+		{"another error", errors.New("the socket broke"), 1},
+		{"no error", nil, 0},
+	}
+	for _, c := range cases {
+		runNode = func(context.Context, execnode.Env) error { return c.err }
+		if code, _, errOut := execCmd(t, "", "run", "--dir", t.TempDir()); code != c.want {
+			t.Errorf("%s: run exited %d (%q), want %d", c.name, code, errOut, c.want)
+		}
 	}
 }
