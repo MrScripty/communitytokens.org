@@ -22,6 +22,7 @@ type ToolFrame struct {
 	Name    string          `json:"name,omitempty"`     // welcome: the node's name
 	Key     []byte          `json:"key,omitempty"`      // welcome: the gateway's Ed25519 public key
 	Tool    string          `json:"tool,omitempty"`     // call
+	SHA256  string          `json:"sha256,omitempty"`   // call: the approved SHA-256 of the plugin's module
 	Args    json.RawMessage `json:"args,omitempty"`     // call
 	Receipt []byte          `json:"receipt,omitempty"`  // call: the signed bytes
 	Sig     []byte          `json:"sig,omitempty"`      // call
@@ -84,15 +85,16 @@ func DecodeToolFrame(b []byte) (ToolFrame, error) {
 // Receipt is what the gateway signs for one tool call. It holds the hash of the arguments and
 // carries none of their text.
 type Receipt struct {
-	V          int    `json:"v"`           // 1
-	Gateway    string `json:"gateway"`     // the gateway's domain
-	KeyID      string `json:"kid"`         // GatewayKeyID of the signing key
-	Call       string `json:"call"`        // the tool call's id, which is the ledger row's id
-	Node       string `json:"node"`        //
-	Tool       string `json:"tool"`        //
-	Label      string `json:"key"`         // the caller's key label
-	TS         int64  `json:"ts"`          // Unix seconds
-	ArgsSHA256 string `json:"args_sha256"` // of the frame's Args bytes
+	V            int    `json:"v"`             // 1
+	Gateway      string `json:"gateway"`       // the gateway's domain
+	KeyID        string `json:"kid"`           // GatewayKeyID of the signing key
+	Call         string `json:"call"`          // the tool call's id, which is the ledger row's id
+	Node         string `json:"node"`          //
+	Tool         string `json:"tool"`          //
+	PluginSHA256 string `json:"plugin_sha256"` // the approved SHA-256 of the plugin's module
+	Label        string `json:"key"`           // the caller's key label
+	TS           int64  `json:"ts"`            // Unix seconds
+	ArgsSHA256   string `json:"args_sha256"`   // of the frame's Args bytes
 }
 
 // SignReceipt marshals r and signs the bytes. The node verifies the signature over those exact
