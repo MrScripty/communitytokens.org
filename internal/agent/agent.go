@@ -154,7 +154,7 @@ type Env struct {
 	Out        io.Writer                                     // status lines; nil is standard output
 	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
 	HTTP       *http.Client                                  // calls to the gateway's API
-	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, LM Studio, vLLM or llama-server, in that order, on their usual ports
+	EngineURL  string                                        // the engine enroll and configure use, "" finding Ollama, LM Studio, vLLM or llama-server on their usual ports; for run, an address that takes the saved one's place for that run only
 	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
 	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
 	Sleep      func(context.Context, time.Duration) error    // the waits between reconnects and token polls
@@ -1033,6 +1033,18 @@ func Run(ctx context.Context, env Env) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", env.ConfigPath, err)
 	}
+	// --engine serves from another address for this run only: the engine's port can change
+	// between starts, as a model manager's does, and config.json keeps the saved one.
+	var override string
+	if env.EngineURL != "" {
+		if override, err = normalizeEngineURL(env.EngineURL); err != nil {
+			return err
+		}
+	}
+	saved := cfg.EngineBaseURL
+	if override != "" {
+		cfg.EngineBaseURL = override
+	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		return err
 	}
@@ -1050,8 +1062,14 @@ func Run(ctx context.Context, env Env) error {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
 	}
 	defer release()
-	r := &runner{env: env, cfg: cfg, server: server}
+	r := &runner{env: env, cfg: cfg, server: server, override: override}
+	if override != "" {
+		r.say("engine: %s from --engine, for this run; %s keeps %s", override, env.ConfigPath, saved)
+	}
 	if err := r.prepare(ctx); err != nil {
+		if override != "" {
+			return fmt.Errorf("--engine %s: %w; the saved engine address is %s", override, err, saved)
+		}
 		return err
 	}
 	r.say("%s: connecting to %s", cfg.Box, server)
@@ -1122,7 +1140,12 @@ func (r *runner) prepare(ctx context.Context) error {
 		shared = append(shared, m)
 	}
 	if len(shared) == 0 {
-		return fmt.Errorf("%s at %s has none of the shared models (%s)", info.Name, base, strings.Join(cfg.Models, ", "))
+		has := "no models"
+		if len(models) > 0 {
+			has = strings.Join(modelNames(models), ", ")
+		}
+		return fmt.Errorf("%s at %s has none of the shared models (%s); it has %s", info.Name, base,
+			strings.Join(cfg.Models, ", "), has)
 	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {
@@ -1220,6 +1243,9 @@ type runner struct {
 	server string
 	card   proto.Card
 	relay  *relay
+	// override is the engine address from run --engine, which takes the saved one's place for
+	// this run, also when reload takes a new enrollment from the file; "" serves the saved one.
+	override string
 }
 
 // say prints one timestamped status line.
@@ -1306,6 +1332,9 @@ func (r *runner) reload(ctx context.Context) error {
 		return &fatalError{gone + ": " + r.env.ConfigPath + " now names another box or server; start ct-agent run again"}
 	case len(cfg.Models) == 0:
 		return &fatalError{gone + ": " + r.env.ConfigPath + " shares no model; enroll again from communitytokens.org"}
+	}
+	if r.override != "" {
+		cfg.EngineBaseURL = r.override
 	}
 	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) {
 		r.cfg.Token = cfg.Token
