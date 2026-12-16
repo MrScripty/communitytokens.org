@@ -36,6 +36,9 @@ const (
 	ReasonMissingSecret = "missing secret"
 	ReasonBadSecret     = "bad secret"
 	ReasonLoadFailed    = "load failed"
+	// ReasonLoadTimeout is a load that ran past loadTimeout. The compile runs on and fills the
+	// cache, so the node loads the plugin again at each recheck until it loads.
+	ReasonLoadTimeout = "load ran past its deadline"
 )
 
 const (
@@ -162,7 +165,12 @@ func loadPlugin(ctx context.Context, pdir, name string, secrets map[string]strin
 	defer cancel()
 	p, err := o.load(lctx, cache, c.wasm, c.manifest.Limits)
 	if err != nil {
-		return loadedPlugin{}, ReasonLoadFailed // the module's error text stays out of the node's output
+		// The module's error text stays out of the node's output. A load that ran past its own
+		// deadline, while ctx still runs, has its own reason: the node tries it again.
+		if errors.Is(lctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+			return loadedPlugin{}, ReasonLoadTimeout
+		}
+		return loadedPlugin{}, ReasonLoadFailed
 	}
 	return loadedPlugin{Manifest: c.manifest, Plugin: p, Guard: g}, ""
 }

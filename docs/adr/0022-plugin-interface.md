@@ -51,7 +51,12 @@ the gateway, the store or the agent, `fetchside` keeps the fetch from importing 
 - `Load` builds one runtime per plugin with `WithMemoryLimitPages(memory_mb * 16)`,
   `WithCloseOnContextDone(true)`, the WebAssembly 2.0 features with reference types turned off
   and a compilation cache shared by the process, instantiates WASI and the host module `ct` in
-  it, compiles the plugin and checks its imports, exports and table.
+  it, compiles the plugin and checks its imports, exports and table. `Load` ends at its context's
+  deadline; wazero's compile reads no context, so it runs on to its end and fills the cache. A
+  load of a module that another load is compiling waits for that compile, then reads the cache.
+  The node gives each load 30 seconds, and a plugin whose load ran past them loads again at each
+  recheck until it loads. A plugin skipped for any other reason waits for a change to the node's
+  files.
 - `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`. Output past the
   cap stops the instance at once. The guest's sleep is a timer that also ends with the call, so a
   guest asleep in `poll_oneoff` stops at the deadline.
