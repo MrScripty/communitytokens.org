@@ -76,6 +76,12 @@
   const MAX_ATTACH_IMAGES = 4;
   const MAX_IMAGE_DIM = 1024;
   const MAX_IMAGE_FILE_BYTES = 15 * 1024 * 1024;
+  const CHAT_FORMAT = "communitytokens.conversation";
+  const PERSONA_FORMAT = "communitytokens.persona";
+  const FILE_VERSION = 1;
+  const MAX_CHAT_FILE_BYTES = 5 * 1024 * 1024;
+  const MAX_PERSONA_FILE_BYTES = 512 * 1024;
+  const INTEGRITY_GUARDRAILS = "Persona integrity guardrails (Transparency About the Seam): distinguish reconstructed context from retained memory, do not invent historical memories of earlier sessions, acknowledge uncertainty openly, and allow later reconstructions to diverge under human oversight.";
   const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
 
   document.addEventListener("DOMContentLoaded", start);
@@ -93,6 +99,25 @@
       optionsToggle: $("options-toggle"),
       optionsPanel: $("options-panel"),
       voiceAutoSend: $("voice-auto-send"),
+      saveChat: $("save-chat"),
+      exportMd: $("export-md"),
+      loadChat: $("load-chat"),
+      loadChatFile: $("load-chat-file"),
+      exportPersona: $("export-persona"),
+      importPersona: $("import-persona"),
+      importPersonaFile: $("import-persona-file"),
+      personaEditor: $("persona-editor"),
+      personaClose: $("persona-close"),
+      personaName: $("persona-name"),
+      personaVoice: $("persona-voice"),
+      personaSystem: $("persona-system"),
+      personaSummary: $("persona-summary"),
+      personaGuardrails: $("persona-guardrails"),
+      personaStatus: $("persona-status"),
+      personaGenerate: $("persona-generate"),
+      personaContinue: $("persona-continue"),
+      personaDownload: $("persona-download"),
+      personaSeam: $("persona-seam"),
       boxPickWrap: $("box-pick-wrap"),
       boxPick: $("box-pick"),
       boxFixed: $("box-fixed"),
@@ -159,6 +184,7 @@
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
       room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null },
+      personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
 
     // One conversation per contact: the turns sent as history, and the lines on the screen.
@@ -169,7 +195,7 @@
       el.dataset.preset = p.id;
       el.hidden = p !== state.preset;
       ui.transcript.append(el);
-      convos[p.id] = { turns: [], el: el, warned: false, urls: [], lastServed: null }; // warned: the context warning has shown
+      convos[p.id] = { turns: [], el: el, warned: false, urls: [], lastServed: null, lastUsage: null }; // warned: the context warning has shown
       hint(p);
     }
 
@@ -968,6 +994,16 @@
       ui.chatName.textContent = p.isGroup && state.room.code ? state.room.title + " (" + state.room.code + ")" : p.name;
       ui.roomBar.hidden = !p.isGroup;
       ui.clear.hidden = !!p.isGroup;
+      if (ui.personaSeam) {
+        if (p.persona) {
+          const truncNote = p.persona.summary_truncated ? " (summary was cut short before saving)" : "";
+          ui.personaSeam.textContent = "Imported persona · starts from this file's reconstructed context; the model holds zero memory of earlier sessions" + truncNote + ".";
+          ui.personaSeam.hidden = false;
+        } else {
+          ui.personaSeam.textContent = "";
+          ui.personaSeam.hidden = true;
+        }
+      }
       setComposeMode("chat");
       showRuns();
       showButtons();
@@ -1002,7 +1038,44 @@
       return o;
     }
 
+    function renderPersonaOverview(p) {
+      const card = el("div", "persona-card");
+      card.append(el("p", "persona-card-head", "Imported Persona: " + p.name + " (reconstructed context · zero retained memory)"));
+      card.append(el("p", "persona-card-label", "System prompt (review before chatting):"));
+      const sysBody = el("div", "persona-card-body");
+      render(sysBody, p.system || "", true);
+      card.append(sysBody);
+      if (p.persona && p.persona.summary) {
+        const sumLabel = p.persona.summary_truncated
+          ? "Reconstructed context summary (cut short when saved):"
+          : "Reconstructed context summary (from local file):";
+        card.append(el("p", "persona-card-label", sumLabel));
+        const sumBody = el("div", "persona-card-body");
+        render(sumBody, p.persona.summary, true);
+        card.append(sumBody);
+      }
+      const prov = p.persona && p.persona.provenance ? p.persona.provenance : null;
+      if (prov && (prov.model || prov.box || prov.written_at)) {
+        const metaParts = ["Summary provenance:"];
+        if (prov.box) {
+          metaParts.push("box " + prov.box);
+        }
+        if (prov.model) {
+          metaParts.push("model " + prov.model);
+        }
+        if (prov.written_at) {
+          metaParts.push("saved " + prov.written_at.slice(0, 10));
+        }
+        card.append(el("p", "meta", metaParts.join(" · ")));
+      }
+      return card;
+    }
+
     function hint(p) {
+      if (p.persona) {
+        convos[p.id].el.replaceChildren(renderPersonaOverview(p), el("p", "hint", "Say hello to " + p.name + "."));
+        return;
+      }
       convos[p.id].el.replaceChildren(el("p", "hint", "Say hello to " + p.name + "."));
     }
 
@@ -1544,6 +1617,56 @@
         callsModel: true,
         handler: runVerifyCommand,
       },
+      {
+        name: "save",
+        group: "general",
+        usage: "/save",
+        help: "Save this conversation as a portable JSON file on your device (API key omitted).",
+        callsModel: false,
+        handler: (p) => saveConversationJSON(p),
+      },
+      {
+        name: "export",
+        group: "general",
+        usage: "/export [md|json]",
+        help: "Export this conversation as Markdown (.md) or JSON (.json) with provenance.",
+        callsModel: false,
+        handler: (p, arg) => {
+          if (String(arg || "").trim().toLowerCase() === "json") {
+            saveConversationJSON(p);
+          } else {
+            exportConversationMarkdown(p);
+          }
+        },
+      },
+      {
+        name: "load",
+        group: "general",
+        usage: "/load",
+        help: "Load a saved conversation JSON file from your device to continue on any box.",
+        callsModel: false,
+        handler: () => {
+          if (ui.loadChatFile) {
+            ui.loadChatFile.click();
+          }
+        },
+      },
+      {
+        name: "persona",
+        group: "general",
+        usage: "/persona [export|import]",
+        help: "Open the portable persona exporter or import a .persona.json file.",
+        callsModel: false,
+        handler: (p, arg) => {
+          if (String(arg || "").trim().toLowerCase() === "import") {
+            if (ui.importPersonaFile) {
+              ui.importPersonaFile.click();
+            }
+          } else {
+            openPersonaEditor(p);
+          }
+        },
+      },
     ];
 
     function findCommand(name) {
@@ -1748,7 +1871,15 @@
         ui.modeVideo.disabled = busy || rec || inGroup;
       }
       ui.mic.disabled = busy && !rec;
-      ui.audioPick.disabled = busy || rec;
+      if (ui.audioPick) {
+        ui.audioPick.disabled = busy || rec;
+      }
+      if (ui.personaGenerate) {
+        ui.personaGenerate.disabled = busy || rec;
+      }
+      if (ui.personaContinue) {
+        ui.personaContinue.disabled = busy || rec;
+      }
       ui.clear.disabled = busy && state.busy.preset === state.preset;
       for (const b of ui.transcript.querySelectorAll(".cutoff button, .answer-actions button, .retry-bar button")) {
         b.disabled = busy || rec; // the page sends one request at a time
@@ -3560,9 +3691,602 @@
       return /\b(?:cannot|can't|unable to|do not have|don't have|text-only|language model)\b[\s\S]{0,80}\b(?:image|images|picture|pictures|draw|generate|video|videos|visual|media)\b/i.test(String(answer || ""));
     }
 
+    // ---- Portable conversations (#28) & portable AI personas (#29) ----
+
+    function slugFilename(name, fallback) {
+      const cleaned = String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+      return cleaned || fallback;
+    }
+
+    function downloadTextFile(filename, text, mime) {
+      const blob = new Blob([text], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.hidden = true;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function buildConversationPayload(p) {
+      const convo = convos[p.id];
+      const boxes = [];
+      const models = [];
+      const turns = [];
+      for (const t of convo.turns) {
+        if (!t || (t.role !== "user" && t.role !== "assistant")) {
+          continue;
+        }
+        const item = { role: t.role, content: String(t.content || "") };
+        if (t.role === "user" && t.imageCount > 0) {
+          item.image_count = t.imageCount;
+        }
+        if (t.role === "assistant") {
+          if (t.box) {
+            item.box = t.box;
+            if (!boxes.includes(t.box)) {
+              boxes.push(t.box);
+            }
+          }
+          if (t.model) {
+            item.model = t.model;
+            if (!models.includes(t.model)) {
+              models.push(t.model);
+            }
+          }
+          if (Array.isArray(t.tools) && t.tools.length) {
+            item.tools = t.tools.slice();
+          }
+        }
+        turns.push(item);
+      }
+      const contact = { id: p.id, name: p.name, custom: Boolean(p.persona) };
+      if (p.persona) {
+        contact.persona = p.persona;
+      }
+      const payload = {
+        format: CHAT_FORMAT,
+        version: FILE_VERSION,
+        saved_at: new Date().toISOString(),
+        contact: contact,
+        provenance: {
+          boxes: boxes,
+          models: models,
+          note: "Saved locally on this device. Holds original prompts and model outputs; API key omitted.",
+        },
+        turns: turns,
+      };
+      if (convo.lastUsage && Number.isFinite(convo.lastUsage.prompt_tokens) && Number.isFinite(convo.lastUsage.completion_tokens)) {
+        payload.last_usage = {
+          prompt_tokens: convo.lastUsage.prompt_tokens,
+          completion_tokens: convo.lastUsage.completion_tokens,
+        };
+      }
+      return payload;
+    }
+
+    function buildMarkdownTranscript(p) {
+      const payload = buildConversationPayload(p);
+      const lines = [
+        "# Public AI Messenger Transcript: " + payload.contact.name,
+        "",
+        "- Exported: " + payload.saved_at,
+        "- Gateway: " + state.gatewayName,
+        "- Hero Boxes: " + (payload.provenance.boxes.length ? payload.provenance.boxes.join(", ") : "none recorded"),
+        "- Models: " + (payload.provenance.models.length ? payload.provenance.models.join(", ") : "none recorded"),
+        "- Provenance: " + payload.provenance.note,
+      ];
+      if (payload.last_usage) {
+        lines.push("- Last reported token usage: " + payload.last_usage.prompt_tokens + " prompt + " + payload.last_usage.completion_tokens + " completion");
+      }
+      if (p.persona) {
+        lines.push("- Persona mode: imported persona (reconstructed context; zero retained memory)");
+      }
+      lines.push("", "---", "");
+      let prevBox = "";
+      for (const t of payload.turns) {
+        if (t.role === "user") {
+          lines.push("### You", "", t.content, "");
+        } else {
+          if (t.box && prevBox && t.box !== prevBox) {
+            lines.push("> Context carried from " + prevBox + " to " + t.box + (t.model ? " (" + t.model + ")" : ""), "");
+          }
+          if (t.box) {
+            prevBox = t.box;
+          }
+          const meta = [];
+          if (t.box) {
+            meta.push("box: " + t.box);
+          }
+          if (t.model) {
+            meta.push("model: " + t.model);
+          }
+          if (Array.isArray(t.tools) && t.tools.length) {
+            meta.push("tools: " + t.tools.join(", "));
+          }
+          lines.push("### " + payload.contact.name + (meta.length ? " (" + meta.join(" · ") + ")" : ""), "", t.content, "");
+        }
+      }
+      return lines.join("\n");
+    }
+
+    function saveConversationJSON(p) {
+      if (!p || p.isGroup) {
+        note(state.preset, "system", "Switch to an assistant or persona contact to save a conversation.");
+        return;
+      }
+      const payload = buildConversationPayload(p);
+      const stamp = payload.saved_at.slice(0, 10);
+      const name = slugFilename(p.name, "chat") + "-" + stamp + ".ctchat.json";
+      downloadTextFile(name, JSON.stringify(payload, null, 2) + "\n", "application/json;charset=utf-8");
+      note(p, "meta", "Saved " + name + " on this device (API key omitted; " + payload.turns.length + " turns).");
+    }
+
+    function exportConversationMarkdown(p) {
+      if (!p || p.isGroup) {
+        note(state.preset, "system", "Switch to an assistant or persona contact to export a transcript.");
+        return;
+      }
+      const md = buildMarkdownTranscript(p);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const name = slugFilename(p.name, "transcript") + "-" + stamp + ".md";
+      downloadTextFile(name, md, "text/markdown;charset=utf-8");
+      note(p, "meta", "Exported readable transcript " + name + " on this device (API key omitted).");
+    }
+
+    function validatePersonaObject(data) {
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        return { error: "Could not read persona file: expected a JSON object." };
+      }
+      if (data.format !== PERSONA_FORMAT) {
+        return { error: "Unrecognized persona file format." };
+      }
+      if (typeof data.version !== "number" || !Number.isInteger(data.version) || data.version < 1) {
+        return { error: "Persona file is missing a valid format version." };
+      }
+      if (data.version > FILE_VERSION) {
+        return { error: "This persona file uses a newer format version (v" + data.version + ") than this page supports (v" + FILE_VERSION + ")." };
+      }
+      const name = typeof data.name === "string" ? data.name.trim().slice(0, 80) : "";
+      const sys = typeof data.system_prompt === "string" ? data.system_prompt.trim() : "";
+      if (!name || !sys) {
+        return { error: "Persona file must include both a name and a system_prompt." };
+      }
+      const summary = typeof data.summary === "string" ? data.summary.trim() : "";
+      const prov = data.provenance && typeof data.provenance === "object" ? {
+        box: typeof data.provenance.box === "string" ? data.provenance.box.slice(0, 80) : "",
+        model: typeof data.provenance.model === "string" ? data.provenance.model.slice(0, 120) : "",
+        written_at: typeof data.provenance.written_at === "string" ? data.provenance.written_at.slice(0, 40) : "",
+        source_contact: typeof data.provenance.source_contact === "string" ? data.provenance.source_contact.slice(0, 80) : "",
+      } : { box: "", model: "", written_at: "", source_contact: "" };
+      return {
+        persona: {
+          format: PERSONA_FORMAT,
+          version: FILE_VERSION,
+          saved_at: typeof data.saved_at === "string" ? data.saved_at : "",
+          name: name,
+          system_prompt: sys,
+          summary: summary,
+          context_kind: "reconstructed_context",
+          summary_truncated: Boolean(data.summary_truncated),
+          integrity_guardrails: Boolean(data.integrity_guardrails),
+          voice: typeof data.voice === "string" ? data.voice.trim().slice(0, 80) : "",
+          provenance: prov,
+        },
+      };
+    }
+
+    function ensurePersonaContact(personaObj) {
+      const baseSlug = slugFilename(personaObj.name, "persona");
+      let id = "persona-" + baseSlug;
+      const existing = PRESETS.find((x) => x.id === id);
+      if (existing) {
+        existing.name = personaObj.name;
+        existing.system = personaObj.system_prompt;
+        existing.persona = personaObj;
+        const btn = ui.contacts.querySelector('button.contact[data-preset="' + id + '"]');
+        if (btn) {
+          const nameEl = btn.querySelector(".contact-name");
+          if (nameEl) {
+            nameEl.textContent = personaObj.name;
+          }
+        }
+        return existing;
+      }
+      const p = {
+        id: id,
+        name: personaObj.name,
+        avatar: "/_/img/logo-128.png",
+        system: personaObj.system_prompt,
+        persona: personaObj,
+      };
+      PRESETS.push(p);
+      const convoEl = document.createElement("div");
+      convoEl.className = "convo";
+      convoEl.dataset.preset = p.id;
+      convoEl.hidden = true;
+      ui.transcript.append(convoEl);
+      convos[p.id] = { turns: [], el: convoEl, warned: false, urls: [], lastServed: null, lastUsage: null };
+
+      const li = document.createElement("li");
+      const btn = el("button", "contact");
+      btn.type = "button";
+      btn.dataset.preset = p.id;
+      btn.setAttribute("aria-pressed", "false");
+      const img = document.createElement("img");
+      img.src = p.avatar;
+      img.alt = "";
+      img.width = 64;
+      img.height = 64;
+      const nm = el("span", "contact-name", p.name);
+      const runs = el("span", "contact-runs", "Imported persona");
+      runs.dataset.f = "runs";
+      btn.append(img, nm, runs);
+      btn.addEventListener("click", () => choosePreset(p.id));
+      li.append(btn);
+      if (ui.groupContactItem && ui.groupContactItem.parentElement === ui.contacts) {
+        ui.contacts.insertBefore(li, ui.groupContactItem);
+      } else {
+        ui.contacts.append(li);
+      }
+      return p;
+    }
+
+    function importPersonaData(rawText, filename) {
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch (e) {
+        note(state.preset, "system", "Could not read " + (filename || "persona file") + ": invalid JSON.");
+        return false;
+      }
+      const checked = validatePersonaObject(data);
+      if (checked.error) {
+        note(state.preset, "system", checked.error);
+        return false;
+      }
+      const p = ensurePersonaContact(checked.persona);
+      revokeURLs(convos[p.id]);
+      convos[p.id].turns = [];
+      convos[p.id].warned = false;
+      convos[p.id].lastServed = null;
+      convos[p.id].lastUsage = null;
+      hint(p);
+      choosePreset(p.id);
+      if (ui.optionsPanel && !ui.optionsPanel.hidden) {
+        ui.optionsPanel.hidden = true;
+        if (ui.optionsToggle) {
+          ui.optionsToggle.setAttribute("aria-expanded", "false");
+        }
+      }
+      scrollDown(true);
+      return true;
+    }
+
+    function importPersonaFile(file) {
+      if (!file) {
+        return;
+      }
+      if (file.size > MAX_PERSONA_FILE_BYTES) {
+        note(state.preset, "system", "Persona file exceeds the 512 KB limit.");
+        return;
+      }
+      file.text().then((txt) => importPersonaData(txt, file.name)).catch(() => {
+        note(state.preset, "system", "Could not read " + (file.name || "persona file") + ".");
+      });
+    }
+
+    function loadConversationData(rawText, filename) {
+      let data;
+      try {
+        data = JSON.parse(rawText);
+      } catch (e) {
+        note(state.preset, "system", "Could not read " + (filename || "file") + ": invalid JSON.");
+        return false;
+      }
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        note(state.preset, "system", "Could not read " + (filename || "file") + ": expected a JSON object.");
+        return false;
+      }
+      if (data.format !== CHAT_FORMAT) {
+        note(state.preset, "system", "Could not read " + (filename || "file") + ": unrecognized conversation format.");
+        return false;
+      }
+      if (typeof data.version !== "number" || !Number.isInteger(data.version) || data.version < 1) {
+        note(state.preset, "system", "Could not read " + (filename || "file") + ": missing format version.");
+        return false;
+      }
+      if (data.version > FILE_VERSION) {
+        note(state.preset, "system", "This saved file uses a newer format version (v" + data.version + ") than this page supports (v" + FILE_VERSION + ").");
+        return false;
+      }
+      if (!Array.isArray(data.turns)) {
+        note(state.preset, "system", "Could not read " + (filename || "file") + ": turns must be an array.");
+        return false;
+      }
+      const cleanTurns = [];
+      for (const t of data.turns) {
+        if (!t || (t.role !== "user" && t.role !== "assistant") || typeof t.content !== "string") {
+          note(state.preset, "system", "Could not read " + (filename || "file") + ": only user and assistant text turns are accepted.");
+          return false;
+        }
+        cleanTurns.push({
+          role: t.role,
+          content: t.content,
+          box: typeof t.box === "string" ? t.box.slice(0, 80) : "",
+          model: typeof t.model === "string" ? t.model.slice(0, 120) : "",
+          imageCount: typeof t.image_count === "number" && t.image_count > 0 ? Math.min(4, Math.floor(t.image_count)) : 0,
+          tools: Array.isArray(t.tools) ? t.tools.filter((x) => typeof x === "string").slice(0, 8) : [],
+        });
+      }
+
+      let targetPreset = state.preset.isGroup ? PRESETS[0] : state.preset;
+      const contact = data.contact && typeof data.contact === "object" ? data.contact : null;
+      if (contact && contact.persona) {
+        const checked = validatePersonaObject(contact.persona);
+        if (checked.error) {
+          note(state.preset, "system", "Saved conversation carried an invalid persona: " + checked.error);
+          return false;
+        }
+        targetPreset = ensurePersonaContact(checked.persona);
+      } else if (contact && typeof contact.id === "string") {
+        const found = PRESETS.find((x) => x.id === contact.id && !x.isGroup);
+        if (found) {
+          targetPreset = found;
+        }
+      }
+
+      const convo = convos[targetPreset.id];
+      revokeURLs(convo);
+      convo.turns = [];
+      convo.warned = false;
+      convo.lastServed = null;
+      convo.lastUsage = null;
+      convo.el.replaceChildren();
+      if (targetPreset.persona) {
+        convo.el.append(renderPersonaOverview(targetPreset));
+      }
+
+      let lastBox = "";
+      let lastModel = "";
+      for (const t of cleanTurns) {
+        if (t.role === "user") {
+          const out = line(targetPreset, "You", "you");
+          out.textContent = t.content;
+        } else {
+          const out = line(targetPreset, targetPreset.name, "them");
+          render(out, t.content, true);
+          if (t.box) {
+            lastBox = t.box;
+            lastModel = t.model;
+          }
+          addAnswerActions(targetPreset, t.content, "", [], t.box, t.model);
+        }
+        convo.turns.push(t);
+      }
+      if (lastBox) {
+        convo.lastServed = { box: lastBox, model: lastModel };
+      }
+      if (data.last_usage && Number.isFinite(data.last_usage.prompt_tokens) && Number.isFinite(data.last_usage.completion_tokens)) {
+        convo.lastUsage = {
+          prompt_tokens: data.last_usage.prompt_tokens,
+          completion_tokens: data.last_usage.completion_tokens,
+        };
+      }
+      choosePreset(targetPreset.id);
+      const activeBoxLabel = state.box ? boxLabelName(state.box) : "the selected box";
+      const activeModelLabel = state.model ? " (" + state.model + ")" : "";
+      note(targetPreset, "meta", "Loaded " + cleanTurns.length + " turns from " + (filename || "saved file") + ". Next messages will go to " + activeBoxLabel + activeModelLabel + ".");
+
+      const ctxLen = state.box && state.model && state.box.contexts ? (state.box.contexts.get(state.model) || 0) : 0;
+      if (ctxLen > 0 && convo.lastUsage && (convo.lastUsage.prompt_tokens + convo.lastUsage.completion_tokens) >= 0.8 * ctxLen) {
+        convo.warned = true;
+        note(targetPreset, "near", "This loaded conversation is already near " + activeBoxLabel + "'s " + num(ctxLen) + "-token context. The model may trim older turns on the next message.");
+      }
+      if (ui.optionsPanel && !ui.optionsPanel.hidden) {
+        ui.optionsPanel.hidden = true;
+        if (ui.optionsToggle) {
+          ui.optionsToggle.setAttribute("aria-expanded", "false");
+        }
+      }
+      scrollDown(true);
+      return true;
+    }
+
+    function loadConversationFile(file) {
+      if (!file) {
+        return;
+      }
+      if (file.size > MAX_CHAT_FILE_BYTES) {
+        note(state.preset, "system", "Saved conversation file exceeds the 5 MB limit.");
+        return;
+      }
+      file.text().then((txt) => loadConversationData(txt, file.name)).catch(() => {
+        note(state.preset, "system", "Could not read " + (file.name || "saved file") + ".");
+      });
+    }
+
+    function openPersonaEditor(p) {
+      if (!ui.personaEditor) {
+        return;
+      }
+      const src = p && !p.isGroup ? p : PRESETS[0];
+      if (ui.optionsPanel && ui.optionsPanel.hidden) {
+        ui.optionsPanel.hidden = false;
+        if (ui.optionsToggle) {
+          ui.optionsToggle.setAttribute("aria-expanded", "true");
+        }
+      }
+      ui.personaEditor.hidden = false;
+      ui.personaName.value = src.persona ? src.persona.name : src.name;
+      ui.personaVoice.value = src.persona && src.persona.voice ? src.persona.voice : "";
+      ui.personaSystem.value = src.system || "";
+      ui.personaSummary.value = src.persona && src.persona.summary ? src.persona.summary : "";
+      ui.personaGuardrails.checked = src.persona ? Boolean(src.persona.integrity_guardrails) : true;
+      state.personaDraft = {
+        truncated: Boolean(src.persona && src.persona.summary_truncated),
+        box: src.persona && src.persona.provenance ? src.persona.provenance.box : "",
+        model: src.persona && src.persona.provenance ? src.persona.provenance.model : "",
+        writtenAt: src.persona && src.persona.provenance ? src.persona.provenance.written_at : "",
+        sourceContact: src.name,
+      };
+      if (ui.personaContinue) {
+        ui.personaContinue.hidden = !state.personaDraft.truncated;
+      }
+      setText(ui.personaStatus, "Edit any field or click Generate summary to summarize the active conversation.");
+      ui.personaName.focus();
+    }
+
+    async function generatePersonaSummary(isContinue) {
+      if (state.busy || state.recorder) {
+        return;
+      }
+      const p = state.preset.isGroup ? PRESETS[0] : state.preset;
+      const target = checkReady(p, "chat");
+      if (!target) {
+        setText(ui.personaStatus, "Connect an API key and online chat box first.");
+        return;
+      }
+      const convo = convos[p.id];
+      if (!convo.turns.length && !isContinue) {
+        setText(ui.personaStatus, "Send at least one turn first, or write your own reconstructed summary below.");
+        return;
+      }
+      const transcriptText = convo.turns.map((t) =>
+        (t.role === "user" ? "Human: " : p.name + ": ") + String(t.content || "")
+      ).join("\n\n").slice(-16000);
+      const existing = ui.personaSummary.value.trim();
+      const promptMsg = isContinue
+        ? "Continue the reconstructed context summary right where it stopped. Keep it concise and factual.\n\nSummary so far:\n" + existing + "\n\nConversation:\n" + transcriptText
+        : "Write a concise reconstructed context summary (under 250 words) of the conversation below so a future session can pick up the tone, topics, and open questions without claiming retained memory.\n\nConversation:\n" + transcriptText;
+
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
+      showButtons();
+      setText(ui.personaStatus, isContinue ? "Continuing summary..." : "Generating reconstructed context summary...");
+      let servedBox = target.box.isPool ? "" : target.box.name;
+      let servedModel = target.model;
+      try {
+        const res = await callBox(target.box.api, "/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: target.model,
+            messages: [
+              { role: "system", content: "You summarize conversations into concise reconstructed context notes for portable AI persona files. Mark facts accurately and do not invent memories." },
+              { role: "user", content: promptMsg },
+            ],
+            max_tokens: workflowMaxTokens(1024),
+            stream: false,
+          }),
+        }, ctl.signal);
+        const hBox = res.headers.get("X-CT-Box");
+        const hModel = res.headers.get("X-CT-Model");
+        if (hBox) {
+          servedBox = hBox;
+        }
+        if (hModel) {
+          servedModel = hModel;
+        }
+        if (!res.ok) {
+          setText(ui.personaStatus, await readError(res, resolvedBox(servedBox, target.box)));
+        } else {
+          const data = await res.json();
+          if (data && data.communitytokens) {
+            if (data.communitytokens.node) {
+              servedBox = data.communitytokens.node;
+            }
+            if (data.communitytokens.model) {
+              servedModel = data.communitytokens.model;
+            }
+          }
+          const ch = data && Array.isArray(data.choices) ? data.choices[0] : null;
+          const piece = ch ? extractMessageText(ch.message) : "";
+          const cut = Boolean(ch && ch.finish_reason === "length");
+          if (!piece) {
+            setText(ui.personaStatus, "The model returned an empty summary.");
+          } else {
+            ui.personaSummary.value = isContinue && existing ? (existing + "\n" + piece) : piece;
+            state.personaDraft = {
+              truncated: cut,
+              box: servedBox,
+              model: servedModel,
+              writtenAt: new Date().toISOString(),
+              sourceContact: p.name,
+            };
+            if (ui.personaContinue) {
+              ui.personaContinue.hidden = !cut;
+            }
+            setText(ui.personaStatus, cut
+              ? "Summary was cut short at the token limit. Click Continue summary, or download as-is (the file will mark it as cut short)."
+              : "Summary ready (via " + (servedBox || boxLabelName(target.box)) + (servedModel ? " · " + servedModel : "") + "). Review and edit before downloading.");
+          }
+        }
+      } catch (e) {
+        if (!ctl.signal.aborted) {
+          setText(ui.personaStatus, "Could not reach " + boxLabelName(target.box) + ".");
+        }
+      } finally {
+        state.busy = null;
+        clearStopGuard();
+        showButtons();
+        statusPoller.now();
+      }
+    }
+
+    function downloadPersonaFromEditor() {
+      const name = ui.personaName.value.trim();
+      const sys = ui.personaSystem.value.trim();
+      if (!name || !sys) {
+        setText(ui.personaStatus, "Persona name and system prompt are required.");
+        return;
+      }
+      const nowISO = new Date().toISOString();
+      const payload = {
+        format: PERSONA_FORMAT,
+        version: FILE_VERSION,
+        saved_at: nowISO,
+        name: name,
+        system_prompt: sys,
+        summary: ui.personaSummary.value.trim(),
+        context_kind: "reconstructed_context",
+        summary_truncated: Boolean(state.personaDraft.truncated),
+        integrity_guardrails: Boolean(ui.personaGuardrails.checked),
+        voice: ui.personaVoice.value.trim(),
+        provenance: {
+          box: state.personaDraft.box || "",
+          model: state.personaDraft.model || "",
+          written_at: state.personaDraft.writtenAt || nowISO,
+          source_contact: state.personaDraft.sourceContact || state.preset.name,
+        },
+      };
+      const fileName = slugFilename(name, "persona") + ".persona.json";
+      downloadTextFile(fileName, JSON.stringify(payload, null, 2) + "\n", "application/json;charset=utf-8");
+      setText(ui.personaStatus, "Downloaded " + fileName + " on this device (API key omitted).");
+    }
+
     function buildSystemPrompt(p) {
       if (p.isGroup) {
         return p.system;
+      }
+      let base = p.system;
+      if (p.persona) {
+        const blocks = [base];
+        if (p.persona.integrity_guardrails) {
+          blocks.push(INTEGRITY_GUARDRAILS);
+        }
+        if (p.persona.summary) {
+          blocks.push(
+            "--- RECONSTRUCTED CONTEXT (from local persona file; not retained memory) ---\n" +
+            p.persona.summary +
+            "\n--- END RECONSTRUCTED CONTEXT ---"
+          );
+        }
+        base = blocks.join("\n\n");
       }
       const tools = [];
       if (poolHasCap("images")) {
@@ -3576,9 +4300,9 @@
         tools.push('When the user asks to peer-review, fact-check, or verify the previous answer on other boxes, reply with ONLY [[PEER_REVIEW: <optional focus>]].');
       }
       if (!tools.length) {
-        return p.system;
+        return base;
       }
-      return p.system + "\n\nThe community compute pool can run multimodal and multi-box workflows directly. " + tools.join(" ") +
+      return base + "\n\nThe community compute pool can run multimodal and multi-box workflows directly. " + tools.join(" ") +
         " Do not claim to be text-only or unable to generate media when asked; emit the tag instead. For normal conversation, answer normally.";
     }
 
@@ -4072,10 +4796,13 @@
         }
         convo.turns.push(
           { role: "user", content: text, imageCount: attached.length },
-          { role: "assistant", content: answer, box: servedBox, model: servedModel, images: savedImages }
+          { role: "assistant", content: answer, box: servedBox, model: servedModel, images: savedImages, tools: usedTools.slice() }
         );
         if (servedBox) {
           convo.lastServed = { box: servedBox, model: servedModel };
+        }
+        if (usage && Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {
+          convo.lastUsage = { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens };
         }
         if (usedTools.length > 0) {
           showChainPill(p, [servedBox ? (servedBox + " (tool: " + usedTools.join(", ") + ")") : ("tool: " + usedTools.join(", "))]);
@@ -4477,6 +5204,49 @@
         ui.optionsToggle.setAttribute("aria-expanded", String(open));
       });
     }
+    if (ui.saveChat) {
+      ui.saveChat.addEventListener("click", () => saveConversationJSON(state.preset));
+    }
+    if (ui.exportMd) {
+      ui.exportMd.addEventListener("click", () => exportConversationMarkdown(state.preset));
+    }
+    if (ui.loadChat && ui.loadChatFile) {
+      ui.loadChat.addEventListener("click", () => ui.loadChatFile.click());
+      ui.loadChatFile.addEventListener("change", () => {
+        const f = ui.loadChatFile.files && ui.loadChatFile.files[0];
+        ui.loadChatFile.value = "";
+        if (f) {
+          loadConversationFile(f);
+        }
+      });
+    }
+    if (ui.exportPersona) {
+      ui.exportPersona.addEventListener("click", () => openPersonaEditor(state.preset));
+    }
+    if (ui.personaClose && ui.personaEditor) {
+      ui.personaClose.addEventListener("click", () => {
+        ui.personaEditor.hidden = true;
+      });
+    }
+    if (ui.personaGenerate) {
+      ui.personaGenerate.addEventListener("click", () => generatePersonaSummary(false));
+    }
+    if (ui.personaContinue) {
+      ui.personaContinue.addEventListener("click", () => generatePersonaSummary(true));
+    }
+    if (ui.personaDownload) {
+      ui.personaDownload.addEventListener("click", () => downloadPersonaFromEditor());
+    }
+    if (ui.importPersona && ui.importPersonaFile) {
+      ui.importPersona.addEventListener("click", () => ui.importPersonaFile.click());
+      ui.importPersonaFile.addEventListener("change", () => {
+        const f = ui.importPersonaFile.files && ui.importPersonaFile.files[0];
+        ui.importPersonaFile.value = "";
+        if (f) {
+          importPersonaFile(f);
+        }
+      });
+    }
     if (ui.modeImage) {
       ui.modeImage.addEventListener("click", () => {
         setComposeMode(state.composeMode === "image" ? "chat" : "image");
@@ -4592,6 +5362,7 @@
       convos[state.preset.id].turns = [];
       convos[state.preset.id].warned = false; // a new conversation, warned afresh near the context
       convos[state.preset.id].lastServed = null;
+      convos[state.preset.id].lastUsage = null;
       clearPendingImages(true);
       hint(state.preset);
       ui.message.focus();

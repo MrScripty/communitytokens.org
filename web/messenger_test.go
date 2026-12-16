@@ -652,3 +652,40 @@ func TestChatQuorumPeerReviewAndNativeTools(t *testing.T) {
 		}
 	}
 }
+
+// TestChatPortableConversationsAndPersonas verifies #28 (save/load conversations & Markdown export)
+// and #29 (portable persona export/import with reconstructed-context seam and Harrison guardrails).
+func TestChatPortableConversationsAndPersonas(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="save-chat"`, `id="export-md"`, `id="load-chat"`, `id="load-chat-file"`,
+		`id="export-persona"`, `id="import-persona"`, `id="import-persona-file"`,
+		`id="persona-editor"`, `id="persona-name"`, `id="persona-system"`, `id="persona-summary"`,
+		`id="persona-generate"`, `id="persona-continue"`, `id="persona-download"`,
+		`id="persona-guardrails"`, `id="persona-seam"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`"communitytokens.conversation"`, `"communitytokens.persona"`,
+		`"reconstructed_context"`, `RECONSTRUCTED CONTEXT`,
+		`MAX_CHAT_FILE_BYTES`, `MAX_PERSONA_FILE_BYTES`,
+		`function buildConversationPayload(`, `function buildMarkdownTranscript(`,
+		`function loadConversationData(`, `function openPersonaEditor(`,
+		`function generatePersonaSummary(`, `function importPersonaData(`,
+		`name: "save"`, `name: "export"`, `name: "load"`, `name: "persona"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.options-files`, `.persona-editor`, `.persona-seam`, `.persona-card`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
