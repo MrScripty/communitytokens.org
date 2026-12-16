@@ -26,24 +26,26 @@ import (
 )
 
 const (
-	unifiedModelAuto     = "auto"
-	videoJobTTL          = 2 * time.Hour
-	maxTrackedVideos     = 1024
-	browserPrefix        = "browser:"
-	wasmPrefix           = "wasm:"
-	headerNodeKind       = "X-CT-Node-Kind"
-	headerExposeList     = "X-CT-Box, X-CT-Model, X-CT-Node-Kind"
-	unifiedOwnedBy       = "communitytokens"
-	nodeKindAny          = "any"
-	visionFailCooldown   = 2 * time.Minute // cooldown when a replica rejects an image_url chat call with 400/422
-	replicaFailCooldown  = 30 * time.Second
-	failoverErrBodyLimit = 8 << 10 // max error body bytes buffered from a failed replica during failover
-	maxCooldownEntries   = 512
+	unifiedModelAuto       = "auto"
+	videoJobTTL            = 2 * time.Hour
+	maxTrackedVideos       = 1024
+	browserPrefix          = "browser:"
+	wasmPrefix             = "wasm:"
+	headerNodeKind         = "X-CT-Node-Kind"
+	headerExposeList       = "X-CT-Box, X-CT-Model, X-CT-Node-Kind"
+	unifiedOwnedBy         = "communitytokens"
+	nodeKindAny            = "any"
+	visionFailCooldown     = 2 * time.Minute // cooldown when a replica rejects an image_url chat call with 400/422
+	unsupportedCapCooldown = 5 * time.Minute // cooldown when a replica rejects a capability endpoint with 404/405/415
+	replicaFailCooldown    = 30 * time.Second
+	failoverErrBodyLimit   = 8 << 10 // max error body bytes buffered from a failed replica during failover
+	maxCooldownEntries     = 512
 )
 
 type replicaCooldownKey struct {
 	box    string
 	model  string
+	cap    string
 	vision bool
 }
 
@@ -52,10 +54,16 @@ type replicaHealthState struct {
 	cooldowns map[replicaCooldownKey]time.Time
 }
 
-func (rh *replicaHealthState) recordFailure(box, model string, visionOnly bool, now time.Time) {
+func (rh *replicaHealthState) recordFailure(box, model, reqCap string, visionOnly, capUnsupported bool, now time.Time) {
 	ttl := replicaFailCooldown
-	if visionOnly {
+	key := replicaCooldownKey{box: box, model: model}
+	switch {
+	case capUnsupported && reqCap != "":
+		ttl = unsupportedCapCooldown
+		key.cap = reqCap
+	case visionOnly:
 		ttl = visionFailCooldown
+		key.vision = true
 	}
 	rh.mu.Lock()
 	defer rh.mu.Unlock()
@@ -69,29 +77,37 @@ func (rh *replicaHealthState) recordFailure(box, model string, visionOnly bool, 
 			}
 		}
 	}
-	rh.cooldowns[replicaCooldownKey{box: box, model: model, vision: visionOnly}] = now.Add(ttl)
+	rh.cooldowns[key] = now.Add(ttl)
 }
 
-func (rh *replicaHealthState) clear(box, model string, hasImages bool) {
+func (rh *replicaHealthState) clear(box, model, reqCap string, hasImages bool) {
 	rh.mu.Lock()
 	defer rh.mu.Unlock()
 	if rh.cooldowns == nil {
 		return
 	}
-	delete(rh.cooldowns, replicaCooldownKey{box: box, model: model, vision: false})
+	delete(rh.cooldowns, replicaCooldownKey{box: box, model: model})
+	if reqCap != "" {
+		delete(rh.cooldowns, replicaCooldownKey{box: box, model: model, cap: reqCap})
+	}
 	if hasImages {
 		delete(rh.cooldowns, replicaCooldownKey{box: box, model: model, vision: true})
 	}
 }
 
-func (rh *replicaHealthState) inCooldown(box, model string, hasImages bool, now time.Time) bool {
+func (rh *replicaHealthState) inCooldown(box, model, reqCap string, hasImages bool, now time.Time) bool {
 	rh.mu.Lock()
 	defer rh.mu.Unlock()
 	if rh.cooldowns == nil {
 		return false
 	}
-	if exp, ok := rh.cooldowns[replicaCooldownKey{box: box, model: model, vision: false}]; ok && now.Before(exp) {
+	if exp, ok := rh.cooldowns[replicaCooldownKey{box: box, model: model}]; ok && now.Before(exp) {
 		return true
+	}
+	if reqCap != "" {
+		if exp, ok := rh.cooldowns[replicaCooldownKey{box: box, model: model, cap: reqCap}]; ok && now.Before(exp) {
+			return true
+		}
 	}
 	if hasImages {
 		if exp, ok := rh.cooldowns[replicaCooldownKey{box: box, model: model, vision: true}]; ok && now.Before(exp) {
@@ -286,7 +302,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	g.dispatchUnified(w, r, key, reqModel, body, cands, hasImages, start)
+	g.dispatchUnified(w, r, key, reqCap, reqModel, body, cands, hasImages, start)
 }
 
 type unifiedCandidate struct {
@@ -593,7 +609,18 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		cands = append(cands[offset:], cands[:offset]...)
 	}
 
+	capRE := capModelRE[reqCap]
 	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
+		if reqModel == unifiedModelAuto && capRE != nil {
+			aMatch := capRE.MatchString(a.model)
+			bMatch := capRE.MatchString(b.model)
+			if aMatch != bMatch {
+				if aMatch {
+					return -1
+				}
+				return 1
+			}
+		}
 		aFree := a.snap.running < max(a.snap.slots, 1)
 		bFree := b.snap.running < max(b.snap.slots, 1)
 		if aFree != bFree {
@@ -635,11 +662,17 @@ func normalizedStreamStatus(status int) int {
 	return status
 }
 
+func isUnsupportedCapStatus(status int) bool {
+	return status == http.StatusNotFound ||
+		status == http.StatusMethodNotAllowed ||
+		status == http.StatusUnsupportedMediaType
+}
+
 func shouldFailoverStatus(status int, hasImages bool) bool {
 	if status >= 500 && status <= 599 {
 		return true
 	}
-	if status == http.StatusTooManyRequests {
+	if status == http.StatusTooManyRequests || isUnsupportedCapStatus(status) {
 		return true
 	}
 	return hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
@@ -688,7 +721,7 @@ func writeFailedAttempt(w http.ResponseWriter, f *failedUnifiedAttempt) {
 	}
 }
 
-func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqModel string, body []byte, cands []unifiedCandidate, hasImages bool, start time.Time) {
+func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key store.Key, reqCap, reqModel string, body []byte, cands []unifiedCandidate, hasImages bool, start time.Time) {
 	p := g.proxy
 	ctx := r.Context()
 	sctx := context.WithoutCancel(ctx)
@@ -735,7 +768,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	now := p.now()
 	var healthy, cooled []unifiedCandidate
 	for _, cand := range cands {
-		if g.replicaHealth.inCooldown(cand.box, cand.model, hasImages, now) {
+		if g.replicaHealth.inCooldown(cand.box, cand.model, reqCap, hasImages, now) {
 			cooled = append(cooled, cand)
 		} else {
 			healthy = append(healthy, cand)
@@ -749,15 +782,16 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	handleStream := func(prep prepared, s *Stream, hasMore bool) bool {
 		status := normalizedStreamStatus(s.Head.Status)
 		if shouldFailoverStatus(status, hasImages) {
-			visionOnly := hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
-			g.replicaHealth.recordFailure(prep.cand.box, prep.model, visionOnly, p.now())
+			capUnsupported := isUnsupportedCapStatus(status)
+			visionOnly := !capUnsupported && hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
+			g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, visionOnly, capUnsupported, p.now())
 			if hasMore {
 				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s)
 				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil)
 				return false
 			}
 		} else if status >= 200 && status <= 299 {
-			g.replicaHealth.clear(prep.cand.box, prep.model, hasImages)
+			g.replicaHealth.clear(prep.cand.box, prep.model, reqCap, hasImages)
 		}
 		g.finishUnifiedStream(sctx, w, r, key, prep.cand.box, prep.model, s, prep.frame, prep.rm, start)
 		return true
@@ -795,7 +829,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if ctx.Err() != nil {
 				return false, false
 			}
-			g.replicaHealth.recordFailure(cand.box, prep.model, false, p.now())
+			g.replicaHealth.recordFailure(cand.box, prep.model, reqCap, false, false, p.now())
 		}
 
 		// Pass 2: every live candidate in this group was busy; queue on the least-loaded one
@@ -816,7 +850,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			if ctx.Err() != nil {
 				return false, false
 			}
-			g.replicaHealth.recordFailure(prep.cand.box, prep.model, false, p.now())
+			g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, false, false, p.now())
 		}
 		return false, false
 	}

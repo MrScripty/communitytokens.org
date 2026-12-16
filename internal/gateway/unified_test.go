@@ -1408,3 +1408,127 @@ func TestUnified5xxFailoverAndCooldown(t *testing.T) {
 		t.Fatalf("box-bad received %d hits during 5xx cooldown, want <= 1", badHits.Load())
 	}
 }
+
+// TestUnified415And404FailoverAndCapRanking verifies two protections against boxes that falsely
+// advertise media endpoints (for example LM Studio rejecting multipart transcriptions with 415):
+//  1. For non-chat auto routing, boxes whose model matches the capability regex (whisper, kokoro)
+//     are ranked ahead of generic model names.
+//  2. HTTP 404/405/415 responses fail over transparently to the next candidate box and cool down
+//     only that (box, model, capability) so the box continues serving chat normally.
+func TestUnified415And404FailoverAndCapRanking(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+
+	cMis := unifiedCard("host-mis", []string{"gemma-4-e4b-it"}, []string{"chat", "images", "speech", "transcriptions", "videos"})
+	cSTT := unifiedCard("host-stt", []string{"kokoro", "whisper"}, []string{"speech", "transcriptions"})
+	cImg := unifiedCard("host-img", []string{"bc-ai"}, []string{"chat", "images", "videos"})
+
+	enMis := e.enroll("astrophage", cMis, "")
+	enSTT := e.enroll("kk-m2", cSTT, "")
+	enImg := e.enroll("warden", cImg, "")
+
+	var misSTTHits, misImgHits, misChatHits atomic.Int32
+	serveFakeAgent(t, e.connectCard("astrophage", enMis.token, true, &cMis), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		switch req.Path {
+		case "/v1/audio/transcriptions":
+			misSTTHits.Add(1)
+			return http.StatusUnsupportedMediaType, map[string]string{"Content-Type": "application/json"},
+				[][]byte{[]byte(`{"error":{"message":"Unsupported Media Type. POST requests must use 'application/json'"}}`)}
+		case "/v1/images/generations":
+			misImgHits.Add(1)
+			return http.StatusNotFound, map[string]string{"Content-Type": "application/json"},
+				[][]byte{[]byte(`{"error":{"message":"not found"}}`)}
+		default:
+			misChatHits.Add(1)
+			return 200, map[string]string{"Content-Type": "application/json"},
+				[][]byte{[]byte(`{"choices":[{"message":{"content":"gemma chat ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":3}}`)}
+		}
+	})
+	serveFakeAgent(t, e.connectCard("kk-m2", enSTT.token, true, &cSTT), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"text":"hello from whisper"}`)}
+	})
+	serveFakeAgent(t, e.connectCard("warden", enImg.token, true, &cImg), func(req proto.Frame) (int, map[string]string, [][]byte) {
+		if req.Path == "/v1/images/generations" {
+			return 200, map[string]string{"Content-Type": "application/json"},
+				[][]byte{[]byte(`{"data":[{"b64_json":"AAAA"}]}`)}
+		}
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"warden chat"}}],"usage":{"prompt_tokens":2,"completion_tokens":2}}`)}
+	})
+
+	key := issueConsumerKey(t, e)
+	mct, mbody := multipartUpload(t, "auto")
+
+	// 1. Auto transcriptions prefers kk-m2 (whisper) ahead of astrophage (gemma-4-e4b-it) on every call.
+	for i := range 4 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/transcriptions", bytes.NewReader(mbody))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", mct)
+		got := e.serve(r)
+		if got.status != 200 || got.hdr.Get("X-CT-Box") != "kk-m2" || got.hdr.Get("X-CT-Model") != "whisper" {
+			t.Fatalf("transcription %d: got %d box=%q model=%q body=%s", i, got.status, got.hdr.Get("X-CT-Box"), got.hdr.Get("X-CT-Model"), got.body)
+		}
+	}
+	if misSTTHits.Load() != 0 {
+		t.Fatalf("astrophage received %d transcription hits despite whisper-matched kk-m2 being free", misSTTHits.Load())
+	}
+
+	// 2. Auto images fails over cleanly past astrophage's 404 to warden and cools down (astrophage, images) only.
+	for i := range 5 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/images/generations", bytes.NewReader([]byte(`{"model":"auto","prompt":"cedar tree"}`)))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", "application/json")
+		got := e.serve(r)
+		if got.status != 200 || got.hdr.Get("X-CT-Box") != "warden" {
+			t.Fatalf("image %d: got %d box=%q body=%s", i, got.status, got.hdr.Get("X-CT-Box"), got.body)
+		}
+	}
+	if misImgHits.Load() > 1 {
+		t.Fatalf("astrophage received %d image hits during unsupported-cap cooldown, want <= 1", misImgHits.Load())
+	}
+
+	// 3. Even while astrophage is cooled down for images, chat to gemma-4-e4b-it still works normally.
+	chatReq := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions", bytes.NewReader(unifiedChatBody("gemma-4-e4b-it")))
+	chatReq.Host = "gateway.communitytokens.org"
+	chatReq.Header.Set("Authorization", "Bearer "+key)
+	chatReq.Header.Set("Content-Type", "application/json")
+	if got := e.serve(chatReq); got.status != 200 || got.hdr.Get("X-CT-Box") != "astrophage" {
+		t.Fatalf("chat on astrophage after image cooldown: got %d box=%q body=%s", got.status, got.hdr.Get("X-CT-Box"), got.body)
+	}
+	if misChatHits.Load() != 1 {
+		t.Fatalf("astrophage chat hits = %d, want 1", misChatHits.Load())
+	}
+
+	// 4. Direct 415 failover when another box has a generic model name (so astrophage can be tried first).
+	e2 := newGatewayEnv(t, newFakeClock())
+	enMis2 := e2.enroll("astrophage", cMis, "")
+	cAltSTT := unifiedCard("host-alt-stt", []string{"custom-audio"}, []string{"transcriptions"})
+	enAlt := e2.enroll("zzz-alt-stt", cAltSTT, "")
+	var mis415Hits atomic.Int32
+	serveFakeAgent(t, e2.connectCard("astrophage", enMis2.token, true, &cMis), func(proto.Frame) (int, map[string]string, [][]byte) {
+		mis415Hits.Add(1)
+		return http.StatusUnsupportedMediaType, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"error":{"message":"Unsupported Media Type. POST requests must use 'application/json'"}}`)}
+	})
+	serveFakeAgent(t, e2.connectCard("zzz-alt-stt", enAlt.token, true, &cAltSTT), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"text":"fallback transcription ok"}`)}
+	})
+	key2 := issueConsumerKey(t, e2)
+	for i := range 4 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/transcriptions", bytes.NewReader(mbody))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key2)
+		r.Header.Set("Content-Type", mct)
+		got := e2.serve(r)
+		if got.status != 200 || got.hdr.Get("X-CT-Box") != "zzz-alt-stt" {
+			t.Fatalf("415 failover %d: got %d box=%q body=%s", i, got.status, got.hdr.Get("X-CT-Box"), got.body)
+		}
+	}
+	if mis415Hits.Load() > 1 {
+		t.Fatalf("astrophage received %d 415 transcription hits during cooldown, want <= 1", mis415Hits.Load())
+	}
+}

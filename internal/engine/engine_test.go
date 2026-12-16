@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -760,5 +761,61 @@ func TestProbeCapabilities(t *testing.T) {
 	norm := proto.NormalizeCapabilities([]string{"bogus", "transcriptions", "IMAGES", "images", "chat"})
 	if !slices.Equal(norm, []string{proto.CapChat, proto.CapImages, proto.CapTranscriptions}) {
 		t.Fatalf("normalize: %v", norm)
+	}
+}
+
+// TestProbeCapabilitiesGlobalJSONParser simulates servers like LM Studio or Express whose global
+// JSON body parser rejects malformed JSON ("{") with HTTP 400 on every POST path before routing.
+func TestProbeCapabilitiesGlobalJSONParser(t *testing.T) {
+	lmStudio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPost {
+			if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+				http.Error(w, `{"error":"Unsupported Media Type. POST requests must use 'application/json'"}`, http.StatusUnsupportedMediaType)
+				return
+			}
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+			var parsed map[string]any
+			if err := json.Unmarshal(body, &parsed); err != nil {
+				http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
+				return
+			}
+			if r.URL.Path == "/v1/chat/completions" {
+				http.Error(w, `{"error":"messages required"}`, http.StatusBadRequest)
+				return
+			}
+			http.NotFound(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer lmStudio.Close()
+
+	got := ProbeCapabilities(t.Context(), lmStudio.Client(), proto.EngineInfo{Name: "LM Studio", BaseURL: lmStudio.URL})
+	if !slices.Equal(got, []string{proto.CapChat}) {
+		t.Fatalf("LM Studio global JSON parser: caps %v, want [chat]", got)
+	}
+
+	// If a server rejects even valid empty JSON {} on unknown control paths with 400/415/422,
+	// probing falls back conservatively to [chat] instead of advertising every modality.
+	catchAll400 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPost {
+			http.Error(w, `{"error":"bad request"}`, http.StatusBadRequest)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer catchAll400.Close()
+
+	got = ProbeCapabilities(t.Context(), catchAll400.Client(), proto.EngineInfo{Name: NameGeneric, BaseURL: catchAll400.URL})
+	if !slices.Equal(got, []string{proto.CapChat}) {
+		t.Fatalf("catch-all 400 fallback: caps %v, want [chat]", got)
 	}
 }
