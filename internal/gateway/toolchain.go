@@ -24,6 +24,14 @@ const (
 	toolUnavailable = "This tool is unavailable at the moment. Try again later."
 )
 
+// The NSFC cool-down (ADR 0019): nsfcPauseRefusals NSFC refusals on one key within nsfcPauseWindow
+// pause that key's plugin tool calls for nsfcPauseFor. It is part of step 2.
+const (
+	nsfcPauseRefusals = 3
+	nsfcPauseWindow   = time.Hour
+	nsfcPauseFor      = 24 * time.Hour
+)
+
 // chainStep names the step of the permission chain that stopped a call, numbered as ADR 0019 and
 // the security page number them, or stepPass. Step 1, a valid key, comes before the chain: plugin
 // tools exist on keyed servers alone.
@@ -32,7 +40,7 @@ type chainStep int
 const stepPass chainStep = 0
 
 const (
-	stepPaused chainStep = iota + 2 // 2: tools_paused is on
+	stepPaused chainStep = iota + 2 // 2: tools_paused is on, or the key's NSFC cool-down runs
 	stepPlugin                      // 3: the plugin is not approved, or disabled
 	stepVouch                       // 4: the key is neither an owner key nor vouched
 	stepRate                        // 5: the key's rate limit refused the call
@@ -227,7 +235,13 @@ type chainCall struct {
 func (g *Gateway) toolChain(ctx context.Context, caller mcpCaller, name string, args json.RawMessage, ps pluginState, out *chainCall) []chainCheck {
 	sctx := context.WithoutCancel(ctx) // store calls run to the end
 	return []chainCheck{
-		{stepPaused, func() (bool, error) { return ps.paused, nil }},
+		{stepPaused, func() (bool, error) {
+			if ps.paused {
+				return true, nil
+			}
+			until, _, err := g.st.NSFCPauseUntil(sctx, caller.key.ID, g.now(), nsfcPauseRefusals, nsfcPauseWindow, nsfcPauseFor)
+			return g.now().Before(until), err
+		}},
 		{stepPlugin, func() (bool, error) {
 			p, ok := ps.plugins[name]
 			if !ok || p.Disabled {
@@ -287,9 +301,25 @@ func (g *Gateway) refuseToolCall(ctx context.Context, caller mcpCaller, name str
 	if c := step.counted(); c != "" {
 		if err := g.st.CountToolRefusal(ctx, caller.key.ID, c, g.now()); err != nil {
 			log.Printf("tool %s: counting a refusal: %v", name, err)
+		} else if c == store.RefusedNSFC {
+			g.noteNSFCPause(ctx, caller.key)
 		}
 	}
 	return mcpText(toolRefused, true)
+}
+
+// noteNSFCPause logs one steward line when the refusal just counted started a cool-down on key: its
+// label and the refusal count, with no arguments, results or content.
+func (g *Gateway) noteNSFCPause(ctx context.Context, key store.Key) {
+	until, recent, err := g.st.NSFCPauseUntil(ctx, key.ID, g.now(), nsfcPauseRefusals, nsfcPauseWindow, nsfcPauseFor)
+	if err != nil {
+		log.Printf("tool cool-down: reading the pause of key %s: %v", key.Label, err)
+		return
+	}
+	if until.IsZero() || recent != nsfcPauseRefusals { // the pause began with this refusal
+		return
+	}
+	log.Printf("steward: key %s paused from plugin tools for %s after %d NSFC refusals within %s", key.Label, nsfcPauseFor, recent, nsfcPauseWindow)
 }
 
 // toolNodes returns the nodes that may run the plugin m describes, in the order to try them.

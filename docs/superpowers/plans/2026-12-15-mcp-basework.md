@@ -575,7 +575,7 @@ The chain inside `callPluginTool`. Each step reads the database at call time.
 | # | Step | On failure |
 |---|---|---|
 | 1 | The request carries a valid key | Plugin tools exist on keyed servers alone, so the SDK answers -32602 unknown tool |
-| 2 | `tools_paused` is off | `toolRefused`, uncounted |
+| 2 | `tools_paused` is off, and the key is not in its NSFC cool-down | `toolRefused`, uncounted |
 | 3 | The plugin is approved and enabled | `toolRefused`, uncounted |
 | 4 | `keyTrustOf` is `trustOwner` or `trustVouched` | `toolRefused`, count `vouch` |
 | 5 | `Proxy.allow(key.ID)` | `toolRefused`, count `rate` |

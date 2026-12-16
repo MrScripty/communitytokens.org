@@ -197,7 +197,7 @@ A request with a valid key also sees the plugin tools: the approved, enabled plu
 | Step | Check | Answer when it fails | Recorded |
 |---|---|---|---|
 | 1 | The request carries a valid key | JSON-RPC -32602 unknown tool: plugin tools exist on keyed servers alone | nothing |
-| 2 | `tools_paused` is off | the refusal text | nothing |
+| 2 | `tools_paused` is off, and the key is not in an NSFC cool-down: 3 `nsfc` refusals within an hour pause the key for 24 hours (`nsfc_refusals`, read on every call; the gateway logs one steward line with the key's label and the count when a pause starts) | the refusal text | nothing |
 | 3 | The plugin is approved and enabled | the refusal text | nothing |
 | 4 | The key is the owner key of an enabled box, or holds a vouch that counts | the refusal text | `tool_refusals`, step `vouch` |
 | 5 | The key's rate limit, shared with its calls to boxes | the refusal text | step `rate` |

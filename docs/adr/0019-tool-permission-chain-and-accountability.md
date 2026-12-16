@@ -10,9 +10,10 @@ Proposed
 
 ## Decision
 
-- **The chain, in order:** key, tools not paused, tool approved, caller vouched, rate limit, arguments match the manifest's schema, NSFC hook, a vouched node that hosts the tool. One shared vouch check replaces the four copies in the gateway today.
+- **The chain, in order:** key, tools not paused (for all keys, and for a key in its cool-down), tool approved, caller vouched, rate limit, arguments match the manifest's schema, NSFC hook, a vouched node that hosts the tool. One shared vouch check replaces the four copies in the gateway today.
 - **Deterministic rules are the gate.** The NSFC hook runs rule checks on the tool name and its arguments. A classifier can plug into the hook later. The first version ships without one. A check that cannot decide, such as a classifier that cannot be reached, fails closed: the call goes to no node, answers that the tool is unavailable and counts no refusal.
 - **Vouched callers by default.** Accountability follows the vouch: a refusal counts against the key and against the boxes that vouched for it, and the steward can revoke either. Tool calls reuse the existing vouch, and one box gives at most 20 key vouches.
+- **A cool-down is part of the response.** Three NSFC refusals on one key within an hour pause that key's plugin tool calls for 24 hours. A paused call answers the same fixed refusal text from step 2, counts nothing and spends no rate; the directory tools stay open. The gateway logs one line when a pause starts, with the key's label and the refusal count, and no arguments, results or content, for the steward. The state is the `nsfc_refusals` table (key id and time), read on every call, so a restart keeps the pause. Keys are free, so a pause slows one key and nothing more; the vouch link carries the cost to the box that vouched for it. The first version of this ADR turned down a cool-down as the whole response, and it stays part of the response, which #173 asks for.
 - **Refusal counts stay with the steward.** They are held by key id, shown by label through an admin command, and kept off the public ledger. Every refusal answers with one fixed message.
 - **The ledger counts.** One row per tool call: node, tool, key, status, duration. Arguments and results stay out of the database and the logs.
 - **Signed receipts.** The gateway signs each forwarded call: node, tool, key label, time and a digest of the arguments. A node operator who keeps receipts can show where a request came from.
@@ -30,4 +31,4 @@ Proposed
 
 - **A classifier as the gate.** It sees a tool name and arguments without the conversation, and #173 rates it insufficient alone.
 - **Refusal counts on the public ledger.** A label is six characters and can collide, and a public count names a key as abusive.
-- **Per-key cool-downs as the whole response.** Keys are free.
+- **Per-key cool-downs as the whole response.** Keys are free. The cool-down stands beside the vouch link.
