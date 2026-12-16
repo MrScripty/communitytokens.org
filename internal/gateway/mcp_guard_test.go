@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -202,5 +203,17 @@ func TestMCPGuardKeyLookupFailure(t *testing.T) {
 	mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Authorization", "Bearer ctk_secretvalue").wantError(t, http.StatusInternalServerError, "internal error")
 	if !strings.Contains(logged.String(), "mcp key lookup") || strings.Contains(logged.String(), "ctk_secretvalue") {
 		t.Fatalf("log = %q, want one key lookup line without the key", logged.String())
+	}
+}
+
+// TestDirectoryToolNames: the names countMCP counts under are the directory tools' names.
+func TestDirectoryToolNames(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	names := map[string]bool{}
+	for _, d := range e.gw.directoryTools() {
+		names[d.def.Name] = true
+	}
+	if !maps.Equal(names, directoryToolNames) {
+		t.Fatalf("directoryToolNames = %v, want %v", directoryToolNames, names)
 	}
 }

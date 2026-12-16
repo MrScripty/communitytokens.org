@@ -157,26 +157,33 @@ func startsBatch(r *http.Request) (bool, error) {
 }
 
 // countMCP is a receiving middleware that adds one to the day's count for each tools/call, under
-// the tool's name when it is a directory tool and under (unknown) otherwise.
-func (g *Gateway) countMCP(keyed bool) mcp.Middleware {
+// the tool's name when it is a directory tool and under (unknown) otherwise. A call to one of
+// plugins, the plugin tools on this server, is left out: its ledger row in tool_calls records it.
+func (g *Gateway) countMCP(keyed bool, plugins map[string]bool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if method == "tools/call" {
-				g.countToolCall(ctx, req, keyed)
+				g.countToolCall(ctx, req, keyed, plugins)
 			}
 			return next(ctx, method, req)
 		}
 	}
 }
 
-func (g *Gateway) countToolCall(ctx context.Context, req mcp.Request, keyed bool) {
+// directoryToolNames are the names of the seven directory tools, the names countMCP counts under.
+var directoryToolNames = map[string]bool{
+	"ct_network_stats": true, "ct_list_boxes": true, "ct_get_box": true, "ct_recent_ledger": true,
+	"ct_leaderboard": true, "ct_check_vouches": true, "ct_list_browser_nodes": true,
+}
+
+func (g *Gateway) countToolCall(ctx context.Context, req mcp.Request, keyed bool, plugins map[string]bool) {
 	tool := mcpUnknownTool
 	if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
-		for _, t := range g.directoryTools() {
-			if t.def.Name == p.Name {
-				tool = p.Name
-				break
-			}
+		if plugins[p.Name] {
+			return
+		}
+		if directoryToolNames[p.Name] {
+			tool = p.Name
 		}
 	}
 	day := g.now().UTC().Format("2006-01-02")

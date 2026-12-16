@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -80,6 +81,9 @@ type Gateway struct {
 	hub   *Hub
 	proxy *Proxy
 	nodes *NodeHub // the Execution Node hub behind /exec/connect, set by SetNodes; nil serves neither route
+	// nodeTurn counts the plugin tool calls that reached node choice, so each starts at the next
+	// node in turn (toolchain.go).
+	nodeTurn atomic.Uint64
 	// st takes each request's context without its cancellation: a store call takes milliseconds and
 	// runs to the end when the client leaves, so a write lands and a figure the cache keeps serves
 	// the next reader.

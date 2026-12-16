@@ -143,6 +143,9 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 	if obj["type"] != "object" {
 		return nil, errors.New(`type must be "object"`)
 	}
+	if holdsHeaderKeyword(obj, false) {
+		return nil, errors.New(headerKeyword + " is refused: tool arguments travel in the body alone")
+	}
 	var s jsonschema.Schema
 	if err := json.Unmarshal(m.InputSchema, &s); err != nil {
 		return nil, err
@@ -152,6 +155,34 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// headerKeyword is the MCP schema keyword that copies an argument into a request header. The MCP
+// SDK refuses a tool whose schema misuses it, so the manifest refuses it anywhere.
+const headerKeyword = "x-mcp-header"
+
+// holdsHeaderKeyword reports whether the decoded schema v uses headerKeyword as a keyword at any
+// depth. Inside a properties object the keys are property names, so one named x-mcp-header is
+// allowed and its schema is still searched.
+func holdsHeaderKeyword(v any, propertyNames bool) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, sub := range t {
+			if k == headerKeyword && !propertyNames {
+				return true
+			}
+			if holdsHeaderKeyword(sub, !propertyNames && (k == "properties" || k == "patternProperties" || k == "$defs" || k == "definitions" || k == "dependentSchemas")) {
+				return true
+			}
+		}
+	case []any:
+		for _, sub := range t {
+			if holdsHeaderKeyword(sub, false) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (m Manifest) checkHosts() error {

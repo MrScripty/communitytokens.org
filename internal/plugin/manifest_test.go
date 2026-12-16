@@ -53,6 +53,18 @@ func TestManifestValidate(t *testing.T) {
 		{"schema too big", func(m *Manifest) {
 			m.InputSchema = json.RawMessage(`{"type":"object","description":"` + strings.Repeat("a", 16384) + `"}`)
 		}, "input_schema"},
+		{"schema header at root", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","x-mcp-header":"X-City"}`)
+		}, "input_schema"},
+		{"schema header on a property", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"city":{"type":"string","x-mcp-header":"X-City"}}}`)
+		}, "input_schema"},
+		{"schema header deep", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"object","x-mcp-header":"X-B"}}}}}}`)
+		}, "input_schema"},
+		{"schema header as a property name", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"x-mcp-header":{"type":"string"}}}`)
+		}, ""},
 		{"sha short", func(m *Manifest) { m.SHA256 = "abc" }, "sha256"},
 		{"sha upper", func(m *Manifest) { m.SHA256 = strings.Repeat("A", 64) }, "sha256"},
 		{"sha not hex", func(m *Manifest) { m.SHA256 = strings.Repeat("g", 64) }, "sha256"},

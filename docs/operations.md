@@ -111,17 +111,18 @@ December 2026.
 ## Tools and nodes
 
 The steward runs these with `deploy/admin.sh`. Each writes its record to the
-database, which the serving gateway reads without a restart.
+database. The permission chain reads it on every plugin tool call, so each
+switch applies on the next call, with no restart.
 
-| Command | What it records, and its effect today |
+| Command | Its effect on the next call |
 |---|---|
-| `pause-tools on` | The tools pause switch, `tools_paused` in the settings table. `pause-tools off` sets it back. |
-| `disable-plugin NAME` | The plugin's disabled mark. `enable-plugin NAME` clears it. |
-| `disable-node NAME` | The node's disabled mark. Its connection closes at its next heartbeat, within 15 s, and it cannot connect. `enable-node NAME` lets it connect again. |
-| `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. |
-| `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. |
-| `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. |
-| `disable-key ID` | The key's disabled mark: the directory tools refuse the key. |
+| `pause-tools on` | Sets `tools_paused` in the settings table. Every plugin tool call is refused and keyed tool lists show no plugin tool. `pause-tools off` sets it back. |
+| `disable-plugin NAME` | Marks the plugin disabled. Calls to it are refused and lists leave it out. `enable-plugin NAME` clears the mark. |
+| `disable-node NAME` | Marks the node disabled. The chain sends it no call, and its connection closes at its next heartbeat, within 15 s, and it cannot connect. `enable-node NAME` lets it connect again. |
+| `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. A plugin with hosts runs on bound nodes alone. |
+| `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. A key with no vouch that counts, and no enabled box of its own, is refused. |
+| `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. A node with no vouch that counts gets no call. |
+| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. |
 
 Setting up a node:
 

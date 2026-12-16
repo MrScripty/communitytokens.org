@@ -45,17 +45,17 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   revoke-vouch box|key|node ID [BY]  revoke an active peer vouch (default BY: steward)
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS days (default 7)
   add-node NAME            make an Execution Node and print its token, shown once
-  disable-node NAME        disable a node: its connection closes within one heartbeat (15 s) and it cannot connect
+  disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
   nodes                    list nodes with their vouch counts, disabled ones marked
   approve-plugin FILE      approve the plugin manifest in FILE, in place of an earlier one of that name;
                            new hosts remove the plugin's bindings
-  disable-plugin NAME      record a plugin as disabled
-  enable-plugin NAME       clear that record
-  bind-plugin NAME NODE    record that NODE may run a plugin that has outbound hosts
-  unbind-plugin NAME NODE  remove that record
+  disable-plugin NAME      disable a plugin: the next call to it is refused
+  enable-plugin NAME       enable it again
+  bind-plugin NAME NODE    let NODE run a plugin that has outbound hosts, from the next call on
+  unbind-plugin NAME NODE  take that back, from the next call on
   plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
-  pause-tools on|off       record the plugin tools pause switch as on or off
+  pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS days (default 7)
   tool-refusals            count refusals by key label and step, with the boxes that vouched for each key`
 

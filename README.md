@@ -102,7 +102,7 @@ flowchart LR
       <img src="web/img/bunny.png" width="76" alt="AI User Bunny"><br>
       <strong>Use Public AI</strong><br><br>
       Chat in <a href="https://communitytokens.org/messenger">Public AI Messenger</a> (1-on-1, voice, Co-Create rooms) or point any OpenAI SDK at <code>https://&lt;box&gt;.communitytokens.org/v1</code>.<br><br>
-      Supports chat, images, speech, transcription, video and MCP (<code>/mcp</code>).
+      Supports chat, images, speech, transcription, video and MCP (<code>/mcp</code>): seven read-only directory tools for anyone, and approved community tools for a vouched key.
     </td>
   </tr>
 </table>

@@ -192,7 +192,22 @@ A POST to `/mcp` passes four checks in this order before the SDK sees it. Any ot
 
 A request with a bad key spends the client address window before it gets 401, a failed key lookup answers 500 internal error, and a body that is a JSON array (a batch) answers 400 batch requests are refused. The window lives in gateway memory, so a restart clears it, and it drops an id once the id has no hit in the last minute. It bounds floods on the endpoint. A call to a box counts against the key's own limits above.
 
-The gateway counts each `tools/call` once in `mcp_counts`: the UTC day, the tool's name (`(unknown)` when the name is no directory tool), whether the call carried a key, and the number of calls. The row holds no arguments, result, key id or address. `ct-gateway admin mcp-counts [DAYS]` prints the rows for the last DAYS days (7 by default).
+A request with a valid key also sees the plugin tools: the approved, enabled plugins, while tools are not paused. A call to one passes the permission chain, each step read from the database or the node hub at call time, so a kill switch or a revoked vouch applies to the next call with no restart.
+
+| Step | Check | Answer when it fails | Recorded |
+|---|---|---|---|
+| 1 | The request carries a valid key | JSON-RPC -32602 unknown tool: plugin tools exist on keyed servers alone | nothing |
+| 2 | `tools_paused` is off | the refusal text | nothing |
+| 3 | The plugin is approved and enabled | the refusal text | nothing |
+| 4 | The key is the owner key of an enabled box, or holds a vouch that counts | the refusal text | `tool_refusals`, step `vouch` |
+| 5 | The key's rate limit, shared with its calls to boxes | the refusal text | step `rate` |
+| 6 | The arguments match the manifest's input schema | the refusal text | step `schema` |
+| 7 | Every rule check: arguments up to 16,384 bytes, nested at most 8 deep, with no control or bidirectional code points | the refusal text | step `nsfc` |
+| 8 | A node that hosts the plugin at its approved hash, is enabled, holds a vouch that counts and, for a plugin with hosts, is bound to it | "This tool is unavailable at the moment. Try again later." | one `tool_calls` row, status `no_node` |
+
+The refusal text is the same at every step: "This tool call was refused. Tool calls take a vouched key and follow the community's rules." A refused call reaches no node. A passed call goes to the nodes in turn and tries each remaining node once when one is busy or offline. It writes one `tool_calls` row: the call id, the time, the node, the tool, the key id, the duration from the chain's start and a status (`ok`, `tool_error`, `node_error`, `timeout` or `no_node`). `tool_refusals` holds a count and a last time per key and step. Neither table holds arguments or results, and the gateway's log lines about a call carry the node, the tool, a status or reason and a duration. `ct-gateway admin tool-calls` and `tool-refusals` print the counts to the steward alone.
+
+The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: the UTC day, the tool's name (`(unknown)` when the name is no tool on the server), whether the call carried a key, and the number of calls. A call to a plugin tool is recorded in `tool_calls` alone. The row holds no arguments, result, key id or address. `ct-gateway admin mcp-counts [DAYS]` prints the rows for the last DAYS UTC days, today included (7 by default).
 
 ### Per box (gateway hub)
 
@@ -285,6 +300,10 @@ A producer runs the agent and the model, so the text of every call to their box 
 | The key label behind a call | The public ledger lists each call's arrival time, box, model and key label | `internal/gateway/api.go:706-719`, `:751` |
 | How many calls the gateway relayed between two of theirs | The `id` in each `req` frame comes from one counter for every box, which starts again when the gateway restarts | `internal/gateway/hub.go:569` |
 | The computer that redeemed their enrollment code | The page holding the browser secret shows its hostname, hardware, engine and models | `internal/gateway/enroll.go:386-416`; `web/app.js:266-280` |
+
+### What an Execution Node operator can read
+
+An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns. The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the caller's key label, the time and a SHA-256 of the arguments. It carries no key id, address or request header. A node sees only the calls the gateway sends it.
 
 ### Cannot see
 
