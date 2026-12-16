@@ -16,7 +16,7 @@ import (
 )
 
 // tokenRe is a node token: cte_ and 52 base32 characters (ADR 0020).
-var tokenRe = regexp.MustCompile(`^cte_[A-Z2-7]{52}$`)
+var tokenRe = regexp.MustCompile(`^cte_[A-Za-z2-7]{52}$`)
 
 // ValidToken reports whether token has the node token's form.
 func ValidToken(token string) bool { return tokenRe.MatchString(token) }
