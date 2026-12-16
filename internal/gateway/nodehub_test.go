@@ -10,7 +10,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,11 +35,7 @@ type nodeEnv struct {
 // the hub's limits before the server starts.
 func newNodeEnv(t *testing.T, fc *fakeClock, tune ...func(*NodeHub)) *nodeEnv {
 	t.Helper()
-	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st, _ := openStore(t)
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
