@@ -120,3 +120,27 @@ func TestSecretsRoundTrip(t *testing.T) {
 		t.Fatalf("LoadSecrets = %v, %v", got, err)
 	}
 }
+
+// TestLoadConfigParseErrorQuotesNothing: config.json holds the node token, so a parse failure
+// answers a fixed text that carries none of the file, whatever the decoder would have quoted.
+func TestLoadConfigParseErrorQuotesNothing(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"a stray character", `{"token":"cte_x" Q}`},
+		{"a stray word", `{"token":"cte_x", "server": ZZMARKER}`},
+		{"a wrong type", `{"token": 12345678, "server": "https://x"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := LoadConfig(dir)
+			if err == nil {
+				t.Fatal("LoadConfig took a file that does not parse")
+			}
+			if got, want := err.Error(), "config.json: does not parse"; got != want {
+				t.Fatalf("error = %q, want %q", got, want)
+			}
+		})
+	}
+}

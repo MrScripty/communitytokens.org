@@ -61,7 +61,7 @@ func LoadConfig(dir string) (Config, error) {
 	}
 	var c Config
 	if err := json.Unmarshal(b, &c); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", configFile, err)
+		return Config{}, fmt.Errorf("%s: does not parse", configFile) // the decoder's error can quote the token
 	}
 	return c, nil
 }
