@@ -108,27 +108,31 @@ func jsonKeys(t *testing.T, b []byte) []string {
 }
 
 type statsJSON struct {
-	BoxesOnline    int      `json:"boxes_online"`
-	BoxesTotal     int      `json:"boxes_total"`
-	TabsOnline     int      `json:"browser_tabs_online"`
-	TabsAll        int      `json:"browser_tabs_all"`
-	MemoryGBShared int      `json:"memory_gb_shared"`
-	MemoryGBTotal  int      `json:"memory_gb_total"`
-	GPUCoresShared int      `json:"gpu_cores_shared"`
-	GPUCoresTotal  int      `json:"gpu_cores_total"`
-	ModelsShared   int      `json:"models_shared"`
-	KeysToday      int      `json:"keys_today"`
-	KeysAll        int      `json:"keys_all"`
-	CallsToday     int      `json:"calls_today"`
-	CallsAll       int      `json:"calls_all"`
-	TokensToday    int64    `json:"tokens_today"`
-	TokensAll      int64    `json:"tokens_all"`
-	EqTokensToday  int64    `json:"equivalent_tokens_today"`
-	EqTokensAll    *int64   `json:"equivalent_tokens_all"`
-	ImagesAll      *int64   `json:"images_created_all"`
-	VideosAll      *int64   `json:"videos_created_all"`
-	TranscribedAll *float64 `json:"seconds_transcribed_all"`
-	Throughput     []struct {
+	BoxesOnline     int      `json:"boxes_online"`
+	BoxesTotal      int      `json:"boxes_total"`
+	TabsOnline      int      `json:"browser_tabs_online"`
+	TabsAll         int      `json:"browser_tabs_all"`
+	MemoryGBShared  int      `json:"memory_gb_shared"`
+	MemoryGBTotal   int      `json:"memory_gb_total"`
+	GPUsShared      int      `json:"gpus_shared"`
+	GPUsTotal       int      `json:"gpus_total"`
+	GPUVRAMGBShared int      `json:"gpu_vram_gb_shared"`
+	GPUVRAMGBTotal  int      `json:"gpu_vram_gb_total"`
+	GPUCoresShared  int      `json:"gpu_cores_shared"`
+	GPUCoresTotal   int      `json:"gpu_cores_total"`
+	ModelsShared    int      `json:"models_shared"`
+	KeysToday       int      `json:"keys_today"`
+	KeysAll         int      `json:"keys_all"`
+	CallsToday      int      `json:"calls_today"`
+	CallsAll        int      `json:"calls_all"`
+	TokensToday     int64    `json:"tokens_today"`
+	TokensAll       int64    `json:"tokens_all"`
+	EqTokensToday   int64    `json:"equivalent_tokens_today"`
+	EqTokensAll     *int64   `json:"equivalent_tokens_all"`
+	ImagesAll       *int64   `json:"images_created_all"`
+	VideosAll       *int64   `json:"videos_created_all"`
+	TranscribedAll  *float64 `json:"seconds_transcribed_all"`
+	Throughput      []struct {
 		Minute           time.Time `json:"minute"`
 		CompletionTokens int64     `json:"completion_tokens"`
 		Calls            int       `json:"calls"`
@@ -172,6 +176,62 @@ func TestHardwareFiguresPlausible(t *testing.T) {
 	}
 }
 
+// TestCrossVendorGPUStatsAndNullCores verifies #99:
+//  1. Undetected GPU cores (such as Linux/NVIDIA cards) serialize as null in /api/boxes instead of 0.
+//  2. /api/stats aggregates GPUs and discrete VRAM across both Apple Silicon and multi-GPU NVIDIA
+//     boxes while keeping gpu_cores_shared/total for detected Apple cores and rejecting spoofed counts.
+func TestCrossVendorGPUStatsAndNullCores(t *testing.T) {
+	fc := clockAt(demoNow)
+	e := newGatewayEnv(t, fc, quietHub)
+
+	apple := cardWith("mac-host", 48, 40, "qwen3.5:35b")
+	apple.Hardware.GPU = "Apple M4 Max"
+	e.online("kk-macbook", apple)
+
+	aprCard := cardWith("apr-host", 8, 0, "qwen3.5:4b")
+	aprCard.Hardware.GPU = "NVIDIA GeForce RTX 5050 Laptop GPU (8 GB)"
+	e.online("apr", aprCard)
+
+	wardenCard := cardWith("warden-host", 63, 0, "bc-ai")
+	wardenCard.Hardware.GPU = "2× Tesla V100-SXM2-16GB (16 GB), Quadro M2000 (4 GB)"
+	e.online("warden", wardenCard)
+
+	offlineCard := cardWith("krug-host", 64, 0, "qwen2.5:7b")
+	offlineCard.Hardware.GPU = "NVIDIA GeForce RTX 3090 (24 GB)"
+	e.enroll("krugpalace", offlineCard, "")
+
+	spoofCard := cardWith("spoof-host", 32, 0, "m1")
+	spoofCard.Hardware.GPU = "999× Fake GPU (99999 GB)"
+	e.online("spoof", spoofCard)
+
+	// 1. /api/boxes/{name} emits null for undetected gpu_cores on NVIDIA boxes and 40 on Apple.
+	var rawNV, rawApple struct {
+		Hardware map[string]json.RawMessage `json:"hardware"`
+	}
+	e.do("GET", "/api/boxes/warden", nil).want(t, 200).decode(t, &rawNV)
+	if got := string(rawNV.Hardware["gpu_cores"]); got != "null" {
+		t.Fatalf("warden hardware.gpu_cores = %s, want null", got)
+	}
+	e.do("GET", "/api/boxes/kk-macbook", nil).want(t, 200).decode(t, &rawApple)
+	if got := string(rawApple.Hardware["gpu_cores"]); got != "40" {
+		t.Fatalf("kk-macbook hardware.gpu_cores = %s, want 40", got)
+	}
+
+	// 2. /api/stats sums GPUs and VRAM across Apple + NVIDIA (online: 1+1+3=5 GPUs, 8+36=44 GB VRAM;
+	// total including offline RTX 3090: 6 GPUs, 68 GB VRAM; spoofed card contributes 0).
+	var s statsJSON
+	e.do("GET", "/api/stats", nil).want(t, 200).decode(t, &s)
+	if s.GPUsShared != 5 || s.GPUsTotal != 6 {
+		t.Fatalf("gpus shared/total = %d/%d, want 5/6", s.GPUsShared, s.GPUsTotal)
+	}
+	if s.GPUVRAMGBShared != 44 || s.GPUVRAMGBTotal != 68 {
+		t.Fatalf("gpu_vram_gb shared/total = %d/%d, want 44/68", s.GPUVRAMGBShared, s.GPUVRAMGBTotal)
+	}
+	if s.GPUCoresShared != 40 || s.GPUCoresTotal != 40 {
+		t.Fatalf("gpu_cores shared/total = %d/%d, want 40/40", s.GPUCoresShared, s.GPUCoresTotal)
+	}
+}
+
 // TestStats: every figure is counted from the database and the hub: boxes and what their cards
 // detected, keys issued and calls served today in Vancouver, tokens the engines reported for 2xx
 // calls, and the last 60 minutes by the minute each call finished. Test boxes and disabled boxes
@@ -211,7 +271,7 @@ func TestStats(t *testing.T) {
 	if cc := r.hdr.Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("Cache-Control %q", cc)
 	}
-	want := []string{"boxes_online", "boxes_total", "browser_tabs_all", "browser_tabs_online", "calls_all", "calls_today", "equivalent_tokens_all", "gpu_cores_shared", "gpu_cores_total",
+	want := []string{"boxes_online", "boxes_total", "browser_tabs_all", "browser_tabs_online", "calls_all", "calls_today", "equivalent_tokens_all", "gpu_cores_shared", "gpu_cores_total", "gpu_vram_gb_shared", "gpu_vram_gb_total", "gpus_shared", "gpus_total",
 		"images_created_all", "keys_all", "keys_today", "memory_gb_shared", "memory_gb_total", "models_shared",
 		"seconds_transcribed_all", "throughput", "tokens_all", "tokens_today", "videos_created_all"}
 	if got := jsonKeys(t, r.body); !slices.Equal(got, want) {

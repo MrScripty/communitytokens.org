@@ -809,7 +809,7 @@ func TestPageCopy(t *testing.T) {
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
 		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
 		`<p id="net-places">Places are as each producer declared them.</p>`,
-		"Boxes online", "Memory shared", "GPU cores shared", "Keys issued today", "Calls today",
+		"Boxes online", "Memory shared", "GPUs shared", "Keys issued today", "Calls today",
 		"Community Tokens served today", "Community Tokens served, all time",
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
 		"Try it on each card uses your key until you close the page.",
@@ -988,7 +988,7 @@ func TestDashboardAggregateStats(t *testing.T) {
 	for _, slot := range []string{
 		`data-stat="browser_tabs_text"`,
 		`data-stat="memory_gb_shared"`, `data-stat="memory_gb_total_text"`,
-		`data-stat="gpu_cores_shared"`, `data-stat="gpu_cores_total_text"`,
+		`data-stat="gpus_shared"`, `data-stat="gpus_total_text"`, `data-stat="gpu_detail_text"`,
 		`data-stat="keys_today"`, `data-stat="keys_all_text"`,
 		`data-stat="calls_today"`, `data-stat="calls_all_text"`,
 		`data-stat="tokens_today"`,
@@ -1001,7 +1001,7 @@ func TestDashboardAggregateStats(t *testing.T) {
 		}
 	}
 	js := read(t, "dashboard.js")
-	for _, field := range []string{"browser_tabs_online", "browser_tabs_all", "memory_gb_total", "gpu_cores_total", "keys_all", "calls_all",
+	for _, field := range []string{"browser_tabs_online", "browser_tabs_all", "memory_gb_total", "gpus_shared", "gpus_total", "gpu_vram_gb_shared", "gpu_cores_shared", "keys_all", "calls_all",
 		"equivalent_tokens_all", "images_created_all", "videos_created_all", "seconds_transcribed_all"} {
 		if !strings.Contains(js, "s."+field) {
 			t.Errorf("dashboard.js does not read s.%s", field)

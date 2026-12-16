@@ -223,7 +223,8 @@ func (f *fakeAPI) stats(boxes []standIn) map[string]any {
 		thr = append(thr, map[string]any{"minute": now.Add(time.Duration(i-59) * time.Minute).Format(time.RFC3339), "completion_tokens": 1000 + 97*i, "calls": 3})
 	}
 	return map[string]any{"boxes_online": len(boxes), "boxes_total": len(boxes), "browser_tabs_online": 2, "browser_tabs_all": 7, "memory_gb_shared": 16 * len(boxes),
-		"memory_gb_total": 16 * len(boxes), "gpu_cores_shared": 10 * len(boxes), "gpu_cores_total": 10 * len(boxes),
+		"memory_gb_total": 16 * len(boxes), "gpus_shared": len(boxes), "gpus_total": len(boxes), "gpu_vram_gb_shared": 0, "gpu_vram_gb_total": 0,
+		"gpu_cores_shared": 10 * len(boxes), "gpu_cores_total": 10 * len(boxes),
 		"models_shared": 1, "keys_today": 12, "keys_all": 42, "calls_today": 345, "calls_all": 1234,
 		"tokens_today": 123456, "tokens_all": 9876543, "equivalent_tokens_today": 12345, "equivalent_tokens_all": 456789,
 		"images_created_all": 4321, "videos_created_all": 56, "seconds_transcribed_all": 98765.4, "throughput": thr}
