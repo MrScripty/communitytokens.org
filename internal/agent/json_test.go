@@ -399,7 +399,7 @@ func TestDrain(t *testing.T) {
 	if last := all[len(all)-1]; last["type"] != "stopped" || last["reason"] != "drained" {
 		t.Errorf("last line %v", last)
 	}
-	if !strings.Contains(out.String(), "draining") {
+	if !strings.Contains(out.String(), "draining: 1 call in flight finishes within 30s; new calls get 503\n") {
 		t.Errorf("no human line about the drain:\n%s", out)
 	}
 }
@@ -408,7 +408,7 @@ func TestDrain(t *testing.T) {
 // nil.
 func TestDrainTimeout(t *testing.T) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
-	env, _ := newTestEnv(t, "")
+	env, out := newTestEnv(t, "")
 	evs := withEvents(&env)
 	drain := make(chan struct{})
 	env.Drain, env.DrainTimeout = drain, 200*time.Millisecond
@@ -434,6 +434,11 @@ func TestDrainTimeout(t *testing.T) {
 	all := lines(t, evs)
 	if last := all[len(all)-1]; last["type"] != "stopped" || last["reason"] != "drain_timeout" {
 		t.Errorf("last line %v", last)
+	}
+	for _, line := range []string{"draining: 1 call in flight finishes within 200ms", "the drain timeout ended; stopping 1 call in flight\n"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("output lacks %q:\n%s", line, out)
+		}
 	}
 }
 

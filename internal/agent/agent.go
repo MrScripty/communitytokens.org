@@ -1107,6 +1107,14 @@ func Run(ctx context.Context, env Env) error {
 	return r.loop(ctx)
 }
 
+// callsInFlight is "1 call in flight" or "N calls in flight".
+func callsInFlight(n int) string {
+	if n == 1 {
+		return "1 call in flight"
+	}
+	return fmt.Sprintf("%d calls in flight", n)
+}
+
 // lockedOut is what Run does when another run holds the configuration's lock: holder is the lock
 // file's "PID BOX". Running the install command again while run is open enrolls the box again
 // and then starts a second run. When the open run serves the box the configuration names, it
@@ -1576,7 +1584,11 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			n := len(inflight)
 			mu.Unlock()
 			r.shutdown(event.ModeDrain, n)
-			r.say("draining: %d calls in flight finish within %s; new calls get 503", n, r.env.DrainTimeout)
+			finish := "finish"
+			if n == 1 {
+				finish = "finishes"
+			}
+			r.say("draining: %s %s within %s; new calls get 503", callsInFlight(n), finish, r.env.DrainTimeout)
 			timeout := time.NewTimer(r.env.DrainTimeout)
 			defer timeout.Stop()
 		wait:
@@ -1589,7 +1601,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 					return
 				case <-timeout.C:
 					r.stopReason = event.ReasonDrainTimeout
-					r.say("the drain timeout ended; stopping %d calls in flight", inFlight())
+					r.say("the drain timeout ended; stopping %s", callsInFlight(inFlight()))
 					cancelReqs()
 					break wait
 				}
