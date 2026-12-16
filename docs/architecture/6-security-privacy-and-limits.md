@@ -288,7 +288,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 
 ## What a producer can and cannot see
 
-A producer runs the agent and the model, so the text of every call to their box passes through their computer. The notice a consumer accepts before getting a key says: "Your prompts are processed on the producer's own computer, which can read them." (`web/index.html:233`). The messenger shows the same warning (`web/chat/messenger.html:93`), and `POST /api/keys` refuses a request without `"accept": true` (`internal/gateway/api.go:364-376`).
+A producer runs the agent and the model, so the text of every call to their box passes through their computer. The notice a consumer accepts before getting a key says: "Your prompts are processed on the producer's own computer, which can read them." (`web/index.html:233`). It goes on: "Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results." The messenger shows the same warning (`web/chat/messenger.html:93`), and `POST /api/keys` refuses a request without `"accept": true` (`internal/gateway/api.go:364-376`).
 
 ### Can see
 
@@ -303,7 +303,7 @@ A producer runs the agent and the model, so the text of every call to their box 
 
 ### What an Execution Node operator can read
 
-An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns. The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the caller's key label, the time and a SHA-256 of the arguments. It carries no consumer key id, address or request header. A node sees only the calls the gateway sends it.
+An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns, can keep both, and can change the result. The plugin's pinned module and manifest hashes are deployment integrity: they keep a cooperating node on the approved plugin, and the operator controls the computer that checks them (`docs/exec-node.md`). The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the caller's key label, the time and a SHA-256 of the arguments. It carries no consumer key id, address or request header. A node sees only the calls the gateway sends it.
 
 ### Cannot see
 

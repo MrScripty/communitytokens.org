@@ -678,7 +678,7 @@ func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, erro
 func (p *Plugin) Close(ctx context.Context) error
 ```
 
-`Load` builds the runtime with `WithCloseOnContextDone(true)`, `WithMemoryLimitPages(lim.MemoryMB * 16)` and the shared cache, instantiates WASI and the `ct` host module, and compiles the module. `Call` runs one fresh anonymous instance under a deadline of `lim.TimeoutMS`, with stdin set to the arguments, stdout capped at `lim.MaxResultBytes`, stderr discarded, and `WithSysWalltime()`, `WithSysNanotime()`, `WithSysNanosleep()`, `WithRandSource(rand.Reader)`. The call's `Fetcher` and its held response travel in the context. Outcomes: exit 0 gives `Result{Text}`; exit 1 gives `IsError`; the deadline gives `ErrTimeout`; output past the cap gives `ErrTooLarge`; any other exit, or text that is invalid UTF-8, gives `ErrCrashed`.
+`Load` builds the runtime with `WithCloseOnContextDone(true)`, `WithMemoryLimitPages(lim.MemoryMB * 16)` and the shared cache, instantiates WASI and the `ct` host module, and compiles the module. `Load` ends at its context's deadline while the compile runs on and fills the cache, and a load of a module another load is compiling waits for that compile. `Call` runs one fresh anonymous instance under a deadline of `lim.TimeoutMS`, which covers the instance's start, the guest's runtime start and its main, with stdin set to the arguments, stdout capped at `lim.MaxResultBytes`, stderr discarded, and `WithSysWalltime()`, `WithSysNanotime()`, `WithSysNanosleep()`, `WithRandSource(rand.Reader)`. The call's `Fetcher` and its held response travel in the context. Outcomes: exit 0 gives `Result{Text}`; exit 1 gives `IsError`; the deadline gives `ErrTimeout`; output past the cap gives `ErrTooLarge`; any other exit, or text that is invalid UTF-8, gives `ErrCrashed`.
 
 - [ ] **Step 1: Write the failing tests.** A helper builds the test plugin once per test binary with `go build` (`GOOS=wasip1 GOARCH=wasm`) into a temporary directory and loads it once.
   - `TestCallEcho`, `TestCallToolError` (`fail` gives `IsError` and the message), `TestCallCrash` (`exit3` and `panic` give `ErrCrashed`).
@@ -778,7 +778,7 @@ func LoadConfig(dir string) (Config, error); func SaveConfig(dir string, c Confi
 func LoadSecrets(dir string) (map[string]string, error) // <dir>/secrets.json; refused when group or others can read it
 
 type loadedPlugin struct { Manifest plugin.Manifest; Plugin *sandbox.Plugin }
-type skippedPlugin struct { Name, Reason string } // Reason: "no manifest", "bad manifest", "hash mismatch", "missing secret", "load failed"
+type skippedPlugin struct { Name, Reason string } // Reason: "no manifest", "bad manifest", "hash mismatch", "missing secret", "load failed", "load ran past its deadline"
 func loadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache) ([]loadedPlugin, []skippedPlugin)
 ```
 
@@ -812,7 +812,7 @@ Behaviour the tests pin:
 - It dials `<server>/exec/connect` with `Authorization: Bearer <token>` and `User-Agent: ct-exec/<version>`, sends `hello` with its card (version, OS, architecture, `max_calls`, the loaded plugins with their hashes) and expects `welcome`.
 - The first `welcome` pins the gateway's key into `config.json`. A later `welcome` with another key is a fatal error that names both key ids and runs no call.
 - On `call`, in order: more than `max_calls` in flight answers `busy`; the receipt has to verify under the pinned key with `v` 1, this node's name, the frame's tool, the SHA-256 of the frame's arguments, a time within 120 s of now, and a call id unseen in the last 5 minutes, else `bad_receipt`; the plugin has to be loaded, else `unknown_plugin`. The node appends `{"receipt":"<base64>","sig":"<base64>"}` as one line to `<dir>/receipts.jsonl`, then runs the plugin with a fresh `fetch` session. `ErrTimeout`, `ErrTooLarge` and `ErrCrashed` answer `timeout`, `too_large` and `sandbox`.
-- Before each call and every 5 s it checks the modification times of `config.json`, `secrets.json` and the plugin directory. A change reloads the plugins and sends a new `hello`, so `ct-exec disable NAME` applies on the next call.
+- Before each call and every 5 s it checks the modification times of `config.json`, `secrets.json` and the plugin directory. A change reloads the plugins and sends a new `hello`, so `ct-exec disable NAME` applies on the next call. A plugin whose load ran past its 30 s deadline loads again at each recheck with no change, and a new `hello` follows when it loads; a plugin skipped for any other reason waits for a change.
 - It answers `ping` with `pong`, and treats 45 s without a frame as a lost connection.
 - Its output names connections, reloads, skipped plugins with their reason, and for each call the tool, a status and a duration. It holds no arguments, no results, no token and no secret.
 

@@ -57,7 +57,8 @@ the gateway, the store or the agent, `fetchside` keeps the fetch from importing 
   The node gives each load 30 seconds, and a plugin whose load ran past them loads again at each
   recheck until it loads. A plugin skipped for any other reason waits for a change to the node's
   files.
-- `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`. Output past the
+- `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`, which covers the
+  whole call: the instance's start, the guest's runtime start and its main. Output past the
   cap stops the instance at once. The guest's sleep is a timer that also ends with the call, so a
   guest asleep in `poll_oneoff` stops at the deadline.
 - Outcomes: a result, a tool error, `ErrTimeout`, `ErrTooLarge` or `ErrCrashed`, or the caller's
