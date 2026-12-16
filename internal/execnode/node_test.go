@@ -676,3 +676,31 @@ func TestNodeReceiptWriteFailure(t *testing.T) {
 		t.Fatal("the plugin ran with no receipt kept")
 	}
 }
+
+// TestNodeDoesNotFollowRedirect: a 3xx on the dial is a failure that the node retries. The node
+// sends nothing to the host the redirect names, the Authorization header included.
+func TestNodeDoesNotFollowRedirect(t *testing.T) {
+	var reached atomic.Int32
+	var sawAuth atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			sawAuth.Store(true)
+		}
+		http.Error(w, "unexpected", http.StatusTeapot)
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	dir := nodeDir(t, redirector.URL, "ctn_test_token", nil)
+	rn := startNode(t, dir)
+	waitFor(t, "two dials answered 302", func() bool {
+		return strings.Count(rn.out.String(), "dial answered 302") >= 2
+	})
+	if n := reached.Load(); n != 0 || sawAuth.Load() {
+		t.Fatalf("the redirect target saw %d requests, Authorization header seen: %v; want none", n, sawAuth.Load())
+	}
+}

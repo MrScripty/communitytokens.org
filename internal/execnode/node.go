@@ -335,6 +335,10 @@ func (c *conn) send(ctx context.Context, f proto.ToolFrame) error {
 	return c.codec.Send(sctx, f)
 }
 
+// noRedirectClient dials without following a redirect: the node's token goes to the server in its
+// configuration alone, and a 3xx answer is a failed dial.
+var noRedirectClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // session dials the gateway, says hello, checks the welcome and serves frames until the
 // connection ends. connected reports whether a welcome arrived.
 func (n *node) session(ctx context.Context) (connected bool, err error) {
@@ -344,7 +348,7 @@ func (n *node) session(ctx context.Context) (connected bool, err error) {
 	dctx, dcancel := context.WithTimeout(sctx, dialTimeout)
 	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
 	ws, resp, err := websocket.Dial(dctx, strings.TrimRight(cfg.Server, "/")+connectPath, &websocket.DialOptions{HTTPHeader: http.Header{
-		"Authorization": {"Bearer " + cfg.Token}, "User-Agent": {n.userAgent()}}})
+		"Authorization": {"Bearer " + cfg.Token}, "User-Agent": {n.userAgent()}}, HTTPClient: noRedirectClient})
 	dcancel()
 	if err != nil {
 		if resp != nil {
