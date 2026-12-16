@@ -59,6 +59,7 @@ type Hub struct {
 	OfflineAfter time.Duration // silence after which a box is offline and its connection closes
 	FirstByte    time.Duration // longest wait for a streamed answer's first body frame after the request is relayed
 	Total        time.Duration // longest request, counted from when it is relayed; a batch call waits up to this
+	VideoTotal   time.Duration // longest /v1/videos request, counted from when it is relayed (0 falls back to Total)
 	SendTimeout  time.Duration // deadline for each frame written to an agent
 	CardEvery    time.Duration // a hello after a connection's first replaces the box's card at most this often
 	// After fires after d on the hub's clock. It drives the queue wait and the heartbeat, so tests
@@ -109,7 +110,8 @@ func NewHub(ctx context.Context, st *store.Store, now func() time.Time) *Hub {
 	}
 	h := &Hub{Slots: 2, MaxWaiting: 20, QueueWait: 90 * time.Second, PingEvery: 15 * time.Second,
 		OfflineAfter: 45 * time.Second, FirstByte: 5 * time.Minute, Total: 10 * time.Minute,
-		SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second, After: time.After, AfterFunc: afterFunc,
+		VideoTotal: 30 * time.Minute, SendTimeout: 10 * time.Second, CardEvery: 10 * time.Second,
+		After: time.After, AfterFunc: afterFunc,
 		st: st, now: now, logf: log.Printf, boxes: map[string]*boxState{},
 		conns: map[*agentConn]struct{}{}, quit: make(chan struct{})}
 	// No agent is connected to a hub that is starting, so rows a previous run left open end now.
@@ -774,6 +776,14 @@ func (h *Hub) Do(ctx context.Context, box string, owner, stream bool, req proto.
 	return h.do(ctx, box, owner, stream, req, true)
 }
 
+func isVideoRelayPath(path string) bool {
+	if path == pathVideos {
+		return true
+	}
+	_, _, ok := proto.ValidVideoJobPath(path)
+	return ok
+}
+
 // TryDo is Do without waiting in the box's queue: when every slot is busy it returns ErrBusy at
 // once so the unified router can fail over to another online box.
 func (h *Hub) TryDo(ctx context.Context, box string, owner, stream bool, req proto.Frame) (*Stream, error) {
@@ -792,16 +802,20 @@ func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.
 		h.release(box)
 		return nil, ErrOffline
 	}
+	total := h.Total
+	if h.VideoTotal > 0 && isVideoRelayPath(req.Path) {
+		total = h.VideoTotal
+	}
 	s.mu.Lock()
-	s.stopTotal = h.AfterFunc(h.Total, func() { s.finish(ErrTimeout, false) })
+	s.stopTotal = h.AfterFunc(total, func() { s.finish(ErrTimeout, false) })
 	s.mu.Unlock()
 	firstByte := make(chan struct{}) // closed at FirstByte for a stream; a batch call's stays open
 	var stop func() bool
 	if stream {
 		stop = h.AfterFunc(h.FirstByte, func() { close(firstByte) })
-	} else { // an engine that hangs holds this slot until Total: the operator's log says so at FirstByte
+	} else { // an engine that hangs holds this slot until total: the operator's log says so at FirstByte
 		stop = h.AfterFunc(h.FirstByte, func() {
-			h.logf("box %s: batch call %d has had no answer for %v; the %v limit ends it", box, s.id, h.FirstByte, h.Total)
+			h.logf("box %s: batch call %d has had no answer for %v; the %v limit ends it", box, s.id, h.FirstByte, total)
 		})
 	}
 	defer stop()

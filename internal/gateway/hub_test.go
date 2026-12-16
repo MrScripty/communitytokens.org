@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1249,6 +1250,93 @@ func TestHelloCardWrites(t *testing.T) {
 	fc.Advance(e.hub.CardEvery)
 	a.send(proto.Frame{T: "hello", Card: &proto.Card{Hostname: "later", Models: []proto.Model{{Name: "m3"}}}})
 	waitFor(t, "the later card", func() bool { return stored() == "later" && models() == "m3" })
+}
+
+// TestVideoCallUses30MinuteTimeout verifies POST /v1/videos gets a generous 30-minute VideoTotal
+// timeout (so 13-20 minute local video generations complete cleanly), expires at 30 minutes, while
+// chat calls keep the 10-minute Total timeout.
+func TestVideoCallUses30MinuteTimeout(t *testing.T) {
+	fc := newFakeClock()
+	e := newEnv(t, fc)
+	e.hub.PingEvery = 0
+	if e.hub.Total != 10*time.Minute || e.hub.VideoTotal != 30*time.Minute {
+		t.Fatalf("NewHub timeouts: Total=%v VideoTotal=%v, want 10m and 30m", e.hub.Total, e.hub.VideoTotal)
+	}
+	const box = "test-video-timeout"
+	e.addBox(box, "tok")
+	a := e.connect(box, "tok", true, proto.Model{Name: "ltx-video"})
+
+	// 1. A 20-minute POST /v1/videos generation succeeds (past the 10-minute chat Total).
+	vidCh := make(chan struct {
+		s   *Stream
+		err error
+	}, 1)
+	go func() {
+		s, err := e.hub.Do(t.Context(), box, false, false, proto.Frame{
+			Method: http.MethodPost,
+			Path:   "/v1/videos",
+			Body:   []byte(`{"model":"ltx-video","prompt":"waves"}`),
+		})
+		vidCh <- struct {
+			s   *Stream
+			err error
+		}{s, err}
+	}()
+	f := a.nextReq()
+	fc.Advance(20 * time.Minute)
+	select {
+	case got := <-vidCh:
+		t.Fatalf("video call ended early at 20m: err=%v", got.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	a.send(
+		proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "video/mp4"}},
+		proto.Frame{T: "body", ID: f.ID, Body: []byte("ftypmp42")},
+		proto.Frame{T: "end", ID: f.ID},
+	)
+	got := <-vidCh
+	if got.err != nil {
+		t.Fatalf("video call at 20m failed: %v", got.err)
+	}
+	got.s.Close()
+
+	// 2. A hung POST /v1/videos call times out after 30 minutes.
+	vidTimeoutCh := make(chan error, 1)
+	go func() {
+		s, err := e.hub.Do(t.Context(), box, false, false, proto.Frame{
+			Method: http.MethodPost,
+			Path:   "/v1/videos",
+			Body:   []byte(`{"model":"ltx-video","prompt":"stuck"}`),
+		})
+		if s != nil {
+			s.Close()
+		}
+		vidTimeoutCh <- err
+	}()
+	_ = a.nextReq()
+	fc.Advance(30*time.Minute + time.Second)
+	if err := <-vidTimeoutCh; !errors.Is(err, ErrTimeout) {
+		t.Fatalf("hung video call after 30m: got %v, want ErrTimeout", err)
+	}
+
+	// 3. Regular chat calls still time out at 10 minutes.
+	chatTimeoutCh := make(chan error, 1)
+	go func() {
+		s, err := e.hub.Do(t.Context(), box, false, false, proto.Frame{
+			Method: http.MethodPost,
+			Path:   "/v1/chat/completions",
+			Body:   []byte(`{"model":"ltx-video","messages":[{"role":"user","content":"hi"}]}`),
+		})
+		if s != nil {
+			s.Close()
+		}
+		chatTimeoutCh <- err
+	}()
+	_ = a.nextReq()
+	fc.Advance(10*time.Minute + time.Second)
+	if err := <-chatTimeoutCh; !errors.Is(err, ErrTimeout) {
+		t.Fatalf("hung chat call after 10m: got %v, want ErrTimeout", err)
+	}
 }
 
 // pause waits d on a timer, or less when ctx ends first.
