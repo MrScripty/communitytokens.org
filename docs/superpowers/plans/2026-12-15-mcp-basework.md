@@ -44,10 +44,10 @@ The design's build order put the plugin kit and the test plugins last. They move
 
 Every stage ends with these steps, run by the coordinator on an otherwise idle machine.
 
-- [ ] `./check.sh fmt`, `./check.sh hygiene`, `./check.sh lint`, `./check.sh types`, `./check.sh secrets` and `./check.sh vulns` each pass.
-- [ ] `go test -race -shuffle=on -count=1 -timeout=120s -coverprofile=<scratchpad>/cover.out ./...` passes, and `go tool cover -func=<scratchpad>/cover.out | tail -1` shows 78.8 or more. On rocky this stands in for `./check.sh test`, whose sandbox refuses loopback there (#177).
+- [ ] `./check.sh` passes, and its last line (`check.sh: 7 stages passed in N s (budget 60 s)`) goes into the pull request's Evidence.
+- [ ] On macOS 27.2.1, where the test stage's sandbox refuses loopback (#177): run the six other stages one by one (`./check.sh fmt`, `hygiene`, `lint`, `types`, `secrets`, `vulns`), then `go test -race -shuffle=on -count=1 -timeout=120s -coverprofile=<tmp>/cover.out ./...`, and confirm `go tool cover -func=<tmp>/cover.out | tail -1` shows 78.8 or more. Evidence then says which stages ran, that the test stage did not, and gives the last lines of the direct run.
 - [ ] A stage that changed a gate file runs `./check.sh selftest` and reports its last line.
-- [ ] The pull request text follows `.github/pull_request_template.md`. Evidence states that six stages passed on macOS 27.2.1, that the test stage did not run there (#177), and gives the last lines of the direct `go test` run. Gate changes lists each gate file touched and why.
+- [ ] The pull request text follows `.github/pull_request_template.md`. Gate changes lists each gate file touched and why.
 - [ ] The docs named in the stage's tasks are edited in the same branch.
 
 ## Review Focus
@@ -650,7 +650,7 @@ func encodeRequest(Request) ([]byte, error); func decodeResponse([]byte) (Respon
 - [ ] **Step 1: Write the failing tests** in `plugkit_test.go`: `TestRun` (arguments reach the handler; its text reaches the writer; a handler error gives exit 1 with the message; empty stdin reaches the handler as `{}`), `TestRequestResponseJSON` (the exact JSON shapes above; a body of arbitrary bytes survives), `TestFetchOffHost` (`no_host` in a native build).
 - [ ] **Step 2: Run** `go test ./internal/plugkit -count=1`. Expected: FAIL (undefined).
 - [ ] **Step 3: Implement** the kit and write the test plugin. The `wasip1` file needs `//nolint:gosec // G103: ...` reasons on its `unsafe` use.
-- [ ] **Step 4: Run** `go test ./internal/plugkit -race -count=1` and `GOOS=wasip1 GOARCH=wasm go build -o <scratchpad>/testplugin.wasm ./internal/sandbox/testdata/testplugin`. Expected: PASS, and a `.wasm` file.
+- [ ] **Step 4: Run** `go test ./internal/plugkit -race -count=1` and `GOOS=wasip1 GOARCH=wasm go build -o <tmp>/testplugin.wasm ./internal/sandbox/testdata/testplugin`. Expected: PASS, and a `.wasm` file.
 - [ ] **Step 5: Commit** `feat(plugkit): the guest side of the plugin interface, with a test plugin`.
 
 ### Task 4.2: The sandbox
