@@ -104,6 +104,10 @@ func Parse(b []byte) (Manifest, error) {
 // not starting with ct_, which the directory tools use.
 func ValidName(name string) bool { return nameRe.MatchString(name) && !strings.HasPrefix(name, "ct_") }
 
+// ValidSecretName reports whether name is a secret name a manifest may list:
+// ^[A-Z][A-Z0-9_]{1,47}$.
+func ValidSecretName(name string) bool { return secretRe.MatchString(name) }
+
 // ValidSHA256 reports whether s is a module hash as a manifest writes it: 64 lower-case hex
 // characters.
 func ValidSHA256(s string) bool { return sha256Re.MatchString(s) }
@@ -278,7 +282,7 @@ func (m Manifest) checkSecrets() error {
 	}
 	seen := map[string]bool{}
 	for _, s := range m.Secrets {
-		if !secretRe.MatchString(s) {
+		if !ValidSecretName(s) {
 			return fmt.Errorf("secrets: %q must match ^[A-Z][A-Z0-9_]{1,47}$", s)
 		}
 		if seen[s] {

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -202,7 +203,7 @@ func (n *node) reload(ctx context.Context, force bool) error {
 		return nil
 	}
 	cfg, err := LoadConfig(n.env.Dir)
-	if err == nil && (cfg.Server == "" || cfg.Token == "") {
+	if errors.Is(err, fs.ErrNotExist) || err == nil && (cfg.Server == "" || cfg.Token == "") {
 		err = errors.New("the node is not enrolled: run ct-exec enroll")
 	}
 	if err != nil {
