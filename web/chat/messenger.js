@@ -92,6 +92,7 @@
       getKey: $("get-key"),
       optionsToggle: $("options-toggle"),
       optionsPanel: $("options-panel"),
+      voiceAutoSend: $("voice-auto-send"),
       boxPickWrap: $("box-pick-wrap"),
       boxPick: $("box-pick"),
       boxFixed: $("box-fixed"),
@@ -118,6 +119,9 @@
       transcript: $("transcript"),
       composeDrop: $("compose-drop"),
       attachStrip: $("attach-strip"),
+      recBar: $("rec-bar"),
+      recStatus: $("rec-status"),
+      recCancel: $("rec-cancel"),
       message: $("message"),
       cmdList: $("cmd-list"),
       cmdAnnounce: $("cmd-announce"),
@@ -146,7 +150,9 @@
       boxSig: null,
       preset: PRESETS[0],
       busy: null, // {ctl, preset} while an answer streams
-      recorder: null, // {mr, stream, chunks, preset} while recording from the microphone
+      stopGuard: false, // brief double-click guard when Send transitions to Stop
+      stopGuardTimer: 0,
+      recorder: null, // {mr, stream, chunks, preset, timer, cancelled} while recording from the microphone
       pendingImages: [], // [{name, dataUrl, previewUrl}] queued for the next chat message
       composeMode: "chat", // "chat" | "image" | "video"
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
@@ -1686,14 +1692,33 @@
 
     // ---- Sending ----
 
+    function armStopGuard() {
+      clearTimeout(state.stopGuardTimer);
+      state.stopGuard = true;
+      state.stopGuardTimer = setTimeout(() => {
+        clearStopGuard();
+      }, 250);
+    }
+
+    function clearStopGuard() {
+      clearTimeout(state.stopGuardTimer);
+      state.stopGuardTimer = 0;
+      if (state.stopGuard) {
+        state.stopGuard = false;
+        showButtons();
+      }
+    }
+
     function showButtons() {
       const busy = state.busy !== null;
       const rec = state.recorder !== null;
       const inGroup = !!state.preset.isGroup;
+      ui.send.hidden = busy;
       ui.send.disabled = busy || rec || (inGroup && !state.room.code);
-      ui.askAI.hidden = !inGroup;
+      ui.askAI.hidden = !inGroup || busy;
       ui.askAI.disabled = busy || rec || !state.room.code;
-      ui.stop.disabled = !busy;
+      ui.stop.hidden = !busy;
+      ui.stop.disabled = !busy || state.stopGuard;
       if (ui.imagePick) {
         ui.imagePick.disabled = busy || rec || inGroup;
       }
@@ -1919,6 +1944,7 @@
       const waiting = startWaiting(p, "Generating image on " + boxLabelName(box), box, true);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
@@ -2008,6 +2034,7 @@
       const stopped = ctl.signal.aborted;
       waiting.stop();
       state.busy = null;
+      clearStopGuard();
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
@@ -2094,6 +2121,7 @@
       const waiting = startWaiting(p, "Generating video on " + boxLabelName(box), box, true, 120);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
@@ -2183,6 +2211,7 @@
       const stopped = ctl.signal.aborted;
       waiting.stop();
       state.busy = null;
+      clearStopGuard();
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
@@ -2267,6 +2296,7 @@
       const waiting = startWaiting(p, "Running council across " + panel.map((b) => b.name).join(", "), state.box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
@@ -2360,6 +2390,7 @@
       const stopped = ctl.signal.aborted;
       waiting.stop();
       state.busy = null;
+      clearStopGuard();
       convo.el.removeAttribute("aria-busy");
       showButtons();
       if (stopped) {
@@ -2387,6 +2418,7 @@
       const waiting = startWaiting(p, "Generating speech on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
@@ -2428,6 +2460,7 @@
       const stopped = ctl.signal.aborted;
       waiting.stop();
       state.busy = null;
+      clearStopGuard();
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
@@ -2581,8 +2614,8 @@
     }
 
     // transcribeAudio sends an audio clip to POST /v1/audio/transcriptions and puts the result
-    // in the message box so the user can review or send it.
-    async function transcribeAudio(p, blob, filename) {
+    // in the message box so the user can review or send it (or sends automatically when enabled).
+    async function transcribeAudio(p, blob, filename, fromMic) {
       if (state.busy) {
         return;
       }
@@ -2607,6 +2640,7 @@
       const waiting = startWaiting(p, "Transcribing audio on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
@@ -2660,6 +2694,7 @@
       const stopped = ctl.signal.aborted;
       waiting.stop();
       state.busy = null;
+      clearStopGuard();
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
@@ -2676,9 +2711,20 @@
         const m = note(p, "meta", "");
         const provider = creditBox.display_name ? [{ iso: creditBox.display_name }, " (", { iso: creditBox.name }, ")"] : [{ iso: creditBox.name }];
         setParts(m, ["Transcribed in ", secs(performance.now() - t0), " on "].concat(provider, creditModel ? [" · ", { iso: creditModel }] : []));
+        if (fromMic && ui.voiceAutoSend && ui.voiceAutoSend.checked && p === state.preset) {
+          send();
+        }
       }
       scrollDown(false);
       statusPoller.now();
+    }
+
+    function cancelRecording() {
+      if (!state.recorder) {
+        return;
+      }
+      state.recorder.cancelled = true;
+      state.recorder.mr.stop();
     }
 
     async function toggleMic() {
@@ -2707,10 +2753,23 @@
       const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");
       const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       const chunks = [];
-      state.recorder = { mr: mr, stream: stream, chunks: chunks, preset: p };
+      const recStarted = performance.now();
+      const recTimer = setInterval(() => {
+        if (ui.recStatus) {
+          const elapsed = Math.floor((performance.now() - recStarted) / 1000);
+          setText(ui.recStatus, "Recording voice · " + elapsed + " s");
+        }
+      }, 1000);
+      state.recorder = { mr: mr, stream: stream, chunks: chunks, preset: p, timer: recTimer, cancelled: false };
       ui.mic.setAttribute("aria-pressed", "true");
       if (ui.micLabel) {
         ui.micLabel.textContent = "Stop";
+      }
+      if (ui.recStatus) {
+        setText(ui.recStatus, "Recording voice · 0 s");
+      }
+      if (ui.recBar) {
+        ui.recBar.hidden = false;
       }
       showButtons();
       mr.addEventListener("dataavailable", (e) => {
@@ -2723,17 +2782,26 @@
           track.stop();
         }
         const rec = state.recorder;
+        if (rec && rec.timer) {
+          clearInterval(rec.timer);
+        }
         state.recorder = null;
         ui.mic.setAttribute("aria-pressed", "false");
         if (ui.micLabel) {
           ui.micLabel.textContent = "Voice";
         }
+        if (ui.recBar) {
+          ui.recBar.hidden = true;
+        }
         showButtons();
+        if (rec && rec.cancelled) {
+          return;
+        }
         const type = mr.mimeType || mime || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : "webm";
         const rawBlob = new Blob(chunks, { type: type });
         const prepared = await recordingToWav(rawBlob, "recording." + ext);
-        transcribeAudio(rec ? rec.preset : p, prepared.blob, prepared.filename);
+        transcribeAudio(rec ? rec.preset : p, prepared.blob, prepared.filename, true);
       });
       mr.start();
     }
@@ -2880,21 +2948,36 @@
       return { kind: m[1].toLowerCase(), prompt: prompt };
     }
 
-    // detectDirectMediaIntent recognizes plain-English image/video creation requests so a small
-    // text-only model refusal can be rescued automatically when a media box is online.
+    // detectDirectMediaIntent recognizes plain-English and casual voice-transcribed image/video
+    // creation requests anywhere in a sentence so small text models can be rescued automatically.
     function detectDirectMediaIntent(text) {
       const raw = String(text || "").trim();
       if (!raw || raw.startsWith("/")) {
         return null;
       }
-      const vid = /^(?:please\s+|can you\s+|could you\s+)?(?:create|generate|make|render|animate|produce)\s+(?:me\s+)?(?:a\s+|an\s+|short\s+)?video(?:\s+clip)?(?:\s+(?:of|about|showing|depicting|with))?\s*[:,-]?\s*(.+)$/i.exec(raw);
-      if (vid && vid[1].trim()) {
-        return { kind: "video", prompt: vid[1].trim() };
+      if (/\b(?:how (?:do|to|does)|explain|why|what is)\b/i.test(raw)) {
+        return null;
       }
-      const img = /^(?:please\s+|can you\s+|could you\s+)?(?:create|generate|make|draw|paint|sketch|render|illustrate|design)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster)\s+(?:of|about|showing|depicting|with)?\s*[:,-]?\s*)?(.+)$/i.exec(raw);
-      if (img && img[1].trim()) {
-        if (/^(?:please\s+|can you\s+|could you\s+)?(?:draw|paint|sketch|illustrate)\b/i.test(raw) || /\b(?:image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster)\b/i.test(raw)) {
-          return { kind: "image", prompt: img[1].trim() };
+      const cleanPrompt = (s) => String(s || "").trim().replace(/[\s,.;:!?]+$/, "").replace(/\s+(?:please|thanks|thank you)$/i, "").trim();
+      const vid = /\b(?:create|generate|make|render|animate|produce|give me|show me|i(?:'d| would)?\s+(?:like|want))\s+(?:me\s+|us\s+)?(?:a\s+|an\s+|some\s+|short\s+|quick\s+)?(?:video(?:\s+clip)?|animation|clip)(?:\s+(?:of|about|showing|depicting|with|featuring))?\s*[:,-]?\s*(.+)$/i.exec(raw);
+      if (vid) {
+        const p = cleanPrompt(vid[1]);
+        if (p.length >= 3) {
+          return { kind: "video", prompt: p };
+        }
+      }
+      const img = /\b(?:create|generate|make|draw|paint|sketch|render|illustrate|design|give me|show me|i(?:'d| would)?\s+(?:like|want))\s+(?:me\s+|us\s+)?(?:a\s+|an\s+|some\s+|new\s+)?(?:image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster|graphic)(?:\s+(?:of|about|showing|depicting|with|featuring))?\s*[:,-]?\s*(.+)$/i.exec(raw);
+      if (img) {
+        const p = cleanPrompt(img[1]);
+        if (p.length >= 3) {
+          return { kind: "image", prompt: p };
+        }
+      }
+      const draw = /\b(?:draw|paint|sketch|illustrate)\s+(?:me\s+|us\s+)?(?:a\s+|an\s+)?(.+)$/i.exec(raw);
+      if (draw) {
+        const p = cleanPrompt(draw[1]);
+        if (p.length >= 3) {
+          return { kind: "image", prompt: p };
         }
       }
       return null;
@@ -2910,16 +2993,16 @@
       }
       const tools = [];
       if (poolHasCap("images")) {
-        tools.push("For an image generation request, reply with ONLY [[GENERATE_IMAGE: <detailed visual prompt>]].");
+        tools.push('When the user asks to create, generate, draw, paint, make, or render an image, picture, photo, artwork, logo, or illustration (even in casual or voice-transcribed speech like "hey can you make a picture of a cat"), reply with ONLY [[GENERATE_IMAGE: <detailed visual prompt>]] and no other words.');
       }
       if (poolHasCap("videos")) {
-        tools.push("For a video generation request, reply with ONLY [[GENERATE_VIDEO: <detailed motion prompt>]].");
+        tools.push('When the user asks to create, generate, animate, or make a video or clip (even in casual speech like "hey make me a video of waves"), reply with ONLY [[GENERATE_VIDEO: <detailed motion prompt>]] and no other words.');
       }
       if (!tools.length) {
         return p.system;
       }
       return p.system + "\n\nThe community compute pool can generate media directly. " + tools.join(" ") +
-        " Use the tag only when the user asks to create or generate an image or video; otherwise answer normally.";
+        " Do not claim to be text-only or unable to generate media when asked; emit the tag instead. For normal conversation, answer normally.";
     }
 
     // buildHistoryMessages serializes the full conversation for the next request so context
@@ -3063,6 +3146,7 @@
       const waiting = startWaiting(p, "Waiting for " + boxLabelName(box) + ".", box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
 
@@ -3118,6 +3202,7 @@
           const reasoning = delta.reasoning_content || delta.reasoning;
           if ((content || reasoning) && !first) {
             first = performance.now();
+            clearStopGuard();
           }
           if (reasoning && !answerEl) { // reasoning before any answer: the model is thinking
             waiting.setStatic("Thinking.");
@@ -3178,6 +3263,7 @@
       }
       waiting.stop();
       state.busy = null;
+      clearStopGuard();
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
@@ -3200,7 +3286,7 @@
         }
       } else {
         const directive = parseMediaDirective(answer);
-        const mediaReq = directive || (attached.length === 0 && looksLikeMediaRefusal(answer) ? detectDirectMediaIntent(text) : null);
+        const mediaReq = directive || (attached.length === 0 ? detectDirectMediaIntent(text) : null);
         const mediaCap = mediaReq ? (mediaReq.kind === "video" ? "videos" : "images") : "";
         if (mediaReq && poolHasCap(mediaCap)) {
           if (answerEl && answerEl.parentElement) {
@@ -3691,6 +3777,9 @@
       }
     });
     ui.mic.addEventListener("click", () => toggleMic());
+    if (ui.recCancel) {
+      ui.recCancel.addEventListener("click", () => cancelRecording());
+    }
     ui.audioPick.addEventListener("click", () => ui.audioFile.click());
     ui.audioFile.addEventListener("change", () => {
       const f = ui.audioFile.files && ui.audioFile.files[0];

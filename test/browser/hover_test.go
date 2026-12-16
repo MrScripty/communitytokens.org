@@ -234,16 +234,10 @@ func hoverWalk(t *testing.T, vp viewport) {
 		hoverShot(p, vp, "messenger", "hover", ".compose")
 		pointerAway(p)
 
-		before := lookOf(p, "#stop")
-		pointer(p, "#stop")
-		after := lookOf(p, "#stop")
-		if before != after {
-			t.Errorf("the disabled Stop changed on hover: %s, then %s", before, after)
+		// Stop shares the Send slot inside the unified prompt box and stays hidden while idle.
+		if !eval[bool](p, "stop hidden at rest", `document.querySelector("#stop").hidden && document.querySelector("#stop").disabled`) {
+			t.Error("#stop should be hidden and disabled while idle")
 		}
-		if after.Bg != hoverGrey {
-			t.Errorf("the disabled Stop is %s, want grey", after.Bg)
-		}
-		pointerAway(p)
 
 		rest := eval[string](p, "title button", `getComputedStyle(document.querySelector(".tb-min .wb")).backgroundColor`)
 		pointer(p, ".tb-min")

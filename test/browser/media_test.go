@@ -784,13 +784,17 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 	p.open(s.origin + "/messenger#k=" + k.Key)
 	p.wait("pool online with 3 boxes", `document.querySelector("#box-pick").value === "__pool__" && document.querySelector("#load").textContent.includes("3 online boxes")`, 10*time.Second)
 
-	// 1. Mobile app shell fits strictly inside 100dvh without page-level vertical or horizontal scroll.
+	// 1. Mobile app shell fits strictly inside 100dvh without page-level vertical or horizontal scroll,
+	//    Send lives inside .compose-box, and Stop is hidden while idle.
 	if !p.check("fixed mobile viewport", `document.documentElement.scrollHeight <= window.innerHeight + 1 && document.documentElement.scrollWidth <= window.innerWidth`) {
 		t.Errorf("mobile messenger overflows viewport: scrollH=%v innerH=%v scrollW=%v innerW=%v",
 			p.eval("scrollH", `String(document.documentElement.scrollHeight)`),
 			p.eval("innerH", `String(window.innerHeight)`),
 			p.eval("scrollW", `String(document.documentElement.scrollWidth)`),
 			p.eval("innerW", `String(window.innerWidth)`))
+	}
+	if !p.check("send inside unified compose box and stop hidden when idle", `!!document.querySelector(".compose-box #send") && !document.querySelector("#send").hidden && document.querySelector("#stop").hidden`) {
+		t.Error("expected #send inside .compose-box and #stop hidden while idle")
 	}
 	checkChatPage(t, p)
 
@@ -802,8 +806,9 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 		return !!vid && vid.src.startsWith("blob:") && !!cap && cap.textContent.includes("box-video");
 	})()`, 15*time.Second)
 
-	// 3. Natural-language image prompt -> rescues text-model refusal -> auto-dispatches to box-image.
-	p.send("create an image of a cedar forest", true)
+	// 3. Casual voice-style image prompt ("Hello, can you create an image of...") -> rescues text-model
+	//    refusal -> auto-dispatches to box-image.
+	p.send("Hello, can you create an image of a cedar forest?", true)
 	p.wait("rescued image rendered", `(() => {
 		const imgs = document.querySelectorAll(".convo:not([hidden]) .media-img");
 		if (imgs.length < 1) return false;

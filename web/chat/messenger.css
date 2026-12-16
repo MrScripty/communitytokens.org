@@ -505,6 +505,21 @@ label,
   color: var(--quiet);
 }
 
+.options-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1rem;
+}
+
+.options-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .pick-item {
   display: inline-flex;
   align-items: center;
@@ -622,6 +637,13 @@ label,
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 0;
+}
+
+.chat-head #clear {
+  flex: 0 0 auto;
+  padding: 0.1rem 0.42rem;
+  white-space: nowrap;
 }
 
 .chat-head img {
@@ -633,6 +655,7 @@ label,
 .chat-who {
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 
 .chat-who-line {
@@ -655,14 +678,18 @@ label,
 
 .cap-badges {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  gap: 0.25rem;
   margin-top: 0.15rem;
 }
 
 .cap-badge {
   display: inline-block;
-  padding: 0 0.45rem;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 0.4rem;
   background: var(--code);
   color: var(--ink);
   border: 1px solid var(--mid);
@@ -1108,9 +1135,7 @@ label,
 }
 
 .compose {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.5rem;
+  display: block;
 }
 
 .compose-input {
@@ -1120,9 +1145,96 @@ label,
   min-width: 0;
 }
 
-.compose textarea {
+.compose-box {
+  background: var(--paper);
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+}
+
+.compose-box textarea {
   resize: vertical;
-  min-height: 3.4rem;
+  min-height: 3rem;
+  border: 0;
+  background: transparent;
+  padding: 0.4rem 0.55rem 0.25rem;
+}
+
+.compose-box textarea:focus {
+  outline: none;
+}
+
+.compose-box:focus-within {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+.compose-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 0.45rem;
+  padding: 0.28rem 0.4rem;
+  background: var(--code);
+  border-top: 1px solid var(--light);
+}
+
+.compose-media {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0;
+}
+
+.compose-media .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.compose-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.compose-submit {
+  min-width: 4.5rem;
+  padding: 0.18rem 0.8rem;
+  font-weight: 700;
+}
+
+.btn-stop:not(:disabled) {
+  background: var(--them);
+  color: var(--paper);
+}
+
+.rec-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.55rem;
+  background: var(--code);
+  border-bottom: 1px solid var(--mid);
+  color: var(--them);
+  font-weight: 700;
+}
+
+.rec-bar #rec-cancel {
+  margin-left: auto;
+}
+
+.rec-dot {
+  display: inline-block;
+  width: 0.65rem;
+  height: 0.65rem;
+  background: var(--them);
+  border: 1px solid var(--ink);
+  flex: 0 0 auto;
 }
 
 .cmd-list {
@@ -1368,7 +1480,13 @@ label,
 
   .chat-head {
     flex-wrap: nowrap;
+    align-items: center;
     gap: 0.35rem;
+  }
+
+  .chat-head #clear {
+    font-size: 0.875rem;
+    padding: 0.08rem 0.35rem;
   }
 
   .chat-head img {
@@ -1399,34 +1517,34 @@ label,
   }
 
   .compose {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.25rem;
+    display: block;
   }
 
-  .compose textarea {
-    min-height: 2.6rem;
-    max-height: 6rem;
-    padding: 0.25rem 0.4rem;
+  .compose-box textarea {
+    min-height: 2.4rem;
+    max-height: 5.5rem;
+    padding: 0.3rem 0.45rem 0.2rem;
+  }
+
+  .compose-bar {
+    padding: 0.22rem 0.3rem;
+    gap: 0.25rem;
   }
 
   .compose-media {
-    gap: 0.25rem;
-    margin-top: 0.2rem;
+    gap: 0.22rem;
+    margin-top: 0;
   }
 
   .compose-media .btn {
-    min-height: 2.15rem;
-    padding: 0.12rem 0.45rem;
+    min-height: 2rem;
+    padding: 0.1rem 0.38rem;
   }
 
-  .compose-buttons {
-    flex-direction: row;
-    gap: 0.3rem;
-  }
-
-  .compose-buttons .btn {
-    flex: 1 1 auto;
-    min-height: 2.3rem;
+  .compose-submit {
+    min-width: 4rem;
+    min-height: 2rem;
+    padding: 0.12rem 0.65rem;
   }
 
   .statusbar {
