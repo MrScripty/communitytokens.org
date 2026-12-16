@@ -16,6 +16,8 @@ func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
 	e := newGatewayEnv(t, fc)
 
 	chatCard := testCard("sev-mac")
+	chatCard.Hardware.OS = "Ubuntu 24.04.5 LTS"
+	chatCard.Engine = proto.EngineInfo{Name: "vLLM", Version: "0.35.0"}
 	chatCard.AgentVersion = "0.1.11"
 	chatCard.AllowTools = true
 	chatCard.Capabilities = []string{proto.CapChat}
@@ -140,10 +142,19 @@ func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
 		t.Fatalf("ct_network_stats = %+v", statsRes)
 	}
 
-	// ct_list_boxes filters by status, capability, allow_tools_only and excludes test-* boxes.
+	// ct_list_boxes filters by status, capability, allow_tools_only, excludes test-* boxes,
+	// and never leaks exact OS, engine, or agent version banners.
 	allBoxes := toolCall("ct_list_boxes", `{}`)
 	if strings.Contains(allBoxes.Content[0].Text, "test-hidden") {
 		t.Fatalf("ct_list_boxes leaked test box: %s", allBoxes.Content[0].Text)
+	}
+	for _, leak := range []string{"Ubuntu 24.04", "24.04.5", "0.35.0", "agent_version", "0.1.11"} {
+		if strings.Contains(allBoxes.Content[0].Text, leak) {
+			t.Fatalf("ct_list_boxes leaked %q: %s", leak, allBoxes.Content[0].Text)
+		}
+	}
+	if !strings.Contains(allBoxes.Content[0].Text, `"os": "Linux"`) || !strings.Contains(allBoxes.Content[0].Text, `"name": "vLLM"`) {
+		t.Fatalf("ct_list_boxes missing coarse OS/engine name: %s", allBoxes.Content[0].Text)
 	}
 	onlineTools := toolCall("ct_list_boxes", `{"status":"online","allow_tools_only":true}`)
 	if !strings.Contains(onlineTools.Content[0].Text, `"count": 1`) || !strings.Contains(onlineTools.Content[0].Text, `"sev"`) {
