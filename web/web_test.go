@@ -1268,7 +1268,6 @@ func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 		{"index.html hero button", index, `<a class="button" href="/showcase">Community showcase</a>`},
 		{"index.html featured section", index, `id="community-showcase"`},
 		{"index.html showcase list", index, `id="home-showcase-list"`},
-		{"index.html hero boxes strip", index, `id="home-hero-boxes"`},
 		{"app.js showcase fetch", app, `"/api/showcase"`},
 		{"app.js hero link", app, `"/hero/" + encodeURIComponent(`},
 		{"app.js lead spotlight card", app, `home-showcase-card--lead`},
@@ -1278,5 +1277,8 @@ func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 		if !strings.Contains(c.text, c.want) {
 			t.Errorf("%s lacks %q", c.name, c.want)
 		}
+	}
+	if strings.Contains(index, `id="home-hero-boxes"`) {
+		t.Error("index.html should not render the redundant Featured Hero Boxes strip inside CommunityShowcase.exe")
 	}
 }

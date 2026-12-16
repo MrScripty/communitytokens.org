@@ -664,63 +664,9 @@
     return card;
   }
 
-  function renderHeroStrip(container, heroNames, boxMap) {
-    if (!container || heroNames.length === 0) {
-      if (container) container.hidden = true;
-      return;
-    }
-    const heading = document.createElement("h3");
-    heading.className = "home-hero-strip-title";
-    heading.textContent = "Featured Hero Boxes";
-    const grid = document.createElement("div");
-    grid.className = "home-hero-grid";
-
-    for (const name of heroNames.slice(0, 6)) {
-      const info = boxMap[name];
-      const card = document.createElement("a");
-      card.className = "home-hero-card";
-      card.href = "/hero/" + encodeURIComponent(name);
-
-      const top = document.createElement("div");
-      top.className = "home-hero-card-top";
-      const dot = document.createElement("span");
-      dot.className = "hero-dot" + (info && info.status === "online" ? " online" : "");
-      dot.setAttribute("aria-hidden", "true");
-      top.append(dot);
-      const title = document.createElement("strong");
-      title.textContent = (info && info.display_name) ? info.display_name : name;
-      top.append(title);
-      card.append(top);
-
-      const sub = document.createElement("p");
-      sub.className = "home-hero-card-sub";
-      const parts = [name];
-      if (info && info.location) parts.push(info.location);
-      sub.textContent = parts.join(" · ");
-      card.append(sub);
-
-      if (info && Array.isArray(info.models) && info.models.length > 0) {
-        const mod = document.createElement("p");
-        mod.className = "home-hero-card-models";
-        mod.textContent = info.models.slice(0, 2).map((m) => m.name).filter(Boolean).join(", ");
-        card.append(mod);
-      }
-
-      const foot = document.createElement("span");
-      foot.className = "home-hero-card-cta";
-      foot.textContent = "Hero profile";
-      card.append(foot);
-
-      grid.append(card);
-    }
-    container.replaceChildren(heading, grid);
-    container.hidden = false;
-  }
-
   async function loadHomeShowcase() {
     const listEl = $("home-showcase-list");
     const statusEl = $("home-showcase-status");
-    const heroEl = $("home-hero-boxes");
     if (!listEl || !statusEl) return;
 
     const [scRes, boxRes] = await Promise.all([
@@ -729,34 +675,16 @@
     ]);
 
     const boxMap = {};
-    const onlineBoxes = [];
     if (boxRes.ok && Array.isArray(boxRes.data)) {
       for (const b of boxRes.data) {
         if (b && typeof b.name === "string" && BOX_RE.test(b.name) && !b.test) {
           boxMap[b.name] = b;
-          if (b.status === "online") onlineBoxes.push(b.name);
         }
       }
     }
 
     const items = scRes.ok && Array.isArray(scRes.data) ? scRes.data : [];
     const featured = items.slice(0, 3);
-    const seenHero = {};
-    const heroNames = [];
-    for (const it of featured) {
-      for (const n of showcaseNodesOf(it)) {
-        if (!seenHero[n.box]) {
-          seenHero[n.box] = true;
-          heroNames.push(n.box);
-        }
-      }
-    }
-    for (const b of onlineBoxes) {
-      if (!seenHero[b] && heroNames.length < 6) {
-        seenHero[b] = true;
-        heroNames.push(b);
-      }
-    }
 
     if (featured.length === 0) {
       setText(statusEl, "Community builds published via POST /api/showcase appear here.");
@@ -770,7 +698,6 @@
       );
       listEl.replaceChildren(...featured.map((it, idx) => renderHomeShowcaseCard(it, boxMap, idx === 0)));
     }
-    renderHeroStrip(heroEl, heroNames, boxMap);
   }
 
   loadHomeShowcase();
