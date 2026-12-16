@@ -90,7 +90,7 @@ flowchart LR
       <img src="web/img/bear.png" width="76" alt="Compute Provider Bear"><br>
       <strong>Share a dedicated box</strong><br><br>
       Run Ollama, LM Studio, vLLM, Whisper, Kokoro or a video rig on loopback, then enrol at <a href="https://communitytokens.org/#share-your-computer">Share your computer</a>.<br><br>
-      Outbound WSS only. Change models or media ports later with <code>ct-agent configure</code>.
+      Outbound WSS only. Change models or media ports later with <code>ct-agent configure</code>, or serve from another port for one run with <code>ct-agent run --engine PORT</code>.
     </td>
     <td align="center" width="33%" valign="top">
       <img src="web/img/critter.png" width="76" alt="BrowserNode Critter"><br>

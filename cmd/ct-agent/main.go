@@ -2,7 +2,7 @@
 //
 //	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]
 //	ct-agent configure [--engine URL] [--model NAME] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--config PATH]
+//	ct-agent run [--keep-alive DURATION] [--engine URL] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
 
@@ -30,9 +30,11 @@ Usage:
   ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME]
                                                        enroll this computer with the code from the page
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
-  ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
+  ct-agent run [--keep-alive DURATION] [--engine URL]  serve the box until Ctrl-C; for models ct-agent serves
                                                        through Ollama's native chat, Ollama keeps them
-                                                       loaded DURATION after each call (default 30m)
+                                                       loaded DURATION after each call (default 30m);
+                                                       --engine serves from another loopback port or URL
+                                                       for this run only
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
@@ -45,7 +47,7 @@ var runAgent = agent.Run
 var synopsis = map[string]string{
 	"enroll":    "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--config PATH]",
+	"run":       "ct-agent run [--keep-alive DURATION] [--engine URL] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 }
 
@@ -106,6 +108,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
 	if cmd == "run" {
+		fs.StringVar(engineURL, "engine", "", "serve from this local loopback `port or URL` on 127.0.0.1 or ::1 for this run only; "+
+			"config.json keeps the saved address. The shared models must be there")
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
 			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
 				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+

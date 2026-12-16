@@ -135,7 +135,7 @@ func TestKeepAliveFlag(t *testing.T) {
 	const native = "models ct-agent serves through Ollama's native chat"
 	var out bytes.Buffer
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--config PATH]") ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--engine URL] [--config PATH]") ||
 		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
 		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), native) ||
 		!strings.Contains(out.String(), "other models keep the engine's own setting") {
