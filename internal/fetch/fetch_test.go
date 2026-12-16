@@ -784,6 +784,7 @@ func TestFetchSecretReflectedEscaped(t *testing.T) {
 	const (
 		slashKey = "fixture/test-key/0123456789=="
 		plusKey  = "fixture+test-key+0123456789=="
+		mixKey   = "fixture/fixture+fixture=="
 		quoteKey = `operator"secret\value-0123456789`
 		emojiKey = "operator-secret-\U0001F600-0123456789"
 	)
@@ -824,6 +825,14 @@ func TestFetchSecretReflectedEscaped(t *testing.T) {
 			body: func(k string) string { return "%zz %4 % key=" + strings.ReplaceAll(k, "/", "%2F") }, want: "secret_reflected"},
 		{name: "percent-escaped in the media type", secret: slashKey,
 			ctype: "text/" + strings.NewReplacer("/", "%2F", "=", "%3D").Replace(slashKey), want: "secret_reflected"},
+		// A JSON echo of a URL that holds the key: JSON escapes the slashes, the URL encodes the plus.
+		{name: "\\/ and %2B in the same key", secret: mixKey, ctype: "application/json",
+			body: func(k string) string {
+				return `{"url":"https:\/\/api.example\/?key=` + strings.NewReplacer("/", `\/`, "+", "%2B").Replace(k) + `"}`
+			}, want: "secret_reflected"},
+		// A percent-encoded JSON escape: %5C%2F is \/.
+		{name: "/ as %5C%2F", secret: slashKey, ctype: "text/plain",
+			body: func(k string) string { return "key=" + strings.ReplaceAll(k, "/", "%5C%2F") }, want: "secret_reflected"},
 		// The accepted case: an encoding the server applies on purpose hides nothing it echoes.
 		{name: "a base64 echo", secret: slashKey, ctype: "application/json",
 			body: func(k string) string { return jsonBody(base64.StdEncoding.EncodeToString([]byte(k))) }},
@@ -853,12 +862,16 @@ func TestFetchSecretReflectedEscaped(t *testing.T) {
 	}
 }
 
-// The decoders read one byte of input for at most one byte of output, so each reading stays
-// within the response cap.
+// The decoders read one byte of input for at most one byte of output, so each of the five readings,
+// the composed ones included, stays within the response cap.
 func TestReadingsDoNotGrow(t *testing.T) {
-	for _, in := range []string{``, `\`, `\u`, `\ud83d`, `\ud83d` + `\u0041`, `\udc00`, `%`, `%4`, `%41`, `\u0063%2F\/`, `plain`} {
-		for i, read := range readings {
-			if out := read([]byte(in)); len(out) > len(in) {
+	for _, in := range []string{``, `\`, `\u`, `\ud83d`, `\ud83d` + `\u0041`, `\udc00`, `%`, `%4`, `%41`, `%5C%2F`, `%5c%5C%2F`, `\%2F`, `\u0025` + `2F`, `\u0063%2F\/`, `plain`} {
+		rs := readings([]byte(in))
+		if len(rs) > 5 {
+			t.Errorf("%q has %d readings, want at most 5", in, len(rs))
+		}
+		for i, out := range rs {
+			if len(out) > len(in) {
 				t.Errorf("reading %d of %q answered %q, longer than its input", i, in, out)
 			}
 		}

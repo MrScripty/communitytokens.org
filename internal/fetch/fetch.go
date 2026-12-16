@@ -341,13 +341,28 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 	return out, ""
 }
 
-// readings are the ways step 11 reads a response: as sent, with JSON string escapes decoded, and
-// with percent-escapes decoded. Each answers at most as many bytes as it reads, so the scan stays
-// within the response cap.
-var readings = []func([]byte) []byte{
-	func(b []byte) []byte { return b },
-	jsonUnescape,
-	percentDecode,
+// readings answers the ways step 11 reads b: as sent, with JSON string escapes decoded, with
+// percent-escapes decoded, and the two composed one level each way: JSON-unescaped then
+// percent-decoded, and percent-decoded then JSON-unescaped. Deeper nesting stays outside the scan.
+// Every decoded escape shortens its input, so a decoder that changed nothing answers bytes of the
+// same length: that reading, and the composed reading that starts with it, are left out. Each
+// reading is one pass of each decoder and at most len(b) bytes, so the scan stays within the
+// response cap.
+func readings(b []byte) [][]byte {
+	out := [][]byte{b}
+	if j := jsonUnescape(b); len(j) < len(b) {
+		out = append(out, j)
+		if jp := percentDecode(j); len(jp) < len(j) {
+			out = append(out, jp)
+		}
+	}
+	if p := percentDecode(b); len(p) < len(b) {
+		out = append(out, p)
+		if pj := jsonUnescape(p); len(pj) < len(p) {
+			out = append(out, pj)
+		}
+	}
+	return out
 }
 
 // reflects reports whether the body, or the media type in any case, holds one of the secret's
@@ -356,11 +371,16 @@ func reflects(secret []string, body []byte, mediaType string) bool {
 	if len(secret) == 0 {
 		return false
 	}
-	for _, read := range readings {
-		b := read(body)
-		mt := strings.ToLower(string(read([]byte(mediaType))))
-		for _, s := range secret {
-			if bytes.Contains(b, []byte(s)) || strings.Contains(mt, strings.ToLower(s)) {
+	bodies, types := readings(body), readings([]byte(mediaType))
+	for _, s := range secret {
+		for _, b := range bodies {
+			if bytes.Contains(b, []byte(s)) {
+				return true
+			}
+		}
+		low := strings.ToLower(s)
+		for _, t := range types {
+			if strings.Contains(strings.ToLower(string(t)), low) {
 				return true
 			}
 		}
