@@ -195,7 +195,7 @@ func recvCall(t *testing.T, ch <-chan callResult) callResult {
 }
 
 func testCall(id string) NodeCall {
-	return NodeCall{ID: id, Tool: "weather", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256, KeyLabel: "abc123", Args: json.RawMessage(`{"q":"rain"}`),
+	return NodeCall{ID: id, Tool: "weather", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256, Args: json.RawMessage(`{"q":"rain"}`),
 		Timeout: 5 * time.Second, MaxResultBytes: 1024}
 }
 
@@ -330,7 +330,7 @@ func TestNodeHeartbeatOffline(t *testing.T) {
 }
 
 // TestNodeCallRoundTrip: the node receives the tool and the argument bytes the receipt hashes;
-// the receipt verifies under PublicKey and names the node, tool, label, call id and time.
+// the receipt verifies under PublicKey and names the node, tool, call id and time, and no key label.
 func TestNodeCallRoundTrip(t *testing.T) {
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc, noHeartbeat)
@@ -355,9 +355,16 @@ func TestNodeCallRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: receipt: %v", tc.name, err)
 		}
+		var members map[string]json.RawMessage
+		if err := json.Unmarshal(f.Receipt, &members); err != nil {
+			t.Fatalf("%s: receipt body: %v", tc.name, err)
+		}
+		if _, ok := members["key"]; ok {
+			t.Fatalf("%s: receipt %s names the caller's key label", tc.name, f.Receipt)
+		}
 		sum := sha256.Sum256(f.Args)
 		want := proto.Receipt{V: 1, Gateway: testDomain, KeyID: proto.GatewayKeyID(e.hub.PublicKey()), Call: c.ID,
-			Node: "node-rt", Tool: "weather", PluginSHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256, Label: "abc123", TS: fc.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+			Node: "node-rt", Tool: "weather", PluginSHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256, TS: fc.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
 		if r != want {
 			t.Fatalf("%s: receipt %+v, want %+v", tc.name, r, want)
 		}

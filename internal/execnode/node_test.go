@@ -31,10 +31,9 @@ import (
 )
 
 const (
-	echoTool  = "echo_tool"
-	nodeName  = "node-a"
-	testLabel = "abcdef"
-	domain    = "communitytokens.org"
+	echoTool = "echo_tool"
+	nodeName = "node-a"
+	domain   = "communitytokens.org"
 )
 
 func testSHA() string { return plugin.FileSHA256(testPluginWasm) }
@@ -141,7 +140,7 @@ var callIDs atomic.Uint64
 func (e *hubEnv) call(args string, tool, sha string) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return e.hub.Load().Call(ctx, nodeName, gateway.NodeCall{ID: fmt.Sprintf("call-%d", callIDs.Add(1)), Tool: tool, KeyLabel: testLabel,
+	return e.hub.Load().Call(ctx, nodeName, gateway.NodeCall{ID: fmt.Sprintf("call-%d", callIDs.Add(1)), Tool: tool,
 		SHA256: sha, ManifestSHA256: e.msha, Args: json.RawMessage(args), Timeout: 15 * time.Second, MaxResultBytes: 262144})
 }
 
@@ -356,8 +355,8 @@ func TestNodeKeepsReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the kept receipt does not verify under the hub's key: %v", err)
 	}
-	if r.Tool != echoTool || r.Label != testLabel || r.Node != nodeName {
-		t.Fatalf("receipt %+v, want tool %s, label %s, node %s", r, echoTool, testLabel, nodeName)
+	if r.Tool != echoTool || r.Node != nodeName {
+		t.Fatalf("receipt %+v, want tool %s, node %s", r, echoTool, nodeName)
 	}
 	fi, err := os.Stat(filepath.Join(dir, "receipts.jsonl"))
 	if err != nil || fi.Mode().Perm() != 0o600 {
@@ -510,7 +509,7 @@ func (g *fakeGateway) next() *gwConn {
 func (g *fakeGateway) receipt(call, tool, args string) proto.Receipt {
 	sum := sha256.Sum256([]byte(args))
 	return proto.Receipt{V: 1, Gateway: domain, KeyID: proto.GatewayKeyID(g.pub()), Call: call, Node: nodeName, Tool: tool,
-		PluginSHA256: testSHA(), ManifestSHA256: testManifestSHA(), Label: testLabel, TS: time.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+		PluginSHA256: testSHA(), ManifestSHA256: testManifestSHA(), TS: time.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
 }
 
 // callRaw writes a call frame whose args are the exact bytes given, and returns the result frame.

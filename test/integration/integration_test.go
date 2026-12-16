@@ -71,7 +71,8 @@ func TestEndToEndStub(t *testing.T) {
 
 	c := s.card(t, box)
 	if c.Status != "online" || c.DisplayName != "Integration "+box || c.Location != "Vancouver" ||
-		c.Hardware.Chip != "Apple M4 Pro" || c.Hardware.MemoryGB != 48 || c.Engine.Name != "Ollama" || c.Engine.Version != "0.40.21" {
+		c.Hardware.Chip != "Apple M4 Pro" || c.Hardware.MemoryGB != 48 || c.Hardware.OS != "macOS" ||
+		c.Engine.Name != "Ollama" || c.Engine.Version != "" {
 		t.Errorf("card %+v", c)
 	}
 	// What Ollama 0.40.21 reports for Qwen4's MLX build, from the captured /api/tags and /api/show.
@@ -308,9 +309,9 @@ func ollamaRun(t *testing.T, model, box string, maxTokens int) {
 	}
 	cm := c.Models[0]
 	sb, _ := s.st.GetBox(t.Context(), box)
-	t.Logf("card: %s, %s %s, %s, %d GB, %d GPU cores; model %s (%s, %s, context %d %s)", c.Status, c.Engine.Name, c.Engine.Version,
+	t.Logf("card: %s, %s, %s, %d GB, %d GPU cores; model %s (%s, %s, context %d %s)", c.Status, c.Engine.Name,
 		c.Hardware.Chip, c.Hardware.MemoryGB, c.Hardware.GPUCores, cm.Name, cm.Parameters, cm.Quantization, cm.ContextLength, wantLabel)
-	if c.Status != "online" || c.Engine.Name != "Ollama" || c.Engine.Version == "" || cm.Name != model ||
+	if c.Status != "online" || c.Engine.Name != "Ollama" || c.Engine.Version != "" || cm.Name != model ||
 		cm.Parameters != show.parameters || cm.Quantization != show.quantization || cm.ContextLength != wantCtx ||
 		cm.ContextLabel != wantLabel || !strings.Contains(sb.CardJSON, `"context_label":"`+wantLabel+`"`) {
 		t.Errorf("card %+v (%s), Ollama says %+v, context %d %q", c, sb.CardJSON, show, wantCtx, wantLabel)
@@ -571,6 +572,7 @@ type cardView struct {
 		Chip     string `json:"chip"`
 		MemoryGB int    `json:"memory_gb"`
 		GPUCores int    `json:"gpu_cores"`
+		OS       string `json:"os"`
 	} `json:"hardware"`
 	Engine struct {
 		Name    string `json:"name"`

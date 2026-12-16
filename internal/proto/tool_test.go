@@ -28,7 +28,7 @@ func keyFromSeed(b byte) (ed25519.PrivateKey, ed25519.PublicKey) {
 func testReceipt() Receipt {
 	return Receipt{V: 1, Gateway: "communitytokens.org", KeyID: "0123456789abcdef", Call: "c-42",
 		Node: "sevs-node", Tool: "echo", PluginSHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-		ManifestSHA256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae", Label: "ci", TS: 1765800000,
+		ManifestSHA256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae", TS: 1765800000,
 		ArgsSHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
 }
 
@@ -78,8 +78,9 @@ func TestReceiptTamper(t *testing.T) {
 func TestReceiptStrictDecode(t *testing.T) {
 	priv, pub := testKey()
 	for name, body := range map[string]string{
-		"unknown field": `{"v":1,"gateway":"g","kid":"k","call":"c","node":"n","tool":"t","key":"l","ts":1,"args_sha256":"a","extra":1}`,
-		"trailing data": `{"v":1,"gateway":"g","kid":"k","call":"c","node":"n","tool":"t","key":"l","ts":1,"args_sha256":"a"} {}`,
+		"unknown field": `{"v":1,"gateway":"g","kid":"k","call":"c","node":"n","tool":"t","ts":1,"args_sha256":"a","extra":1}`,
+		"key label":     `{"v":1,"gateway":"g","kid":"k","call":"c","node":"n","tool":"t","key":"l","ts":1,"args_sha256":"a"}`,
+		"trailing data": `{"v":1,"gateway":"g","kid":"k","call":"c","node":"n","tool":"t","ts":1,"args_sha256":"a"} {}`,
 		"not an object": `[]`,
 	} {
 		// A valid signature over the bytes: the strict decode alone refuses them.
@@ -96,7 +97,7 @@ func TestReceiptBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"v":1,"gateway":"communitytokens.org","kid":"0123456789abcdef","call":"c-42","node":"sevs-node","tool":"echo","plugin_sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","manifest_sha256":"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae","key":"ci","ts":1765800000,"args_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}`
+	const want = `{"v":1,"gateway":"communitytokens.org","kid":"0123456789abcdef","call":"c-42","node":"sevs-node","tool":"echo","plugin_sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","manifest_sha256":"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae","ts":1765800000,"args_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}`
 	if string(body) != want {
 		t.Fatalf("receipt bytes changed:\n got %s\nwant %s", body, want)
 	}

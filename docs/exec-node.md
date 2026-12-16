@@ -138,7 +138,7 @@ Each command except `version` takes `--dir PATH`. The node rereads its configura
 
 ## Receipts
 
-The gateway signs a receipt for every call it sends. The node checks the signature against the gateway's key, which it pinned at its first connection, and appends the receipt and its signature as one line to `receipts.jsonl` in the node directory. A receipt holds the gateway's domain, the key id, the call id, the node, the tool, the plugin's approved module SHA-256, the approved manifest's SHA-256, the caller's key label, the time and the SHA-256 of the arguments. It holds no argument text.
+The gateway signs a receipt for every call it sends. The node checks the signature against the gateway's key, which it pinned at its first connection, and appends the receipt and its signature as one line to `receipts.jsonl` in the node directory. A receipt holds the gateway's domain, the key id, the call id, the node, the tool, the plugin's approved module SHA-256, the approved manifest's SHA-256, the time and the SHA-256 of the arguments. It holds no argument text.
 
 Check a line against the gateway's published key:
 

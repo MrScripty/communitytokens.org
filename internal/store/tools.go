@@ -207,11 +207,50 @@ func (s *Store) ToolCallCounts(ctx context.Context, since time.Time) ([]ToolCall
 	return out, err
 }
 
-// CountToolRefusal adds one to the refusals of key at step and records when.
+// CountToolRefusal adds one to the refusals of key at step and records when. An NSFC refusal also
+// writes a row to nsfc_refusals, which the cool-down reads (NSFCPauseUntil); rows older than a day
+// and an hour before at are dropped, since no pause reads them.
 func (s *Store) CountToolRefusal(ctx context.Context, keyID, step string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO tool_refusals(key_id,step,n,last_at) VALUES(?,?,1,?)
-		ON CONFLICT(key_id,step) DO UPDATE SET n=n+1, last_at=MAX(last_at,excluded.last_at)`, keyID, step, at.Unix())
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO tool_refusals(key_id,step,n,last_at) VALUES(?,?,1,?)
+		ON CONFLICT(key_id,step) DO UPDATE SET n=n+1, last_at=MAX(last_at,excluded.last_at)`, keyID, step, at.Unix()); err != nil {
+		return err
+	}
+	if step == RefusedNSFC {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO nsfc_refusals(key_id,at) VALUES(?,?)`, keyID, at.Unix()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM nsfc_refusals WHERE at<?`, at.Add(-25*time.Hour).Unix()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// NSFCPauseUntil returns when the cool-down on keyID ends, or the zero time when none runs at now. A
+// pause starts at the refusal that is the nth NSFC refusal of the key within window (a refusal and
+// the n-1 before it, all at most window old), and lasts for pause. recent is the number of NSFC
+// refusals within window before now.
+func (s *Store) NSFCPauseUntil(ctx context.Context, keyID string, now time.Time, n int, window, pause time.Duration) (until time.Time, recent int, err error) {
+	var start sql.NullInt64
+	err = s.db.QueryRowContext(ctx, `SELECT MAX(a.at) FROM nsfc_refusals a WHERE a.key_id=? AND a.at>?
+		AND (SELECT COUNT(*) FROM nsfc_refusals b WHERE b.key_id=a.key_id AND b.at<=a.at AND b.at>=a.at-?)>=?`,
+		keyID, now.Add(-pause).Unix(), int64(window/time.Second), n).Scan(&start)
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM nsfc_refusals WHERE key_id=? AND at>=?`,
+		keyID, now.Add(-window).Unix()).Scan(&recent); err != nil {
+		return time.Time{}, 0, err
+	}
+	if !start.Valid {
+		return time.Time{}, recent, nil
+	}
+	return time.Unix(start.Int64, 0).UTC().Add(pause), recent, nil
 }
 
 // ToolRefusal is the refusal count of one key at one step, with the key's label and every box that

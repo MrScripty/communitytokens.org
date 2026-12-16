@@ -26,7 +26,7 @@ import (
 func (g *fakeGateway) receiptAt(call, tool, args string, ts time.Time) proto.Receipt {
 	sum := sha256.Sum256([]byte(args))
 	return proto.Receipt{V: proto.ReceiptVersion, Gateway: domain, KeyID: proto.GatewayKeyID(g.pub()), Call: call, Node: nodeName, Tool: tool,
-		PluginSHA256: testSHA(), ManifestSHA256: testManifestSHA(), Label: testLabel, TS: ts.Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+		PluginSHA256: testSHA(), ManifestSHA256: testManifestSHA(), TS: ts.Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
 }
 
 // recvKind reads frames until one of type kind arrives, within 10 s.
@@ -358,7 +358,7 @@ func receiptCheck(t *testing.T, clk *fakeClock, key ed25519.PrivateKey) (*node, 
 	sum := sha256.Sum256([]byte(args))
 	return n, func(id string) bool {
 		r := proto.Receipt{V: proto.ReceiptVersion, Gateway: domain, KeyID: proto.GatewayKeyID(pub), Call: id, Node: nodeName, Tool: echoTool,
-			PluginSHA256: testSHA(), ManifestSHA256: testManifestSHA(), Label: testLabel, TS: clk.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+			PluginSHA256: testSHA(), ManifestSHA256: testManifestSHA(), TS: clk.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
 		body, sig := signed(t, key, r)
 		return n.checkReceipt(c, proto.ToolFrame{Tool: echoTool, SHA256: testSHA(), ManifestSHA256: testManifestSHA(), Args: json.RawMessage(args), Receipt: body, Sig: sig})
 	}

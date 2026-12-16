@@ -444,8 +444,8 @@ func TestCardsHideTestBoxes(t *testing.T) {
 		c.APIBase != "https://sevslaptop.communitytokens.org/v1" || c.DisplayName != "Sev's laptop" || c.LastSeen == nil {
 		t.Fatalf("box block %+v", c)
 	}
-	if c.Hardware.Chip != "Apple M4 Max" || c.Hardware.MemoryGB != 48 || c.Hardware.GPUCores != 40 || c.Hardware.OS != "macOS 26.1" ||
-		c.Engine.Name != "ollama" || c.Engine.Version != "0.40.21" {
+	if c.Hardware.Chip != "Apple M4 Max" || c.Hardware.MemoryGB != 48 || c.Hardware.GPUCores != 40 || c.Hardware.OS != "macOS" ||
+		c.Engine.Name != "ollama" || c.Engine.Version != "" {
 		t.Fatalf("detected blocks %+v", c)
 	}
 	if len(c.Models) != 1 || c.Models[0].Name != "qwen4:35b-a3b" || c.Models[0].Parameters != "56.8B" ||
@@ -459,9 +459,11 @@ func TestCardsHideTestBoxes(t *testing.T) {
 	if cards[1].Status != "offline" || cards[1].LastSeen != nil {
 		t.Fatalf("never connected %+v", cards[1])
 	}
-	// The public card leaves out the hostname (a machine id input), the engine URL and secrets.
-	for _, leak := range []string{"sevs-mbp", "hostname", "127.0.0.1", "think_off", "machine", "owner", sev.token,
-		sev.ownerKey, hashSecret(sev.token)} {
+	// The public card leaves out the hostname (a machine id input), exact OS/engine/agent
+	// versions, the engine URL and secrets.
+	for _, leak := range []string{"sevs-mbp", "hostname", "127.0.0.1", "think_off", "machine", "owner",
+		"macOS 26.1", "26.1", "0.40.21", "agent_version", "0.1.0",
+		sev.token, sev.ownerKey, hashSecret(sev.token)} {
 		if bytes.Contains(r.body, []byte(leak)) {
 			t.Errorf("cards carry %q: %s", leak, r.body)
 		}
@@ -478,12 +480,34 @@ func TestCardsHideTestBoxes(t *testing.T) {
 	if tc.Name != "test-e2e" || !tc.Test || tc.Status != "offline" || tc.Usage.Requests != 1 {
 		t.Fatalf("test box by name %+v", tc)
 	}
-	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &tc)
-	if tc.Name != "sevslaptop" || tc.Test || tc.Status != "online" {
+	singleResp := e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200)
+	singleResp.decode(t, &tc)
+	if tc.Name != "sevslaptop" || tc.Test || tc.Status != "online" || tc.Hardware.OS != "macOS" || tc.Engine.Version != "" {
 		t.Fatalf("by name %+v", tc)
+	}
+	for _, leak := range []string{"macOS 26.1", "0.40.21", "agent_version", "0.1.0"} {
+		if bytes.Contains(singleResp.body, []byte(leak)) {
+			t.Errorf("single card carries %q: %s", leak, singleResp.body)
+		}
 	}
 	e.do("GET", "/api/boxes/nobody", nil).wantError(t, 404, "unknown box")
 	e.do("GET", "/api/boxes/bad-box", nil).wantError(t, 404, "unknown box")
+}
+
+func TestOSFamilyRedaction(t *testing.T) {
+	cases := map[string]string{
+		"":                   "",
+		"macOS 26.5.2":       "macOS",
+		"Darwin 25.0":        "macOS",
+		"Ubuntu 24.04.5 LTS": "Linux",
+		"Arch Linux":         "Linux",
+		"Windows 11 Pro":     "Windows",
+	}
+	for in, want := range cases {
+		if got := osFamily(in); got != want {
+			t.Errorf("osFamily(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
 
 func TestCardHoursAndLastSeen(t *testing.T) {

@@ -11,24 +11,35 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// maxKeyVouchesPerBox is how many key vouches one box may give at a time. Box vouches have no cap.
+// maxKeyVouchesPerBox is how many key vouches one box may give at a time, and how many it may give
+// in vouchCapWindow, revoked ones included. Box vouches have no cap.
 const maxKeyVouchesPerBox = 20
+
+// vouchCapWindow is the time the daily count of key vouches covers.
+const vouchCapWindow = 24 * time.Hour
 
 // errVouchCap is the refusal for a box's key vouch past the cap: the text of the 409 and of the
 // admin error.
 var errVouchCap = fmt.Errorf("This box has given %d key vouches. Revoke one before giving another.", maxKeyVouchesPerBox) //nolint:staticcheck // the text is a sentence that people read
 
+// errVouchDayCap is the refusal for a box's key vouch past the cap in vouchCapWindow.
+var errVouchDayCap = fmt.Errorf("This box has given %d key vouches in the last 24 hours. Try again later.", maxKeyVouchesPerBox) //nolint:staticcheck // the text is a sentence that people read
+
 // giveVouch records a vouch from by for (subjectType, subjectID), or restores it. A box's key vouch
-// goes through the cap (store.AddKeyVouchCapped), and errVouchCap answers one past it. The steward
+// goes through the caps (store.AddKeyVouchCapped): errVouchCap answers one past 20 that stand, and
+// errVouchDayCap one past 20 given in 24 hours, revoked ones included. The steward
 // and box and node vouches have no cap. The admin command and POST /api/vouches both give vouches
 // here.
 func giveVouch(ctx context.Context, st *store.Store, subjectType, subjectID, by string, at time.Time) error {
 	if subjectType != store.VouchSubjectKey || by == store.VoucherSteward {
 		return st.AddVouch(ctx, subjectType, subjectID, by, at)
 	}
-	err := st.AddKeyVouchCapped(ctx, subjectID, by, at, maxKeyVouchesPerBox)
+	err := st.AddKeyVouchCapped(ctx, subjectID, by, at, maxKeyVouchesPerBox, vouchCapWindow)
 	if errors.Is(err, store.ErrVouchCap) {
 		return errVouchCap
+	}
+	if errors.Is(err, store.ErrVouchDayCap) {
+		return errVouchDayCap
 	}
 	return err
 }
@@ -191,8 +202,8 @@ func (g *Gateway) addVouch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := giveVouch(sctx, g.st, stType, subID, owner.OwnerBox, g.now().UTC())
-	if errors.Is(err, errVouchCap) {
-		writeError(w, http.StatusConflict, errVouchCap.Error())
+	if errors.Is(err, errVouchCap) || errors.Is(err, errVouchDayCap) {
+		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	if err != nil {
