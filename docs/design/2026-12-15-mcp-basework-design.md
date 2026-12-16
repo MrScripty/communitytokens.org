@@ -65,7 +65,8 @@ Left for later work: every tool, the Messenger's tool loop (#44), the NSFC guide
 |---|---|---|
 | A caller uses a tool to reach or attack a third party | Fixed hosts per manifest, schema-checked arguments, vouched callers, limits | Abuse inside what an approved tool allows |
 | A tool result carries instructions for the model | Text only, size cap, the client treats results as data | Prompt injection has no complete defence |
-| A hostile node returns false results or keeps what it sees | Provider vouch, hash-pinned plugins, tool text from the manifest, kill switch | An operator can read arguments and results |
+| A hostile node returns false results or keeps what it sees | Provider vouch, tool text from the manifest, kill switch | An operator can change results, and can read and keep arguments and results |
+| Deployment integrity: a cooperating node runs a module or manifest other than the approved one | Hash-pinned plugins: the node announces each plugin under its module and manifest SHA-256, and the gateway sends a call only under the approved pair | The operator controls the computer that checks the hashes, so pinning protects a cooperating node's deployment alone |
 | Free keys and friendly vouches | Vouched callers, a cap of 20 key vouches per box, refusals counted against vouchers | One vouch from any box owner still opens tools |
 | A fault in the sandbox runtime | Deny-by-default grants, a node user with few rights, a pinned wazero | A runtime escape reaches the node's process |
 | Outbound requests bent toward private addresses | The host resolves, checks and dials the checked address, with redirects off | Bugs in that check, which gets its own security tests |

@@ -103,13 +103,18 @@ func machineID(c proto.Card) string {
 	return hashSecret(string(b))
 }
 
-// osFamily is "macOS" or "Linux" (the agent reports "macOS 26.1", or Linux's PRETTY_NAME).
+// osFamily normalizes an OS banner (such as "macOS 26.1", "Ubuntu 24.04.5 LTS", or "Windows 11")
+// to its coarse OS family so machine IDs survive OS updates and public cards never publish patch
+// versions.
 func osFamily(os string) string {
+	low := strings.ToLower(strings.TrimSpace(os))
 	switch {
-	case os == "":
+	case low == "":
 		return ""
-	case strings.HasPrefix(os, "macOS"):
+	case strings.HasPrefix(low, "macos") || strings.HasPrefix(low, "darwin"):
 		return "macOS"
+	case strings.HasPrefix(low, "windows"):
+		return "Windows"
 	}
 	return "Linux"
 }
@@ -377,11 +382,10 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 
 // machineView is the machine that redeemed a code, shown only to the browser that started it.
 type machineView struct {
-	Hostname     string       `json:"hostname"`
-	Hardware     hardwareView `json:"hardware"`
-	Engine       engineView   `json:"engine"`
-	Models       []modelView  `json:"models"`
-	AgentVersion string       `json:"agent_version"`
+	Hostname string       `json:"hostname"`
+	Hardware hardwareView `json:"hardware"`
+	Engine   engineView   `json:"engine"`
+	Models   []modelView  `json:"models"`
 }
 
 // polledCode is the enrollment code a status or token poll sends in the X-Enroll-Code header,
@@ -422,7 +426,7 @@ func (g *Gateway) enrollStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp.Machine = &machineView{Hostname: c.Hostname, Hardware: hardwareOf(c.Hardware),
-			Engine: engineView{Name: c.Engine.Name, Version: c.Engine.Version}, Models: modelsOf(c.Models), AgentVersion: c.AgentVersion}
+			Engine: engineView{Name: c.Engine.Name}, Models: modelsOf(c.Models)}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

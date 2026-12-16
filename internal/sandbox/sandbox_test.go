@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -198,7 +199,7 @@ func callWithin(t *testing.T, p *Plugin, args string, f Fetcher, limit time.Dura
 }
 
 // A guest asleep in poll_oneoff reaches no check of the context, so the sleep itself ends at
-// the call's deadline.
+// the call's deadline, and the plugin answers its next call.
 func TestCallDeadlineWhileAsleep(t *testing.T) {
 	lim := limits()
 	lim.TimeoutMS = 200
@@ -210,6 +211,11 @@ func TestCallDeadlineWhileAsleep(t *testing.T) {
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("err = %v, want ErrTimeout", err)
 	}
+	// The deadline covers the whole call: the instance's start, the guest's Go runtime start and
+	// its main. Under -race on a slow runner a call with no sleep at all takes 80 ms to 1.1 s, so
+	// the next call runs under the default deadline: it checks that the plugin answers after a cut
+	// sleep, and leaves the 200 ms budget to the cut alone.
+	p.timeout = time.Duration(limits().TimeoutMS) * time.Millisecond
 	if got := mustText(t, p, `{"do":"sleep","n":1}`, nil); got != "woke" {
 		t.Fatalf("a short sleep after the timeout = %q, want woke", got)
 	}
@@ -394,6 +400,21 @@ func TestGuestHasNoAmbientAccess(t *testing.T) {
 	}
 	if got := mustText(t, p, `{"do":"dial","addr":"127.0.0.1:80"}`, nil); !strings.HasPrefix(got, "error: ") {
 		t.Errorf("dial = %q, want an error", got)
+	}
+}
+
+// TestGuestHasNoListener: the guest calls sock_accept on fds 3 to 8, where a preopened listener
+// would sit, and each call returns EBADF. The test fails if the module config ever hands the guest a socket.
+func TestGuestHasNoListener(t *testing.T) {
+	p := sharedPlugin(t)
+	fields := strings.Fields(mustText(t, p, `{"do":"sock_accept"}`, nil))
+	if len(fields) != 6 {
+		t.Fatalf("sock_accept results = %q, want one errno for each of fds 3 to 8", fields)
+	}
+	for i, f := range fields {
+		if f != "8" { // EBADF
+			t.Errorf("sock_accept on fd %d returned errno %s, want 8 (EBADF)", i+3, f)
+		}
 	}
 }
 
@@ -591,5 +612,52 @@ func TestLoadShortDeadline(t *testing.T) {
 	}
 	if took > 500*time.Millisecond {
 		t.Fatalf("Load with a 1 ms deadline answered after %v, want within 500 ms", took)
+	}
+}
+
+// A load of a module whose compile is still running, for a load that gave up at its deadline,
+// waits for that compile and then loads from the cache it filled: it starts no second compile
+// beside the first. The cache is fresh, so the first compile takes far longer than 1 ms.
+func TestLoadWaitsForRunningCompile(t *testing.T) {
+	c := NewCache()
+	var mu sync.Mutex
+	var events []string
+	c.setupHook = func(event string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, event)
+	}
+	short, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	if p, err := Load(short, c, testPluginWasm, limits()); !errors.Is(err, context.DeadlineExceeded) {
+		if p != nil {
+			_ = p.Close(context.Background())
+		}
+		t.Fatalf("the first load = %v, want context.DeadlineExceeded", err)
+	}
+	// A load that waits for the compile still ends at its own deadline.
+	waiting, cancel1 := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel1()
+	start := time.Now()
+	if p, err := Load(waiting, c, testPluginWasm, limits()); !errors.Is(err, context.DeadlineExceeded) {
+		if p != nil {
+			_ = p.Close(context.Background())
+		}
+		t.Fatalf("a load that waits = %v, want context.DeadlineExceeded", err)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("a load that waits answered after %v, want within 500 ms", took)
+	}
+	ctx, cancel2 := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel2()
+	p, err := Load(ctx, c, testPluginWasm, limits())
+	if err != nil {
+		t.Fatalf("the second load: %v", err)
+	}
+	_ = p.Close(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{setupBegin, setupEnd, setupBegin, setupEnd}; !slices.Equal(events, want) {
+		t.Fatalf("setup events %v, want %v: the second load compiled beside the first", events, want)
 	}
 }

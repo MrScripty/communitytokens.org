@@ -1,12 +1,15 @@
 package plugin
 
-import "unicode/utf8"
+import (
+	"unicode"
+	"unicode/utf8"
+)
 
 // ForbiddenRune reports the code points refused wherever they stand in a tool call's arguments and
 // its result: C0 controls except tab, line feed and carriage return, DEL, direction marks and
-// overrides, line separators, and characters that draw nothing. The joiners U+200C and U+200D and
-// the emoji variation selectors U+FE0E and U+FE0F pass singly, and the tag block follows TextScan's
-// rule. The gateway's args-control rule and the node's result scan read this list through TextScan.
+// overrides, line separators, and characters that draw nothing. The joiners U+200C and U+200D, the
+// variation selectors U+FE00 to U+FE0F and the tag block pass here and follow TextScan's rules. The
+// gateway's args-control rule and the node's result scan read this list through TextScan.
 func ForbiddenRune(r rune) bool {
 	switch {
 	case r < 0x20: // C0 controls
@@ -47,11 +50,22 @@ var tagFlags = [...]string{"gbeng", "gbsct", "gbwls"}
 // only inside one of the three emoji tag sequences (Unicode UTS #51): U+1F3F4, the tag letters of
 // gbeng, gbsct or gbwls, then U+E007F. A tag character anywhere else is refused, and so is a
 // sequence that does not end with U+E007F. A joiner U+200C or U+200D directly after a joiner is
-// refused. The zero value is ready; start a new one for each separate text.
+// refused. A variation selector U+FE00 to U+FE0F passes only directly after a character that draws
+// something: a letter, a digit, a punctuation mark or a symbol. A selector after a selector, a
+// joiner, a space, a mark or the start of the text is refused, so at most two invisible
+// characters, a selector and a joiner, follow each visible one. The zero value is ready; start a
+// new one for each separate text.
 type TextScan struct {
 	afterFlag bool   // the previous rune was U+1F3F4
 	tags      string // the tag letters read in the open sequence; empty when none is open
 	joiner    bool   // the previous rune was a joiner
+	draws     bool   // the previous rune was a letter, digit, punctuation mark or symbol
+}
+
+// drawsGlyph reports whether r is a letter, a digit, a punctuation mark or a symbol: a character
+// that draws something on its own, which a variation selector may follow.
+func drawsGlyph(r rune) bool {
+	return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
 }
 
 // tagPrefix reports whether letters begin one of the three flags.
@@ -66,9 +80,13 @@ func tagPrefix(letters string) bool {
 
 // Refuses reports whether r, read after the runes before it, breaks the rule.
 func (s *TextScan) Refuses(r rune) bool {
-	prevJoiner := s.joiner
+	prevJoiner, prevDraws := s.joiner, s.draws
 	s.joiner = r == 0x200c || r == 0x200d
+	s.draws = drawsGlyph(r)
 	if s.joiner && prevJoiner {
+		return true
+	}
+	if r >= 0xfe00 && r <= 0xfe0f && !prevDraws {
 		return true
 	}
 	letter := r - tagBase

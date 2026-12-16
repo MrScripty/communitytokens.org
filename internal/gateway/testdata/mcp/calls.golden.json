@@ -17,7 +17,6 @@
   "ct_get_box": {
     "structuredContent": {
       "address": "https://sev.communitytokens.org",
-      "agent_version": "0.1.11",
       "allow_tools": true,
       "api_base": "https://sev.communitytokens.org/v1",
       "badges": [
@@ -36,8 +35,7 @@
       "description": "",
       "display_name": "Sev MacBook",
       "engine": {
-        "name": "ollama",
-        "version": "0.40.21"
+        "name": "ollama"
       },
       "hardware": {
         "arch": "arm64",
@@ -45,7 +43,7 @@
         "gpu": "Apple M4 Max",
         "gpu_cores": 40,
         "memory_gb": 48,
-        "os": "macOS 26.1"
+        "os": "macOS"
       },
       "hours_online": 0,
       "in_flight": 0,
@@ -120,7 +118,6 @@
       "boxes": [
         {
           "address": "https://sev.communitytokens.org",
-          "agent_version": "0.1.11",
           "allow_tools": true,
           "api_base": "https://sev.communitytokens.org/v1",
           "badges": [
@@ -139,8 +136,7 @@
           "description": "",
           "display_name": "Sev MacBook",
           "engine": {
-            "name": "ollama",
-            "version": "0.40.21"
+            "name": "ollama"
           },
           "hardware": {
             "arch": "arm64",
@@ -148,7 +144,7 @@
             "gpu": "Apple M4 Max",
             "gpu_cores": 40,
             "memory_gb": 48,
-            "os": "macOS 26.1"
+            "os": "macOS"
           },
           "hours_online": 0,
           "in_flight": 0,
@@ -203,7 +199,6 @@
       "boxes": [
         {
           "address": "https://kkrig.communitytokens.org",
-          "agent_version": "0.1.11",
           "allow_tools": false,
           "api_base": "https://kkrig.communitytokens.org/v1",
           "badges": [
@@ -222,8 +217,7 @@
           "description": "",
           "display_name": "KK Studio",
           "engine": {
-            "name": "ollama",
-            "version": "0.40.21"
+            "name": "ollama"
           },
           "hardware": {
             "arch": "arm64",
@@ -231,7 +225,7 @@
             "gpu": "Apple M4 Max",
             "gpu_cores": 40,
             "memory_gb": 48,
-            "os": "macOS 26.1"
+            "os": "macOS"
           },
           "hours_online": 0,
           "in_flight": 0,

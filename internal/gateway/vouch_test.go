@@ -617,6 +617,9 @@ func TestKeyTrustOf(t *testing.T) {
 // vouchCapMsg is the refusal a box gets for its 21st key vouch.
 const vouchCapMsg = "This box has given 20 key vouches. Revoke one before giving another."
 
+// vouchDayCapMsg is the refusal a box gets for a key vouch past 20 given in 24 hours, revoked ones included.
+const vouchDayCapMsg = "This box has given 20 key vouches in the last 24 hours. Try again later."
+
 // addTestKeys inserts n consumer keys named key_cap_0 to key_cap_(n-1).
 func addTestKeys(t *testing.T, e *gwEnv, n int) {
 	t.Helper()
@@ -630,7 +633,8 @@ func addTestKeys(t *testing.T, e *gwEnv, n int) {
 // revoke frees one, vouching again for a key already vouched passes at 20, box vouches leave the
 // count alone, and the steward has no cap.
 func TestVouchCap(t *testing.T) {
-	e := newGatewayEnv(t, nil)
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	e.enroll("bob", testCard("bob-host"), "Bob Rig")
 	addTestKeys(t, e, 22)
@@ -652,6 +656,7 @@ func TestVouchCap(t *testing.T) {
 	post("/api/vouches", "key", "key_cap_3").want(t, 200) // already vouched: passes at 20
 	post("/api/vouches", "box", "bob").want(t, 200)       // box vouches are outside the cap
 	post("/api/vouches/revoke", "key", "key_cap_0").want(t, 200)
+	fc.Advance(25 * time.Hour) // the 24-hour count (TestVouchDayCap) has run out
 	post("/api/vouches", "key", "key_cap_20").want(t, 200)
 	post("/api/vouches", "key", "key_cap_21").wantError(t, 409, vouchCapMsg)
 	// A revoked vouch given again counts again.
@@ -667,26 +672,61 @@ func TestVouchCap(t *testing.T) {
 
 // TestAdminVouchCap: ct-gateway admin vouch refuses a box's 21st key vouch with the same text.
 func TestAdminVouchCap(t *testing.T) {
-	e := newGatewayEnv(t, nil)
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
 	e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	addTestKeys(t, e, 21)
 	var out bytes.Buffer
 	for i := range 20 {
-		if err := Admin(t.Context(), e.st, []string{"vouch", "key", fmt.Sprintf("key_cap_%d", i), "alice"}, &out); err != nil {
+		if err := runAdmin(t.Context(), e.st, []string{"vouch", "key", fmt.Sprintf("key_cap_%d", i), "alice"}, &out, fc.Now); err != nil {
 			t.Fatalf("vouch %d: %v", i, err)
 		}
 	}
-	err := Admin(t.Context(), e.st, []string{"vouch", "key", "key_cap_20", "alice"}, &out)
+	err := runAdmin(t.Context(), e.st, []string{"vouch", "key", "key_cap_20", "alice"}, &out, fc.Now)
 	if err == nil || err.Error() != vouchCapMsg {
 		t.Fatalf("21st admin vouch: got %v, want %q", err, vouchCapMsg)
 	}
-	if err := Admin(t.Context(), e.st, []string{"vouch", "key", "key_cap_5", "alice"}, &out); err != nil {
+	if err := runAdmin(t.Context(), e.st, []string{"vouch", "key", "key_cap_5", "alice"}, &out, fc.Now); err != nil {
 		t.Fatalf("vouching again for a vouched key at 20: %v", err)
 	}
-	if err := Admin(t.Context(), e.st, []string{"revoke-vouch", "key", "key_cap_5", "alice"}, &out); err != nil {
+	if err := runAdmin(t.Context(), e.st, []string{"revoke-vouch", "key", "key_cap_5", "alice"}, &out, fc.Now); err != nil {
 		t.Fatal(err)
 	}
-	if err := Admin(t.Context(), e.st, []string{"vouch", "key", "key_cap_20", "alice"}, &out); err != nil {
+	fc.Advance(25 * time.Hour)
+	if err := runAdmin(t.Context(), e.st, []string{"vouch", "key", "key_cap_20", "alice"}, &out, fc.Now); err != nil {
 		t.Fatalf("after a revoke: %v", err)
 	}
+}
+
+// TestVouchDayCap: a box gives at most 20 key vouches in 24 hours, and a vouch it revoked still
+// counts. Revoking and vouching past 20 in a day is refused; once the 24 hours have run out it
+// passes.
+func TestVouchDayCap(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	addTestKeys(t, e, 24)
+	post := func(path, id string) apiResp {
+		body := fmt.Sprintf(`{"subject_type":"key","subject_id":%q}`, id)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+aliceEn.ownerKey)
+		return e.serve(r)
+	}
+	for i := range 20 {
+		post("/api/vouches", fmt.Sprintf("key_cap_%d", i)).want(t, 200)
+		fc.Advance(time.Minute)
+	}
+	post("/api/vouches/revoke", "key_cap_0").want(t, 200)
+	post("/api/vouches", "key_cap_20").wantError(t, 409, vouchDayCapMsg)
+	post("/api/vouches", "key_cap_0").wantError(t, 409, vouchDayCapMsg) // a revoked vouch given again counts again
+	fc.Advance(23 * time.Hour)
+	post("/api/vouches", "key_cap_20").wantError(t, 409, vouchDayCapMsg) // 23 h 40 min after the first
+	fc.Advance(time.Hour)
+	post("/api/vouches", "key_cap_20").want(t, 200) // the first vouches are over 24 h old
+	if n, err := e.st.KeyVouchesGiven(t.Context(), "alice"); err != nil || n != 20 {
+		t.Fatalf("alice stands behind %d key vouches (%v), want 20", n, err)
+	}
+	post("/api/vouches", "key_cap_21").wantError(t, 409, vouchCapMsg) // the cap of 20 that stand still holds
 }

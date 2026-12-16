@@ -118,7 +118,6 @@ type Receipt struct {
 	Tool           string `json:"tool"`            //
 	PluginSHA256   string `json:"plugin_sha256"`   // the approved SHA-256 of the plugin's module
 	ManifestSHA256 string `json:"manifest_sha256"` // the approved manifest hash (plugin.ManifestHash)
-	Label          string `json:"key"`             // the caller's key label
 	TS             int64  `json:"ts"`              // Unix seconds
 	ArgsSHA256     string `json:"args_sha256"`     // of the frame's Args bytes
 }
