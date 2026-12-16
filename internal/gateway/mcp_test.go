@@ -136,7 +136,7 @@ func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
 	if len(emptyList.Result.Resources) != 0 {
 		t.Errorf("resources/list = %v, want empty", emptyList.Result.Resources)
 	}
-	// The SDK answers an unknown method with 400 and a plain-text message, not a JSON-RPC error.
+	// The SDK answers an unknown method with 400 and a plain-text message.
 	if res := callMCP(`{"jsonrpc":"2.0","id":9,"method":"nope/nope"}`).want(t, http.StatusBadRequest); !strings.Contains(string(res.body), "nope/nope") {
 		t.Errorf("method nope/nope answered %q", res.body)
 	}
