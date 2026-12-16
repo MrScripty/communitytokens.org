@@ -37,8 +37,9 @@ Task 2.4 pins them, with this rule for the argument bytes:
 - **The frames** (`internal/proto/tool.go`): `hello`, `welcome`, `call`,
   `result`, `ping` and `pong`, as JSON text messages. A `call` carries a
   frame id, the tool, `sha256` (the plugin's approved module hash), the
-  arguments, the receipt bytes and the signature. The node answers
-  `hash_mismatch` when the module it loaded hashes to another value. A
+  arguments, the receipt bytes and the signature. The node is to answer
+  `hash_mismatch` when the module it loaded hashes to another value (planned,
+  stage 5). A
   `result` carries the id and the text, `is_error` when the tool reported an
   error, or a code in `e` when the node could not run the call: `busy`,
   `unknown_plugin`, `hash_mismatch`, `bad_receipt`, `timeout`, `sandbox` or
