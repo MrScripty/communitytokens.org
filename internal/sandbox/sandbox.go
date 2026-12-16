@@ -190,16 +190,18 @@ func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, erro
 	if mod != nil {
 		_ = mod.Close(ctx)
 	}
-	// The outcome comes from how the instance ended. A deadline that passes after a clean exit
-	// leaves the result standing. Timeout and cancellation are read from the contexts: a guest can
-	// exit with wazero's reserved codes, which match the context errors, so the exit error decides
-	// neither.
+	// The contexts decide first, whether or not the instance returned an error. A deadline, Close or
+	// the caller can cut a fetch, and the guest can then exit cleanly with the cut fetch's answer
+	// before the instance is closed; that result does not stand. The exit error decides neither
+	// timeout nor cancellation: a guest can exit with wazero's reserved codes, which match the
+	// context errors. On a normal call only the capped writer cancels runCtx before this point, and
+	// its overflow is read first; the deferred stop runs after.
 	switch {
 	case out.overflow:
 		return Result{}, ErrTooLarge
-	case err != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded):
+	case errors.Is(callCtx.Err(), context.DeadlineExceeded):
 		return Result{}, ErrTimeout
-	case err != nil && runCtx.Err() != nil:
+	case runCtx.Err() != nil:
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}

@@ -196,6 +196,20 @@ func TestCallDeadlineWhileAsleep(t *testing.T) {
 	}
 }
 
+// A deadline that cuts a fetch ends the call with ErrTimeout, also when the guest exits cleanly
+// with the cut fetch's answer before the instance is closed. The twin of TestCloseDuringCall's
+// fetch row.
+func TestCallDeadlineInAFetch(t *testing.T) {
+	lim := limits()
+	lim.TimeoutMS = 200
+	p := load(t, testPluginWasm, lim)
+	b := make(blocker, 1)
+	_, _, err := callWithin(t, p, `{"do":"fetch","request":{"method":"GET","url":"https://api.test.example/"}}`, b, 10*time.Second)
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("err = %v, want ErrTimeout", err)
+	}
+}
+
 // signal is a Fetcher that reports its first request on a channel and refuses it.
 type signal chan struct{}
 
