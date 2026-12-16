@@ -232,8 +232,8 @@ func TestToolsEndToEnd(t *testing.T) {
 	wasm := buildTestPlugin(t)
 	sha := plugin.FileSHA256(wasm)
 
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
+	logged := &lockedBuffer{} // the gateway logs from its own goroutines while the test reads
+	log.SetOutput(logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	// The gateway, with a receipt key and a node hub.
