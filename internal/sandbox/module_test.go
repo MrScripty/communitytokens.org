@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -251,5 +252,55 @@ func TestCallForgedExitCode(t *testing.T) {
 				t.Fatalf("err = %v, want ErrCrashed", err)
 			}
 		})
+	}
+}
+
+// TestCheckSectionsClosedImports: the import check holds a closed list. A WASI preview 1 name off
+// the list, a name from another WASI module and a ct name off the list are refused; every name on
+// the list passes, the sock_* names included.
+func TestCheckSectionsClosedImports(t *testing.T) {
+	refused := []struct{ mod, field string }{
+		{"wasi_snapshot_preview1", "fd_frobnicate"},
+		{"wasi_snapshot_preview1", ""},
+		{"wasi_snapshot_preview1", "FD_WRITE"},
+		{"wasi_snapshot_preview1", "thread_spawn"},
+		{"wasi_unstable", "fd_write"},
+		{"wasi", "fd_write"},
+		{"ct", "exec"},
+		{"env", "fetch"},
+	}
+	for _, tc := range refused {
+		if err := checkSections(module(typeVoid, importFunc0(tc.mod, tc.field))); err == nil {
+			t.Errorf("import %q from %q accepted", tc.field, tc.mod)
+		}
+	}
+	if len(preview1Imports) != 46 {
+		t.Errorf("the preview 1 list holds %d names, want the 46 of the specification", len(preview1Imports))
+	}
+	for field := range preview1Imports {
+		if err := checkSections(module(typeVoid, importFunc0("wasi_snapshot_preview1", field))); err != nil {
+			t.Errorf("preview 1 import %q refused: %v", field, err)
+		}
+	}
+	for _, field := range []string{"sock_accept", "sock_recv", "sock_send", "sock_shutdown"} {
+		if !preview1Imports[field] {
+			t.Errorf("%s is off the list", field)
+		}
+	}
+	for field := range hostImports {
+		if err := checkSections(module(typeVoid, importFunc0("ct", field))); err != nil {
+			t.Errorf("ct import %q refused: %v", field, err)
+		}
+	}
+}
+
+// TestLoadRefusesUnknownPreview1Import: Load refuses a module that imports a preview 1 name off the
+// list, with an error that names the module and the function.
+func TestLoadRefusesUnknownPreview1Import(t *testing.T) {
+	wasm := module(typesFetch, importFunc0("wasi_snapshot_preview1", "fd_frobnicate"), section(3, []byte{0x01, 0x01}), onePage,
+		section(7, []byte{0x01}, name("_start"), []byte{0x00, 0x01}), section(10, []byte{0x01, 0x02, 0x00, 0x0b}))
+	_, err := Load(context.Background(), sharedCache, wasm, limits())
+	if err == nil || !strings.Contains(err.Error(), "fd_frobnicate") || !strings.Contains(err.Error(), "wasi_snapshot_preview1") {
+		t.Fatalf("Load: %v, want an error naming wasi_snapshot_preview1 and fd_frobnicate", err)
 	}
 }

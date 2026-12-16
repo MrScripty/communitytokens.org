@@ -32,8 +32,9 @@ darwin/arm64 measured what the plan relies on:
   cap or text that is invalid UTF-8.
 - The guest gets the wall clock, the monotonic clock, sleep and `crypto/rand`. It gets no
   arguments, environment, files or sockets, and its stderr is discarded.
-- The module exports `_start`, imports WASI preview 1 functions and `ct.fetch` and
-  `ct.fetch_read` alone, and declares at most one table of at most 65 536 entries. `Load`
+- The module exports `_start`, imports only the 46 function names of WASI preview 1 (the
+  `sock_*` names included, since any Go guest that links `net` imports them) and `ct.fetch` and
+  `ct.fetch_read`, and declares at most one table of at most 65 536 entries. `Load`
   refuses any other module.
 - `Load` refuses a module that uses reference types. Go needs no flag. A toolchain that turns
   reference types on by default, such as Rust 1.82 and later on LLVM 19, builds modules that
@@ -51,8 +52,14 @@ the gateway, the store or the agent, `fetchside` keeps the fetch from importing 
 - `Load` builds one runtime per plugin with `WithMemoryLimitPages(memory_mb * 16)`,
   `WithCloseOnContextDone(true)`, the WebAssembly 2.0 features with reference types turned off
   and a compilation cache shared by the process, instantiates WASI and the host module `ct` in
-  it, compiles the plugin and checks its imports, exports and table.
-- `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`. Output past the
+  it, compiles the plugin and checks its imports, exports and table. `Load` ends at its context's
+  deadline; wazero's compile reads no context, so it runs on to its end and fills the cache. A
+  load of a module that another load is compiling waits for that compile, then reads the cache.
+  The node gives each load 30 seconds, and a plugin whose load ran past them loads again at each
+  recheck until it loads. A plugin skipped for any other reason waits for a change to the node's
+  files.
+- `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`, which covers the
+  whole call: the instance's start, the guest's runtime start and its main. Output past the
   cap stops the instance at once. The guest's sleep is a timer that also ends with the call, so a
   guest asleep in `poll_oneoff` stops at the deadline.
 - Outcomes: a result, a tool error, `ErrTimeout`, `ErrTooLarge` or `ErrCrashed`, or the caller's

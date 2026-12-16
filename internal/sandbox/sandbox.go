@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -60,11 +61,63 @@ const (
 // table.grow and holds at most one table (ADR 0022).
 var features = api.CoreFeaturesV2.SetEnabled(api.CoreFeatureReferenceTypes, false)
 
-// Cache holds compiled code shared by every plugin a process loads.
-type Cache struct{ cc wazero.CompilationCache }
+// Cache holds compiled code shared by every plugin a process loads, and the modules a load is
+// compiling into it.
+type Cache struct {
+	cc        wazero.CompilationCache
+	mu        sync.Mutex
+	compiling map[[sha256.Size]byte]chan struct{} // closed when that module's compile ends
+	// setupHook, when set, runs with setupBegin and setupEnd around each load's compile. Tests
+	// read the order.
+	setupHook func(event string)
+}
+
+// The events Cache.setupHook receives.
+const (
+	setupBegin = "begin"
+	setupEnd   = "end"
+)
 
 // NewCache returns an empty in-memory cache.
 func NewCache() *Cache { return &Cache{cc: wazero.NewCompilationCache()} }
+
+// claim waits until no other load is compiling wasm, then marks this load as compiling it, and
+// returns the function that ends the mark. A load that gave up at its deadline holds its mark
+// until its compile ends, so the next load of the module reads the compiled code from the cache
+// and starts no second compile beside the first. claim answers ctx's error when ctx ends first.
+func (c *Cache) claim(ctx context.Context, wasm []byte) (release func(), err error) {
+	sum := sha256.Sum256(wasm)
+	for {
+		c.mu.Lock()
+		busy, ok := c.compiling[sum]
+		if !ok {
+			if c.compiling == nil {
+				c.compiling = map[[sha256.Size]byte]chan struct{}{}
+			}
+			done := make(chan struct{})
+			c.compiling[sum] = done
+			c.mu.Unlock()
+			return func() {
+				c.mu.Lock()
+				delete(c.compiling, sum)
+				c.mu.Unlock()
+				close(done)
+			}, nil
+		}
+		c.mu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (c *Cache) hook(event string) {
+	if c.setupHook != nil {
+		c.setupHook(event)
+	}
+}
 
 // NewCacheDir returns a cache that also keeps compiled code in dir, so a later process that loads
 // the same module with the same wazero version skips the compile. wazero writes each entry to a
@@ -98,7 +151,8 @@ type Plugin struct {
 // maxTableEntries.
 //
 // Load ends when ctx ends, with an error that wraps ctx.Err(). wazero's compile does not read ctx,
-// so the compile runs on in the background to its end and its runtime is then closed.
+// so the compile runs on in the background to its end, fills the cache, and its runtime is then
+// closed. A load of a module that another load is compiling waits for that compile first.
 func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*Plugin, error) {
 	if lim.TimeoutMS <= 0 || lim.MemoryMB <= 0 || lim.MaxResultBytes <= 0 {
 		return nil, fmt.Errorf("sandbox: limits need a positive timeout, memory and result cap: %+v", lim)
@@ -107,6 +161,10 @@ func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*P
 		return nil, fmt.Errorf("sandbox: memory limit %d MiB is too large", lim.MemoryMB)
 	}
 	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("sandbox: load: %w", err)
+	}
+	release, err := cache.claim(ctx, wasm)
+	if err != nil {
 		return nil, fmt.Errorf("sandbox: load: %w", err)
 	}
 	cfg := wazero.NewRuntimeConfig().
@@ -122,7 +180,10 @@ func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*P
 	}
 	done := make(chan built, 1)
 	go func() {
+		cache.hook(setupBegin)
 		p, err := setup(cctx, rt, wasm)
+		cache.hook(setupEnd)
+		release()
 		done <- built{p, err}
 	}()
 	var b built

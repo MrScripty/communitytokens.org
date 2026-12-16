@@ -52,6 +52,8 @@ type Env struct {
 
 	// load loads one module; nil means sandbox.Load. Tests replace it.
 	load func(ctx context.Context, c *sandbox.Cache, wasm []byte, lim plugin.Limits) (*sandbox.Plugin, error)
+	// loadTimeout bounds each load; 0 means loadTimeout. Tests shorten it.
+	loadTimeout time.Duration
 	// pinHook, when set, runs inside pin at pinAfterStamp and pinAfterLoad. Tests use it to write
 	// config.json at those points.
 	pinHook func(point string)
@@ -160,6 +162,7 @@ type node struct {
 	cfg      Config
 	stamp    string
 	plugins  map[string]*held // the plugins calls may use, by name
+	late     []string         // enabled plugins whose latest load ran past its deadline, sorted
 	seen     map[string]int64 // receipt call ids accepted in the last replayWindow, with the Unix second of the node's clock
 	swept    int64            // the Unix second of the latest sweep of seen
 	retiring sync.WaitGroup
@@ -253,11 +256,7 @@ func (n *node) reload(ctx context.Context, force bool) error {
 		n.printf("reload: reading the secrets: %v; plugins that need one are skipped", err)
 		secrets = map[string]string{}
 	}
-	opts := defaultLoadOptions()
-	if n.env.load != nil {
-		opts.load = n.env.load
-	}
-	loaded, skipped := loadPlugins(ctx, n.env.Dir, cfg.Enabled, secrets, n.cache, n.userAgent(), opts)
+	loaded, skipped := loadPlugins(ctx, n.env.Dir, cfg.Enabled, secrets, n.cache, n.userAgent(), n.loadOptions())
 	set := map[string]*held{}
 	var unused []*held
 	names := make([]string, 0, len(loaded))
@@ -277,7 +276,7 @@ func (n *node) reload(ctx context.Context, force bool) error {
 		names = append(names, l.Manifest.Name)
 	}
 	old := n.plugins
-	n.plugins, n.cfg, n.stamp = set, cfg, stamp
+	n.plugins, n.cfg, n.stamp, n.late = set, cfg, stamp, lateNames(skipped)
 	n.mu.Unlock()
 	for _, h := range old {
 		unused = append(unused, h)
@@ -288,6 +287,78 @@ func (n *node) reload(ctx context.Context, force bool) error {
 		n.printf("plugin %s skipped: %s", s.Name, s.Reason)
 	}
 	return nil
+}
+
+// lateNames are the names of the plugins in skipped whose load ran past its deadline.
+func lateNames(skipped []skippedPlugin) []string {
+	var names []string
+	for _, s := range skipped {
+		if s.Reason == ReasonLoadTimeout {
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
+// retryLate loads again the plugins whose latest load ran past its deadline, by then often from
+// the cache the compile it gave up on filled, and adds each one that loads to the set. It reports
+// whether the set changed. A changed file waits for reload, which loads every plugin.
+func (n *node) retryLate(ctx context.Context) bool {
+	n.reloadMu.Lock()
+	defer n.reloadMu.Unlock()
+	n.mu.Lock()
+	var names []string
+	for _, name := range n.late {
+		if slices.Contains(n.cfg.Enabled, name) {
+			names = append(names, name)
+		}
+	}
+	n.mu.Unlock()
+	if len(names) == 0 {
+		return false
+	}
+	secrets, err := LoadSecrets(n.env.Dir)
+	if err != nil {
+		n.printf("reload: reading the secrets: %v; plugins that need one are skipped", err)
+		secrets = map[string]string{}
+	}
+	loaded, skipped := loadPlugins(ctx, n.env.Dir, names, secrets, n.cache, n.userAgent(), n.loadOptions())
+	var unused []*held
+	var added []string
+	n.mu.Lock()
+	for _, l := range loaded {
+		h := &held{loadedPlugin: l}
+		name := l.Manifest.Name
+		// follow may have switched the plugin off while it loaded.
+		if _, have := n.plugins[name]; have || n.plugins == nil || !slices.Contains(n.cfg.Enabled, name) {
+			unused = append(unused, h)
+			continue
+		}
+		n.plugins[name] = h
+		added = append(added, name)
+	}
+	n.late = lateNames(skipped)
+	n.mu.Unlock()
+	n.retire(ctx, unused...)
+	for _, name := range added {
+		n.printf("plugin %s loaded on a retry", name)
+	}
+	for _, s := range skipped {
+		n.printf("plugin %s skipped: %s", s.Name, s.Reason)
+	}
+	return len(added) > 0
+}
+
+// loadOptions are the default load options with the Env's seams applied.
+func (n *node) loadOptions() loadOptions {
+	opts := defaultLoadOptions()
+	if n.env.load != nil {
+		opts.load = n.env.load
+	}
+	if n.env.loadTimeout > 0 {
+		opts.loadTimeout = n.env.loadTimeout
+	}
+	return opts
 }
 
 // retire closes each plugin once its calls in flight have ended. Each one has left the node's set
@@ -513,19 +584,24 @@ func (n *node) recheck(ctx context.Context, c *conn, end context.CancelFunc) {
 	}
 }
 
-// refresh reloads when the files changed and tells the gateway the new card. The reload runs
-// outside the connection's context, so a connection that ends while modules load leaves the node a
-// whole plugin set for the next one; each load keeps its own deadline.
+// refresh reloads when the files changed, or else loads again the plugins whose load ran past its
+// deadline, and tells the gateway the new card. The loads run outside the connection's context, so
+// a connection that ends while modules load leaves the node a whole plugin set for the next one;
+// each load keeps its own deadline.
 func (n *node) refresh(ctx context.Context, c *conn, end context.CancelFunc) {
 	n.mu.Lock()
 	stamp := n.stamp
 	n.mu.Unlock()
+	lctx := context.WithoutCancel(ctx)
 	if n.stampNow() == stamp {
-		return
-	}
-	_ = n.reload(context.WithoutCancel(ctx), false) // reload reports its own trouble; it returns an error only when forced
-	if n.endOnNewServer(c, end) {
-		return
+		if !n.retryLate(lctx) {
+			return
+		}
+	} else {
+		_ = n.reload(lctx, false) // reload reports its own trouble; it returns an error only when forced
+		if n.endOnNewServer(c, end) {
+			return
+		}
 	}
 	if err := c.send(ctx, proto.ToolFrame{T: "hello", Node: n.card()}); err != nil {
 		_ = c.ws.CloseNow()

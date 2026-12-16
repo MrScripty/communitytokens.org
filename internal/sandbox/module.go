@@ -14,6 +14,61 @@ const maxTableEntries = 1 << 16
 // hostImports are the functions of the host module "ct" a plugin may import.
 var hostImports = map[string]bool{"fetch": true, "fetch_read": true}
 
+// preview1Imports are the functions of the module "wasi_snapshot_preview1" a plugin may import:
+// the 46 functions of the WASI preview 1 specification
+// (https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md), the same names wazero
+// registers in internal/wasip1 (v1.12.0). The sock_* names stay on the list since any Go guest
+// that links net imports them; the module config gives the guest no socket, so each fails
+// (TestGuestHasNoListener).
+var preview1Imports = map[string]bool{
+	"args_get":                true,
+	"args_sizes_get":          true,
+	"clock_res_get":           true,
+	"clock_time_get":          true,
+	"environ_get":             true,
+	"environ_sizes_get":       true,
+	"fd_advise":               true,
+	"fd_allocate":             true,
+	"fd_close":                true,
+	"fd_datasync":             true,
+	"fd_fdstat_get":           true,
+	"fd_fdstat_set_flags":     true,
+	"fd_fdstat_set_rights":    true,
+	"fd_filestat_get":         true,
+	"fd_filestat_set_size":    true,
+	"fd_filestat_set_times":   true,
+	"fd_pread":                true,
+	"fd_prestat_dir_name":     true,
+	"fd_prestat_get":          true,
+	"fd_pwrite":               true,
+	"fd_read":                 true,
+	"fd_readdir":              true,
+	"fd_renumber":             true,
+	"fd_seek":                 true,
+	"fd_sync":                 true,
+	"fd_tell":                 true,
+	"fd_write":                true,
+	"path_create_directory":   true,
+	"path_filestat_get":       true,
+	"path_filestat_set_times": true,
+	"path_link":               true,
+	"path_open":               true,
+	"path_readlink":           true,
+	"path_remove_directory":   true,
+	"path_rename":             true,
+	"path_symlink":            true,
+	"path_unlink_file":        true,
+	"poll_oneoff":             true,
+	"proc_exit":               true,
+	"proc_raise":              true,
+	"random_get":              true,
+	"sched_yield":             true,
+	"sock_accept":             true,
+	"sock_recv":               true,
+	"sock_send":               true,
+	"sock_shutdown":           true,
+}
+
 const (
 	sectionImport = 2
 	sectionTable  = 4
@@ -27,7 +82,7 @@ const (
 var errTruncated = errors.New("truncated module")
 
 // checkSections reads the import and table sections of a module that wazero has compiled. It
-// refuses an import other than a WASI preview 1 function or ct.fetch and ct.fetch_read, more than
+// refuses an import other than a function on preview1Imports or ct.fetch and ct.fetch_read, more than
 // one table, and a table whose minimum or maximum passes maxTableEntries.
 func checkSections(wasm []byte) error {
 	r := reader{b: wasm}
@@ -79,11 +134,23 @@ func checkImports(r reader) error {
 		if _, ok := r.u32(); !ok {
 			return errTruncated
 		}
-		if mod != "wasi_snapshot_preview1" && (mod != "ct" || !hostImports[field]) {
+		if !allowedImport(mod, field) {
 			return fmt.Errorf("imports %q from %q", field, mod)
 		}
 	}
 	return nil
+}
+
+// allowedImport reports whether a plugin may import field from mod: a function of WASI preview 1
+// or one of the host module's own.
+func allowedImport(mod, field string) bool {
+	switch mod {
+	case "wasi_snapshot_preview1":
+		return preview1Imports[field]
+	case "ct":
+		return hostImports[field]
+	}
+	return false
 }
 
 func checkTables(r reader) error {

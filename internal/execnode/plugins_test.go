@@ -202,7 +202,7 @@ func TestLoadPluginsSizeCap(t *testing.T) {
 	}
 }
 
-// Load runs under a deadline, and a failed load reports the fixed reason alone.
+// Load runs under a deadline, and a load past it reports the fixed reason alone.
 func TestLoadPluginsDeadlineAndFixedReason(t *testing.T) {
 	dir := t.TempDir()
 	installPlugin(t, dir, "slow_one", "")
@@ -227,7 +227,7 @@ func TestLoadPluginsDeadlineAndFixedReason(t *testing.T) {
 	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("the load took %v; the deadline did not end it", took)
 	}
-	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"slow_one", ReasonLoadFailed}}) {
+	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"slow_one", ReasonLoadTimeout}}) {
 		t.Fatalf("loaded %d, skipped %v", len(loaded), skipped)
 	}
 	if strings.Contains(fmt.Sprint(skipped), marker) {
@@ -246,8 +246,8 @@ func TestLoadPluginsRealLoadDeadline(t *testing.T) {
 	loaded, skipped := loadPlugins(t.Context(), dir, []string{"slow_one"}, nil, sandbox.NewCache(), "ct-exec/test", opts)
 	took := time.Since(start)
 	closeLoaded(t, loaded)
-	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"slow_one", ReasonLoadFailed}}) {
-		t.Fatalf("loaded %d, skipped %v after %v; want slow_one skipped with %q", len(loaded), skipped, took, ReasonLoadFailed)
+	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"slow_one", ReasonLoadTimeout}}) {
+		t.Fatalf("loaded %d, skipped %v after %v; want slow_one skipped with %q", len(loaded), skipped, took, ReasonLoadTimeout)
 	}
 	if took > 500*time.Millisecond {
 		t.Fatalf("the load answered after %v, want within 500 ms", took)
