@@ -206,7 +206,7 @@ func (c *wsConn) send(ctx context.Context, timeout time.Duration, typ string, wr
 	switch {
 	case err == nil, errors.Is(err, net.ErrClosed):
 	case errors.As(err, &badType), errors.As(err, &badValue), errors.As(err, &badMarshal):
-		log.Printf("%s: encoding a %s frame failed", c.label, typ) //nolint:gosec // G706: c.label is an enrolled box's or node's name (lowercase letters, digits and hyphens); typ is the hub's own frame type
+		log.Printf("%s: encoding a %s frame failed", c.label, typ)
 	case errors.Is(err, context.DeadlineExceeded):
 		c.closeWith(fmt.Sprintf("a %s frame took longer than the %v send timeout", typ, timeout))
 	default:
