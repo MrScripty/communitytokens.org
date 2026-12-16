@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/gateway"
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -23,15 +24,10 @@ func TestValidTokenTakesWhatTheGatewayIssues(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := strings.TrimSpace(out.String())
-	if !ValidToken(token) {
-		t.Fatalf("ValidToken refuses a token the gateway issued (%d characters, prefix %.4s)", len(token), token)
+	if !proto.ValidNodeToken(token) {
+		t.Fatalf("ValidNodeToken refuses a token the gateway issued (%d characters, prefix %.4s)", len(token), token)
 	}
 	if err := Enroll(t.TempDir(), "https://communitytokens.org", token); err != nil {
 		t.Fatalf("Enroll refuses a token the gateway issued: %v", err)
-	}
-	for _, bad := range []string{"", "cte_short", "ctk_" + strings.Repeat("a", 52), "cte_" + strings.Repeat("1", 52), "cte_" + strings.Repeat("a", 53)} {
-		if ValidToken(bad) {
-			t.Errorf("ValidToken(%.12q) = true, want false", bad)
-		}
 	}
 }

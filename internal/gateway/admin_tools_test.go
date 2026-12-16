@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/plugin"
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -42,13 +43,11 @@ func (e *gwEnv) wantAdminError(want string, args ...string) {
 	}
 }
 
-var nodeTokenRE = regexp.MustCompile(`^cte_[a-z2-7]{52}$`)
-
 func TestAddNodeToken(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	out := e.mustAdmin("add-node", "node-one")
 	tok := strings.TrimSuffix(out, "\n")
-	if !nodeTokenRE.MatchString(tok) {
+	if !proto.ValidNodeToken(tok) {
 		t.Fatalf("add-node printed %q, want cte_ plus 52 base32 characters alone", out)
 	}
 	n, err := e.st.GetExecNode(t.Context(), "node-one")

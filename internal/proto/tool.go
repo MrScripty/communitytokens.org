@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/coder/websocket"
 )
@@ -82,10 +83,31 @@ func DecodeToolFrame(b []byte) (ToolFrame, error) {
 	return f, err
 }
 
+// ReceiptVersion is the receipt's v: the gateway writes it, and the node accepts no other.
+const ReceiptVersion = 1
+
+// NodeTokenPrefix starts every node token (ADR 0020).
+const NodeTokenPrefix = "cte_"
+
+// ValidNodeToken reports whether token has the form the gateway issues: NodeTokenPrefix and 52
+// lower-case base32 characters (a to z, 2 to 7), the encoding of 32 random bytes.
+func ValidNodeToken(token string) bool {
+	rest, ok := strings.CutPrefix(token, NodeTokenPrefix)
+	if !ok || len(rest) != 52 {
+		return false
+	}
+	for _, c := range rest {
+		if (c < 'a' || c > 'z') && (c < '2' || c > '7') {
+			return false
+		}
+	}
+	return true
+}
+
 // Receipt is what the gateway signs for one tool call. It holds the hash of the arguments and
 // carries none of their text.
 type Receipt struct {
-	V            int    `json:"v"`             // 1
+	V            int    `json:"v"`             // ReceiptVersion
 	Gateway      string `json:"gateway"`       // the gateway's domain
 	KeyID        string `json:"kid"`           // GatewayKeyID of the signing key
 	Call         string `json:"call"`          // the tool call's id, which is the ledger row's id

@@ -196,3 +196,16 @@ func TestToolCodec(t *testing.T) {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }
+
+func TestValidNodeToken(t *testing.T) {
+	good := NodeTokenPrefix + strings.Repeat("a", 26) + strings.Repeat("7", 26)
+	if !ValidNodeToken(good) {
+		t.Fatal("ValidNodeToken refuses cte_ and 52 lower-case base32 characters")
+	}
+	for _, bad := range []string{"", NodeTokenPrefix, good[:len(good)-1], good + "a", "CTE_" + good[4:], NodeTokenPrefix + strings.Repeat("A", 52),
+		NodeTokenPrefix + strings.Repeat("1", 52), NodeTokenPrefix + strings.Repeat("8", 52), "ctk_" + good[4:], NodeTokenPrefix + strings.Repeat("é", 26)} {
+		if ValidNodeToken(bad) {
+			t.Errorf("ValidNodeToken(%.12q) = true, want false", bad)
+		}
+	}
+}

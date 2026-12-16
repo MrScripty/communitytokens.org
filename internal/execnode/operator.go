@@ -8,18 +8,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/past5/communitytokens.org/internal/plugin"
+	"github.com/past5/communitytokens.org/internal/proto"
 )
-
-// tokenRe is a node token: cte_ and 52 base32 characters (ADR 0020).
-var tokenRe = regexp.MustCompile(`^cte_[A-Za-z2-7]{52}$`)
-
-// ValidToken reports whether token has the node token's form.
-func ValidToken(token string) bool { return tokenRe.MatchString(token) }
 
 // CheckServer returns the gateway URL the node dials: an https URL, or an http one whose host is a
 // loopback address or localhost, with no user, path other than "/", query or fragment. The result
@@ -58,8 +52,8 @@ func Enroll(dir, server, token string) error {
 	if err != nil {
 		return err
 	}
-	if !ValidToken(token) {
-		return errors.New("the node token must be cte_ followed by 52 base32 characters, as the steward gave it")
+	if !proto.ValidNodeToken(token) {
+		return errors.New("the node token must be cte_ followed by 52 lower-case base32 characters, as the steward gave it")
 	}
 	c, err := loadOrEmpty(dir)
 	if err != nil {

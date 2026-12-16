@@ -524,7 +524,7 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 		return "", false, ErrNodeOffline
 	}
 	sum := sha256.Sum256(args)
-	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: 1, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
+	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: proto.ReceiptVersion, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
 		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, Label: c.KeyLabel, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
 		return "", false, err

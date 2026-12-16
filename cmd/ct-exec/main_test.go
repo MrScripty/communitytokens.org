@@ -15,7 +15,7 @@ import (
 	"github.com/past5/communitytokens.org/internal/plugin"
 )
 
-var testToken = "cte_" + strings.Repeat("A", 26) + strings.Repeat("7", 26)
+var testToken = "cte_" + strings.Repeat("a", 26) + strings.Repeat("7", 26)
 
 const testSecretValue = "operator-value-for-the-test-1234"
 
@@ -64,6 +64,8 @@ func TestEnroll(t *testing.T) {
 		{"https://communitytokens.org", strings.TrimPrefix(testToken, "cte_")},
 		{"https://communitytokens.org", "ctk_" + testToken[4:]},
 		{"https://communitytokens.org", "cte_short"},
+		{"https://communitytokens.org", strings.ToUpper(testToken[:4]) + testToken[4:]},
+		{"https://communitytokens.org", "cte_" + strings.ToUpper(testToken[4:])},
 		{"https://communitytokens.org", ""},
 	}
 	for _, r := range refused {
