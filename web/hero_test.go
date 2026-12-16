@@ -42,4 +42,11 @@ func TestHeroProfileRoutesAndEmbeds(t *testing.T) {
 	if !strings.Contains(lbJS, `"/hero/" + encodeURIComponent(r.box)`) {
 		t.Error("leaderboard.js should link players to their /hero/<box> profile")
 	}
+
+	// Regression: /api/boxes/<name> returns usage.requests_served (not usage.requests),
+	// so HeroProfile.exe must read requests_served for the Calls served tile.
+	heroJS := read(t, "hero.js")
+	if !strings.Contains(heroJS, `u.requests_served`) {
+		t.Error("hero.js must read u.requests_served for the Calls served tile")
+	}
 }

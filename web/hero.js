@@ -450,7 +450,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const u = card.usage || {};
     const totalTokens = (u.prompt_tokens || 0) + (u.completion_tokens || 0);
     const eqTokens = u.equivalent_tokens || 0;
-    addStatTile(statsEl, "Calls served", num(u.requests || 0), "");
+    addStatTile(statsEl, "Calls served", num(u.requests_served || u.requests || 0), "");
     addStatTile(statsEl, "Tokens served", num(totalTokens), eqTokens > 0 ? "+ " + num(eqTokens) + " eq. media tokens" : "");
     addStatTile(statsEl, "Hours online", formatHours(card.hours_online), card.vouched_only ? "Vouched keys only" : "Open community box");
     const hw = hardwareSummary(card.hardware);
