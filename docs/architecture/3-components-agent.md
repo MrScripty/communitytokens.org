@@ -323,11 +323,11 @@ The card holds no secret (`internal/proto/frame.go:28-65`). Frame types the agen
 
 | Command | Positional arguments | Flags | What it does | Network calls | Code |
 |---|---|---|---|---|---|
-| `enroll CODE` | exactly 1 | `--config`, `--server`, `--engine`, `--model` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
-| `configure` | none | `--config`, `--engine`, `--model` | Updates the saved `engine_base_url` and `models` in `config.json` while keeping `server`, `box` and `token` unchanged, requiring no new enrollment code; the next `ct-agent run` publishes the refreshed card in its opening `hello` | the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
-| `run` | none | `--config`, `--keep-alive` | Serves the box until Ctrl-C | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:41`, `:107`, `:120-121`; `internal/agent/agent.go:728-1165` |
-| `status` | none | `--config` | Prints the box, server, API address, shared models, engine and the box's status on the gateway | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go:42`, `:107`, `:122-126`; `internal/agent/agent.go:654-704` |
-| `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:64-66` |
+| `enroll CODE` | exactly 1 | `--config`, `--server`, `--engine`, `--model`, `--json` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
+| `configure` | none | `--config`, `--engine`, `--model`, `--json` | Updates the saved `engine_base_url` and `models` in `config.json` while keeping `server`, `box` and `token` unchanged, requiring no new enrollment code; the next `ct-agent run` publishes the refreshed card in its opening `hello` | the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
+| `run` | none | `--config`, `--keep-alive`, `--events`, `--drain-timeout` | Serves the box until Ctrl-C or SIGTERM | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:41`, `:107`, `:120-121`; `internal/agent/agent.go:728-1165` |
+| `status` | none | `--config`, `--json` | Prints the box, server, API address, shared models, engine and the box's status on the gateway | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go:42`, `:107`, `:122-126`; `internal/agent/agent.go:654-704` |
+| `version`, `--version` | | `--json` | Prints `ct-agent <Version> (<Revision>)`, or with `--json` a `version` line | none | `cmd/ct-agent/main.go:64-66` |
 | `help`, `-h`, `-help`, `--help` | | | Prints the usage text to standard output | none | `cmd/ct-agent/main.go:61-63` |
 | (no command) | | | Prints the usage text to standard error, exit 2 | none | `cmd/ct-agent/main.go:55-58` |
 | anything else | | | Prints `ct-agent: unknown command "<x>"` and the usage text, exit 2 | none | `cmd/ct-agent/main.go:67-71` |
@@ -339,6 +339,9 @@ The card holds no secret (`internal/proto/frame.go:28-65`). Frame types the agen
 | `--engine URL` | enroll, configure | empty | Loopback port (`8080`, `:8080`) or address (`http://127.0.0.1:<port>` or `http://[::1]:<port>`) of the local engine; host names are refused, because `ct-agent` forwards only to loopback IPs on this computer | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `--model NAME` | enroll, configure | empty | The model to share, matching exact name or `<name>:latest` when `<name>` carries no tag; without it the command lists the engine's models (loaded models first) and asks `Share which model? [1]` | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `--keep-alive DURATION` | run | `30m` | How long Ollama keeps a natively served model loaded after each call; `0` sends none and leaves Ollama's own setting; models on the passthrough keep the engine's own setting, and the start lines say which is which; a negative value exits 2 | `cmd/ct-agent/main.go:85-90`, `:102-106`; `internal/agent/agent.go:53`; `internal/agent/ollama_native.go:494-496` |
+| `--json` | enroll, configure, status, version | off | Writes JSON lines on standard output, the last one the result or an error line; human text goes to standard error; enroll and configure ask nothing and need `--model`. [JSON output for a supervisor](#json-output-for-a-supervisor) has the lines | `cmd/ct-agent/main.go`; `internal/agent/event/event.go` |
+| `--events json` | run | off | Writes one JSON line per event on standard output and moves the human lines to standard error | `cmd/ct-agent/main.go`; `internal/agent/event/event.go` |
+| `--drain-timeout DURATION` | run | `30s` | After SIGTERM, how long the calls in flight may finish before run stops them; a negative value exits 2 | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:75-77`, `:91-98` |
 
 A flag given to a command that does not define it fails with `flag provided but not defined`, exit 2 (`cmd/ct-agent/main_test.go:119`).
@@ -346,11 +349,106 @@ A flag given to a command that does not define it fails with `flag provided but 
 | Case | Exit code | Code |
 |---|---|---|
 | Success, help, version | 0 | `cmd/ct-agent/main.go:62-66`, `:132` |
-| Ctrl-C or SIGTERM during `run`: the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:46-50`; `internal/agent/agent.go:909-912`, `:1108-1115` |
-| A second Ctrl-C | ends the program at once | `cmd/ct-agent/main.go:47-50` |
+| Ctrl-C during `run`: the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go` (`watchSignals`); `internal/agent/agent.go` (`serve`) |
+| SIGTERM during `run`: new calls get 503 `box is shutting down`, the calls in flight finish for up to `--drain-timeout` (30 s), any still running are aborted, then the WebSocket closes with reason `ct-agent stopped` and `run` returns | 0 | `cmd/ct-agent/main.go` (`watchSignals`); `internal/agent/agent.go` (`serve`) |
+| SIGTERM to `enroll`, `configure` or `status` | stops it as Ctrl-C does | `cmd/ct-agent/main.go` (`watchSignals`) |
+| A second Ctrl-C, or any signal after a SIGTERM to `run` | stops at once; one more ends the program at once | `cmd/ct-agent/main.go` (`watchSignals`) |
 | Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive | 2 | `cmd/ct-agent/main.go:57`, `:70`, `:100`, `:105`, `:110` |
 | `status` with no configuration | 1 | `cmd/ct-agent/main.go:124-126` |
 | Any other error from enroll, run or status, printed as `ct-agent: <error>` | 1 | `cmd/ct-agent/main.go:128-131` |
+
+With `--json` or `--events json` the exit code follows the error line's code instead: [Error codes and exit codes](#error-codes-and-exit-codes) lists them. Without those flags the codes stay 0, 1 and 2, as `install.sh` expects.
+
+## JSON output for a supervisor
+
+A program that runs `ct-agent`, such as a model manager that starts and stops it beside its own engine, reads JSON lines on standard output. `--json` on `enroll`, `configure`, `status` and `version`, and `--events json` on `run`, turn them on. Standard output then holds JSON lines and nothing else; the human lines go to standard error unchanged. The shapes live in one file, `internal/agent/event/event.go`, and `internal/agent/event/event_test.go` pins every field name. ADR 0023 records the decision.
+
+Every line is one JSON object that opens with three fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `v` | number | The schema version, 1. A later release may add fields and types under version 1; a rename or a removal takes a new version |
+| `type` | string | The line's type, from the tables below |
+| `time` | string | When the line was written, RFC 3339 in UTC with milliseconds |
+
+Lists are written as `[]` when empty. A field marked optional is left out when it has no value.
+
+### Command results
+
+| Command | Lines on standard output |
+|---|---|
+| `version --json` | one `version` line |
+| `status --json` | one `status` line, or one `error` line |
+| `configure --json --model NAME` | one `configured` line, or one `error` line |
+| `enroll CODE --json --model NAME` | a `confirm` line, then an `enrolled` line; or an `error` line, after the `confirm` line when the failure came later |
+
+| Type | Fields |
+|---|---|
+| `version` | `version`, `revision` |
+| `status` | `box`, `server`, `api`, `models`, `allow_tools`, `allow_endpoints`, `vouched_only`, `engine` (an object: `url`, `answering`, and optional `name`, `version`, `missing`, `error`), `box_status` (the gateway's word for the box, such as `online`; empty when it gave none), optional `box_status_error`, `config` |
+| `configured` | `box`, `config`, `engine` (an object: `name`, optional `version`, `url`), `models`, `allow_tools`, `allow_endpoints`, `vouched_only` |
+| `confirm` | `confirm_code` (`XXX-XXX`), `expires_at` (RFC 3339, 10 minutes after redeem) |
+| `enrolled` | `box`, `server`, `api`, `card`, `config`, `engine` (as in `configured`), `models`, `allow_tools`, `allow_endpoints`, `vouched_only` |
+| `error` | `command`, `error` (a stable code), `message` (the text a person reads), `exit_code` |
+
+The box token never appears in a line.
+
+#### The confirmation code
+
+Enrollment needs one act from the producer: typing the confirmation code on the page and pressing Confirm. The agent shows the code; it reads nothing back. With `--json`, enroll writes the code as the `confirm` line as soon as the gateway gives it, then waits up to 10 minutes for Confirm, polling as it does without the flag. A supervisor shows `confirm_code` to the producer beside the page and reads on until `enrolled` or `error`. With `--json`, enroll and configure open no terminal and read nothing from standard input, so `--model` must name the model, a comma-separated list or `all`. With no `--engine`, enroll looks on the usual ports and takes, without asking, the engine that has the model, else one with a model loaded, else the first one found, as it does with no terminal.
+
+### Events of run
+
+`run --events json` writes these lines as they happen. The last line of a run that ends without an error is `stopped`; a run that ends with an error writes an `error` line last.
+
+| Type | When | Fields |
+|---|---|---|
+| `starting` | `run` took the configuration's lock | `box`, `server`, `config`, `agent_version`, `engine_url`, `models` (the models `config.json` shares) |
+| `engine_detected` | `run` read the engine at start or after a new enrollment; or, with `recovered` true, a call reached the engine again after `engine_lost` | `engine` (`name`, optional `version`, `url`), `models` (the shared models the engine has), `capabilities` (the endpoints on the card), `recovered` |
+| `engine_lost` | the engine did not answer at start (an `error` line follows), or a call could not reach it; written once until the engine answers again | `engine_url`, `reason` |
+| `connected` | the gateway welcomed the agent: the box is online | `box`, `api`, `models` |
+| `disconnected` | the connection ended, or could not open | `reason`, `was_connected`, `token_refused` (the gateway refused the box token, and `run` reads `config.json` again), `retry_in_ms` (the wait before the next try) |
+| `call` | one relayed call ended | see below |
+| `shutting_down` | `run` began to stop | `mode` (`drain` after SIGTERM, `abort` otherwise), `in_flight` (calls running then), optional `drain_timeout_ms` |
+| `stopped` | `run` is about to exit 0 | `box`, `reason`: `stopped` (Ctrl-C or a second signal), `drained` (every call finished), `drain_timeout` (the timeout stopped the rest), `already_serving` (another run serves this box from this configuration) |
+
+A `call` line carries counts and timings, and never a word of a prompt or an answer:
+
+| Field | Meaning |
+|---|---|
+| `request` | optional: the number in `run`'s `request N` lines; left out for a call refused before it got one |
+| `endpoint` | the path the gateway sent, such as `/v1/chat/completions` |
+| `model` | optional: the model the call named |
+| `status` | optional: the HTTP status sent back to the gateway; left out when none was sent |
+| `outcome` | `completed` (the engine's answer went back whole), `refused` (the agent answered itself and the engine never saw the call: a model not shared, a disabled endpoint, a call during a drain), `failed` (the call ended with an error frame) or `cancelled` (the gateway or a stop ended it first) |
+| `error` | optional: the agent's own reason for a failed call, such as `engine unavailable` |
+| `tokens_in`, `tokens_out` | optional: the engine's prompt and completion token counts; left out when the engine reported none, as the ledger leaves them empty |
+| `duration_ms` | the time from the request reaching the agent to its end |
+
+### Error codes and exit codes
+
+| Code | Exit code | Meaning |
+|---|---|---|
+| `usage` | 2 | a command, flag or argument is wrong, including `--json` without `--model` on enroll or configure |
+| `not_enrolled` | 3 | there is no `config.json` |
+| `config_invalid` | 3 | `config.json` cannot be read or lacks what the command needs |
+| `engine_address` | 4 | the engine address is not a loopback address |
+| `engine_unavailable` | 4 | no engine answers |
+| `model_unavailable` | 4 | the engine lacks the model, or has none |
+| `gateway_unreachable` | 5 | the gateway cannot be reached |
+| `gateway_refused` | 5 | the gateway answered with an error, such as an unknown enrollment code |
+| `token_refused` | 5 | the gateway no longer accepts the box token |
+| `box_disabled` | 5 | the operator disabled the box |
+| `confirm_timeout` | 5 | nobody pressed Confirm within 10 minutes |
+| `locked` | 6 | another run serves another box from this configuration |
+| `stopped` | 1 | a signal stopped the command before it finished |
+| `internal` | 1 | anything else |
+
+A code keeps its meaning; a later release may add codes.
+
+### What the drain tells the gateway
+
+The relay protocol has no frame that says a box is draining, and the gateway reads only `head`, `body`, `end`, `error`, `ping` and `hello` from an agent (`internal/gateway/hub.go`, `read`). During a drain the gateway keeps routing calls to the box, and the agent answers each new one with 503 `box is shutting down`. When the last call in flight ends, the agent closes the WebSocket with `ct-agent stopped`, and the box shows offline.
 
 ## The configuration file
 
