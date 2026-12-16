@@ -1,6 +1,6 @@
 # Running an Execution Node
 
-An Execution Node is a computer that runs community tool plugins for communitytokens.org. The program is `ct-exec`. It dials out to the gateway, as `ct-agent` does, so the computer opens no port. When a vouched key calls a plugin tool, the gateway checks the call, signs a receipt for it and sends it down the node's connection. The node runs the plugin in a WebAssembly sandbox and sends back the text. Design: ADR 0017 to 0021 in `docs/adr/` and `docs/architecture/9-tools-domain-model.md`. The plugin side: [plugins.md](plugins.md).
+An Execution Node is a computer that runs community tool plugins for communitytokens.org. The program is `ct-exec`. It dials out to the gateway, as `ct-agent` does, so the computer opens no port. When a vouched key calls a plugin tool, the gateway checks the call, signs a receipt for it and sends it down the node's connection. The node runs the plugin in a WebAssembly sandbox and sends back the text. Design: ADRs 0017 to 0019, 0021 and 0022 in `docs/adr/` and `docs/architecture/9-tools-domain-model.md`. The plugin side: [plugins.md](plugins.md).
 
 ## What a node operator takes on
 

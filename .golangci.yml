@@ -150,7 +150,7 @@ linters:
               desc: the node holds no SQL (docs/architecture/9-tools-domain-model.md)
             - pkg: github.com/past5/communitytokens.org/internal/agent
               desc: the node is no part of the agent (docs/architecture/9-tools-domain-model.md)
-        # The fetch is checked on its own; the node hands a Session to the sandbox (ADR 0021).
+        # The fetch is checked on its own; the node hands a Session to the sandbox (ADR 0022).
         fetchside:
           list-mode: lax
           files:

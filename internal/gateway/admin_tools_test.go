@@ -204,6 +204,38 @@ func TestAdminToolCalls(t *testing.T) {
 	e.wantAdminError("at most one", "tool-calls", "1", "2")
 }
 
+// TestAdminDaysAreCalendarDays: DAYS counts UTC calendar days including today, for tool-calls and
+// mcp-counts alike, so DAYS 1 holds today's rows alone.
+func TestAdminDaysAreCalendarDays(t *testing.T) {
+	e := newGatewayEnv(t, clockAt(demoNow))
+	midnight := time.Date(demoNow.Year(), demoNow.Month(), demoNow.Day(), 0, 0, 0, 0, time.UTC)
+	for i, c := range []store.ToolCall{
+		{ID: "a", TS: midnight, Node: "node-one", Tool: "weather_lookup", Status: store.ToolOK},
+		{ID: "b", TS: midnight.Add(-time.Second), Node: "node-one", Tool: "weather_lookup", Status: store.ToolOK},
+	} {
+		if err := e.st.InsertToolCall(t.Context(), c); err != nil {
+			t.Fatalf("row %d: %v", i, err)
+		}
+	}
+	for days, want := range map[string]string{"1": "1", "2": "2"} {
+		if out := e.mustAdmin("tool-calls", days); !regexp.MustCompile(`(?m)^weather_lookup\s+node-one\s+ok\s+` + want + `$`).MatchString(out) {
+			t.Fatalf("tool-calls %s = %q, want %s calls", days, out, want)
+		}
+	}
+	yesterday := midnight.Add(-time.Second).Format("2006-01-02")
+	for _, day := range []string{yesterday, midnight.Format("2006-01-02")} {
+		if err := e.st.CountMCP(t.Context(), day, "ct_get_box", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := e.mustAdmin("mcp-counts", "1"); strings.Contains(out, yesterday) {
+		t.Fatalf("mcp-counts 1 = %q, want today alone", out)
+	}
+	if out := e.mustAdmin("mcp-counts", "2"); !strings.Contains(out, yesterday) {
+		t.Fatalf("mcp-counts 2 = %q, want yesterday too", out)
+	}
+}
+
 func TestVouchNode(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	e.mustAdmin("add-node", "node-one")

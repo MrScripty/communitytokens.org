@@ -108,7 +108,7 @@ func Parse(b []byte) (Manifest, error) {
 // ManifestHash is the manifest hash of a manifest file: the SHA-256, in lower-case hex, of the
 // file's bytes exactly as the steward approved them, with no canonical rewriting. Whitespace, key
 // order and escapes count, so the node's <name>.json must be a byte-for-byte copy of the approved
-// file (ADR 0020). `shasum -a 256 <name>.json` gives the same value.
+// file (ADR 0021). `shasum -a 256 <name>.json` gives the same value.
 func ManifestHash(b []byte) string { return FileSHA256(b) }
 
 // ValidName reports whether name is a plugin name the manifest rules allow: ^[a-z][a-z0-9_]{2,47}$,

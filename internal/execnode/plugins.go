@@ -39,7 +39,7 @@ const (
 )
 
 const (
-	// maxModuleBytes caps a plugin's module. A minimal Go guest is 4.2 MiB (ADR 0021).
+	// maxModuleBytes caps a plugin's module. A minimal Go guest is 4.2 MiB (ADR 0022).
 	maxModuleBytes = 64 << 20
 	// maxManifestBytes caps a manifest file: its schema holds at most 16 384 bytes.
 	maxManifestBytes = 64 << 10

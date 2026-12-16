@@ -311,12 +311,9 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 	return n > 0, err
 }
 
-// forwardToolCall sends the call to the first node that takes it, trying each remaining node once
-// when one is busy or offline before the call frame's write began, and writes one ledger row. A
-// node that answers any other code, unknown_plugin and hash_mismatch among them, or whose
-// connection ends after the write began (ErrNodeLost), had the arguments: the call goes to no
-// other node, and the node_error row names that node. A busy node had them too, and the row names
-// the node that answered last (ADR 0020).
+// forwardToolCall sends the call to each node in turn, moving on only for the errors nodeRanNothing
+// names, and writes one ledger row that names the node that answered last. ErrNodeOffline and the
+// errors beside it state what each answer means for the arguments (ADR 0021).
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
 	c := NodeCall{ID: newID(), Tool: m.Name, KeyLabel: caller.key.Label, SHA256: m.SHA256, ManifestSHA256: m.ManifestSHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}

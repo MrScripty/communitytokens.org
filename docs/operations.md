@@ -135,7 +135,7 @@ Setting up a node:
    manifest's hosts, schemes, ports or methods differ, the plugin's bindings
    are removed and the command names the nodes. The command prints the
    module hash and the manifest hash. A node runs the plugin only with a
-   byte-for-byte copy of that manifest (ADR 0020).
+   byte-for-byte copy of that manifest (ADR 0021).
 4. `bind-plugin NAME NODE` records that NODE may run a plugin that has
    outbound hosts.
 
@@ -143,7 +143,7 @@ Reading the counts:
 
 - `plugins` lists each plugin's module hash, its hosts and its bound nodes,
   with disabled ones marked. `nodes` lists each node's active vouches.
-- `tool-calls [DAYS]` counts calls by tool, node and status over DAYS days
+- `tool-calls [DAYS]` counts calls by tool, node and status over DAYS UTC days, today included
   (7 by default). `mcp-counts [DAYS]` counts the directory tools.
 - `tool-refusals` counts refusals by key label and chain step, with every box
   that has vouched for each key: a revoked vouch is marked `(revoked)` and a

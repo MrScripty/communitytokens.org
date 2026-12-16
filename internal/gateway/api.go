@@ -377,7 +377,7 @@ const (
 	prefixToken     = "ctt_"                // box tokens
 	prefixSecret    = "cts_"                // enrollment browser and redeem secrets
 	prefixInvite    = "cti_"                // producer invites
-	prefixNodeToken = proto.NodeTokenPrefix // Execution Node tokens (ADR 0020)
+	prefixNodeToken = proto.NodeTokenPrefix // Execution Node tokens (ADR 0021)
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)

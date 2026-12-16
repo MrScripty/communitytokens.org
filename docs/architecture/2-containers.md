@@ -151,7 +151,7 @@ The parts inside the agent are on [3-components-agent.md](3-components-agent.md)
 | Talks to | The gateway: one WebSocket to `wss://communitytokens.org/exec/connect` with `Authorization: Bearer <node token>`, 15 s to connect, closed after 45 s with no frame, and a reconnect after 1 s that doubles up to 60 s; a 401 stops the node and a 403 retries. The hosts a plugin's manifest names, over HTTPS through the checked fetch, which refuses private, loopback and link-local addresses | `internal/execnode/node.go` (`session`, `watch`, `backoff`), `internal/fetch/fetch.go`, `internal/gateway/nodehub.go` (`ServeNode`) |
 | Data it holds | In the node directory (`~/.communitytokens/exec`, or `/var/lib/ct-exec` under the unit): `config.json` (server, node token, pinned gateway key, enabled plugins, `max_calls`) and `secrets.json` (operator secrets), both mode 0600; `plugins/<name>.wasm` and `<name>.json`; and `receipts.jsonl`, one signed receipt per call with no argument text, which grows until the operator rotates it | `internal/execnode/config.go`, `internal/execnode/node.go` (`keepReceipt`), `docs/exec-node.md` |
 
-The node's design is ADR 0020 and ADR 0021; its concepts and packages are on [9-tools-domain-model.md](9-tools-domain-model.md).
+The node's design is ADR 0021 and ADR 0022; its concepts and packages are on [9-tools-domain-model.md](9-tools-domain-model.md).
 
 ### Ollama, LM Studio, vLLM or llama.cpp's llama-server
 

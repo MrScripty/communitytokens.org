@@ -46,7 +46,7 @@ func loopbackHost(h string) bool {
 }
 
 // Enroll saves server and token into the configuration in dir and clears the pinned gateway key,
-// so the next welcome pins the gateway's key again (ADR 0020, "Rotation"). The enabled plugins and
+// so the next welcome pins the gateway's key again (ADR 0021, "Rotation"). The enabled plugins and
 // max_calls stay.
 func Enroll(dir, server, token string) error {
 	s, err := CheckServer(server)
