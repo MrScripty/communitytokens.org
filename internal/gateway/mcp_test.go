@@ -2,8 +2,12 @@ package gateway
 
 import (
 	"encoding/json"
+	"flag"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -11,7 +15,10 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
+// seedMCPEnv starts a gateway on a fake clock with the boxes, key, usage rows and vouch the
+// directory tools read: sev online with chat, kkrig offline with images, test-hidden, key alice1.
+func seedMCPEnv(t *testing.T) *gwEnv {
+	t.Helper()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 
@@ -55,6 +62,11 @@ func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
 	if err := e.st.AddVouch(t.Context(), store.VouchSubjectKey, "key_alice", "sev", fc.Now()); err != nil {
 		t.Fatal(err)
 	}
+	return e
+}
+
+func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
+	e := seedMCPEnv(t)
 
 	callMCP := func(body string) apiResp {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(body))
@@ -203,4 +215,118 @@ func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
 		t.Errorf("unknown tool error = %+v, want %d", errWrap.Error, mcpErrInvalidParams)
 	}
 	callMCP(strings.Repeat("x", maxJSONBody+10)).want(t, http.StatusRequestEntityTooLarge)
+}
+
+var updateMCPGolden = flag.Bool("update", false, "write the MCP golden files")
+
+// mcpPost sends one JSON-RPC request through the gateway and decodes the result member.
+func mcpPost(t *testing.T, e *gwEnv, body string) json.RawMessage {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", strings.NewReader(body))
+	r.Host = "communitytokens.org"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	res := e.serve(r).want(t, http.StatusOK)
+	var wrap struct {
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	res.decode(t, &wrap)
+	if wrap.Error != nil {
+		t.Fatalf("rpc error for %s: %s", body, wrap.Error)
+	}
+	return wrap.Result
+}
+
+// checkMCPGolden compares got with the golden file as decoded JSON, or writes the file under -update.
+func checkMCPGolden(t *testing.T, name string, got any) {
+	t.Helper()
+	path := filepath.Join("testdata", "mcp", name)
+	if *updateMCPGolden {
+		b, err := json.MarshalIndent(got, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v (run with -update to write it)", path, err)
+	}
+	var want any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatalf("decoding %s: %v", path, err)
+	}
+	// Round-trip got so both sides hold plain decoded JSON.
+	gb, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotAny any
+	if err := json.Unmarshal(gb, &gotAny); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(gotAny, want) {
+		gotPretty, _ := json.MarshalIndent(gotAny, "", "  ")
+		t.Errorf("%s differs from the golden file; got:\n%s", name, gotPretty)
+	}
+}
+
+// TestMCPDirectoryToolsGolden pins the seven directory tools: the tool list and one result per
+// tool, plus two error results, so a change of handler keeps names, schemas, annotations and answers.
+func TestMCPDirectoryToolsGolden(t *testing.T) {
+	e := seedMCPEnv(t)
+
+	var list struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(mcpPost(t, e, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Tools) != 7 {
+		t.Fatalf("tools/list holds %d tools, want 7", len(list.Tools))
+	}
+	checkMCPGolden(t, "tools.golden.json", list.Tools)
+
+	calls := []struct{ label, name, args string }{
+		{"ct_network_stats", "ct_network_stats", `{}`},
+		{"ct_list_boxes", "ct_list_boxes", `{"status":"online","allow_tools_only":true}`},
+		{"ct_get_box", "ct_get_box", `{"name":"sev"}`},
+		{"ct_recent_ledger", "ct_recent_ledger", `{"errors_only":true,"limit":10}`},
+		{"ct_leaderboard", "ct_leaderboard", `{}`},
+		{"ct_check_vouches", "ct_check_vouches", `{"subject_type":"key","subject_id":"alice1"}`},
+		{"ct_list_browser_nodes", "ct_list_browser_nodes", `{}`},
+		{"ct_get_box_hidden", "ct_get_box", `{"name":"test-hidden"}`},
+		{"ct_check_vouches_unknown_box", "ct_check_vouches", `{"subject_type":"box","subject_id":"nobody"}`},
+	}
+	type goldenCall struct {
+		Text              string `json:"text"`
+		StructuredContent any    `json:"structuredContent"`
+		IsError           bool   `json:"isError"`
+	}
+	got := map[string]goldenCall{}
+	for _, c := range calls {
+		body := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + c.name + `","arguments":` + c.args + `}}`
+		var res struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+			StructuredContent any  `json:"structuredContent"`
+			IsError           bool `json:"isError"`
+		}
+		if err := json.Unmarshal(mcpPost(t, e, body), &res); err != nil {
+			t.Fatalf("%s: %v", c.label, err)
+		}
+		if len(res.Content) == 0 {
+			t.Fatalf("%s: empty content", c.label)
+		}
+		got[c.label] = goldenCall{Text: res.Content[0].Text, StructuredContent: res.StructuredContent, IsError: res.IsError}
+	}
+	checkMCPGolden(t, "calls.golden.json", got)
 }
