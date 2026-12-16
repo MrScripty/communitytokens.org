@@ -294,7 +294,9 @@ func (m Manifest) checkLimits() error {
 }
 
 // CheckArgs validates a call's arguments against the input schema. Null or empty arguments count
-// as an empty object.
+// as an empty object. Arguments with a duplicate key in any object fail: a decoder keeps the last
+// of two equal keys, so the schema would check one reading and a plugin's parser could act on
+// another.
 func (m Manifest) CheckArgs(args json.RawMessage) error {
 	r, err := m.resolveSchema()
 	if err != nil {
@@ -309,11 +311,59 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return errors.New("arguments: more than one JSON value")
 		}
+		if err := noDuplicateKeys(t); err != nil {
+			return fmt.Errorf("arguments: %w", err)
+		}
 	}
 	if err := r.Validate(v); err != nil {
 		return fmt.Errorf("arguments: %w", err)
 	}
 	return nil
+}
+
+// noDuplicateKeys walks the tokens of b, one valid JSON value, and fails on the first object that
+// holds a key twice. Keys compare as decoded, so an escaped spelling of a key is the same key.
+func noDuplicateKeys(b []byte) error {
+	type frame struct {
+		seen    map[string]bool // nil for an array
+		wantKey bool
+	}
+	var stack []*frame
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if top != nil && top.seen != nil && top.wantKey {
+			if key, ok := tok.(string); ok {
+				if top.seen[key] {
+					return errors.New("an object holds a key twice") // the key is argument text, kept out of the error
+				}
+				top.seen[key], top.wantKey = true, false
+				continue
+			}
+		}
+		if top != nil && top.seen != nil {
+			top.wantKey = true // a value ends here, or the object closes below
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &frame{seen: map[string]bool{}, wantKey: true})
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+		}
+	}
 }
 
 // Outbound reports whether the manifest names at least one host.

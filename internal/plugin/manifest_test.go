@@ -213,6 +213,8 @@ func TestCheckArgs(t *testing.T) {
 		{"not json", `{`, false},
 		{"array", `[]`, false},
 		{"trailing", `{"city":"a"} {}`, false},
+		{"duplicate key", `{"city":"Oslo","city":"Bergen"}`, false},
+		{"duplicate key once escaped", `{"city":"Oslo","\u0063ity":"Bergen"}`, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -227,6 +229,16 @@ func TestCheckArgs(t *testing.T) {
 	for _, a := range []string{`null`, ``, `{}`, `{"n":3}`} {
 		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
 			t.Errorf("CheckArgs(%q) on a schema with no required field: %v", a, err)
+		}
+	}
+	for _, a := range []string{`{"n":3,"o":{"a":1,"a":2}}`, `{"n":3,"o":[{"a":1},{"b":{"c":1,"c":1}}]}`, `{"n":3,"n":3}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err == nil {
+			t.Errorf("CheckArgs(%q) passed a duplicate key", a)
+		}
+	}
+	for _, a := range []string{`{"n":3,"o":{"a":1},"p":{"a":1}}`, `{"o":[{"a":1},{"a":2}]}`, `{"o":{"a":{"a":{"a":1}}}}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
+			t.Errorf("CheckArgs(%q): the same key in separate objects is no duplicate: %v", a, err)
 		}
 	}
 	if err := loose.CheckArgs(json.RawMessage(`{"n":1.5}`)); err == nil {
