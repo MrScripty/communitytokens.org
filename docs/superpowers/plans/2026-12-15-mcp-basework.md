@@ -918,6 +918,7 @@ Files: new `internal/gateway/wsconn.go` and `wsconn_test.go`; `hub.go`, `nodehub
 - `wsConn` holds the socket, `why`, `seen`, `shut`, `done`, and has `closeWith(reason)`, `closeReason(err, peer) string`, `touch`, `lastSeen`, `ended() bool`, `send(ctx, frame) error`, and `heartbeat(ctx, recheck func() bool, ping func() error)`.
 - `agentConn` and `nodeConn` embed it and keep only their routing: `Stream` maps for agents, `chan nodeResult` for nodes, and each hub's `outcome` mapping.
 - `ServeAgent` and `ServeNode` keep their own authentication and their own read loop; the open, ping, timeout and close sequence moves into `wsConn`.
+- `connSet` holds each hub's accepted connections, its closed state and its wait group: the accept sequence and the shutdown in `Close` are one code for both hubs.
 - One log shape for `closeReason`: the node side's, which leaves out `err.Error()` text and the peer's close text, since both can carry peer data.
 - Tests: `wsconn_test.go` covers close once, close reason, heartbeat drop on a silent peer, send after close (with an injected clock). The existing hub, nodehub and nodestall tests pass unchanged.
 

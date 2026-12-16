@@ -44,8 +44,7 @@ func wsPair(t *testing.T) (*wsConn, *websocket.Conn) {
 		t.Fatal("the test server accepted no websocket within 5 s")
 	}
 	t.Cleanup(func() { _ = ws.CloseNow() })
-	c := newWSConn(ws, "node", "node test-node", 2<<20)
-	return &c, peer
+	return newWSConn(ws, "node", "node test-node", 2<<20), peer
 }
 
 // peerText stands for anything a peer can put in an error: a close reason or bytes in a frame.

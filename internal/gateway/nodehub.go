@@ -66,11 +66,10 @@ type NodeHub struct {
 	logf   func(format string, args ...any) // the hub's lines on node connections; log.Printf outside tests
 	nextID atomic.Uint64
 
-	mu     sync.Mutex
-	nodes  map[string]*nodeConn   // each node's current connection, from its welcome until it ends
-	conns  map[*nodeConn]struct{} // every accepted connection, before and after hello
-	closed bool
-	wg     sync.WaitGroup // ServeNode handlers and heartbeats
+	conns connSet // node connections, and ServeNode handlers and heartbeats
+
+	mu    sync.Mutex
+	nodes map[string]*nodeConn // each node's current connection, from its welcome until it ends
 }
 
 // NewNodeHub returns a node hub with the production limits that signs receipts with key for the
@@ -81,7 +80,7 @@ func NewNodeHub(st *store.Store, now func() time.Time, key ed25519.PrivateKey, d
 	}
 	h := &NodeHub{PingEvery: 15 * time.Second, OfflineAfter: 45 * time.Second, SendTimeout: 10 * time.Second,
 		Grace: 2 * time.Second, After: time.After, st: st, now: now, key: key, domain: domain, logf: log.Printf,
-		nodes: map[string]*nodeConn{}, conns: map[*nodeConn]struct{}{}}
+		nodes: map[string]*nodeConn{}}
 	h.kid = proto.GatewayKeyID(h.PublicKey())
 	return h
 }
@@ -96,17 +95,8 @@ func (h *NodeHub) PublicKey() ed25519.PublicKey {
 // Calls in flight end with ErrNodeLost; nodes that connect afterwards get 503. It is the
 // gateway's shutdown hook, and safe to call more than once.
 func (h *NodeHub) Close() {
-	h.mu.Lock()
-	h.closed = true
-	conns := make([]*nodeConn, 0, len(h.conns))
-	for nc := range h.conns {
-		conns = append(conns, nc)
-	}
-	h.mu.Unlock()
-	for _, nc := range conns {
-		nc.closeWith("the gateway is shutting down")
-	}
-	h.wg.Wait()
+	h.conns.shut()
+	h.conns.wg.Wait()
 }
 
 // Hosting returns the online nodes whose latest hello lists want, sorted: the plugin's name, its
@@ -137,7 +127,7 @@ type nodeResult struct {
 
 // nodeConn is one node's websocket and the calls in flight on it.
 type nodeConn struct {
-	wsConn
+	*wsConn
 	name      string
 	tokenHash string // the node token it authenticated with
 	codec     *proto.ToolCodec
@@ -251,38 +241,21 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "node disabled")
 		return
 	}
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
+	if !h.conns.enter() {
 		writeError(w, http.StatusServiceUnavailable, "gateway shutting down")
 		return
 	}
-	h.wg.Add(1)
-	h.mu.Unlock()
-	defer h.wg.Done()
-	ws, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return // Accept has written the response
-	}
-	defer func() { _ = ws.CloseNow() }()
-	nc := &nodeConn{wsConn: newWSConn(ws, "node", "node "+node.Name, nodeReadLimit), name: node.Name, tokenHash: node.TokenHash,
-		codec: proto.NewToolCodec(ws), calls: map[uint64]chan nodeResult{}}
-	h.mu.Lock()
-	if h.closed { // Close ran between the check above and here
-		h.mu.Unlock()
+	defer h.conns.wg.Done()
+	c, end, ok := h.conns.accept(w, r, "node", "node "+node.Name, nodeReadLimit)
+	if !ok {
 		return
 	}
-	h.conns[nc] = struct{}{}
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.conns, nc)
-		h.mu.Unlock()
-	}()
+	defer end()
+	nc := &nodeConn{wsConn: c, name: node.Name, tokenHash: node.TokenHash, codec: proto.NewToolCodec(c.ws), calls: map[uint64]chan nodeResult{}}
 
 	hello, ok := h.awaitHello(ctx, nc)
 	if !ok {
-		_ = ws.Close(websocket.StatusPolicyViolation, "expected hello with a node card")
+		_ = nc.ws.Close(websocket.StatusPolicyViolation, "expected hello with a node card")
 		return
 	}
 	nc.setCard(hello.Node)
@@ -299,7 +272,7 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 	}
 	h.logf("node %s: online", node.Name)
 	bctx := context.WithoutCancel(ctx)
-	nc.startHeartbeat(&h.wg, pulse{every: h.PingEvery, offline: h.OfflineAfter, now: h.now, after: h.After},
+	nc.startHeartbeat(&h.conns.wg, pulse{every: h.PingEvery, offline: h.OfflineAfter, now: h.now, after: h.After},
 		func() string { return h.recheck(bctx, nc) }, func() error { return h.send(bctx, nc, proto.ToolFrame{T: "ping"}) })
 
 	readErr := h.read(ctx, nc)

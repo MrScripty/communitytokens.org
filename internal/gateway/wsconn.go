@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,9 +35,76 @@ type wsConn struct {
 }
 
 // newWSConn wraps ws, accepted from peer, and sets its read limit.
-func newWSConn(ws *websocket.Conn, peer, label string, limit int64) wsConn {
+func newWSConn(ws *websocket.Conn, peer, label string, limit int64) *wsConn {
 	ws.SetReadLimit(limit)
-	return wsConn{ws: ws, peer: peer, label: label, limit: limit, done: make(chan struct{})}
+	return &wsConn{ws: ws, peer: peer, label: label, limit: limit, done: make(chan struct{})}
+}
+
+// connSet is a hub's accepted connections and the goroutines under way on it (handlers,
+// heartbeats, the badge sweep), so the hub's Close can end every connection and wait for them.
+type connSet struct {
+	mu     sync.Mutex
+	conns  map[*wsConn]struct{} // every accepted connection, before and after hello
+	closed bool
+	wg     sync.WaitGroup
+}
+
+// enter counts one goroutine under way, or reports false once the set is closed. A goroutine that
+// entered calls s.wg.Done when it returns.
+func (s *connSet) enter() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.wg.Add(1)
+	return true
+}
+
+// accept upgrades r to peer's websocket and registers it, for a handler that has entered. It
+// reports false when the upgrade failed, which Accept has answered, or the set closed meanwhile.
+// The caller defers end, which deregisters the connection and closes its socket.
+func (s *connSet) accept(w http.ResponseWriter, r *http.Request, peer, label string, limit int64) (c *wsConn, end func(), ok bool) {
+	ws, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return nil, nil, false
+	}
+	c = newWSConn(ws, peer, label, limit)
+	s.mu.Lock()
+	if s.closed { // Close ran after enter
+		s.mu.Unlock()
+		_ = ws.CloseNow()
+		return nil, nil, false
+	}
+	if s.conns == nil {
+		s.conns = map[*wsConn]struct{}{}
+	}
+	s.conns[c] = struct{}{}
+	s.mu.Unlock()
+	return c, func() {
+		s.mu.Lock()
+		delete(s.conns, c)
+		s.mu.Unlock()
+		_ = ws.CloseNow()
+	}, true
+}
+
+// shut closes the set to new connections and goroutines, and closes every connection it holds
+// with the shutdown reason. first reports whether this call closed the set. The hub then waits on
+// s.wg.
+func (s *connSet) shut() (first bool) {
+	s.mu.Lock()
+	first = !s.closed
+	s.closed = true
+	conns := make([]*wsConn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.mu.Unlock()
+	for _, c := range conns {
+		c.closeWith("the gateway is shutting down")
+	}
+	return first
 }
 
 // closeWith closes the connection, with why as the reason the close line gives unless an earlier
