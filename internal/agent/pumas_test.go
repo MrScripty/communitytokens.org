@@ -60,8 +60,9 @@ func newPumasEngine(t *testing.T) *pumasEngine {
 // engine and capabilities. The card names Pumas Library and each model's engine, and each model's
 // capabilities pass through the producer's endpoint allowlist, as the box's do (ADR 0012): a model
 // whose every capability the allowlist leaves out is not shared, and says so. The relay refuses a
-// call for an endpoint the model does not serve with a reason, before the engine sees it; a model
-// without capabilities of its own takes the box's.
+// call for an endpoint the model does not serve with 404 and a reason, before the engine sees it,
+// so the unified router fails over to another box and cools only that model's endpoint on this
+// one; a model without capabilities of its own takes the box's.
 func TestPumasPerModelEngines(t *testing.T) {
 	eng, gw := newPumasEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")
@@ -93,9 +94,9 @@ func TestPumasPerModelEngines(t *testing.T) {
 		status     int
 		reason     string
 	}{
-		{"/v1/images/generations", `{"model":"qwen3-8b","prompt":"a fox"}`, http.StatusBadRequest,
+		{"/v1/images/generations", `{"model":"qwen3-8b","prompt":"a fox"}`, http.StatusNotFound,
 			"model qwen3-8b does not serve images on this box; it serves chat"},
-		{"/v1/chat/completions", chatJSON("flux2-klein", "hi", false), http.StatusBadRequest,
+		{"/v1/chat/completions", chatJSON("flux2-klein", "hi", false), http.StatusNotFound,
 			"model flux2-klein does not serve chat on this box; it serves images"},
 		{"/v1/chat/completions", chatJSON("qwen3-8b", "hi", false), http.StatusOK, ""},
 		{"/v1/images/generations", `{"model":"flux2-klein","prompt":"a fox"}`, http.StatusOK, ""},

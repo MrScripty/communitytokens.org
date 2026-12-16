@@ -1580,7 +1580,9 @@ func boxCapabilities(probed []string, models []proto.Model) []string {
 
 // servesEndpoint is the reason the relay refuses a call to path for model, or "" when the model
 // serves it. Only a model whose engine named its capabilities is checked; the endpoint allowlist
-// and the box's own endpoints are checked before this.
+// and the box's own endpoints are checked before this. The refusal is a 404, as the allowlist's
+// is: the unified router fails over on 404 and cools only this model's endpoint on this box, so
+// a call another box can serve is not stuck here.
 func (rl *relay) servesEndpoint(model, path string) string {
 	caps, ok := rl.modelCaps[model]
 	capName := endpointCapability(path)
@@ -1820,7 +1822,7 @@ func (rl *relay) checkSharedJSON(send func(proto.Frame) error, req proto.Frame) 
 	}
 	if msg := rl.servesEndpoint(model, req.Path); msg != "" {
 		rl.say("refused a call: %s", msg)
-		reply(send, req.ID, http.StatusBadRequest, msg)
+		reply(send, req.ID, http.StatusNotFound, msg)
 		return nil, "", false
 	}
 	return body, model, true
@@ -1882,7 +1884,7 @@ func (rl *relay) transcription(ctx context.Context, send func(proto.Frame) error
 	}
 	if msg := rl.servesEndpoint(model, req.Path); msg != "" {
 		rl.say("refused a call: %s", msg)
-		reply(send, req.ID, http.StatusBadRequest, msg)
+		reply(send, req.ID, http.StatusNotFound, msg)
 		return
 	}
 	rl.forward(ctx, send, req.ID, req.Path, ct, req.Body, model+" ("+req.Path+")")
