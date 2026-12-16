@@ -53,7 +53,14 @@ const (
 	refused = `{"error":"not_allowed"}`
 	// tooLarge is the response JSON held in place of one whose length an int32 cannot carry.
 	tooLarge = `{"error":"too_large"}`
+	// closedExit is the exit code Close gives a call still running, which Call answers as
+	// ErrCrashed.
+	closedExit = 2
 )
+
+// features are the WebAssembly 2.0 features without reference types, so a module has no
+// table.grow and holds at most one table (ADR 0021).
+var features = api.CoreFeaturesV2.SetEnabled(api.CoreFeatureReferenceTypes, false)
 
 // Cache holds compiled code shared by every plugin a process loads.
 type Cache struct{ cc wazero.CompilationCache }
@@ -70,7 +77,9 @@ type Plugin struct {
 }
 
 // Load builds a runtime under lim's memory cap, instantiates WASI and the ct host module in it,
-// and compiles wasm.
+// and compiles wasm. It refuses a module without _start, one that imports anything other than
+// WASI preview 1 functions and ct.fetch and ct.fetch_read, and one whose table passes
+// maxTableEntries.
 func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*Plugin, error) {
 	if lim.TimeoutMS <= 0 || lim.MemoryMB <= 0 || lim.MaxResultBytes <= 0 {
 		return nil, fmt.Errorf("sandbox: limits need a positive timeout, memory and result cap: %+v", lim)
@@ -79,6 +88,7 @@ func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*P
 		return nil, fmt.Errorf("sandbox: memory limit %d MiB is too large", lim.MemoryMB)
 	}
 	cfg := wazero.NewRuntimeConfig().
+		WithCoreFeatures(features).
 		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(uint32(lim.MemoryMB * pagesPerMiB)).
 		WithCompilationCache(cache.cc)
@@ -109,11 +119,18 @@ func setup(ctx context.Context, rt wazero.Runtime, wasm []byte) (*Plugin, error)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: compile: %w", err)
 	}
+	if err := checkSections(wasm); err != nil {
+		return nil, fmt.Errorf("sandbox: module: %w", err)
+	}
+	if _, ok := mod.ExportedFunctions()["_start"]; !ok {
+		return nil, errors.New("sandbox: module: exports no _start")
+	}
 	return &Plugin{rt: rt, mod: mod}, nil
 }
 
-// Close releases the runtime and the compiled module.
-func (p *Plugin) Close(ctx context.Context) error { return p.rt.Close(ctx) }
+// Close releases the runtime and the compiled module. A call still running ends with ErrCrashed,
+// and every later call fails.
+func (p *Plugin) Close(ctx context.Context) error { return p.rt.CloseWithExitCode(ctx, closedExit) }
 
 // Call runs one fresh instance with args on stdin under the plugin's deadline and caps. f answers
 // the guest's fetches; it travels in the context with the response the instance holds.
@@ -131,7 +148,7 @@ func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, erro
 		WithStderr(io.Discard).
 		WithSysWalltime().
 		WithSysNanotime().
-		WithSysNanosleep().
+		WithNanosleep(func(ns int64) { sleep(runCtx, ns) }).
 		WithRandSource(rand.Reader)
 	runCtx = context.WithValue(runCtx, callKey{}, &callState{fetcher: f})
 	mod, err := p.rt.InstantiateModule(runCtx, p.mod, cfg)
@@ -164,6 +181,17 @@ func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, erro
 		return Result{}, ErrCrashed
 	}
 	return Result{Text: string(text), IsError: code == 1}, nil
+}
+
+// sleep is the guest's nanosleep. It returns early when ctx ends, since an instance asleep in a
+// host function reaches no check of its context.
+func sleep(ctx context.Context, ns int64) {
+	t := time.NewTimer(time.Duration(ns))
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 // cappedWriter keeps at most max bytes. A write past it keeps nothing more, marks the overflow and

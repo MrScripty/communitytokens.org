@@ -32,17 +32,36 @@ darwin/arm64 measured what the plan relies on:
   cap or text that is invalid UTF-8.
 - The guest gets the wall clock, the monotonic clock, sleep and `crypto/rand`. It gets no
   arguments, environment, files or sockets, and its stderr is discarded.
+- The module exports `_start`, imports WASI preview 1 functions and `ct.fetch` and
+  `ct.fetch_read` alone, and declares at most one table of at most 65 536 entries. `Load`
+  refuses any other module.
 
 **The host.** `internal/sandbox` holds wazero; the depguard rule `wazero` keeps it there, and the
 rule `gatewaytools` keeps `internal/gateway` and `cmd/ct-gateway` from importing the sandbox, the
 fetch or the node.
 
 - `Load` builds one runtime per plugin with `WithMemoryLimitPages(memory_mb * 16)`,
-  `WithCloseOnContextDone(true)` and a compilation cache shared by the process, instantiates WASI
-  and the host module `ct` in it, and compiles the plugin.
+  `WithCloseOnContextDone(true)`, the WebAssembly 2.0 features with reference types turned off
+  and a compilation cache shared by the process, instantiates WASI and the host module `ct` in
+  it, compiles the plugin and checks its imports, exports and table.
 - `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`. Output past the
-  cap stops the instance at once.
-- Outcomes: a result, a tool error, `ErrTimeout`, `ErrTooLarge` or `ErrCrashed`.
+  cap stops the instance at once. The guest's sleep is a timer that also ends with the call, so a
+  guest asleep in `poll_oneoff` stops at the deadline.
+- Outcomes: a result, a tool error, `ErrTimeout`, `ErrTooLarge` or `ErrCrashed`, or the caller's
+  context error when the caller cancels. A node maps any error other than the three sentinels to
+  `proto.ToolErrSandbox`.
+- `Close` ends a call still running in the plugin with `ErrCrashed`, and every later call fails.
+
+**Host memory outside the cap.** The memory cap counts the guest's linear memory alone.
+
+- Tables are host memory at 8 bytes an entry. With reference types off no instruction grows a
+  table, and the bound of one table of 65 536 entries holds it to 512 KiB. The Go test plugin
+  declares 7 310 entries.
+- wazero's call stack is host memory too. A guest that recurses with no end fails the call, after
+  the stack has taken about 170 MiB.
+- A call also holds the request JSON it copies out of the guest (at most 1 MiB) and the response
+  JSON it holds for the guest (about 5.6 MiB at the 4 MiB response cap).
+- So a node sizes `max_calls` on `memory_mb` plus about 180 MiB for each call in flight.
 
 **The host module `ct`.** It exports two functions:
 

@@ -151,6 +151,90 @@ func TestCallDeadline(t *testing.T) {
 	}
 }
 
+// callWithin runs one call and fails the test when it has not returned within limit.
+func callWithin(t *testing.T, p *Plugin, args string, f Fetcher, limit time.Duration) (Result, time.Duration, error) {
+	t.Helper()
+	type outcome struct {
+		r   Result
+		err error
+	}
+	done := make(chan outcome, 1)
+	start := time.Now()
+	go func() {
+		r, err := p.Call(context.Background(), []byte(args), f)
+		done <- outcome{r, err}
+	}()
+	select {
+	case o := <-done:
+		return o.r, time.Since(start), o.err
+	case <-time.After(limit):
+		t.Fatalf("Call(%s) never returned within %v", args, limit)
+		return Result{}, 0, nil
+	}
+}
+
+// A guest asleep in poll_oneoff reaches no check of the context, so the sleep itself ends at
+// the call's deadline.
+func TestCallDeadlineWhileAsleep(t *testing.T) {
+	lim := limits()
+	lim.TimeoutMS = 200
+	p := load(t, testPluginWasm, lim)
+	_, took, err := callWithin(t, p, `{"do":"sleep","n":20000}`, nil, 10*time.Second)
+	if took > 5*time.Second {
+		t.Fatalf("a 20 s sleep under a 200 ms deadline returned after %v, want within 5 s", took)
+	}
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("err = %v, want ErrTimeout", err)
+	}
+	if got := mustText(t, p, `{"do":"sleep","n":1}`, nil); got != "woke" {
+		t.Fatalf("a short sleep after the timeout = %q, want woke", got)
+	}
+}
+
+// signal is a Fetcher that reports its first request on a channel and refuses it.
+type signal chan struct{}
+
+func (s signal) Fetch(context.Context, []byte) []byte {
+	select {
+	case s <- struct{}{}:
+	default:
+	}
+	return []byte(`{"error":"not_allowed"}`)
+}
+
+// Closing a plugin while a call runs in it ends the call with an error.
+func TestCloseDuringCall(t *testing.T) {
+	p, err := Load(context.Background(), sharedCache, testPluginWasm, limits())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	started := make(signal, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.Call(context.Background(), []byte(`{"do":"fetch_spin","request":{"method":"GET","url":"https://api.test.example/"}}`), started)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call never reached its fetch within 10 s")
+	}
+	if err := p.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the call closed under it returned a result, want an error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call never returned within 10 s of Close")
+	}
+	if _, err := p.Call(context.Background(), []byte(`{"do":"echo","text":"x"}`), nil); err == nil {
+		t.Fatal("a call after Close returned a result, want an error")
+	}
+}
+
 func TestCallCallerCancel(t *testing.T) {
 	p := sharedPlugin(t)
 	ctx, cancel := context.WithCancel(context.Background())

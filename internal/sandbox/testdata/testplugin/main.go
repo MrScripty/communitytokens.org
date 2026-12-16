@@ -67,6 +67,15 @@ func handle(raw json.RawMessage) (string, error) {
 	case "spin":
 		for {
 		}
+	case "sleep":
+		time.Sleep(time.Duration(a.N) * time.Millisecond)
+		return "woke", nil
+	case "fetch_spin":
+		if _, err := fetchOnce(a); err != nil {
+			return "", err
+		}
+		for {
+		}
 	case "hog":
 		for {
 			sink = append(sink, make([]byte, 1<<20))
