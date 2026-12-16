@@ -127,7 +127,7 @@ The parts inside the gateway (hub, proxy, enrollment, site handlers) are on [3-c
 | Responsibility | Gives a producer's computer the installer and the agent binary that the page's install command asks for | `internal/gateway/enroll.go:276-278`, `deploy/install.sh:1-10` |
 | Listens on | Served through the gateway's public listener at `GET /install.sh` and `GET /dl/{file}`. A name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, and `os.OpenRoot` refuses any path that resolves outside the folder, symlinks included | `internal/gateway/api.go:103-104`, `internal/gateway/api.go:767-809` |
 | Talks to | Read by the gateway; fetched by `curl` in the producer's terminal and then by `install.sh` | `deploy/install.sh:84-89` |
-| Data it holds | `install.sh`, `SHA256SUMS`, and four agent builds: `ct-agent-darwin-arm64`, `ct-agent-darwin-amd64`, `ct-agent-linux-arm64`, `ct-agent-linux-amd64` | `deploy/remote.sh:65`, `scripts/build.sh:55-61` |
+| Data it holds | `install.sh`, `SHA256SUMS`, four agent builds (`ct-agent-darwin-arm64`, `ct-agent-darwin-amd64`, `ct-agent-linux-arm64`, `ct-agent-linux-amd64`) and four Execution Node builds (`ct-exec-darwin-arm64`, `ct-exec-darwin-amd64`, `ct-exec-linux-arm64`, `ct-exec-linux-amd64`) | `deploy/remote.sh:65`, `scripts/build.sh:55-61` |
 
 ### ct-agent
 

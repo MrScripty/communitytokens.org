@@ -1,0 +1,62 @@
+# The Community Tokens Execution Node, for a Linux computer that runs plugins for a gateway. Install
+# it as /etc/systemd/system/ct-exec.service, with the binary at /opt/ct-exec/ct-exec and the node
+# directory /var/lib/ct-exec owned by the ct-exec user (docs/exec-node.md). The deploy scripts do not
+# install it: the gateway's host runs no node.
+[Unit]
+Description=Community Tokens Execution Node
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=ct-exec
+Group=ct-exec
+ExecStart=/opt/ct-exec/ct-exec run --dir /var/lib/ct-exec
+Restart=always
+RestartSec=2
+# The node closes its connection and ends the calls in flight when it stops.
+TimeoutStopSec=20
+LimitNOFILE=4096
+UMask=0077
+
+# Files: the binary is read-only; only the node directory is writable.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ct-exec
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+RemoveIPC=yes
+KeyringMode=private
+ProtectProc=invisible
+ProcSubset=pid
+
+# Privileges and kernel.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# MemoryDenyWriteExecute stays off: wazero's compiler maps executable memory for the plugins it runs.
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# Network: the internet and nothing on this computer's own networks. The deny list holds the
+# private, loopback, link-local and carrier NAT ranges that internal/fetch refuses to dial. A
+# resolver on one of them needs its own IPAddressAllow= line.
+RestrictAddressFamilies=AF_INET AF_INET6
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 ::1/128 fc00::/7 fe80::/10
+
+[Install]
+WantedBy=multi-user.target
