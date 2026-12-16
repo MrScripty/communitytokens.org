@@ -586,3 +586,37 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 		}
 	}
 }
+
+// TestChatUnifiedComposerAndVoiceUX verifies the ChatGPT-style unified prompt box (Send inside
+// the prompt box transforming into Stop with an accidental-click guard), non-overflowing header
+// capability chips, live voice recording bar with Cancel + optional auto-send, and unanchored
+// casual/voice media intent routing.
+func TestChatUnifiedComposerAndVoiceUX(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`class="compose-input compose-box"`, `class="compose-bar"`, `class="compose-actions"`,
+		`id="rec-bar"`, `id="rec-status"`, `id="rec-cancel"`, `id="voice-auto-send"`,
+		`id="stop" class="btn btn-stop compose-submit" type="button" disabled hidden`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`recBar`, `recStatus`, `recCancel`, `voiceAutoSend`,
+		`armStopGuard`, `clearStopGuard`, `cancelRecording`,
+		`Do not claim to be text-only`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.compose-box`, `.compose-bar`, `.compose-actions`, `.rec-bar`, `.rec-dot`,
+		`.cap-badges`, `overflow-x: auto`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
