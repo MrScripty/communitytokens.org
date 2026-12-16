@@ -404,16 +404,22 @@ func TestChatImageProgress(t *testing.T) {
 	js, css := readChat(t, "messenger.js"), readChat(t, "messenger.css")
 	for _, want := range []string{
 		`el("progress", "media-progress")`, `aria-label`, `"Image generation progress"`,
-		`setProgress`, `image_generation.completed`, `total_steps`,
+		`setProgress`, `image_generation.completed`, `total_steps`, `estimatedProgress`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %q", want)
 		}
 	}
-	for _, want := range []string{`.progress-wrap`, `.media-progress`} {
+	for _, want := range []string{
+		`.progress-wrap`, `.media-progress`,
+		`.media-progress::-webkit-progress-value`, `.media-progress::-moz-progress-bar`,
+	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("messenger.css lacks %q", want)
 		}
+	}
+	if strings.Contains(css, "max-width: 60rem;") {
+		t.Error("messenger.css must not constrain .convo to 60rem (leaves empty left white space)")
 	}
 }
 

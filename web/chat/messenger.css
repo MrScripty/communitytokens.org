@@ -681,8 +681,7 @@ label,
 }
 
 .convo {
-  max-width: 60rem;
-  margin: 0 auto;
+  width: 100%;
 }
 
 .line {
@@ -818,10 +817,23 @@ label,
 .media-progress {
   width: min(100%, 22rem);
   height: 0.9rem;
+  appearance: none;
   accent-color: var(--navy);
   border: 2px solid;
   border-color: var(--mid) var(--paper) var(--paper) var(--mid);
   background: var(--paper);
+}
+
+.media-progress::-webkit-progress-bar {
+  background: var(--paper);
+}
+
+.media-progress::-webkit-progress-value {
+  background: var(--navy);
+}
+
+.media-progress::-moz-progress-bar {
+  background: var(--navy);
 }
 
 .media-gallery {

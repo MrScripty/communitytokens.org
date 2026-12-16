@@ -1711,9 +1711,17 @@
       }
     }
 
+    // estimatedProgress advances a smooth asymptotic fallback progress fill (5%..92%) when a media
+    // backend does not stream step events; real server step/progress events override it immediately.
+    function estimatedProgress(elapsed, estSec) {
+      const tau = estSec > 0 ? estSec : 18;
+      return Math.min(92, Math.max(5, Math.round(92 * (1 - Math.exp(-Math.max(0, elapsed) / tau)))));
+    }
+
     // startWaiting shows a live elapsed timer, queue status and optional progress bar while a box
     // is working or queued.
-    function startWaiting(p, baseLabel, box, withProgress) {
+    function startWaiting(p, baseLabel, box, withProgress, estSeconds) {
+      const estSec = estSeconds > 0 ? estSeconds : 18;
       let wrap = null;
       let elNode;
       let bar = null;
@@ -1722,6 +1730,7 @@
         elNode = el("p", "meta", baseLabel);
         bar = el("progress", "media-progress");
         bar.max = 100;
+        bar.value = 5;
         bar.setAttribute("aria-label", "Image generation progress");
         wrap.append(elNode, bar);
         convos[p.id].el.append(wrap);
@@ -1748,6 +1757,10 @@
           const pct = Math.min(100, Math.round((stepNow / stepTotal) * 100));
           setText(elNode, baseLabel + " · step " + stepNow + " of " + stepTotal + " (" + pct + "%)" + suffix);
           return;
+        }
+        if (bar) {
+          bar.max = 100;
+          bar.value = estimatedProgress(elapsed, estSec);
         }
         const cur = state.box && box && state.box.name === box.name ? state.box : null;
         if (cur && cur.slots > 0 && cur.in_flight >= cur.slots && cur.queue > 0) {
@@ -2078,7 +2091,7 @@
         line(p, "You", "you").textContent = "/video " + prompt;
       }
       scrollDown(true);
-      const waiting = startWaiting(p, "Generating video on " + boxLabelName(box), box, true);
+      const waiting = startWaiting(p, "Generating video on " + boxLabelName(box), box, true, 120);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
