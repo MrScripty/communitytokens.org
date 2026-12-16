@@ -1,7 +1,10 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"log"
 	"mime"
 	"net/http"
@@ -104,8 +107,19 @@ func (g *Gateway) guardMCP(next http.Handler) http.Handler {
 		window, id := anon, c.addr
 		if r.Header.Get("Authorization") != "" {
 			k, err := g.proxy.key(r)
-			if err != nil {
+			switch {
+			case errors.Is(err, store.ErrNoRows):
+				// A bad key spends the address's window, so a flood of them meets 429.
+				if !anon.allow(c.addr, g.now()) {
+					w.Header().Set("Retry-After", "60")
+					writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+					return
+				}
 				writeError(w, http.StatusUnauthorized, "invalid key")
+				return
+			case err != nil:
+				log.Printf("mcp key lookup: %v", err)
+				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
 			c.key, c.keyed = k, true
@@ -116,8 +130,30 @@ func (g *Gateway) guardMCP(next http.Handler) http.Handler {
 			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 			return
 		}
+		if batch, err := startsBatch(r); err != nil {
+			writeError(w, http.StatusBadRequest, "unreadable body")
+			return
+		} else if batch {
+			writeError(w, http.StatusBadRequest, "batch requests are refused")
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpCallerCtx{}, c)))
 	})
+}
+
+// startsBatch reports whether the body is a JSON array, which the SDK reads as a batch of calls
+// that the request window would count once. It reads at most maxJSONBody+1 bytes and puts them
+// back in front of the rest, so an oversized body still reaches the SDK's own limit.
+func startsBatch(r *http.Request) (bool, error) {
+	head, err := io.ReadAll(io.LimitReader(r.Body, maxJSONBody+1))
+	if err != nil {
+		return false, err
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), r.Body), r.Body}
+	return bytes.HasPrefix(bytes.TrimLeft(head, " \t\r\n"), []byte("[")), nil
 }
 
 // countMCP is a receiving middleware that adds one to the day's count for each tools/call, under

@@ -1,9 +1,12 @@
 package gateway
 
 import (
-	"context"
+	"bytes"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,14 +141,8 @@ func TestMCPCounts(t *testing.T) {
 		{Day: day, Tool: "ct_get_box", Keyed: false, Calls: 2},
 		{Day: day, Tool: "ct_get_box", Keyed: true, Calls: 1},
 	}
-	got := mcpCounts(t, e)
-	if len(got) != len(want) {
+	if got := mcpCounts(t, e); !slices.Equal(got, want) {
 		t.Fatalf("counts = %+v, want %+v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("counts[%d] = %+v, want %+v", i, got[i], want[i])
-		}
 	}
 }
 
@@ -170,8 +167,40 @@ func TestMCPCountsAdmin(t *testing.T) {
 	}
 }
 
-func TestMCPCallerOfEmpty(t *testing.T) {
-	if c := mcpCallerOf(context.Background()); c.keyed || c.addr != "" {
-		t.Fatalf("caller of a bare context = %+v", c)
+func TestMCPGuardRefusesBatch(t *testing.T) {
+	e := seedMCPEnv(t)
+	batch := "\n [" + mcpCallBody("ct_get_box") + "," + mcpCallBody("ct_get_box") + "]"
+	mcpFrom(t, e, "203.0.113.1", batch).wantError(t, http.StatusBadRequest, "batch requests are refused")
+	if rows := mcpCounts(t, e); len(rows) != 0 {
+		t.Fatalf("counts = %+v, want none after a refused batch", rows)
+	}
+	mcpFrom(t, e, "203.0.113.1", mcpCallBody("ct_get_box")).want(t, http.StatusOK)
+	big := `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":"` + strings.Repeat("x", maxJSONBody) + `"}}`
+	mcpFrom(t, e, "203.0.113.1", big).want(t, http.StatusRequestEntityTooLarge)
+}
+
+func TestMCPGuardBadKeyCountsAgainstAddress(t *testing.T) {
+	e := seedMCPEnv(t)
+	for i := 1; i <= mcpAnonPerMinute; i++ {
+		mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Authorization", "Bearer ctk_nobody").wantError(t, http.StatusUnauthorized, "invalid key")
+	}
+	res := mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Authorization", "Bearer ctk_nobody")
+	res.wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
+	if got := res.hdr.Get("Retry-After"); got != "60" {
+		t.Fatalf("Retry-After = %q, want 60", got)
+	}
+}
+
+func TestMCPGuardKeyLookupFailure(t *testing.T) {
+	e := seedMCPEnv(t)
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	if err := e.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Authorization", "Bearer ctk_secretvalue").wantError(t, http.StatusInternalServerError, "internal error")
+	if !strings.Contains(logged.String(), "mcp key lookup") || strings.Contains(logged.String(), "ctk_secretvalue") {
+		t.Fatalf("log = %q, want one key lookup line without the key", logged.String())
 	}
 }
