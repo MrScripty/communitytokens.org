@@ -368,7 +368,7 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 // whose connection ends after the frame went out (ErrNodeLost) has seen the arguments and may have
 // run the call: the call goes to no other node, and the node_error row names that node.
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
-	c := NodeCall{ID: newID(), Tool: m.Name, KeyLabel: caller.key.Label, SHA256: m.SHA256, Args: args,
+	c := NodeCall{ID: newID(), Tool: m.Name, SHA256: m.SHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}
 	var (
 		node, text string

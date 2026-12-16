@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -162,6 +163,33 @@ func TestAdminApprovePluginRefusals(t *testing.T) {
 	}
 	if ps, _ := e.st.ListPlugins(t.Context()); len(ps) != 0 {
 		t.Fatalf("a refused manifest left %d plugins", len(ps))
+	}
+}
+
+// TestApprovePluginRefusesUnboundedSchema: Sev's three schemas from the #211 and #212 reviews, a
+// self-referencing $ref, a chain of anyOf refs and 1001 levels under x-note, are refused at
+// approve-plugin and leave no plugin behind (ADR 0023).
+func TestApprovePluginRefusesUnboundedSchema(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	const schemaLine = `"input_schema": {"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":false},`
+	if !strings.Contains(adminManifest, schemaLine) {
+		t.Fatal("adminManifest lost its input_schema line")
+	}
+	for file, rule := range map[string]string{
+		"schema-self-ref.json":         `"$ref"`,
+		"schema-anyof-ref-chain.json":  `"$`,
+		"schema-x-note-1001-deep.json": "deeper than 32 levels",
+	} {
+		schema, err := fs.ReadFile(os.DirFS(filepath.Join("..", "plugin", "testdata")), file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := strings.Replace(adminManifest, schemaLine, `"input_schema": `+strings.TrimSpace(string(schema))+`,`, 1)
+		e.wantAdminError(rule, "approve-plugin", e.manifestFile(body))
+		e.wantAdminError("weather_lookup", "approve-plugin", e.manifestFile(body))
+		if ps, _ := e.st.ListPlugins(t.Context()); len(ps) != 0 {
+			t.Fatalf("%s: a refused manifest left %d plugins", file, len(ps))
+		}
 	}
 }
 

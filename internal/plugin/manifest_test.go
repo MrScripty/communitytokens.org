@@ -1,7 +1,10 @@
 package plugin
 
 import (
+	"bytes"
 	"encoding/json"
+	"io/fs"
+	"os"
 	"strings"
 	"testing"
 )
@@ -16,7 +19,7 @@ const validManifest = `{
  "limits": {"timeout_ms":5000,"memory_mb":64,"max_result_bytes":4096,"max_requests":4,"max_response_bytes":65536}
 }`
 
-func mustValid(t *testing.T) Manifest {
+func mustValid(t testing.TB) Manifest {
 	t.Helper()
 	m, err := Parse([]byte(validManifest))
 	if err != nil {
@@ -324,5 +327,70 @@ func TestOutbound(t *testing.T) {
 func TestFileSHA256(t *testing.T) {
 	if got, want := FileSHA256([]byte("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; got != want {
 		t.Fatalf("got %s", got)
+	}
+}
+
+// readSchema returns one of the hostile schemas in testdata: Sev's three review cases on #211 and
+// #212, as rebuilt from the review threads.
+func readSchema(t testing.TB, name string) json.RawMessage {
+	t.Helper()
+	b, err := fs.ReadFile(os.DirFS("testdata"), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return json.RawMessage(bytes.TrimSpace(b))
+}
+
+// nestedSchema returns an object schema whose deepest value sits depth levels down, counting the
+// schema itself as level 1 and every object and array below it, all inside the unknown keyword
+// x-note.
+func nestedSchema(depth int) json.RawMessage {
+	return json.RawMessage(`{"type":"object","x-note":` + strings.Repeat("[", depth-1) + strings.Repeat("]", depth-1) + `}`)
+}
+
+func TestValidateBoundsSchema(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema json.RawMessage
+		rule   string // empty: valid
+	}{
+		{"self-referencing $ref", readSchema(t, "schema-self-ref.json"), `"$ref"`},
+		{"anyOf ref chain", readSchema(t, "schema-anyof-ref-chain.json"), `"$`},
+		{"1001 deep under x-note", readSchema(t, "schema-x-note-1001-deep.json"), "deeper than 32 levels"},
+		{"depth 32", nestedSchema(maxSchemaDepth), ""},
+		{"depth 33", nestedSchema(maxSchemaDepth + 1), "deeper than 32 levels"},
+		{"depth 33 in properties", json.RawMessage(`{"type":"object","properties":{"a":` +
+			strings.Repeat(`{"type":"object","properties":{"a":`, 15) + `{"type":"string"}` +
+			strings.Repeat(`}}`, 15) + `}}`), "deeper than 32 levels"},
+		{"depth 33 in a default", json.RawMessage(`{"type":"object","default":` +
+			strings.Repeat(`{"a":`, 32) + `0` + strings.Repeat(`}`, 32) + `}`), "deeper than 32 levels"},
+		{"local $ref", json.RawMessage(`{"type":"object","properties":{"a":{"$ref":"#/properties/b"},"b":{"type":"string"}}}`), `"$ref"`},
+		{"$dynamicRef", json.RawMessage(`{"type":"object","$dynamicAnchor":"x","properties":{"a":{"$dynamicRef":"#x"}}}`), `"$dynamicRef"`},
+		{"$defs alone", json.RawMessage(`{"type":"object","$defs":{"s":{"type":"string"}}}`), `"$defs"`},
+		{"escaped $ref", json.RawMessage(`{"type":"object","properties":{"a":{"\u0024ref":"#"}}}`), `"$ref"`},
+		{"$ref under an unknown keyword", json.RawMessage(`{"type":"object","x-note":{"$ref":"#"}}`), `"$ref"`},
+		{"$ref as a property name", json.RawMessage(`{"type":"object","properties":{"$ref":{"type":"string"}}}`), `"$ref"`},
+		{"$ref as a string value", json.RawMessage(`{"type":"object","properties":{"a":{"const":"$ref"}}}`), ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := mustValid(t)
+			m.InputSchema = tc.schema
+			err := m.Validate()
+			if tc.rule == "" {
+				if err != nil {
+					t.Fatalf("expected valid, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected an error naming %q, got none", tc.rule)
+			}
+			for _, want := range []string{"input_schema", m.Name, tc.rule} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error %q does not name %q", err, want)
+				}
+			}
+		})
 	}
 }

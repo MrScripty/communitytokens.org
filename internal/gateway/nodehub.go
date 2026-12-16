@@ -467,14 +467,14 @@ func (h *NodeHub) heartbeat(ctx context.Context, nc *nodeConn) {
 	}
 }
 
-// NodeCall is one tool call for a node. ID is the tool call's id, which the receipt carries;
-// KeyLabel is the caller's key label. Args must be JSON.
+// NodeCall is one tool call for a node. ID is the tool call's id, which the receipt carries. Args
+// must be JSON.
 type NodeCall struct {
-	ID, Tool, KeyLabel string
-	SHA256             string // the plugin's approved module hash, which the frame and the receipt carry
-	Args               json.RawMessage
-	Timeout            time.Duration // the plugin's timeout; the hub waits Grace longer
-	MaxResultBytes     int
+	ID, Tool       string
+	SHA256         string // the plugin's approved module hash, which the frame and the receipt carry
+	Args           json.RawMessage
+	Timeout        time.Duration // the plugin's timeout; the hub waits Grace longer
+	MaxResultBytes int
 }
 
 // Call signs a receipt for c, sends it to node with the arguments, and waits for the result until
@@ -503,7 +503,7 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 	}
 	sum := sha256.Sum256(args)
 	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: 1, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
-		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, Label: c.KeyLabel, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
+		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
 		return "", false, err
 	}
