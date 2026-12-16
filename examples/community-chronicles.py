@@ -585,6 +585,8 @@ def build_showcase_html(report: dict[str, Any], thumbs: dict[str, str], panel_th
         ev_nodes = sorted({str(x) for x in ev.get("participating_nodes") or [] if x and x != "error"})
         ev_nodes_str = ", ".join(ev_nodes) if ev_nodes else "none"
 
+        sha_full = str(ev.get("sha256") or "")
+        sha_short = sha_full[:12] if sha_full else "n/a"
         event_cards.append(
             f'<article class="event-win">'
             f'<div class="event-bar">'
@@ -594,7 +596,7 @@ def build_showcase_html(report: dict[str, Any], thumbs: dict[str, str], panel_th
             f"</div>"
             f'<div class="event-grid">'
             f'<div class="event-visual">{collage_img}'
-            f'<div class="visual-meta">{esc(fname)} &middot; {int(ev.get("panel_count") or 1)} panel(s) &middot; dHash <code>{esc(str(ev.get("dhash") or "n/a"))}</code></div></div>'
+            f'<div class="visual-meta">{esc(fname)} &middot; {int(ev.get("panel_count") or 1)} panel(s) &middot; dHash <code>{esc(str(ev.get("dhash") or "n/a"))}</code> &middot; SHA-256 <code title="{esc(sha_full)}">{esc(sha_short)}</code></div></div>'
             f'<div class="event-copy">'
             f'<div class="badge-row">{verified_badge} <span class="badge">Nodes: {esc(ev_nodes_str)}</span></div>'
             f"{human_block}"
@@ -635,6 +637,10 @@ def build_showcase_html(report: dict[str, Any], thumbs: dict[str, str], panel_th
   .hero-box {{ background: var(--paper); border: 2px solid; border-color: var(--mid) var(--paper) var(--paper) var(--mid); padding: 12px; }}
   .hero-box h2 {{ margin: 0 0 6px; font-size: 16px; color: var(--navy); }}
   .hero-box p {{ margin: 4px 0; }}
+  .exp-notice {{ background: #fff9db; border: 2px solid #8a4b00; border-left: 6px solid #8a4b00; padding: 12px 14px; color: var(--ink); }}
+  .exp-notice-head {{ margin: 0 0 6px; font-size: 14px; font-weight: 700; letter-spacing: 0.4px; color: #6e3b00; }}
+  .exp-notice p {{ margin: 5px 0; font-size: 13px; }}
+  .exp-notice .exp-motto {{ margin-top: 8px; font-weight: 700; color: var(--navy); }}
   .stats-row {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }}
   .stat {{ background: var(--paper); border: 2px solid; border-color: var(--mid) var(--paper) var(--paper) var(--mid); padding: 8px 10px; }}
   .stat-val {{ font-size: 20px; font-weight: 700; color: var(--navy); }}
@@ -687,6 +693,16 @@ def build_showcase_html(report: dict[str, Any], thumbs: dict[str, str], panel_th
     <span class="subtitle">Vancouver AI: A Year in Review (2025-2026) &middot; Curated by APR</span>
   </header>
   <div class="body">
+    <section class="exp-notice" role="note" aria-label="Experimental Research Showcase Notice">
+      <h2 class="exp-notice-head">EXPERIMENTAL RESEARCH SHOWCASE</h2>
+      <p>This demonstration explores distributed computer vision, panel-level inference and AI-assisted historical chronicle reconstruction using an independently curated photographic dataset.</p>
+      <p>All AI-generated descriptions, OCR results, names, dates and contextual interpretations are experimental and may contain inaccuracies, hallucinations or conflicting information.</p>
+      <p>The displayed outputs are preserved for transparency, comparative evaluation and engineering research.</p>
+      <p>Historical accuracy remains subject to human curator verification by <strong>APR (April Ai)</strong>.</p>
+      <p>This showcase demonstrates experimental community-powered AI infrastructure, not a finalized or historically verified archive.</p>
+      <p class="exp-motto">Public AI. By the People. For the People.</p>
+    </section>
+
     <section class="hero-box">
       <h2>Distributed Multimodal Computer Vision &amp; Community Archival</h2>
       <p>Photographed, documented and curated by <strong>APR (April Ai)</strong> using her 4:5 Visual Narrative Compression format. Segmented into individual visual panels and processed in parallel across volunteer community boxes via <code>gateway.communitytokens.org/v1</code>.</p>
@@ -698,7 +714,7 @@ def build_showcase_html(report: dict[str, Any], thumbs: dict[str, str], panel_th
       <div class="stat"><div class="stat-val">{int(summary['panels_detected'])}</div><div class="stat-lbl">Adaptive panels detected</div></div>
       <div class="stat"><div class="stat-val">{int(summary['tasks_completed'])}</div><div class="stat-lbl">Distributed AI tasks</div></div>
       <div class="stat"><div class="stat-val">{int(summary['unique_nodes'])}</div><div class="stat-lbl">Hero Boxes contributed</div></div>
-      <div class="stat"><div class="stat-val">{float(summary['speedup_x']):.2f}x</div><div class="stat-lbl">Parallel cluster speedup</div></div>
+      <div class="stat"><div class="stat-val">{float(summary['speedup_x']):.2f}x</div><div class="stat-lbl">Dataset parallel speedup ({float(summary.get('cumulative_task_s') or 0):.0f}s compute / {float(summary.get('wall_time_s') or 0):.0f}s wall)</div></div>
       <div class="stat"><div class="stat-val">{int(summary['total_tokens']):,}</div><div class="stat-lbl">Total community tokens</div></div>
     </section>
 
@@ -780,13 +796,14 @@ def main() -> int:
     ap.add_argument("--max-dim", type=int, default=1024, help="Max pixel dimension sent to vision models")
     ap.add_argument("--skip-panels", action="store_true", help="Run Strategy A whole-collage only (skip Strategy B panel segmentation)")
     ap.add_argument("--resume", action="store_true", help="Reuse valid completed tasks from existing <out>/chronicles.json and only retry missing or truncated tasks")
+    ap.add_argument("--render-only", action="store_true", help="Rebuild showcase.html, showcase_payload.json, and README.md from existing <out>/chronicles.json without calling the gateway")
     ap.add_argument("--git-init", action="store_true", help="Initialize a git repository in --out with the generated archive")
     ap.add_argument("--publish", action="store_true", help="Publish generated showcase_payload.json to communitytokens.org/api/showcase")
     ap.add_argument("--showcase-url", default=DEFAULT_SHOWCASE_URL, help="Showcase publish endpoint when --publish is set")
     args = ap.parse_args()
 
     api_key = os.environ.get("CT_API_KEY", "").strip()
-    if not api_key:
+    if not api_key and (not args.render_only or args.publish):
         print("Error: set CT_API_KEY environment variable first.", file=sys.stderr)
         return 1
 
@@ -807,7 +824,7 @@ def main() -> int:
     prev_by_file: dict[str, dict[str, Any]] = {}
     prev_wall_s = 0.0
     prev_chronicles = out_dir / "chronicles.json"
-    if args.resume and prev_chronicles.exists():
+    if (args.resume or args.render_only) and prev_chronicles.exists():
         try:
             prev_data = json.loads(prev_chronicles.read_text(encoding="utf-8"))
             prev_wall_s = float((prev_data.get("summary") or {}).get("wall_time_s") or 0.0)
@@ -818,7 +835,7 @@ def main() -> int:
         except Exception as e:
             print(f"[resume] warning: could not read {prev_chronicles}: {e}", file=sys.stderr)
 
-    model_info = probe_models(args.base_url, api_key, args.model)
+    model_info = probe_models(args.base_url, api_key, args.model) if not args.render_only else None
     if model_info:
         nodes_str = ", ".join(model_info.get("nodes") or [])
         print(f"[gateway] model `{args.model}` -> {model_info.get('replicas', 0)} replica(s): {nodes_str}")
@@ -978,7 +995,7 @@ def main() -> int:
         return job, res
 
     done_count = 0
-    if vision_jobs:
+    if vision_jobs and not args.render_only:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
             futs = [pool.submit(run_vision_job, j) for j in vision_jobs]
             for fut in concurrent.futures.as_completed(futs):
@@ -1048,7 +1065,7 @@ def main() -> int:
         )
         return rec["index"], res
 
-    if synth_todo:
+    if synth_todo and not args.render_only:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(args.workers, len(synth_todo)))) as pool:
             futs = [pool.submit(run_synth_job, r) for r in synth_todo]
             for fut in concurrent.futures.as_completed(futs):
@@ -1073,7 +1090,13 @@ def main() -> int:
     for rec in source_records:
         rec.pop("_dirty", None)
 
-    wall_s = (prev_wall_s if args.resume and prev_wall_s > 0 else 0.0) + (time.perf_counter() - t_wall0)
+    ran_new_work = bool(vision_jobs or synth_todo) and not args.render_only
+    # Preserve exact original wall_time_s on render-only or no-op resume passes so re-rendering
+    # never perturbs the measured dataset run timing.
+    if not ran_new_work and prev_wall_s > 0:
+        wall_s = prev_wall_s
+    else:
+        wall_s = (prev_wall_s if args.resume and prev_wall_s > 0 else 0.0) + (time.perf_counter() - t_wall0)
 
     # Compute per-node Community Compute Credits and summary telemetry.
     by_node: dict[tuple[str, str], dict[str, Any]] = collections.defaultdict(

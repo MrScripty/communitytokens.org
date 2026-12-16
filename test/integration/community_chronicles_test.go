@@ -235,10 +235,25 @@ func TestCommunityChroniclesPipeline(t *testing.T) {
 	if strings.Contains(html, wantKey) {
 		t.Error("showcase.html leaked CT_API_KEY")
 	}
-	for _, want := range []string{"CommunityChronicles.exe", "From Squatchies to Squatchies", "Squatchies Awards 2025", "Distributed Compute Telemetry", "Community Compute Credits"} {
+	for _, want := range []string{
+		"CommunityChronicles.exe",
+		"From Squatchies to Squatchies",
+		"EXPERIMENTAL RESEARCH SHOWCASE",
+		"Historical accuracy remains subject to human curator verification by <strong>APR (April Ai)</strong>.",
+		"not a finalized or historically verified archive.",
+		"SHA-256",
+		"Squatchies Awards 2025",
+		"Distributed Compute Telemetry",
+		"Community Compute Credits",
+	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("showcase.html missing %q", want)
 		}
+	}
+	noticeIdx := strings.Index(html, "EXPERIMENTAL RESEARCH SHOWCASE")
+	creditsIdx := strings.Index(html, "Community Compute Credits")
+	if noticeIdx < 0 || creditsIdx < 0 || noticeIdx > creditsIdx {
+		t.Errorf("EXPERIMENTAL RESEARCH SHOWCASE banner must appear at the top before Community Compute Credits (notice=%d, credits=%d)", noticeIdx, creditsIdx)
 	}
 
 	payloadBytes, err := os.ReadFile(filepath.Join(outDir, "showcase_payload.json")) //nolint:gosec // G304: path inside t.TempDir()
