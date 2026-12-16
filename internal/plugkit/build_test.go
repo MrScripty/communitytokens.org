@@ -34,7 +34,7 @@ func copyTree(t *testing.T, src, dst string, keep func(rel string) bool) {
 		if err := os.MkdirAll(filepath.Join(dst, filepath.Dir(rel)), 0o700); err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(dst, rel), b, 0o600)
+		return os.WriteFile(filepath.Join(dst, rel), b, 0o600) //nolint:gosec // G703: rel is a path under the repository that WalkDir found, written under the test's temporary folder
 	})
 	if err != nil {
 		t.Fatal(err)

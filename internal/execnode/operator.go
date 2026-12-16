@@ -112,7 +112,7 @@ func SetSecret(dir, name, value string) error {
 		return errors.New("the secret's value holds a line break")
 	}
 	if err := fetch.CheckSecret(value); err != nil {
-		return fmt.Errorf("the secret's value %v", err)
+		return fmt.Errorf("the secret's value %w", err)
 	}
 	s, err := LoadSecrets(dir)
 	if err != nil {
