@@ -137,7 +137,7 @@ linters:
             - pkg: github.com/past5/communitytokens.org/internal/agent
               desc: the tool side is no part of the agent (docs/architecture/9-tools-domain-model.md)
         # The node sits beside the gateway: it dials it and shares no code with it. Its tests run
-        # against a real node hub, so they may import the gateway and the store.
+        # against a running node hub, so they may import the gateway and the store.
         execnode:
           list-mode: lax
           files:

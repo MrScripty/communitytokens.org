@@ -84,12 +84,12 @@ func TestScriptFacts(t *testing.T) {
 	}
 }
 
-// TestDocsHouseRules: the demo's documents, the ADRs and the repository settings keep the house
-// prose rules a test can read: Canadian -ize spellings, and no sentence that opens with No,
-// Nothing or Never (ruling (m)).
+// TestDocsHouseRules: the demo's documents, the ADRs, the architecture pages, the repository
+// settings and the Execution Node and plugin pages keep the house prose rules a test can read:
+// Canadian -ize spellings, and no sentence that opens with No, Nothing or Never.
 func TestDocsHouseRules(t *testing.T) {
-	names := []string{"repo-settings.md"}
-	for _, pattern := range []string{"demo/*.md", "adr/*.md"} {
+	names := []string{"repo-settings.md", "exec-node.md", "plugins.md"}
+	for _, pattern := range []string{"demo/*.md", "adr/*.md", "architecture/*.md"} {
 		m, err := filepath.Glob(pattern)
 		if err != nil || len(m) == 0 {
 			t.Fatalf("no files match %s: %v", pattern, err)

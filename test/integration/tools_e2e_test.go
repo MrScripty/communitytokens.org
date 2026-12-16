@@ -52,7 +52,7 @@ func buildTestPlugin(t *testing.T) []byte {
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the test plugin: %v: %s", err, msg)
 	}
-	b, err := os.ReadFile(out) //nolint:gosec // G304: the file go build just wrote in this test's temporary directory
+	b, err := os.ReadFile(out) //nolint:gosec // G304: the file go build wrote in this test's temporary directory
 	if err != nil {
 		t.Fatal(err)
 	}
