@@ -60,6 +60,8 @@ const (
 // page (messenger.go), and everything else is served by the Proxy. Internal routes are served only
 // by Internal, on a separate listener.
 type Gateway struct {
+	toolChecks []ToolCheck // the rules a tool call passes before it is forwarded, set in NewGateway
+
 	Site  http.Handler // the landing page; nil answers 404
 	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404
 	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
@@ -106,7 +108,7 @@ type statsCache struct {
 // NewGateway returns the gateway for h and p, sharing their store, clock and domain. The hub and
 // the proxy check rule badges through it from then on.
 func NewGateway(h *Hub, p *Proxy) *Gateway {
-	g := &Gateway{hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux()}
+	g := &Gateway{hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks()}
 	h.checkBadges = g.checkBadges
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
