@@ -12,7 +12,7 @@ Proposed
 
 - **The chain, in order:** key, tools not paused (for all keys, and for a key in its cool-down), tool approved, caller vouched, rate limit, arguments match the manifest's schema, NSFC hook, a vouched node that hosts the tool. One shared vouch check replaces the four copies in the gateway today.
 - **Deterministic rules are the gate.** The NSFC hook runs rule checks on the tool name and its arguments. A classifier can plug into the hook later. The first version ships without one. A check that cannot decide, such as a classifier that cannot be reached, fails closed: the call goes to no node, answers that the tool is unavailable and counts no refusal.
-- **Vouched callers by default.** Accountability follows the vouch: a refusal counts against the key and against the boxes that vouched for it, and the steward can revoke either. Tool calls reuse the existing vouch, and one box gives at most 20 key vouches.
+- **Vouched callers by default.** Accountability follows the vouch: a refusal counts against the key and against the boxes that vouched for it, and the steward can revoke either. Tool calls reuse the existing vouch, and one box gives at most 20 key vouches at a time and at most 20 in 24 hours, revoked ones included, so revoking and vouching again moves no faster. A revoked vouch still ties the box to the key's refusals.
 - **A cool-down is part of the response.** Three NSFC refusals on one key within an hour pause that key's plugin tool calls for 24 hours. A paused call answers the same fixed refusal text from step 2, counts nothing and spends no rate; the directory tools stay open. The gateway logs one line when a pause starts, with the key's label and the refusal count, and no arguments, results or content, for the steward. The state is the `nsfc_refusals` table (key id and time), read on every call, so a restart keeps the pause. Keys are free, so a pause slows one key and nothing more; the vouch link carries the cost to the box that vouched for it. The first version of this ADR turned down a cool-down as the whole response, and it stays part of the response, which #173 asks for.
 - **Refusal counts stay with the steward.** They are held by key id, shown by label through an admin command, and kept off the public ledger. Every refusal answers with one fixed message.
 - **The ledger counts.** One row per tool call: node, tool, key, status, duration. Arguments and results stay out of the database and the logs.
@@ -22,7 +22,7 @@ Proposed
 ## Consequences
 
 - A new key calls a plugin tool once someone has vouched for it.
-- Vouching gains weight: a voucher answers for the keys they vouch for, and a box that has given 20 key vouches revokes one before it gives another.
+- Vouching gains weight: a voucher answers for the keys they vouch for, a box that has given 20 key vouches revokes one before it gives another, and a box gives at most 20 a day.
 - The gateway holds a signing key, its first long-lived private key. The same key serves as the gateway identity that #167 plans.
 - A node operator can read the arguments and results of the calls their node runs. The notice at key issuance has to say so before a tool ships.
 - Counts-only storage leaves little to hand over on a legal request. Counsel reviews that before a tool with outbound access ships.
