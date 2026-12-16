@@ -214,17 +214,25 @@ func (s *Store) CountToolRefusal(ctx context.Context, keyID, step string, at tim
 	return err
 }
 
-// ToolRefusal is the refusal count of one key at one step, with the key's label and the vouchers
-// whose vouches count now.
+// ToolRefusal is the refusal count of one key at one step, with the key's label and every box that
+// has vouched for the key.
 type ToolRefusal struct {
 	KeyID, Label, Step string
 	N                  int
 	LastAt             time.Time
-	Vouchers           []string
+	Vouchers           []RefusalVoucher
 }
 
-// ToolRefusals returns every counted refusal, by key and step. Vouchers come from ActiveVouchers,
-// so a revoked vouch or a voucher that no longer counts is left out.
+// RefusalVoucher is one voucher of a refused key: a box, or the steward, with a vouch row for the
+// key. A refusal counts against every box that vouched, so a box stays listed after it revokes.
+type RefusalVoucher struct {
+	Voucher string
+	Revoked bool // the vouch was revoked
+	Counts  bool // the vouch stands and its voucher counts now (voucherCounts)
+}
+
+// ToolRefusals returns every counted refusal, by key and step, each with every voucher that has a
+// vouch row for the key, sorted by voucher.
 func (s *Store) ToolRefusals(ctx context.Context) ([]ToolRefusal, error) {
 	out := []ToolRefusal{}
 	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
@@ -240,9 +248,22 @@ func (s *Store) ToolRefusals(ctx context.Context) ([]ToolRefusal, error) {
 		return nil, err
 	}
 	for i := range out {
-		if out[i].Vouchers, err = s.ActiveVouchers(ctx, VouchSubjectKey, out[i].KeyID); err != nil {
+		if out[i].Vouchers, err = s.refusalVouchers(ctx, out[i].KeyID); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// refusalVouchers returns every voucher with a vouch row for keyID, revoked ones included.
+func (s *Store) refusalVouchers(ctx context.Context, keyID string) ([]RefusalVoucher, error) {
+	out := []RefusalVoucher{}
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var v RefusalVoucher
+		err := rows.Scan(&v.Voucher, &v.Revoked, &v.Counts)
+		out = append(out, v)
+		return err
+	}, `SELECT v.voucher, v.revoked_at IS NOT NULL, v.revoked_at IS NULL AND `+voucherCounts+` FROM vouches v
+	    WHERE v.subject_type=? AND v.subject_id=? ORDER BY v.voucher`, VoucherSteward, VouchSubjectKey, keyID)
+	return out, err
 }

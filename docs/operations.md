@@ -143,8 +143,10 @@ Reading the counts:
   with disabled ones marked. `nodes` lists each node's active vouches.
 - `tool-calls [DAYS]` counts calls by tool, node and status over DAYS days
   (7 by default). `mcp-counts [DAYS]` counts the directory tools.
-- `tool-refusals` counts refusals by key label and chain step, with the boxes
-  that vouched for each key. It shows labels, never key ids, and no arguments
+- `tool-refusals` counts refusals by key label and chain step, with every box
+  that has vouched for each key: a revoked vouch is marked `(revoked)` and a
+  box whose vouches no longer count `(not counting)`, so a box stays on the
+  record after it revokes. It shows labels, never key ids, and no arguments
   or results: the ledger holds counts and timings only.
 
 ## The receipt key

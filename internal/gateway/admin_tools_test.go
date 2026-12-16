@@ -252,6 +252,29 @@ func TestToolRefusalsOutput(t *testing.T) {
 	e.wantAdminError("takes no argument", "tool-refusals", "x")
 }
 
+// TestToolRefusalsKeepRevokedVouchers: a box that vouched for a key stays on the key's refusal
+// line after it revokes, marked revoked, and a box that no longer counts is marked so.
+func TestToolRefusalsKeepRevokedVouchers(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	e.enroll("bob", testCard("bob-host"), "Bob Rig")
+	ctx := t.Context()
+	if err := e.st.InsertKey(ctx, store.Key{ID: "key_secretid", Label: "ab12cd", Hash: hashSecret("ctk_x"), CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustAdmin("vouch", "key", "key_secretid", "alice")
+	e.mustAdmin("vouch", "key", "key_secretid", "bob")
+	if err := e.st.CountToolRefusal(ctx, "key_secretid", store.RefusedNSFC, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.mustAdmin("revoke-vouch", "key", "key_secretid", "alice")
+	e.mustAdmin("disable-box", "bob")
+	out := e.mustAdmin("tool-refusals")
+	if !regexp.MustCompile(`(?m)^ab12cd\s+nsfc\s+1\s+alice \(revoked\),bob \(not counting\)$`).MatchString(out) {
+		t.Fatalf("tool-refusals = %q, want alice marked revoked and bob marked not counting", out)
+	}
+}
+
 // TestDirectoryToolNamesStartCt: every directory tool's name starts with ct_, which the manifest
 // rules refuse, so no plugin can take a directory tool's name.
 func TestDirectoryToolNamesStartCt(t *testing.T) {

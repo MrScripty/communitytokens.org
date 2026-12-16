@@ -57,7 +57,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS days (default 7)
-  tool-refusals            count refusals by key label and step, with the boxes that vouched for each key`
+  tool-refusals            count refusals by key label and step, with every box that vouched for each key`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request (the answer cap at most once in 2
@@ -755,12 +755,29 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 			if label == "" {
 				label = "-"
 			}
-			if err := done("%-9s  %-6s  %5d  %s\n", label, r.Step, r.N, dashIfEmpty(r.Vouchers)); err != nil {
+			if err := done("%-9s  %-6s  %5d  %s\n", label, r.Step, r.N, refusalVouchers(r.Vouchers)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// refusalVouchers names every box that vouched for a refused key, a revoked vouch marked
+// "(revoked)" and one whose voucher no longer counts marked "(not counting)", or a dash for none.
+func refusalVouchers(vs []store.RefusalVoucher) string {
+	names := make([]string, 0, len(vs))
+	for _, v := range vs {
+		switch {
+		case v.Revoked:
+			names = append(names, v.Voucher+" (revoked)")
+		case !v.Counts:
+			names = append(names, v.Voucher+" (not counting)")
+		default:
+			names = append(names, v.Voucher)
+		}
+	}
+	return dashIfEmpty(names)
 }
 
 // dashIfEmpty joins a list with commas, or gives a dash for an empty one.
