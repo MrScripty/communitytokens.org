@@ -53,8 +53,12 @@ Task 2.4 pins them, with this rule for the argument bytes:
   arrives later is dropped. The connection ending first fails every call in
   flight on it. A call whose frame went out has been seen by that node, so
   the gateway sends it to no other node and records the failure against that
-  node; a busy node, or one that was offline before the frame went out, passes
-  the call to the next node. A result whose message is not UTF-8, or whose text passes the
+  node. A write of the frame that fails part way counts as sent: the node may
+  have read the arguments near the frame's front, and the websocket does not
+  say how much went out. So a send that fails on a connection that had not
+  ended before the write answers `ErrNodeLost`, also a send timeout. A busy
+  node, or one whose connection had ended before the write began, passes the
+  call to the next node. A result whose message is not UTF-8, or whose text passes the
   call's result limit, fails the call.
 - **The token.** A node token is `cte_` plus 52 base32 characters (32 random
   bytes), stored as a SHA-256 hash. This extends ADR 0005's table, and
