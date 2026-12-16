@@ -60,21 +60,30 @@ func checkArgsControl(_ context.Context, _ string, args json.RawMessage) (string
 
 // scanToolArgs reads b as JSON text without decoding it, so malformed input is scanned as far as
 // it goes. It returns the deepest nesting of objects and arrays (the top-level object is depth 1)
-// and whether b holds a code point plugin.ForbiddenRune names, raw or as a \u escape inside a
-// string. An escaped surrogate pair counts as the one code point it encodes.
+// and whether b breaks plugin.TextScan's rule, raw or through a \u escape inside a string. An
+// escaped surrogate pair counts as the one code point it encodes. Each key and each string value
+// is a text of its own, so a tag sequence that a string leaves open is refused.
 func scanToolArgs(b []byte) (depth int, control bool) {
 	cur := 0
 	inString := false
+	var text plugin.TextScan
+	feed := func(r rune) {
+		if text.Refuses(r) {
+			control = true
+		}
+	}
 	for i := 0; i < len(b); {
 		c := b[i]
 		if inString && c == '\\' {
-			if i+1 < len(b) && b[i+1] == 'u' {
-				if r, ok := escapedRune(b[i+2:]); ok && plugin.ForbiddenRune(r) {
-					control = true
-				}
-			}
-			i++
-			if i < len(b) && b[i] < utf8.RuneSelf {
+			switch {
+			case i+1 < len(b) && b[i+1] == 'u':
+				r, n := escapedRune(b[i:])
+				feed(r)
+				i += n
+			case i+1 < len(b) && b[i+1] < utf8.RuneSelf:
+				feed(rune(b[i+1])) // a one-letter escape such as \n is one ASCII character; its letter is read in its place
+				i += 2
+			default:
 				i++
 			}
 			continue
@@ -84,12 +93,16 @@ func scanToolArgs(b []byte) (depth int, control bool) {
 			r, n = utf8.DecodeRune(b[i:])
 		}
 		i += n
-		if plugin.ForbiddenRune(r) {
-			control = true
-		}
-		switch {
-		case r == '"':
+		if r == '"' {
+			if text.Unfinished() {
+				control = true
+			}
+			text = plugin.TextScan{}
 			inString = !inString
+			continue
+		}
+		feed(r)
+		switch {
 		case inString:
 		case r == '{' || r == '[':
 			if cur++; cur > depth {
@@ -99,24 +112,31 @@ func scanToolArgs(b []byte) (depth int, control bool) {
 			cur = max(cur-1, 0)
 		}
 	}
+	if text.Unfinished() {
+		control = true
+	}
 	return depth, control
 }
 
-// escapedRune reads the code point of the \u escape whose four hex digits start b. A high surrogate
-// followed by an escaped low surrogate reads as the pair's code point.
-func escapedRune(b []byte) (rune, bool) {
-	r, ok := hex4(b)
-	if !ok || !utf16.IsSurrogate(r) || len(b) < 10 || b[4] != '\\' || b[5] != 'u' {
-		return r, ok
-	}
-	lo, ok := hex4(b[6:])
+// escapedRune reads the \u escape at the front of b and returns its code point and its length in
+// bytes. A high surrogate followed by an escaped low surrogate reads as the pair's code point, 12
+// bytes long. An escape without four hex digits reads as the letter u, 2 bytes long.
+func escapedRune(b []byte) (rune, int) {
+	r, ok := hex4(b[2:])
 	if !ok {
-		return r, true
+		return 'u', 2
+	}
+	if !utf16.IsSurrogate(r) || len(b) < 12 || b[6] != '\\' || b[7] != 'u' {
+		return r, 6
+	}
+	lo, ok := hex4(b[8:])
+	if !ok {
+		return r, 6
 	}
 	if pair := utf16.DecodeRune(r, lo); pair != utf8.RuneError {
-		return pair, true
+		return pair, 12
 	}
-	return r, true
+	return r, 6
 }
 
 // hex4 reads four hex digits from the front of b.

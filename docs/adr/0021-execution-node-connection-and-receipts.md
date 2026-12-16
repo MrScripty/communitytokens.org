@@ -86,8 +86,16 @@ Task 2.4 pins them, with this rule for the argument bytes:
   decoding them), a time within 120 s of its clock and a call id it has not
   seen in the last 5 minutes. It keeps each accepted receipt and its
   signature as one line of `receipts.jsonl`. Before a result leaves the node
-  it refuses text that is not valid UTF-8 or that holds a code point the
-  gateway's `args-control` rule refuses, with `sandbox`.
+  it refuses text that is not valid UTF-8 or that breaks the rule the
+  gateway's `args-control` rule applies, with `sandbox`. The rule refuses the
+  control characters other than tab, line feed and carriage return, the
+  direction marks, separators, overrides and isolates, U+200B, U+2060 and
+  U+FEFF, and a tag character outside an emoji tag sequence: U+1F3F4, one to
+  seven tag digits or small letters, then U+E007F. The joiners U+200C and
+  U+200D pass, since Persian spelling and emoji sequences use them; they can
+  carry hidden bits at a low rate. A tag sequence is bounded at seven tags,
+  the longest subdivision id, so it cannot carry a hidden sentence
+  (`plugin.TextScan`).
 - **What a receipt proves.** Whoever holds the public key can check that this
   gateway sent this node a call to this tool, built from the module with
   this hash, for the key with this label, at this time, with arguments that

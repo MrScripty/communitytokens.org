@@ -8,8 +8,9 @@ A plugin is a WASI preview 1 command module.
 
 - The call's arguments arrive as JSON on standard input.
 - The result is UTF-8 text on standard output, at most `limits.max_result_bytes`.
-- Exit code 0 is a result. Exit code 1 is a tool error, and the text on standard output is its message. Any other end is a failure of the call: another exit code, a trap, the memory limit, output past its limit or text that is not valid UTF-8.
-- Each call runs in a fresh instance. No state carries from one call to the next.
+- Exit code 0 is a result. Exit code 1 is a tool error, and the text on standard output is its message. Any other end is a failure of the call: another exit code, a trap, the memory limit, output past its limit, text that is not valid UTF-8, or text that holds a refused character.
+- The refused characters are U+0000 to U+001F other than tab, line feed and carriage return; U+007F; the direction marks U+061C, U+200E and U+200F; the separators U+2028 and U+2029; the overrides U+202A to U+202E; the isolates U+2066 to U+2069; the invisible characters U+200B, U+2060 and U+FEFF; and a tag character, U+E0000 to U+E007F, outside an emoji tag sequence. A tag sequence is U+1F3F4, one to seven tag digits or small letters (U+E0030 to U+E0039, U+E0061 to U+E007A), then U+E007F, as in the flags of England, Scotland and Wales. The joiners U+200C and U+200D pass: Persian spelling and emoji sequences use them. The gateway refuses arguments with the same rule (`args-control`), and the node answers `sandbox` for such a result (`plugin.SafeText`, `internal/plugin/text.go`).
+- Each call runs in a fresh instance. State from one call is gone by the next.
 - The guest gets the wall clock, the monotonic clock, sleep and `crypto/rand`. It gets no arguments, environment, files or sockets, and its standard error is discarded.
 - The one way out is the host function `fetch`, which performs one HTTP request for the guest and returns the response.
 
