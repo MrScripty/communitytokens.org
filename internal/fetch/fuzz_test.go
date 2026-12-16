@@ -23,12 +23,12 @@ func FuzzFetchRequest(f *testing.F) {
 		addrs := addrsFrom(dns)
 		var mu sync.Mutex
 		var resolvedHost string
-		g := New(m, map[string]string{"API_KEY": testSecret}, testUA)
+		g := mustNew(t, m, map[string]string{"API_KEY": testSecret})
 		g.resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
 			mu.Lock()
 			resolvedHost = host
 			mu.Unlock()
-			if _, ok := m.Allows("GET", "https", host, 443); !ok {
+			if _, ok := m.Allows("GET", "https", host, 443, "/"); !ok {
 				t.Errorf("resolved %q, a host off the manifest", host)
 			}
 			return addrs, nil

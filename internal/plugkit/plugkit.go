@@ -8,7 +8,6 @@ package plugkit
 import (
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 )
@@ -55,17 +54,19 @@ func encodeRequest(r Request) ([]byte, error) {
 	return json.Marshal(w)
 }
 
+// decodeResponse reads the host's answer. A refusal, and an answer that does not decode, is a
+// *FetchError.
 func decodeResponse(b []byte) (Response, error) {
 	var w wireResponse
 	if err := json.Unmarshal(b, &w); err != nil {
-		return Response{}, err
+		return Response{}, &FetchError{Code: "bad_response"}
 	}
 	if w.Error != "" {
 		return Response{}, &FetchError{Code: w.Error}
 	}
 	body, err := base64.StdEncoding.DecodeString(w.Body)
 	if err != nil {
-		return Response{}, errors.New("plugkit: response body is not base64")
+		return Response{}, &FetchError{Code: "bad_response"}
 	}
 	return Response{Status: w.Status, ContentType: w.ContentType, Body: body}, nil
 }

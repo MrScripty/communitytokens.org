@@ -76,8 +76,63 @@ fetch or the node.
 
 Request JSON: `{"method":"GET","url":"https://...","headers":{"Accept":"..."},"body":"<base64>"}`.
 Response JSON: `{"status":200,"content_type":"application/json","body":"<base64>"}`, or
-`{"error":"<code>"}` with a code from the checked fetch (Task 4.3). A node that gives a call no
-`Fetcher` answers every request `{"error":"not_allowed"}`.
+`{"error":"<code>"}` with a code from the checked fetch below. A node that gives a call no
+`Fetcher` answers every request `{"error":"not_allowed"}`. The files
+`internal/plugkit/testdata/wire/request.json` and `response.json` hold one of each, and the
+plugkit and fetch tests both read them.
+
+**The checked fetch.** `internal/fetch` performs a guest's request. A `Guard` serves one plugin:
+its manifest, the operator's secrets and the node's User-Agent. A `Session` serves one call and is
+that call's `Fetcher`. The checks run in this order, and the first that fails answers its code:
+
+| Step | Check | Code |
+|---|---|---|
+| 1 | The request JSON decodes with no unknown field; the URL is absolute with a host of ASCII, no userinfo, no fragment, no backslash or control character, and a port from 1 to 65 535; a body comes with `POST` alone and is at most 65 536 bytes; each guest header value holds no control character | `bad_request` |
+| 2 | The call has a request left of `limits.max_requests`. Every request that passes step 1 counts, refused ones included | `too_many_requests` |
+| 3 | A manifest host matches the method, scheme, host, port and `path_prefix`, and the scheme is `https`. A host with a secret needs the operator's value, or nothing is sent | `not_allowed` |
+| 4 | The host name resolves to at least one address | `address_refused` |
+| 5 | Every address passes `AddrAllowed` | `address_refused` |
+| 6 | A TLS 1.2 or later connection to the first address, checked again by the dialler, with a certificate for the manifest's host from the system roots. HTTP/1.1, no proxy, no connection reuse | `unreachable` |
+| 7 | The status is outside 300 to 399. No redirect is followed | `redirect` |
+| 8 | The content type is `text/*`, `application/json` or ends in `+json`; the guest gets it in canonical form | `bad_content_type` |
+| 9 | The body, after gzip, is at most `limits.max_response_bytes` | `too_large` |
+| 10 | Neither the body nor the content type holds the secret sent on this request | `secret_reflected` |
+
+The call's deadline covers every step from 4 on, and a step that fails after it has passed answers
+`timeout`. Every error answer is a fixed text that holds nothing from the request.
+
+- The guest may set `Accept`, `Accept-Language` and `Content-Type`; every other header it sends is
+  dropped. The node sets `User-Agent`, and the operator's secret header when the host has one.
+- `path_prefix` is checked on the path as decoded. A path with an encoded slash or backslash, a
+  dot segment (also with a `;` parameter), an empty segment before the last, a control character,
+  or a `%` or backslash after decoding matches no prefix. A host without `path_prefix` matches every
+  path. A prefix is `/` or an absolute path of at most 256 bytes with no dot segment, empty segment,
+  trailing slash, escape or `;`, and `/v1` holds `/v1` and `/v1/...` and leaves out `/v1x`.
+- `New` refuses an operator secret shorter than 16 bytes, so the scan of step 10 cannot match
+  ordinary text, and keeps its own copy of the secrets.
+
+Every code a guest can see, and the side that sends it:
+
+| Code | Sent by |
+|---|---|
+| `bad_request`, `too_many_requests`, `not_allowed`, `address_refused`, `unreachable`, `redirect`, `bad_content_type`, `too_large`, `timeout`, `secret_reflected` | the checked fetch |
+| `not_allowed` | the sandbox, for a call with no `Fetcher` |
+| `too_large` | the sandbox, for a response whose length an int32 cannot carry |
+| `bad_request` | plugkit, when the request does not encode or `ct.fetch` returns -1 |
+| `bad_response` | plugkit, when `ct.fetch_read` returns -1 or the answer does not decode |
+| `no_host` | plugkit, when the plugin runs outside `wasip1` |
+
+**What a secret gives a plugin.** A host with a secret gives the plugin that key's authority on the
+host for the listed methods and, with `path_prefix`, the listed paths. The plugin chooses the rest
+of the URL and the body, and returns what it reads to its caller. Step 10 catches a plain echo of
+the key; an encoded echo, such as base64 or a hash, is outside the scan. So an operator approves a
+secret only for a key scoped to that use, on a host with no echo or debug path under the prefix.
+
+**The node's own networks.** The node's own LAN and public addresses are public by range, and so
+is a network-specific NAT64 prefix, so they pass `AddrAllowed`. A hostile DNS answer can point the
+manifest's host at one. The certificate check of step 6 then stops the request before any header
+or secret is sent, so the guest learns at most whether the port is open, closed or filtered, from
+`unreachable`, `timeout` and its clock.
 
 **The manifest.** Each plugin has a manifest reviewed in this repository (`internal/plugin`,
 Task 2.2):
@@ -89,7 +144,8 @@ Task 2.2):
 | `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12 |
 | `sha256` | the module file's SHA-256, 64 lower-case hex characters |
 | `hosts` | at most 8, each with `scheme` `https`, a lower-case DNS `host` with a dot, a `port` and `methods` from `GET` and `POST` |
-| `secret`, `secret_header` | given together; the node adds the operator's value in that header |
+| `secret`, `secret_header` | given together; the node adds the operator's value, at least 16 bytes, in that header. The header is none of `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Cookie`, `User-Agent`, `Accept-Encoding`, `Expect`, `Upgrade`, `TE`, `Trailer`, `Proxy-Authorization`, `Accept`, `Accept-Language` and `Content-Type` |
+| `path_prefix` | optional; `/` or an absolute path of at most 256 bytes with no dot segment, empty segment, trailing slash, escape or `;`. Every request to the host has its decoded path at or under it |
 | `secrets` | at most 8 names, each used by a host |
 | `limits.timeout_ms` | 100 to 30 000 |
 | `limits.memory_mb` | 16 to 256 |
@@ -106,7 +162,10 @@ Task 2.2):
 - Any language that targets WASI preview 1 and can import two functions can write a plugin. The
   repository ships the Go guest side alone.
 - The request size bound of 1 MiB sits above the checked fetch's body cap of 65 536 bytes, so
-  Task 4.3's `bad_request` is the refusal a plugin meets in practice.
+  the checked fetch's `bad_request` is the refusal a plugin meets in practice.
+- A secret is a grant of the key's authority to the plugin's author, within the host, methods and
+  paths the manifest lists. Reviewing a manifest with a secret means reviewing what the key can do
+  there.
 
 ## Options turned down
 

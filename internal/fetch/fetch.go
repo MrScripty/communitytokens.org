@@ -12,7 +12,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -30,6 +32,9 @@ const (
 	maxBodyBytes = 65536
 	// maxHeaderBytes bounds the response headers the transport reads.
 	maxHeaderBytes = 65536
+	// minSecretBytes is the shortest operator secret a Guard takes, so that finding the secret in
+	// a response cannot misfire on ordinary text.
+	minSecretBytes = 16
 )
 
 // The error codes a refused or failed request answers with.
@@ -43,6 +48,7 @@ const (
 	codeBadContentType  = "bad_content_type"
 	codeTooLarge        = "too_large"
 	codeTimeout         = "timeout"
+	codeSecretReflected = "secret_reflected"
 	errorPrefix, suffix = `{"error":"`, `"}`
 )
 
@@ -63,18 +69,25 @@ type Guard struct {
 }
 
 // New returns a guard for the plugin m. secrets maps each secret name in the manifest to the
-// operator's value, and userAgent is the User-Agent every request carries.
-func New(m plugin.Manifest, secrets map[string]string, userAgent string) *Guard {
+// operator's value, and userAgent is the User-Agent every request carries. New keeps its own copy
+// of secrets, and refuses a secret the manifest names that is shorter than minSecretBytes. A
+// secret the operator has not set is refused at each request with not_allowed.
+func New(m plugin.Manifest, secrets map[string]string, userAgent string) (*Guard, error) {
+	for _, name := range m.Secrets {
+		if v, ok := secrets[name]; ok && len(v) < minSecretBytes {
+			return nil, fmt.Errorf("fetch: secret %s is shorter than %d bytes", name, minSecretBytes)
+		}
+	}
 	d := &net.Dialer{Control: checkSocket}
 	return &Guard{
 		manifest:  m,
-		secrets:   secrets,
+		secrets:   maps.Clone(secrets),
 		userAgent: userAgent,
 		resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
 		dial: d.DialContext,
-	}
+	}, nil
 }
 
 // Session counts the requests of one tool call. Start one per call.
@@ -104,6 +117,7 @@ type response struct {
 type target struct {
 	method, host string
 	port         int
+	secret       string // the operator's value sent on this request, or empty
 	url          *url.URL
 	headers      http.Header
 	body         []byte
@@ -128,7 +142,7 @@ func (s *Session) fetch(ctx context.Context, raw []byte) ([]byte, string) {
 	if !s.count() {
 		return nil, codeTooMany
 	}
-	h, ok := g.manifest.Allows(t.method, t.url.Scheme, t.host, t.port)
+	h, ok := g.manifest.Allows(t.method, t.url.Scheme, t.host, t.port, t.url.EscapedPath())
 	if !ok || t.url.Scheme != "https" {
 		return nil, codeNotAllowed
 	}
@@ -138,6 +152,7 @@ func (s *Session) fetch(ctx context.Context, raw []byte) ([]byte, string) {
 			return nil, codeNotAllowed
 		}
 		t.headers.Set(h.SecretHeader, v)
+		t.secret = v
 	}
 	addrs, err := g.resolve(ctx, t.host)
 	if err != nil {
@@ -266,7 +281,8 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return nil, codeRedirect
 	}
-	ct, ok := contentType(resp.Header.Get("Content-Type"))
+	rawCT := resp.Header.Get("Content-Type")
+	ct, ok := contentType(rawCT)
 	if !ok {
 		return nil, codeBadContentType
 	}
@@ -279,6 +295,9 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 			return nil, codeTooLarge
 		}
 		return nil, codeUnreachable
+	}
+	if t.secret != "" && (bytes.Contains(b, []byte(t.secret)) || strings.Contains(rawCT, t.secret) || strings.Contains(ct, t.secret)) {
+		return nil, codeSecretReflected
 	}
 	out, err := json.Marshal(response{Status: resp.StatusCode, ContentType: ct, Body: base64.StdEncoding.EncodeToString(b)})
 	if err != nil {

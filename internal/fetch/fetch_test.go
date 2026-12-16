@@ -18,13 +18,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/plugin"
-	"github.com/past5/communitytokens.org/internal/sandbox"
 )
 
 const (
@@ -124,7 +124,7 @@ func (r *recorder) resolves() []string {
 func newGuard(t *testing.T, m plugin.Manifest, srv *testServer, addrs ...netip.Addr) (*Guard, *recorder) {
 	t.Helper()
 	rec := &recorder{}
-	g := New(m, map[string]string{"API_KEY": testSecret}, testUA)
+	g := mustNew(t, m, map[string]string{"API_KEY": testSecret})
 	g.resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
 		rec.mu.Lock()
 		rec.resolved = append(rec.resolved, host)
@@ -145,6 +145,15 @@ func newGuard(t *testing.T, m plugin.Manifest, srv *testServer, addrs ...netip.A
 		g.roots = srv.roots
 	}
 	return g, rec
+}
+
+func mustNew(t testing.TB, m plugin.Manifest, secrets map[string]string) *Guard {
+	t.Helper()
+	g, err := New(m, secrets, testUA)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return g
 }
 
 type answer struct {
@@ -397,7 +406,7 @@ func TestFetchDialsUnmapped(t *testing.T) {
 func TestFetchDefaultDialRefusesLoopback(t *testing.T) {
 	// The production dialler with its Control function, pointed at a loopback address that the
 	// resolve check was made to pass: the socket check refuses it before any connection.
-	g := New(testManifest(), nil, testUA)
+	g := mustNew(t, testManifest(), nil)
 	_, err := g.dial(ctxFor(t), "tcp", "127.0.0.1:9")
 	if err == nil || !strings.Contains(err.Error(), errAddressRefused.Error()) {
 		t.Fatalf("dial error %v, want the address refused", err)
@@ -690,5 +699,124 @@ func TestFetchNoConnectionReuse(t *testing.T) {
 	}
 }
 
-// A Session is the Fetcher the sandbox hands each call.
-var _ sandbox.Fetcher = (*Session)(nil)
+// A host that echoes the request's headers would hand the operator's secret to the plugin. The
+// answer is refused before the guest sees it.
+func TestFetchSecretReflected(t *testing.T) {
+	tests := []struct {
+		name string
+		h    http.HandlerFunc
+	}{
+		{"in the body", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, "you sent "+r.Header.Get("X-Api-Key")+" to "+r.URL.Path) //nolint:gosec // G705: the test server echoes the header on purpose, to a test client
+		}},
+		{"in the content type", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain; echo="+r.Header.Get("X-Api-Key"))
+		}},
+		{"in a JSON body", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"headers":{"X-Api-Key":"`+r.Header.Get("X-Api-Key")+`"}}`) //nolint:gosec // G705: the test server echoes the header on purpose, to a test client
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newTestServer(t, tc.h)
+			g, _ := newGuard(t, testManifest(), srv, publicAddr)
+			got := g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/any/tenant/path", nil, nil))
+			wantError(t, got, "secret_reflected")
+		})
+	}
+	// A body that holds part of the secret passes.
+	srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = io.WriteString(w, testSecret[:len(testSecret)-1])
+	})
+	g, _ := newGuard(t, testManifest(), srv, publicAddr)
+	if a, _ := decode(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil))); a.Status != 200 {
+		t.Fatalf("answer %+v", a)
+	}
+}
+
+// A secret shorter than minSecretBytes could match ordinary response text, so New refuses it.
+func TestNewRefusesShortSecret(t *testing.T) {
+	m := testManifest()
+	if _, err := New(m, map[string]string{"API_KEY": strings.Repeat("k", minSecretBytes-1)}, testUA); err == nil {
+		t.Fatal("New accepted a 15-byte secret")
+	}
+	if _, err := New(m, map[string]string{"API_KEY": strings.Repeat("k", minSecretBytes)}, testUA); err != nil {
+		t.Fatalf("New refused a 16-byte secret: %v", err)
+	}
+	// A secret the operator has not set is refused at the request, with not_allowed.
+	if _, err := New(m, map[string]string{}, testUA); err != nil {
+		t.Fatalf("New refused a manifest whose secret is unset: %v", err)
+	}
+}
+
+// New keeps its own copy of the secrets, so a node that changes its map leaves calls in flight
+// alone.
+func TestNewCopiesSecrets(t *testing.T) {
+	srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+	})
+	secrets := map[string]string{"API_KEY": testSecret}
+	g, _ := newGuard(t, testManifest(), srv, publicAddr)
+	g2 := mustNew(t, testManifest(), secrets)
+	g2.resolve, g2.dial, g2.roots = g.resolve, g.dial, g.roots
+	secrets["API_KEY"] = "a-changed-value-0123456789"
+	if a, _ := decode(t, g2.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil))); a.Status != 200 {
+		t.Fatalf("answer %+v", a)
+	}
+	if v := srv.requests()[0].Header.Get("X-Api-Key"); v != testSecret {
+		t.Fatalf("X-Api-Key %q, want the value New was given", v)
+	}
+}
+
+func TestFetchPathPrefix(t *testing.T) {
+	srv := newTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+	})
+	m := testManifest()
+	m.Hosts[0].PathPrefix = "/v1"
+	g, rec := newGuard(t, m, srv, publicAddr)
+	if a, _ := decode(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/v1/now?city=x", nil, nil))); a.Status != 200 {
+		t.Fatalf("answer %+v", a)
+	}
+	for _, path := range []string{"/v2/now", "/v1/%2e%2e/admin", "/v1/../admin", "/v1%2Fadmin", "/v1x", "/"} {
+		wantError(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+path, nil, nil)), "not_allowed")
+	}
+	if n := len(rec.resolves()); n != 1 {
+		t.Fatalf("resolved %d times, want once: a refused path reaches no network", n)
+	}
+	if got := srv.requests()[0].URL.Path; got != "/v1/now" {
+		t.Fatalf("server saw %q", got)
+	}
+}
+
+// TestWireGolden sends the request plugkit writes (plugkit's TestWireGolden pins it) through this
+// package's parser, and checks that the answer is the response plugkit decodes.
+func TestWireGolden(t *testing.T) {
+	req, err := os.ReadFile("../plugkit/testdata/wire/request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("../plugkit/testdata/wire/response.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body []byte
+	srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"temp":21}`)
+	})
+	g, _ := newGuard(t, testManifest(), srv, publicAddr)
+	got := g.Session().Fetch(ctxFor(t), bytes.TrimSpace(req))
+	if string(got) != string(bytes.TrimSpace(want)) {
+		t.Fatalf("response\n got %s\nwant %s", got, bytes.TrimSpace(want))
+	}
+	r := srv.requests()[0]
+	if r.Method != "POST" || r.URL.RequestURI() != "/v1/in?x=1" || string(body) != `{"city":"Kelowna"}` ||
+		r.Header.Get("Accept") != "application/json" || r.Header.Get("Content-Type") != "application/json" {
+		t.Fatalf("server saw %s %s %v body %q", r.Method, r.URL.RequestURI(), r.Header, body)
+	}
+}

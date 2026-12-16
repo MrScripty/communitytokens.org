@@ -110,6 +110,32 @@ func TestManifestValidate(t *testing.T) {
 		{"header Transfer-Encoding", func(m *Manifest) { m.Hosts[0].SecretHeader = "Transfer-Encoding" }, "hosts"},
 		{"header Connection", func(m *Manifest) { m.Hosts[0].SecretHeader = "CONNECTION" }, "hosts"},
 		{"header Cookie", func(m *Manifest) { m.Hosts[0].SecretHeader = "Cookie" }, "hosts"},
+		{"header User-Agent", func(m *Manifest) { m.Hosts[0].SecretHeader = "User-Agent" }, "hosts"},
+		{"header accept-encoding", func(m *Manifest) { m.Hosts[0].SecretHeader = "accept-encoding" }, "hosts"},
+		{"header Expect", func(m *Manifest) { m.Hosts[0].SecretHeader = "Expect" }, "hosts"},
+		{"header Upgrade", func(m *Manifest) { m.Hosts[0].SecretHeader = "Upgrade" }, "hosts"},
+		{"header TE", func(m *Manifest) { m.Hosts[0].SecretHeader = "TE" }, "hosts"},
+		{"header Trailer", func(m *Manifest) { m.Hosts[0].SecretHeader = "Trailer" }, "hosts"},
+		{"header Proxy-Authorization", func(m *Manifest) { m.Hosts[0].SecretHeader = "Proxy-Authorization" }, "hosts"},
+		{"header Accept", func(m *Manifest) { m.Hosts[0].SecretHeader = "Accept" }, "hosts"},
+		{"header Accept-Language", func(m *Manifest) { m.Hosts[0].SecretHeader = "Accept-Language" }, "hosts"},
+		{"header Content-Type", func(m *Manifest) { m.Hosts[0].SecretHeader = "Content-Type" }, "hosts"},
+		{"path prefix", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1" }, ""},
+		{"path prefix deep", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/forecast-2_x.y~z" }, ""},
+		{"path prefix root", func(m *Manifest) { m.Hosts[0].PathPrefix = "/" }, ""},
+		{"path prefix relative", func(m *Manifest) { m.Hosts[0].PathPrefix = "v1" }, "hosts"},
+		{"path prefix trailing slash", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/" }, "hosts"},
+		{"path prefix dot dot", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/../admin" }, "hosts"},
+		{"path prefix dot", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/./x" }, "hosts"},
+		{"path prefix double slash", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1//x" }, "hosts"},
+		{"path prefix escape", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1%2fx" }, "hosts"},
+		{"path prefix space", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1 x" }, "hosts"},
+		{"path prefix query", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1?x" }, "hosts"},
+		{"path prefix fragment", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1#x" }, "hosts"},
+		{"path prefix semicolon", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1;x" }, "hosts"},
+		{"path prefix backslash", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1\\x" }, "hosts"},
+		{"path prefix longest", func(m *Manifest) { m.Hosts[0].PathPrefix = "/" + strings.Repeat("a", 255) }, ""},
+		{"path prefix too long", func(m *Manifest) { m.Hosts[0].PathPrefix = "/" + strings.Repeat("a", 256) }, "hosts"},
 		{"header bad char", func(m *Manifest) { m.Hosts[0].SecretHeader = "X Key" }, "hosts"},
 		{"header digit first", func(m *Manifest) { m.Hosts[0].SecretHeader = "1Key" }, "hosts"},
 		{"header too long", func(m *Manifest) { m.Hosts[0].SecretHeader = "X" + strings.Repeat("a", 64) }, "hosts"},
@@ -295,7 +321,7 @@ func TestAllows(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h, ok := m.Allows(tc.method, tc.scheme, tc.host, tc.port)
+			h, ok := m.Allows(tc.method, tc.scheme, tc.host, tc.port, "/any/path")
 			if ok != tc.ok {
 				t.Fatalf("Allows = %v, want %v", ok, tc.ok)
 			}
@@ -304,9 +330,71 @@ func TestAllows(t *testing.T) {
 			}
 		})
 	}
-	h, _ := m.Allows("GET", "https", "api.example.org", 443)
+	h, _ := m.Allows("GET", "https", "api.example.org", 443, "/")
 	if h.Secret != "API_KEY" || h.SecretHeader != "X-Api-Key" {
 		t.Fatalf("host lost its secret: %+v", h)
+	}
+}
+
+// TestAllowsPathPrefix checks the path against a host's path_prefix as decoded, after refusing
+// any spelling a server could read as another path.
+func TestAllowsPathPrefix(t *testing.T) {
+	m := mustValid(t)
+	m.Hosts[0].PathPrefix = "/v1"
+	m.Hosts = append(m.Hosts, Host{Scheme: "https", Host: "open.example.org", Port: 443, Methods: []string{"GET"}})
+	tests := []struct {
+		path string
+		ok   bool
+	}{
+		{"/v1", true},
+		{"/v1/forecast", true},
+		{"/v1/forecast/", true},
+		{"/v1/a%20b", true},
+		{"/v1/caf%C3%A9", true},
+		{"", false},
+		{"/", false},
+		{"/v1x", false},
+		{"/v2/forecast", false},
+		{"/V1/forecast", false},
+		{"/admin/v1", false},
+		{"/v1/../admin", false},
+		{"/v1/%2e%2e/admin", false},
+		{"/v1/%2E%2E/admin", false},
+		{"/v1/./forecast", false},
+		{"/v1/..;/admin", false},
+		{"/v1/.;x/admin", false},
+		{"/v1%2fforecast", false},
+		{"/v1/a%2Fb", false},
+		{"/v1/a%5cb", false},
+		{"/v1/%5c..%5cadmin", false},
+		{"/v1//forecast", false},
+		{"/v1/a%00b", false},
+		{"/v1/a%zzb", false},
+		{"/v1/a%", false},
+		{"//v1/forecast", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			if _, ok := m.Allows("GET", "https", "api.example.org", 443, tc.path); ok != tc.ok {
+				t.Fatalf("Allows(%q) = %v, want %v", tc.path, ok, tc.ok)
+			}
+		})
+	}
+	// A host with no path_prefix matches every path.
+	for _, p := range []string{"", "/", "/v1/../admin", "/a%2Fb"} {
+		if _, ok := m.Allows("GET", "https", "open.example.org", 443, p); !ok {
+			t.Errorf("open host refused %q", p)
+		}
+	}
+	// A root prefix matches every path that passes the spelling checks.
+	m.Hosts[0].PathPrefix = "/"
+	for _, tc := range []struct {
+		path string
+		ok   bool
+	}{{"/", true}, {"/anything/here", true}, {"", true}, {"/a/../b", false}} {
+		if _, ok := m.Allows("GET", "https", "api.example.org", 443, tc.path); ok != tc.ok {
+			t.Errorf("root prefix: Allows(%q) = %v, want %v", tc.path, ok, tc.ok)
+		}
 	}
 }
 

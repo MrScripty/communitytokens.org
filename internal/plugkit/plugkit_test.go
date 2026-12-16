@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -73,8 +74,45 @@ func TestResponseRefusal(t *testing.T) {
 	if err.Error() != "fetch refused: host_not_allowed" {
 		t.Fatalf("text %q", err.Error())
 	}
-	if _, err := decodeResponse([]byte(`not json`)); err == nil {
-		t.Fatal("garbage decoded")
+	// An answer the guest cannot decode is a *FetchError too, so a plugin handles one error type.
+	for _, b := range []string{`not json`, `{"status":200,"body":"not base64!"}`, `[]`} {
+		_, err := decodeResponse([]byte(b))
+		var fe *FetchError
+		if !errors.As(err, &fe) || fe.Code != "bad_response" {
+			t.Errorf("decodeResponse(%s): err %v, want bad_response", b, err)
+		}
+	}
+}
+
+// The wire files hold one request and one response in ADR 0021's shape. This test pins the guest
+// side to them, and the fetch package's TestWireGolden pins the host side to the same files.
+func TestWireGolden(t *testing.T) {
+	wantReq, err := os.ReadFile("testdata/wire/request.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := encodeRequest(Request{
+		Method: "POST",
+		URL:    "https://api.test.example/v1/in?x=1",
+		Header: map[string]string{"Accept": "application/json", "Content-Type": "application/json"},
+		Body:   []byte(`{"city":"Kelowna"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(enc) != string(bytes.TrimSpace(wantReq)) {
+		t.Fatalf("request\n got %s\nwant %s", enc, bytes.TrimSpace(wantReq))
+	}
+	resp, err := os.ReadFile("testdata/wire/response.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decodeResponse(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != 200 || got.ContentType != "application/json" || string(got.Body) != `{"temp":21}` {
+		t.Fatalf("response %+v", got)
 	}
 }
 

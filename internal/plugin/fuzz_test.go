@@ -32,7 +32,7 @@ func FuzzManifestParse(f *testing.F) {
 			t.Fatalf("a parsed manifest does not validate: %v", err)
 		}
 		_ = m.Outbound()
-		_, _ = m.Allows("GET", "https", "a.example.org", 443)
+		_, _ = m.Allows("GET", "https", "a.example.org", 443, "/a")
 		_ = m.CheckArgs(json.RawMessage(`{"a":1}`))
 		_ = m.CheckArgs(nil)
 	})

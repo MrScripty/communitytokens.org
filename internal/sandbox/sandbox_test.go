@@ -14,8 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/fetch"
 	"github.com/past5/communitytokens.org/internal/plugin"
 )
+
+// A fetch.Session is the Fetcher a node hands each call. The assertion lives here so the fetch
+// package and its tests import no sandbox.
+var _ Fetcher = (*fetch.Session)(nil)
 
 // The test plugin is built once per test binary, from testdata, with the standard toolchain. It
 // holds the raw cases (testdata/testplugin/raw.go) too, since each module costs wazero a compile.
