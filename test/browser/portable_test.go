@@ -44,16 +44,21 @@ func TestChatSaveLoadAndPortablePersonas(t *testing.T) {
 		lastBody.Store(body)
 		stream := strings.Contains(body, `"stream":true`)
 
-		// Persona summary generation: first round hits length limit, second continues cleanly.
-		if strings.Contains(body, "Write a concise reconstructed context summary") || strings.Contains(body, "Continue the reconstructed context summary") {
+		// Dynamic persona synthesis: first round returns JSON persona (hitting length limit), second continues summary cleanly.
+		if strings.Contains(body, "Synthesize a portable AI persona dynamically") || strings.Contains(body, "Continue the reconstructed context summary") {
 			n := summaryRound.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			if n == 1 {
+				personaJSON, _ := json.Marshal(map[string]string{
+					"name":          "Cedar Archivist",
+					"system_prompt": "You are Cedar Archivist, a precise community archivist drawn from the conversation.",
+					"summary":       "Part 1: Explored portable AI personas across community boxes.",
+				})
 				resp, _ := json.Marshal(map[string]any{
 					"choices": []map[string]any{{
 						"index":         0,
 						"finish_reason": "length",
-						"message":       map[string]any{"role": "assistant", "content": "Part 1: Explored portable AI personas across community boxes."},
+						"message":       map[string]any{"role": "assistant", "content": string(personaJSON)},
 					}},
 				})
 				_, _ = w.Write(resp)
@@ -227,8 +232,15 @@ func TestChatSaveLoadAndPortablePersonas(t *testing.T) {
 			p.wait("options panel open for persona", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 			p.click("#export-persona")
 			p.wait("persona editor visible", `!document.querySelector("#persona-editor").hidden`, 5*time.Second)
-			p.click("#persona-generate")
-			p.wait("truncated summary notice & continue button", `document.querySelector("#persona-summary").value.includes("Part 1:") && !document.querySelector("#persona-continue").hidden`, 10*time.Second)
+			// Verify Generate from chat and Download .persona.json are actually inside the visible viewport (not clipped by 100dvh shell).
+			p.wait("persona action buttons visible inside viewport", `(() => {
+				const gen = document.querySelector("#persona-generate").getBoundingClientRect();
+				const dl = document.querySelector("#persona-download").getBoundingClientRect();
+				const vh = window.innerHeight;
+				return gen.height > 0 && dl.height > 0 && gen.top >= 0 && gen.bottom <= vh && dl.top >= 0 && dl.bottom <= vh;
+			})()`, 5*time.Second)
+			// Opening Export persona with chat history automatically synthesizes name, system prompt, and summary from the conversation.
+			p.wait("auto-synthesized persona & continue button", `document.querySelector("#persona-name").value === "Cedar Archivist" && document.querySelector("#persona-system").value.includes("Cedar Archivist") && document.querySelector("#persona-summary").value.includes("Part 1:") && !document.querySelector("#persona-continue").hidden`, 10*time.Second)
 			p.click("#persona-continue")
 			p.wait("continued summary appended", `document.querySelector("#persona-summary").value.includes("Part 2:")`, 10*time.Second)
 
