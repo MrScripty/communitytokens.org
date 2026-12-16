@@ -429,22 +429,30 @@ func TestFetchFollowsNoRedirect(t *testing.T) {
 
 func TestFetchContentTypes(t *testing.T) {
 	cases := map[string]string{
-		"text/plain":                       "text/plain",
-		"text/html; charset=utf-8":         "text/html",
-		"application/json":                 "application/json",
-		"APPLICATION/JSON":                 "application/json",
-		"application/problem+json":         "application/problem+json",
-		"application/vnd.api+json; v=2":    "application/vnd.api+json",
-		"image/png":                        "",
-		"application/octet-stream":         "",
-		"application/jsonx":                "",
-		"application/json-seq":             "",
-		"application/x-json+jsonp":         "",
-		"text":                             "",
-		"text/plain; charset":              "",
-		"application/javascript":           "",
-		"multipart/mixed; boundary=xxxxxx": "",
-		"":                                 "",
+		"text/plain":                        "text/plain",
+		"text/html; charset=utf-8":          "text/html",
+		"text/plain; charset=UTF-8":         "text/plain",
+		`application/json; charset="utf-8"`: "application/json",
+		"text/plain; charset=US-ASCII":      "text/plain",
+		"text/plain; charset=utf-16le":      "",
+		"text/plain; charset=utf-16":        "",
+		`text/plain; charset="UTF-16BE"`:    "",
+		"text/plain; charset=iso-8859-1":    "",
+		"application/json; charset=utf-7":   "",
+		"application/json":                  "application/json",
+		"APPLICATION/JSON":                  "application/json",
+		"application/problem+json":          "application/problem+json",
+		"application/vnd.api+json; v=2":     "application/vnd.api+json",
+		"image/png":                         "",
+		"application/octet-stream":          "",
+		"application/jsonx":                 "",
+		"application/json-seq":              "",
+		"application/x-json+jsonp":          "",
+		"text":                              "",
+		"text/plain; charset":               "",
+		"application/javascript":            "",
+		"multipart/mixed; boundary=xxxxxx":  "",
+		"":                                  "",
 	}
 	for sent, want := range cases {
 		t.Run(sent, func(t *testing.T) {
@@ -766,6 +774,105 @@ func TestFetchSecretReflected(t *testing.T) {
 				t.Fatalf("answer %s", got)
 			}
 		})
+	}
+}
+
+// A JSON encoder or a URL encoder may write the secret with escapes: PHP writes '/' as '\/', .NET
+// writes '+' as '\u002b'. The scan reads the body as sent, with JSON string escapes decoded, and
+// with percent-escapes decoded. An encoding the server chose on purpose, such as base64, passes.
+func TestFetchSecretReflectedEscaped(t *testing.T) {
+	const (
+		slashKey = "fixture/test-key/0123456789=="
+		plusKey  = "fixture+test-key+0123456789=="
+		quoteKey = `operator"secret\value-0123456789`
+		emojiKey = "operator-secret-\U0001F600-0123456789"
+	)
+	echo := func(r *http.Request) string { return r.Header.Get("X-Api-Key") }
+	jsonBody := func(v string) string { return `{"headers":{"X-Api-Key":"` + v + `"}}` }
+	// esc writes the JSON escape of the UTF-16 unit hex, built from its parts so no tool decodes it.
+	esc := func(hex string) string { return `\` + "u" + hex }
+	tests := []struct {
+		name, secret, ctype string
+		body                func(key string) string
+		want                string // the error code; empty is a 200 answer
+	}{
+		{name: `'/' as '\/'`, secret: slashKey, ctype: "application/json",
+			body: func(k string) string { return jsonBody(strings.ReplaceAll(k, "/", `\/`)) }, want: "secret_reflected"},
+		{name: "'+' as a lower-case escape", secret: plusKey, ctype: "application/json",
+			body: func(k string) string { return jsonBody(strings.ReplaceAll(k, "+", esc("002b"))) }, want: "secret_reflected"},
+		{name: "'+' as an upper-case escape", secret: plusKey, ctype: "application/json",
+			body: func(k string) string { return jsonBody(strings.ReplaceAll(k, "+", esc("002B"))) }, want: "secret_reflected"},
+		{name: "a letter as its escape", secret: slashKey, ctype: "application/json",
+			body: func(k string) string { return jsonBody(strings.ReplaceAll(k, "e", esc("0065"))) }, want: "secret_reflected"},
+		{name: `'"' and '\' escaped`, secret: quoteKey, ctype: "application/json",
+			body: func(k string) string {
+				return jsonBody(strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(k))
+			}, want: "secret_reflected"},
+		{name: "a surrogate pair", secret: emojiKey, ctype: "application/json",
+			body: func(k string) string {
+				return jsonBody(strings.ReplaceAll(k, "\U0001F600", esc("d83d")+esc("de00")))
+			}, want: "secret_reflected"},
+		{name: "after a malformed escape", secret: slashKey, ctype: "application/json",
+			body: func(k string) string { return `{"a":"\uzz \q \` + `","b":"` + strings.ReplaceAll(k, "/", `\/`) + `"}` }, want: "secret_reflected"},
+		{name: "'/' as '%2F'", secret: slashKey, ctype: "text/plain",
+			body: func(k string) string { return "key=" + strings.ReplaceAll(k, "/", "%2F") }, want: "secret_reflected"},
+		{name: "'/' as '%2f' and '=' as '%3D'", secret: slashKey, ctype: "text/plain",
+			body: func(k string) string {
+				return "key=" + strings.NewReplacer("/", "%2f", "=", "%3D").Replace(k)
+			}, want: "secret_reflected"},
+		{name: "after a malformed percent-escape", secret: slashKey, ctype: "text/plain",
+			body: func(k string) string { return "%zz %4 % key=" + strings.ReplaceAll(k, "/", "%2F") }, want: "secret_reflected"},
+		{name: "percent-escaped in the media type", secret: slashKey,
+			ctype: "text/" + strings.NewReplacer("/", "%2F", "=", "%3D").Replace(slashKey), want: "secret_reflected"},
+		// The accepted case: an encoding the server applies on purpose hides nothing it echoes.
+		{name: "a base64 echo", secret: slashKey, ctype: "application/json",
+			body: func(k string) string { return jsonBody(base64.StdEncoding.EncodeToString([]byte(k))) }},
+		{name: "part of the secret escaped", secret: slashKey, ctype: "application/json",
+			body: func(k string) string { return jsonBody(strings.ReplaceAll(k[:len(k)-1], "/", `\/`)) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header()["Content-Type"] = []string{tc.ctype}
+				if tc.body != nil {
+					_, _ = io.WriteString(w, tc.body(echo(r)))
+				}
+			})
+			seams, _ := newGuard(t, testManifest(), srv, publicAddr)
+			g := mustNew(t, testManifest(), map[string]string{"API_KEY": tc.secret})
+			g.resolve, g.dial, g.roots = seams.resolve, seams.dial, seams.roots
+			got := g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil))
+			if tc.want != "" {
+				wantError(t, got, tc.want)
+				return
+			}
+			if a, _ := decode(t, got); a.Status != 200 {
+				t.Fatalf("answer %s", got)
+			}
+		})
+	}
+}
+
+// The decoders read one byte of input for at most one byte of output, so each reading stays
+// within the response cap.
+func TestReadingsDoNotGrow(t *testing.T) {
+	for _, in := range []string{``, `\`, `\u`, `\ud83d`, `\ud83d` + `\u0041`, `\udc00`, `%`, `%4`, `%41`, `\u0063%2F\/`, `plain`} {
+		for i, read := range readings {
+			if out := read([]byte(in)); len(out) > len(in) {
+				t.Errorf("reading %d of %q answered %q, longer than its input", i, in, out)
+			}
+		}
+	}
+}
+
+// A secret with a control character would be refused by the transport at every request, so New
+// refuses it and the operator learns at start.
+func TestNewRefusesControlCharacter(t *testing.T) {
+	m := testManifest()
+	for _, v := range []string{testSecret + "\n", "operator\r\nsecret-value-0123456789", "operator\x00secret-value-0123456789", "operator\x7fsecret-value-0123456789"} {
+		if _, err := New(m, map[string]string{"API_KEY": v}, testUA); err == nil {
+			t.Errorf("New accepted %q", v)
+		}
 	}
 }
 

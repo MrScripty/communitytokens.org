@@ -107,9 +107,9 @@ that call's `Fetcher`. The checks run in this order, and the first that fails an
 | 6 | A TLS 1.2 or later connection to the first address, checked again by the dialler, with a certificate for the manifest's host from the system roots. HTTP/1.1, no proxy, no connection reuse | `unreachable` |
 | 7 | The status is outside 300 to 399; the guard follows no redirect | `redirect` |
 | 8 | The response carries no `Content-Encoding` the transport left undecoded; the transport asks for gzip and undoes it | `bad_response` |
-| 9 | The content type is `text/*`, `application/json` or ends in `+json`; the guest gets the media type alone, in lower case, with its parameters dropped | `bad_content_type` |
+| 9 | The content type is `text/*`, `application/json` or ends in `+json`, with no `charset` or a `charset` of `utf-8` or `us-ascii` in any case, quoted or bare; the guest gets the media type alone, in lower case, with its parameters dropped | `bad_content_type` |
 | 10 | The body, after gzip, is at most `limits.max_response_bytes` | `too_large` |
-| 11 | The body holds neither the secret sent on this request nor any field of 16 bytes or more in it, split on spaces and tabs, and the media type holds none of them in any case | `secret_reflected` |
+| 11 | The body holds neither the secret sent on this request nor any field of 16 bytes or more in it, split on spaces and tabs, and the media type holds none of them in any case. The scan reads the body and the media type three ways: as sent, with JSON string escapes decoded, and with percent-escapes decoded | `secret_reflected` |
 
 The call's deadline covers every step from 4 on, and a step that fails after it has passed answers
 `timeout`. Every error answer is a fixed text that holds nothing from the request.
@@ -123,10 +123,19 @@ The call's deadline covers every step from 4 on, and a step that fails after it 
   a server that reads them as written. A host without `path_prefix` matches every
   path. A prefix is `/` or an absolute path of at most 256 bytes with no dot segment, empty segment,
   trailing slash, escape or `;`, and `/v1` holds `/v1` and `/v1/...` and leaves out `/v1x`.
-- `New` refuses an operator secret with a space or tab at either end, which the transport trims
-  on the wire, and one with no field of 16 bytes or more, so the scan of step 11 cannot match
-  ordinary text. The credential in `Bearer <credential>` is such a field. `New` keeps its own copy
-  of the secrets and their fields.
+- `New` refuses an operator secret with a control character other than tab, which no header can
+  carry, so the operator learns at start. It refuses one with a space or tab at either end, which
+  the transport trims on the wire, and one with no field of 16 bytes or more, so the scan of step 11
+  cannot match ordinary text. The credential in `Bearer <credential>` is such a field. `New` keeps
+  its own copy of the secrets the manifest names and their fields, and drops the rest.
+- The JSON reading decodes `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX`, a
+  surrogate pair included; the percent reading decodes `%XX` in either case and leaves `+` as it
+  is. Both are lenient: a malformed escape stays as its bytes and the scan goes on. Each reads the
+  body once and answers at most as many bytes as it reads, so the scan stays within the response
+  cap. PHP's `json_encode` writes `/` as `\/`, and .NET's default encoder escapes `+`; both are in
+  standard base64, the usual shape of an API key.
+- A `charset` other than `utf-8` or `us-ascii` would carry the key in bytes the scan cannot read,
+  such as UTF-16, so step 9 refuses it.
 
 Every code a guest can see, and the side that sends it:
 
@@ -142,8 +151,14 @@ Every code a guest can see, and the side that sends it:
 **What a secret gives a plugin.** A host with a secret gives the plugin that key's authority on the
 host for the listed methods and, with `path_prefix`, the listed paths. The plugin chooses the rest
 of the URL and the body, and returns what it reads to its caller. Step 11 catches a plain echo of
-the key; an encoded echo, such as base64 or a hash, is outside the scan. So an operator approves a
-secret only for a key scoped to that use, on a host with no echo or debug path under the prefix.
+the key, also when a JSON or URL encoder escapes its characters. An encoded echo, such as base64
+or a hash, is outside the scan. So an operator approves a secret only for a key scoped to that
+use, on a host with no echo or debug path under the prefix.
+
+**The operator's key is random.** An operator's secret is a random key of 128 bits or more. On a
+path that echoes the request body, step 11 tests a guess: a body that holds the key answers
+`secret_reflected` and any other answers 200. A random key of 128 bits leaves that test nothing to
+find. A weak key of 16 bytes can be searched, since one 64 KiB body holds about 4 000 guesses.
 
 **The node's own networks.** The node's own LAN and public addresses are public by range, and so
 is a network-specific NAT64 prefix, so they pass `AddrAllowed`. A hostile DNS answer can point the

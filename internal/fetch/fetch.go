@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -23,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/plugin"
 )
@@ -72,16 +73,21 @@ type Guard struct {
 
 // New returns a guard for the plugin m. secrets maps each secret name in the manifest to the
 // operator's value, and userAgent is the User-Agent every request carries. New keeps its own copy
-// of secrets. It refuses a secret the manifest names that starts or ends with a space or tab,
-// which the transport trims on the wire, or that holds no field of minSecretBytes or more, split
-// on spaces and tabs. A secret the operator has not set is refused at each request with
-// not_allowed.
+// of the secrets the manifest names, and drops the rest. It refuses a secret the manifest names
+// that holds a control character other than tab, which no header can carry, that starts or ends
+// with a space or tab, which the transport trims on the wire, or that holds no field of
+// minSecretBytes or more, split on spaces and tabs. A secret the operator has not set is refused
+// at each request with not_allowed.
 func New(m plugin.Manifest, secrets map[string]string, userAgent string) (*Guard, error) {
+	kept := map[string]string{}
 	scan := map[string][]string{}
 	for _, name := range m.Secrets {
 		v, ok := secrets[name]
 		if !ok {
 			continue
+		}
+		if !validHeaderValue(v) {
+			return nil, fmt.Errorf("fetch: secret %s holds a control character", name)
 		}
 		if v != strings.Trim(v, " \t") {
 			return nil, fmt.Errorf("fetch: secret %s starts or ends with a space or tab", name)
@@ -99,11 +105,12 @@ func New(m plugin.Manifest, secrets map[string]string, userAgent string) (*Guard
 			long = append(long, v)
 		}
 		scan[name] = long
+		kept[name] = v
 	}
 	d := &net.Dialer{Control: checkSocket}
 	return &Guard{
 		manifest:  m,
-		secrets:   maps.Clone(secrets),
+		secrets:   kept,
 		scan:      scan,
 		userAgent: userAgent,
 		resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -170,8 +177,9 @@ func (s *Session) fetch(ctx context.Context, raw []byte) ([]byte, string) {
 		return nil, codeNotAllowed
 	}
 	if h.Secret != "" {
+		// New kept only the secrets it checked, so v is a valid header value or unset.
 		v := g.secrets[h.Secret]
-		if v == "" || !validHeaderValue(v) {
+		if v == "" {
 			return nil, codeNotAllowed
 		}
 		t.headers.Set(h.SecretHeader, v)
@@ -333,15 +341,127 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 	return out, ""
 }
 
+// readings are the ways step 11 reads a response: as sent, with JSON string escapes decoded, and
+// with percent-escapes decoded. Each answers at most as many bytes as it reads, so the scan stays
+// within the response cap.
+var readings = []func([]byte) []byte{
+	func(b []byte) []byte { return b },
+	jsonUnescape,
+	percentDecode,
+}
+
 // reflects reports whether the body, or the media type in any case, holds one of the secret's
-// strings.
+// strings in any of the readings.
 func reflects(secret []string, body []byte, mediaType string) bool {
-	for _, s := range secret {
-		if bytes.Contains(body, []byte(s)) || strings.Contains(mediaType, strings.ToLower(s)) {
-			return true
+	if len(secret) == 0 {
+		return false
+	}
+	for _, read := range readings {
+		b := read(body)
+		mt := strings.ToLower(string(read([]byte(mediaType))))
+		for _, s := range secret {
+			if bytes.Contains(b, []byte(s)) || strings.Contains(mt, strings.ToLower(s)) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// jsonUnescape answers b with the escapes of JSON strings decoded: \" \\ \/ \b \f \n \r \t and
+// \uXXXX, a surrogate pair included. An escape it cannot read stays as its bytes.
+func jsonUnescape(b []byte) []byte {
+	if bytes.IndexByte(b, '\\') < 0 {
+		return b
+	}
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); {
+		if b[i] != '\\' || i+1 == len(b) {
+			out = append(out, b[i])
+			i++
+			continue
+		}
+		switch e := b[i+1]; e {
+		case '"', '\\', '/':
+			out = append(out, e)
+			i += 2
+		case 'b', 'f', 'n', 'r', 't':
+			out = append(out, "\b\f\n\r\t"[strings.IndexByte("bfnrt", e)])
+			i += 2
+		case 'u':
+			r, ok := hex4(b[i+2:])
+			if !ok {
+				out = append(out, b[i])
+				i++
+				continue
+			}
+			n := 6
+			if utf16.IsSurrogate(r) && len(b) >= i+12 && b[i+6] == '\\' && b[i+7] == 'u' {
+				if r2, ok := hex4(b[i+8:]); ok {
+					if d := utf16.DecodeRune(r, r2); d != utf8.RuneError {
+						r, n = d, 12
+					}
+				}
+			}
+			out = utf8.AppendRune(out, r)
+			i += n
+		default:
+			out = append(out, b[i])
+			i++
+		}
+	}
+	return out
+}
+
+// hex4 reads four hexadecimal digits at the start of b.
+func hex4(b []byte) (rune, bool) {
+	if len(b) < 4 {
+		return 0, false
+	}
+	var r rune
+	for _, c := range b[:4] {
+		v, ok := unhex(c)
+		if !ok {
+			return 0, false
+		}
+		r = r<<4 | rune(v)
+	}
+	return r, true
+}
+
+// percentDecode answers b with each %XX decoded. A '%' that two hexadecimal digits do not follow
+// stays as it is, and '+' stays '+'.
+func percentDecode(b []byte) []byte {
+	if bytes.IndexByte(b, '%') < 0 {
+		return b
+	}
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); {
+		if b[i] == '%' && i+2 < len(b) {
+			hi, ok1 := unhex(b[i+1])
+			lo, ok2 := unhex(b[i+2])
+			if ok1 && ok2 {
+				out = append(out, hi<<4|lo)
+				i += 3
+				continue
+			}
+		}
+		out = append(out, b[i])
+		i++
+	}
+	return out
+}
+
+func unhex(c byte) (byte, bool) {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0', true
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10, true
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
 }
 
 // readBody reads at most limit+1 bytes from r. It answers the body and true when the body fits,
@@ -358,14 +478,18 @@ func readBody(r io.Reader, limit int) ([]byte, bool) {
 	return b, true
 }
 
-// contentType accepts text/*, application/json and any type ending in +json, and answers the
-// media type alone, in lower case, with its parameters dropped.
+// contentType accepts text/*, application/json and any type ending in +json, with no charset or a
+// charset of utf-8 or us-ascii, and answers the media type alone, in lower case, with its
+// parameters dropped. Another charset would carry text the scan of step 11 cannot read.
 func contentType(v string) (string, bool) {
-	mt, _, err := mime.ParseMediaType(v)
+	mt, params, err := mime.ParseMediaType(v)
 	if err != nil {
 		return "", false
 	}
 	if !strings.HasPrefix(mt, "text/") && mt != "application/json" && !strings.HasSuffix(mt, "+json") {
+		return "", false
+	}
+	if cs, ok := params["charset"]; ok && !strings.EqualFold(cs, "utf-8") && !strings.EqualFold(cs, "us-ascii") {
 		return "", false
 	}
 	return mt, true
