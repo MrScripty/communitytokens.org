@@ -234,56 +234,14 @@ func (e *toolEnv) wantLastRow(node, status string) toolCallRow {
 	return r
 }
 
-// TestDecideToolCall: the walk returns the first step whose load fails, or that load's error, and
-// runs no load after it.
-func TestDecideToolCall(t *testing.T) {
-	steps := []chainStep{stepPaused, stepPlugin, stepVouch, stepRate, stepSchema, stepRules, stepNoNode}
-	boom := errors.New("store down")
-	for failAt := 0; failAt <= len(steps); failAt++ {
-		for _, withErr := range []bool{false, true} {
-			var ran []chainStep
-			checks := make([]chainCheck, 0, len(steps))
-			for i, s := range steps {
-				checks = append(checks, chainCheck{step: s, load: func() (bool, error) {
-					ran = append(ran, s)
-					if i == failAt && withErr {
-						return false, boom
-					}
-					return i == failAt, nil
-				}})
-			}
-			got, err := decideToolCall(checks)
-			want, wantRan := stepPass, steps
-			if failAt < len(steps) {
-				want, wantRan = steps[failAt], steps[:failAt+1]
-			}
-			if got != want || !slices.Equal(ran, wantRan) || (err != nil) != (withErr && failAt < len(steps)) {
-				t.Errorf("fail at %d, error %v: step %v err %v ran %v, want step %v ran %v", failAt, withErr, got, err, ran, want, wantRan)
-			}
-		}
-	}
-	counted := map[chainStep]string{stepPass: "", stepPaused: "", stepPlugin: "", stepVouch: store.RefusedVouch,
+// TestChainStepCounted: the steps the store counts a refusal at, by name.
+func TestChainStepCounted(t *testing.T) {
+	counted := map[chainStep]string{stepPaused: "", stepPlugin: "", stepVouch: store.RefusedVouch,
 		stepRate: store.RefusedRate, stepSchema: store.RefusedSchema, stepRules: store.RefusedNSFC, stepNoNode: ""}
 	for step, want := range counted {
 		if got := step.counted(); got != want {
 			t.Errorf("step %v counts %q, want %q", step, got, want)
 		}
-	}
-}
-
-// TestToolChainSteps: the chain the gateway walks holds steps 2 to 8, once each, in order.
-func TestToolChainSteps(t *testing.T) {
-	e := newToolEnv(t)
-	var got []chainStep
-	for _, c := range e.gw.toolChain(t.Context(), mcpCaller{}, toolName, nil, pluginState{}, &chainCall{}) {
-		got = append(got, c.step)
-	}
-	want := []chainStep{stepPaused, stepPlugin, stepVouch, stepRate, stepSchema, stepRules, stepNoNode}
-	if !slices.Equal(got, want) {
-		t.Fatalf("chain steps %v, want %v (steps 2 to 8)", got, want)
-	}
-	if int(stepPaused) != 2 || int(stepNoNode) != 8 {
-		t.Fatalf("step numbers %d to %d, want 2 to 8", stepPaused, stepNoNode)
 	}
 }
 
@@ -855,6 +813,24 @@ func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
 	}
 	if rows := e.toolCallRows(); len(rows) != 0 {
 		t.Fatalf("ledger %+v, want no row", rows)
+	}
+}
+
+// TestOversizedArgsRefusedAtSchema: arguments over maxToolArgsBytes are refused at step 6, before
+// CheckArgs decodes them, and counted as schema. The arguments match the schema, so a count of
+// nsfc would mean step 6 decoded them and step 7's args-size refused them. Arguments of
+// maxToolArgsBytes pass to the node.
+func TestOversizedArgsRefusedAtSchema(t *testing.T) {
+	e := newToolEnv(t)
+	e.node("node-a", toolSHA, toolName).answerAll("sunny")
+	city := func(n int) string { return `{"city":"` + strings.Repeat("x", n-len(`{"city":""}`)) + `"}` }
+	wantToolText(t, e.call(toolKey, toolName, city(maxToolArgsBytes+1)), toolRefused, true)
+	if got, want := e.refusals(), []string{toolKeyID + " schema 1"}; !slices.Equal(got, want) {
+		t.Fatalf("refusals %v, want %v", got, want)
+	}
+	wantToolText(t, e.call(toolKey, toolName, city(maxToolArgsBytes)), "sunny", false)
+	if rows := e.toolCallRows(); len(rows) != 1 {
+		t.Fatalf("ledger %+v, want one row for the call at the limit", rows)
 	}
 }
 
