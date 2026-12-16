@@ -342,8 +342,12 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return errors.New("arguments: more than one JSON value")
 		}
-		if err := noDuplicateKeys(t); err != nil {
+		a, err := ScanArgs(t)
+		if err != nil {
 			return fmt.Errorf("arguments: %w", err)
+		}
+		if a.DupKey {
+			return errors.New("arguments: an object holds a key twice") // the key is argument text, kept out of the error
 		}
 	}
 	if err := r.Validate(v); err != nil {
@@ -352,37 +356,53 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 	return nil
 }
 
-// noDuplicateKeys walks the tokens of b, one valid JSON value, and fails on the first object that
-// holds a key twice. Keys compare as decoded, so an escaped spelling of a key is the same key, and
-// under strings.EqualFold, so "mode" and "Mode" are the same key: Go's encoding/json matches field
-// names without regard to case, and a plugin built on it would read the value the schema did not
-// check.
-func noDuplicateKeys(b []byte) error {
+// Args is what ScanArgs finds in a tool call's arguments.
+type Args struct {
+	Depth   int  // the deepest nesting of objects and arrays; the top-level object is depth 1
+	DupKey  bool // an object holds a key twice
+	BadText bool // a key or string value breaks TextScan's rule
+}
+
+// ScanArgs walks the tokens of b, one JSON value, once. Keys and strings are read decoded, so an
+// escape counts as the character it stands for, and each is a text of its own. Keys compare under
+// strings.EqualFold, so "mode" and "Mode" are the same key: Go's encoding/json matches field names
+// without regard to case, and a plugin built on it would read the value the schema did not check.
+// The decoder reads invalid UTF-8 as U+FFFD, so a caller that refuses it checks the raw bytes. For
+// anything other than one JSON value ScanArgs returns an error with what it read up to there.
+func ScanArgs(b []byte) (Args, error) {
 	type frame struct {
 		seen    map[string]bool // nil for an array
 		wantKey bool
 	}
-	var stack []*frame
+	var (
+		a     Args
+		stack []*frame
+		done  bool // one whole value has been read
+	)
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	for {
 		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return nil
+		if errors.Is(err, io.EOF) && len(stack) == 0 {
+			return a, nil
+		}
+		if err == nil && done {
+			err = errors.New("more than one JSON value")
 		}
 		if err != nil {
-			return err
+			return a, err
 		}
 		var top *frame
 		if len(stack) > 0 {
 			top = stack[len(stack)-1]
 		}
+		if s, ok := tok.(string); ok && !SafeText(s) {
+			a.BadText = true
+		}
 		if top != nil && top.seen != nil && top.wantKey {
-			if raw, ok := tok.(string); ok {
-				key := foldKey(raw)
-				if top.seen[key] {
-					return errors.New("an object holds a key twice") // the key is argument text, kept out of the error
-				}
+			if s, ok := tok.(string); ok {
+				key := foldKey(s)
+				a.DupKey = a.DupKey || top.seen[key]
 				top.seen[key], top.wantKey = true, false
 				continue
 			}
@@ -398,6 +418,8 @@ func noDuplicateKeys(b []byte) error {
 		case json.Delim('}'), json.Delim(']'):
 			stack = stack[:len(stack)-1]
 		}
+		a.Depth = max(a.Depth, len(stack))
+		done = len(stack) == 0
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -24,9 +25,18 @@ func nested(depth int) json.RawMessage {
 	return json.RawMessage(`{"a":` + strings.Repeat("[", depth-1) + strings.Repeat("]", depth-1) + `}`)
 }
 
-// TestBaseToolChecks: each base rule at its edge, and each refusal names its rule.
+// baseRules names the base rules in the order baseToolChecks runs them.
+var baseRules = []struct {
+	name  string
+	check ToolCheck
+}{{"args-depth", checkArgsDepth}, {"args-control", checkArgsControl}}
+
+// TestBaseToolChecks: each base rule at its edge, and which rule refuses first.
 func TestBaseToolChecks(t *testing.T) {
 	checks := baseToolChecks()
+	if len(checks) != len(baseRules) {
+		t.Fatalf("baseToolChecks holds %d rules, the test names %d", len(checks), len(baseRules))
+	}
 	cases := []struct {
 		name string
 		args json.RawMessage
@@ -35,14 +45,18 @@ func TestBaseToolChecks(t *testing.T) {
 		{"empty object", json.RawMessage(`{}`), ""},
 		{"no arguments", nil, ""},
 		{"size at the limit", objectOfSize(t, 16384), ""},
-		{"size over the limit", objectOfSize(t, 16385), "args-size"},
 		{"depth 8", nested(8), ""},
 		{"depth 9", nested(9), "args-depth"},
 		{"depth 9 in objects", json.RawMessage(`{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":1}}}}}}}}}`), "args-depth"},
 		{"brackets in a string do not nest", json.RawMessage(`{"a":"[[[[[[[[[[[[[[[["}`), ""},
 		{"escaped quote does not end a string", json.RawMessage(`{"a":"\"[[[[[[[[[[[[[["}`), ""},
-		{"line feed, tab and carriage return pass", json.RawMessage("{\"a\":\"x\\n\\t\\r\ty\"}"), ""},
+		{"line feed, tab and carriage return pass", json.RawMessage("{\"a\":\t\"x\\n\\t\\ry\"}"), ""},
+		{"a raw tab in a string is no JSON", json.RawMessage("{\"a\":\"x\ty\"}"), "args-control"},
 		{"escaped line feed passes", json.RawMessage(`{"a":"\u000a\u0009\u000d"}`), ""},
+		{"backspace escape", json.RawMessage(`{"a":"a\bb"}`), "args-control"},
+		{"form feed escape", json.RawMessage(`{"a":"\f"}`), "args-control"},
+		{"backspace escape in a key", json.RawMessage(`{"\b":1}`), "args-control"},
+		{"solidus and quote escapes pass", json.RawMessage(`{"a":"\/\"\\"}`), ""},
 		{"null in a value", json.RawMessage(`{"a":"x\u0000y"}`), "args-control"},
 		{"raw control in a value", json.RawMessage("{\"a\":\"x\x01y\"}"), "args-control"},
 		{"bell escaped", json.RawMessage(`{"a":"\u0007"}`), "args-control"},
@@ -105,13 +119,29 @@ func TestBaseToolChecks(t *testing.T) {
 		{"a fourth tag sequence", json.RawMessage("{\"a\":\"\U0001f3f4\U000e0075\U000e0073\U000e0063\U000e0061\U000e007f\"}"), "args-control"},
 		{"flag of Wales", json.RawMessage("{\"a\":\"\U0001f3f4\U000e0067\U000e0062\U000e0077\U000e006c\U000e0073\U000e007f\"}"), ""},
 		{"escaped backslash is text", json.RawMessage(`{"a":"\\u202e"}`), ""},
+		{"lone high surrogate escaped passes", json.RawMessage(`{"a":"\ud800"}`), ""},
+		{"lone low surrogate escaped passes", json.RawMessage(`{"a":"\udc00x"}`), ""},
+		{"high surrogate then an escaped line separator", json.RawMessage(`{"a":"\ud800\u2028"}`), "args-control"},
+		{"high surrogate then a backspace escape", json.RawMessage(`{"a":"\ud800\b"}`), "args-control"},
+		{"escaped control in a key", json.RawMessage(`{"\u0001":1}`), "args-control"},
+		{"escaped override in a key", json.RawMessage(`{"\u202E":1}`), "args-control"},
+		{"depth 8 twice side by side", json.RawMessage(`{"a":[[[[[[[]]]]]]],"b":[[[[[[[]]]]]]]}`), ""},
+		{"depth 100", json.RawMessage(strings.Repeat("[", 100) + strings.Repeat("]", 100)), "args-depth"},
 		{"ordinary unicode", json.RawMessage(`{"a":"héllo 世界"}`), ""},
-		{"invalid JSON passes the base rules", json.RawMessage(`{"a":`), ""},
-		{"size is checked before depth", json.RawMessage(string(objectOfSize(t, 16385)[:16380]) + strings.Repeat("[", 9)), "args-size"},
+		{"invalid JSON is refused", json.RawMessage(`{"a":`), "args-control"},
+		{"two JSON values are refused", json.RawMessage(`{} {}`), "args-control"},
+		{"depth is checked before text", json.RawMessage(`{"a":[[[[[[[[["\u202e"]]]]]]]]]}`), "args-depth"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rule, refuse, err := runToolChecks(t.Context(), checks, "tool", c.args)
+			refuse, err := runToolChecks(t.Context(), checks, "tool", c.args)
+			rule := ""
+			for _, r := range baseRules {
+				if hit, _ := r.check(t.Context(), "tool", c.args); hit {
+					rule = r.name
+					break
+				}
+			}
 			if err != nil || refuse != (c.rule != "") || rule != c.rule {
 				t.Fatalf("got rule %q refuse %v err %v, want rule %q", rule, refuse, err, c.rule)
 			}
@@ -125,34 +155,26 @@ func TestToolChecksStopAtFirst(t *testing.T) {
 	var ran []string
 	boom := errors.New("classifier unreachable")
 	mk := func(name string, refuse bool, err error) ToolCheck {
-		return func(context.Context, string, json.RawMessage) (string, bool, error) {
+		return func(context.Context, string, json.RawMessage) (bool, error) {
 			ran = append(ran, name)
-			return name, refuse, err
+			return refuse, err
 		}
 	}
-	rule, refuse, err := runToolChecks(t.Context(), []ToolCheck{mk("first", true, nil), mk("second", true, nil)}, "tool", nil)
-	if err != nil || !refuse || rule != "first" || len(ran) != 1 || ran[0] != "first" {
-		t.Fatalf("two refusing checks: rule %q refuse %v err %v ran %v", rule, refuse, err, ran)
+	refuse, err := runToolChecks(t.Context(), []ToolCheck{mk("first", true, nil), mk("second", true, nil)}, "tool", nil)
+	if err != nil || !refuse || !slices.Equal(ran, []string{"first"}) {
+		t.Fatalf("two refusing checks: refuse %v err %v ran %v", refuse, err, ran)
 	}
 	ran = nil
-	rule, refuse, err = runToolChecks(t.Context(), []ToolCheck{mk("first", false, nil), mk("second", true, nil)}, "tool", nil)
-	if err != nil || !refuse || rule != "second" || len(ran) != 2 {
-		t.Fatalf("pass then refuse: rule %q refuse %v err %v ran %v", rule, refuse, err, ran)
+	refuse, err = runToolChecks(t.Context(), []ToolCheck{mk("first", false, nil), mk("second", true, nil)}, "tool", nil)
+	if err != nil || !refuse || !slices.Equal(ran, []string{"first", "second"}) {
+		t.Fatalf("pass then refuse: refuse %v err %v ran %v", refuse, err, ran)
 	}
 	ran = nil
-	_, _, err = runToolChecks(t.Context(), []ToolCheck{mk("first", false, boom), mk("second", true, nil)}, "tool", nil)
-	if !errors.Is(err, boom) || len(ran) != 1 {
-		t.Fatalf("a failing check: err %v ran %v, want its error and no second check", err, ran)
+	refuse, err = runToolChecks(t.Context(), []ToolCheck{mk("first", true, boom), mk("second", true, nil)}, "tool", nil)
+	if !errors.Is(err, boom) || refuse || !slices.Equal(ran, []string{"first"}) {
+		t.Fatalf("a failing check: refuse %v err %v ran %v, want its error, no refusal and no second check", refuse, err, ran)
 	}
-	if rule, refuse, err = runToolChecks(t.Context(), nil, "tool", nil); err != nil || refuse || rule != "" {
-		t.Fatalf("no checks: rule %q refuse %v err %v", rule, refuse, err)
-	}
-}
-
-// TestGatewayHoldsBaseToolChecks: NewGateway sets the three base rules.
-func TestGatewayHoldsBaseToolChecks(t *testing.T) {
-	e := newGatewayEnv(t, nil)
-	if got := len(e.gw.toolChecks); got != 3 {
-		t.Fatalf("gateway holds %d tool checks, want 3", got)
+	if refuse, err = runToolChecks(t.Context(), nil, "tool", nil); err != nil || refuse {
+		t.Fatalf("no checks: refuse %v err %v", refuse, err)
 	}
 }

@@ -11,7 +11,7 @@ Proposed
 ## Decision
 
 - **The chain, in order:** key, tools not paused, tool approved, caller vouched, rate limit, arguments of at most 16 384 bytes that match the manifest's schema, NSFC hook, a vouched node that hosts the tool. One shared vouch check replaces the four copies in the gateway today.
-- **Step 6 bounds its own cost.** Arguments over 16 384 bytes are refused at step 6, counted as `schema`, before the schema check decodes them. The NSFC hook's `args-size` rule keeps the same limit for any list of checks.
+- **Step 6 bounds the cost of the steps after it.** Arguments over 16 384 bytes are refused at step 6, counted as `schema`, before the schema check decodes them, so every check of the NSFC hook reads at most that many bytes of one JSON value.
 - **Deterministic rules are the gate.** The NSFC hook runs rule checks on the tool name and its arguments. A classifier can plug into the hook later. The first version ships without one. A check that cannot decide, such as a classifier that cannot be reached, fails closed: the call goes to no node, answers that the tool is unavailable and counts no refusal.
 - **Vouched callers by default.** Accountability follows the vouch: a refusal counts against the key and against the boxes that vouched for it, and the steward can revoke either. Tool calls reuse the existing vouch, and one box gives at most 20 key vouches.
 - **Refusal counts stay with the steward.** They are held by key id, shown by label through an admin command, and kept off the public ledger. Every refusal answers with one fixed message.

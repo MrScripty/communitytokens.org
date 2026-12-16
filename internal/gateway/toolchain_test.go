@@ -852,9 +852,7 @@ func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
 }
 
 // TestOversizedArgsRefusedAtSchema: arguments over maxToolArgsBytes are refused at step 6, before
-// CheckArgs decodes them, and counted as schema. The arguments match the schema, so a count of
-// nsfc would mean step 6 decoded them and step 7's args-size refused them. Arguments of
-// maxToolArgsBytes pass to the node.
+// CheckArgs decodes them, and counted as schema. Arguments of maxToolArgsBytes pass to the node.
 func TestOversizedArgsRefusedAtSchema(t *testing.T) {
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
@@ -869,21 +867,20 @@ func TestOversizedArgsRefusedAtSchema(t *testing.T) {
 	}
 }
 
-// TestToolCheckDecidesOnItsFlag: a check that refuses with an empty rule name still refuses, a
-// check that names a rule without refusing passes, and a check that fails answers toolUnavailable
-// with no refusal counted.
+// TestToolCheckDecidesOnItsFlag: a check that refuses is counted at step 7, a check that passes
+// lets the call through, and a check that fails answers toolUnavailable with no refusal counted.
 func TestToolCheckDecidesOnItsFlag(t *testing.T) {
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
-	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) { return "", true, nil }}
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (bool, error) { return true, nil }}
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolRefused, true)
 	if got, want := e.refusals(), []string{toolKeyID + " nsfc 1"}; !slices.Equal(got, want) {
 		t.Fatalf("refusals %v, want %v", got, want)
 	}
-	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) { return "named", false, nil }}
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (bool, error) { return false, nil }}
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), "sunny", false)
-	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) {
-		return "classifier", false, errors.New("classifier unreachable")
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (bool, error) {
+		return false, errors.New("classifier unreachable")
 	}}
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
 	if got, want := e.refusals(), []string{toolKeyID + " nsfc 1"}; !slices.Equal(got, want) {

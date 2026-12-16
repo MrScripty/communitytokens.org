@@ -226,12 +226,12 @@ func (g *Gateway) callPluginTool(ctx context.Context, caller mcpCaller, name str
 	if !allowed {
 		return g.refuseToolCall(sctx, caller, name, stepRate, start)
 	}
-	// Arguments past args-size's limit are refused before CheckArgs decodes them, so the cost of
-	// step 6 stays bounded by that limit. Step 7's args-size rule stays for every ToolCheck list.
+	// Arguments past maxToolArgsBytes are refused before CheckArgs decodes them, so the cost of step
+	// 6 and of every ToolCheck at step 7 stays bounded by that limit.
 	if len(args) > maxToolArgsBytes || m.CheckArgs(args) != nil {
 		return g.refuseToolCall(sctx, caller, name, stepSchema, start)
 	}
-	_, refuse, err := runToolChecks(ctx, g.toolChecks, name, args)
+	refuse, err := runToolChecks(ctx, g.toolChecks, name, args)
 	if err != nil {
 		return stepFailed(name, stepRules, err)
 	}

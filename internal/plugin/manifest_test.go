@@ -300,6 +300,44 @@ func TestFoldKey(t *testing.T) {
 	}
 }
 
+// TestScanArgs: nesting depth, a key held twice under case folding, the text rule on decoded keys
+// and strings, and an error with what was read so far for anything other than one JSON value.
+func TestScanArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want Args
+		err  bool
+	}{
+		{"empty", ``, Args{}, false},
+		{"flat", `{"a":"b"}`, Args{Depth: 1}, false},
+		{"nested", `{"a":[{"b":[]}]}`, Args{Depth: 4}, false},
+		{"siblings do not add up", `[[1],[2]]`, Args{Depth: 2}, false},
+		{"brackets in a string", `{"a":"[[["}`, Args{Depth: 1}, false},
+		{"a key held twice", `{"a":1,"a":2}`, Args{Depth: 1, DupKey: true}, false},
+		{"an escaped key twin", `{"a":1,"a":2}`, Args{Depth: 1, DupKey: true}, false},
+		{"a case twin", `{"k":1,"\u212a":2}`, Args{Depth: 1, DupKey: true}, false},
+		{"twins in separate objects", `[{"a":1},{"A":1}]`, Args{Depth: 2}, false},
+		{"a value equal to its key", `{"a":"a","b":"a"}`, Args{Depth: 1}, false},
+		{"an escaped override in a value", `{"a":"\u202e"}`, Args{Depth: 1, BadText: true}, false},
+		{"an escaped control in a key", `{"\u0001":1}`, Args{Depth: 1, BadText: true}, false},
+		{"a backspace escape", `["\b"]`, Args{Depth: 1, BadText: true}, false},
+		{"a lone escaped surrogate", `{"a":"\ud800"}`, Args{Depth: 1}, false},
+		{"a tag sequence left open", "{\"a\":\"\U0001f3f4\U000e0067\"}", Args{Depth: 1, BadText: true}, false},
+		{"cut off", `{"a":[`, Args{Depth: 2}, true},
+		{"two values", `{} {}`, Args{Depth: 1}, true},
+		{"a raw control in a string", "{\"a\":\"\x01\"}", Args{Depth: 1}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ScanArgs([]byte(c.in))
+			if got != c.want || (err != nil) != c.err {
+				t.Fatalf("ScanArgs(%q) = %+v, %v; want %+v, error %v", c.in, got, err, c.want, c.err)
+			}
+		})
+	}
+}
+
 func TestAllows(t *testing.T) {
 	m := mustValid(t)
 	m.Hosts = append(m.Hosts, Host{Scheme: "https", Host: "post.example.org", Port: 8443, Methods: []string{"GET", "POST"}})
