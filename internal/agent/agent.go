@@ -782,7 +782,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		}
 	}
 
-	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	caps := boxCapabilities(filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints), chosen)
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
 	if oldErr == nil && old.Server == server && old.Token != "" {
@@ -1197,7 +1197,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		_, native = r.relay.native[m.Name]
 		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
 	}
-	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	caps := boxCapabilities(filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints), shared)
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	return nil
@@ -1545,6 +1545,37 @@ func allowedModels(say func(format string, args ...any), models []proto.Model, a
 			strings.Join(dropped, ", "))
 	}
 	return kept, nil
+}
+
+// boxCapabilities is the endpoints the box offers: probed, the engine's endpoints after the
+// allowlist, narrowed to what the shared models serve when every one of them names its own
+// capabilities (ADR 0025). An engine in front of several runtimes has routes for endpoints that
+// none of the shared models serves, and the card would otherwise offer them. When any shared
+// model names none, it takes the box's endpoints, so the probed ones stand, as they do when the
+// models serve none of them.
+func boxCapabilities(probed []string, models []proto.Model) []string {
+	served := map[string]bool{}
+	for _, m := range models {
+		if len(m.Capabilities) == 0 {
+			return probed
+		}
+		for _, c := range m.Capabilities {
+			served[c] = true
+		}
+	}
+	if len(models) == 0 || len(probed) == 0 {
+		return probed
+	}
+	out := make([]string, 0, len(probed))
+	for _, c := range probed {
+		if served[c] {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 { // an empty list reads as an older agent's chat box; keep what was probed
+		return probed
+	}
+	return out
 }
 
 // servesEndpoint is the reason the relay refuses a call to path for model, or "" when the model

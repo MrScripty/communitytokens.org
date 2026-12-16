@@ -305,7 +305,7 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 
 | Type | Direction | Carries | Agent code |
 |---|---|---|---|
-| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models (each with its own `engine` and `capabilities` when the engine names them, ADR 0025), agent version | `internal/agent/agent.go:867`, `:1044` |
+| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models (each with its own `engine` and `capabilities` when the engine names them, ADR 0025), the box's capabilities (the probed endpoints after `--allow-endpoints`, narrowed to what the shared models serve when each names its own, ADR 0025), agent version | `internal/agent/agent.go:867`, `:1044` |
 | `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:1047-1055` |
 | `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1134-1150`; `internal/gateway/proxy.go:257-258` |
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1333-1337`; `internal/agent/ollama_native.go:531`, `:596` |

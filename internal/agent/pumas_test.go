@@ -21,7 +21,8 @@ const pumasModels = `{"object":"list","data":[` +
 	`{"id":"qwen3-8b","object":"model","owned_by":"pumas","engine":{"name":"llama.cpp","version":"b1234"},"capabilities":["chat"],"context_length":32768},` +
 	`{"id":"flux2-klein","object":"model","owned_by":"pumas","engine":{"name":"sd.cpp","version":"master-ab12cd3"},"capabilities":["images"]},` +
 	`{"id":"kokoro-82m","object":"model","owned_by":"pumas","engine":{"name":"ONNX Runtime","version":"1.22.0"},"capabilities":["speech"]},` +
-	`{"id":"plain-model","object":"model","owned_by":"pumas"}]}`
+	`{"id":"plain-model","object":"model","owned_by":"pumas"},` +
+	`{"id":"whisper-v3","object":"model","owned_by":"pumas","engine":{"name":"whisper.cpp"},"capabilities":["transcriptions"]}]}`
 
 // pumasEngine stands in for Pumas Library: one OpenAI-compatible address in front of several
 // runtimes, with an OpenAPI list of the endpoints it serves. It counts the calls that reach it.
@@ -148,5 +149,50 @@ func TestEnrollPerModelEngines(t *testing.T) {
 	err := Enroll(context.Background(), env2, "somecode", tgw.srv.URL, "flux2-klein")
 	if err == nil || !strings.Contains(err.Error(), "--allow-endpoints leaves nothing of flux2-klein to share") {
 		t.Fatalf("enroll with nothing left: %v", err)
+	}
+}
+
+// TestPumasBoxCapabilitiesFromModels: when every shared model names its own capabilities, the
+// box offers only what those models serve, so a box sharing one chat model does not offer images
+// because its engine has an images route. A shared model without capabilities of its own keeps
+// the box's probed endpoints.
+func TestPumasBoxCapabilitiesFromModels(t *testing.T) {
+	for _, tc := range []struct {
+		models []string
+		want   []string
+	}{
+		{[]string{"qwen3-8b"}, []string{proto.CapChat}},
+		{[]string{"qwen3-8b", "kokoro-82m"}, []string{proto.CapChat, proto.CapSpeech}},
+		{[]string{"qwen3-8b", "plain-model"}, []string{proto.CapChat, proto.CapImages, proto.CapSpeech}},
+		{[]string{"whisper-v3"}, []string{proto.CapChat, proto.CapImages, proto.CapSpeech}}, // serves none of them
+	} {
+		t.Run(strings.Join(tc.models, "+"), func(t *testing.T) {
+			eng, gw := newPumasEngine(t), newFakeGateway(t)
+			env, _ := newTestEnv(t, "")
+			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, tc.models...)
+			startRun(t, env)
+			c := gw.next(t)
+			if got := c.hello.Card.Capabilities; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("card capabilities %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// enroll sends the same on the card it redeems with.
+	eng := newPumasEngine(t)
+	tgw := newTestGateway(t)
+	env, out := newTestEnv(t, eng.srv.URL)
+	s := tgw.start(t, "sevslaptop")
+	errc := enrollAsync(env, s.Code, tgw.srv.URL, "qwen3-8b")
+	tgw.confirmFromOutput(t, out, s)
+	if err := wait(t, errc); err != nil {
+		t.Fatalf("enroll: %v\n%s", err, out)
+	}
+	var card proto.Card
+	if err := json.Unmarshal(tgw.lastRedeem(t)["card"], &card); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{proto.CapChat}; !reflect.DeepEqual(card.Capabilities, want) {
+		t.Errorf("redeemed card capabilities %v, want %v", card.Capabilities, want)
 	}
 }
