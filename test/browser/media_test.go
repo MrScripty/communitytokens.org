@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -823,5 +824,164 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 	p.wait("image mode active", `document.querySelector("#mode-image").getAttribute("aria-pressed") === "true"`, 5*time.Second)
 	p.send("Neon Vancouver skyline", true)
 	p.wait("button-mode image rendered", `document.querySelectorAll(".convo:not([hidden]) .media-img").length === 2 && document.querySelector("#mode-image").getAttribute("aria-pressed") === "false"`, 15*time.Second)
+	checkChatPage(t, p)
+}
+
+// TestChatQuorumPeerReviewAndTools verifies #201 end-to-end in headless Chrome across 3 online
+// Hero Boxes (box-tools with allow_tools=true, plus box-peer-a and box-peer-b):
+//  1. Native OpenAI tool calling (calculate) executes safely in the browser tab and feeds the
+//     verified result back into the model's answer with tool provenance.
+//  2. Clicking Verify on an answer peer-reviews it on independent boxes (excluding the author box)
+//     and renders a Peer Review verdict card with expandable peer notes.
+//  3. Natural-language / voice-style quorum request ("Hey, ask the quorum what powers community
+//     tokens?") fans out across all 3 boxes and renders a consensus answer + collapsible peer drawer.
+//  4. Natural-language / voice-style peer review ("Can you peer review your last answer?") runs
+//     verification automatically without clicking a button.
+func TestChatQuorumPeerReviewAndTools(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startChatSite(t)
+
+	makeEngine := func(nodeLabel string, supportsTools bool) *httptest.Server {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen-peer","object":"model"}]}`)
+		})
+		mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			body := string(b)
+			stream := strings.Contains(body, `"stream":true`)
+			var reply string
+			switch {
+			case strings.Contains(body, `"role":"tool"`):
+				// Second turn after local calculate tool ran in Messenger.
+				reply = "The exact ratio is 21 (computed via community tool)."
+			case supportsTools && strings.Contains(body, `"tools":`) && strings.Contains(body, "6 * 7 / 2"):
+				// Emit a native OpenAI tool_call for calculate.
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_math_1","type":"function","function":{"name":"calculate","arguments":"{\"expression\":\"6 * 7 / 2\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+					_, _ = io.WriteString(w, "data: [DONE]\n\n")
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call_math_1","type":"function","function":{"name":"calculate","arguments":"{\"expression\":\"6 * 7 / 2\"}"}}]},"finish_reason":"tool_calls"}]}`)
+				return
+			case strings.Contains(body, "independent peer reviewer"):
+				reply = "CONFIRMED: The calculation and explanation are accurate (" + nodeLabel + ")."
+			case strings.Contains(body, "consensus synthesizer"):
+				reply = "Consensus across all three Hero Boxes: volunteer-shared community GPUs power Community Tokens."
+			case strings.Contains(body, "distributed community AI quorum"):
+				reply = "Volunteer community hardware powers the shared pool (" + nodeLabel + ")."
+			default:
+				reply = "Community Tokens shares volunteer GPUs across neighbours."
+			}
+			if stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+				chunk, _ := json.Marshal(map[string]any{
+					"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": reply}}},
+				})
+				_, _ = w.Write([]byte("data: "))
+				_, _ = w.Write(chunk)
+				_, _ = w.Write([]byte("\n\n"))
+				_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":18,\"completion_tokens\":12}}\n\n")
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			resp, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "content": reply}}},
+			})
+			_, _ = w.Write(resp)
+		})
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	engTools := makeEngine("box-tools", true)
+	engPeerA := makeEngine("box-peer-a", false)
+	engPeerB := makeEngine("box-peer-b", false)
+
+	startBox := func(boxName, displayName, url string, allowTools bool) {
+		env := chatEnrollNamed(t, s, boxName, displayName, url, "qwen-peer")
+		if allowTools {
+			env.AllowTools = true
+			env.AllowToolsSet = true
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := agent.Run(ctx, env); err != nil {
+				t.Errorf("run %s: %v", boxName, err)
+			}
+		}()
+		t.Cleanup(func() {
+			stop()
+			<-done
+		})
+	}
+	startBox("box-tools", "Tools Node", engTools.URL, true)
+	startBox("box-peer-a", "Peer A", engPeerA.URL, false)
+	startBox("box-peer-b", "Peer B", engPeerB.URL, false)
+
+	for deadline := time.Now().Add(10 * time.Second); ; pause(t.Context(), 100*time.Millisecond) {
+		req, rerr := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/boxes", nil)
+		if rerr == nil {
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if strings.Contains(string(b), `"box-tools"`) && strings.Contains(string(b), `"box-peer-a"`) &&
+					strings.Contains(string(b), `"box-peer-b"`) && strings.Count(string(b), `"status":"online"`) >= 3 {
+					break
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for 3 boxes online")
+		}
+	}
+
+	var k struct {
+		Key string `json:"key"`
+	}
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "quorum-tools"}, nil, &k)
+
+	vp := chatViewport{name: "quorum-1920x1080", width: 1920, height: 1080, scale: 1}
+	p := newChatTab(t, vp)
+	p.open(s.origin + "/messenger#k=" + k.Key)
+	p.wait("pool online with 3 boxes", `document.querySelector("#box-pick").value === "__pool__" && document.querySelector("#load").textContent.includes("3 online boxes")`, 10*time.Second)
+
+	// 1. Native OpenAI tool calling routed to allow_tools box (box-tools) -> executes calculate -> renders final answer.
+	p.send("What is 6 * 7 / 2?", true)
+	p.wait("native tool answer rendered", `(() => {
+		const txt = document.querySelector(".convo:not([hidden])").textContent || "";
+		return txt.includes("exact ratio is 21") && txt.includes("calculate");
+	})()`, 15*time.Second)
+
+	// 2. One-click Verify peer review button -> independent peers confirm the answer.
+	p.wait("verify button present", `!!document.querySelector(".convo:not([hidden]) .answer-actions button[data-action='verify']")`, 5*time.Second)
+	p.click(".convo:not([hidden]) .answer-actions button[data-action='verify']")
+	p.wait("peer review card confirmed", `(() => {
+		const card = document.querySelector(".convo:not([hidden]) .peer-review-card");
+		return !!card && card.textContent.includes("Confirmed") && card.textContent.includes("box-peer-a") && card.textContent.includes("box-peer-b");
+	})()`, 15*time.Second)
+
+	// 3. Natural-language / voice-style quorum request -> consensus + collapsible drawer.
+	p.send("Hey, ask the quorum what powers community tokens?", true)
+	p.wait("natural quorum consensus rendered", `(() => {
+		const convo = document.querySelector(".convo:not([hidden])");
+		const txt = convo.textContent || "";
+		const drawer = convo.querySelector("details.quorum-drawer");
+		return txt.includes("Consensus across all three Hero Boxes") && !!drawer;
+	})()`, 15*time.Second)
+
+	// 4. Natural-language / voice-style peer review of the previous answer.
+	p.send("Can you peer review your last answer?", true)
+	p.wait("voice/natural peer review rendered", `document.querySelectorAll(".convo:not([hidden]) .peer-review-card").length === 2`, 15*time.Second)
 	checkChatPage(t, p)
 }

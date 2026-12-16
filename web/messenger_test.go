@@ -620,3 +620,29 @@ func TestChatUnifiedComposerAndVoiceUX(t *testing.T) {
 		}
 	}
 }
+
+// TestChatQuorumPeerReviewAndNativeTools verifies #201: multimodal quorum (/quorum + natural
+// language), one-click and natural-language peer review (Verify), safe client-side OpenAI tool
+// calling on allow_tools boxes, and visible Hero Box chain provenance.
+func TestChatQuorumPeerReviewAndNativeTools(t *testing.T) {
+	js, css := readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`allowTools`, `function buildClientTools(`, `function evalMathExpr(`,
+		`function runLocalTool(`, `function detectDirectWorkflowIntent(`,
+		`function runPeerReview(`, `[[QUORUM:`, `[[PEER_REVIEW:`,
+		`name: "quorum"`, `name: "verify"`, `"Verify"`,
+		`ask_community_quorum`, `peer_review_last_answer`, `inspect_community_pool`,
+		`quorum-drawer`, `peer-review-card`, `chain-pill`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.quorum-drawer`, `.peer-review-card`, `.peer-verdict`, `.chain-pill`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

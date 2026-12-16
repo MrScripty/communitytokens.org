@@ -155,6 +155,7 @@
       recorder: null, // {mr, stream, chunks, preset, timer, cancelled} while recording from the microphone
       pendingImages: [], // [{name, dataUrl, previewUrl}] queued for the next chat message
       composeMode: "chat", // "chat" | "image" | "video"
+      lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
       room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null },
@@ -304,6 +305,7 @@
         contexts: contexts,
         capabilities: capsOf(card),
         api: api,
+        allowTools: Boolean(card.allow_tools),
         isBrowserNode: Boolean(card.isBrowserNode),
         trustLabel: String(card.trustLabel || ""),
         vouchedBy: Array.isArray(card.vouchedBy) ? card.vouchedBy : [],
@@ -427,6 +429,7 @@
         capabilities: capabilities,
         api: "/v1",
         isPool: true,
+        allowTools: active.some((b) => Boolean(b.allow_tools)),
         onlineCount: active.length,
         isBrowserNode: false,
         trustLabel: "",
@@ -1525,6 +1528,22 @@
         callsModel: true,
         handler: runCouncil,
       },
+      {
+        name: "quorum",
+        group: "general",
+        usage: "/quorum <prompt>",
+        help: "Consult multiple Hero Boxes in parallel (text or photos) for a verified consensus.",
+        callsModel: true,
+        handler: runCouncil,
+      },
+      {
+        name: "verify",
+        group: "general",
+        usage: "/verify [focus]",
+        help: "Peer-review the previous answer across independent Hero Boxes.",
+        callsModel: true,
+        handler: runVerifyCommand,
+      },
     ];
 
     function findCommand(name) {
@@ -2246,23 +2265,7 @@
       statusPoller.now();
     }
 
-    // runCouncil fans out a prompt concurrently across online chat boxes (Mixture-of-Agents),
-    // shows each node's answer as it completes, then asks the strongest responding box to
-    // synthesize a consensus answer citing each contributor.
-    async function runCouncil(p, arg) {
-      const prompt = (arg || "").trim();
-      if (!prompt) {
-        note(p, "system", "Usage: /council <prompt>");
-        return;
-      }
-      if (!key) {
-        ui.keyNote.textContent = "Paste an API key first.";
-        ui.key.focus();
-        return;
-      }
-      if (state.busy || state.recorder) {
-        return;
-      }
+    function onlineChatCandidates() {
       const candidates = [];
       for (const c of state.boxes) {
         if (!c || c.status !== "online" || !boxSupports(c, "chat") || !Array.isArray(c.models) || !c.models.length || !c.api_base) {
@@ -2275,7 +2278,7 @@
           candidates.push({ name: c.name, display: isolated(c.display_name) || c.name, api: String(c.api_base), model: mName, ctx: ctxLen });
         }
       }
-      if (!candidates.length && state.box && state.box.status === "online" && state.box.api && state.model && boxSupports(state.box, "chat")) {
+      if (!candidates.length && state.box && !state.box.isPool && state.box.status === "online" && state.box.api && state.model && boxSupports(state.box, "chat")) {
         candidates.push({
           name: state.box.name,
           display: isolated(state.box.display_name) || state.box.name,
@@ -2284,6 +2287,67 @@
           ctx: state.box.contexts.get(state.model) || 0,
         });
       }
+      return candidates;
+    }
+
+    function showChainPill(p, steps) {
+      const parts = [];
+      if (state.lastVoiceBox) {
+        parts.push({ iso: state.lastVoiceBox }, " (voice) -> ");
+        state.lastVoiceBox = "";
+      }
+      for (let i = 0; i < steps.length; i++) {
+        if (i > 0) {
+          parts.push(" -> ");
+        }
+        if (typeof steps[i] === "string") {
+          parts.push(steps[i]);
+        } else {
+          parts.push(steps[i]);
+        }
+      }
+      if (!parts.length) {
+        return;
+      }
+      const pill = el("p", "chain-pill");
+      setParts(pill, ["Chain: "].concat(parts));
+      convos[p.id].el.append(pill);
+      scrollDown(false);
+    }
+
+    function makeUserContent(promptText, images) {
+      if (Array.isArray(images) && images.length > 0) {
+        const parts = [{ type: "text", text: promptText }];
+        for (const img of images) {
+          if (img && img.dataUrl) {
+            parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+          }
+        }
+        return parts;
+      }
+      return promptText;
+    }
+
+    // runCouncil fans out a prompt (text or attached photos) concurrently across online chat boxes
+    // (Mixture-of-Agents / Multimodal Quorum), synthesizes a consensus answer, and places each
+    // peer box's perspective in a collapsible drawer.
+    async function runCouncil(p, arg, rawLine, images, opts) {
+      const prompt = (arg || "").trim();
+      const attached = Array.isArray(images) ? images : [];
+      if (!prompt && attached.length === 0) {
+        note(p, "system", "Usage: /quorum <prompt>");
+        return;
+      }
+      const effectivePrompt = prompt || "Describe and verify the contents of this photo.";
+      if (!key) {
+        ui.keyNote.textContent = "Paste an API key first.";
+        ui.key.focus();
+        return;
+      }
+      if (state.busy || state.recorder) {
+        return;
+      }
+      const candidates = onlineChatCandidates();
       if (!candidates.length) {
         note(p, "system", "Online chat boxes are required for /council.");
         return;
@@ -2291,9 +2355,12 @@
       const panel = candidates.slice(0, 5);
       const convo = convos[p.id];
       clearRetries(convo);
-      line(p, "You", "you").textContent = "/council " + prompt;
-      note(p, "meta", "Council: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
-      const waiting = startWaiting(p, "Running council across " + panel.map((b) => b.name).join(", "), state.box);
+      if (!(opts && opts.skipUserLine)) {
+        const label = rawLine && rawLine.startsWith("/") ? rawLine : ("/quorum " + effectivePrompt);
+        line(p, "You", "you").textContent = label;
+      }
+      note(p, "meta", "Quorum: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
+      const waiting = startWaiting(p, "Running quorum across " + panel.map((b) => b.name).join(", "), state.box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       armStopGuard();
@@ -2301,6 +2368,7 @@
       convo.el.setAttribute("aria-busy", "true");
       const t0 = performance.now();
 
+      const userContent = makeUserContent(effectivePrompt, attached);
       const replies = [];
       const jobs = panel.map(async (b) => {
         const bt0 = performance.now();
@@ -2311,10 +2379,10 @@
             body: JSON.stringify({
               model: b.model,
               messages: [
-                { role: "system", content: "You are one node in a distributed community AI council. Give a concise, high-signal answer." },
-                { role: "user", content: prompt },
+                { role: "system", content: "You are one node in a distributed community AI quorum. Give a concise, high-signal answer and flag anything uncertain." },
+                { role: "user", content: userContent },
               ],
-              max_tokens: 400,
+              max_tokens: 450,
               stream: false,
             }),
           }, ctl.signal);
@@ -2333,9 +2401,6 @@
           }
           const dt = secs(performance.now() - bt0);
           replies.push({ box: b, text: text, elapsed: dt });
-          const out = line(p, "Council · " + b.display + " (" + b.model + " · " + dt + ")", "them");
-          render(out, text, true);
-          scrollDown(true);
         } catch (e) {
           if (!ctl.signal.aborted) {
             note(p, "meta", b.name + " did not reply.");
@@ -2345,10 +2410,15 @@
 
       await Promise.allSettled(jobs);
 
+      let consensusText = "";
+      let judgeName = "";
+      let judgeModel = "";
       if (!ctl.signal.aborted && replies.length >= 2) {
         replies.sort((a, b) => b.box.ctx - a.box.ctx);
         const judge = replies[0].box;
-        note(p, "meta", "Council: synthesizing consensus on " + judge.name + " (" + judge.model + ")...");
+        judgeName = judge.name;
+        judgeModel = judge.model;
+        note(p, "meta", "Quorum: synthesizing consensus on " + judge.name + " (" + judge.model + ")...");
         const dossier = replies.map((r, i) =>
           "Node " + (i + 1) + " (" + r.box.name + ", " + r.box.model + "):\n" + r.text
         ).join("\n\n");
@@ -2359,32 +2429,28 @@
             body: JSON.stringify({
               model: judge.model,
               messages: [
-                { role: "system", content: "You are the consensus synthesizer for a distributed community AI council. Combine the strongest points from the node answers below, resolve contradictions, and briefly credit which box names contributed key insights." },
-                { role: "user", content: "Original question:\n" + prompt + "\n\nIndependent node answers:\n" + dossier },
+                { role: "system", content: "You are the consensus synthesizer for a distributed community AI quorum. Combine the strongest points from the node answers below, clearly note where nodes agreed or disagreed, and credit which box names contributed key insights." },
+                { role: "user", content: "Original question:\n" + effectivePrompt + "\n\nIndependent node answers:\n" + dossier },
               ],
-              max_tokens: 600,
+              max_tokens: 650,
               stream: false,
             }),
           }, ctl.signal);
           if (synRes.ok) {
             const synData = await synRes.json();
-            const synText = synData && Array.isArray(synData.choices) && synData.choices[0] && synData.choices[0].message
+            consensusText = synData && Array.isArray(synData.choices) && synData.choices[0] && synData.choices[0].message
               ? String(synData.choices[0].message.content || "").trim()
               : "";
-            if (synText) {
-              const out = line(p, "Council Consensus (via " + judge.name + ")", "them");
-              render(out, synText, true);
-              note(p, "meta", "Council finished across " + replies.length + " nodes in " + secs(performance.now() - t0));
-              scrollDown(true);
-            }
           }
         } catch (e) {
           if (!ctl.signal.aborted) {
             note(p, "meta", "Consensus synthesis step could not reach " + judge.name + ".");
           }
         }
-      } else if (!ctl.signal.aborted && replies.length === 0) {
-        note(p, "system", "Council could not get a reply from the online boxes.");
+      } else if (!ctl.signal.aborted && replies.length === 1) {
+        consensusText = replies[0].text;
+        judgeName = replies[0].box.name;
+        judgeModel = replies[0].box.model;
       }
 
       const stopped = ctl.signal.aborted;
@@ -2393,11 +2459,182 @@
       clearStopGuard();
       convo.el.removeAttribute("aria-busy");
       showButtons();
+
       if (stopped) {
         note(p, "meta", "Stopped.");
+      } else if (replies.length === 0) {
+        note(p, "system", "Council could not get a reply from the online boxes.");
+      } else {
+        if (consensusText) {
+          const out = line(p, "Council Consensus (via " + judgeName + ")", "them");
+          render(out, consensusText, true);
+          convo.turns.push(
+            { role: "user", content: effectivePrompt, imageCount: attached.length },
+            { role: "assistant", content: consensusText, box: judgeName, model: judgeModel, images: attached }
+          );
+          convo.lastServed = { box: judgeName, model: judgeModel };
+          addAnswerActions(p, consensusText, effectivePrompt, attached, judgeName, judgeModel);
+        }
+        const drawer = el("details", "quorum-drawer");
+        const sum = el("summary", "", "Peer perspectives (" + replies.length + " Hero Boxes: " + replies.map((r) => r.box.name).join(", ") + ")");
+        const list = el("div", "quorum-peers");
+        for (const r of replies) {
+          const item = el("div", "quorum-peer");
+          item.append(el("div", "quorum-peer-head", r.box.display + " (" + r.box.model + " · " + r.elapsed + ")"));
+          const body = el("div", "quorum-peer-body");
+          render(body, r.text, true);
+          item.append(body);
+          list.append(item);
+        }
+        drawer.append(sum, list);
+        convo.el.append(drawer);
+        showChainPill(p, ["quorum (" + replies.map((r) => r.box.name).join(", ") + ")", judgeName ? (judgeName + " (consensus)") : "consensus"]);
+        note(p, "meta", "Council finished across " + replies.length + " nodes in " + secs(performance.now() - t0));
+        scrollDown(true);
       }
       scrollDown(false);
       statusPoller.now();
+    }
+
+    // runPeerReview sends a question + answer (and optional attached photos) to up to 2 independent
+    // Hero Boxes (excluding originalBox) for parallel verification and renders a Peer Review card.
+    async function runPeerReview(p, question, answer, images, originalBox, focus, opts) {
+      if (!answer) {
+        note(p, "system", "There is no previous answer to peer-review yet.");
+        return;
+      }
+      if (!key) {
+        ui.keyNote.textContent = "Paste an API key first.";
+        ui.key.focus();
+        return;
+      }
+      if (state.busy || state.recorder) {
+        return;
+      }
+      const all = onlineChatCandidates();
+      const others = all.filter((b) => b.name !== originalBox);
+      const reviewers = (others.length ? others : all).slice(0, 2);
+      if (!reviewers.length) {
+        note(p, "system", "Online peer boxes are required to verify an answer.");
+        return;
+      }
+      const convo = convos[p.id];
+      clearRetries(convo);
+      if (opts && opts.userLine) {
+        line(p, "You", "you").textContent = opts.userLine;
+      }
+      const waiting = startWaiting(p, "Peer-reviewing across " + reviewers.map((b) => b.name).join(", "), state.box);
+      const ctl = new AbortController();
+      state.busy = { ctl: ctl, preset: p };
+      armStopGuard();
+      showButtons();
+      convo.el.setAttribute("aria-busy", "true");
+      const t0 = performance.now();
+
+      const reviewPrompt = "Original user prompt:\n" + (question || "(not provided)") +
+        "\n\nAssistant answer to verify" + (originalBox ? " (from " + originalBox + ")" : "") + ":\n" + answer +
+        (focus ? "\n\nReviewer focus: " + focus : "");
+      const reviewContent = makeUserContent(reviewPrompt, images);
+
+      const reviews = [];
+      const jobs = reviewers.map(async (b) => {
+        const bt0 = performance.now();
+        try {
+          const res = await callBox(b.api, "/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: b.model,
+              messages: [
+                { role: "system", content: "You are an independent peer reviewer on CommunityTokens.org. Check the assistant answer below for factual accuracy, missing caveats, or hallucinations. Start your first line with CONFIRMED, PARTIAL, or FLAGGED followed by a colon and a concise 1 to 3 sentence review." },
+                { role: "user", content: reviewContent },
+              ],
+              max_tokens: 350,
+              stream: false,
+            }),
+          }, ctl.signal);
+          if (!res.ok) {
+            return;
+          }
+          const data = await res.json();
+          const text = data && Array.isArray(data.choices) && data.choices[0] && data.choices[0].message
+            ? String(data.choices[0].message.content || "").trim()
+            : "";
+          if (!text) {
+            return;
+          }
+          const upper = text.toUpperCase();
+          const verdict = upper.startsWith("FLAGGED") ? "flagged" : (upper.startsWith("PARTIAL") ? "partial" : "confirmed");
+          reviews.push({ box: b, verdict: verdict, text: text, elapsed: secs(performance.now() - bt0) });
+        } catch (e) {}
+      });
+
+      await Promise.allSettled(jobs);
+
+      const stopped = ctl.signal.aborted;
+      waiting.stop();
+      state.busy = null;
+      clearStopGuard();
+      convo.el.removeAttribute("aria-busy");
+      showButtons();
+
+      if (stopped) {
+        note(p, "meta", "Stopped.");
+      } else if (!reviews.length) {
+        note(p, "system", "Peer boxes could not complete verification right now.");
+      } else {
+        const confirmed = reviews.filter((r) => r.verdict === "confirmed").length;
+        const flagged = reviews.filter((r) => r.verdict === "flagged").length;
+        const card = el("div", "peer-review-card");
+        const peerNames = reviews.map((r) => r.box.name).join(", ");
+        const verdictEl = el("p", "peer-verdict " + (flagged > 0 ? "peer-verdict-warn" : "peer-verdict-ok"));
+        if (flagged > 0) {
+          verdictEl.textContent = "Flagged by " + flagged + "/" + reviews.length + " peer " + (reviews.length === 1 ? "box" : "boxes") + " (" + peerNames + ")";
+        } else if (confirmed === reviews.length) {
+          verdictEl.textContent = "Confirmed by " + confirmed + "/" + reviews.length + " peer " + (reviews.length === 1 ? "box" : "boxes") + " (" + peerNames + ")";
+        } else {
+          verdictEl.textContent = "Partially confirmed (" + confirmed + "/" + reviews.length + " confirmed · " + peerNames + ")";
+        }
+        const drawer = el("details", "quorum-drawer");
+        const sum = el("summary", "", "Peer review notes (" + reviews.length + " Hero " + (reviews.length === 1 ? "Box" : "Boxes") + " · " + secs(performance.now() - t0) + ")");
+        const list = el("div", "quorum-peers");
+        for (const r of reviews) {
+          const item = el("div", "quorum-peer");
+          item.append(el("div", "quorum-peer-head", r.box.display + " (" + r.box.model + " · " + r.elapsed + ")"));
+          const body = el("div", "quorum-peer-body");
+          render(body, r.text, true);
+          item.append(body);
+          list.append(item);
+        }
+        drawer.append(sum, list);
+        card.append(verdictEl, drawer);
+        convo.el.append(card);
+        showChainPill(p, [originalBox ? (originalBox + " (answer)") : "answer", "peer review (" + peerNames + ")"]);
+        scrollDown(true);
+      }
+      scrollDown(false);
+      statusPoller.now();
+    }
+
+    function lastTurnPair(p) {
+      const turns = convos[p.id].turns;
+      for (let i = turns.length - 1; i >= 0; i--) {
+        if (turns[i].role === "assistant") {
+          const ans = turns[i];
+          const usr = i > 0 && turns[i - 1].role === "user" ? turns[i - 1] : null;
+          return { question: usr ? usr.content : "", answer: ans.content, box: ans.box || "", images: ans.images || [] };
+        }
+      }
+      return null;
+    }
+
+    function runVerifyCommand(p, arg, rawLine) {
+      const last = lastTurnPair(p);
+      if (!last) {
+        note(p, "system", "Send a message first, then use /verify to peer-review the answer.");
+        return;
+      }
+      runPeerReview(p, last.question, last.answer, last.images, last.box, arg, { userLine: rawLine || "/verify" });
     }
 
     // speakText calls POST /v1/audio/speech and mounts a playable audio control using a blob: URL.
@@ -2540,6 +2777,15 @@
         regenBtn.type = "button";
         regenBtn.addEventListener("click", () => send(promptText, attachedImages));
         actions.append(regenBtn);
+      }
+
+      if (ON_SITE && onlineChatCandidates().length >= 2) {
+        const verifyBtn = el("button", "btn btn-sm", "Verify");
+        verifyBtn.type = "button";
+        verifyBtn.dataset.action = "verify";
+        verifyBtn.title = "Peer-review this answer on independent community Hero Boxes";
+        verifyBtn.addEventListener("click", () => runPeerReview(p, promptText, answer, attachedImages, servedBox, "", null));
+        actions.append(verifyBtn);
       }
 
       if (ON_SITE && servedBox) {
@@ -2711,6 +2957,7 @@
         const m = note(p, "meta", "");
         const provider = creditBox.display_name ? [{ iso: creditBox.display_name }, " (", { iso: creditBox.name }, ")"] : [{ iso: creditBox.name }];
         setParts(m, ["Transcribed in ", secs(performance.now() - t0), " on "].concat(provider, creditModel ? [" · ", { iso: creditModel }] : []));
+        state.lastVoiceBox = creditBox.name || "";
         if (fromMic && ui.voiceAutoSend && ui.voiceAutoSend.checked && p === state.preset) {
           send();
         }
@@ -2929,23 +3176,299 @@
       return false;
     }
 
-    // parseMediaDirective extracts an LLM-emitted [[GENERATE_IMAGE: ...]] or [[GENERATE_VIDEO: ...]]
-    // tool call so natural-language prompts can route transparently to community media boxes.
+    // evalMathExpr evaluates a safe arithmetic expression (+, -, *, /, %, ^, parentheses) without
+    // dynamic code execution, keeping CSP strict and results exact.
+    function evalMathExpr(expr) {
+      const src = String(expr || "").replace(/,/g, "").trim();
+      if (!src || src.length > 200 || !/^[0-9+\-*/%^().\s]+$/.test(src)) {
+        return { error: "Unsupported arithmetic expression." };
+      }
+      let pos = 0;
+      const skip = () => {
+        while (pos < src.length && /\s/.test(src[pos])) {
+          pos++;
+        }
+      };
+      const parseExpr = () => {
+        let v = parseTerm();
+        for (;;) {
+          skip();
+          if (src[pos] === "+") {
+            pos++;
+            v += parseTerm();
+          } else if (src[pos] === "-") {
+            pos++;
+            v -= parseTerm();
+          } else {
+            return v;
+          }
+        }
+      };
+      const parseTerm = () => {
+        let v = parsePow();
+        for (;;) {
+          skip();
+          if (src[pos] === "*") {
+            pos++;
+            v *= parsePow();
+          } else if (src[pos] === "/") {
+            pos++;
+            const d = parsePow();
+            if (d === 0) {
+              throw new Error("Division by zero");
+            }
+            v /= d;
+          } else if (src[pos] === "%") {
+            pos++;
+            const d = parsePow();
+            if (d === 0) {
+              throw new Error("Division by zero");
+            }
+            v %= d;
+          } else {
+            return v;
+          }
+        }
+      };
+      const parsePow = () => {
+        const base = parseUnary();
+        skip();
+        if (src[pos] === "^") {
+          pos++;
+          return Math.pow(base, parsePow());
+        }
+        return base;
+      };
+      const parseUnary = () => {
+        skip();
+        if (src[pos] === "+") {
+          pos++;
+          return parseUnary();
+        }
+        if (src[pos] === "-") {
+          pos++;
+          return -parseUnary();
+        }
+        return parsePrimary();
+      };
+      const parsePrimary = () => {
+        skip();
+        if (src[pos] === "(") {
+          pos++;
+          const v = parseExpr();
+          skip();
+          if (src[pos] !== ")") {
+            throw new Error("Missing closing parenthesis");
+          }
+          pos++;
+          return v;
+        }
+        const m = /^(?:\d+\.?\d*|\.\d+)/.exec(src.slice(pos));
+        if (!m) {
+          throw new Error("Expected number");
+        }
+        pos += m[0].length;
+        return parseFloat(m[0]);
+      };
+      try {
+        const value = parseExpr();
+        skip();
+        if (pos !== src.length || !Number.isFinite(value)) {
+          return { error: "Could not evaluate expression." };
+        }
+        return { expression: src, result: Math.round(value * 1e10) / 1e10 };
+      } catch (e) {
+        return { error: e && e.message ? e.message : "Invalid expression." };
+      }
+    }
+
+    // buildClientTools returns safe zero-egress OpenAI function tool schemas when talking to a box
+    // or pool with allow_tools enabled.
+    function buildClientTools(box) {
+      if (!box || !box.allowTools || state.preset.isGroup) {
+        return [];
+      }
+      if (box.isPool) {
+        const hasFreeToolBox = state.boxes.some((b) =>
+          b && b.status === "online" && b.allow_tools === true && boxSupports(b, "chat") &&
+          boxModels(b).length > 0 && !(b.slots > 0 && b.in_flight >= b.slots)
+        );
+        if (!hasFreeToolBox) {
+          return [];
+        }
+      }
+      const tools = [
+        {
+          type: "function",
+          function: {
+            name: "calculate",
+            description: "Evaluate a deterministic arithmetic expression (+, -, *, /, %, ^, parentheses).",
+            parameters: {
+              type: "object",
+              properties: { expression: { type: "string", description: "Arithmetic expression such as (1422.74 / 760.62)" } },
+              required: ["expression"],
+            },
+          },
+        },
+        {
+          type: "function",
+          function: {
+            name: "inspect_community_pool",
+            description: "List the currently online Community Tokens Hero Boxes, their models, capabilities, slots, and queue depths.",
+            parameters: { type: "object", properties: {} },
+          },
+        },
+        {
+          type: "function",
+          function: {
+            name: "current_time",
+            description: "Get the user's current local date, time, and timezone.",
+            parameters: { type: "object", properties: {} },
+          },
+        },
+      ];
+      if (onlineChatCandidates().length >= 2) {
+        tools.push(
+          {
+            type: "function",
+            function: {
+              name: "ask_community_quorum",
+              description: "Consult multiple independent community Hero Boxes in parallel and synthesize a consensus answer.",
+              parameters: {
+                type: "object",
+                properties: { question: { type: "string", description: "Question to ask the community quorum" } },
+                required: ["question"],
+              },
+            },
+          },
+          {
+            type: "function",
+            function: {
+              name: "peer_review_last_answer",
+              description: "Send the previous assistant answer to two independent community Hero Boxes for peer review and accuracy verification.",
+              parameters: {
+                type: "object",
+                properties: { focus: { type: "string", description: "Optional aspect to verify" } },
+              },
+            },
+          }
+        );
+      }
+      if (poolHasCap("images")) {
+        tools.push({
+          type: "function",
+          function: {
+            name: "generate_image",
+            description: "Generate an image on an online community image Hero Box.",
+            parameters: {
+              type: "object",
+              properties: { prompt: { type: "string", description: "Detailed visual prompt for image generation" } },
+              required: ["prompt"],
+            },
+          },
+        });
+      }
+      if (poolHasCap("videos")) {
+        tools.push({
+          type: "function",
+          function: {
+            name: "generate_video",
+            description: "Generate a short video clip on an online community video Hero Box.",
+            parameters: {
+              type: "object",
+              properties: { prompt: { type: "string", description: "Detailed motion prompt for video generation" } },
+              required: ["prompt"],
+            },
+          },
+        });
+      }
+      return tools;
+    }
+
+    // runLocalTool executes a deterministic zero-egress browser tool and returns a JSON string.
+    function runLocalTool(name, rawArgs) {
+      let args = {};
+      try {
+        args = rawArgs ? JSON.parse(rawArgs) : {};
+      } catch (e) {
+        args = {};
+      }
+      if (name === "calculate") {
+        return JSON.stringify(evalMathExpr(args.expression || ""));
+      }
+      if (name === "inspect_community_pool") {
+        const boxes = state.boxes.map((b) => ({
+          name: b.name,
+          models: boxModels(b),
+          capabilities: capsOf(b),
+          allow_tools: Boolean(b.allow_tools),
+          slots: b.slots || 0,
+          in_flight: b.in_flight || 0,
+          queue: b.queue || 0,
+        }));
+        return JSON.stringify({ online_boxes: boxes.length, boxes: boxes });
+      }
+      if (name === "current_time") {
+        const now = new Date();
+        let tz = "local";
+        try {
+          tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
+        } catch (e) {}
+        return JSON.stringify({ iso: now.toISOString(), local: now.toLocaleString("en-CA"), timezone: tz });
+      }
+      return JSON.stringify({ error: "Unknown local tool: " + name });
+    }
+
+    // parseMediaDirective extracts an LLM-emitted [[GENERATE_IMAGE: ...]], [[GENERATE_VIDEO: ...]],
+    // [[QUORUM: ...]], or [[PEER_REVIEW: ...]] directive so natural-language and voice prompts
+    // route transparently across specialized community Hero Boxes.
     function parseMediaDirective(text) {
       const trimmed = String(text || "").trim();
       if (!trimmed) {
         return null;
       }
-      const m = /^\[\[GENERATE_(IMAGE|VIDEO)\s*:\s*([\s\S]+?)\]\]$/i.exec(trimmed)
-        || (trimmed.length <= 400 ? /\[\[GENERATE_(IMAGE|VIDEO)\s*:\s*([^\]]+?)\]\]/i.exec(trimmed) : null);
+      const m = /^\[\[(GENERATE_IMAGE|GENERATE_VIDEO|QUORUM|PEER_REVIEW)\s*:\s*([\s\S]*?)\]\]$/i.exec(trimmed)
+        || (trimmed.length <= 400 ? /\[\[(GENERATE_IMAGE|GENERATE_VIDEO|QUORUM|PEER_REVIEW)\s*:\s*([^\]]*?)\]\]/i.exec(trimmed) : null);
       if (!m) {
         return null;
       }
-      const prompt = m[2].trim();
-      if (!prompt) {
+      const tag = m[1].toUpperCase();
+      const arg = m[2].trim();
+      if (tag === "PEER_REVIEW") {
+        return { kind: "peer_review", prompt: arg };
+      }
+      if (!arg) {
         return null;
       }
-      return { kind: m[1].toLowerCase(), prompt: prompt };
+      if (tag === "QUORUM") {
+        return { kind: "quorum", prompt: arg };
+      }
+      return { kind: tag === "GENERATE_VIDEO" ? "video" : "image", prompt: arg };
+    }
+
+    // detectDirectWorkflowIntent recognizes natural voice-transcribed or typed requests for
+    // community quorum/consensus or peer-review verification anywhere in a sentence.
+    function detectDirectWorkflowIntent(text, convo) {
+      const raw = String(text || "").trim();
+      if (!raw || raw.startsWith("/")) {
+        return null;
+      }
+      if (/\b(?:how (?:do|to|does)|explain|why|what is)\b/i.test(raw)) {
+        return null;
+      }
+      const clean = (s) => String(s || "").trim().replace(/[\s,.;:!?]+$/, "").replace(/\s+(?:please|thanks|thank you)$/i, "").trim();
+      if (/\b(?:peer[- ]?review|fact[- ]?check|double[- ]?check|cross[- ]?check|verify|second opinion)\b/i.test(raw) &&
+        /\b(?:last|previous|that|this|your|answer|response|reply|output|it)\b/i.test(raw)) {
+        if (convo && convo.turns.some((t) => t.role === "assistant")) {
+          return { kind: "peer_review", prompt: raw };
+        }
+      }
+      const qm = /\b(?:ask (?:the )?(?:quorum|council|multiple boxes|other boxes|the pool)|(?:get|run|do|give me) (?:a )?(?:quorum|consensus|council)(?: (?:check|answer|from multiple boxes|on|about))?|quorum check|consensus on)\s*[:,-]?\s*(.*)$/i.exec(raw);
+      if (qm) {
+        const subject = clean(qm[1]);
+        return { kind: "quorum", prompt: subject || raw };
+      }
+      return null;
     }
 
     // detectDirectMediaIntent recognizes plain-English and casual voice-transcribed image/video
@@ -2998,10 +3521,14 @@
       if (poolHasCap("videos")) {
         tools.push('When the user asks to create, generate, animate, or make a video or clip (even in casual speech like "hey make me a video of waves"), reply with ONLY [[GENERATE_VIDEO: <detailed motion prompt>]] and no other words.');
       }
+      if (ON_SITE && onlineChatCandidates().length >= 2) {
+        tools.push('When the user asks to consult a quorum, council, multiple boxes, or get consensus, reply with ONLY [[QUORUM: <question>]].');
+        tools.push('When the user asks to peer-review, fact-check, or verify the previous answer on other boxes, reply with ONLY [[PEER_REVIEW: <optional focus>]].');
+      }
       if (!tools.length) {
         return p.system;
       }
-      return p.system + "\n\nThe community compute pool can generate media directly. " + tools.join(" ") +
+      return p.system + "\n\nThe community compute pool can run multimodal and multi-box workflows directly. " + tools.join(" ") +
         " Do not claim to be text-only or unable to generate media when asked; emit the tag instead. For normal conversation, answer normally.";
     }
 
@@ -3117,7 +3644,50 @@
         b.remove(); // a new turn, Continue's own included, ends what the last answer's Continue offered
       }
       clearRetries(convo);
+      const savedImages = attached.map((i) => ({ name: i.name, dataUrl: i.dataUrl, previewUrl: i.previewUrl }));
+
+      // Natural-language & voice shortcut for multi-box quorum and peer review so speaking
+      // "ask the quorum..." or "peer review your last answer" dispatches immediately without
+      // an extra single-box round trip (supporting attached photos for Multimodal Vision Quorum).
+      if (typed && ON_SITE && onlineChatCandidates().length >= 2) {
+        const directWF = detectDirectWorkflowIntent(text, convo);
+        if (directWF && directWF.kind === "peer_review") {
+          const last = lastTurnPair(p);
+          if (last) {
+            ui.message.value = "";
+            clearPendingImages(false);
+            await runPeerReview(p, last.question, last.answer, last.images, last.box, directWF.prompt, { userLine: text });
+            return;
+          }
+        }
+        if (directWF && directWF.kind === "quorum") {
+          const userOut = line(p, "You", "you");
+          userOut.textContent = text;
+          if (attached.length > 0) {
+            const gal = el("div", "attach-gallery");
+            for (const imgItem of attached) {
+              const thumb = el("img", "attach-thumb");
+              if (imgItem.previewUrl) {
+                convo.urls.push(imgItem.previewUrl);
+                thumb.src = imgItem.previewUrl;
+              } else if (imgItem.dataUrl) {
+                thumb.src = imgItem.dataUrl;
+              }
+              thumb.alt = imgItem.name || "Attached photo";
+              gal.append(thumb);
+            }
+            userOut.append(gal);
+          }
+          ui.message.value = "";
+          clearPendingImages(false);
+          scrollDown(true);
+          await runCouncil(p, directWF.prompt, text, savedImages, { skipUserLine: true });
+          return;
+        }
+      }
+
       const messages = buildHistoryMessages(p, text, attached);
+      const clientTools = buildClientTools(box);
       const userOut = line(p, "You", "you");
       userOut.textContent = text;
       if (attached.length > 0) {
@@ -3158,7 +3728,9 @@
       let failStatus = 0;
       let answer = "";
       let answerEl = null;
-      let bufferingDirective = poolHasCap("images") || poolHasCap("videos");
+      let toolCallList = [];
+      let usedTools = [];
+      let bufferingDirective = poolHasCap("images") || poolHasCap("videos") || (ON_SITE && onlineChatCandidates().length >= 2);
       let servedBox = box.isPool ? "" : box.name;
       let servedModel = box.isPool && model === "auto" ? "" : model;
       let handoffShown = false;
@@ -3177,6 +3749,32 @@
           answerEl.parentElement.before(h);
         } else {
           convo.el.append(h);
+        }
+      };
+      const collectToolCalls = (tcs) => {
+        if (!Array.isArray(tcs)) {
+          return;
+        }
+        for (let k = 0; k < tcs.length; k++) {
+          const tc = tcs[k];
+          if (!tc) {
+            continue;
+          }
+          const idx = typeof tc.index === "number" ? tc.index : k;
+          if (!toolCallList[idx]) {
+            toolCallList[idx] = { id: tc.id || ("call_" + idx), type: "function", function: { name: "", arguments: "" } };
+          }
+          if (tc.id) {
+            toolCallList[idx].id = tc.id;
+          }
+          if (tc.function) {
+            if (typeof tc.function.name === "string") {
+              toolCallList[idx].function.name += tc.function.name;
+            }
+            if (typeof tc.function.arguments === "string") {
+              toolCallList[idx].function.arguments += tc.function.arguments;
+            }
+          }
         }
       };
       const onEvent = (obj) => {
@@ -3198,6 +3796,14 @@
         }
         const delta = ch && (ch.delta || ch.message);
         if (delta) {
+          if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) {
+            collectToolCalls(delta.tool_calls);
+            if (!first) {
+              first = performance.now();
+              clearStopGuard();
+            }
+            waiting.setStatic("Running tool call...");
+          }
           const content = typeof delta.content === "string" ? delta.content : "";
           const reasoning = delta.reasoning_content || delta.reasoning;
           if ((content || reasoning) && !first) {
@@ -3230,11 +3836,11 @@
           usage = obj.usage;
         }
       };
-      try {
-        const res = await callBox(box.api, "/chat/completions", {
+      const sendChatRound = async (reqBody, apiBase) => {
+        const res = await callBox(apiBase || box.api, "/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: model, messages: messages, stream: true }),
+          body: JSON.stringify(reqBody),
         }, ctl.signal);
         const hBox = res.headers.get("X-CT-Box");
         const hModel = res.headers.get("X-CT-Model");
@@ -3252,6 +3858,50 @@
         } else {
           onEvent(await res.json());
         }
+      };
+      let pendingWorkflowTool = null;
+      try {
+        const firstPayload = { model: model, messages: messages, stream: true };
+        if (clientTools.length > 0) {
+          firstPayload.tools = clientTools;
+          firstPayload.tool_choice = "auto";
+        }
+        await sendChatRound(firstPayload);
+        const called = toolCallList.filter((tc) => tc && tc.function && tc.function.name);
+        if (!failure && !ctl.signal.aborted && called.length > 0) {
+          const actionNames = ["generate_image", "generate_video", "ask_community_quorum", "peer_review_last_answer"];
+          const actionTC = called.find((tc) => actionNames.includes(tc.function.name));
+          if (actionTC) {
+            let parsedArgs = {};
+            try {
+              parsedArgs = actionTC.function.arguments ? JSON.parse(actionTC.function.arguments) : {};
+            } catch (e) {
+              parsedArgs = {};
+            }
+            pendingWorkflowTool = { name: actionTC.function.name, args: parsedArgs };
+          } else {
+            // Execute deterministic local browser tools and send their results back for a grounded answer.
+            const toolMsgs = [];
+            for (const tc of called) {
+              const fn = tc.function.name;
+              usedTools.push(fn);
+              const outStr = runLocalTool(fn, tc.function.arguments);
+              toolMsgs.push({ role: "tool", tool_call_id: tc.id, content: outStr });
+            }
+            answer = "";
+            if (answerEl && answerEl.parentElement) {
+              answerEl.parentElement.remove();
+              answerEl = null;
+            }
+            bufferingDirective = false;
+            toolCallList = [];
+            const followMessages = messages.concat([{ role: "assistant", content: null, tool_calls: called }], toolMsgs);
+            const toolTarget = resolvedBox(servedBox, box);
+            const followApi = toolTarget && toolTarget.api ? toolTarget.api : box.api;
+            const followModel = toolTarget && toolTarget.api && servedModel ? servedModel : model;
+            await sendChatRound({ model: followModel, messages: followMessages, stream: true }, followApi);
+          }
+        }
       } catch (e) {
         if (!ctl.signal.aborted) {
           failure = "Could not reach " + boxLabelName(box) + ".";
@@ -3267,12 +3917,11 @@
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
-      const savedImages = attached.map((i) => ({ name: i.name, dataUrl: i.dataUrl, previewUrl: i.previewUrl }));
       if (stopped) {
         if (answer) {
           convo.turns.push(
             { role: "user", content: text, imageCount: attached.length },
-            { role: "assistant", content: answer, box: servedBox, model: servedModel }
+            { role: "assistant", content: answer, box: servedBox, model: servedModel, images: savedImages }
           );
           if (servedBox) {
             convo.lastServed = { box: servedBox, model: servedModel };
@@ -3284,9 +3933,66 @@
         if (failStatus === 429 || failStatus === 503) {
           addRetry(p, () => send(text, savedImages));
         }
+      } else if (pendingWorkflowTool) {
+        if (answerEl && answerEl.parentElement) {
+          answerEl.parentElement.remove();
+        }
+        const wf = pendingWorkflowTool;
+        if (wf.name === "ask_community_quorum") {
+          showChainPill(p, [servedBox ? (servedBox + " (tool: ask_community_quorum)") : "tool: ask_community_quorum", "quorum"]);
+          await runCouncil(p, wf.args.question || text, text, savedImages, { skipUserLine: true });
+          return;
+        }
+        if (wf.name === "peer_review_last_answer") {
+          const last = lastTurnPair(p);
+          if (last) {
+            showChainPill(p, [servedBox ? (servedBox + " (tool: peer_review_last_answer)") : "tool: peer_review_last_answer", "peer review"]);
+            await runPeerReview(p, last.question, last.answer, last.images, last.box, wf.args.focus || "", null);
+            return;
+          }
+        }
+        if (wf.name === "generate_video" && poolHasCap("videos")) {
+          const vp = wf.args.prompt || text;
+          convo.turns.push(
+            { role: "user", content: text, imageCount: attached.length },
+            { role: "assistant", content: "[Generated video: " + vp + "]", box: servedBox, model: servedModel }
+          );
+          showChainPill(p, [servedBox ? (servedBox + " (tool: generate_video)") : "tool: generate_video", "video pool"]);
+          await runVideo(p, vp, { skipUserLine: true });
+          return;
+        }
+        if (wf.name === "generate_image" && poolHasCap("images")) {
+          const ip = wf.args.prompt || text;
+          convo.turns.push(
+            { role: "user", content: text, imageCount: attached.length },
+            { role: "assistant", content: "[Generated image: " + ip + "]", box: servedBox, model: servedModel }
+          );
+          showChainPill(p, [servedBox ? (servedBox + " (tool: generate_image)") : "tool: generate_image", "image pool"]);
+          await runImage(p, ip, { skipUserLine: true });
+          return;
+        }
       } else {
         const directive = parseMediaDirective(answer);
-        const mediaReq = directive || (attached.length === 0 ? detectDirectMediaIntent(text) : null);
+        if (directive && directive.kind === "quorum" && ON_SITE && onlineChatCandidates().length >= 2) {
+          if (answerEl && answerEl.parentElement) {
+            answerEl.parentElement.remove();
+          }
+          await runCouncil(p, directive.prompt || text, text, savedImages, { skipUserLine: true });
+          return;
+        }
+        if (directive && directive.kind === "peer_review" && ON_SITE && onlineChatCandidates().length >= 2) {
+          const last = lastTurnPair(p);
+          if (last) {
+            if (answerEl && answerEl.parentElement) {
+              answerEl.parentElement.remove();
+            }
+            await runPeerReview(p, last.question, last.answer, last.images, last.box, directive.prompt || "", null);
+            return;
+          }
+        }
+        const mediaReq = (directive && (directive.kind === "image" || directive.kind === "video"))
+          ? directive
+          : (attached.length === 0 ? detectDirectMediaIntent(text) : null);
         const mediaCap = mediaReq ? (mediaReq.kind === "video" ? "videos" : "images") : "";
         if (mediaReq && poolHasCap(mediaCap)) {
           if (answerEl && answerEl.parentElement) {
@@ -3316,10 +4022,15 @@
         }
         convo.turns.push(
           { role: "user", content: text, imageCount: attached.length },
-          { role: "assistant", content: answer, box: servedBox, model: servedModel }
+          { role: "assistant", content: answer, box: servedBox, model: servedModel, images: savedImages }
         );
         if (servedBox) {
           convo.lastServed = { box: servedBox, model: servedModel };
+        }
+        if (usedTools.length > 0) {
+          showChainPill(p, [servedBox ? (servedBox + " (tool: " + usedTools.join(", ") + ")") : ("tool: " + usedTools.join(", "))]);
+        } else if (state.lastVoiceBox) {
+          showChainPill(p, [servedBox ? (servedBox + " (chat)") : "chat"]);
         }
         let meta = "Token counts not reported";
         if (usage && Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {

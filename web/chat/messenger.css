@@ -830,6 +830,71 @@ label,
   color: var(--ink);
 }
 
+.chain-pill {
+  display: inline-block;
+  margin: 0.15rem 0 0.55rem;
+  padding: 0.12rem 0.5rem;
+  background: var(--code);
+  color: var(--navy);
+  border: 1px solid var(--mid);
+  font-weight: 700;
+}
+
+.quorum-drawer {
+  margin: 0.2rem 0 0.65rem;
+  padding: 0.3rem 0.55rem;
+  background: var(--light);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+}
+
+.quorum-drawer summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.quorum-peers {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+}
+
+.quorum-peer {
+  padding: 0.35rem 0.5rem;
+  background: var(--paper);
+  border: 1px solid var(--mid);
+}
+
+.quorum-peer-head {
+  font-weight: 700;
+  color: var(--navy);
+  margin-bottom: 0.2rem;
+}
+
+.peer-review-card {
+  margin: 0.2rem 0 0.65rem;
+  padding: 0.4rem 0.55rem;
+  background: var(--code);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+}
+
+.peer-verdict {
+  margin: 0 0 0.3rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.peer-verdict-ok {
+  color: var(--navy);
+}
+
+.peer-verdict-warn {
+  color: var(--them);
+}
+
 .progress-wrap {
   margin: -0.25rem 0 0.7rem;
   display: flex;
