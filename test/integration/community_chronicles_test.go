@@ -95,6 +95,20 @@ func TestCommunityChroniclesPipeline(t *testing.T) {
 		w.Header().Set("X-CT-Model", "qwen3.5:4b")
 		w.Header().Set("X-CT-Node-Kind", "dedicated")
 
+		// Simulate one truncated/empty JSON response on the very first call to verify automatic retry.
+		if n == 1 {
+			resp := map[string]any{
+				"communitytokens": map[string]string{"node": node, "model": "qwen3.5:4b", "node_kind": "dedicated"},
+				"id":              "chatcmpl-truncated",
+				"object":          "chat.completion",
+				"model":           "qwen3.5:4b",
+				"choices":         []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "content": `{"title": "Truncated`}}},
+				"usage":           map[string]int{"prompt_tokens": 30, "completion_tokens": 5, "total_tokens": 35},
+			}
+			_ = json.NewEncoder(w).Encode(resp)
+			return
+		}
+
 		// Return tailored JSON depending on whether this is Strategy C synthesis or Vision/OCR.
 		rawReq, _ := json.Marshal(req.Messages)
 		content := `{"title":"Vancouver AI Gathering","caption":"Community members gathered at a presentation stage with slides.","visible_text":["Vancouver AI","Squatchies 2025"],"panel_type":"documentary_photo","themes":["community","public-ai"]}`
@@ -252,5 +266,25 @@ func TestCommunityChroniclesPipeline(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outDir, ".git", "HEAD")); err != nil {
 		t.Errorf("expected initialized git repo: %v", err)
+	}
+
+	// Verify --resume skips already-complete valid tasks (making zero extra chat calls).
+	callsBeforeResume := calls.Load()
+	resumeCmd := exec.CommandContext(t.Context(), py, script, //nolint:gosec // G204: test runs local repo example script
+		"--input", inDir,
+		"--out", outDir,
+		"--events", eventsPath,
+		"--base-url", srv.URL+"/v1",
+		"--model", "qwen3.5:4b",
+		"--workers", "3",
+		"--resume",
+	)
+	resumeCmd.Env = append(os.Environ(), "CT_API_KEY="+wantKey)
+	resumeOut, err := resumeCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("community-chronicles.py --resume failed: %v\n%s", err, resumeOut)
+	}
+	if got := calls.Load(); got != callsBeforeResume {
+		t.Errorf("--resume made %d unexpected extra chat calls (want 0)", got-callsBeforeResume)
 	}
 }

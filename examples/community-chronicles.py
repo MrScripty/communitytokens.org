@@ -306,7 +306,18 @@ def parse_json_reply(raw: str) -> dict[str, Any]:
                 return obj
         except Exception:
             pass
+    # Never treat a truncated JSON fragment (starting with '{') as a finished caption.
+    if text.startswith("{"):
+        return {}
     return {"caption": text[:400]}
+
+
+def is_valid_task_result(res: dict[str, Any] | None, required_key: str) -> bool:
+    if not isinstance(res, dict) or not res.get("ok"):
+        return False
+    parsed = res.get("parsed") if isinstance(res.get("parsed"), dict) else res
+    val = str(parsed.get(required_key) or "").strip()
+    return bool(val) and not val.startswith("{")
 
 
 def probe_models(base_url: str, api_key: str, want_model: str) -> dict[str, Any]:
@@ -332,8 +343,9 @@ def call_gateway_chat(
     model: str,
     messages: list[dict[str, Any]],
     max_tokens: int,
+    required_key: str = "caption",
     timeout: int = 180,
-    max_retries: int = 3,
+    max_retries: int = 4,
 ) -> dict[str, Any]:
     payload = json.dumps(
         {
@@ -342,6 +354,7 @@ def call_gateway_chat(
             "max_tokens": max_tokens,
             "temperature": 0.2,
             "stream": False,
+            "chat_template_kwargs": {"enable_thinking": False},
         }
     ).encode("utf-8")
     url = f"{base_url.rstrip('/')}/chat/completions"
@@ -370,7 +383,8 @@ def call_gateway_chat(
                 msg = (choices[0].get("message") or {}) if choices else {}
                 content = str(msg.get("content") or "").strip()
                 usage = body.get("usage") or {}
-                return {
+                parsed = parse_json_reply(content)
+                result = {
                     "ok": True,
                     "node": node,
                     "model": served_model,
@@ -381,9 +395,19 @@ def call_gateway_chat(
                     "total_tokens": int(usage.get("total_tokens") or 0),
                     "retries": retries_used,
                     "raw_content": content,
-                    "parsed": parse_json_reply(content),
+                    "parsed": parsed,
                     "error": "",
                 }
+                if required_key and not is_valid_task_result(result, required_key):
+                    last_err = f"empty or truncated JSON from {node} (missing {required_key})"
+                    if attempt + 1 < max_retries:
+                        retries_used += 1
+                        time.sleep(0.5 * (attempt + 1))
+                        continue
+                    result["ok"] = False
+                    result["error"] = last_err
+                    return result
+                return result
         except urllib.error.HTTPError as e:
             err_body = ""
             try:
@@ -752,9 +776,10 @@ def main() -> int:
     ap.add_argument("--model", default="qwen3.5:4b", help="Vision model ID for Strategy A & B inference")
     ap.add_argument("--synth-model", default="", help="Optional model ID for Strategy C synthesis (defaults to --model)")
     ap.add_argument("--workers", type=int, default=6, help="Parallel worker threads across the community pool")
-    ap.add_argument("--max-tokens", type=int, default=1200, help="Max completion tokens per task")
+    ap.add_argument("--max-tokens", type=int, default=1600, help="Max completion tokens per task")
     ap.add_argument("--max-dim", type=int, default=1024, help="Max pixel dimension sent to vision models")
     ap.add_argument("--skip-panels", action="store_true", help="Run Strategy A whole-collage only (skip Strategy B panel segmentation)")
+    ap.add_argument("--resume", action="store_true", help="Reuse valid completed tasks from existing <out>/chronicles.json and only retry missing or truncated tasks")
     ap.add_argument("--git-init", action="store_true", help="Initialize a git repository in --out with the generated archive")
     ap.add_argument("--publish", action="store_true", help="Publish generated showcase_payload.json to communitytokens.org/api/showcase")
     ap.add_argument("--showcase-url", default=DEFAULT_SHOWCASE_URL, help="Showcase publish endpoint when --publish is set")
@@ -778,6 +803,20 @@ def main() -> int:
 
     human_events = load_human_events(Path(args.events).expanduser().resolve() if args.events else None)
     synth_model = args.synth_model.strip() or args.model
+
+    prev_by_file: dict[str, dict[str, Any]] = {}
+    prev_wall_s = 0.0
+    prev_chronicles = out_dir / "chronicles.json"
+    if args.resume and prev_chronicles.exists():
+        try:
+            prev_data = json.loads(prev_chronicles.read_text(encoding="utf-8"))
+            prev_wall_s = float((prev_data.get("summary") or {}).get("wall_time_s") or 0.0)
+            for pev in prev_data.get("events") or []:
+                if isinstance(pev, dict) and pev.get("filename"):
+                    prev_by_file[str(pev["filename"])] = pev
+            print(f"[resume] loaded {len(prev_by_file)} existing event(s) from {prev_chronicles}")
+        except Exception as e:
+            print(f"[resume] warning: could not read {prev_chronicles}: {e}", file=sys.stderr)
 
     model_info = probe_models(args.base_url, api_key, args.model)
     if model_info:
@@ -854,6 +893,10 @@ def main() -> int:
         panel_count = max(1, len(boxes))
         total_panels += panel_count
 
+        prev_ev = prev_by_file.get(fpath.name) or {}
+        prev_sa = prev_ev.get("strategy_a")
+        prev_panels = prev_ev.get("panels") if isinstance(prev_ev.get("panels"), list) else []
+
         rec = {
             "index": idx,
             "filename": fpath.name,
@@ -864,40 +907,54 @@ def main() -> int:
             "panel_count": panel_count,
             "panel_boxes": [list(b) for b in boxes],
             "human_metadata": human_events.get(fpath.name, {}),
-            "strategy_a": None,
+            "strategy_a": prev_sa if is_valid_task_result(prev_sa, "caption") else None,
             "panels": [],
             "strategy_c": None,
+            "_dirty": False,
         }
         source_records.append(rec)
 
-        vision_jobs.append(
-            {
-                "kind": "strategy_a",
-                "event_idx": idx,
-                "panel_idx": -1,
-                "label": f"{fpath.name} [whole]",
-                "data_uri": whole_uri,
-            }
-        )
-        for p_i, p_uri in enumerate(panel_uris):
+        if rec["strategy_a"] is None:
+            rec["_dirty"] = True
             vision_jobs.append(
                 {
-                    "kind": "strategy_b",
+                    "kind": "strategy_a",
                     "event_idx": idx,
-                    "panel_idx": p_i,
-                    "label": f"{fpath.name} [panel {p_i + 1}/{len(panel_uris)}]",
-                    "data_uri": p_uri,
+                    "panel_idx": -1,
+                    "label": f"{fpath.name} [whole]",
+                    "data_uri": whole_uri,
                 }
             )
+        for p_i, p_uri in enumerate(panel_uris):
+            prev_p = prev_panels[p_i] if p_i < len(prev_panels) else None
+            if len(prev_panels) == len(panel_uris) and is_valid_task_result(prev_p, "caption"):
+                rec["panels"].append((p_i, prev_p))
+            else:
+                rec["_dirty"] = True
+                vision_jobs.append(
+                    {
+                        "kind": "strategy_b",
+                        "event_idx": idx,
+                        "panel_idx": p_i,
+                        "label": f"{fpath.name} [panel {p_i + 1}/{len(panel_uris)}]",
+                        "data_uri": p_uri,
+                    }
+                )
 
     print(
         f"[stage 1] {len(files)} source image(s) -> {total_panels} adaptive panel(s), "
-        f"{len(vision_jobs)} vision+OCR job(s) ({len(exact_dups)} exact dup, {len(near_dups)} near dup)"
+        f"{len(vision_jobs)} vision+OCR job(s) to run ({len(exact_dups)} exact dup, {len(near_dups)} near dup)"
     )
 
     # Stage 2: Distributed Vision + OCR Fan-Out (Strategy A + Strategy B).
     t_wall0 = time.perf_counter()
     all_tasks: list[dict[str, Any]] = []
+
+    for rec in source_records:
+        if rec["strategy_a"] is not None:
+            all_tasks.append({"kind": "strategy_a", "label": f"{rec['filename']} [whole]", **rec["strategy_a"]})
+        for p_i, prev_p in rec["panels"]:
+            all_tasks.append({"kind": "strategy_b", "label": f"{rec['filename']} [panel {p_i + 1}]", **prev_p})
 
     def run_vision_job(job: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         is_whole = job["kind"] == "strategy_a"
@@ -917,34 +974,45 @@ def main() -> int:
                 ],
             },
         ]
-        res = call_gateway_chat(args.base_url, api_key, args.model, messages, args.max_tokens)
+        res = call_gateway_chat(args.base_url, api_key, args.model, messages, args.max_tokens, required_key="caption")
         return job, res
 
     done_count = 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futs = [pool.submit(run_vision_job, j) for j in vision_jobs]
-        for fut in concurrent.futures.as_completed(futs):
-            job, res = fut.result()
-            done_count += 1
-            rec = source_records[job["event_idx"]]
-            if job["kind"] == "strategy_a":
-                rec["strategy_a"] = res
-            else:
-                rec["panels"].append((job["panel_idx"], res))
-            all_tasks.append({"kind": job["kind"], "label": job["label"], **res})
-            status_txt = (
-                f"-> {res['node']} ({res['model']}, {res['latency_s']:.2f}s)"
-                if res["ok"]
-                else f"FAILED: {res['error'][:120]}"
-            )
-            print(f"[{done_count:3d}/{len(vision_jobs)}] {job['label']} {status_txt}", flush=True)
+    if vision_jobs:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+            futs = [pool.submit(run_vision_job, j) for j in vision_jobs]
+            for fut in concurrent.futures.as_completed(futs):
+                job, res = fut.result()
+                done_count += 1
+                rec = source_records[job["event_idx"]]
+                if job["kind"] == "strategy_a":
+                    rec["strategy_a"] = res
+                else:
+                    rec["panels"].append((job["panel_idx"], res))
+                all_tasks.append({"kind": job["kind"], "label": job["label"], **res})
+                status_txt = (
+                    f"-> {res['node']} ({res['model']}, {res['latency_s']:.2f}s)"
+                    if res["ok"]
+                    else f"FAILED: {res['error'][:120]}"
+                )
+                print(f"[{done_count:3d}/{len(vision_jobs)}] {job['label']} {status_txt}", flush=True)
 
     for rec in source_records:
         rec["panels"].sort(key=lambda pair: pair[0])
         rec["panels"] = [r for _, r in rec["panels"]]
 
     # Stage 3: Distributed Strategy C Multimodal Narrative Synthesis.
-    print(f"[stage 3] running Strategy C synthesis for {len(source_records)} event(s)...", flush=True)
+    synth_todo: list[dict[str, Any]] = []
+    for rec in source_records:
+        prev_ev = prev_by_file.get(rec["filename"]) or {}
+        prev_sc = prev_ev.get("strategy_c")
+        if not rec["_dirty"] and is_valid_task_result(prev_sc, "chronicle_summary"):
+            rec["strategy_c"] = prev_sc
+            all_tasks.append({"kind": "strategy_c", "label": f"{rec['filename']} [synthesis]", **prev_sc})
+        else:
+            synth_todo.append(rec)
+
+    print(f"[stage 3] running Strategy C synthesis for {len(synth_todo)} of {len(source_records)} event(s)...", flush=True)
 
     def run_synth_job(rec: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         sa_parsed = (rec["strategy_a"] or {}).get("parsed") or {}
@@ -970,31 +1038,42 @@ def main() -> int:
             {"role": "system", "content": STRATEGY_C_SYSTEM},
             {"role": "user", "content": json.dumps(dossier, ensure_ascii=False)},
         ]
-        res = call_gateway_chat(args.base_url, api_key, synth_model, messages, args.max_tokens)
+        res = call_gateway_chat(
+            args.base_url,
+            api_key,
+            synth_model,
+            messages,
+            max(args.max_tokens, 2000),
+            required_key="chronicle_summary",
+        )
         return rec["index"], res
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(args.workers, len(source_records)))) as pool:
-        futs = [pool.submit(run_synth_job, r) for r in source_records]
-        for fut in concurrent.futures.as_completed(futs):
-            eidx, res = fut.result()
-            rec = source_records[eidx]
-            parsed = res.get("parsed") or {}
-            rec["strategy_c"] = {
-                "ok": res["ok"],
-                "node": res["node"],
-                "model": res["model"],
-                "latency_s": res["latency_s"],
-                "total_tokens": res["total_tokens"],
-                "chronicle_summary": parsed.get("chronicle_summary") or parsed.get("caption") or "",
-                "strategy_a_vs_b_delta": parsed.get("strategy_a_vs_b_delta") or "",
-                "suggested_event_title": parsed.get("suggested_event_title") or "",
-                "suggested_date": parsed.get("suggested_date") or "",
-                "extracted_signage": parsed.get("extracted_signage") or [],
-                "error": res["error"],
-            }
-            all_tasks.append({"kind": "strategy_c", "label": f"{rec['filename']} [synthesis]", **res})
+    if synth_todo:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(args.workers, len(synth_todo)))) as pool:
+            futs = [pool.submit(run_synth_job, r) for r in synth_todo]
+            for fut in concurrent.futures.as_completed(futs):
+                eidx, res = fut.result()
+                rec = source_records[eidx]
+                parsed = res.get("parsed") or {}
+                rec["strategy_c"] = {
+                    "ok": res["ok"],
+                    "node": res["node"],
+                    "model": res["model"],
+                    "latency_s": res["latency_s"],
+                    "total_tokens": res["total_tokens"],
+                    "chronicle_summary": parsed.get("chronicle_summary") or parsed.get("caption") or "",
+                    "strategy_a_vs_b_delta": parsed.get("strategy_a_vs_b_delta") or "",
+                    "suggested_event_title": parsed.get("suggested_event_title") or "",
+                    "suggested_date": parsed.get("suggested_date") or "",
+                    "extracted_signage": parsed.get("extracted_signage") or [],
+                    "error": res["error"],
+                }
+                all_tasks.append({"kind": "strategy_c", "label": f"{rec['filename']} [synthesis]", **res})
 
-    wall_s = time.perf_counter() - t_wall0
+    for rec in source_records:
+        rec.pop("_dirty", None)
+
+    wall_s = (prev_wall_s if args.resume and prev_wall_s > 0 else 0.0) + (time.perf_counter() - t_wall0)
 
     # Compute per-node Community Compute Credits and summary telemetry.
     by_node: dict[tuple[str, str], dict[str, Any]] = collections.defaultdict(
