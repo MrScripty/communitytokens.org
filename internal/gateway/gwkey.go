@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 )
 
 // LoadOrCreateReceiptKey reads the gateway's Ed25519 key from path, or makes one there with mode
@@ -36,24 +37,52 @@ func LoadOrCreateReceiptKey(path string) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
-// createReceiptKey writes a new seed to path, which must not exist, and returns its key.
+// createReceiptKey writes a new seed to a temporary file in path's directory, syncs it, links it
+// to path and syncs the directory, so a crash leaves either no key file or a whole one. The link
+// fails when path exists, so a second gateway starting at the same moment stops there.
 func createReceiptKey(path string) (ed25519.PrivateKey, error) {
 	seed := make([]byte, ed25519.SeedSize)
 	if _, err := rand.Read(seed); err != nil {
 		return nil, fmt.Errorf("receipt key: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the operator names the key file with --receipt-key
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".receipt-key-*")
 	if err != nil {
 		return nil, fmt.Errorf("receipt key: %w", err)
 	}
-	if _, err := f.WriteString(base64.StdEncoding.EncodeToString(seed) + "\n"); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("receipt key: %w", err)
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	err = f.Chmod(0o600)
+	if err == nil {
+		_, err = f.WriteString(base64.StdEncoding.EncodeToString(seed) + "\n")
 	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Link(tmp, path)
+	}
+	if err == nil {
+		err = syncDir(dir)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("receipt key: %w", err)
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
+}
+
+// syncDir flushes dir's entries, so a new name in it survives a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // G304: the directory of the key file the operator named
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }

@@ -37,6 +37,9 @@ func TestReceiptKeyFile(t *testing.T) {
 	if want := base64.StdEncoding.EncodeToString(key.Seed()) + "\n"; string(b) != want {
 		t.Fatalf("file holds %d bytes, want the seed in base64 and a newline", len(b))
 	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "receipt-ed25519.key" {
+		t.Fatalf("directory holds %v (%v), want the key file alone", entries, err)
+	}
 	again, err := LoadOrCreateReceiptKey(path)
 	if err != nil {
 		t.Fatal(err)
