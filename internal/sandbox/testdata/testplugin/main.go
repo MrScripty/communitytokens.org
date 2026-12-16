@@ -109,6 +109,9 @@ func handle(raw json.RawMessage) (string, error) {
 		}
 		return last, nil
 	}
+	if text, ok, err := rawCase(a.Do); ok {
+		return text, err
+	}
 	return "", fmt.Errorf("unknown do %q", a.Do)
 }
 

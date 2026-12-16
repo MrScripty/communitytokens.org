@@ -1,0 +1,238 @@
+// Package sandbox runs plugins in wazero. A plugin is a WASI preview 1 command module: each call
+// runs in a fresh instance with the call's arguments as JSON on stdin, its result as UTF-8 text on
+// stdout, a memory cap, a deadline and a cap on its output. The guest gets the wall clock, the
+// monotonic clock, sleep and a random source. Its one way out is the host module "ct", whose
+// fetch hands one request JSON to the call's Fetcher (docs/adr/0021-plugin-interface.md).
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"time"
+	"unicode/utf8"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
+	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+	"github.com/tetratelabs/wazero/sys"
+
+	"github.com/past5/communitytokens.org/internal/plugin"
+)
+
+// Fetcher answers one request JSON with one response JSON. A nil Fetcher refuses every request.
+type Fetcher interface {
+	Fetch(ctx context.Context, req []byte) []byte
+}
+
+// Result is the text of one call. IsError marks a tool error: the plugin exited 1 and Text is its
+// message.
+type Result struct {
+	Text    string
+	IsError bool
+}
+
+// The failures of a call that gives no Result.
+var (
+	ErrTimeout  = errors.New("sandbox: the call ran past its deadline")
+	ErrTooLarge = errors.New("sandbox: the result is larger than its cap")
+	ErrCrashed  = errors.New("sandbox: the plugin failed")
+)
+
+const (
+	// pagesPerMiB is the number of 64 KiB WebAssembly pages in one MiB.
+	pagesPerMiB = 16
+	// maxRequestBytes bounds the request JSON the host copies out of the guest. The checked
+	// fetch takes a body of at most 65 536 bytes, which is 87 384 bytes in base64.
+	maxRequestBytes = 1 << 20
+	// refused is the response JSON a nil Fetcher gives.
+	refused = `{"error":"not_allowed"}`
+	// tooLarge is the response JSON held in place of one whose length an int32 cannot carry.
+	tooLarge = `{"error":"too_large"}`
+)
+
+// Cache holds compiled code shared by every plugin a process loads.
+type Cache struct{ cc wazero.CompilationCache }
+
+// NewCache returns an empty in-memory cache.
+func NewCache() *Cache { return &Cache{cc: wazero.NewCompilationCache()} }
+
+// Plugin is one wazero runtime with the plugin's memory cap, and its compiled module.
+type Plugin struct {
+	rt      wazero.Runtime
+	mod     wazero.CompiledModule
+	timeout time.Duration
+	maxOut  int
+}
+
+// Load builds a runtime under lim's memory cap, instantiates WASI and the ct host module in it,
+// and compiles wasm.
+func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*Plugin, error) {
+	if lim.TimeoutMS <= 0 || lim.MemoryMB <= 0 || lim.MaxResultBytes <= 0 {
+		return nil, fmt.Errorf("sandbox: limits need a positive timeout, memory and result cap: %+v", lim)
+	}
+	if lim.MemoryMB > math.MaxUint32/pagesPerMiB {
+		return nil, fmt.Errorf("sandbox: memory limit %d MiB is too large", lim.MemoryMB)
+	}
+	cfg := wazero.NewRuntimeConfig().
+		WithCloseOnContextDone(true).
+		WithMemoryLimitPages(uint32(lim.MemoryMB * pagesPerMiB)).
+		WithCompilationCache(cache.cc)
+	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
+	p, err := setup(ctx, rt, wasm)
+	if err != nil {
+		_ = rt.Close(ctx)
+		return nil, err
+	}
+	p.timeout = time.Duration(lim.TimeoutMS) * time.Millisecond
+	p.maxOut = lim.MaxResultBytes
+	return p, nil
+}
+
+func setup(ctx context.Context, rt wazero.Runtime, wasm []byte) (*Plugin, error) {
+	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
+		return nil, fmt.Errorf("sandbox: wasi: %w", err)
+	}
+	i32 := []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}
+	_, err := rt.NewHostModuleBuilder("ct").
+		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(hostFetch), i32, i32[:1]).Export("fetch").
+		NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(hostFetchRead), i32, i32[:1]).Export("fetch_read").
+		Instantiate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: host module: %w", err)
+	}
+	mod, err := rt.CompileModule(ctx, wasm)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: compile: %w", err)
+	}
+	return &Plugin{rt: rt, mod: mod}, nil
+}
+
+// Close releases the runtime and the compiled module.
+func (p *Plugin) Close(ctx context.Context) error { return p.rt.Close(ctx) }
+
+// Call runs one fresh instance with args on stdin under the plugin's deadline and caps. f answers
+// the guest's fetches; it travels in the context with the response the instance holds.
+func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, error) {
+	callCtx, cancel := context.WithTimeout(ctx, p.timeout)
+	defer cancel()
+	// A guest that writes past the cap is stopped there: the writer cancels runCtx.
+	runCtx, stop := context.WithCancel(callCtx)
+	defer stop()
+	out := &cappedWriter{max: p.maxOut, over: stop}
+	cfg := wazero.NewModuleConfig().
+		WithName("").
+		WithStdin(bytes.NewReader(args)).
+		WithStdout(out).
+		WithStderr(io.Discard).
+		WithSysWalltime().
+		WithSysNanotime().
+		WithSysNanosleep().
+		WithRandSource(rand.Reader)
+	runCtx = context.WithValue(runCtx, callKey{}, &callState{fetcher: f})
+	mod, err := p.rt.InstantiateModule(runCtx, p.mod, cfg)
+	if mod != nil {
+		_ = mod.Close(ctx)
+	}
+	// The outcome comes from how the instance ended. A deadline that passes after a clean exit
+	// leaves the result standing.
+	switch {
+	case out.overflow:
+		return Result{}, ErrTooLarge
+	case errors.Is(err, context.DeadlineExceeded):
+		return Result{}, ErrTimeout
+	case errors.Is(err, context.Canceled):
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		return Result{}, ErrCrashed
+	}
+	code := uint32(0)
+	if err != nil {
+		var exit *sys.ExitError
+		if !errors.As(err, &exit) {
+			return Result{}, ErrCrashed
+		}
+		code = exit.ExitCode()
+	}
+	text := out.buf.Bytes()
+	if code > 1 || !utf8.Valid(text) {
+		return Result{}, ErrCrashed
+	}
+	return Result{Text: string(text), IsError: code == 1}, nil
+}
+
+// cappedWriter keeps at most max bytes. A write past it keeps nothing more, marks the overflow and
+// stops the instance.
+type cappedWriter struct {
+	buf      bytes.Buffer
+	max      int
+	overflow bool
+	over     context.CancelFunc
+}
+
+func (w *cappedWriter) Write(b []byte) (int, error) {
+	if w.overflow || w.buf.Len()+len(b) > w.max {
+		w.overflow = true
+		w.over()
+		return 0, ErrTooLarge
+	}
+	return w.buf.Write(b)
+}
+
+type callKey struct{}
+
+// callState is one instance's view of the host: its Fetcher and the response it holds.
+type callState struct {
+	fetcher Fetcher
+	held    []byte
+	holding bool
+}
+
+// hostFetch is ct.fetch(req, reqLen) -> int32. It copies the request JSON out of the guest's
+// memory, hands it to the call's Fetcher, holds the response and returns its length. An
+// unreadable request returns -1 and reaches no Fetcher.
+func hostFetch(ctx context.Context, m api.Module, stack []uint64) {
+	st, _ := ctx.Value(callKey{}).(*callState)
+	ptr, n := api.DecodeU32(stack[0]), api.DecodeU32(stack[1])
+	stack[0] = api.EncodeI32(-1)
+	if st == nil || n == 0 || n > maxRequestBytes {
+		return
+	}
+	view, ok := m.Memory().Read(ptr, n)
+	if !ok {
+		return
+	}
+	req := bytes.Clone(view)
+	resp := []byte(refused)
+	if st.fetcher != nil {
+		resp = st.fetcher.Fetch(ctx, req)
+	}
+	if len(resp) > math.MaxInt32 {
+		resp = []byte(tooLarge)
+	}
+	st.held, st.holding = resp, true
+	stack[0] = api.EncodeI32(int32(len(resp))) //nolint:gosec // G115: len(resp) is at most MaxInt32, checked above
+}
+
+// hostFetchRead is ct.fetch_read(out, outCap) -> int32. It copies the held response into the
+// guest's memory and returns its length. It returns -1 when none is held, when outCap is smaller
+// than the response, or when the range lies outside the guest's memory; the response stays held
+// until a copy succeeds.
+func hostFetchRead(ctx context.Context, m api.Module, stack []uint64) {
+	st, _ := ctx.Value(callKey{}).(*callState)
+	ptr, capacity := api.DecodeU32(stack[0]), api.DecodeU32(stack[1])
+	stack[0] = api.EncodeI32(-1)
+	if st == nil || !st.holding || uint64(len(st.held)) > uint64(capacity) {
+		return
+	}
+	if !m.Memory().Write(ptr, st.held) {
+		return
+	}
+	stack[0] = api.EncodeI32(int32(len(st.held))) //nolint:gosec // G115: hostFetch holds at most MaxInt32 bytes
+	st.held, st.holding = nil, false
+}

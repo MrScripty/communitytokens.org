@@ -1,0 +1,364 @@
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/plugin"
+)
+
+// The test plugin is built once per test binary, from testdata, with the standard toolchain. It
+// holds the raw cases (testdata/testplugin/raw.go) too, since each module costs wazero a compile.
+var (
+	testPluginWasm []byte
+	sharedCache    = NewCache()
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(runMain(m))
+}
+
+func runMain(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "sandbox-guests-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ABORTED: temp dir:", err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if testPluginWasm, err = buildGuest(dir, "./testdata/testplugin"); err != nil {
+		fmt.Fprintln(os.Stderr, "ABORTED: building the test plugin:", err)
+		return 1
+	}
+	return m.Run()
+}
+
+func buildGuest(dir, pkg string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out := filepath.Join(dir, filepath.Base(pkg)+".wasm")
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, pkg) //nolint:gosec // G204: pkg is the testdata guest runMain names
+	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
+	if msg, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, msg)
+	}
+	return os.ReadFile(out) //nolint:gosec // G304: out is the file go build wrote in the test's own temporary directory
+}
+
+func limits() plugin.Limits {
+	return plugin.Limits{TimeoutMS: 10000, MemoryMB: 64, MaxResultBytes: 262144, MaxRequests: 16, MaxResponseBytes: 4194304}
+}
+
+func load(t *testing.T, wasm []byte, lim plugin.Limits) *Plugin {
+	t.Helper()
+	p, err := Load(context.Background(), sharedCache, wasm, lim)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	t.Cleanup(func() { _ = p.Close(context.Background()) })
+	return p
+}
+
+// shared is one plugin under the default limits, for the tests that need no other limits. A
+// Plugin keeps no state between calls (TestFreshInstancePerCall), so the tests can share it.
+var shared = sync.OnceValues(func() (*Plugin, error) {
+	return Load(context.Background(), sharedCache, testPluginWasm, limits())
+})
+
+func sharedPlugin(t *testing.T) *Plugin {
+	t.Helper()
+	p, err := shared()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	return p
+}
+
+func call(t *testing.T, p *Plugin, args string, f Fetcher) (Result, error) {
+	t.Helper()
+	return p.Call(context.Background(), []byte(args), f)
+}
+
+func mustText(t *testing.T, p *Plugin, args string, f Fetcher) string {
+	t.Helper()
+	r, err := call(t, p, args, f)
+	if err != nil {
+		t.Fatalf("Call(%s): %v", args, err)
+	}
+	if r.IsError {
+		t.Fatalf("Call(%s): tool error %q", args, r.Text)
+	}
+	return r.Text
+}
+
+func TestCallEcho(t *testing.T) {
+	p := sharedPlugin(t)
+	if got := mustText(t, p, `{"do":"echo","text":"héllo"}`, nil); got != "héllo" {
+		t.Fatalf("echo = %q, want %q", got, "héllo")
+	}
+}
+
+func TestCallToolError(t *testing.T) {
+	p := sharedPlugin(t)
+	r, err := call(t, p, `{"do":"fail","text":"no such city"}`, nil)
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if !r.IsError || r.Text != "no such city" {
+		t.Fatalf("result = %+v, want IsError with the message", r)
+	}
+}
+
+func TestCallCrash(t *testing.T) {
+	p := sharedPlugin(t)
+	for _, do := range []string{"exit3", "panic"} {
+		_, err := call(t, p, `{"do":"`+do+`"}`, nil)
+		if !errors.Is(err, ErrCrashed) {
+			t.Errorf("%s: err = %v, want ErrCrashed", do, err)
+		}
+	}
+}
+
+func TestCallNotUTF8(t *testing.T) {
+	p := sharedPlugin(t)
+	for _, do := range []string{"not_utf8", "not_utf8_error"} {
+		if _, err := call(t, p, `{"do":"`+do+`"}`, nil); !errors.Is(err, ErrCrashed) {
+			t.Errorf("%s: err = %v, want ErrCrashed", do, err)
+		}
+	}
+}
+
+func TestCallDeadline(t *testing.T) {
+	lim := limits()
+	lim.TimeoutMS = 200
+	p := load(t, testPluginWasm, lim)
+	start := time.Now()
+	_, err := call(t, p, `{"do":"spin"}`, nil)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("spin returned after %v, want within 5 s", took)
+	}
+	if !errors.Is(err, ErrTimeout) {
+		t.Fatalf("err = %v, want ErrTimeout", err)
+	}
+}
+
+func TestCallCallerCancel(t *testing.T) {
+	p := sharedPlugin(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := p.Call(ctx, []byte(`{"do":"spin"}`), nil)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrTimeout) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestCallMemoryCap(t *testing.T) {
+	lim := limits()
+	lim.MemoryMB = 32
+	p := load(t, testPluginWasm, lim)
+	if _, err := call(t, p, `{"do":"hog"}`, nil); !errors.Is(err, ErrCrashed) {
+		t.Fatalf("hog: err = %v, want ErrCrashed", err)
+	}
+	if got := mustText(t, p, `{"do":"echo","text":"after"}`, nil); got != "after" {
+		t.Fatalf("echo after hog = %q", got)
+	}
+}
+
+func TestCallResultCap(t *testing.T) {
+	lim := limits()
+	lim.MaxResultBytes = 4096
+	p := load(t, testPluginWasm, lim)
+	if _, err := call(t, p, `{"do":"big","n":4097}`, nil); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("one byte past the cap: err = %v, want ErrTooLarge", err)
+	}
+	if got := mustText(t, p, `{"do":"big","n":4096}`, nil); len(got) != 4096 {
+		t.Fatalf("at the cap: %d bytes, want 4096", len(got))
+	}
+}
+
+func TestGuestHasNoAmbientAccess(t *testing.T) {
+	p := sharedPlugin(t)
+	if got := mustText(t, p, `{"do":"readfile","path":"/etc/passwd"}`, nil); !strings.HasPrefix(got, "error: ") {
+		t.Errorf("readfile /etc/passwd = %q, want an error", got)
+	}
+	if got := mustText(t, p, `{"do":"env","name":"HOME"}`, nil); got != "|0|0" {
+		t.Errorf("env = %q, want an empty HOME, no environment and no arguments", got)
+	}
+	if got := mustText(t, p, `{"do":"dial","addr":"127.0.0.1:80"}`, nil); !strings.HasPrefix(got, "error: ") {
+		t.Errorf("dial = %q, want an error", got)
+	}
+}
+
+func TestGuestClock(t *testing.T) {
+	p := sharedPlugin(t)
+	before := time.Now().Add(-time.Minute)
+	got, err := time.Parse(time.RFC3339Nano, mustText(t, p, `{"do":"time"}`, nil))
+	if err != nil {
+		t.Fatalf("time: %v", err)
+	}
+	if got.Before(before) {
+		t.Fatalf("guest clock reads %v, want the wall clock", got)
+	}
+}
+
+func TestFreshInstancePerCall(t *testing.T) {
+	p := sharedPlugin(t)
+	for i := range 3 {
+		if got := mustText(t, p, `{"do":"counter"}`, nil); got != "1" {
+			t.Fatalf("call %d: counter = %q, want 1", i, got)
+		}
+	}
+}
+
+func TestConcurrentCalls(t *testing.T) {
+	p := sharedPlugin(t)
+	var wg sync.WaitGroup
+	errs := make(chan error, 32*10)
+	for g := range 32 {
+		wg.Go(func() {
+			for i := range 10 {
+				want := fmt.Sprintf("g%d-%d", g, i)
+				r, err := p.Call(context.Background(), []byte(`{"do":"echo","text":"`+want+`"}`), nil)
+				if err != nil || r.IsError || r.Text != want {
+					errs <- fmt.Errorf("%s: %+v: %w", want, r, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+// recorder is a Fetcher that keeps every request it receives and answers each with one response.
+type recorder struct {
+	mu     sync.Mutex
+	reqs   [][]byte
+	answer []byte
+}
+
+func (r *recorder) Fetch(_ context.Context, req []byte) []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reqs = append(r.reqs, bytes.Clone(req))
+	return r.answer
+}
+
+func okAnswer(body []byte) []byte {
+	return []byte(`{"status":200,"content_type":"text/plain","body":"` + base64.StdEncoding.EncodeToString(body) + `"}`)
+}
+
+func TestFetchBridge(t *testing.T) {
+	p := sharedPlugin(t)
+	body := bytes.Repeat([]byte("abcdefgh"), 100*1024/8)
+	rec := &recorder{answer: okAnswer(body)}
+	args := `{"do":"fetch","request":{"method":"POST","url":"https://api.test.example/q?x=1","headers":{"Accept":"application/json"},"body":"hi"}}`
+	got := mustText(t, p, args, rec)
+	want := `{"method":"POST","url":"https://api.test.example/q?x=1","headers":{"Accept":"application/json"},"body":"aGk="}`
+	if len(rec.reqs) != 1 || string(rec.reqs[0]) != want {
+		t.Fatalf("Fetcher received %q, want one request %q", rec.reqs, want)
+	}
+	if got != "200 "+string(body) {
+		t.Fatalf("guest received %d bytes, want the 100 KiB body intact", len(got))
+	}
+
+	// A refusal reaches the guest as plugkit's *FetchError with the Fetcher's code.
+	refuse := &recorder{answer: []byte(`{"error":"address_refused"}`)}
+	if got := mustText(t, p, `{"do":"fetch","request":{"method":"GET","url":"https://api.test.example/"}}`, refuse); got != "address_refused" {
+		t.Fatalf("refused fetch: guest saw %q, want address_refused", got)
+	}
+
+	// A nil Fetcher refuses every request.
+	if got := mustText(t, p, `{"do":"fetch","request":{"method":"GET","url":"https://api.test.example/"}}`, nil); got != "not_allowed" {
+		t.Fatalf("nil Fetcher: guest saw %q, want not_allowed", got)
+	}
+}
+
+func TestFetchBridgeSeveralRequests(t *testing.T) {
+	p := sharedPlugin(t)
+	rec := &recorder{answer: okAnswer([]byte("ok"))}
+	got := mustText(t, p, `{"do":"fetch_n","n":3,"request":{"method":"GET","url":"https://api.test.example/"}}`, rec)
+	if got != "200 ok" || len(rec.reqs) != 3 {
+		t.Fatalf("fetch_n 3: guest saw %q and the Fetcher %d requests, want \"200 ok\" and 3", got, len(rec.reqs))
+	}
+	// Each call has its own held response: the next call starts with none.
+	if got := mustText(t, p, `{"do":"read_none"}`, rec); got != "-1" {
+		t.Fatalf("fetch_read with nothing held = %q, want -1", got)
+	}
+}
+
+// TestHostFunctionArguments drives fetch and fetch_read with offsets and lengths a hostile guest
+// controls. Each refusal is -1 and leaves the instance running.
+func TestHostFunctionArguments(t *testing.T) {
+	p := sharedPlugin(t)
+	answer := okAnswer([]byte("ok"))
+	n := fmt.Sprint(len(answer))
+	tests := []struct {
+		do       string
+		want     string
+		requests int
+	}{
+		// The buffer one byte short is refused and the response stays held, so the guest can read
+		// it with a large enough buffer and no second request goes out.
+		{"read_small", n + " -1 " + n, 1},
+		{"read_twice", n + " " + n + " -1", 1},
+		{"read_out_of_range", n + " -1 -1", 1},
+		{"request_out_of_range", "-1 -1 -1", 0},
+		{"request_too_large", "-1", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.do, func(t *testing.T) {
+			rec := &recorder{answer: answer}
+			if got := mustText(t, p, `{"do":"`+tc.do+`"}`, rec); got != tc.want {
+				t.Fatalf("returns = %q, want %q", got, tc.want)
+			}
+			if len(rec.reqs) != tc.requests {
+				t.Fatalf("Fetcher saw %d requests, want %d", len(rec.reqs), tc.requests)
+			}
+		})
+	}
+}
+
+func TestStderrIsDiscarded(t *testing.T) {
+	p := sharedPlugin(t)
+	r, err := call(t, p, `{"do":"panic"}`, nil)
+	const marker = "testplugin panic"
+	if strings.Contains(r.Text, marker) || (err != nil && strings.Contains(err.Error(), marker)) {
+		t.Fatalf("the panic text leaked: result %+v, err %v", r, err)
+	}
+	if !errors.Is(err, ErrCrashed) {
+		t.Fatalf("err = %v, want ErrCrashed", err)
+	}
+}
+
+func TestLoadRefuses(t *testing.T) {
+	bad := limits()
+	bad.MemoryMB = 0
+	if _, err := Load(context.Background(), sharedCache, testPluginWasm, bad); err == nil {
+		t.Error("Load accepted a zero memory limit")
+	}
+	bad = limits()
+	bad.TimeoutMS = 0
+	if _, err := Load(context.Background(), sharedCache, testPluginWasm, bad); err == nil {
+		t.Error("Load accepted a zero timeout")
+	}
+	bad = limits()
+	bad.MaxResultBytes = 0
+	if _, err := Load(context.Background(), sharedCache, testPluginWasm, bad); err == nil {
+		t.Error("Load accepted a zero result cap")
+	}
+	if _, err := Load(context.Background(), sharedCache, []byte("not wasm"), limits()); err == nil {
+		t.Error("Load accepted bytes that are no module")
+	}
+}

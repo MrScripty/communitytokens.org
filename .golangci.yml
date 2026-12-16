@@ -97,6 +97,28 @@ linters:
           deny:
             - pkg: github.com/past5/communitytokens.org/internal/gateway
               desc: the store sits below the gateway (docs/architecture/9-tools-domain-model.md)
+        # Plugin code runs in wazero inside internal/sandbox alone (ADR 0021).
+        wazero:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/sandbox/**"
+          deny:
+            - pkg: github.com/tetratelabs/wazero
+              desc: wazero lives in internal/sandbox (ADR 0021)
+        # The gateway runs no tool code and makes no outbound call (ADR 0017).
+        gatewaytools:
+          list-mode: lax
+          files:
+            - "**/internal/gateway/**"
+            - "**/cmd/ct-gateway/**"
+          deny:
+            - pkg: github.com/past5/communitytokens.org/internal/sandbox
+              desc: the gateway runs no tool code (ADR 0017)
+            - pkg: github.com/past5/communitytokens.org/internal/fetch
+              desc: the gateway makes no outbound call for a tool (ADR 0017)
+            - pkg: github.com/past5/communitytokens.org/internal/execnode
+              desc: the execution node is its own binary (ADR 0017)
         # Test packages never reach a shipped binary.
         prod:
           list-mode: lax
