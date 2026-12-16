@@ -23,6 +23,7 @@ type Showcase struct {
 	CodeModel  string
 	ImageBox   string
 	ImageModel string
+	NodesJSON  string
 	ItemCount  int
 	UpdatedAt  time.Time
 	HTML       string
@@ -46,8 +47,8 @@ func (s *Store) UpsertShowcase(ctx context.Context, sc Showcase, maxRows int) er
 		return ErrShowcaseOwner
 	}
 	_, err = tx.ExecContext(ctx, `
-INSERT INTO showcases(id, owner_id, owner_box, publisher, title, summary, code_box, code_model, image_box, image_model, item_count, updated_at, html)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO showcases(id, owner_id, owner_box, publisher, title, summary, code_box, code_model, image_box, image_model, nodes_json, item_count, updated_at, html)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   owner_box=excluded.owner_box,
   publisher=excluded.publisher,
@@ -57,11 +58,12 @@ ON CONFLICT(id) DO UPDATE SET
   code_model=excluded.code_model,
   image_box=excluded.image_box,
   image_model=excluded.image_model,
+  nodes_json=excluded.nodes_json,
   item_count=excluded.item_count,
   updated_at=excluded.updated_at,
   html=excluded.html`,
 		sc.ID, sc.OwnerID, sc.OwnerBox, sc.Publisher, sc.Title, sc.Summary,
-		sc.CodeBox, sc.CodeModel, sc.ImageBox, sc.ImageModel, sc.ItemCount,
+		sc.CodeBox, sc.CodeModel, sc.ImageBox, sc.ImageModel, sc.NodesJSON, sc.ItemCount,
 		sc.UpdatedAt.UnixNano(), sc.HTML)
 	if err != nil {
 		return err
@@ -85,13 +87,13 @@ func (s *Store) ListShowcases(ctx context.Context) ([]Showcase, error) {
 		var sc Showcase
 		var ns int64
 		if err := rows.Scan(&sc.ID, &sc.OwnerID, &sc.OwnerBox, &sc.Publisher, &sc.Title, &sc.Summary,
-			&sc.CodeBox, &sc.CodeModel, &sc.ImageBox, &sc.ImageModel, &sc.ItemCount, &ns); err != nil {
+			&sc.CodeBox, &sc.CodeModel, &sc.ImageBox, &sc.ImageModel, &sc.NodesJSON, &sc.ItemCount, &ns); err != nil {
 			return err
 		}
 		sc.UpdatedAt = time.Unix(0, ns).UTC()
 		out = append(out, sc)
 		return nil
-	}, `SELECT id, owner_id, owner_box, publisher, title, summary, code_box, code_model, image_box, image_model, item_count, updated_at
+	}, `SELECT id, owner_id, owner_box, publisher, title, summary, code_box, code_model, image_box, image_model, nodes_json, item_count, updated_at
 FROM showcases ORDER BY updated_at DESC`)
 	return out, err
 }
@@ -101,10 +103,10 @@ func (s *Store) GetShowcase(ctx context.Context, id string) (Showcase, error) {
 	var sc Showcase
 	var ns int64
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, owner_id, owner_box, publisher, title, summary, code_box, code_model, image_box, image_model, item_count, updated_at, html
+SELECT id, owner_id, owner_box, publisher, title, summary, code_box, code_model, image_box, image_model, nodes_json, item_count, updated_at, html
 FROM showcases WHERE id=?`, id).Scan(
 		&sc.ID, &sc.OwnerID, &sc.OwnerBox, &sc.Publisher, &sc.Title, &sc.Summary,
-		&sc.CodeBox, &sc.CodeModel, &sc.ImageBox, &sc.ImageModel, &sc.ItemCount, &ns, &sc.HTML)
+		&sc.CodeBox, &sc.CodeModel, &sc.ImageBox, &sc.ImageModel, &sc.NodesJSON, &sc.ItemCount, &ns, &sc.HTML)
 	if err != nil {
 		return Showcase{}, err
 	}

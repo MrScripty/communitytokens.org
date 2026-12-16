@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -20,6 +21,8 @@ const (
 	maxShowcaseTitle   = 80
 	maxShowcaseSummary = 200
 	maxShowcaseModel   = 64
+	maxShowcaseRole    = 24
+	maxShowcaseNodes   = 24
 
 	// showcasePreviewCSP locks every published HTML portfolio inside a full browser sandbox with
 	// zero JavaScript execution, zero external network access, and an opaque origin so untrusted
@@ -34,21 +37,30 @@ func validShowcaseSlug(s string) bool {
 	return len(s) >= 3 && len(s) <= 40 && showcaseSlugRE.MatchString(s)
 }
 
-// showcaseMeta is the public metadata for one published community portfolio on GET /api/showcase.
+// showcaseNode records one community box (with optional model and role) that contributed to a
+// showcase build.
+type showcaseNode struct {
+	Box   string `json:"box"`
+	Model string `json:"model,omitempty"`
+	Role  string `json:"role,omitempty"`
+}
+
+// showcaseMeta is the public metadata for one published community build on GET /api/showcase.
 type showcaseMeta struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	Summary     string    `json:"summary,omitempty"`
-	OwnerBox    string    `json:"owner_box,omitempty"`
-	Publisher   string    `json:"publisher,omitempty"`
-	CodeBox     string    `json:"code_box,omitempty"`
-	CodeModel   string    `json:"code_model,omitempty"`
-	ImageBox    string    `json:"image_box,omitempty"`
-	ImageModel  string    `json:"image_model,omitempty"`
-	ItemCount   int       `json:"item_count"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	PreviewURL  string    `json:"preview_url"`
-	DownloadURL string    `json:"download_url"`
+	ID          string         `json:"id"`
+	Title       string         `json:"title"`
+	Summary     string         `json:"summary,omitempty"`
+	OwnerBox    string         `json:"owner_box,omitempty"`
+	Publisher   string         `json:"publisher,omitempty"`
+	Nodes       []showcaseNode `json:"nodes,omitempty"`
+	CodeBox     string         `json:"code_box,omitempty"`
+	CodeModel   string         `json:"code_model,omitempty"`
+	ImageBox    string         `json:"image_box,omitempty"`
+	ImageModel  string         `json:"image_model,omitempty"`
+	ItemCount   int            `json:"item_count"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	PreviewURL  string         `json:"preview_url"`
+	DownloadURL string         `json:"download_url"`
 }
 
 // authShowcasePublisher accepts any active box owner key (whose box is enabled) OR any active
@@ -103,6 +115,23 @@ type showcaseState struct {
 	lastBy map[string]time.Time // ownerID -> last publish time
 }
 
+func showcaseNodesOf(sc store.Showcase) []showcaseNode {
+	if sc.NodesJSON != "" {
+		var nodes []showcaseNode
+		if json.Unmarshal([]byte(sc.NodesJSON), &nodes) == nil && len(nodes) > 0 {
+			return nodes
+		}
+	}
+	var out []showcaseNode
+	if sc.CodeBox != "" {
+		out = append(out, showcaseNode{Box: sc.CodeBox, Model: sc.CodeModel, Role: "code"})
+	}
+	if sc.ImageBox != "" {
+		out = append(out, showcaseNode{Box: sc.ImageBox, Model: sc.ImageModel, Role: "images"})
+	}
+	return out
+}
+
 func showcaseMetaOf(sc store.Showcase) showcaseMeta {
 	return showcaseMeta{
 		ID:          sc.ID,
@@ -110,6 +139,7 @@ func showcaseMetaOf(sc store.Showcase) showcaseMeta {
 		Summary:     sc.Summary,
 		OwnerBox:    sc.OwnerBox,
 		Publisher:   sc.Publisher,
+		Nodes:       showcaseNodesOf(sc),
 		CodeBox:     sc.CodeBox,
 		CodeModel:   sc.CodeModel,
 		ImageBox:    sc.ImageBox,
@@ -144,15 +174,16 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Slug       string `json:"slug"`
-		Title      string `json:"title"`
-		Summary    string `json:"summary"`
-		CodeBox    string `json:"code_box"`
-		CodeModel  string `json:"code_model"`
-		ImageBox   string `json:"image_box"`
-		ImageModel string `json:"image_model"`
-		ItemCount  int    `json:"item_count"`
-		HTML       string `json:"html"`
+		Slug       string         `json:"slug"`
+		Title      string         `json:"title"`
+		Summary    string         `json:"summary"`
+		Nodes      []showcaseNode `json:"nodes"`
+		CodeBox    string         `json:"code_box"`
+		CodeModel  string         `json:"code_model"`
+		ImageBox   string         `json:"image_box"`
+		ImageModel string         `json:"image_model"`
+		ItemCount  int            `json:"item_count"`
+		HTML       string         `json:"html"`
 	}
 	if !decodeJSON(w, r, maxShowcaseBody, &req) {
 		return
@@ -194,6 +225,29 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid image_box name")
 		return
 	}
+	var nodesJSON string
+	if len(req.Nodes) > 0 {
+		if len(req.Nodes) > maxShowcaseNodes {
+			writeError(w, http.StatusBadRequest, "too many showcase nodes")
+			return
+		}
+		cleaned := make([]showcaseNode, 0, len(req.Nodes))
+		for _, n := range req.Nodes {
+			box := strings.ToLower(strings.TrimSpace(n.Box))
+			if !validBoxName(box) {
+				writeError(w, http.StatusBadRequest, "invalid node box name")
+				return
+			}
+			cleaned = append(cleaned, showcaseNode{
+				Box:   box,
+				Model: cleanBanterText(n.Model, maxShowcaseModel),
+				Role:  cleanBanterText(n.Role, maxShowcaseRole),
+			})
+		}
+		if b, err := json.Marshal(cleaned); err == nil {
+			nodesJSON = string(b)
+		}
+	}
 	itemCount := req.ItemCount
 	if itemCount < 0 {
 		itemCount = 0
@@ -222,6 +276,7 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		CodeModel:  cleanBanterText(req.CodeModel, maxShowcaseModel),
 		ImageBox:   imageBox,
 		ImageModel: cleanBanterText(req.ImageModel, maxShowcaseModel),
+		NodesJSON:  nodesJSON,
 		ItemCount:  itemCount,
 		UpdatedAt:  now,
 		HTML:       html,

@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS showcases (
   code_model TEXT NOT NULL DEFAULT '',
   image_box TEXT NOT NULL DEFAULT '',
   image_model TEXT NOT NULL DEFAULT '',
+  nodes_json TEXT NOT NULL DEFAULT '',
   item_count INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
   html TEXT NOT NULL);
@@ -101,6 +102,7 @@ var addedColumns = [][3]string{
 	{"usage", "equivalent_tokens", "INTEGER"},                      // disclosed equivalent token count for media rows without engine tokens
 	{"enrollments", "referred_by", "TEXT NOT NULL DEFAULT ''"},     // box name of the producer who referred this enrollment; "" when none
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
+	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.

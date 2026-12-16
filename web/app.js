@@ -532,5 +532,174 @@
       "print()");
   }
 
+  // ---- Featured Community Showcase & Hero Boxes ----
+
+  function safeShowcasePath(path) {
+    return typeof path === "string" && path.startsWith("/api/showcase/") ? path : "";
+  }
+
+  function cleanHeroRole(role) {
+    const r = String(role || "").trim();
+    if (!r || r.length > 18 || (r.includes("(") && !r.includes(")"))) {
+      return "";
+    }
+    return r;
+  }
+
+  function makeHeroPill(boxName, model, role, boxInfo) {
+    const link = document.createElement("a");
+    link.className = "home-hero-pill";
+    link.href = "/hero/" + encodeURIComponent(boxName);
+    const dot = document.createElement("span");
+    dot.className = "hero-dot" + (boxInfo && boxInfo.status === "online" ? " online" : "");
+    dot.setAttribute("aria-hidden", "true");
+    link.append(dot);
+    const label = (boxInfo && boxInfo.display_name) ? boxInfo.display_name : boxName;
+    const nameEl = document.createElement("strong");
+    nameEl.textContent = label;
+    link.append(nameEl);
+    const shortRole = cleanHeroRole(role);
+    const parts = [];
+    if (model) parts.push(model);
+    if (shortRole && shortRole !== model) parts.push(shortRole);
+    if (parts.length > 0) {
+      const meta = document.createElement("span");
+      meta.className = "home-hero-pill-meta";
+      meta.textContent = parts.join(" · ");
+      link.append(meta);
+    }
+    link.title = label + (model ? " · " + model : "") + (role ? " · " + role : "");
+    return link;
+  }
+
+  function showcaseNodesOf(item) {
+    if (Array.isArray(item.nodes) && item.nodes.length > 0) {
+      return item.nodes.filter((n) => n && typeof n.box === "string" && BOX_RE.test(n.box));
+    }
+    const out = [];
+    if (typeof item.code_box === "string" && BOX_RE.test(item.code_box)) {
+      out.push({ box: item.code_box, model: item.code_model || "", role: "code" });
+    }
+    if (typeof item.image_box === "string" && BOX_RE.test(item.image_box)) {
+      out.push({ box: item.image_box, model: item.image_model || "", role: "images" });
+    }
+    return out;
+  }
+
+  function renderHomeShowcaseCard(item, boxMap, isLead) {
+    const card = document.createElement("article");
+    card.className = isLead ? "home-showcase-card home-showcase-card--lead" : "home-showcase-card";
+
+    const head = document.createElement("div");
+    head.className = "home-showcase-head";
+    const title = document.createElement("h3");
+    const titleLink = document.createElement("a");
+    titleLink.href = safeShowcasePath(item.preview_url) || "/showcase";
+    if (safeShowcasePath(item.preview_url)) {
+      titleLink.target = "_blank";
+      titleLink.rel = "noopener noreferrer";
+    }
+    titleLink.textContent = item.title || item.id;
+    title.append(titleLink);
+    head.append(title);
+    if (typeof item.item_count === "number" && item.item_count > 0) {
+      const count = document.createElement("span");
+      count.className = "home-showcase-count";
+      count.textContent = item.item_count === 1 ? "1 item" : num(item.item_count) + " items";
+      head.append(count);
+    }
+    card.append(head);
+
+    const blurb = String(item.summary || item.prompt || "").trim();
+    if (blurb) {
+      const sum = document.createElement("p");
+      sum.className = "home-showcase-summary";
+      sum.textContent = blurb.length > 180 ? blurb.slice(0, 177).trimEnd() + "..." : blurb;
+      card.append(sum);
+    }
+
+    const previewPath = safeShowcasePath(item.preview_url);
+    if (previewPath) {
+      const frame = document.createElement("iframe");
+      frame.className = "home-showcase-frame";
+      frame.setAttribute("sandbox", "");
+      frame.loading = "lazy";
+      frame.title = (item.title || item.id) + " sandboxed preview";
+      frame.src = previewPath + "?t=" + encodeURIComponent(item.updated_at || "");
+      card.append(frame);
+    }
+
+    const nodes = showcaseNodesOf(item);
+    if (nodes.length > 0) {
+      const heroWrap = document.createElement("div");
+      heroWrap.className = "home-showcase-heroes";
+      const lbl = document.createElement("span");
+      lbl.className = "home-heroes-label";
+      lbl.textContent = "Powered by Hero Boxes:";
+      heroWrap.append(lbl);
+      for (const n of nodes) {
+        heroWrap.append(makeHeroPill(n.box, n.model || "", n.role || "", boxMap[n.box]));
+      }
+      card.append(heroWrap);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "home-showcase-actions";
+    if (previewPath) {
+      const prev = document.createElement("a");
+      prev.className = "button";
+      prev.href = previewPath;
+      prev.target = "_blank";
+      prev.rel = "noopener noreferrer";
+      prev.textContent = "Open full preview";
+      actions.append(prev);
+    }
+    const all = document.createElement("a");
+    all.className = "button";
+    all.href = "/showcase";
+    all.textContent = "View on Showcase";
+    actions.append(all);
+    card.append(actions);
+
+    return card;
+  }
+
+  async function loadHomeShowcase() {
+    const listEl = $("home-showcase-list");
+    const statusEl = $("home-showcase-status");
+    if (!listEl || !statusEl) return;
+
+    const [scRes, boxRes] = await Promise.all([
+      call("GET", "/api/showcase"),
+      call("GET", "/api/boxes"),
+    ]);
+
+    const boxMap = {};
+    if (boxRes.ok && Array.isArray(boxRes.data)) {
+      for (const b of boxRes.data) {
+        if (b && typeof b.name === "string" && BOX_RE.test(b.name) && !b.test) {
+          boxMap[b.name] = b;
+        }
+      }
+    }
+
+    const items = scRes.ok && Array.isArray(scRes.data) ? scRes.data : [];
+    const featured = items.slice(0, 3);
+
+    if (featured.length === 0) {
+      setText(statusEl, "Community builds published via POST /api/showcase appear here.");
+      listEl.replaceChildren();
+    } else {
+      setText(
+        statusEl,
+        featured.length === 1
+          ? "Showing 1 featured community build."
+          : "Showing " + featured.length + " featured community builds."
+      );
+      listEl.replaceChildren(...featured.map((it, idx) => renderHomeShowcaseCard(it, boxMap, idx === 0)));
+    }
+  }
+
+  loadHomeShowcase();
   CT.siteInfo();
 })();

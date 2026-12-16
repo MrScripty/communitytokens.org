@@ -49,6 +49,8 @@ func TestChatBidi(t *testing.T) {
 			body = card
 		case "/api/boxes":
 			body = []any{card}
+		case "/api/browser-nodes":
+			body = []any{}
 		case "/_/site", "/api/site":
 			body = map[string]any{"donate_url": "", "gateway_name": served.Load()}
 		default:
@@ -70,12 +72,12 @@ func TestChatBidi(t *testing.T) {
 	origin := "http://" + chatDomain + ":" + strconv.Itoa(addr.Port)
 
 	p := newChatTab(t, chatViewport{name: "bidi-1920x1080", width: 1920, height: 1080, scale: 1})
-	// The site: the box picker's option.
+	// The site: the box picker's option (after the Community Pool default).
 	p.open(origin + "/messenger")
-	p.wait("the box listed", `document.querySelector("#box-pick option")?.value === "`+name+`"`, 10*time.Second)
+	p.wait("the box listed", `!!document.querySelector('#box-pick option[value="`+name+`"]')`, 10*time.Second)
 	p.wait("the site's status names the gateway", `document.querySelector("#status").textContent === "Connected to the `+gatewayName+`"`, 10*time.Second)
 	want := "\u2068" + display + "\u2069 (\u2068" + name + "\u2069) · \u2068" + place + "\u2069"
-	if got := p.eval("the option", `document.querySelector("#box-pick option").textContent`); got != want {
+	if got := p.eval("the option", `document.querySelector('#box-pick option[value="`+name+`"]').textContent`); got != want {
 		t.Errorf("box option %q, want %q", got, want)
 	}
 	// A box host: the box line, the status bar and the contacts' lines.

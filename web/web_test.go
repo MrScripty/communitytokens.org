@@ -1252,3 +1252,33 @@ func TestBrowserNodeModelCatalog(t *testing.T) {
 		}
 	}
 }
+
+// TestHomeFeaturedShowcaseMarkup checks that the landing page links directly to /showcase in the
+// hero action bar, includes the CommunityShowcase.exe featured window with Hero Box highlights,
+// and loads /api/showcase from app.js.
+func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
+	index := read(t, "index.html")
+	app := read(t, "app.js")
+	css := read(t, "style.css")
+	checks := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"index.html hero button", index, `<a class="button" href="/showcase">Community showcase</a>`},
+		{"index.html featured section", index, `id="community-showcase"`},
+		{"index.html showcase list", index, `id="home-showcase-list"`},
+		{"app.js showcase fetch", app, `"/api/showcase"`},
+		{"app.js hero link", app, `"/hero/" + encodeURIComponent(`},
+		{"app.js lead spotlight card", app, `home-showcase-card--lead`},
+		{"style.css spotlight frame height", css, `.home-showcase-card--lead .home-showcase-frame`},
+	}
+	for _, c := range checks {
+		if !strings.Contains(c.text, c.want) {
+			t.Errorf("%s lacks %q", c.name, c.want)
+		}
+	}
+	if strings.Contains(index, `id="home-hero-boxes"`) {
+		t.Error("index.html should not render the redundant Featured Hero Boxes strip inside CommunityShowcase.exe")
+	}
+}

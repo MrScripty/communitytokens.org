@@ -346,18 +346,21 @@ func TestChatCapabilityRouting(t *testing.T) {
 	p := newChatTab(t, vp)
 	p.open(s.origin + "/messenger#k=" + k.Key)
 
-	// 1. Auto-selects zzz-chat (chat-capable) even though aaa-img sorts first alphabetically.
-	p.wait("auto-picked chat box", `(() => {
+	// 1. Defaults to Community Pool (__pool__) aggregating capabilities across both online boxes.
+	p.wait("defaulted to Community Pool", `(() => {
 		const pick = document.querySelector("#box-pick");
 		const caps = Array.from(document.querySelectorAll("#chat-caps .cap-badge")).map((b) => b.textContent);
-		return !!pick && pick.value === "zzz-chat" && caps.join(",") === "Chat";
+		return !!pick && pick.value === "__pool__" && caps.includes("Chat") && caps.includes("Images");
 	})()`, 10*time.Second)
 
-	// 2. /image automatically routes from zzz-chat to aaa-img and renders a blob PNG.
+	// 2. /image automatically routes through unified /v1 to aaa-img and renders a blob PNG with aaa-img credit.
 	p.send("/image Burrard Inlet sunset", true)
 	p.wait("routed image loaded", `(() => {
-		const img = document.querySelector(".convo:not([hidden]) .media-img");
-		return !!img && img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1;
+		const fig = document.querySelector(".convo:not([hidden]) .media-figure");
+		const img = fig && fig.querySelector(".media-img");
+		const cap = fig && fig.querySelector("figcaption.media-credit");
+		return !!img && img.src.startsWith("blob:") && img.complete && img.naturalWidth === 1 &&
+			!!cap && cap.textContent.includes("aaa-img");
 	})()`, 10*time.Second)
 
 	// 3. Selecting aaa-img keeps Coding Assistant paired with zzz-chat and routes plain chat there.
@@ -496,23 +499,23 @@ func TestChatDualModelAudioRouting(t *testing.T) {
 	vp := chatViewport{name: "audio-1920x1080", width: 1920, height: 1080, scale: 1}
 	p := newChatTab(t, vp)
 	p.open(s.origin + "/messenger#k=" + k.Key)
-	p.wait("auto-picked chat box", `document.querySelector("#box-pick").value === "zzz-chat"`, 10*time.Second)
+	p.wait("defaulted to Community Pool", `document.querySelector("#box-pick").value === "__pool__"`, 10*time.Second)
 
 	wavPath := filepath.Join(t.TempDir(), "clip.wav")
 	if err := os.WriteFile(wavPath, tinyWAV, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// 1. Auto-routed from zzz-chat -> kk-audio picks whisper (not kokoro).
-	p.do("upload audio clip from chat box", chromedp.SetUploadFiles(chromedp.CSS("#audio-file"), []string{wavPath}))
+	// 1. Through Community Pool (/v1), transcription routes to kk-audio with whisper (not kokoro).
+	p.do("upload audio clip from Community Pool", chromedp.SetUploadFiles(chromedp.CSS("#audio-file"), []string{wavPath}))
 	p.wait("whisper transcript filled", `document.querySelector("#message").value === "Whisper heard you loud and clear"`, 10*time.Second)
 
-	// 2. /speak auto-routed from zzz-chat -> kk-audio picks kokoro.
+	// 2. /speak through Community Pool (/v1) routes to kk-audio and picks kokoro.
 	p.eval("clear message input", `document.querySelector("#message").value = ""`)
 	p.send("/speak Testing kokoro speech", true)
 	p.wait("kokoro speech audio loaded", `(() => {
 		const a = document.querySelector(".convo:not([hidden]) .line.media audio.media-audio");
 		const cap = a && a.closest(".media-figure") && a.closest(".media-figure").querySelector("figcaption.media-credit");
-		return !!a && a.src.startsWith("blob:") && !!cap && cap.textContent.includes("kokoro");
+		return !!a && a.src.startsWith("blob:") && !!cap && cap.textContent.includes("kokoro") && cap.textContent.includes("kk-audio");
 	})()`, 10*time.Second)
 
 	// 3. Even when kk-audio is directly selected (with kokoro active in #model-pick), transcription still picks whisper.
@@ -526,4 +529,149 @@ func TestChatDualModelAudioRouting(t *testing.T) {
 	p.eval("clear message input again", `document.querySelector("#message").value = ""`)
 	p.do("upload audio clip on kk-audio", chromedp.SetUploadFiles(chromedp.CSS("#audio-file"), []string{wavPath}))
 	p.wait("whisper transcript filled on kk-audio", `document.querySelector("#message").value === "Whisper heard you loud and clear"`, 10*time.Second)
+}
+
+// TestChatMultimodalCrossBoxPool verifies #185 end-to-end in headless Chrome at phone viewport:
+//  1. /messenger defaults to Community Pool (/v1) with compact horizontal contacts and zero overflow.
+//  2. Attaching a photo via #image-file sends OpenAI multimodal image_url content through /v1,
+//     automatically failing over past a text-only box to the vision-capable box and crediting it.
+//  3. Switching mid-thread to a text-only box carries full conversation context (without re-sending
+//     raw image_url payloads) and renders a cross-box handoff banner plus Copy/Regenerate/Speak.
+func TestChatMultimodalCrossBoxPool(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startChatSite(t)
+
+	var textOnlyGotHistory string
+	textMux := http.NewServeMux()
+	textMux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen-text","object":"model"}]}`)
+	})
+	textMux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if strings.Contains(string(b), `"image_url"`) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"message":"At most 0 image(s) may be provided in one prompt."}}`)
+			return
+		}
+		textOnlyGotHistory = string(b)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Follow-up using the cedar tree description.\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":8}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+	textEng := httptest.NewServer(textMux)
+	t.Cleanup(textEng.Close)
+
+	visionMux := http.NewServeMux()
+	visionMux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen-vision","object":"model"}]}`)
+	})
+	visionMux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if !strings.Contains(string(b), `"image_url"`) || !strings.Contains(string(b), `data:image/`) {
+			http.Error(w, `{"error":{"message":"expected image_url data URI"}}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"I see a tall cedar tree by the ocean.\"}}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":42,\"completion_tokens\":9}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+	visionEng := httptest.NewServer(visionMux)
+	t.Cleanup(visionEng.Close)
+
+	startBox := func(boxName, displayName, url, model string) {
+		env := chatEnrollNamed(t, s, boxName, displayName, url, model)
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := agent.Run(ctx, env); err != nil {
+				t.Errorf("run %s: %v", boxName, err)
+			}
+		}()
+		t.Cleanup(func() {
+			stop()
+			<-done
+		})
+	}
+	startBox("box-text", "Text Box", textEng.URL, "qwen-text")
+	startBox("box-vision", "Vision Box", visionEng.URL, "qwen-vision")
+
+	for deadline := time.Now().Add(10 * time.Second); ; pause(t.Context(), 100*time.Millisecond) {
+		req, rerr := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/boxes", nil)
+		if rerr == nil {
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if strings.Contains(string(b), `"box-text"`) && strings.Contains(string(b), `"box-vision"`) &&
+					strings.Count(string(b), `"status":"online"`) >= 2 {
+					break
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for box-text and box-vision online")
+		}
+	}
+
+	var k struct {
+		Key string `json:"key"`
+	}
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "multimodal-pool"}, nil, &k)
+
+	vp := chatViewport{name: "multimodal-390x844", width: 390, height: 844, scale: 2, mobile: true}
+	p := newChatTab(t, vp)
+	p.open(s.origin + "/messenger#k=" + k.Key)
+	p.wait("pool connected with 2 boxes", `document.querySelector("#box-pick").value === "__pool__" && document.querySelector("#load").textContent.includes("2 online boxes")`, 10*time.Second)
+	checkChatPage(t, p)
+
+	// Attach a photo and send a multimodal prompt through Community Pool (/v1).
+	pngPath := filepath.Join(t.TempDir(), "cedar.png")
+	if err := os.WriteFile(pngPath, tinyPNG, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.do("attach photo", chromedp.SetUploadFiles(chromedp.CSS("#image-file"), []string{pngPath}))
+	p.wait("attachment chip visible", `!document.querySelector("#attach-strip").hidden && document.querySelectorAll(".attach-chip").length === 1`, 10*time.Second)
+
+	p.send("What is in this photo?", true)
+	p.wait("vision answer with provenance", `(() => {
+		const thumb = document.querySelector(".convo:not([hidden]) .attach-thumb");
+		const ans = document.querySelector(".convo:not([hidden]) .line.them .text");
+		const prov = document.querySelector(".convo:not([hidden]) .turn-provenance");
+		const btns = Array.from(document.querySelectorAll(".convo:not([hidden]) .answer-actions button")).map((b) => b.textContent);
+		return !!thumb && thumb.src.startsWith("blob:") &&
+			!!ans && ans.textContent.includes("tall cedar tree") &&
+			!!prov && prov.textContent.includes("Served by box-vision") && prov.textContent.includes("qwen-vision") &&
+			btns.includes("Speak") && btns.includes("Copy") && btns.includes("Regenerate");
+	})()`, 15*time.Second)
+
+	// Switch mid-conversation to text-only box-text and verify context handoff succeeds with zero image_url errors.
+	p.eval("switch to box-text", `(() => {
+		const pick = document.querySelector("#box-pick");
+		pick.value = "box-text";
+		pick.dispatchEvent(new Event("change"));
+		return pick.value;
+	})()`)
+	p.wait("switched to box-text", `document.querySelector("#box-pick").value === "box-text" && document.querySelector("#model-pick").value === "qwen-text"`, 10*time.Second)
+
+	p.send("Write a short haiku about it.", true)
+	p.wait("cross-box follow-up answered with handoff banner", `(() => {
+		const handoff = document.querySelector(".convo:not([hidden]) .handoff");
+		const answers = Array.from(document.querySelectorAll(".convo:not([hidden]) .line.them .text"));
+		return !!handoff && handoff.textContent.includes("Context carried from box-vision to box-text") &&
+			answers.length === 2 && answers[1].textContent.includes("cedar tree description");
+	})()`, 15*time.Second)
+
+	if !strings.Contains(textOnlyGotHistory, "[Attached 1 photo] What is in this photo?") ||
+		!strings.Contains(textOnlyGotHistory, "I see a tall cedar tree by the ocean.") {
+		t.Errorf("box-text did not receive carried cross-box context: %s", textOnlyGotHistory)
+	}
+	checkChatPage(t, p)
 }

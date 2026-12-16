@@ -213,6 +213,8 @@ func TestMessengerVouchedOnlyLast(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/boxes":
 			body = cards
+		case "/api/browser-nodes":
+			body = []any{}
 		case "/_/site", "/api/site":
 			body = map[string]any{"donate_url": ""}
 		default:
@@ -242,10 +244,18 @@ func TestMessengerVouchedOnlyLast(t *testing.T) {
 
 	p := newChatTab(t, chatViewport{name: "vouched-only-1920x1080", width: 1920, height: 1080, scale: 1})
 	p.open(origin + "/messenger")
-	p.wait("the open box picked", `document.querySelector("#box-pick").value === "zzz-open"`, 10*time.Second)
+	p.wait("pool default with open box ordered before vouched-only", `(() => {
+		const pick = document.querySelector("#box-pick");
+		const vals = Array.from(pick.options).map((o) => o.value);
+		return pick.value === "__pool__" && vals.join(",") === "__pool__,zzz-open,aaa-locked";
+	})()`, 10*time.Second)
 	list.Store([]map[string]any{card("aaa-locked", true)})
 	p.open(origin + "/messenger")
-	p.wait("the vouched-only box picked", `document.querySelector("#box-pick").value === "aaa-locked"`, 10*time.Second)
+	p.wait("vouched-only box still offered when it is the only box online", `(() => {
+		const pick = document.querySelector("#box-pick");
+		const vals = Array.from(pick.options).map((o) => o.value);
+		return pick.value === "__pool__" && vals.join(",") === "__pool__,aaa-locked";
+	})()`, 10*time.Second)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, pr := range p.problems {

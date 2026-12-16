@@ -125,3 +125,60 @@ func TestShowcasePublishPreviewAndSandbox(t *testing.T) {
 		t.Fatalf("after restart /api/showcase = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestShowcaseFlexibleNodesAndBackwardCompat(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
+
+	post := func(body string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/showcase", strings.NewReader(body))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+sev.ownerKey)
+		return e.serve(r)
+	}
+	get := func(path string) apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		r.Host = "communitytokens.org"
+		return e.serve(r)
+	}
+
+	// Invalid box name inside nodes[] is refused.
+	post(`{"slug":"bad-nodes","title":"Bad","nodes":[{"box":"../bad","model":"m"}],"html":"<h1>x</h1>"}`).
+		wantError(t, http.StatusBadRequest, "invalid node box name")
+
+	// Multi-node arbitrary combination (3 vision nodes, no code_box/image_box) succeeds and persists.
+	var meta showcaseMeta
+	post(`{
+		"slug":"photo-archive-200",
+		"title":"200-Photo Vision Catalog",
+		"summary":"3 nodes in parallel",
+		"item_count":200,
+		"nodes":[
+			{"box":"sev","model":"qwen3.5:4b","role":"vision"},
+			{"box":"apr","model":"qwen3.5:4b","role":"vision"},
+			{"box":"sev-mac-mini","model":"qwen3.5:4b","role":"vision"}
+		],
+		"html":"<h1>200 Photos</h1>"
+	}`).want(t, http.StatusOK).decode(t, &meta)
+	if len(meta.Nodes) != 3 || meta.Nodes[0].Box != "sev" || meta.Nodes[2].Box != "sev-mac-mini" || meta.Nodes[0].Role != "vision" {
+		t.Fatalf("multi-node meta = %+v", meta)
+	}
+
+	// Legacy code_box + image_box publish still works and synthesizes nodes[].
+	fc.Advance(showcaseMinGap)
+	var legacy showcaseMeta
+	post(`{"slug":"legacy-demo","title":"Legacy","code_box":"sev","code_model":"qwen4","image_box":"apr","image_model":"flux","html":"<h1>Legacy</h1>"}`).
+		want(t, http.StatusOK).decode(t, &legacy)
+	if len(legacy.Nodes) != 2 || legacy.Nodes[0].Box != "sev" || legacy.Nodes[1].Box != "apr" {
+		t.Fatalf("legacy synthesized nodes = %+v", legacy.Nodes)
+	}
+
+	// Reload from SQLite via GET /api/showcase preserves nodes[].
+	var list []showcaseMeta
+	get("/api/showcase").want(t, http.StatusOK).decode(t, &list)
+	if len(list) != 2 || len(list[1].Nodes) != 3 || list[1].Nodes[1].Box != "apr" {
+		t.Fatalf("listed showcases after reload = %+v", list)
+	}
+}
