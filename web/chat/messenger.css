@@ -95,14 +95,14 @@ h2 {
 }
 
 @media (min-width: 821px) {
-  .window {
-    height: calc(100dvh - 4.4rem);
-    min-height: 28rem;
+  .desktop {
+    height: 100dvh;
   }
 
-  /* The footer's Donate line, once shown, takes one more line of the screen. */
-  .desktop:has([data-donate-line]:not([hidden])) .window {
-    height: calc(100dvh - 5.6rem);
+  .window {
+    flex: 1 1 0;
+    min-height: 24rem;
+    min-width: 0;
   }
 }
 
@@ -727,6 +727,26 @@ label,
   margin: -0.35rem 0 0.7rem;
 }
 
+.turn-provenance {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  background: var(--code);
+  color: var(--ink);
+  border: 1px solid var(--mid);
+  font-size: 0.9rem;
+}
+
+.handoff {
+  margin: 0.25rem 0 0.6rem;
+  padding: 0.2rem 0.5rem;
+  background: var(--code);
+  border-left: 3px solid var(--navy);
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
 .progress-wrap {
   margin: -0.25rem 0 0.7rem;
   display: flex;
@@ -823,15 +843,84 @@ label,
   margin-top: 0.3rem;
 }
 
-.btn-mic {
+.btn-mic,
+.btn-media {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
 }
 
-.mic-icon {
+.mic-icon,
+.media-icon {
   display: inline-block;
   flex: 0 0 auto;
+}
+
+.attach-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.35rem;
+  margin-bottom: 0.3rem;
+  background: var(--light);
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+}
+
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.2rem 0.35rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--mid);
+}
+
+.attach-chip-img {
+  display: block;
+  width: 2.2rem;
+  height: 2.2rem;
+  object-fit: cover;
+  border: 1px solid var(--mid);
+  flex: 0 0 auto;
+}
+
+.attach-chip-name {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+}
+
+.attach-chip-remove {
+  min-height: 1.65rem;
+  padding: 0 0.4rem;
+  font-weight: 700;
+}
+
+.attach-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.35rem;
+}
+
+.attach-thumb {
+  display: block;
+  max-width: min(100%, 14rem);
+  max-height: 12rem;
+  height: auto;
+  border: 2px solid;
+  border-color: var(--mid) var(--paper) var(--paper) var(--mid);
+  background: var(--code);
+}
+
+.compose-input.is-dragover textarea {
+  border-color: var(--navy);
+  background: var(--code);
 }
 
 .room-bar {
@@ -1081,23 +1170,41 @@ label,
   }
 
   .desktop {
-    padding: 0.5rem;
+    padding: 0.25rem;
+    gap: 0.25rem;
+  }
+
+  .titlebar h1 {
+    font-size: 1.15rem;
   }
 
   .toolbar {
     flex-direction: column;
     flex-wrap: nowrap; /* one line, so each row is the toolbar's width and a long box name shrinks its list */
     align-items: stretch;
+    gap: 0.35rem;
+    padding: 0.4rem 0.35rem;
   }
 
   .key,
   .pick {
     align-items: stretch;
+    gap: 0.3rem 0.45rem;
+  }
+
+  .key p {
+    font-size: 0.9rem;
   }
 
   .key label,
   .pick-item {
     width: 100%;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
   }
 
   #key {
@@ -1112,42 +1219,87 @@ label,
 
   .panes {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+    padding: 0.35rem 0.3rem;
+  }
+
+  .contacts h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .contacts ul {
+    flex: none;
+    display: flex;
+    flex-direction: row;
+    gap: 0.3rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    padding: 0.2rem;
+  }
+
+  .contacts li {
+    flex: 0 0 auto;
   }
 
   .contact {
-    grid-template-columns: 2.6rem minmax(0, 1fr);
-    padding: 0.3rem 0.4rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    width: auto;
+    min-height: 2.4rem;
+    padding: 0.25rem 0.55rem;
+    white-space: nowrap;
   }
 
   .contact img {
-    width: 2.6rem;
-    height: 2.6rem;
+    width: 1.65rem;
+    height: 1.65rem;
+    flex: 0 0 auto;
   }
 
   .contact-name {
-    font-size: 1.05rem;
+    font-size: 0.98rem;
   }
 
   .contact-runs {
-    font-size: 0.9rem;
+    display: none;
   }
 
   .chat-head {
     flex-wrap: wrap;
+    gap: 0.45rem;
   }
 
   .chat-head img {
-    width: 2.6rem;
-    height: 2.6rem;
+    width: 2.3rem;
+    height: 2.3rem;
+  }
+
+  .chat-who h2 {
+    font-size: 1.15rem;
   }
 
   .transcript {
     flex: none;
-    height: 55vh;
+    min-height: 14rem;
+    height: 48dvh;
+    padding: 0.45rem 0.55rem;
   }
 
   .compose {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
+  }
+
+  .compose-media .btn,
+  .compose-buttons .btn {
+    min-height: 2.55rem;
   }
 
   .compose-buttons {
@@ -1156,6 +1308,11 @@ label,
 
   .compose-buttons .btn {
     flex: 1 1 auto;
+  }
+
+  .notice {
+    font-size: 0.9rem;
+    color: var(--quiet);
   }
 
   .statusbar {

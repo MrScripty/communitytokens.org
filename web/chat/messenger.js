@@ -66,12 +66,16 @@
   ];
 
   const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
+  const POOL_ID = "__pool__"; // unified community pool option on /messenger (same-origin /v1)
   const STATUS_EVERY = 2000; // the status bar
   const BOXES_EVERY = 10000; // the site's list of online boxes, and its settings
   // A poll that has not finished by then counts as failed, so a dead connection (a phone moving
   // off the venue's Wi-Fi) shows in the status bar within seconds instead of old figures.
   const READ_TIMEOUT = 5000;
   const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // matches gateway MaxAudioBody (10 MiB)
+  const MAX_ATTACH_IMAGES = 4;
+  const MAX_IMAGE_DIM = 1024;
+  const MAX_IMAGE_FILE_BYTES = 15 * 1024 * 1024;
   const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
 
   document.addEventListener("DOMContentLoaded", start);
@@ -110,9 +114,13 @@
       roomLeave: $("room-leave"),
       roomMeta: $("room-meta"),
       transcript: $("transcript"),
+      composeDrop: $("compose-drop"),
+      attachStrip: $("attach-strip"),
       message: $("message"),
       cmdList: $("cmd-list"),
       cmdAnnounce: $("cmd-announce"),
+      imagePick: $("image-pick"),
+      imageFile: $("image-file"),
       mic: $("mic"),
       micLabel: $("mic-label"),
       audioPick: $("audio-pick"),
@@ -135,6 +143,7 @@
       preset: PRESETS[0],
       busy: null, // {ctl, preset} while an answer streams
       recorder: null, // {mr, stream, chunks, preset} while recording from the microphone
+      pendingImages: [], // [{name, dataUrl, previewUrl}] queued for the next chat message
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
       room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null },
@@ -148,7 +157,7 @@
       el.dataset.preset = p.id;
       el.hidden = p !== state.preset;
       ui.transcript.append(el);
-      convos[p.id] = { turns: [], el: el, warned: false, urls: [] }; // warned: the context warning has shown
+      convos[p.id] = { turns: [], el: el, warned: false, urls: [], lastServed: null }; // warned: the context warning has shown
       hint(p);
     }
 
@@ -164,10 +173,23 @@
       }
     }
 
+    function clearPendingImages(revoke) {
+      if (revoke) {
+        for (const item of state.pendingImages) {
+          if (item && item.previewUrl) {
+            URL.revokeObjectURL(item.previewUrl);
+          }
+        }
+      }
+      state.pendingImages = [];
+      renderAttachStrip();
+    }
+
     window.addEventListener("pagehide", (e) => {
       if (e.persisted) {
         return; // mobile bfcache: keep blob: URLs alive while the page may resume
       }
+      clearPendingImages(true);
       for (const p of PRESETS) {
         revokeURLs(convos[p.id]);
       }
@@ -334,13 +356,90 @@
       return (preferred && models.includes(preferred)) ? preferred : models[0];
     }
 
+    function boxLabelName(box) {
+      if (!box) {
+        return "the gateway";
+      }
+      return box.isPool ? "Community Pool" : box.name;
+    }
+
+    // buildPoolBox summarizes all currently online boxes into a single unified-gateway target
+    // calling same-origin /v1 (served by the gateway's unified router with failover).
+    function buildPoolBox(boxes) {
+      const dedicated = boxes.filter((b) => b && !b.isBrowserNode && b.status === "online");
+      const active = dedicated.length > 0 ? dedicated : boxes.filter((b) => b && b.status === "online");
+      let slots = 0;
+      let inFlight = 0;
+      let queue = 0;
+      const capSet = new Set();
+      const replicas = new Map();
+      const contexts = new Map();
+      for (const b of active) {
+        slots += Number.isFinite(b.slots) ? b.slots : 0;
+        inFlight += Number.isFinite(b.in_flight) ? b.in_flight : 0;
+        queue += Number.isFinite(b.queue) ? b.queue : 0;
+        const caps = capsOf(b);
+        if (caps.length === 0) {
+          capSet.add("chat");
+        } else {
+          for (const c of caps) {
+            capSet.add(c);
+          }
+        }
+        const seen = new Set();
+        for (const m of Array.isArray(b.models) ? b.models : []) {
+          const name = typeof m === "string" ? m : (m && typeof m.name === "string" ? m.name : "");
+          if (!name || seen.has(name)) {
+            continue;
+          }
+          seen.add(name);
+          replicas.set(name, (replicas.get(name) || 0) + 1);
+          const ctx = m && Number.isInteger(m.context_length) && m.context_length > 0 ? m.context_length : 0;
+          if (ctx > (contexts.get(name) || 0)) {
+            contexts.set(name, ctx);
+          }
+        }
+      }
+      const capabilities = CAP_ORDER.filter((c) => capSet.has(c));
+      const concreteModels = Array.from(replicas.keys()).sort();
+      const models = active.length > 0 ? ["auto"].concat(concreteModels) : [];
+      return {
+        name: POOL_ID,
+        display_name: "Community Pool", // bidi: static label, isolated if shown
+        status: active.length > 0 ? "online" : "offline",
+        slots: slots,
+        in_flight: inFlight,
+        queue: queue,
+        models: models,
+        modelReplicas: replicas,
+        contexts: contexts,
+        capabilities: capabilities,
+        api: "/v1",
+        isPool: true,
+        onlineCount: active.length,
+        isBrowserNode: false,
+        trustLabel: "",
+        vouchedBy: [],
+      };
+    }
+
     // resolveTarget chooses the box and model to handle cap ("chat", "images", "speech",
-    // "transcriptions"). It uses the chosen box when compatible (including legacy agents that
-    // report no capabilities), and on /messenger automatically routes to a compatible online box
-    // when the chosen box does not advertise that capability. A box it picks itself is an open one
-    // when an open box can serve (firstOpen).
+    // "transcriptions", "videos"). In Community Pool mode it routes through same-origin /v1 so
+    // the unified gateway picks a healthy capable box with failover. When a single box is pinned,
+    // it uses that box when compatible and on /messenger routes unsupported media to an online box.
     function resolveTarget(cap) {
       const cur = state.box;
+      if (cur && cur.isPool) {
+        if (!cur.capabilities.includes(cap)) {
+          return null;
+        }
+        if (cap === "chat") {
+          return { box: cur, model: state.model || "auto", routed: false };
+        }
+        const re = CAP_MODEL_RE[cap];
+        const chosen = state.model && state.model !== "auto" && re && re.test(state.model) ? state.model : "auto";
+        return { box: cur, model: chosen, routed: false };
+      }
       if (cur) {
         const caps = cur.capabilities;
         if (caps.includes(cap)) {
@@ -396,12 +495,25 @@
       showStatus();
     }
 
+    function modelOptionLabel(name) {
+      if (state.box && state.box.isPool) {
+        if (name === "auto") {
+          const n = state.box.onlineCount;
+          return "auto (best available · " + n + (n === 1 ? " box" : " boxes") + ")";
+        }
+        const count = state.box.modelReplicas ? (state.box.modelReplicas.get(name) || 0) : 0;
+        return count > 1 ? isolated(name) + " (" + count + " boxes)" : isolated(name);
+      }
+      return name;
+    }
+
     function fillModels() {
       const names = state.box ? state.box.models : [];
-      const sig = names.join("\n");
+      const labels = names.map((n) => modelOptionLabel(n));
+      const sig = names.map((n, i) => n + "\t" + labels[i]).join("\n");
       if (sig !== state.modelSig) {
         state.modelSig = sig;
-        ui.modelPick.replaceChildren(...names.map((n) => option(n, n)));
+        ui.modelPick.replaceChildren(...names.map((n, i) => option(n, labels[i])));
         if (!names.includes(state.model)) {
           state.model = names[0] || "";
         }
@@ -421,6 +533,14 @@
     function runsParts(preset) {
       if (!state.box) {
         return [ON_SITE ? "Choose a box above." : "Checking the box."];
+      }
+      if (state.box.isPool) {
+        const n = state.box.onlineCount;
+        if (n === 0) {
+          return ["Waiting for a box to come online."];
+        }
+        const chosen = state.model || "auto";
+        return ["Community Pool (", String(n), n === 1 ? " box" : " boxes", ") · ", { iso: chosen }];
       }
       if (boxSupports(state.box, "chat")) {
         if (!state.model) {
@@ -513,6 +633,9 @@
     function showRuns() {
       for (const b of ui.contacts.querySelectorAll(".contact")) {
         const preset = PRESETS.find((x) => x.id === b.dataset.preset) || null;
+        if (preset && preset.isGroup) {
+          continue;
+        }
         const target = b.querySelector("[data-f=runs]");
         if (target) {
           setParts(target, runsParts(preset));
@@ -538,13 +661,21 @@
       } else if (b.status === "online") {
         parts = ["Connected to the " + state.gatewayName];
         st = "online";
+      } else if (b.isPool) {
+        parts = ["Waiting for a box to come online."];
+        st = "offline";
       } else {
         parts = [{ iso: b.name }, " is offline"];
         st = "offline";
       }
       setParts(ui.status, parts);
       setData(ui.status, "state", st);
-      setText(ui.load, st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "");
+      if (st === "online" && b.isPool) {
+        const count = b.onlineCount + (b.onlineCount === 1 ? " online box" : " online boxes");
+        setText(ui.load, b.slots ? count + " · " + b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : count);
+      } else {
+        setText(ui.load, st === "online" && b.slots ? b.in_flight + " of " + b.slots + " slots in use, " + b.queue + " waiting" : "");
+      }
     }
 
     // getJSON reads one of the site's answers. It throws when the server cannot be reached or has
@@ -610,9 +741,13 @@
       };
     }
 
-    // The site: the chosen box's card (or browser node state when a vouched browser tab is selected).
+    // The site: the chosen box's card (or pool refresh / browser node state).
     async function checkChosen() {
       if (!state.box) {
+        return;
+      }
+      if (state.box.isPool) {
+        await listBoxes();
         return;
       }
       const name = state.box.name;
@@ -689,10 +824,17 @@
         return;
       }
       fillBoxes();
-      if (!state.box && state.boxes.length > 0) {
+      if (state.box && state.box.isPool) {
+        state.box = buildPoolBox(state.boxes);
+        state.checkFailed = "";
+        fillModels();
+      } else if (!state.box && state.boxes.length > 0) {
         const wantedTab = requestedTab && state.boxes.find((b) => b.isBrowserNode && b.name === requestedTab);
-        const preferred = wantedTab || firstOpen((b) => boxSupports(b, "chat")) || firstOpen(() => true);
-        chooseBox(preferred.name);
+        if (wantedTab) {
+          chooseBox(wantedTab.name);
+        } else {
+          chooseBox(POOL_ID);
+        }
       }
       showRuns();
       showStatus();
@@ -700,6 +842,10 @@
 
     // boxLabel is a box's option in the picker: each of its producer strings isolated.
     function boxLabel(c) {
+      if (c.isPool) {
+        const n = c.onlineCount || 0;
+        return "Community Pool (auto · " + n + (n === 1 ? " box" : " boxes") + ")";
+      }
       if (c.isBrowserNode) {
         const m = c.models && c.models[0] ? c.models[0].name : "wasm";
         return "[WASM TAB] " + isolated(c.display_name || c.name) + " · " + isolated(m);
@@ -717,7 +863,10 @@
 
     function fillBoxes() {
       const list = state.boxes.slice();
-      if (state.box && !list.some((c) => c.name === state.box.name)) {
+      if (ON_SITE && (list.length > 0 || (state.box && state.box.isPool))) {
+        list.unshift(buildPoolBox(state.boxes));
+      }
+      if (state.box && !state.box.isPool && !list.some((c) => c.name === state.box.name)) {
         list.push(Object.assign({}, state.box, { location: "" }));
       }
       const sig = list.map((c) => c.name + "\t" + boxLabel(c)).join("\n");
@@ -736,6 +885,17 @@
     }
 
     function chooseBox(name) {
+      if (name === POOL_ID) {
+        state.modelSig = null;
+        state.box = buildPoolBox(state.boxes);
+        state.checkFailed = "";
+        fillBoxes();
+        fillModels();
+        showStatus();
+        ui.boxPick.value = POOL_ID;
+        statusPoller.now();
+        return;
+      }
       const c = state.boxes.find((b) => b.name === name);
       if (!c) {
         return;
@@ -1218,7 +1378,7 @@
     // a stream): it leads with the box's name, and when the conversation no longer fits it says
     // how to go on.
     function failed(box, status, data) {
-      let s = box.name + ": " + (errorOf(data) || (status ? "error " + status : "error"));
+      let s = boxLabelName(box) + ": " + (errorOf(data) || (status ? "error " + status : "error"));
       if (tooLong(status, data)) {
         s += (/[.!?]$/.test(s) ? "" : ".") + " Clear the conversation to start again.";
       }
@@ -1503,6 +1663,9 @@
       ui.askAI.hidden = !inGroup;
       ui.askAI.disabled = busy || rec || !state.room.code;
       ui.stop.disabled = !busy;
+      if (ui.imagePick) {
+        ui.imagePick.disabled = busy || rec || inGroup;
+      }
       ui.mic.disabled = busy && !rec;
       ui.audioPick.disabled = busy || rec;
       ui.clear.disabled = busy && state.busy.preset === state.preset;
@@ -1541,7 +1704,7 @@
         const elapsed = Math.floor((performance.now() - started) / 1000);
         const suffix = elapsed > 0 ? " · " + elapsed + " s" : "";
         if (stage === "decoding") {
-          setText(elNode, "Decoding image on " + box.name + suffix);
+          setText(elNode, "Decoding image on " + boxLabelName(box) + suffix);
           return;
         }
         if (stepTotal > 0 && stepNow >= 0) {
@@ -1549,9 +1712,9 @@
           setText(elNode, baseLabel + " · step " + stepNow + " of " + stepTotal + " (" + pct + "%)" + suffix);
           return;
         }
-        const cur = state.box && state.box.name === box.name ? state.box : null;
+        const cur = state.box && box && state.box.name === box.name ? state.box : null;
         if (cur && cur.slots > 0 && cur.in_flight >= cur.slots && cur.queue > 0) {
-          setText(elNode, "Waiting in line on " + box.name + " (" + cur.queue + " waiting)" + (elapsed > 0 ? " · " + elapsed + " s" : ""));
+          setText(elNode, "Waiting in line on " + boxLabelName(box) + " (" + cur.queue + " waiting)" + (elapsed > 0 ? " · " + elapsed + " s" : ""));
           return;
         }
         setText(elNode, baseLabel + suffix);
@@ -1649,6 +1812,21 @@
       return failed(box, res.status, data);
     }
 
+    // resolvedBox looks up the concrete Hero Box named by X-CT-Box when routing through /v1.
+    function resolvedBox(name, fallbackBox) {
+      if (!name) {
+        return fallbackBox;
+      }
+      const found = state.boxes.find((b) => b && b.name === name);
+      if (found) {
+        return cardToBox(found, String(found.api_base || ""));
+      }
+      if (fallbackBox && fallbackBox.name === name) {
+        return fallbackBox;
+      }
+      return { name: name, display_name: "" }; // bidi: empty string
+    }
+
     // mediaCredit returns a <figcaption class="media-credit"> recognizing the community compute
     // provider, model, generation time and gateway behind a generated media artifact.
     function mediaCredit(box, model, elapsed) {
@@ -1680,11 +1858,13 @@
       }
       const box = target.box;
       const model = target.model;
+      let creditBox = box;
+      let creditModel = model;
       const convo = convos[p.id];
       clearRetries(convo);
       line(p, "You", "you").textContent = "/image " + prompt;
       scrollDown(true);
-      const waiting = startWaiting(p, "Generating image on " + box.name, box, true);
+      const waiting = startWaiting(p, "Generating image on " + boxLabelName(box), box, true);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
@@ -1699,15 +1879,31 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model: model, prompt: prompt, n: 1, response_format: "b64_json", stream: true }),
         }, ctl.signal);
+        const hBox = res.headers.get("X-CT-Box");
+        const hModel = res.headers.get("X-CT-Model");
+        if (hBox) {
+          creditBox = resolvedBox(hBox, box);
+        }
+        if (hModel) {
+          creditModel = hModel;
+        }
         if (!res.ok) {
           failStatus = res.status;
-          failure = await readError(res, box);
+          failure = await readError(res, creditBox);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
           if (ct.includes("text/event-stream")) {
             await readStream(res, (obj) => {
+              if (obj.communitytokens) {
+                if (obj.communitytokens.node) {
+                  creditBox = resolvedBox(obj.communitytokens.node, creditBox);
+                }
+                if (obj.communitytokens.model) {
+                  creditModel = obj.communitytokens.model;
+                }
+              }
               if (obj.error) {
-                failure = failed(box, 0, obj);
+                failure = failed(creditBox, 0, obj);
                 return;
               }
               if (typeof obj.step === "number" && typeof obj.total_steps === "number" && obj.total_steps > 0) {
@@ -1726,13 +1922,21 @@
               }
             });
             if (!failure && !blobs.length) {
-              failure = box.name + ": no inline image data returned.";
+              failure = boxLabelName(creditBox) + ": no inline image data returned.";
             }
           } else if (ct.startsWith("image/png") || ct.startsWith("image/jpeg") || ct.startsWith("image/webp")) {
             const b = await res.blob();
             blobs.push({ blob: b, ext: imageExt(ct) });
           } else {
             const data = await res.json();
+            if (data && data.communitytokens) {
+              if (data.communitytokens.node) {
+                creditBox = resolvedBox(data.communitytokens.node, creditBox);
+              }
+              if (data.communitytokens.model) {
+                creditModel = data.communitytokens.model;
+              }
+            }
             const items = data && Array.isArray(data.data) ? data.data : [];
             for (const item of items) {
               if (item && typeof item.b64_json === "string" && item.b64_json) {
@@ -1740,13 +1944,13 @@
               }
             }
             if (!blobs.length) {
-              failure = box.name + ": no inline image data returned.";
+              failure = boxLabelName(creditBox) + ": no inline image data returned.";
             }
           }
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + box.name + ".";
+          failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
       const stopped = ctl.signal.aborted;
@@ -1778,7 +1982,7 @@
           save.href = url;
           save.download = "image-" + (idx + 1) + "." + item.ext;
           actions.append(save);
-          fig.append(img, mediaCredit(box, model, elapsed), actions);
+          fig.append(img, mediaCredit(creditBox, creditModel, elapsed), actions);
           gallery.append(fig);
         });
         target.append(gallery);
@@ -1827,11 +2031,13 @@
       }
       const box = target.box;
       const model = target.model;
+      let creditBox = box;
+      let creditModel = model;
       const convo = convos[p.id];
       clearRetries(convo);
       line(p, "You", "you").textContent = "/video " + prompt;
       scrollDown(true);
-      const waiting = startWaiting(p, "Generating video on " + box.name, box, true);
+      const waiting = startWaiting(p, "Generating video on " + boxLabelName(box), box, true);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
@@ -1846,15 +2052,31 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model: model, prompt: prompt }),
         }, ctl.signal);
+        const hBox = res.headers.get("X-CT-Box");
+        const hModel = res.headers.get("X-CT-Model");
+        if (hBox) {
+          creditBox = resolvedBox(hBox, box);
+        }
+        if (hModel) {
+          creditModel = hModel;
+        }
         if (!res.ok) {
           failStatus = res.status;
-          failure = await readError(res, box);
+          failure = await readError(res, creditBox);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
           if (ct.startsWith("video/") || ct.startsWith("application/octet-stream")) {
             clip = { blob: await res.blob(), ext: videoExt(ct) };
           } else {
             const data = await res.json();
+            if (data && data.communitytokens) {
+              if (data.communitytokens.node) {
+                creditBox = resolvedBox(data.communitytokens.node, creditBox);
+              }
+              if (data.communitytokens.model) {
+                creditModel = data.communitytokens.model;
+              }
+            }
             const inline = (data && typeof data.b64_json === "string" && data.b64_json) ||
               (data && Array.isArray(data.data) && data.data[0] && typeof data.data[0].b64_json === "string" ? data.data[0].b64_json : "");
             if (inline) {
@@ -1864,7 +2086,7 @@
               let jobStatus = String(data.status || "queued").toLowerCase();
               while (!ctl.signal.aborted && jobStatus !== "completed" && jobStatus !== "succeeded") {
                 if (jobStatus === "failed" || jobStatus === "cancelled" || jobStatus === "canceled") {
-                  failure = box.name + ": video job " + jobStatus + ".";
+                  failure = boxLabelName(creditBox) + ": video job " + jobStatus + ".";
                   break;
                 }
                 await waitAbortable(2000, ctl.signal);
@@ -1874,7 +2096,7 @@
                 const poll = await callBox(box.api, "/videos/" + encodeURIComponent(jobId), { method: "GET" }, ctl.signal);
                 if (!poll.ok) {
                   failStatus = poll.status;
-                  failure = await readError(poll, box);
+                  failure = await readError(poll, creditBox);
                   break;
                 }
                 const info = await poll.json();
@@ -1888,20 +2110,20 @@
                 const dl = await callBox(box.api, "/videos/" + encodeURIComponent(jobId) + "/content", { method: "GET" }, ctl.signal);
                 if (!dl.ok) {
                   failStatus = dl.status;
-                  failure = await readError(dl, box);
+                  failure = await readError(dl, creditBox);
                 } else {
                   const dlCT = (dl.headers.get("Content-Type") || "").toLowerCase();
                   clip = { blob: await dl.blob(), ext: videoExt(dlCT) };
                 }
               }
             } else {
-              failure = box.name + ": no video data or job id returned.";
+              failure = boxLabelName(creditBox) + ": no video data or job id returned.";
             }
           }
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + box.name + ".";
+          failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
       const stopped = ctl.signal.aborted;
@@ -1932,7 +2154,7 @@
         save.href = url;
         save.download = "video." + clip.ext;
         actions.append(save);
-        fig.append(vid, mediaCredit(box, model, elapsed), actions);
+        fig.append(vid, mediaCredit(creditBox, creditModel, elapsed), actions);
         out.append(fig);
         note(p, "meta", "Generated video in " + elapsed);
         scrollDown(true);
@@ -2104,9 +2326,11 @@
       }
       const box = target.box;
       const model = target.model;
+      let creditBox = box;
+      let creditModel = model;
       const convo = convos[p.id];
       clearRetries(convo);
-      const waiting = startWaiting(p, "Generating speech on " + box.name, box);
+      const waiting = startWaiting(p, "Generating speech on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
@@ -2122,13 +2346,21 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model: model, input: text, voice: "alloy", response_format: "mp3" }),
         }, ctl.signal);
+        const hBox = res.headers.get("X-CT-Box");
+        const hModel = res.headers.get("X-CT-Model");
+        if (hBox) {
+          creditBox = resolvedBox(hBox, box);
+        }
+        if (hModel) {
+          creditModel = hModel;
+        }
         if (!res.ok) {
           failStatus = res.status;
-          failure = await readError(res, box);
+          failure = await readError(res, creditBox);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
           if (ct.includes("application/json")) {
-            failure = await readError(res, box);
+            failure = await readError(res, creditBox);
           } else {
             audioBlob = await res.blob();
             ext = audioExt(ct);
@@ -2136,7 +2368,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + box.name + ".";
+          failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
       const stopped = ctl.signal.aborted;
@@ -2166,8 +2398,8 @@
             old.remove();
           }
           const credit = el("span", "media-credit-inline");
-          const provider = box.display_name ? [{ iso: box.display_name }, " (", { iso: box.name }, ")"] : [{ iso: box.name }];
-          setParts(credit, ["Provider: "].concat(provider, model ? [" · ", { iso: model }] : [], [" · ", elapsed]));
+          const provider = creditBox.display_name ? [{ iso: creditBox.display_name }, " (", { iso: creditBox.name }, ")"] : [{ iso: creditBox.name }];
+          setParts(credit, ["Provider: "].concat(provider, creditModel ? [" · ", { iso: creditModel }] : [], [" · ", elapsed]));
           mountEl.append(audio, save, credit);
         } else {
           const target = line(p, p.name, "media");
@@ -2175,7 +2407,7 @@
           const fig = el("figure", "media-figure");
           const actions = el("div", "media-actions");
           actions.append(save);
-          fig.append(audio, mediaCredit(box, model, elapsed), actions);
+          fig.append(audio, mediaCredit(creditBox, creditModel, elapsed), actions);
           wrap.append(fig);
           target.append(wrap);
           note(p, "meta", "Generated speech in " + elapsed);
@@ -2196,12 +2428,43 @@
       speakText(p, arg, null);
     }
 
-    function addSpeakButton(p, answer) {
+    function addAnswerActions(p, answer, promptText, attachedImages, servedBox, servedModel) {
       const actions = el("div", "answer-actions");
-      const btn = el("button", "btn btn-sm", "Speak");
-      btn.type = "button";
-      btn.addEventListener("click", () => speakText(p, answer, actions));
-      actions.append(btn);
+      const speakBtn = el("button", "btn btn-sm", "Speak");
+      speakBtn.type = "button";
+      speakBtn.addEventListener("click", () => speakText(p, answer, actions));
+      actions.append(speakBtn);
+
+      const copyBtn = el("button", "btn btn-sm", "Copy");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", () => {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) {
+          return;
+        }
+        navigator.clipboard.writeText(answer).then(() => {
+          copyBtn.textContent = "Copied";
+          setTimeout(() => { copyBtn.textContent = "Copy"; }, 1600);
+        }).catch(() => {});
+      });
+      actions.append(copyBtn);
+
+      if (promptText) {
+        const regenBtn = el("button", "btn btn-sm", "Regenerate");
+        regenBtn.type = "button";
+        regenBtn.addEventListener("click", () => send(promptText, attachedImages));
+        actions.append(regenBtn);
+      }
+
+      if (ON_SITE && servedBox) {
+        const prov = el("span", "turn-provenance");
+        const parts = ["Served by ", { iso: servedBox }];
+        if (servedModel) {
+          parts.push(" · ", { iso: servedModel });
+        }
+        setParts(prov, parts);
+        actions.append(prov);
+      }
+
       convos[p.id].el.append(actions);
       scrollDown(false); // as note does, so a reader at the end stays at the end
     }
@@ -2283,9 +2546,11 @@
       }
       const box = target.box;
       const model = target.model;
+      let creditBox = box;
+      let creditModel = model;
       const convo = convos[p.id];
       clearRetries(convo);
-      const waiting = startWaiting(p, "Transcribing audio on " + box.name, box);
+      const waiting = startWaiting(p, "Transcribing audio on " + boxLabelName(box), box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
@@ -2302,24 +2567,40 @@
           method: "POST",
           body: fd,
         }, ctl.signal);
+        const hBox = res.headers.get("X-CT-Box");
+        const hModel = res.headers.get("X-CT-Model");
+        if (hBox) {
+          creditBox = resolvedBox(hBox, box);
+        }
+        if (hModel) {
+          creditModel = hModel;
+        }
         if (!res.ok) {
           failStatus = res.status;
-          failure = await readError(res, box);
+          failure = await readError(res, creditBox);
         } else {
           const ct = (res.headers.get("Content-Type") || "").toLowerCase();
           if (ct.includes("application/json")) {
             const data = await res.json();
+            if (data && data.communitytokens) {
+              if (data.communitytokens.node) {
+                creditBox = resolvedBox(data.communitytokens.node, creditBox);
+              }
+              if (data.communitytokens.model) {
+                creditModel = data.communitytokens.model;
+              }
+            }
             transcript = data && typeof data.text === "string" ? data.text.trim() : "";
           } else {
             transcript = (await res.text()).trim();
           }
           if (!transcript) {
-            failure = box.name + ": no transcript returned.";
+            failure = boxLabelName(creditBox) + ": no transcript returned.";
           }
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + box.name + ".";
+          failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
       const stopped = ctl.signal.aborted;
@@ -2339,8 +2620,8 @@
         ui.message.value = ui.message.value ? ui.message.value.trimEnd() + " " + transcript : transcript;
         ui.message.focus();
         const m = note(p, "meta", "");
-        const provider = box.display_name ? [{ iso: box.display_name }, " (", { iso: box.name }, ")"] : [{ iso: box.name }];
-        setParts(m, ["Transcribed in ", secs(performance.now() - t0), " on "].concat(provider, model ? [" · ", { iso: model }] : []));
+        const provider = creditBox.display_name ? [{ iso: creditBox.display_name }, " (", { iso: creditBox.name }, ")"] : [{ iso: creditBox.name }];
+        setParts(m, ["Transcribed in ", secs(performance.now() - t0), " on "].concat(provider, creditModel ? [" · ", { iso: creditModel }] : []));
       }
       scrollDown(false);
       statusPoller.now();
@@ -2403,6 +2684,142 @@
       mr.start();
     }
 
+    // ---- Multimodal photo attachments & cross-box history ----
+
+    function readBlobAsDataURL(blob) {
+      return new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(typeof fr.result === "string" ? fr.result : "");
+        fr.onerror = () => reject(new Error("read failed"));
+        fr.readAsDataURL(blob);
+      });
+    }
+
+    // prepareImageAttachment downscales a photo on an offscreen canvas so mobile camera photos
+    // stay compact and fast over the gateway while keeping a CSP-safe blob: URL for preview.
+    async function prepareImageAttachment(file) {
+      const previewUrl = URL.createObjectURL(file);
+      let dataUrl = "";
+      try {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = previewUrl;
+        });
+        const w = img.naturalWidth || 0;
+        const h = img.naturalHeight || 0;
+        if (w > 0 && h > 0) {
+          const scale = Math.min(1, MAX_IMAGE_DIM / Math.max(w, h));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+          }
+        }
+      } catch (e) {
+        dataUrl = "";
+      }
+      if (!dataUrl || !dataUrl.startsWith("data:image/")) {
+        dataUrl = await readBlobAsDataURL(file);
+      }
+      return {
+        name: file.name || "photo.jpg",
+        dataUrl: dataUrl,
+        previewUrl: previewUrl,
+      };
+    }
+
+    function renderAttachStrip() {
+      if (!ui.attachStrip) {
+        return;
+      }
+      if (state.pendingImages.length === 0) {
+        ui.attachStrip.hidden = true;
+        ui.attachStrip.replaceChildren();
+        return;
+      }
+      ui.attachStrip.replaceChildren(...state.pendingImages.map((item, idx) => {
+        const chip = el("div", "attach-chip");
+        const img = el("img", "attach-chip-img");
+        img.src = item.previewUrl;
+        img.alt = item.name;
+        const label = el("span", "attach-chip-name", item.name);
+        const rm = el("button", "btn btn-sm attach-chip-remove", "×");
+        rm.type = "button";
+        rm.setAttribute("aria-label", "Remove " + item.name);
+        rm.addEventListener("click", () => {
+          const removed = state.pendingImages.splice(idx, 1)[0];
+          if (removed && removed.previewUrl) {
+            URL.revokeObjectURL(removed.previewUrl);
+          }
+          renderAttachStrip();
+        });
+        chip.append(img, label, rm);
+        return chip;
+      }));
+      ui.attachStrip.hidden = false;
+    }
+
+    async function addPendingImages(fileList) {
+      const files = Array.from(fileList || []).filter((f) => f && typeof f.type === "string" && f.type.startsWith("image/"));
+      if (!files.length) {
+        return;
+      }
+      const remaining = MAX_ATTACH_IMAGES - state.pendingImages.length;
+      if (remaining <= 0) {
+        ui.keyNote.textContent = "Up to " + MAX_ATTACH_IMAGES + " photos per message.";
+        return;
+      }
+      ui.keyNote.textContent = "";
+      for (const f of files.slice(0, remaining)) {
+        if (f.size > MAX_IMAGE_FILE_BYTES) {
+          ui.keyNote.textContent = "Each photo must be 15 MB or smaller.";
+          continue;
+        }
+        try {
+          const item = await prepareImageAttachment(f);
+          if (item && item.dataUrl) {
+            state.pendingImages.push(item);
+          }
+        } catch (e) {
+          ui.keyNote.textContent = "Could not read photo.";
+        }
+      }
+      renderAttachStrip();
+      ui.message.focus();
+    }
+
+    // buildHistoryMessages serializes the full conversation for the next request so context
+    // carries cleanly across different boxes and models. Older image turns become compact text
+    // notes (the assistant's visual description remains in history), keeping follow-ups compatible
+    // with text-only boxes while sending currentImages as OpenAI image_url parts.
+    function buildHistoryMessages(p, currentText, currentImages) {
+      const convo = convos[p.id];
+      const out = [{ role: "system", content: p.system }];
+      for (const turn of convo.turns) {
+        if (turn.role === "user" && turn.imageCount > 0) {
+          const prefix = "[Attached " + turn.imageCount + (turn.imageCount === 1 ? " photo" : " photos") + "] ";
+          out.push({ role: "user", content: prefix + turn.content });
+        } else {
+          out.push({ role: turn.role, content: turn.content });
+        }
+      }
+      if (currentImages && currentImages.length > 0) {
+        const parts = [{ type: "text", text: currentText }];
+        for (const img of currentImages) {
+          parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+        }
+        out.push({ role: "user", content: parts });
+      } else {
+        out.push({ role: "user", content: currentText });
+      }
+      return out;
+    }
+
     // cutOff puts the line under an answer that stopped at the token limit, cap (0 when the page
     // has not heard it), with a Continue button that asks the model to go on. The button goes once
     // it is used or another message is sent in the conversation; the line stays.
@@ -2417,9 +2834,9 @@
       scrollDown(false);
     }
 
-    // send sends the message typed in the box, or asked when it is given (Continue's turn), which
-    // leaves what is typed in the box as it is.
-    async function send(asked) {
+    // send sends the message typed in the box (plus any attached photos), or asked when it is
+    // given (Continue or Regenerate), which leaves what is typed in the box as it is.
+    async function send(asked, extraImages) {
       if (state.busy) {
         return;
       }
@@ -2430,11 +2847,15 @@
       }
       const typed = asked === undefined;
       let text = typed ? ui.message.value.trim() : asked;
-      if (!text) {
+      const attached = typed ? state.pendingImages.slice() : (Array.isArray(extraImages) ? extraImages.slice() : []);
+      if (!text && attached.length === 0) {
         ui.message.focus();
         return;
       }
-      if (typed) {
+      if (!text && attached.length > 0) {
+        text = attached.length === 1 ? "Describe this photo." : "Describe these photos.";
+      }
+      if (typed && attached.length === 0) {
         closeAutocomplete();
         if (text.startsWith("//")) {
           text = text.slice(1);
@@ -2471,13 +2892,33 @@
         b.remove(); // a new turn, Continue's own included, ends what the last answer's Continue offered
       }
       clearRetries(convo);
-      const messages = [{ role: "system", content: p.system }].concat(convo.turns, [{ role: "user", content: text }]);
-      line(p, "You", "you").textContent = text;
+      const messages = buildHistoryMessages(p, text, attached);
+      const userOut = line(p, "You", "you");
+      userOut.textContent = text;
+      if (attached.length > 0) {
+        const gal = el("div", "attach-gallery");
+        for (const imgItem of attached) {
+          const thumb = el("img", "attach-thumb");
+          if (imgItem.previewUrl) {
+            if (typed) {
+              convo.urls.push(imgItem.previewUrl);
+            }
+            thumb.src = imgItem.previewUrl;
+          } else if (imgItem.dataUrl) {
+            thumb.src = imgItem.dataUrl;
+          }
+          thumb.alt = imgItem.name || "Attached photo";
+          thumb.addEventListener("load", () => scrollDown(true));
+          gal.append(thumb);
+        }
+        userOut.append(gal);
+      }
       if (typed) {
         ui.message.value = "";
+        clearPendingImages(false);
       }
       scrollDown(true);
-      const waiting = startWaiting(p, "Waiting for " + box.name + ".", box);
+      const waiting = startWaiting(p, "Waiting for " + boxLabelName(box) + ".", box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       showButtons();
@@ -2491,9 +2932,37 @@
       let failStatus = 0;
       let answer = "";
       let answerEl = null;
+      let servedBox = box.isPool ? "" : box.name;
+      let servedModel = box.isPool && model === "auto" ? "" : model;
+      let handoffShown = false;
+      const showHandoffIfNeeded = () => {
+        if (handoffShown || !ON_SITE || !convo.lastServed || !servedBox || convo.lastServed.box === servedBox) {
+          return;
+        }
+        handoffShown = true;
+        const h = el("p", "handoff");
+        const parts = ["Context carried from ", { iso: convo.lastServed.box }, " to ", { iso: servedBox }];
+        if (servedModel) {
+          parts.push(" · ", { iso: servedModel });
+        }
+        setParts(h, parts);
+        if (answerEl && answerEl.parentElement) {
+          answerEl.parentElement.before(h);
+        } else {
+          convo.el.append(h);
+        }
+      };
       const onEvent = (obj) => {
+        if (obj.communitytokens) {
+          if (obj.communitytokens.node) {
+            servedBox = obj.communitytokens.node;
+          }
+          if (obj.communitytokens.model) {
+            servedModel = obj.communitytokens.model;
+          }
+        }
         if (obj.error) {
-          failure = failed(box, 0, obj);
+          failure = failed(resolvedBox(servedBox, box), 0, obj);
           return;
         }
         const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
@@ -2513,6 +2982,7 @@
           if (content) {
             if (!answerEl) {
               waiting.stop();
+              showHandoffIfNeeded();
               answerEl = line(p, p.name, "them");
             }
             answer += content;
@@ -2530,9 +3000,17 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model: model, messages: messages, stream: true }),
         }, ctl.signal);
+        const hBox = res.headers.get("X-CT-Box");
+        const hModel = res.headers.get("X-CT-Model");
+        if (hBox) {
+          servedBox = hBox;
+        }
+        if (hModel) {
+          servedModel = hModel;
+        }
         if (!res.ok) {
           failStatus = res.status;
-          failure = await readError(res, box);
+          failure = await readError(res, resolvedBox(servedBox, box));
         } else if ((res.headers.get("Content-Type") || "").includes("text/event-stream")) {
           await readStream(res, onEvent);
         } else {
@@ -2540,7 +3018,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + box.name + ".";
+          failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
       const stopped = ctl.signal.aborted;
@@ -2552,21 +3030,35 @@
       convo.el.removeAttribute("aria-busy");
       showButtons();
 
+      const savedImages = attached.map((i) => ({ name: i.name, dataUrl: i.dataUrl, previewUrl: i.previewUrl }));
       if (stopped) {
         if (answer) {
-          convo.turns.push({ role: "user", content: text }, { role: "assistant", content: answer });
+          convo.turns.push(
+            { role: "user", content: text, imageCount: attached.length },
+            { role: "assistant", content: answer, box: servedBox, model: servedModel }
+          );
+          if (servedBox) {
+            convo.lastServed = { box: servedBox, model: servedModel };
+          }
         }
         note(p, "meta", answer ? "Stopped." : "Stopped before the first token.");
       } else if (failure) {
         note(p, "system", failure); // the turn stays out of the history
         if (failStatus === 429 || failStatus === 503) {
-          addRetry(p, () => send(text));
+          addRetry(p, () => send(text, savedImages));
         }
       } else {
         if (!answerEl) {
+          showHandoffIfNeeded();
           answerEl = line(p, p.name, "them");
         }
-        convo.turns.push({ role: "user", content: text }, { role: "assistant", content: answer });
+        convo.turns.push(
+          { role: "user", content: text, imageCount: attached.length },
+          { role: "assistant", content: answer, box: servedBox, model: servedModel }
+        );
+        if (servedBox) {
+          convo.lastServed = { box: servedBox, model: servedModel };
+        }
         let meta = "Token counts not reported";
         if (usage && Number.isFinite(usage.prompt_tokens) && Number.isFinite(usage.completion_tokens)) {
           meta = num(usage.prompt_tokens) + " prompt and " + num(usage.completion_tokens) + " completion tokens";
@@ -2575,7 +3067,7 @@
           meta += ", first token in " + secs(first - t0);
         }
         if (answer) {
-          addSpeakButton(p, answer); // above the token line, which stays right above a cut-off or context warning
+          addAnswerActions(p, answer, text, savedImages, servedBox, servedModel); // above the token line, which stays right above a cut-off or context warning
         }
         note(p, "meta", meta);
         const completion = usage && Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : -1;
@@ -2825,24 +3317,42 @@
         return;
       }
       const messages = [{ role: "system", content: groupPreset.system }].concat(history);
-      const waiting = startWaiting(groupPreset, "Asking " + box.name + " (" + model + ") for the room.", box);
+      const waiting = startWaiting(groupPreset, "Asking " + boxLabelName(box) + " (" + model + ") for the room.", box);
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: groupPreset };
       showButtons();
       let answer = "";
       let failure = "";
+      let servedBox = box.isPool ? "" : box.name;
+      let servedModel = model;
       try {
         const res = await callBox(box.api, "/chat/completions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model: model, messages: messages, stream: true }),
         }, ctl.signal);
+        const hBox = res.headers.get("X-CT-Box");
+        const hModel = res.headers.get("X-CT-Model");
+        if (hBox) {
+          servedBox = hBox;
+        }
+        if (hModel) {
+          servedModel = hModel;
+        }
         if (!res.ok) {
-          failure = await readError(res, box);
+          failure = await readError(res, resolvedBox(servedBox, box));
         } else {
           await readStream(res, (obj) => {
+            if (obj.communitytokens) {
+              if (obj.communitytokens.node) {
+                servedBox = obj.communitytokens.node;
+              }
+              if (obj.communitytokens.model) {
+                servedModel = obj.communitytokens.model;
+              }
+            }
             if (obj.error) {
-              failure = failed(box, 0, obj);
+              failure = failed(resolvedBox(servedBox, box), 0, obj);
               return;
             }
             const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
@@ -2854,7 +3364,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + box.name + ".";
+          failure = "Could not reach " + boxLabelName(box) + ".";
         }
       }
       const stopped = ctl.signal.aborted;
@@ -2871,10 +3381,10 @@
       }
       if (answer.trim()) {
         await postToRoom({
-          author: model,
+          author: servedModel || model,
           kind: "ai",
-          box: box.name,
-          model: model,
+          box: servedBox || boxLabelName(box),
+          model: servedModel || model,
           text: answer.trim(),
         });
       }
@@ -2933,6 +3443,54 @@
         setTimeout(() => { ui.roomCopy.textContent = "Copy invite link"; }, 1800);
       }).catch(() => {});
     });
+    if (ui.imagePick && ui.imageFile) {
+      ui.imagePick.addEventListener("click", () => ui.imageFile.click());
+      ui.imageFile.addEventListener("change", () => {
+        const list = ui.imageFile.files ? Array.from(ui.imageFile.files) : [];
+        ui.imageFile.value = "";
+        if (list.length) {
+          addPendingImages(list);
+        }
+      });
+    }
+    if (ui.composeDrop) {
+      ui.composeDrop.addEventListener("dragover", (e) => {
+        if (state.preset.isGroup) {
+          return;
+        }
+        e.preventDefault();
+        ui.composeDrop.classList.add("is-dragover");
+      });
+      ui.composeDrop.addEventListener("dragleave", () => {
+        ui.composeDrop.classList.remove("is-dragover");
+      });
+      ui.composeDrop.addEventListener("drop", (e) => {
+        ui.composeDrop.classList.remove("is-dragover");
+        if (state.preset.isGroup || !e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) {
+          return;
+        }
+        e.preventDefault();
+        addPendingImages(e.dataTransfer.files);
+      });
+    }
+    ui.message.addEventListener("paste", (e) => {
+      if (state.preset.isGroup || !e.clipboardData || !e.clipboardData.items) {
+        return;
+      }
+      const imgs = [];
+      for (const item of Array.from(e.clipboardData.items)) {
+        if (item.kind === "file" && item.type && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) {
+            imgs.push(f);
+          }
+        }
+      }
+      if (imgs.length) {
+        e.preventDefault();
+        addPendingImages(imgs);
+      }
+    });
     ui.mic.addEventListener("click", () => toggleMic());
     ui.audioPick.addEventListener("click", () => ui.audioFile.click());
     ui.audioFile.addEventListener("change", () => {
@@ -2984,6 +3542,8 @@
       revokeURLs(convos[state.preset.id]);
       convos[state.preset.id].turns = [];
       convos[state.preset.id].warned = false; // a new conversation, warned afresh near the context
+      convos[state.preset.id].lastServed = null;
+      clearPendingImages(true);
       hint(state.preset);
       ui.message.focus();
     });

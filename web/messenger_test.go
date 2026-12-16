@@ -510,3 +510,40 @@ func TestChatCouncilSupport(t *testing.T) {
 		}
 	}
 }
+
+// TestChatUnifiedPoolMultimodalAndMobile verifies #185: unified Community Pool (/v1) mode with
+// per-turn Hero Box provenance, multimodal vision photo attachments (file picker, paste and drop),
+// cross-box context preservation, quick reply actions (Copy, Regenerate, Speak), and mobile-first
+// horizontal contact tabs.
+func TestChatUnifiedPoolMultimodalAndMobile(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="attach-strip"`, `id="image-pick"`, `id="image-file"`, `accept="image/*"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`const POOL_ID = "__pool__"`,
+		`function buildPoolBox(`,
+		`function buildHistoryMessages(`,
+		`async function prepareImageAttachment(`,
+		`"X-CT-Box"`, `"X-CT-Model"`, `obj.communitytokens`,
+		`"Served by "`, `"Context carried from "`,
+		`"image_url"`, `"Copy"`, `"Regenerate"`,
+		`"paste"`, `"drop"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.attach-strip`, `.attach-chip`, `.attach-gallery`, `.attach-thumb`,
+		`.turn-provenance`, `.handoff`, `overflow-x: auto`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

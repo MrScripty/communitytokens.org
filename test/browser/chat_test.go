@@ -728,7 +728,7 @@ const (
 	jsConvo = `document.querySelector(".convo:not([hidden])")`
 	jsMetas = `[...` + jsConvo + `.querySelectorAll(".meta")].map(e => e.textContent)`
 	// jsMarks is the colour of the contacts' online marks, "<colour> x<count>" when all agree.
-	jsMarks = `(() => { const c = [...document.querySelectorAll(".contact-name")].map(e => getComputedStyle(e, "::before").backgroundColor);
+	jsMarks = `(() => { const c = [...document.querySelectorAll("#contacts li:not([hidden]) .contact-name")].map(e => getComputedStyle(e, "::before").backgroundColor);
 		return new Set(c).size === 1 ? c[0] + " x" + c.length : c.join(", "); })()`
 )
 
@@ -814,7 +814,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	if got := p.text("#chat-runs"); got != "on "+chatBox+" · "+chatModel {
 		t.Errorf("runs on %q", got)
 	}
-	runs := chatRun(p, "contact runs", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".contact")].map(b =>
+	runs := chatRun(p, "contact runs", chromedp.Evaluate[[]string](`[...document.querySelectorAll("#contacts li:not([hidden]) .contact")].map(b =>
 		b.querySelector(".contact-name").textContent + " | " + b.querySelector(".contact-runs").textContent)`))
 	if len(runs) != 4 {
 		t.Errorf("contacts %q", runs)
@@ -1062,24 +1062,33 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		}
 	}
 
-	// 6. The site's /messenger, with the key in its address as the key panel links it: choose a
-	// box and model, and the call goes to the box host from the site's origin.
+	// 6. The site's /messenger, with the key in its address as the key panel links it: starts in
+	// Community Pool (__pool__) mode via same-origin /v1, and lets the user pin an individual box
+	// so direct cross-origin calls to the box host still work.
 	p.open(s.origin + "/messenger#k=" + key)
 	p.wait("connected on the site", `document.querySelector("#status").textContent === "Connected to the Vancouver Community Gateway" &&
-		document.querySelector("#box-pick").value === "`+chatBox+`"`, 10*time.Second)
+		document.querySelector("#box-pick").value === "__pool__"`, 10*time.Second)
 	if got := p.eval("address", `location.href`); got != s.origin+"/messenger" {
 		t.Errorf("site address after load %q", got)
 	}
 	if !p.check("site layout", `!document.querySelector("#box-pick-wrap").hidden && document.querySelector("#box-fixed").hidden &&
-		document.querySelector("#key-ask").hidden && document.querySelector("#model-pick").value === "`+chatModel+`"`) {
-		t.Error("the site's messenger does not offer the box and model, or lost the key")
+		document.querySelector("#key-ask").hidden && document.querySelector("#model-pick").value === "auto"`) {
+		t.Error("the site's messenger does not default to Community Pool with auto model, or lost the key")
 	}
-	if got := p.text("#box-pick option"); got != "\u2068Studio laptop\u2069 (\u2068"+chatBox+"\u2069) · \u2068Vancouver\u2069" {
+	if got := p.text(`#box-pick option[value="` + chatBox + `"]`); got != "\u2068Studio laptop\u2069 (\u2068"+chatBox+"\u2069) · \u2068Vancouver\u2069" {
 		t.Errorf("box option %q", got)
 	}
 	p.checkDonate("on the site")
 	checkChatPage(t, p)
 	p.snap("site-open", ".window")
+	// Pin the individual box to verify direct cross-origin chat and per-box offline behaviour.
+	p.eval("pin chat box", `(() => {
+		const pick = document.querySelector("#box-pick");
+		pick.value = "`+chatBox+`";
+		pick.dispatchEvent(new Event("change"));
+		return pick.value;
+	})()`)
+	p.wait("pinned box model loaded", `document.querySelector("#box-pick").value === "`+chatBox+`" && document.querySelector("#model-pick").value === "`+chatModel+`"`, 10*time.Second)
 	p.click(`.contact[data-preset="research"]`)
 	p.send("What is community compute?", false)
 	p.waitAnswered(1, 15*time.Second)
