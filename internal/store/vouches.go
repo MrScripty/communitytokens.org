@@ -161,3 +161,32 @@ func (s *Store) KeyVouchesGiven(ctx context.Context, voucher string) (int, error
 		voucher, VouchSubjectKey).Scan(&n)
 	return n, err
 }
+
+// ErrVouchCap reports that a voucher already holds the most key vouches it may give.
+var ErrVouchCap = errors.New("key vouch cap reached")
+
+// AddKeyVouchCapped gives a key vouch from voucher for keyID, or restores it, in one statement: it
+// writes only while voucher holds fewer than limit key vouches that are not revoked, or already
+// holds one for keyID, and answers ErrVouchCap otherwise. Two vouches given at once cannot pass
+// the count together.
+func (s *Store) AddKeyVouchCapped(ctx context.Context, keyID, voucher string, at time.Time, limit int) error {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO vouches(subject_type, subject_id, voucher, vouched_at, revoked_at)
+		 SELECT ?, ?, ?, ?, NULL
+		 WHERE (SELECT COUNT(*) FROM vouches WHERE voucher=? AND subject_type=? AND revoked_at IS NULL) < ?
+		    OR EXISTS (SELECT 1 FROM vouches WHERE voucher=? AND subject_type=? AND subject_id=? AND revoked_at IS NULL)
+		 ON CONFLICT(subject_type, subject_id, voucher)
+		 DO UPDATE SET vouched_at=excluded.vouched_at, revoked_at=NULL`,
+		VouchSubjectKey, keyID, voucher, at.Unix(),
+		voucher, VouchSubjectKey, limit,
+		voucher, VouchSubjectKey, keyID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrVouchCap
+	}
+	return nil
+}

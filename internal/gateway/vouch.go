@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,26 +15,6 @@ const maxKeyVouchesPerBox = 20
 
 // errVouchCap is the refusal for a box's 21st key vouch: the text of the 409 and of the admin error.
 var errVouchCap = errors.New("This box has given 20 key vouches. Revoke one before giving another.") //nolint:staticcheck // the text is a sentence that people read
-
-// checkKeyVouchCap returns errVouchCap when voucher holds the cap of key vouches and has none for
-// keyID yet. A vouch it already gives passes, since giving it again adds none.
-func checkKeyVouchCap(ctx context.Context, st *store.Store, voucher, keyID string) error {
-	have, err := st.ActiveVouchers(ctx, store.VouchSubjectKey, keyID)
-	if err != nil {
-		return err
-	}
-	if slices.Contains(have, voucher) {
-		return nil
-	}
-	n, err := st.KeyVouchesGiven(ctx, voucher)
-	if err != nil {
-		return err
-	}
-	if n >= maxKeyVouchesPerBox {
-		return errVouchCap
-	}
-	return nil
-}
 
 type vouchReq struct {
 	SubjectType string `json:"subject_type"` // "box" or "key"
@@ -194,16 +173,17 @@ func (g *Gateway) addVouch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot vouch for your own key")
 		return
 	}
+	var err error
 	if stType == store.VouchSubjectKey {
-		if err := checkKeyVouchCap(sctx, g.st, owner.OwnerBox, subID); errors.Is(err, errVouchCap) {
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		} else if err != nil {
-			internalError(w, "vouch cap", err)
-			return
-		}
+		err = g.st.AddKeyVouchCapped(sctx, subID, owner.OwnerBox, g.now().UTC(), maxKeyVouchesPerBox)
+	} else {
+		err = g.st.AddVouch(sctx, stType, subID, owner.OwnerBox, g.now().UTC())
 	}
-	if err := g.st.AddVouch(sctx, stType, subID, owner.OwnerBox, g.now().UTC()); err != nil {
+	if errors.Is(err, store.ErrVouchCap) {
+		writeError(w, http.StatusConflict, errVouchCap.Error())
+		return
+	}
+	if err != nil {
 		internalError(w, "add vouch", err)
 		return
 	}

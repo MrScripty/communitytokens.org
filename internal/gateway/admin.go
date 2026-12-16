@@ -460,12 +460,16 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return fmt.Errorf("%s takes box, key or node as its first argument\n%s", cmd, AdminUsage)
 		}
 		if cmd == "vouch" {
+			var err error
 			if stType == store.VouchSubjectKey && by != store.VoucherSteward {
-				if err := checkKeyVouchCap(ctx, st, by, subID); err != nil {
-					return err
+				err = st.AddKeyVouchCapped(ctx, subID, by, now().UTC(), maxKeyVouchesPerBox)
+				if errors.Is(err, store.ErrVouchCap) {
+					return errVouchCap
 				}
+			} else {
+				err = st.AddVouch(ctx, stType, subID, by, now().UTC())
 			}
-			if err := st.AddVouch(ctx, stType, subID, by, now().UTC()); err != nil {
+			if err != nil {
 				return err
 			}
 			return done("vouched %s %s by %s\n", stType, subID, by)
