@@ -52,7 +52,16 @@ type Env struct {
 
 	// load loads one module; nil means sandbox.Load. Tests replace it.
 	load func(ctx context.Context, c *sandbox.Cache, wasm []byte, lim plugin.Limits) (*sandbox.Plugin, error)
+	// pinHook, when set, runs inside pin at pinAfterStamp and pinAfterLoad. Tests use it to write
+	// config.json at those points.
+	pinHook func(point string)
 }
+
+// The points at which pin calls Env.pinHook.
+const (
+	pinAfterStamp = "after the stamp"
+	pinAfterLoad  = "after the load"
+)
 
 const (
 	defaultSilence  = 45 * time.Second
@@ -436,26 +445,41 @@ func (n *node) welcome(ctx context.Context, c *conn) error {
 	return nil
 }
 
-// pin saves key into config.json. reloadMu is held, so no reload runs between the save and the
-// stamp; a stamp that matched before the save is brought up to date, so the node's own write
-// triggers no reload.
+// pin saves key into config.json. It holds the directory's lock, which the operator's commands
+// take too, so an operator's write lands wholly before the stamp it takes first or wholly after
+// the stamp it takes last. reloadMu is held, so no reload in this process runs between them. The
+// node's own write triggers no reload; an operator's write on either side still changes the stamp.
 func (n *node) pin(key ed25519.PublicKey) error {
+	unlock, err := lockDir(n.env.Dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	before := n.stampNow()
+	n.hook(pinAfterStamp)
 	cfg, err := LoadConfig(n.env.Dir)
 	if err != nil {
 		return err
 	}
+	n.hook(pinAfterLoad)
 	cfg.GatewayKey = base64.StdEncoding.EncodeToString(key)
 	if err := SaveConfig(n.env.Dir, cfg); err != nil {
 		return err
 	}
+	after := n.stampNow()
 	n.mu.Lock()
 	n.cfg.GatewayKey = cfg.GatewayKey
 	if n.stamp == before {
-		n.stamp = n.stampNow()
+		n.stamp = after
 	}
 	n.mu.Unlock()
 	return nil
+}
+
+func (n *node) hook(point string) {
+	if n.env.pinHook != nil {
+		n.env.pinHook(point)
+	}
 }
 
 // watch closes the connection once no frame has arrived for the silence limit, on the node's clock.

@@ -56,6 +56,11 @@ func Enroll(dir, server, token string) error {
 	if !proto.ValidNodeToken(token) {
 		return errors.New("the node token must be cte_ followed by 52 lower-case base32 characters, as the steward gave it")
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	c, err := loadOrEmpty(dir)
 	if err != nil {
 		return err
@@ -78,6 +83,11 @@ func Enable(dir, name string) (bool, error) {
 	if !plugin.ValidName(name) {
 		return false, fmt.Errorf("%q is not a plugin name: it matches ^[a-z][a-z0-9_]{2,47}$ and does not start with ct_", name)
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	c, err := loadOrEmpty(dir)
 	if err != nil {
 		return false, err
@@ -91,6 +101,11 @@ func Enable(dir, name string) (bool, error) {
 
 // Disable switches the plugin name off. It reports whether the name was on.
 func Disable(dir, name string) (bool, error) {
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	c, err := loadOrEmpty(dir)
 	if err != nil {
 		return false, err
@@ -114,6 +129,11 @@ func SetSecret(dir, name, value string) error {
 	if err := fetch.CheckSecret(value); err != nil {
 		return fmt.Errorf("the secret's value %w", err)
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s, err := LoadSecrets(dir)
 	if err != nil {
 		return err
