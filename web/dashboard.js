@@ -180,8 +180,16 @@ function main(handed, takeKey) {
     }
     stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
     stat("memory_gb_total_text", finite(s.memory_gb_total) ? "of " + num(s.memory_gb_total) + " GB total" : "");
-    stat("gpu_cores_shared", n(s.gpu_cores_shared));
-    stat("gpu_cores_total_text", finite(s.gpu_cores_total) ? "of " + num(s.gpu_cores_total) + " total" : "");
+    stat("gpus_shared", n(s.gpus_shared));
+    stat("gpus_total_text", finite(s.gpus_total) ? "of " + num(s.gpus_total) + " total" : "");
+    const gpuParts = [];
+    if (finite(s.gpu_vram_gb_shared) && s.gpu_vram_gb_shared > 0) {
+      gpuParts.push(num(s.gpu_vram_gb_shared) + " GB VRAM");
+    }
+    if (finite(s.gpu_cores_shared) && s.gpu_cores_shared > 0) {
+      gpuParts.push(num(s.gpu_cores_shared) + " Apple cores");
+    }
+    stat("gpu_detail_text", gpuParts.length ? "· " + gpuParts.join(" · ") : "");
     stat("keys_today", n(s.keys_today));
     stat("keys_all_text", finite(s.keys_all) ? "of " + num(s.keys_all) + " total" : "");
     stat("calls_today", n(s.calls_today));

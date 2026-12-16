@@ -603,7 +603,7 @@ type hardwareView struct {
 	Chip     string `json:"chip"`
 	MemoryGB int    `json:"memory_gb"`
 	GPU      string `json:"gpu"`
-	GPUCores int    `json:"gpu_cores"`
+	GPUCores *int   `json:"gpu_cores"` // nil (JSON null) when undetected, such as on Linux/NVIDIA
 	OS       string `json:"os"`
 	Arch     string `json:"arch"`
 }
@@ -655,8 +655,15 @@ func totalsOf(t store.Totals) totalsView {
 // The largest hardware figures a card may report. The agent reads memory from the system and GPU
 // cores from macOS (80 on the largest Apple chip); a figure past these came from a modified agent.
 const (
-	maxMemoryGB = 16384 // 16 TB
-	maxGPUCores = 1024
+	maxMemoryGB     = 16384 // 16 TB
+	maxGPUCores     = 1024
+	maxGPUsPerBox   = 16
+	maxVRAMGBPerGPU = 1024
+)
+
+var (
+	gpuCountPrefixRE = regexp.MustCompile(`^(\d+)\s*[×xX]\s+`)
+	gpuVRAMGBRE      = regexp.MustCompile(`\((\d+)\s*GB\)\s*$`)
 )
 
 // plausibleHardware is h with a memory or GPU core figure outside 1 to its maximum set to 0, which
@@ -671,11 +678,58 @@ func plausibleHardware(h proto.Hardware) proto.Hardware {
 	return h
 }
 
+// countHardwareGPUs counts GPUs and discrete GPU VRAM (GB) reported by a card across Apple
+// Silicon and Linux/NVIDIA rigs, rejecting implausible counts so spoofed cards cannot distort
+// dashboard totals.
+func countHardwareGPUs(h proto.Hardware) (gpus, vramGB int) {
+	h = plausibleHardware(h)
+	raw := strings.TrimSpace(h.GPU)
+	if raw == "" {
+		if h.GPUCores > 0 {
+			return 1, 0
+		}
+		return 0, 0
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		n := 1
+		if m := gpuCountPrefixRE.FindStringSubmatch(entry); len(m) == 2 {
+			parsed, err := strconv.Atoi(m[1])
+			if err != nil || parsed <= 0 || parsed > maxGPUsPerBox {
+				return 0, 0
+			}
+			n = parsed
+		}
+		vram := 0
+		if m := gpuVRAMGBRE.FindStringSubmatch(entry); len(m) == 2 {
+			parsed, err := strconv.Atoi(m[1])
+			if err != nil || parsed < 0 || parsed > maxVRAMGBPerGPU {
+				return 0, 0
+			}
+			vram = parsed
+		}
+		gpus += n
+		vramGB += n * vram
+		if gpus > maxGPUsPerBox {
+			return 0, 0
+		}
+	}
+	return gpus, vramGB
+}
+
 // hardwareOf is the card's hardware block. A card stored before the hub checked its figures, or
 // the machine an enrollment redeemed with, is held to plausibleHardware here too.
 func hardwareOf(h proto.Hardware) hardwareView {
 	h = plausibleHardware(h)
-	return hardwareView{Chip: h.Chip, MemoryGB: h.MemoryGB, GPU: h.GPU, GPUCores: h.GPUCores, OS: h.OS, Arch: h.Arch}
+	var cores *int
+	if h.GPUCores > 0 {
+		c := h.GPUCores
+		cores = &c
+	}
+	return hardwareView{Chip: h.Chip, MemoryGB: h.MemoryGB, GPU: h.GPU, GPUCores: cores, OS: h.OS, Arch: h.Arch}
 }
 
 func modelsOf(ms []proto.Model) []modelView {
@@ -1265,6 +1319,10 @@ type statsView struct {
 	BrowserTabsAll        int          `json:"browser_tabs_all"`
 	MemoryGBShared        int          `json:"memory_gb_shared"`
 	MemoryGBTotal         int          `json:"memory_gb_total"`
+	GPUsShared            int          `json:"gpus_shared"`
+	GPUsTotal             int          `json:"gpus_total"`
+	GPUVRAMGBShared       int          `json:"gpu_vram_gb_shared"`
+	GPUVRAMGBTotal        int          `json:"gpu_vram_gb_total"`
 	GPUCoresShared        int          `json:"gpu_cores_shared"`
 	GPUCoresTotal         int          `json:"gpu_cores_total"`
 	ModelsShared          int          `json:"models_shared"` // distinct model names
@@ -1346,13 +1404,18 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 			}
 		}
 		hw := plausibleHardware(c.Hardware)
+		gpus, vramGB := countHardwareGPUs(hw)
 		v.MemoryGBTotal += hw.MemoryGB
+		v.GPUsTotal += gpus
+		v.GPUVRAMGBTotal += vramGB
 		v.GPUCoresTotal += hw.GPUCores
 		if !g.hub.Online(b.Name) {
 			continue
 		}
 		v.BoxesOnline++
 		v.MemoryGBShared += hw.MemoryGB
+		v.GPUsShared += gpus
+		v.GPUVRAMGBShared += vramGB
 		v.GPUCoresShared += hw.GPUCores
 		for _, m := range c.Models {
 			models[m.Name] = true

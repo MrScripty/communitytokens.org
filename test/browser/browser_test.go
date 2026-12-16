@@ -904,7 +904,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("node label %q, want %q", got, box+" · "+place)
 	}
 	d.wait("the stats", `document.querySelector('[data-stat="boxes_online"]').textContent === "1"`, 3*live)
-	for stat, want := range map[string]string{"memory_gb_shared": "48 GB", "gpu_cores_shared": "20", "boxes_total_text": "of 3 enrolled"} {
+	for stat, want := range map[string]string{"memory_gb_shared": "48 GB", "gpus_shared": "1", "gpu_detail_text": "· 20 Apple cores", "boxes_total_text": "of 3 enrolled"} {
 		if got := d.text(`[data-stat="` + stat + `"]`); got != want {
 			t.Errorf("stat %s %q, want %q", stat, got, want)
 		}
