@@ -1,8 +1,9 @@
 // Command ct-agent shares a model on this computer through communitytokens.org.
 //
-//	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]
+//	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
+//	                     [--token-stdin | --token-fd N] [--config PATH]
 //	ct-agent configure [--engine URL] [--model NAME] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--config PATH]
+//	ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
 
@@ -28,24 +29,38 @@ It forwards only to an engine bound on loopback (127.0.0.1 or ::1) on this compu
 
 Usage:
   ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME]
+                  [--no-save-token] [--token-stdin | --token-fd N]
                                                        enroll this computer with the code from the page
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
-  ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
+  ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N]
+                                                       serve the box until Ctrl-C; for models ct-agent serves
                                                        through Ollama's native chat, Ollama keeps them
                                                        loaded DURATION after each call (default 30m)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
 Each command takes --config PATH (default ~/.communitytokens/config.json).
+
+A program that supervises ct-agent can keep the box token out of config.json: enroll
+--no-save-token prints the token once, on a line that starts with "ct-box-token: ", and
+run --token-stdin or --token-fd N reads it from the first line of standard input or of
+descriptor N at each start.
 `
 
 // runAgent serves the box; tests stand in for it.
 var runAgent = agent.Run
 
+// enrollAgent enrolls this computer; tests stand in for it.
+var enrollAgent = agent.Enroll
+
+// stdin is where --token-stdin reads; nil is os.Stdin. Tests stand in for it.
+var stdin io.Reader
+
 var synopsis = map[string]string{
-	"enroll":    "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
+	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
+		"[--token-stdin | --token-fd N] [--config PATH]",
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--config PATH]",
+	"run":       "ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 }
 
@@ -105,6 +120,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions,videos, or all)")
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
+	tokenStdin, tokenFD, noSaveToken := new(bool), new(int), new(bool)
+	if cmd == "enroll" || cmd == "run" {
+		fs.BoolVar(tokenStdin, "token-stdin", false, "read the box token from the first line of standard input; "+
+			"for a supervisor that keeps the token out of config.json")
+		fs.IntVar(tokenFD, "token-fd", -1, "read the box token from the first line of inherited file `descriptor` N "+
+			"(macOS and Linux), then close it")
+	}
+	if cmd == "enroll" {
+		fs.BoolVar(noSaveToken, "no-save-token", false, "save config.json without the box token and print the token once, "+
+			"on a line that starts with \"ct-box-token: \", for a supervisor to keep")
+	}
 	if cmd == "run" {
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
 			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
@@ -133,9 +159,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	var allowToolsSet, allowEndpointsSet, vouchedOnlySet bool
+	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "token-fd":
+			tokenFDSet = true
 		case "allow-tools":
 			allowToolsSet = true
 		case "allow-endpoints":
@@ -150,10 +178,31 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
+	if msg := tokenFlagProblem(*tokenStdin, tokenFDSet, *tokenFD); msg != "" {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
+		fs.Usage()
+		return 2
+	}
 	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
+	}
+	// The token from a supervisor goes to the agent in memory only (ADR 0021).
+	var token string
+	switch {
+	case *tokenStdin:
+		in := stdin
+		if in == nil {
+			in = os.Stdin
+		}
+		token, err = readToken(in, "--token-stdin", "standard input")
+	case tokenFDSet:
+		token, err = readTokenFD(*tokenFD)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
+		return 1
 	}
 
 	modelArg := strings.Join(models, ",")
@@ -169,12 +218,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		AllowEndpointsSet: allowEndpointsSet,
 		VouchedOnly:       *vouchedOnly,
 		VouchedOnlySet:    vouchedOnlySet,
+		Token:             token,
+		NoSaveToken:       *noSaveToken,
 	}
 	switch cmd {
 	case "enroll":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
 		env.In = in
-		err = agent.Enroll(ctx, env, pos[0], *server, modelArg)
+		err = enrollAgent(ctx, env, pos[0], *server, modelArg)
 		done()
 	case "configure":
 		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
@@ -255,4 +306,19 @@ func parseEndpointsFlag(raw string) ([]string, error) {
 		return nil, fmt.Errorf("--allow-endpoints: specify at least one endpoint (chat, images, speech, transcriptions, videos, or all)")
 	}
 	return proto.NormalizeCapabilities(out), nil
+}
+
+// tokenFlagProblem says what is wrong with the token flags, or "" when nothing is.
+func tokenFlagProblem(fromStdin, fdSet bool, fd int) string {
+	switch {
+	case fromStdin && fdSet:
+		return "pass the box token with one of --token-stdin and --token-fd"
+	case !fdSet:
+		return ""
+	case fd < 0:
+		return "--token-fd must be a descriptor number, 0 or more"
+	case fd == 1 || fd == 2:
+		return fmt.Sprintf("--token-fd %d is standard output or standard error; pass a descriptor of its own, such as 3", fd)
+	}
+	return ""
 }
