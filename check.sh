@@ -27,8 +27,9 @@
 #   test         go test -race -shuffle=on with coverage, then the tools module's tests; on macOS inside
 #                sandbox-exec, which refuses Ollama (11434), LM Studio (1234)
 #                and every non-loopback address (the engine ports open, with
-#                a warning, on a macOS where that rule closes all of loopback;
-#                issue 177); total coverage at or above
+#                a warning, on a macOS where the engine rule after the
+#                loopback allow closes all of loopback; issue 177, ADR 0020);
+#                total coverage at or above
 #                scripts/coverage-floor
 #   secrets      each fixture in testdata/secrets/ fires its rule; gitleaks
 #                (.gitleaks.toml) on every commit reachable from HEAD when
@@ -97,9 +98,10 @@ SMOKE_TLS_SECONDS=20
 GATE_FILES_RE='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml|go\.mod|internal/agent/agent\.go)$|^(scripts|\.githooks|\.claude|tools|\.github|deploy|testdata/secrets)/'
 COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
 # Outbound network for go test on macOS: loopback only. SANDBOX_ENGINE_DENY adds the
-# local engines' ports, so no test can reach the laptop's Ollama or LM Studio. Some
-# macOS releases (27.2.1, issue 177) apply a port-specific rule to every loopback
-# port; on those, require_sandbox leaves the engine rule out and says so.
+# local engines' ports, so no test can reach the laptop's Ollama or LM Studio. On
+# macOS 27.2.1 (issue 177) the engine rule works alone, and after the localhost:*
+# allow it closes all of loopback; where the probe sees that, require_sandbox leaves
+# the engine rule out and says so (ADR 0020).
 SANDBOX_PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))'
 SANDBOX_ENGINE_DENY='(deny network-outbound (remote ip "localhost:11434") (remote ip "localhost:1234"))'
 # A process that listens on a loopback port and connects to it: exit 0 when the
@@ -218,8 +220,8 @@ load_files() {
 }
 
 # require_sandbox: on macOS sets HERMETIC to the sandbox. The engine ports stay
-# closed where this macOS confines a port rule to its port; where the rule
-# closes all of loopback (issue 177) they open, and a warning names them. The
+# closed where loopback stays open under the full profile; where the full
+# profile closes all of loopback (issue 177) they open, and a warning names them. The
 # tests read CT_SANDBOX_ENGINE_PORTS (closed or open).
 require_sandbox() {
   local rc=0

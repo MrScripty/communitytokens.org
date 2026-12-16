@@ -52,9 +52,9 @@ December 2026.
 - Write the failing test first and watch it fail. Tests reach only the
   loopback servers they start: on macOS `./check.sh test` runs inside
   `sandbox-exec`, which refuses Ollama (11434), LM Studio (1234) and every
-  address off the machine. On a macOS that closes all of loopback under a
-  port rule, the engine ports open and the stage warns (ADR 0020). The `engine` stage is the one that talks to the
-  laptop's Ollama.
+  address off the machine. On a macOS where that profile closes all of
+  loopback, the engine ports open and the stage warns (ADR 0020). The
+  `engine` stage is the one that talks to the laptop's Ollama.
 - Fix lint findings in the code. A `//nolint` names its linter and a reason
   (`//nolint:errcheck // <reason>`), and a `# shellcheck disable=` gives one.
   The lint stage fails on any finding.
