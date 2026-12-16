@@ -86,7 +86,7 @@ flowchart TB
 | 6 | The push starts the `ci` workflow: eight gate jobs and `ci-status` | GitHub Actions | `.github/workflows/ci.yml:23-26`, `.github/workflows/ci.yml:42-224` |
 | 7 | A pull request into `main`, merged (squash or merge commit) once `ci-status` is green on the head commit | convention; repository settings allow squash merges and merge commits, and rebase merges stay off; guard rule H2 denies agents `gh pr merge` | `CONTRIBUTING.md:35-36`, `docs/operations.md:6-22`, `scripts/repo-settings.sh:36-42`, `tools/cmd/guard/tables.go:214`, `tools/cmd/guard/gh.go:56-58` |
 | 8 | A release is built on the laptop into `dist/` | `scripts/build.sh` | `scripts/build.sh:28-74` |
-| 9 | `deploy/deploy.sh` runs the release gate, deploys over SSH and checks the site from the laptop | the release gate | `deploy/deploy.sh:209-295`, `deploy/deploy.sh:425-437` |
+| 9 | `deploy/deploy.sh` runs the release gate, deploys over SSH and checks the site from the laptop | the release gate | `deploy/deploy.sh:210-296`, `deploy/deploy.sh:426-438` |
 | 10 | Every night a second workflow runs the slow stages, probes the live site and compares the repository settings with their wanted values | GitHub Actions | `.github/workflows/nightly.yml:18-22`, `.github/workflows/nightly.yml:36-253` |
 
 The organization is on GitHub's Free plan, where branch protection and rulesets answer HTTP 403, so GitHub itself would accept a direct push to `main` or a merge with a failing `ci-status` (`docs/repo-settings.md:26-38`, `docs/adr/0006-gates-and-the-free-plan.md:17-20`). Three things hold those rules: the pre-push hook and the command guard refuse a push to `main` from the laptop, the pull request merges only on a green `ci-status`, and the release gate refuses to deploy a commit without one (`docs/adr/0006-gates-and-the-free-plan.md:72-80`).
@@ -155,7 +155,7 @@ The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`, `go
 | selftest | changes | 20 min | `./check.sh selftest`, only when `gate` is `true` | `ci.yml:185-204` |
 | ci-status | all eight above; runs always | 3 min | `jq` over the results of every needed job | `ci.yml:206-224` |
 
-`ci-status` is the one summary check. It passes when every job it needs succeeded, with one exception: `selftest` skipped because `changes` succeeded and found no gate file (`.github/workflows/ci.yml:206-224`). The release gate reads this check on the commit it deploys (`deploy/deploy.sh:215`).
+`ci-status` is the one summary check. It passes when every job it needs succeeded, with one exception: `selftest` skipped because `changes` succeeded and found no gate file (`.github/workflows/ci.yml:206-224`). The release gate reads this check on the commit it deploys (`deploy/deploy.sh:216`).
 
 ## Review and merge
 
@@ -173,7 +173,7 @@ Work reaches `main` through a pull request and the repository has no reviewer ru
 
 ## The release gate in deploy.sh
 
-`deploy/deploy.sh` runs on the operator's laptop. In deploy mode it makes every check below before it opens an SSH connection, and stops at the first refusal (`deploy/deploy.sh:400`, `deploy/deploy.sh:425-430`).
+`deploy/deploy.sh` runs on the operator's laptop. In deploy mode it makes every check below before it opens an SSH connection, and stops at the first refusal (`deploy/deploy.sh:401`, `deploy/deploy.sh:426-431`).
 
 ```mermaid
 sequenceDiagram
@@ -215,23 +215,23 @@ sequenceDiagram
 
 | # | Check | Refuses when | Line |
 |---|---|---|---|
-| 1 | Host address | `deploy/aws/infra.env`, read as text and left unexecuted, lacks a valid `ELASTIC_IP` or `SSH_USER` | `deploy/deploy.sh:76-90`, `deploy/deploy.sh:400` |
-| 2 | Demo day | today in America/Vancouver is 2026-12-16 and `--demo-day-override` is absent; guard rule C9 denies the flag to agents | `deploy/deploy.sh:53`, `deploy/deploy.sh:92-99`, `deploy/deploy.sh:426`, `tools/cmd/guard/tables.go:274` |
-| 3 | Clean tree | `git status --porcelain` shows any change | `deploy/deploy.sh:258-259` |
-| 4 | On the gate's branch | after `git fetch --prune`, HEAD is on no branch the gate accepts, or origin cannot be reached. The gate reads `main` and `build/demo` from `git ls-remote --heads origin`, and a local ref counts for nothing. Once the `deploy.sh` on `origin/main` holds the exact line `readonly RELEASE_GATE=origin-main`, only `origin/main` is accepted; until then `origin/main` or `origin/build/demo` is; another branch never is | `deploy/deploy.sh:53-57`, `deploy/deploy.sh:167-201`, `deploy/deploy.sh:254-271` |
-| 5 | ci-status | `gh` is missing; the paginated GET of check runs named `ci-status` with `filter=all` fails or returns none; or any attempt, a re-run included, ends short of `completed` with `success` | `deploy/deploy.sh:209-235` |
-| 6 | Workflow runs | the paginated GET of workflow runs for the commit fails, or any run is still queued or in progress | `deploy/deploy.sh:236-249` |
-| 7 | Files | any of the twelve files in `dist/` is missing | `deploy/deploy.sh:276-278` |
-| 8 | Checksums | `shasum -a 256 --check SHA256SUMS` fails in `dist/` | `deploy/deploy.sh:279` |
-| 9 | Installer | `dist/install.sh` differs from `deploy/install.sh` | `deploy/deploy.sh:280` |
-| 10 | Revision | `BUILDINFO` names a revision other than HEAD, so a build from a changed tree (stamped `-dirty`) fails here | `deploy/deploy.sh:281-282`, `scripts/build.sh:28-30` |
-| 11 | Agent version | this laptop's `dist/ct-agent-<os>-<arch> version` prints another version or revision | `deploy/deploy.sh:283-294` |
+| 1 | Host address | `deploy/aws/infra.env`, read as text and left unexecuted, lacks a valid `ELASTIC_IP` or `SSH_USER` | `deploy/deploy.sh:77-91`, `deploy/deploy.sh:401` |
+| 2 | Demo day | today in America/Vancouver is 2026-12-16 and `--demo-day-override` is absent; guard rule C9 denies the flag to agents | `deploy/deploy.sh:53`, `deploy/deploy.sh:93-100`, `deploy/deploy.sh:427`, `tools/cmd/guard/tables.go:274` |
+| 3 | Clean tree | `git status --porcelain` shows any change | `deploy/deploy.sh:259-260` |
+| 4 | On the gate's branch | after `git fetch --prune`, HEAD is on no branch the gate accepts, or origin cannot be reached. The gate reads `main` and `build/demo` from `git ls-remote --heads origin`, and a local ref counts for nothing. Once the `deploy.sh` on `origin/main` holds the exact line `readonly RELEASE_GATE=origin-main`, only `origin/main` is accepted; until then `origin/main` or `origin/build/demo` is; another branch never is | `deploy/deploy.sh:53-57`, `deploy/deploy.sh:168-202`, `deploy/deploy.sh:255-272` |
+| 5 | ci-status | `gh` is missing; the paginated GET of check runs named `ci-status` with `filter=all` fails or returns none; or any attempt, a re-run included, ends short of `completed` with `success` | `deploy/deploy.sh:210-236` |
+| 6 | Workflow runs | the paginated GET of workflow runs for the commit fails, or any run is still queued or in progress | `deploy/deploy.sh:237-250` |
+| 7 | Files | any of the twelve files in `dist/` is missing | `deploy/deploy.sh:277-279` |
+| 8 | Checksums | `shasum -a 256 --check SHA256SUMS` fails in `dist/` | `deploy/deploy.sh:280` |
+| 9 | Installer | `dist/install.sh` differs from `deploy/install.sh` | `deploy/deploy.sh:281` |
+| 10 | Revision | `BUILDINFO` names a revision other than HEAD, so a build from a changed tree (stamped `-dirty`) fails here | `deploy/deploy.sh:282-283`, `scripts/build.sh:28-30` |
+| 11 | Agent version | this laptop's `dist/ct-agent-<os>-<arch> version` prints another version or revision | `deploy/deploy.sh:284-295` |
 
-A failed or cancelled `ci-status` attempt refuses its commit for good, a re-run's pass included, and the way out is a new commit. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; `docs/operations.md`, "When CI cannot run", gives the way back (`deploy/deploy.sh:21-23`, `docs/adr/0006-gates-and-the-free-plan.md`). A `workflow_dispatch` on a branch's commit cancels the push run still going on it, which counts the same way (`deploy/deploy.sh:24-26`, `.github/workflows/ci.yml:31-36`). Both reads are GETs made with the operator's own `gh` login (`deploy/deploy.sh:215`, `deploy/deploy.sh:236`).
+A failed or cancelled `ci-status` attempt refuses its commit for good, a re-run's pass included, and the way out is a new commit. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; `docs/operations.md`, "When CI cannot run", gives the way back (`deploy/deploy.sh:21-23`, `docs/adr/0006-gates-and-the-free-plan.md`). A `workflow_dispatch` on a branch's commit cancels the push run still going on it, which counts the same way (`deploy/deploy.sh:24-26`, `.github/workflows/ci.yml:31-36`). Both reads are GETs made with the operator's own `gh` login (`deploy/deploy.sh:216`, `deploy/deploy.sh:237`).
 
-Once the gate passes, `deploy.sh` opens one SSH connection with the host key pinned in `deploy/aws/known_hosts` and agent and port forwarding off (`deploy/deploy.sh:107-118`). When SSH fails, it prints this laptop's public address and stops, leaving the security group as it is (`deploy/deploy.sh:144-152`). It uploads sixteen files, twelve from `dist/` and four from `deploy/`, and starts a deploy job that runs on the host detached from the SSH session and holds the host's deploy lock (`deploy/deploy.sh:298-318`, `deploy/remote.sh:98-107`, `deploy/remote.sh:120-143`). The job installs the release in a new folder, backs up the SQLite database, switches `/opt/ct` to it, restarts `ct-gateway` and runs six health checks; on a failed check it switches back to the previous release, and puts back the units and Caddyfile it replaced, when there is one (`deploy/remote.sh:421-457`, `deploy/remote.sh:483-540`). Back on the laptop, `deploy.sh` asks `https://communitytokens.org/api/boxes` up to 30 times, 2 s apart, then compares the served `/install.sh` and `/dl/SHA256SUMS` byte for byte with `dist/`; a failure starts a rollback job (`deploy/deploy.sh:342-374`, `deploy/deploy.sh:431-434`). [4-deployment.md](4-deployment.md) walks the host side step by step.
+Once the gate passes, `deploy.sh` opens one SSH connection with the host key pinned in `deploy/aws/known_hosts` and agent and port forwarding off (`deploy/deploy.sh:108-119`). When SSH fails, it prints this laptop's public address and stops, leaving the security group as it is (`deploy/deploy.sh:145-153`). It uploads sixteen files, twelve from `dist/` and four from `deploy/`, and starts a deploy job that runs on the host detached from the SSH session and holds the host's deploy lock (`deploy/deploy.sh:299-319`, `deploy/remote.sh:99-108`, `deploy/remote.sh:121-144`). The job installs the release in a new folder, backs up the SQLite database, switches `/opt/ct` to it, restarts `ct-gateway` and runs six health checks; on a failed check it switches back to the previous release, and puts back the units and Caddyfile it replaced, when there is one (`deploy/remote.sh:422-458`, `deploy/remote.sh:484-541`). Back on the laptop, `deploy.sh` asks `https://communitytokens.org/api/boxes` up to 30 times, 2 s apart, then compares the served `/install.sh` and `/dl/SHA256SUMS` byte for byte with `dist/`; a failure starts a rollback job (`deploy/deploy.sh:343-375`, `deploy/deploy.sh:432-435`). [4-deployment.md](4-deployment.md) walks the host side step by step.
 
-`deploy/deploy.sh --rollback` reads no `ci-status`: it returns `/opt/ct` to the release served before (`deploy/deploy.sh:19-20`, `deploy/deploy.sh:415-424`).
+`deploy/deploy.sh --rollback` reads no `ci-status`: it returns `/opt/ct` to the release served before (`deploy/deploy.sh:19-20`, `deploy/deploy.sh:416-425`).
 
 Two live checks sit outside every gate script and run by hand: `test/e2e/e2e.sh` enrolls the hidden test box `test-e2e` on the live site and ends with `E2E PASS`, and `TestLiveWalk` walks the onboarding in headless Chrome with `CT_LIVE=1` (`test/e2e/e2e.sh:2-19`, `test/browser/live_test.go:25-49`).
 
@@ -305,7 +305,7 @@ A row in `scripts/tools.lock` is the only way a tool binary reaches a gate (`scr
 | actionlint | 1.7.12 | `scripts/tools.lock` | same | `scripts/tools.lock:16-17` |
 | govulncheck | v1.10.0 | `tools/go.mod`, named by a go-module row in `scripts/tools.lock` | `go.sum`; built with `-mod=readonly` from the tools module | `scripts/tools.lock:18`, `tools/go.mod:17`, `scripts/tools.sh:111-121` |
 | Caddy, for one selftest | 2.11.9 | `scripts/tools.lock` | SHA-256; used only by `scripts/test/test_caddy_logs.sh` | `scripts/tools.lock:6-8`, `scripts/tools.lock:19-20` |
-| Caddy on the host | 2.11.9, linux-arm64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh:41-46`, `deploy/remote.sh:296-302` |
+| Caddy on the host | 2.11.9, linux-arm64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh:41-46`, `deploy/remote.sh:297-303` |
 | actions/checkout | v7.0.1 | both workflows, by 40-character SHA | the lint stage refuses an unpinned or third-party action, and the repository setting requires SHA pinning | `.github/workflows/ci.yml:51`, `check.sh:380-416`, `scripts/repo-settings.sh:44` |
 | actions/cache | v6.1.0 | both workflows, by SHA | same | `.github/workflows/ci.yml:76` |
 | actions/upload-artifact | v7.0.2 | `nightly.yml`, by SHA | same | `.github/workflows/nightly.yml:77` |
@@ -333,7 +333,7 @@ The tables above describe the code. These documents read differently in places.
 
 | Document | What it says | What the code does | Code |
 |---|---|---|---|
-| `docs/definition-of-done.md:24` | the gate refuses a dirty tree, an unpushed commit, and a missing or unsuccessful `ci-status` | it also refuses while any workflow run on the commit is queued or in progress | `deploy/deploy.sh:236-249` |
+| `docs/definition-of-done.md:24` | the gate refuses a dirty tree, an unpushed commit, and a missing or unsuccessful `ci-status` | it also refuses while any workflow run on the commit is queued or in progress | `deploy/deploy.sh:237-250` |
 | `deploy/deploy.sh:15-16` | `ci-status` passes only when every gate job passed | it also passes with `selftest` skipped when no gate file changed | `.github/workflows/ci.yml:206-224` |
 | `docs/adr/0006-gates-and-the-free-plan.md:67-69` | the nightly runs soak, fuzz, vulns-binary, secrets-history, selftest, budget and smoke | it also runs `repo-settings` | `.github/workflows/nightly.yml:210-222` |
 | `CLAUDE.md:48-49` | workflow runs are Sev's | the guard allows agents `gh run rerun` and denies `gh workflow run` | `tools/cmd/guard/tables.go:216`, `tools/cmd/guard/tables.go:219`, `tools/cmd/guard/gh.go:56-58` |

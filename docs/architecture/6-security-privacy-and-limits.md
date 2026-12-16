@@ -73,7 +73,7 @@ What guards each crossing:
 | Browser to gateway | Apex pages send a Content-Security-Policy that allows the site and the box hosts, grant no cross-origin reads, and accept state-changing POSTs as `application/json` alone (415 otherwise), which forces a preflight the apex never grants. The box API allows the apex origin alone. | `internal/gateway/api.go:121-127`, `:219-222`, `:310-331`; `internal/gateway/proxy.go:180-184` |
 | Producer computer to internet | ct-agent opens no listening socket. It dials one WebSocket out to `wss://communitytokens.org/agent/connect` with the box token, and calls arrive back down that connection. | `internal/agent/agent.go:1015-1027`, `:1134-1150` |
 | ct-agent to the engine, over producer loopback | The engine address must be a loopback IP, and the agent's HTTP client dials loopback IPs alone, with no proxy and no redirects. The agent takes two routes from the gateway, the model list and chat completions, and sends them to the engine's `/v1/models` and `/v1/chat/completions`. On Ollama, a chat for a model whose card turns thinking off goes to Ollama's own `/api/chat` with thinking off. | `internal/agent/agent.go:258-286`, `:1181-1191`, `:1309-1321`; `internal/agent/ollama_native.go:399-414`, `:501` |
-| Operator to gateway host | SSH as `ubuntu` with a key passed by path, batch mode, the host key pinned in `deploy/aws/known_hosts`, and no agent forwarding. Admin commands run as user `ct`. | `deploy/deploy.sh:107-118`; `deploy/admin.sh:31-40` |
+| Operator to gateway host | SSH as `ubuntu` with a key passed by path, batch mode, the host key pinned in `deploy/aws/known_hosts`, and no agent forwarding. Admin commands run as user `ct`. | `deploy/deploy.sh:108-119`; `deploy/admin.sh:31-40` |
 | Inside the gateway host | ct-gateway runs as user `ct`, with a read-only release and `/var/lib/ct` as its one writable path. Caddy runs as user `caddy`, with `CAP_NET_BIND_SERVICE` as its one capability. | `deploy/ct-gateway.service:13-25`; `deploy/caddy.service:12-13`, `:27-29` |
 
 ## Secrets
@@ -108,11 +108,11 @@ These name things and open nothing.
 
 | Secret | Who holds it | Where it is kept | How it is used | Lifetime | Where in the code |
 |---|---|---|---|---|---|
-| SSH private key | The operator | `~/.ssh/id_rsa` or `$CT_SSH_KEY` on the operator's computer | Passed by path to ssh and scp with `IdentitiesOnly=yes` and `BatchMode=yes`, no agent forwarding | The operator's existing key; `create-infra.sh` imports its public half once | `deploy/deploy.sh:107-118`; `deploy/admin.sh:37-40`; `deploy/aws/create-infra.sh:16`, `:24-28` |
+| SSH private key | The operator | `~/.ssh/id_rsa` or `$CT_SSH_KEY` on the operator's computer | Passed by path to ssh and scp with `IdentitiesOnly=yes` and `BatchMode=yes`, no agent forwarding | The operator's existing key; `create-infra.sh` imports its public half once | `deploy/deploy.sh:108-119`; `deploy/admin.sh:37-40`; `deploy/aws/create-infra.sh:16`, `:24-28` |
 | AWS credentials | The operator | AWS CLI profile `communitytokens` | `create-infra.sh` creates the instance, address, security group and DNS records | Outside this code | `deploy/aws/create-infra.sh:10` |
-| GitHub login | The operator | `gh`'s own store | Two read-only GETs in the release gate | Outside this code | `deploy/deploy.sh:215`, `:236` |
+| GitHub login | The operator | `gh`'s own store | Two read-only GETs in the release gate | Outside this code | `deploy/deploy.sh:216`, `:236` |
 | GitHub workflow token | GitHub Actions | `github.token` | The nightly `repo-settings` and `smoke-issue` jobs | Outside this code | `.github/workflows/nightly.yml:219`, `:237` |
-| TLS private keys and the ACME account key | Caddy | `/var/lib/caddy`, user caddy, mode 0700 | Caddy's own store | The nightly smoke job fails when the apex certificate has 14 days or fewer left | `deploy/caddy.service:22-23`; `deploy/remote.sh:328`; `check.sh:89`, `:801-808` |
+| TLS private keys and the ACME account key | Caddy | `/var/lib/caddy`, user caddy, mode 0700 | Caddy's own store | The nightly smoke job fails when the apex certificate has 14 days or fewer left | `deploy/caddy.service:22-23`; `deploy/remote.sh:329`; `check.sh:89`, `:801-808` |
 | The database and its backups | The gateway host | `/var/lib/ct/ct.db` and `/var/lib/ct/backups/*.db`; folders owned by `ct` with mode 0700, backups 0600 | Hold the hashes above, client addresses and cards | Backups: the newest 20 after each healthy deploy | `deploy/remote.sh:60-64`, `:327`, `:383-385`, `:472-477` |
 
 ## What is stored
@@ -311,7 +311,7 @@ An Execution Node runs a plugin tool call on its operator's computer, so the ope
 |---|---|---|
 | The consumer's key, key id, address and request headers | The `req` frame carries the body and a fixed `Content-Type` header | `internal/gateway/proxy.go:257-258` |
 | Calls to other boxes | The hub relays each call on the connection of the box it names | `internal/gateway/hub.go:562-578` |
-| The database: hashes, client addresses, key notes, other producers' hostnames | It sits on the gateway host in a folder owned by `ct` with mode 0700, and cards leave the hostname and engine address out | `deploy/remote.sh:327`; `internal/gateway/api.go:406` |
+| The database: hashes, client addresses, key notes, other producers' hostnames | It sits on the gateway host in a folder owned by `ct` with mode 0700, and cards leave the hostname and engine address out | `deploy/remote.sh:328`; `internal/gateway/api.go:406` |
 
 ## Operational hazards
 
@@ -321,7 +321,7 @@ Each row states what the code does today, with its location.
 |---|---|---|
 | 1 | The gateway runs on one EC2 `t4g.small` with one SQLite file, which the process opens through a single connection. | `deploy/aws/create-infra.sh:50`; `internal/store/store.go:73-78` |
 | 2 | Database backups sit in `/var/lib/ct/backups` on the instance's root volume, which is created with `DeleteOnTermination=true`. | `deploy/remote.sh:60-62`; `deploy/aws/create-infra.sh:52` |
-| 3 | Backups are taken before each deploy and each rollback. We haven't found a scheduled backup or a restore step in `deploy/`. | `deploy/remote.sh:377-388`, `:513`, `:550` |
+| 3 | Backups are taken before each deploy and each rollback. We haven't found a scheduled backup or a restore step in `deploy/`. | `deploy/remote.sh:378-389`, `:513`, `:550` |
 | 4 | Per-key rate counters live in gateway memory, so a gateway restart clears them. | `internal/gateway/proxy.go:60-61`, `:156-175` |
 | 5 | A chat call counts toward its key's limits before the box checks, so a call later refused for an unknown, disabled or offline box, or for a bad body, still counts. | `internal/gateway/proxy.go:207-256` |
 | 6 | Refused calls leave no ledger row: an invalid key, the rate limit, a disabled box, an unreadable body, a failed read of the answer cap and shaping errors. A call to an offline box writes a 503 row. | `internal/gateway/proxy.go:189-256`, `:226-232` |
@@ -330,9 +330,9 @@ Each row states what the code does today, with its location.
 | 9 | The answer text comes from the producer's computer too. The gateway checks its status and `Content-Type`, then passes the body through. | `internal/gateway/proxy.go:330-377` |
 | 10 | `release-name` deletes the box's `connections` rows and its `box_online` and `box_offline` events, and keeps its `usage` rows and call events. We haven't found other code that prunes `usage`, `events` or `connections`, and expired enrollments stay as rows. The hub keeps an in-memory entry for every box that has connected since it started. | `internal/store/store.go:774-804`; `internal/gateway/admin.go:22`; `internal/gateway/enroll.go:283-302`; `internal/gateway/hub.go:141-148` |
 | 11 | We haven't found a `Strict-Transport-Security` header in the gateway or the Caddyfile, and the live site's headers on 11 December 2026 carried none. | `internal/gateway/api.go:121-127`; `deploy/Caddyfile:38-57` |
-| 12 | The security group's SSH rule names the operator's address from the first run of `create-infra.sh`, and a rerun leaves it as it was. `deploy.sh` stops and reports when SSH fails. | `deploy/aws/create-infra.sh:34-42`; `deploy/deploy.sh:144-152` |
-| 13 | Any process on the gateway host can reach the public listener: the unit allows `localhost`, and the deploy health check calls `127.0.0.1:8080` as root. | `deploy/ct-gateway.service:59-60`; `deploy/remote.sh:418` |
-| 14 | When the installed Caddy already reports v2.11.9, setup skips the download and leaves that binary's checksum unchecked. | `deploy/remote.sh:290-294` |
+| 12 | The security group's SSH rule names the operator's address from the first run of `create-infra.sh`, and a rerun leaves it as it was. `deploy.sh` stops and reports when SSH fails. | `deploy/aws/create-infra.sh:34-42`; `deploy/deploy.sh:145-153` |
+| 13 | Any process on the gateway host can reach the public listener: the unit allows `localhost`, and the deploy health check calls `127.0.0.1:8080` as root. | `deploy/ct-gateway.service:59-60`; `deploy/remote.sh:419` |
+| 14 | When the installed Caddy already reports v2.11.9, setup skips the download and leaves that binary's checksum unchecked. | `deploy/remote.sh:291-295` |
 | 15 | `install.sh` downloads `SHA256SUMS` and the agent binary from the same server. | `deploy/install.sh:86-89` |
 | 16 | The box token sits in clear in the producer's `config.json`, mode 0600. Whoever can read that file can serve the box and prove possession when re-enrolling it until it is enrolled again, disabled, or its name released. A box token alone cannot mint a new owner key or take over the box's vouching role; self-service rotation waits for hardware-backed Secure Enclave / TPM 2.0 proof (#117). | `internal/agent/agent.go:78-89`; `internal/gateway/hub.go:470-505`, `:625-635`; `internal/gateway/admin.go:181-196` |
 | 17 | The landing page writes a new consumer key as page text and into the curl and Python examples, and its Dashboard and Messenger links carry the key in a `#k=` fragment while they are followed. The pages take the key out of the address bar, and the browser's history keeps the keyed address it opened; the key panel tells people on a shared computer to use a private window or a fresh browser profile. | `web/app.js:383-387`, `:408`, `:444-469` |
