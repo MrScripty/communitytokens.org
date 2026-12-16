@@ -200,7 +200,7 @@ func recvCall(t *testing.T, ch <-chan callResult) callResult {
 }
 
 func testCall(id string) NodeCall {
-	return NodeCall{ID: id, Tool: "weather", KeyLabel: "abc123", Args: json.RawMessage(`{"q":"rain"}`),
+	return NodeCall{ID: id, Tool: "weather", SHA256: weather.SHA256, KeyLabel: "abc123", Args: json.RawMessage(`{"q":"rain"}`),
 		Timeout: 5 * time.Second, MaxResultBytes: 1024}
 }
 
@@ -273,8 +273,13 @@ func TestNodeReplaced(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	token := e.addNode("node-two")
 	first := e.connect("node-two", token, true, card(weather))
+	inFlight := e.callAsync("node-two", testCall("call-0"))
+	first.nextCall()
 	second := e.connect("node-two", token, true, card(weather))
 	first.waitClosed("the replaced connection")
+	if r := recvCall(t, inFlight); !errors.Is(r.err, ErrNodeOffline) {
+		t.Fatalf("a call in flight on the replaced connection: %+v, want ErrNodeOffline", r)
+	}
 	if got := e.hub.Hosting(weather.Name, weather.SHA256); !slices.Equal(got, []string{"node-two"}) {
 		t.Fatalf("Hosting %v after the replacement", got)
 	}
@@ -340,13 +345,15 @@ func TestNodeCallRoundTrip(t *testing.T) {
 		name, args, wire string
 	}{
 		{"spaced", "{ \"q\" : \"rain\",\n  \"n\": 2 }", `{"q":"rain","n":2}`},
+		{"empty", "", `{}`},
+		{"null", " null ", `{}`},
 		{"html characters", `{"q": "a<b & c>d"}`, `{"q":"a\u003cb \u0026 c\u003ed"}`},
 	} {
 		c := testCall("call-" + tc.name)
 		c.Args = json.RawMessage(tc.args)
 		res := e.callAsync("node-rt", c)
 		f := n.nextCall()
-		if f.Tool != "weather" || string(f.Args) != tc.wire {
+		if f.Tool != "weather" || f.SHA256 != weather.SHA256 || string(f.Args) != tc.wire {
 			t.Fatalf("%s: node got tool %q args %s, want weather %s", tc.name, f.Tool, f.Args, tc.wire)
 		}
 		r, err := proto.VerifyReceipt(e.hub.PublicKey(), f.Receipt, f.Sig)
@@ -355,7 +362,7 @@ func TestNodeCallRoundTrip(t *testing.T) {
 		}
 		sum := sha256.Sum256(f.Args)
 		want := proto.Receipt{V: 1, Gateway: testDomain, KeyID: proto.GatewayKeyID(e.hub.PublicKey()), Call: c.ID,
-			Node: "node-rt", Tool: "weather", Label: "abc123", TS: fc.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+			Node: "node-rt", Tool: "weather", PluginSHA256: weather.SHA256, Label: "abc123", TS: fc.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
 		if r != want {
 			t.Fatalf("%s: receipt %+v, want %+v", tc.name, r, want)
 		}
@@ -674,4 +681,160 @@ func TestNodeLogsHoldNoContent(t *testing.T) {
 			t.Errorf("line names no node: %q", line)
 		}
 	}
+}
+
+// TestNodeCallRefusesBadCalls: a call with no timeout, no result limit or a malformed plugin hash
+// is a wiring slip; Call refuses it before anything reaches the node.
+func TestNodeCallRefusesBadCalls(t *testing.T) {
+	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
+	n := e.connect("node-wire", e.addNode("node-wire"), true, card(weather))
+	for name, change := range map[string]func(*NodeCall){
+		"zero timeout":      func(c *NodeCall) { c.Timeout = 0 },
+		"negative timeout":  func(c *NodeCall) { c.Timeout = -time.Second },
+		"zero result limit": func(c *NodeCall) { c.MaxResultBytes = 0 },
+		"no plugin hash":    func(c *NodeCall) { c.SHA256 = "" },
+		"short plugin hash": func(c *NodeCall) { c.SHA256 = "abc" },
+	} {
+		c := testCall("call-" + name)
+		change(&c)
+		if _, _, err := e.hub.Call(t.Context(), "node-wire", c); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	res := e.callAsync("node-wire", testCall("call-good"))
+	f := n.nextCall()
+	if !strings.Contains(string(f.Receipt), `"call":"call-good"`) {
+		t.Fatalf("the first frame the node saw is %s, want call-good", f.Receipt)
+	}
+	n.send(proto.ToolFrame{T: "result", ID: f.ID, Text: "ok"})
+	recvCall(t, res)
+}
+
+// TestNodeResultAtCeiling: a result at the manifest ceiling, 262144 bytes, that json.Marshal writes
+// as 6-byte escapes, fits the read limit, and the node stays online.
+func TestNodeResultAtCeiling(t *testing.T) {
+	const ceiling = 262144
+	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
+	n := e.connect("node-ceiling", e.addNode("node-ceiling"), true, card(weather))
+	for _, ch := range []string{"<", "\x01"} {
+		c := testCall("call-ceiling")
+		c.MaxResultBytes = ceiling
+		res := e.callAsync("node-ceiling", c)
+		f := n.nextCall()
+		text := strings.Repeat(ch, ceiling)
+		n.send(proto.ToolFrame{T: "result", ID: f.ID, Text: text})
+		if r := recvCall(t, res); r.err != nil || r.text != text {
+			t.Fatalf("%q x %d: err %v, %d bytes back", ch, ceiling, r.err, len(r.text))
+		}
+	}
+	if !e.hub.online("node-ceiling") {
+		t.Fatal("a result at the ceiling took the node offline")
+	}
+}
+
+// TestNodeCardFiltered: hello entries whose name or hash fails the manifest's patterns are dropped,
+// and MaxCalls is held to 0 through maxNodeCalls.
+func TestNodeCardFiltered(t *testing.T) {
+	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
+	c := card(weather,
+		proto.NodePlugin{Name: "Bad Name", SHA256: weather.SHA256},
+		proto.NodePlugin{Name: "ct_search", SHA256: weather.SHA256},
+		proto.NodePlugin{Name: "news", SHA256: "ABC"},
+		proto.NodePlugin{Name: "news", SHA256: strings.Repeat("A", 64)})
+	c.MaxCalls = 1 << 30
+	n := e.connect("node-card", e.addNode("node-card"), true, c)
+	got := e.hub.card("node-card")
+	if !slices.Equal(got.Plugins, []proto.NodePlugin{weather}) {
+		t.Fatalf("plugins kept %v, want [weather]", got.Plugins)
+	}
+	if got.MaxCalls != maxNodeCalls {
+		t.Fatalf("MaxCalls %d, want %d", got.MaxCalls, maxNodeCalls)
+	}
+	low := card(weather)
+	low.MaxCalls = -3
+	n.send(proto.ToolFrame{T: "hello", Node: low})
+	waitFor(t, "the later card", func() bool { return e.hub.card("node-card").MaxCalls == 0 })
+}
+
+// TestNodeDroppedResultsLoggedOnce: results for calls that have ended are counted and logged in one
+// line when the connection closes.
+func TestNodeDroppedResultsLoggedOnce(t *testing.T) {
+	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
+	n := e.connect("node-flood", e.addNode("node-flood"), true, card(weather))
+	for id := range uint64(3) {
+		n.send(proto.ToolFrame{T: "result", ID: 1000 + id, Text: "nobody asked"})
+	}
+	res := e.callAsync("node-flood", testCall("call-after-flood")) // the reader has passed the three
+	f := n.nextCall()
+	n.send(proto.ToolFrame{T: "result", ID: f.ID, Text: "ok"})
+	recvCall(t, res)
+	count := func() int {
+		e.logs.mu.Lock()
+		defer e.logs.mu.Unlock()
+		k := 0
+		for _, l := range e.logs.lines {
+			if strings.Contains(l, "dropped") {
+				k++
+			}
+		}
+		return k
+	}
+	if k := count(); k != 0 {
+		t.Fatalf("%d drop lines before the close", k)
+	}
+	_ = n.ws.CloseNow()
+	waitFor(t, "close line", func() bool {
+		e.logs.mu.Lock()
+		defer e.logs.mu.Unlock()
+		return slices.ContainsFunc(e.logs.lines, func(s string) bool { return strings.Contains(s, "connection closed") })
+	})
+	e.logs.mu.Lock()
+	defer e.logs.mu.Unlock()
+	var drops []string
+	for _, l := range e.logs.lines {
+		if strings.Contains(l, "dropped") {
+			drops = append(drops, l)
+		}
+	}
+	if len(drops) != 1 || !strings.Contains(drops[0], "dropped 3 results") {
+		t.Fatalf("drop lines %q, want one naming 3 results", drops)
+	}
+}
+
+// TestNodeConnectStoreErrorLogged: a failed token lookup answers 500 and logs through the hub's
+// logf.
+func TestNodeConnectStoreErrorLogged(t *testing.T) {
+	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
+	token := e.addNode("node-db")
+	if err := e.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, _ := dialExec(e.srv.URL, token); status != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", status)
+	}
+	e.logs.mu.Lock()
+	defer e.logs.mu.Unlock()
+	if !slices.ContainsFunc(e.logs.lines, func(s string) bool { return strings.HasPrefix(s, "node connect: ") }) {
+		t.Fatalf("no node connect line in %q", e.logs.lines)
+	}
+}
+
+// online reports whether node has a connection past its hello.
+func (h *NodeHub) online(node string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.nodes[node] != nil
+}
+
+// card returns a copy of node's current card, or an empty one when it is offline.
+func (h *NodeHub) card(node string) proto.NodeCard {
+	h.mu.Lock()
+	nc := h.nodes[node]
+	h.mu.Unlock()
+	if nc == nil {
+		return proto.NodeCard{}
+	}
+	nc.mu.Lock()
+	defer nc.mu.Unlock()
+	return *nc.card
 }

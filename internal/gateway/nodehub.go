@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+	"github.com/past5/communitytokens.org/internal/plugin"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -33,7 +34,13 @@ var (
 	ErrNodeFailed  = errors.New("node failed the call")
 )
 
-const nodeReadLimit = 1 << 20 // a result is at most 256 KiB of text, so 1 MiB holds any frame a node needs
+const (
+	// nodeReadLimit holds the largest result frame: json.Marshal writes <, >, &, control
+	// characters, U+2028 and U+2029 as 6-byte escapes, so a 262144-byte result, the manifest
+	// ceiling, can take 1,572,864 bytes before the frame's other fields.
+	nodeReadLimit = 2 << 20
+	maxNodeCalls  = 64 // the most concurrent calls a hello card may report; more is held to this
+)
 
 // NodeHub holds the connected Execution Nodes, the plugins each one reports, and the calls in
 // flight on each connection. It follows Hub: one connection per node, a later connection on the
@@ -98,13 +105,6 @@ func (h *NodeHub) Close() {
 	h.wg.Wait()
 }
 
-// online reports whether node has a connection past its hello.
-func (h *NodeHub) online(node string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.nodes[node] != nil
-}
-
 // Hosting returns the online nodes whose latest hello lists plugin with that SHA-256, sorted.
 func (h *NodeHub) Hosting(plugin, sha256 string) []string {
 	h.mu.Lock()
@@ -139,12 +139,13 @@ type nodeConn struct {
 	done        chan struct{} // closed when the connection has ended
 	pongPending atomic.Bool
 
-	mu     sync.Mutex
-	card   *proto.NodeCard
-	calls  map[uint64]chan nodeResult // calls in flight by frame id; each channel holds one result
-	closed bool
-	seen   time.Time
-	why    string // why the hub closed the connection, for the close line
+	mu      sync.Mutex
+	card    *proto.NodeCard
+	calls   map[uint64]chan nodeResult // calls in flight by frame id; each channel holds one result
+	closed  bool
+	seen    time.Time
+	why     string // why the hub closed the connection, for the close line
+	dropped int    // results for calls that had ended, logged once when the connection closes
 }
 
 func (nc *nodeConn) closeWith(why string) {
@@ -195,9 +196,19 @@ func (nc *nodeConn) lastSeen() time.Time {
 	return nc.seen
 }
 
+// setCard keeps c's plugins whose name and hash a manifest could carry, and holds MaxCalls to 0
+// through maxNodeCalls.
 func (nc *nodeConn) setCard(c *proto.NodeCard) {
+	card := *c
+	card.Plugins = nil
+	for _, p := range c.Plugins {
+		if plugin.ValidName(p.Name) && plugin.ValidSHA256(p.SHA256) {
+			card.Plugins = append(card.Plugins, p)
+		}
+	}
+	card.MaxCalls = min(max(card.MaxCalls, 0), maxNodeCalls)
 	nc.mu.Lock()
-	nc.card = c
+	nc.card = &card
 	nc.mu.Unlock()
 }
 
@@ -225,18 +236,25 @@ func (nc *nodeConn) remove(id uint64) {
 	nc.mu.Unlock()
 }
 
-// route hands r to the call waiting for it, and reports false when none waits: the call ended,
-// or the id was never one of this connection's.
-func (nc *nodeConn) route(r nodeResult) bool {
+// route hands r to the call waiting for it. A result no call waits for (the call ended, or the id
+// was never one of this connection's) is counted, for one line at close.
+func (nc *nodeConn) route(r nodeResult) {
 	nc.mu.Lock()
 	defer nc.mu.Unlock()
 	ch := nc.calls[r.f.ID]
 	if ch == nil {
-		return false
+		nc.dropped++
+		return
 	}
 	delete(nc.calls, r.f.ID)
 	ch <- r // the channel holds one, and the id is gone from the map, so nothing else sends on it
-	return true
+}
+
+// droppedCount is how many results reached no call.
+func (nc *nodeConn) droppedCount() int {
+	nc.mu.Lock()
+	defer nc.mu.Unlock()
+	return nc.dropped
 }
 
 // failAll ends every call in flight on the connection and refuses new ones.
@@ -283,7 +301,7 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("node connect: %v", err)
+		h.logf("node connect: looking up the token: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -357,6 +375,9 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	nc.failAll() // after the node shows offline, so a caller who sees ErrNodeOffline sees it offline
 	close(nc.done)
+	if n := nc.droppedCount(); n > 0 {
+		h.logf("node %s: dropped %d results for calls that had ended", node.Name, n)
+	}
 	h.logf("node %s: connection closed after %v: %s", node.Name, h.now().Sub(connected).Round(time.Second), nc.closeReason(readErr))
 }
 
@@ -393,9 +414,7 @@ func (h *NodeHub) read(ctx context.Context, nc *nodeConn) error {
 		nc.touch(h.now())
 		switch f.T {
 		case "result":
-			if !nc.route(nodeResult{f: f, utf8OK: utf8.Valid(b)}) {
-				h.logf("node %s: dropped a result for call %d, which has ended", nc.name, f.ID)
-			}
+			nc.route(nodeResult{f: f, utf8OK: utf8.Valid(b)})
 		case "ping":
 			if nc.pongPending.CompareAndSwap(false, true) {
 				go func() {
@@ -449,6 +468,7 @@ func (h *NodeHub) heartbeat(ctx context.Context, nc *nodeConn) {
 // KeyLabel is the caller's key label. Args must be JSON.
 type NodeCall struct {
 	ID, Tool, KeyLabel string
+	SHA256             string // the plugin's approved module hash, which the frame and the receipt carry
 	Args               json.RawMessage
 	Timeout            time.Duration // the plugin's timeout; the hub waits Grace longer
 	MaxResultBytes     int
@@ -459,6 +479,14 @@ type NodeCall struct {
 // ErrNodeOffline, ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
 // arguments that are not JSON, which reach no node.
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error) {
+	switch {
+	case c.Timeout <= 0:
+		return "", false, errors.New("node call: the timeout must be above 0")
+	case c.MaxResultBytes < 1:
+		return "", false, errors.New("node call: the result limit must be 1 byte or more")
+	case !plugin.ValidSHA256(c.SHA256):
+		return "", false, errors.New("node call: the plugin hash must be 64 lower-case hex characters")
+	}
 	args, err := wireArgs(c.Args)
 	if err != nil {
 		return "", false, err
@@ -471,7 +499,7 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 	}
 	sum := sha256.Sum256(args)
 	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: 1, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
-		Node: node, Tool: c.Tool, Label: c.KeyLabel, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
+		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, Label: c.KeyLabel, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
 		return "", false, err
 	}
@@ -481,7 +509,7 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 		return "", false, ErrNodeOffline
 	}
 	deadline := h.After(c.Timeout + h.Grace) // set before the node can see the call
-	if h.send(ctx, nc, proto.ToolFrame{T: "call", ID: id, Tool: c.Tool, Args: args, Receipt: body, Sig: sig}) != nil {
+	if h.send(ctx, nc, proto.ToolFrame{T: "call", ID: id, Tool: c.Tool, SHA256: c.SHA256, Args: args, Receipt: body, Sig: sig}) != nil {
 		nc.remove(id)
 		return "", false, ErrNodeOffline
 	}
@@ -503,8 +531,11 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 
 // wireArgs returns the bytes a call frame carries for args: compact, with <, > and & escaped as
 // json.Marshal writes a json.RawMessage. The receipt hashes these bytes, so the hash matches the
-// Args the node decodes.
+// Args the node decodes. Empty or null arguments are {}, as plugin.Manifest.CheckArgs counts them.
 func wireArgs(args json.RawMessage) (json.RawMessage, error) {
+	if t := bytes.TrimSpace(args); len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return json.RawMessage(`{}`), nil
+	}
 	var compact, escaped bytes.Buffer
 	if err := json.Compact(&compact, args); err != nil {
 		return nil, fmt.Errorf("node call: the arguments are not JSON: %w", err)

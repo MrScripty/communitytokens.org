@@ -88,9 +88,17 @@ func Parse(b []byte) (Manifest, error) {
 	return m, nil
 }
 
+// ValidName reports whether name is a plugin name the manifest rules allow: ^[a-z][a-z0-9_]{2,47}$,
+// not starting with ct_, which the directory tools use.
+func ValidName(name string) bool { return nameRe.MatchString(name) && !strings.HasPrefix(name, "ct_") }
+
+// ValidSHA256 reports whether s is a module hash as a manifest writes it: 64 lower-case hex
+// characters.
+func ValidSHA256(s string) bool { return sha256Re.MatchString(s) }
+
 // Validate applies the manifest rules. Each error names the field it refuses.
 func (m Manifest) Validate() error {
-	if !nameRe.MatchString(m.Name) || strings.HasPrefix(m.Name, "ct_") {
+	if !ValidName(m.Name) {
 		return errors.New("name: must match ^[a-z][a-z0-9_]{2,47}$ and not start with ct_")
 	}
 	if err := checkDescription(m.Description); err != nil {
@@ -99,7 +107,7 @@ func (m Manifest) Validate() error {
 	if _, err := m.resolveSchema(); err != nil {
 		return fmt.Errorf("input_schema: %w", err)
 	}
-	if !sha256Re.MatchString(m.SHA256) {
+	if !ValidSHA256(m.SHA256) {
 		return errors.New("sha256: must be 64 lower-case hex characters")
 	}
 	if err := m.checkHosts(); err != nil {
