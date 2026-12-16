@@ -303,7 +303,7 @@ A producer runs the agent and the model, so the text of every call to their box 
 
 ### What an Execution Node operator can read
 
-An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns. The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the caller's key label, the time and a SHA-256 of the arguments. It carries no key id, address or request header. A node sees only the calls the gateway sends it.
+An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns. The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the caller's key label, the time and a SHA-256 of the arguments. It carries no consumer key id, address or request header. A node sees only the calls the gateway sends it.
 
 ### Cannot see
 
