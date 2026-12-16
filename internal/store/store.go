@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS browser_tabs (
   display_name TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
   connected_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_counts (
+  day TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  keyed INTEGER NOT NULL CHECK (keyed IN (0,1)),
+  calls INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, tool, keyed));
 `
 
 // columns added after the first schema, as (table, column, definition)

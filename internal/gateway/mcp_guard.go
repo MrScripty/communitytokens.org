@@ -1,0 +1,150 @@
+package gateway
+
+import (
+	"context"
+	"log"
+	"mime"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+const (
+	// mcpAnonPerMinute bounds the requests one client address may send to /mcp in a minute.
+	mcpAnonPerMinute = 60
+	// mcpKeyPerMinute bounds the requests one key may send to /mcp in a minute.
+	mcpKeyPerMinute = 300
+
+	mcpWindow = time.Minute
+	// mcpUnknownTool is the name a count takes when the call names no directory tool.
+	mcpUnknownTool = "(unknown)"
+)
+
+// mcpCaller says who sent a /mcp request: the key it carried, if any, and its client address.
+type mcpCaller struct {
+	key   store.Key
+	keyed bool
+	addr  string
+}
+
+type mcpCallerCtx struct{}
+
+// mcpCallerOf returns the caller the guard set on ctx, and the zero value when it set none.
+func mcpCallerOf(ctx context.Context) mcpCaller {
+	c, _ := ctx.Value(mcpCallerCtx{}).(mcpCaller)
+	return c
+}
+
+// rateWindow allows at most perMinute hits per id in any minute. It remembers an id only while
+// it has a hit in the window.
+type rateWindow struct {
+	mu        sync.Mutex
+	perMinute int
+	hits      map[string][]time.Time
+	swept     time.Time
+}
+
+func newRateWindow(perMinute int) *rateWindow {
+	return &rateWindow{perMinute: perMinute, hits: map[string][]time.Time{}}
+}
+
+// allow records a hit for id at now and reports whether the window had room for it.
+func (w *rateWindow) allow(id string, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if now.Sub(w.swept) >= mcpWindow {
+		for k := range w.hits {
+			if w.prune(k, now) == 0 {
+				delete(w.hits, k)
+			}
+		}
+		w.swept = now
+	}
+	if w.prune(id, now) >= w.perMinute {
+		return false
+	}
+	w.hits[id] = append(w.hits[id], now)
+	return true
+}
+
+// prune drops id's hits that left the window and returns how many remain.
+func (w *rateWindow) prune(id string, now time.Time) int {
+	h := w.hits[id]
+	i := 0
+	for i < len(h) && now.Sub(h[i]) >= mcpWindow {
+		i++
+	}
+	if i > 0 {
+		w.hits[id] = h[i:]
+	}
+	return len(h) - i
+}
+
+// guardMCP runs the checks in front of /mcp: media type, origin, key and request window. A method
+// other than POST goes to the SDK, which answers 405.
+func (g *Gateway) guardMCP(next http.Handler) http.Handler {
+	anon, keyed := newRateWindow(mcpAnonPerMinute), newRateWindow(mcpKeyPerMinute)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+			writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" && o != g.baseURL() {
+			writeError(w, http.StatusForbidden, "cross-site requests are refused")
+			return
+		}
+		c := mcpCaller{addr: clientIP(r)}
+		window, id := anon, c.addr
+		if r.Header.Get("Authorization") != "" {
+			k, err := g.proxy.key(r)
+			if err != nil {
+				writeError(w, http.StatusUnauthorized, "invalid key")
+				return
+			}
+			c.key, c.keyed = k, true
+			window, id = keyed, k.ID
+		}
+		if !window.allow(id, g.now()) {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpCallerCtx{}, c)))
+	})
+}
+
+// countMCP is a receiving middleware that adds one to the day's count for each tools/call, under
+// the tool's name when it is a directory tool and under (unknown) otherwise.
+func (g *Gateway) countMCP(keyed bool) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/call" {
+				g.countToolCall(ctx, req, keyed)
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+func (g *Gateway) countToolCall(ctx context.Context, req mcp.Request, keyed bool) {
+	tool := mcpUnknownTool
+	if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
+		for _, t := range g.directoryTools() {
+			if t.def.Name == p.Name {
+				tool = p.Name
+				break
+			}
+		}
+	}
+	day := g.now().UTC().Format("2006-01-02")
+	if err := g.st.CountMCP(context.WithoutCancel(ctx), day, tool, keyed); err != nil {
+		log.Printf("mcp count: %v", err)
+	}
+}

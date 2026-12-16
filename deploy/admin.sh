@@ -13,6 +13,7 @@
 #   deploy/admin.sh gateway-name --clear                              (back to Vancouver Community Gateway)
 #   deploy/admin.sh title BOX "Infra Architect"   (the leaderboard's player class, at most 24 characters)
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
+#   deploy/admin.sh mcp-counts [DAYS]             (directory tool calls by tool, with and without a key, over DAYS days; 7 by default)
 #
 # SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key
 # ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent
