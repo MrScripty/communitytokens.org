@@ -4109,6 +4109,31 @@
       });
     }
 
+    function parseGeneratedPersona(raw) {
+      const text = String(raw || "").trim();
+      if (!text) {
+        return null;
+      }
+      const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+      const candidate = fenced ? fenced[1].trim() : text;
+      const start = candidate.indexOf("{");
+      const end = candidate.lastIndexOf("}");
+      if (start >= 0 && end > start) {
+        try {
+          const obj = JSON.parse(candidate.slice(start, end + 1));
+          if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+            const name = typeof obj.name === "string" ? obj.name.trim().slice(0, 80) : "";
+            const sys = typeof obj.system_prompt === "string" ? obj.system_prompt.trim() : "";
+            const sum = typeof obj.summary === "string" ? obj.summary.trim() : "";
+            if (name || sys || sum) {
+              return { name: name, system_prompt: sys, summary: sum };
+            }
+          }
+        } catch (e) {}
+      }
+      return { name: "", system_prompt: "", summary: text };
+    }
+
     function openPersonaEditor(p) {
       if (!ui.personaEditor) {
         return;
@@ -4121,9 +4146,10 @@
         }
       }
       ui.personaEditor.hidden = false;
-      ui.personaName.value = src.persona ? src.persona.name : src.name;
+      const hasTurns = convos[src.id] && convos[src.id].turns.length > 0;
+      ui.personaName.value = src.persona ? src.persona.name : (hasTurns ? "" : src.name);
       ui.personaVoice.value = src.persona && src.persona.voice ? src.persona.voice : "";
-      ui.personaSystem.value = src.system || "";
+      ui.personaSystem.value = src.persona ? (src.system || "") : (hasTurns ? "" : (src.system || ""));
       ui.personaSummary.value = src.persona && src.persona.summary ? src.persona.summary : "";
       ui.personaGuardrails.checked = src.persona ? Boolean(src.persona.integrity_guardrails) : true;
       state.personaDraft = {
@@ -4136,8 +4162,16 @@
       if (ui.personaContinue) {
         ui.personaContinue.hidden = !state.personaDraft.truncated;
       }
-      setText(ui.personaStatus, "Edit any field or click Generate summary to summarize the active conversation.");
+      setText(ui.personaStatus, hasTurns
+        ? "Click Generate from chat to synthesize name, system prompt, and summary dynamically from this conversation, then download."
+        : "Fill in the fields or chat first, then click Download .persona.json (API key omitted).");
+      if (ui.optionsPanel) {
+        ui.optionsPanel.scrollTop = ui.personaEditor.offsetTop;
+      }
       ui.personaName.focus();
+      if (hasTurns && !src.persona && key && !state.busy && !state.recorder) {
+        generatePersonaSummary(false);
+      }
     }
 
     async function generatePersonaSummary(isContinue) {
@@ -4152,7 +4186,7 @@
       }
       const convo = convos[p.id];
       if (!convo.turns.length && !isContinue) {
-        setText(ui.personaStatus, "Send at least one turn first, or write your own reconstructed summary below.");
+        setText(ui.personaStatus, "Send at least one turn first, or write your own persona fields below.");
         return;
       }
       const transcriptText = convo.turns.map((t) =>
@@ -4161,13 +4195,13 @@
       const existing = ui.personaSummary.value.trim();
       const promptMsg = isContinue
         ? "Continue the reconstructed context summary right where it stopped. Keep it concise and factual.\n\nSummary so far:\n" + existing + "\n\nConversation:\n" + transcriptText
-        : "Write a concise reconstructed context summary (under 250 words) of the conversation below so a future session can pick up the tone, topics, and open questions without claiming retained memory.\n\nConversation:\n" + transcriptText;
+        : "Synthesize a portable AI persona dynamically from the conversation below. Reply with ONLY valid JSON having three string keys: \"name\" (short persona name emerging from the chat), \"system_prompt\" (reusable instructions capturing the persona's tone, role, and style), and \"summary\" (concise reconstructed context under 250 words without claiming retained memory).\n\nConversation:\n" + transcriptText;
 
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       armStopGuard();
       showButtons();
-      setText(ui.personaStatus, isContinue ? "Continuing summary..." : "Generating reconstructed context summary...");
+      setText(ui.personaStatus, isContinue ? "Continuing summary..." : "Synthesizing persona from conversation...");
       let servedBox = target.box.isPool ? "" : target.box.name;
       let servedModel = target.model;
       try {
@@ -4177,10 +4211,10 @@
           body: JSON.stringify({
             model: target.model,
             messages: [
-              { role: "system", content: "You summarize conversations into concise reconstructed context notes for portable AI persona files. Mark facts accurately and do not invent memories." },
+              { role: "system", content: "You extract portable AI personas and concise reconstructed context summaries from conversations. Ground everything in the transcript and do not invent memories." },
               { role: "user", content: promptMsg },
             ],
-            max_tokens: workflowMaxTokens(1024),
+            max_tokens: workflowMaxTokens(1536),
             stream: false,
           }),
         }, ctl.signal);
@@ -4208,9 +4242,26 @@
           const piece = ch ? extractMessageText(ch.message) : "";
           const cut = Boolean(ch && ch.finish_reason === "length");
           if (!piece) {
-            setText(ui.personaStatus, "The model returned an empty summary.");
+            setText(ui.personaStatus, "The model returned an empty reply.");
           } else {
-            ui.personaSummary.value = isContinue && existing ? (existing + "\n" + piece) : piece;
+            if (isContinue) {
+              ui.personaSummary.value = existing ? (existing + "\n" + piece) : piece;
+            } else {
+              const parsed = parseGeneratedPersona(piece);
+              if (parsed) {
+                if (parsed.name && !ui.personaName.value.trim()) {
+                  ui.personaName.value = parsed.name;
+                }
+                if (parsed.system_prompt) {
+                  ui.personaSystem.value = parsed.system_prompt;
+                } else if (!ui.personaSystem.value.trim()) {
+                  ui.personaSystem.value = p.system || "";
+                }
+                if (parsed.summary) {
+                  ui.personaSummary.value = parsed.summary;
+                }
+              }
+            }
             state.personaDraft = {
               truncated: cut,
               box: servedBox,
@@ -4223,7 +4274,7 @@
             }
             setText(ui.personaStatus, cut
               ? "Summary was cut short at the token limit. Click Continue summary, or download as-is (the file will mark it as cut short)."
-              : "Summary ready (via " + (servedBox || boxLabelName(target.box)) + (servedModel ? " · " + servedModel : "") + "). Review and edit before downloading.");
+              : "Persona ready (via " + (servedBox || boxLabelName(target.box)) + (servedModel ? " · " + servedModel : "") + "). Review and edit, then click Download .persona.json.");
           }
         }
       } catch (e) {
@@ -4240,11 +4291,12 @@
 
     function downloadPersonaFromEditor() {
       const name = ui.personaName.value.trim();
-      const sys = ui.personaSystem.value.trim();
-      if (!name || !sys) {
-        setText(ui.personaStatus, "Persona name and system prompt are required.");
+      if (!name) {
+        setText(ui.personaStatus, "Enter a persona name first (or click Generate from chat).");
+        ui.personaName.focus();
         return;
       }
+      const sys = ui.personaSystem.value.trim() || ("You are " + name + ", a helpful conversational persona.");
       const nowISO = new Date().toISOString();
       const payload = {
         format: PERSONA_FORMAT,

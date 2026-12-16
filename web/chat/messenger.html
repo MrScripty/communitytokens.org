@@ -73,20 +73,19 @@
             <strong>Export Portable Persona (.persona.json)</strong>
             <button id="persona-close" class="btn btn-sm" type="button">Close</button>
           </div>
-          <p class="persona-note">Review and edit the system prompt and reconstructed context summary before saving. Saved files stay on your device and leave out your API key.</p>
-          <div class="persona-grid">
-            <label class="persona-field"><span>Persona name</span><input id="persona-name" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Field Archivist"></label>
-            <label class="persona-field"><span>Voice hint (optional, separate from LLM)</span><input id="persona-voice" type="text" maxlength="80" autocomplete="off" placeholder="e.g. kokoro"></label>
-          </div>
-          <label class="persona-field"><span>System prompt</span><textarea id="persona-system" rows="3"></textarea></label>
-          <label class="persona-field"><span>Reconstructed context summary (marked as reconstructed context, not retained memory)</span><textarea id="persona-summary" rows="4" placeholder="Click Generate summary to ask the active model for a concise summary, or write your own."></textarea></label>
-          <label class="options-check"><input id="persona-guardrails" type="checkbox" checked> Include persona integrity guardrails (transparency about the seam)</label>
-          <p id="persona-status" class="persona-status" role="status"></p>
           <div class="persona-actions">
-            <button id="persona-generate" class="btn btn-sm" type="button">Generate summary</button>
+            <button id="persona-generate" class="btn btn-sm" type="button">Generate from chat</button>
             <button id="persona-continue" class="btn btn-sm" type="button" hidden>Continue summary</button>
             <button id="persona-download" class="btn btn-sm btn-go" type="button">Download .persona.json</button>
           </div>
+          <p id="persona-status" class="persona-status" role="status"></p>
+          <div class="persona-grid">
+            <label class="persona-field"><span>Persona name</span><input id="persona-name" type="text" maxlength="80" autocomplete="off" placeholder="Enter name or click Generate from chat"></label>
+            <label class="persona-field"><span>Voice hint (optional, separate from LLM)</span><input id="persona-voice" type="text" maxlength="80" autocomplete="off" placeholder="e.g. kokoro"></label>
+          </div>
+          <label class="persona-field"><span>System prompt</span><textarea id="persona-system" rows="2" placeholder="Click Generate from chat to synthesize from this conversation, or write instructions."></textarea></label>
+          <label class="persona-field"><span>Reconstructed context summary (reconstructed context, not retained memory)</span><textarea id="persona-summary" rows="3" placeholder="Click Generate from chat to summarize the conversation, or write your own."></textarea></label>
+          <label class="options-check"><input id="persona-guardrails" type="checkbox" checked> Include persona integrity guardrails (transparency about the seam)</label>
         </div>
       </div>
     </div>
