@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 
@@ -38,8 +39,12 @@ func (g *Gateway) mcpServer(r *http.Request) *mcp.Server {
 	}
 	plugins := map[string]bool{}
 	if caller.keyed && g.nodes != nil {
-		plugins = g.addPluginTools(context.WithoutCancel(r.Context()), srv, caller)
-		srv.AddReceivingMiddleware(g.listPluginTools(plugins))
+		ps, err := g.readPluginState(context.WithoutCancel(r.Context()))
+		if err != nil {
+			log.Printf("mcp plugin tools: %v", err) // the request gets the directory tools alone
+		}
+		plugins = g.addPluginTools(srv, caller, ps)
+		srv.AddReceivingMiddleware(listPluginTools(plugins, ps))
 	}
 	srv.AddReceivingMiddleware(g.countMCP(caller.keyed, plugins))
 	return srv

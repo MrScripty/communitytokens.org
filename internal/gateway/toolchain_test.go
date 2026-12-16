@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"database/sql" //nolint:depguard // the ledger and the table dump read the database through a connection of their own, as a second process does
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -232,31 +233,32 @@ func (e *toolEnv) wantLastRow(node, status string) toolCallRow {
 	return r
 }
 
+// TestDecideToolCall: the walk returns the first step whose load fails, or that load's error, and
+// runs no load after it.
 func TestDecideToolCall(t *testing.T) {
-	pass := chainFacts{}
-	cases := []struct {
-		name  string
-		facts chainFacts
-		want  chainStep
-	}{
-		{"all pass", pass, stepPass},
-		{"paused", chainFacts{paused: true}, stepPaused},
-		{"plugin off", chainFacts{pluginOff: true}, stepPlugin},
-		{"untrusted", chainFacts{untrusted: true}, stepVouch},
-		{"rate", chainFacts{rateLimited: true}, stepRate},
-		{"schema", chainFacts{badArgs: true}, stepSchema},
-		{"rule", chainFacts{brokenRule: "args-size"}, stepRules},
-		{"no node", chainFacts{noNode: true}, stepNoNode},
-		{"every step fails", chainFacts{true, true, true, true, true, "args-size", true}, stepPaused},
-		{"from plugin on", chainFacts{false, true, true, true, true, "args-size", true}, stepPlugin},
-		{"from vouch on", chainFacts{false, false, true, true, true, "args-size", true}, stepVouch},
-		{"from rate on", chainFacts{false, false, false, true, true, "args-size", true}, stepRate},
-		{"from schema on", chainFacts{false, false, false, false, true, "args-size", true}, stepSchema},
-		{"from rule on", chainFacts{false, false, false, false, false, "args-size", true}, stepRules},
-	}
-	for _, tc := range cases {
-		if got := decideToolCall(tc.facts); got != tc.want {
-			t.Errorf("%s: step %v, want %v", tc.name, got, tc.want)
+	steps := []chainStep{stepPaused, stepPlugin, stepVouch, stepRate, stepSchema, stepRules, stepNoNode}
+	boom := errors.New("store down")
+	for failAt := 0; failAt <= len(steps); failAt++ {
+		for _, withErr := range []bool{false, true} {
+			var ran []chainStep
+			checks := make([]chainCheck, 0, len(steps))
+			for i, s := range steps {
+				checks = append(checks, chainCheck{step: s, load: func() (bool, error) {
+					ran = append(ran, s)
+					if i == failAt && withErr {
+						return false, boom
+					}
+					return i == failAt, nil
+				}})
+			}
+			got, err := decideToolCall(checks)
+			want, wantRan := stepPass, steps
+			if failAt < len(steps) {
+				want, wantRan = steps[failAt], steps[:failAt+1]
+			}
+			if got != want || !slices.Equal(ran, wantRan) || (err != nil) != (withErr && failAt < len(steps)) {
+				t.Errorf("fail at %d, error %v: step %v err %v ran %v, want step %v ran %v", failAt, withErr, got, err, ran, want, wantRan)
+			}
 		}
 	}
 	counted := map[chainStep]string{stepPass: "", stepPaused: "", stepPlugin: "", stepVouch: store.RefusedVouch,
@@ -265,6 +267,22 @@ func TestDecideToolCall(t *testing.T) {
 		if got := step.counted(); got != want {
 			t.Errorf("step %v counts %q, want %q", step, got, want)
 		}
+	}
+}
+
+// TestToolChainSteps: the chain the gateway walks holds steps 2 to 8, once each, in order.
+func TestToolChainSteps(t *testing.T) {
+	e := newToolEnv(t)
+	var got []chainStep
+	for _, c := range e.gw.toolChain(t.Context(), mcpCaller{}, toolName, nil, pluginState{}, &chainCall{}) {
+		got = append(got, c.step)
+	}
+	want := []chainStep{stepPaused, stepPlugin, stepVouch, stepRate, stepSchema, stepRules, stepNoNode}
+	if !slices.Equal(got, want) {
+		t.Fatalf("chain steps %v, want %v (steps 2 to 8)", got, want)
+	}
+	if int(stepPaused) != 2 || int(stepNoNode) != 8 {
+		t.Fatalf("step numbers %d to %d, want 2 to 8", stepPaused, stepNoNode)
 	}
 }
 
@@ -827,5 +845,75 @@ func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
 	}
 	if rows := e.toolCallRows(); len(rows) != 0 {
 		t.Fatalf("ledger %+v, want no row", rows)
+	}
+}
+
+// TestToolCheckDecidesOnItsFlag: a check that refuses with an empty rule name still refuses, a
+// check that names a rule without refusing passes, and a check that fails answers toolUnavailable
+// with no refusal counted.
+func TestToolCheckDecidesOnItsFlag(t *testing.T) {
+	e := newToolEnv(t)
+	e.node("node-a", toolSHA, toolName).answerAll("sunny")
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) { return "", true, nil }}
+	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolRefused, true)
+	if got, want := e.refusals(), []string{toolKeyID + " nsfc 1"}; !slices.Equal(got, want) {
+		t.Fatalf("refusals %v, want %v", got, want)
+	}
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) { return "named", false, nil }}
+	wantToolText(t, e.call(toolKey, toolName, goodArgs), "sunny", false)
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) {
+		return "classifier", false, errors.New("classifier unreachable")
+	}}
+	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
+	if got, want := e.refusals(), []string{toolKeyID + " nsfc 1"}; !slices.Equal(got, want) {
+		t.Fatalf("refusals after a failed check %v, want %v", got, want)
+	}
+}
+
+// TestStoredManifestMustMatchItsRow: a stored manifest whose hash differs from its row's is left
+// out, so the list does not show it and a call to it answers unknown tool with no node reached.
+func TestStoredManifestMustMatchItsRow(t *testing.T) {
+	e := newToolEnv(t)
+	n := e.node("node-a", toolSHA, toolName)
+	e.exec(`UPDATE plugins SET sha256=? WHERE name=?`, strings.Repeat("cd", 32), toolName)
+	res := mcpFrom(t, e.gwEnv, "203.0.113.9", mcpListBody, "Authorization", "Bearer "+toolKey).want(t, http.StatusOK)
+	if strings.Contains(string(res.body), toolName) {
+		t.Fatalf("keyed list %s, want echo_tool left out", res.body)
+	}
+	if _, _, rpc := toolOutcome(t, e.call(toolKey, toolName, goodArgs)); rpc == nil || rpc.Code != -32602 {
+		t.Fatalf("call to a plugin whose row and manifest differ: %+v, want -32602 unknown tool", rpc)
+	}
+	select {
+	case f := <-n.calls:
+		t.Fatalf("the node got call %+v for a row whose hash differs from its manifest", f)
+	default:
+	}
+}
+
+// TestManifestOf: a stored plugin parses once per stored text, a changed text parses again, and a
+// row whose name or hash differs from its manifest fails.
+func TestManifestOf(t *testing.T) {
+	g := &Gateway{}
+	row := store.Plugin{Name: toolName, ManifestJSON: toolManifest(toolName, false), SHA256: toolSHA}
+	m, err := g.manifestOf(row)
+	if err != nil || m.Name != toolName || len(g.manifests.m) != 1 {
+		t.Fatalf("first parse: %+v %v, %d cached", m, err, len(g.manifests.m))
+	}
+	if _, err := g.manifestOf(row); err != nil || len(g.manifests.m) != 1 {
+		t.Fatalf("second read: %v, %d cached, want the one entry", err, len(g.manifests.m))
+	}
+	changed := row
+	changed.ManifestJSON = strings.Replace(row.ManifestJSON, "Answers for", "Replies for", 1)
+	if m, err := g.manifestOf(changed); err != nil || !strings.HasPrefix(m.Description, "Replies for") {
+		t.Fatalf("changed text: %+v %v, want the new description", m, err)
+	}
+	for name, bad := range map[string]store.Plugin{
+		"name": {Name: "other_tool", ManifestJSON: row.ManifestJSON, SHA256: toolSHA},
+		"hash": {Name: toolName, ManifestJSON: row.ManifestJSON, SHA256: strings.Repeat("cd", 32)},
+		"text": {Name: toolName, ManifestJSON: `{"name":"echo_tool"}`, SHA256: toolSHA},
+	} {
+		if _, err := g.manifestOf(bad); err == nil {
+			t.Errorf("a row whose %s differs passed", name)
+		}
 	}
 }

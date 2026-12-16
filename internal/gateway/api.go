@@ -61,7 +61,8 @@ const (
 // page (messenger.go), and everything else is served by the Proxy. Internal routes are served only
 // by Internal, on a separate listener.
 type Gateway struct {
-	toolChecks []ToolCheck // the rules a tool call passes before it is forwarded, set in NewGateway
+	toolChecks []ToolCheck   // the rules a tool call passes before it is forwarded, set in NewGateway
+	manifests  manifestCache // parsed plugin manifests by the hash of their stored text (manifestOf)
 
 	Site  http.Handler // the landing page; nil answers 404
 	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404

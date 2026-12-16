@@ -6,8 +6,11 @@ import (
 	"unicode/utf8"
 )
 
-// ToolCheck inspects one tool call before it is forwarded. It names the rule the call breaks.
-type ToolCheck func(ctx context.Context, tool string, args json.RawMessage) (rule string, refuse bool)
+// ToolCheck inspects one tool call before it is forwarded. refuse decides; rule names the rule the
+// call breaks, for the reader. A check that cannot decide, such as a classifier that cannot be
+// reached, returns an error: the chain then answers toolUnavailable and counts no refusal, so a
+// failed check forwards nothing.
+type ToolCheck func(ctx context.Context, tool string, args json.RawMessage) (rule string, refuse bool, err error)
 
 // The base rules' limits.
 const (
@@ -22,29 +25,34 @@ func baseToolChecks() []ToolCheck {
 	return []ToolCheck{checkArgsSize, checkArgsDepth, checkArgsControl}
 }
 
-// runToolChecks runs checks in order and stops at the first that refuses, so a later check never
-// sees a call an earlier one refused. It returns that check's rule.
-func runToolChecks(ctx context.Context, checks []ToolCheck, tool string, args json.RawMessage) (string, bool) {
+// runToolChecks runs checks in order and stops at the first that refuses or fails, so a later
+// check never sees a call an earlier one refused. It returns that check's rule, its refuse flag and
+// its error.
+func runToolChecks(ctx context.Context, checks []ToolCheck, tool string, args json.RawMessage) (string, bool, error) {
 	for _, c := range checks {
-		if rule, refuse := c(ctx, tool, args); refuse {
-			return rule, true
+		rule, refuse, err := c(ctx, tool, args)
+		if err != nil {
+			return rule, false, err
+		}
+		if refuse {
+			return rule, true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
-func checkArgsSize(_ context.Context, _ string, args json.RawMessage) (string, bool) {
-	return "args-size", len(args) > maxToolArgsBytes
+func checkArgsSize(_ context.Context, _ string, args json.RawMessage) (string, bool, error) {
+	return "args-size", len(args) > maxToolArgsBytes, nil
 }
 
-func checkArgsDepth(_ context.Context, _ string, args json.RawMessage) (string, bool) {
+func checkArgsDepth(_ context.Context, _ string, args json.RawMessage) (string, bool, error) {
 	depth, _ := scanToolArgs(args)
-	return "args-depth", depth > maxToolArgsDepth
+	return "args-depth", depth > maxToolArgsDepth, nil
 }
 
-func checkArgsControl(_ context.Context, _ string, args json.RawMessage) (string, bool) {
+func checkArgsControl(_ context.Context, _ string, args json.RawMessage) (string, bool, error) {
 	_, control := scanToolArgs(args)
-	return "args-control", control || !utf8.Valid(args)
+	return "args-control", control || !utf8.Valid(args), nil
 }
 
 // scanToolArgs reads b as JSON text without decoding it, so malformed input is scanned as far as

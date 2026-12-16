@@ -11,7 +11,7 @@ Proposed
 ## Decision
 
 - **The chain, in order:** key, tools not paused, tool approved, caller vouched, rate limit, arguments match the manifest's schema, NSFC hook, a vouched node that hosts the tool. One shared vouch check replaces the four copies in the gateway today.
-- **Deterministic rules are the gate.** The NSFC hook runs rule checks on the tool name and its arguments. A classifier can plug into the hook later. The first version ships without one.
+- **Deterministic rules are the gate.** The NSFC hook runs rule checks on the tool name and its arguments. A classifier can plug into the hook later. The first version ships without one. A check that cannot decide, such as a classifier that cannot be reached, fails closed: the call goes to no node, answers that the tool is unavailable and counts no refusal.
 - **Vouched callers by default.** Accountability follows the vouch: a refusal counts against the key and against the boxes that vouched for it, and the steward can revoke either. Tool calls reuse the existing vouch, and one box gives at most 20 key vouches.
 - **Refusal counts stay with the steward.** They are held by key id, shown by label through an admin command, and kept off the public ledger. Every refusal answers with one fixed message.
 - **The ledger counts.** One row per tool call: node, tool, key, status, duration. Arguments and results stay out of the database and the logs.

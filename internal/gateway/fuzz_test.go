@@ -214,14 +214,17 @@ func FuzzBaseToolChecks(f *testing.F) {
 	rules := map[string]bool{"args-size": true, "args-depth": true, "args-control": true}
 	checks := baseToolChecks()
 	f.Fuzz(func(t *testing.T, args []byte) {
-		rule, refuse := runToolChecks(t.Context(), checks, "tool", args)
+		rule, refuse, err := runToolChecks(t.Context(), checks, "tool", args)
+		if err != nil {
+			t.Fatalf("a base rule failed: %v", err)
+		}
 		if refuse && !rules[rule] {
 			t.Fatalf("refusal names %q", rule)
 		}
 		if !refuse && rule != "" {
 			t.Fatalf("a pass names %q", rule)
 		}
-		if r2, f2 := runToolChecks(t.Context(), checks, "tool", args); r2 != rule || f2 != refuse {
+		if r2, f2, _ := runToolChecks(t.Context(), checks, "tool", args); r2 != rule || f2 != refuse {
 			t.Fatalf("second answer differs: %q %v then %q %v", rule, refuse, r2, f2)
 		}
 	})

@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -76,35 +77,41 @@ func TestBaseToolChecks(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rule, refuse := runToolChecks(t.Context(), checks, "tool", c.args)
-			if refuse != (c.rule != "") || rule != c.rule {
-				t.Fatalf("got rule %q refuse %v, want rule %q", rule, refuse, c.rule)
+			rule, refuse, err := runToolChecks(t.Context(), checks, "tool", c.args)
+			if err != nil || refuse != (c.rule != "") || rule != c.rule {
+				t.Fatalf("got rule %q refuse %v err %v, want rule %q", rule, refuse, err, c.rule)
 			}
 		})
 	}
 }
 
-// TestToolChecksStopAtFirst: with two checks that both refuse, the second never runs, and a
-// passing first check leaves the second to decide.
+// TestToolChecksStopAtFirst: with two checks that both refuse, the second never runs, a passing
+// first check leaves the second to decide, and a check that fails stops the run with its error.
 func TestToolChecksStopAtFirst(t *testing.T) {
 	var ran []string
-	mk := func(name string, refuse bool) ToolCheck {
-		return func(context.Context, string, json.RawMessage) (string, bool) {
+	boom := errors.New("classifier unreachable")
+	mk := func(name string, refuse bool, err error) ToolCheck {
+		return func(context.Context, string, json.RawMessage) (string, bool, error) {
 			ran = append(ran, name)
-			return name, refuse
+			return name, refuse, err
 		}
 	}
-	rule, refuse := runToolChecks(t.Context(), []ToolCheck{mk("first", true), mk("second", true)}, "tool", nil)
-	if !refuse || rule != "first" || len(ran) != 1 || ran[0] != "first" {
-		t.Fatalf("two refusing checks: rule %q refuse %v ran %v", rule, refuse, ran)
+	rule, refuse, err := runToolChecks(t.Context(), []ToolCheck{mk("first", true, nil), mk("second", true, nil)}, "tool", nil)
+	if err != nil || !refuse || rule != "first" || len(ran) != 1 || ran[0] != "first" {
+		t.Fatalf("two refusing checks: rule %q refuse %v err %v ran %v", rule, refuse, err, ran)
 	}
 	ran = nil
-	rule, refuse = runToolChecks(t.Context(), []ToolCheck{mk("first", false), mk("second", true)}, "tool", nil)
-	if !refuse || rule != "second" || len(ran) != 2 {
-		t.Fatalf("pass then refuse: rule %q refuse %v ran %v", rule, refuse, ran)
+	rule, refuse, err = runToolChecks(t.Context(), []ToolCheck{mk("first", false, nil), mk("second", true, nil)}, "tool", nil)
+	if err != nil || !refuse || rule != "second" || len(ran) != 2 {
+		t.Fatalf("pass then refuse: rule %q refuse %v err %v ran %v", rule, refuse, err, ran)
 	}
-	if rule, refuse = runToolChecks(t.Context(), nil, "tool", nil); refuse || rule != "" {
-		t.Fatalf("no checks: rule %q refuse %v", rule, refuse)
+	ran = nil
+	_, _, err = runToolChecks(t.Context(), []ToolCheck{mk("first", false, boom), mk("second", true, nil)}, "tool", nil)
+	if !errors.Is(err, boom) || len(ran) != 1 {
+		t.Fatalf("a failing check: err %v ran %v, want its error and no second check", err, ran)
+	}
+	if rule, refuse, err = runToolChecks(t.Context(), nil, "tool", nil); err != nil || refuse || rule != "" {
+		t.Fatalf("no checks: rule %q refuse %v err %v", rule, refuse, err)
 	}
 }
 
