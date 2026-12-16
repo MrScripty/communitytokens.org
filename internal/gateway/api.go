@@ -45,6 +45,7 @@ const (
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
 
 	settingKeysPaused  = "keys_paused"           // "1" while admin pause-keys is on
+	settingToolsPaused = "tools_paused"          // "1" while admin pause-tools is on
 	settingKeyRate     = "key_rate"              // keys per address per hour, set by admin key-rate
 	settingMaxTokens   = "max_tokens"            // the answer cap, set by admin max-tokens (Proxy.maxTokens)
 	settingPerMinute   = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit

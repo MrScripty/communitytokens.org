@@ -1,0 +1,253 @@
+package gateway
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/plugin"
+	"github.com/past5/communitytokens.org/internal/store"
+)
+
+const adminManifest = `{
+ "name": "weather_lookup",
+ "description": "Looks up the weather.",
+ "input_schema": {"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":false},
+ "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "hosts": [{"scheme":"https","host":"api.example.org","port":443,"methods":["GET"]}],
+ "secrets": [],
+ "limits": {"timeout_ms":5000,"memory_mb":64,"max_result_bytes":4096,"max_requests":4,"max_response_bytes":65536}
+}`
+
+func (e *gwEnv) manifestFile(body string) string {
+	e.t.Helper()
+	p := filepath.Join(e.t.TempDir(), "plugin.json")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func (e *gwEnv) wantAdminError(want string, args ...string) {
+	e.t.Helper()
+	out, err := e.admin(args...)
+	if err == nil {
+		e.t.Fatalf("admin %v succeeded with %q, want an error naming %q", args, out, want)
+	}
+	if !strings.Contains(err.Error(), want) {
+		e.t.Fatalf("admin %v: %v, want it to name %q", args, err, want)
+	}
+}
+
+var nodeTokenRE = regexp.MustCompile(`^cte_[a-z2-7]{52}$`)
+
+func TestAddNodeToken(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	out := e.mustAdmin("add-node", "node-one")
+	tok := strings.TrimSuffix(out, "\n")
+	if !nodeTokenRE.MatchString(tok) {
+		t.Fatalf("add-node printed %q, want cte_ plus 52 base32 characters alone", out)
+	}
+	n, err := e.st.GetExecNode(t.Context(), "node-one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.TokenHash != hashSecret(tok) || n.Disabled {
+		t.Fatalf("node row %+v, want the token's hash and enabled", n)
+	}
+	for _, args := range [][]string{{"nodes"}, {"disable-node", "node-one"}, {"enable-node", "node-one"}} {
+		if o := e.mustAdmin(args...); strings.Contains(o, tok) || strings.Contains(o, n.TokenHash) {
+			t.Fatalf("admin %v printed the token or its hash: %q", args, o)
+		}
+	}
+	e.wantAdminError("taken", "add-node", "node-one")
+	e.wantAdminError("invalid", "add-node", "No")
+	e.wantAdminError("invalid", "add-node", "bad name")
+	e.wantAdminError("needs one argument", "add-node")
+}
+
+func TestAdminNodeSwitches(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.mustAdmin("add-node", "node-one")
+	e.mustAdmin("add-node", "node-two")
+	if out := e.mustAdmin("disable-node", "node-one"); !strings.Contains(out, "node-one") {
+		t.Fatalf("disable-node printed %q", out)
+	}
+	n, _ := e.st.GetExecNode(t.Context(), "node-one")
+	if !n.Disabled {
+		t.Fatal("node-one still enabled")
+	}
+	e.mustAdmin("vouch", "node", "node-two")
+	list := e.mustAdmin("nodes")
+	if !regexp.MustCompile(`(?m)^node-one\s+0\s+disabled$`).MatchString(list) || !regexp.MustCompile(`(?m)^node-two\s+1\s*$`).MatchString(list) {
+		t.Fatalf("nodes = %q, want node-one with 0 vouches marked disabled and node-two with 1", list)
+	}
+	e.mustAdmin("enable-node", "node-one")
+	if n, _ := e.st.GetExecNode(t.Context(), "node-one"); n.Disabled {
+		t.Fatal("node-one still disabled")
+	}
+	e.wantAdminError("no node", "disable-node", "ghost")
+	e.wantAdminError("no node", "enable-node", "ghost")
+	e.wantAdminError("needs one argument", "enable-node")
+}
+
+func TestAdminPlugins(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	file := e.manifestFile(adminManifest)
+	out := e.mustAdmin("approve-plugin", file)
+	if !strings.Contains(out, "weather_lookup") {
+		t.Fatalf("approve-plugin printed %q", out)
+	}
+	p, err := e.st.GetPlugin(t.Context(), "weather_lookup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ManifestJSON != adminManifest || p.SHA256 != strings.Repeat("0", 64) || p.Disabled {
+		t.Fatalf("plugin row %+v", p)
+	}
+	if _, err := plugin.Parse([]byte(p.ManifestJSON)); err != nil {
+		t.Fatal(err)
+	}
+
+	// An approval in place of an earlier one replaces the manifest and keeps the disabled flag.
+	e.mustAdmin("disable-plugin", "weather_lookup")
+	replaced := strings.Replace(adminManifest, `"timeout_ms":5000`, `"timeout_ms":6000`, 1)
+	e.mustAdmin("approve-plugin", e.manifestFile(replaced))
+	p, _ = e.st.GetPlugin(t.Context(), "weather_lookup")
+	if p.ManifestJSON != replaced || !p.Disabled {
+		t.Fatalf("after re-approval: %+v", p)
+	}
+	e.mustAdmin("enable-plugin", "weather_lookup")
+	if p, _ = e.st.GetPlugin(t.Context(), "weather_lookup"); p.Disabled {
+		t.Fatal("plugin still disabled")
+	}
+
+	e.mustAdmin("add-node", "node-one")
+	e.mustAdmin("bind-plugin", "weather_lookup", "node-one")
+	e.mustAdmin("bind-plugin", "weather_lookup", "node-one")
+	list := e.mustAdmin("plugins")
+	for _, want := range []string{"weather_lookup", strings.Repeat("0", 64), "api.example.org", "node-one"} {
+		if !strings.Contains(list, want) {
+			t.Fatalf("plugins = %q, want it to hold %q", list, want)
+		}
+	}
+	e.mustAdmin("disable-plugin", "weather_lookup")
+	if list = e.mustAdmin("plugins"); !strings.Contains(list, "disabled") {
+		t.Fatalf("plugins = %q, want the disabled mark", list)
+	}
+	e.mustAdmin("unbind-plugin", "weather_lookup", "node-one")
+	if bound, _ := e.st.PluginNodes(t.Context(), "weather_lookup"); len(bound) != 0 {
+		t.Fatalf("bound nodes after unbind: %v", bound)
+	}
+
+	e.wantAdminError("no binding", "unbind-plugin", "weather_lookup", "node-one")
+	e.wantAdminError("no plugin", "bind-plugin", "ghost", "node-one")
+	e.wantAdminError("no node", "bind-plugin", "weather_lookup", "ghost")
+	e.wantAdminError("no plugin", "disable-plugin", "ghost")
+	e.wantAdminError("no plugin", "enable-plugin", "ghost")
+	e.wantAdminError("needs", "bind-plugin", "weather_lookup")
+}
+
+func TestAdminApprovePluginRefusals(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.wantAdminError("sha256", "approve-plugin", e.manifestFile(strings.Replace(adminManifest, strings.Repeat("0", 64), "abc", 1)))
+	e.wantAdminError("manifest", "approve-plugin", e.manifestFile(`{"name":`))
+	e.wantAdminError("plugin.json", "approve-plugin", filepath.Join(t.TempDir(), "plugin.json"))
+	e.wantAdminError("needs one argument", "approve-plugin")
+	for _, d := range (&Gateway{}).directoryTools() {
+		e.wantAdminError("directory tool", "approve-plugin", e.manifestFile(strings.Replace(adminManifest, "weather_lookup", d.def.Name, 1)))
+	}
+	if ps, _ := e.st.ListPlugins(t.Context()); len(ps) != 0 {
+		t.Fatalf("a refused manifest left %d plugins", len(ps))
+	}
+}
+
+func TestAdminPauseTools(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.mustAdmin("pause-tools", "on")
+	if v, _ := e.st.Setting(t.Context(), settingToolsPaused); v != "1" {
+		t.Fatalf("setting = %q, want 1", v)
+	}
+	e.mustAdmin("pause-tools", "off")
+	if v, _ := e.st.Setting(t.Context(), settingToolsPaused); v != "0" {
+		t.Fatalf("setting = %q, want 0", v)
+	}
+	e.wantAdminError("on or off", "pause-tools", "maybe")
+	e.wantAdminError("pause-tools needs", "pause-tools")
+}
+
+func TestAdminToolCalls(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	now := time.Now().UTC()
+	for i, c := range []store.ToolCall{
+		{ID: "a", TS: now.Add(-time.Hour), Node: "node-one", Tool: "weather_lookup", Status: store.ToolOK},
+		{ID: "b", TS: now.Add(-2 * time.Hour), Node: "node-one", Tool: "weather_lookup", Status: store.ToolOK},
+		{ID: "c", TS: now.Add(-3 * time.Hour), Node: "node-one", Tool: "weather_lookup", Status: store.ToolTimeout},
+		{ID: "d", TS: now.AddDate(0, 0, -10), Node: "node-one", Tool: "weather_lookup", Status: store.ToolOK},
+	} {
+		if err := e.st.InsertToolCall(t.Context(), c); err != nil {
+			t.Fatalf("row %d: %v", i, err)
+		}
+	}
+	out := e.mustAdmin("tool-calls")
+	if !regexp.MustCompile(`(?m)^weather_lookup\s+node-one\s+ok\s+2$`).MatchString(out) ||
+		!regexp.MustCompile(`(?m)^weather_lookup\s+node-one\s+timeout\s+1$`).MatchString(out) {
+		t.Fatalf("tool-calls = %q", out)
+	}
+	if out = e.mustAdmin("tool-calls", "30"); !regexp.MustCompile(`(?m)^weather_lookup\s+node-one\s+ok\s+3$`).MatchString(out) {
+		t.Fatalf("tool-calls 30 = %q, want the old row counted", out)
+	}
+	e.wantAdminError("days", "tool-calls", "0")
+	e.wantAdminError("days", "tool-calls", "x")
+	e.wantAdminError("at most one", "tool-calls", "1", "2")
+}
+
+func TestVouchNode(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.mustAdmin("add-node", "node-one")
+	aliceCard := testCard("alice-host")
+	e.enroll("alice", aliceCard, "Alice Rig")
+
+	e.mustAdmin("vouch", "node", "node-one")
+	e.mustAdmin("vouch", "node", "node-one", "alice")
+	if n, err := e.st.CountActiveVouches(t.Context(), store.VouchSubjectNode, "node-one"); err != nil || n != 2 {
+		t.Fatalf("vouches = %d, %v, want steward and alice", n, err)
+	}
+	e.wantAdminError("no node", "vouch", "node", "ghost")
+	e.wantAdminError("no node", "revoke-vouch", "node", "ghost")
+	e.wantAdminError("no active voucher box", "vouch", "node", "node-one", "ghost")
+
+	e.mustAdmin("revoke-vouch", "node", "node-one", "alice")
+	if n, _ := e.st.CountActiveVouches(t.Context(), store.VouchSubjectNode, "node-one"); n != 1 {
+		t.Fatalf("vouches after revoke = %d, want 1", n)
+	}
+	e.wantAdminError("no active vouch", "revoke-vouch", "node", "node-one", "alice")
+	e.mustAdmin("revoke-vouch", "node", "node-one")
+	e.wantAdminError("box, key or node", "vouch", "thing", "x")
+}
+
+func TestToolRefusalsOutput(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	ctx := t.Context()
+	if err := e.st.InsertKey(ctx, store.Key{ID: "key_secretid", Label: "ab12cd", Hash: hashSecret("ctk_x"), CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	e.mustAdmin("vouch", "key", "key_secretid", "alice")
+	for range 3 {
+		if err := e.st.CountToolRefusal(ctx, "key_secretid", store.RefusedRate, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := e.mustAdmin("tool-refusals")
+	if !regexp.MustCompile(`(?m)^ab12cd\s+rate\s+3\s+alice$`).MatchString(out) {
+		t.Fatalf("tool-refusals = %q, want label, step, count and vouchers", out)
+	}
+	if strings.Contains(out, "key_secretid") {
+		t.Fatalf("tool-refusals printed the key id: %q", out)
+	}
+	e.wantAdminError("takes no argument", "tool-refusals", "x")
+}

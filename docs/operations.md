@@ -108,6 +108,42 @@ minute (read on 11 December 2026, when December's use stood at 353
 minutes). Read the remaining minutes before the freeze on Tuesday 15
 December 2026.
 
+## Tools and nodes
+
+The steward runs these with `deploy/admin.sh`. Each applies on the next tool
+call with no restart, because the permission chain reads the database on
+every call.
+
+| Command | What it stops |
+|---|---|
+| `pause-tools on` | Every plugin tool: the tool list drops them and each call is refused. `pause-tools off` resumes them. The seven directory tools keep running. |
+| `disable-plugin NAME` | One plugin's tool: it leaves the tool list and its calls are refused. `enable-plugin NAME` restores it. |
+| `disable-node NAME` | One Execution Node: its calls stop on the next call and it cannot connect. `enable-node NAME` lets it connect again. |
+| `unbind-plugin NAME NODE` | NODE running that plugin, for a plugin that has outbound hosts. |
+| `revoke-vouch key ID [BY]` | One voucher's backing for a key. The key's plugin calls stop once no vouch remains that the chain counts. |
+| `revoke-vouch node NAME [BY]` | One voucher's backing for a node. |
+| `disable-key ID` | One consumer key, for the directory tools and plugin tools alike. |
+
+Setting up a node:
+
+1. `add-node NAME` prints the node's `cte_` token once. Give it to the node's
+   operator by a private route; the gateway stores its hash alone.
+2. `vouch node NAME` records the steward's vouch, and `vouch node NAME BOX`
+   records a box's.
+3. `approve-plugin FILE` approves a manifest. Approving again replaces the
+   earlier manifest of that name and keeps its disabled mark.
+4. `bind-plugin NAME NODE` lets NODE run a plugin that has outbound hosts.
+
+Reading the counts:
+
+- `plugins` lists each plugin's module hash, its hosts and its bound nodes,
+  with disabled ones marked. `nodes` lists each node's active vouches.
+- `tool-calls [DAYS]` counts calls by tool, node and status over DAYS days
+  (7 by default). `mcp-counts [DAYS]` counts the directory tools.
+- `tool-refusals` counts refusals by key label and chain step, with the boxes
+  that vouched for each key. It shows labels, never key ids, and no arguments
+  or results: the ledger holds counts and timings only.
+
 ## The receipt key
 
 The gateway signs a receipt for each tool call it sends an Execution Node
