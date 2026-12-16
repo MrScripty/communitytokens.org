@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -70,6 +71,74 @@ func TestStoreMigratesAndInserts(t *testing.T) {
 	var mode string
 	if err := s.db.QueryRowContext(t.Context(), "PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal mode %q err %v", mode, err)
+	}
+}
+
+// TestOpenMigratesInOneCommit checks that Open makes a fresh database in one transaction: the
+// write-ahead log then holds each page once. A commit per statement writes the schema pages
+// again for every table and column, and a test package that opens a fresh database per test
+// pays for each write under -race.
+func TestOpenMigratesInOneCommit(t *testing.T) {
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	var pages, busy, frames, moved int
+	if err := s.db.QueryRowContext(t.Context(), "PRAGMA page_count").Scan(&pages); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(t.Context(), "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &frames, &moved); err != nil {
+		t.Fatal(err)
+	}
+	if frames > pages {
+		t.Fatalf("the log holds %d frames for a database of %d pages; want at most one frame a page", frames, pages)
+	}
+}
+
+// TestSchemaHoldsAddedColumns checks that schema makes every column of addedColumns with its
+// definition, so a fresh database gets the same columns an older one gets through ALTER TABLE.
+// Each ALTER TABLE parses the whole schema again, which a fresh database then skips.
+func TestSchemaHoldsAddedColumns(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(t.Context(), schema); err != nil {
+		t.Fatal(err)
+	}
+	type column struct {
+		typ     string
+		notNull bool
+		dflt    sql.NullString
+	}
+	info := func(table, name string) (column, bool) {
+		var c column
+		err := db.QueryRowContext(t.Context(), `SELECT type, "notnull", dflt_value FROM pragma_table_info(?) WHERE name=?`,
+			table, name).Scan(&c.typ, &c.notNull, &c.dflt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return c, false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, true
+	}
+	for i, c := range addedColumns {
+		got, ok := info(c[0], c[1])
+		if !ok {
+			t.Errorf("schema makes %s without %s %s", c[0], c[1], c[2])
+			continue
+		}
+		probe := fmt.Sprintf("added_%d", i)
+		if _, err := db.ExecContext(t.Context(), `CREATE TABLE `+probe+` (`+c[1]+` `+c[2]+`)`); err != nil {
+			t.Fatal(err)
+		}
+		if want, _ := info(probe, c[1]); got != want {
+			t.Errorf("%s.%s is %+v in schema, want %+v as %q makes it", c[0], c[1], got, want, c[2])
+		}
 	}
 }
 

@@ -24,23 +24,28 @@ CREATE TABLE IF NOT EXISTS enrollments (
   browser_secret_hash TEXT NOT NULL DEFAULT '', redeem_secret_hash TEXT NOT NULL DEFAULT '',
   machine_json TEXT NOT NULL DEFAULT '',
   state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','redeemed','confirmed','expired')),
-  expires_at INTEGER NOT NULL, box_token_hash TEXT NOT NULL DEFAULT '');
+  expires_at INTEGER NOT NULL, box_token_hash TEXT NOT NULL DEFAULT '',
+  invite TEXT NOT NULL DEFAULT '', proof TEXT NOT NULL DEFAULT '', confirm_hash TEXT NOT NULL DEFAULT '',
+  confirm_tries INTEGER NOT NULL DEFAULT 0, location TEXT, referred_by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS boxes (
   name TEXT PRIMARY KEY, display_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
   owner_key_id TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL DEFAULT '',
   machine_id TEXT NOT NULL DEFAULT '', card_json TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0);
+  created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
+  enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
+  referred_by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL,
   owner_box TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
-  ip TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0);
+  ip TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS usage (
   id TEXT PRIMARY KEY, ts INTEGER NOT NULL, box TEXT NOT NULL, key_id TEXT NOT NULL,
   model TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER, completion_tokens INTEGER, ttft_ms INTEGER,
   duration_ms INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0,
-  test INTEGER NOT NULL DEFAULT 0 CHECK (test IN (0,1)));
+  test INTEGER NOT NULL DEFAULT 0 CHECK (test IN (0,1)),
+  media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER);
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
@@ -91,7 +96,9 @@ CREATE TABLE IF NOT EXISTS mcp_counts (
   PRIMARY KEY (day, tool, keyed));
 `
 
-// columns added after the first schema, as (table, column, definition)
+// addedColumns are the columns added after the first schema, as (table, column, definition).
+// schema makes each of them too, so a fresh database runs no ALTER TABLE: a new column goes in
+// both places.
 var addedColumns = [][3]string{
 	{"enrollments", "invite", "TEXT NOT NULL DEFAULT ''"},          // SHA-256 of the invite the enrollment started with
 	{"enrollments", "proof", "TEXT NOT NULL DEFAULT ''"},           // owner key id of the taken box whose possession it proved
@@ -117,6 +124,10 @@ var addedColumns = [][3]string{
 // the admin CLI, a second process on the same file. _txlock=immediate makes a transaction take the
 // write lock at BEGIN, where busy_timeout applies, so it waits for the other process instead of
 // failing when a read inside it would later upgrade to a write.
+//
+// The migrations run in one transaction: a second process opening the database at the same moment
+// waits at BEGIN and then finds every table, column and index made, and a fresh database is
+// written once.
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
 	if err != nil {
@@ -124,31 +135,44 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	// One connection serialises this process's writes.
 	db.SetMaxOpenConns(1)
-	for _, q := range []string{"PRAGMA journal_mode=WAL", schema} {
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
+	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
-	for _, c := range addedColumns {
-		if err := addColumn(ctx, db, c[0], c[1], c[2]); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-	}
-	for _, migrate := range []func(context.Context, *sql.DB) error{migrateEvents, migrateEventKinds, migrateEventIndexes} {
-		if err := migrate(ctx, db); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-	}
-	// Addresses older than the key limit's window, from before keys forgot them or left by a run
-	// that stopped since its last issue: each start, the serving gateway's included, blanks them.
-	if err := forgetKeyAddresses(ctx, db, time.Now().Add(-KeyRateWindow)); err != nil {
+	if err := migrate(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return &Store{db: db}, nil
+}
+
+// migrate makes the schema, adds the columns older databases lack and runs each migration, in
+// one transaction.
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	for _, c := range addedColumns {
+		if err := addColumn(ctx, tx, c[0], c[1], c[2]); err != nil {
+			return err
+		}
+	}
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes} {
+		if err := m(ctx, tx); err != nil {
+			return err
+		}
+	}
+	// Addresses older than the key limit's window, from before keys forgot them or left by a run
+	// that stopped since its last issue: each start, the serving gateway's included, blanks them.
+	if err := forgetKeyAddresses(ctx, tx, time.Now().Add(-KeyRateWindow)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // querier is a *sql.DB or a *sql.Tx.
@@ -185,20 +209,15 @@ func scanString(out *[]string) func(*sql.Rows) error {
 }
 
 // addColumn adds a column unless the table has it already.
-func addColumn(ctx context.Context, db *sql.DB, table, column, def string) error {
+func addColumn(ctx context.Context, tx *sql.Tx, table, column, def string) error {
 	var have []string
-	if err := scanRows(ctx, db, scanString(&have), `SELECT name FROM pragma_table_info(?)`, table); err != nil {
+	if err := scanRows(ctx, tx, scanString(&have), `SELECT name FROM pragma_table_info(?)`, table); err != nil {
 		return err
 	}
-	for _, n := range have {
-		if n == column {
-			return nil
-		}
+	if slices.Contains(have, column) {
+		return nil
 	}
-	_, err := db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+def)
-	if err != nil && strings.Contains(err.Error(), "duplicate column name") {
-		return nil // the other process added it first
-	}
+	_, err := tx.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+def)
 	return err
 }
 
@@ -1276,14 +1295,8 @@ var eventsIndexes = []string{
 }
 
 // migrateEvents creates the journal once and fills it from the rows the database already holds;
-// migrateEventIndexes then makes its indexes. The transaction takes the write lock first, so a
-// second process opening the database at the same moment waits and then finds the table.
-func migrateEvents(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+// migrateEventIndexes then makes its indexes. It runs in Open's transaction.
+func migrateEvents(ctx context.Context, tx *sql.Tx) error {
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&n); err != nil {
 		return err
@@ -1297,21 +1310,15 @@ func migrateEvents(ctx context.Context, db *sql.DB) error {
 	if err := backfillEvents(ctx, tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // migrateEventKinds rebuilds a journal whose CHECK predates badge_awarded with eventsTable's.
 // SQLite changes a CHECK only by making the table again, so the rows move to a new table with
 // their ids, and the AUTOINCREMENT counter keeps the highest id ever given: a reader whose cursor
 // passed ids that release-name deleted still sees every new event. Dropping the old table drops
-// its indexes, and migrateEventIndexes makes them again. The write lock is taken at BEGIN, so a
-// second process opening the database waits and then finds the table rebuilt.
-func migrateEventKinds(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+// its indexes, and migrateEventIndexes makes them again. It runs in Open's transaction.
+func migrateEventKinds(ctx context.Context, tx *sql.Tx) error {
 	var ddl string
 	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='events'`).Scan(&ddl); err != nil {
 		return err
@@ -1320,7 +1327,7 @@ func migrateEventKinds(ctx context.Context, db *sql.DB) error {
 		return nil
 	}
 	var seq sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT seq FROM sqlite_sequence WHERE name='events'`).Scan(&seq)
+	err := tx.QueryRowContext(ctx, `SELECT seq FROM sqlite_sequence WHERE name='events'`).Scan(&seq)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -1347,24 +1354,19 @@ func migrateEventKinds(ctx context.Context, db *sql.DB) error {
 			}
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // migrateEventIndexes makes each of eventsIndexes the journal lacks: all of them after
 // migrateEvents or migrateEventKinds has made the table, and events_box_kind_ts on a journal made
 // before that index was added.
-func migrateEventIndexes(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+func migrateEventIndexes(ctx context.Context, tx *sql.Tx) error {
 	for _, q := range eventsIndexes {
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // backfillEvents writes the journal for rows from before it existed, oldest first, with the online
