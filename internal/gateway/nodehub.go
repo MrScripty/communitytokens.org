@@ -599,6 +599,10 @@ func (h *NodeHub) outcome(node string, id uint64, c NodeCall, r nodeResult) (str
 		h.logf("node %s: call %d (%s) failed: the result is not UTF-8", node, id, c.Tool)
 		return "", false, ErrNodeFailed
 	}
+	if !plugin.SafeText(r.f.Text) {
+		h.logf("node %s: call %d (%s) failed: the result holds a refused character", node, id, c.Tool)
+		return "", false, ErrNodeFailed
+	}
 	if len(r.f.Text) > c.MaxResultBytes {
 		h.logf("node %s: call %d (%s) failed: the result's %d bytes pass the %d-byte limit", node, id, c.Tool, len(r.f.Text), c.MaxResultBytes)
 		return "", false, ErrNodeFailed

@@ -527,6 +527,46 @@ func TestNodeResultNotUTF8(t *testing.T) {
 	}
 }
 
+// TestNodeResultRefusedCharacter: a result holding a character the text rule refuses fails the
+// call, whatever the node's own scan did; a safe result passes. The log line names the cause and
+// holds no result text.
+func TestNodeResultRefusedCharacter(t *testing.T) {
+	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
+	n := e.connect("node-text", e.addNode("node-text"), true, card(weather))
+	for _, tc := range []struct {
+		name string
+		text string
+		want error
+	}{
+		{"safe text", "rain, 12 degrees \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", nil},
+		{"right-to-left override", "ab‮cd", ErrNodeFailed},
+		{"bare tag characters", "ab\U000e0067\U000e0062cd", ErrNodeFailed},
+		{"zero-width space", "ab​cd", ErrNodeFailed},
+	} {
+		res := e.callAsync("node-text", testCall("call-text"))
+		f := n.nextCall()
+		n.send(proto.ToolFrame{T: "result", ID: f.ID, Text: tc.text})
+		r := recvCall(t, res)
+		if !errors.Is(r.err, tc.want) {
+			t.Fatalf("%s: got %+v, want %v", tc.name, r, tc.want)
+		}
+		if tc.want == nil && r.text != tc.text {
+			t.Fatalf("%s: text changed to %q", tc.name, r.text)
+		}
+	}
+	e.logs.mu.Lock()
+	defer e.logs.mu.Unlock()
+	found := 0
+	for _, line := range e.logs.lines {
+		if strings.Contains(line, "the result holds a refused character") {
+			found++
+		}
+	}
+	if found != 3 {
+		t.Fatalf("%d refusal lines, want 3: %q", found, e.logs.lines)
+	}
+}
+
 func jsonNumber(id uint64) string {
 	b, _ := json.Marshal(id)
 	return string(b)
@@ -711,7 +751,7 @@ func TestNodeResultAtCeiling(t *testing.T) {
 	const ceiling = 262144
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-ceiling", e.addNode("node-ceiling"), true, card(weather))
-	for _, ch := range []string{"<", "\x01"} {
+	for _, ch := range []string{"<", "&"} {
 		c := testCall("call-ceiling")
 		c.MaxResultBytes = ceiling
 		res := e.callAsync("node-ceiling", c)
