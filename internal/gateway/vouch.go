@@ -273,3 +273,37 @@ func (g *Gateway) getVouches(w http.ResponseWriter, r *http.Request) {
 		Vouchers:    vouchers,
 	})
 }
+
+// keyTrust is how far a key is trusted by the vouch gates: the vouched-only proxy, the unified
+// route, browser nodes, the showcase and the tool permission chain.
+type keyTrust int
+
+const (
+	trustNone    keyTrust = iota
+	trustOwner            // the owner key of an enabled box
+	trustVouched          // a key with at least one vouch that counts
+)
+
+// keyTrustOf reads key's trust from the store on every call. The owner key of an enabled box is
+// trustOwner. Any other key, the owner of a disabled or missing box included, is trustVouched when
+// it holds a vouch that counts (store.CountActiveVouches) and trustNone otherwise. It reads
+// key.OwnerBox and key.ID alone: the caller has already turned away a disabled key.
+func keyTrustOf(ctx context.Context, st *store.Store, key store.Key) (keyTrust, error) {
+	if key.OwnerBox != "" {
+		b, err := st.GetBox(ctx, key.OwnerBox)
+		if err == nil && !b.Disabled {
+			return trustOwner, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
+			return trustNone, err
+		}
+	}
+	n, err := st.CountActiveVouches(ctx, store.VouchSubjectKey, key.ID)
+	if err != nil {
+		return trustNone, err
+	}
+	if n > 0 {
+		return trustVouched, nil
+	}
+	return trustNone, nil
+}

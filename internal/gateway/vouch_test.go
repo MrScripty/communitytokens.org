@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -539,4 +540,75 @@ func TestBoxTokenCannotRotateOwnerKey(t *testing.T) {
 	if after.OwnerKeyID != before.OwnerKeyID {
 		t.Fatalf("owner key changed from %q to %q", before.OwnerKeyID, after.OwnerKeyID)
 	}
+}
+
+// TestKeyTrustOf: keyTrustOf reads the vouches that count from the store. The owner key of an
+// enabled box is trusted as an owner; the owner of a disabled box counts only through a vouch; a
+// consumer key counts through a steward or box vouch, and stops counting when the vouch is revoked
+// or its voucher box is disabled.
+func TestKeyTrustOf(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Now().UTC()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := func(id, ownerBox string) store.Key {
+		t.Helper()
+		k := store.Key{ID: id, Label: id[len(id)-6:], Hash: hashSecret("ctk_" + id), OwnerBox: ownerBox, CreatedAt: now}
+		must(st.InsertKey(ctx, k))
+		return k
+	}
+	box := func(name, ownerKeyID string) {
+		t.Helper()
+		must(st.InsertBox(ctx, store.Box{Name: name, OwnerKeyID: ownerKeyID, TokenHash: hashSecret("cte_" + name), CreatedAt: now}))
+	}
+	want := func(name string, k store.Key, w keyTrust) {
+		t.Helper()
+		got, err := keyTrustOf(ctx, st, k)
+		if err != nil {
+			t.Fatalf("%s: keyTrustOf: %v", name, err)
+		}
+		if got != w {
+			t.Fatalf("%s: keyTrustOf = %d, want %d", name, got, w)
+		}
+	}
+
+	alice := key("key_alice1", "alice")
+	box("alice", alice.ID)
+	want("owner of an enabled box", alice, trustOwner)
+
+	carol := key("key_carol1", "carol")
+	box("carol", carol.ID)
+	must(st.DisableBox(ctx, "carol"))
+	want("owner of a disabled box", carol, trustNone)
+	must(st.AddVouch(ctx, store.VouchSubjectKey, carol.ID, "alice", now))
+	want("owner of a disabled box with a vouch", carol, trustVouched)
+
+	gone := key("key_gone01", "gone")
+	want("owner of a missing box", gone, trustNone)
+
+	plain := key("key_plain1", "")
+	want("consumer key with no vouch", plain, trustNone)
+
+	stewarded := key("key_stew01", "")
+	must(st.AddVouch(ctx, store.VouchSubjectKey, stewarded.ID, store.VoucherSteward, now))
+	want("consumer key with a steward vouch", stewarded, trustVouched)
+	must(st.RevokeVouch(ctx, store.VouchSubjectKey, stewarded.ID, store.VoucherSteward, now))
+	want("consumer key whose vouch is revoked", stewarded, trustNone)
+
+	dave := key("key_dave01", "dave")
+	box("dave", dave.ID)
+	friend := key("key_frnd01", "")
+	must(st.AddVouch(ctx, store.VouchSubjectKey, friend.ID, "dave", now))
+	want("consumer key vouched by an enabled box", friend, trustVouched)
+	must(st.DisableBox(ctx, "dave"))
+	want("consumer key whose only voucher box is disabled", friend, trustNone)
 }

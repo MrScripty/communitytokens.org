@@ -311,41 +311,26 @@ type unifiedCandidate struct {
 	snap  boxSnapshot
 }
 
+// callerAccess holds one caller's trust across the candidate boxes of one request, so keyTrustOf
+// runs once per request.
 type callerAccess struct {
-	key          store.Key
-	anyOwner     bool
-	hasVouch     bool
-	checkedOwner bool
-	checkedVouch bool
+	key     store.Key
+	trust   keyTrust
+	checked bool
 }
 
 func (g *Gateway) canCallVouchedBox(ctx context.Context, ca *callerAccess, box string) (bool, error) {
 	if ca.key.OwnerBox == box {
 		return true, nil
 	}
-	if ca.key.OwnerBox != "" {
-		if !ca.checkedOwner {
-			ca.checkedOwner = true
-			owner, err := g.st.GetBox(ctx, ca.key.OwnerBox)
-			if err == nil && !owner.Disabled {
-				ca.anyOwner = true
-			} else if err != nil && !errors.Is(err, store.ErrNoRows) {
-				return false, err
-			}
-		}
-		if ca.anyOwner {
-			return true, nil
-		}
-	}
-	if !ca.checkedVouch {
-		ca.checkedVouch = true
-		n, err := g.st.CountActiveVouches(ctx, store.VouchSubjectKey, ca.key.ID)
+	if !ca.checked {
+		trust, err := keyTrustOf(ctx, g.st, ca.key)
 		if err != nil {
 			return false, err
 		}
-		ca.hasVouch = n > 0
+		ca.trust, ca.checked = trust, true
 	}
-	return ca.hasVouch, nil
+	return ca.trust != trustNone, nil
 }
 
 func (g *Gateway) disabledBoxSet(ctx context.Context) (map[string]bool, error) {

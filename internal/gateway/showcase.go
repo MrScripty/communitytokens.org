@@ -81,24 +81,20 @@ func (g *Gateway) authShowcasePublisher(ctx context.Context, w http.ResponseWrit
 		internalError(w, "showcase auth", err)
 		return "", "", "", false
 	}
-	if k.OwnerBox != "" {
-		b, berr := g.st.GetBox(ctx, k.OwnerBox)
-		if errors.Is(berr, store.ErrNoRows) || (berr == nil && b.Disabled) {
-			writeError(w, http.StatusForbidden, "box is disabled")
-			return "", "", "", false
-		}
-		if berr != nil {
-			internalError(w, "showcase owner box", berr)
-			return "", "", "", false
-		}
-		return "box:" + k.OwnerBox, k.OwnerBox, k.OwnerBox, true
-	}
-	n, verr := g.st.CountActiveVouches(ctx, store.VouchSubjectKey, k.ID)
-	if verr != nil {
-		internalError(w, "showcase vouch check", verr)
+	trust, terr := keyTrustOf(ctx, g.st, k)
+	if terr != nil {
+		internalError(w, "showcase trust check", terr)
 		return "", "", "", false
 	}
-	if n == 0 {
+	if trust == trustOwner {
+		return "box:" + k.OwnerBox, k.OwnerBox, k.OwnerBox, true
+	}
+	if k.OwnerBox != "" {
+		// The owner key of a disabled or missing box publishes nothing, whatever vouches it holds.
+		writeError(w, http.StatusForbidden, "box is disabled")
+		return "", "", "", false
+	}
+	if trust == trustNone {
 		writeError(w, http.StatusForbidden, "Publishing to /showcase requires a box owner key or a community-vouched API key. "+notVouched(k.Label))
 		return "", "", "", false
 	}

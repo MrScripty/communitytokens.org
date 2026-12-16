@@ -394,25 +394,13 @@ func notVouched(label string) string {
 }
 
 // callerVouched reports whether key may call a --vouched-only box: always allowed for the box's
-// own owner, any active enabled box owner, or a consumer key with at least one active peer vouch.
+// own owner, and otherwise for any key keyTrustOf trusts.
 func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (bool, error) {
 	if key.OwnerBox == box {
 		return true, nil
 	}
-	if key.OwnerBox != "" {
-		owner, err := p.st.GetBox(ctx, key.OwnerBox)
-		if err == nil && !owner.Disabled {
-			return true, nil
-		}
-		if err != nil && !errors.Is(err, store.ErrNoRows) {
-			return false, err
-		}
-	}
-	n, err := p.st.CountActiveVouches(ctx, store.VouchSubjectKey, key.ID)
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	trust, err := keyTrustOf(ctx, p.st, key)
+	return trust != trustNone, err
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
