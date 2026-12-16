@@ -19,6 +19,9 @@ func rawFetch(req uint32, reqLen uint32) int32
 //go:wasmimport ct fetch_read
 func rawFetchRead(out uint32, outCap uint32) int32
 
+//go:wasmimport wasi_snapshot_preview1 sock_accept
+func rawSockAccept(fd uint32, flags uint32, roFd uint32) uint32
+
 const rawRequest = `{"method":"GET","url":"https://api.test.example/raw"}`
 
 // addr is the offset of b's first byte in the guest's linear memory.
@@ -57,6 +60,13 @@ func rawCase(do string) (text string, ok bool, err error) {
 	case "request_too_large":
 		big := make([]byte, 1<<20+1)
 		got = append(got, rawFetch(addr(big), uint32(len(big))))
+	case "sock_accept":
+		// A listener would sit on a preopened fd after stdio (0 to 2), where Go finds it. The
+		// guest reports the errno of sock_accept on fds 3 to 8; zero would mean a connection.
+		var out [4]byte
+		for fd := uint32(3); fd <= 8; fd++ {
+			got = append(got, int32(rawSockAccept(fd, 0, addr(out[:]))))
+		}
 	default:
 		return "", false, nil
 	}

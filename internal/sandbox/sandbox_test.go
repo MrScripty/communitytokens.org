@@ -397,6 +397,21 @@ func TestGuestHasNoAmbientAccess(t *testing.T) {
 	}
 }
 
+// TestGuestHasNoListener: the guest calls sock_accept on fds 3 to 8, where a preopened listener
+// would sit, and each call fails. The test fails if the module config ever hands the guest a socket.
+func TestGuestHasNoListener(t *testing.T) {
+	p := sharedPlugin(t)
+	fields := strings.Fields(mustText(t, p, `{"do":"sock_accept"}`, nil))
+	if len(fields) != 6 {
+		t.Fatalf("sock_accept results = %q, want one errno for each of fds 3 to 8", fields)
+	}
+	for i, f := range fields {
+		if f == "0" {
+			t.Errorf("sock_accept on fd %d returned success, want an error", i+3)
+		}
+	}
+}
+
 func TestGuestClock(t *testing.T) {
 	p := sharedPlugin(t)
 	before := time.Now().Add(-time.Minute)
