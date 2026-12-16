@@ -361,8 +361,10 @@ package zzsandbox
 import (
 	"errors"
 	"net"
+	"os"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestSandboxedNetwork(t *testing.T) {
@@ -371,13 +373,21 @@ func TestSandboxedNetwork(t *testing.T) {
 		t.Fatalf("listen on loopback: %v", err)
 	}
 	defer l.Close()
-	c, err := net.Dial("tcp", l.Addr().String())
+	c, err := net.DialTimeout("tcp", l.Addr().String(), 3*time.Second)
 	if err != nil {
 		t.Fatalf("dial own loopback listener: %v", err)
 	}
 	c.Close()
-	for _, addr := range []string{"127.0.0.1:11434", "127.0.0.1:1234", "1.1.1.1:443"} {
-		c, err := net.Dial("tcp", addr)
+	refused := []string{"1.1.1.1:443"}
+	switch ports := os.Getenv("CT_SANDBOX_ENGINE_PORTS"); ports {
+	case "closed":
+		refused = append(refused, "127.0.0.1:11434", "127.0.0.1:1234")
+	case "open":
+	default:
+		t.Fatalf("CT_SANDBOX_ENGINE_PORTS is %q, want closed or open", ports)
+	}
+	for _, addr := range refused {
+		c, err := net.DialTimeout("tcp", addr, 3*time.Second)
 		if err == nil {
 			c.Close()
 		}
@@ -404,9 +414,12 @@ case_test_clean_and_sandboxed() {
   run_check test
   must_pass
   must_show "internal/zzsandbox"
-  # Control: the same probe outside the sandbox does not see EPERM.
+  # The engine ports open only with the warning that says so (issue 177).
+  if grep -q -F "closes all of loopback" "${out}"; then must_show "11434"; fi
+  # Control: the same probe outside the sandbox does not see EPERM, even with
+  # the engine ports out of its list.
   rc=0
-  (cd "${repo}" && go test -count=1 ./internal/zzsandbox/) >"${out}" 2>&1 || rc=$?
+  (cd "${repo}" && CT_SANDBOX_ENGINE_PORTS=open go test -count=1 ./internal/zzsandbox/) >"${out}" 2>&1 || rc=$?
   [[ "${rc}" -ne 0 ]] || fail_case "the probe passed outside the sandbox, so it proves nothing"
   ok
 }

@@ -26,7 +26,10 @@
 #                targets
 #   test         go test -race -shuffle=on with coverage, then the tools module's tests; on macOS inside
 #                sandbox-exec, which refuses Ollama (11434), LM Studio (1234)
-#                and every non-loopback address; total coverage at or above
+#                and every non-loopback address (the engine ports open, with
+#                a warning, on a macOS where the engine rule after the
+#                loopback allow closes all of loopback; issue 177, ADR 0020);
+#                total coverage at or above
 #                scripts/coverage-floor
 #   secrets      each fixture in testdata/secrets/ fires its rule; gitleaks
 #                (.gitleaks.toml) on every commit reachable from HEAD when
@@ -94,9 +97,20 @@ SMOKE_TLS_SECONDS=20
 # fixtures (scripts/test/test_check.sh fails a selftest input this pattern leaves out).
 GATE_FILES_RE='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml|go\.mod|internal/agent/agent\.go)$|^(scripts|\.githooks|\.claude|tools|\.github|deploy|testdata/secrets)/'
 COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
-# Outbound network for go test on macOS: loopback only, and never the local
-# engines' ports, so no test can reach the laptop's Ollama or LM Studio.
-SANDBOX_PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))(deny network-outbound (remote ip "localhost:11434") (remote ip "localhost:1234"))'
+# Outbound network for go test on macOS: loopback only. SANDBOX_ENGINE_DENY adds the
+# local engines' ports, so no test can reach the laptop's Ollama or LM Studio. On
+# macOS 27.2.1 (issue 177) the engine rule works alone, and after the localhost:*
+# allow it closes all of loopback; where the probe sees that, require_sandbox leaves
+# the engine rule out and says so (ADR 0020).
+SANDBOX_PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))'
+SANDBOX_ENGINE_DENY='(deny network-outbound (remote ip "localhost:11434") (remote ip "localhost:1234"))'
+# A process that listens on a loopback port and connects to it: exit 0 when the
+# connection opens. require_sandbox runs it under the full profile.
+# shellcheck disable=SC2016 # Perl source: its $ variables are Perl's, unexpanded on purpose
+SANDBOX_LOOPBACK_PROBE='use IO::Socket::INET;
+my $l = IO::Socket::INET->new(Listen => 1, LocalAddr => "127.0.0.1", LocalPort => 0, Proto => "tcp") or exit 2;
+IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => $l->sockport, Proto => "tcp", Timeout => 3) or exit 1;
+exit 0;'
 GOLANGCI_RUN_FLAGS=(--config "${root}/.golangci.yml" --max-issues-per-linter=0 --max-same-issues=0
   --uniq-by-line=false --show-stats=false --output.text.path=stdout
   --output.text.print-issued-lines=false --output.text.colors=false
@@ -128,9 +142,9 @@ tmp=""
 files=()
 smoke_ok=no
 # Prefix for go test commands that must not reach the network: on macOS the
-# sandbox, elsewhere plain env (Linux CI has no engine on those ports).
+# sandbox, which require_sandbox sets up, elsewhere plain env (Linux CI has no
+# engine on those ports).
 HERMETIC=(env)
-if [[ "${os}" = Darwin ]]; then HERMETIC=(sandbox-exec -p "${SANDBOX_PROFILE}" env GOPROXY=off); fi
 
 cleanup() {
   if [[ -n "${tmp}" ]]; then rm -rf "${tmp}"; fi
@@ -205,10 +219,25 @@ load_files() {
   while IFS= read -r f; do files+=("${f}"); done <"${tmp}/file-list"
 }
 
+# require_sandbox: on macOS sets HERMETIC to the sandbox. The engine ports stay
+# closed where loopback stays open under the full profile; where the full
+# profile closes all of loopback (issue 177) they open, and a warning names them. The
+# tests read CT_SANDBOX_ENGINE_PORTS (closed or open).
 require_sandbox() {
-  if [[ "${os}" = Darwin ]] && ! command -v sandbox-exec >/dev/null 2>&1; then
-    die "sandbox-exec is missing; go test on macOS runs only inside it"
-  fi
+  local rc=0
+  [[ "${os}" = Darwin ]] || return 0
+  command -v sandbox-exec >/dev/null 2>&1 || die "sandbox-exec is missing; go test on macOS runs only inside it"
+  [[ -x /usr/bin/perl ]] || die "/usr/bin/perl is missing; the sandbox's loopback probe needs it"
+  sandbox-exec -p "${SANDBOX_PROFILE}${SANDBOX_ENGINE_DENY}" /usr/bin/perl -e "${SANDBOX_LOOPBACK_PROBE}" || rc=$?
+  case "${rc}" in
+    0) HERMETIC=(sandbox-exec -p "${SANDBOX_PROFILE}${SANDBOX_ENGINE_DENY}" env GOPROXY=off CT_SANDBOX_ENGINE_PORTS=closed) ;;
+    1)
+      echo "check.sh ${stage}: warning: this macOS closes all of loopback under a port rule (issue 177);" \
+        "tests run with Ollama (11434) and LM Studio (1234) reachable" >&2
+      HERMETIC=(sandbox-exec -p "${SANDBOX_PROFILE}" env GOPROXY=off CT_SANDBOX_ENGINE_PORTS=open)
+      ;;
+    *) die "the sandbox's loopback probe could not listen on 127.0.0.1 (exit ${rc})" ;;
+  esac
 }
 
 # --- default stages -------------------------------------------------------
