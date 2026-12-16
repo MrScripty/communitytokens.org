@@ -16,10 +16,12 @@ import (
 	"github.com/past5/communitytokens.org/internal/sandbox"
 )
 
-// The sandbox's test plugin, built once per test binary.
+// The sandbox's test plugin, built once per test binary. sharedCache keeps its compiled code in
+// the folder internal/sandbox's tests use, so a warm run loads it in place of the compile, which
+// takes about 11 s under -race.
 var (
 	testPluginWasm []byte
-	sharedCache    = sandbox.NewCache()
+	sharedCache    *sandbox.Cache
 )
 
 func TestMain(m *testing.M) { os.Exit(runMain(m)) }
@@ -34,7 +36,9 @@ func runMain(m *testing.M) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out := filepath.Join(dir, "testplugin.wasm")
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "../sandbox/testdata/testplugin") //nolint:gosec // G204: out is this run's temporary file and the package is the sandbox's test plugin
+	// -buildvcs=false keeps the commit out of the module, so its bytes and its compile cache entry
+	// stay the same from one commit to the next.
+	cmd := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", out, "../sandbox/testdata/testplugin") //nolint:gosec // G204: out is this run's temporary file and the package is the sandbox's test plugin
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "ABORTED: building the test plugin: %v: %s\n", err, msg)
@@ -42,6 +46,15 @@ func runMain(m *testing.M) int {
 	}
 	if testPluginWasm, err = os.ReadFile(out); err != nil { //nolint:gosec // G304: out is the file go build wrote in this run's temporary directory
 		fmt.Fprintln(os.Stderr, "ABORTED: reading the test plugin:", err)
+		return 1
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ABORTED: the user's cache folder:", err)
+		return 1
+	}
+	if sharedCache, err = sandbox.NewCacheDir(filepath.Join(base, "communitytokens.org", "wazero")); err != nil {
+		fmt.Fprintln(os.Stderr, "ABORTED: the compile cache:", err)
 		return 1
 	}
 	// Compile once into the shared cache, so each test's load takes milliseconds, under -race too.
