@@ -607,24 +607,46 @@ func probeOptions(ctx context.Context, client *http.Client, base string) ([]stri
 }
 
 func probeInvalidPost(ctx context.Context, client *http.Client, base string) []string {
-	var caps []string
-	for _, ep := range capabilityEndpoints {
+	doPost := func(path, payload string) (int, error) {
 		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
-		req, err := http.NewRequestWithContext(pctx, http.MethodPost, base+ep.path, strings.NewReader("{"))
+		defer cancel()
+		req, err := http.NewRequestWithContext(pctx, http.MethodPost, base+path, strings.NewReader(payload))
 		if err != nil {
-			cancel()
-			continue
+			return 0, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
-		cancel()
 		if err != nil {
-			continue
+			return 0, err
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		switch resp.StatusCode {
-		case http.StatusBadRequest, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return resp.StatusCode, nil
+	}
+	isMounted := func(status int) bool {
+		return status == http.StatusBadRequest ||
+			status == http.StatusUnsupportedMediaType ||
+			status == http.StatusUnprocessableEntity
+	}
+
+	// Control check against an unknown path: servers with global JSON body-parser middleware
+	// (such as LM Studio / Express) reject malformed JSON "{" with 400 before route matching.
+	// When that happens, switch to valid empty JSON "{}" so unmounted paths fall through to 404.
+	payload := "{"
+	if ctrl, err := doPost("/v1/_ct_capability_probe", payload); err == nil && isMounted(ctrl) {
+		payload = "{}"
+		if ctrl2, err2 := doPost("/v1/_ct_capability_probe", payload); err2 != nil || isMounted(ctrl2) {
+			return []string{proto.CapChat}
+		}
+	}
+
+	var caps []string
+	for _, ep := range capabilityEndpoints {
+		status, err := doPost(ep.path, payload)
+		if err != nil {
+			continue
+		}
+		if isMounted(status) {
 			caps = append(caps, ep.cap)
 		}
 	}
