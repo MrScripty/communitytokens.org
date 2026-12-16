@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -523,5 +524,241 @@ func TestRotateOwnerKey(t *testing.T) {
 	must(t, s.DisableBox(ctx, "sev"))
 	if _, err := s.RotateOwnerKey(ctx, "sev", Key{ID: "k-y", Hash: "hy", CreatedAt: now}); !errors.Is(err, ErrBoxDisabled) {
 		t.Fatalf("disabled box: err = %v, want ErrBoxDisabled", err)
+	}
+}
+
+// schemaBeforeAddedColumns is the schema constant as it stood before schema made the columns of
+// addedColumns itself: a production database made then has these tables and no more.
+const schemaBeforeAddedColumns = `
+CREATE TABLE IF NOT EXISTS invites (
+  code TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', used_at INTEGER);
+CREATE TABLE IF NOT EXISTS enrollments (
+  code TEXT PRIMARY KEY, box TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
+  browser_secret_hash TEXT NOT NULL DEFAULT '', redeem_secret_hash TEXT NOT NULL DEFAULT '',
+  machine_json TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','redeemed','confirmed','expired')),
+  expires_at INTEGER NOT NULL, box_token_hash TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS boxes (
+  name TEXT PRIMARY KEY, display_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+  owner_key_id TEXT NOT NULL DEFAULT '', token_hash TEXT NOT NULL DEFAULT '',
+  machine_id TEXT NOT NULL DEFAULT '', card_json TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS connections (
+  box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
+CREATE TABLE IF NOT EXISTS keys (
+  id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL,
+  owner_box TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
+  ip TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS usage (
+  id TEXT PRIMARY KEY, ts INTEGER NOT NULL, box TEXT NOT NULL, key_id TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER, completion_tokens INTEGER, ttft_ms INTEGER,
+  duration_ms INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0,
+  test INTEGER NOT NULL DEFAULT 0 CHECK (test IN (0,1)));
+CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
+CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
+CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
+CREATE INDEX IF NOT EXISTS connections_box ON connections(box, connected_at);
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS keys_ip ON keys(ip, created_at);
+CREATE INDEX IF NOT EXISTS keys_label ON keys(label);
+CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE TABLE IF NOT EXISTS badge_awards (
+  box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
+  PRIMARY KEY (box, badge));
+CREATE TABLE IF NOT EXISTS vouches (
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key')),
+  subject_id TEXT NOT NULL,
+  voucher TEXT NOT NULL,
+  vouched_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  PRIMARY KEY (subject_type, subject_id, voucher));
+CREATE INDEX IF NOT EXISTS vouches_voucher ON vouches(voucher);
+CREATE TABLE IF NOT EXISTS showcases (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  owner_box TEXT NOT NULL DEFAULT '',
+  publisher TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  code_box TEXT NOT NULL DEFAULT '',
+  code_model TEXT NOT NULL DEFAULT '',
+  image_box TEXT NOT NULL DEFAULT '',
+  image_model TEXT NOT NULL DEFAULT '',
+  nodes_json TEXT NOT NULL DEFAULT '',
+  item_count INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  html TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS showcases_updated ON showcases(updated_at DESC);
+CREATE TABLE IF NOT EXISTS browser_tabs (
+  id TEXT PRIMARY KEY,
+  key_id TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  connected_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_counts (
+  day TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  keyed INTEGER NOT NULL CHECK (keyed IN (0,1)),
+  calls INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, tool, keyed));
+`
+
+// dumpDatabase lists the schema and every row of every table, so two dumps are equal only when
+// the database is unchanged between them.
+func dumpDatabase(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var out strings.Builder
+	var names []string
+	eachRow(t, db, `SELECT type, name, COALESCE(sql, '') FROM sqlite_master ORDER BY name`, func(r *sql.Rows) {
+		var typ, n, ddl string
+		if err := r.Scan(&typ, &n, &ddl); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&out, "%s %s: %s\n", typ, n, ddl)
+		if typ == "table" && !strings.HasPrefix(n, "sqlite_") {
+			names = append(names, n)
+		}
+	})
+	for _, n := range names {
+		eachRow(t, db, `SELECT * FROM `+n+` ORDER BY 1, 2`, func(r *sql.Rows) {
+			cols, err := r.Columns()
+			if err != nil {
+				t.Fatal(err)
+			}
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := r.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&out, "%s %v\n", n, vals)
+		})
+	}
+	return out.String()
+}
+
+// eachRow runs query and calls fn on each row.
+func eachRow(t *testing.T, db *sql.DB, query string, fn func(*sql.Rows)) {
+	t.Helper()
+	r, err := db.QueryContext(t.Context(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	for r.Next() {
+		fn(r)
+	}
+	if err := r.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// probeDefault returns the value a column takes in a row that gives it none.
+func probeDefault(t *testing.T, db *sql.DB, def string) any {
+	t.Helper()
+	for _, q := range []string{`DROP TABLE IF EXISTS probe`, `CREATE TABLE probe (x ` + def + `)`, `INSERT INTO probe DEFAULT VALUES`} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var v any
+	if err := db.QueryRowContext(t.Context(), `SELECT x FROM probe`).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// TestOpenUpgradesOlderDatabase checks that Open brings a database made before the added columns
+// to the current schema: each column of addedColumns appears with the default its definition
+// declares on the rows already there, those rows keep their values, and a second Open changes
+// nothing.
+func TestOpenUpgradesOlderDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ct.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// keys.created_at is now, so Open keeps the address the row holds.
+	made := time.Now().Unix()
+	for _, q := range []string{
+		schemaBeforeAddedColumns,
+		`INSERT INTO enrollments (code, box, display_name, state, expires_at, box_token_hash)
+		   VALUES ('enr-1', 'sevs-mac', 'Sev''s Mac', 'confirmed', 1800000900, 'btk-hash')`,
+		`INSERT INTO boxes (name, display_name, description, owner_key_id, token_hash, machine_id, card_json, created_at, disabled)
+		   VALUES ('sevs-mac', 'Sev''s Mac', 'home box', 'k1', 'th', 'm1', '{"Hostname":"x"}', 1800000000, 1)`,
+		fmt.Sprintf(`INSERT INTO keys (id, label, hash, owner_box, created_at, ip, disabled)
+		   VALUES ('k1', 'owner', 'kh', 'sevs-mac', %d, '203.0.113.9', 1)`, made),
+		`INSERT INTO usage (id, ts, box, key_id, model, prompt_tokens, completion_tokens, ttft_ms, duration_ms, status, test)
+		   VALUES ('u1', 1800000100, 'sevs-mac', 'k1', 'qwen2.5:0.5b', 11, 22, 330, 1200, 200, 1)`,
+	} {
+		if _, err := old.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+
+	// The default each definition declares, read from a table of one row that takes it.
+	probe, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = probe.Close() }()
+	probe.SetMaxOpenConns(1)
+	for _, c := range addedColumns {
+		if c[0] == "showcases" {
+			continue // the old schema holds showcases.nodes_json already, and no showcase row exists
+		}
+		want := probeDefault(t, probe, c[2])
+		var got any
+		q := fmt.Sprintf(`SELECT %s FROM %s ORDER BY 1 LIMIT 1`, c[1], c[0]) //nolint:gosec // table and column names come from addedColumns
+		if err := s.db.QueryRowContext(t.Context(), q).Scan(&got); err != nil {
+			t.Errorf("%s.%s on the older row: %v", c[0], c[1], err)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s.%s on the older row is %#v, want its default %#v", c[0], c[1], got, want)
+		}
+	}
+
+	var enr, box, key, use string
+	err = s.db.QueryRowContext(t.Context(), `SELECT box || '|' || display_name || '|' || state || '|' || expires_at || '|' || box_token_hash FROM enrollments WHERE code='enr-1'`).Scan(&enr)
+	if err != nil || enr != "sevs-mac|Sev's Mac|confirmed|1800000900|btk-hash" {
+		t.Errorf("enrollment %q err %v", enr, err)
+	}
+	err = s.db.QueryRowContext(t.Context(), `SELECT display_name || '|' || description || '|' || owner_key_id || '|' || token_hash || '|' || machine_id || '|' || card_json || '|' || created_at || '|' || disabled FROM boxes WHERE name='sevs-mac'`).Scan(&box)
+	if err != nil || box != `Sev's Mac|home box|k1|th|m1|{"Hostname":"x"}|1800000000|1` {
+		t.Errorf("box %q err %v", box, err)
+	}
+	err = s.db.QueryRowContext(t.Context(), `SELECT label || '|' || hash || '|' || owner_box || '|' || created_at || '|' || ip || '|' || disabled FROM keys WHERE id='k1'`).Scan(&key)
+	if want := fmt.Sprintf("owner|kh|sevs-mac|%d|203.0.113.9|1", made); err != nil || key != want {
+		t.Errorf("key %q err %v, want %q", key, err, want)
+	}
+	err = s.db.QueryRowContext(t.Context(), `SELECT ts || '|' || box || '|' || key_id || '|' || model || '|' || prompt_tokens || '|' || completion_tokens || '|' || ttft_ms || '|' || duration_ms || '|' || status || '|' || test FROM usage WHERE id='u1'`).Scan(&use)
+	if err != nil || use != "1800000100|sevs-mac|k1|qwen2.5:0.5b|11|22|330|1200|200|1" {
+		t.Errorf("usage %q err %v", use, err)
+	}
+
+	first := dumpDatabase(t, s.db)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatalf("second Open: %v", err)
+	}
+	defer func() { _ = s2.Close() }()
+	if second := dumpDatabase(t, s2.db); second != first {
+		t.Errorf("a second Open changed the database:\nfirst:\n%s\nsecond:\n%s", first, second)
 	}
 }
