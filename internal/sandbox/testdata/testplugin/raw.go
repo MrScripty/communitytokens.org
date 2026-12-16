@@ -22,6 +22,12 @@ func rawFetchRead(out uint32, outCap uint32) int32
 //go:wasmimport wasi_snapshot_preview1 sock_accept
 func rawSockAccept(fd uint32, flags uint32, roFd uint32) uint32
 
+// fdflagNonblock is the WASI preview 1 FDFLAG_NONBLOCK bit.
+const fdflagNonblock = 4
+
+//go:wasmimport wasi_snapshot_preview1 fd_fdstat_set_flags
+func rawFdstatSetFlags(fd uint32, flags uint32) uint32
+
 const rawRequest = `{"method":"GET","url":"https://api.test.example/raw"}`
 
 // addr is the offset of b's first byte in the guest's linear memory.
@@ -62,10 +68,16 @@ func rawCase(do string) (text string, ok bool, err error) {
 		got = append(got, rawFetch(addr(big), uint32(len(big))))
 	case "sock_accept":
 		// A listener would sit on a preopened fd after stdio (0 to 2), where Go finds it. The
-		// guest reports the errno of sock_accept on fds 3 to 8; zero would mean a connection.
+		// guest reports the errno of sock_accept on fds 3 to 8, with the non-blocking flag so a listener
+		// answers at once instead of holding the call.
 		var out [4]byte
 		for fd := uint32(3); fd <= 8; fd++ {
-			got = append(got, int32(rawSockAccept(fd, 0, addr(out[:]))))
+			// wazero blocks sock_accept on a listener unless the listener itself is non-blocking,
+			// and the flag on sock_accept applies to the accepted connection. Setting the flag
+			// on the fd first makes a listener answer EAGAIN at once; with no listener fd the
+			// call fails and sock_accept answers EBADF.
+			rawFdstatSetFlags(fd, fdflagNonblock)
+			got = append(got, int32(rawSockAccept(fd, fdflagNonblock, addr(out[:]))))
 		}
 	default:
 		return "", false, nil
