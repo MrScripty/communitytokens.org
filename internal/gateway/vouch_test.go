@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -611,4 +612,81 @@ func TestKeyTrustOf(t *testing.T) {
 	want("consumer key vouched by an enabled box", friend, trustVouched)
 	must(st.DisableBox(ctx, "dave"))
 	want("consumer key whose only voucher box is disabled", friend, trustNone)
+}
+
+// vouchCapMsg is the refusal a box gets for its 21st key vouch.
+const vouchCapMsg = "This box has given 20 key vouches. Revoke one before giving another."
+
+// addTestKeys inserts n consumer keys named key_cap_0 to key_cap_(n-1).
+func addTestKeys(t *testing.T, e *gwEnv, n int) {
+	t.Helper()
+	for i := range n {
+		e.exec(`INSERT INTO keys(id, hash, created_at) VALUES(?, ?, ?)`,
+			fmt.Sprintf("key_cap_%d", i), fmt.Sprintf("h_cap_%d", i), time.Now().Unix())
+	}
+}
+
+// TestVouchCap: a box gives at most 20 key vouches. The 21st answers 409 with the cap's text, a
+// revoke frees one, vouching again for a key already vouched passes at 20, box vouches leave the
+// count alone, and the steward has no cap.
+func TestVouchCap(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	e.enroll("bob", testCard("bob-host"), "Bob Rig")
+	addTestKeys(t, e, 22)
+	post := func(path, typ, id string) apiResp {
+		body := fmt.Sprintf(`{"subject_type":%q,"subject_id":%q}`, typ, id)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+aliceEn.ownerKey)
+		return e.serve(r)
+	}
+	for i := range 20 {
+		post("/api/vouches", "key", fmt.Sprintf("key_cap_%d", i)).want(t, 200)
+	}
+	post("/api/vouches", "key", "key_cap_20").wantError(t, 409, vouchCapMsg)
+	if n, err := e.st.CountActiveVouches(t.Context(), store.VouchSubjectKey, "key_cap_20"); err != nil || n != 0 {
+		t.Fatalf("refused vouch left %d rows (%v)", n, err)
+	}
+	post("/api/vouches", "key", "key_cap_3").want(t, 200) // already vouched: passes at 20
+	post("/api/vouches", "box", "bob").want(t, 200)       // box vouches are outside the cap
+	post("/api/vouches/revoke", "key", "key_cap_0").want(t, 200)
+	post("/api/vouches", "key", "key_cap_20").want(t, 200)
+	post("/api/vouches", "key", "key_cap_21").wantError(t, 409, vouchCapMsg)
+	// A revoked vouch given again counts again.
+	post("/api/vouches", "key", "key_cap_0").wantError(t, 409, vouchCapMsg)
+
+	var out bytes.Buffer
+	for i := range 22 {
+		if err := Admin(t.Context(), e.st, []string{"vouch", "key", fmt.Sprintf("key_cap_%d", i)}, &out); err != nil {
+			t.Fatalf("steward vouch %d: %v", i, err)
+		}
+	}
+}
+
+// TestAdminVouchCap: ct-gateway admin vouch refuses a box's 21st key vouch with the same text.
+func TestAdminVouchCap(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.enroll("alice", testCard("alice-host"), "Alice Rig")
+	addTestKeys(t, e, 21)
+	var out bytes.Buffer
+	for i := range 20 {
+		if err := Admin(t.Context(), e.st, []string{"vouch", "key", fmt.Sprintf("key_cap_%d", i), "alice"}, &out); err != nil {
+			t.Fatalf("vouch %d: %v", i, err)
+		}
+	}
+	err := Admin(t.Context(), e.st, []string{"vouch", "key", "key_cap_20", "alice"}, &out)
+	if err == nil || err.Error() != vouchCapMsg {
+		t.Fatalf("21st admin vouch: got %v, want %q", err, vouchCapMsg)
+	}
+	if err := Admin(t.Context(), e.st, []string{"vouch", "key", "key_cap_5", "alice"}, &out); err != nil {
+		t.Fatalf("vouching again for a vouched key at 20: %v", err)
+	}
+	if err := Admin(t.Context(), e.st, []string{"revoke-vouch", "key", "key_cap_5", "alice"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := Admin(t.Context(), e.st, []string{"vouch", "key", "key_cap_20", "alice"}, &out); err != nil {
+		t.Fatalf("after a revoke: %v", err)
+	}
 }

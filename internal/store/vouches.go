@@ -151,3 +151,13 @@ func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {
 	    GROUP BY v.subject_id`, VouchSubjectBox, VoucherSteward)
 	return counts, err
 }
+
+// KeyVouchesGiven returns the number of key vouches voucher gave that are not revoked. Box and
+// node vouches are left out.
+func (s *Store) KeyVouchesGiven(ctx context.Context, voucher string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM vouches WHERE voucher=? AND subject_type=? AND revoked_at IS NULL`,
+		voucher, VouchSubjectKey).Scan(&n)
+	return n, err
+}

@@ -224,6 +224,7 @@ The gateway counts each `tools/call` once in `mcp_counts`: the UTC day, the tool
 | Box name | 3 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit; `www`, `api`, `admin`, `mail`, `dl`, `agent` and `status` are reserved | `internal/gateway/enroll.go:45`, `:86-97`; `internal/gateway/proxy.go:39-41` |
 | Location | up to 40 characters of letters, spaces, hyphens, apostrophes and periods | `internal/gateway/enroll.go:151-205` |
 | Display name and key note | 64 characters kept | `internal/gateway/api.go:36`, `:341-347` |
+| Key vouches a box gives | 20 that stand. The 21st answers 409 `This box has given 20 key vouches. Revoke one before giving another.` from `POST /api/vouches`, and the admin `vouch key ID BOX` returns the same text. Vouching again for a key the box already vouches for passes at 20, a revoke frees one, box vouches have no cap, and the steward has none | `internal/gateway/vouch.go`; `internal/gateway/admin.go`; `internal/store/vouches.go` |
 
 ### Public reads
 

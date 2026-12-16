@@ -177,3 +177,52 @@ func TestVouchesFromDisabledOwnerKey(t *testing.T) {
 	}
 	check("owner key enabled again", 1, []string{"alice", "bob"})
 }
+
+// TestKeyVouchesGiven: a voucher's count holds its key vouches that are not revoked, and leaves out
+// box vouches, node vouches, revoked vouches and other vouchers' vouches.
+func TestKeyVouchesGiven(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	now := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
+	count := func(voucher string) int {
+		t.Helper()
+		n, err := st.KeyVouchesGiven(ctx, voucher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count("alice"); n != 0 {
+		t.Fatalf("no vouches: count %d, want 0", n)
+	}
+	for _, v := range []struct{ typ, id, by string }{
+		{VouchSubjectKey, "key_a", "alice"},
+		{VouchSubjectKey, "key_b", "alice"},
+		{VouchSubjectKey, "key_a", "bob"},
+		{VouchSubjectBox, "carol", "alice"},
+		{VouchSubjectNode, "n1", "alice"},
+	} {
+		if err := st.AddVouch(ctx, v.typ, v.id, v.by, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count("alice"); n != 2 {
+		t.Fatalf("two key vouches among others: count %d, want 2", n)
+	}
+	if err := st.RevokeVouch(ctx, VouchSubjectKey, "key_b", "alice", now); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("alice"); n != 1 {
+		t.Fatalf("after a revoke: count %d, want 1", n)
+	}
+	if err := st.AddVouch(ctx, VouchSubjectKey, "key_b", "alice", now); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("alice"); n != 2 {
+		t.Fatalf("after vouching again: count %d, want 2", n)
+	}
+}
