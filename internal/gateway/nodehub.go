@@ -10,9 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -48,8 +46,9 @@ const (
 )
 
 // NodeHub holds the connected Execution Nodes, the plugins each one reports, and the calls in
-// flight on each connection. It follows Hub: one connection per node, a later connection on the
-// same token replacing the earlier one, and a heartbeat that also re-reads the node's row.
+// flight on each connection. It shares Hub's connection core, wsConn, and follows Hub: one
+// connection per node, a later connection on the same token replacing the earlier one, and a
+// heartbeat that also re-reads the node's row.
 type NodeHub struct {
 	PingEvery    time.Duration // heartbeat interval; 0 turns the heartbeat off
 	OfflineAfter time.Duration // silence after which a node is offline and its connection closes
@@ -136,88 +135,18 @@ type nodeResult struct {
 	utf8OK bool
 }
 
-// nodeConn is one node's websocket.
+// nodeConn is one node's websocket and the calls in flight on it.
 type nodeConn struct {
-	name        string
-	tokenHash   string // the node token it authenticated with
-	ws          *websocket.Conn
-	codec       *proto.ToolCodec
-	done        chan struct{} // closed when the connection has ended
-	pongPending atomic.Bool
+	wsConn
+	name      string
+	tokenHash string // the node token it authenticated with
+	codec     *proto.ToolCodec
 
 	mu      sync.Mutex
 	card    *proto.NodeCard
 	calls   map[uint64]chan nodeResult // calls in flight by frame id; each channel holds one result
 	closed  bool
-	shut    bool // the hub's CloseNow has returned, so no later write reaches the node
-	seen    time.Time
-	why     string // why the hub closed the connection, for the close line
-	dropped int    // results for calls that had ended, logged once when the connection closes
-}
-
-func (nc *nodeConn) closeWith(why string) {
-	nc.mu.Lock()
-	if nc.why == "" {
-		nc.why = why
-	}
-	nc.mu.Unlock()
-	nc.shutNow()
-}
-
-// shutNow closes the socket and then records that it is closed.
-func (nc *nodeConn) shutNow() {
-	_ = nc.ws.CloseNow()
-	nc.mu.Lock()
-	nc.shut = true
-	nc.mu.Unlock()
-}
-
-// ended reports whether the hub's CloseNow had returned, so a write that starts now sends no
-// byte. A finished reader alone does not count: the socket can still be open, so ServeNode closes
-// it first.
-func (nc *nodeConn) ended() bool {
-	nc.mu.Lock()
-	defer nc.mu.Unlock()
-	return nc.shut
-}
-
-// closeReason is why the connection ended: the reason the hub closed it with, or else what ended
-// the reader. It names no frame content.
-func (nc *nodeConn) closeReason(err error) string {
-	nc.mu.Lock()
-	why := nc.why
-	nc.mu.Unlock()
-	if why != "" {
-		return why
-	}
-	var ce websocket.CloseError
-	var se *json.SyntaxError
-	var te *json.UnmarshalTypeError
-	switch {
-	case errors.As(err, &ce):
-		return fmt.Sprintf("the node closed it with status %v", ce.Code)
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return "the connection ended without a close frame"
-	case errors.Is(err, websocket.ErrMessageTooBig):
-		return fmt.Sprintf("the node sent a frame over the %d MiB limit", nodeReadLimit>>20)
-	case errors.As(err, &se), errors.As(err, &te):
-		return "the node sent a frame the gateway cannot read"
-	case err == nil:
-		return "the reader ended"
-	}
-	return "reading from the node failed"
-}
-
-func (nc *nodeConn) touch(t time.Time) {
-	nc.mu.Lock()
-	nc.seen = t
-	nc.mu.Unlock()
-}
-
-func (nc *nodeConn) lastSeen() time.Time {
-	nc.mu.Lock()
-	defer nc.mu.Unlock()
-	return nc.seen
+	dropped int // results for calls that had ended, logged once when the connection closes
 }
 
 // setCard keeps c's plugins whose name, module hash and manifest hash a manifest could carry, and
@@ -291,20 +220,9 @@ func (nc *nodeConn) failAll() {
 	nc.calls, nc.closed = map[uint64]chan nodeResult{}, true
 }
 
-// send writes one frame with its own deadline, as Hub.send does, and closes the connection when
-// the write fails.
+// send writes f to the node as wsConn.send does.
 func (h *NodeHub) send(ctx context.Context, nc *nodeConn, f proto.ToolFrame) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.SendTimeout)
-	defer cancel()
-	err := nc.codec.Send(ctx, f)
-	switch {
-	case err == nil, errors.Is(err, net.ErrClosed):
-	case errors.Is(err, context.DeadlineExceeded):
-		nc.closeWith(fmt.Sprintf("a %s frame took longer than the %v send timeout", f.T, h.SendTimeout))
-	default:
-		nc.closeWith(fmt.Sprintf("sending a %s frame failed", f.T))
-	}
-	return err
+	return nc.send(ctx, h.SendTimeout, f.T, func(ctx context.Context) error { return nc.codec.Send(ctx, f) })
 }
 
 // ServeNode accepts an Execution Node's websocket at /exec/connect. The node authenticates with
@@ -347,9 +265,8 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		return // Accept has written the response
 	}
 	defer func() { _ = ws.CloseNow() }()
-	ws.SetReadLimit(nodeReadLimit)
-	nc := &nodeConn{name: node.Name, tokenHash: node.TokenHash, ws: ws, codec: proto.NewToolCodec(ws),
-		done: make(chan struct{}), calls: map[uint64]chan nodeResult{}}
+	nc := &nodeConn{wsConn: newWSConn(ws, "node", "node "+node.Name, nodeReadLimit), name: node.Name, tokenHash: node.TokenHash,
+		codec: proto.NewToolCodec(ws), calls: map[uint64]chan nodeResult{}}
 	h.mu.Lock()
 	if h.closed { // Close ran between the check above and here
 		h.mu.Unlock()
@@ -372,8 +289,7 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 	if h.send(ctx, nc, proto.ToolFrame{T: "welcome", Name: node.Name, Key: h.PublicKey()}) != nil {
 		return
 	}
-	connected := h.now()
-	nc.touch(connected)
+	nc.open(h.now())
 	h.mu.Lock()
 	old := h.nodes[node.Name]
 	h.nodes[node.Name] = nc
@@ -382,13 +298,9 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		old.closeWith("replaced by a new connection on the same node token")
 	}
 	h.logf("node %s: online", node.Name)
-	if h.PingEvery > 0 {
-		h.wg.Add(1) // this handler's own count is held, so Close cannot be past Wait
-		go func() {
-			defer h.wg.Done()
-			h.heartbeat(context.WithoutCancel(ctx), nc)
-		}()
-	}
+	bctx := context.WithoutCancel(ctx)
+	nc.startHeartbeat(&h.wg, pulse{every: h.PingEvery, offline: h.OfflineAfter, now: h.now, after: h.After},
+		func() string { return h.recheck(bctx, nc) }, func() error { return h.send(bctx, nc, proto.ToolFrame{T: "ping"}) })
 
 	readErr := h.read(ctx, nc)
 
@@ -405,7 +317,7 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 	if n := nc.droppedCount(); n > 0 {
 		h.logf("node %s: dropped %d results for calls that had ended", node.Name, n)
 	}
-	h.logf("node %s: connection closed after %v: %s", node.Name, h.now().Sub(connected).Round(time.Second), nc.closeReason(readErr))
+	h.logf("%s", nc.closedLine(h.now(), readErr))
 }
 
 // awaitHello reads the node's first frame, which must be hello with a card, within helloTimeout on
@@ -443,12 +355,7 @@ func (h *NodeHub) read(ctx context.Context, nc *nodeConn) error {
 		case "result":
 			nc.route(nodeResult{f: f, utf8OK: utf8.Valid(b)})
 		case "ping":
-			if nc.pongPending.CompareAndSwap(false, true) {
-				go func() {
-					_ = h.send(ctx, nc, proto.ToolFrame{T: "pong"}) // a failed write closes the websocket, which ends read
-					nc.pongPending.Store(false)
-				}()
-			}
+			nc.pong(func() error { return h.send(ctx, nc, proto.ToolFrame{T: "pong"}) })
 		case "hello": // a later hello replaces the card
 			if f.Node != nil {
 				nc.setCard(f.Node)
@@ -457,38 +364,13 @@ func (h *NodeHub) read(ctx context.Context, nc *nodeConn) error {
 	}
 }
 
-// heartbeat is Hub.heartbeat for nodes: it pings every PingEvery, closes the connection once
-// nothing has arrived for OfflineAfter, and closes it when the node's row is gone, disabled or
-// holds another token.
-func (h *NodeHub) heartbeat(ctx context.Context, nc *nodeConn) {
-	lastPing := h.now()
-	for {
-		wait := h.PingEvery
-		if left := nc.lastSeen().Add(h.OfflineAfter).Sub(h.now()); left < wait {
-			wait = left
-		}
-		select {
-		case <-nc.done:
-			return
-		case <-h.After(wait):
-		}
-		now := h.now()
-		if now.Sub(nc.lastSeen()) >= h.OfflineAfter {
-			nc.closeWith(fmt.Sprintf("no heartbeat: no frame from the node for %v", h.OfflineAfter))
-			return
-		}
-		if now.Sub(lastPing) < h.PingEvery {
-			continue
-		}
-		lastPing = now
-		if n, err := h.st.GetExecNode(ctx, nc.name); errors.Is(err, store.ErrNoRows) || err == nil && (n.Disabled || n.TokenHash != nc.tokenHash) {
-			nc.closeWith("the node was disabled, deleted or given another token")
-			return
-		}
-		if h.send(ctx, nc, proto.ToolFrame{T: "ping"}) != nil { // send has closed the connection
-			return
-		}
+// recheck is the heartbeat's read of the node's row: it closes the connection when the row is
+// gone, disabled or holds another token.
+func (h *NodeHub) recheck(ctx context.Context, nc *nodeConn) string {
+	if n, err := h.st.GetExecNode(ctx, nc.name); errors.Is(err, store.ErrNoRows) || err == nil && (n.Disabled || n.TokenHash != nc.tokenHash) {
+		return "the node was disabled, deleted or given another token"
 	}
+	return ""
 }
 
 // NodeCall is one tool call for a node. ID is the tool call's id, which the receipt carries;
