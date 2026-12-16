@@ -720,8 +720,8 @@ func TestPageCopy(t *testing.T) {
 	shared := []string{
 		`lang="en-CA"`,
 		"Community Tokens, an initiative under the Economy of Wisdom Foundation",
-		"An initiative under the Economy of Wisdom Foundation",
-		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
+		"An initiative under the Economy of Wisdom Foundation · <a href=\"https://github.com/economyofwisdom/communitytokens.org\" target=\"_blank\" rel=\"noopener noreferrer\">Contribute on GitHub</a>",
+		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>`,
 		`<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
 			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
@@ -766,6 +766,7 @@ func TestPageCopy(t *testing.T) {
 		"https://&lt;box&gt;.communitytokens.org/v1",
 		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
 			`A public ledger counts the calls a box answered.">`,
+		`<li><a href="/showcase">Showcase</a></li>`,
 		`<li><a href="/badges">Badges</a></li>`,
 	}, shared...) {
 		if !strings.Contains(html, want) {

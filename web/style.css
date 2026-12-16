@@ -580,13 +580,14 @@ html.has-taskbar .window.is-max {
   border-color: var(--shade);
   display: flex;
   flex-wrap: wrap;
-  gap: 0.2rem 1.4rem;
+  gap: 0.2rem clamp(0.65rem, 1.05vw, 1.05rem);
 }
 
 .menubar a {
   font-family: var(--pixel);
   font-weight: 500;
-  font-size: 1.1rem;
+  font-size: 1rem;
+  white-space: nowrap;
   text-decoration: none;
   display: inline-block;
   padding: 0.25rem 0;
@@ -1149,6 +1150,10 @@ pre.code code {
   min-width: 0;
 }
 
+.foot-text .label a {
+  font-weight: 400;
+}
+
 /* Dashboard */
 
 .dash {
@@ -1182,8 +1187,8 @@ pre.code code {
 }
 
 .dash-head .button {
-  min-height: 2.5rem;
-  padding: 0.3rem 0.85rem;
+  min-height: 2.4rem;
+  padding: 0.25rem 0.65rem;
 }
 
 .dash-head nav ul {
@@ -1192,7 +1197,7 @@ pre.code code {
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: 0.45rem;
   justify-content: start;
 }
 
