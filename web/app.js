@@ -249,6 +249,10 @@
 
   function modelDetail(m) {
     const parts = [];
+    const own = m.engine; // the model's own engine, behind a gateway over several runtimes (ADR 0025)
+    if (own && own.name) {
+      parts.push([own.name, own.version].filter(Boolean).join(" "));
+    }
     if (m.parameters) {
       parts.push(m.parameters);
     }
