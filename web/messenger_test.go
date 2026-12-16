@@ -547,3 +547,36 @@ func TestChatUnifiedPoolMultimodalAndMobile(t *testing.T) {
 		}
 	}
 }
+
+// TestChatNaturalMultimodalAndAppShell verifies #190: ChatGPT-style one-tap Image/Video buttons,
+// LLM-directed natural-language image/video routing (plus direct-intent rescue), single-row
+// toolbar with collapsible Options, chat-dominant layout with compact footer, and fixed 100dvh
+// mobile app shell.
+func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="mode-image"`, `id="mode-video"`, `id="options-toggle"`, `id="options-panel"`,
+		`class="foot-details"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`composeMode`, `function poolHasCap(`, `function parseMediaDirective(`,
+		`function detectDirectMediaIntent(`, `[[GENERATE_IMAGE:`, `[[GENERATE_VIDEO:`,
+		`function setComposeMode(`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.btn-mode[aria-pressed="true"]`, `.options-panel`, `.foot-details`,
+		`overflow: hidden;`, `grid-template-rows: auto minmax(0, 1fr);`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

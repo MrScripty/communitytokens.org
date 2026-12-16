@@ -27,17 +27,6 @@
 
     <div class="window-body">
     <div class="toolbar">
-      <div class="key" id="key-ask">
-        <label for="key">API key:</label>
-        <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_">
-        <button id="key-use" class="btn" type="button">Use key</button>
-        <a id="get-key" href="/#get-an-api-key">Get a key on communitytokens.org</a>
-      </div>
-      <div class="key" id="key-held" hidden>
-        <p>Your key stays on this page until you close or reload it.</p>
-        <button id="key-forget" class="btn" type="button">Forget key</button>
-      </div>
-      <p id="key-note" class="key-note" role="status"></p>
       <div class="pick">
         <span class="pick-item" id="box-pick-wrap" hidden>
           <label for="box-pick">Box:</label>
@@ -49,11 +38,29 @@
           <select id="model-pick"></select>
         </span>
       </div>
+      <div class="toolbar-right">
+        <div class="key" id="key-ask">
+          <label for="key">Key:</label>
+          <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_">
+          <button id="key-use" class="btn btn-sm" type="button">Use key</button>
+          <a id="get-key" href="/#get-an-api-key">Get a key</a>
+        </div>
+        <div class="key" id="key-held" hidden>
+          <span class="key-badge" title="Your key stays on this page until you close or reload it.">Key active</span>
+          <button id="key-forget" class="btn btn-sm" type="button">Forget key</button>
+        </div>
+        <button id="options-toggle" class="btn btn-sm" type="button" aria-expanded="false" aria-controls="options-panel">Options</button>
+      </div>
+      <p id="key-note" class="key-note" role="status"></p>
+      <div id="options-panel" class="options-panel" hidden>
+        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab, and the ledger records token counts only.</p>
+        <p class="options-tip">Tip: ask in plain English to create an image or video, or use the Image, Video, Photo, and Voice buttons below.</p>
+      </div>
     </div>
 
     <div class="panes">
       <nav class="contacts" aria-labelledby="contacts-title">
-        <h2 id="contacts-title">Contacts</h2>
+        <h2 id="contacts-title" class="visually-hidden">Contacts</h2>
         <ul id="contacts">
           <li><button class="contact" type="button" data-preset="creative" aria-pressed="true">
             <img src="/_/img/bunny-128.png" alt="" width="64" height="64">
@@ -75,7 +82,7 @@
             <span class="contact-name">Research Assistant</span>
             <span class="contact-runs" data-f="runs"></span>
           </button></li>
-          <li id="group-contact-item" hidden><button class="contact" type="button" data-preset="group" aria-pressed="false">
+          <li id="group-contact-item" hidden><button class="contact contact-room" type="button" data-preset="group" aria-pressed="false">
             <img src="/_/img/logo-128.png" alt="" width="64" height="64">
             <span class="contact-name">Co-Create Room</span>
             <span class="contact-runs" data-f="runs">Group chat with people + AI</span>
@@ -87,11 +94,13 @@
         <div class="chat-head">
           <img id="chat-avatar" src="/_/img/bunny-128.png" alt="" width="64" height="64">
           <div class="chat-who">
-            <h2 id="chat-name">Creative Assistant</h2>
-            <p id="chat-runs"></p>
+            <div class="chat-who-line">
+              <h2 id="chat-name">Creative Assistant</h2>
+              <p id="chat-runs"></p>
+            </div>
             <p id="chat-caps" class="cap-badges" hidden></p>
           </div>
-          <button id="clear" class="btn" type="button">Clear conversation</button>
+          <button id="clear" class="btn btn-sm" type="button">Clear conversation</button>
         </div>
         <div id="room-bar" class="room-bar" hidden>
           <div class="room-row">
@@ -117,7 +126,7 @@
             <label for="message" class="visually-hidden">Message</label>
             <div id="cmd-list" class="cmd-list" role="listbox" aria-label="Commands" hidden></div>
             <div id="attach-strip" class="attach-strip" role="region" aria-label="Attached photos" hidden></div>
-            <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Message, paste a photo, or type /help. Enter sends; Shift and Enter adds a new line."></textarea>
+            <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Ask anything, say 'create image' or 'create video', or paste a photo."></textarea>
             <div class="compose-media">
               <button id="image-pick" class="btn btn-sm btn-media" type="button" title="Attach or drop a photo for vision chat">
                 <svg class="media-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
@@ -128,6 +137,8 @@
                 <span>Photo</span>
               </button>
               <input id="image-file" type="file" accept="image/*" multiple aria-label="Attach an image for vision chat" hidden>
+              <button id="mode-image" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate an image with the community pool">Image</button>
+              <button id="mode-video" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate a video with a community video box">Video</button>
               <button id="mic" class="btn btn-sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
                 <svg class="mic-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
                   <rect x="6" y="1" width="4" height="8" rx="2" fill="currentColor"/>
@@ -146,7 +157,6 @@
             <button id="stop" class="btn" type="button" disabled>Stop</button>
           </div>
         </div>
-        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab, and the ledger records token counts only.</p>
       </section>
     </div>
 
@@ -158,10 +168,15 @@
   </section>
 
   <footer class="foot">
-    <p class="motto">Public AI. By the People. For the People.</p>
-    <p>Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
-    <p>© 2026 Economy of Wisdom Foundation · Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-    <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    <details class="foot-details">
+      <summary class="foot-summary">Public AI · About &amp; Info</summary>
+      <div class="foot-panel">
+        <p class="motto">Public AI. By the People. For the People.</p>
+        <p>Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+        <p>© 2026 Economy of Wisdom Foundation · Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+        <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+      </div>
+    </details>
   </footer>
 </main>
 </body>

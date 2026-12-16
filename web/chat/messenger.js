@@ -90,6 +90,8 @@
       keyForget: $("key-forget"),
       keyNote: $("key-note"),
       getKey: $("get-key"),
+      optionsToggle: $("options-toggle"),
+      optionsPanel: $("options-panel"),
       boxPickWrap: $("box-pick-wrap"),
       boxPick: $("box-pick"),
       boxFixed: $("box-fixed"),
@@ -121,6 +123,8 @@
       cmdAnnounce: $("cmd-announce"),
       imagePick: $("image-pick"),
       imageFile: $("image-file"),
+      modeImage: $("mode-image"),
+      modeVideo: $("mode-video"),
       mic: $("mic"),
       micLabel: $("mic-label"),
       audioPick: $("audio-pick"),
@@ -144,6 +148,7 @@
       busy: null, // {ctl, preset} while an answer streams
       recorder: null, // {mr, stream, chunks, preset} while recording from the microphone
       pendingImages: [], // [{name, dataUrl, previewUrl}] queued for the next chat message
+      composeMode: "chat", // "chat" | "image" | "video"
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
       room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null },
@@ -914,6 +919,30 @@
 
     // ---- Contacts ----
 
+    function defaultPlaceholder(p) {
+      if (p.isGroup) {
+        return "Message the room (Enter sends, Shift+Enter newline; start with @ai or click Ask AI to bring in the selected model).";
+      }
+      if (state.composeMode === "image") {
+        return "Describe the image to create. Enter generates it on the community pool.";
+      }
+      if (state.composeMode === "video") {
+        return "Describe the video to create. Enter generates it on a community video box.";
+      }
+      return "Ask anything, say 'create image' or 'create video', or paste a photo.";
+    }
+
+    function setComposeMode(mode) {
+      state.composeMode = mode === "image" || mode === "video" ? mode : "chat";
+      if (ui.modeImage) {
+        ui.modeImage.setAttribute("aria-pressed", String(state.composeMode === "image"));
+      }
+      if (ui.modeVideo) {
+        ui.modeVideo.setAttribute("aria-pressed", String(state.composeMode === "video"));
+      }
+      ui.message.placeholder = defaultPlaceholder(state.preset);
+    }
+
     function choosePreset(id) {
       const p = PRESETS.find((x) => x.id === id);
       if (!p) {
@@ -930,9 +959,7 @@
       ui.chatName.textContent = p.isGroup && state.room.code ? state.room.title + " (" + state.room.code + ")" : p.name;
       ui.roomBar.hidden = !p.isGroup;
       ui.clear.hidden = !!p.isGroup;
-      ui.message.placeholder = p.isGroup
-        ? "Message the room (Enter sends, Shift+Enter newline; start with @ai or click Ask AI to bring in the selected model)."
-        : "Message " + p.name + ". Enter sends it; Shift and Enter starts a new line.";
+      setComposeMode("chat");
       showRuns();
       showButtons();
       scrollDown(true);
@@ -1670,6 +1697,12 @@
       if (ui.imagePick) {
         ui.imagePick.disabled = busy || rec || inGroup;
       }
+      if (ui.modeImage) {
+        ui.modeImage.disabled = busy || rec || inGroup;
+      }
+      if (ui.modeVideo) {
+        ui.modeVideo.disabled = busy || rec || inGroup;
+      }
       ui.mic.disabled = busy && !rec;
       ui.audioPick.disabled = busy || rec;
       ui.clear.disabled = busy && state.busy.preset === state.preset;
@@ -1851,7 +1884,7 @@
     }
 
     // runImage calls POST /v1/images/generations and displays returned images from blob: URLs.
-    async function runImage(p, prompt) {
+    async function runImage(p, prompt, opts) {
       if (!prompt) {
         render(cmdLine(p), "Usage: /image <prompt>", true);
         return;
@@ -1866,7 +1899,9 @@
       let creditModel = model;
       const convo = convos[p.id];
       clearRetries(convo);
-      line(p, "You", "you").textContent = "/image " + prompt;
+      if (!(opts && opts.skipUserLine)) {
+        line(p, "You", "you").textContent = "/image " + prompt;
+      }
       scrollDown(true);
       const waiting = startWaiting(p, "Generating image on " + boxLabelName(box), box, true);
       const ctl = new AbortController();
@@ -1968,7 +2003,7 @@
       } else if (failure) {
         note(p, "system", failure);
         if (failStatus === 429 || failStatus === 503) {
-          addRetry(p, () => runImage(p, prompt));
+          addRetry(p, () => runImage(p, prompt, opts));
         }
       } else {
         const elapsed = secs(performance.now() - t0);
@@ -2024,7 +2059,7 @@
 
     // runVideo calls POST /v1/videos and handles both synchronous video/* responses and
     // OpenAI/ComfyUI async job polling (GET /v1/videos/{id} -> GET /v1/videos/{id}/content).
-    async function runVideo(p, prompt) {
+    async function runVideo(p, prompt, opts) {
       if (!prompt) {
         render(cmdLine(p), "Usage: /video <prompt>", true);
         return;
@@ -2039,7 +2074,9 @@
       let creditModel = model;
       const convo = convos[p.id];
       clearRetries(convo);
-      line(p, "You", "you").textContent = "/video " + prompt;
+      if (!(opts && opts.skipUserLine)) {
+        line(p, "You", "you").textContent = "/video " + prompt;
+      }
       scrollDown(true);
       const waiting = startWaiting(p, "Generating video on " + boxLabelName(box), box, true);
       const ctl = new AbortController();
@@ -2141,7 +2178,7 @@
       } else if (failure) {
         note(p, "system", failure);
         if (failStatus === 429 || failStatus === 503) {
-          addRetry(p, () => runVideo(p, prompt));
+          addRetry(p, () => runVideo(p, prompt, opts));
         }
       } else if (clip) {
         const elapsed = secs(performance.now() - t0);
@@ -2797,13 +2834,88 @@
       ui.message.focus();
     }
 
+    // poolHasCap reports whether an online box (or the current pool) can serve cap.
+    function poolHasCap(cap) {
+      if (state.box && state.box.isPool) {
+        return state.box.capabilities.includes(cap);
+      }
+      if (state.box && boxSupports(state.box, cap)) {
+        return true;
+      }
+      if (ON_SITE) {
+        return state.boxes.some((b) => b && b.status === "online" && boxSupports(b, cap) && boxModels(b).length > 0 && b.api_base);
+      }
+      return false;
+    }
+
+    // parseMediaDirective extracts an LLM-emitted [[GENERATE_IMAGE: ...]] or [[GENERATE_VIDEO: ...]]
+    // tool call so natural-language prompts can route transparently to community media boxes.
+    function parseMediaDirective(text) {
+      const trimmed = String(text || "").trim();
+      if (!trimmed) {
+        return null;
+      }
+      const m = /^\[\[GENERATE_(IMAGE|VIDEO)\s*:\s*([\s\S]+?)\]\]$/i.exec(trimmed)
+        || (trimmed.length <= 400 ? /\[\[GENERATE_(IMAGE|VIDEO)\s*:\s*([^\]]+?)\]\]/i.exec(trimmed) : null);
+      if (!m) {
+        return null;
+      }
+      const prompt = m[2].trim();
+      if (!prompt) {
+        return null;
+      }
+      return { kind: m[1].toLowerCase(), prompt: prompt };
+    }
+
+    // detectDirectMediaIntent recognizes plain-English image/video creation requests so a small
+    // text-only model refusal can be rescued automatically when a media box is online.
+    function detectDirectMediaIntent(text) {
+      const raw = String(text || "").trim();
+      if (!raw || raw.startsWith("/")) {
+        return null;
+      }
+      const vid = /^(?:please\s+|can you\s+|could you\s+)?(?:create|generate|make|render|animate|produce)\s+(?:me\s+)?(?:a\s+|an\s+|short\s+)?video(?:\s+clip)?(?:\s+(?:of|about|showing|depicting|with))?\s*[:,-]?\s*(.+)$/i.exec(raw);
+      if (vid && vid[1].trim()) {
+        return { kind: "video", prompt: vid[1].trim() };
+      }
+      const img = /^(?:please\s+|can you\s+|could you\s+)?(?:create|generate|make|draw|paint|sketch|render|illustrate|design)\s+(?:me\s+)?(?:a\s+|an\s+)?(?:(?:image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster)\s+(?:of|about|showing|depicting|with)?\s*[:,-]?\s*)?(.+)$/i.exec(raw);
+      if (img && img[1].trim()) {
+        if (/^(?:please\s+|can you\s+|could you\s+)?(?:draw|paint|sketch|illustrate)\b/i.test(raw) || /\b(?:image|picture|photo|artwork|illustration|drawing|painting|icon|logo|poster)\b/i.test(raw)) {
+          return { kind: "image", prompt: img[1].trim() };
+        }
+      }
+      return null;
+    }
+
+    function looksLikeMediaRefusal(answer) {
+      return /\b(?:cannot|can't|unable to|do not have|don't have|text-only|language model)\b[\s\S]{0,80}\b(?:image|images|picture|pictures|draw|generate|video|videos|visual|media)\b/i.test(String(answer || ""));
+    }
+
+    function buildSystemPrompt(p) {
+      if (p.isGroup) {
+        return p.system;
+      }
+      const tools = [];
+      if (poolHasCap("images")) {
+        tools.push("For an image generation request, reply with ONLY [[GENERATE_IMAGE: <detailed visual prompt>]].");
+      }
+      if (poolHasCap("videos")) {
+        tools.push("For a video generation request, reply with ONLY [[GENERATE_VIDEO: <detailed motion prompt>]].");
+      }
+      if (!tools.length) {
+        return p.system;
+      }
+      return p.system + "\n\nThe community compute pool can generate media directly. " + tools.join(" ") +
+        " Use the tag only when the user asks to create or generate an image or video; otherwise answer normally.";
+    }
+
     // buildHistoryMessages serializes the full conversation for the next request so context
     // carries cleanly across different boxes and models. Older image turns become compact text
     // notes (the assistant's visual description remains in history), keeping follow-ups compatible
     // with text-only boxes while sending currentImages as OpenAI image_url parts.
     function buildHistoryMessages(p, currentText, currentImages) {
       const convo = convos[p.id];
-      const out = [{ role: "system", content: p.system }];
+      const out = [{ role: "system", content: buildSystemPrompt(p) }];
       for (const turn of convo.turns) {
         if (turn.role === "user" && turn.imageCount > 0) {
           const prefix = "[Attached " + turn.imageCount + (turn.imageCount === 1 ? " photo" : " photos") + "] ";
@@ -2882,6 +2994,19 @@
           ui.message.focus();
           return;
         }
+        if (state.composeMode === "image" || state.composeMode === "video") {
+          const mode = state.composeMode;
+          setComposeMode("chat");
+          ui.message.value = "";
+          if (mode === "image") {
+            runImage(p, text);
+          } else {
+            runVideo(p, text);
+          }
+          scrollDown(true);
+          ui.message.focus();
+          return;
+        }
       }
       const target = checkReady(p, "chat");
       if (!target) {
@@ -2936,6 +3061,7 @@
       let failStatus = 0;
       let answer = "";
       let answerEl = null;
+      let bufferingDirective = poolHasCap("images") || poolHasCap("videos");
       let servedBox = box.isPool ? "" : box.name;
       let servedModel = box.isPool && model === "auto" ? "" : model;
       let handoffShown = false;
@@ -2984,12 +3110,20 @@
             waiting.setStatic("Thinking.");
           }
           if (content) {
+            answer += content;
+            if (bufferingDirective) {
+              const trimmedLead = answer.trimStart();
+              if ((trimmedLead.length > 0 && !trimmedLead.startsWith("[")) || answer.length > 260) {
+                bufferingDirective = false;
+              } else {
+                return;
+              }
+            }
             if (!answerEl) {
               waiting.stop();
               showHandoffIfNeeded();
               answerEl = line(p, p.name, "them");
             }
-            answer += content;
             render(answerEl, answer);
             scrollDown(false);
           }
@@ -3052,9 +3186,34 @@
           addRetry(p, () => send(text, savedImages));
         }
       } else {
+        const directive = parseMediaDirective(answer);
+        const mediaReq = directive || (attached.length === 0 && looksLikeMediaRefusal(answer) ? detectDirectMediaIntent(text) : null);
+        const mediaCap = mediaReq ? (mediaReq.kind === "video" ? "videos" : "images") : "";
+        if (mediaReq && poolHasCap(mediaCap)) {
+          if (answerEl && answerEl.parentElement) {
+            answerEl.parentElement.remove();
+          }
+          convo.turns.push(
+            { role: "user", content: text, imageCount: attached.length },
+            { role: "assistant", content: "[Generated " + mediaReq.kind + ": " + mediaReq.prompt + "]", box: servedBox, model: servedModel }
+          );
+          if (servedBox) {
+            convo.lastServed = { box: servedBox, model: servedModel };
+          }
+          note(p, "meta", "Routing " + mediaReq.kind + " request to the community pool...");
+          if (mediaReq.kind === "video") {
+            await runVideo(p, mediaReq.prompt, { skipUserLine: true });
+          } else {
+            await runImage(p, mediaReq.prompt, { skipUserLine: true });
+          }
+          return;
+        }
         if (!answerEl) {
           showHandoffIfNeeded();
           answerEl = line(p, p.name, "them");
+          if (answer) {
+            render(answerEl, answer, true);
+          }
         }
         convo.turns.push(
           { role: "user", content: text, imageCount: attached.length },
@@ -3451,6 +3610,25 @@
         setTimeout(() => { ui.roomCopy.textContent = "Copy invite link"; }, 1800);
       }).catch(() => {});
     });
+    if (ui.optionsToggle && ui.optionsPanel) {
+      ui.optionsToggle.addEventListener("click", () => {
+        const open = ui.optionsPanel.hidden;
+        ui.optionsPanel.hidden = !open;
+        ui.optionsToggle.setAttribute("aria-expanded", String(open));
+      });
+    }
+    if (ui.modeImage) {
+      ui.modeImage.addEventListener("click", () => {
+        setComposeMode(state.composeMode === "image" ? "chat" : "image");
+        ui.message.focus();
+      });
+    }
+    if (ui.modeVideo) {
+      ui.modeVideo.addEventListener("click", () => {
+        setComposeMode(state.composeMode === "video" ? "chat" : "video");
+        ui.message.focus();
+      });
+    }
     if (ui.imagePick && ui.imageFile) {
       ui.imagePick.addEventListener("click", () => ui.imageFile.click());
       ui.imageFile.addEventListener("change", () => {
