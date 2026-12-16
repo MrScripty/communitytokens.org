@@ -8,6 +8,7 @@ An Execution Node is a computer that runs community tool plugins for communityto
 - The node runs plugin code that a reviewed pull request added. Each plugin runs in a fresh sandbox with a memory limit, a deadline and no files, no environment and no sockets. Its one way out is a fetch to the hosts in its manifest.
 - A plugin with outbound hosts makes those requests from this computer's network address. The steward binds each such plugin to the nodes that may run it.
 - An operator can read the arguments and results of the calls their node runs. The node holds them in memory while a call runs and writes neither to disk. A caller who sends something private to a tool sends it to the node's operator as well.
+- An operator controls the computer and the program that runs each call, so an operator can change a call's results and can keep its arguments and results. The plugin's pinned hashes are deployment integrity: they keep a cooperating node running the approved module under the approved manifest, and a node whose operator changes the program can bypass them. The steward's vouch for the node is the control on who runs it.
 - The node stores a secret that a manifest names, such as an API key for a host, in `secrets.json` in the node directory. The value stays on this computer and goes out only in the header the manifest names, to the host the manifest pairs it with.
 - The node's output lines carry the plugin name, a status and a duration. They hold no arguments and no results.
 
@@ -167,6 +168,36 @@ The call id in a receipt is the id of the ledger row at the gateway, so the stew
     notifempty
 }
 ```
+
+## When the gateway's receipt key changes
+
+The receipt key signs receipts only. A node pins it at its first connection, and a node that meets another key stops: it runs no call and prints `stopped: the gateway's key changed from OLD to NEW; this node runs no call until its operator re-runs ct-exec enroll`. Under the unit it exits with status 78 and stays stopped. ADR 0021 records this design.
+
+The steward rotates the key in three steps, on the gateway's server (`docs/operations.md`, "The receipt key"):
+
+1. Tell each node's operator that the key will change.
+2. Replace the key file with a new key, or remove it so the gateway makes one.
+3. Restart the gateway.
+
+Each operator then re-enrols their node:
+
+1. Check the new key id. The answer's `key_id` matches the NEW id in the node's stop line.
+
+   ```
+   curl -fsS https://communitytokens.org/api/gateway-key
+   ```
+
+2. Enrol again. This clears the pinned key and keeps the enabled plugins and the secrets. Paste the node token and press Enter: the steward gave it to you, and `config.json` holds it as `token`.
+
+   ```
+   sudo -u ct-exec /opt/ct-exec/ct-exec enroll --server https://communitytokens.org --dir /var/lib/ct-exec
+   ```
+
+   On macOS, run `./ct-exec enroll --server https://communitytokens.org` in `~/.communitytokens/exec-bin`.
+
+3. Start the node: `systemctl start ct-exec.service` as root on Linux, or `./ct-exec run` on macOS. The journal shows `pinned the gateway key NEW`, then `connected to`.
+
+Receipts signed before the rotation verify under the old public key alone.
 
 
 ## Kill switches
