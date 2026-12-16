@@ -772,3 +772,60 @@ func TestToolListSkipsSchemaTheSDKRefuses(t *testing.T) {
 		t.Fatalf("keyed list %s, want echo_tool and no web_lookup", res.body)
 	}
 }
+
+// TestNodeDropAfterSendNoFailover: a node that reads the call frame and then drops has seen the
+// arguments.
+func TestNodeDropAfterSendNoFailover(t *testing.T) {
+	e := newToolEnv(t)
+	nodes := map[string]*fakeNode{"node-a": e.node("node-a", toolSHA, toolName), "node-b": e.node("node-b", toolSHA, toolName)}
+	ch := e.callAsync(toolKey, toolName, goodArgs)
+	var first string
+	select {
+	case <-nodes["node-a"].calls:
+		first = "node-a"
+	case <-nodes["node-b"].calls:
+		first = "node-b"
+	case <-time.After(5 * time.Second):
+		t.Fatal("no node got the call within 5 s")
+	}
+	other := map[string]string{"node-a": "node-b", "node-b": "node-a"}[first]
+	_ = nodes[first].ws.CloseNow()
+	select {
+	case r := <-ch:
+		wantToolText(t, r, toolUnavailable, true)
+	case f := <-nodes[other].calls:
+		t.Fatalf("%s got the call %d after %s dropped it, want no second node", other, f.ID, first)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tool call did not answer within 5 s")
+	}
+	select {
+	case f := <-nodes[other].calls:
+		t.Fatalf("%s got the call %d, want no second node", other, f.ID)
+	default:
+	}
+	rows := e.toolCallRows()
+	if len(rows) != 1 || rows[0].Node != first || rows[0].Status != store.ToolNodeError {
+		t.Fatalf("ledger %+v, want one node_error row naming %s", rows, first)
+	}
+}
+
+// TestDuplicateKeyIsSchemaRefusal: arguments with a duplicate key, at the top or nested, are
+// refused at step 6 and reach no node.
+func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
+	e := newToolEnv(t)
+	n := e.node("node-a", toolSHA, toolName)
+	for i, args := range []string{`{"city":"Vancouver","city":"Victoria"}`, `{"city":"Vancouver","city":"x"}`} {
+		wantToolText(t, e.call(toolKey, toolName, args), toolRefused, true)
+		if got, want := e.refusals(), []string{fmt.Sprintf("%s schema %d", toolKeyID, i+1)}; !slices.Equal(got, want) {
+			t.Fatalf("refusals %v, want %v", got, want)
+		}
+	}
+	select {
+	case f := <-n.calls:
+		t.Fatalf("the node got call %+v, want none", f)
+	default:
+	}
+	if rows := e.toolCallRows(); len(rows) != 0 {
+		t.Fatalf("ledger %+v, want no row", rows)
+	}
+}

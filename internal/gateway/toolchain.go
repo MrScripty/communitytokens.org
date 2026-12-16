@@ -313,7 +313,9 @@ func (g *Gateway) toolNodes(ctx context.Context, m plugin.Manifest) ([]string, e
 }
 
 // forwardToolCall sends the call to the first node that takes it, trying each remaining node once
-// when one is busy or offline, and writes one ledger row.
+// when one is busy or offline before the call frame went out, and writes one ledger row. A node
+// whose connection ends after the frame went out (ErrNodeLost) has seen the arguments and may have
+// run the call: the call goes to no other node, and the node_error row names that node.
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
 	c := NodeCall{ID: newID(), Tool: m.Name, KeyLabel: caller.key.Label, SHA256: m.SHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}

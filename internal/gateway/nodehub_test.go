@@ -272,8 +272,8 @@ func TestNodeReplaced(t *testing.T) {
 	first.nextCall()
 	second := e.connect("node-two", token, true, card(weather))
 	first.waitClosed("the replaced connection")
-	if r := recvCall(t, inFlight); !errors.Is(r.err, ErrNodeOffline) {
-		t.Fatalf("a call in flight on the replaced connection: %+v, want ErrNodeOffline", r)
+	if r := recvCall(t, inFlight); !errors.Is(r.err, ErrNodeLost) {
+		t.Fatalf("a call in flight on the replaced connection: %+v, want ErrNodeLost", r)
 	}
 	if got := e.hub.Hosting(weather.Name, weather.SHA256); !slices.Equal(got, []string{"node-two"}) {
 		t.Fatalf("Hosting %v after the replacement", got)
@@ -441,7 +441,7 @@ func TestNodeLateResultDropped(t *testing.T) {
 	}
 }
 
-// TestNodeGoesOfflineMidCall: the connection ending fails every call in flight with ErrNodeOffline
+// TestNodeGoesOfflineMidCall: the connection ending fails every call in flight with ErrNodeLost
 // at once, well before the deadline.
 func TestNodeGoesOfflineMidCall(t *testing.T) {
 	fc := newFakeClock()
@@ -453,14 +453,14 @@ func TestNodeGoesOfflineMidCall(t *testing.T) {
 	n.nextCall()
 	_ = n.ws.CloseNow()
 	for _, ch := range []<-chan callResult{a, b} {
-		if r := recvCall(t, ch); !errors.Is(r.err, ErrNodeOffline) {
-			t.Fatalf("got %+v, want ErrNodeOffline", r)
+		if r := recvCall(t, ch); !errors.Is(r.err, ErrNodeLost) || errors.Is(r.err, ErrNodeOffline) {
+			t.Fatalf("got %+v, want ErrNodeLost alone", r)
 		}
 	}
 	waitFor(t, "node offline", func() bool { return len(e.hub.Hosting(weather.Name, weather.SHA256)) == 0 })
 }
 
-// TestNodeHubClose: Close fails calls in flight with ErrNodeOffline and refuses new connections.
+// TestNodeHubClose: Close fails calls in flight with ErrNodeLost and refuses new connections.
 func TestNodeHubClose(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	token := e.addNode("node-close")
@@ -468,8 +468,8 @@ func TestNodeHubClose(t *testing.T) {
 	res := e.callAsync("node-close", testCall("call-close"))
 	n.nextCall()
 	e.hub.Close()
-	if r := recvCall(t, res); !errors.Is(r.err, ErrNodeOffline) {
-		t.Fatalf("got %+v, want ErrNodeOffline", r)
+	if r := recvCall(t, res); !errors.Is(r.err, ErrNodeLost) {
+		t.Fatalf("got %+v, want ErrNodeLost", r)
 	}
 	n.waitClosed("after Close")
 	if _, status, _ := dialExec(e.srv.URL, token); status != http.StatusServiceUnavailable {
