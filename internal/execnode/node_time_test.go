@@ -2,8 +2,10 @@ package execnode
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -341,5 +343,62 @@ func TestNodeReadsFramesWhileLoading(t *testing.T) {
 	hello := c.recvKind(t, "hello")
 	if hello.Node == nil || len(hello.Node.Plugins) != 2 {
 		t.Fatalf("hello after the load = %+v, want two plugins", hello.Node)
+	}
+}
+
+// receiptCheck builds a node on clk and a connection whose pinned key is key's, and returns a
+// function that checks a receipt for call id, dated at the clock, the way a frame would.
+func receiptCheck(t *testing.T, clk *fakeClock, key ed25519.PrivateKey) (*node, func(id string) bool) {
+	t.Helper()
+	n := &node{env: Env{Now: clk.Now}, seen: map[string]int64{}}
+	pub := publicOf(t, key)
+	c := &conn{key: pub, name: nodeName}
+	const args = `{"do":"echo","text":"ok"}`
+	sum := sha256.Sum256([]byte(args))
+	return n, func(id string) bool {
+		r := proto.Receipt{V: proto.ReceiptVersion, Gateway: domain, KeyID: proto.GatewayKeyID(pub), Call: id, Node: nodeName, Tool: echoTool,
+			PluginSHA256: testSHA(), Label: testLabel, TS: clk.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+		body, sig := signed(t, key, r)
+		return n.checkReceipt(c, proto.ToolFrame{Tool: echoTool, SHA256: testSHA(), Args: json.RawMessage(args), Receipt: body, Sig: sig})
+	}
+}
+
+// The replay set is swept at most once a second, by Unix seconds on the node's clock: an id that
+// has aged past the window stays until the next sweep, and a replay of a live id is refused
+// whether or not the sweep ran.
+func TestNodeReplaySweepOncePerSecond(t *testing.T) {
+	clk := newFakeClock()
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, check := receiptCheck(t, clk, priv)
+	if !check("a") {
+		t.Fatal("a first receipt was refused")
+	}
+	clk.Advance(replayWindow + 2*time.Second)
+	if !check("b") { // sweeps: a has aged out
+		t.Fatal("a fresh receipt was refused")
+	}
+	if len(n.seen) != 1 {
+		t.Fatalf("seen holds %d ids after the sweep, want b alone", len(n.seen))
+	}
+	// An aged entry planted after the sweep stays while the sweep is skipped within the second.
+	n.seen["old"] = clk.Now().Add(-replayWindow - time.Minute).Unix()
+	if !check("c") {
+		t.Fatal("a fresh receipt was refused")
+	}
+	if _, ok := n.seen["old"]; !ok {
+		t.Fatal("the replay set was swept twice inside one second")
+	}
+	if check("c") || check("b") {
+		t.Fatal("a replay inside the window was accepted while the sweep was skipped")
+	}
+	clk.Advance(time.Second)
+	if !check("d") {
+		t.Fatal("a fresh receipt was refused")
+	}
+	if _, ok := n.seen["old"]; ok {
+		t.Fatal("the next sweep left an aged id")
 	}
 }

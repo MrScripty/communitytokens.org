@@ -105,7 +105,7 @@ func Run(ctx context.Context, env Env) error {
 	if env.Cache == nil {
 		env.Cache = sandbox.NewCache()
 	}
-	n := &node{env: env, cache: env.Cache, seen: map[string]time.Time{}}
+	n := &node{env: env, cache: env.Cache, seen: map[string]int64{}}
 	defer n.retireAll(ctx)
 	if err := n.reload(ctx, true); err != nil {
 		return err
@@ -150,8 +150,9 @@ type node struct {
 	mu       sync.Mutex
 	cfg      Config
 	stamp    string
-	plugins  map[string]*held     // the plugins calls may use, by name
-	seen     map[string]time.Time // receipt call ids accepted in the last replayWindow
+	plugins  map[string]*held // the plugins calls may use, by name
+	seen     map[string]int64 // receipt call ids accepted in the last replayWindow, with the Unix second of the node's clock
+	swept    int64            // the Unix second of the latest sweep of seen
 	retiring sync.WaitGroup
 
 	reloadMu  sync.Mutex // one reload at a time
@@ -684,15 +685,20 @@ func (n *node) checkReceipt(c *conn, f proto.ToolFrame) bool {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for id, at := range n.seen {
-		if now.Sub(at) > replayWindow {
-			delete(n.seen, id)
+	// Ages count whole Unix seconds on the node's clock, with no monotonic reading, and the sweep
+	// runs at most once a second.
+	if sec := now.Unix(); sec > n.swept {
+		n.swept = sec
+		for id, at := range n.seen {
+			if sec-at > int64(replayWindow/time.Second) {
+				delete(n.seen, id)
+			}
 		}
 	}
 	if _, dup := n.seen[r.Call]; dup {
 		return false
 	}
-	n.seen[r.Call] = now
+	n.seen[r.Call] = now.Unix()
 	return true
 }
 
