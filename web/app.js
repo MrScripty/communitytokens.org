@@ -538,6 +538,14 @@
     return typeof path === "string" && path.startsWith("/api/showcase/") ? path : "";
   }
 
+  function cleanHeroRole(role) {
+    const r = String(role || "").trim();
+    if (!r || r.length > 18 || (r.includes("(") && !r.includes(")"))) {
+      return "";
+    }
+    return r;
+  }
+
   function makeHeroPill(boxName, model, role, boxInfo) {
     const link = document.createElement("a");
     link.className = "home-hero-pill";
@@ -550,12 +558,17 @@
     const nameEl = document.createElement("strong");
     nameEl.textContent = label;
     link.append(nameEl);
-    if (role || model) {
+    const shortRole = cleanHeroRole(role);
+    const parts = [];
+    if (model) parts.push(model);
+    if (shortRole && shortRole !== model) parts.push(shortRole);
+    if (parts.length > 0) {
       const meta = document.createElement("span");
       meta.className = "home-hero-pill-meta";
-      meta.textContent = (role ? role + " · " : "") + (model || boxName);
+      meta.textContent = parts.join(" · ");
       link.append(meta);
     }
+    link.title = label + (model ? " · " + model : "") + (role ? " · " + role : "");
     return link;
   }
 
@@ -573,15 +586,19 @@
     return out;
   }
 
-  function renderHomeShowcaseCard(item, boxMap) {
+  function renderHomeShowcaseCard(item, boxMap, isLead) {
     const card = document.createElement("article");
-    card.className = "home-showcase-card";
+    card.className = isLead ? "home-showcase-card home-showcase-card--lead" : "home-showcase-card";
 
     const head = document.createElement("div");
     head.className = "home-showcase-head";
     const title = document.createElement("h3");
     const titleLink = document.createElement("a");
-    titleLink.href = "/showcase";
+    titleLink.href = safeShowcasePath(item.preview_url) || "/showcase";
+    if (safeShowcasePath(item.preview_url)) {
+      titleLink.target = "_blank";
+      titleLink.rel = "noopener noreferrer";
+    }
     titleLink.textContent = item.title || item.id;
     title.append(titleLink);
     head.append(title);
@@ -593,10 +610,11 @@
     }
     card.append(head);
 
-    if (item.summary) {
+    const blurb = String(item.summary || item.prompt || "").trim();
+    if (blurb) {
       const sum = document.createElement("p");
       sum.className = "home-showcase-summary";
-      sum.textContent = item.summary;
+      sum.textContent = blurb.length > 180 ? blurb.slice(0, 177).trimEnd() + "..." : blurb;
       card.append(sum);
     }
 
@@ -750,7 +768,7 @@
           ? "Showing 1 featured community build."
           : "Showing " + featured.length + " featured community builds."
       );
-      listEl.replaceChildren(...featured.map((it) => renderHomeShowcaseCard(it, boxMap)));
+      listEl.replaceChildren(...featured.map((it, idx) => renderHomeShowcaseCard(it, boxMap, idx === 0)));
     }
     renderHeroStrip(heroEl, heroNames, boxMap);
   }
