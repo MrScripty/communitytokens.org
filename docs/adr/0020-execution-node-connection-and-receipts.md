@@ -26,17 +26,27 @@ Task 2.4 pins them, with this rule for the argument bytes:
   missing or unknown token answers 401 and a disabled node 403. The node sends
   `hello` with its card within 10 s, and the gateway answers `welcome` with
   the node's name and the gateway's public key. A second connection on one
-  token replaces the first. A later `hello` replaces the card. The read limit
-  is 1 MiB. The heartbeat is the agent hub's: a ping every 15 s, the
+  token replaces the first. A later `hello` replaces the card. The gateway
+  keeps the card's plugin entries whose name and hash a manifest could carry,
+  and holds `max_calls` to 0 through 64. The read limit is 2 MiB:
+  `json.Marshal` writes `<`, `>`, `&`, control characters, U+2028 and U+2029
+  as 6-byte escapes, so a result at the 262144-byte ceiling can take
+  1,572,864 bytes. The heartbeat is the agent hub's: a ping every 15 s, the
   connection closed after 45 s of silence, and closed when the database shows
   the node disabled, deleted or given another token.
 - **The frames** (`internal/proto/tool.go`): `hello`, `welcome`, `call`,
   `result`, `ping` and `pong`, as JSON text messages. A `call` carries a
-  frame id, the tool, the arguments, the receipt bytes and the signature. A
+  frame id, the tool, `sha256` (the plugin's approved module hash), the
+  arguments, the receipt bytes and the signature. The node answers
+  `hash_mismatch` when the module it loaded hashes to another value. A
   `result` carries the id and the text, `is_error` when the tool reported an
   error, or a code in `e` when the node could not run the call: `busy`,
   `unknown_plugin`, `hash_mismatch`, `bad_receipt`, `timeout`, `sandbox` or
   `too_large`.
+- **The call's checks.** The gateway refuses a call with no timeout, a
+  result limit under 1 byte or a malformed plugin hash before anything
+  reaches the node. Empty or null arguments travel as `{}`, as the manifest's
+  schema check counts them.
 - **The call's end.** The gateway waits for the result until the plugin's
   timeout plus 2 s. Past that the call has timed out, and a result that
   arrives later is dropped. The connection ending first fails every call in
@@ -50,15 +60,17 @@ Task 2.4 pins them, with this rule for the argument bytes:
 - **The receipt.** For each call the gateway marshals `proto.Receipt` with
   `encoding/json`: `v` (1), `gateway` (the domain), `kid` (the first 16 hex
   characters of the SHA-256 of the public key), `call` (the tool call's id,
-  which is its ledger row's id), `node`, `tool`, `key` (the caller's key
+  which is its ledger row's id), `node`, `tool`, `plugin_sha256` (the
+  plugin's approved module hash), `key` (the caller's key
   label), `ts` (Unix seconds) and `args_sha256`. It signs those bytes with
   Ed25519, and the call frame carries the bytes as they were signed. The
   arguments travel as `json.Marshal` writes a raw message: compact, with `<`,
-  `>` and `&` escaped as `<`, `>` and `&`. `args_sha256` is the
+  `>` and `&` escaped as `\u003c`, `\u003e` and `\u0026`. `args_sha256` is the
   SHA-256 of those bytes, which are the bytes the node decodes from the frame.
 - **What a receipt proves.** Whoever holds the public key can check that this
-  gateway sent this node a call to this tool, for the key with this label, at
-  this time, with arguments that hash to this value. It holds no argument
+  gateway sent this node a call to this tool, built from the module with
+  this hash, for the key with this label, at this time, with arguments that
+  hash to this value. It holds no argument
   text. It proves nothing about what the node did with the call.
 - **The key.** The gateway's Ed25519 seed sits in one file beside the
   database, named `receipt-ed25519.key` unless `--receipt-key` names another
@@ -66,8 +78,11 @@ Task 2.4 pins them, with this rule for the argument bytes:
   mode 0600. The gateway makes it at its first start and refuses to start on a
   file that group or others can read. `GET /api/gateway-key` answers
   `{"alg":"ed25519","key_id":...,"public_key":...}`.
-- **Rotation.** Replacing the file and restarting the gateway rotates the
-  key. Each node learns the new key from its next `welcome`, and pins it.
+- **Rotation.** A node pins the key from its first `welcome`, and a
+  `welcome` with another key is fatal: the node runs no call. Replacing the
+  file and restarting the gateway rotates the key, and every node stops until
+  its operator re-runs `ct-exec enroll`, which clears the pin. The next
+  `welcome` then pins the new key.
 
 ## Consequences
 
@@ -80,6 +95,8 @@ Task 2.4 pins them, with this rule for the argument bytes:
 - A plugin sees its arguments in compact form, with `<`, `>` and `&`
   escaped. The JSON means the same.
 - A node token is one more secret format for gitleaks to catch.
+- A key rotation stops every node until each operator enrols it again, so a
+  rotation is planned with the node operators.
 
 ## Options turned down
 

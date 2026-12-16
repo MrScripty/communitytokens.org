@@ -110,19 +110,18 @@ December 2026.
 
 ## Tools and nodes
 
-The steward runs these with `deploy/admin.sh`. Each applies on the next tool
-call with no restart, because the permission chain reads the database on
-every call.
+The steward runs these with `deploy/admin.sh`. Each writes its record to the
+database, which the serving gateway reads without a restart.
 
-| Command | What it stops |
+| Command | What it records, and its effect today |
 |---|---|
-| `pause-tools on` | Every plugin tool: the tool list drops them and each call is refused. `pause-tools off` resumes them. The seven directory tools keep running. |
-| `disable-plugin NAME` | One plugin's tool: it leaves the tool list and its calls are refused. `enable-plugin NAME` restores it. |
-| `disable-node NAME` | One Execution Node: its calls stop on the next call and it cannot connect. `enable-node NAME` lets it connect again. |
-| `unbind-plugin NAME NODE` | NODE running that plugin, for a plugin that has outbound hosts. |
-| `revoke-vouch key ID [BY]` | One voucher's backing for a key. The key's plugin calls stop once no vouch remains that the chain counts. |
-| `revoke-vouch node NAME [BY]` | One voucher's backing for a node. |
-| `disable-key ID` | One consumer key, for the directory tools and plugin tools alike. |
+| `pause-tools on` | The tools pause switch, `tools_paused` in the settings table. `pause-tools off` sets it back. |
+| `disable-plugin NAME` | The plugin's disabled mark. `enable-plugin NAME` clears it. |
+| `disable-node NAME` | The node's disabled mark. Its connection closes at its next heartbeat, within 15 s, and it cannot connect. `enable-node NAME` lets it connect again. |
+| `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. |
+| `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. |
+| `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. |
+| `disable-key ID` | The key's disabled mark: the directory tools refuse the key. |
 
 Setting up a node:
 
@@ -131,8 +130,11 @@ Setting up a node:
 2. `vouch node NAME` records the steward's vouch, and `vouch node NAME BOX`
    records a box's.
 3. `approve-plugin FILE` approves a manifest. Approving again replaces the
-   earlier manifest of that name and keeps its disabled mark.
-4. `bind-plugin NAME NODE` lets NODE run a plugin that has outbound hosts.
+   earlier manifest of that name and keeps its disabled mark. When the new
+   manifest's hosts, schemes, ports or methods differ, the plugin's bindings
+   are removed and the command names the nodes.
+4. `bind-plugin NAME NODE` records that NODE may run a plugin that has
+   outbound hosts.
 
 Reading the counts:
 
@@ -159,8 +161,11 @@ owned by the gateway's user.
 - Backups: the deploy job's copies in `/var/lib/ct/backups` hold `ct.db`
   alone. A backup of `/var/lib/ct` holds the key, and a copy of the key is as
   secret as the key: anyone with one signs receipts as this gateway.
-- Rotation: replace the file with a new key, or remove it so the gateway
-  makes one, and restart the gateway. Each node pins the key from its next
-  `welcome`, and `GET /api/gateway-key` shows the new key id. Receipts signed
-  before the rotation verify under the old public key alone, so keep that
-  public key where whoever checks old receipts can find it.
+- Rotation stops every node. A node pins the key from its first `welcome`
+  and runs no call after a `welcome` with another key. To rotate, tell each
+  node's operator first, then replace the file with a new key, or remove it
+  so the gateway makes one, and restart the gateway. Each operator then
+  re-runs `ct-exec enroll`, which clears the pin, and the node pins the new
+  key at its next `welcome`. `GET /api/gateway-key` shows the new key id.
+  Receipts signed before the rotation verify under the old public key alone,
+  so keep that public key where whoever checks old receipts can find it.
