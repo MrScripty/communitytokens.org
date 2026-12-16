@@ -76,6 +76,27 @@ linters:
           deny:
             - pkg: github.com/coder/websocket
               desc: websockets live in proto, gateway and agent
+        # The tools packages are pure types and checks: no HTTP layer, no SQL layer, no agent.
+        pure:
+          list-mode: lax
+          files:
+            - "**/internal/plugin/**"
+            - "**/internal/proto/**"
+          deny:
+            - pkg: github.com/past5/communitytokens.org/internal/gateway
+              desc: plugin and proto sit below the gateway (docs/architecture/9-tools-domain-model.md)
+            - pkg: github.com/past5/communitytokens.org/internal/store
+              desc: plugin and proto sit below the store (docs/architecture/9-tools-domain-model.md)
+            - pkg: github.com/past5/communitytokens.org/internal/agent
+              desc: plugin and proto sit below the agent (docs/architecture/9-tools-domain-model.md)
+        # The store is the bottom layer: the gateway calls it, never the reverse.
+        storelayer:
+          list-mode: lax
+          files:
+            - "**/internal/store/**"
+          deny:
+            - pkg: github.com/past5/communitytokens.org/internal/gateway
+              desc: the store sits below the gateway (docs/architecture/9-tools-domain-model.md)
         # Test packages never reach a shipped binary.
         prod:
           list-mode: lax
