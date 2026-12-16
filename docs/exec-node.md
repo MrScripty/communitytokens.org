@@ -95,7 +95,7 @@ Hand the token to the operator through a private channel.
    journalctl -u ct-exec.service -n 20 --no-pager
    ```
 
-   The journal shows the node's output lines. The unit denies the node every address on private, loopback, link-local and carrier NAT ranges, and allows 127.0.0.53 and 127.0.0.54, the systemd-resolved stub resolver that Ubuntu Server's `/etc/resolv.conf` names. A resolver on another private address needs an `IPAddressAllow=` line of its own. The unit leaves `MemoryDenyWriteExecute` off, since wazero's compiler maps executable memory. The unit has not yet run on a Linux host; check the journal for a `connected to` line after the first start. When the node stops on a fatal error it exits with status 78 and the unit stays stopped: re-run `enroll`, then `systemctl start ct-exec.service`.
+   The journal shows the node's output lines. The unit denies the node every address on private, loopback, link-local and carrier NAT ranges, and allows 127.0.0.53 and 127.0.0.54, the systemd-resolved stub resolver that Ubuntu Server's `/etc/resolv.conf` names. A resolver on another private address needs an `IPAddressAllow=` line of its own. The unit leaves `MemoryDenyWriteExecute` off, since wazero's compiler maps executable memory. The unit ran on Ubuntu 26.04 (x86_64), where the node started, connected and answered a call; the resolver stub allowance is unmeasured. Check the journal for a `connected to` line after the first start. When the node stops on a fatal error it exits with status 78 and the unit stays stopped: re-run `enroll`, then `systemctl start ct-exec.service`.
 
 ### Steps for the operator on macOS
 
@@ -171,7 +171,7 @@ The call id in a receipt is the id of the ledger row at the gateway, so the stew
 
 ## Kill switches
 
-Each one applies on the next call, with no restart.
+Each one applies on the next call, with no restart, except removing a plugin's files, which applies within five seconds.
 
 | Side | Switch | Effect |
 |---|---|---|
@@ -182,6 +182,6 @@ Each one applies on the next call, with no restart.
 | Steward | `admin unbind-plugin PLUGIN NAME` | The node gets no call for a plugin with outbound hosts. |
 | Operator | `ct-exec disable NAME` | The node stops running that plugin. |
 | Operator | stopping the node (Ctrl-C, or `systemctl stop ct-exec`) | The connection closes and the gateway sends the node nothing. |
-| Operator | removing a plugin's `.wasm` or `.json` file | The node stops announcing that plugin. |
+| Operator | removing a plugin's `.wasm` or `.json` file | The node stops announcing that plugin within five seconds. Calls in that window run the loaded module. |
 
 The caller's answer to a refused call is a fixed text that names no reason.
