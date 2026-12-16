@@ -367,3 +367,29 @@ func TestMCPListIsPublicWithoutKey(t *testing.T) {
 		t.Fatalf("tools/list = %s", res.body)
 	}
 }
+
+func TestMCPDirectoryRedactsVersions(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	card := testCard("ubuntu-rig")
+	card.Hardware.OS = "Ubuntu 24.04.5 LTS"
+	card.Engine = proto.EngineInfo{Name: "vLLM", Version: "0.35.0"}
+	card.AgentVersion = "0.1.11"
+	rig := e.enroll("rig", card, "Ubuntu Rig")
+	e.connectCard("rig", rig.token, true, &card)
+
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ct_list_boxes","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ct_get_box","arguments":{"name":"rig"}}}`,
+	} {
+		raw := string(mcpPost(t, e, body))
+		for _, leak := range []string{"Ubuntu 24.04", "24.04.5", "0.35.0", "agent_version", "0.1.11"} {
+			if strings.Contains(raw, leak) {
+				t.Fatalf("MCP response leaked %q: %s", leak, raw)
+			}
+		}
+		if !strings.Contains(raw, `"Linux"`) || !strings.Contains(raw, `"vLLM"`) {
+			t.Fatalf("MCP response missing coarse OS/engine name: %s", raw)
+		}
+	}
+}
