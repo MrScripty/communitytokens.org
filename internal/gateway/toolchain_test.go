@@ -587,6 +587,48 @@ func TestBusyNodeFailsOver(t *testing.T) {
 	}
 }
 
+// TestNodeThatRanNothingFailsOver: a node that answers unknown_plugin or hash_mismatch ran no
+// plugin, so the call goes to the next node, and the one ledger row names the node that ran it.
+func TestNodeThatRanNothingFailsOver(t *testing.T) {
+	for _, code := range []string{proto.ToolErrUnknown, proto.ToolErrHash} {
+		t.Run(code, func(t *testing.T) {
+			e := newToolEnv(t)
+			nodes := map[string]*fakeNode{"node-a": e.node("node-a", toolSHA, toolName), "node-b": e.node("node-b", toolSHA, toolName)}
+			ch := e.callAsync(toolKey, toolName, goodArgs)
+			var first string
+			select {
+			case f := <-nodes["node-a"].calls:
+				first = "node-a"
+				nodes["node-a"].send(proto.ToolFrame{T: "result", ID: f.ID, Err: code})
+			case f := <-nodes["node-b"].calls:
+				first = "node-b"
+				nodes["node-b"].send(proto.ToolFrame{T: "result", ID: f.ID, Err: code})
+			case <-time.After(5 * time.Second):
+				t.Fatal("no node got the call within 5 s")
+			}
+			other := map[string]string{"node-a": "node-b", "node-b": "node-a"}[first]
+			f := nodes[other].nextCall()
+			nodes[other].send(proto.ToolFrame{T: "result", ID: f.ID, Text: "from " + other})
+			wantToolText(t, recvResp(t, ch), "from "+other, false)
+			e.wantLastRow(other, store.ToolOK)
+			if rows := e.toolCallRows(); len(rows) != 1 {
+				t.Fatalf("ledger %+v, want one row", rows)
+			}
+		})
+	}
+}
+
+// A call that every node answers with unknown_plugin ends as node_error on the last node tried.
+func TestNodeThatRanNothingEverywhereIsNodeError(t *testing.T) {
+	e := newToolEnv(t)
+	n := e.node("node-a", toolSHA, toolName)
+	ch := e.callAsync(toolKey, toolName, goodArgs)
+	f := n.nextCall()
+	n.send(proto.ToolFrame{T: "result", ID: f.ID, Err: proto.ToolErrUnknown})
+	wantToolText(t, recvResp(t, ch), toolUnavailable, true)
+	e.wantLastRow("node-a", store.ToolNodeError)
+}
+
 func TestBusyEveryNodeIsNodeError(t *testing.T) {
 	e := newToolEnv(t)
 	n := e.node("node-a", toolSHA, toolName)

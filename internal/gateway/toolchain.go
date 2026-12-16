@@ -311,7 +311,8 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 }
 
 // forwardToolCall sends the call to the first node that takes it, trying each remaining node once
-// when one is busy or offline before the call frame's write began, and writes one ledger row. A
+// when one is busy, offline before the call frame's write began, or ran nothing because it holds no
+// plugin with the call's hash, and writes one ledger row. A
 // node whose connection ends after the write began (ErrNodeLost) may have read the arguments and
 // run the call: the call goes to no other node, and the node_error row names that node.
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
@@ -324,7 +325,7 @@ func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugi
 	)
 	for _, node = range nodes {
 		text, isError, err = g.nodes.Call(ctx, node, c)
-		if !errors.Is(err, ErrNodeBusy) && !errors.Is(err, ErrNodeOffline) {
+		if !nodeRanNothing(err) {
 			break
 		}
 	}
@@ -338,7 +339,7 @@ func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugi
 		row.Status = store.ToolTimeout
 	default:
 		row.Status = store.ToolNodeError
-		if !errors.Is(err, ErrNodeBusy) && !errors.Is(err, ErrNodeOffline) && !errors.Is(err, ErrNodeFailed) {
+		if !nodeRanNothing(err) && !errors.Is(err, ErrNodeFailed) {
 			log.Printf("tool %s on node %s: %v", m.Name, node, err)
 		}
 	}
@@ -347,6 +348,12 @@ func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugi
 		return mcpText(toolUnavailable, true)
 	}
 	return mcpText(text, isError)
+}
+
+// nodeRanNothing reports whether err from NodeHub.Call means the node ran no part of the call, so
+// the next node may take it.
+func nodeRanNothing(err error) bool {
+	return errors.Is(err, ErrNodeBusy) || errors.Is(err, ErrNodeOffline) || errors.Is(err, ErrNodeRanNothing)
 }
 
 // recordToolCall writes c as a ledger row dated start, with the time since start as its duration.

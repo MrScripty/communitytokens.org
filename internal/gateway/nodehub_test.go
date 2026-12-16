@@ -532,7 +532,8 @@ func jsonNumber(id uint64) string {
 	return string(b)
 }
 
-// TestNodeErrCodes: timeout gives ErrNodeTimeout, busy ErrNodeBusy, and every other code and any
+// TestNodeErrCodes: timeout gives ErrNodeTimeout, busy ErrNodeBusy, unknown_plugin and hash_mismatch
+// ErrNodeRanNothing, and every other code and any
 // unknown one ErrNodeFailed.
 func TestNodeErrCodes(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
@@ -540,8 +541,8 @@ func TestNodeErrCodes(t *testing.T) {
 	for code, want := range map[string]error{
 		proto.ToolErrTimeout:  ErrNodeTimeout,
 		proto.ToolErrBusy:     ErrNodeBusy,
-		proto.ToolErrUnknown:  ErrNodeFailed,
-		proto.ToolErrHash:     ErrNodeFailed,
+		proto.ToolErrUnknown:  ErrNodeRanNothing,
+		proto.ToolErrHash:     ErrNodeRanNothing,
 		proto.ToolErrReceipt:  ErrNodeFailed,
 		proto.ToolErrSandbox:  ErrNodeFailed,
 		proto.ToolErrTooLarge: ErrNodeFailed,

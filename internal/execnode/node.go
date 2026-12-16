@@ -1,0 +1,633 @@
+package execnode
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/past5/communitytokens.org/internal/plugin"
+	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/sandbox"
+)
+
+// Env is what Run needs from its caller. Dir is the node's directory and Version its version;
+// Out receives the node's lines. The other fields are seams with production defaults.
+type Env struct {
+	Dir, Version string
+	Out          io.Writer
+	Now          func() time.Time // the clock receipts are checked against; nil means time.Now
+
+	// Backoff is the wait before the attempt-th reconnection, counting from 0; nil means 1 s
+	// doubling up to 60 s.
+	Backoff func(attempt int) time.Duration
+	// Silence is how long the connection may go without a frame before it counts as lost; 0
+	// means 45 s.
+	Silence time.Duration
+	// Recheck is how often the node checks its files for a change; 0 means 5 s.
+	Recheck time.Duration
+	// Cache holds compiled modules; nil means a new one.
+	Cache *sandbox.Cache
+}
+
+const (
+	defaultSilence  = 45 * time.Second
+	defaultRecheck  = 5 * time.Second
+	maxBackoff      = 60 * time.Second
+	dialTimeout     = 15 * time.Second
+	welcomeTimeout  = 10 * time.Second
+	sendTimeout     = 10 * time.Second
+	receiptSkew     = 120 * time.Second
+	replayWindow    = 5 * time.Minute
+	nodeReadLimit   = 1 << 20 // a call frame carries at most 16 384 bytes of arguments and a receipt
+	receiptVersion  = 1
+	connectPath     = "/exec/connect"
+	userAgentPrefix = "ct-exec/"
+)
+
+// fatalError ends Run: retrying cannot help until the operator acts.
+type fatalError struct{ msg string }
+
+func (e *fatalError) Error() string { return e.msg }
+
+// Run connects to the gateway in the configuration, serves calls, and reconnects with backoff,
+// until ctx ends or a fatal error. It returns nil when ctx ends. A fatal error is a welcome whose
+// key differs from the pinned one, a node token the gateway does not know, and a configuration it
+// cannot read.
+func Run(ctx context.Context, env Env) error {
+	if env.Out == nil {
+		env.Out = io.Discard
+	}
+	if env.Now == nil {
+		env.Now = time.Now
+	}
+	if env.Backoff == nil {
+		env.Backoff = backoff
+	}
+	if env.Silence <= 0 {
+		env.Silence = defaultSilence
+	}
+	if env.Recheck <= 0 {
+		env.Recheck = defaultRecheck
+	}
+	if env.Cache == nil {
+		env.Cache = sandbox.NewCache()
+	}
+	n := &node{env: env, cache: env.Cache, seen: map[string]time.Time{}}
+	defer n.retireAll(ctx)
+	if err := n.reload(ctx, true); err != nil {
+		return err
+	}
+	for attempt := 0; ; attempt++ {
+		connected, err := n.session(ctx)
+		if fe := (*fatalError)(nil); errors.As(err, &fe) {
+			n.printf("stopped: %s", fe.msg)
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if connected {
+			attempt = 0
+		}
+		d := env.Backoff(attempt)
+		n.printf("connection lost: %v; dialling again in %v", err, d)
+		t := time.NewTimer(d)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil
+		case <-t.C:
+		}
+	}
+}
+
+func backoff(attempt int) time.Duration {
+	d := time.Second
+	for range min(attempt, 6) {
+		d *= 2
+	}
+	return min(d, maxBackoff)
+}
+
+// node is the state that lasts across connections.
+type node struct {
+	env   Env
+	cache *sandbox.Cache
+
+	mu       sync.Mutex
+	cfg      Config
+	stamp    string
+	gen      *generation
+	seen     map[string]time.Time // receipt call ids accepted in the last replayWindow
+	retiring sync.WaitGroup
+
+	reloadMu  sync.Mutex // one reload at a time
+	receiptMu sync.Mutex
+	outMu     sync.Mutex
+	inflight  atomic.Int64
+}
+
+// generation is one load of the plugins. A reload starts a new one; the old one closes its
+// plugins once its calls in flight have ended.
+type generation struct {
+	plugins map[string]Loaded
+	calls   sync.WaitGroup
+}
+
+func (n *node) printf(format string, args ...any) {
+	n.outMu.Lock()
+	defer n.outMu.Unlock()
+	_, _ = fmt.Fprintf(n.env.Out, format+"\n", args...)
+}
+
+func (n *node) userAgent() string { return userAgentPrefix + n.env.Version }
+
+func (n *node) config() Config {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg
+}
+
+// stampNow describes config.json, secrets.json and the plugin directory with each of its files by
+// name, size and modification time. A change in any of them changes the stamp.
+func (n *node) stampNow() string {
+	var b strings.Builder
+	add := func(name string, fi os.FileInfo, err error) {
+		if err != nil {
+			fmt.Fprintf(&b, "%s:-;", name)
+			return
+		}
+		fmt.Fprintf(&b, "%s:%d:%d;", name, fi.Size(), fi.ModTime().UnixNano())
+	}
+	for _, f := range []string{configFile, secretsFile, pluginsDir} {
+		fi, err := os.Stat(filepath.Join(n.env.Dir, f))
+		add(f, fi, err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(n.env.Dir, pluginsDir))
+	for _, e := range entries {
+		fi, err := e.Info()
+		add(pluginsDir+"/"+e.Name(), fi, err)
+	}
+	return b.String()
+}
+
+// reload loads the configuration and the plugins again when the files changed, or always when
+// force is set, and retires the previous generation. A configuration it cannot read is an error
+// on the first load and a printed line afterwards, when the node keeps what it has.
+func (n *node) reload(ctx context.Context, force bool) error {
+	n.reloadMu.Lock()
+	defer n.reloadMu.Unlock()
+	stamp := n.stampNow()
+	n.mu.Lock()
+	same := stamp == n.stamp
+	n.mu.Unlock()
+	if same && !force {
+		return nil
+	}
+	cfg, err := LoadConfig(n.env.Dir)
+	if err == nil && (cfg.Server == "" || cfg.Token == "") {
+		err = errors.New("the node is not enrolled: run ct-exec enroll")
+	}
+	if err != nil {
+		if force {
+			return &fatalError{msg: "reading the configuration: " + err.Error()}
+		}
+		n.printf("reload: reading the configuration: %v; keeping the plugins loaded", err)
+		n.mu.Lock()
+		n.stamp = stamp
+		n.mu.Unlock()
+		return nil
+	}
+	secrets, err := LoadSecrets(n.env.Dir)
+	if err != nil {
+		n.printf("reload: reading the secrets: %v; plugins that need one are skipped", err)
+		secrets = map[string]string{}
+	}
+	loaded, skipped := LoadPlugins(ctx, n.env.Dir, cfg.Enabled, secrets, n.cache, n.userAgent())
+	gen := &generation{plugins: map[string]Loaded{}}
+	names := make([]string, 0, len(loaded))
+	for _, l := range loaded {
+		gen.plugins[l.Manifest.Name] = l
+		names = append(names, l.Manifest.Name)
+	}
+	n.mu.Lock()
+	old := n.gen
+	n.gen, n.cfg, n.stamp = gen, cfg, stamp
+	n.mu.Unlock()
+	n.retire(ctx, old)
+	n.printf("plugins loaded: %d (%s)", len(names), strings.Join(names, ", "))
+	for _, s := range skipped {
+		n.printf("plugin %s skipped: %s", s.Name, s.Reason)
+	}
+	return nil
+}
+
+// retire closes g's plugins once its calls in flight have ended. The close runs to its end when
+// ctx ends.
+func (n *node) retire(ctx context.Context, g *generation) {
+	if g == nil {
+		return
+	}
+	cctx := context.WithoutCancel(ctx)
+	n.retiring.Go(func() {
+		g.calls.Wait()
+		for _, l := range g.plugins {
+			_ = l.Plugin.Close(cctx)
+		}
+	})
+}
+
+// retireAll retires the current generation and waits until every plugin is closed.
+func (n *node) retireAll(ctx context.Context) {
+	n.mu.Lock()
+	g := n.gen
+	n.gen = nil
+	n.mu.Unlock()
+	n.retire(ctx, g)
+	n.retiring.Wait()
+}
+
+// card is the hello card for the current generation.
+func (n *node) card() *proto.NodeCard {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	c := &proto.NodeCard{Version: n.env.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, MaxCalls: n.cfg.maxCalls(), Plugins: []proto.NodePlugin{}}
+	if n.gen != nil {
+		for name, l := range n.gen.plugins {
+			c.Plugins = append(c.Plugins, proto.NodePlugin{Name: name, SHA256: l.Manifest.SHA256})
+		}
+	}
+	slices.SortFunc(c.Plugins, func(a, b proto.NodePlugin) int { return strings.Compare(a.Name, b.Name) })
+	return c
+}
+
+// conn is one connection to the gateway.
+type conn struct {
+	ws       *websocket.Conn
+	codec    *proto.ToolCodec
+	name     string            // the node's name from welcome
+	key      ed25519.PublicKey // the pinned gateway key
+	server   string
+	token    string
+	lastSeen atomic.Int64 // Unix nanoseconds of the latest frame
+	why      atomic.Pointer[string]
+}
+
+func (c *conn) send(ctx context.Context, f proto.ToolFrame) error {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
+	defer cancel()
+	return c.codec.Send(sctx, f)
+}
+
+// session dials the gateway, says hello, checks the welcome and serves frames until the
+// connection ends. connected reports whether a welcome arrived.
+func (n *node) session(ctx context.Context) (connected bool, err error) {
+	cfg := n.config()
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dctx, dcancel := context.WithTimeout(sctx, dialTimeout)
+	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
+	ws, resp, err := websocket.Dial(dctx, strings.TrimRight(cfg.Server, "/")+connectPath, &websocket.DialOptions{HTTPHeader: http.Header{
+		"Authorization": {"Bearer " + cfg.Token}, "User-Agent": {n.userAgent()}}})
+	dcancel()
+	if err != nil {
+		if resp != nil {
+			switch resp.StatusCode {
+			case http.StatusUnauthorized:
+				return false, &fatalError{msg: "the gateway does not know this node token (401): run ct-exec enroll with a new token"}
+			case http.StatusForbidden:
+				return false, errors.New("the gateway refused the node (403): the steward has disabled it")
+			}
+			return false, fmt.Errorf("dial answered %d", resp.StatusCode)
+		}
+		return false, errors.New("dial failed")
+	}
+	defer func() { _ = ws.CloseNow() }()
+	ws.SetReadLimit(nodeReadLimit)
+	c := &conn{ws: ws, codec: proto.NewToolCodec(ws), server: cfg.Server, token: cfg.Token}
+	if err := c.send(sctx, proto.ToolFrame{T: "hello", Node: n.card()}); err != nil {
+		return false, errors.New("sending hello failed")
+	}
+	if err := n.welcome(sctx, c); err != nil {
+		return false, err
+	}
+	n.printf("connected to %s as %s", cfg.Server, c.name)
+	c.lastSeen.Store(time.Now().UnixNano())
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	wg.Go(func() { n.watch(sctx, c) })
+	wg.Go(func() { n.recheck(sctx, c, cancel) })
+	err = n.serve(sctx, c, cancel)
+	if why := c.why.Load(); why != nil {
+		err = errors.New(*why)
+	} else if ctx.Err() == nil {
+		err = errors.New(readReason(err))
+	}
+	return true, err
+}
+
+// readReason names what ended the reader without any frame content.
+func readReason(err error) string {
+	var ce websocket.CloseError
+	switch {
+	case errors.As(err, &ce):
+		return fmt.Sprintf("the gateway closed it with status %v", ce.Code)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection ended without a close frame"
+	}
+	return "reading from the gateway failed"
+}
+
+// welcome reads the welcome, pins the gateway key on the first one and refuses another key.
+func (n *node) welcome(ctx context.Context, c *conn) error {
+	wctx, cancel := context.WithTimeout(ctx, welcomeTimeout)
+	defer cancel()
+	f, err := c.codec.Recv(wctx)
+	if err != nil || f.T != "welcome" || f.Name == "" {
+		return errors.New("expected a welcome")
+	}
+	if len(f.Key) != ed25519.PublicKeySize {
+		return errors.New("the welcome holds no Ed25519 key")
+	}
+	got := ed25519.PublicKey(f.Key)
+	n.reloadMu.Lock()
+	defer n.reloadMu.Unlock()
+	n.mu.Lock()
+	pinned := n.cfg.GatewayKey
+	n.mu.Unlock()
+	if pinned != "" {
+		want, err := base64.StdEncoding.DecodeString(pinned)
+		if err != nil || len(want) != ed25519.PublicKeySize {
+			return &fatalError{msg: "the pinned gateway key in config.json does not decode: run ct-exec enroll"}
+		}
+		if !bytes.Equal(want, got) {
+			return &fatalError{msg: fmt.Sprintf("the gateway's key changed from %s to %s; this node runs no call until its operator re-runs ct-exec enroll",
+				proto.GatewayKeyID(want), proto.GatewayKeyID(got))}
+		}
+	} else {
+		if err := n.pin(got); err != nil {
+			return &fatalError{msg: "saving the gateway key: " + err.Error()}
+		}
+		n.printf("pinned the gateway key %s", proto.GatewayKeyID(got))
+	}
+	c.name, c.key = f.Name, got
+	return nil
+}
+
+// pin saves key into config.json. reloadMu is held, so no reload runs between the save and the
+// stamp; a stamp that matched before the save is brought up to date, so the node's own write
+// triggers no reload.
+func (n *node) pin(key ed25519.PublicKey) error {
+	before := n.stampNow()
+	cfg, err := LoadConfig(n.env.Dir)
+	if err != nil {
+		return err
+	}
+	cfg.GatewayKey = base64.StdEncoding.EncodeToString(key)
+	if err := SaveConfig(n.env.Dir, cfg); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	n.cfg.GatewayKey = cfg.GatewayKey
+	if n.stamp == before {
+		n.stamp = n.stampNow()
+	}
+	n.mu.Unlock()
+	return nil
+}
+
+// watch closes the connection once no frame has arrived for the silence limit.
+func (n *node) watch(ctx context.Context, c *conn) {
+	for {
+		left := time.Until(time.Unix(0, c.lastSeen.Load()).Add(n.env.Silence))
+		if left <= 0 {
+			why := fmt.Sprintf("no frame from the gateway for %v", n.env.Silence)
+			c.why.Store(&why)
+			_ = c.ws.CloseNow()
+			return
+		}
+		t := time.NewTimer(left)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// recheck reloads on a change every Recheck. A changed server or token ends the connection, so
+// the next one uses them.
+func (n *node) recheck(ctx context.Context, c *conn, end context.CancelFunc) {
+	t := time.NewTicker(n.env.Recheck)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		n.refresh(ctx, c, end)
+	}
+}
+
+// refresh reloads when the files changed and tells the gateway the new card.
+func (n *node) refresh(ctx context.Context, c *conn, end context.CancelFunc) {
+	n.mu.Lock()
+	stamp := n.stamp
+	n.mu.Unlock()
+	if n.stampNow() == stamp {
+		return
+	}
+	_ = n.reload(ctx, false) // reload reports its own trouble; it returns an error only when forced
+	cfg := n.config()
+	if strings.TrimRight(cfg.Server, "/") != strings.TrimRight(c.server, "/") || cfg.Token != c.token {
+		why := "the server or token in config.json changed"
+		c.why.Store(&why)
+		end()
+		return
+	}
+	if err := c.send(ctx, proto.ToolFrame{T: "hello", Node: n.card()}); err != nil {
+		_ = c.ws.CloseNow()
+	}
+}
+
+// serve reads frames until the connection ends. end ends the connection.
+func (n *node) serve(ctx context.Context, c *conn, end context.CancelFunc) error {
+	for {
+		f, err := c.codec.Recv(ctx)
+		if err != nil {
+			return err
+		}
+		c.lastSeen.Store(time.Now().UnixNano())
+		switch f.T {
+		case "ping":
+			go func() { _ = c.send(ctx, proto.ToolFrame{T: "pong"}) }()
+		case "call":
+			n.refresh(ctx, c, end)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			n.admit(ctx, c, f)
+		}
+	}
+}
+
+// admit runs a call's checks in order and starts the call when they pass. It runs on the reader,
+// so calls are admitted one at a time.
+func (n *node) admit(ctx context.Context, c *conn, f proto.ToolFrame) {
+	start := n.env.Now()
+	refuse := func(code string) {
+		_ = c.send(ctx, proto.ToolFrame{T: "result", ID: f.ID, Err: code})
+		n.printf("call %s: %s in %v", logTool(f.Tool), code, n.env.Now().Sub(start).Round(time.Millisecond))
+	}
+	if n.inflight.Load() >= int64(n.config().maxCalls()) {
+		refuse(proto.ToolErrBusy)
+		return
+	}
+	if !n.checkReceipt(c, f) {
+		refuse(proto.ToolErrReceipt)
+		return
+	}
+	n.mu.Lock()
+	g := n.gen
+	var l Loaded
+	ok := false
+	if g != nil {
+		l, ok = g.plugins[f.Tool]
+	}
+	if ok && l.Manifest.SHA256 == f.SHA256 {
+		g.calls.Add(1)
+	}
+	n.mu.Unlock()
+	switch {
+	case !ok:
+		refuse(proto.ToolErrUnknown)
+		return
+	case l.Manifest.SHA256 != f.SHA256:
+		refuse(proto.ToolErrHash)
+		return
+	}
+	if err := n.keepReceipt(f); err != nil {
+		g.calls.Done()
+		n.printf("keeping a receipt failed: %v", err)
+		refuse(proto.ToolErrSandbox)
+		return
+	}
+	n.inflight.Add(1)
+	go func() {
+		defer g.calls.Done()
+		defer n.inflight.Add(-1)
+		res, err := l.Plugin.Call(ctx, f.Args, l.Guard.Session())
+		out := proto.ToolFrame{T: "result", ID: f.ID}
+		status := "ok"
+		switch {
+		case err != nil:
+			out.Err = callCode(err)
+			status = out.Err
+		case !plugin.SafeText(res.Text):
+			out.Err = proto.ToolErrSandbox
+			status = "sandbox (the result holds a refused character)"
+		default:
+			out.Text, out.IsError = res.Text, res.IsError
+			if res.IsError {
+				status = "tool_error"
+			}
+		}
+		if err := c.send(ctx, out); err != nil {
+			status += ", result not sent"
+		}
+		n.printf("call %s: %s in %v", f.Tool, status, n.env.Now().Sub(start).Round(time.Millisecond))
+	}()
+}
+
+// logTool is the frame's tool name for a log line: a name a manifest could carry, or a mark.
+func logTool(tool string) string {
+	if plugin.ValidName(tool) {
+		return tool
+	}
+	return "(a name no plugin takes)"
+}
+
+// callCode maps a failed sandbox call to its result code. The caller's context ending counts as
+// a timeout.
+func callCode(err error) string {
+	switch {
+	case errors.Is(err, sandbox.ErrTimeout), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return proto.ToolErrTimeout
+	case errors.Is(err, sandbox.ErrTooLarge):
+		return proto.ToolErrTooLarge
+	}
+	return proto.ToolErrSandbox
+}
+
+// checkReceipt verifies the call's receipt under the pinned key: version 1, the key's id, this
+// node's name, the frame's tool and plugin hash, the SHA-256 of the frame's arguments as they
+// arrived, a time within receiptSkew of now, and a call id unseen in the last replayWindow. An
+// accepted call id is remembered.
+func (n *node) checkReceipt(c *conn, f proto.ToolFrame) bool {
+	r, err := proto.VerifyReceipt(c.key, f.Receipt, f.Sig)
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(f.Args)
+	now := n.env.Now()
+	ts := time.Unix(r.TS, 0)
+	if r.V != receiptVersion || r.KeyID != proto.GatewayKeyID(c.key) || r.Node != c.name || r.Tool != f.Tool ||
+		r.PluginSHA256 != f.SHA256 || r.ArgsSHA256 != hex.EncodeToString(sum[:]) || r.Call == "" ||
+		ts.Before(now.Add(-receiptSkew)) || ts.After(now.Add(receiptSkew)) {
+		return false
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for id, at := range n.seen {
+		if now.Sub(at) > replayWindow {
+			delete(n.seen, id)
+		}
+	}
+	if _, dup := n.seen[r.Call]; dup {
+		return false
+	}
+	n.seen[r.Call] = now
+	return true
+}
+
+// keepReceipt appends the call's receipt and signature as one line to receipts.jsonl.
+func (n *node) keepReceipt(f proto.ToolFrame) error {
+	line, err := json.Marshal(struct {
+		Receipt []byte `json:"receipt"`
+		Sig     []byte `json:"sig"`
+	}{f.Receipt, f.Sig})
+	if err != nil {
+		return err
+	}
+	n.receiptMu.Lock()
+	defer n.receiptMu.Unlock()
+	fh, err := os.OpenFile(filepath.Join(n.env.Dir, receiptsFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := fh.Write(append(line, '\n')); err != nil {
+		_ = fh.Close()
+		return err
+	}
+	return fh.Close()
+}

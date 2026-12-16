@@ -37,9 +37,8 @@ Task 2.4 pins them, with this rule for the argument bytes:
 - **The frames** (`internal/proto/tool.go`): `hello`, `welcome`, `call`,
   `result`, `ping` and `pong`, as JSON text messages. A `call` carries a
   frame id, the tool, `sha256` (the plugin's approved module hash), the
-  arguments, the receipt bytes and the signature. The node is to answer
-  `hash_mismatch` when the module it loaded hashes to another value (planned,
-  stage 5). A
+  arguments, the receipt bytes and the signature. The node answers
+  `hash_mismatch` when the module it loaded hashes to another value. A
   `result` carries the id and the text, `is_error` when the tool reported an
   error, or a code in `e` when the node could not run the call: `busy`,
   `unknown_plugin`, `hash_mismatch`, `bad_receipt`, `timeout`, `sandbox` or
@@ -57,8 +56,9 @@ Task 2.4 pins them, with this rule for the argument bytes:
   have read the arguments near the frame's front, and the websocket does not
   say how much went out. So a send that fails on a connection that had not
   ended before the write answers `ErrNodeLost`, also a send timeout. A busy
-  node, or one whose connection had ended before the write began, passes the
-  call to the next node. "Ended" here means the hub's close of the socket had
+  node, one that answers `unknown_plugin` or `hash_mismatch`, or one whose
+  connection had ended before the write began, passes the call to the next
+  node: none of them ran the plugin. "Ended" here means the hub's close of the socket had
   returned. A reader that has finished leaves the socket open until the
   handler closes it, so it does not count. When the reader returns, on a
   frame the gateway cannot decode as on any other end, the handler closes the
@@ -79,6 +79,15 @@ Task 2.4 pins them, with this rule for the argument bytes:
   arguments travel as `json.Marshal` writes a raw message: compact, with `<`,
   `>` and `&` escaped as `\u003c`, `\u003e` and `\u0026`. `args_sha256` is the
   SHA-256 of those bytes, which are the bytes the node decodes from the frame.
+- **The node's checks.** The node answers `busy` past its `max_calls`, then
+  `bad_receipt` unless the receipt verifies under the pinned key with `v` 1,
+  the key's id, its own name, the frame's tool and plugin hash, the SHA-256
+  of the frame's `args` bytes as they arrived (the node hashes them without
+  decoding them), a time within 120 s of its clock and a call id it has not
+  seen in the last 5 minutes. It keeps each accepted receipt and its
+  signature as one line of `receipts.jsonl`. Before a result leaves the node
+  it refuses text that is not valid UTF-8 or that holds a code point the
+  gateway's `args-control` rule refuses, with `sandbox`.
 - **What a receipt proves.** Whoever holds the public key can check that this
   gateway sent this node a call to this tool, built from the module with
   this hash, for the key with this label, at this time, with arguments that

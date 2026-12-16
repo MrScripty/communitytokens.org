@@ -44,6 +44,13 @@ func runMain(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, "ABORTED: reading the test plugin:", err)
 		return 1
 	}
+	// Compile once into the shared cache, so each test's load takes milliseconds, under -race too.
+	p, err := sandbox.Load(ctx, sharedCache, testPluginWasm, plugin.Limits{TimeoutMS: 1000, MemoryMB: 64, MaxResultBytes: 1024})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ABORTED: compiling the test plugin:", err)
+		return 1
+	}
+	_ = p.Close(ctx)
 	return m.Run()
 }
 

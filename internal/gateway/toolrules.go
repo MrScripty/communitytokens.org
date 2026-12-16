@@ -3,7 +3,10 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/past5/communitytokens.org/internal/plugin"
 )
 
 // ToolCheck inspects one tool call before it is forwarded. refuse decides; rule names the rule the
@@ -57,7 +60,8 @@ func checkArgsControl(_ context.Context, _ string, args json.RawMessage) (string
 
 // scanToolArgs reads b as JSON text without decoding it, so malformed input is scanned as far as
 // it goes. It returns the deepest nesting of objects and arrays (the top-level object is depth 1)
-// and whether b holds a forbidden code point, raw or as a \u escape inside a string.
+// and whether b holds a code point plugin.ForbiddenRune names, raw or as a \u escape inside a
+// string. An escaped surrogate pair counts as the one code point it encodes.
 func scanToolArgs(b []byte) (depth int, control bool) {
 	cur := 0
 	inString := false
@@ -65,7 +69,7 @@ func scanToolArgs(b []byte) (depth int, control bool) {
 		c := b[i]
 		if inString && c == '\\' {
 			if i+1 < len(b) && b[i+1] == 'u' {
-				if r, ok := hex4(b[i+2:]); ok && forbiddenRune(r) {
+				if r, ok := escapedRune(b[i+2:]); ok && plugin.ForbiddenRune(r) {
 					control = true
 				}
 			}
@@ -80,7 +84,7 @@ func scanToolArgs(b []byte) (depth int, control bool) {
 			r, n = utf8.DecodeRune(b[i:])
 		}
 		i += n
-		if forbiddenRune(r) {
+		if plugin.ForbiddenRune(r) {
 			control = true
 		}
 		switch {
@@ -96,6 +100,23 @@ func scanToolArgs(b []byte) (depth int, control bool) {
 		}
 	}
 	return depth, control
+}
+
+// escapedRune reads the code point of the \u escape whose four hex digits start b. A high surrogate
+// followed by an escaped low surrogate reads as the pair's code point.
+func escapedRune(b []byte) (rune, bool) {
+	r, ok := hex4(b)
+	if !ok || !utf16.IsSurrogate(r) || len(b) < 10 || b[4] != '\\' || b[5] != 'u' {
+		return r, ok
+	}
+	lo, ok := hex4(b[6:])
+	if !ok {
+		return r, true
+	}
+	if pair := utf16.DecodeRune(r, lo); pair != utf8.RuneError {
+		return pair, true
+	}
+	return r, true
 }
 
 // hex4 reads four hex digits from the front of b.
@@ -118,22 +139,4 @@ func hex4(b []byte) (rune, bool) {
 		r = r<<4 | rune(c)
 	}
 	return r, true
-}
-
-// forbiddenRune reports the code points args-control refuses: U+0000 to U+001F other than tab, line
-// feed and carriage return, U+007F, the direction marks U+061C, U+200E and U+200F, the separators
-// U+2028 and U+2029, the bidirectional overrides U+202A to U+202E and the isolates U+2066 to
-// U+2069. args-control also refuses arguments that are not valid UTF-8.
-func forbiddenRune(r rune) bool {
-	switch {
-	case r < 0x20:
-		return r != '\t' && r != '\n' && r != '\r'
-	case r == 0x7f, r == 0x061c, r == 0x200e, r == 0x200f, r == 0x2028, r == 0x2029:
-		return true
-	case r >= 0x202a && r <= 0x202e:
-		return true
-	case r >= 0x2066 && r <= 0x2069:
-		return true
-	}
-	return false
 }
