@@ -629,13 +629,19 @@ func TestChatQuorumPeerReviewAndNativeTools(t *testing.T) {
 	for _, want := range []string{
 		`allowTools`, `function buildClientTools(`, `function evalMathExpr(`,
 		`function runLocalTool(`, `function detectDirectWorkflowIntent(`,
-		`function runPeerReview(`, `[[QUORUM:`, `[[PEER_REVIEW:`,
+		`function runPeerReview(`, `function extractMessageText(`, `function workflowMaxTokens(`,
+		`[[QUORUM:`, `[[PEER_REVIEW:`,
 		`name: "quorum"`, `name: "verify"`, `"Verify"`,
 		`ask_community_quorum`, `peer_review_last_answer`, `inspect_community_pool`,
 		`quorum-drawer`, `peer-review-card`, `chain-pill`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, bad := range []string{`max_tokens: 350`, `max_tokens: 450`} {
+		if strings.Contains(js, bad) {
+			t.Errorf("messenger.js must not hardcode low %q that starves thinking models", bad)
 		}
 	}
 	for _, want := range []string{
