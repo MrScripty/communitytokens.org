@@ -47,7 +47,9 @@ func buildTestPlugin(t *testing.T) []byte {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	out := filepath.Join(t.TempDir(), "testplugin.wasm")
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "../../internal/sandbox/testdata/testplugin") //nolint:gosec // G204: out is this test's temporary file and the package is the sandbox's test plugin
+	// -buildvcs=false keeps the commit out of the module, so its bytes and its compile cache entry
+	// stay the same from one commit to the next.
+	cmd := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", out, "../../internal/sandbox/testdata/testplugin") //nolint:gosec // G204: out is this test's temporary file and the package is the sandbox's test plugin
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the test plugin: %v: %s", err, msg)
@@ -308,7 +310,16 @@ func TestToolsEndToEnd(t *testing.T) {
 	nodeOut := &lockedBuffer{}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	cache := sandbox.NewCache()
+	// The compile cache folder internal/sandbox's and internal/execnode's tests share: under -race
+	// the test plugin's compile takes about 11 s, and a warm run loads it from there.
+	base, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := sandbox.NewCacheDir(filepath.Join(base, "communitytokens.org", "wazero"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	go func() {
 		done <- execnode.Run(ctx, execnode.Env{Dir: dir, Version: "e2e", Out: nodeOut, Cache: cache,
 			Backoff: func(int) time.Duration { return 10 * time.Millisecond }, Recheck: 20 * time.Millisecond})
