@@ -124,8 +124,12 @@ Task 2.4 pins them, with this rule for the argument bytes:
   `gbwls`, then U+E007F: the three sequences in Unicode's recommended set,
   so a flag carries no hidden sentence. The joiners U+200C and U+200D pass
   singly, since Persian spelling and emoji sequences use them; a joiner
-  directly after a joiner is refused, which leaves no run to carry hidden
-  bits. U+FE0E and U+FE0F pass for emoji. The gateway applies the same rule
+  directly after a joiner is refused. A variation selector, U+FE00 to
+  U+FE0F, passes only directly after a character that draws something (a
+  letter, a digit, a punctuation mark or a symbol), so ❤️ and 👨‍❤️‍👨 pass.
+  A run of selectors, a selector after a joiner, and joiners alternating
+  with selectors are refused, so at most two invisible characters, a
+  selector and a joiner, follow each visible one. The gateway applies the same rule
   to each result it receives and fails the call when the text breaks it, so the rule holds through a node
   version skew (`plugin.TextScan`).
 - **What a receipt proves.** Whoever holds the public key can check that this
