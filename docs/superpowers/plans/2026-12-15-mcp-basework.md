@@ -291,7 +291,7 @@ Validation rules, each with its own table case:
 |---|---|
 | `name` | `^[a-z][a-z0-9_]{2,47}$`, and no `ct_` prefix (the directory tools hold it) |
 | `description` | 1 to 1024 bytes of valid UTF-8 with no control character |
-| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12 |
+| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12; it holds no `$ref`, `$dynamicRef` or `$defs` key anywhere, and no object or array sits deeper than 32 levels, unknown keywords included (ADR 0023) |
 | `sha256` | 64 lower-case hex characters |
 | `hosts` | at most 8; `scheme` is `https`; `host` is a lower-case DNS name with a dot, no trailing dot, no IP literal and no `localhost`; `port` 1 to 65535; `methods` a non-empty subset of `GET`, `POST` |
 | `secret`, `secret_header` | given together; the secret is in `secrets`; the header matches `^[A-Za-z][A-Za-z0-9-]{0,63}$` and is none of `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Cookie` |

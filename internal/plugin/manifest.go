@@ -55,6 +55,7 @@ type Limits struct {
 
 const (
 	maxSchemaBytes = 16384
+	maxSchemaDepth = 32
 	maxHosts       = 8
 	maxSecrets     = 8
 )
@@ -136,6 +137,9 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 	if len(m.InputSchema) == 0 || len(m.InputSchema) > maxSchemaBytes {
 		return nil, fmt.Errorf("must be 1 to %d bytes", maxSchemaBytes)
 	}
+	if err := boundSchema(m.InputSchema); err != nil {
+		return nil, fmt.Errorf("tool %s: %w", m.Name, err)
+	}
 	var obj map[string]any
 	if err := json.Unmarshal(m.InputSchema, &obj); err != nil || obj == nil {
 		return nil, errors.New("must be a JSON object")
@@ -152,6 +156,56 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// refKeys are the schema keywords that point at another schema. A schema that holds none of them
+// is a tree, so a check visits each of its nodes at most once for each value in the arguments.
+var refKeys = []string{"$ref", "$dynamicRef", "$defs"}
+
+// boundSchema walks the raw schema once, before anything resolves it, and refuses any object key
+// in refKeys and any nesting deeper than maxSchemaDepth. It reads every key and counts every
+// object and array, those under unknown keywords such as x-note included, since the MCP SDK
+// re-encodes them all. With no references and the schema held to maxSchemaBytes, CheckArgs costs
+// at most the schema's size times the arguments' size, and the caller bounds the arguments: the
+// gateway's /mcp handler reads at most maxJSONBody (ADR 0023).
+func boundSchema(raw json.RawMessage) error {
+	type open struct{ object, wantKey bool } // wantKey: the object's next token is a key or its end
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var stack []open
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errors.New("must be a JSON object")
+		}
+		var top *open
+		if len(stack) > 0 {
+			top = &stack[len(stack)-1]
+		}
+		if key, ok := tok.(string); ok && top != nil && top.wantKey {
+			if slices.Contains(refKeys, key) {
+				return fmt.Errorf("key %q is refused: a schema holds no reference (ADR 0023)", key)
+			}
+			top.wantKey = false
+			continue
+		}
+		switch tok {
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		if top != nil && top.object {
+			top.wantKey = true // this value ends the member; a key or the end comes next
+		}
+		if d, ok := tok.(json.Delim); ok {
+			stack = append(stack, open{object: d == '{', wantKey: d == '{'})
+			if len(stack) > maxSchemaDepth {
+				return fmt.Errorf("nested deeper than %d levels (maxSchemaDepth)", maxSchemaDepth)
+			}
+		}
+	}
 }
 
 func (m Manifest) checkHosts() error {
