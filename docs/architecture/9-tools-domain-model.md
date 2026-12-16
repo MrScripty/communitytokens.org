@@ -1,6 +1,6 @@
 # The tools domain model
 
-This page names each concept of the MCP tools work, the package that owns its type, where it is stored and what always holds. It also fixes the direction of imports between packages. The design is `docs/design/2026-12-15-mcp-basework-design.md` and the decisions are ADRs 0017 to 0019 and 0021. Stage 3 to 5 changes and architecture reviews are judged against this page. A row marked planned names the stage that builds it.
+This page names each concept of the MCP tools work, the package that owns its type, where it is stored and what always holds. It also fixes the direction of imports between packages. The design is `docs/design/2026-12-15-mcp-basework-design.md` and the decisions are ADRs 0017 to 0019, 0021 and 0023. Stage 3 to 5 changes and architecture reviews are judged against this page. A row marked planned names the stage that builds it.
 
 ## Concepts
 
