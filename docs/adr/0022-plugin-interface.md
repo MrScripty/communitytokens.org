@@ -32,8 +32,9 @@ darwin/arm64 measured what the plan relies on:
   cap or text that is invalid UTF-8.
 - The guest gets the wall clock, the monotonic clock, sleep and `crypto/rand`. It gets no
   arguments, environment, files or sockets, and its stderr is discarded.
-- The module exports `_start`, imports WASI preview 1 functions and `ct.fetch` and
-  `ct.fetch_read` alone, and declares at most one table of at most 65 536 entries. `Load`
+- The module exports `_start`, imports only the 46 function names of WASI preview 1 (the
+  `sock_*` names included, since any Go guest that links `net` imports them) and `ct.fetch` and
+  `ct.fetch_read`, and declares at most one table of at most 65 536 entries. `Load`
   refuses any other module.
 - `Load` refuses a module that uses reference types. Go needs no flag. A toolchain that turns
   reference types on by default, such as Rust 1.82 and later on LLVM 19, builds modules that
