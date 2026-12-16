@@ -84,7 +84,7 @@ func TestResponseRefusal(t *testing.T) {
 	}
 }
 
-// The wire files hold one request and one response in ADR 0021's shape. This test pins the guest
+// The wire files hold one request and one response in ADR 0022's shape. This test pins the guest
 // side to them, and the fetch package's TestWireGolden pins the host side to the same files.
 func TestWireGolden(t *testing.T) {
 	wantReq, err := os.ReadFile("testdata/wire/request.json")

@@ -1,7 +1,7 @@
 // Package fetch is a plugin's one way out of the sandbox. A Guard performs a request only when
 // its manifest allows the method, scheme, host and port, every address the host resolves to is
 // public, and the answer is text or JSON within the manifest's limits. It refuses everything
-// else with one fixed error code (docs/adr/0021-plugin-interface.md).
+// else with one fixed error code (docs/adr/0022-plugin-interface.md).
 package fetch
 
 import (
@@ -154,7 +154,7 @@ type target struct {
 }
 
 // Fetch performs one request JSON and answers with one response JSON, or {"error":"<code>"} at
-// the first check that fails. The checks run in the order of ADR 0021's table.
+// the first check that fails. The checks run in the order of ADR 0022's table.
 func (s *Session) Fetch(ctx context.Context, req []byte) []byte {
 	out, code := s.fetch(ctx, req)
 	if code != "" {

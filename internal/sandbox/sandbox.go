@@ -2,7 +2,7 @@
 // runs in a fresh instance with the call's arguments as JSON on stdin, its result as UTF-8 text on
 // stdout, a memory cap, a deadline and a cap on its output. The guest gets the wall clock, the
 // monotonic clock, sleep and a random source. Its one way out is the host module "ct", whose
-// fetch hands one request JSON to the call's Fetcher (docs/adr/0021-plugin-interface.md).
+// fetch hands one request JSON to the call's Fetcher (docs/adr/0022-plugin-interface.md).
 package sandbox
 
 import (
@@ -57,7 +57,7 @@ const (
 )
 
 // features are the WebAssembly 2.0 features without reference types, so a module has no
-// table.grow and holds at most one table (ADR 0021).
+// table.grow and holds at most one table (ADR 0022).
 var features = api.CoreFeaturesV2.SetEnabled(api.CoreFeatureReferenceTypes, false)
 
 // Cache holds compiled code shared by every plugin a process loads.
