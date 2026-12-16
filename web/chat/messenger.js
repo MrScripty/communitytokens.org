@@ -2275,7 +2275,14 @@
         const mName = typeof m0 === "string" ? m0 : (m0 && m0.name ? m0.name : "");
         const ctxLen = m0 && typeof m0.context_length === "number" ? m0.context_length : 0;
         if (mName) {
-          candidates.push({ name: c.name, display: isolated(c.display_name) || c.name, api: String(c.api_base), model: mName, ctx: ctxLen });
+          candidates.push({
+            name: c.name,
+            display: isolated(c.display_name) || c.name,
+            api: String(c.api_base),
+            model: mName,
+            ctx: ctxLen,
+            busy: Boolean(c.slots > 0 && c.in_flight >= c.slots),
+          });
         }
       }
       if (!candidates.length && state.box && !state.box.isPool && state.box.status === "online" && state.box.api && state.model && boxSupports(state.box, "chat")) {
@@ -2285,9 +2292,38 @@
           api: state.box.api,
           model: state.model,
           ctx: state.box.contexts.get(state.model) || 0,
+          busy: Boolean(state.box.slots > 0 && state.box.in_flight >= state.box.slots),
         });
       }
       return candidates;
+    }
+
+    // workflowMaxTokens picks a generous token cap for quorum and peer-review calls so
+    // reasoning/thinking models finish thinking and still emit final content, while respecting
+    // any lower gateway max_tokens cap.
+    function workflowMaxTokens(desired) {
+      const cap = state.maxTokens > 0 ? state.maxTokens : desired;
+      return Math.min(desired, cap);
+    }
+
+    // extractMessageText extracts assistant text from a non-streaming completion, stripping inline
+    // <think> blocks when final content exists and falling back to reasoning_content/reasoning if
+    // a thinking model hit max_tokens before emitting final content.
+    function extractMessageText(msg) {
+      if (!msg || typeof msg !== "object") {
+        return "";
+      }
+      const content = typeof msg.content === "string" ? msg.content.trim() : "";
+      if (content) {
+        const stripped = content.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+        if (stripped) {
+          return stripped;
+        }
+      }
+      const reasoning = typeof msg.reasoning_content === "string"
+        ? msg.reasoning_content.trim()
+        : (typeof msg.reasoning === "string" ? msg.reasoning.trim() : "");
+      return reasoning || content;
     }
 
     function showChainPill(p, steps) {
@@ -2382,7 +2418,7 @@
                 { role: "system", content: "You are one node in a distributed community AI quorum. Give a concise, high-signal answer and flag anything uncertain." },
                 { role: "user", content: userContent },
               ],
-              max_tokens: 450,
+              max_tokens: workflowMaxTokens(1536),
               stream: false,
             }),
           }, ctl.signal);
@@ -2392,8 +2428,8 @@
             return;
           }
           const data = await res.json();
-          const text = data && Array.isArray(data.choices) && data.choices[0] && data.choices[0].message
-            ? String(data.choices[0].message.content || "").trim()
+          const text = data && Array.isArray(data.choices) && data.choices[0]
+            ? extractMessageText(data.choices[0].message)
             : "";
           if (!text) {
             note(p, "meta", b.name + " returned an empty answer.");
@@ -2432,14 +2468,14 @@
                 { role: "system", content: "You are the consensus synthesizer for a distributed community AI quorum. Combine the strongest points from the node answers below, clearly note where nodes agreed or disagreed, and credit which box names contributed key insights." },
                 { role: "user", content: "Original question:\n" + effectivePrompt + "\n\nIndependent node answers:\n" + dossier },
               ],
-              max_tokens: 650,
+              max_tokens: workflowMaxTokens(2048),
               stream: false,
             }),
           }, ctl.signal);
           if (synRes.ok) {
             const synData = await synRes.json();
-            consensusText = synData && Array.isArray(synData.choices) && synData.choices[0] && synData.choices[0].message
-              ? String(synData.choices[0].message.content || "").trim()
+            consensusText = synData && Array.isArray(synData.choices) && synData.choices[0]
+              ? extractMessageText(synData.choices[0].message)
               : "";
           }
         } catch (e) {
@@ -2513,7 +2549,13 @@
       }
       const all = onlineChatCandidates();
       const others = all.filter((b) => b.name !== originalBox);
-      const reviewers = (others.length ? others : all).slice(0, 2);
+      const pool = (others.length ? others : all).slice().sort((a, b) => {
+        if (a.busy !== b.busy) {
+          return a.busy ? 1 : -1;
+        }
+        return b.ctx - a.ctx;
+      });
+      const reviewers = pool.slice(0, 2);
       if (!reviewers.length) {
         note(p, "system", "Online peer boxes are required to verify an answer.");
         return;
@@ -2537,6 +2579,7 @@
       const reviewContent = makeUserContent(reviewPrompt, images);
 
       const reviews = [];
+      const skipped = [];
       const jobs = reviewers.map(async (b) => {
         const bt0 = performance.now();
         try {
@@ -2549,24 +2592,30 @@
                 { role: "system", content: "You are an independent peer reviewer on CommunityTokens.org. Check the assistant answer below for factual accuracy, missing caveats, or hallucinations. Start your first line with CONFIRMED, PARTIAL, or FLAGGED followed by a colon and a concise 1 to 3 sentence review." },
                 { role: "user", content: reviewContent },
               ],
-              max_tokens: 350,
+              max_tokens: workflowMaxTokens(1536),
               stream: false,
             }),
           }, ctl.signal);
           if (!res.ok) {
+            skipped.push(b.name + " (HTTP " + res.status + ")");
             return;
           }
           const data = await res.json();
-          const text = data && Array.isArray(data.choices) && data.choices[0] && data.choices[0].message
-            ? String(data.choices[0].message.content || "").trim()
+          const text = data && Array.isArray(data.choices) && data.choices[0]
+            ? extractMessageText(data.choices[0].message)
             : "";
           if (!text) {
+            skipped.push(b.name + " (empty reply)");
             return;
           }
-          const upper = text.toUpperCase();
-          const verdict = upper.startsWith("FLAGGED") ? "flagged" : (upper.startsWith("PARTIAL") ? "partial" : "confirmed");
+          const lead = text.replace(/^[*_#>\s]+/, "").toUpperCase();
+          const verdict = lead.startsWith("FLAGGED") ? "flagged" : (lead.startsWith("PARTIAL") ? "partial" : "confirmed");
           reviews.push({ box: b, verdict: verdict, text: text, elapsed: secs(performance.now() - bt0) });
-        } catch (e) {}
+        } catch (e) {
+          if (!ctl.signal.aborted) {
+            skipped.push(b.name + " (unreachable)");
+          }
+        }
       });
 
       await Promise.allSettled(jobs);
@@ -2581,7 +2630,8 @@
       if (stopped) {
         note(p, "meta", "Stopped.");
       } else if (!reviews.length) {
-        note(p, "system", "Peer boxes could not complete verification right now.");
+        const detail = skipped.length ? " (" + skipped.join(", ") + ")" : "";
+        note(p, "system", "Peer boxes could not complete verification right now" + detail + ".");
       } else {
         const confirmed = reviews.filter((r) => r.verdict === "confirmed").length;
         const flagged = reviews.filter((r) => r.verdict === "flagged").length;

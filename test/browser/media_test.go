@@ -870,7 +870,31 @@ func TestChatQuorumPeerReviewAndTools(t *testing.T) {
 				_, _ = io.WriteString(w, `{"choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call_math_1","type":"function","function":{"name":"calculate","arguments":"{\"expression\":\"6 * 7 / 2\"}"}}]},"finish_reason":"tool_calls"}]}`)
 				return
 			case strings.Contains(body, "independent peer reviewer"):
-				reply = "CONFIRMED: The calculation and explanation are accurate (" + nodeLabel + ")."
+				// Thinking models (qwen3.5, gemma-4) need >= 1024 max_tokens so reasoning does not starve content.
+				var reqPayload struct {
+					MaxTokens int `json:"max_tokens"`
+				}
+				_ = json.Unmarshal(b, &reqPayload)
+				if reqPayload.MaxTokens > 0 && reqPayload.MaxTokens < 1024 {
+					t.Errorf("peer review %s received max_tokens=%d, want >= 1024 for thinking models", nodeLabel, reqPayload.MaxTokens)
+				}
+				if nodeLabel == "box-peer-b" {
+					// Simulate a thinking model whose reasoning_content exhausted tokens before emitting content.
+					w.Header().Set("Content-Type", "application/json")
+					resp, _ := json.Marshal(map[string]any{
+						"choices": []map[string]any{{
+							"index": 0,
+							"message": map[string]any{
+								"role":              "assistant",
+								"content":           "",
+								"reasoning_content": "CONFIRMED: Checked 6 * 7 / 2 = 21 via reasoning fallback (box-peer-b).",
+							},
+						}},
+					})
+					_, _ = w.Write(resp)
+					return
+				}
+				reply = "**CONFIRMED:** The calculation and explanation are accurate (" + nodeLabel + ")."
 			case strings.Contains(body, "consensus synthesizer"):
 				reply = "Consensus across all three Hero Boxes: volunteer-shared community GPUs power Community Tokens."
 			case strings.Contains(body, "distributed community AI quorum"):
