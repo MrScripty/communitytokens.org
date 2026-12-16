@@ -19,7 +19,7 @@ const validManifest = `{
  "limits": {"timeout_ms":5000,"memory_mb":64,"max_result_bytes":4096,"max_requests":4,"max_response_bytes":65536}
 }`
 
-func mustValid(t *testing.T) Manifest {
+func mustValid(t testing.TB) Manifest {
 	t.Helper()
 	m, err := Parse([]byte(validManifest))
 	if err != nil {
@@ -285,7 +285,7 @@ func TestFileSHA256(t *testing.T) {
 
 // readSchema returns one of the hostile schemas in testdata: Sev's three review cases on #211 and
 // #212, as rebuilt from the review threads.
-func readSchema(t *testing.T, name string) json.RawMessage {
+func readSchema(t testing.TB, name string) json.RawMessage {
 	t.Helper()
 	b, err := fs.ReadFile(os.DirFS("testdata"), name)
 	if err != nil {
