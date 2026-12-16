@@ -84,49 +84,94 @@ func loadPlugins(ctx context.Context, dir string, enabled []string, secrets map[
 	return loaded, skipped
 }
 
-func loadPlugin(ctx context.Context, pdir, name string, secrets map[string]string, cache *sandbox.Cache, userAgent string, o loadOptions) (Loaded, string) {
+// checked is what checkPlugin found in one plugin's files.
+type checked struct {
+	manifest plugin.Manifest
+	wasm     []byte
+	parsed   bool     // the manifest parses and names the plugin
+	hashOK   bool     // the module is within the cap and hashes to the manifest's SHA-256
+	missing  []string // secrets the manifest names that have no value
+	refused  []string // secrets the manifest names whose value fetch.CheckSecret refuses
+	reason   string   // the first reason a load stops at, or "" when the plugin can load
+}
+
+// checkPlugin reads <pdir>/<name>.json and <pdir>/<name>.wasm and checks them as a load does,
+// short of the sandbox: the manifest parses and names the plugin, every secret it names has a value
+// fetch takes, and the module is within maxModule and hashes to the manifest's SHA-256. reason is
+// the first failure in that order. LoadPlugins and ListPlugins both read it.
+func checkPlugin(pdir, name string, secrets map[string]string, maxModule int64) checked {
+	var c checked
+	fail := func(reason string) {
+		if c.reason == "" {
+			c.reason = reason
+		}
+	}
 	if !plugin.ValidName(name) {
-		return Loaded{}, ReasonBadManifest
+		fail(ReasonBadManifest)
+		return c
 	}
 	mb, err := readCapped(filepath.Join(pdir, name+".json"), maxManifestBytes)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Loaded{}, ReasonNoManifest
-	}
-	if err != nil {
-		return Loaded{}, ReasonBadManifest
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		fail(ReasonNoManifest)
+		return c
+	case err != nil:
+		fail(ReasonBadManifest)
+		return c
 	}
 	m, err := plugin.Parse(mb)
 	if err != nil || m.Name != name {
-		return Loaded{}, ReasonBadManifest
+		fail(ReasonBadManifest)
+		return c
 	}
+	c.manifest, c.parsed = m, true
 	for _, s := range m.Secrets {
-		if _, ok := secrets[s]; !ok {
-			return Loaded{}, ReasonMissingSecret
+		v, ok := secrets[s]
+		switch {
+		case !ok:
+			c.missing = append(c.missing, s)
+		case fetch.CheckSecret(v) != nil:
+			c.refused = append(c.refused, s)
 		}
 	}
-	wasm, err := readCapped(filepath.Join(pdir, name+".wasm"), o.maxModuleBytes)
+	if len(c.missing) > 0 {
+		fail(ReasonMissingSecret)
+	}
+	wasm, err := readCapped(filepath.Join(pdir, name+".wasm"), maxModule)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return Loaded{}, ReasonNoModule
+		fail(ReasonNoModule)
 	case errors.Is(err, errTooLarge):
-		return Loaded{}, ReasonTooLarge
+		fail(ReasonTooLarge)
 	case err != nil:
-		return Loaded{}, ReasonLoadFailed
+		fail(ReasonLoadFailed)
+	case plugin.FileSHA256(wasm) != m.SHA256:
+		fail(ReasonHashMismatch)
+	default:
+		c.wasm, c.hashOK = wasm, true
 	}
-	if plugin.FileSHA256(wasm) != m.SHA256 {
-		return Loaded{}, ReasonHashMismatch
+	if len(c.refused) > 0 {
+		fail(ReasonBadSecret)
 	}
-	g, err := fetch.New(m, secrets, userAgent)
+	return c
+}
+
+func loadPlugin(ctx context.Context, pdir, name string, secrets map[string]string, cache *sandbox.Cache, userAgent string, o loadOptions) (Loaded, string) {
+	c := checkPlugin(pdir, name, secrets, o.maxModuleBytes)
+	if c.reason != "" {
+		return Loaded{}, c.reason
+	}
+	g, err := fetch.New(c.manifest, secrets, userAgent)
 	if err != nil {
 		return Loaded{}, ReasonBadSecret
 	}
 	lctx, cancel := context.WithTimeout(ctx, o.loadTimeout)
 	defer cancel()
-	p, err := o.load(lctx, cache, wasm, m.Limits)
+	p, err := o.load(lctx, cache, c.wasm, c.manifest.Limits)
 	if err != nil {
 		return Loaded{}, ReasonLoadFailed // the module's error text stays out of the node's output
 	}
-	return Loaded{Manifest: m, Plugin: p, Guard: g}, ""
+	return Loaded{Manifest: c.manifest, Plugin: p, Guard: g}, ""
 }
 
 var errTooLarge = errors.New("file over its size cap")

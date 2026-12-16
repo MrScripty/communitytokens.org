@@ -915,33 +915,6 @@ func TestReadingsDoNotGrow(t *testing.T) {
 	}
 }
 
-// A secret with a control character would be refused by the transport at every request, so New
-// refuses it and the operator learns at start.
-func TestNewRefusesControlCharacter(t *testing.T) {
-	m := testManifest()
-	for _, v := range []string{testSecret + "\n", "operator\r\nsecret-value-0123456789", "operator\x00secret-value-0123456789", "operator\x7fsecret-value-0123456789"} {
-		if _, err := New(m, map[string]string{"API_KEY": v}, testUA); err == nil {
-			t.Errorf("New accepted %q", v)
-		}
-	}
-}
-
-// New refuses a secret the scan could miss: one with a space or tab at either end, which the
-// transport trims on the wire, and one with no space-separated field of minSecretBytes.
-func TestNewRefusesSecretShape(t *testing.T) {
-	m := testManifest()
-	for _, v := range []string{" " + testSecret, testSecret + " ", "\t" + testSecret, testSecret + "\t", "Bearer short-key", "a b c d e f g h i j k l"} {
-		if _, err := New(m, map[string]string{"API_KEY": v}, testUA); err == nil {
-			t.Errorf("New accepted %q", v)
-		}
-	}
-	for _, v := range []string{"Bearer " + testSecret, "Token\t" + testSecret, testSecret} {
-		if _, err := New(m, map[string]string{"API_KEY": v}, testUA); err != nil {
-			t.Errorf("New refused %q: %v", v, err)
-		}
-	}
-}
-
 // A content coding the transport did not undo would hand the guest bytes the scan cannot read.
 func TestFetchRefusesContentEncoding(t *testing.T) {
 	for _, enc := range []string{"deflate", "br", "identity, gzip"} {
@@ -989,21 +962,6 @@ func TestFetchRefusesNULByte(t *testing.T) {
 			g.resolve, g.dial, g.roots = seams.resolve, seams.dial, seams.roots
 			wantError(t, g.Session().Fetch(ctxFor(t), reqJSON(t, "GET", "https://"+testHost+"/", nil, nil)), "bad_response")
 		})
-	}
-}
-
-// A secret shorter than minSecretBytes could match ordinary response text, so New refuses it.
-func TestNewRefusesShortSecret(t *testing.T) {
-	m := testManifest()
-	if _, err := New(m, map[string]string{"API_KEY": strings.Repeat("k", minSecretBytes-1)}, testUA); err == nil {
-		t.Fatal("New accepted a 15-byte secret")
-	}
-	if _, err := New(m, map[string]string{"API_KEY": strings.Repeat("k", minSecretBytes)}, testUA); err != nil {
-		t.Fatalf("New refused a 16-byte secret: %v", err)
-	}
-	// A secret the operator has not set is refused at the request, with not_allowed.
-	if _, err := New(m, map[string]string{}, testUA); err != nil {
-		t.Fatalf("New refused a manifest whose secret is unset: %v", err)
 	}
 }
 
@@ -1073,5 +1031,52 @@ func TestWireGolden(t *testing.T) {
 	if r.Method != "POST" || r.URL.RequestURI() != "/v1/in?x=1" || string(body) != `{"city":"Kelowna"}` ||
 		r.Header.Get("Accept") != "application/json" || r.Header.Get("Content-Type") != "application/json" {
 		t.Fatalf("server saw %s %s %v body %q", r.Method, r.URL.RequestURI(), r.Header, body)
+	}
+}
+
+// TestCheckSecret: the operator's value passes exactly when New takes it, and the error names no
+// part of the value. A value is refused for a control character other than tab, a space or tab at
+// either end, and no space-separated field of minSecretBytes.
+func TestCheckSecret(t *testing.T) {
+	const long = "abcdefghijklmnop" // 16 bytes
+	for _, c := range []struct {
+		v  string
+		ok bool
+	}{
+		{long, true},
+		{"Bearer " + long, true},
+		{"Token\t" + long, true},
+		{strings.Repeat("k", minSecretBytes), true},
+		{strings.Repeat("k", minSecretBytes-1), false},
+		{"abcdefghijklmno", false},
+		{"short words only here", false},
+		{"Bearer short-key", false},
+		{"a b c d e f g h i j k l", false},
+		{" " + long, false},
+		{long + " ", false},
+		{"\t" + long, false},
+		{long + "\t", false},
+		{long + "\n", false},
+		{"operator\r\nsecret-value-0123456789", false},
+		{"operator\x00secret-value-0123456789", false},
+		{long + "\x00", false},
+		{long + "\x7f", false},
+		{"", false},
+	} {
+		err := CheckSecret(c.v)
+		if (err == nil) != c.ok {
+			t.Errorf("CheckSecret(%d bytes) = %v, want ok %v", len(c.v), err, c.ok)
+		}
+		m := plugin.Manifest{Secrets: []string{"API_KEY"}}
+		if _, nerr := New(m, map[string]string{"API_KEY": c.v}, "ct-exec/test"); (nerr == nil) != c.ok {
+			t.Errorf("New with %d bytes = %v, want ok %v", len(c.v), nerr, c.ok)
+		}
+		if err != nil && c.v != "" && strings.Contains(err.Error(), c.v) {
+			t.Errorf("the error %q shows the value", err)
+		}
+	}
+	// A secret the operator has not set is refused at the request, with not_allowed.
+	if _, err := New(plugin.Manifest{Secrets: []string{"API_KEY"}}, map[string]string{}, "ct-exec/test"); err != nil {
+		t.Fatalf("New refused a manifest whose secret is unset: %v", err)
 	}
 }

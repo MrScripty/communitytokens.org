@@ -148,7 +148,8 @@ func TestSecret(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("secrets.json mode %v, %v; want 0600", fi.Mode().Perm(), err)
 	}
-	for _, c := range []struct{ name, value string }{{"lower_case", testSecretValue}, {"API_KEY", ""}, {"API_KEY", "\n"}} {
+	for _, c := range []struct{ name, value string }{{"lower_case", testSecretValue}, {"API_KEY", ""}, {"API_KEY", "\n"},
+		{"API_KEY", "ten-bytes!"}, {"API_KEY", " " + testSecretValue}, {"API_KEY", testSecretValue + "\t"}, {"API_KEY", "short words only here"}, {"API_KEY", "a\x01" + testSecretValue}} {
 		if code, out, errOut := execCmd(t, c.value, "secret", c.name, "--dir", dir); code == 0 || strings.Contains(out+errOut, testSecretValue) {
 			t.Errorf("secret %s with %d bytes exited %d", c.name, len(c.value), code)
 		}
@@ -183,10 +184,11 @@ func TestPluginsList(t *testing.T) {
 	writePlugin(t, dir, "good_one", "API_KEY", wasm, plugin.FileSHA256(wasm))
 	writePlugin(t, dir, "hash_off", "", wasm, strings.Repeat("0", 64))
 	writePlugin(t, dir, "no_secret", "OTHER_KEY", wasm, plugin.FileSHA256(wasm))
-	if err := execnode.SaveConfig(dir, execnode.Config{Enabled: []string{"good_one", "no_secret"}}); err != nil {
+	writePlugin(t, dir, "bad_secret", "SHORT_KEY", wasm, plugin.FileSHA256(wasm))
+	if err := execnode.SaveConfig(dir, execnode.Config{Enabled: []string{"bad_secret", "good_one", "no_secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := execnode.SaveSecrets(dir, map[string]string{"API_KEY": testSecretValue}); err != nil {
+	if err := execnode.SaveSecrets(dir, map[string]string{"API_KEY": testSecretValue, "SHORT_KEY": "tooshort"}); err != nil {
 		t.Fatal(err)
 	}
 	code, out, errOut := execCmd(t, "", "plugins", "--dir", dir)
@@ -202,9 +204,10 @@ func TestPluginsList(t *testing.T) {
 		rows[f[0]] = f[1:]
 	}
 	want := map[string][]string{
-		"good_one":  {"yes", "yes", "yes"},
-		"hash_off":  {"no", "no", "yes"},
-		"no_secret": {"yes", "yes", "no"},
+		"good_one":   {"yes", "yes", "yes"},
+		"hash_off":   {"no", "no", "yes"},
+		"no_secret":  {"yes", "yes", "no"},
+		"bad_secret": {"yes", "yes", "no"},
 	}
 	for name, cols := range want {
 		if !slices.Equal(rows[name][:3], cols) {
@@ -213,6 +216,9 @@ func TestPluginsList(t *testing.T) {
 	}
 	if !strings.Contains(out, "OTHER_KEY") {
 		t.Errorf("the list does not name the missing secret:\n%s", out)
+	}
+	if !strings.Contains(out, "SHORT_KEY: refused") || strings.Contains(out, "tooshort") {
+		t.Errorf("the list does not name the refused secret, or shows its value:\n%s", out)
 	}
 }
 

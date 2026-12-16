@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/past5/communitytokens.org/internal/fetch"
 	"github.com/past5/communitytokens.org/internal/plugin"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
@@ -101,14 +102,17 @@ func Disable(dir, name string) (bool, error) {
 	return true, SaveConfig(dir, c)
 }
 
-// SetSecret saves the operator's value for the secret name. The value is refused when it is empty
-// or holds a line break; fetch checks the rest when a plugin loads.
+// SetSecret saves the operator's value for the secret name. The value is refused when it holds a
+// line break or when fetch.CheckSecret refuses it, the check a plugin's load applies.
 func SetSecret(dir, name, value string) error {
 	if !plugin.ValidSecretName(name) {
 		return fmt.Errorf("%q is not a secret name: it matches ^[A-Z][A-Z0-9_]{1,47}$", name)
 	}
-	if value == "" || strings.ContainsAny(value, "\r\n") {
-		return errors.New("the secret's value is empty or holds a line break")
+	if strings.ContainsAny(value, "\r\n") {
+		return errors.New("the secret's value holds a line break")
+	}
+	if err := fetch.CheckSecret(value); err != nil {
+		return fmt.Errorf("the secret's value %v", err)
 	}
 	s, err := LoadSecrets(dir)
 	if err != nil {
@@ -124,11 +128,12 @@ type PluginStatus struct {
 	Enabled  bool
 	HashOK   bool     // the manifest parses, names the plugin, and the module hashes to its SHA-256
 	Missing  []string // the secrets the manifest names that have no value
+	Refused  []string // the secrets the manifest names whose value the checked fetch refuses
 	Manifest bool     // the manifest parses and names the plugin
 }
 
 // ListPlugins describes every plugin with a file in <dir>/plugins and every enabled name, sorted
-// by name. It loads no module.
+// by name, with the checks a load applies short of the sandbox. It loads no module.
 func ListPlugins(dir string, enabled []string, secrets map[string]string) ([]PluginStatus, error) {
 	pdir := filepath.Join(dir, pluginsDir)
 	names := slices.Clone(enabled)
@@ -146,30 +151,9 @@ func ListPlugins(dir string, enabled []string, secrets map[string]string) ([]Plu
 	slices.Sort(names)
 	out := []PluginStatus{}
 	for _, name := range slices.Compact(names) {
-		st := PluginStatus{Name: name, Enabled: slices.Contains(enabled, name)}
-		if plugin.ValidName(name) {
-			describe(pdir, &st, secrets)
-		}
-		out = append(out, st)
+		c := checkPlugin(pdir, name, secrets, maxModuleBytes)
+		out = append(out, PluginStatus{Name: name, Enabled: slices.Contains(enabled, name), HashOK: c.hashOK,
+			Missing: c.missing, Refused: c.refused, Manifest: c.parsed})
 	}
 	return out, nil
-}
-
-func describe(pdir string, st *PluginStatus, secrets map[string]string) {
-	mb, err := readCapped(filepath.Join(pdir, st.Name+".json"), maxManifestBytes)
-	if err != nil {
-		return
-	}
-	m, err := plugin.Parse(mb)
-	if err != nil || m.Name != st.Name {
-		return
-	}
-	st.Manifest = true
-	for _, s := range m.Secrets {
-		if _, ok := secrets[s]; !ok {
-			st.Missing = append(st.Missing, s)
-		}
-	}
-	wasm, err := readCapped(filepath.Join(pdir, st.Name+".wasm"), maxModuleBytes)
-	st.HashOK = err == nil && plugin.FileSHA256(wasm) == m.SHA256
 }

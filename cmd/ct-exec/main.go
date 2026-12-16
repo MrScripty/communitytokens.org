@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -196,10 +197,15 @@ func listPlugins(dir string, stdout io.Writer) error {
 	for _, p := range list {
 		hash, secretsCol := "no", "-"
 		if p.Manifest {
-			hash, secretsCol = yes[p.HashOK], yes[len(p.Missing) == 0]
+			hash, secretsCol = yes[p.HashOK], "yes"
 		}
-		if len(p.Missing) > 0 {
-			secretsCol = "no (" + strings.Join(p.Missing, ", ") + ")"
+		// A secret is present when it has a value the checked fetch takes, as a load requires.
+		absent := slices.Clone(p.Missing)
+		for _, s := range p.Refused {
+			absent = append(absent, s+": refused")
+		}
+		if len(absent) > 0 {
+			secretsCol = "no (" + strings.Join(absent, ", ") + ")"
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.Name, yes[p.Enabled], hash, secretsCol)
 	}

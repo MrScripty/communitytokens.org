@@ -126,8 +126,8 @@ Hand the token to the operator through a private channel.
 | `ct-exec enroll --server URL` | Reads the node token from standard input and saves the configuration. It clears the pinned gateway key, so the next connection pins the key again. |
 | `ct-exec enable NAME` | Switches a plugin on. |
 | `ct-exec disable NAME` | Switches a plugin off. It applies on the next call. |
-| `ct-exec secret NAME` | Reads a secret's value from standard input and saves it. |
-| `ct-exec plugins` | Lists plugins: enabled, hash matches, secrets present. |
+| `ct-exec secret NAME` | Reads a secret's value from standard input and saves it. It refuses a value that a plugin's load would refuse: one with a control character other than tab, a space or tab at either end, or no part of 16 bytes or more between spaces. |
+| `ct-exec plugins` | Lists plugins: enabled, hash matches, secrets present. A secret counts as present when its value passes the same check, and a refused one is named with `refused`. |
 | `ct-exec run` | Connects and serves calls until Ctrl-C. It exits with status 78 when it stops on a fatal error: the gateway's key changed, the gateway does not know the node token, or the configuration cannot be read. The unit then stays stopped until the operator re-runs `enroll` and starts it again. |
 | `ct-exec version` | Prints the version and the revision. |
 
