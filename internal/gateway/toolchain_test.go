@@ -234,14 +234,56 @@ func (e *toolEnv) wantLastRow(node, status string) toolCallRow {
 	return r
 }
 
-// TestChainStepCounted: the steps the store counts a refusal at, by name.
-func TestChainStepCounted(t *testing.T) {
-	counted := map[chainStep]string{stepPaused: "", stepPlugin: "", stepVouch: store.RefusedVouch,
+// TestDecideToolCall: the walk returns the first step whose load fails, or that load's error, and
+// runs no load after it.
+func TestDecideToolCall(t *testing.T) {
+	steps := []chainStep{stepPaused, stepPlugin, stepVouch, stepRate, stepSchema, stepRules, stepNoNode}
+	boom := errors.New("store down")
+	for failAt := 0; failAt <= len(steps); failAt++ {
+		for _, withErr := range []bool{false, true} {
+			var ran []chainStep
+			checks := make([]chainCheck, 0, len(steps))
+			for i, s := range steps {
+				checks = append(checks, chainCheck{step: s, load: func() (bool, error) {
+					ran = append(ran, s)
+					if i == failAt && withErr {
+						return false, boom
+					}
+					return i == failAt, nil
+				}})
+			}
+			got, err := decideToolCall(checks)
+			want, wantRan := stepPass, steps
+			if failAt < len(steps) {
+				want, wantRan = steps[failAt], steps[:failAt+1]
+			}
+			if got != want || !slices.Equal(ran, wantRan) || (err != nil) != (withErr && failAt < len(steps)) {
+				t.Errorf("fail at %d, error %v: step %v err %v ran %v, want step %v ran %v", failAt, withErr, got, err, ran, want, wantRan)
+			}
+		}
+	}
+	counted := map[chainStep]string{stepPass: "", stepPaused: "", stepPlugin: "", stepVouch: store.RefusedVouch,
 		stepRate: store.RefusedRate, stepSchema: store.RefusedSchema, stepRules: store.RefusedNSFC, stepNoNode: ""}
 	for step, want := range counted {
 		if got := step.counted(); got != want {
 			t.Errorf("step %v counts %q, want %q", step, got, want)
 		}
+	}
+}
+
+// TestToolChainSteps: the chain the gateway walks holds steps 2 to 8, once each, in order.
+func TestToolChainSteps(t *testing.T) {
+	e := newToolEnv(t)
+	var got []chainStep
+	for _, c := range e.gw.toolChain(t.Context(), mcpCaller{}, toolName, nil, pluginState{}, &chainCall{}) {
+		got = append(got, c.step)
+	}
+	want := []chainStep{stepPaused, stepPlugin, stepVouch, stepRate, stepSchema, stepRules, stepNoNode}
+	if !slices.Equal(got, want) {
+		t.Fatalf("chain steps %v, want %v (steps 2 to 8)", got, want)
+	}
+	if int(stepPaused) != 2 || int(stepNoNode) != 8 {
+		t.Fatalf("step numbers %d to %d, want 2 to 8", stepPaused, stepNoNode)
 	}
 }
 
@@ -620,13 +662,50 @@ func TestNodeTimeoutRow(t *testing.T) {
 	}
 }
 
+// TestOwnerKeyPassesVouchStep: step 4 passes an enabled box's owner key (ADR 0013, ADR 0019) and a
+// consumer key that holds a vouch, and refuses a disabled box's owner key and an unvouched key. A
+// refusal counts at step vouch against that key; a pass counts nothing.
 func TestOwnerKeyPassesVouchStep(t *testing.T) {
-	e := newToolEnv(t)
-	owner := e.enroll("ownerbox", testCard("owner-host"), "Owner Box")
-	e.node("node-a", toolSHA, toolName).answerAll("sunny")
-	wantToolText(t, e.call(owner.ownerKey, toolName, goodArgs), "sunny", false)
-	if got := e.refusals(); len(got) != 0 {
-		t.Fatalf("refusals %v, want none for an owner key", got)
+	cases := []struct {
+		name string
+		key  func(e *toolEnv) string // the secret the call carries
+		pass bool
+	}{
+		{"owner key of an enabled box", func(e *toolEnv) string {
+			return e.enroll("ownerbox", testCard("owner-host"), "Owner Box").ownerKey
+		}, true},
+		{"owner key of a disabled box", func(e *toolEnv) string {
+			k := e.enroll("ownerbox", testCard("owner-host"), "Owner Box").ownerKey
+			e.mustAdmin("disable-box", "ownerbox")
+			return k
+		}, false},
+		{"vouched consumer key", func(*toolEnv) string { return toolKey }, true},
+		{"unvouched consumer key", func(e *toolEnv) string {
+			e.addKey("key_free", "ctk_free")
+			return "ctk_free"
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newToolEnv(t)
+			e.node("node-a", toolSHA, toolName).answerAll("sunny")
+			res := e.call(c.key(e), toolName, goodArgs)
+			got := e.refusals()
+			if c.pass {
+				wantToolText(t, res, "sunny", false)
+				if len(got) != 0 {
+					t.Fatalf("refusals %v, want none", got)
+				}
+				return
+			}
+			wantToolText(t, res, toolRefused, true)
+			if len(got) != 1 || !strings.HasSuffix(got[0], " vouch 1") {
+				t.Fatalf("refusals %v, want one at step vouch", got)
+			}
+			if rows := e.toolCallRows(); len(rows) != 0 {
+				t.Fatalf("ledger rows %+v, want none: a refused call reaches no node", rows)
+			}
+		})
 	}
 }
 
@@ -747,6 +826,41 @@ func TestToolListSkipsSchemaTheSDKRefuses(t *testing.T) {
 	res := mcpFrom(t, e.gwEnv, "203.0.113.9", mcpListBody, "Authorization", "Bearer "+toolKey).want(t, http.StatusOK)
 	if !strings.Contains(string(res.body), `"name":"`+toolName+`"`) || strings.Contains(string(res.body), webToolName) {
 		t.Fatalf("keyed list %s, want echo_tool and no web_lookup", res.body)
+	}
+}
+
+// TestStoredRowsFailingValidateStayOff: rows stored before the schema rules (here written straight
+// into the table, past approve-plugin) with a schema nested 1001 deep under x-note, and with a
+// self-referencing $ref, are logged by name and left off the keyed server. The directory tools and
+// the good plugin still answer on the same keyed request, and a call to a left-out tool is unknown.
+func TestStoredRowsFailingValidateStayOff(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e := newToolEnv(t)
+	deep := strings.Repeat(`{"x-note":`, 1001) + `1` + strings.Repeat(`}`, 1001)
+	rows := map[string]string{
+		"deep_tool": strings.Replace(toolManifest("deep_tool", false), `"type":"object",`, `"type":"object","x-note":`+deep+`,`, 1),
+		"self_tool": strings.Replace(toolManifest("self_tool", false), `"type":"object",`, `"$ref":"#","type":"object",`, 1),
+	}
+	for name, m := range rows {
+		e.exec(`INSERT INTO plugins(name,manifest_json,sha256,approved_at) VALUES(?,?,?,?)`, name, m, toolSHA, e.clock.Now().Unix())
+	}
+	res := mcpFrom(t, e.gwEnv, "203.0.113.9", mcpListBody, "Authorization", "Bearer "+toolKey).want(t, http.StatusOK)
+	body := string(res.body)
+	if !strings.Contains(body, `"name":"`+toolName+`"`) || !strings.Contains(body, `"name":"ct_`) {
+		t.Fatalf("keyed list %.300s, want echo_tool and the directory tools", body)
+	}
+	for name := range rows {
+		if strings.Contains(body, name) {
+			t.Fatalf("keyed list shows %s, a stored row that fails Validate", name)
+		}
+		if !strings.Contains(logged.String(), "plugin "+name+":") {
+			t.Fatalf("log %q lacks a line naming %s", logged.String(), name)
+		}
+		if _, _, rpc := toolOutcome(t, e.call(toolKey, name, goodArgs)); rpc == nil {
+			t.Fatalf("a call to %s answered as a tool, want unknown tool", name)
+		}
 	}
 }
 

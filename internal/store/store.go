@@ -111,6 +111,9 @@ CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
 CREATE TABLE IF NOT EXISTS tool_refusals (
   key_id TEXT NOT NULL, step TEXT NOT NULL CHECK (step IN ('vouch','rate','schema','nsfc')),
   n INTEGER NOT NULL DEFAULT 0, last_at INTEGER NOT NULL, PRIMARY KEY (key_id, step));
+CREATE TABLE IF NOT EXISTS nsfc_refusals (
+  key_id TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS nsfc_refusals_key ON nsfc_refusals(key_id, at);
 `
 
 // addedColumns are the columns added after the first schema, as (table, column, definition).

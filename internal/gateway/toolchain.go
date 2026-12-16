@@ -24,13 +24,23 @@ const (
 	toolUnavailable = "This tool is unavailable at the moment. Try again later."
 )
 
+// The NSFC cool-down (ADR 0019): nsfcPauseRefusals NSFC refusals on one key within nsfcPauseWindow
+// pause that key's plugin tool calls for nsfcPauseFor. It is part of step 2.
+const (
+	nsfcPauseRefusals = 3
+	nsfcPauseWindow   = time.Hour
+	nsfcPauseFor      = 24 * time.Hour
+)
+
 // chainStep names the step of the permission chain that stopped a call, numbered as ADR 0019 and
-// the security page number them. Step 1, a valid key, comes before the chain: plugin tools exist on
-// keyed servers alone.
+// the security page number them, or stepPass. Step 1, a valid key, comes before the chain: plugin
+// tools exist on keyed servers alone.
 type chainStep int
 
+const stepPass chainStep = 0
+
 const (
-	stepPaused chainStep = iota + 2 // 2: tools_paused is on
+	stepPaused chainStep = iota + 2 // 2: tools_paused is on, or the key's NSFC cool-down runs
 	stepPlugin                      // 3: the plugin is not approved, or disabled
 	stepVouch                       // 4: the key is neither an owner key nor vouched
 	stepRate                        // 5: the key's rate limit refused the call
@@ -50,9 +60,32 @@ func (s chainStep) counted() string {
 		return store.RefusedSchema
 	case stepRules:
 		return store.RefusedNSFC
-	case stepPaused, stepPlugin, stepNoNode:
+	case stepPass, stepPaused, stepPlugin, stepNoNode:
 	}
 	return ""
+}
+
+// chainCheck is one step of the permission chain with the load that decides it: load reports
+// whether the call fails the step, or an error when its facts could not be read.
+type chainCheck struct {
+	step chainStep
+	load func() (failed bool, err error)
+}
+
+// decideToolCall is the chain's order: it walks checks in order and returns the first step whose
+// load fails, with that load's error when it had one, or stepPass. It runs no load after the first
+// that fails, so a refused call spends no rate and reaches no node.
+func decideToolCall(checks []chainCheck) (chainStep, error) {
+	for _, c := range checks {
+		failed, err := c.load()
+		if err != nil {
+			return c.step, err
+		}
+		if failed {
+			return c.step, nil
+		}
+	}
+	return stepPass, nil
 }
 
 // nodeFacts are what step 8 knows of one node that hosts the plugin at its approved hash.
@@ -124,7 +157,8 @@ type manifestCache struct {
 const maxCachedManifests = 256
 
 // manifestOf returns the parsed manifest of the stored plugin p, parsing its text once. It fails
-// when the text does not parse, or when the manifest's name or hash differs from the row's, so
+// when the text does not parse or fails plugin.Validate (a row approved before the schema rules
+// included, ADR 0023), or when the manifest's name or hash differs from the row's, so
 // every reader of a stored plugin gets the same checks.
 func (g *Gateway) manifestOf(p store.Plugin) (plugin.Manifest, error) {
 	key := sha256.Sum256([]byte(p.ManifestJSON))
@@ -191,67 +225,73 @@ func listPluginTools(added map[string]bool, ps pluginState) mcp.Middleware {
 	}
 }
 
-// callPluginTool runs the permission chain for one call, steps 2 to 8 in order, and forwards the
-// call to a node when every step passes. The first step that fails decides and no later step runs,
-// so a refused call spends no rate and reaches no node. Steps 2 and 3 read ps; steps 4 to 8 read
-// the database or the node hub. A step that cannot read its facts, a rule check that fails
-// included, answers toolUnavailable and counts no refusal. The answer is always a tool result with
-// one text: the node's on ok and tool_error, toolRefused for a refusal and toolUnavailable
-// otherwise.
-func (g *Gateway) callPluginTool(ctx context.Context, caller mcpCaller, name string, args json.RawMessage, ps pluginState) *mcp.CallToolResult {
-	start := g.now()
-	sctx := context.WithoutCancel(ctx) // store calls run to the end
-	if ps.paused {
-		return g.refuseToolCall(sctx, caller, name, stepPaused, start)
-	}
-	p, ok := ps.plugins[name]
-	if !ok || p.Disabled {
-		return g.refuseToolCall(sctx, caller, name, stepPlugin, start)
-	}
-	m, err := g.manifestOf(p)
-	if err != nil {
-		return stepFailed(name, stepPlugin, err)
-	}
-	trust, err := keyTrustOf(sctx, g.st, caller.key)
-	if err != nil {
-		return stepFailed(name, stepVouch, err)
-	}
-	if trust == trustNone {
-		return g.refuseToolCall(sctx, caller, name, stepVouch, start)
-	}
-	allowed, err := g.proxy.allow(sctx, caller.key.ID, g.now())
-	if err != nil {
-		return stepFailed(name, stepRate, err)
-	}
-	if !allowed {
-		return g.refuseToolCall(sctx, caller, name, stepRate, start)
-	}
-	// Arguments past args-size's limit are refused before CheckArgs decodes them, so the cost of
-	// step 6 stays bounded by that limit. Step 7's args-size rule stays for every ToolCheck list.
-	if len(args) > maxToolArgsBytes || m.CheckArgs(args) != nil {
-		return g.refuseToolCall(sctx, caller, name, stepSchema, start)
-	}
-	_, refuse, err := runToolChecks(ctx, g.toolChecks, name, args)
-	if err != nil {
-		return stepFailed(name, stepRules, err)
-	}
-	if refuse {
-		return g.refuseToolCall(sctx, caller, name, stepRules, start)
-	}
-	nodes, err := g.toolNodes(sctx, m)
-	if err != nil {
-		return stepFailed(name, stepNoNode, err)
-	}
-	if len(nodes) == 0 {
-		return g.refuseToolCall(sctx, caller, name, stepNoNode, start)
-	}
-	return g.forwardToolCall(ctx, caller, m, args, nodes, start)
+// chainCall is what the chain's loads find for the forward: the manifest and the nodes to try.
+type chainCall struct {
+	m     plugin.Manifest
+	nodes []string
 }
 
-// stepFailed logs that step could not read its facts and answers toolUnavailable.
-func stepFailed(name string, step chainStep, err error) *mcp.CallToolResult {
-	log.Printf("tool %s: step %d could not decide: %v", name, step, err)
-	return mcpText(toolUnavailable, true)
+// toolChain is the permission chain for one call to name, steps 2 to 8 in order. Steps 2 and 3
+// read ps; steps 4 to 8 read the database or the node hub when they run. The loads fill out.
+func (g *Gateway) toolChain(ctx context.Context, caller mcpCaller, name string, args json.RawMessage, ps pluginState, out *chainCall) []chainCheck {
+	sctx := context.WithoutCancel(ctx) // store calls run to the end
+	return []chainCheck{
+		{stepPaused, func() (bool, error) {
+			if ps.paused {
+				return true, nil
+			}
+			until, _, err := g.st.NSFCPauseUntil(sctx, caller.key.ID, g.now(), nsfcPauseRefusals, nsfcPauseWindow, nsfcPauseFor)
+			return g.now().Before(until), err
+		}},
+		{stepPlugin, func() (bool, error) {
+			p, ok := ps.plugins[name]
+			if !ok || p.Disabled {
+				return true, nil
+			}
+			var err error
+			out.m, err = g.manifestOf(p)
+			return false, err
+		}},
+		{stepVouch, func() (bool, error) {
+			t, err := keyTrustOf(sctx, g.st, caller.key)
+			return t == trustNone, err
+		}},
+		{stepRate, func() (bool, error) {
+			ok, err := g.proxy.allow(sctx, caller.key.ID, g.now())
+			return !ok, err
+		}},
+		// Arguments past args-size's limit are refused before CheckArgs decodes them, so the cost of
+		// step 6 stays bounded by that limit. Step 7's args-size rule stays for every ToolCheck list.
+		{stepSchema, func() (bool, error) { return len(args) > maxToolArgsBytes || out.m.CheckArgs(args) != nil, nil }},
+		{stepRules, func() (bool, error) {
+			_, refuse, err := runToolChecks(ctx, g.toolChecks, name, args)
+			return refuse, err
+		}},
+		{stepNoNode, func() (bool, error) {
+			var err error
+			out.nodes, err = g.toolNodes(sctx, out.m)
+			return len(out.nodes) == 0, err
+		}},
+	}
+}
+
+// callPluginTool runs the permission chain for one call and, when every step passes, forwards it
+// to a node. A refused call reaches no node. A step that cannot read its facts, a rule check that
+// fails included, answers toolUnavailable and counts no refusal. The answer is always a tool
+// result with one text: the node's on ok and tool_error, toolRefused for a refusal and
+// toolUnavailable otherwise.
+func (g *Gateway) callPluginTool(ctx context.Context, caller mcpCaller, name string, args json.RawMessage, ps pluginState) *mcp.CallToolResult {
+	start := g.now()
+	var call chainCall
+	step, err := decideToolCall(g.toolChain(ctx, caller, name, args, ps, &call))
+	if err != nil {
+		log.Printf("tool %s: step %d could not decide: %v", name, step, err)
+		return mcpText(toolUnavailable, true)
+	}
+	if step != stepPass {
+		return g.refuseToolCall(context.WithoutCancel(ctx), caller, name, step, start)
+	}
+	return g.forwardToolCall(ctx, caller, call.m, args, call.nodes, start)
 }
 
 // refuseToolCall records a refusal at step: a count for the counted steps, a no_node ledger row
@@ -264,9 +304,25 @@ func (g *Gateway) refuseToolCall(ctx context.Context, caller mcpCaller, name str
 	if c := step.counted(); c != "" {
 		if err := g.st.CountToolRefusal(ctx, caller.key.ID, c, g.now()); err != nil {
 			log.Printf("tool %s: counting a refusal: %v", name, err)
+		} else if c == store.RefusedNSFC {
+			g.noteNSFCPause(ctx, caller.key)
 		}
 	}
 	return mcpText(toolRefused, true)
+}
+
+// noteNSFCPause logs one steward line when the refusal just counted started a cool-down on key: its
+// label and the refusal count, with no arguments, results or content.
+func (g *Gateway) noteNSFCPause(ctx context.Context, key store.Key) {
+	until, recent, err := g.st.NSFCPauseUntil(ctx, key.ID, g.now(), nsfcPauseRefusals, nsfcPauseWindow, nsfcPauseFor)
+	if err != nil {
+		log.Printf("tool cool-down: reading the pause of key %s: %v", key.Label, err)
+		return
+	}
+	if until.IsZero() || recent != nsfcPauseRefusals { // the pause began with this refusal
+		return
+	}
+	log.Printf("steward: key %s paused from plugin tools for %s after %d NSFC refusals within %s", key.Label, nsfcPauseFor, recent, nsfcPauseWindow)
 }
 
 // toolNodes returns the nodes that may run the plugin m describes, in the order to try them.
@@ -315,7 +371,7 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 // node whose connection ends after the write began (ErrNodeLost) may have read the arguments and
 // run the call: the call goes to no other node, and the node_error row names that node.
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
-	c := NodeCall{ID: newID(), Tool: m.Name, KeyLabel: caller.key.Label, SHA256: m.SHA256, Args: args,
+	c := NodeCall{ID: newID(), Tool: m.Name, SHA256: m.SHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}
 	var (
 		node, text string

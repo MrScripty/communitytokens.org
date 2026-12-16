@@ -197,7 +197,7 @@ A request with a valid key also sees the plugin tools: the approved, enabled plu
 | Step | Check | Answer when it fails | Recorded |
 |---|---|---|---|
 | 1 | The request carries a valid key | JSON-RPC -32602 unknown tool: plugin tools exist on keyed servers alone | nothing |
-| 2 | `tools_paused` is off | the refusal text | nothing |
+| 2 | `tools_paused` is off, and the key is not in an NSFC cool-down: 3 `nsfc` refusals within an hour pause the key for 24 hours (`nsfc_refusals`, read on every call; the gateway logs one steward line with the key's label and the count when a pause starts) | the refusal text | nothing |
 | 3 | The plugin is approved and enabled | the refusal text | nothing |
 | 4 | The key is the owner key of an enabled box, or holds a vouch that counts | the refusal text | `tool_refusals`, step `vouch` |
 | 5 | The key's rate limit, shared with its calls to boxes | the refusal text | step `rate` |
@@ -239,7 +239,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Box name | 3 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit; `www`, `api`, `admin`, `mail`, `dl`, `agent` and `status` are reserved | `internal/gateway/enroll.go:45`, `:86-97`; `internal/gateway/proxy.go:39-41` |
 | Location | up to 40 characters of letters, spaces, hyphens, apostrophes and periods | `internal/gateway/enroll.go:151-205` |
 | Display name and key note | 64 characters kept | `internal/gateway/api.go:36`, `:341-347` |
-| Key vouches a box gives | 20 that stand. The 21st answers 409 `This box has given 20 key vouches. Revoke one before giving another.` from `POST /api/vouches`, and the admin `vouch key ID BOX` returns the same text. Vouching again for a key the box already vouches for passes at 20, a revoke frees one, box vouches have no cap, and the steward has none | `internal/gateway/vouch.go`; `internal/gateway/admin.go`; `internal/store/vouches.go` |
+| Key vouches a box gives | 20 that stand. The 21st answers 409 `This box has given 20 key vouches. Revoke one before giving another.` from `POST /api/vouches`, and the admin `vouch key ID BOX` returns the same text. Vouching again for a key the box already vouches for passes at 20, a revoke frees one, box vouches have no cap, and the steward has none. A box also gives at most 20 key vouches in 24 hours, revoked ones included: past that, 409 `This box has given 20 key vouches in the last 24 hours. Try again later.` | `internal/gateway/vouch.go`; `internal/gateway/admin.go`; `internal/store/vouches.go` |
 
 ### Public reads
 
@@ -303,7 +303,7 @@ A producer runs the agent and the model, so the text of every call to their box 
 
 ### What an Execution Node operator can read
 
-An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns. The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the caller's key label, the time and a SHA-256 of the arguments. It carries no consumer key id, address or request header. A node sees only the calls the gateway sends it.
+An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns. The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the time and a SHA-256 of the arguments. It carries no consumer key id, address or request header. A node sees only the calls the gateway sends it.
 
 ### Cannot see
 
