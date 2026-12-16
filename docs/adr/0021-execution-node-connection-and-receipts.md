@@ -96,13 +96,19 @@ Task 2.4 pins them, with this rule for the argument bytes:
   it refuses text that is not valid UTF-8 or that breaks the rule the
   gateway's `args-control` rule applies, with `sandbox`. The rule refuses the
   control characters other than tab, line feed and carriage return, the
-  direction marks, separators, overrides and isolates, U+200B, U+2060 and
-  U+FEFF, and a tag character outside an emoji tag sequence: U+1F3F4, one to
-  seven tag digits or small letters, then U+E007F. The joiners U+200C and
-  U+200D pass, since Persian spelling and emoji sequences use them; they can
-  carry hidden bits at a low rate. A tag sequence is bounded at seven tags,
-  the longest subdivision id, so it cannot carry a hidden sentence
-  (`plugin.TextScan`).
+  direction marks, separators, overrides and isolates, the characters that
+  draw nothing (U+00AD, U+034F, U+115F, U+1160, U+180B to U+180F, U+200B,
+  U+2060 to U+2064, U+206A to U+206F, U+3164, U+FEFF, U+FFA0, U+FFF9 to
+  U+FFFB, U+1D173 to U+1D17A and the variation selectors U+E0100 to
+  U+E01EF), and a tag character outside an emoji tag sequence. A tag
+  sequence passes when it is U+1F3F4, the tag letters of `gbeng`, `gbsct` or
+  `gbwls`, then U+E007F: the three sequences in Unicode's recommended set,
+  so a flag carries no hidden sentence. The joiners U+200C and U+200D pass
+  singly, since Persian spelling and emoji sequences use them; a joiner
+  directly after a joiner is refused, which leaves no run to carry hidden
+  bits. U+FE0E and U+FE0F pass for emoji. The gateway applies the same rule
+  to each result it receives and fails the call when the text breaks it, so the rule holds through a node
+  version skew (`plugin.TextScan`).
 - **What a receipt proves.** Whoever holds the public key can check that this
   gateway sent this node a call to this tool, built from the module with
   this hash, for the key with this label, at this time, with arguments that
