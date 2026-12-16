@@ -76,17 +76,28 @@ const (
 var ErrNotEnrolled = errors.New("not enrolled")
 
 // Config is what enroll saves and run reads, at ~/.communitytokens/config.json with mode 0600.
-// Token is the box token: it lets this computer serve the box, and it is never printed.
+// Token is the box token: it lets this computer serve the box, and it is never printed. It is
+// empty when the producer enrolled with --no-save-token; TokenFromSupervisor then records that the
+// program supervising ct-agent run holds the token and supplies it at each start (ADR 0021).
 type Config struct {
-	Server         string   `json:"server"`
-	Box            string   `json:"box"`
-	Token          string   `json:"token"`
-	Models         []string `json:"models"`
-	EngineBaseURL  string   `json:"engine_base_url"`
-	AllowTools     bool     `json:"allow_tools,omitempty"`
-	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
-	VouchedOnly    bool     `json:"vouched_only,omitempty"`
+	Server              string   `json:"server"`
+	Box                 string   `json:"box"`
+	Token               string   `json:"token,omitempty"`
+	TokenFromSupervisor bool     `json:"token_from_supervisor,omitempty"`
+	Models              []string `json:"models"`
+	EngineBaseURL       string   `json:"engine_base_url"`
+	AllowTools          bool     `json:"allow_tools,omitempty"`
+	AllowEndpoints      []string `json:"allow_endpoints,omitempty"`
+	VouchedOnly         bool     `json:"vouched_only,omitempty"`
 }
+
+// TokenLinePrefix starts the one line enroll --no-save-token prints with the new box token, so the
+// supervisor that ran enroll can read the token from standard output and keep it (ADR 0021). The
+// token follows the prefix to the end of the line.
+const TokenLinePrefix = "ct-box-token: " //nolint:gosec // G101: the label of an output line, which holds no credential
+
+// supervisorFlags is how a supervisor hands run its box token.
+const supervisorFlags = "--token-stdin or --token-fd N"
 
 // DefaultConfigPath is ~/.communitytokens/config.json.
 func DefaultConfigPath() (string, error) {
@@ -187,6 +198,13 @@ type Env struct {
 	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
 	// Config.VouchedOnly.
 	VouchedOnlySet bool
+	// Token is the box token a supervisor supplied through --token-stdin or --token-fd. It takes
+	// the place of the token in the configuration, for enroll's proof of possession and for run,
+	// and is never written to disk or printed.
+	Token string
+	// NoSaveToken makes enroll save the configuration without the box token and print the token
+	// once, on a line that starts with TokenLinePrefix, for the supervisor to keep.
+	NoSaveToken bool
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -781,7 +799,10 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
-	if oldErr == nil && old.Server == server && old.Token != "" {
+	switch {
+	case env.Token != "":
+		body["box_token"] = env.Token
+	case oldErr == nil && old.Server == server && old.Token != "":
 		body["box_token"] = old.Token
 	}
 	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
@@ -808,12 +829,21 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
 		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
+	if env.NoSaveToken {
+		cfg.Token, cfg.TokenFromSupervisor = "", true
+	}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
 	env.printf("\nEnrolled %s.\n", box)
 	env.printf("API: %s\n", apiAddress(server, box))
 	env.printf("Card: %s/#%s\n", server, box)
+	if env.NoSaveToken {
+		env.printf("Saved the configuration in %s without the box token\n", env.ConfigPath)
+		env.printf("%s%s\n", TokenLinePrefix, token)
+		env.printf("Serve it with: ct-agent run --token-stdin, with the box token on standard input\n")
+		return nil
+	}
 	env.printf("Saved the box token in %s\n", env.ConfigPath)
 	env.printf("Serve it with: ct-agent run\n")
 	return nil
@@ -831,7 +861,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Box == "" || cfg.Token == "" || cfg.Server == "" {
+	if cfg.Box == "" || (cfg.Token == "" && !cfg.TokenFromSupervisor) || cfg.Server == "" {
 		return fmt.Errorf("%s lacks a box, token or server: enroll again from communitytokens.org", env.ConfigPath)
 	}
 	info, models, err := detectEngine(ctx, env, model)
@@ -951,6 +981,14 @@ func Status(ctx context.Context, env Env) error {
 	}
 	env.printf("Box: %s\n", cfg.Box)
 	env.printf("Server: %s\n", cfg.Server)
+	switch {
+	case cfg.Token != "":
+		env.printf("Box token: saved in the configuration\n")
+	case cfg.TokenFromSupervisor:
+		env.printf("Box token: supplied by the supervisor to ct-agent run (--token-stdin or --token-fd); not saved\n")
+	default:
+		env.printf("Box token: missing; enroll again or supply it with --token-stdin or --token-fd\n")
+	}
 	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
 	env.printf("Shared models: %s\n", strings.Join(cfg.Models, ", "))
 	if cfg.AllowTools {
@@ -1020,6 +1058,8 @@ var errStopped = errors.New("stopped")
 // enrollment poll interval plus 1 s; it carries on with a new token found there. It returns nil
 // when ctx ends, and an error when another run holds the configuration, the configuration or
 // engine is unusable, or the gateway refuses the box token and the configuration holds no new one.
+// A box token in env.Token, from the supervisor, takes the place of the saved one; a refusal of it
+// ends run at once, since the file holds no token the supervisor chose (ADR 0021).
 func Run(ctx context.Context, env Env) error {
 	env, err := env.withDefaults()
 	if err != nil {
@@ -1036,8 +1076,20 @@ func Run(ctx context.Context, env Env) error {
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		return err
 	}
-	if cfg.Box == "" || cfg.Token == "" || len(cfg.Models) == 0 {
-		return fmt.Errorf("%s lacks a box, token or model: enroll again from communitytokens.org", env.ConfigPath)
+	if cfg.Box == "" || len(cfg.Models) == 0 {
+		return fmt.Errorf("%s lacks a box or model: enroll again from communitytokens.org", env.ConfigPath)
+	}
+	supervised := env.Token != ""
+	switch {
+	case supervised:
+		cfg.Token = env.Token
+	case cfg.Token != "":
+	case cfg.TokenFromSupervisor:
+		return fmt.Errorf("%s holds no box token: this computer was enrolled with --no-save-token, so pass the token "+
+			"to ct-agent run with %s", env.ConfigPath, supervisorFlags)
+	default:
+		return fmt.Errorf("%s holds no box token: pass it to ct-agent run with %s, or enroll again from communitytokens.org",
+			env.ConfigPath, supervisorFlags)
 	}
 	// One run per configuration: two on one box token take turns replacing each other's
 	// connection, and every call in flight fails with "box went offline". The lock file names the
@@ -1050,9 +1102,12 @@ func Run(ctx context.Context, env Env) error {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
 	}
 	defer release()
-	r := &runner{env: env, cfg: cfg, server: server}
+	r := &runner{env: env, cfg: cfg, server: server, supervised: supervised}
 	if err := r.prepare(ctx); err != nil {
 		return err
+	}
+	if supervised {
+		r.say("box token: supplied by the supervisor, not saved")
 	}
 	r.say("%s: connecting to %s", cfg.Box, server)
 	return r.loop(ctx)
@@ -1220,6 +1275,9 @@ type runner struct {
 	server string
 	card   proto.Card
 	relay  *relay
+	// supervised: the box token came from the supervisor (Env.Token). A refusal of it ends run,
+	// since the configuration holds no token to take in its place.
+	supervised bool
 }
 
 // say prints one timestamped status line.
@@ -1240,6 +1298,10 @@ func (r *runner) loop(ctx context.Context) error {
 			return err
 		}
 		refused := errors.Is(err, errTokenRefused)
+		if refused && r.supervised { // the configuration holds no token to read in its place
+			return &fatalError{"the gateway refused the box token from the supervisor for " + r.cfg.Box +
+				": enroll again, then restart ct-agent run with the new token"}
+		}
 		what := "could not connect"
 		if !welcomedAt.IsZero() {
 			what = "disconnected"
