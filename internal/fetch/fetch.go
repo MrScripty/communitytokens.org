@@ -341,25 +341,29 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 	return out, ""
 }
 
-// readings answers the ways step 11 reads b: as sent, with JSON string escapes decoded, with
-// percent-escapes decoded, and the two composed one level each way: JSON-unescaped then
-// percent-decoded, and percent-decoded then JSON-unescaped. Deeper nesting stays outside the scan.
-// Every decoded escape shortens its input, so a decoder that changed nothing answers bytes of the
-// same length: that reading, and the composed reading that starts with it, are left out. Each
-// reading is one pass of each decoder and at most len(b) bytes, so the scan stays within the
-// response cap.
+// decoders are the escape kinds step 11 reads through: JSON string escapes, percent-escapes and
+// HTML character references. Each reads its input once and answers at most len(b) bytes.
+var decoders = [...]func([]byte) []byte{jsonUnescape, percentDecode, htmlUnescape}
+
+// readings answers b as sent, with each decoder applied once, and with each ordered pair of
+// different decoders composed one level: at most 1 + 3 + 3*2 = 10 readings. Every decoded escape
+// shortens its input, so a decoder that changed nothing, and the pairs that start with it, are left
+// out.
 func readings(b []byte) [][]byte {
 	out := [][]byte{b}
-	if j := jsonUnescape(b); len(j) < len(b) {
-		out = append(out, j)
-		if jp := percentDecode(j); len(jp) < len(j) {
-			out = append(out, jp)
+	for i, first := range decoders {
+		one := first(b)
+		if len(one) == len(b) {
+			continue
 		}
-	}
-	if p := percentDecode(b); len(p) < len(b) {
-		out = append(out, p)
-		if pj := jsonUnescape(p); len(pj) < len(p) {
-			out = append(out, pj)
+		out = append(out, one)
+		for j, second := range decoders {
+			if j == i {
+				continue
+			}
+			if two := second(one); len(two) < len(one) {
+				out = append(out, two)
+			}
 		}
 	}
 	return out
@@ -470,6 +474,69 @@ func percentDecode(b []byte) []byte {
 		i++
 	}
 	return out
+}
+
+// htmlUnescape answers b with HTML character references decoded: &#N; and &#xH; (either case of
+// the x and of the hex digits) up to U+10FFFF, and the five named references &amp; &lt; &gt;
+// &quot; &apos;. A reference it cannot read, one without its ';' included, stays as its bytes; a
+// surrogate becomes U+FFFD. The shortest reference for a character of k UTF-8 bytes is longer
+// than k.
+func htmlUnescape(b []byte) []byte {
+	if bytes.IndexByte(b, '&') < 0 {
+		return b
+	}
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); {
+		if b[i] == '&' {
+			if r, n := charRef(b[i:]); n > 0 {
+				out = utf8.AppendRune(out, r)
+				i += n
+				continue
+			}
+		}
+		out = append(out, b[i])
+		i++
+	}
+	return out
+}
+
+// namedRefs are the named references htmlUnescape reads: XML's five, which every HTML encoder
+// writes.
+var namedRefs = [...]struct {
+	ref string
+	r   rune
+}{{"&amp;", '&'}, {"&lt;", '<'}, {"&gt;", '>'}, {"&quot;", '"'}, {"&apos;", '\''}}
+
+// charRef reads one character reference at the start of b, which starts with '&'. It answers the
+// character and the reference's length, or a length of 0 when b starts with no reference it reads.
+func charRef(b []byte) (rune, int) {
+	for _, nr := range namedRefs {
+		if bytes.HasPrefix(b, []byte(nr.ref)) {
+			return nr.r, len(nr.ref)
+		}
+	}
+	if len(b) < 4 || b[1] != '#' {
+		return 0, 0
+	}
+	i, base := 2, rune(10)
+	if b[2] == 'x' || b[2] == 'X' {
+		i, base = 3, 16
+	}
+	start := i
+	var r rune
+	for ; i < len(b) && b[i] != ';'; i++ {
+		v, ok := unhex(b[i])
+		if !ok || rune(v) >= base {
+			return 0, 0
+		}
+		if r = r*base + rune(v); r > utf8.MaxRune {
+			return 0, 0
+		}
+	}
+	if i == start || i == len(b) {
+		return 0, 0
+	}
+	return r, i + 1
 }
 
 func unhex(c byte) (byte, bool) {

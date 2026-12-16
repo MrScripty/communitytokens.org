@@ -114,7 +114,7 @@ that call's `Fetcher`. The checks run in this order, and the first that fails an
 | 8 | The response carries no `Content-Encoding` the transport left undecoded; the transport asks for gzip and undoes it | `bad_response` |
 | 9 | The content type is `text/*`, `application/json` or ends in `+json`, with no `charset` or a `charset` of `utf-8` or `us-ascii` in any case, quoted or bare; the guest gets the media type alone, in lower case, with its parameters dropped | `bad_content_type` |
 | 10 | The body, after gzip, is at most `limits.max_response_bytes` | `too_large` |
-| 11 | The body holds neither the secret sent on this request nor any field of 16 bytes or more in it, split on spaces and tabs, and the media type holds none of them in any case. The scan reads the body and the media type five ways: as sent, with JSON string escapes decoded, with percent-escapes decoded, JSON-unescaped then percent-decoded, and percent-decoded then JSON-unescaped | `secret_reflected` |
+| 11 | The body holds neither the secret sent on this request nor any field of 16 bytes or more in it, split on spaces and tabs, and the media type holds none of them in any case. The scan reads the body and the media type in at most ten ways: as sent, with JSON string escapes decoded, with percent-escapes decoded, with HTML character references decoded, and with each ordered pair of two different decoders composed one level | `secret_reflected` |
 
 The call's deadline covers every step from 4 on, and a step that fails after it has passed answers
 `timeout`. Every error answer is a fixed text that holds nothing from the request.
@@ -135,14 +135,19 @@ The call's deadline covers every step from 4 on, and a step that fails after it 
   its own copy of the secrets the manifest names and their fields, and drops the rest.
 - The JSON reading decodes `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t` and `\uXXXX`, a
   surrogate pair included; the percent reading decodes `%XX` in either case and leaves `+` as it
-  is. Both are lenient: a malformed escape stays as its bytes and the scan goes on. Each reads the
-  body once and answers at most as many bytes as it reads, so the scan stays within the response
-  cap. PHP's `json_encode` writes `/` as `\/`, and .NET's default encoder escapes `+`; both are in
-  standard base64, the usual shape of an API key.
-- The two composed readings run the decoders one level each way: a JSON echo of a URL that holds
-  the key (`\/` and `%2B` in one key), and a percent-encoded JSON escape (`%5C%2F`). A composed
-  reading is left out when its first decoder changed nothing. Deeper nesting stays outside the
-  scan, as an encoding the server chose on purpose does.
+  is. The HTML reading decodes `&#N;` and `&#xH;` (either case of the `x` and of the hex digits)
+  up to U+10FFFF, and the five named references `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;`;
+  a reference needs its `;`. All three are lenient: a malformed escape stays as its bytes and the
+  scan goes on. Each reads the body once and answers at most as many bytes as it reads, so the
+  scan stays within the response cap. PHP's `json_encode` writes `/` as `\/`, and .NET's default
+  encoder escapes `+`; both are in standard base64, the usual shape of an API key. Go's
+  `html/template` writes `+` as `&#43;`, and every HTML encoder writes `&` as `&amp;`; a debug
+  page that prints the request's headers is the usual shape of an echo path.
+- The composed readings run each decoder after each other one, one level: a JSON echo of a URL
+  that holds the key (`\/` and `%2B` in one key), a percent-encoded JSON escape (`%5C%2F`), and an
+  HTML page that prints a JSON or percent-encoded value (`&#92;/`, `&#37;2F`). That makes at most
+  1 + 3 + 6 = 10 readings. A composed reading is left out when its first decoder changed nothing.
+  Deeper nesting stays outside the scan, as an encoding the server chose on purpose does.
 - A `charset` other than `utf-8` or `us-ascii` would carry the key in bytes the scan cannot read,
   such as UTF-16, so step 9 refuses it.
 

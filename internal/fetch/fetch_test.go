@@ -778,8 +778,10 @@ func TestFetchSecretReflected(t *testing.T) {
 }
 
 // A JSON encoder or a URL encoder may write the secret with escapes: PHP writes '/' as '\/', .NET
-// writes '+' as '\u002b'. The scan reads the body as sent, with JSON string escapes decoded, and
-// with percent-escapes decoded. An encoding the server chose on purpose, such as base64, passes.
+// writes '+' as '\u002b'. Go's html/template writes '+' as '&#43;'. The scan reads
+// the body as sent, with JSON string escapes, percent-escapes or HTML character references
+// decoded, and with two of those composed one level. An encoding the server chose on purpose,
+// such as base64, passes.
 func TestFetchSecretReflectedEscaped(t *testing.T) {
 	const (
 		slashKey = "fixture/test-key/0123456789=="
@@ -787,6 +789,8 @@ func TestFetchSecretReflectedEscaped(t *testing.T) {
 		mixKey   = "fixture/fixture+fixture=="
 		quoteKey = `operator"secret\value-0123456789`
 		emojiKey = "operator-secret-\U0001F600-0123456789"
+		ampKey   = "fixture&test-key&0123456789=="
+		namedKey = `fixture&<test>"key"'0123456789`
 	)
 	echo := func(r *http.Request) string { return r.Header.Get("X-Api-Key") }
 	jsonBody := func(v string) string { return `{"headers":{"X-Api-Key":"` + v + `"}}` }
@@ -833,6 +837,35 @@ func TestFetchSecretReflectedEscaped(t *testing.T) {
 		// A percent-encoded JSON escape: %5C%2F is \/.
 		{name: "/ as %5C%2F", secret: slashKey, ctype: "text/plain",
 			body: func(k string) string { return "key=" + strings.ReplaceAll(k, "/", "%5C%2F") }, want: "secret_reflected"},
+		// An HTML encoder writes '+' as &#43; (Go's html/template) and '&' as &amp;.
+		{name: "'+' as '&#43;'", secret: plusKey, ctype: "text/html",
+			body: func(k string) string { return "<pre>" + strings.ReplaceAll(k, "+", "&#43;") + "</pre>" }, want: "secret_reflected"},
+		{name: "'+' as '&#x2B;'", secret: plusKey, ctype: "text/html",
+			body: func(k string) string { return "<pre>" + strings.ReplaceAll(k, "+", "&#x2B;") + "</pre>" }, want: "secret_reflected"},
+		{name: "'+' as '&#X2b;'", secret: plusKey, ctype: "text/html",
+			body: func(k string) string { return "<pre>" + strings.ReplaceAll(k, "+", "&#X2b;") + "</pre>" }, want: "secret_reflected"},
+		{name: "'&' as '&amp;'", secret: ampKey, ctype: "text/html",
+			body: func(k string) string { return "<pre>" + strings.ReplaceAll(k, "&", "&amp;") + "</pre>" }, want: "secret_reflected"},
+		{name: "the five named references", secret: namedKey, ctype: "text/xml",
+			body: func(k string) string {
+				return "<v>" + strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(k) + "</v>"
+			}, want: "secret_reflected"},
+		{name: "after malformed references", secret: plusKey, ctype: "text/html",
+			body: func(k string) string {
+				return "&#; &#x; &#xZZ; &#99999999; &bogus; &amp &#43 " + strings.ReplaceAll(k, "+", "&#43;")
+			}, want: "secret_reflected"},
+		// Percent then HTML: %26%2343%3B is &#43;, which is '+'.
+		{name: "'+' as '%26%2343%3B'", secret: plusKey, ctype: "text/plain",
+			body: func(k string) string { return "key=" + strings.ReplaceAll(k, "+", "%26%2343%3B") }, want: "secret_reflected"},
+		// HTML then JSON: &#92;/ is \/, which is '/'.
+		{name: "'/' as '&#92;/'", secret: slashKey, ctype: "text/html",
+			body: func(k string) string { return "<pre>" + strings.ReplaceAll(k, "/", "&#92;/") + "</pre>" }, want: "secret_reflected"},
+		// HTML then percent: &#37;2F is %2F, which is '/'.
+		{name: "'/' as '&#37;2F'", secret: slashKey, ctype: "text/html",
+			body: func(k string) string { return "<pre>" + strings.ReplaceAll(k, "/", "&#37;2F") + "</pre>" }, want: "secret_reflected"},
+		// Malformed references in a page that holds no secret pass as they are.
+		{name: "malformed references alone", secret: plusKey, ctype: "text/html",
+			body: func(string) string { return "&#; &#x; &#xZZ; &#99999999; &bogus; &amp &#43 &#x110000; &" }},
 		// The accepted case: an encoding the server applies on purpose hides nothing it echoes.
 		{name: "a base64 echo", secret: slashKey, ctype: "application/json",
 			body: func(k string) string { return jsonBody(base64.StdEncoding.EncodeToString([]byte(k))) }},
@@ -862,13 +895,15 @@ func TestFetchSecretReflectedEscaped(t *testing.T) {
 	}
 }
 
-// The decoders read one byte of input for at most one byte of output, so each of the five readings,
+// The decoders read one byte of input for at most one byte of output, so each of the ten readings,
 // the composed ones included, stays within the response cap.
 func TestReadingsDoNotGrow(t *testing.T) {
-	for _, in := range []string{``, `\`, `\u`, `\ud83d`, `\ud83d` + `\u0041`, `\udc00`, `%`, `%4`, `%41`, `%5C%2F`, `%5c%5C%2F`, `\%2F`, `\u0025` + `2F`, `\u0063%2F\/`, `plain`} {
+	for _, in := range []string{``, `\`, `\u`, `\ud83d`, `\ud83d` + `\u0041`, `\udc00`, `%`, `%4`, `%41`, `%5C%2F`, `%5c%5C%2F`, `\%2F`, `\u0025` + `2F`, `\u0063%2F\/`, `plain`,
+		`&`, `&#`, `&#;`, `&#0;`, `&#9;`, `&#128;`, `&#2048;`, `&#65536;`, `&#x10FFFF;`, `&#xD800;`, `&#x110000;`, `&#00000000043;`,
+		`&amp;`, `&apos;`, `&#37;2F`, `&#92;/`, `%26%2343%3B`, `&#92;&#37;5C%26%2343%3B`} {
 		rs := readings([]byte(in))
-		if len(rs) > 5 {
-			t.Errorf("%q has %d readings, want at most 5", in, len(rs))
+		if len(rs) > 10 {
+			t.Errorf("%q has %d readings, want at most 10", in, len(rs))
 		}
 		for i, out := range rs {
 			if len(out) > len(in) {
