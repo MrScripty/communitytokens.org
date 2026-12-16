@@ -981,7 +981,7 @@ func Status(ctx context.Context, env Env) error {
 	if errors.Is(err, ErrNotEnrolled) {
 		env.printf("Not enrolled: no configuration at %s.\n", env.ConfigPath)
 		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
-		return ErrNotEnrolled
+		return err // wraps ErrNotEnrolled
 	}
 	if err != nil {
 		return err
