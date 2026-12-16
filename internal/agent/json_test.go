@@ -73,7 +73,7 @@ func types(t *testing.T, buf *syncBuf) []string {
 	t.Helper()
 	var out []string
 	for _, m := range lines(t, buf) {
-		out = append(out, m["type"].(string))
+		out = append(out, str(m["type"]))
 	}
 	return out
 }
@@ -154,7 +154,7 @@ func TestRunEvents(t *testing.T) {
 		t.Errorf("engine_detected %v", ed)
 	}
 	cn := ofType(t, evs, "connected")[0]
-	if cn["box"] != "sevslaptop" || !strings.HasPrefix(cn["api"].(string), gw.srv.URL+"/v1") || !sameList(cn["models"], "qwen2.5:0.5b") {
+	if cn["box"] != "sevslaptop" || !strings.HasPrefix(str(cn["api"]), gw.srv.URL+"/v1") || !sameList(cn["models"], "qwen2.5:0.5b") {
 		t.Errorf("connected %v", cn)
 	}
 	if !strings.Contains(out.String(), "connected: sevslaptop is online") {
@@ -194,7 +194,7 @@ func TestRunEvents(t *testing.T) {
 	_ = c.ws.Close(4000, "replaced by a test")
 	dc := waitType(t, evs, "disconnected", 1)
 	if dc["was_connected"] != true || dc["token_refused"] != false || dc["retry_in_ms"] != 1000.0 ||
-		!strings.Contains(dc["reason"].(string), "replaced by a test") {
+		!strings.Contains(str(dc["reason"]), "replaced by a test") {
 		t.Errorf("disconnected %v", dc)
 	}
 	gw.next(t)
@@ -215,15 +215,20 @@ func TestRunEvents(t *testing.T) {
 
 func sameList(v any, want ...string) bool {
 	l, ok := v.([]any)
-	if !ok || len(l) != len(want) {
+	if !ok {
 		return false
 	}
-	for i := range l {
-		if l[i] != want[i] {
-			return false
-		}
+	got := make([]string, 0, len(l))
+	for _, x := range l {
+		got = append(got, str(x))
 	}
-	return true
+	return slices.Equal(got, want)
+}
+
+// str is v as a string, or "" when it is none.
+func str(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 // TestRunEventsEngineLost: a call that finds the engine gone writes a failed call and engine_lost;
@@ -528,7 +533,7 @@ func TestEnrollJSON(t *testing.T) {
 	if !confirmLineRE.MatchString("Confirmation code: " + code + "\n") {
 		t.Fatalf("confirm %v", conf)
 	}
-	if exp, err := time.Parse(time.RFC3339, conf["expires_at"].(string)); err != nil || time.Until(exp) < 9*time.Minute {
+	if exp, err := time.Parse(time.RFC3339, str(conf["expires_at"])); err != nil || time.Until(exp) < 9*time.Minute {
 		t.Errorf("expires_at %v %v", conf["expires_at"], err)
 	}
 	if len(ofType(t, evs, "enrolled")) != 0 {
@@ -550,7 +555,7 @@ func TestEnrollJSON(t *testing.T) {
 	engine, _ := e["engine"].(map[string]any)
 	if e["type"] != "enrolled" || e["box"] != "sevslaptop" || e["server"] != gw.srv.URL || e["config"] != env.ConfigPath ||
 		!sameList(e["models"], "qwen2.5:0.5b") || engine["url"] != eng.srv.URL || engine["name"] != "Ollama" ||
-		e["card"] != gw.srv.URL+"/#sevslaptop" || !strings.HasPrefix(e["api"].(string), gw.srv.URL+"/v1") {
+		e["card"] != gw.srv.URL+"/#sevslaptop" || !strings.HasPrefix(str(e["api"]), gw.srv.URL+"/v1") {
 		t.Errorf("enrolled %v", e)
 	}
 	if strings.Contains(evs.String(), cfg.Token) {

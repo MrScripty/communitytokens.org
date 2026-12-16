@@ -1097,20 +1097,7 @@ func Run(ctx context.Context, env Env) error {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
 	}
 	defer release()
-	// wind ends when a supervisor asks run to finish (Drain) or ctx ends: run stops dialling and
-	// waiting, and serve lets the calls in flight finish before it closes the connection.
-	wind, unwind := context.WithCancel(ctx)
-	defer unwind()
-	if env.Drain != nil {
-		go func() {
-			select {
-			case <-env.Drain:
-				unwind()
-			case <-wind.Done():
-			}
-		}()
-	}
-	r := &runner{env: env, cfg: cfg, server: server, wind: wind, stopReason: event.ReasonDrained}
+	r := &runner{env: env, cfg: cfg, server: server, drain: env.Drain, stopReason: event.ReasonDrained}
 	env.emit(&event.Starting{Box: cfg.Box, Server: server, Config: env.ConfigPath, AgentVersion: Version,
 		EngineURL: cfg.EngineBaseURL, Models: cfg.Models})
 	if err := r.prepare(ctx); err != nil {
@@ -1286,8 +1273,9 @@ type runner struct {
 	server string
 	card   proto.Card
 	relay  *relay
-	// wind ends when Drain closes or run's context ends.
-	wind context.Context
+	// drain closes when a supervisor asks run to finish: run stops dialling and waiting, and
+	// serve lets the calls in flight finish before it closes the connection. nil never closes.
+	drain <-chan struct{}
 	// stopReason is Stopped's reason after a drain: event.ReasonDrained, or ReasonDrainTimeout
 	// once serve stopped calls that outlived the drain timeout. serve sets it before it returns.
 	stopReason string
@@ -1298,6 +1286,31 @@ type runner struct {
 // say prints one timestamped status line.
 func (r *runner) say(format string, args ...any) {
 	r.env.printf("%s %s\n", r.env.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+}
+
+// draining reports whether a supervisor asked run to finish.
+func (r *runner) draining() bool {
+	select {
+	case <-r.drain:
+		return true
+	default:
+		return false
+	}
+}
+
+// untilDrain is ctx, ended early when a drain begins: the waits and dials that a drain cuts short.
+func (r *runner) untilDrain(ctx context.Context) (context.Context, context.CancelFunc) {
+	c, cancel := context.WithCancel(ctx)
+	if r.drain != nil {
+		go func() {
+			select {
+			case <-r.drain:
+				cancel()
+			case <-c.Done():
+			}
+		}()
+	}
+	return c, cancel
 }
 
 // shutdown writes shutting_down once, from whichever part of run sees the stop first.
@@ -1329,7 +1342,7 @@ func (r *runner) loop(ctx context.Context) error {
 	var delay time.Duration
 	for {
 		welcomedAt, err := r.session(ctx)
-		if r.wind.Err() != nil {
+		if ctx.Err() != nil || r.draining() {
 			return r.stopped(ctx) // a stop or a drain is a clean exit
 		}
 		var fatal *fatalError
@@ -1360,8 +1373,11 @@ func (r *runner) loop(ctx context.Context) error {
 		}
 		r.env.emit(&event.Disconnected{Reason: why, WasConnected: !welcomedAt.IsZero(), TokenRefused: refused,
 			RetryInMS: delay.Milliseconds()})
-		if err := r.env.Sleep(r.wind, delay); err != nil || r.wind.Err() != nil {
-			return r.stopped(ctx) //nolint:nilerr // a stop or a drain during the wait is a clean exit
+		wctx, cancel := r.untilDrain(ctx)
+		err = r.env.Sleep(wctx, delay)
+		cancel()
+		if err != nil || ctx.Err() != nil || r.draining() {
+			return r.stopped(ctx) // a stop or a drain during the wait is a clean exit
 		}
 		if refused {
 			if err := r.reload(ctx); errors.Is(err, errStopped) {
@@ -1391,7 +1407,10 @@ func (r *runner) reload(ctx context.Context) error {
 	for n := 0; err == nil && cfg.Token == r.cfg.Token && n < rereads; n++ {
 		wait := r.env.PollEvery + time.Second
 		r.say("%s still holds the refused box token; reading it again in %s", r.env.ConfigPath, wait)
-		if err := r.env.Sleep(r.wind, wait); err != nil || r.wind.Err() != nil {
+		wctx, cancel := r.untilDrain(ctx)
+		slept := r.env.Sleep(wctx, wait)
+		cancel()
+		if slept != nil || ctx.Err() != nil || r.draining() {
 			return errStopped
 		}
 		cfg, err = LoadConfig(r.env.ConfigPath)
@@ -1444,7 +1463,9 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	if strings.HasPrefix(r.server, "http://") {
 		wsURL = "ws://" + strings.TrimPrefix(r.server, "http://") + "/agent/connect"
 	}
-	dctx, cancel := context.WithTimeout(r.wind, dialTimeout)
+	wctx, unwind := r.untilDrain(ctx)
+	defer unwind()
+	dctx, cancel := context.WithTimeout(wctx, dialTimeout)
 	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
 	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{
 		"Authorization": {"Bearer " + r.cfg.Token}, "User-Agent": {"ct-agent/" + Version}}})
@@ -1489,7 +1510,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 // connection after Silence with no frame. When it returns, every engine call it started has been
 // aborted or has finished, and has returned, so nothing keeps generating on this computer.
 //
-// When r.wind ends while ctx goes on (a drain), serve answers each new req with 503, lets the calls
+// When r.drain closes while ctx goes on, serve answers each new req with 503, lets the calls
 // in flight finish for up to DrainTimeout, stops those still running, and then closes the
 // connection cleanly.
 func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
@@ -1546,7 +1567,8 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		select {
 		case <-stop:
 			return
-		case <-r.wind.Done():
+		case <-ctx.Done():
+		case <-r.drain:
 		}
 		if ctx.Err() == nil { // a drain: the calls in flight finish first
 			mu.Lock()
