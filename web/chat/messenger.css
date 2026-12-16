@@ -895,6 +895,114 @@ label,
   color: var(--them);
 }
 
+.options-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--mid);
+}
+
+.options-files-label {
+  font-weight: 700;
+  color: var(--ink);
+  margin-right: 0.15rem;
+}
+
+.persona-editor {
+  margin-top: 0.5rem;
+  padding: 0.55rem;
+  background: var(--light);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.persona-editor[hidden] {
+  display: none;
+}
+
+.persona-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--navy);
+}
+
+.persona-note,
+.persona-status {
+  margin: 0;
+  color: var(--ink);
+}
+
+.persona-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.persona-grid .persona-field {
+  flex: 1 1 14rem;
+}
+
+.persona-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.persona-field input,
+.persona-field textarea {
+  font: inherit;
+  padding: 0.25rem 0.4rem;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid;
+  border-color: var(--dark) var(--paper) var(--paper) var(--dark);
+}
+
+.persona-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.persona-seam {
+  margin: 0.2rem 0 0;
+  padding: 0.15rem 0.45rem;
+  background: var(--code);
+  border-left: 3px solid var(--navy);
+  color: var(--ink);
+}
+
+.persona-card {
+  margin: 0 0 0.7rem;
+  padding: 0.45rem 0.6rem;
+  background: var(--code);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+}
+
+.persona-card-head {
+  margin: 0 0 0.3rem;
+  font-weight: 700;
+  color: var(--navy);
+}
+
+.persona-card-label {
+  margin: 0.35rem 0 0.15rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
 .progress-wrap {
   margin: -0.25rem 0 0.7rem;
   display: flex;

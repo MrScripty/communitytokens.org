@@ -53,10 +53,40 @@
       </div>
       <p id="key-note" class="key-note" role="status"></p>
       <div id="options-panel" class="options-panel" hidden>
-        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab, and the ledger records token counts only.</p>
+        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
         <div class="options-row">
           <label class="options-check"><input id="voice-auto-send" type="checkbox"> Auto-send voice after transcription</label>
           <p class="options-tip">Tip: ask in plain English to create an image or video, or use the Image, Video, Photo, and Voice buttons below.</p>
+        </div>
+        <div class="options-files">
+          <span class="options-files-label">Portable files:</span>
+          <button id="save-chat" class="btn btn-sm" type="button" title="Save this conversation as a resumable JSON file (API key omitted)">Save chat (.json)</button>
+          <button id="export-md" class="btn btn-sm" type="button" title="Export a readable Markdown transcript with Hero Box provenance">Export (.md)</button>
+          <button id="load-chat" class="btn btn-sm" type="button" title="Load a saved conversation file to continue on any box">Load chat</button>
+          <input id="load-chat-file" type="file" accept=".json,application/json" aria-label="Load a saved conversation JSON file" hidden>
+          <button id="export-persona" class="btn btn-sm" type="button" title="Summarize and export a portable AI persona file">Export persona</button>
+          <button id="import-persona" class="btn btn-sm" type="button" title="Import a portable persona file as a tab contact">Import persona</button>
+          <input id="import-persona-file" type="file" accept=".json,application/json" aria-label="Import a portable persona JSON file" hidden>
+        </div>
+        <div id="persona-editor" class="persona-editor" hidden>
+          <div class="persona-editor-head">
+            <strong>Export Portable Persona (.persona.json)</strong>
+            <button id="persona-close" class="btn btn-sm" type="button">Close</button>
+          </div>
+          <p class="persona-note">Review and edit the system prompt and reconstructed context summary before saving. Saved files stay on your device and leave out your API key.</p>
+          <div class="persona-grid">
+            <label class="persona-field"><span>Persona name</span><input id="persona-name" type="text" maxlength="80" autocomplete="off" placeholder="e.g. Field Archivist"></label>
+            <label class="persona-field"><span>Voice hint (optional, separate from LLM)</span><input id="persona-voice" type="text" maxlength="80" autocomplete="off" placeholder="e.g. kokoro"></label>
+          </div>
+          <label class="persona-field"><span>System prompt</span><textarea id="persona-system" rows="3"></textarea></label>
+          <label class="persona-field"><span>Reconstructed context summary (marked as reconstructed context, not retained memory)</span><textarea id="persona-summary" rows="4" placeholder="Click Generate summary to ask the active model for a concise summary, or write your own."></textarea></label>
+          <label class="options-check"><input id="persona-guardrails" type="checkbox" checked> Include persona integrity guardrails (transparency about the seam)</label>
+          <p id="persona-status" class="persona-status" role="status"></p>
+          <div class="persona-actions">
+            <button id="persona-generate" class="btn btn-sm" type="button">Generate summary</button>
+            <button id="persona-continue" class="btn btn-sm" type="button" hidden>Continue summary</button>
+            <button id="persona-download" class="btn btn-sm btn-go" type="button">Download .persona.json</button>
+          </div>
         </div>
       </div>
     </div>
@@ -102,6 +132,7 @@
               <p id="chat-runs"></p>
             </div>
             <p id="chat-caps" class="cap-badges" hidden></p>
+            <p id="persona-seam" class="persona-seam" hidden></p>
           </div>
           <button id="clear" class="btn btn-sm" type="button">Clear conversation</button>
         </div>
