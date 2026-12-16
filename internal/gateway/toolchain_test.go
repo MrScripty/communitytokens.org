@@ -662,13 +662,50 @@ func TestNodeTimeoutRow(t *testing.T) {
 	}
 }
 
+// TestOwnerKeyPassesVouchStep: step 4 passes an enabled box's owner key (ADR 0013, ADR 0019) and a
+// consumer key that holds a vouch, and refuses a disabled box's owner key and an unvouched key. A
+// refusal counts at step vouch against that key; a pass counts nothing.
 func TestOwnerKeyPassesVouchStep(t *testing.T) {
-	e := newToolEnv(t)
-	owner := e.enroll("ownerbox", testCard("owner-host"), "Owner Box")
-	e.node("node-a", toolSHA, toolName).answerAll("sunny")
-	wantToolText(t, e.call(owner.ownerKey, toolName, goodArgs), "sunny", false)
-	if got := e.refusals(); len(got) != 0 {
-		t.Fatalf("refusals %v, want none for an owner key", got)
+	cases := []struct {
+		name string
+		key  func(e *toolEnv) string // the secret the call carries
+		pass bool
+	}{
+		{"owner key of an enabled box", func(e *toolEnv) string {
+			return e.enroll("ownerbox", testCard("owner-host"), "Owner Box").ownerKey
+		}, true},
+		{"owner key of a disabled box", func(e *toolEnv) string {
+			k := e.enroll("ownerbox", testCard("owner-host"), "Owner Box").ownerKey
+			e.mustAdmin("disable-box", "ownerbox")
+			return k
+		}, false},
+		{"vouched consumer key", func(*toolEnv) string { return toolKey }, true},
+		{"unvouched consumer key", func(e *toolEnv) string {
+			e.addKey("key_free", "ctk_free")
+			return "ctk_free"
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newToolEnv(t)
+			e.node("node-a", toolSHA, toolName).answerAll("sunny")
+			res := e.call(c.key(e), toolName, goodArgs)
+			got := e.refusals()
+			if c.pass {
+				wantToolText(t, res, "sunny", false)
+				if len(got) != 0 {
+					t.Fatalf("refusals %v, want none", got)
+				}
+				return
+			}
+			wantToolText(t, res, toolRefused, true)
+			if len(got) != 1 || !strings.HasSuffix(got[0], " vouch 1") {
+				t.Fatalf("refusals %v, want one at step vouch", got)
+			}
+			if rows := e.toolCallRows(); len(rows) != 0 {
+				t.Fatalf("ledger rows %+v, want none: a refused call reaches no node", rows)
+			}
+		})
 	}
 }
 
