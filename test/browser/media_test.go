@@ -675,3 +675,148 @@ func TestChatMultimodalCrossBoxPool(t *testing.T) {
 	}
 	checkChatPage(t, p)
 }
+
+// TestChatNaturalMultimodalAndAppShell verifies #190 end-to-end in headless Chrome at phone viewport:
+//  1. Mobile 390x844 fits strictly inside 100dvh with zero vertical or horizontal page scroll.
+//  2. Natural-language video prompt routes via chat LLM directive [[GENERATE_VIDEO: ...]] to the
+//     online video box (Warden-style) and renders an inline <video> player with Hero Box credit.
+//  3. Natural-language image prompt rescues a text-model refusal and routes to the online image box.
+//  4. One-tap Image button mode (#mode-image) generates an image without typing /image.
+func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startChatSite(t)
+
+	chatMux := http.NewServeMux()
+	chatMux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen-chat","object":"model"}]}`)
+	})
+	chatMux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		body := string(b)
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch {
+		case strings.Contains(body, "cedar forest"):
+			// Simulate a small text model declining image generation; Messenger rescues it.
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Sorry, I am a text model and cannot generate images.\"}}]}\n\n")
+		case strings.Contains(body, "waves in Vancouver"):
+			// LLM detects video intent and emits the refined prompt directive.
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"[[GENERATE_VIDEO: Cinematic ocean waves rolling onto Vancouver shoreline at sunset]]\"}}]}\n\n")
+		default:
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello from the community pool.\"}}]}\n\n")
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":10}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+	chatEng := httptest.NewServer(chatMux)
+	t.Cleanup(chatEng.Close)
+
+	imgMux := http.NewServeMux()
+	imgMux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"z-image-turbo","object":"model"}]}`)
+	})
+	imgMux.HandleFunc("POST /v1/images/generations", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"created":1,"data":[{"b64_json":%q}]}`, base64.StdEncoding.EncodeToString(tinyPNG))
+	})
+	imgEng := httptest.NewServer(imgMux)
+	t.Cleanup(imgEng.Close)
+
+	vidMux := http.NewServeMux()
+	vidMux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"wan-video","object":"model"}]}`)
+	})
+	vidMux.HandleFunc("POST /v1/videos", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write([]byte("fake-mp4-stream"))
+	})
+	vidEng := httptest.NewServer(vidMux)
+	t.Cleanup(vidEng.Close)
+
+	startBox := func(boxName, displayName, url, model string) {
+		env := chatEnrollNamed(t, s, boxName, displayName, url, model)
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := agent.Run(ctx, env); err != nil {
+				t.Errorf("run %s: %v", boxName, err)
+			}
+		}()
+		t.Cleanup(func() {
+			stop()
+			<-done
+		})
+	}
+	startBox("box-chat", "Chat Node", chatEng.URL, "qwen-chat")
+	startBox("box-image", "Image Node", imgEng.URL, "z-image-turbo")
+	startBox("box-video", "Warden Video", vidEng.URL, "wan-video")
+
+	for deadline := time.Now().Add(10 * time.Second); ; pause(t.Context(), 100*time.Millisecond) {
+		req, rerr := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/boxes", nil)
+		if rerr == nil {
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if strings.Contains(string(b), `"box-chat"`) && strings.Contains(string(b), `"box-image"`) &&
+					strings.Contains(string(b), `"box-video"`) && strings.Count(string(b), `"status":"online"`) >= 3 {
+					break
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for chat, image and video boxes online")
+		}
+	}
+
+	var k struct {
+		Key string `json:"key"`
+	}
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": "natural-multimodal"}, nil, &k)
+
+	vp := chatViewport{name: "appshell-390x844", width: 390, height: 844, scale: 2, mobile: true}
+	p := newChatTab(t, vp)
+	p.open(s.origin + "/messenger#k=" + k.Key)
+	p.wait("pool online with 3 boxes", `document.querySelector("#box-pick").value === "__pool__" && document.querySelector("#load").textContent.includes("3 online boxes")`, 10*time.Second)
+
+	// 1. Mobile app shell fits strictly inside 100dvh without page-level vertical or horizontal scroll.
+	if !p.check("fixed mobile viewport", `document.documentElement.scrollHeight <= window.innerHeight + 1 && document.documentElement.scrollWidth <= window.innerWidth`) {
+		t.Errorf("mobile messenger overflows viewport: scrollH=%v innerH=%v scrollW=%v innerW=%v",
+			p.eval("scrollH", `String(document.documentElement.scrollHeight)`),
+			p.eval("innerH", `String(window.innerHeight)`),
+			p.eval("scrollW", `String(document.documentElement.scrollWidth)`),
+			p.eval("innerW", `String(window.innerWidth)`))
+	}
+	checkChatPage(t, p)
+
+	// 2. Natural-language video prompt -> LLM emits [[GENERATE_VIDEO: ...]] -> auto-dispatches to box-video.
+	p.send("Create a short video of waves in Vancouver", true)
+	p.wait("auto-routed video rendered", `(() => {
+		const vid = document.querySelector(".convo:not([hidden]) .media-video");
+		const cap = vid && vid.closest(".media-figure") && vid.closest(".media-figure").querySelector("figcaption.media-credit");
+		return !!vid && vid.src.startsWith("blob:") && !!cap && cap.textContent.includes("box-video");
+	})()`, 15*time.Second)
+
+	// 3. Natural-language image prompt -> rescues text-model refusal -> auto-dispatches to box-image.
+	p.send("create an image of a cedar forest", true)
+	p.wait("rescued image rendered", `(() => {
+		const imgs = document.querySelectorAll(".convo:not([hidden]) .media-img");
+		if (imgs.length < 1) return false;
+		const fig = imgs[0].closest(".media-figure");
+		const cap = fig && fig.querySelector("figcaption.media-credit");
+		return imgs[0].src.startsWith("blob:") && imgs[0].complete && imgs[0].naturalWidth === 1 &&
+			!!cap && cap.textContent.includes("box-image");
+	})()`, 15*time.Second)
+
+	// 4. One-tap Image button mode (#mode-image) -> sends directly to box-image without /image.
+	p.click("#mode-image")
+	p.wait("image mode active", `document.querySelector("#mode-image").getAttribute("aria-pressed") === "true"`, 5*time.Second)
+	p.send("Neon Vancouver skyline", true)
+	p.wait("button-mode image rendered", `document.querySelectorAll(".convo:not([hidden]) .media-img").length === 2 && document.querySelector("#mode-image").getAttribute("aria-pressed") === "false"`, 15*time.Second)
+	checkChatPage(t, p)
+}

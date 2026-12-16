@@ -1145,7 +1145,7 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	w.expectTasks()
 
 	w.minimizeWalk(name)
-	w.maximizeWalk(name, w.mobile)
+	w.maximizeWalk(name, false) // Messenger fits the fixed 100dvh viewport on both desktop and mobile (#190); only #transcript scrolls
 	w.click("maximize", btn(name, "max"))
 	w.waitState(name, "max")
 	cp.snap("maximized", "")
