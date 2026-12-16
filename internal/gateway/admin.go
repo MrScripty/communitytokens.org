@@ -2,11 +2,11 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,16 +45,17 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   revoke-vouch box|key|node ID [BY]  revoke an active peer vouch (default BY: steward)
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS days (default 7)
   add-node NAME            make an Execution Node and print its token, shown once
-  disable-node NAME        turn a node away: its calls stop on the next call
+  disable-node NAME        disable a node: its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
   nodes                    list nodes with their vouch counts, disabled ones marked
-  approve-plugin FILE      approve the plugin manifest in FILE, in place of an earlier one of that name
-  disable-plugin NAME      stop listing and forwarding a plugin's tool
-  enable-plugin NAME       list and forward it again
-  bind-plugin NAME NODE    let NODE run a plugin that has outbound hosts
-  unbind-plugin NAME NODE  take that back
+  approve-plugin FILE      approve the plugin manifest in FILE, in place of an earlier one of that name;
+                           new hosts remove the plugin's bindings
+  disable-plugin NAME      record a plugin as disabled
+  enable-plugin NAME       clear that record
+  bind-plugin NAME NODE    record that NODE may run a plugin that has outbound hosts
+  unbind-plugin NAME NODE  remove that record
   plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
-  pause-tools on|off       pause or resume every plugin tool
+  pause-tools on|off       record the plugin tools pause switch as on or off
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS days (default 7)
   tool-refusals            count refusals by key label and step, with the boxes that vouched for each key`
 
@@ -505,8 +506,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 }
 
 // adminTools runs the commands for Execution Nodes, plugins, the tools pause switch and the tool
-// counts. The permission chain reads what they write on every call, so each applies on the next
-// call with no restart.
+// counts. Each writes its record to the database, which the serving gateway reads without a
+// restart; a disabled node's connection closes at its next heartbeat.
 func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string, out io.Writer, now func() time.Time) error {
 	args := func(n int, form string) ([]string, error) {
 		if len(rest) != n {
@@ -563,7 +564,7 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 			return err
 		}
 		if off {
-			return done("node %s disabled; its calls stop on the next call\n", a[0])
+			return done("node %s disabled; its connection closes within 15 s and it cannot connect\n", a[0])
 		}
 		return done("node %s enabled\n", a[0])
 	case "nodes":
@@ -599,23 +600,25 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 		if err != nil {
 			return fmt.Errorf("approve-plugin: %w", err)
 		}
-		var named struct {
-			Name string `json:"name"`
-		}
-		_ = json.Unmarshal(raw, &named) // a manifest Parse refuses is refused below with its own error
-		for _, d := range (&Gateway{}).directoryTools() {
-			if d.def.Name == named.Name {
-				return fmt.Errorf("approve-plugin: %s is the name of a directory tool", named.Name)
-			}
-		}
-		m, err := plugin.Parse(raw)
+		m, err := plugin.Parse(raw) // the name rules refuse ct_, which every directory tool's name starts with
 		if err != nil {
 			return fmt.Errorf("approve-plugin: %w", err)
 		}
-		if err := st.ApprovePlugin(ctx, store.Plugin{Name: m.Name, ManifestJSON: string(raw), SHA256: m.SHA256, ApprovedAt: now().UTC()}); err != nil {
+		old, err := st.GetPlugin(ctx, m.Name)
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
 			return err
 		}
-		return done("plugin %s approved, module sha256 %s\n", m.Name, m.SHA256)
+		hostsChanged := err == nil && !sameHosts(old.ManifestJSON, m) // the bindings were decided for the old hosts
+		removed, err := st.ApprovePlugin(ctx, store.Plugin{Name: m.Name, ManifestJSON: string(raw), SHA256: m.SHA256, ApprovedAt: now().UTC()}, hostsChanged)
+		if err != nil {
+			return err
+		}
+		if err := done("plugin %s approved, module sha256 %s\n", m.Name, m.SHA256); err != nil {
+			return err
+		}
+		if len(removed) > 0 {
+			return done("the hosts changed: removed the bindings of %s to %s; bind again with bind-plugin\n", m.Name, strings.Join(removed, ", "))
+		}
 	case "disable-plugin", "enable-plugin":
 		a, err := args(1, "one argument, the plugin's NAME")
 		if err != nil {
@@ -628,9 +631,9 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 			return err
 		}
 		if off {
-			return done("plugin %s disabled; its tool stops on the next call\n", a[0])
+			return done("plugin %s recorded as disabled\n", a[0])
 		}
-		return done("plugin %s enabled\n", a[0])
+		return done("plugin %s recorded as enabled\n", a[0])
 	case "bind-plugin", "unbind-plugin":
 		a, err := args(2, "NAME and NODE")
 		if err != nil {
@@ -650,14 +653,14 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 			if err := st.BindPlugin(ctx, a[0], a[1]); err != nil {
 				return err
 			}
-			return done("node %s may run plugin %s\n", a[1], a[0])
+			return done("recorded: node %s may run plugin %s\n", a[1], a[0])
 		}
 		if err := st.UnbindPlugin(ctx, a[0], a[1]); errors.Is(err, store.ErrNoRows) {
 			return fmt.Errorf("no binding of plugin %s to node %s", a[0], a[1])
 		} else if err != nil {
 			return err
 		}
-		return done("node %s no longer runs plugin %s\n", a[1], a[0])
+		return done("removed the record that node %s may run plugin %s\n", a[1], a[0])
 	case "plugins":
 		if err := noArgs(); err != nil {
 			return err
@@ -702,7 +705,7 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 		if err := st.SetSetting(ctx, settingToolsPaused, v); err != nil {
 			return err
 		}
-		return done("%s\n", map[string]string{"1": "plugin tools paused", "0": "plugin tools running"}[v])
+		return done("%s\n", map[string]string{"1": "plugin tools pause recorded as on", "0": "plugin tools pause recorded as off"}[v])
 	case "tool-calls":
 		days := 7
 		if len(rest) > 1 {
@@ -777,4 +780,25 @@ func boxBadge(ctx context.Context, st *store.Store, name, id string) (string, ba
 		return "", b, err
 	}
 	return name, b, nil
+}
+
+// sameHosts reports whether the stored manifest oldJSON names the same hosts as m, with the same
+// schemes, ports and methods, in any order. A stored manifest that no longer parses counts as
+// different.
+func sameHosts(oldJSON string, m plugin.Manifest) bool {
+	old, err := plugin.Parse([]byte(oldJSON))
+	if err != nil {
+		return false
+	}
+	key := func(hs []plugin.Host) []string {
+		out := make([]string, 0, len(hs))
+		for _, h := range hs {
+			methods := slices.Clone(h.Methods)
+			slices.Sort(methods)
+			out = append(out, fmt.Sprintf("%s://%s:%d %s", h.Scheme, h.Host, h.Port, strings.Join(methods, ",")))
+		}
+		slices.Sort(out)
+		return out
+	}
+	return slices.Equal(key(old.Hosts), key(m.Hosts))
 }

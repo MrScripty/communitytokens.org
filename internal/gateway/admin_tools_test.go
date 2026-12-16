@@ -157,8 +157,8 @@ func TestAdminApprovePluginRefusals(t *testing.T) {
 	e.wantAdminError("manifest", "approve-plugin", e.manifestFile(`{"name":`))
 	e.wantAdminError("plugin.json", "approve-plugin", filepath.Join(t.TempDir(), "plugin.json"))
 	e.wantAdminError("needs one argument", "approve-plugin")
-	for _, d := range (&Gateway{}).directoryTools() {
-		e.wantAdminError("directory tool", "approve-plugin", e.manifestFile(strings.Replace(adminManifest, "weather_lookup", d.def.Name, 1)))
+	for _, d := range e.gw.directoryTools() {
+		e.wantAdminError("ct_", "approve-plugin", e.manifestFile(strings.Replace(adminManifest, "weather_lookup", d.def.Name, 1)))
 	}
 	if ps, _ := e.st.ListPlugins(t.Context()); len(ps) != 0 {
 		t.Fatalf("a refused manifest left %d plugins", len(ps))
@@ -250,4 +250,52 @@ func TestToolRefusalsOutput(t *testing.T) {
 		t.Fatalf("tool-refusals printed the key id: %q", out)
 	}
 	e.wantAdminError("takes no argument", "tool-refusals", "x")
+}
+
+// TestDirectoryToolNamesStartCt: every directory tool's name starts with ct_, which the manifest
+// rules refuse, so no plugin can take a directory tool's name.
+func TestDirectoryToolNamesStartCt(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	for _, d := range e.gw.directoryTools() {
+		if !strings.HasPrefix(d.def.Name, "ct_") || plugin.ValidName(d.def.Name) {
+			t.Errorf("directory tool %q: a plugin could take its name", d.def.Name)
+		}
+	}
+}
+
+// TestApprovePluginHostChange: approving a manifest whose hosts differ from the approved one drops
+// the plugin's bindings and says which; the same hosts keep them.
+func TestApprovePluginHostChange(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	e.mustAdmin("approve-plugin", e.manifestFile(adminManifest))
+	e.mustAdmin("add-node", "node-one")
+	e.mustAdmin("add-node", "node-two")
+	e.mustAdmin("bind-plugin", "weather_lookup", "node-one")
+	e.mustAdmin("bind-plugin", "weather_lookup", "node-two")
+
+	same := strings.Replace(adminManifest, `"timeout_ms":5000`, `"timeout_ms":6000`, 1)
+	if out := e.mustAdmin("approve-plugin", e.manifestFile(same)); strings.Contains(out, "binding") {
+		t.Fatalf("same hosts: approve-plugin printed %q", out)
+	}
+	if bound, _ := e.st.PluginNodes(t.Context(), "weather_lookup"); len(bound) != 2 {
+		t.Fatalf("same hosts: bound %v, want both nodes kept", bound)
+	}
+
+	moved := strings.Replace(same, "api.example.org", "api.example.net", 1)
+	out := e.mustAdmin("approve-plugin", e.manifestFile(moved))
+	if !strings.Contains(out, "removed the bindings of weather_lookup to node-one, node-two") {
+		t.Fatalf("changed hosts: approve-plugin printed %q", out)
+	}
+	if bound, _ := e.st.PluginNodes(t.Context(), "weather_lookup"); len(bound) != 0 {
+		t.Fatalf("changed hosts: still bound to %v", bound)
+	}
+
+	e.mustAdmin("bind-plugin", "weather_lookup", "node-one")
+	methods := strings.Replace(moved, `"methods":["GET"]`, `"methods":["GET","POST"]`, 1)
+	if out := e.mustAdmin("approve-plugin", e.manifestFile(methods)); !strings.Contains(out, "node-one") {
+		t.Fatalf("changed methods: approve-plugin printed %q", out)
+	}
+	if bound, _ := e.st.PluginNodes(t.Context(), "weather_lookup"); len(bound) != 0 {
+		t.Fatalf("changed methods: still bound to %v", bound)
+	}
 }

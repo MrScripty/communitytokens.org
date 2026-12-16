@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -111,12 +112,27 @@ func scanPlugin(row interface{ Scan(...any) error }) (Plugin, error) {
 }
 
 // ApprovePlugin inserts a plugin, or replaces the manifest, hash and time of one that exists. Its
-// disabled flag stays as it was.
-func (s *Store) ApprovePlugin(ctx context.Context, p Plugin) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO plugins(name,manifest_json,sha256,approved_at) VALUES(?,?,?,?)
+// disabled flag stays as it was. With dropBindings it also removes every binding of the plugin, in
+// the same transaction, and returns the nodes it was bound to, by name.
+func (s *Store) ApprovePlugin(ctx context.Context, p Plugin, dropBindings bool) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	removed := []string{}
+	if dropBindings {
+		if err := scanRows(ctx, tx, scanString(&removed), `DELETE FROM plugin_nodes WHERE plugin=? RETURNING node`, p.Name); err != nil {
+			return nil, err
+		}
+		slices.Sort(removed)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO plugins(name,manifest_json,sha256,approved_at) VALUES(?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET manifest_json=excluded.manifest_json, sha256=excluded.sha256,
-		approved_at=excluded.approved_at`, p.Name, p.ManifestJSON, p.SHA256, p.ApprovedAt.Unix())
-	return err
+		approved_at=excluded.approved_at`, p.Name, p.ManifestJSON, p.SHA256, p.ApprovedAt.Unix()); err != nil {
+		return nil, err
+	}
+	return removed, tx.Commit()
 }
 
 // GetPlugin returns the plugin called name, or ErrNoRows.

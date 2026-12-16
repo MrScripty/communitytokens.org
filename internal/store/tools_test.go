@@ -56,10 +56,15 @@ func TestExecNodes(t *testing.T) {
 func TestPlugins(t *testing.T) {
 	s, _ := openTest(t)
 	ctx := t.Context()
-	must(t, s.ApprovePlugin(ctx, Plugin{Name: "weather", ManifestJSON: `{"v":1}`, SHA256: "aa", ApprovedAt: toolsT0}))
+	approve := func(p Plugin) {
+		t.Helper()
+		_, err := s.ApprovePlugin(ctx, p, false)
+		must(t, err)
+	}
+	approve(Plugin{Name: "weather", ManifestJSON: `{"v":1}`, SHA256: "aa", ApprovedAt: toolsT0})
 	must(t, s.SetPluginDisabled(ctx, "weather", true))
 	later := toolsT0.Add(time.Hour)
-	must(t, s.ApprovePlugin(ctx, Plugin{Name: "weather", ManifestJSON: `{"v":2}`, SHA256: "bb", ApprovedAt: later}))
+	approve(Plugin{Name: "weather", ManifestJSON: `{"v":2}`, SHA256: "bb", ApprovedAt: later})
 	p, err := s.GetPlugin(ctx, "weather")
 	must(t, err)
 	want := Plugin{Name: "weather", ManifestJSON: `{"v":2}`, SHA256: "bb", ApprovedAt: later, Disabled: true}
@@ -76,7 +81,7 @@ func TestPlugins(t *testing.T) {
 	if _, err = s.GetPlugin(ctx, "none"); !errors.Is(err, ErrNoRows) {
 		t.Fatalf("get absent: %v", err)
 	}
-	must(t, s.ApprovePlugin(ctx, Plugin{Name: "atlas", ManifestJSON: `{}`, SHA256: "cc", ApprovedAt: toolsT0}))
+	approve(Plugin{Name: "atlas", ManifestJSON: `{}`, SHA256: "cc", ApprovedAt: toolsT0})
 	list, err := s.ListPlugins(ctx)
 	must(t, err)
 	if len(list) != 2 || list[0].Name != "atlas" || list[1].Name != "weather" {
@@ -101,6 +106,33 @@ func TestPluginNodes(t *testing.T) {
 	}
 	if got, err = s.PluginNodes(ctx, "weather"); err != nil || !slices.Equal(got, []string{"n0"}) {
 		t.Fatalf("after unbind = %v %v", got, err)
+	}
+
+	must(t, s.BindPlugin(ctx, "weather", "n2"))
+	must(t, s.BindPlugin(ctx, "news", "n0"))
+	p := Plugin{Name: "weather", ManifestJSON: `{}`, SHA256: "aa", ApprovedAt: toolsT0}
+	if removed, err := s.ApprovePlugin(ctx, p, false); err != nil || len(removed) != 0 {
+		t.Fatalf("approve keeping bindings = %v %v, want none removed", removed, err)
+	}
+	if got, _ = s.PluginNodes(ctx, "weather"); !slices.Equal(got, []string{"n0", "n2"}) {
+		t.Fatalf("weather bindings %v, want [n0 n2] kept", got)
+	}
+	p.SHA256 = "bb"
+	removed, err := s.ApprovePlugin(ctx, p, true)
+	if err != nil || !slices.Equal(removed, []string{"n0", "n2"}) {
+		t.Fatalf("approve dropping bindings = %v %v, want [n0 n2]", removed, err)
+	}
+	if got, _ = s.PluginNodes(ctx, "weather"); len(got) != 0 {
+		t.Fatalf("weather still bound to %v", got)
+	}
+	if got, _ = s.PluginNodes(ctx, "news"); !slices.Equal(got, []string{"n0"}) {
+		t.Fatalf("news bindings %v, want [n0] untouched", got)
+	}
+	if q, _ := s.GetPlugin(ctx, "weather"); q.SHA256 != "bb" {
+		t.Fatalf("approved hash %q, want bb", q.SHA256)
+	}
+	if removed, err = s.ApprovePlugin(ctx, p, true); err != nil || len(removed) != 0 {
+		t.Fatalf("a second drop = %v %v, want none", removed, err)
 	}
 }
 
