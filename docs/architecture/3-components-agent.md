@@ -8,7 +8,7 @@ Community Tokens, an initiative under the Economy of Wisdom Foundation, runs the
 
 1. **Outbound only.** We haven't found a listening socket in the agent's code: a search of its five packages (`cmd/ct-agent`, `internal/agent`, `internal/engine`, `internal/hw`, `internal/proto`) for `net.Listen`, `ListenAndServe` and `http.Serve` outside the tests comes back empty. Every connection the agent makes, it opens itself.
 2. **One WebSocket.** `ct-agent run` dials `wss://<server host>/agent/connect` within 15 s, with two headers: `Authorization: Bearer <box token>` and `User-Agent: ct-agent/<version>` (`internal/agent/agent.go:1019-1027`). Caddy on the AWS host terminates TLS and passes the connection to the gateway on `127.0.0.1:8080` with `flush_interval -1` (`deploy/Caddyfile:38-42`, `:50-57`); the gateway serves the route at `/agent/connect` (`internal/gateway/api.go:105`).
-3. **Hello, then chat requests come down.** The agent's first frame is `hello` with its card; it waits for `welcome` (`agent.go:1043-1055`). From then on the gateway sends each consumer chat call, `POST /v1/chat/completions`, down the same connection as a `req` frame (`internal/gateway/proxy.go:194`, `:257-260`, `:321`; `internal/gateway/hub.go:577`; `agent.go:1134-1150`). A consumer's `GET /v1/models` stops at the gateway: it answers from the shared models on the box's latest card, takes no slot and sends the agent nothing (`internal/gateway/proxy.go:233-235`, `:267-283`; `internal/gateway/hub.go:190-198`).
+3. **Hello, then chat requests come down.** The agent's first frame is `hello` with its card; it waits for `welcome` (`agent.go:1043-1055`). From then on the gateway sends each consumer chat call, `POST /v1/chat/completions`, down the same connection as a `req` frame (`internal/gateway/proxy.go:258`, `:404-405`, `:351`, `:513`; `internal/gateway/hub.go:684`; `agent.go:1134-1150`). A consumer's `GET /v1/models` stops at the gateway: it answers from the shared models on the box's latest card, takes no slot and sends the agent nothing (`internal/gateway/proxy.go:322-323`, `:443-459`; `internal/gateway/hub.go:212-220`).
 4. **The engine on the same computer.** The agent checks each request against its allowlist (`agent.go:1181-1191`), then calls the engine through a client whose dialer refuses any address that is not a loopback IP, with no proxy and no redirects (`agent.go:274-286`).
 5. **The answer goes back up.** The agent streams the engine's answer up the same connection as `head`, then `body` frames of up to 32 KiB as the bytes arrive, then `end` (`agent.go:1333-1362`). Frames are JSON text messages (`internal/proto/frame.go:105-114`).
 6. **Plain HTTPS for setup.** Besides the WebSocket, `enroll` and `status` make ordinary HTTPS calls to the gateway's API (`agent.go:289-316`, `:578`, `:615-650`, `:689`).
@@ -134,7 +134,7 @@ flowchart LR
 | config.json | The settings file | `internal/agent/agent.go:83-90` |
 | config.json.lock | The run lock's file | `internal/agent/agent.go:750`; `internal/agent/lock_unix.go:19` |
 | Caddy | Terminates TLS for `communitytokens.org` and the box hosts | `deploy/Caddyfile:38-42`, `:50-57` |
-| ct-gateway | Serves the enrollment and box routes and accepts the agent's WebSocket | `internal/gateway/api.go:90-105`; `internal/gateway/hub.go:299-403` |
+| ct-gateway | Serves the enrollment and box routes and accepts the agent's WebSocket | `internal/gateway/api.go:90-105`; `internal/gateway/hub.go:417-499` |
 
 ### Where each arrow comes from
 
@@ -178,7 +178,7 @@ flowchart LR
 
 ## What the allowlist passes to the engine
 
-Every request from the gateway goes through these checks before the engine sees it. Red boxes are answers the agent writes itself; the engine never receives those requests. The gateway sends `POST /v1/chat/completions` alone, so the dotted `GET /v1/models` branch is agent code the gateway never reaches: the gateway answers a consumer's model list itself and sends the agent nothing for it (`internal/gateway/proxy.go:233-235`, `:257-258`, `:267-268`).
+Every request from the gateway goes through these checks before the engine sees it. Red boxes are answers the agent writes itself; the engine never receives those requests. The gateway sends `POST /v1/chat/completions` alone, so the dotted `GET /v1/models` branch is agent code the gateway never reaches: the gateway answers a consumer's model list itself and sends the agent nothing for it (`internal/gateway/proxy.go:322-323`, `:404-405`, `:443-444`).
 
 ```mermaid
 flowchart TB
@@ -232,7 +232,7 @@ flowchart TB
 
 | Method and path in the `req` frame | Engine call | Conditions | Code |
 |---|---|---|---|
-| `GET /v1/models`, which the gateway never sends | `GET <engine>/v1/models` | The answer keeps only entries whose `id` is a shared model; other fields stay | `internal/agent/agent.go:1183-1184`, `:1208-1271`; `internal/gateway/proxy.go:233-235` |
+| `GET /v1/models`, which the gateway never sends | `GET <engine>/v1/models` | The answer keeps only entries whose `id` is a shared model; other fields stay | `internal/agent/agent.go:1183-1184`, `:1208-1271`; `internal/gateway/proxy.go:322-323` |
 | `POST /v1/chat/completions`, model in the native map | `POST <engine>/api/chat`, body rebuilt | Body is a JSON object; `model` appears once, spelled `model`; the model is non-empty and shared; every field of the body is one the native chat carries (`carriedNatively`) | `internal/agent/agent.go:1285-1317`; `internal/agent/ollama_native.go:487-507` |
 | `POST /v1/chat/completions`, other shared models | `POST <engine>/v1/chat/completions`, body byte for byte, `Content-Type: application/json` | Same checks; a native model's chat comes here when its body holds a field the native chat drops, and the agent prints `request N: <model>, through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request` | `internal/agent/agent.go:1318-1327` |
 | Anything else | none | Prints `refused "<m>" "<p>": only the model list and chat completions are shared`; answers 404 `not found` | `internal/agent/agent.go:1187-1189` |
@@ -293,10 +293,10 @@ sequenceDiagram
 | 5 to 7: engine call through the loopback-only client, and the engine's answer | `internal/agent/agent.go:1321-1332`, `:274-286`; `internal/agent/ollama_native.go:501-512` |
 | 8 to 13: `head`, `body` reads of up to 32 KiB, `end`; each write has a 10 s timeout and the codec's mutex | `internal/agent/agent.go:1070-1074`, `:1333-1362`; `internal/proto/frame.go:106-114` |
 | Native note: `head` 200 `text/event-stream`, one `body` per event, `data: [DONE]`, `end` | `internal/agent/ollama_native.go:596-637` |
-| 14 to 17, cancel: the gateway sends it when it closes a stream the agent is still working on | `internal/gateway/hub.go:713-733`; `internal/agent/agent.go:1151-1157`, `:1332` |
+| 14 to 17, cancel: the gateway sends it when it closes a stream the agent is still working on | `internal/gateway/hub.go:818-838`; `internal/agent/agent.go:1151-1157`, `:1332` |
 | An engine failure sends an `error` frame instead, unless the request was cancelled | `internal/agent/agent.go:1273-1281` |
 
-Each request runs in its own goroutine; the agent sets no limit of its own on how many run at once, and the gateway's two slots per box bound them (`internal/agent/agent.go:1142-1150`; `internal/gateway/hub.go:97`). The agent prints model names, status codes, token counts and timings for each request; prompt and answer text stay off its output (`internal/agent/agent.go:1210`, `:1320`, `:1364`; `internal/agent/ollama_native.go:499`, `:520`).
+Each request runs in its own goroutine; the agent sets no limit of its own on how many run at once, and the gateway's two slots per box bound them (`internal/agent/agent.go:1142-1150`; `internal/gateway/hub.go:108`). The agent prints model names, status codes, token counts and timings for each request; prompt and answer text stay off its output (`internal/agent/agent.go:1210`, `:1320`, `:1364`; `internal/agent/ollama_native.go:499`, `:520`).
 
 ## Frames the agent sends and reads
 
@@ -306,7 +306,7 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 |---|---|---|---|
 | `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version | `internal/agent/agent.go:867`, `:1044` |
 | `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:1047-1055` |
-| `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1134-1150`; `internal/gateway/proxy.go:257-258` |
+| `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1134-1150`; `internal/gateway/proxy.go:404-405` |
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1333-1337`; `internal/agent/ollama_native.go:531`, `:596` |
 | `body` | agent to gateway | `id`, `b` | `internal/agent/agent.go:1347`; `internal/agent/ollama_native.go:599` |
 | `end` | agent to gateway | `id` | `internal/agent/agent.go:1360`; `internal/agent/ollama_native.go:635` |
@@ -432,7 +432,7 @@ The code decides in each case.
 |---|---|---|
 | A missing model "is not shared until it is back" | The engine is read at start, and again when a new enrollment changes the models or the engine address, so a model that comes back stays unshared until `run` starts again or such an enrollment arrives | `internal/agent/agent.go:819` against `:808`, `:814-844` |
 | The engine must be "on 127.0.0.1" | Both the address check and the dialer accept any loopback IP: `127.0.0.0/8` and `::1` | `internal/agent/agent.go:264`, `:277` |
-| The package comment says Run relays the two calls to the engine | For a native model the engine receives `POST /api/chat`. The agent accepts the two listed routes, and the gateway sends it the chat route alone, since it answers `GET /v1/models` itself | `internal/agent/agent.go:4-6` against `internal/agent/ollama_native.go:501` and `internal/gateway/proxy.go:233-235` |
+| The package comment says Run relays the two calls to the engine | For a native model the engine receives `POST /api/chat`. The agent accepts the two listed routes, and the gateway sends it the chat route alone, since it answers `GET /v1/models` itself | `internal/agent/agent.go:4-6` against `internal/agent/ollama_native.go:501` and `internal/gateway/proxy.go:322-323` |
 
 ## Source of truth
 

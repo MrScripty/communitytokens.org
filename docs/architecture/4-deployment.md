@@ -98,8 +98,8 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | `/var/lib/ct/backups`, copied from `ct.db` | the deploy job runs SQLite's online backup as user `ct` before each switch | `deploy/remote.sh:62`, `:377-390`, `:513` |
 | sshd on TCP 22 | comes from the Ubuntu image; the repository opens the port in the security group and pins the host keys | `deploy/aws/create-infra.sh:41`; `deploy/aws/known_hosts:1-6` |
 | ct-agent dials `wss://communitytokens.org/agent/connect` | default server `https://communitytokens.org`; header `Authorization: Bearer` with the box token | `internal/agent/agent.go:46-47`, `:1014-1026` |
-| Gateway accepts the agent | route `/agent/connect` to `Hub.ServeAgent`, which looks the box up by the token's hash | `internal/gateway/api.go:105`; `internal/gateway/hub.go:299-312` |
-| Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per chat completion | `internal/gateway/proxy.go:43-46` |
+| Gateway accepts the agent | route `/agent/connect` to `Hub.ServeAgent`, which looks the box up by the token's hash | `internal/gateway/api.go:105`; `internal/gateway/hub.go:414-427` |
+| Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per chat completion | `internal/gateway/proxy.go:57-60` |
 | ct-agent to Ollama on loopback | Ollama at `http://127.0.0.1:11434`; the engine client dials loopback addresses only | `internal/engine/engine.go:21-39`; `internal/agent/agent.go:272-286` |
 | `~/.communitytokens/config.json`, mode 0600 | what enroll saves and run reads, the box token included | `internal/agent/agent.go:73-78`, `:109` |
 | Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:108-114`; `deploy/aws/infra.env:7` |
@@ -107,7 +107,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 
 ## How a producer's laptop reaches the network
 
-ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:233-236`, `:266-268`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:321`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:298`).
+ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:322-323`, `:442-444`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:513`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:298`).
 
 | Step | What happens | Source |
 |---|---|---|
@@ -116,8 +116,8 @@ ct-agent opens the connection, and each consumer chat call reaches the laptop ba
 | 3 | ct-agent accepts an engine address only as `http://` to a loopback IP address, any of `127.0.0.0/8` or `::1`; host names are refused, `localhost` included | `internal/agent/agent.go:258-270` |
 | 4 | ct-agent dials `wss://communitytokens.org/agent/connect` on TCP 443, with a 15 second dial timeout, sending the box token as `Authorization: Bearer` | `internal/agent/agent.go:59`, `:1014-1026` |
 | 5 | DNS answers with the Elastic IP; the security group admits TCP 443; Caddy ends TLS with the apex certificate and passes the connection to `127.0.0.1:8080` | `deploy/aws/create-infra.sh:40`, `:74`; `deploy/Caddyfile:38-42` |
-| 6 | The gateway's hub accepts the WebSocket and looks the box up by the hash of its token | `internal/gateway/api.go:105`; `internal/gateway/hub.go:299-312` |
-| 7 | A consumer calls `<box>.communitytokens.org/v1`. The gateway answers `GET /v1/models` from the box's card and relays `POST /v1/chat/completions` through the hub down the agent's WebSocket | `internal/gateway/api.go:112-119`; `internal/gateway/proxy.go:43-46` |
+| 6 | The gateway's hub accepts the WebSocket and looks the box up by the hash of its token | `internal/gateway/api.go:105`; `internal/gateway/hub.go:414-427` |
+| 7 | A consumer calls `<box>.communitytokens.org/v1`. The gateway answers `GET /v1/models` from the box's card and relays `POST /v1/chat/completions` through the hub down the agent's WebSocket | `internal/gateway/api.go:112-119`; `internal/gateway/proxy.go:57-60` |
 | 8 | ct-agent relays those calls, for the shared models only, to the engine on a loopback address; its HTTP client dials loopback addresses only, follows no redirect and uses no proxy | `internal/agent/agent.go:1-6`, `:272-286` |
 | 9 | The engine's answer goes back up the same WebSocket to the gateway, then through Caddy to the consumer; Caddy's `flush_interval -1` passes streamed parts on as they arrive | `deploy/Caddyfile:39-41`, `:54-56` |
 
@@ -242,7 +242,7 @@ Both long-running units are enabled on every deploy (`deploy/remote.sh:361`). Th
 | unix `/run/caddy/admin.sock` | Caddy admin API | `caddy reload` from systemd | `deploy/Caddyfile:5`; `deploy/caddy.service:16`, `:24-25` |
 | TCP 22 | sshd from the Ubuntu image | the operator's computer | `deploy/aws/create-infra.sh:41` |
 
-The TLS approval route, `GET /internal/tls-ask`, is served on the internal listener alone (`internal/gateway/api.go:131-137`). On the public listener, the apex answers 404 for every URL path under `/internal/` (`internal/gateway/api.go:107`); a request to a box host goes to the box proxy, which answers `OPTIONS` on any path with 204 and every other request under `/internal/` with 404 (`internal/gateway/api.go:112-119`; `internal/gateway/proxy.go:185-197`).
+The TLS approval route, `GET /internal/tls-ask`, is served on the internal listener alone (`internal/gateway/api.go:131-137`). On the public listener, the apex answers 404 for every URL path under `/internal/` (`internal/gateway/api.go:107`); a request to a box host goes to the box proxy, which answers `OPTIONS` on any path with 204 and every other request under `/internal/` with 404 (`internal/gateway/api.go:112-119`; `internal/gateway/proxy.go:247-261`).
 
 ### Connections out of the host
 
