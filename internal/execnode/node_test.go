@@ -691,7 +691,7 @@ func TestNodeDoesNotFollowRedirect(t *testing.T) {
 	}))
 	defer target.Close()
 	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusFound)
+		http.Redirect(w, r, target.URL+connectPath, http.StatusFound)
 	}))
 	defer redirector.Close()
 

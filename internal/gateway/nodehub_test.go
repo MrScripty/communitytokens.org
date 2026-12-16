@@ -539,9 +539,9 @@ func TestNodeResultRefusedCharacter(t *testing.T) {
 		want error
 	}{
 		{"safe text", "rain, 12 degrees \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", nil},
-		{"right-to-left override", "ab‮cd", ErrNodeFailed},
+		{"right-to-left override", "ab\u202ecd", ErrNodeFailed},
 		{"bare tag characters", "ab\U000e0067\U000e0062cd", ErrNodeFailed},
-		{"zero-width space", "ab​cd", ErrNodeFailed},
+		{"zero-width space", "ab\u200bcd", ErrNodeFailed},
 	} {
 		res := e.callAsync("node-text", testCall("call-text"))
 		f := n.nextCall()
