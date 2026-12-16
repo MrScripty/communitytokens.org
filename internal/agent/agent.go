@@ -33,6 +33,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/past5/communitytokens.org/internal/engine"
 	"github.com/past5/communitytokens.org/internal/hw"
+	"github.com/past5/communitytokens.org/internal/privfile"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -117,34 +118,11 @@ func LoadConfig(path string) (Config, error) {
 // SaveConfig writes c to path with mode 0600 through a temporary file renamed into place, so a
 // crash never leaves half a configuration. A missing folder is made with mode 0700.
 func SaveConfig(path string, c Config) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".config-*.json")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() { _ = os.Remove(tmp) }() // gone already after the rename
-	for _, step := range []func() error{
-		func() error { return f.Chmod(0o600) },
-		func() error { _, err := f.Write(append(b, '\n')); return err },
-		f.Sync,
-	} {
-		if err := step(); err != nil {
-			_ = f.Close()
-			return err
-		}
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return privfile.Write(path, append(b, '\n'))
 }
 
 // Env is what the agent uses of the computer it runs on. A zero field means the real thing; tests

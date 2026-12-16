@@ -8,9 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/past5/communitytokens.org/internal/privfile"
 )
 
 // Config is ct-exec's state, at <dir>/config.json with mode 0600. Token is the node token and is
@@ -105,56 +106,21 @@ func SaveSecrets(dir string, s map[string]string) error {
 // readPrivate reads path, at most maxStateBytes, and refuses a file whose mode lets group or others
 // read or write it.
 func readPrivate(path string) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: path is a fixed name inside the node's own directory
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%s: mode %v lets others read it; run chmod 600 on it", filepath.Base(path), fi.Mode().Perm())
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxStateBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxStateBytes {
+	b, err := privfile.Read(path, maxStateBytes)
+	var me *privfile.ModeError
+	switch {
+	case errors.As(err, &me):
+		return nil, fmt.Errorf("%s: mode %v lets others read it; run chmod 600 on it", filepath.Base(path), me.Mode)
+	case errors.Is(err, privfile.ErrTooLarge):
 		return nil, fmt.Errorf("%s: larger than %d bytes", filepath.Base(path), maxStateBytes)
+	case err != nil:
+		return nil, err
 	}
 	return bytes.TrimSpace(b), nil
 }
 
-// writePrivate writes b to <dir>/<name> with mode 0600 through a temporary file in dir and a
-// rename, creating dir with mode 0700 when it is missing.
-func writePrivate(dir, name string, b []byte) (err error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, "."+name+".*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() {
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(tmp)
-		}
-	}()
-	if err = f.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err = f.Write(b); err != nil {
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, name))
+// writePrivate writes b to <dir>/<name> with mode 0600, whole and then renamed, creating dir with
+// mode 0700 when it is missing.
+func writePrivate(dir, name string, b []byte) error {
+	return privfile.Write(filepath.Join(dir, name), b)
 }

@@ -165,6 +165,13 @@ linters:
             - "**/internal/plugkit/**"
           allow:
             - $gostd
+        # The private-file writer sits below the agent, the node and the gateway, which all import it.
+        privfile:
+          list-mode: strict
+          files:
+            - "**/internal/privfile/**"
+          allow:
+            - $gostd
         # Test packages never reach a shipped binary.
         prod:
           list-mode: lax
