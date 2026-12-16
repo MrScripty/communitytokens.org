@@ -83,22 +83,27 @@ Allowed values for `limits`:
 | `max_requests` | 1 to 16 requests per call with hosts, 0 without |
 | `max_response_bytes` | 1 to 4 194 304 for one response with hosts, 0 without |
 
-The fetch allows a request only when its method, scheme, host and port are in the manifest, every address the host resolves to is public, and the answer is text or JSON within the limits. It follows no redirect and refuses a response that echoes a secret.
+The fetch allows a request only when its method, scheme, host and port are in the manifest, every address the host resolves to is public, and the answer is text or JSON within the limits. It follows no redirect and refuses a response that echoes a secret. ADR 0021 holds the whole contract in its checked-fetch table: the optional `path_prefix` of a host, a body on POST alone and at most 65 536 bytes, the three request headers a guest may set, the content types a response may carry, and every error code a guest can see, with the step that sends it.
 
 ## Build
 
+Build with the Go toolchain that `go.mod` names on its `toolchain` line, from a clean checkout:
+
 ```
-GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -o weather_lookup.wasm ./path/to/plugin
+GOTOOLCHAIN=go1.27.5 GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -trimpath -buildvcs=false -o weather_lookup.wasm ./path/to/plugin
 shasum -a 256 weather_lookup.wasm
 ```
 
-Put the hash into the manifest's `sha256`. A minimal Go module is about 4 MiB.
+`-trimpath` keeps the build folder's path out of the module and `-buildvcs=false` keeps the version-control stamp out, so the steward's build in another folder gives the same bytes and the same hash. `scripts/build.sh` builds the binaries the same way, and `TestPluginBuildIsReproducible` (`internal/plugkit`) builds the test plugin in two folders and compares the bytes. Put the hash into the manifest's `sha256`. A minimal Go module is about 4 MiB.
+
+A module from another language loads when it meets the same interface. `Load` refuses a module that uses reference types, so a toolchain that turns them on by default needs them turned off: ADR 0021 names the Rust flag.
+
 
 ## How a tool joins
 
 A tool joins through a reviewed pull request that holds its source and its manifest. The review reads the source, the hosts and the limits. After the merge:
 
-1. The steward builds the module from the merged source, checks that its hash equals the manifest's, and runs `ct-gateway admin approve-plugin manifest.json`.
+1. The steward builds the module from the merged source with the command above, checks that its hash equals the manifest's, and runs `ct-gateway admin approve-plugin manifest.json`.
 2. For a plugin with hosts, the steward binds it to the nodes that may run it with `admin bind-plugin`.
 3. Each operator puts `NAME.wasm` and `NAME.json` into the node's `plugins` folder and switches the plugin on with `ct-exec enable NAME`.
 
