@@ -1,0 +1,281 @@
+package plugin
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+const validManifest = `{
+ "name": "weather_lookup",
+ "description": "Looks up the weather.",
+ "input_schema": {"type":"object","properties":{"city":{"type":"string"}},"required":["city"],"additionalProperties":false},
+ "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+ "hosts": [{"scheme":"https","host":"api.example.org","port":443,"methods":["GET"],"secret":"API_KEY","secret_header":"X-Api-Key"}],
+ "secrets": ["API_KEY"],
+ "limits": {"timeout_ms":5000,"memory_mb":64,"max_result_bytes":4096,"max_requests":4,"max_response_bytes":65536}
+}`
+
+func mustValid(t *testing.T) Manifest {
+	t.Helper()
+	m, err := Parse([]byte(validManifest))
+	if err != nil {
+		t.Fatalf("valid manifest refused: %v", err)
+	}
+	return m
+}
+
+func TestManifestValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(m *Manifest)
+		field  string // empty: valid
+	}{
+		{"valid", func(m *Manifest) {}, ""},
+		{"name too short", func(m *Manifest) { m.Name = "ab" }, "name"},
+		{"name uppercase", func(m *Manifest) { m.Name = "Weather" }, "name"},
+		{"name leading digit", func(m *Manifest) { m.Name = "1abc" }, "name"},
+		{"name too long", func(m *Manifest) { m.Name = "a" + strings.Repeat("b", 48) }, "name"},
+		{"name longest", func(m *Manifest) { m.Name = "a" + strings.Repeat("b", 47) }, ""},
+		{"name ct prefix", func(m *Manifest) { m.Name = "ct_tool" }, "name"},
+		{"description empty", func(m *Manifest) { m.Description = "" }, "description"},
+		{"description too long", func(m *Manifest) { m.Description = strings.Repeat("a", 1025) }, "description"},
+		{"description longest", func(m *Manifest) { m.Description = strings.Repeat("a", 1024) }, ""},
+		{"description bad utf8", func(m *Manifest) { m.Description = "a\xffb" }, "description"},
+		{"description control", func(m *Manifest) { m.Description = "a\nb" }, "description"},
+		{"schema empty", func(m *Manifest) { m.InputSchema = nil }, "input_schema"},
+		{"schema array", func(m *Manifest) { m.InputSchema = json.RawMessage(`[]`) }, "input_schema"},
+		{"schema type string", func(m *Manifest) { m.InputSchema = json.RawMessage(`{"type":"string"}`) }, "input_schema"},
+		{"schema no type", func(m *Manifest) { m.InputSchema = json.RawMessage(`{}`) }, "input_schema"},
+		{"schema unresolvable", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"a":{"$ref":"#/$defs/missing"}}}`)
+		}, "input_schema"},
+		{"schema too big", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","description":"` + strings.Repeat("a", 16384) + `"}`)
+		}, "input_schema"},
+		{"sha short", func(m *Manifest) { m.SHA256 = "abc" }, "sha256"},
+		{"sha upper", func(m *Manifest) { m.SHA256 = strings.Repeat("A", 64) }, "sha256"},
+		{"sha not hex", func(m *Manifest) { m.SHA256 = strings.Repeat("g", 64) }, "sha256"},
+		{"hosts nine", func(m *Manifest) {
+			m.Hosts = nil
+			m.Secrets = nil
+			for i := 0; i < 9; i++ {
+				m.Hosts = append(m.Hosts, Host{Scheme: "https", Host: "h" + string(rune('a'+i)) + ".example.org", Port: 443, Methods: []string{"GET"}})
+			}
+		}, "hosts"},
+		{"hosts eight", func(m *Manifest) {
+			m.Hosts = nil
+			m.Secrets = nil
+			for i := 0; i < 8; i++ {
+				m.Hosts = append(m.Hosts, Host{Scheme: "https", Host: "h" + string(rune('a'+i)) + ".example.org", Port: 443, Methods: []string{"GET"}})
+			}
+		}, ""},
+		{"scheme http", func(m *Manifest) { m.Hosts[0].Scheme = "http" }, "hosts"},
+		{"host upper", func(m *Manifest) { m.Hosts[0].Host = "API.example.org" }, "hosts"},
+		{"host no dot", func(m *Manifest) { m.Hosts[0].Host = "example" }, "hosts"},
+		{"host trailing dot", func(m *Manifest) { m.Hosts[0].Host = "example.org." }, "hosts"},
+		{"host ipv4", func(m *Manifest) { m.Hosts[0].Host = "93.184.216.34" }, "hosts"},
+		{"host ipv6", func(m *Manifest) { m.Hosts[0].Host = "[::1]" }, "hosts"},
+		{"host localhost", func(m *Manifest) { m.Hosts[0].Host = "localhost" }, "hosts"},
+		{"host dot localhost", func(m *Manifest) { m.Hosts[0].Host = "a.localhost" }, "hosts"},
+		{"host underscore", func(m *Manifest) { m.Hosts[0].Host = "a_b.example.org" }, "hosts"},
+		{"host with port", func(m *Manifest) { m.Hosts[0].Host = "example.org:443" }, "hosts"},
+		{"host empty label", func(m *Manifest) { m.Hosts[0].Host = "a..org" }, "hosts"},
+		{"host leading hyphen", func(m *Manifest) { m.Hosts[0].Host = "-a.example.org" }, "hosts"},
+		{"host numeric tld", func(m *Manifest) { m.Hosts[0].Host = "127.0.0.1.1" }, "hosts"},
+		{"port zero", func(m *Manifest) { m.Hosts[0].Port = 0 }, "hosts"},
+		{"port high", func(m *Manifest) { m.Hosts[0].Port = 65536 }, "hosts"},
+		{"port max", func(m *Manifest) { m.Hosts[0].Port = 65535 }, ""},
+		{"methods empty", func(m *Manifest) { m.Hosts[0].Methods = nil }, "hosts"},
+		{"methods delete", func(m *Manifest) { m.Hosts[0].Methods = []string{"DELETE"} }, "hosts"},
+		{"methods lower", func(m *Manifest) { m.Hosts[0].Methods = []string{"get"} }, "hosts"},
+		{"methods both", func(m *Manifest) { m.Hosts[0].Methods = []string{"GET", "POST"} }, ""},
+		{"secret without header", func(m *Manifest) { m.Hosts[0].SecretHeader = "" }, "hosts"},
+		{"header without secret", func(m *Manifest) { m.Hosts[0].Secret = "" }, "hosts"},
+		{"secret not declared", func(m *Manifest) { m.Hosts[0].Secret = "OTHER_KEY" }, "hosts"},
+		{"header Host", func(m *Manifest) { m.Hosts[0].SecretHeader = "Host" }, "hosts"},
+		{"header content-length", func(m *Manifest) { m.Hosts[0].SecretHeader = "content-length" }, "hosts"},
+		{"header Transfer-Encoding", func(m *Manifest) { m.Hosts[0].SecretHeader = "Transfer-Encoding" }, "hosts"},
+		{"header Connection", func(m *Manifest) { m.Hosts[0].SecretHeader = "CONNECTION" }, "hosts"},
+		{"header Cookie", func(m *Manifest) { m.Hosts[0].SecretHeader = "Cookie" }, "hosts"},
+		{"header bad char", func(m *Manifest) { m.Hosts[0].SecretHeader = "X Key" }, "hosts"},
+		{"header digit first", func(m *Manifest) { m.Hosts[0].SecretHeader = "1Key" }, "hosts"},
+		{"header too long", func(m *Manifest) { m.Hosts[0].SecretHeader = "X" + strings.Repeat("a", 64) }, "hosts"},
+		{"secrets nine", func(m *Manifest) {
+			m.Hosts[0].Secret, m.Hosts[0].SecretHeader = "", ""
+			m.Secrets = nil
+			for i := 0; i < 9; i++ {
+				m.Secrets = append(m.Secrets, "KEY_"+string(rune('A'+i)))
+			}
+		}, "secrets"},
+		{"secret lower", func(m *Manifest) { m.Secrets = []string{"api_key"}; m.Hosts[0].Secret = "api_key" }, "secrets"},
+		{"secret one char", func(m *Manifest) { m.Secrets = []string{"A"}; m.Hosts[0].Secret = "A" }, "secrets"},
+		{"secret unused", func(m *Manifest) { m.Secrets = []string{"API_KEY", "UNUSED_KEY"} }, "secrets"},
+		{"timeout low", func(m *Manifest) { m.Limits.TimeoutMS = 99 }, "limits.timeout_ms"},
+		{"timeout min", func(m *Manifest) { m.Limits.TimeoutMS = 100 }, ""},
+		{"timeout high", func(m *Manifest) { m.Limits.TimeoutMS = 30001 }, "limits.timeout_ms"},
+		{"timeout max", func(m *Manifest) { m.Limits.TimeoutMS = 30000 }, ""},
+		{"memory low", func(m *Manifest) { m.Limits.MemoryMB = 15 }, "limits.memory_mb"},
+		{"memory min", func(m *Manifest) { m.Limits.MemoryMB = 16 }, ""},
+		{"memory high", func(m *Manifest) { m.Limits.MemoryMB = 257 }, "limits.memory_mb"},
+		{"result zero", func(m *Manifest) { m.Limits.MaxResultBytes = 0 }, "limits.max_result_bytes"},
+		{"result high", func(m *Manifest) { m.Limits.MaxResultBytes = 262145 }, "limits.max_result_bytes"},
+		{"result max", func(m *Manifest) { m.Limits.MaxResultBytes = 262144 }, ""},
+		{"requests zero with hosts", func(m *Manifest) { m.Limits.MaxRequests = 0 }, "limits.max_requests"},
+		{"requests high", func(m *Manifest) { m.Limits.MaxRequests = 17 }, "limits.max_requests"},
+		{"requests max", func(m *Manifest) { m.Limits.MaxRequests = 16 }, ""},
+		{"response zero with hosts", func(m *Manifest) { m.Limits.MaxResponseBytes = 0 }, "limits.max_response_bytes"},
+		{"response high", func(m *Manifest) { m.Limits.MaxResponseBytes = 4194305 }, "limits.max_response_bytes"},
+		{"response max", func(m *Manifest) { m.Limits.MaxResponseBytes = 4194304 }, ""},
+		{"no hosts, no requests", func(m *Manifest) {
+			m.Hosts, m.Secrets = nil, nil
+			m.Limits.MaxRequests, m.Limits.MaxResponseBytes = 0, 0
+		}, ""},
+		{"no hosts, requests set", func(m *Manifest) {
+			m.Hosts, m.Secrets = nil, nil
+			m.Limits.MaxResponseBytes = 0
+		}, "limits.max_requests"},
+		{"no hosts, response set", func(m *Manifest) {
+			m.Hosts, m.Secrets = nil, nil
+			m.Limits.MaxRequests = 0
+		}, "limits.max_response_bytes"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := mustValid(t)
+			tc.mutate(&m)
+			err := m.Validate()
+			if tc.field == "" {
+				if err != nil {
+					t.Fatalf("expected valid, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected an error naming %q, got none", tc.field)
+			}
+			if !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("error %q does not name %q", err, tc.field)
+			}
+		})
+	}
+}
+
+func TestManifestParseStrict(t *testing.T) {
+	bad := map[string]string{
+		"unknown field":      strings.Replace(validManifest, `"name"`, `"extra":1,"name"`, 1),
+		"two objects":        validManifest + validManifest,
+		"trailing text":      validManifest + " x",
+		"array":              "[" + validManifest + "]",
+		"null":               "null",
+		"empty":              "",
+		"unknown host field": strings.Replace(validManifest, `"scheme"`, `"path":"/","scheme"`, 1),
+		"unknown limit":      strings.Replace(validManifest, `"timeout_ms"`, `"cpu":1,"timeout_ms"`, 1),
+		"invalid manifest":   strings.Replace(validManifest, `weather_lookup`, `ct_x`, 1),
+	}
+	for name, in := range bad {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse([]byte(in)); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+	if _, err := Parse([]byte(validManifest + "\n  \n")); err != nil {
+		t.Fatalf("trailing white space refused: %v", err)
+	}
+}
+
+func TestCheckArgs(t *testing.T) {
+	m := mustValid(t)
+	tests := []struct {
+		name string
+		args string
+		ok   bool
+	}{
+		{"valid", `{"city":"Oslo"}`, true},
+		{"missing", `{}`, false},
+		{"extra", `{"city":"Oslo","x":1}`, false},
+		{"wrong type", `{"city":5}`, false},
+		{"null", `null`, false},
+		{"empty", ``, false},
+		{"not json", `{`, false},
+		{"array", `[]`, false},
+		{"trailing", `{"city":"a"} {}`, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := m.CheckArgs(json.RawMessage(tc.args))
+			if (err == nil) != tc.ok {
+				t.Fatalf("CheckArgs(%q) = %v, want ok=%v", tc.args, err, tc.ok)
+			}
+		})
+	}
+	loose := mustValid(t)
+	loose.InputSchema = json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`)
+	for _, a := range []string{`null`, ``, `{}`, `{"n":3}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
+			t.Errorf("CheckArgs(%q) on a schema with no required field: %v", a, err)
+		}
+	}
+	if err := loose.CheckArgs(json.RawMessage(`{"n":1.5}`)); err == nil {
+		t.Error("a fractional number passed an integer schema")
+	}
+	broken := mustValid(t)
+	broken.InputSchema = json.RawMessage(`{"type":`)
+	if err := broken.CheckArgs(json.RawMessage(`{}`)); err == nil {
+		t.Error("a broken schema checked an argument")
+	}
+}
+
+func TestAllows(t *testing.T) {
+	m := mustValid(t)
+	m.Hosts = append(m.Hosts, Host{Scheme: "https", Host: "post.example.org", Port: 8443, Methods: []string{"GET", "POST"}})
+	tests := []struct {
+		name                 string
+		method, scheme, host string
+		port                 int
+		ok                   bool
+	}{
+		{"match", "GET", "https", "api.example.org", 443, true},
+		{"method", "POST", "https", "api.example.org", 443, false},
+		{"scheme", "GET", "http", "api.example.org", 443, false},
+		{"host", "GET", "https", "other.example.org", 443, false},
+		{"host upper", "GET", "https", "API.example.org", 443, false},
+		{"host suffix", "GET", "https", "x.api.example.org", 443, false},
+		{"port", "GET", "https", "api.example.org", 8443, false},
+		{"second host post", "POST", "https", "post.example.org", 8443, true},
+		{"method lower", "get", "https", "api.example.org", 443, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h, ok := m.Allows(tc.method, tc.scheme, tc.host, tc.port)
+			if ok != tc.ok {
+				t.Fatalf("Allows = %v, want %v", ok, tc.ok)
+			}
+			if ok && h.Host != tc.host {
+				t.Fatalf("returned host %q", h.Host)
+			}
+		})
+	}
+	h, _ := m.Allows("GET", "https", "api.example.org", 443)
+	if h.Secret != "API_KEY" || h.SecretHeader != "X-Api-Key" {
+		t.Fatalf("host lost its secret: %+v", h)
+	}
+}
+
+func TestOutbound(t *testing.T) {
+	m := mustValid(t)
+	if !m.Outbound() {
+		t.Error("manifest with a host is not outbound")
+	}
+	m.Hosts = nil
+	if m.Outbound() {
+		t.Error("manifest with no host is outbound")
+	}
+}
+
+func TestFileSHA256(t *testing.T) {
+	if got, want := FileSHA256([]byte("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; got != want {
+		t.Fatalf("got %s", got)
+	}
+}
