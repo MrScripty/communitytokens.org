@@ -8,7 +8,7 @@ Proposed
 
 ADR 0017 sends plugin tool calls to Execution Nodes that dial out to the
 gateway, and ADR 0019 has the gateway sign each forwarded call: "node, tool,
-key label, time and a digest of the arguments." The design
+call id, time and a digest of the arguments." The design
 (`docs/design/2026-12-15-mcp-basework-design.md`, "How a call flows") puts a
 signed call on the connection the node dialled. Neither fixes the frames, the
 token format, the bytes a receipt signs or where the key lives. The plan's
@@ -62,15 +62,17 @@ Task 2.4 pins them, with this rule for the argument bytes:
   `encoding/json`: `v` (1), `gateway` (the domain), `kid` (the first 16 hex
   characters of the SHA-256 of the public key), `call` (the tool call's id,
   which is its ledger row's id), `node`, `tool`, `plugin_sha256` (the
-  plugin's approved module hash), `key` (the caller's key
-  label), `ts` (Unix seconds) and `args_sha256`. It signs those bytes with
+  plugin's approved module hash), `ts` (Unix seconds) and `args_sha256`.
+  The receipt carries no key label: the `call` id resolves to the key at the
+  gateway, and a label would let a node operator link every call from one
+  key (yboily's review of #211). It signs those bytes with
   Ed25519, and the call frame carries the bytes as they were signed. The
   arguments travel as `json.Marshal` writes a raw message: compact, with `<`,
   `>` and `&` escaped as `\u003c`, `\u003e` and `\u0026`. `args_sha256` is the
   SHA-256 of those bytes, which are the bytes the node decodes from the frame.
 - **What a receipt proves.** Whoever holds the public key can check that this
   gateway sent this node a call to this tool, built from the module with
-  this hash, for the key with this label, at this time, with arguments that
+  this hash, as the call with this id, at this time, with arguments that
   hash to this value. It holds no argument
   text. It proves nothing about what the node did with the call.
 - **The key.** The gateway's Ed25519 seed sits in one file beside the

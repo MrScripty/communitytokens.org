@@ -15,7 +15,7 @@ Proposed
 - **Vouched callers by default.** Accountability follows the vouch: a refusal counts against the key and against the boxes that vouched for it, and the steward can revoke either. Tool calls reuse the existing vouch, and one box gives at most 20 key vouches.
 - **Refusal counts stay with the steward.** They are held by key id, shown by label through an admin command, and kept off the public ledger. Every refusal answers with one fixed message.
 - **The ledger counts.** One row per tool call: node, tool, key, status, duration. Arguments and results stay out of the database and the logs.
-- **Signed receipts.** The gateway signs each forwarded call: node, tool, key label, time and a digest of the arguments. A node operator who keeps receipts can show where a request came from.
+- **Signed receipts.** The gateway signs each forwarded call: node, tool, call id, time and a digest of the arguments. The call id resolves to the caller's key at the gateway alone, so a node operator who keeps receipts can ask the steward where a request came from and cannot link one key's calls.
 - **Kill switches.** The steward pauses all tools, disables one tool or disables one node. The operator disables a plugin. Each applies on the next call.
 
 ## Consequences
