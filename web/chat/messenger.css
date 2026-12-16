@@ -272,6 +272,10 @@ html.has-max {
   overflow: hidden;
 }
 
+.window.is-min {
+  flex: 0 0 auto;
+}
+
 .window.is-min,
 .window.is-max,
 .desktop:has([data-donate-line]:not([hidden])) .window.is-min,
@@ -735,7 +739,6 @@ label,
   background: var(--code);
   color: var(--ink);
   border: 1px solid var(--mid);
-  font-size: 0.9rem;
 }
 
 .handoff {
@@ -744,7 +747,6 @@ label,
   background: var(--code);
   border-left: 3px solid var(--navy);
   color: var(--ink);
-  font-size: 0.9rem;
 }
 
 .progress-wrap {
@@ -892,7 +894,6 @@ label,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.9rem;
 }
 
 .attach-chip-remove {

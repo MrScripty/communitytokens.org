@@ -862,7 +862,11 @@
     }
 
     function fillBoxes() {
-      const list = state.boxes.slice();
+      const list = state.boxes.slice().sort((a, b) => {
+        const aOpen = !a.isBrowserNode && !a.vouched_only ? 0 : (!a.isBrowserNode ? 1 : 2);
+        const bOpen = !b.isBrowserNode && !b.vouched_only ? 0 : (!b.isBrowserNode ? 1 : 2);
+        return aOpen - bOpen;
+      });
       if (ON_SITE && (list.length > 0 || (state.box && state.box.isPool))) {
         list.unshift(buildPoolBox(state.boxes));
       }
@@ -3076,10 +3080,14 @@
         }
         // Once per conversation, when what the model read and wrote reaches 80% of its context.
         // Without the engine's usage report the page cannot tell, so it says nothing.
-        if (context > 0 && !convo.warned && usage && Number.isFinite(usage.prompt_tokens) && completion >= 0 &&
-          usage.prompt_tokens + completion >= 0.8 * context) {
+        const servedTarget = resolvedBox(servedBox, box);
+        const actualContext = (servedTarget && servedTarget.contexts && servedModel ? (servedTarget.contexts.get(servedModel) || 0) : 0)
+          || (servedModel ? (box.contexts.get(servedModel) || 0) : 0)
+          || context;
+        if (actualContext > 0 && !convo.warned && usage && Number.isFinite(usage.prompt_tokens) && completion >= 0 &&
+          usage.prompt_tokens + completion >= 0.8 * actualContext) {
           convo.warned = true;
-          note(p, "near", "This conversation is near the model's " + num(context) +
+          note(p, "near", "This conversation is near the model's " + num(actualContext) +
             "-token context. The model may drop the oldest messages from what it reads. Start a new conversation to keep every message in view.");
         }
       }
