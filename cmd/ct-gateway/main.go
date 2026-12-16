@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -28,7 +30,7 @@ const (
 const usage = `usage:
   ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
-                   [--donate-url https://buy.stripe.com/...]
+                   [--donate-url https://buy.stripe.com/...] [--receipt-key PATH]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
   ct-gateway version`
 
@@ -70,10 +72,14 @@ func main() {
 }
 
 type serveConfig struct {
-	db, listen, internalListen, dl, domain, origin, donate string
+	db, listen, internalListen, dl, domain, origin, donate, receiptKey string
 }
 
-// parseServe reads serve's flags. --origin defaults to https://<domain>.
+// receiptKeyFile is the receipt key's file name beside the database when --receipt-key is unset.
+const receiptKeyFile = "receipt-ed25519.key"
+
+// parseServe reads serve's flags. --origin defaults to https://<domain>, and --receipt-key to
+// receipt-ed25519.key in the database's directory.
 func parseServe(args []string) (serveConfig, error) {
 	var c serveConfig
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -86,8 +92,13 @@ func parseServe(args []string) (serveConfig, error) {
 		"(default https://<domain>; for a local run: --domain communitytokens.localhost --origin http://communitytokens.localhost:8080)")
 	fs.StringVar(&c.donate, "donate-url", "", "Stripe payment link for the page's Donate, https://buy.stripe.com/... or\n"+
 		"https://donate.stripe.com/...; unset, the page shows none")
+	fs.StringVar(&c.receiptKey, "receipt-key", "", "the gateway's Ed25519 receipt key, made with mode 0600 when absent\n"+
+		"(default "+receiptKeyFile+" beside --db)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
+	}
+	if c.receiptKey == "" {
+		c.receiptKey = filepath.Join(filepath.Dir(c.db), receiptKeyFile)
 	}
 	if fs.NArg() > 0 {
 		return c, fmt.Errorf("serve takes no arguments, got %q", fs.Args())
@@ -98,25 +109,27 @@ func parseServe(args []string) (serveConfig, error) {
 	return c, nil
 }
 
-// newSite wires the hub, the box proxy and the gateway, with the landing page, the dashboard and
-// the messenger, for c on st.
-func newSite(ctx context.Context, st *store.Store, c serveConfig) (*gateway.Hub, *gateway.Gateway, error) {
+// newSite wires the hub, the node hub, the box proxy and the gateway, with the landing page, the
+// dashboard and the messenger, for c on st. The node hub signs receipts with key.
+func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.PrivateKey) (*gateway.Hub, *gateway.NodeHub, *gateway.Gateway, error) {
 	hub := gateway.NewHub(ctx, st, time.Now)
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = c.domain
 	gw := gateway.NewGateway(hub, proxy)
 	if err := gw.SetOrigin(c.origin); err != nil {
 		hub.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := gw.SetDonateURL(c.donate); err != nil {
 		hub.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	nodes := gateway.NewNodeHub(st, time.Now, key, c.domain)
+	gw.SetNodes(nodes)
 	gw.DLDir = c.dl
 	gw.Site = web.Handler()
 	gw.Chat = web.Chat()
-	return hub, gw, nil
+	return hub, nodes, gw, nil
 }
 
 func serve(ctx context.Context, args []string) error {
@@ -128,7 +141,12 @@ func serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	hub, gw, err := newSite(ctx, st, c)
+	key, err := gateway.LoadOrCreateReceiptKey(c.receiptKey)
+	if err != nil {
+		_ = st.Close()
+		return err
+	}
+	hub, nodes, gw, err := newSite(ctx, st, c, key)
 	if err != nil {
 		_ = st.Close()
 		return err
@@ -138,6 +156,7 @@ func serve(ctx context.Context, args []string) error {
 	pubLn, err := lc.Listen(ctx, "tcp", c.listen)
 	if err != nil {
 		hub.Close()
+		nodes.Close()
 		_ = st.Close()
 		return err
 	}
@@ -145,6 +164,7 @@ func serve(ctx context.Context, args []string) error {
 	if err != nil {
 		_ = pubLn.Close()
 		hub.Close()
+		nodes.Close()
 		_ = st.Close()
 		return err
 	}
@@ -166,9 +186,11 @@ func serve(ctx context.Context, args []string) error {
 	case serveErr = <-errc:
 		log.Printf("listener stopped: %v", serveErr)
 	}
-	// Agents first: relays still running end with "box went offline" and write their ledger rows.
-	// Then the listeners wait for their handlers. Then the store, which nothing uses any more.
+	// Agents and nodes first: relays still running end with "box went offline" and write their
+	// ledger rows, and tool calls in flight end with the node offline. Then the listeners wait for
+	// their handlers. Then the store, which nothing uses any more.
 	hub.Close()
+	nodes.Close()
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	for _, s := range []*http.Server{pub, internal} {

@@ -27,6 +27,7 @@ flowchart LR
   browser["Visitor's browser<br/>landing page, dashboard, messenger"]
   app["Consumer's app or script<br/>OpenAI-compatible client with an API key"]
   agent["ct-agent<br/>on a producer's computer"]
+  execnode["ct-exec<br/>on an Execution Node"]
   opshell["Operator's shell<br/>deploy/admin.sh over SSH"]
   caddy["Caddy<br/>TLS and certificates"]
 
@@ -43,6 +44,7 @@ flowchart LR
     dlfiles["Downloads<br/>install.sh and agent binaries"]
     proxy["Proxy<br/>key, rate limit, shaping, relay, ledger row"]
     hub["Hub<br/>agent WebSockets, slots, queue, heartbeat"]
+    nodehub["Node hub<br/>node WebSockets, signed calls, heartbeat"]
     subgraph stpkg["Store: internal/store"]
       storepkg["Store<br/>SQL for every table"]
       journal["Events journal<br/>written with each row it records"]
@@ -60,6 +62,7 @@ flowchart LR
   browser -->|"HTTPS"| caddy
   app -->|"HTTPS with an API key"| caddy
   agent -->|"WSS with its box token, frames both ways"| caddy
+  execnode -->|"WSS with its node token, frames both ways"| caddy
   caddy -->|"127.0.0.1:8080"| router
   caddy -->|"127.0.0.1:8081, before a box certificate"| tlsask
   router -->|"apex pages and files"| site
@@ -69,6 +72,7 @@ flowchart LR
   router -->|"apex POST /api/keys"| keyissue
   router -->|"apex /install.sh and /dl/"| dlfiles
   router -->|"apex /agent/connect"| hub
+  router -->|"apex /exec/connect and GET /api/gateway-key"| nodehub
   router -->|"box host /v1/"| proxy
   readapi --> cardcache
   readapi --> statscache
@@ -86,6 +90,7 @@ flowchart LR
   keyissue -->|"keys and settings"| storepkg
   proxy -->|"key, box row, usage row"| storepkg
   hub -->|"token lookup, card, connection rows"| storepkg
+  nodehub -->|"node token lookup, node row"| storepkg
   tlsask -->|"is the box enrolled"| storepkg
   storepkg -->|"same transaction"| journal
   storepkg -->|"WAL, one connection"| dbfile
@@ -95,7 +100,7 @@ flowchart LR
 
   classDef ext fill:#f3e8d6,stroke:#8a6d3b,color:#222222
   classDef data fill:#e3eef8,stroke:#3b6a8a,color:#222222
-  class browser,app,agent,opshell,caddy ext
+  class browser,app,agent,execnode,opshell,caddy ext
   class dbfile,dldir data
 ```
 
@@ -112,6 +117,7 @@ flowchart LR
 | Downloads | Serves `install.sh` (a copy of `deploy/install.sh` made by the build) and the agent binaries from the `--dl` folder, opened with `os.OpenRoot` so a path cannot leave it. | `internal/gateway/api.go:767-809`, `scripts/build.sh:61` |
 | Proxy | The box API at `<box>.communitytokens.org/v1`: `GET /v1/models` from the card, and relayed `POST /v1/chat/completions`, `/v1/images/generations`, `/v1/audio/speech` and `/v1/audio/transcriptions` (up to 10 MiB multipart audio). Checks the key, counts the rate limit (20 a minute and 200 a day per key), checks the box and shared model, shapes chat requests to the answer cap, limits image `n` to 4, enforces per-endpoint non-executable response content types with `nosniff`, streams answers back with a 30-second write deadline, and writes one ledger row. | `internal/gateway/proxy.go` |
 | Hub | Accepts each agent's WebSocket after checking its box token, keeps the latest machine card (a `hello` after the first on a connection replaces it at most once every 10 seconds, and its memory and GPU figures are held to what a computer can have), runs 2 slots and a 20-place queue per box with owners first, sends a `ping` every 15 seconds and closes a line silent for 45 seconds. | `internal/gateway/hub.go:93-106`, `internal/gateway/hub.go:302-403`, `internal/gateway/hub.go:434-466`, `internal/gateway/hub.go:471-554`, `internal/gateway/hub.go:562-610` |
+| Node hub | Accepts each Execution Node's WebSocket after checking its node token, keeps the plugins its latest `hello` lists, pings every 15 seconds and closes a line silent for 45 seconds or whose node the database shows disabled, deleted or given another token. Forwards each tool call with a signed receipt and waits for its result until the plugin's timeout plus 2 seconds. | `internal/gateway/nodehub.go:41`, `internal/gateway/nodehub.go:272`, `internal/gateway/nodehub.go:417`, `internal/gateway/nodehub.go:461` |
 | Store | Every SQL statement, on one SQLite connection in WAL mode with a 5-second busy wait. Migrations run at each open, in one transaction; a fresh database gets every column from the schema. | `internal/store/store.go:66-102` |
 | Events journal | The `events` table: `box_online`, `box_offline`, `call` and `key_issued`, each written in the same transaction as the row it records. `/api/activity` pages through it; `key_issued` is counted and kept off that page. | `internal/store/store.go:1005-1241`, `internal/gateway/api.go:1023-1113` |
 | Admin | `ct-gateway admin`, a second process started from the server's shell. It changes the same database file, which the serving process reads on each request, so a change applies without a restart. | `cmd/ct-gateway/main.go:189-205`, `internal/gateway/admin.go:14-145`, `deploy/admin.sh:31` |
@@ -164,6 +170,8 @@ Every route the gateway serves. Hosts: **apex** is `communitytokens.org`; **box*
 | GET | `/install.sh` | apex | none | `installScript`, `internal/gateway/api.go:769` | The install script (`deploy/install.sh` in the repository) from the download folder. |
 | GET | `/dl/{file}` | apex | none | `download`, `internal/gateway/api.go:773` | One agent binary or checksum file from the download folder. |
 | any | `/agent/connect` | apex | box token as `Authorization: Bearer` | `Hub.ServeAgent`, `internal/gateway/hub.go:302` | Upgrades to the agent's WebSocket. 401 without a known token, 403 for a disabled box, 503 while the gateway shuts down. |
+| GET | `/api/gateway-key` | apex | none | `gatewayKey`, `internal/gateway/nodehub.go:546` | The key receipts are signed with: `{"alg":"ed25519","key_id":...,"public_key":...}`, the public key in base64 (ADR 0020). 404 when the gateway runs no node hub. |
+| any | `/exec/connect` | apex | node token as `Authorization: Bearer` | `NodeHub.ServeNode`, `internal/gateway/nodehub.go:272` | Upgrades to an Execution Node's WebSocket. 401 without a known token, 403 for a disabled node, 503 while the gateway shuts down, 404 when the gateway runs no node hub. |
 | any | `/api/` (any other) | apex | none | inline, `internal/gateway/api.go:106` | JSON 404 "not found". |
 | any | `/internal/` and below | apex | none | `http.NotFound`, `internal/gateway/api.go:107` | 404 on the public listener, whatever the site serves. |
 | any | `/` (everything else) | apex | none | `site`, `internal/gateway/api.go:153`, then `web.Handler`, `web/web.go:42` | The landing page, the dashboard and their files; 404 for an unknown path, 405 for a method other than GET or HEAD. |

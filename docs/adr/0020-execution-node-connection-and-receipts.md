@@ -1,0 +1,92 @@
+# 0020. Execution Nodes dial /exec/connect, and the gateway signs a receipt for each call
+
+## Status
+
+Proposed
+
+## Context
+
+ADR 0017 sends plugin tool calls to Execution Nodes that dial out to the
+gateway, and ADR 0019 has the gateway sign each forwarded call: "node, tool,
+key label, time and a digest of the arguments." The design
+(`docs/design/2026-12-15-mcp-basework-design.md`, "How a call flows") puts a
+signed call on the connection the node dialled. Neither fixes the frames, the
+token format, the bytes a receipt signs or where the key lives. The plan's
+Task 2.4 pins them, with this rule for the argument bytes:
+
+> json.Marshal compacts ToolFrame.Args, so the bytes on the wire are the
+> compact form. NodeHub.Call compacts c.Args once (json.Compact; invalid JSON
+> is an error before anything is sent), hashes those bytes for ArgsSHA256 and
+> sends those bytes; the node hashes the Args it receives.
+
+## Decision
+
+- **The connection.** A node runs `ct-exec`, which dials a websocket to
+  `wss://<domain>/exec/connect` with `Authorization: Bearer <node token>`. A
+  missing or unknown token answers 401 and a disabled node 403. The node sends
+  `hello` with its card within 10 s, and the gateway answers `welcome` with
+  the node's name and the gateway's public key. A second connection on one
+  token replaces the first. A later `hello` replaces the card. The read limit
+  is 1 MiB. The heartbeat is the agent hub's: a ping every 15 s, the
+  connection closed after 45 s of silence, and closed when the database shows
+  the node disabled, deleted or given another token.
+- **The frames** (`internal/proto/tool.go`): `hello`, `welcome`, `call`,
+  `result`, `ping` and `pong`, as JSON text messages. A `call` carries a
+  frame id, the tool, the arguments, the receipt bytes and the signature. A
+  `result` carries the id and the text, `is_error` when the tool reported an
+  error, or a code in `e` when the node could not run the call: `busy`,
+  `unknown_plugin`, `hash_mismatch`, `bad_receipt`, `timeout`, `sandbox` or
+  `too_large`.
+- **The call's end.** The gateway waits for the result until the plugin's
+  timeout plus 2 s. Past that the call has timed out, and a result that
+  arrives later is dropped. The connection ending first fails every call in
+  flight on it. A result whose message is not UTF-8, or whose text passes the
+  call's result limit, fails the call.
+- **The token.** A node token is `cte_` plus 52 base32 characters (32 random
+  bytes), stored as a SHA-256 hash. This extends ADR 0005's table, and
+  `.gitleaks.toml` holds rule `ct-node-token` for it. The steward issues
+  tokens with an admin command; self-service enrolment for nodes is left for
+  later work.
+- **The receipt.** For each call the gateway marshals `proto.Receipt` with
+  `encoding/json`: `v` (1), `gateway` (the domain), `kid` (the first 16 hex
+  characters of the SHA-256 of the public key), `call` (the tool call's id,
+  which is its ledger row's id), `node`, `tool`, `key` (the caller's key
+  label), `ts` (Unix seconds) and `args_sha256`. It signs those bytes with
+  Ed25519, and the call frame carries the bytes as they were signed. The
+  arguments travel as `json.Marshal` writes a raw message: compact, with `<`,
+  `>` and `&` escaped as `<`, `>` and `&`. `args_sha256` is the
+  SHA-256 of those bytes, which are the bytes the node decodes from the frame.
+- **What a receipt proves.** Whoever holds the public key can check that this
+  gateway sent this node a call to this tool, for the key with this label, at
+  this time, with arguments that hash to this value. It holds no argument
+  text. It proves nothing about what the node did with the call.
+- **The key.** The gateway's Ed25519 seed sits in one file beside the
+  database, named `receipt-ed25519.key` unless `--receipt-key` names another
+  path. The file holds the 32-byte seed in base64 and a newline, with
+  mode 0600. The gateway makes it at its first start and refuses to start on a
+  file that group or others can read. `GET /api/gateway-key` answers
+  `{"alg":"ed25519","key_id":...,"public_key":...}`.
+- **Rotation.** Replacing the file and restarting the gateway rotates the
+  key. Each node learns the new key from its next `welcome`, and pins it.
+
+## Consequences
+
+- The gateway holds its first long-lived private key. A copy of the file
+  signs receipts as this gateway, so it stays out of the repository, the
+  database and the deploy job's database copies.
+- The deploy job's backups copy `ct.db` alone, so the key needs its own place
+  in the host's backups. A lost key means a new one, and receipts signed
+  before then verify only under the old public key.
+- A plugin sees its arguments in compact form, with `<`, `>` and `&`
+  escaped. The JSON means the same.
+- A node token is one more secret format for gitleaks to catch.
+
+## Options turned down
+
+- **The key in the settings table.** Every copy of the database, the deploy
+  job's backups among them, would then hold a private key.
+- **A key per node.** A third party would then need the key for each node,
+  and a receipt would stop tying the call to one published gateway key.
+- **Reusing the agent's frames.** They carry a machine card and streamed
+  bodies, which a node has no use for, and a tool call needs the receipt and
+  the result codes they lack.

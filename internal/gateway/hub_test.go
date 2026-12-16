@@ -105,6 +105,15 @@ func (c *fakeClock) Advance(d time.Duration) {
 	}
 }
 
+// dueIn reports whether a timer is due d from now. The node hub's tests wait on it: the hello
+// timer, which nobody stops, also counts in Pending.
+func (c *fakeClock) dueIn(d time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at := c.t.Add(d)
+	return slices.ContainsFunc(c.timers, func(tm fakeTimer) bool { return tm.at.Equal(at) })
+}
+
 func (c *fakeClock) Pending() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

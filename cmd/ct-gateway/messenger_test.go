@@ -21,11 +21,12 @@ func TestMessengerPage(t *testing.T) {
 	if err := st.InsertBox(t.Context(), store.Box{Name: "sevslaptop", TokenHash: "x", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	hub, gw, err := newSite(t.Context(), st, cfg)
+	hub, nodes, gw, err := newSite(t.Context(), st, cfg, testKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
+	t.Cleanup(nodes.Close)
 	get := func(host, path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
 		r.Host = host

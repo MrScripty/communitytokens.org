@@ -76,6 +76,7 @@ type Gateway struct {
 
 	hub   *Hub
 	proxy *Proxy
+	nodes *NodeHub // the Execution Node hub behind /exec/connect, set by SetNodes; nil serves neither route
 	// st takes each request's context without its cancellation: a store call takes milliseconds and
 	// runs to the end when the client leaves, so a write lands and a figure the cache keeps serves
 	// the next reader.
@@ -148,6 +149,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
 	m.HandleFunc("/agent/browser", g.serveBrowserAgent)
+	m.HandleFunc("/exec/connect", g.serveNode)
+	m.HandleFunc("GET /api/gateway-key", g.gatewayKey)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not found") })
 	m.HandleFunc("/internal/", http.NotFound) // never the site's, whatever the site serves
 	m.HandleFunc("/", g.site)
@@ -362,10 +365,11 @@ func clientIP(r *http.Request) string {
 
 // Secrets are random bytes in lowercase base32 behind a prefix secret scanners can recognise.
 const (
-	prefixKey    = "ctk_" // consumer and owner keys
-	prefixToken  = "ctt_" // box tokens
-	prefixSecret = "cts_" // enrollment browser and redeem secrets
-	prefixInvite = "cti_" // producer invites
+	prefixKey       = "ctk_" // consumer and owner keys
+	prefixToken     = "ctt_" // box tokens
+	prefixSecret    = "cts_" // enrollment browser and redeem secrets
+	prefixInvite    = "cti_" // producer invites
+	prefixNodeToken = "cte_" // Execution Node tokens (ADR 0020)
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)

@@ -1,6 +1,7 @@
 # Operations
 
-How merges, gate changes, flaky tests, the change freeze and CI outages work.
+How merges, gate changes, flaky tests, the change freeze, CI outages and the
+receipt key work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -106,3 +107,24 @@ A CI run bills 14 to 15 minutes: nine jobs, each rounded up to the whole
 minute (read on 11 December 2026, when December's use stood at 353
 minutes). Read the remaining minutes before the freeze on Tuesday 15
 December 2026.
+
+## The receipt key
+
+The gateway signs a receipt for each tool call it sends an Execution Node
+(ADR 0020). The key is an Ed25519 seed in base64 in one file, mode 0600,
+owned by the gateway's user.
+
+- Where it lives: `receipt-ed25519.key` beside the database, which is
+  `/var/lib/ct/receipt-ed25519.key` on the host, unless
+  `ct-gateway serve --receipt-key PATH` names another file. The gateway makes
+  the file at its first start.
+- The gateway refuses to start when group or others can read the file. Set it
+  back with `chmod 600` and start again.
+- Backups: the deploy job's copies in `/var/lib/ct/backups` hold `ct.db`
+  alone. A backup of `/var/lib/ct` holds the key, and a copy of the key is as
+  secret as the key: anyone with one signs receipts as this gateway.
+- Rotation: replace the file with a new key, or remove it so the gateway
+  makes one, and restart the gateway. Each node pins the key from its next
+  `welcome`, and `GET /api/gateway-key` shows the new key id. Receipts signed
+  before the rotation verify under the old public key alone, so keep that
+  public key where whoever checks old receipts can find it.
