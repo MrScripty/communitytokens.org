@@ -205,6 +205,11 @@ type Env struct {
 	// NoSaveToken makes enroll save the configuration without the box token and print the token
 	// once, on a line that starts with TokenLinePrefix, for the supervisor to keep.
 	NoSaveToken bool
+	// EngineKey is the key a supervisor gave this one process through --engine-key-fd (ADR 0024).
+	// Every request to the engine carries it as "Authorization: Bearer EngineKey": detection's,
+	// the model reads and every relayed call. Nothing else is sent it, and it is never printed or
+	// saved. Enroll and configure take it only with EngineURL. Status sends none.
+	EngineKey string
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -318,9 +323,22 @@ func checkEngineURL(raw string) error {
 		raw, engine.OllamaURL)
 }
 
-// engineClient calls the engine. Its dialer connects only to loopback addresses, and it follows no
-// redirect and uses no proxy, so a relayed call reaches nothing but the engine on this computer.
-func engineClient() *http.Client {
+// keyTransport sends the engine key on every request through rt.
+type keyTransport struct {
+	rt  http.RoundTripper
+	key string
+}
+
+func (k keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context()) // a RoundTripper must not change the caller's request
+	req.Header.Set("Authorization", "Bearer "+k.key)
+	return k.rt.RoundTrip(req)
+}
+
+// engineClient calls the engine, sending key, when there is one, as a bearer token on every
+// request. Its dialer connects only to loopback addresses, and it follows no redirect and uses no
+// proxy, so a relayed call, and the key, reach nothing but the engine on this computer.
+func engineClient(key string) *http.Client {
 	d := &net.Dialer{Timeout: 5 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
@@ -328,10 +346,11 @@ func engineClient() *http.Client {
 		}
 		return nil
 	}}
-	return &http.Client{
-		Transport:     &http.Transport{Proxy: nil, DialContext: d.DialContext, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second},
-		CheckRedirect: noRedirect,
+	var rt http.RoundTripper = &http.Transport{Proxy: nil, DialContext: d.DialContext, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second}
+	if key != "" {
+		rt = keyTransport{rt: rt, key: key}
 	}
+	return &http.Client{Transport: rt, CheckRedirect: noRedirect}
 }
 
 // call sends one request to the gateway's API and returns its status and body.
@@ -608,11 +627,14 @@ func detectEngine(ctx context.Context, env Env, wantModel string) (proto.EngineI
 		if err != nil {
 			return proto.EngineInfo{}, nil, err
 		}
-		info, models, err := engine.DetectAt(ctx, base)
+		info, models, err := engine.DetectAt(engine.WithKey(ctx, env.EngineKey), base)
 		if err != nil {
 			return proto.EngineInfo{}, nil, fmt.Errorf("%w: start Ollama, LM Studio, vLLM, llama.cpp's llama-server or another OpenAI-compatible server on this computer and run the command again", err)
 		}
 		return info, models, nil
+	}
+	if env.EngineKey != "" {
+		return proto.EngineInfo{}, nil, errors.New("an engine key goes only to the engine it is for: name that engine with --engine")
 	}
 	found, err := engine.DetectAll(ctx)
 	if err != nil {
@@ -763,7 +785,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
-	client := engineClient()
+	client := engineClient(env.EngineKey)
 	for i := range chosen {
 		var read bool
 		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
@@ -1155,12 +1177,12 @@ func validBox(s string) bool {
 func (r *runner) prepare(ctx context.Context) error {
 	env, cfg := r.env, r.cfg
 	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
-	info, models, err := engine.DetectAt(ctx, base)
+	info, models, err := engine.DetectAt(engine.WithKey(ctx, env.EngineKey), base)
 	if err != nil {
 		return fmt.Errorf("%w: start the engine and run ct-agent run again", err)
 	}
 	info.BaseURL = base
-	client := engineClient()
+	client := engineClient(env.EngineKey)
 	var shared []proto.Model
 	numCtx := map[string]int{} // each model's own num_ctx parameter
 	for _, name := range cfg.Models {

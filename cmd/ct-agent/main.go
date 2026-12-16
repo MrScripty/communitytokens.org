@@ -1,9 +1,10 @@
 // Command ct-agent shares a model on this computer through communitytokens.org.
 //
 //	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
-//	                     [--token-stdin | --token-fd N] [--config PATH]
-//	ct-agent configure [--engine URL] [--model NAME] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--config PATH]
+//	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]
+//	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]
+//	ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N]
+//	             [--config PATH]
 //	ct-agent status [--config PATH]
 package main
 
@@ -45,6 +46,10 @@ A program that supervises ct-agent can keep the box token out of config.json: en
 --no-save-token prints the token once, on a line that starts with "ct-box-token: ", and
 run --token-stdin or --token-fd N reads it from the first line of standard input or of
 descriptor N at each start.
+
+enroll, configure and run take --engine-key-fd N on macOS and Linux: a supervisor whose engine
+wants a key passes it on the first line of inherited descriptor N. ct-agent sends it as a bearer
+token to the engine alone, and never prints or saves it; enroll and configure need --engine with it.
 `
 
 // runAgent serves the box; tests stand in for it.
@@ -58,9 +63,9 @@ var stdin io.Reader
 
 var synopsis = map[string]string{
 	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
-		"[--token-stdin | --token-fd N] [--config PATH]",
-	"configure": "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--config PATH]",
+		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
+	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]",
+	"run":       "ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 }
 
@@ -115,7 +120,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
 	vouchedOnly := new(bool)
+	engineKeyFD := new(int)
 	if cmd == "enroll" || cmd == "configure" || cmd == "run" {
+		fs.IntVar(engineKeyFD, "engine-key-fd", -1, "read the engine's key from the first line of inherited file `descriptor` N "+
+			"(macOS and Linux) and send it to the engine alone as a bearer token; never printed or saved")
 		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions,videos, or all)")
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
@@ -159,11 +167,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet bool
+	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet, engineKeyFDSet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "token-fd":
 			tokenFDSet = true
+		case "engine-key-fd":
+			engineKeyFDSet = true
 		case "allow-tools":
 			allowToolsSet = true
 		case "allow-endpoints":
@@ -182,6 +192,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
 		fs.Usage()
 		return 2
+	}
+	if engineKeyFDSet {
+		if msg := engineKeyFDProblem(*engineKeyFD); msg != "" {
+			_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
+			fs.Usage()
+			return 2
+		}
 	}
 	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
@@ -205,6 +222,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	var engineKey string
+	if engineKeyFDSet {
+		if engineKey, err = readEngineKeyFD(*engineKeyFD); err != nil {
+			_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
+			return 1
+		}
+	}
 	modelArg := strings.Join(models, ",")
 	env := agent.Env{
 		ConfigPath:        *configPath,
@@ -220,6 +244,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		VouchedOnlySet:    vouchedOnlySet,
 		Token:             token,
 		NoSaveToken:       *noSaveToken,
+		EngineKey:         engineKey,
 	}
 	switch cmd {
 	case "enroll":
@@ -319,6 +344,17 @@ func tokenFlagProblem(fromStdin, fdSet bool, fd int) string {
 		return "--token-fd must be a descriptor number, 0 or more"
 	case fd == 1 || fd == 2:
 		return fmt.Sprintf("--token-fd %d is standard output or standard error; pass a descriptor of its own, such as 3", fd)
+	}
+	return ""
+}
+
+// engineKeyFDProblem says what is wrong with --engine-key-fd fd, or "" when nothing is.
+func engineKeyFDProblem(fd int) string {
+	switch {
+	case fd < 0:
+		return "--engine-key-fd must be a descriptor number, 0 or more"
+	case fd == 1 || fd == 2:
+		return fmt.Sprintf("--engine-key-fd %d is standard output or standard error; pass a descriptor of its own, such as 3", fd)
 	}
 	return ""
 }

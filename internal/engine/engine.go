@@ -43,15 +43,35 @@ type Detected struct {
 	HasLoaded bool
 }
 
+// keyContext is the context key under which WithKey stores the engine key.
+type keyContext struct{}
+
+// WithKey returns ctx carrying key, which every detection request made with the returned context
+// sends to the engine as "Authorization: Bearer key" (ADR 0024). An empty key sends no header.
+// Only DetectAt reads it: DetectAll and Detect scan the usual ports of engines nobody named, and
+// a key is for the one engine its producer named.
+func WithKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, keyContext{}, key)
+}
+
+// SetKey sets req's Authorization header to the engine key ctx carries, if any.
+func SetKey(ctx context.Context, req *http.Request) {
+	if k, _ := ctx.Value(keyContext{}).(string); k != "" {
+		req.Header.Set("Authorization", "Bearer "+k)
+	}
+}
+
 // DetectAll probes Ollama (11434), LM Studio (1234), vLLM (8000) and llama-server / OpenAI-compatible
 // servers (8080) concurrently and returns every answering engine in port order.
 func DetectAll(ctx context.Context) ([]Detected, error) {
+	ctx = WithKey(ctx, "")
 	return detectAll(ctx, OllamaURL, LMStudioURL, VLLMURL, LlamaURL)
 }
 
 // Detect probes Ollama (11434), LM Studio (1234), vLLM (8000) and llama-server (8080), in that
 // order, on their default loopback ports and takes the first that answers.
 func Detect(ctx context.Context) (proto.EngineInfo, []proto.Model, error) {
+	ctx = WithKey(ctx, "")
 	return detect(ctx, OllamaURL, LMStudioURL, VLLMURL, LlamaURL)
 }
 
@@ -170,6 +190,7 @@ func doWithHeader(ctx context.Context, method, url string, body io.Reader, out a
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	SetKey(ctx, req)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
