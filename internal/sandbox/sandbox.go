@@ -96,6 +96,9 @@ type Plugin struct {
 // and compiles wasm. It refuses a module without _start, one that imports anything other than
 // WASI preview 1 functions and ct.fetch and ct.fetch_read, and one whose table passes
 // maxTableEntries.
+//
+// Load ends when ctx ends, with an error that wraps ctx.Err(). wazero's compile does not read ctx,
+// so the compile runs on in the background to its end and its runtime is then closed.
 func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*Plugin, error) {
 	if lim.TimeoutMS <= 0 || lim.MemoryMB <= 0 || lim.MaxResultBytes <= 0 {
 		return nil, fmt.Errorf("sandbox: limits need a positive timeout, memory and result cap: %+v", lim)
@@ -103,17 +106,43 @@ func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*P
 	if lim.MemoryMB > math.MaxUint32/pagesPerMiB {
 		return nil, fmt.Errorf("sandbox: memory limit %d MiB is too large", lim.MemoryMB)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("sandbox: load: %w", err)
+	}
 	cfg := wazero.NewRuntimeConfig().
 		WithCoreFeatures(features).
 		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(uint32(lim.MemoryMB * pagesPerMiB)).
 		WithCompilationCache(cache.cc)
-	rt := wazero.NewRuntimeWithConfig(ctx, cfg)
-	p, err := setup(ctx, rt, wasm)
-	if err != nil {
-		_ = rt.Close(ctx)
-		return nil, err
+	cctx := context.WithoutCancel(ctx)
+	rt := wazero.NewRuntimeWithConfig(cctx, cfg)
+	type built struct {
+		p   *Plugin
+		err error
 	}
+	done := make(chan built, 1)
+	go func() {
+		p, err := setup(cctx, rt, wasm)
+		done <- built{p, err}
+	}()
+	var b built
+	select {
+	case b = <-done:
+	case <-ctx.Done():
+		go func() {
+			<-done
+			_ = rt.Close(cctx)
+		}()
+		return nil, fmt.Errorf("sandbox: load: %w", ctx.Err())
+	}
+	if b.err == nil && ctx.Err() != nil {
+		b.err = fmt.Errorf("sandbox: load: %w", ctx.Err())
+	}
+	if b.err != nil {
+		_ = rt.Close(cctx)
+		return nil, b.err
+	}
+	p := b.p
 	p.timeout = time.Duration(lim.TimeoutMS) * time.Millisecond
 	p.maxOut = lim.MaxResultBytes
 	p.life, p.end = context.WithCancel(context.Background())

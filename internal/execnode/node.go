@@ -513,8 +513,9 @@ func (n *node) recheck(ctx context.Context, c *conn, end context.CancelFunc) {
 	}
 }
 
-// refresh reloads when the files changed and tells the gateway the new card. It runs on the
-// recheck goroutine.
+// refresh reloads when the files changed and tells the gateway the new card. The reload runs
+// outside the connection's context, so a connection that ends while modules load leaves the node a
+// whole plugin set for the next one; each load keeps its own deadline.
 func (n *node) refresh(ctx context.Context, c *conn, end context.CancelFunc) {
 	n.mu.Lock()
 	stamp := n.stamp
@@ -522,7 +523,7 @@ func (n *node) refresh(ctx context.Context, c *conn, end context.CancelFunc) {
 	if n.stampNow() == stamp {
 		return
 	}
-	_ = n.reload(ctx, false) // reload reports its own trouble; it returns an error only when forced
+	_ = n.reload(context.WithoutCancel(ctx), false) // reload reports its own trouble; it returns an error only when forced
 	if n.endOnNewServer(c, end) {
 		return
 	}

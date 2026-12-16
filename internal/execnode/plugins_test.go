@@ -221,3 +221,22 @@ func TestLoadPluginsDeadlineAndFixedReason(t *testing.T) {
 		t.Fatalf("skipped %v holds the module's error text", skipped)
 	}
 }
+
+// The load deadline holds with the real sandbox.Load: with a fresh cache the test plugin's compile
+// takes far longer than 1 ms, and the plugin is skipped within 500 ms.
+func TestLoadPluginsRealLoadDeadline(t *testing.T) {
+	dir := t.TempDir()
+	installPlugin(t, dir, "slow_one", "")
+	opts := defaultLoadOptions()
+	opts.loadTimeout = time.Millisecond
+	start := time.Now()
+	loaded, skipped := loadPlugins(t.Context(), dir, []string{"slow_one"}, nil, sandbox.NewCache(), "ct-exec/test", opts)
+	took := time.Since(start)
+	closeLoaded(t, loaded)
+	if len(loaded) != 0 || !slices.Equal(skipped, []Skipped{{"slow_one", ReasonLoadFailed}}) {
+		t.Fatalf("loaded %d, skipped %v after %v; want slow_one skipped with %q", len(loaded), skipped, took, ReasonLoadFailed)
+	}
+	if took > 500*time.Millisecond {
+		t.Fatalf("the load answered after %v, want within 500 ms", took)
+	}
+}

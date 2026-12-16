@@ -561,3 +561,35 @@ func TestLoadRefuses(t *testing.T) {
 		t.Error("Load accepted bytes that are no module")
 	}
 }
+
+// A load whose context has already ended loads nothing and answers the context's error.
+func TestLoadCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	p, err := Load(ctx, NewCache(), testPluginWasm, limits())
+	if p != nil {
+		_ = p.Close(context.Background())
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Load with a cancelled context = %v, want context.Canceled", err)
+	}
+}
+
+// A load ends at its context's deadline while the module compiles. The cache is fresh, so the
+// compile of the test plugin takes far longer than the 1 ms deadline; Load answers within 500 ms.
+func TestLoadShortDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	p, err := Load(ctx, NewCache(), testPluginWasm, limits())
+	took := time.Since(start)
+	if p != nil {
+		_ = p.Close(context.Background())
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Load with a 1 ms deadline = %v after %v, want context.DeadlineExceeded", err, took)
+	}
+	if took > 500*time.Millisecond {
+		t.Fatalf("Load with a 1 ms deadline answered after %v, want within 500 ms", took)
+	}
+}
