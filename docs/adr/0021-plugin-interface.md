@@ -96,7 +96,7 @@ that call's `Fetcher`. The checks run in this order, and the first that fails an
 | 4 | The host name resolves to at least one address | `address_refused` |
 | 5 | Every address passes `AddrAllowed` | `address_refused` |
 | 6 | A TLS 1.2 or later connection to the first address, checked again by the dialler, with a certificate for the manifest's host from the system roots. HTTP/1.1, no proxy, no connection reuse | `unreachable` |
-| 7 | The status is outside 300 to 399. No redirect is followed | `redirect` |
+| 7 | The status is outside 300 to 399; the guard follows no redirect | `redirect` |
 | 8 | The content type is `text/*`, `application/json` or ends in `+json`; the guest gets it in canonical form | `bad_content_type` |
 | 9 | The body, after gzip, is at most `limits.max_response_bytes` | `too_large` |
 | 10 | Neither the body nor the content type holds the secret sent on this request | `secret_reflected` |
