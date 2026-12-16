@@ -236,6 +236,17 @@ func TestCheckArgs(t *testing.T) {
 			t.Errorf("CheckArgs(%q) passed a duplicate key", a)
 		}
 	}
+	for _, a := range []string{`{"mode":"read","Mode":"delete"}`, `{"n":3,"o":{"mode":"read","MODE":"delete"}}`, `{"o":[{"b":{"k":1,"K":2}}]}`,
+		`{"mode":1,"\u004dode":2}`, `{"k":1,"\u212a":2}`, "{\"k\":1,\"\u212a\":2}"} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err == nil {
+			t.Errorf("CheckArgs(%q) passed keys that differ in case alone", a)
+		}
+	}
+	for _, a := range []string{`{"o":{"mode":1},"p":{"Mode":1}}`, `{"o":[{"k":1},{"K":2}]}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
+			t.Errorf("CheckArgs(%q): case twins in separate objects are no duplicate: %v", a, err)
+		}
+	}
 	for _, a := range []string{`{"n":3,"o":{"a":1},"p":{"a":1}}`, `{"o":[{"a":1},{"a":2}]}`, `{"o":{"a":{"a":{"a":1}}}}`} {
 		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
 			t.Errorf("CheckArgs(%q): the same key in separate objects is no duplicate: %v", a, err)
@@ -248,6 +259,18 @@ func TestCheckArgs(t *testing.T) {
 	broken.InputSchema = json.RawMessage(`{"type":`)
 	if err := broken.CheckArgs(json.RawMessage(`{}`)); err == nil {
 		t.Error("a broken schema checked an argument")
+	}
+}
+
+// TestFoldKey: two keys share a foldKey exactly when strings.EqualFold reports them equal.
+func TestFoldKey(t *testing.T) {
+	keys := []string{"mode", "Mode", "MODE", "k", "K", "\u212a", "σ", "ς", "Σ", "ss", "ß", "straße", "STRASSE", "a", "b", "", "é", "É"}
+	for _, a := range keys {
+		for _, b := range keys {
+			if (foldKey(a) == foldKey(b)) != strings.EqualFold(a, b) {
+				t.Errorf("foldKey(%q)==foldKey(%q) is %v, EqualFold is %v", a, b, foldKey(a) == foldKey(b), strings.EqualFold(a, b))
+			}
+		}
 	}
 }
 

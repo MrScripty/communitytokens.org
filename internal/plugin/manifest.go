@@ -322,7 +322,10 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 }
 
 // noDuplicateKeys walks the tokens of b, one valid JSON value, and fails on the first object that
-// holds a key twice. Keys compare as decoded, so an escaped spelling of a key is the same key.
+// holds a key twice. Keys compare as decoded, so an escaped spelling of a key is the same key, and
+// under strings.EqualFold, so "mode" and "Mode" are the same key: Go's encoding/json matches field
+// names without regard to case, and a plugin built on it would read the value the schema did not
+// check.
 func noDuplicateKeys(b []byte) error {
 	type frame struct {
 		seen    map[string]bool // nil for an array
@@ -344,7 +347,8 @@ func noDuplicateKeys(b []byte) error {
 			top = stack[len(stack)-1]
 		}
 		if top != nil && top.seen != nil && top.wantKey {
-			if key, ok := tok.(string); ok {
+			if raw, ok := tok.(string); ok {
+				key := foldKey(raw)
 				if top.seen[key] {
 					return errors.New("an object holds a key twice") // the key is argument text, kept out of the error
 				}
@@ -364,6 +368,18 @@ func noDuplicateKeys(b []byte) error {
 			stack = stack[:len(stack)-1]
 		}
 	}
+}
+
+// foldKey maps each rune of s to the smallest rune of its simple case-folding orbit, so two
+// strings have the same foldKey exactly when strings.EqualFold reports them equal.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, s)
 }
 
 // Outbound reports whether the manifest names at least one host.

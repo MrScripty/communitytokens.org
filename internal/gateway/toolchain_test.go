@@ -827,12 +827,21 @@ func TestNodeDropAfterSendNoFailover(t *testing.T) {
 	}
 }
 
-// TestDuplicateKeyIsSchemaRefusal: arguments with a duplicate key, at the top or nested, are
-// refused at step 6 and reach no node.
+// TestDuplicateKeyIsSchemaRefusal: arguments with a duplicate key, or keys that differ in case
+// alone, at the top or nested, are refused at step 6 and reach no node. The plugin's schema
+// allows extra properties, so the schema alone would pass each of them.
 func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
 	e := newToolEnv(t)
+	e.exec(`UPDATE plugins SET manifest_json=? WHERE name=?`,
+		strings.Replace(toolManifest(toolName, false), `"additionalProperties":false`, `"additionalProperties":true`, 1), toolName)
 	n := e.node("node-a", toolSHA, toolName)
-	for i, args := range []string{`{"city":"Vancouver","city":"Victoria"}`, `{"city":"Vancouver","city":"x"}`} {
+	for i, args := range []string{
+		`{"city":"Vancouver","city":"Victoria"}`,
+		`{"city":"Vancouver","\u0063ity":"x"}`,
+		`{"city":"Vancouver","extra":{"mode":"read","mode":"delete"}}`,
+		`{"city":"Vancouver","City":"Victoria"}`,
+		`{"city":"Vancouver","extra":[{"mode":"read","Mode":"delete"}]}`,
+	} {
 		wantToolText(t, e.call(toolKey, toolName, args), toolRefused, true)
 		if got, want := e.refusals(), []string{fmt.Sprintf("%s schema %d", toolKeyID, i+1)}; !slices.Equal(got, want) {
 			t.Fatalf("refusals %v, want %v", got, want)
