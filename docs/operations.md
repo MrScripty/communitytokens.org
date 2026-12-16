@@ -149,7 +149,7 @@ Reading the counts:
 ## The receipt key
 
 The gateway signs a receipt for each tool call it sends an Execution Node
-(ADR 0020). The key is an Ed25519 seed in base64 in one file, mode 0600,
+(ADR 0021). The key is an Ed25519 seed in base64 in one file, mode 0600,
 owned by the gateway's user.
 
 - Where it lives: `receipt-ed25519.key` beside the database, which is

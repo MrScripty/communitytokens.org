@@ -1,4 +1,4 @@
-# 0020. Execution Nodes dial /exec/connect, and the gateway signs a receipt for each call
+# 0021. Execution Nodes dial /exec/connect, and the gateway signs a receipt for each call
 
 ## Status
 
