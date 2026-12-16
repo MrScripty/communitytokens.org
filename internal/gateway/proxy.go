@@ -223,11 +223,14 @@ func statusOf(err error) int {
 }
 
 // allow counts one request for key id at now, or refuses it past the active per-minute or per-day
-// limit.
+// limit. A limit below 1 refuses every request; the window reads a per-day cap of 0 as none.
 func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, error) {
 	perMin, perDay, err := p.rateLimits(ctx)
 	if err != nil {
 		return false, err
+	}
+	if perMin < 1 || perDay < 1 {
+		return false, nil
 	}
 	return p.window.allow(id, now, perMin, perDay), nil
 }
