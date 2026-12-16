@@ -24,9 +24,12 @@ var _ Fetcher = (*fetch.Session)(nil)
 
 // The test plugin is built once per test binary, from testdata, with the standard toolchain. It
 // holds the raw cases (testdata/testplugin/raw.go) too, since each module costs wazero a compile.
+// sharedCache keeps the compiled code in the user's cache folder between runs, as the Go build
+// cache keeps packages: under -race the test plugin's compile takes about 11 s, and a warm run
+// loads it in well under a second.
 var (
 	testPluginWasm []byte
-	sharedCache    = NewCache()
+	sharedCache    *Cache
 )
 
 func TestMain(m *testing.M) {
@@ -44,14 +47,30 @@ func runMain(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, "ABORTED: building the test plugin:", err)
 		return 1
 	}
+	if sharedCache, err = testCache(); err != nil {
+		fmt.Fprintln(os.Stderr, "ABORTED: the compile cache:", err)
+		return 1
+	}
 	return m.Run()
+}
+
+// testCache is the cache the tests share: its folder is the one internal/execnode's tests use, so
+// either package's run compiles the test plugin for both.
+func testCache() (*Cache, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	return NewCacheDir(filepath.Join(base, "communitytokens.org", "wazero"))
 }
 
 func buildGuest(dir, pkg string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out := filepath.Join(dir, filepath.Base(pkg)+".wasm")
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, pkg) //nolint:gosec // G204: pkg is the testdata guest runMain names
+	// -buildvcs=false keeps the commit out of the module, so its bytes and its compile cache entry
+	// stay the same from one commit to the next.
+	cmd := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", out, pkg) //nolint:gosec // G204: pkg is the testdata guest runMain names
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, msg)

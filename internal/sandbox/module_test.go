@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 )
@@ -115,6 +116,40 @@ func TestLoadRefusesModules(t *testing.T) {
 				t.Fatal("Load accepted the module")
 			}
 		})
+	}
+}
+
+// A cache with a folder writes the compiled code there, and a second cache on the same folder,
+// as a later process makes, loads the module from it and runs it.
+func TestCacheDirKeepsCompiledCode(t *testing.T) {
+	dir := t.TempDir()
+	first, err := NewCacheDir(dir)
+	if err != nil {
+		t.Fatalf("NewCacheDir: %v", err)
+	}
+	p, err := Load(context.Background(), first, emptyModule, limits())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	_ = p.Close(context.Background())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("the cache folder holds no compiled code after a load")
+	}
+	second, err := NewCacheDir(dir)
+	if err != nil {
+		t.Fatalf("NewCacheDir again: %v", err)
+	}
+	p, err = Load(context.Background(), second, emptyModule, limits())
+	if err != nil {
+		t.Fatalf("Load from the folder: %v", err)
+	}
+	defer func() { _ = p.Close(context.Background()) }()
+	if got := mustText(t, p, `{}`, nil); got != "" {
+		t.Fatalf("result %q, want empty", got)
 	}
 }
 

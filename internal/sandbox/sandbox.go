@@ -66,6 +66,17 @@ type Cache struct{ cc wazero.CompilationCache }
 // NewCache returns an empty in-memory cache.
 func NewCache() *Cache { return &Cache{cc: wazero.NewCompilationCache()} }
 
+// NewCacheDir returns a cache that also keeps compiled code in dir, so a later process that loads
+// the same module with the same wazero version skips the compile. wazero writes each entry to a
+// temporary file and renames it, so processes may share dir.
+func NewCacheDir(dir string) (*Cache, error) {
+	cc, err := wazero.NewCompilationCacheWithDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: cache folder: %w", err)
+	}
+	return &Cache{cc: cc}, nil
+}
+
 // Plugin is one wazero runtime with the plugin's memory cap, and its compiled module. life ends
 // when Close begins, and every running call ends with it.
 type Plugin struct {
