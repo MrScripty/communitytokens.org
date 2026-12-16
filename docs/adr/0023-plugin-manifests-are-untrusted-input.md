@@ -43,7 +43,7 @@ promised the rules below, and Sev agreed on #211.
 - The error names the tool and the rule, and `approve-plugin` refuses the
   manifest with it.
 - A stored manifest passes `Validate` again each time it is read for serving.
-  The keyed server's `manifestOf` (stage 3) logs a row that fails and leaves
+  The keyed server's `manifestOf` logs a row that fails and leaves
   it off the server, so a row approved before these rules cannot reach
   `AddTool` or `CheckArgs`.
 

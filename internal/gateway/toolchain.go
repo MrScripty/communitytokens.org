@@ -157,7 +157,8 @@ type manifestCache struct {
 const maxCachedManifests = 256
 
 // manifestOf returns the parsed manifest of the stored plugin p, parsing its text once. It fails
-// when the text does not parse, or when the manifest's name or hash differs from the row's, so
+// when the text does not parse or fails plugin.Validate (a row approved before the schema rules
+// included, ADR 0023), or when the manifest's name or hash differs from the row's, so
 // every reader of a stored plugin gets the same checks.
 func (g *Gateway) manifestOf(p store.Plugin) (plugin.Manifest, error) {
 	key := sha256.Sum256([]byte(p.ManifestJSON))

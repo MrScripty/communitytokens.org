@@ -829,6 +829,41 @@ func TestToolListSkipsSchemaTheSDKRefuses(t *testing.T) {
 	}
 }
 
+// TestStoredRowsFailingValidateStayOff: rows stored before the schema rules (here written straight
+// into the table, past approve-plugin) with a schema nested 1001 deep under x-note, and with a
+// self-referencing $ref, are logged by name and left off the keyed server. The directory tools and
+// the good plugin still answer on the same keyed request, and a call to a left-out tool is unknown.
+func TestStoredRowsFailingValidateStayOff(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e := newToolEnv(t)
+	deep := strings.Repeat(`{"x-note":`, 1001) + `1` + strings.Repeat(`}`, 1001)
+	rows := map[string]string{
+		"deep_tool": strings.Replace(toolManifest("deep_tool", false), `"type":"object",`, `"type":"object","x-note":`+deep+`,`, 1),
+		"self_tool": strings.Replace(toolManifest("self_tool", false), `"type":"object",`, `"$ref":"#","type":"object",`, 1),
+	}
+	for name, m := range rows {
+		e.exec(`INSERT INTO plugins(name,manifest_json,sha256,approved_at) VALUES(?,?,?,?)`, name, m, toolSHA, e.clock.Now().Unix())
+	}
+	res := mcpFrom(t, e.gwEnv, "203.0.113.9", mcpListBody, "Authorization", "Bearer "+toolKey).want(t, http.StatusOK)
+	body := string(res.body)
+	if !strings.Contains(body, `"name":"`+toolName+`"`) || !strings.Contains(body, `"name":"ct_`) {
+		t.Fatalf("keyed list %.300s, want echo_tool and the directory tools", body)
+	}
+	for name := range rows {
+		if strings.Contains(body, name) {
+			t.Fatalf("keyed list shows %s, a stored row that fails Validate", name)
+		}
+		if !strings.Contains(logged.String(), "plugin "+name+":") {
+			t.Fatalf("log %q lacks a line naming %s", logged.String(), name)
+		}
+		if _, _, rpc := toolOutcome(t, e.call(toolKey, name, goodArgs)); rpc == nil {
+			t.Fatalf("a call to %s answered as a tool, want unknown tool", name)
+		}
+	}
+}
+
 // TestNodeDropAfterSendNoFailover: a node that reads the call frame and then drops has seen the
 // arguments.
 func TestNodeDropAfterSendNoFailover(t *testing.T) {
