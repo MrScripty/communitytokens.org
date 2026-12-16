@@ -29,15 +29,14 @@ import (
 // Errors Call returns when the node did not run the call to an end. ErrNodeOffline means the call
 // frame was never written, so the node saw nothing; ErrNodeLost means the write of the frame began
 // and the connection ended before a result, so the node may have read the arguments and run the
-// call. ErrNodeRanNothing means the node answered unknown_plugin or hash_mismatch: it holds no
-// plugin with the call's hash, so it ran nothing.
+// call. ErrNodeFailed covers every code but busy and timeout, unknown_plugin and hash_mismatch
+// among them: the node received the arguments.
 var (
-	ErrNodeOffline    = errors.New("node offline")
-	ErrNodeRanNothing = errors.New("node holds no plugin with the call's hash")
-	ErrNodeLost       = errors.New("node connection ended with the call sent")
-	ErrNodeBusy       = errors.New("node busy")
-	ErrNodeTimeout    = errors.New("node timed out")
-	ErrNodeFailed     = errors.New("node failed the call")
+	ErrNodeOffline = errors.New("node offline")
+	ErrNodeLost    = errors.New("node connection ended with the call sent")
+	ErrNodeBusy    = errors.New("node busy")
+	ErrNodeTimeout = errors.New("node timed out")
+	ErrNodeFailed  = errors.New("node failed the call")
 )
 
 const (
@@ -503,9 +502,8 @@ type NodeCall struct {
 
 // Call signs a receipt for c, sends it to node with the arguments, and waits for the result until
 // c.Timeout plus Grace. It returns the result's text and whether the tool reported an error, or
-// ErrNodeOffline (no byte of the frame was written), ErrNodeLost (the write of the frame began and
-// the connection ended), ErrNodeBusy, ErrNodeRanNothing, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
-// arguments that are not JSON, which reach no node.
+// one of the errors above, ctx's error, or an error for arguments that are not JSON, which reach
+// no node.
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error) {
 	switch {
 	case c.Timeout <= 0:
@@ -590,10 +588,7 @@ func (h *NodeHub) outcome(node string, id uint64, c NodeCall, r nodeResult) (str
 	case proto.ToolErrTimeout:
 		h.logf("node %s: call %d (%s) timed out on the node", node, id, c.Tool)
 		return "", false, ErrNodeTimeout
-	case proto.ToolErrUnknown, proto.ToolErrHash:
-		h.logf("node %s: call %d (%s) ran nothing: %s", node, id, c.Tool, r.f.Err)
-		return "", false, ErrNodeRanNothing
-	case proto.ToolErrReceipt, proto.ToolErrSandbox, proto.ToolErrTooLarge:
+	case proto.ToolErrUnknown, proto.ToolErrHash, proto.ToolErrReceipt, proto.ToolErrSandbox, proto.ToolErrTooLarge:
 		h.logf("node %s: call %d (%s) failed: %s", node, id, c.Tool, r.f.Err)
 		return "", false, ErrNodeFailed
 	default:

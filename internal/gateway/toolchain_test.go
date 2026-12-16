@@ -587,10 +587,11 @@ func TestBusyNodeFailsOver(t *testing.T) {
 	}
 }
 
-// TestNodeThatRanNothingFailsOver: a node that answers unknown_plugin or hash_mismatch ran no
-// plugin, so the call goes to the next node, and the one ledger row names the node that ran it.
-func TestNodeThatRanNothingFailsOver(t *testing.T) {
-	for _, code := range []string{proto.ToolErrUnknown, proto.ToolErrHash} {
+// TestNodeThatHadTheArgumentsKeepsTheCall: a node that answers unknown_plugin or hash_mismatch, or
+// sandbox after a failed receipt write, received the call frame and its arguments, as with
+// ErrNodeLost.
+func TestNodeThatHadTheArgumentsKeepsTheCall(t *testing.T) {
+	for _, code := range []string{proto.ToolErrUnknown, proto.ToolErrHash, proto.ToolErrSandbox} {
 		t.Run(code, func(t *testing.T) {
 			e := newToolEnv(t)
 			nodes := map[string]*fakeNode{"node-a": e.node("node-a", toolSHA, toolName), "node-b": e.node("node-b", toolSHA, toolName)}
@@ -606,27 +607,19 @@ func TestNodeThatRanNothingFailsOver(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("no node got the call within 5 s")
 			}
+			wantToolText(t, recvResp(t, ch), toolUnavailable, true)
+			e.wantLastRow(first, store.ToolNodeError)
 			other := map[string]string{"node-a": "node-b", "node-b": "node-a"}[first]
-			f := nodes[other].nextCall()
-			nodes[other].send(proto.ToolFrame{T: "result", ID: f.ID, Text: "from " + other})
-			wantToolText(t, recvResp(t, ch), "from "+other, false)
-			e.wantLastRow(other, store.ToolOK)
+			select {
+			case f := <-nodes[other].calls:
+				t.Fatalf("%s answered %s and the call went on to %s: %+v", first, code, other, f)
+			default:
+			}
 			if rows := e.toolCallRows(); len(rows) != 1 {
 				t.Fatalf("ledger %+v, want one row", rows)
 			}
 		})
 	}
-}
-
-// A call that every node answers with unknown_plugin ends as node_error on the last node tried.
-func TestNodeThatRanNothingEverywhereIsNodeError(t *testing.T) {
-	e := newToolEnv(t)
-	n := e.node("node-a", toolSHA, toolName)
-	ch := e.callAsync(toolKey, toolName, goodArgs)
-	f := n.nextCall()
-	n.send(proto.ToolFrame{T: "result", ID: f.ID, Err: proto.ToolErrUnknown})
-	wantToolText(t, recvResp(t, ch), toolUnavailable, true)
-	e.wantLastRow("node-a", store.ToolNodeError)
 }
 
 func TestBusyEveryNodeIsNodeError(t *testing.T) {

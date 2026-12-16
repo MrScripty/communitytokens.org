@@ -55,10 +55,17 @@ Task 2.4 pins them, with this rule for the argument bytes:
   node. A write of the frame that fails part way counts as sent: the node may
   have read the arguments near the frame's front, and the websocket does not
   say how much went out. So a send that fails on a connection that had not
-  ended before the write answers `ErrNodeLost`, also a send timeout. A busy
-  node, one that answers `unknown_plugin` or `hash_mismatch`, or one whose
-  connection had ended before the write began, passes the call to the next
-  node: none of them ran the plugin. "Ended" here means the hub's close of the socket had
+  ended before the write answers `ErrNodeLost`, also a send timeout. A node
+  whose connection had ended before the write began passes the call to the
+  next node, and so does a busy node. A busy node received the arguments, and
+  the ledger row names only the node that answered last. A node that answers
+  `unknown_plugin` or `hash_mismatch` received the arguments as well, so the
+  call goes to no other node and its `node_error` row names that node, as for
+  `ErrNodeLost`. Those answers arise only in a race with the hosting list the
+  node announced. A node that fails to keep the receipt answers `sandbox`
+  under the same rule. This reverses the stage 3 rule that passed those two
+  answers on; the cost is a call in that race that fails where a second node
+  could have run it. "Ended" here means the hub's close of the socket had
   returned. A reader that has finished leaves the socket open until the
   handler closes it, so it does not count. When the reader returns, on a
   frame the gateway cannot decode as on any other end, the handler closes the

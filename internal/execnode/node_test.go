@@ -287,11 +287,11 @@ func TestNodeBusy(t *testing.T) {
 func TestNodeUnknownPlugin(t *testing.T) {
 	e := newHubEnv(t)
 	dir, rn := e.online(t, nil)
-	if _, _, err := e.call(`{}`, "other_tool", testSHA()); !errors.Is(err, gateway.ErrNodeRanNothing) {
-		t.Fatalf("a call to a plugin the node lacks = %v, want ErrNodeRanNothing", err)
+	if _, _, err := e.call(`{}`, "other_tool", testSHA()); !errors.Is(err, gateway.ErrNodeFailed) {
+		t.Fatalf("a call to a plugin the node lacks = %v, want ErrNodeFailed", err)
 	}
-	if _, _, err := e.call(`{"do":"echo","text":"x"}`, echoTool, strings.Repeat("0", 64)); !errors.Is(err, gateway.ErrNodeRanNothing) {
-		t.Fatalf("a call with another module hash = %v, want ErrNodeRanNothing", err)
+	if _, _, err := e.call(`{"do":"echo","text":"x"}`, echoTool, strings.Repeat("0", 64)); !errors.Is(err, gateway.ErrNodeFailed) {
+		t.Fatalf("a call with another module hash = %v, want ErrNodeFailed", err)
 	}
 	waitFor(t, "the hash_mismatch line", func() bool { return strings.Contains(rn.out.String(), proto.ToolErrHash) })
 	if n := len(receiptLines(t, dir)); n != 0 {
@@ -313,8 +313,8 @@ func TestNodeDisableAppliesOnNextCall(t *testing.T) {
 	if err := SaveConfig(dir, c); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.call(`{"do":"echo","text":"after"}`, echoTool, testSHA()); !errors.Is(err, gateway.ErrNodeRanNothing) {
-		t.Fatalf("the call after disable = %v, want unknown_plugin (ErrNodeRanNothing)", err)
+	if _, _, err := e.call(`{"do":"echo","text":"after"}`, echoTool, testSHA()); !errors.Is(err, gateway.ErrNodeFailed) {
+		t.Fatalf("the call after disable = %v, want unknown_plugin (ErrNodeFailed)", err)
 	}
 	if h := e.hosting(); len(h) != 0 {
 		t.Fatalf("Hosting = %v after disable, want none", h)
@@ -657,5 +657,22 @@ func TestNodeHelloCard(t *testing.T) {
 	if card == nil || card.Version != "test" || card.MaxCalls != 3 || card.OS == "" || card.Arch == "" ||
 		!slices.Equal(card.Plugins, []proto.NodePlugin{{Name: echoTool, SHA256: testSHA()}}) {
 		t.Fatalf("hello card %+v", card)
+	}
+}
+
+// A node that cannot keep a call's receipt answers sandbox: it had the arguments, so the gateway
+// sends the call to no other node (ErrNodeFailed), and the plugin does not run.
+func TestNodeReceiptWriteFailure(t *testing.T) {
+	e := newHubEnv(t)
+	dir, rn := e.online(t, nil)
+	if err := os.Mkdir(filepath.Join(dir, "receipts.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.call(`{"do":"echo","text":"x"}`, echoTool, testSHA()); !errors.Is(err, gateway.ErrNodeFailed) {
+		t.Fatalf("a call whose receipt cannot be kept = %v, want ErrNodeFailed", err)
+	}
+	waitFor(t, "the receipt failure line", func() bool { return strings.Contains(rn.out.String(), "keeping a receipt failed") })
+	if strings.Contains(rn.out.String(), "call echo_tool: ok") {
+		t.Fatal("the plugin ran with no receipt kept")
 	}
 }

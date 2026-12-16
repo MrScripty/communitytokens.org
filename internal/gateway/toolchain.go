@@ -311,10 +311,11 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 }
 
 // forwardToolCall sends the call to the first node that takes it, trying each remaining node once
-// when one is busy, offline before the call frame's write began, or ran nothing because it holds no
-// plugin with the call's hash, and writes one ledger row. A
-// node whose connection ends after the write began (ErrNodeLost) may have read the arguments and
-// run the call: the call goes to no other node, and the node_error row names that node.
+// when one is busy or offline before the call frame's write began, and writes one ledger row. A
+// node that answers any other code, unknown_plugin and hash_mismatch among them, or whose
+// connection ends after the write began (ErrNodeLost), had the arguments: the call goes to no
+// other node, and the node_error row names that node. A busy node had them too, and the row names
+// the node that answered last (ADR 0020).
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
 	c := NodeCall{ID: newID(), Tool: m.Name, KeyLabel: caller.key.Label, SHA256: m.SHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}
@@ -351,9 +352,9 @@ func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugi
 }
 
 // nodeRanNothing reports whether err from NodeHub.Call means the node ran no part of the call, so
-// the next node may take it.
+// the next node may take it: the node was busy, or offline before the write began.
 func nodeRanNothing(err error) bool {
-	return errors.Is(err, ErrNodeBusy) || errors.Is(err, ErrNodeOffline) || errors.Is(err, ErrNodeRanNothing)
+	return errors.Is(err, ErrNodeBusy) || errors.Is(err, ErrNodeOffline)
 }
 
 // recordToolCall writes c as a ledger row dated start, with the time since start as its duration.
