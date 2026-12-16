@@ -141,6 +141,7 @@ go run ./cmd/ct-gateway serve \
 | `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, llama-server and media engines |
 | `internal/gateway` | Enrolment, hub, proxy, media metering, browser nodes, rooms, showcase, badges, leaderboard |
 | `internal/proto` | Wire frames shared by the gateway and agent |
+| `internal/plugin` | The plugin manifest: its parser, validation rules and argument check |
 | `internal/store` | SQLite ledger, box registry, vouches, awards, showcases and browser-tab counts |
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
 | `internal/hw` | Hardware detection for box cards |
