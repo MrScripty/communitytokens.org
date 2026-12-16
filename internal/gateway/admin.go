@@ -39,7 +39,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   profile BOX [--name "TEXT"] [--location "TEXT"] [--description "TEXT"]
                            update a box's display name, city, or description without re-enrolling
   vouch box|key ID [BY]    record a zero-PII peer vouch for a box or key (default BY: steward)
-  revoke-vouch box|key ID [BY]  revoke an active peer vouch (default BY: steward)`
+  revoke-vouch box|key ID [BY]  revoke an active peer vouch (default BY: steward)
+  mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS days (default 7)`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request (the answer cap at most once in 2
@@ -446,6 +447,31 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("revoked vouch on %s %s by %s\n", stType, subID, by)
+	case "mcp-counts":
+		days := 7
+		if len(rest) > 1 {
+			return fmt.Errorf("mcp-counts takes at most one argument\n%s", AdminUsage)
+		}
+		if len(rest) == 1 {
+			n, err := strconv.Atoi(strings.TrimSpace(rest[0]))
+			if err != nil || n < 1 {
+				return fmt.Errorf("mcp-counts takes a whole number of days, 1 or more\n%s", AdminUsage)
+			}
+			days = n
+		}
+		since := now().UTC().AddDate(0, 0, 1-days).Format("2006-01-02")
+		rows, err := st.MCPCounts(ctx, since)
+		if err != nil {
+			return err
+		}
+		if err := done("DAY         TOOL                      KEY  CALLS\n"); err != nil {
+			return err
+		}
+		for _, c := range rows {
+			if err := done("%-10s  %-24s  %-3s  %d\n", c.Day, c.Tool, map[bool]string{true: "yes", false: "no"}[c.Keyed], c.Calls); err != nil {
+				return err
+			}
+		}
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}

@@ -179,6 +179,21 @@ These name things and open nothing.
 | Token counts the ledger takes from an engine's report | 0 to 10,000,000; any other count is stored as empty | the meter | `internal/gateway/proxy.go:493-520` |
 | Model | must be on the box's current card | request shaping | `internal/gateway/proxy.go:562-575` |
 
+### The `/mcp` endpoint (gateway)
+
+A POST to `/mcp` passes four checks in this order before the SDK sees it. Any other method goes to the SDK, which answers 405.
+
+| Check | Refusal | Where in the code |
+|---|---|---|
+| Content-Type's media type is `application/json` | 415 `Content-Type must be application/json` | `internal/gateway/mcp_guard.go` |
+| `Origin` is absent or the site's own origin | 403 `cross-site requests are refused` | `internal/gateway/mcp_guard.go` |
+| `Authorization` is absent, or a bearer key that is known and enabled | 401 `invalid key`, with no `WWW-Authenticate` header; the gateway serves no OAuth metadata | `internal/gateway/mcp_guard.go` |
+| Requests in a rolling minute: 60 per client address without a key, 300 per key id with one | 429 `rate limit exceeded` with `Retry-After: 60` | `internal/gateway/mcp_guard.go` |
+
+A request with a bad key spends the client address window before it gets 401, a failed key lookup answers 500 internal error, and a body that is a JSON array (a batch) answers 400 batch requests are refused. The window lives in gateway memory, so a restart clears it, and it drops an id once the id has no hit in the last minute. It bounds floods on the endpoint. A call to a box counts against the key's own limits above.
+
+The gateway counts each `tools/call` once in `mcp_counts`: the UTC day, the tool's name (`(unknown)` when the name is no directory tool), whether the call carried a key, and the number of calls. The row holds no arguments, result, key id or address. `ct-gateway admin mcp-counts [DAYS]` prints the rows for the last DAYS days (7 by default).
+
 ### Per box (gateway hub)
 
 | Limit | Value | Where in the code |

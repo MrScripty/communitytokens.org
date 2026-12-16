@@ -1,0 +1,172 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Check active peer vouches for a box name or a consumer key's 6-character ledger label.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "subject_id": {
+          "description": "Box name or consumer key ledger label.",
+          "type": "string"
+        },
+        "subject_type": {
+          "description": "Whether subject_id names a box or a consumer key.",
+          "enum": [
+            "box",
+            "key"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject_type",
+        "subject_id"
+      ],
+      "type": "object"
+    },
+    "name": "ct_check_vouches"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Get the full public card for one enrolled box by name, including models, context lengths, capabilities, queue state, badges, and usage totals.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The box name (3 to 32 lowercase letters, digits, or hyphens).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "ct_get_box"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Community Leaderboard: Hall of Fame founding members and Top Contributors ranked by served calls and tokens.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "ct_leaderboard"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List enrolled community compute boxes with status, hardware, engine, shared models, capabilities (chat, images, speech, transcriptions, videos), allow_tools, vouched_only, vouches, and usage totals.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_tools_only": {
+          "description": "When true, return only boxes whose producer opted into client-side tool calls (--allow-tools).",
+          "type": "boolean"
+        },
+        "capability": {
+          "description": "Return only boxes advertising this capability.",
+          "enum": [
+            "chat",
+            "images",
+            "speech",
+            "transcriptions",
+            "videos"
+          ],
+          "type": "string"
+        },
+        "status": {
+          "description": "Filter boxes by online status (default: all).",
+          "enum": [
+            "online",
+            "offline",
+            "all"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "ct_list_boxes"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List currently online vouched WebAssembly/WebGPU browser tabs (node_kind: wasm-tab) with their trust label, voucher boxes, model, engine, GPU, busy state, and opt-in chat endpoint.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "ct_list_browser_nodes"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Live Community Tokens network statistics: online/total boxes, shared memory and GPU cores, calls, tokens, equivalent media tokens, and recent throughput.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "ct_network_stats"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Recent sanitized call rows (timings, status codes, token and media counts; never prompt or answer text) plus per-box and network totals.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "box": {
+          "description": "Optional box name filter.",
+          "type": "string"
+        },
+        "errors_only": {
+          "description": "When true, return only non-2xx call rows.",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Maximum number of recent rows to return (1 to 100, default 25).",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "ct_recent_ledger"
+  }
+]

@@ -1,0 +1,653 @@
+{
+  "ct_check_vouches": {
+    "structuredContent": {
+      "count": 1,
+      "subject_id": "alice1",
+      "subject_type": "key",
+      "vouchers": [
+        "sev"
+      ]
+    },
+    "isError": false
+  },
+  "ct_check_vouches_unknown_box": {
+    "text": "unknown box",
+    "isError": true
+  },
+  "ct_get_box": {
+    "structuredContent": {
+      "address": "https://sev.communitytokens.org",
+      "allow_tools": true,
+      "api_base": "https://sev.communitytokens.org/v1",
+      "badges": [
+        {
+          "awarded_at": "2027-01-15T08:00:00Z",
+          "how_earned": "The box's card reports a GPU.",
+          "id": "gpu-contributor",
+          "image": "/img/badges/gpu-contributor.png",
+          "image_2x": "/img/badges/gpu-contributor@2x.png",
+          "label": "GPU Contributor"
+        }
+      ],
+      "capabilities": [
+        "chat"
+      ],
+      "description": "",
+      "display_name": "Sev MacBook",
+      "engine": {
+        "name": "ollama"
+      },
+      "hardware": {
+        "arch": "arm64",
+        "chip": "Apple M4 Max",
+        "gpu": "Apple M4 Max",
+        "gpu_cores": 40,
+        "memory_gb": 48,
+        "os": "macOS"
+      },
+      "hours_online": 0,
+      "in_flight": 0,
+      "last_seen": "2027-01-15T08:00:00Z",
+      "location": "",
+      "modality_stickers": [
+        {
+          "alt": "Text chat",
+          "capabilities": [
+            "chat"
+          ],
+          "description": "Answers text prompts and chat conversations.",
+          "id": "modality-text",
+          "image": "/img/badges/modality-text.png",
+          "image_2x": "/img/badges/modality-text@2x.png",
+          "image_4x": "/img/badges/modality-text@4x.png",
+          "label": "Text",
+          "modality": "text"
+        }
+      ],
+      "models": [
+        {
+          "context_label": "",
+          "context_length": 0,
+          "name": "qwen4:35b-a3b",
+          "parameters": "",
+          "quantization": ""
+        }
+      ],
+      "name": "sev",
+      "node_kind": "dedicated",
+      "queue": 0,
+      "slots": 2,
+      "status": "online",
+      "test": false,
+      "usage": {
+        "completion_tokens": 45,
+        "prompt_tokens": 120,
+        "requests_served": 1,
+        "tokens_served": 165
+      },
+      "vouched_only": false,
+      "vouches": 0
+    },
+    "isError": false
+  },
+  "ct_get_box_hidden": {
+    "text": "unknown box: test-hidden",
+    "isError": true
+  },
+  "ct_leaderboard": {
+    "structuredContent": {
+      "contributors": [
+        {
+          "box": "sev",
+          "calls": 1,
+          "display_name": "Sev MacBook",
+          "hours_online": 0,
+          "rank": 1,
+          "tokens": 165
+        }
+      ],
+      "founding": [],
+      "founding_count": 0,
+      "recruitment_open": false,
+      "slots": 7
+    },
+    "isError": false
+  },
+  "ct_list_boxes": {
+    "structuredContent": {
+      "boxes": [
+        {
+          "address": "https://sev.communitytokens.org",
+          "allow_tools": true,
+          "api_base": "https://sev.communitytokens.org/v1",
+          "badges": [
+            {
+              "awarded_at": "2027-01-15T08:00:00Z",
+              "how_earned": "The box's card reports a GPU.",
+              "id": "gpu-contributor",
+              "image": "/img/badges/gpu-contributor.png",
+              "image_2x": "/img/badges/gpu-contributor@2x.png",
+              "label": "GPU Contributor"
+            }
+          ],
+          "capabilities": [
+            "chat"
+          ],
+          "description": "",
+          "display_name": "Sev MacBook",
+          "engine": {
+            "name": "ollama"
+          },
+          "hardware": {
+            "arch": "arm64",
+            "chip": "Apple M4 Max",
+            "gpu": "Apple M4 Max",
+            "gpu_cores": 40,
+            "memory_gb": 48,
+            "os": "macOS"
+          },
+          "hours_online": 0,
+          "in_flight": 0,
+          "last_seen": "2027-01-15T08:00:00Z",
+          "location": "",
+          "modality_stickers": [
+            {
+              "alt": "Text chat",
+              "capabilities": [
+                "chat"
+              ],
+              "description": "Answers text prompts and chat conversations.",
+              "id": "modality-text",
+              "image": "/img/badges/modality-text.png",
+              "image_2x": "/img/badges/modality-text@2x.png",
+              "image_4x": "/img/badges/modality-text@4x.png",
+              "label": "Text",
+              "modality": "text"
+            }
+          ],
+          "models": [
+            {
+              "context_label": "",
+              "context_length": 0,
+              "name": "qwen4:35b-a3b",
+              "parameters": "",
+              "quantization": ""
+            }
+          ],
+          "name": "sev",
+          "node_kind": "dedicated",
+          "queue": 0,
+          "slots": 2,
+          "status": "online",
+          "test": false,
+          "usage": {
+            "completion_tokens": 45,
+            "prompt_tokens": 120,
+            "requests_served": 1,
+            "tokens_served": 165
+          },
+          "vouched_only": false,
+          "vouches": 0
+        }
+      ],
+      "count": 1
+    },
+    "isError": false
+  },
+  "ct_list_boxes_images": {
+    "structuredContent": {
+      "boxes": [
+        {
+          "address": "https://kkrig.communitytokens.org",
+          "allow_tools": false,
+          "api_base": "https://kkrig.communitytokens.org/v1",
+          "badges": [
+            {
+              "awarded_at": "2027-01-15T08:00:00Z",
+              "how_earned": "The box's card reports a GPU.",
+              "id": "gpu-contributor",
+              "image": "/img/badges/gpu-contributor.png",
+              "image_2x": "/img/badges/gpu-contributor@2x.png",
+              "label": "GPU Contributor"
+            }
+          ],
+          "capabilities": [
+            "images"
+          ],
+          "description": "",
+          "display_name": "KK Studio",
+          "engine": {
+            "name": "ollama"
+          },
+          "hardware": {
+            "arch": "arm64",
+            "chip": "Apple M4 Max",
+            "gpu": "Apple M4 Max",
+            "gpu_cores": 40,
+            "memory_gb": 48,
+            "os": "macOS"
+          },
+          "hours_online": 0,
+          "in_flight": 0,
+          "last_seen": null,
+          "location": "",
+          "modality_stickers": [
+            {
+              "alt": "Image generation",
+              "capabilities": [
+                "images"
+              ],
+              "description": "Generates pictures from text prompts.",
+              "id": "modality-images",
+              "image": "/img/badges/modality-images.png",
+              "image_2x": "/img/badges/modality-images@2x.png",
+              "image_4x": "/img/badges/modality-images@4x.png",
+              "label": "Images",
+              "modality": "images"
+            }
+          ],
+          "models": [
+            {
+              "context_label": "",
+              "context_length": 0,
+              "name": "flux-schnell",
+              "parameters": "",
+              "quantization": ""
+            }
+          ],
+          "name": "kkrig",
+          "node_kind": "dedicated",
+          "queue": 0,
+          "slots": 2,
+          "status": "offline",
+          "test": false,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "requests_served": 0,
+            "tokens_served": 0
+          },
+          "vouched_only": false,
+          "vouches": 0
+        }
+      ],
+      "count": 1
+    },
+    "isError": false
+  },
+  "ct_list_browser_nodes": {
+    "structuredContent": {
+      "count": 0,
+      "nodes": []
+    },
+    "isError": false
+  },
+  "ct_network_stats": {
+    "structuredContent": {
+      "boxes_online": 1,
+      "boxes_total": 2,
+      "browser_tabs_all": 0,
+      "browser_tabs_online": 0,
+      "calls_all": 1,
+      "calls_today": 1,
+      "equivalent_tokens_all": 0,
+      "gpu_cores_shared": 40,
+      "gpu_cores_total": 80,
+      "gpu_vram_gb_shared": 0,
+      "gpu_vram_gb_total": 0,
+      "gpus_shared": 1,
+      "gpus_total": 2,
+      "images_created_all": 0,
+      "keys_all": 0,
+      "keys_today": 0,
+      "memory_gb_shared": 48,
+      "memory_gb_total": 96,
+      "models_shared": 1,
+      "seconds_transcribed_all": 0,
+      "throughput": [
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:01:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:02:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:03:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:04:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:05:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:06:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:07:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:08:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:09:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:10:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:11:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:12:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:13:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:14:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:15:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:16:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:17:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:18:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:19:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:20:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:21:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:22:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:23:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:24:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:25:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:26:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:27:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:28:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:29:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:30:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:31:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:32:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:33:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:34:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:35:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:36:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:37:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:38:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:39:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:40:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:41:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:42:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:43:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:44:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:45:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:46:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:47:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:48:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:49:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:50:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:51:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:52:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:53:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:54:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:55:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:56:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:57:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:58:00Z"
+        },
+        {
+          "calls": 0,
+          "completion_tokens": 0,
+          "minute": "2027-01-15T07:59:00Z"
+        },
+        {
+          "calls": 1,
+          "completion_tokens": 45,
+          "minute": "2027-01-15T08:00:00Z"
+        }
+      ],
+      "tokens_all": 165,
+      "tokens_today": 165,
+      "videos_created_all": 0
+    },
+    "isError": false
+  },
+  "ct_recent_ledger": {
+    "structuredContent": {
+      "count": 1,
+      "rows": [
+        {
+          "box": "kkrig",
+          "completion_tokens": null,
+          "duration_ms": 12,
+          "id": "u2",
+          "key": "alice1",
+          "model": "flux-schnell",
+          "prompt_tokens": null,
+          "status": 503,
+          "test": false,
+          "ts": "2027-01-15T08:00:00Z",
+          "ttft_ms_including_queue": null
+        }
+      ],
+      "totals": {
+        "all": {
+          "completion_tokens": 45,
+          "prompt_tokens": 120,
+          "requests_served": 1,
+          "tokens_served": 165
+        },
+        "boxes": [
+          {
+            "box": "sev",
+            "completion_tokens": 45,
+            "prompt_tokens": 120,
+            "requests_served": 1,
+            "tokens_served": 165
+          }
+        ]
+      }
+    },
+    "isError": false
+  }
+}

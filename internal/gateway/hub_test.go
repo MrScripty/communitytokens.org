@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -119,16 +120,53 @@ type env struct {
 	clock *fakeClock // nil when the env runs on real time
 }
 
+// emptyDB is the file store.Open makes for a fresh database, made once per test binary. Under
+// -race a fresh Open takes about 20 ms, most of it making the schema, and the package opens a
+// store for nearly every test.
+var emptyDB = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "gateway-db-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "ct.db")
+	st, err := store.Open(context.Background(), path)
+	if err != nil {
+		return nil, err
+	}
+	// Close checkpoints the write-ahead log into the file and removes it.
+	if err := st.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path) //nolint:gosec // G304: path is in this function's own temporary directory
+})
+
+// openStore opens a store on a copy of emptyDB in the test's temporary directory and returns it
+// with its path. Open runs on the copy as on any existing database.
+func openStore(t *testing.T) (*store.Store, string) {
+	t.Helper()
+	b, err := emptyDB()
+	if err != nil {
+		t.Fatalf("making the empty database: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "ct.db")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st, path
+}
+
 // newEnv starts a hub and proxy behind one test server. With fc set, the hub and proxy read time
 // from it and the queue wait, heartbeat, first-byte and total limits run on it. tune changes hub
 // limits before the server starts.
 func newEnv(t *testing.T, fc *fakeClock, tune ...func(*Hub)) *env {
 	t.Helper()
-	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st, _ := openStore(t)
 	now := time.Now
 	if fc != nil {
 		now = fc.Now

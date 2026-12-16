@@ -39,12 +39,7 @@ type gwEnv struct {
 // may change the gateway and its hub (g.hub) without racing a request.
 func newGatewayEnv(t *testing.T, fc *fakeClock, tune ...func(*Gateway)) *gwEnv {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "ct.db")
-	st, err := store.Open(t.Context(), dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st, dbPath := openStore(t)
 	now := time.Now
 	if fc != nil {
 		now = fc.Now
