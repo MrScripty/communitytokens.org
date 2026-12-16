@@ -119,6 +119,37 @@ linters:
               desc: the gateway makes no outbound call for a tool (ADR 0017)
             - pkg: github.com/past5/communitytokens.org/internal/execnode
               desc: the execution node is its own binary (ADR 0017)
+            - pkg: github.com/past5/communitytokens.org/internal/plugkit
+              desc: the guest side runs inside plugins (ADR 0021)
+        # The tool side sits below the gateway and the store (docs/architecture/9-tools-domain-model.md).
+        toolside:
+          list-mode: lax
+          files:
+            - "**/internal/sandbox/**"
+            - "**/internal/fetch/**"
+            - "**/internal/plugkit/**"
+          deny:
+            - pkg: github.com/past5/communitytokens.org/internal/gateway
+              desc: the tool side sits below the gateway (docs/architecture/9-tools-domain-model.md)
+            - pkg: github.com/past5/communitytokens.org/internal/store
+              desc: the tool side holds no SQL (docs/architecture/9-tools-domain-model.md)
+            - pkg: github.com/past5/communitytokens.org/internal/agent
+              desc: the tool side is no part of the agent (docs/architecture/9-tools-domain-model.md)
+        # The fetch is checked on its own; the node hands a Session to the sandbox (ADR 0021).
+        fetchside:
+          list-mode: lax
+          files:
+            - "**/internal/fetch/**"
+          deny:
+            - pkg: github.com/past5/communitytokens.org/internal/sandbox
+              desc: the fetch imports no sandbox (docs/architecture/9-tools-domain-model.md)
+        # plugkit is compiled into every Go plugin (ADR 0021).
+        plugkit:
+          list-mode: strict
+          files:
+            - "**/internal/plugkit/**"
+          allow:
+            - $gostd
         # Test packages never reach a shipped binary.
         prod:
           list-mode: lax

@@ -38,7 +38,10 @@ darwin/arm64 measured what the plan relies on:
 
 **The host.** `internal/sandbox` holds wazero; the depguard rule `wazero` keeps it there, and the
 rule `gatewaytools` keeps `internal/gateway` and `cmd/ct-gateway` from importing the sandbox, the
-fetch or the node.
+fetch, the plugin kit or the node, and `TestGatewayLinksNoToolCode` checks every package the
+gateway links. The rule `toolside` keeps the sandbox, the fetch and the plugin kit from importing
+the gateway, the store or the agent, `fetchside` keeps the fetch from importing the sandbox, and
+`plugkit` holds the plugin kit to the standard library.
 
 - `Load` builds one runtime per plugin with `WithMemoryLimitPages(memory_mb * 16)`,
   `WithCloseOnContextDone(true)`, the WebAssembly 2.0 features with reference types turned off
