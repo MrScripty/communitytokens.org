@@ -152,13 +152,16 @@ func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {
 	return counts, err
 }
 
-// KeyVouchesGiven returns the number of key vouches voucher gave that are not revoked. Box and
-// node vouches are left out.
+// keyVouchesGiven counts the key vouches a voucher gave that are not revoked, with the voucher and
+// VouchSubjectKey as its arguments. Box and node vouches are left out, and so is whether the key is
+// disabled: a vouch for a disabled key still takes a place under the cap.
+const keyVouchesGiven = `SELECT COUNT(*) FROM vouches WHERE voucher=? AND subject_type=? AND revoked_at IS NULL`
+
+// KeyVouchesGiven returns the number of key vouches voucher gave that are not revoked
+// (keyVouchesGiven), the count the cap in AddKeyVouchCapped reads.
 func (s *Store) KeyVouchesGiven(ctx context.Context, voucher string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM vouches WHERE voucher=? AND subject_type=? AND revoked_at IS NULL`,
-		voucher, VouchSubjectKey).Scan(&n)
+	err := s.db.QueryRowContext(ctx, keyVouchesGiven, voucher, VouchSubjectKey).Scan(&n)
 	return n, err
 }
 
@@ -166,14 +169,14 @@ func (s *Store) KeyVouchesGiven(ctx context.Context, voucher string) (int, error
 var ErrVouchCap = errors.New("key vouch cap reached")
 
 // AddKeyVouchCapped gives a key vouch from voucher for keyID, or restores it, in one statement: it
-// writes only while voucher holds fewer than limit key vouches that are not revoked, or already
-// holds one for keyID, and answers ErrVouchCap otherwise. Two vouches given at once cannot pass
-// the count together.
+// writes only while voucher holds fewer than limit key vouches that are not revoked
+// (keyVouchesGiven), or already holds one for keyID, and answers ErrVouchCap otherwise. Two
+// vouches given at once cannot pass the count together.
 func (s *Store) AddKeyVouchCapped(ctx context.Context, keyID, voucher string, at time.Time, limit int) error {
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO vouches(subject_type, subject_id, voucher, vouched_at, revoked_at)
 		 SELECT ?, ?, ?, ?, NULL
-		 WHERE (SELECT COUNT(*) FROM vouches WHERE voucher=? AND subject_type=? AND revoked_at IS NULL) < ?
+		 WHERE (`+keyVouchesGiven+`) < ?
 		    OR EXISTS (SELECT 1 FROM vouches WHERE voucher=? AND subject_type=? AND subject_id=? AND revoked_at IS NULL)
 		 ON CONFLICT(subject_type, subject_id, voucher)
 		 DO UPDATE SET vouched_at=excluded.vouched_at, revoked_at=NULL`,

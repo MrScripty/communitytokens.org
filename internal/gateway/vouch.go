@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -13,8 +14,24 @@ import (
 // maxKeyVouchesPerBox is how many key vouches one box may give at a time. Box vouches have no cap.
 const maxKeyVouchesPerBox = 20
 
-// errVouchCap is the refusal for a box's 21st key vouch: the text of the 409 and of the admin error.
-var errVouchCap = errors.New("This box has given 20 key vouches. Revoke one before giving another.") //nolint:staticcheck // the text is a sentence that people read
+// errVouchCap is the refusal for a box's key vouch past the cap: the text of the 409 and of the
+// admin error.
+var errVouchCap = fmt.Errorf("This box has given %d key vouches. Revoke one before giving another.", maxKeyVouchesPerBox) //nolint:staticcheck // the text is a sentence that people read
+
+// giveVouch records a vouch from by for (subjectType, subjectID), or restores it. A box's key vouch
+// goes through the cap (store.AddKeyVouchCapped), and errVouchCap answers one past it. The steward
+// and box and node vouches have no cap. The admin command and POST /api/vouches both give vouches
+// here.
+func giveVouch(ctx context.Context, st *store.Store, subjectType, subjectID, by string, at time.Time) error {
+	if subjectType != store.VouchSubjectKey || by == store.VoucherSteward {
+		return st.AddVouch(ctx, subjectType, subjectID, by, at)
+	}
+	err := st.AddKeyVouchCapped(ctx, subjectID, by, at, maxKeyVouchesPerBox)
+	if errors.Is(err, store.ErrVouchCap) {
+		return errVouchCap
+	}
+	return err
+}
 
 type vouchReq struct {
 	SubjectType string `json:"subject_type"` // "box" or "key"
@@ -173,13 +190,8 @@ func (g *Gateway) addVouch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot vouch for your own key")
 		return
 	}
-	var err error
-	if stType == store.VouchSubjectKey {
-		err = g.st.AddKeyVouchCapped(sctx, subID, owner.OwnerBox, g.now().UTC(), maxKeyVouchesPerBox)
-	} else {
-		err = g.st.AddVouch(sctx, stType, subID, owner.OwnerBox, g.now().UTC())
-	}
-	if errors.Is(err, store.ErrVouchCap) {
+	err := giveVouch(sctx, g.st, stType, subID, owner.OwnerBox, g.now().UTC())
+	if errors.Is(err, errVouchCap) {
 		writeError(w, http.StatusConflict, errVouchCap.Error())
 		return
 	}
