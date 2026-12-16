@@ -158,6 +158,7 @@ Every route the gateway serves. Hosts: **apex** is `communitytokens.org`; **box*
 | GET | `/api/stats` | apex | none | `serveStats`, `internal/gateway/api.go:907` | Dashboard counts and the 60-minute throughput, through the stats cache. |
 | GET | `/api/activity` | apex | none | `activity`, `internal/gateway/api.go:1075` | A page of the events journal, `?after=<id>&limit=<1 to 200>`. |
 | GET | `/api/site` | apex | none | `siteInfo`, `internal/gateway/api.go:844` | The Donate link and the answer cap, `{"donate_url": ..., "max_tokens": N}`. |
+| POST | `/mcp` | apex | none | `newMCPHandler`, `internal/gateway/mcp.go` | The MCP Go SDK's stateless handler: JSON-RPC 2.0 over POST, answering `initialize`, `ping`, `tools/list` and `tools/call` for the seven read-only directory tools (`internal/gateway/mcp_tools.go`). A request with `Accept: application/json` alone, or none, gets a JSON answer. `GET` and `DELETE` get 405 with `Allow: POST`. Every answer carries `Cache-Control: no-store`. |
 | GET | `/messenger` | apex | none | `messenger`, `internal/gateway/messenger.go:116` | The messenger page, with `X-Frame-Options: DENY`. |
 | GET | `/_/` and below | apex | none | `messenger`, `internal/gateway/messenger.go:116` | The messenger's script, styles, images and fonts. |
 | GET | `/install.sh` | apex | none | `installScript`, `internal/gateway/api.go:769` | The install script (`deploy/install.sh` in the repository) from the download folder. |

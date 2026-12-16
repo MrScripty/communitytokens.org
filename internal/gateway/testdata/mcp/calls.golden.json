@@ -1,6 +1,5 @@
 {
   "ct_check_vouches": {
-    "text": "{\n  \"subject_type\": \"key\",\n  \"subject_id\": \"alice1\",\n  \"count\": 1,\n  \"vouchers\": [\n    \"sev\"\n  ]\n}",
     "structuredContent": {
       "count": 1,
       "subject_id": "alice1",
@@ -13,11 +12,9 @@
   },
   "ct_check_vouches_unknown_box": {
     "text": "unknown box",
-    "structuredContent": null,
     "isError": true
   },
   "ct_get_box": {
-    "text": "{\n  \"name\": \"sev\",\n  \"node_kind\": \"dedicated\",\n  \"address\": \"https://sev.communitytokens.org\",\n  \"api_base\": \"https://sev.communitytokens.org/v1\",\n  \"display_name\": \"Sev MacBook\",\n  \"description\": \"\",\n  \"status\": \"online\",\n  \"last_seen\": \"2027-01-15T08:00:00Z\",\n  \"hours_online\": 0,\n  \"queue\": 0,\n  \"in_flight\": 0,\n  \"location\": \"\",\n  \"slots\": 2,\n  \"hardware\": {\n    \"chip\": \"Apple M4 Max\",\n    \"memory_gb\": 48,\n    \"gpu\": \"Apple M4 Max\",\n    \"gpu_cores\": 40,\n    \"os\": \"macOS 26.1\",\n    \"arch\": \"arm64\"\n  },\n  \"engine\": {\n    \"name\": \"ollama\",\n    \"version\": \"0.40.21\"\n  },\n  \"models\": [\n    {\n      \"name\": \"qwen4:35b-a3b\",\n      \"parameters\": \"\",\n      \"quantization\": \"\",\n      \"context_length\": 0,\n      \"context_label\": \"\"\n    }\n  ],\n  \"capabilities\": [\n    \"chat\"\n  ],\n  \"allow_tools\": true,\n  \"vouches\": 0,\n  \"vouched_only\": false,\n  \"agent_version\": \"0.1.11\",\n  \"usage\": {\n    \"requests_served\": 1,\n    \"prompt_tokens\": 120,\n    \"completion_tokens\": 45,\n    \"tokens_served\": 165\n  },\n  \"badges\": [\n    {\n      \"id\": \"gpu-contributor\",\n      \"label\": \"GPU Contributor\",\n      \"how_earned\": \"The box's card reports a GPU.\",\n      \"awarded_at\": \"2027-01-15T08:00:00Z\",\n      \"image\": \"/img/badges/gpu-contributor.png\",\n      \"image_2x\": \"/img/badges/gpu-contributor@2x.png\"\n    }\n  ],\n  \"modality_stickers\": [\n    {\n      \"id\": \"modality-text\",\n      \"modality\": \"text\",\n      \"label\": \"Text\",\n      \"alt\": \"Text chat\",\n      \"description\": \"Answers text prompts and chat conversations.\",\n      \"capabilities\": [\n        \"chat\"\n      ],\n      \"image\": \"/img/badges/modality-text.png\",\n      \"image_2x\": \"/img/badges/modality-text@2x.png\",\n      \"image_4x\": \"/img/badges/modality-text@4x.png\"\n    }\n  ],\n  \"test\": false\n}",
     "structuredContent": {
       "address": "https://sev.communitytokens.org",
       "agent_version": "0.1.11",
@@ -97,11 +94,9 @@
   },
   "ct_get_box_hidden": {
     "text": "unknown box: test-hidden",
-    "structuredContent": null,
     "isError": true
   },
   "ct_leaderboard": {
-    "text": "{\n  \"founding\": [],\n  \"contributors\": [\n    {\n      \"rank\": 1,\n      \"box\": \"sev\",\n      \"display_name\": \"Sev MacBook\",\n      \"calls\": 1,\n      \"tokens\": 165,\n      \"hours_online\": 0\n    }\n  ],\n  \"founding_count\": 0,\n  \"slots\": 7,\n  \"recruitment_open\": false\n}",
     "structuredContent": {
       "contributors": [
         {
@@ -121,7 +116,6 @@
     "isError": false
   },
   "ct_list_boxes": {
-    "text": "{\n  \"boxes\": [\n    {\n      \"name\": \"sev\",\n      \"node_kind\": \"dedicated\",\n      \"address\": \"https://sev.communitytokens.org\",\n      \"api_base\": \"https://sev.communitytokens.org/v1\",\n      \"display_name\": \"Sev MacBook\",\n      \"description\": \"\",\n      \"status\": \"online\",\n      \"last_seen\": \"2027-01-15T08:00:00Z\",\n      \"hours_online\": 0,\n      \"queue\": 0,\n      \"in_flight\": 0,\n      \"location\": \"\",\n      \"slots\": 2,\n      \"hardware\": {\n        \"chip\": \"Apple M4 Max\",\n        \"memory_gb\": 48,\n        \"gpu\": \"Apple M4 Max\",\n        \"gpu_cores\": 40,\n        \"os\": \"macOS 26.1\",\n        \"arch\": \"arm64\"\n      },\n      \"engine\": {\n        \"name\": \"ollama\",\n        \"version\": \"0.40.21\"\n      },\n      \"models\": [\n        {\n          \"name\": \"qwen4:35b-a3b\",\n          \"parameters\": \"\",\n          \"quantization\": \"\",\n          \"context_length\": 0,\n          \"context_label\": \"\"\n        }\n      ],\n      \"capabilities\": [\n        \"chat\"\n      ],\n      \"allow_tools\": true,\n      \"vouches\": 0,\n      \"vouched_only\": false,\n      \"agent_version\": \"0.1.11\",\n      \"usage\": {\n        \"requests_served\": 1,\n        \"prompt_tokens\": 120,\n        \"completion_tokens\": 45,\n        \"tokens_served\": 165\n      },\n      \"badges\": [\n        {\n          \"id\": \"gpu-contributor\",\n          \"label\": \"GPU Contributor\",\n          \"how_earned\": \"The box's card reports a GPU.\",\n          \"awarded_at\": \"2027-01-15T08:00:00Z\",\n          \"image\": \"/img/badges/gpu-contributor.png\",\n          \"image_2x\": \"/img/badges/gpu-contributor@2x.png\"\n        }\n      ],\n      \"modality_stickers\": [\n        {\n          \"id\": \"modality-text\",\n          \"modality\": \"text\",\n          \"label\": \"Text\",\n          \"alt\": \"Text chat\",\n          \"description\": \"Answers text prompts and chat conversations.\",\n          \"capabilities\": [\n            \"chat\"\n          ],\n          \"image\": \"/img/badges/modality-text.png\",\n          \"image_2x\": \"/img/badges/modality-text@2x.png\",\n          \"image_4x\": \"/img/badges/modality-text@4x.png\"\n        }\n      ],\n      \"test\": false\n    }\n  ],\n  \"count\": 1\n}",
     "structuredContent": {
       "boxes": [
         {
@@ -204,8 +198,90 @@
     },
     "isError": false
   },
+  "ct_list_boxes_images": {
+    "structuredContent": {
+      "boxes": [
+        {
+          "address": "https://kkrig.communitytokens.org",
+          "agent_version": "0.1.11",
+          "allow_tools": false,
+          "api_base": "https://kkrig.communitytokens.org/v1",
+          "badges": [
+            {
+              "awarded_at": "2027-01-15T08:00:00Z",
+              "how_earned": "The box's card reports a GPU.",
+              "id": "gpu-contributor",
+              "image": "/img/badges/gpu-contributor.png",
+              "image_2x": "/img/badges/gpu-contributor@2x.png",
+              "label": "GPU Contributor"
+            }
+          ],
+          "capabilities": [
+            "images"
+          ],
+          "description": "",
+          "display_name": "KK Studio",
+          "engine": {
+            "name": "ollama",
+            "version": "0.40.21"
+          },
+          "hardware": {
+            "arch": "arm64",
+            "chip": "Apple M4 Max",
+            "gpu": "Apple M4 Max",
+            "gpu_cores": 40,
+            "memory_gb": 48,
+            "os": "macOS 26.1"
+          },
+          "hours_online": 0,
+          "in_flight": 0,
+          "last_seen": null,
+          "location": "",
+          "modality_stickers": [
+            {
+              "alt": "Image generation",
+              "capabilities": [
+                "images"
+              ],
+              "description": "Generates pictures from text prompts.",
+              "id": "modality-images",
+              "image": "/img/badges/modality-images.png",
+              "image_2x": "/img/badges/modality-images@2x.png",
+              "image_4x": "/img/badges/modality-images@4x.png",
+              "label": "Images",
+              "modality": "images"
+            }
+          ],
+          "models": [
+            {
+              "context_label": "",
+              "context_length": 0,
+              "name": "flux-schnell",
+              "parameters": "",
+              "quantization": ""
+            }
+          ],
+          "name": "kkrig",
+          "node_kind": "dedicated",
+          "queue": 0,
+          "slots": 2,
+          "status": "offline",
+          "test": false,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "requests_served": 0,
+            "tokens_served": 0
+          },
+          "vouched_only": false,
+          "vouches": 0
+        }
+      ],
+      "count": 1
+    },
+    "isError": false
+  },
   "ct_list_browser_nodes": {
-    "text": "{\n  \"count\": 0,\n  \"nodes\": []\n}",
     "structuredContent": {
       "count": 0,
       "nodes": []
@@ -213,7 +289,6 @@
     "isError": false
   },
   "ct_network_stats": {
-    "text": "{\n  \"boxes_online\": 1,\n  \"boxes_total\": 2,\n  \"browser_tabs_online\": 0,\n  \"browser_tabs_all\": 0,\n  \"memory_gb_shared\": 48,\n  \"memory_gb_total\": 96,\n  \"gpus_shared\": 1,\n  \"gpus_total\": 2,\n  \"gpu_vram_gb_shared\": 0,\n  \"gpu_vram_gb_total\": 0,\n  \"gpu_cores_shared\": 40,\n  \"gpu_cores_total\": 80,\n  \"models_shared\": 1,\n  \"keys_today\": 0,\n  \"keys_all\": 0,\n  \"calls_today\": 1,\n  \"calls_all\": 1,\n  \"tokens_today\": 165,\n  \"tokens_all\": 165,\n  \"equivalent_tokens_all\": 0,\n  \"images_created_all\": 0,\n  \"videos_created_all\": 0,\n  \"seconds_transcribed_all\": 0,\n  \"throughput\": [\n    {\n      \"minute\": \"2027-01-15T07:01:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:02:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:03:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:04:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:05:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:06:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:07:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:08:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:09:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:10:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:11:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:12:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:13:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:14:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:15:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:16:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:17:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:18:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:19:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:20:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:21:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:22:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:23:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:24:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:25:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:26:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:27:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:28:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:29:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:30:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:31:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:32:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:33:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:34:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:35:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:36:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:37:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:38:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:39:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:40:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:41:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:42:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:43:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:44:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:45:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:46:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:47:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:48:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:49:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:50:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:51:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:52:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:53:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:54:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:55:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:56:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:57:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:58:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T07:59:00Z\",\n      \"completion_tokens\": 0,\n      \"calls\": 0\n    },\n    {\n      \"minute\": \"2027-01-15T08:00:00Z\",\n      \"completion_tokens\": 45,\n      \"calls\": 1\n    }\n  ]\n}",
     "structuredContent": {
       "boxes_online": 1,
       "boxes_total": 2,
@@ -544,7 +619,6 @@
     "isError": false
   },
   "ct_recent_ledger": {
-    "text": "{\n  \"count\": 1,\n  \"rows\": [\n    {\n      \"id\": \"u2\",\n      \"ts\": \"2027-01-15T08:00:00Z\",\n      \"box\": \"kkrig\",\n      \"model\": \"flux-schnell\",\n      \"key\": \"alice1\",\n      \"prompt_tokens\": null,\n      \"completion_tokens\": null,\n      \"ttft_ms_including_queue\": null,\n      \"duration_ms\": 12,\n      \"status\": 503,\n      \"test\": false\n    }\n  ],\n  \"totals\": {\n    \"all\": {\n      \"requests_served\": 1,\n      \"prompt_tokens\": 120,\n      \"completion_tokens\": 45,\n      \"tokens_served\": 165\n    },\n    \"boxes\": [\n      {\n        \"box\": \"sev\",\n        \"requests_served\": 1,\n        \"prompt_tokens\": 120,\n        \"completion_tokens\": 45,\n        \"tokens_served\": 165\n      }\n    ]\n  }\n}",
     "structuredContent": {
       "count": 1,
       "rows": [
