@@ -173,7 +173,7 @@ type node struct {
 // held is one loaded plugin and its calls in flight. Once it leaves the node's set, through a
 // reload or a disable, it closes after those calls have ended.
 type held struct {
-	Loaded
+	loadedPlugin
 	calls sync.WaitGroup
 }
 
@@ -225,8 +225,8 @@ func (n *node) enrolledConfig() (Config, error) {
 
 // reload loads the configuration and the plugins again when the files changed, or always when
 // force is set, and retires the plugins it replaces. A configuration it cannot read is an error
-// on the first load and a printed line afterwards, when the node keeps what it has. It runs at
-// start and on the recheck goroutine, never on the reader, since loading compiles modules.
+// on the first load only. It runs at start and on the recheck goroutine, never on the reader, since
+// loading compiles modules.
 func (n *node) reload(ctx context.Context, force bool) error {
 	n.reloadMu.Lock()
 	defer n.reloadMu.Unlock()
@@ -268,7 +268,7 @@ func (n *node) reload(ctx context.Context, force bool) error {
 		cfg = cur
 	}
 	for _, l := range loaded {
-		h := &held{Loaded: l}
+		h := &held{loadedPlugin: l}
 		if !slices.Contains(cfg.Enabled, l.Manifest.Name) {
 			unused = append(unused, h)
 			continue
@@ -321,7 +321,7 @@ func (n *node) card() *proto.NodeCard {
 	defer n.mu.Unlock()
 	c := &proto.NodeCard{Version: n.env.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, MaxCalls: n.cfg.maxCalls(), Plugins: []proto.NodePlugin{}}
 	for name, h := range n.plugins {
-		c.Plugins = append(c.Plugins, proto.NodePlugin{Name: name, SHA256: h.Manifest.SHA256})
+		c.Plugins = append(c.Plugins, proto.NodePlugin{Name: name, SHA256: h.Manifest.SHA256, ManifestSHA256: h.Manifest.ManifestSHA256})
 	}
 	slices.SortFunc(c.Plugins, func(a, b proto.NodePlugin) int { return strings.Compare(a.Name, b.Name) })
 	return c
@@ -533,9 +533,8 @@ func (n *node) refresh(ctx context.Context, c *conn, end context.CancelFunc) {
 }
 
 // follow applies config.json before a call, on the reader: it drops the plugins config.json no
-// longer enables, so a disable applies on the next call, and ends the connection when the server
-// or token changed. It loads no module, so a call waits for no compile; the recheck loads new and
-// changed plugins.
+// longer enables and ends the connection when the server or token changed. It loads no module, so a
+// call waits for no compile; the recheck loads new and changed plugins.
 func (n *node) follow(ctx context.Context, c *conn, end context.CancelFunc) {
 	n.mu.Lock()
 	stamp := n.stamp
@@ -625,7 +624,7 @@ func (n *node) admit(ctx context.Context, c *conn, f proto.ToolFrame) {
 	}
 	n.mu.Lock()
 	h, ok := n.plugins[f.Tool]
-	match := ok && h.Manifest.SHA256 == f.SHA256
+	match := ok && h.Manifest.SHA256 == f.SHA256 && h.Manifest.ManifestSHA256 == f.ManifestSHA256
 	if match {
 		h.calls.Add(1)
 	}
@@ -692,9 +691,9 @@ func callCode(err error) string {
 }
 
 // checkReceipt verifies the call's receipt under the pinned key: version 1, the key's id, this
-// node's name, the frame's tool and plugin hash, the SHA-256 of the frame's arguments as they
-// arrived, a time within receiptSkew of now, and a call id unseen in the last replayWindow. An
-// accepted call id is remembered.
+// node's name, the frame's tool, plugin hash and manifest hash, the SHA-256 of the frame's
+// arguments as they arrived, a time within receiptSkew of now, and a call id unseen in the last
+// replayWindow. An accepted call id is remembered.
 func (n *node) checkReceipt(c *conn, f proto.ToolFrame) bool {
 	r, err := proto.VerifyReceipt(c.key, f.Receipt, f.Sig)
 	if err != nil {
@@ -704,7 +703,7 @@ func (n *node) checkReceipt(c *conn, f proto.ToolFrame) bool {
 	now := n.env.Now()
 	ts := time.Unix(r.TS, 0)
 	if r.V != proto.ReceiptVersion || r.KeyID != proto.GatewayKeyID(c.key) || r.Node != c.name || r.Tool != f.Tool ||
-		r.PluginSHA256 != f.SHA256 || r.ArgsSHA256 != hex.EncodeToString(sum[:]) || r.Call == "" ||
+		r.PluginSHA256 != f.SHA256 || r.ManifestSHA256 != f.ManifestSHA256 || r.ArgsSHA256 != hex.EncodeToString(sum[:]) || r.Call == "" ||
 		ts.Before(now.Add(-receiptSkew)) || ts.After(now.Add(receiptSkew)) {
 		return false
 	}

@@ -27,7 +27,8 @@ func keyFromSeed(b byte) (ed25519.PrivateKey, ed25519.PublicKey) {
 
 func testReceipt() Receipt {
 	return Receipt{V: 1, Gateway: "communitytokens.org", KeyID: "0123456789abcdef", Call: "c-42",
-		Node: "sevs-node", Tool: "echo", PluginSHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", Label: "ci", TS: 1765800000,
+		Node: "sevs-node", Tool: "echo", PluginSHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+		ManifestSHA256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae", Label: "ci", TS: 1765800000,
 		ArgsSHA256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}
 }
 
@@ -95,7 +96,7 @@ func TestReceiptBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"v":1,"gateway":"communitytokens.org","kid":"0123456789abcdef","call":"c-42","node":"sevs-node","tool":"echo","plugin_sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","key":"ci","ts":1765800000,"args_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}`
+	const want = `{"v":1,"gateway":"communitytokens.org","kid":"0123456789abcdef","call":"c-42","node":"sevs-node","tool":"echo","plugin_sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","manifest_sha256":"2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae","key":"ci","ts":1765800000,"args_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}`
 	if string(body) != want {
 		t.Fatalf("receipt bytes changed:\n got %s\nwant %s", body, want)
 	}
@@ -112,7 +113,7 @@ func TestGatewayKeyID(t *testing.T) {
 func TestToolFrameJSON(t *testing.T) {
 	// json.Marshal compacts a RawMessage, so the compact form is what survives.
 	args := json.RawMessage(`{"b":1,"a":["x"]}`)
-	want := ToolFrame{T: "call", ID: 3, Tool: "echo", SHA256: strings.Repeat("ab", 32), Args: args, Receipt: []byte{1, 2}, Sig: []byte{3}}
+	want := ToolFrame{T: "call", ID: 3, Tool: "echo", SHA256: strings.Repeat("ab", 32), ManifestSHA256: strings.Repeat("cd", 32), Args: args, Receipt: []byte{1, 2}, Sig: []byte{3}}
 	b, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)
@@ -127,16 +128,16 @@ func TestToolFrameJSON(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
-	if !bytes.Contains(b, []byte(`"sha256":"`+want.SHA256+`"`)) {
-		t.Fatalf("call frame %s holds no sha256", b)
+	if !bytes.Contains(b, []byte(`"sha256":"`+want.SHA256+`"`)) || !bytes.Contains(b, []byte(`"manifest_sha256":"`+want.ManifestSHA256+`"`)) {
+		t.Fatalf("call frame %s holds no sha256 or manifest_sha256", b)
 	}
 	pb, _ := json.Marshal(ToolFrame{T: "ping"})
 	if string(pb) != `{"t":"ping"}` {
 		t.Fatalf("empty fields not omitted: %s", pb)
 	}
 	hb, _ := json.Marshal(ToolFrame{T: "hello", Node: &NodeCard{Version: "1", OS: "linux", Arch: "amd64", MaxCalls: 4,
-		Plugins: []NodePlugin{{Name: "p", SHA256: "ab"}}}})
-	if string(hb) != `{"t":"hello","node":{"version":"1","os":"linux","arch":"amd64","max_calls":4,"plugins":[{"name":"p","sha256":"ab"}]}}` {
+		Plugins: []NodePlugin{{Name: "p", SHA256: "ab", ManifestSHA256: "cd"}}}})
+	if string(hb) != `{"t":"hello","node":{"version":"1","os":"linux","arch":"amd64","max_calls":4,"plugins":[{"name":"p","sha256":"ab","manifest_sha256":"cd"}]}}` {
 		t.Fatalf("hello: %s", hb)
 	}
 	rb, _ := json.Marshal(ToolFrame{T: "result", ID: 1, Text: "hi", IsError: true, Err: ToolErrBusy})

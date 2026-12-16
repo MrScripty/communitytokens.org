@@ -15,16 +15,16 @@ import (
 	"github.com/past5/communitytokens.org/internal/sandbox"
 )
 
-// Loaded is one plugin ready to run: its manifest, its compiled module and its checked fetch.
-type Loaded struct {
+// loadedPlugin is one plugin ready to run: its manifest, its compiled module and its checked fetch.
+type loadedPlugin struct {
 	Manifest plugin.Manifest
 	Plugin   *sandbox.Plugin
 	Guard    *fetch.Guard
 }
 
-// Skipped is one enabled plugin the node did not load, with a fixed reason. A reason holds no text
+// skippedPlugin is one enabled plugin the node did not load, with a fixed reason. A reason holds no text
 // from the module, the manifest or a secret.
-type Skipped struct{ Name, Reason string }
+type skippedPlugin struct{ Name, Reason string }
 
 // The reasons a plugin is skipped.
 const (
@@ -47,7 +47,7 @@ const (
 	loadTimeout = 30 * time.Second
 )
 
-// loadOptions are LoadPlugins' limits and its load function, which tests replace.
+// loadOptions are loadPlugins' limits and its load function, which tests replace.
 type loadOptions struct {
 	maxModuleBytes int64
 	loadTimeout    time.Duration
@@ -58,25 +58,18 @@ func defaultLoadOptions() loadOptions {
 	return loadOptions{maxModuleBytes: maxModuleBytes, loadTimeout: loadTimeout, load: sandbox.Load}
 }
 
-// LoadPlugins loads each enabled plugin, the pair <dir>/plugins/<name>.wasm and
-// <dir>/plugins/<name>.json. A plugin loads when its manifest parses and names it, its module is
-// within the size cap and its SHA-256 equals the manifest's, every secret the manifest names has a
-// value the checked fetch takes, and the sandbox loads it within its deadline. userAgent is the
-// User-Agent of the plugin's requests. Both lists are sorted by name; a plugin outside enabled is
-// in neither.
-func LoadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache, userAgent string) ([]Loaded, []Skipped) {
-	return loadPlugins(ctx, dir, enabled, secrets, cache, userAgent, defaultLoadOptions())
-}
-
-func loadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache, userAgent string, o loadOptions) ([]Loaded, []Skipped) {
-	var loaded []Loaded
-	var skipped []Skipped
+// loadPlugins loads each enabled plugin from <dir>/plugins: a plugin loads when checkPlugin finds
+// nothing wrong and the sandbox loads it within its deadline. userAgent is the User-Agent of the
+// plugin's requests. Both lists are sorted by name; a plugin outside enabled is in neither.
+func loadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache, userAgent string, o loadOptions) ([]loadedPlugin, []skippedPlugin) {
+	var loaded []loadedPlugin
+	var skipped []skippedPlugin
 	names := slices.Clone(enabled)
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
 		l, reason := loadPlugin(ctx, filepath.Join(dir, pluginsDir), name, secrets, cache, userAgent, o)
 		if reason != "" {
-			skipped = append(skipped, Skipped{Name: name, Reason: reason})
+			skipped = append(skipped, skippedPlugin{Name: name, Reason: reason})
 			continue
 		}
 		loaded = append(loaded, l)
@@ -98,7 +91,7 @@ type checked struct {
 // checkPlugin reads <pdir>/<name>.json and <pdir>/<name>.wasm and checks them as a load does,
 // short of the sandbox: the manifest parses and names the plugin, every secret it names has a value
 // fetch takes, and the module is within maxModule and hashes to the manifest's SHA-256. reason is
-// the first failure in that order. LoadPlugins and ListPlugins both read it.
+// the first failure in that order. loadPlugins and ListPlugins both read it.
 func checkPlugin(pdir, name string, secrets map[string]string, maxModule int64) checked {
 	var c checked
 	fail := func(reason string) {
@@ -156,22 +149,22 @@ func checkPlugin(pdir, name string, secrets map[string]string, maxModule int64) 
 	return c
 }
 
-func loadPlugin(ctx context.Context, pdir, name string, secrets map[string]string, cache *sandbox.Cache, userAgent string, o loadOptions) (Loaded, string) {
+func loadPlugin(ctx context.Context, pdir, name string, secrets map[string]string, cache *sandbox.Cache, userAgent string, o loadOptions) (loadedPlugin, string) {
 	c := checkPlugin(pdir, name, secrets, o.maxModuleBytes)
 	if c.reason != "" {
-		return Loaded{}, c.reason
+		return loadedPlugin{}, c.reason
 	}
 	g, err := fetch.New(c.manifest, secrets, userAgent)
 	if err != nil {
-		return Loaded{}, ReasonBadSecret
+		return loadedPlugin{}, ReasonBadSecret
 	}
 	lctx, cancel := context.WithTimeout(ctx, o.loadTimeout)
 	defer cancel()
 	p, err := o.load(lctx, cache, c.wasm, c.manifest.Limits)
 	if err != nil {
-		return Loaded{}, ReasonLoadFailed // the module's error text stays out of the node's output
+		return loadedPlugin{}, ReasonLoadFailed // the module's error text stays out of the node's output
 	}
-	return Loaded{Manifest: c.manifest, Plugin: p, Guard: g}, ""
+	return loadedPlugin{Manifest: c.manifest, Plugin: p, Guard: g}, ""
 }
 
 var errTooLarge = errors.New("file over its size cap")

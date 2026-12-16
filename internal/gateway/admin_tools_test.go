@@ -97,8 +97,8 @@ func TestAdminPlugins(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	file := e.manifestFile(adminManifest)
 	out := e.mustAdmin("approve-plugin", file)
-	if !strings.Contains(out, "weather_lookup") {
-		t.Fatalf("approve-plugin printed %q", out)
+	if !strings.Contains(out, "weather_lookup") || !strings.Contains(out, "manifest sha256 "+plugin.ManifestHash([]byte(adminManifest))) {
+		t.Fatalf("approve-plugin printed %q, want the name and the manifest hash an operator checks with shasum", out)
 	}
 	p, err := e.st.GetPlugin(t.Context(), "weather_lookup")
 	if err != nil {

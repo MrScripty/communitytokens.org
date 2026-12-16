@@ -73,6 +73,8 @@ A manifest is one JSON object. The parser refuses an unknown field and anything 
 | `secrets` | At most 8 names, `^[A-Z][A-Z0-9_]{1,47}$`. The operator supplies each value. The guest never sees it. |
 | `limits` | The ceilings for one call, below. |
 
+The manifest hash is the SHA-256 of the manifest file's bytes exactly as the steward approved them (`plugin.ManifestHash`, ADR 0020). Each node announces it for every plugin it runs, and the gateway sends a call only to a node whose module hash and manifest hash both match the approved ones. The node's `plugins/<name>.json` must be a byte-for-byte copy of the approved file: a reformatted copy has another hash. `shasum -a 256 <name>.json` prints the value. When the steward approves a new manifest for the same module, each node runs the plugin again once its operator installs the new file.
+
 Allowed values for `limits`:
 
 | Limit | Values |
@@ -105,6 +107,6 @@ A tool joins through a reviewed pull request that holds its source and its manif
 
 1. The steward builds the module from the merged source with the command above, checks that its hash equals the manifest's, and runs `ct-gateway admin approve-plugin manifest.json`.
 2. For a plugin with hosts, the steward binds it to the nodes that may run it with `admin bind-plugin`.
-3. Each operator puts `NAME.wasm` and `NAME.json` into the node's `plugins` folder and switches the plugin on with `ct-exec enable NAME`.
+3. Each operator puts `NAME.wasm` and a byte-for-byte copy of the approved `NAME.json` into the node's `plugins` folder and switches the plugin on with `ct-exec enable NAME`.
 
 A new manifest with other hosts removes the plugin's bindings, so the steward binds again.

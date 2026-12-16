@@ -133,7 +133,9 @@ Setting up a node:
 3. `approve-plugin FILE` approves a manifest. Approving again replaces the
    earlier manifest of that name and keeps its disabled mark. When the new
    manifest's hosts, schemes, ports or methods differ, the plugin's bindings
-   are removed and the command names the nodes.
+   are removed and the command names the nodes. The command prints the
+   module hash and the manifest hash. A node runs the plugin only with a
+   byte-for-byte copy of that manifest (ADR 0020).
 4. `bind-plugin NAME NODE` records that NODE may run a plugin that has
    outbound hosts.
 

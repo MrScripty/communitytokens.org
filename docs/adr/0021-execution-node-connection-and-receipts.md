@@ -26,8 +26,10 @@ Task 2.4 pins them, with this rule for the argument bytes:
   missing or unknown token answers 401 and a disabled node 403. The node sends
   `hello` with its card within 10 s, and the gateway answers `welcome` with
   the node's name and the gateway's public key. A second connection on one
-  token replaces the first. A later `hello` replaces the card. The gateway
-  keeps the card's plugin entries whose name and hash a manifest could carry,
+  token replaces the first. A later `hello` replaces the card. Each plugin
+  entry in the card names the plugin, `sha256` (its module hash) and
+  `manifest_sha256` (the manifest hash of the manifest it runs under). The
+  gateway keeps the entries whose name and two hashes a manifest could carry,
   and holds `max_calls` to 0 through 64. The read limit is 2 MiB:
   `json.Marshal` writes `<`, `>`, `&`, control characters, U+2028 and U+2029
   as 6-byte escapes, so a result at the 262144-byte ceiling can take
@@ -36,16 +38,31 @@ Task 2.4 pins them, with this rule for the argument bytes:
   the node disabled, deleted or given another token.
 - **The frames** (`internal/proto/tool.go`): `hello`, `welcome`, `call`,
   `result`, `ping` and `pong`, as JSON text messages. A `call` carries a
-  frame id, the tool, `sha256` (the plugin's approved module hash), the
-  arguments, the receipt bytes and the signature. The node answers
-  `hash_mismatch` when the module it loaded hashes to another value. A
+  frame id, the tool, `sha256` (the plugin's approved module hash),
+  `manifest_sha256` (the approved manifest hash), the arguments, the receipt
+  bytes and the signature. The node answers `hash_mismatch` when the module
+  it loaded or the manifest it runs under hashes to another value. A
   `result` carries the id and the text, `is_error` when the tool reported an
   error, or a code in `e` when the node could not run the call: `busy`,
   `unknown_plugin`, `hash_mismatch`, `bad_receipt`, `timeout`, `sandbox` or
   `too_large`.
+- **The manifest hash.** The manifest hash is the SHA-256, in lower-case
+  hex, of the manifest file's bytes exactly as the steward approved them
+  (`plugin.ManifestHash`). The gateway stores those bytes as `approve-plugin`
+  read them, and the node hashes its `plugins/<name>.json` as it reads it.
+  The bytes count as they are, whitespace, key order and escapes included, so
+  a node's manifest must be a byte-for-byte copy of the approved file, and
+  `shasum -a 256 <name>.json` gives the same value. The steward's limits,
+  hosts, secrets and path prefixes reach the call only through the manifest,
+  so the hash ties the call to them: a re-approval with the same module and a
+  changed manifest leaves out every node that still runs the older one until
+  its operator installs the new file.
+- **Which nodes may run a call.** The gateway sends a call to a node whose
+  latest card lists the plugin with the approved module hash and the approved
+  manifest hash, both equal.
 - **The call's checks.** The gateway refuses a call with no timeout, a
-  result limit under 1 byte or a malformed plugin hash before anything
-  reaches the node. Empty or null arguments travel as `{}`, as the manifest's
+  result limit under 1 byte or a malformed module or manifest hash before
+  anything reaches the node. Empty or null arguments travel as `{}`, as the manifest's
   schema check counts them.
 - **The call's end.** The gateway waits for the result until the plugin's
   timeout plus 2 s. Past that the call has timed out, and a result that
@@ -80,15 +97,17 @@ Task 2.4 pins them, with this rule for the argument bytes:
   `encoding/json`: `v` (1), `gateway` (the domain), `kid` (the first 16 hex
   characters of the SHA-256 of the public key), `call` (the tool call's id,
   which is its ledger row's id), `node`, `tool`, `plugin_sha256` (the
-  plugin's approved module hash), `key` (the caller's key
-  label), `ts` (Unix seconds) and `args_sha256`. It signs those bytes with
+  plugin's approved module hash), `manifest_sha256` (the approved manifest
+  hash), `key` (the caller's key label), `ts` (Unix seconds) and
+  `args_sha256`. It signs those bytes with
   Ed25519, and the call frame carries the bytes as they were signed. The
   arguments travel as `json.Marshal` writes a raw message: compact, with `<`,
   `>` and `&` escaped as `\u003c`, `\u003e` and `\u0026`. `args_sha256` is the
   SHA-256 of those bytes, which are the bytes the node decodes from the frame.
 - **The node's checks.** The node answers `busy` past its `max_calls`, then
   `bad_receipt` unless the receipt verifies under the pinned key with `v` 1,
-  the key's id, its own name, the frame's tool and plugin hash, the SHA-256
+  the key's id, its own name, the frame's tool, plugin hash and manifest
+  hash, the SHA-256
   of the frame's `args` bytes as they arrived (the node hashes them without
   decoding them), a time within 120 s of its clock and a call id it has not
   seen in the last 5 minutes. It keeps each accepted receipt and its
@@ -111,8 +130,8 @@ Task 2.4 pins them, with this rule for the argument bytes:
   version skew (`plugin.TextScan`).
 - **What a receipt proves.** Whoever holds the public key can check that this
   gateway sent this node a call to this tool, built from the module with
-  this hash, for the key with this label, at this time, with arguments that
-  hash to this value. It holds no argument
+  this hash under the manifest with this hash, for the key with this label,
+  at this time, with arguments that hash to this value. It holds no argument
   text. It proves nothing about what the node did with the call.
 - **The key.** The gateway's Ed25519 seed sits in one file beside the
   database, named `receipt-ed25519.key` unless `--receipt-key` names another
@@ -137,6 +156,9 @@ Task 2.4 pins them, with this rule for the argument bytes:
 - A plugin sees its arguments in compact form, with `<`, `>` and `&`
   escaped. The JSON means the same.
 - A node token is one more secret format for gitleaks to catch.
+- A re-approved manifest takes a node out of the hosting list until its
+  operator installs the new file byte for byte. A reformatted copy of the
+  same manifest counts as another manifest.
 - A key rotation stops every node until each operator enrols it again, so a
   rotation is planned with the node operators.
 
@@ -146,6 +168,13 @@ Task 2.4 pins them, with this rule for the argument bytes:
   job's backups among them, would then hold a private key.
 - **A key per node.** A third party would then need the key for each node,
   and a receipt would stop tying the call to one published gateway key.
+- **The module hash alone.** A node with an older manifest would then run
+  the approved module under hosts, limits or path prefixes the steward had
+  since removed.
+- **A canonical form for the manifest hash** (parsed and re-encoded, or
+  whitespace removed). Gateway and node would then need the same encoder in
+  the same version, and an operator could not check the value with
+  `shasum`.
 - **Reusing the agent's frames.** They carry a machine card and streamed
   bodies, which a node has no use for, and a tool call needs the receipt and
   the result codes they lack.

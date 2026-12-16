@@ -67,7 +67,7 @@ Hand the token to the operator through a private channel.
 
    Paste the token and press Enter. The command prints `enrolled with https://communitytokens.org`.
 
-4. Put each plugin's `NAME.wasm` and `NAME.json` into `/var/lib/ct-exec/plugins/`, owned by `ct-exec`, then switch it on. The files come from the pull request that added the plugin.
+4. Put each plugin's `NAME.wasm` and `NAME.json` into `/var/lib/ct-exec/plugins/`, owned by `ct-exec`, then switch it on. The files come from the pull request that added the plugin. Copy `NAME.json` byte for byte: the gateway sends calls only to a node whose manifest has the approved SHA-256.
 
    ```
    sudo -u ct-exec /opt/ct-exec/ct-exec enable NAME --dir /var/lib/ct-exec
@@ -137,7 +137,7 @@ Each command except `version` takes `--dir PATH`. The node rereads its configura
 
 ## Receipts
 
-The gateway signs a receipt for every call it sends. The node checks the signature against the gateway's key, which it pinned at its first connection, and appends the receipt and its signature as one line to `receipts.jsonl` in the node directory. A receipt holds the gateway's domain, the key id, the call id, the node, the tool, the plugin's approved SHA-256, the caller's key label, the time and the SHA-256 of the arguments. It holds no argument text.
+The gateway signs a receipt for every call it sends. The node checks the signature against the gateway's key, which it pinned at its first connection, and appends the receipt and its signature as one line to `receipts.jsonl` in the node directory. A receipt holds the gateway's domain, the key id, the call id, the node, the tool, the plugin's approved module SHA-256, the approved manifest's SHA-256, the caller's key label, the time and the SHA-256 of the arguments. It holds no argument text.
 
 Check a line against the gateway's published key:
 

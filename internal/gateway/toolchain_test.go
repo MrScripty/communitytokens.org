@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/past5/communitytokens.org/internal/plugin"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -79,16 +80,27 @@ func (e *toolEnv) addKey(id, secret string) {
 	}
 }
 
-// node adds, vouches for and connects a node that hosts plugins at sha.
+// node adds, vouches for and connects a node that hosts plugins at module hash sha, each under the
+// manifest hash of its approved manifest.
 func (e *toolEnv) node(name, sha string, plugins ...string) *fakeNode {
 	e.t.Helper()
 	tok := e.nodes.addNode(name)
 	e.mustAdmin("vouch", "node", name)
 	var ps []proto.NodePlugin
 	for _, p := range plugins {
-		ps = append(ps, proto.NodePlugin{Name: p, SHA256: sha})
+		ps = append(ps, proto.NodePlugin{Name: p, SHA256: sha, ManifestSHA256: e.approvedManifestSHA(p)})
 	}
 	return e.nodes.connect(name, tok, true, card(ps...))
+}
+
+// approvedManifestSHA is the manifest hash of the approved manifest of name.
+func (e *toolEnv) approvedManifestSHA(name string) string {
+	e.t.Helper()
+	p, err := e.st.GetPlugin(e.t.Context(), name)
+	if err != nil {
+		e.t.Fatalf("plugin %s: %v", name, err)
+	}
+	return plugin.ManifestHash([]byte(p.ManifestJSON))
 }
 
 // answerAll answers every call the node receives with text until its connection ends.
@@ -516,7 +528,7 @@ func TestKillSwitches(t *testing.T) {
 func TestNodeNeedsVouch(t *testing.T) {
 	e := newToolEnv(t)
 	tok := e.nodes.addNode("node-a")
-	e.nodes.connect("node-a", tok, true, card(proto.NodePlugin{Name: toolName, SHA256: toolSHA})).answerAll("sunny")
+	e.nodes.connect("node-a", tok, true, card(proto.NodePlugin{Name: toolName, SHA256: toolSHA, ManifestSHA256: e.approvedManifestSHA(toolName)})).answerAll("sunny")
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
 	e.wantLastRow("", store.ToolNoNode)
 	e.mustAdmin("vouch", "node", "node-a")
@@ -551,6 +563,20 @@ func TestNodeHashMismatchIsSkipped(t *testing.T) {
 	default:
 	}
 	e.node("node-b", toolSHA, toolName).answerAll("sunny")
+	wantToolText(t, e.call(toolKey, toolName, goodArgs), "sunny", false)
+	e.wantLastRow("node-b", store.ToolOK)
+}
+
+// A plugin approved again with the same module and a changed manifest goes to no node that still
+// runs it under the old manifest: the steward's latest limits and hosts are what runs.
+func TestNodeOldManifestIsSkipped(t *testing.T) {
+	e := newToolEnv(t)
+	e.node("node-a", toolSHA, toolName).answerAll("under the old manifest")
+	e.mustAdmin("approve-plugin", e.manifestFile(strings.Replace(toolManifest(toolName, false), `"timeout_ms":5000`, `"timeout_ms":4000`, 1)))
+	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
+	e.wantLastRow("", store.ToolNoNode)
+	n := e.node("node-b", toolSHA, toolName)
+	n.answerAll("sunny")
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), "sunny", false)
 	e.wantLastRow("node-b", store.ToolOK)
 }

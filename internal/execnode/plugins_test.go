@@ -92,7 +92,7 @@ func writePluginFiles(t *testing.T, dir, name string, wasm []byte, manifest stri
 	}
 }
 
-func closeLoaded(t *testing.T, ls []Loaded) {
+func closeLoaded(t *testing.T, ls []loadedPlugin) {
 	t.Helper()
 	t.Cleanup(func() {
 		for _, l := range ls {
@@ -119,7 +119,7 @@ func TestLoadPlugins(t *testing.T) {
 	enabled := []string{"good_one", "with_secret", "no_manifest", "bad_manifest", "wrong_name", "no_module",
 		"hash_off", "secret_gone", "secret_short", "not_wasm", "Bad-Name"}
 	secrets := map[string]string{"API_KEY": testSecret, "SHORT_KEY": "short"}
-	loaded, skipped := LoadPlugins(t.Context(), dir, enabled, secrets, sharedCache, "ct-exec/test")
+	loaded, skipped := loadPlugins(t.Context(), dir, enabled, secrets, sharedCache, "ct-exec/test", defaultLoadOptions())
 	closeLoaded(t, loaded)
 
 	var names []string
@@ -132,7 +132,7 @@ func TestLoadPlugins(t *testing.T) {
 	if want := []string{"good_one", "with_secret"}; !slices.Equal(names, want) {
 		t.Fatalf("loaded %v, want %v", names, want)
 	}
-	want := []Skipped{
+	want := []skippedPlugin{
 		{"Bad-Name", ReasonBadManifest},
 		{"bad_manifest", ReasonBadManifest},
 		{"hash_off", ReasonHashMismatch},
@@ -152,16 +152,16 @@ func TestLoadPlugins(t *testing.T) {
 	}
 }
 
-// The exported LoadPlugins reads the operator's secrets map for every plugin.
+// loadPlugins reads the operator's secrets map for every plugin.
 func TestLoadPluginsMissingSecret(t *testing.T) {
 	dir := t.TempDir()
 	installPlugin(t, dir, "with_secret", "API_KEY")
-	loaded, skipped := LoadPlugins(t.Context(), dir, []string{"with_secret"}, map[string]string{}, sharedCache, "ct-exec/test")
+	loaded, skipped := loadPlugins(t.Context(), dir, []string{"with_secret"}, map[string]string{}, sharedCache, "ct-exec/test", defaultLoadOptions())
 	closeLoaded(t, loaded)
-	if len(loaded) != 0 || !slices.Equal(skipped, []Skipped{{"with_secret", ReasonMissingSecret}}) {
+	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"with_secret", ReasonMissingSecret}}) {
 		t.Fatalf("loaded %d, skipped %v", len(loaded), skipped)
 	}
-	loaded, skipped = LoadPlugins(t.Context(), dir, []string{"with_secret", "with_secret"}, map[string]string{"API_KEY": testSecret}, sharedCache, "ct-exec/test")
+	loaded, skipped = loadPlugins(t.Context(), dir, []string{"with_secret", "with_secret"}, map[string]string{"API_KEY": testSecret}, sharedCache, "ct-exec/test", defaultLoadOptions())
 	closeLoaded(t, loaded)
 	if len(loaded) != 1 || len(skipped) != 0 {
 		t.Fatalf("a name enabled twice: loaded %d, skipped %v", len(loaded), skipped)
@@ -181,7 +181,7 @@ func TestLoadPluginsSizeCap(t *testing.T) {
 	}
 	loaded, skipped := loadPlugins(t.Context(), dir, []string{"big_one"}, nil, sharedCache, "ct-exec/test", opts)
 	closeLoaded(t, loaded)
-	if len(loaded) != 0 || !slices.Equal(skipped, []Skipped{{"big_one", ReasonTooLarge}}) || reads != 0 {
+	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"big_one", ReasonTooLarge}}) || reads != 0 {
 		t.Fatalf("loaded %d, skipped %v, loads %d; want the module refused before a load", len(loaded), skipped, reads)
 	}
 	if defaultLoadOptions().maxModuleBytes < int64(len(testPluginWasm)) {
@@ -214,7 +214,7 @@ func TestLoadPluginsDeadlineAndFixedReason(t *testing.T) {
 	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("the load took %v; the deadline did not end it", took)
 	}
-	if len(loaded) != 0 || !slices.Equal(skipped, []Skipped{{"slow_one", ReasonLoadFailed}}) {
+	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"slow_one", ReasonLoadFailed}}) {
 		t.Fatalf("loaded %d, skipped %v", len(loaded), skipped)
 	}
 	if strings.Contains(fmt.Sprint(skipped), marker) {
@@ -233,7 +233,7 @@ func TestLoadPluginsRealLoadDeadline(t *testing.T) {
 	loaded, skipped := loadPlugins(t.Context(), dir, []string{"slow_one"}, nil, sandbox.NewCache(), "ct-exec/test", opts)
 	took := time.Since(start)
 	closeLoaded(t, loaded)
-	if len(loaded) != 0 || !slices.Equal(skipped, []Skipped{{"slow_one", ReasonLoadFailed}}) {
+	if len(loaded) != 0 || !slices.Equal(skipped, []skippedPlugin{{"slow_one", ReasonLoadFailed}}) {
 		t.Fatalf("loaded %d, skipped %v after %v; want slow_one skipped with %q", len(loaded), skipped, took, ReasonLoadFailed)
 	}
 	if took > 500*time.Millisecond {

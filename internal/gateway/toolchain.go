@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/past5/communitytokens.org/internal/plugin"
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -271,7 +272,7 @@ func (g *Gateway) refuseToolCall(ctx context.Context, caller mcpCaller, name str
 
 // toolNodes returns the nodes that may run the plugin m describes, in the order to try them.
 func (g *Gateway) toolNodes(ctx context.Context, m plugin.Manifest) ([]string, error) {
-	hosting := g.nodes.Hosting(m.Name, m.SHA256)
+	hosting := g.nodes.Hosting(proto.NodePlugin{Name: m.Name, SHA256: m.SHA256, ManifestSHA256: m.ManifestSHA256})
 	if len(hosting) == 0 {
 		return nil, nil
 	}
@@ -317,7 +318,7 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 // other node, and the node_error row names that node. A busy node had them too, and the row names
 // the node that answered last (ADR 0020).
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
-	c := NodeCall{ID: newID(), Tool: m.Name, KeyLabel: caller.key.Label, SHA256: m.SHA256, Args: args,
+	c := NodeCall{ID: newID(), Tool: m.Name, KeyLabel: caller.key.Label, SHA256: m.SHA256, ManifestSHA256: m.ManifestSHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}
 	var (
 		node, text string

@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/past5/communitytokens.org/internal/plugin"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -110,7 +111,7 @@ func partialNode(e *toolEnv, name string) (*partialConn, *fakeNode) {
 	e.t.Cleanup(srv.Close)
 	ne := *e.nodes
 	ne.srv = srv
-	fn := ne.connect(name, tok, true, card(proto.NodePlugin{Name: toolName, SHA256: toolSHA}))
+	fn := ne.connect(name, tok, true, card(proto.NodePlugin{Name: toolName, SHA256: toolSHA, ManifestSHA256: plugin.ManifestHash([]byte(toolManifest(toolName, false)))}))
 	select {
 	case sc := <-l.conns:
 		return sc, fn

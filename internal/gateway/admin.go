@@ -613,7 +613,7 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 		if err != nil {
 			return err
 		}
-		if err := done("plugin %s approved, module sha256 %s\n", m.Name, m.SHA256); err != nil {
+		if err := done("plugin %s approved, module sha256 %s, manifest sha256 %s\n", m.Name, m.SHA256, m.ManifestSHA256); err != nil {
 			return err
 		}
 		if len(removed) > 0 {

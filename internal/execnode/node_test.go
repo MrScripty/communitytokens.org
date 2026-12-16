@@ -39,6 +39,11 @@ const (
 
 func testSHA() string { return plugin.FileSHA256(testPluginWasm) }
 
+// testManifestSHA is the manifest hash of the echo plugin's manifest as installPlugin writes it.
+func testManifestSHA() string {
+	return plugin.ManifestHash([]byte(manifestJSON(echoTool, testSHA(), "")))
+}
+
 // syncBuffer is the node's output, read while the node writes it.
 type syncBuffer struct {
 	mu sync.Mutex
@@ -76,11 +81,12 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // hubEnv is a gateway node hub behind a test server. The server passes /exec/connect to the
 // current hub, so a test can replace it.
 type hubEnv struct {
-	t   *testing.T
-	st  *store.Store
-	key ed25519.PrivateKey
-	hub atomic.Pointer[gateway.NodeHub]
-	srv *httptest.Server
+	t    *testing.T
+	st   *store.Store
+	key  ed25519.PrivateKey
+	hub  atomic.Pointer[gateway.NodeHub]
+	srv  *httptest.Server
+	msha string // the manifest hash calls and hosting ask for; testManifestSHA unless a test sets it
 }
 
 func newHubEnv(t *testing.T) *hubEnv {
@@ -94,7 +100,7 @@ func newHubEnv(t *testing.T) *hubEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &hubEnv{t: t, st: st, key: key}
+	e := &hubEnv{t: t, st: st, key: key, msha: testManifestSHA()}
 	e.hub.Store(gateway.NewNodeHub(st, nil, key, domain))
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/exec/connect" {
@@ -136,10 +142,12 @@ func (e *hubEnv) call(args string, tool, sha string) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return e.hub.Load().Call(ctx, nodeName, gateway.NodeCall{ID: fmt.Sprintf("call-%d", callIDs.Add(1)), Tool: tool, KeyLabel: testLabel,
-		SHA256: sha, Args: json.RawMessage(args), Timeout: 15 * time.Second, MaxResultBytes: 262144})
+		SHA256: sha, ManifestSHA256: e.msha, Args: json.RawMessage(args), Timeout: 15 * time.Second, MaxResultBytes: 262144})
 }
 
-func (e *hubEnv) hosting() []string { return e.hub.Load().Hosting(echoTool, testSHA()) }
+func (e *hubEnv) hosting() []string {
+	return e.hub.Load().Hosting(proto.NodePlugin{Name: echoTool, SHA256: testSHA(), ManifestSHA256: e.msha})
+}
 
 // nodeDir writes a node directory enrolled at server with token, with the echo plugin installed
 // and enabled.
@@ -502,13 +510,19 @@ func (g *fakeGateway) next() *gwConn {
 func (g *fakeGateway) receipt(call, tool, args string) proto.Receipt {
 	sum := sha256.Sum256([]byte(args))
 	return proto.Receipt{V: 1, Gateway: domain, KeyID: proto.GatewayKeyID(g.pub()), Call: call, Node: nodeName, Tool: tool,
-		PluginSHA256: testSHA(), Label: testLabel, TS: time.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+		PluginSHA256: testSHA(), ManifestSHA256: testManifestSHA(), Label: testLabel, TS: time.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
 }
 
 // callRaw writes a call frame whose args are the exact bytes given, and returns the result frame.
 func (c *gwConn) callRaw(t *testing.T, id uint64, tool, args string, body, sig []byte) proto.ToolFrame {
 	t.Helper()
-	f, err := json.Marshal(proto.ToolFrame{T: "call", ID: id, Tool: tool, SHA256: testSHA(), Args: json.RawMessage(`0`), Receipt: body, Sig: sig})
+	return c.callUnder(t, id, tool, testManifestSHA(), args, body, sig)
+}
+
+// callUnder is callRaw with the frame's manifest hash msha.
+func (c *gwConn) callUnder(t *testing.T, id uint64, tool, msha, args string, body, sig []byte) proto.ToolFrame {
+	t.Helper()
+	f, err := json.Marshal(proto.ToolFrame{T: "call", ID: id, Tool: tool, SHA256: testSHA(), ManifestSHA256: msha, Args: json.RawMessage(`0`), Receipt: body, Sig: sig})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,6 +620,11 @@ func TestNodeRefusesBadReceipt(t *testing.T) {
 			r.PluginSHA256 = strings.Repeat("1", 64)
 			return signed(t, g.key, r)
 		}},
+		{"another manifest hash", echoTool, args, func() ([]byte, []byte) {
+			r := g.receipt("call-11", echoTool, args)
+			r.ManifestSHA256 = strings.Repeat("1", 64)
+			return signed(t, g.key, r)
+		}},
 	}
 	for i, tc := range cases {
 		body, sig := tc.make()
@@ -655,7 +674,7 @@ func TestNodeHelloCard(t *testing.T) {
 	c := g.next()
 	card := c.hello.Node
 	if card == nil || card.Version != "test" || card.MaxCalls != 3 || card.OS == "" || card.Arch == "" ||
-		!slices.Equal(card.Plugins, []proto.NodePlugin{{Name: echoTool, SHA256: testSHA()}}) {
+		!slices.Equal(card.Plugins, []proto.NodePlugin{{Name: echoTool, SHA256: testSHA(), ManifestSHA256: testManifestSHA()}}) {
 		t.Fatalf("hello card %+v", card)
 	}
 }
@@ -702,5 +721,26 @@ func TestNodeDoesNotFollowRedirect(t *testing.T) {
 	})
 	if n := reached.Load(); n != 0 || sawAuth.Load() {
 		t.Fatalf("the redirect target saw %d requests, Authorization header seen: %v; want none", n, sawAuth.Load())
+	}
+}
+
+// A call for the node's module under another manifest hash answers hash_mismatch and runs nothing:
+// the node runs a plugin under the manifest the steward approved, which the gateway names by its
+// hash in the frame and the receipt.
+func TestNodeManifestMismatch(t *testing.T) {
+	g := newFakeGateway(t)
+	dir := nodeDir(t, g.srv.URL, "cte_"+strings.Repeat("b", 52), nil)
+	startNode(t, dir)
+	c := g.next()
+	const args = `{"do":"echo","text":"x"}`
+	other := strings.Repeat("e", 64)
+	r := g.receipt("call-other-manifest", echoTool, args)
+	r.ManifestSHA256 = other
+	body, sig := signed(t, g.key, r)
+	if res := c.callUnder(t, 1, echoTool, other, args, body, sig); res.Err != proto.ToolErrHash || res.Text != "" {
+		t.Fatalf("a call under another manifest = %+v, want hash_mismatch", res)
+	}
+	if n := len(receiptLines(t, dir)); n != 0 {
+		t.Fatalf("%d receipts kept for a call that ran nothing", n)
 	}
 }

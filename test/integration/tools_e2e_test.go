@@ -327,8 +327,12 @@ func TestToolsEndToEnd(t *testing.T) {
 			t.Logf("node output:\n%s", nodeOut.String())
 		}
 	})
+	// The node announces each plugin under the manifest hash of the file it holds, a copy of the
+	// approved one.
+	echoPlugin := proto.NodePlugin{Name: "test_echo", SHA256: sha, ManifestSHA256: plugin.ManifestHash([]byte(echoManifest))}
+	fetchPlugin := proto.NodePlugin{Name: "test_fetch", SHA256: sha, ManifestSHA256: plugin.ManifestHash([]byte(fetchManifest))}
 	waitFor(t, "the node online with both plugins", 90*time.Second, func() bool {
-		return slices.Equal(nodes.Hosting("test_echo", sha), []string{nodeName}) && slices.Equal(nodes.Hosting("test_fetch", sha), []string{nodeName})
+		return slices.Equal(nodes.Hosting(echoPlugin), []string{nodeName}) && slices.Equal(nodes.Hosting(fetchPlugin), []string{nodeName})
 	})
 
 	echo := map[string]any{"do": "echo", "text": resultMarker, "note": argMarker}
@@ -425,7 +429,7 @@ func TestToolsEndToEnd(t *testing.T) {
 	if _, err := execnode.Disable(dir, "test_echo"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the node dropping test_echo", 30*time.Second, func() bool { return len(nodes.Hosting("test_echo", sha)) == 0 })
+	waitFor(t, "the node dropping test_echo", 30*time.Second, func() bool { return len(nodes.Hosting(echoPlugin)) == 0 })
 	wantText(t, user, "test_echo", echo, toolUnavailable, true)
 
 	want := []string{store.ToolOK, store.ToolOK, store.ToolTimeout, store.ToolOK, store.ToolNoNode}
