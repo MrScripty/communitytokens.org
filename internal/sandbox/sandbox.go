@@ -191,13 +191,15 @@ func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, erro
 		_ = mod.Close(ctx)
 	}
 	// The outcome comes from how the instance ended. A deadline that passes after a clean exit
-	// leaves the result standing.
+	// leaves the result standing. Timeout and cancellation are read from the contexts: a guest can
+	// exit with wazero's reserved codes, which match the context errors, so the exit error decides
+	// neither.
 	switch {
 	case out.overflow:
 		return Result{}, ErrTooLarge
-	case errors.Is(err, context.DeadlineExceeded):
+	case err != nil && errors.Is(callCtx.Err(), context.DeadlineExceeded):
 		return Result{}, ErrTimeout
-	case errors.Is(err, context.Canceled):
+	case err != nil && runCtx.Err() != nil:
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}

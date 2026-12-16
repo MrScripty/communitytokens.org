@@ -56,7 +56,10 @@ the gateway, the store or the agent, `fetchside` keeps the fetch from importing 
   cap stops the instance at once. The guest's sleep is a timer that also ends with the call, so a
   guest asleep in `poll_oneoff` stops at the deadline.
 - Outcomes: a result, a tool error, `ErrTimeout`, `ErrTooLarge` or `ErrCrashed`, or the caller's
-  context error when the caller cancels. A node maps any error other than the three sentinels to
+  context error when the caller cancels. `ErrTimeout` comes from the call context's own error,
+  `context.DeadlineExceeded`. The guest's exit code decides nothing about timeout: an exit code
+  above 1 while the call's deadline has not passed is `ErrCrashed`, wazero's reserved codes
+  included. A node maps any error other than the three sentinels to
   `proto.ToolErrSandbox`.
 - `Close` cancels the plugin's lifetime context, which ends every running call through its
   context with `ErrCrashed`, waits for those calls to return, and then closes the runtime. A call

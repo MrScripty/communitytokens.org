@@ -184,3 +184,37 @@ func TestCallNoMemoryModule(t *testing.T) {
 		t.Fatalf("the Fetcher saw %d requests, want 0", len(rec.reqs))
 	}
 }
+
+// exitModule imports WASI's proc_exit, and its _start calls proc_exit(code).
+func exitModule(code uint32) []byte {
+	body := cat([]byte{0x00, 0x41}, sleb(int32(code)), []byte{0x10, 0x00, 0x0b}) //nolint:gosec // G115: the exit code is passed to the guest as its i32 bits
+	return module(
+		section(1, []byte{0x02, 0x60, 0x01, 0x7f, 0x00, 0x60, 0x00, 0x00}), // type 0: (i32) -> (); type 1: () -> ()
+		section(2, []byte{0x01}, name("wasi_snapshot_preview1"), name("proc_exit"), []byte{0x00, 0x00}),
+		section(3, []byte{0x01, 0x01}),
+		onePage,
+		section(7, []byte{0x01}, name("_start"), []byte{0x00, 0x01}),
+		section(10, []byte{0x01}, uleb(uint32(len(body))), body), //nolint:gosec // G115: the body is a few bytes
+	)
+}
+
+// TestCallForgedExitCode: a guest that exits at once with one of wazero's reserved exit codes,
+// under a 10 s deadline, answers ErrCrashed. Only the call's own deadline answers ErrTimeout.
+func TestCallForgedExitCode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code uint32
+	}{
+		{"the deadline code 0xefffffff", 0xefffffff},
+		{"the cancel code 0xffffffff", 0xffffffff},
+		{"exit 2", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := load(t, exitModule(tc.code), limits())
+			_, _, err := callWithin(t, p, `{}`, nil, 20*time.Second)
+			if !errors.Is(err, ErrCrashed) {
+				t.Fatalf("err = %v, want ErrCrashed", err)
+			}
+		})
+	}
+}
