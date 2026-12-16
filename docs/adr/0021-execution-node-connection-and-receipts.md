@@ -58,7 +58,11 @@ Task 2.4 pins them, with this rule for the argument bytes:
   say how much went out. So a send that fails on a connection that had not
   ended before the write answers `ErrNodeLost`, also a send timeout. A busy
   node, or one whose connection had ended before the write began, passes the
-  call to the next node. A result whose message is not UTF-8, or whose text passes the
+  call to the next node. "Ended" here means the hub's close of the socket had
+  returned. A reader that has finished leaves the socket open until the
+  handler closes it, so it does not count. When the reader returns, on a
+  frame the gateway cannot decode as on any other end, the handler closes the
+  socket and marks it closed before it fails the calls in flight. A result whose message is not UTF-8, or whose text passes the
   call's result limit, fails the call.
 - **The token.** A node token is `cte_` plus 52 base32 characters (32 random
   bytes), stored as a SHA-256 hash. This extends ADR 0005's table, and

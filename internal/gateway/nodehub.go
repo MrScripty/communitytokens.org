@@ -159,18 +159,24 @@ func (nc *nodeConn) closeWith(why string) {
 		nc.why = why
 	}
 	nc.mu.Unlock()
+	nc.shutNow()
+}
+
+// shutNow closes the socket and then records that it is closed.
+func (nc *nodeConn) shutNow() {
 	_ = nc.ws.CloseNow()
 	nc.mu.Lock()
 	nc.shut = true
 	nc.mu.Unlock()
 }
 
-// ended reports whether the connection had ended before now: the hub closed it, or its reader
-// has finished. A write that starts after that sends no byte to the node.
+// ended reports whether the hub's CloseNow had returned, so a write that starts now sends no
+// byte. A finished reader alone does not count: the socket can still be open, so ServeNode closes
+// it first.
 func (nc *nodeConn) ended() bool {
 	nc.mu.Lock()
 	defer nc.mu.Unlock()
-	return nc.shut || nc.closed
+	return nc.shut
 }
 
 // closeReason is why the connection ended: the reason the hub closed it with, or else what ended
@@ -389,6 +395,9 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		delete(h.nodes, node.Name)
 	}
 	h.mu.Unlock()
+	// The socket closes before failAll, so a call that add let through either reads ended as
+	// true and sends no byte, or sends on a socket the hub had not closed and counts as begun.
+	nc.shutNow()
 	nc.failAll() // after the node shows offline, so a caller who sees ErrNodeLost sees it offline
 	close(nc.done)
 	if n := nc.droppedCount(); n > 0 {
