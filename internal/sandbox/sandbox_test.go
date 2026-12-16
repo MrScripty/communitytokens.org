@@ -207,36 +207,113 @@ func (s signal) Fetch(context.Context, []byte) []byte {
 	return []byte(`{"error":"not_allowed"}`)
 }
 
-// Closing a plugin while a call runs in it ends the call with an error.
+// blocker is a Fetcher that reports its first request on a channel and answers when the call's
+// context ends.
+type blocker chan struct{}
+
+func (b blocker) Fetch(ctx context.Context, _ []byte) []byte {
+	select {
+	case b <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return []byte(`{"error":"timeout"}`)
+}
+
+// Closing a plugin while a call runs in it ends the call with ErrCrashed, promptly: inside guest
+// code, asleep in poll_oneoff, and waiting in ct.fetch. The guest's sleep and spin begin after
+// the Fetcher's signal, so Close runs while the guest makes its WASI calls. Run under -race.
 func TestCloseDuringCall(t *testing.T) {
+	const req = `"request":{"method":"GET","url":"https://api.test.example/"}`
+	tests := []struct {
+		name   string
+		args   string
+		signal func() (Fetcher, <-chan struct{})
+	}{
+		{"spinning", `{"do":"fetch_spin",` + req + `}`, func() (Fetcher, <-chan struct{}) { s := make(signal, 1); return s, s }},
+		{"asleep", `{"do":"fetch_sleep","n":60000,` + req + `}`, func() (Fetcher, <-chan struct{}) { s := make(signal, 1); return s, s }},
+		{"in a fetch", `{"do":"fetch",` + req + `}`, func() (Fetcher, <-chan struct{}) { b := make(blocker, 1); return b, b }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			lim := limits()
+			lim.TimeoutMS = 30000
+			p, err := Load(context.Background(), sharedCache, testPluginWasm, lim)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			f, started := tc.signal()
+			done := make(chan error, 1)
+			go func() {
+				_, err := p.Call(context.Background(), []byte(tc.args), f)
+				done <- err
+			}()
+			select {
+			case <-started:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the call never reached its fetch within 10 s")
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- p.Close(context.Background()) }()
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Close never returned within 5 s, under a 30 s call deadline")
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrCrashed) {
+					t.Fatalf("the call closed under it: %v, want ErrCrashed", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the call never returned within 5 s of Close")
+			}
+			if _, err := p.Call(context.Background(), []byte(`{"do":"echo","text":"x"}`), nil); !errors.Is(err, ErrCrashed) {
+				t.Fatalf("a call after Close: %v, want ErrCrashed", err)
+			}
+		})
+	}
+}
+
+// Close among many calls that start, run and end: each call answers its result or ErrCrashed.
+// Run under -race.
+func TestCloseAmongCalls(t *testing.T) {
 	p, err := Load(context.Background(), sharedCache, testPluginWasm, limits())
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	started := make(signal, 1)
-	done := make(chan error, 1)
-	go func() {
-		_, err := p.Call(context.Background(), []byte(`{"do":"fetch_spin","request":{"method":"GET","url":"https://api.test.example/"}}`), started)
-		done <- err
-	}()
+	first := make(chan struct{})
+	var once sync.Once
+	var wg sync.WaitGroup
+	errs := make(chan error, 8*12)
+	for range 8 {
+		wg.Go(func() {
+			for range 12 {
+				r, err := p.Call(context.Background(), []byte(`{"do":"echo","text":"x"}`), nil)
+				once.Do(func() { close(first) })
+				if err == nil && (r.Text != "x" || r.IsError) {
+					errs <- fmt.Errorf("wrong result %+v", r)
+				} else if err != nil && !errors.Is(err, ErrCrashed) {
+					errs <- err
+				}
+			}
+		})
+	}
 	select {
-	case <-started:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the call never reached its fetch within 10 s")
+	case <-first:
+	case <-time.After(20 * time.Second):
+		t.Fatal("no call ended within 20 s")
 	}
 	if err := p.Close(context.Background()); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("the call closed under it returned a result, want an error")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the call never returned within 10 s of Close")
-	}
-	if _, err := p.Call(context.Background(), []byte(`{"do":"echo","text":"x"}`), nil); err == nil {
-		t.Fatal("a call after Close returned a result, want an error")
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
 	}
 }
 

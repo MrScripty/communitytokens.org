@@ -70,6 +70,12 @@ func handle(raw json.RawMessage) (string, error) {
 	case "sleep":
 		time.Sleep(time.Duration(a.N) * time.Millisecond)
 		return "woke", nil
+	case "fetch_sleep":
+		if _, err := fetchOnce(a); err != nil {
+			return "", err
+		}
+		time.Sleep(time.Duration(a.N) * time.Millisecond)
+		return "woke", nil
 	case "fetch_spin":
 		if _, err := fetchOnce(a); err != nil {
 			return "", err

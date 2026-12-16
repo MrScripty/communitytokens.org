@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -53,9 +54,6 @@ const (
 	refused = `{"error":"not_allowed"}`
 	// tooLarge is the response JSON held in place of one whose length an int32 cannot carry.
 	tooLarge = `{"error":"too_large"}`
-	// closedExit is the exit code Close gives a call still running, which Call answers as
-	// ErrCrashed.
-	closedExit = 2
 )
 
 // features are the WebAssembly 2.0 features without reference types, so a module has no
@@ -68,12 +66,19 @@ type Cache struct{ cc wazero.CompilationCache }
 // NewCache returns an empty in-memory cache.
 func NewCache() *Cache { return &Cache{cc: wazero.NewCompilationCache()} }
 
-// Plugin is one wazero runtime with the plugin's memory cap, and its compiled module.
+// Plugin is one wazero runtime with the plugin's memory cap, and its compiled module. life ends
+// when Close begins, and every running call ends with it.
 type Plugin struct {
 	rt      wazero.Runtime
 	mod     wazero.CompiledModule
 	timeout time.Duration
 	maxOut  int
+
+	life   context.Context //nolint:containedctx // the plugin's lifetime: Close cancels it to end every running call
+	end    context.CancelFunc
+	mu     sync.Mutex
+	closed bool
+	calls  sync.WaitGroup
 }
 
 // Load builds a runtime under lim's memory cap, instantiates WASI and the ct host module in it,
@@ -100,6 +105,7 @@ func Load(ctx context.Context, cache *Cache, wasm []byte, lim plugin.Limits) (*P
 	}
 	p.timeout = time.Duration(lim.TimeoutMS) * time.Millisecond
 	p.maxOut = lim.MaxResultBytes
+	p.life, p.end = context.WithCancel(context.Background())
 	return p, nil
 }
 
@@ -128,18 +134,47 @@ func setup(ctx context.Context, rt wazero.Runtime, wasm []byte) (*Plugin, error)
 	return &Plugin{rt: rt, mod: mod}, nil
 }
 
-// Close releases the runtime and the compiled module. A call still running ends with ErrCrashed,
-// and every later call fails.
-func (p *Plugin) Close(ctx context.Context) error { return p.rt.CloseWithExitCode(ctx, closedExit) }
+// Close ends every running call with ErrCrashed, waits for them to return, and then releases the
+// runtime and the compiled module. Every later call answers ErrCrashed. A call ends through its
+// context, the path wazero keeps free of races, so a call asleep or inside its Fetcher wakes too.
+func (p *Plugin) Close(ctx context.Context) error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	p.closed = true
+	p.mu.Unlock()
+	p.end()
+	p.calls.Wait()
+	return p.rt.Close(ctx)
+}
+
+// begin registers one call. It reports false once Close has begun.
+func (p *Plugin) begin() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return false
+	}
+	p.calls.Add(1)
+	return true
+}
 
 // Call runs one fresh instance with args on stdin under the plugin's deadline and caps. f answers
 // the guest's fetches; it travels in the context with the response the instance holds.
 func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, error) {
+	if !p.begin() {
+		return Result{}, ErrCrashed
+	}
+	defer p.calls.Done()
 	callCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
-	// A guest that writes past the cap is stopped there: the writer cancels runCtx.
+	// A guest that writes past the cap is stopped there: the writer cancels runCtx. Close
+	// cancels it too.
 	runCtx, stop := context.WithCancel(callCtx)
 	defer stop()
+	defer context.AfterFunc(p.life, stop)() //nolint:contextcheck // the plugin's lifetime ends the call alongside the caller's context, which runCtx inherits
 	out := &cappedWriter{max: p.maxOut, over: stop}
 	cfg := wazero.NewModuleConfig().
 		WithName("").
