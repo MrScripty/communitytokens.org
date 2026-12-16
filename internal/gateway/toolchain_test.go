@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -924,5 +925,35 @@ func TestManifestOf(t *testing.T) {
 		if _, err := g.manifestOf(bad); err == nil {
 			t.Errorf("a row whose %s differs passed", name)
 		}
+	}
+}
+
+// TestOfflineNodeFailsOverBeforeSend: a node that is offline before the call frame goes out saw
+// nothing.
+func TestOfflineNodeFailsOverBeforeSend(t *testing.T) {
+	e := newToolEnv(t)
+	b := e.node("node-b", toolSHA, toolName)
+	m, err := e.gw.manifestOf(store.Plugin{Name: toolName, ManifestJSON: toolManifest(toolName, false), SHA256: toolSHA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := mcpCaller{keyed: true, key: store.Key{ID: toolKeyID, Label: "ol01"}}
+	ch := make(chan *mcp.CallToolResult, 1)
+	go func() {
+		ch <- e.gw.forwardToolCall(t.Context(), caller, m, json.RawMessage(goodArgs), []string{"node-gone", "node-b"}, e.clock.Now())
+	}()
+	f := b.nextCall()
+	b.send(proto.ToolFrame{T: "result", ID: f.ID, Text: "from node-b"})
+	select {
+	case r := <-ch:
+		if text, ok := r.Content[0].(*mcp.TextContent); !ok || text.Text != "from node-b" || r.IsError {
+			t.Fatalf("answer %+v, want node-b's text", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("forwardToolCall did not return within 5 s")
+	}
+	rows := e.toolCallRows()
+	if len(rows) != 1 || rows[0].Node != "node-b" || rows[0].Status != store.ToolOK {
+		t.Fatalf("ledger %+v, want one ok row naming node-b", rows)
 	}
 }
