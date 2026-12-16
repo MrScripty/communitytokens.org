@@ -645,8 +645,8 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 	capRE := capModelRE[reqCap]
 	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
 		if reqModel == unifiedModelAuto && capRE != nil {
-			aMatch := capRE.MatchString(a.model)
-			bMatch := capRE.MatchString(b.model)
+			aMatch := knownToServe(a, reqCap, capRE)
+			bMatch := knownToServe(b, reqCap, capRE)
 			if aMatch != bMatch {
 				if aMatch {
 					return -1
@@ -675,6 +675,17 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		return 0
 	})
 	return cands, skippedVouched, skippedTools, serves, nil
+}
+
+// knownToServe reports whether an auto candidate's model is known to serve reqCap: its own
+// capabilities (ADR 0025) name it, or, for a model without its own, its name reads as reqCap's.
+// pickAutoModel picks a model with its own capabilities only when they hold reqCap.
+func knownToServe(c unifiedCandidate, reqCap string, capRE *regexp.Regexp) bool {
+	if i := slices.IndexFunc(c.snap.models, func(m proto.Model) bool { return m.Name == c.model }); i >= 0 &&
+		slices.Contains(proto.NormalizeCapabilities(c.snap.models[i].Capabilities), reqCap) {
+		return true
+	}
+	return capRE.MatchString(c.model)
 }
 
 type failedUnifiedAttempt struct {

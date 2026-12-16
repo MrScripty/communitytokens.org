@@ -132,6 +132,40 @@ func TestUnifiedPerModelFallsBackPerBox(t *testing.T) {
 	}
 }
 
+// TestUnifiedAutoRanksDeclaredModels: for model "auto", the router ranks a box whose model's name
+// reads as the endpoint's ahead of one whose model only guesses (8464605). A model whose card
+// names the endpoint among its own capabilities (ADR 0025) ranks with the name matches, though its
+// name reads as nothing, so the two boxes share the calls.
+func TestUnifiedAutoRanksDeclaredModels(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	cP := pumasCard()
+	cF := unifiedCard("flux-h", []string{"flux2-dev"}, []string{"images"})
+	enP, enF := e.enroll("pumasbox", cP, ""), e.enroll("fluxbox", cF, "")
+	key := issueConsumerKey(t, e)
+	answer := func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(`{"data":[{"b64_json":"AA=="}]}`)}
+	}
+	serveFakeAgent(t, e.connectCard("pumasbox", enP.token, true, &cP), answer)
+	serveFakeAgent(t, e.connectCard("fluxbox", enF.token, true, &cF), answer)
+	got := map[string]string{}
+	for range 4 {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/images/generations",
+			strings.NewReader(`{"model":"auto","prompt":"a fox"}`))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", "application/json")
+		a := e.serve(r)
+		if a.status != 200 {
+			t.Fatalf("auto images: %d %s", a.status, a.body)
+		}
+		got[a.hdr.Get("X-CT-Box")] = a.hdr.Get("X-CT-Model")
+	}
+	want := map[string]string{"pumasbox": "klein-4b", "fluxbox": "flux2-dev"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("auto images went to %v, want both boxes %v", got, want)
+	}
+}
+
 // TestCardShowsPerModelEngines: /api/boxes and /_/status list each model's own engine and
 // capabilities when its card has them, with unknown capability names dropped, and leave both keys
 // out for a model without them.
