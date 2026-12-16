@@ -71,8 +71,7 @@ type Proxy struct {
 	st  *store.Store // takes each request's context without its cancellation, as Gateway.st does
 	now func() time.Time
 
-	mu   sync.Mutex
-	hits map[string][]time.Time // admitted requests per key id, oldest first, within a day
+	window *rateWindow // admitted requests per key id within a day
 
 	capMu sync.Mutex // held while the answer cap is read, so one read serves every request in capTTL
 	capAt time.Time  // when capN was read; zero before the first read
@@ -162,7 +161,7 @@ func boundedSetting(v string, lo, hi int) int {
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
-		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
+		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour)}
 }
 
 // boxName reads the box from Host (<box>.<Domain> or <box>.gateway.<Domain>). X-CT-Box is
@@ -230,24 +229,7 @@ func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	hs := p.hits[id]
-	i := 0
-	for i < len(hs) && now.Sub(hs[i]) >= 24*time.Hour {
-		i++
-	}
-	hs = hs[i:]
-	minute := 0
-	for j := len(hs) - 1; j >= 0 && now.Sub(hs[j]) < time.Minute; j-- {
-		minute++
-	}
-	if minute >= perMin || len(hs) >= perDay {
-		p.hits[id] = hs
-		return false, nil
-	}
-	p.hits[id] = append(hs, now)
-	return true, nil
+	return p.window.allow(id, now, perMin, perDay), nil
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -8,7 +8,6 @@ import (
 	"log"
 	"mime"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,7 +20,6 @@ const (
 	// mcpKeyPerMinute bounds the requests one key may send to /mcp in a minute.
 	mcpKeyPerMinute = 300
 
-	mcpWindow = time.Minute
 	// mcpUnknownTool is the name a count takes when the call names no directory tool.
 	mcpUnknownTool = "(unknown)"
 )
@@ -41,55 +39,10 @@ func mcpCallerOf(ctx context.Context) mcpCaller {
 	return c
 }
 
-// rateWindow allows at most perMinute hits per id in any minute. It remembers an id only while
-// it has a hit in the window.
-type rateWindow struct {
-	mu        sync.Mutex
-	perMinute int
-	hits      map[string][]time.Time
-	swept     time.Time
-}
-
-func newRateWindow(perMinute int) *rateWindow {
-	return &rateWindow{perMinute: perMinute, hits: map[string][]time.Time{}}
-}
-
-// allow records a hit for id at now and reports whether the window had room for it.
-func (w *rateWindow) allow(id string, now time.Time) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if now.Sub(w.swept) >= mcpWindow {
-		for k := range w.hits {
-			if w.prune(k, now) == 0 {
-				delete(w.hits, k)
-			}
-		}
-		w.swept = now
-	}
-	if w.prune(id, now) >= w.perMinute {
-		return false
-	}
-	w.hits[id] = append(w.hits[id], now)
-	return true
-}
-
-// prune drops id's hits that left the window and returns how many remain.
-func (w *rateWindow) prune(id string, now time.Time) int {
-	h := w.hits[id]
-	i := 0
-	for i < len(h) && now.Sub(h[i]) >= mcpWindow {
-		i++
-	}
-	if i > 0 {
-		w.hits[id] = h[i:]
-	}
-	return len(h) - i
-}
-
 // guardMCP runs the checks in front of /mcp: media type, origin, key and request window. A method
 // other than POST goes to the SDK, which answers 405.
 func (g *Gateway) guardMCP(next http.Handler) http.Handler {
-	anon, keyed := newRateWindow(mcpAnonPerMinute), newRateWindow(mcpKeyPerMinute)
+	anon, keyed := newRateWindow(time.Minute), newRateWindow(time.Minute)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			next.ServeHTTP(w, r)
@@ -104,13 +57,13 @@ func (g *Gateway) guardMCP(next http.Handler) http.Handler {
 			return
 		}
 		c := mcpCaller{addr: clientIP(r)}
-		window, id := anon, c.addr
+		window, id, perMinute := anon, c.addr, mcpAnonPerMinute
 		if r.Header.Get("Authorization") != "" {
 			k, err := g.proxy.key(r)
 			switch {
 			case errors.Is(err, store.ErrNoRows):
 				// A bad key spends the address's window, so a flood of them meets 429.
-				if !anon.allow(c.addr, g.now()) {
+				if !anon.allow(c.addr, g.now(), mcpAnonPerMinute, 0) {
 					w.Header().Set("Retry-After", "60")
 					writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 					return
@@ -123,9 +76,9 @@ func (g *Gateway) guardMCP(next http.Handler) http.Handler {
 				return
 			}
 			c.key, c.keyed = k, true
-			window, id = keyed, k.ID
+			window, id, perMinute = keyed, k.ID, mcpKeyPerMinute
 		}
-		if !window.allow(id, g.now()) {
+		if !window.allow(id, g.now(), perMinute, 0) {
 			w.Header().Set("Retry-After", "60")
 			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 			return

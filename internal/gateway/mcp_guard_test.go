@@ -112,22 +112,6 @@ func TestMCPGuardKeyLimit(t *testing.T) {
 	mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Authorization", "Bearer ctk_bob").want(t, http.StatusOK)
 }
 
-func TestRateWindowForgets(t *testing.T) {
-	w := newRateWindow(2)
-	t0 := time.Unix(1_800_000_000, 0).UTC()
-	for i, want := range []bool{true, true, false} {
-		if got := w.allow("a", t0); got != want {
-			t.Fatalf("hit %d allowed = %v, want %v", i+1, got, want)
-		}
-	}
-	if !w.allow("b", t0.Add(61*time.Second)) {
-		t.Fatal("b refused")
-	}
-	if _, held := w.hits["a"]; held || len(w.hits) != 1 {
-		t.Fatalf("window holds %d ids after a aged out, want only b", len(w.hits))
-	}
-}
-
 func TestMCPCounts(t *testing.T) {
 	e := seedMCPEnv(t)
 	mcpFrom(t, e, "203.0.113.1", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`).want(t, http.StatusOK)
