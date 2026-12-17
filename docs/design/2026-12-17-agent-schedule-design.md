@@ -87,6 +87,7 @@ stops ct-agent. Two things follow:
 | B. The agent keeps the connection and reports its state (this design) | The gateway knows the box is paused and until when; changes arrive live | Taken |
 | C. The gateway holds and evaluates the schedule | The gateway decides without the agent | Turned down: the gateway would need the producer's time zone and clock rules, and a schedule edited on the computer would have to travel there anyway |
 | D. The OS scheduler starts and stops ct-agent (launchd, systemd timers, Task Scheduler) | No code | Turned down: different and fiddly on each OS, calls in flight end without a grace, the gateway sees only crashes, and the hours stay in a file the site can never read or set |
+| E. Cron syntax for the schedule | Familiar to developers | Turned down: cron names moments, so each window takes a start line and a stop line; an agent that starts or wakes after a start time misses it, while a window is checked against the clock each time and serves at once inside it |
 
 ## Design
 

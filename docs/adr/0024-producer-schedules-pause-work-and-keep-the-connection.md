@@ -72,6 +72,10 @@ not know (`Hub.read`).
   at once, the gateway sees only crashes, and the hours stay in a file that
   a web page can never read or set.
 - **Cron syntax.** Cron names moments; a schedule names windows, and a cron
-  pair per window is harder to read and to check.
+  pair per window is harder to read and to check. A moment is also easy to
+  miss: an agent that starts, wakes or reconnects after 18:00 never sees an
+  18:00 start fire. A window is checked against the clock each time, so the
+  agent serves at once inside it, and the nights the clock skips or repeats
+  an hour cannot skip or repeat a change.
 - **The state in later hellos only.** `Hub.setCard` drops a hello within
   10 seconds of the last card, so a pause could be lost.
