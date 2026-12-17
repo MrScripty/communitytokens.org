@@ -554,16 +554,24 @@ func signed(t *testing.T, key ed25519.PrivateKey, r proto.Receipt) ([]byte, []by
 	return body, sig
 }
 
+// The node's clock is the fake one and stands still, so each receipt time sits exactly where the
+// case puts it against the node's window.
 func TestNodeRefusesBadReceipt(t *testing.T) {
+	clk := newFakeClock()
 	g := newFakeGateway(t)
 	dir := nodeDir(t, g.srv.URL, "cte_"+strings.Repeat("B", 52), nil)
-	startNode(t, dir)
+	startNode(t, dir, clk.tune)
 	c := g.next()
+	receipt := func(call, tool, args string) proto.Receipt {
+		r := g.receipt(call, tool, args)
+		r.TS = clk.Now().Unix()
+		return r
+	}
 	const args = `{"do":"echo","text":"ok"}`
 
 	// Arguments with spaces and escapes: the node hashes the bytes it received.
 	const spaced = `{ "do" : "echo", "text" : "\u006fk" }`
-	body, sig := signed(t, g.key, g.receipt("call-1", echoTool, spaced))
+	body, sig := signed(t, g.key, receipt("call-1", echoTool, spaced))
 	if r := c.callRaw(t, 1, echoTool, spaced, body, sig); r.Err != "" || r.Text != "ok" {
 		t.Fatalf("a valid call = %+v", r)
 	}
@@ -579,48 +587,48 @@ func TestNodeRefusesBadReceipt(t *testing.T) {
 		make func() ([]byte, []byte)
 	}{
 		{"unsigned", echoTool, args, func() ([]byte, []byte) {
-			body, _ := signed(t, g.key, g.receipt("call-2", echoTool, args))
+			body, _ := signed(t, g.key, receipt("call-2", echoTool, args))
 			return body, nil
 		}},
 		{"another key", echoTool, args, func() ([]byte, []byte) {
-			return signed(t, otherKey, g.receipt("call-3", echoTool, args))
+			return signed(t, otherKey, receipt("call-3", echoTool, args))
 		}},
 		{"another node's name", echoTool, args, func() ([]byte, []byte) {
-			r := g.receipt("call-4", echoTool, args)
+			r := receipt("call-4", echoTool, args)
 			r.Node = "node-b"
 			return signed(t, g.key, r)
 		}},
 		{"another tool", echoTool, args, func() ([]byte, []byte) {
-			return signed(t, g.key, g.receipt("call-5", "other_tool", args))
+			return signed(t, g.key, receipt("call-5", "other_tool", args))
 		}},
 		{"altered arguments", echoTool, `{"do":"echo","text":"altered"}`, func() ([]byte, []byte) {
-			return signed(t, g.key, g.receipt("call-6", echoTool, args))
+			return signed(t, g.key, receipt("call-6", echoTool, args))
 		}},
 		{"a stale time", echoTool, args, func() ([]byte, []byte) {
-			r := g.receipt("call-7", echoTool, args)
-			r.TS = time.Now().Add(-121 * time.Second).Unix()
+			r := receipt("call-7", echoTool, args)
+			r.TS = clk.Now().Add(-receiptSkew - time.Second).Unix()
 			return signed(t, g.key, r)
 		}},
 		{"a time in the future", echoTool, args, func() ([]byte, []byte) {
-			r := g.receipt("call-8", echoTool, args)
-			r.TS = time.Now().Add(121 * time.Second).Unix()
+			r := receipt("call-8", echoTool, args)
+			r.TS = clk.Now().Add(receiptSkew + time.Second).Unix()
 			return signed(t, g.key, r)
 		}},
 		{"a replayed call id", echoTool, spaced, func() ([]byte, []byte) {
-			return signed(t, g.key, g.receipt("call-1", echoTool, spaced))
+			return signed(t, g.key, receipt("call-1", echoTool, spaced))
 		}},
 		{"another version", echoTool, args, func() ([]byte, []byte) {
-			r := g.receipt("call-9", echoTool, args)
+			r := receipt("call-9", echoTool, args)
 			r.V = 2
 			return signed(t, g.key, r)
 		}},
 		{"another plugin hash", echoTool, args, func() ([]byte, []byte) {
-			r := g.receipt("call-10", echoTool, args)
+			r := receipt("call-10", echoTool, args)
 			r.PluginSHA256 = strings.Repeat("1", 64)
 			return signed(t, g.key, r)
 		}},
 		{"another manifest hash", echoTool, args, func() ([]byte, []byte) {
-			r := g.receipt("call-11", echoTool, args)
+			r := receipt("call-11", echoTool, args)
 			r.ManifestSHA256 = strings.Repeat("1", 64)
 			return signed(t, g.key, r)
 		}},
