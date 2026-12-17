@@ -101,8 +101,12 @@ func TestRecheckRetriesLoadPastDeadline(t *testing.T) {
 			}
 			if echoLoads.Add(1) == 1 {
 				<-ctx.Done() // the compile outlasts the deadline
+				return sandbox.Load(ctx, c, wasm, lim)
 			}
-			return sandbox.Load(ctx, c, wasm, lim)
+			// The retry finds the compiled code in the cache. Its load runs free of the test's
+			// 1 s deadline: under -race on a busy 2-vCPU runner a load from the cache has taken
+			// longer than 1 s, and this test is about when the node retries.
+			return sandbox.Load(context.WithoutCancel(ctx), c, wasm, lim)
 		}
 	})
 	c := g.next()
