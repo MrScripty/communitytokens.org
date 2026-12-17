@@ -8,7 +8,7 @@
 
 **Tech Stack:** HTML and CSS in `web/`, Go tests, ImageMagick 7.1.1-47 and cwebp 1.6.0 for the files.
 
-**Spec:** Sev, 17 December 2026: "It's in partnerships with BCAI and we want to put their logo there as well", on the landing page, from <https://bc-ai.ca/press-kit>. ADR 0021 records the decision.
+**Spec:** Sev, 17 December 2026: "It's in partnerships with BCAI and we want to put their logo there as well", on the landing page, from <https://bc-ai.ca/press-kit>. ADR 0025 records the decision.
 
 ## Global Constraints
 
@@ -28,11 +28,11 @@
 ### Task 1: The BC + AI logo in the landing page's footer
 
 **Files:**
-- Create: `web/img/partners/bcai-logo.png`, `web/img/partners/bcai-logo.webp`, `web/partners_test.go`, `docs/adr/0021-partner-logos-sit-outside-the-artwork-licence.md`
+- Create: `web/img/partners/bcai-logo.png`, `web/img/partners/bcai-logo.webp`, `web/partners_test.go`, `docs/adr/0025-partner-logos-sit-outside-the-artwork-licence.md`
 - Modify: `web/index.html` (footer), `web/style.css` (footer), `web/web.go` (embed list), `web/web_test.go` (`links`), `LICENSE-ARTWORK`, `README.md`, `CONTRIBUTING.md`, `docs/docs_test.go`
 
 - [ ] **Step 1:** Write `TestPartnerLogo`, add `https://bc-ai.ca/` to `links`, and pin the exception in `TestOpenSourceCommunityFiles`. Run `go test ./web/ ./docs/ -run 'TestPartnerLogo|TestOpenSourceCommunityFiles' -count=1`. Expected: FAIL, the footer, files, CSS and licence lines missing.
-- [ ] **Step 2:** Fetch the press kit's colour file, check its SHA-256 against the press kit, and make the two files with ADR 0021's commands.
+- [ ] **Step 2:** Fetch the press kit's colour file, check its SHA-256 against the press kit, and make the two files with ADR 0025's commands.
 - [ ] **Step 3:** Add the footer markup, the CSS, the embed pattern, the licence exception and the README and CONTRIBUTING lines. Run the Step 1 command. Expected: PASS.
 - [ ] **Step 4:** Run `./check.sh` and paste its last line. Run `./check.sh browser` on the branch and on `origin/main`, and compare the failures.
 - [ ] **Step 5:** Commit: `feat(web): show the BC + AI logo in the landing page footer`.

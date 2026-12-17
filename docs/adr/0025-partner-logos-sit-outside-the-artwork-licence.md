@@ -1,4 +1,4 @@
-# 0021. Partner logos sit outside the artwork licence and are served from the site, scaled from their owners' files
+# 0025. Partner logos sit outside the artwork licence and are served from the site, scaled from their owners' files
 
 ## Status
 

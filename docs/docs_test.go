@@ -163,7 +163,7 @@ func TestOpenSourceCommunityFiles(t *testing.T) {
 		{"LICENSE", "GNU AFFERO GENERAL PUBLIC LICENSE"},
 		{"LICENSE-ARTWORK", "Attribution-NonCommercial-NoDerivatives 4.0 International"},
 		{"LICENSE-ARTWORK", "web/img/badges/"},
-		// ADR 0021: partner logos sit outside the artwork licence, in each place that names its scope.
+		// ADR 0025: partner logos sit outside the artwork licence, in each place that names its scope.
 		{"LICENSE-ARTWORK", "and tools/art/, outside web/img/partners/"},
 		{"LICENSE-ARTWORK", "Partner logos under web/img/partners/ belong to their owners."},
 		{"README.md", "Partner logos:** the logos under `web/img/partners/` belong to their owners"},

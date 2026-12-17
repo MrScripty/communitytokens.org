@@ -1,7 +1,7 @@
 // Package web is the communitytokens.org landing page, dashboard, badges page, leaderboard and donation page,
 // embedded in the gateway: index.html, dashboard.html, badges.html, leaderboard.html, donate.html, their scripts and
 // stylesheet, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
-// badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0021),
+// badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0025),
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
 // title-bar buttons, is served here and by the messenger (Chat).
 package web

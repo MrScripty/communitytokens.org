@@ -13,7 +13,7 @@ import (
 
 // TestPartnerLogo: the landing page's footer shows the BC + AI Ecosystem Association's logo after
 // the Foundation's, names the partnership with a link to bc-ai.ca, and serves the logo from the
-// site as a WebP and a PNG (ADR 0021). The files are the press kit's colour logo scaled to 180 px,
+// site as a WebP and a PNG (ADR 0025). The files are the press kit's colour logo scaled to 180 px,
 // so its navy ground, mint letters and lime plus keep their colours.
 func TestPartnerLogo(t *testing.T) {
 	html := squash(read(t, "index.html"))
@@ -55,7 +55,7 @@ func TestPartnerLogo(t *testing.T) {
 	if w := body["/img/partners/bcai-logo.webp"]; w != nil && (len(w) < 12 || string(w[:4]) != "RIFF" || string(w[8:12]) != "WEBP") {
 		t.Error("/img/partners/bcai-logo.webp is not a WebP")
 	}
-	// ADR 0021's commands make the two files byte for byte, so each is pinned: a browser shows the
+	// ADR 0025's commands make the two files byte for byte, so each is pinned: a browser shows the
 	// WebP, which the colour checks below cannot decode.
 	for p, want := range map[string]string{
 		"/img/partners/bcai-logo.png":  "26f03ca8be42e7814d90924a4d1e71cf9a98b30c3ef5b9e23996e54a1181719c",
@@ -63,7 +63,7 @@ func TestPartnerLogo(t *testing.T) {
 	} {
 		if b := body[p]; b != nil {
 			if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != want {
-				t.Errorf("%s has SHA-256 %x, want %s (ADR 0021)", p, sum, want)
+				t.Errorf("%s has SHA-256 %x, want %s (ADR 0025)", p, sum, want)
 			}
 		}
 	}
