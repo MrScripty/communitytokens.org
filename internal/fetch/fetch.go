@@ -324,6 +324,11 @@ func (g *Guard) do(ctx context.Context, t target, checked string) ([]byte, strin
 		return nil, failure(ctx, codeUnreachable)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// The transport can return a response that raced the call's deadline, such as the one a
+	// server sends when it sees the connection close for the cancel. The deadline answers first.
+	if ctx.Err() != nil {
+		return nil, codeTimeout
+	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return nil, codeRedirect
 	}

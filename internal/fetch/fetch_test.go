@@ -22,6 +22,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -606,6 +607,32 @@ func TestFetchDeadline(t *testing.T) {
 	defer cancel2()
 	g2, _ := newGuard(t, testManifest(), srv, publicAddr)
 	wantError(t, g2.Session().Fetch(expired, reqJSON(t, "GET", "https://"+testHost+"/", nil, nil)), "timeout")
+}
+
+// lateCtx stands for a deadline that passes as the response arrives. Done never closes, so the
+// transport hands back the response; Err reports the deadline once passed is set.
+type lateCtx struct {
+	context.Context
+	passed atomic.Bool
+}
+
+func (c *lateCtx) Err() error {
+	if c.passed.Load() {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A response that races the deadline answers timeout. Go's transport returns a response that
+// arrived as it closed the connection for a cancel: here the empty 200, with no Content-Type, that
+// a handler sends when the server sees the client close. CI saw bad_content_type in its place.
+func TestFetchDeadlineRacesResponse(t *testing.T) {
+	ctx := &lateCtx{Context: context.Background()}
+	srv := newTestServer(t, func(http.ResponseWriter, *http.Request) {
+		ctx.passed.Store(true)
+	})
+	g, _ := newGuard(t, testManifest(), srv, publicAddr)
+	wantError(t, g.Session().Fetch(ctx, reqJSON(t, "GET", "https://"+testHost+"/", nil, nil)), "timeout")
 }
 
 func TestFetchSecretHeader(t *testing.T) {
