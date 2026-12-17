@@ -40,7 +40,9 @@ A supervisor needs to read it to show it.
   Confirm, then `enrolled` or `error`. With `--json`, enroll and configure open no terminal, read
   nothing from standard input and need `--model`.
 - `run --events json` writes `starting`, `engine_detected`, `engine_lost`, `connected`,
-  `disconnected` (with the reason and the retry delay), `call`, `shutting_down` and `stopped`. A
+  `models_changed` (the shared model names and their count, when the shared models change while
+  run serves), `disconnected` (with the reason and the retry delay), `call`, `shutting_down` and
+  `stopped`. A
   `call` line holds the endpoint, model, status, outcome, the engine's token counts when it
   reported them, and the duration; prompt and answer text appear in no line (definition of done,
   item 5). `engine_lost` and a `recovered` `engine_detected` follow the calls: run starts no probe

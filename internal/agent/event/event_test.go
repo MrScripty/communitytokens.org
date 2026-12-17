@@ -26,6 +26,7 @@ func TestFieldNames(t *testing.T) {
 		{&EngineDetected{}, "engine_detected", []string{"engine", "models", "capabilities", "recovered"}},
 		{&EngineLost{}, "engine_lost", []string{"engine_url", "reason"}},
 		{&Connected{}, "connected", []string{"box", "api", "models"}},
+		{&ModelsChanged{}, "models_changed", []string{"models", "count"}},
 		{&Disconnected{}, "disconnected", []string{"reason", "was_connected", "token_refused", "retry_in_ms"}},
 		{&Call{Request: 3, Model: "m", Status: 200, Error: "e", TokensIn: &one, TokensOut: &two}, "call",
 			[]string{"request", "endpoint", "model", "status", "outcome", "error", "tokens_in", "tokens_out", "duration_ms"}},
@@ -103,6 +104,24 @@ func TestOptionalFieldsLeftOut(t *testing.T) {
 	}
 	if !strings.Contains(lines[1], `"models":[]`) {
 		t.Errorf("connected without models: %s", lines[1])
+	}
+}
+
+// TestModelsChanged: a models_changed line names the shared models and counts them; with none
+// left the list is an empty array and the count 0.
+func TestModelsChanged(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf, time.Now)
+	_ = w.Write(&ModelsChanged{Models: []string{"alpha", "beta"}, Count: 2})
+	_ = w.Write(&ModelsChanged{})
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	for i, want := range []string{`"type":"models_changed"`, `"models":["alpha","beta"]`, `"count":2`} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("%d: %s lacks %s", i, lines[0], want)
+		}
+	}
+	if !strings.Contains(lines[1], `"models":[]`) || !strings.Contains(lines[1], `"count":0`) {
+		t.Errorf("none left: %s", lines[1])
 	}
 }
 

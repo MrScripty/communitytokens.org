@@ -407,6 +407,7 @@ Enrollment needs one act from the producer: typing the confirmation code on the 
 | `engine_detected` | `run` read the engine at start or after a new enrollment; or, with `recovered` true, a call reached the engine again after `engine_lost` | `engine` (`name`, optional `version`, `url`), `models` (the shared models the engine has), `capabilities` (the endpoints on the card), `recovered` |
 | `engine_lost` | the engine did not answer at start (an `error` line follows), or a call could not reach it; written once until the engine answers again | `engine_url`, `reason` |
 | `connected` | the gateway welcomed the agent: the box is online | `box`, `api`, `models` |
+| `models_changed` | the shared models changed while `run` serves, when it reads the engine's model list again | `models` (the names shared now, `[]` for none), `count` (how many) |
 | `disconnected` | the connection ended, or could not open | `reason`, `was_connected`, `token_refused` (the gateway refused the box token, and `run` reads `config.json` again), `retry_in_ms` (the wait before the next try) |
 | `call` | one relayed call ended | see below |
 | `shutting_down` | `run` began to stop | `mode` (`drain` after SIGTERM, `abort` otherwise), `in_flight` (calls running then), optional `drain_timeout_ms` |

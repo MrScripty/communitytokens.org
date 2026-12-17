@@ -188,7 +188,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				"reaches; other models keep the engine's own setting")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 		fs.StringVar(events, "events", "", "`json` writes one JSON line per event on standard output (starting, engine_detected, "+
-			"engine_lost, connected, disconnected, call, shutting_down, stopped, error) and moves the human lines to standard error")
+			"engine_lost, connected, models_changed, disconnected, call, shutting_down, stopped, error) and moves the human lines to standard error")
 		fs.DurationVar(drainTimeout, "drain-timeout", agent.DefaultDrainTimeout,
 			"after SIGTERM, how long the calls in flight may finish before run stops them; new calls get 503 meanwhile")
 	}

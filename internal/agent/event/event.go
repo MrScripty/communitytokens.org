@@ -90,6 +90,14 @@ type Connected struct {
 	Models List   `json:"models"`
 }
 
+// ModelsChanged: a rescan changed the shared models while run serves, and the next hello carries
+// Models. Count is len(Models); none left is 0. It names models only, never a prompt.
+type ModelsChanged struct {
+	Head
+	Models List `json:"models"`
+	Count  int  `json:"count"`
+}
+
 // Disconnected: the connection ended or could not open (WasConnected false). Run connects again
 // after RetryInMS; when TokenRefused, it reads config.json again first.
 type Disconnected struct {
@@ -234,6 +242,7 @@ func (*EngineDetected) Kind() string { return "engine_detected" }
 func (*EngineLost) Kind() string     { return "engine_lost" }
 func (*Connected) Kind() string      { return "connected" }
 func (*Disconnected) Kind() string   { return "disconnected" }
+func (*ModelsChanged) Kind() string  { return "models_changed" }
 func (*Call) Kind() string           { return "call" }
 func (*ShuttingDown) Kind() string   { return "shutting_down" }
 func (*Stopped) Kind() string        { return "stopped" }
