@@ -1,9 +1,9 @@
 // Package web is the communitytokens.org landing page, dashboard, badges page, leaderboard and donation page,
 // embedded in the gateway: index.html, dashboard.html, badges.html, leaderboard.html, donate.html, their scripts and
 // stylesheet, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
-// badges in img/badges that tools/cmd/badges composes, and the self-hosted fonts with their
-// licences. window-buttons.js, which wires every window's title-bar buttons, is served here and by
-// the messenger (Chat).
+// badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0021),
+// and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
+// title-bar buttons, is served here and by the messenger (Chat).
 package web
 
 import (
@@ -19,7 +19,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html leaderboard.html showcase.html hero.html browser-node.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase.js hero.js browser-node.js browser-node-worker.js vendor/web-llm.js vendor/LICENSE-web-llm.txt window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html showcase.html hero.html browser-node.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase.js hero.js browser-node.js browser-node-worker.js vendor/web-llm.js vendor/LICENSE-web-llm.txt window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
 var files embed.FS
 
 var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)
