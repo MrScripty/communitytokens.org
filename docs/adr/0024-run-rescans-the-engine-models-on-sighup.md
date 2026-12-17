@@ -55,6 +55,14 @@ call on the latest card, and a replaced card leaves calls in flight alone.
   before any model is loaded.
 - When the engine does not answer, the shared set stays as it was and the
   log says why.
+- `enroll` saves the box when the engine answers but serves no model yet,
+  and prints a line that says so. Its card lists no models. The configured
+  models are the names `--model` gives, which nothing can check yet, or
+  none. The gateway takes a card with no models at redeem. `configure`
+  does the same, and without `--model` keeps the configured models. `run`
+  with no configured models goes online with none and says to name them
+  with `configure --model`. An engine that does not answer at all still
+  stops `enroll` and `configure`.
 
 ## Consequences
 
@@ -68,6 +76,9 @@ call on the latest card, and a replaced card leaves calls in flight alone.
   `CardEvery` needs the same change in the agent.
 - SIGHUP exists on Linux and macOS. On Windows `--rescan-every` is the
   only trigger.
+- A box can enrol before its engine has a model loaded. A name `--model`
+  gives then is unchecked: a typo stays unshared, and the log of every
+  rescan shows what the engine lists.
 - A polling run reads `/v1/models` on loopback once per interval, which a
   box pays only when its owner asks for it.
 

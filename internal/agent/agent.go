@@ -738,9 +738,6 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return err
 	}
-	if len(models) == 0 {
-		return fmt.Errorf("%s has no models: pull one first, for example: ollama pull qwen2.5:0.5b", info.Name)
-	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
@@ -754,13 +751,19 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
 	env.printf("%s\n", serverSideToolWarning)
-	env.printf("Models:\n")
-	for i, m := range models {
-		env.printf("  %d. %s\n", i+1, modelLine(m))
-	}
-	chosen, err := chooseModels(env, info, models, model)
-	if err != nil {
-		return err
+	var chosen []proto.Model
+	picks := unservedPicks(model)
+	if len(models) == 0 {
+		env.printf("%s\n", noModelServed(info, picks))
+	} else {
+		env.printf("Models:\n")
+		for i, m := range models {
+			env.printf("  %d. %s\n", i+1, modelLine(m))
+		}
+		if chosen, err = chooseModels(env, info, models, model); err != nil {
+			return err
+		}
+		picks = modelNames(chosen)
 	}
 	client := engineClient()
 	for i := range chosen {
@@ -823,7 +826,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
-	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
+	cfg := Config{Server: server, Box: box, Token: token, Models: picks, EngineBaseURL: info.BaseURL,
 		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
@@ -858,9 +861,6 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return err
 	}
-	if len(models) == 0 {
-		return fmt.Errorf("%s has no models: load or pull one first", info.Name)
-	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
@@ -875,24 +875,32 @@ func Configure(ctx context.Context, env Env, model string) error {
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
 	env.printf("%s\n", serverSideToolWarning)
-	env.printf("Models:\n")
-	for i, m := range models {
-		env.printf("  %d. %s\n", i+1, modelLine(m))
-	}
-	chosen, err := chooseModels(env, info, models, model)
-	if err != nil {
-		return err
-	}
-	for _, shared := range chosen {
-		if c := contextText(shared); c != "" {
-			env.printf("Sharing %s: %s.\n", shared.Name, c)
-		} else {
-			env.printf("Sharing %s.\n", shared.Name)
+	if len(models) == 0 {
+		// Without --model the configured models stay; they are shared once the engine loads them.
+		if model != "" {
+			cfg.Models = unservedPicks(model)
 		}
+		env.printf("%s\n", noModelServed(info, cfg.Models))
+	} else {
+		env.printf("Models:\n")
+		for i, m := range models {
+			env.printf("  %d. %s\n", i+1, modelLine(m))
+		}
+		chosen, err := chooseModels(env, info, models, model)
+		if err != nil {
+			return err
+		}
+		for _, shared := range chosen {
+			if c := contextText(shared); c != "" {
+				env.printf("Sharing %s: %s.\n", shared.Name, c)
+			} else {
+				env.printf("Sharing %s.\n", shared.Name)
+			}
+		}
+		cfg.Models = modelNames(chosen)
 	}
 
 	cfg.EngineBaseURL = info.BaseURL
-	cfg.Models = modelNames(chosen)
 	if env.AllowToolsSet || env.AllowTools {
 		cfg.AllowTools = env.AllowTools
 	}
@@ -908,6 +916,30 @@ func Configure(ctx context.Context, env Env, model string) error {
 	env.printf("Updated %s.\n", env.ConfigPath)
 	env.printf("Start or restart ct-agent run to publish the updated card.\n")
 	return nil
+}
+
+// unservedPicks returns the models --model names (comma-separated, deduplicated) for an engine
+// that serves none yet, so nothing can check them. "all" names none: it means what the engine
+// serves, and that is nothing.
+func unservedPicks(want string) []string {
+	var picks []string
+	for _, p := range strings.Split(want, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" && !strings.EqualFold(p, "all") && !slices.Contains(picks, p) {
+			picks = append(picks, p)
+		}
+	}
+	return picks
+}
+
+// noModelServed is the line enroll and configure print when the engine answers but serves no
+// model yet: the box is saved anyway, and ct-agent run shares the configured models once they load.
+func noModelServed(info proto.EngineInfo, picks []string) string {
+	line := info.Name + " serves no model yet, so the box is saved with no models served"
+	if len(picks) == 0 {
+		return line + "; name the models to share with ct-agent configure --model NAME once the engine loads them."
+	}
+	return line + "; ct-agent run shares " + strings.Join(picks, ", ") + " once the engine loads them (send it SIGHUP or pass --rescan-every)."
 }
 
 // pollToken asks for the box token every PollEvery until Confirm (202 until then), for up to the
@@ -1053,8 +1085,8 @@ func Run(ctx context.Context, env Env) error {
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		return err
 	}
-	if cfg.Box == "" || cfg.Token == "" || len(cfg.Models) == 0 {
-		return fmt.Errorf("%s lacks a box, token or model: enroll again from communitytokens.org", env.ConfigPath)
+	if cfg.Box == "" || cfg.Token == "" {
+		return fmt.Errorf("%s lacks a box or token: enroll again from communitytokens.org", env.ConfigPath)
 	}
 	// One run per configuration: two on one box token take turns replacing each other's
 	// connection, and every call in flight fails with "box went offline". The lock file names the
@@ -1138,7 +1170,10 @@ func (r *runner) prepare(ctx context.Context) error {
 		}
 		shared = append(shared, m)
 	}
-	if len(shared) == 0 { // run still serves, with no models, until a rescan finds one loaded
+	if len(cfg.Models) == 0 {
+		r.say("%s names no model to share; the box goes online with no models: name them with ct-agent configure --model NAME",
+			env.ConfigPath)
+	} else if len(shared) == 0 { // run still serves, with no models, until a rescan finds one loaded
 		r.say("%s at %s has none of the shared models (%s); the box goes online with no models, and a rescan shares them once they load",
 			info.Name, base, strings.Join(cfg.Models, ", "))
 	}
@@ -1323,8 +1358,6 @@ func (r *runner) reload(ctx context.Context) error {
 		return &fatalError{gone + ": the box was enrolled again or its name released; enroll again from communitytokens.org"}
 	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box:
 		return &fatalError{gone + ": " + r.env.ConfigPath + " now names another box or server; start ct-agent run again"}
-	case len(cfg.Models) == 0:
-		return &fatalError{gone + ": " + r.env.ConfigPath + " shares no model; enroll again from communitytokens.org"}
 	}
 	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) {
 		r.cfg.Token = cfg.Token
