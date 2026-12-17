@@ -71,8 +71,7 @@ type Proxy struct {
 	st  *store.Store // takes each request's context without its cancellation, as Gateway.st does
 	now func() time.Time
 
-	mu   sync.Mutex
-	hits map[string][]time.Time // admitted requests per key id, oldest first, within a day
+	window *rateWindow // admitted requests per key id within a day
 
 	capMu sync.Mutex // held while the answer cap is read, so one read serves every request in capTTL
 	capAt time.Time  // when capN was read; zero before the first read
@@ -162,7 +161,7 @@ func boundedSetting(v string, lo, hi int) int {
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
-		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
+		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour)}
 }
 
 // boxName reads the box from Host (<box>.<Domain> or <box>.gateway.<Domain>). X-CT-Box is
@@ -224,30 +223,16 @@ func statusOf(err error) int {
 }
 
 // allow counts one request for key id at now, or refuses it past the active per-minute or per-day
-// limit.
+// limit. A limit below 1 refuses every request; the window reads a per-day cap of 0 as none.
 func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, error) {
 	perMin, perDay, err := p.rateLimits(ctx)
 	if err != nil {
 		return false, err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	hs := p.hits[id]
-	i := 0
-	for i < len(hs) && now.Sub(hs[i]) >= 24*time.Hour {
-		i++
-	}
-	hs = hs[i:]
-	minute := 0
-	for j := len(hs) - 1; j >= 0 && now.Sub(hs[j]) < time.Minute; j-- {
-		minute++
-	}
-	if minute >= perMin || len(hs) >= perDay {
-		p.hits[id] = hs
+	if perMin < 1 || perDay < 1 {
 		return false, nil
 	}
-	p.hits[id] = append(hs, now)
-	return true, nil
+	return p.window.allow(id, now, perMin, perDay), nil
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -394,25 +379,13 @@ func notVouched(label string) string {
 }
 
 // callerVouched reports whether key may call a --vouched-only box: always allowed for the box's
-// own owner, any active enabled box owner, or a consumer key with at least one active peer vouch.
+// own owner, and otherwise for any key keyTrustOf trusts.
 func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (bool, error) {
 	if key.OwnerBox == box {
 		return true, nil
 	}
-	if key.OwnerBox != "" {
-		owner, err := p.st.GetBox(ctx, key.OwnerBox)
-		if err == nil && !owner.Disabled {
-			return true, nil
-		}
-		if err != nil && !errors.Is(err, store.ErrNoRows) {
-			return false, err
-		}
-	}
-	n, err := p.st.CountActiveVouches(ctx, store.VouchSubjectKey, key.ID)
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	trust, err := keyTrustOf(ctx, p.st, key)
+	return trust != trustNone, err
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {

@@ -3,8 +3,10 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -176,4 +178,123 @@ func TestVouchesFromDisabledOwnerKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("owner key enabled again", 1, []string{"alice", "bob"})
+}
+
+// TestKeyVouchesGiven: a voucher's count holds its key vouches that are not revoked, and leaves out
+// box vouches, node vouches, revoked vouches and other vouchers' vouches.
+func TestKeyVouchesGiven(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	now := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
+	count := func(voucher string) int {
+		t.Helper()
+		n, err := st.KeyVouchesGiven(ctx, voucher)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count("alice"); n != 0 {
+		t.Fatalf("no vouches: count %d, want 0", n)
+	}
+	for _, v := range []struct{ typ, id, by string }{
+		{VouchSubjectKey, "key_a", "alice"},
+		{VouchSubjectKey, "key_b", "alice"},
+		{VouchSubjectKey, "key_a", "bob"},
+		{VouchSubjectBox, "carol", "alice"},
+		{VouchSubjectNode, "n1", "alice"},
+	} {
+		if err := st.AddVouch(ctx, v.typ, v.id, v.by, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count("alice"); n != 2 {
+		t.Fatalf("two key vouches among others: count %d, want 2", n)
+	}
+	if err := st.RevokeVouch(ctx, VouchSubjectKey, "key_b", "alice", now); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("alice"); n != 1 {
+		t.Fatalf("after a revoke: count %d, want 1", n)
+	}
+	if err := st.AddVouch(ctx, VouchSubjectKey, "key_b", "alice", now); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("alice"); n != 2 {
+		t.Fatalf("after vouching again: count %d, want 2", n)
+	}
+}
+
+// TestAddKeyVouchCapped: 25 concurrent key vouches from one box leave exactly 20 that stand, the
+// refused ones answer ErrVouchCap, a vouch already given passes at the cap, a revoke frees one, a
+// box vouch is outside the count, and a different voucher has a cap of its own.
+const day = 24 * time.Hour
+
+func TestAddKeyVouchCapped(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "ct.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	now := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
+	const limit = 20
+	var wg sync.WaitGroup
+	errs := make([]error, 25)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = st.AddKeyVouchCapped(ctx, fmt.Sprintf("key_%d", i), "alice", now, limit, day)
+		}()
+	}
+	wg.Wait()
+	refused := 0
+	for _, err := range errs {
+		switch {
+		case errors.Is(err, ErrVouchCap):
+			refused++
+		case err != nil:
+			t.Fatal(err)
+		}
+	}
+	if n, err := st.KeyVouchesGiven(ctx, "alice"); err != nil || n != limit || refused != 5 {
+		t.Fatalf("after 25 concurrent vouches: %d stand (%v), %d refused; want %d and 5", n, err, refused, limit)
+	}
+	var given string
+	for i := range 25 {
+		if errs[i] == nil {
+			given = fmt.Sprintf("key_%d", i)
+			break
+		}
+	}
+	if err := st.AddKeyVouchCapped(ctx, given, "alice", now, limit, day); err != nil {
+		t.Fatalf("vouching again for a vouched key at the cap: %v", err)
+	}
+	if err := st.AddVouch(ctx, VouchSubjectBox, "bob", "alice", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddKeyVouchCapped(ctx, "key_new", "alice", now, limit, day); !errors.Is(err, ErrVouchCap) {
+		t.Fatalf("21st key vouch: %v, want ErrVouchCap", err)
+	}
+	if err := st.AddKeyVouchCapped(ctx, "key_new", "carol", now, limit, day); err != nil {
+		t.Fatalf("another voucher: %v", err)
+	}
+	if err := st.RevokeVouch(ctx, VouchSubjectKey, given, "alice", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddKeyVouchCapped(ctx, "key_new", "alice", now, limit, day); !errors.Is(err, ErrVouchDayCap) {
+		t.Fatalf("a revoke the same day: %v, want ErrVouchDayCap", err)
+	}
+	later := now.Add(25 * time.Hour)
+	if err := st.AddKeyVouchCapped(ctx, "key_new", "alice", later, limit, day); err != nil {
+		t.Fatalf("after a revoke and the 24 hours: %v", err)
+	}
+	if err := st.AddKeyVouchCapped(ctx, given, "alice", later, limit, day); !errors.Is(err, ErrVouchCap) {
+		t.Fatalf("giving a revoked vouch again at the cap: %v, want ErrVouchCap", err)
+	}
 }

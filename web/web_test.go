@@ -112,8 +112,9 @@ var links = map[string]bool{
 	"https://github.com/economyofwisdom/communitytokens.org": true,
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
-	"mailto:sev@economyofwisdom.com":                         true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.communitytokens.org/v1":             true, // the API address the AI user section shows as text
+	"https://bc-ai.ca/":                          true, // the partner the landing page's footer names (ADR 0025)
+	"mailto:sev@economyofwisdom.com":             true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.communitytokens.org/v1": true, // the API address the AI user section shows as text
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -742,6 +743,7 @@ func TestPageCopy(t *testing.T) {
 			"Community Centre for the People: a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
 		"Your prompts are processed on the producer's own computer, which can read them. " +
+			"Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
 			"logged as counts, never as text.",
 		"Waiting for your computer", "Your box is live",
