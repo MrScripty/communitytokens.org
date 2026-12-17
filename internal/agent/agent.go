@@ -193,6 +193,11 @@ type Env struct {
 	// Rescan tells run that the engine's model list changed: run reads the engine once and sends
 	// the gateway the models it still shares. ct-agent run feeds it from SIGHUP; nil never fires.
 	Rescan <-chan struct{}
+	// RescanEvery makes run rescan on an interval as well, for engines that tell no one their
+	// models changed. 0 polls nothing. A tick and a Rescan waiting together start one rescan.
+	RescanEvery time.Duration
+	// Ticker starts RescanEvery's ticks and returns a function that stops them; nil is time.NewTicker.
+	Ticker func(time.Duration) (<-chan time.Time, func())
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -236,6 +241,12 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.After == nil {
 		e.After = time.After
+	}
+	if e.Ticker == nil {
+		e.Ticker = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		}
 	}
 	return e, nil
 }
@@ -1128,7 +1139,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		shared = append(shared, m)
 	}
 	if len(shared) == 0 { // run still serves, with no models, until a rescan finds one loaded
-		r.say("%s at %s has none of the shared models (%s); the box goes online with no models, and SIGHUP shares them once they load",
+		r.say("%s at %s has none of the shared models (%s); the box goes online with no models, and a rescan shares them once they load",
 			info.Name, base, strings.Join(cfg.Models, ", "))
 	}
 	hwInfo, err := env.Hardware(ctx)
@@ -1520,12 +1531,27 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 	bg.Add(3)
 	go func() { // rescan: read the engine's list again and send the new card in a later hello
 		defer bg.Done()
+		var tick <-chan time.Time // nil, which never fires, unless run polls
+		if r.env.RescanEvery > 0 {
+			var stopTick func()
+			tick, stopTick = r.env.Ticker(r.env.RescanEvery)
+			defer stopTick()
+		}
 		lastCard := r.env.Now()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-r.env.Rescan:
+			case <-tick:
+			}
+			select { // a tick and a signal waiting together are one rescan
+			case <-r.env.Rescan:
+			default:
+			}
+			select {
+			case <-tick:
+			default:
 			}
 			if !r.rescan(ctx) {
 				continue

@@ -1,4 +1,4 @@
-# 0024. Run rescans the engine's models on SIGHUP and sends them in a later hello
+# 0024. Run rescans the engine's models on an interval or on SIGHUP and sends them in a later hello
 
 ## Status
 
@@ -14,7 +14,9 @@ restarts, and a restart drops every call in flight.
 
 Some engines change their models while they run. A model manager loads and
 unloads models as its user asks, and the program supervising the engine knows
-when the list changed.
+when the list changed. Most engines tell no one: vLLM, llama-server and
+Ollama run on their own change what they serve with no notice to anyone, and
+Windows has no SIGHUP for a supervisor to send.
 
 The gateway already takes a `hello` after a connection's first: it replaces
 the box's card at most once every `CardEvery` (10 s) and drops one sooner
@@ -23,12 +25,23 @@ call on the latest card, and a replaced card leaves calls in flight alone.
 
 ## Decision
 
-- SIGHUP to `ct-agent run` starts one rescan. The run never polls the engine
-  by itself, so it adds no interval and no setting.
+- `ct-agent run --rescan-every DURATION` rescans on that interval. It is the
+  general mechanism, for engines that do not notify and on every platform.
+  It is off by default, so a run without it behaves as before. It takes any
+  Go duration above 0 and refuses 0, a negative value or a non-duration with
+  the reason. It has no floor or cap of its own: the 10 s card spacing below
+  already bounds what the gateway gets.
+- SIGHUP to `ct-agent run` starts one rescan at once. It is the instant
+  trigger for a supervisor on Linux and macOS.
+- Both triggers run the same rescan. A tick and a signal waiting together
+  start one rescan.
+- The interval is a `run` flag only, as `--keep-alive` and `--slots` are;
+  `configure` does not save it in `config.json`. It describes how this run
+  watches its engine, not the box.
 - A rescan reads the engine's `/v1/models` once. The shared models are the
   configured models the engine lists now. A model the configuration does
   not name stays unshared, as at start.
-- When the set changed, the agent sends the new card in a later `hello`. It
+- When the set changed, and only then, the agent sends the new card in a later `hello`. It
   waits until 10 s have passed since the last card, so the gateway takes it.
 - The agent refuses a withdrawn model's calls itself with 400
   `model not shared: <name>`, the refusal it gives any unshared model.
@@ -38,7 +51,7 @@ call on the latest card, and a replaced card leaves calls in flight alone.
 - `run` starts even when the engine has none of the configured models
   loaded. It logs `<engine> at <address> has none of the shared models
   (<names>)` with the reason, goes online with no models, and the first
-  SIGHUP after a model loads shares it. A supervisor can start the agent
+  rescan after a model loads shares it. A supervisor can start the agent
   before any model is loaded.
 - When the engine does not answer, the shared set stays as it was and the
   log says why.
@@ -53,13 +66,18 @@ call on the latest card, and a replaced card leaves calls in flight alone.
   up, applies only to models start-up read.
 - The agent repeats the gateway's 10 s spacing as a constant. A change to
   `CardEvery` needs the same change in the agent.
-- SIGHUP exists on Linux and macOS. On Windows the rescan has no trigger.
+- SIGHUP exists on Linux and macOS. On Windows `--rescan-every` is the
+  only trigger.
+- A polling run reads `/v1/models` on loopback once per interval, which a
+  box pays only when its owner asks for it.
 
 ## Alternatives
 
-- Poll `/v1/models` on an interval. It adds a setting and loopback traffic
-  every box pays for, and the supervising program already knows when the
-  list changed.
+- SIGHUP only. Most engines never signal, and Windows has no SIGHUP.
+- Polling on by default. It adds loopback traffic every box pays for, even
+  where a supervisor already signals.
+- Save the interval with `configure`. Other run-time choices (`--keep-alive`,
+  `--slots`) are run flags only.
 - A new `models` frame. The later `hello` already carries the card, and the
   gateway already applies it.
 - Reconnect with the new list. It drops every call in flight.

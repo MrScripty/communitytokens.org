@@ -2,7 +2,7 @@
 //
 //	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]
 //	ct-agent configure [--engine URL] [--model NAME] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--config PATH]
+//	ct-agent run [--keep-alive DURATION] [--rescan-every DURATION] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
 
@@ -33,7 +33,9 @@ Usage:
   ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
                                                        through Ollama's native chat, Ollama keeps them
                                                        loaded DURATION after each call (default 30m);
-                                                       SIGHUP makes it read the engine's models again
+                                                       SIGHUP makes it read the engine's models again;
+                                                       --rescan-every DURATION also reads them on an
+                                                       interval, for engines that tell no one (off by default)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
@@ -46,7 +48,7 @@ var runAgent = agent.Run
 var synopsis = map[string]string{
 	"enroll":    "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--config PATH]",
+	"run":       "ct-agent run [--keep-alive DURATION] [--rescan-every DURATION] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 }
 
@@ -96,7 +98,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return nil
 		})
 	}
-	keepAlive := new(time.Duration)
+	keepAlive, rescanEvery := new(time.Duration), new(time.Duration)
 	slots := new(int)
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
@@ -111,6 +113,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
 				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+
 				"reaches; other models keep the engine's own setting")
+		fs.DurationVar(rescanEvery, "rescan-every", 0,
+			"also read the engine's models on this interval, such as 30s or 5m, and share the configured ones it lists; "+
+				"for engines that tell no one their models changed. Off when left out; SIGHUP rescans at once on Linux and macOS")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 	}
 	fs.Usage = func() {
@@ -126,6 +131,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if *keepAlive < 0 {
 		_, _ = fmt.Fprintf(stderr, "ct-agent: --keep-alive must be 0 or more, such as 30m or 2h\n")
+		fs.Usage()
+		return 2
+	}
+	if isSet(fs, "rescan-every") && *rescanEvery <= 0 {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: --rescan-every must be more than 0, such as 30s or 5m; leave it out to rescan only on SIGHUP\n")
 		fs.Usage()
 		return 2
 	}
@@ -163,6 +173,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Out:               stdout,
 		EngineURL:         *engineURL,
 		KeepAlive:         *keepAlive,
+		RescanEvery:       *rescanEvery,
 		Slots:             *slots,
 		AllowTools:        *allowTools,
 		AllowToolsSet:     allowToolsSet,
@@ -220,6 +231,12 @@ func rescanSignal(ctx context.Context) <-chan struct{} {
 		}
 	}()
 	return out
+}
+
+// isSet reports whether the command line passed the flag name.
+func isSet(fs *flag.FlagSet, name string) (set bool) {
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return set
 }
 
 // parseArgs parses flags wherever they appear, so "enroll CODE --model NAME" works as well as
