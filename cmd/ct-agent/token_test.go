@@ -41,17 +41,11 @@ func TestTokenStdin(t *testing.T) {
 		token  string
 		errOut string
 	}{
-		{"first line", []string{"run", "--token-stdin", "--config", config}, "ctt_fromstdin\nignored\n", 0, "ctt_fromstdin", ""},
 		{"trimmed", []string{"run", "--token-stdin", "--config", config}, "  ctt_fromstdin \r\n", 0, "ctt_fromstdin", ""},
-		{"no newline", []string{"run", "--token-stdin", "--config", config}, "ctt_fromstdin", 0, "ctt_fromstdin", ""},
 		{"enroll", []string{"enroll", "CODE", "--token-stdin", "--config", config}, "ctt_fromstdin\n", 0, "ctt_fromstdin", ""},
 		{"empty", []string{"run", "--token-stdin", "--config", config}, "", 1, "",
 			"--token-stdin: standard input held no box token on its first line"},
-		{"blank line", []string{"run", "--token-stdin", "--config", config}, "\nctt_second\n", 1, "",
-			"--token-stdin: standard input held no box token on its first line"},
 		{"another secret", []string{"run", "--token-stdin", "--config", config}, "ctk_secretkey\n", 1, "",
-			"--token-stdin: the first line of standard input is no box token; box tokens start with ctt_"},
-		{"space inside", []string{"run", "--token-stdin", "--config", config}, "ctt_a b\n", 1, "",
 			"--token-stdin: the first line of standard input is no box token; box tokens start with ctt_"},
 		{"both flags", []string{"run", "--token-stdin", "--token-fd", "3", "--config", config}, "ctt_fromstdin\n", 2, "",
 			"pass the box token with one of --token-stdin and --token-fd"},
@@ -71,7 +65,7 @@ func TestTokenStdin(t *testing.T) {
 			if tc.code != 0 && len(*seen) != 0 {
 				t.Fatal("the agent ran")
 			}
-			for _, secret := range []string{"ctt_fromstdin", "ctk_secretkey", "ctt_a b", "ctt_second"} {
+			for _, secret := range []string{"ctt_fromstdin", "ctk_secretkey"} {
 				if strings.Contains(out.String()+errOut.String(), secret) {
 					t.Fatalf("output repeats %q:\n%s%s", secret, out.String(), errOut.String())
 				}

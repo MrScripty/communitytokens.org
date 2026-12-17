@@ -188,46 +188,44 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	if msg := tokenFlagProblem(*tokenStdin, tokenFDSet, *tokenFD); msg != "" {
+	msg := ""
+	switch {
+	case *tokenStdin && tokenFDSet:
+		msg = "pass the box token with one of --token-stdin and --token-fd"
+	case tokenFDSet:
+		msg = fdFlagProblem("--token-fd", *tokenFD)
+	}
+	if msg == "" && engineKeyFDSet {
+		msg = fdFlagProblem("--engine-key-fd", *engineKeyFD)
+	}
+	if msg != "" {
 		_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
 		fs.Usage()
 		return 2
-	}
-	if engineKeyFDSet {
-		if msg := engineKeyFDProblem(*engineKeyFD); msg != "" {
-			_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
-			fs.Usage()
-			return 2
-		}
 	}
 	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
 	}
-	// The token from a supervisor goes to the agent in memory only (ADR 0021).
-	var token string
+	// Secrets from a supervisor go to the agent in memory only (ADR 0021, ADR 0022).
+	var token, engineKey string
 	switch {
 	case *tokenStdin:
 		in := stdin
 		if in == nil {
 			in = os.Stdin
 		}
-		token, err = readToken(in, "--token-stdin", "standard input")
+		token, err = boxTokenSecret.read(in, "--token-stdin", "standard input")
 	case tokenFDSet:
-		token, err = readTokenFD(*tokenFD)
+		token, err = boxTokenSecret.readFD(*tokenFD, "--token-fd")
+	}
+	if err == nil && engineKeyFDSet {
+		engineKey, err = engineKeySecret.readFD(*engineKeyFD, "--engine-key-fd")
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
 		return 1
-	}
-
-	var engineKey string
-	if engineKeyFDSet {
-		if engineKey, err = readEngineKeyFD(*engineKeyFD); err != nil {
-			_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
-			return 1
-		}
 	}
 	modelArg := strings.Join(models, ",")
 	env := agent.Env{
@@ -331,30 +329,4 @@ func parseEndpointsFlag(raw string) ([]string, error) {
 		return nil, fmt.Errorf("--allow-endpoints: specify at least one endpoint (chat, images, speech, transcriptions, videos, or all)")
 	}
 	return proto.NormalizeCapabilities(out), nil
-}
-
-// tokenFlagProblem says what is wrong with the token flags, or "" when nothing is.
-func tokenFlagProblem(fromStdin, fdSet bool, fd int) string {
-	switch {
-	case fromStdin && fdSet:
-		return "pass the box token with one of --token-stdin and --token-fd"
-	case !fdSet:
-		return ""
-	case fd < 0:
-		return "--token-fd must be a descriptor number, 0 or more"
-	case fd == 1 || fd == 2:
-		return fmt.Sprintf("--token-fd %d is standard output or standard error; pass a descriptor of its own, such as 3", fd)
-	}
-	return ""
-}
-
-// engineKeyFDProblem says what is wrong with --engine-key-fd fd, or "" when nothing is.
-func engineKeyFDProblem(fd int) string {
-	switch {
-	case fd < 0:
-		return "--engine-key-fd must be a descriptor number, 0 or more"
-	case fd == 1 || fd == 2:
-		return fmt.Sprintf("--engine-key-fd %d is standard output or standard error; pass a descriptor of its own, such as 3", fd)
-	}
-	return ""
 }
