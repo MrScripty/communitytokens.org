@@ -167,7 +167,8 @@ func TestUnifiedAutoRanksDeclaredModels(t *testing.T) {
 }
 
 // TestCardShowsPerModelEngines: /api/boxes and /_/status list each model's own engine and
-// capabilities when its card has them, with unknown capability names dropped, and leave both keys
+// capabilities when its card has them, the engine by name alone (public views leave versions out),
+// with unknown capability names dropped, and leave both keys
 // out for a model without them.
 func TestCardShowsPerModelEngines(t *testing.T) {
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
@@ -181,8 +182,8 @@ func TestCardShowsPerModelEngines(t *testing.T) {
 		Capabilities json.RawMessage `json:"capabilities"`
 	}
 	want := []model{
-		{Name: "klein-4b", Engine: json.RawMessage(`{"name":"sd.cpp","version":"master-ab12cd3"}`), Capabilities: json.RawMessage(`["images"]`)},
-		{Name: "qwen3-8b", Engine: json.RawMessage(`{"name":"llama.cpp","version":"b1234"}`), Capabilities: json.RawMessage(`["chat"]`)},
+		{Name: "klein-4b", Engine: json.RawMessage(`{"name":"sd.cpp"}`), Capabilities: json.RawMessage(`["images"]`)},
+		{Name: "qwen3-8b", Engine: json.RawMessage(`{"name":"llama.cpp"}`), Capabilities: json.RawMessage(`["chat"]`)},
 		{Name: "plain-model"},
 		{Name: "long-engine"},
 	}

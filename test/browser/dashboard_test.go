@@ -206,7 +206,7 @@ func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
 			"context_label": "served"}}
 		if i == 0 { // a model with its own engine, as a gateway over several runtimes reports it (ADR 0025)
 			models = append(models, map[string]any{"name": "flux2-klein", "parameters": "", "quantization": "", "context_length": 0,
-				"context_label": "", "engine": map[string]any{"name": "sd.cpp", "version": "master-ab12cd3"}, "capabilities": []string{"images"}})
+				"context_label": "", "engine": map[string]any{"name": "sd.cpp"}, "capabilities": []string{"images"}})
 		}
 		out = append(out, map[string]any{
 			"name": b.name, "display_name": b.name, "status": "online", "location": b.place,
@@ -284,7 +284,7 @@ func TestNetworkLabels(t *testing.T) {
 					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "qwen2.5:0.5b (494.03M, Q4_K_M, context 32,768, served)") {
 						t.Errorf("card %q lacks the served context", txt)
 					}
-					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "flux2-klein (sd.cpp master-ab12cd3)") {
+					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "flux2-klein (sd.cpp)") {
 						t.Errorf("card %q lacks the model's own engine", txt)
 					}
 					// Try it sends a chat: a model whose own capabilities lack chat is not offered.

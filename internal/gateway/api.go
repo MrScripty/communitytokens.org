@@ -622,21 +622,17 @@ type modelView struct {
 	Capabilities []string    `json:"capabilities,omitempty"`
 }
 
-// maxModelEngineField is the longest model engine name or version a view shows, the agent's own
-// limit (internal/engine, maxEngineField). A longer name leaves the engine out, and a longer
-// version leaves the version out.
+// maxModelEngineField is the longest model engine name a view shows, the agent's own limit
+// (internal/engine, maxEngineField). A longer name leaves the engine out.
 const maxModelEngineField = 64
 
-// modelEngineOf is the view of a model's own engine, or nil when the card names none.
+// modelEngineOf is the view of a model's own engine, or nil when the card names none. Like the
+// box's engine, it shows the name alone: public views leave engine versions out.
 func modelEngineOf(e *proto.ModelEngine) *engineView {
 	if e == nil || e.Name == "" || len(e.Name) > maxModelEngineField {
 		return nil
 	}
-	v := &engineView{Name: e.Name, Version: e.Version}
-	if len(v.Version) > maxModelEngineField {
-		v.Version = ""
-	}
-	return v
+	return &engineView{Name: e.Name}
 }
 
 // totalsView counts served requests (2xx rows), engine-reported tokens, media units (images,
