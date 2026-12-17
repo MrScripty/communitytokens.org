@@ -1,5 +1,5 @@
 # Release: a maintainer pushes a tag vX.Y.Z or vX.Y.Z-PRE (as in v0.1.0-pre.1), and this workflow
-# publishes ct-agent for the four platforms install.sh supports (ADR 0023).
+# publishes ct-agent for the four platforms install.sh supports (ADR 0026).
 #
 # gate runs deploy/release-gate.sh, which sources deploy.sh's release gate: the tag's commit must be
 # on main with a green ci-status, and no other workflow run on it still going. build runs

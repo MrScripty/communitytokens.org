@@ -1,4 +1,4 @@
-# 0023. A pushed version tag publishes ct-agent as a GitHub release, gated like a deploy
+# 0026. A pushed version tag publishes ct-agent as a GitHub release, gated like a deploy
 
 ## Status
 
