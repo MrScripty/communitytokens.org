@@ -596,13 +596,40 @@ func TestLoadCancelledContext(t *testing.T) {
 	}
 }
 
-// A load ends at its context's deadline while the module compiles. The cache is fresh, so the
-// compile of the test plugin takes far longer than the 1 ms deadline; Load answers within 500 ms.
+// compileHold is how long holdSetup holds a compile at most: far past every short deadline below,
+// so a load that ignored its deadline would answer only after it.
+const compileHold = 2 * time.Second
+
+// holdSetup gives a setup hook that holds each compile at its start until release runs,
+// compileHold passes or the test ends. A tiny module's compile is then still running at any
+// short deadline, and the test compiles nothing large: a fresh compile of the test plugin runs
+// on in the background after Load gives up, and on a 2-CPU runner under -race those compiles
+// took most of the package's 120 s.
+func holdSetup(t *testing.T) (hook func(event string), release func()) {
+	gate := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	timer := time.AfterFunc(compileHold, release)
+	t.Cleanup(func() {
+		timer.Stop()
+		release()
+	})
+	return func(event string) {
+		if event == setupBegin {
+			<-gate
+		}
+	}, release
+}
+
+// A load ends at its context's deadline while the module compiles. The setup hook holds the
+// compile far past the 1 ms deadline; Load answers within 500 ms.
 func TestLoadShortDeadline(t *testing.T) {
+	c := NewCache()
+	c.setupHook, _ = holdSetup(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	p, err := Load(ctx, NewCache(), testPluginWasm, limits())
+	p, err := Load(ctx, c, emptyModule, limits())
 	took := time.Since(start)
 	if p != nil {
 		_ = p.Close(context.Background())
@@ -617,19 +644,21 @@ func TestLoadShortDeadline(t *testing.T) {
 
 // A load of a module whose compile is still running, for a load that gave up at its deadline,
 // waits for that compile and then loads from the cache it filled: it starts no second compile
-// beside the first. The cache is fresh, so the first compile takes far longer than 1 ms.
+// beside the first. The setup hook holds the first compile until both short loads have ended.
 func TestLoadWaitsForRunningCompile(t *testing.T) {
 	c := NewCache()
 	var mu sync.Mutex
 	var events []string
+	hold, release := holdSetup(t)
 	c.setupHook = func(event string) {
 		mu.Lock()
-		defer mu.Unlock()
 		events = append(events, event)
+		mu.Unlock()
+		hold(event)
 	}
 	short, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
-	if p, err := Load(short, c, testPluginWasm, limits()); !errors.Is(err, context.DeadlineExceeded) {
+	if p, err := Load(short, c, emptyModule, limits()); !errors.Is(err, context.DeadlineExceeded) {
 		if p != nil {
 			_ = p.Close(context.Background())
 		}
@@ -639,7 +668,7 @@ func TestLoadWaitsForRunningCompile(t *testing.T) {
 	waiting, cancel1 := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel1()
 	start := time.Now()
-	if p, err := Load(waiting, c, testPluginWasm, limits()); !errors.Is(err, context.DeadlineExceeded) {
+	if p, err := Load(waiting, c, emptyModule, limits()); !errors.Is(err, context.DeadlineExceeded) {
 		if p != nil {
 			_ = p.Close(context.Background())
 		}
@@ -648,9 +677,10 @@ func TestLoadWaitsForRunningCompile(t *testing.T) {
 	if took := time.Since(start); took > 500*time.Millisecond {
 		t.Fatalf("a load that waits answered after %v, want within 500 ms", took)
 	}
+	release()
 	ctx, cancel2 := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel2()
-	p, err := Load(ctx, c, testPluginWasm, limits())
+	p, err := Load(ctx, c, emptyModule, limits())
 	if err != nil {
 		t.Fatalf("the second load: %v", err)
 	}
