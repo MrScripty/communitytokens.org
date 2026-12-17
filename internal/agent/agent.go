@@ -1436,6 +1436,7 @@ func (r *runner) prepare(ctx context.Context) error {
 	if onCPU {
 		r.say("%s", cpuOnlyLine(info))
 	}
+	r.hw = hwInfo
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwCard, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	r.engineDown.Store(false)
@@ -1487,6 +1488,9 @@ type runner struct {
 	probed []string
 	// allowEndpoints is the endpoint allowlist prepare applied to each model, for rescan to apply too.
 	allowEndpoints []string
+	// hw is the hardware prepare read, before servedHardware takes out a GPU the shared models do
+	// not use; rescan works the card's hardware out from it again (ADR 0026).
+	hw proto.Hardware
 }
 
 // say prints one timestamped status line.
@@ -1674,7 +1678,7 @@ func sharedText(ms []proto.Model) string {
 // does not answer, it keeps the set and says why.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
-	listed, err := r.listed(ctx, base)
+	listed, devices, err := r.listed(ctx, base)
 	if err != nil {
 		r.say("rescan: could not read the engine's models, so the shared models stay as they were: %v", err)
 		return false
@@ -1697,18 +1701,24 @@ func (r *runner) rescan(ctx context.Context) bool {
 				m = detected[i]
 			}
 		}
+		m.Device = devices[name] // the device can change while the model stays (ADR 0026)
 		shared = append(shared, m)
 	}
 	// A returning model passes the endpoint allowlist as at start (ADR 0025); none left shares none.
 	shared, _ = allowedModels(r.env.printf, shared, r.allowEndpoints)
-	if slices.Equal(modelNames(shared), modelNames(old)) {
+	if slices.Equal(modelNames(shared), modelNames(old)) && slices.Equal(modelDevices(shared), modelDevices(old)) {
 		r.say("rescan: the shared models are unchanged")
 		return false
+	}
+	hwCard, onCPU := servedHardware(r.hw, shared)
+	if onCPU {
+		r.say("rescan: %s", cpuOnlyLine(r.currentCard().Engine))
 	}
 	r.relay.setShared(shared)
 	r.mu.Lock()
 	r.card.Models = shared
 	r.card.Capabilities = boxCapabilities(r.probed, shared)
+	r.card.Hardware = hwCard
 	r.mu.Unlock()
 	for _, m := range old {
 		if !slices.Contains(modelNames(shared), m.Name) {
@@ -1733,35 +1743,48 @@ func sharedNames(cfg Config, served []string) []string {
 	return cfg.Models
 }
 
-// listed reads the model names the engine's /v1/models lists now, in its order.
-func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
+// modelDevices is each model's declared device, in order.
+func modelDevices(ms []proto.Model) []string {
+	devices := make([]string, len(ms))
+	for i, m := range ms {
+		devices[i] = m.Device
+	}
+	return devices
+}
+
+// listed reads the model names the engine's /v1/models lists now, in its order, and the device
+// each declares, if any (ADR 0026).
+func (r *runner) listed(ctx context.Context, base string) ([]string, map[string]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	resp, err := r.relay.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the engine answered %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("the engine answered %d", resp.StatusCode)
 	}
 	var list struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID     string `json:"id"`
+			Device string `json:"device"`
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
-		return nil, errors.New("the engine sent a model list ct-agent cannot read")
+		return nil, nil, errors.New("the engine sent a model list ct-agent cannot read")
 	}
 	var names []string
+	devices := map[string]string{}
 	for _, d := range list.Data {
 		if !slices.Contains(names, d.ID) {
 			names = append(names, d.ID)
+			devices[d.ID] = engine.ModelDevice(d.Device)
 		}
 	}
-	return names, nil
+	return names, devices, nil
 }
 
 // reason says in a few words why a connection ended.

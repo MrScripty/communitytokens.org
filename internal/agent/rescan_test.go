@@ -22,6 +22,7 @@ type listEngine struct {
 	mu      sync.Mutex
 	models  []string
 	caps    map[string][]string // a model's own capabilities in the list, as Pumas Library sends (ADR 0025)
+	devices map[string]string   // a model's declared device in the list (ADR 0026)
 	held    chan struct{}       // a "hold" chat has started
 	release chan struct{}
 }
@@ -37,6 +38,9 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 				entry := map[string]any{"id": m, "object": "model"}
 				if c := e.caps[m]; len(c) > 0 {
 					entry["capabilities"] = c
+				}
+				if d := e.devices[m]; d != "" {
+					entry["device"] = d
 				}
 				data = append(data, entry)
 			}
@@ -57,6 +61,16 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 	}))
 	t.Cleanup(e.srv.Close)
 	return e
+}
+
+// setDevice declares the device the engine runs model on, as /v1/models's "device" says it.
+func (e *listEngine) setDevice(model, device string) {
+	e.mu.Lock()
+	if e.devices == nil {
+		e.devices = map[string]string{}
+	}
+	e.devices[model] = device
+	e.mu.Unlock()
 }
 
 func (e *listEngine) set(models ...string) {

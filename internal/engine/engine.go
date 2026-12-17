@@ -482,7 +482,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
-		m := proto.Model{Name: d.ID, Engine: modelEngine(d.Engine), Capabilities: modelCapabilities(d.Capabilities), Device: modelDevice(d.Device)}
+		m := proto.Model{Name: d.ID, Engine: modelEngine(d.Engine), Capabilities: modelCapabilities(d.Capabilities), Device: ModelDevice(d.Device)}
 		n := servedCtx
 		if n <= 0 {
 			switch {
@@ -547,9 +547,9 @@ func isPumas(product string) bool {
 	return false
 }
 
-// modelDevice is a /v1/models entry's declared "device", trimmed and lowercased; "" when it is
+// ModelDevice is a /v1/models entry's declared "device", trimmed and lowercased; "" when it is
 // missing or longer than 32 bytes, so a card carries no long text from it.
-func modelDevice(s string) string {
+func ModelDevice(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if len(s) > 32 {
 		return ""

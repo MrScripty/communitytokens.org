@@ -580,6 +580,7 @@ The code decides in each case.
 - A configured model the engine lists again returns, with the details engine detection reads.
 - A returning model keeps its own engine and capabilities (ADR 0025). It passes `--allow-endpoints` as at start, so one that serves only left-out endpoints stays unshared; the relay refuses the others' calls to endpoints they do not serve, and the card's capabilities are narrowed to the shared models again. With `--engine-key-fd`, the rescan's requests carry the engine key as every other request to the engine does.
 - A model the configuration does not name stays unshared.
+- Each rescan reads every shared model's declared `device` again. When it changed, the agent sends a new card, and works out the card's GPU again: left out when every shared model is on the CPU, back when one is not (ADR 0026).
 - When the set changed, the agent sends the new card in a later `hello`. The gateway takes such a hello at most once every 10 s (`Hub.CardEvery`), so the agent waits out the rest of those 10 s after the last card first. With `--events json` it also writes a `models_changed` line with the models shared now and their count.
 - With no shared model left, the box stays online with no models and the log says so; the next rescan can bring them back.
 - `run` starts the same way when the engine has none of the configured models at start: it logs `<engine> at <address> has none of the shared models (<names>)`, goes online with no models, and the next rescan after a model loads shares it.
