@@ -167,7 +167,7 @@ func TestAdminApprovePluginRefusals(t *testing.T) {
 
 // TestApprovePluginRefusesUnboundedSchema: Sev's three schemas from the #211 and #212 reviews, a
 // self-referencing $ref, a chain of anyOf refs and 1001 levels under x-note, are refused at
-// approve-plugin and leave no plugin behind (ADR 0023).
+// approve-plugin and leave no plugin behind (ADR 0025).
 func TestApprovePluginRefusesUnboundedSchema(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	const schemaLine = `"input_schema": {"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":false},`

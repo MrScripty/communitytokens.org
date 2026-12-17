@@ -133,12 +133,12 @@ Setting up a node:
 3. `approve-plugin FILE` approves a manifest that passes `plugin.Parse`. It
    refuses an input schema that holds a `$ref`, `$dynamicRef` or `$defs` key,
    in any case, or nests deeper than 32 levels, and the error names the tool and the rule
-   (ADR 0023). Approving again replaces the
+   (ADR 0025). Approving again replaces the
    earlier manifest of that name and keeps its disabled mark. When the new
    manifest's hosts, schemes, ports or methods differ, the plugin's bindings
    are removed and the command names the nodes. The command prints the
    module hash and the manifest hash. A node runs the plugin only with a
-   byte-for-byte copy of that manifest (ADR 0021).
+   byte-for-byte copy of that manifest (ADR 0023).
 4. `bind-plugin NAME NODE` records that NODE may run a plugin that has
    outbound hosts.
 
@@ -157,7 +157,7 @@ Reading the counts:
 ## The receipt key
 
 The gateway signs a receipt for each tool call it sends an Execution Node
-(ADR 0021). The key is an Ed25519 seed in base64 in one file, mode 0600,
+(ADR 0023). The key is an Ed25519 seed in base64 in one file, mode 0600,
 owned by the gateway's user.
 
 - Where it lives: `receipt-ed25519.key` beside the database, which is

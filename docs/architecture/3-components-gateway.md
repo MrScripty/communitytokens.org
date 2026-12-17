@@ -171,7 +171,7 @@ Every route the gateway serves. Hosts: **apex** is `communitytokens.org`; **box*
 | GET | `/install.sh` | apex | none | `installScript`, `internal/gateway/api.go:769` | The install script (`deploy/install.sh` in the repository) from the download folder. |
 | GET | `/dl/{file}` | apex | none | `download`, `internal/gateway/api.go:773` | One agent binary or checksum file from the download folder. |
 | any | `/agent/connect` | apex | box token as `Authorization: Bearer` | `Hub.ServeAgent`, `internal/gateway/hub.go:302` | Upgrades to the agent's WebSocket. 401 without a known token, 403 for a disabled box, 503 while the gateway shuts down. |
-| GET | `/api/gateway-key` | apex | none | `gatewayKey`, `internal/gateway/nodehub.go:577` | The key receipts are signed with: `{"alg":"ed25519","key_id":...,"public_key":...}`, the public key in base64 (ADR 0021). 404 when the gateway runs no node hub. |
+| GET | `/api/gateway-key` | apex | none | `gatewayKey`, `internal/gateway/nodehub.go:577` | The key receipts are signed with: `{"alg":"ed25519","key_id":...,"public_key":...}`, the public key in base64 (ADR 0023). 404 when the gateway runs no node hub. |
 | any | `/exec/connect` | apex | node token as `Authorization: Bearer` | `NodeHub.ServeNode`, `internal/gateway/nodehub.go:290` | Upgrades to an Execution Node's WebSocket. 401 without a known token, 403 for a disabled node, 503 while the gateway shuts down, 404 when the gateway runs no node hub. |
 | any | `/api/` (any other) | apex | none | inline, `internal/gateway/api.go:106` | JSON 404 "not found". |
 | any | `/internal/` and below | apex | none | `http.NotFound`, `internal/gateway/api.go:107` | 404 on the public listener, whatever the site serves. |
