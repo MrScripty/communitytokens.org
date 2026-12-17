@@ -291,7 +291,7 @@ Validation rules, each with its own table case:
 |---|---|
 | `name` | `^[a-z][a-z0-9_]{2,47}$`, and no `ct_` prefix (the directory tools hold it) |
 | `description` | 1 to 1024 bytes of valid UTF-8 with no control character |
-| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12; it holds no `$ref`, `$dynamicRef` or `$defs` key anywhere, and no object or array sits deeper than 32 levels, unknown keywords included (ADR 0023) |
+| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12; it holds no `$ref`, `$dynamicRef` or `$defs` key anywhere, and no object or array sits deeper than 32 levels, unknown keywords included (ADR 0025) |
 | `sha256` | 64 lower-case hex characters |
 | `hosts` | at most 8; `scheme` is `https`; `host` is a lower-case DNS name with a dot, no trailing dot, no IP literal and no `localhost`; `port` 1 to 65535; `methods` a non-empty subset of `GET`, `POST` |
 | `secret`, `secret_header` | given together; the secret is in `secrets`; the header matches `^[A-Za-z][A-Za-z0-9-]{0,63}$` and is none of `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Cookie` |
@@ -301,9 +301,9 @@ Validation rules, each with its own table case:
 | `limits.max_result_bytes` | 1 to 262 144 |
 | `limits.max_requests`, `limits.max_response_bytes` | both 0 with no hosts; with hosts, 1 to 16 and 1 to 4 194 304 |
 
-- [ ] **Step 1: Write the failing tests.** `TestManifestValidate` (one valid manifest, then one mutation per rule, each expecting an error that names the field); `TestManifestParseStrict` (unknown field, two objects, an array); `TestCheckArgs` (schema with a required string and `additionalProperties: false`: missing, extra, wrong type and valid; `null` passes a schema with no required field); `TestAllows` (method, scheme, host and port each have to match; host compare is exact and lower-case); `FuzzManifestParse` (no panic; a manifest that parses also validates; its arguments are fuzzed too); `TestValidateBoundsSchema` (the schema walk refuses `$ref`, `$dynamicRef`, `$defs` and nesting past 32 levels, ADR 0023); `FuzzSchemaArgs` (`Validate`, then `CheckArgs` and the SDK's `AddTool`, end within 2 s with no panic).
+- [ ] **Step 1: Write the failing tests.** `TestManifestValidate` (one valid manifest, then one mutation per rule, each expecting an error that names the field); `TestManifestParseStrict` (unknown field, two objects, an array); `TestCheckArgs` (schema with a required string and `additionalProperties: false`: missing, extra, wrong type and valid; `null` passes a schema with no required field); `TestAllows` (method, scheme, host and port each have to match; host compare is exact and lower-case); `FuzzManifestParse` (no panic; a manifest that parses also validates; its arguments are fuzzed too); `TestValidateBoundsSchema` (the schema walk refuses `$ref`, `$dynamicRef`, `$defs` and nesting past 32 levels, ADR 0025); `FuzzSchemaArgs` (`Validate`, then `CheckArgs` and the SDK's `AddTool`, end within 2 s with no panic).
 - [ ] **Step 2: Run** `go test ./internal/plugin -count=1`. Expected: FAIL (undefined).
-- [ ] **Step 3: Implement.** `Validate` first walks the schema's raw JSON once and refuses a reference key or nesting past 32 levels (ADR 0023). `CheckArgs` unmarshals the schema into `jsonschema.Schema`, resolves it with `Resolve(nil)` and calls `Validate` on the decoded arguments.
+- [ ] **Step 3: Implement.** `Validate` first walks the schema's raw JSON once and refuses a reference key or nesting past 32 levels (ADR 0025). `CheckArgs` unmarshals the schema into `jsonschema.Schema`, resolves it with `Resolve(nil)` and calls `Validate` on the decoded arguments.
 - [ ] **Step 4: Run** `go test ./internal/plugin -race -shuffle=on -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(plugin): the plugin manifest and its checks`.
 
@@ -427,7 +427,7 @@ Behaviour the tests pin:
 - [ ] **Step 1: Write the failing tests**, with a `fakeNode` helper beside `fakeAgent` that dials the test server and speaks `ToolFrame`.
   - `TestReceiptKeyFile`: a new path gets a 0600 file; a second load returns the same key; a 0644 file is refused; a file of garbage is refused.
   - `TestNodeConnectAuth`, `TestNodeHelloTimeout`, `TestNodeReplaced`, `TestNodeDisabledClosesConnection` (after `SetExecNodeDisabled`, the next heartbeat closes it and `Hosting` drops it).
-  - `TestNodeCallRoundTrip`: the node receives the tool and the exact argument bytes; the receipt verifies under `PublicKey()` and holds the node, tool, call id, time and argument hash and no key label (ADR 0021); the result text comes back.
+  - `TestNodeCallRoundTrip`: the node receives the tool and the exact argument bytes; the receipt verifies under `PublicKey()` and holds the node, tool, call id, time and argument hash and no key label (ADR 0023); the result text comes back.
   - `TestNodeCallTimeout`, `TestNodeLateResultDropped`, `TestNodeGoesOfflineMidCall`, `TestNodeBusy`, `TestNodeResultTooLarge`, `TestNodeResultNotUTF8`, `TestNodeErrCodes` (`timeout` gives `ErrNodeTimeout`; each other `ToolErr*` but busy gives `ErrNodeFailed`).
   - `TestHosting`: a plugin under another hash is left out; an offline node is left out; a later `hello` without the plugin removes the node.
   - `TestGatewayKeyEndpoint`: the key id and public key match the hub's.

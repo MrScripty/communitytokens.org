@@ -97,7 +97,7 @@ linters:
           deny:
             - pkg: github.com/past5/communitytokens.org/internal/gateway
               desc: the store sits below the gateway (docs/architecture/9-tools-domain-model.md)
-        # Plugin code runs in wazero inside internal/sandbox alone (ADR 0022).
+        # Plugin code runs in wazero inside internal/sandbox alone (ADR 0024).
         wazero:
           list-mode: lax
           files:
@@ -105,7 +105,7 @@ linters:
             - "!**/internal/sandbox/**"
           deny:
             - pkg: github.com/tetratelabs/wazero
-              desc: wazero lives in internal/sandbox (ADR 0022)
+              desc: wazero lives in internal/sandbox (ADR 0024)
         # The gateway runs no tool code and makes no outbound call (ADR 0017).
         gatewaytools:
           list-mode: lax
@@ -120,7 +120,7 @@ linters:
             - pkg: github.com/past5/communitytokens.org/internal/execnode
               desc: the execution node is its own binary (ADR 0017)
             - pkg: github.com/past5/communitytokens.org/internal/plugkit
-              desc: the guest side runs inside plugins (ADR 0022)
+              desc: the guest side runs inside plugins (ADR 0024)
         # The tool side sits below the gateway and the store (docs/architecture/9-tools-domain-model.md).
         toolside:
           list-mode: lax
@@ -135,7 +135,7 @@ linters:
               desc: the tool side holds no SQL (docs/architecture/9-tools-domain-model.md)
             - pkg: github.com/past5/communitytokens.org/internal/agent
               desc: the tool side is no part of the agent (docs/architecture/9-tools-domain-model.md)
-        # The fetch is checked on its own; the node hands a Session to the sandbox (ADR 0022).
+        # The fetch is checked on its own; the node hands a Session to the sandbox (ADR 0024).
         fetchside:
           list-mode: lax
           files:
@@ -143,7 +143,7 @@ linters:
           deny:
             - pkg: github.com/past5/communitytokens.org/internal/sandbox
               desc: the fetch imports no sandbox (docs/architecture/9-tools-domain-model.md)
-        # plugkit is compiled into every Go plugin (ADR 0022).
+        # plugkit is compiled into every Go plugin (ADR 0024).
         plugkit:
           list-mode: strict
           files:

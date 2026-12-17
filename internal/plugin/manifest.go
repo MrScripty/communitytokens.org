@@ -212,7 +212,7 @@ var refKeys = []string{"$ref", "$dynamicRef", "$defs"}
 // object and array, those under unknown keywords such as x-note included, since the MCP SDK
 // re-encodes them all. With no references and the schema held to maxSchemaBytes, CheckArgs costs
 // at most the schema's size times the arguments' size, and the caller bounds the arguments: the
-// gateway's /mcp handler reads at most maxJSONBody (ADR 0023).
+// gateway's /mcp handler reads at most maxJSONBody (ADR 0025).
 func boundSchema(raw json.RawMessage) error {
 	type open struct{ object, wantKey bool } // wantKey: the object's next token is a key or its end
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -231,7 +231,7 @@ func boundSchema(raw json.RawMessage) error {
 		}
 		if key, ok := tok.(string); ok && top != nil && top.wantKey {
 			if slices.ContainsFunc(refKeys, func(k string) bool { return strings.EqualFold(k, key) }) {
-				return fmt.Errorf("key %q is refused: a schema holds no reference (ADR 0023)", key)
+				return fmt.Errorf("key %q is refused: a schema holds no reference (ADR 0025)", key)
 			}
 			top.wantKey = false
 			continue
