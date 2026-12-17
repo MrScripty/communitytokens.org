@@ -155,7 +155,19 @@ else
 	build "${b}" "${work}/b.log" CT_UNUSED=1
 fi
 expect "a second build gives the same SHA256SUMS" cmp -s "${a}/SHA256SUMS" "${b}/SHA256SUMS"
-leftover=$(find "${a}" "${b}" -name '.build.*')
+
+# CT_VERSION, which the release workflow sets from its tag, replaces the version from
+# internal/agent; a malformed one is refused before anything is built.
+c=${work}/c
+build "${c}" "${work}/c.log" CT_VERSION=9.8.7-pre.1
+expect "CT_VERSION is stamped into the agents" stamped "${c}/ct-agent-linux-amd64" "9.8.7-pre.1" "${revision}"
+expect "BUILDINFO names CT_VERSION" grep -q -x -F 'agent version 9.8.7-pre.1' "${c}/BUILDINFO"
+if env CT_VERSION='1.2; rm -rf /' "${root}/scripts/build.sh" "${work}/d" >"${work}/d.log" 2>&1; then
+	fail "a malformed CT_VERSION is refused"
+else
+	expect "a malformed CT_VERSION is refused, before any build" test ! -e "${work}/d/ct-agent-linux-amd64"
+fi
+leftover=$(find "${a}" "${b}" "${c}" -name '.build.*')
 expect "no staging folder is left behind" test -z "${leftover}"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
