@@ -1532,3 +1532,61 @@ func TestUnified415And404FailoverAndCapRanking(t *testing.T) {
 		t.Fatalf("astrophage received %d 415 transcription hits during cooldown, want <= 1", mis415Hits.Load())
 	}
 }
+
+func TestLMStudioCapsStrippedAndUnsupportedCap503(t *testing.T) {
+	e := newGatewayEnv(t, newFakeClock())
+
+	cLMS := unifiedCard("host-lms", []string{"gemma-4-e4b-it"}, []string{"chat", "images", "speech", "transcriptions", "videos"})
+	cLMS.Engine = proto.EngineInfo{Name: "LM Studio"}
+	enLMS := e.enroll("astrophage", cLMS, "")
+	serveFakeAgent(t, e.connectCard("astrophage", enLMS.token, true, &cLMS), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return 200, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"choices":[{"message":{"content":"ok"}}]}`)}
+	})
+
+	// 1. /api/boxes/astrophage exposes only chat (no fake images/speech/transcriptions/videos).
+	var card struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	e.do("GET", "/api/boxes/astrophage", nil).want(t, 200).decode(t, &card)
+	if len(card.Capabilities) != 1 || card.Capabilities[0] != proto.CapChat {
+		t.Fatalf("LM Studio public card capabilities = %v, want [chat]", card.Capabilities)
+	}
+
+	// 2. Unified transcriptions skips LM Studio completely (503, no 415 hit).
+	key := issueConsumerKey(t, e)
+	mct, mbody := multipartUpload(t, "auto")
+	trReq := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/transcriptions", bytes.NewReader(mbody))
+	trReq.Host = "gateway.communitytokens.org"
+	trReq.Header.Set("Authorization", "Bearer "+key)
+	trReq.Header.Set("Content-Type", mct)
+	e.serve(trReq).want(t, http.StatusServiceUnavailable)
+
+	// 3. Chat on the same LM Studio box still works cleanly.
+	chatReq := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/chat/completions",
+		strings.NewReader(`{"model":"auto","messages":[{"role":"user","content":"hi"}]}`))
+	chatReq.Host = "gateway.communitytokens.org"
+	chatReq.Header.Set("Authorization", "Bearer "+key)
+	chatReq.Header.Set("Content-Type", "application/json")
+	if got := e.serve(chatReq); got.status != 200 || got.hdr.Get("X-CT-Box") != "astrophage" {
+		t.Fatalf("chat on LM Studio box = %d box=%q body=%s", got.status, got.hdr.Get("X-CT-Box"), got.body)
+	}
+
+	// 4. If a non-LM-Studio sole candidate rejects a media endpoint with 415, return a clean 503
+	// instead of bubbling raw engine 415 text to Messenger.
+	cOther := unifiedCard("host-other", []string{"generic-llm"}, []string{"chat", "transcriptions"})
+	cOther.Engine = proto.EngineInfo{Name: "OpenAI-compatible server"}
+	enOther := e.enroll("otherbox", cOther, "")
+	serveFakeAgent(t, e.connectCard("otherbox", enOther.token, true, &cOther), func(proto.Frame) (int, map[string]string, [][]byte) {
+		return http.StatusUnsupportedMediaType, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"error":{"message":"Unsupported Media Type. POST requests must use 'application/json'"}}`)}
+	})
+	trReq2 := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/transcriptions", bytes.NewReader(mbody))
+	trReq2.Host = "gateway.communitytokens.org"
+	trReq2.Header.Set("Authorization", "Bearer "+key)
+	trReq2.Header.Set("Content-Type", mct)
+	got := e.serve(trReq2)
+	if got.status != http.StatusServiceUnavailable || !strings.Contains(string(got.body), "no online box currently supports transcriptions") {
+		t.Fatalf("sole 415 candidate = %d body=%s, want 503 clean unsupported-cap message", got.status, got.body)
+	}
+}
