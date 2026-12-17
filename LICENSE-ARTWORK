@@ -10,12 +10,18 @@ original visual assets in this repository:
     bear, critter and wizard lizard artwork)
   - Pixel badges, modality stickers and badge art under web/img/badges/
   - Donation banners, logos and icons under web/img/, web/chat/img/
-    and tools/art/
+    and tools/art/, outside web/img/partners/
 
 These assets may be displayed with attribution (for example, linking a
 verified Hero Profile badge from your personal website), and may not be
 modified into derivative works or used commercially without permission
 from the Economy of Wisdom Foundation.
+
+Partner logos under web/img/partners/ belong to their owners.
+This licence and the AGPL-3.0 leave them out, and reuse needs the
+owner's permission. web/img/partners/bcai-logo.png and bcai-logo.webp
+are the BC + AI Ecosystem Association's logo, from its press kit at
+https://bc-ai.ca/press-kit (ADR 0025).
 
 =======================================================================
 
