@@ -11,6 +11,14 @@ while `ct-agent run` runs, so hours mean starting and stopping the agent.
 The design `docs/design/2026-12-17-agent-schedule-design.md` adds a weekly
 schedule to ct-agent.
 
+The schedule belongs in the agent and its connection, instead of in a cron
+job or another OS scheduler that starts and stops ct-agent. One schedule
+string then works the same on macOS, Linux and Windows. And because the
+agent and the gateway both hold the schedule and exchange it, a later change
+can let a producer set their hours from a web page: the gateway sends the new
+schedule down the same connection. Hours kept by an OS scheduler sit in a
+file only the computer can read.
+
 Three facts in the code shape the choice. Online hours, the leaderboard and
 the `box_online` and `box_offline` events all come from the `connections`
 rows (`store.ConnectionStats`). A later hello is dropped within `CardEvery`
@@ -45,6 +53,9 @@ not know (`Hub.read`).
 - With an older gateway a paused box answers 503 itself, and its online
   hours include paused time until the gateway updates.
 - A schedule change takes up to 30 seconds to apply.
+- The gateway holds every box's schedule, so setting it from the site later
+  needs one new frame from gateway to agent, and this decision stands as
+  written.
 - The schedule is limited to weekly windows. Holidays and dated exceptions
   need a new record.
 
@@ -56,8 +67,10 @@ not know (`Hub.read`).
 - **The gateway evaluates the schedule.** It would need each producer's time
   zone and daylight saving rules, and a schedule edited on the computer
   would have to travel there anyway.
-- **An OS scheduler starts and stops ct-agent.** Each OS needs its own setup,
-  calls in flight end at once, and the gateway sees only crashes.
+- **An OS scheduler starts and stops ct-agent** (cron, launchd, systemd
+  timers, Task Scheduler). Each OS needs its own setup, calls in flight end
+  at once, the gateway sees only crashes, and the hours stay in a file that
+  a web page can never read or set.
 - **Cron syntax.** Cron names moments; a schedule names windows, and a cron
   pair per window is harder to read and to check.
 - **The state in later hellos only.** `Hub.setCard` drops a hello within

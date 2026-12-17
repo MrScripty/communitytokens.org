@@ -17,6 +17,20 @@ agent runs, and the gateway learns of the change. The gateway exposes the
 schedule and the box's state on its read API, so the pages can show them in
 a later change.
 
+The schedule lives in the agent and travels over the agent's own
+connection, instead of in a cron job or another OS scheduler that starts and
+stops ct-agent. Two things follow:
+
+- **It works the same on every platform.** One schedule string means the
+  same thing on macOS, Linux and Windows, with no launchd, systemd or Task
+  Scheduler setup for the producer to learn.
+- **A web page can set it later.** The schedule is data that the agent and
+  the gateway both hold and exchange, so a later change can let a producer
+  set their hours from the site: the gateway sends the new schedule down
+  the same connection and the agent applies it. An OS scheduler leaves the
+  hours in a file only the computer can read, which the site can never
+  reach.
+
 ## Goals
 
 - A schedule switch on ct-agent in a well-known format: one daily window, or
@@ -35,8 +49,11 @@ a later change.
   which is correct for a paused box until the pages learn the new state.
 - ct-exec. It is on the MCP stack (#214, #215), which has yet to merge. The
   schedule code lives in its own package so ct-exec can use it after.
-- A manual pause command, holidays and dated exceptions, and editing the
-  schedule from the site.
+- A manual pause command, and holidays and dated exceptions.
+- Setting the schedule from the site. This design keeps the path open: the
+  gateway already holds each box's schedule, and a later change adds a frame
+  from gateway to agent that carries a new one, sent only for the box's
+  owner.
 
 ## What the repository sets
 
@@ -69,7 +86,7 @@ a later change.
 | A. The agent disconnects outside the schedule | Smallest change; the gateway needs nothing | Turned down: the gateway cannot tell a scheduled break from a crash, cannot say when the box returns, and learns of a schedule change only at the next connect |
 | B. The agent keeps the connection and reports its state (this design) | The gateway knows the box is paused and until when; changes arrive live | Taken |
 | C. The gateway holds and evaluates the schedule | The gateway decides without the agent | Turned down: the gateway would need the producer's time zone and clock rules, and a schedule edited on the computer would have to travel there anyway |
-| D. The OS scheduler starts and stops ct-agent (launchd, systemd timers, Task Scheduler) | No code | Turned down: different and fiddly on each OS, calls in flight end without a grace, and the gateway sees only crashes |
+| D. The OS scheduler starts and stops ct-agent (launchd, systemd timers, Task Scheduler) | No code | Turned down: different and fiddly on each OS, calls in flight end without a grace, the gateway sees only crashes, and the hours stay in a file the site can never read or set |
 
 ## Design
 
