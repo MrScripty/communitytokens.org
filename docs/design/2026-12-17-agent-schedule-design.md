@@ -1,6 +1,6 @@
 # Producer schedules for ct-agent
 
-Status: proposed, for review. ADR 0024 records the decision.
+Status: proposed, for review. ADR 0026 records the decision.
 
 ## Why
 

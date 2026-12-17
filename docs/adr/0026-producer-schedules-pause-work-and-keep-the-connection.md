@@ -1,4 +1,4 @@
-# 0024. A producer's schedule pauses work and keeps the connection
+# 0026. A producer's schedule pauses work and keeps the connection
 
 ## Status
 
