@@ -55,6 +55,20 @@ call on the latest card, and a replaced card leaves calls in flight alone.
   before any model is loaded.
 - When the engine does not answer, the shared set stays as it was and the
   log says why.
+- `enroll` saves the box when the engine answers but serves no model yet,
+  and prints a line that says so. Its card lists no models. The configured
+  models are the names `--model` gives, which nothing can check yet, or
+  none. The gateway takes a card with no models at redeem. `configure`
+  does the same, and without `--model` keeps the configured models. `run`
+  with no configured models goes online with none and says to name them
+  with `configure --model`. An engine that does not answer at all still
+  stops `enroll` and `configure`.
+- `--model all` on `enroll` or `configure` is saved as a lasting choice:
+  `"share_all": true` in `config.json`, a field absent before. `run` then
+  shares every model the engine lists, at start and on each rescan, and
+  withdraws those it stops listing. `models` still holds what the engine
+  served when it was saved. Explicit names (`--model a,b`) save no such
+  choice and clear one saved before. `configure` without `--model` keeps it.
 
 ## Consequences
 
@@ -68,6 +82,12 @@ call on the latest card, and a replaced card leaves calls in flight alone.
   `CardEvery` needs the same change in the agent.
 - SIGHUP exists on Linux and macOS. On Windows `--rescan-every` is the
   only trigger.
+- A box can enrol before its engine has a model loaded. A name `--model`
+  gives then is unchecked: a typo stays unshared, and the log of every
+  rescan shows what the engine lists.
+- An agent that predates `share_all` ignores it and shares the saved
+  `models`, as `--model all` behaved before, so an old agent reading a new
+  `config.json` loses nothing it had.
 - A polling run reads `/v1/models` on loopback once per interval, which a
   box pays only when its owner asks for it.
 
@@ -80,6 +100,9 @@ call on the latest card, and a replaced card leaves calls in flight alone.
   `--slots`) are run flags only.
 - A new `models` frame. The later `hello` already carries the card, and the
   gateway already applies it.
+- Expand `--model all` to names at save time only. A box saved while its
+  engine served nothing would then share nothing, and a model loaded later
+  would never be shared.
 - Reconnect with the new list. It drops every call in flight.
 - A line on standard input. SIGHUP needs no pipe kept open by the
   supervising program.

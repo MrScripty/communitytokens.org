@@ -184,7 +184,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if cmd == "enroll" || cmd == "configure" {
 		fs.StringVar(engineURL, "engine", "", "local loopback `port or URL` on 127.0.0.1 or ::1 (for example 8080 or http://127.0.0.1:8080)")
-		fs.Func("model", "the `model` (or comma-separated models, or all) to share; may be repeated; without it ct-agent lists the engine's models and asks", func(v string) error {
+		fs.Func("model", "the `model` (or comma-separated models, or all: every model the engine serves, now and later) to share; may be repeated; without it ct-agent lists the engine's models and asks", func(v string) error {
 			models = append(models, v)
 			return nil
 		})

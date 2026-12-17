@@ -140,7 +140,7 @@ These name things and open nothing.
 | The owner key row | the owner key's hash, id and the producer's client address at Confirm | the operator | `internal/gateway/enroll.go:472-476` |
 | `boxes.token_hash` | SHA-256 of the current box token | the gateway, to check the agent | `internal/store/store.go:28-32`; `internal/gateway/hub.go:310-321` |
 | `connections` | each connect and disconnect time | public as hours online and last seen; the activity journal serves online and offline events for 24 hours | `internal/store/store.go:33-34`; `internal/gateway/api.go:1023-1025` |
-| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models, engine address, and the producer controls `allow_tools`, `allow_endpoints` and `vouched_only`), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:78-89`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:109-114` |
+| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models or `share_all`, engine address, and the producer controls `allow_tools`, `allow_endpoints` and `vouched_only`), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:78-89`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:109-114` |
 
 ### About vouches
 

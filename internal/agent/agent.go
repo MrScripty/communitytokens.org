@@ -94,10 +94,14 @@ type Config struct {
 	Token               string   `json:"token,omitempty"`
 	TokenFromSupervisor bool     `json:"token_from_supervisor,omitempty"`
 	Models              []string `json:"models"`
-	EngineBaseURL       string   `json:"engine_base_url"`
-	AllowTools          bool     `json:"allow_tools,omitempty"`
-	AllowEndpoints      []string `json:"allow_endpoints,omitempty"`
-	VouchedOnly         bool     `json:"vouched_only,omitempty"`
+	// ShareAll is --model all saved as a lasting choice: run shares every model the engine serves,
+	// on each rescan too, and withdraws those it stops serving. Models then holds what the engine
+	// served when it was saved, which an agent that predates the field shares instead.
+	ShareAll       bool     `json:"share_all,omitempty"`
+	EngineBaseURL  string   `json:"engine_base_url"`
+	AllowTools     bool     `json:"allow_tools,omitempty"`
+	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
+	VouchedOnly    bool     `json:"vouched_only,omitempty"`
 }
 
 // TokenLinePrefix starts the one line enroll --no-save-token prints with the new box token, so the
@@ -785,9 +789,6 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return coded(event.CodeEngineAddress, err)
 	}
-	if len(models) == 0 {
-		return coded(event.CodeModelUnavailable, fmt.Errorf("%s has no models: pull one first, for example: ollama pull qwen2.5:0.5b", info.Name))
-	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
@@ -801,13 +802,21 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
 	env.printf("%s\n", serverSideToolWarning)
-	env.printf("Models:\n")
-	for i, m := range models {
-		env.printf("  %d. %s\n", i+1, modelLine(m))
-	}
-	chosen, err := chooseModels(env, info, models, model)
-	if err != nil {
-		return coded(event.CodeModelUnavailable, err)
+	var chosen []proto.Model
+	picks, shareAll := unservedPicks(model), isAll(model)
+	switch {
+	case len(models) == 0 && shareAll:
+		env.printf("%s\n", noModelServedAll(info))
+	case len(models) == 0:
+		env.printf("%s\n", noModelServed(info, picks))
+	default:
+		env.printf("Models:\n")
+		for i, m := range models {
+			env.printf("  %d. %s\n", i+1, modelLine(m))
+		}
+		if chosen, err = chooseModels(env, info, models, model); err != nil {
+			return coded(event.CodeModelUnavailable, err)
+		}
 	}
 	// A re-enrollment keeps each producer control saved in config.json unless this command passed
 	// its flag, as configure and run do, so enrolling again without --vouched-only leaves a
@@ -826,9 +835,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 			vouchedOnly = env.VouchedOnly
 		}
 	}
-	chosen, err = allowedModels(env.printf, chosen, allowEndpoints)
-	if err != nil {
-		return err
+	if len(models) > 0 { // the allowlist still stops an enroll whose picks it leaves nothing of (ADR 0025)
+		if chosen, err = allowedModels(env.printf, chosen, allowEndpoints); err != nil {
+			return err
+		}
+		picks = modelNames(chosen)
 	}
 	client := engineClient(env.EngineKey)
 	for i := range chosen {
@@ -879,7 +890,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
-	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
+	cfg := Config{Server: server, Box: box, Token: token, Models: picks, ShareAll: shareAll, EngineBaseURL: info.BaseURL,
 		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
 	if env.NoSaveToken {
 		cfg.Token, cfg.TokenFromSupervisor = "", true
@@ -934,9 +945,6 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if err := checkEngineURL(info.BaseURL); err != nil {
 		return coded(event.CodeEngineAddress, err)
 	}
-	if len(models) == 0 {
-		return coded(event.CodeModelUnavailable, fmt.Errorf("%s has no models: load or pull one first", info.Name))
-	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
@@ -951,24 +959,39 @@ func Configure(ctx context.Context, env Env, model string) error {
 	env.printf("  %s\n", hardwareLine(hwInfo))
 	env.printf("Engine: %s\n", engineLine(info))
 	env.printf("%s\n", serverSideToolWarning)
-	env.printf("Models:\n")
-	for i, m := range models {
-		env.printf("  %d. %s\n", i+1, modelLine(m))
-	}
-	chosen, err := chooseModels(env, info, models, model)
-	if err != nil {
-		return coded(event.CodeModelUnavailable, err)
-	}
-	for _, shared := range chosen {
-		if c := contextText(shared); c != "" {
-			env.printf("Sharing %s: %s.\n", shared.Name, c)
+	if len(models) == 0 {
+		// Without --model the configured models stay; they are shared once the engine loads them.
+		if model != "" {
+			cfg.Models, cfg.ShareAll = unservedPicks(model), isAll(model)
+		}
+		if cfg.ShareAll {
+			env.printf("%s\n", noModelServedAll(info))
 		} else {
-			env.printf("Sharing %s.\n", shared.Name)
+			env.printf("%s\n", noModelServed(info, cfg.Models))
+		}
+	} else {
+		env.printf("Models:\n")
+		for i, m := range models {
+			env.printf("  %d. %s\n", i+1, modelLine(m))
+		}
+		chosen, err := chooseModels(env, info, models, model)
+		if err != nil {
+			return coded(event.CodeModelUnavailable, err)
+		}
+		for _, shared := range chosen {
+			if c := contextText(shared); c != "" {
+				env.printf("Sharing %s: %s.\n", shared.Name, c)
+			} else {
+				env.printf("Sharing %s.\n", shared.Name)
+			}
+		}
+		cfg.Models = modelNames(chosen)
+		if model != "" {
+			cfg.ShareAll = isAll(model)
 		}
 	}
 
 	cfg.EngineBaseURL = info.BaseURL
-	cfg.Models = modelNames(chosen)
 	if env.AllowToolsSet || env.AllowTools {
 		cfg.AllowTools = env.AllowTools
 	}
@@ -986,6 +1009,38 @@ func Configure(ctx context.Context, env Env, model string) error {
 	env.emit(&event.Configured{Box: cfg.Box, Config: env.ConfigPath, Engine: engineView(info), Models: cfg.Models,
 		AllowTools: cfg.AllowTools, AllowEndpoints: cfg.AllowEndpoints, VouchedOnly: cfg.VouchedOnly})
 	return nil
+}
+
+// unservedPicks returns the models --model names (comma-separated, deduplicated) for an engine
+// that serves none yet, so nothing can check them. "all" names none: it means what the engine
+// serves, and that is nothing.
+func unservedPicks(want string) []string {
+	var picks []string
+	for _, p := range strings.Split(want, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" && !strings.EqualFold(p, "all") && !slices.Contains(picks, p) {
+			picks = append(picks, p)
+		}
+	}
+	return picks
+}
+
+// isAll reports whether --model is "all": share every model the engine serves, now and later.
+func isAll(want string) bool { return strings.EqualFold(strings.TrimSpace(want), "all") }
+
+// noModelServedAll is noModelServed for a box saved to share every model the engine serves.
+func noModelServedAll(info proto.EngineInfo) string {
+	return info.Name + " serves no model yet, so the box is saved with no models served; ct-agent run shares every model it serves once one loads (send it SIGHUP or pass --rescan-every)."
+}
+
+// noModelServed is the line enroll and configure print when the engine answers but serves no
+// model yet: the box is saved anyway, and ct-agent run shares the configured models once they load.
+func noModelServed(info proto.EngineInfo, picks []string) string {
+	line := info.Name + " serves no model yet, so the box is saved with no models served"
+	if len(picks) == 0 {
+		return line + "; name the models to share with ct-agent configure --model NAME once the engine loads them."
+	}
+	return line + "; ct-agent run shares " + strings.Join(picks, ", ") + " once the engine loads them (send it SIGHUP or pass --rescan-every)."
 }
 
 // pollToken asks for the box token every PollEvery until Confirm (202 until then), for up to the
@@ -1155,8 +1210,8 @@ func Run(ctx context.Context, env Env) error {
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		return coded(event.CodeEngineAddress, err)
 	}
-	if cfg.Box == "" || len(cfg.Models) == 0 {
-		return coded(event.CodeConfigInvalid, fmt.Errorf("%s lacks a box or model: enroll again from communitytokens.org", env.ConfigPath))
+	if cfg.Box == "" {
+		return coded(event.CodeConfigInvalid, fmt.Errorf("%s lacks a box: enroll again from communitytokens.org", env.ConfigPath))
 	}
 	supervised := env.Token != ""
 	switch {
@@ -1254,7 +1309,7 @@ func (r *runner) prepare(ctx context.Context) error {
 	client := engineClient(env.EngineKey)
 	var shared []proto.Model
 	numCtx := map[string]int{} // each model's own num_ctx parameter
-	for _, name := range cfg.Models {
+	for _, name := range sharedNames(cfg, modelNames(models)) {
 		i := slices.IndexFunc(models, func(m proto.Model) bool { return m.Name == name })
 		if i < 0 {
 			env.printf("%s is not in %s at %s; it is not shared until it is back.\n", name, info.Name, base)
@@ -1267,7 +1322,13 @@ func (r *runner) prepare(ctx context.Context) error {
 		}
 		shared = append(shared, m)
 	}
-	if len(shared) == 0 { // run still serves, with no models, until a rescan finds one loaded
+	if cfg.ShareAll && len(shared) == 0 {
+		r.say("%s at %s serves no model yet; the box goes online with no models, and a rescan shares every model it serves once one loads",
+			info.Name, base)
+	} else if len(cfg.Models) == 0 && !cfg.ShareAll {
+		r.say("%s names no model to share; the box goes online with no models: name them with ct-agent configure --model NAME",
+			env.ConfigPath)
+	} else if len(shared) == 0 { // run still serves, with no models, until a rescan finds one loaded
 		r.say("%s at %s has none of the shared models (%s); the box goes online with no models, and a rescan shares them once they load",
 			info.Name, base, strings.Join(cfg.Models, ", "))
 	}
@@ -1541,10 +1602,8 @@ func (r *runner) reload(ctx context.Context) error {
 		return &fatalError{gone + ": the box was enrolled again or its name released; enroll again from communitytokens.org", event.CodeTokenRefused}
 	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box:
 		return &fatalError{gone + ": " + r.env.ConfigPath + " now names another box or server; start ct-agent run again", event.CodeTokenRefused}
-	case len(cfg.Models) == 0:
-		return &fatalError{gone + ": " + r.env.ConfigPath + " shares no model; enroll again from communitytokens.org", event.CodeTokenRefused}
 	}
-	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) {
+	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) && cfg.ShareAll == r.cfg.ShareAll {
 		r.cfg.Token = cfg.Token
 		return nil
 	}
@@ -1593,8 +1652,8 @@ func (r *runner) rescan(ctx context.Context) bool {
 	old := r.currentCard().Models
 	var shared []proto.Model
 	var detected []proto.Model // read once, for a model that returns
-	for _, name := range r.cfg.Models {
-		if !listed[name] {
+	for _, name := range sharedNames(r.cfg, listed) {
+		if !slices.Contains(listed, name) {
 			continue
 		}
 		m := proto.Model{Name: name}
@@ -1635,8 +1694,17 @@ func (r *runner) rescan(ctx context.Context) bool {
 	return true
 }
 
-// listed reads the model names the engine's /v1/models lists now.
-func (r *runner) listed(ctx context.Context, base string) (map[string]bool, error) {
+// sharedNames is the models cfg shares out of those the engine serves: every one with ShareAll,
+// otherwise the configured names (prepare and rescan skip those the engine does not serve).
+func sharedNames(cfg Config, served []string) []string {
+	if cfg.ShareAll {
+		return served
+	}
+	return cfg.Models
+}
+
+// listed reads the model names the engine's /v1/models lists now, in its order.
+func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
 		return nil, err
@@ -1657,9 +1725,11 @@ func (r *runner) listed(ctx context.Context, base string) (map[string]bool, erro
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
 		return nil, errors.New("the engine sent a model list ct-agent cannot read")
 	}
-	names := map[string]bool{}
+	var names []string
 	for _, d := range list.Data {
-		names[d.ID] = true
+		if !slices.Contains(names, d.ID) {
+			names = append(names, d.ID)
+		}
 	}
 	return names, nil
 }
