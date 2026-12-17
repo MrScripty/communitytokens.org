@@ -47,7 +47,7 @@ type Detected struct {
 type keyContext struct{}
 
 // WithKey returns ctx carrying key, which every detection request made with the returned context
-// sends to the engine as "Authorization: Bearer key" (ADR 0024). An empty key sends no header.
+// sends to the engine as "Authorization: Bearer key" (ADR 0022). An empty key sends no header.
 // Only DetectAt reads it: DetectAll and Detect scan the usual ports of engines nobody named, and
 // a key is for the one engine its producer named.
 func WithKey(ctx context.Context, key string) context.Context {

@@ -11,7 +11,7 @@ import (
 // maxEngineKeyLine bounds what --engine-key-fd reads.
 const maxEngineKeyLine = 4096
 
-// readEngineKey reads the engine key from the first line of r, without its line ending (ADR 0024).
+// readEngineKey reads the engine key from the first line of r, without its line ending (ADR 0022).
 // what names the source in errors. Errors leave out what r held.
 func readEngineKey(r io.Reader, what string) (string, error) {
 	line, err := bufio.NewReader(io.LimitReader(r, maxEngineKeyLine)).ReadString('\n')

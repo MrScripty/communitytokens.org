@@ -47,7 +47,7 @@ func checkKeyNotWritten(t *testing.T, env Env, out *syncBuf) {
 }
 
 // TestEngineKeyOnEveryRunRequest: run sends the engine key as a bearer token on detection's calls
-// and on every relayed call, and never to the gateway (ADR 0024).
+// and on every relayed call, and never to the gateway (ADR 0022).
 func TestEngineKeyOnEveryRunRequest(t *testing.T) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")

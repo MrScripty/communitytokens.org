@@ -205,7 +205,7 @@ type Env struct {
 	// NoSaveToken makes enroll save the configuration without the box token and print the token
 	// once, on a line that starts with TokenLinePrefix, for the supervisor to keep.
 	NoSaveToken bool
-	// EngineKey is the key a supervisor gave this one process through --engine-key-fd (ADR 0024).
+	// EngineKey is the key a supervisor gave this one process through --engine-key-fd (ADR 0022).
 	// Every request to the engine carries it as "Authorization: Bearer EngineKey": detection's,
 	// the model reads and every relayed call. It goes on no other request, and the agent neither
 	// prints nor saves it. Enroll and configure take it only with EngineURL. Status sends none.

@@ -1,4 +1,4 @@
-# 0024. A supervisor may hand ct-agent the engine's key through a descriptor
+# 0022. A supervisor may hand ct-agent the engine's key through a descriptor
 
 ## Status
 
