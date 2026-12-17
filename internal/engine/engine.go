@@ -423,6 +423,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			MaxContextLength int             `json:"max_context_length"`
 			Engine           json.RawMessage `json:"engine"`       // any shape: modelEngine reads it
 			Capabilities     json.RawMessage `json:"capabilities"` // any shape: modelCapabilities reads it
+			Device           string          `json:"device"`
 		} `json:"data"`
 	}
 	hdr, err := doWithHeader(ctx, http.MethodGet, base+"/v1/models", nil, &list)
@@ -481,7 +482,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
-		m := proto.Model{Name: d.ID, Engine: modelEngine(d.Engine), Capabilities: modelCapabilities(d.Capabilities)}
+		m := proto.Model{Name: d.ID, Engine: modelEngine(d.Engine), Capabilities: modelCapabilities(d.Capabilities), Device: modelDevice(d.Device)}
 		n := servedCtx
 		if n <= 0 {
 			switch {
@@ -544,6 +545,16 @@ func isPumas(product string) bool {
 		return true
 	}
 	return false
+}
+
+// modelDevice is a /v1/models entry's declared "device", trimmed and lowercased; "" when it is
+// missing or longer than 32 bytes, so a card carries no long text from it.
+func modelDevice(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) > 32 {
+		return ""
+	}
+	return s
 }
 
 // genericHTTPServers are common HTTP runtimes or proxies whose Server header names the web

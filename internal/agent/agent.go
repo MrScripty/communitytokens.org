@@ -470,6 +470,28 @@ func modelNames(ms []proto.Model) []string {
 	return names
 }
 
+// servedHardware is the hardware the card reports for the shared models: h, without its GPU when
+// the engine declares every one of them on the CPU (ADR 0026). The probe reads the host's GPU,
+// which does none of the work then. An undeclared device keeps h, as before. onCPU reports the
+// change.
+func servedHardware(h proto.Hardware, shared []proto.Model) (out proto.Hardware, onCPU bool) {
+	if len(shared) == 0 || h.GPU == "" && h.GPUCores == 0 {
+		return h, false
+	}
+	for _, m := range shared {
+		if m.Device != "cpu" {
+			return h, false
+		}
+	}
+	h.GPU, h.GPUCores = "", 0
+	return h, true
+}
+
+// cpuOnlyLine says why the card leaves out the GPU.
+func cpuOnlyLine(info proto.EngineInfo) string {
+	return info.Name + " declares every shared model on the CPU, so the card leaves out this computer's GPU."
+}
+
 func hardwareLine(h proto.Hardware) string {
 	var parts []string
 	if h.Chip != "" {
@@ -858,7 +880,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 
 	caps := boxCapabilities(filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints), chosen)
-	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
+	hwCard, onCPU := servedHardware(hwInfo, chosen)
+	if onCPU {
+		env.printf("%s\n", cpuOnlyLine(info))
+	}
+	card := proto.Card{Hostname: host, Hardware: hwCard, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
 	switch {
 	case env.Token != "":
@@ -1406,7 +1432,11 @@ func (r *runner) prepare(ctx context.Context) error {
 	r.probed = filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	r.allowEndpoints = allowEndpoints
 	caps := boxCapabilities(r.probed, shared)
-	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
+	hwCard, onCPU := servedHardware(hwInfo, shared)
+	if onCPU {
+		r.say("%s", cpuOnlyLine(info))
+	}
+	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwCard, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	r.engineDown.Store(false)
 	env.emit(&event.EngineDetected{Engine: engineView(info), Models: modelNames(shared), Capabilities: caps})

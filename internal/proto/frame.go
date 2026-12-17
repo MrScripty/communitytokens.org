@@ -152,6 +152,10 @@ type Model struct {
 	// the producer's endpoint allowlist. Empty when the engine does not say: the card's
 	// Capabilities apply to the model (ADR 0025).
 	Capabilities []string `json:"capabilities,omitempty"`
+	// Device is the device the engine declares it runs the model on, lowercased, from the model's
+	// "device" in /v1/models ("cpu", "cuda" and so on); empty when the engine declares none. When
+	// every shared model is on "cpu", the card leaves out the GPU (ADR 0026).
+	Device string `json:"device,omitempty"`
 }
 
 // ModelEngine is the runtime behind one model of a gateway that fronts several, such as
