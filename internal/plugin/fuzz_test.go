@@ -69,6 +69,7 @@ func FuzzSchemaArgs(f *testing.F) {
 		{string(nestedSchema(maxSchemaDepth)), `{}`},
 		{string(nestedSchema(maxSchemaDepth + 1)), `{}`},
 		{`{"type":"object","$defs":{"a":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/a"}}}`, `{"a":"s"}`},
+		{`{"type":"object","$REF":"#"}`, `{}`},
 	} {
 		f.Add([]byte(s.schema), []byte(s.args))
 	}
