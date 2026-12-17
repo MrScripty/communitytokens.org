@@ -130,8 +130,8 @@ Setting up a node:
 2. `vouch node NAME` records the steward's vouch, and `vouch node NAME BOX`
    records a box's.
 3. `approve-plugin FILE` approves a manifest that passes `plugin.Parse`. It
-   refuses an input schema that holds a `$ref`, `$dynamicRef` or `$defs` key
-   or nests deeper than 32 levels, and the error names the tool and the rule
+   refuses an input schema that holds a `$ref`, `$dynamicRef` or `$defs` key,
+   in any case, or nests deeper than 32 levels, and the error names the tool and the rule
    (ADR 0023). Approving again replaces the
    earlier manifest of that name and keeps its disabled mark. When the new
    manifest's hosts, schemes, ports or methods differ, the plugin's bindings

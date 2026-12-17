@@ -163,7 +163,9 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 var refKeys = []string{"$ref", "$dynamicRef", "$defs"}
 
 // boundSchema walks the raw schema once, before anything resolves it, and refuses any object key
-// in refKeys and any nesting deeper than maxSchemaDepth. It reads every key and counts every
+// that matches refKeys in any case and any nesting deeper than maxSchemaDepth. encoding/json, which
+// decodes the schema, matches field names with the folding strings.EqualFold uses, so "$REF" and
+// "$def\u017f" decode as the keywords. It reads every key and counts every
 // object and array, those under unknown keywords such as x-note included, since the MCP SDK
 // re-encodes them all. With no references and the schema held to maxSchemaBytes, CheckArgs costs
 // at most the schema's size times the arguments' size, and the caller bounds the arguments: the
@@ -185,7 +187,7 @@ func boundSchema(raw json.RawMessage) error {
 			top = &stack[len(stack)-1]
 		}
 		if key, ok := tok.(string); ok && top != nil && top.wantKey {
-			if slices.Contains(refKeys, key) {
+			if slices.ContainsFunc(refKeys, func(k string) bool { return strings.EqualFold(k, key) }) {
 				return fmt.Errorf("key %q is refused: a schema holds no reference (ADR 0023)", key)
 			}
 			top.wantKey = false

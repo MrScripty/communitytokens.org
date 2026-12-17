@@ -324,6 +324,12 @@ func TestValidateBoundsSchema(t *testing.T) {
 		{"$ref under an unknown keyword", json.RawMessage(`{"type":"object","x-note":{"$ref":"#"}}`), `"$ref"`},
 		{"$ref as a property name", json.RawMessage(`{"type":"object","properties":{"$ref":{"type":"string"}}}`), `"$ref"`},
 		{"$ref as a string value", json.RawMessage(`{"type":"object","properties":{"a":{"const":"$ref"}}}`), ""},
+		// encoding/json matches field names in any case, so each spelling below decodes as the keyword.
+		{"$REF", json.RawMessage(`{"type":"object","$REF":"#"}`), `"$REF"`},
+		{"$DynamicRef", json.RawMessage(`{"type":"object","$dynamicAnchor":"x","properties":{"a":{"$DynamicRef":"#x"}}}`), `"$DynamicRef"`},
+		{"$Ref with definitions", json.RawMessage(`{"type":"object","definitions":{"s":{"type":"string"}},"properties":{"a":{"$Ref":"#/definitions/s"}}}`), `"$Ref"`},
+		{"$DEFS", json.RawMessage(`{"type":"object","$DEFS":{"s":{"type":"string"}}}`), `"$DEFS"`},
+		{"$defs with a long s", json.RawMessage(`{"type":"object","$def\u017f":{"s":{"type":"string"}}}`), "is refused"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

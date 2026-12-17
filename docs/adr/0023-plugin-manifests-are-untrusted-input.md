@@ -35,8 +35,9 @@ promised the rules below, and Sev agreed on #211.
   approval is a judgement on top of its checks and adds no trust of its own.
 - `Validate` walks the input schema's raw JSON once, before it resolves the
   schema, and refuses:
-  - any object key `$ref`, `$dynamicRef` or `$defs`, at any depth and under
-    any keyword;
+  - any object key `$ref`, `$dynamicRef` or `$defs`, in any case, at any
+    depth and under any keyword. `encoding/json` matches field names in any
+    case, so `$REF` decodes as `$ref`;
   - nesting deeper than `maxSchemaDepth`, 32 levels, counting the schema as
     level 1 and every object and array below it under every key, unknown
     keywords such as `x-note` included.
