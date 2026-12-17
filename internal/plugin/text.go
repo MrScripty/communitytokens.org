@@ -6,34 +6,28 @@ import (
 )
 
 // ForbiddenRune reports the code points refused wherever they stand in a tool call's arguments and
-// its result: C0 controls except tab, line feed and carriage return, DEL, direction marks and
-// overrides, line separators, and characters that draw nothing. The joiners U+200C and U+200D, the
-// variation selectors U+FE00 to U+FE0F and the tag block pass here and follow TextScan's rules. The
-// gateway's args-control rule and the node's result scan read this list through TextScan.
+// its result, read from Go's Unicode tables so the set follows Unicode: every control (Cc) except
+// tab, line feed and carriage return; the line and paragraph separators; and every character that
+// draws nothing, which is the format characters (Cf), Other_Default_Ignorable_Code_Point (assigned
+// and reserved, such as U+2065, U+FFF0 to U+FFF8 and the rest of plane 14) and the variation
+// selectors. This covers every Default_Ignorable_Code_Point, the interlinear annotations and the
+// Egyptian hieroglyph format controls. Three groups pass here and follow TextScan's rules: the
+// joiners U+200C and U+200D, the variation selectors U+FE00 to U+FE0F and the tag block U+E0000 to
+// U+E007F. The prepended concatenation marks, such as U+0600, pass: each draws a sign over the
+// digits after it. The gateway's args-control rule and the node's result scan read this through
+// TextScan.
 func ForbiddenRune(r rune) bool {
 	switch {
-	case r < 0x20: // C0 controls
-		return r != '\t' && r != '\n' && r != '\r'
-	case r == 0x7f, r == 0xad, r == 0x034f, r == 0x061c, r == 0x115f, r == 0x1160: // DEL, soft hyphen, fillers, Arabic letter mark
+	case r == '\t', r == '\n', r == '\r':
+		return false
+	case r == 0x2028, r == 0x2029: // line and paragraph separators
 		return true
-	case r >= 0x180b && r <= 0x180f: // Mongolian format characters
-		return true
-	case r == 0x200b, r == 0x200e, r == 0x200f, r == 0x2028, r == 0x2029: // zero-width space, direction marks, line separators
-		return true
-	case r >= 0x202a && r <= 0x202e: // bidirectional overrides
-		return true
-	case r >= 0x2060 && r <= 0x2064, r >= 0x2066 && r <= 0x206f: // word joiner, invisible operators, isolates, deprecated formats
-		return true
-	case r == 0x3164, r == 0xfeff, r == 0xffa0: // fillers and the byte order mark
-		return true
-	case r >= 0xfff9 && r <= 0xfffb: // interlinear annotation
-		return true
-	case r >= 0x1d173 && r <= 0x1d17a: // musical formatting
-		return true
-	case r >= 0xe0100 && r <= 0xe01ef: // variation selectors supplement
-		return true
+	case r == 0x200c, r == 0x200d, r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0000 && r <= 0xe007f:
+		return false // TextScan's rules
+	case unicode.Is(unicode.Prepended_Concatenation_Mark, r):
+		return false
 	}
-	return false
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 const (
