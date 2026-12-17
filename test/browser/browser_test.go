@@ -615,6 +615,12 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Donate shows without a donate URL")
 		}
 	}
+	// The key form's rate line shows the limits /api/site gives, the proxy's defaults here.
+	p.wait("the rate line", `!document.querySelector("[data-rate-line]").hidden`, 5*time.Second)
+	if got, want := eval[string](p, "the rate line", `document.querySelector("[data-rate-line]").textContent`),
+		"Each key allows 120 calls a minute and 2,000 a day."; got != want {
+		t.Errorf("rate line %q, want %q", got, want)
+	}
 	checkPage(t, p)
 	checkTextSizes(t, p)
 	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1 .line")].map(l => l.textContent)`); strings.Join(got, "|") !=

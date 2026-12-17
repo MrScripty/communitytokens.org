@@ -762,6 +762,23 @@ func capabilitiesOf(caps []string) []string {
 	return out
 }
 
+// capabilitiesForCard normalizes a box's reported capabilities and strips false media endpoints
+// emitted by pre-fix agents probing engines whose global JSON body parser answers 415 on every
+// POST path (such as LM Studio, which serves chat and models only).
+func capabilitiesForCard(c proto.Card) []string {
+	caps := capabilitiesOf(c.Capabilities)
+	if strings.EqualFold(strings.TrimSpace(c.Engine.Name), "LM Studio") {
+		out := make([]string, 0, len(caps))
+		for _, name := range caps {
+			if name == proto.CapChat {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	return caps
+}
+
 // allowToolsSince is the first agent version whose hello card reports allow_tools (ADR 0012).
 var allowToolsSince = [3]int{0, 1, 8}
 
@@ -857,7 +874,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 			log.Printf("box %s: card: %v", b.Name, err)
 		}
 	}
-	caps := capabilitiesOf(c.Capabilities)
+	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
@@ -1232,7 +1249,13 @@ func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "donate_url setting", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, siteView{DonateURL: link, MaxTokens: n, GatewayName: g.gatewayNameNow(context.WithoutCancel(r.Context()))})
+	perMin, perDay, err := g.proxy.rateLimits(context.WithoutCancel(r.Context()))
+	if err != nil {
+		internalError(w, "rate limit setting", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, siteView{DonateURL: link, MaxTokens: n, GatewayName: g.gatewayNameNow(context.WithoutCancel(r.Context())),
+		RatePerMinute: perMin, RatePerDay: perDay})
 }
 
 // siteView is /api/site, and /_/site on a box host.
@@ -1241,6 +1264,10 @@ type siteView struct {
 	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 4096 until it is set
 	// GatewayName is the community the gateway serves: admin gateway-name's setting, or DefaultGatewayName.
 	GatewayName string `json:"gateway_name"`
+	// RatePerMinute and RatePerDay are the calls each key may make, as the proxy enforces them:
+	// admin rate-limit's setting, or DefaultPerMinute and DefaultPerDay. The landing page shows them.
+	RatePerMinute int `json:"rate_per_minute"`
+	RatePerDay    int `json:"rate_per_day"`
 }
 
 // DefaultGatewayName is the name the pages show for the gateway until admin gateway-name sets another.
