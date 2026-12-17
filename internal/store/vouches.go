@@ -9,9 +9,10 @@ import (
 
 // Peer vouching subjects and the built-in gateway steward voucher name.
 const (
-	VouchSubjectBox = "box"
-	VouchSubjectKey = "key"
-	VoucherSteward  = "steward"
+	VouchSubjectBox  = "box"
+	VouchSubjectKey  = "key"
+	VouchSubjectNode = "node"
+	VoucherSteward   = "steward"
 )
 
 // ErrAmbiguousKey reports that a short public ledger label matches more than one key.

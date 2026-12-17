@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/badges"
+	"github.com/past5/communitytokens.org/internal/plugin"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -38,9 +41,23 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   title BOX --clear        remove the title, so the class comes from the box's badges
   profile BOX [--name "TEXT"] [--location "TEXT"] [--description "TEXT"]
                            update a box's display name, city, or description without re-enrolling
-  vouch box|key ID [BY]    record a zero-PII peer vouch for a box or key (default BY: steward)
-  revoke-vouch box|key ID [BY]  revoke an active peer vouch (default BY: steward)
-  mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS days (default 7)`
+  vouch box|key|node ID [BY]  record a zero-PII peer vouch for a box, key or node (default BY: steward)
+  revoke-vouch box|key|node ID [BY]  revoke an active peer vouch (default BY: steward)
+  mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS days (default 7)
+  add-node NAME            make an Execution Node and print its token, shown once
+  disable-node NAME        disable a node: its connection closes within one heartbeat (15 s) and it cannot connect
+  enable-node NAME         let a disabled node connect again
+  nodes                    list nodes with their vouch counts, disabled ones marked
+  approve-plugin FILE      approve the plugin manifest in FILE, in place of an earlier one of that name;
+                           new hosts remove the plugin's bindings
+  disable-plugin NAME      record a plugin as disabled
+  enable-plugin NAME       clear that record
+  bind-plugin NAME NODE    record that NODE may run a plugin that has outbound hosts
+  unbind-plugin NAME NODE  remove that record
+  plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
+  pause-tools on|off       record the plugin tools pause switch as on or off
+  tool-calls [DAYS]        count tool calls by tool, node and status over DAYS days (default 7)
+  tool-refusals            count refusals by key label and step, with the boxes that vouched for each key`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request (the answer cap at most once in 2
@@ -374,7 +391,7 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		return done("%s: display_name=%q location=%q description=%q\n", b.Name, b.DisplayName, b.Location, b.Description)
 	case "vouch", "revoke-vouch":
 		if len(rest) < 2 || len(rest) > 3 {
-			return fmt.Errorf("%s needs box|key ID [BY]\n%s", cmd, AdminUsage)
+			return fmt.Errorf("%s needs box|key|node ID [BY]\n%s", cmd, AdminUsage)
 		}
 		stType, ref := strings.TrimSpace(rest[0]), strings.TrimSpace(rest[1])
 		by := store.VoucherSteward
@@ -432,8 +449,15 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 				return errors.New("cannot vouch for your own key")
 			}
 			subID = k.ID
+		case store.VouchSubjectNode:
+			if _, err := st.GetExecNode(ctx, ref); errors.Is(err, store.ErrNoRows) {
+				return fmt.Errorf("no node %s", ref)
+			} else if err != nil {
+				return err
+			}
+			subID = ref
 		default:
-			return fmt.Errorf("%s takes box or key as its first argument\n%s", cmd, AdminUsage)
+			return fmt.Errorf("%s takes box, key or node as its first argument\n%s", cmd, AdminUsage)
 		}
 		if cmd == "vouch" {
 			if err := st.AddVouch(ctx, stType, subID, by, now().UTC()); err != nil {
@@ -472,10 +496,270 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 				return err
 			}
 		}
+	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
+		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals":
+		return adminTools(ctx, st, cmd, rest, out, now)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}
 	return nil
+}
+
+// adminTools runs the commands for Execution Nodes, plugins, the tools pause switch and the tool
+// counts. Each writes its record to the database, which the serving gateway reads without a
+// restart; a disabled node's connection closes at its next heartbeat.
+func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string, out io.Writer, now func() time.Time) error {
+	args := func(n int, form string) ([]string, error) {
+		if len(rest) != n {
+			return nil, fmt.Errorf("%s needs %s\n%s", cmd, form, AdminUsage)
+		}
+		a := make([]string, n)
+		for i, r := range rest {
+			if a[i] = strings.TrimSpace(r); a[i] == "" {
+				return nil, fmt.Errorf("%s needs %s\n%s", cmd, form, AdminUsage)
+			}
+		}
+		return a, nil
+	}
+	done := func(format string, a ...any) error {
+		if _, err := fmt.Fprintf(out, format, a...); err != nil {
+			return fmt.Errorf("%s is done, but writing its result failed: %w", cmd, err)
+		}
+		return nil
+	}
+	noArgs := func() error {
+		if len(rest) != 0 {
+			return fmt.Errorf("%s takes no argument\n%s", cmd, AdminUsage)
+		}
+		return nil
+	}
+	switch cmd {
+	case "add-node":
+		a, err := args(1, "one argument, the node's NAME")
+		if err != nil {
+			return err
+		}
+		if !validBoxName(a[0]) {
+			return fmt.Errorf("invalid node name %q: use 3 to 32 lowercase letters, digits and hyphens", a[0])
+		}
+		tok := newSecret(prefixNodeToken)
+		err = st.InsertExecNode(ctx, store.ExecNode{Name: a[0], TokenHash: hashSecret(tok), CreatedAt: now().UTC()})
+		if errors.Is(err, store.ErrNodeTaken) {
+			return fmt.Errorf("node name %s is taken", a[0])
+		} else if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, tok); err != nil {
+			return fmt.Errorf("the node was stored, but writing its token failed (%w): it is shown nowhere else, so make another node", err)
+		}
+	case "disable-node", "enable-node":
+		a, err := args(1, "one argument, the node's NAME")
+		if err != nil {
+			return err
+		}
+		off := cmd == "disable-node"
+		if err := st.SetExecNodeDisabled(ctx, a[0], off); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no node %s", a[0])
+		} else if err != nil {
+			return err
+		}
+		if off {
+			return done("node %s disabled; its connection closes within 15 s and it cannot connect\n", a[0])
+		}
+		return done("node %s enabled\n", a[0])
+	case "nodes":
+		if err := noArgs(); err != nil {
+			return err
+		}
+		nodes, err := st.ListExecNodes(ctx)
+		if err != nil {
+			return err
+		}
+		if err := done("NODE                      VOUCHES\n"); err != nil {
+			return err
+		}
+		for _, n := range nodes {
+			v, err := st.CountActiveVouches(ctx, store.VouchSubjectNode, n.Name)
+			if err != nil {
+				return err
+			}
+			line := fmt.Sprintf("%-24s  %d", n.Name, v)
+			if n.Disabled {
+				line += "  disabled"
+			}
+			if err := done("%s\n", line); err != nil {
+				return err
+			}
+		}
+	case "approve-plugin":
+		a, err := args(1, "one argument, the manifest FILE")
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(a[0])
+		if err != nil {
+			return fmt.Errorf("approve-plugin: %w", err)
+		}
+		m, err := plugin.Parse(raw) // the name rules refuse ct_, which every directory tool's name starts with
+		if err != nil {
+			return fmt.Errorf("approve-plugin: %w", err)
+		}
+		old, err := st.GetPlugin(ctx, m.Name)
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
+			return err
+		}
+		hostsChanged := err == nil && !sameHosts(old.ManifestJSON, m) // the bindings were decided for the old hosts
+		removed, err := st.ApprovePlugin(ctx, store.Plugin{Name: m.Name, ManifestJSON: string(raw), SHA256: m.SHA256, ApprovedAt: now().UTC()}, hostsChanged)
+		if err != nil {
+			return err
+		}
+		if err := done("plugin %s approved, module sha256 %s\n", m.Name, m.SHA256); err != nil {
+			return err
+		}
+		if len(removed) > 0 {
+			return done("the hosts changed: removed the bindings of %s to %s; bind again with bind-plugin\n", m.Name, strings.Join(removed, ", "))
+		}
+	case "disable-plugin", "enable-plugin":
+		a, err := args(1, "one argument, the plugin's NAME")
+		if err != nil {
+			return err
+		}
+		off := cmd == "disable-plugin"
+		if err := st.SetPluginDisabled(ctx, a[0], off); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no plugin %s", a[0])
+		} else if err != nil {
+			return err
+		}
+		if off {
+			return done("plugin %s recorded as disabled\n", a[0])
+		}
+		return done("plugin %s recorded as enabled\n", a[0])
+	case "bind-plugin", "unbind-plugin":
+		a, err := args(2, "NAME and NODE")
+		if err != nil {
+			return err
+		}
+		if cmd == "bind-plugin" {
+			if _, err := st.GetPlugin(ctx, a[0]); errors.Is(err, store.ErrNoRows) {
+				return fmt.Errorf("no plugin %s", a[0])
+			} else if err != nil {
+				return err
+			}
+			if _, err := st.GetExecNode(ctx, a[1]); errors.Is(err, store.ErrNoRows) {
+				return fmt.Errorf("no node %s", a[1])
+			} else if err != nil {
+				return err
+			}
+			if err := st.BindPlugin(ctx, a[0], a[1]); err != nil {
+				return err
+			}
+			return done("recorded: node %s may run plugin %s\n", a[1], a[0])
+		}
+		if err := st.UnbindPlugin(ctx, a[0], a[1]); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no binding of plugin %s to node %s", a[0], a[1])
+		} else if err != nil {
+			return err
+		}
+		return done("removed the record that node %s may run plugin %s\n", a[1], a[0])
+	case "plugins":
+		if err := noArgs(); err != nil {
+			return err
+		}
+		ps, err := st.ListPlugins(ctx)
+		if err != nil {
+			return err
+		}
+		if err := done("PLUGIN                    SHA256                                                            HOSTS  NODES\n"); err != nil {
+			return err
+		}
+		for _, p := range ps {
+			m, err := plugin.Parse([]byte(p.ManifestJSON))
+			if err != nil {
+				return fmt.Errorf("the stored manifest of plugin %s: %w", p.Name, err)
+			}
+			var hosts []string
+			for _, h := range m.Hosts {
+				hosts = append(hosts, fmt.Sprintf("%s://%s:%d", h.Scheme, h.Host, h.Port))
+			}
+			bound, err := st.PluginNodes(ctx, p.Name)
+			if err != nil {
+				return err
+			}
+			line := fmt.Sprintf("%-24s  %s  %s  %s", p.Name, p.SHA256, dashIfEmpty(hosts), dashIfEmpty(bound))
+			if p.Disabled {
+				line += "  disabled"
+			}
+			if err := done("%s\n", line); err != nil {
+				return err
+			}
+		}
+	case "pause-tools":
+		a, err := args(1, "on or off")
+		if err != nil {
+			return err
+		}
+		v := map[string]string{"on": "1", "off": "0"}[a[0]]
+		if v == "" {
+			return fmt.Errorf("pause-tools takes on or off\n%s", AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingToolsPaused, v); err != nil {
+			return err
+		}
+		return done("%s\n", map[string]string{"1": "plugin tools pause recorded as on", "0": "plugin tools pause recorded as off"}[v])
+	case "tool-calls":
+		days := 7
+		if len(rest) > 1 {
+			return fmt.Errorf("tool-calls takes at most one argument\n%s", AdminUsage)
+		}
+		if len(rest) == 1 {
+			n, err := strconv.Atoi(strings.TrimSpace(rest[0]))
+			if err != nil || n < 1 {
+				return fmt.Errorf("tool-calls takes a whole number of days, 1 or more\n%s", AdminUsage)
+			}
+			days = n
+		}
+		rows, err := st.ToolCallCounts(ctx, now().UTC().AddDate(0, 0, -days))
+		if err != nil {
+			return err
+		}
+		if err := done("TOOL                      NODE                      STATUS      CALLS\n"); err != nil {
+			return err
+		}
+		for _, c := range rows {
+			if err := done("%-24s  %-24s  %-10s  %d\n", c.Tool, c.Node, c.Status, c.N); err != nil {
+				return err
+			}
+		}
+	case "tool-refusals":
+		if err := noArgs(); err != nil {
+			return err
+		}
+		rows, err := st.ToolRefusals(ctx)
+		if err != nil {
+			return err
+		}
+		if err := done("KEY LABEL  STEP    COUNT  VOUCHED BY\n"); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			label := r.Label
+			if label == "" {
+				label = "-"
+			}
+			if err := done("%-9s  %-6s  %5d  %s\n", label, r.Step, r.N, dashIfEmpty(r.Vouchers)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// dashIfEmpty joins a list with commas, or gives a dash for an empty one.
+func dashIfEmpty(l []string) string {
+	if len(l) == 0 {
+		return "-"
+	}
+	return strings.Join(l, ",")
 }
 
 // boxBadge reads an admin command's NAME and BADGE: the badge must be in the manifest and the box
@@ -496,4 +780,25 @@ func boxBadge(ctx context.Context, st *store.Store, name, id string) (string, ba
 		return "", b, err
 	}
 	return name, b, nil
+}
+
+// sameHosts reports whether the stored manifest oldJSON names the same hosts as m, with the same
+// schemes, ports and methods, in any order. A stored manifest that no longer parses counts as
+// different.
+func sameHosts(oldJSON string, m plugin.Manifest) bool {
+	old, err := plugin.Parse([]byte(oldJSON))
+	if err != nil {
+		return false
+	}
+	key := func(hs []plugin.Host) []string {
+		out := make([]string, 0, len(hs))
+		for _, h := range hs {
+			methods := slices.Clone(h.Methods)
+			slices.Sort(methods)
+			out = append(out, fmt.Sprintf("%s://%s:%d %s", h.Scheme, h.Host, h.Port, strings.Join(methods, ",")))
+		}
+		slices.Sort(out)
+		return out
+	}
+	return slices.Equal(key(old.Hosts), key(m.Hosts))
 }

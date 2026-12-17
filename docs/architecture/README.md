@@ -153,6 +153,7 @@ C4's fourth level, code, is the source files themselves: every document names th
 | [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) | Which secrets exist, where is each kept, what stays private, and which limits apply? |
 | [7-delivery-and-gates.md](7-delivery-and-gates.md) | Which checks does a change pass on its way from a branch to production? |
 | [8-peer-vouching.md](8-peer-vouching.md) | How do box owners and the steward vouch for boxes and keys, and which keys does a vouched-only box take? |
+| [9-tools-domain-model.md](9-tools-domain-model.md) | Which concepts make up the MCP tools work, which package owns each, and which way may packages import? |
 
 For a first explanation, read this page, then [1-system-context.md](1-system-context.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md).
 

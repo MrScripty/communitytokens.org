@@ -291,7 +291,7 @@ Validation rules, each with its own table case:
 |---|---|
 | `name` | `^[a-z][a-z0-9_]{2,47}$`, and no `ct_` prefix (the directory tools hold it) |
 | `description` | 1 to 1024 bytes of valid UTF-8 with no control character |
-| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12 |
+| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12; it holds no `$ref`, `$dynamicRef` or `$defs` key anywhere, and no object or array sits deeper than 32 levels, unknown keywords included (ADR 0025) |
 | `sha256` | 64 lower-case hex characters |
 | `hosts` | at most 8; `scheme` is `https`; `host` is a lower-case DNS name with a dot, no trailing dot, no IP literal and no `localhost`; `port` 1 to 65535; `methods` a non-empty subset of `GET`, `POST` |
 | `secret`, `secret_header` | given together; the secret is in `secrets`; the header matches `^[A-Za-z][A-Za-z0-9-]{0,63}$` and is none of `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Cookie` |
@@ -301,9 +301,9 @@ Validation rules, each with its own table case:
 | `limits.max_result_bytes` | 1 to 262 144 |
 | `limits.max_requests`, `limits.max_response_bytes` | both 0 with no hosts; with hosts, 1 to 16 and 1 to 4 194 304 |
 
-- [ ] **Step 1: Write the failing tests.** `TestManifestValidate` (one valid manifest, then one mutation per rule, each expecting an error that names the field); `TestManifestParseStrict` (unknown field, two objects, an array); `TestCheckArgs` (schema with a required string and `additionalProperties: false`: missing, extra, wrong type and valid; `null` passes a schema with no required field); `TestAllows` (method, scheme, host and port each have to match; host compare is exact and lower-case); `FuzzManifestParse` (no panic; a manifest that parses also validates).
+- [ ] **Step 1: Write the failing tests.** `TestManifestValidate` (one valid manifest, then one mutation per rule, each expecting an error that names the field); `TestManifestParseStrict` (unknown field, two objects, an array); `TestCheckArgs` (schema with a required string and `additionalProperties: false`: missing, extra, wrong type and valid; `null` passes a schema with no required field); `TestAllows` (method, scheme, host and port each have to match; host compare is exact and lower-case); `FuzzManifestParse` (no panic; a manifest that parses also validates; its arguments are fuzzed too); `TestValidateBoundsSchema` (the schema walk refuses `$ref`, `$dynamicRef`, `$defs` and nesting past 32 levels, ADR 0025); `FuzzSchemaArgs` (`Validate`, then `CheckArgs` and the SDK's `AddTool`, end within 2 s with no panic).
 - [ ] **Step 2: Run** `go test ./internal/plugin -count=1`. Expected: FAIL (undefined).
-- [ ] **Step 3: Implement.** `CheckArgs` unmarshals the schema into `jsonschema.Schema`, resolves it with `Resolve(nil)` and calls `Validate` on the decoded arguments.
+- [ ] **Step 3: Implement.** `Validate` first walks the schema's raw JSON once and refuses a reference key or nesting past 32 levels (ADR 0025). `CheckArgs` unmarshals the schema into `jsonschema.Schema`, resolves it with `Resolve(nil)` and calls `Validate` on the decoded arguments.
 - [ ] **Step 4: Run** `go test ./internal/plugin -race -shuffle=on -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(plugin): the plugin manifest and its checks`.
 
@@ -365,7 +365,6 @@ type Receipt struct {
 	Call       string `json:"call"`        // the tool call's id, which is the ledger row's id
 	Node       string `json:"node"`
 	Tool       string `json:"tool"`
-	Label      string `json:"key"`         // the caller's key label
 	TS         int64  `json:"ts"`          // Unix seconds
 	ArgsSHA256 string `json:"args_sha256"` // of the frame's Args bytes
 }
@@ -408,7 +407,7 @@ type NodeHub struct {
 func NewNodeHub(st *store.Store, now func() time.Time, key ed25519.PrivateKey, domain string) *NodeHub
 func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request)
 func (h *NodeHub) Hosting(plugin, sha256 string) []string // online nodes whose latest hello lists that plugin with that hash, sorted
-type NodeCall struct { ID, Tool, KeyLabel string; Args json.RawMessage; Timeout time.Duration; MaxResultBytes int }
+type NodeCall struct { ID, Tool string; Args json.RawMessage; Timeout time.Duration; MaxResultBytes int }
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error)
 func (h *NodeHub) PublicKey() ed25519.PublicKey
 func (h *NodeHub) Close()
@@ -421,14 +420,14 @@ Behaviour the tests pin:
 
 - `ServeNode`: `Authorization: Bearer cte_...`; a missing or unknown token answers 401 and a disabled node 403. The node sends `hello` with its card within 10 s, or the hub closes the socket. The hub answers `welcome` with the node's name and the public key. A second connection on one token replaces the first. A later `hello` replaces the card. The read limit is 1 MiB.
 - Heartbeat as `Hub.heartbeat`: ping every `PingEvery`, close after `OfflineAfter` of silence, and close when the database shows the node disabled, deleted or given another token.
-- `Call`: build the receipt (`V: 1`, the domain, the key id, `c.ID`, the node, the tool, the label, `now()`, the SHA-256 of `c.Args`), sign it, send `call`, and wait for the `result` with that id until `c.Timeout + Grace`. Past that: `ErrNodeTimeout`, and a result that arrives later is dropped. The connection ending first: `ErrNodeOffline`. `e` of `busy`: `ErrNodeBusy`. `e` of `timeout`: `ErrNodeTimeout`. Any other `e`, text that is invalid UTF-8, or text longer than `c.MaxResultBytes`: `ErrNodeFailed`.
+- `Call`: build the receipt (`V: 1`, the domain, the key id, `c.ID`, the node, the tool, `now()`, the SHA-256 of `c.Args`), sign it, send `call`, and wait for the `result` with that id until `c.Timeout + Grace`. Past that: `ErrNodeTimeout`, and a result that arrives later is dropped. The connection ending first: `ErrNodeOffline`. `e` of `busy`: `ErrNodeBusy`. `e` of `timeout`: `ErrNodeTimeout`. Any other `e`, text that is invalid UTF-8, or text longer than `c.MaxResultBytes`: `ErrNodeFailed`.
 - `GET /api/gateway-key` answers `{"alg":"ed25519","key_id":"...","public_key":"<base64>"}`.
 - The hub's log lines name the node and a reason. They hold no arguments and no result text.
 
 - [ ] **Step 1: Write the failing tests**, with a `fakeNode` helper beside `fakeAgent` that dials the test server and speaks `ToolFrame`.
   - `TestReceiptKeyFile`: a new path gets a 0600 file; a second load returns the same key; a 0644 file is refused; a file of garbage is refused.
   - `TestNodeConnectAuth`, `TestNodeHelloTimeout`, `TestNodeReplaced`, `TestNodeDisabledClosesConnection` (after `SetExecNodeDisabled`, the next heartbeat closes it and `Hosting` drops it).
-  - `TestNodeCallRoundTrip`: the node receives the tool and the exact argument bytes; the receipt verifies under `PublicKey()` and holds the node, tool, label, call id, time and argument hash; the result text comes back.
+  - `TestNodeCallRoundTrip`: the node receives the tool and the exact argument bytes; the receipt verifies under `PublicKey()` and holds the node, tool, call id, time and argument hash and no key label (ADR 0023); the result text comes back.
   - `TestNodeCallTimeout`, `TestNodeLateResultDropped`, `TestNodeGoesOfflineMidCall`, `TestNodeBusy`, `TestNodeResultTooLarge`, `TestNodeResultNotUTF8`, `TestNodeErrCodes` (`timeout` gives `ErrNodeTimeout`; each other `ToolErr*` but busy gives `ErrNodeFailed`).
   - `TestHosting`: a plugin under another hash is left out; an offline node is left out; a later `hello` without the plugin removes the node.
   - `TestGatewayKeyEndpoint`: the key id and public key match the hub's.
@@ -823,7 +822,7 @@ Behaviour the tests pin:
   - `TestNodePinsGatewayKey`: the first connection saves the key; a hub with another key gives the fatal error and no call runs.
   - `TestNodeBusy` (with `max_calls` 1 and one `spin` call in flight), `TestNodeUnknownPlugin`.
   - `TestNodeDisableAppliesOnNextCall`: after removing the name from `config.json`, the next call answers `unknown_plugin` and `Hosting` no longer lists the node.
-  - `TestNodeKeepsReceipts`: the file's line verifies under the hub's public key, names the tool and the label, and holds no argument text.
+  - `TestNodeKeepsReceipts`: the file's line verifies under the hub's public key, names the tool and the call id, and holds no key label and no argument text.
   - `TestNodeReconnects`: after the hub closes the socket, the node connects again and serves a call.
   - `TestNodeOutputHoldsNoContent`: the captured output holds neither the argument marker, the result marker, the token nor a secret.
 - [ ] **Step 2: Run** `go test ./internal/execnode -run TestNode -count=1`. Expected: FAIL (undefined).
