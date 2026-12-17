@@ -51,7 +51,10 @@ Task 2.4 pins them, with this rule for the argument bytes:
 - **The call's end.** The gateway waits for the result until the plugin's
   timeout plus 2 s. Past that the call has timed out, and a result that
   arrives later is dropped. The connection ending first fails every call in
-  flight on it. A result whose message is not UTF-8, or whose text passes the
+  flight on it. A call whose frame went out has been seen by that node, so
+  the gateway sends it to no other node and records the failure against that
+  node; a busy node, or one that was offline before the frame went out, passes
+  the call to the next node. A result whose message is not UTF-8, or whose text passes the
   call's result limit, fails the call.
 - **The token.** A node token is `cte_` plus 52 base32 characters (32 random
   bytes), stored as a SHA-256 hash. This extends ADR 0005's table, and

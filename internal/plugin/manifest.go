@@ -147,6 +147,9 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 	if obj["type"] != "object" {
 		return nil, errors.New(`type must be "object"`)
 	}
+	if holdsHeaderKeyword(obj, false) {
+		return nil, errors.New(headerKeyword + " is refused: tool arguments travel in the body alone")
+	}
 	var s jsonschema.Schema
 	if err := json.Unmarshal(m.InputSchema, &s); err != nil {
 		return nil, err
@@ -156,6 +159,34 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// headerKeyword is the MCP schema keyword that copies an argument into a request header. The MCP
+// SDK refuses a tool whose schema misuses it, so the manifest refuses it anywhere.
+const headerKeyword = "x-mcp-header"
+
+// holdsHeaderKeyword reports whether the decoded schema v uses headerKeyword as a keyword at any
+// depth. Inside a properties object the keys are property names, so one named x-mcp-header is
+// allowed and its schema is still searched.
+func holdsHeaderKeyword(v any, propertyNames bool) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, sub := range t {
+			if k == headerKeyword && !propertyNames {
+				return true
+			}
+			if holdsHeaderKeyword(sub, !propertyNames && (k == "properties" || k == "patternProperties" || k == "$defs" || k == "definitions" || k == "dependentSchemas")) {
+				return true
+			}
+		}
+	case []any:
+		for _, sub := range t {
+			if holdsHeaderKeyword(sub, false) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // refKeys are the schema keywords that point at another schema. A schema that holds none of them
@@ -319,7 +350,9 @@ func (m Manifest) checkLimits() error {
 }
 
 // CheckArgs validates a call's arguments against the input schema. Null or empty arguments count
-// as an empty object.
+// as an empty object. Arguments with a duplicate key in any object fail: a decoder keeps the last
+// of two equal keys, so the schema would check one reading and a plugin's parser could act on
+// another.
 func (m Manifest) CheckArgs(args json.RawMessage) error {
 	r, err := m.resolveSchema()
 	if err != nil {
@@ -334,11 +367,75 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return errors.New("arguments: more than one JSON value")
 		}
+		if err := noDuplicateKeys(t); err != nil {
+			return fmt.Errorf("arguments: %w", err)
+		}
 	}
 	if err := r.Validate(v); err != nil {
 		return fmt.Errorf("arguments: %w", err)
 	}
 	return nil
+}
+
+// noDuplicateKeys walks the tokens of b, one valid JSON value, and fails on the first object that
+// holds a key twice. Keys compare as decoded, so an escaped spelling of a key is the same key, and
+// under strings.EqualFold, so "mode" and "Mode" are the same key: Go's encoding/json matches field
+// names without regard to case, and a plugin built on it would read the value the schema did not
+// check.
+func noDuplicateKeys(b []byte) error {
+	type frame struct {
+		seen    map[string]bool // nil for an array
+		wantKey bool
+	}
+	var stack []*frame
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if top != nil && top.seen != nil && top.wantKey {
+			if raw, ok := tok.(string); ok {
+				key := foldKey(raw)
+				if top.seen[key] {
+					return errors.New("an object holds a key twice") // the key is argument text, kept out of the error
+				}
+				top.seen[key], top.wantKey = true, false
+				continue
+			}
+		}
+		if top != nil && top.seen != nil {
+			top.wantKey = true // a value ends here, or the object closes below
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &frame{seen: map[string]bool{}, wantKey: true})
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+		}
+	}
+}
+
+// foldKey maps each rune of s to the smallest rune of its simple case-folding orbit, so two
+// strings have the same foldKey exactly when strings.EqualFold reports them equal.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, s)
 }
 
 // Outbound reports whether the manifest names at least one host.

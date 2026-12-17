@@ -213,7 +213,7 @@ func (s *Store) SetExecNodeDisabled(ctx context.Context, name string, disabled b
 func (s *Store) ListExecNodes(ctx context.Context) ([]ExecNode, error) // by name
 
 type Plugin struct { Name, ManifestJSON, SHA256 string; ApprovedAt time.Time; Disabled bool }
-func (s *Store) ApprovePlugin(ctx context.Context, p Plugin) error // inserts, or replaces manifest, hash and time; disabled stays as it was
+func (s *Store) ApprovePlugin(ctx context.Context, p Plugin, dropBindings bool) ([]string, error) // inserts, or replaces manifest, hash and time; disabled stays as it was; dropBindings removes the plugin's bindings in the same transaction and returns their nodes
 func (s *Store) GetPlugin(ctx context.Context, name string) (Plugin, error)
 func (s *Store) ListPlugins(ctx context.Context) ([]Plugin, error) // by name
 func (s *Store) SetPluginDisabled(ctx context.Context, name string, disabled bool) error
@@ -411,7 +411,7 @@ type NodeCall struct { ID, Tool string; Args json.RawMessage; Timeout time.Durat
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error)
 func (h *NodeHub) PublicKey() ed25519.PublicKey
 func (h *NodeHub) Close()
-var ErrNodeOffline, ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed error
+var ErrNodeOffline, ErrNodeLost, ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed error
 
 func (g *Gateway) SetNodes(h *NodeHub) // nil leaves the gateway with the directory tools alone
 ```
@@ -420,7 +420,7 @@ Behaviour the tests pin:
 
 - `ServeNode`: `Authorization: Bearer cte_...`; a missing or unknown token answers 401 and a disabled node 403. The node sends `hello` with its card within 10 s, or the hub closes the socket. The hub answers `welcome` with the node's name and the public key. A second connection on one token replaces the first. A later `hello` replaces the card. The read limit is 1 MiB.
 - Heartbeat as `Hub.heartbeat`: ping every `PingEvery`, close after `OfflineAfter` of silence, and close when the database shows the node disabled, deleted or given another token.
-- `Call`: build the receipt (`V: 1`, the domain, the key id, `c.ID`, the node, the tool, `now()`, the SHA-256 of `c.Args`), sign it, send `call`, and wait for the `result` with that id until `c.Timeout + Grace`. Past that: `ErrNodeTimeout`, and a result that arrives later is dropped. The connection ending first: `ErrNodeOffline`. `e` of `busy`: `ErrNodeBusy`. `e` of `timeout`: `ErrNodeTimeout`. Any other `e`, text that is invalid UTF-8, or text longer than `c.MaxResultBytes`: `ErrNodeFailed`.
+- `Call`: build the receipt (`V: 1`, the domain, the key id, `c.ID`, the node, the tool, `now()`, the SHA-256 of `c.Args`), sign it, send `call`, and wait for the `result` with that id until `c.Timeout + Grace`. Past that: `ErrNodeTimeout`, and a result that arrives later is dropped. The connection ending first: `ErrNodeLost`, or `ErrNodeOffline` when the frame was never written. `e` of `busy`: `ErrNodeBusy`. `e` of `timeout`: `ErrNodeTimeout`. Any other `e`, text that is invalid UTF-8, or text longer than `c.MaxResultBytes`: `ErrNodeFailed`.
 - `GET /api/gateway-key` answers `{"alg":"ed25519","key_id":"...","public_key":"<base64>"}`.
 - The hub's log lines name the node and a reason. They hold no arguments and no result text.
 
@@ -533,8 +533,8 @@ Each of the four sites keeps its own extra rule (the proxy's own-box shortcut, t
 - Produces:
 
 ```go
-// ToolCheck inspects one tool call before it is forwarded. It names the rule the call breaks.
-type ToolCheck func(ctx context.Context, tool string, args json.RawMessage) (rule string, refuse bool)
+// ToolCheck inspects one tool call before it is forwarded and reports whether to refuse it.
+type ToolCheck func(ctx context.Context, tool string, args json.RawMessage) (refuse bool, err error)
 func baseToolChecks() []ToolCheck
 ```
 
@@ -542,11 +542,10 @@ The base rules are deterministic and hold no content list. The rules that name c
 
 | Rule | Refuses |
 |---|---|
-| `args-size` | arguments over 16 384 bytes |
 | `args-depth` | JSON nested deeper than 8 |
 | `args-control` | a key or string value holding U+0000 to U+001F other than tab, line feed and carriage return, U+007F, U+202A to U+202E, or U+2066 to U+2069 |
 
-- [ ] **Step 1: Write the failing tests.** `TestBaseToolChecks`: each rule at its edge (16 384 bytes pass and 16 385 are refused; depth 8 passes and 9 is refused; `"‮"` in a value and in a key is refused; a line feed passes), each refusal naming its rule. `TestToolChecksStopAtFirst`: with two checks that both refuse, the second never runs. `FuzzBaseToolChecks`: arbitrary bytes cause no panic.
+- [ ] **Step 1: Write the failing tests.** `TestBaseToolChecks`: each rule at its edge (depth 8 passes and 9 is refused; `"‮"` in a value and in a key is refused; a line feed passes), each refusal naming its rule. `TestToolChecksStopAtFirst`: with two checks that both refuse, the second never runs. `FuzzBaseToolChecks`: arbitrary bytes cause no panic.
 - [ ] **Step 2: Run** `go test ./internal/gateway -run 'TestBaseToolChecks|TestToolChecksStopAtFirst' -count=1`. Expected: FAIL (undefined).
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/gateway -race -shuffle=on -count=1`. Expected: PASS.
@@ -575,7 +574,7 @@ The chain inside `callPluginTool`. Each step reads the database at call time.
 | # | Step | On failure |
 |---|---|---|
 | 1 | The request carries a valid key | Plugin tools exist on keyed servers alone, so the SDK answers -32602 unknown tool |
-| 2 | `tools_paused` is off | `toolRefused`, uncounted |
+| 2 | `tools_paused` is off, and the key is not in its NSFC cool-down | `toolRefused`, uncounted |
 | 3 | The plugin is approved and enabled | `toolRefused`, uncounted |
 | 4 | `keyTrustOf` is `trustOwner` or `trustVouched` | `toolRefused`, count `vouch` |
 | 5 | `Proxy.allow(key.ID)` | `toolRefused`, count `rate` |
@@ -583,7 +582,7 @@ The chain inside `callPluginTool`. Each step reads the database at call time.
 | 7 | Every `ToolCheck` | `toolRefused`, count `nsfc` |
 | 8 | A node: in `Hosting(name, sha256)`, enabled, holding a vouch that counts, and bound to the plugin when the manifest names hosts | `toolUnavailable`, one row with status `no_node` |
 
-Past step 8 the gateway picks among the nodes in turn, calls `NodeHub.Call` with the manifest's timeout and result cap, and on `ErrNodeBusy` or `ErrNodeOffline` tries each remaining node once. It writes one `tool_calls` row: `ok`, `tool_error` (the node's `is_error`), `node_error`, `timeout` or `no_node`, with the duration from the chain's start. `ok` and `tool_error` return the node's text; the other three return `toolUnavailable`. Every answer from this function is a tool result with text content; the refusals and failures set `isError`.
+Past step 8 the gateway picks among the nodes in turn, calls `NodeHub.Call` with the manifest's timeout and result cap, and on `ErrNodeBusy` or `ErrNodeOffline` tries each remaining node once. `ErrNodeLost` (the connection ended after the call frame went out) ends the call there with a `node_error` row naming that node. It writes one `tool_calls` row: `ok`, `tool_error` (the node's `is_error`), `node_error`, `timeout` or `no_node`, with the duration from the chain's start. `ok` and `tool_error` return the node's text; the other three return `toolUnavailable`. Every answer from this function is a tool result with text content; the refusals and failures set `isError`.
 
 A keyed `tools/list` holds the seven directory tools, then the plugin tools by name. A plugin tool's name, description and schema come from its approved manifest, with `ReadOnlyHint: false`, `DestructiveHint: false` and `OpenWorldHint` true when the manifest names hosts.
 
@@ -777,9 +776,9 @@ func DefaultDir() (string, error) // ~/.communitytokens/exec
 func LoadConfig(dir string) (Config, error); func SaveConfig(dir string, c Config) error // written whole, then renamed
 func LoadSecrets(dir string) (map[string]string, error) // <dir>/secrets.json; refused when group or others can read it
 
-type Loaded struct { Manifest plugin.Manifest; Plugin *sandbox.Plugin }
-type Skipped struct { Name, Reason string } // Reason: "no manifest", "bad manifest", "hash mismatch", "missing secret", "load failed"
-func LoadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache) ([]Loaded, []Skipped)
+type loadedPlugin struct { Manifest plugin.Manifest; Plugin *sandbox.Plugin }
+type skippedPlugin struct { Name, Reason string } // Reason: "no manifest", "bad manifest", "hash mismatch", "missing secret", "load failed"
+func loadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache) ([]loadedPlugin, []skippedPlugin)
 ```
 
 A plugin is the pair `<dir>/plugins/<name>.wasm` and `<dir>/plugins/<name>.json`. It loads when it is enabled, the manifest parses, the file's SHA-256 equals the manifest's, and every secret the manifest names has a value.
@@ -799,7 +798,7 @@ This package imports no wazero (the depguard rule of Task 4.2): the cache is `sa
 - Modify: `.golangci.yml` (depguard: `github.com/coder/websocket` is also allowed in `internal/execnode`)
 
 **Interfaces:**
-- Consumes: `proto.ToolFrame`, `proto.ToolCodec`, `proto.VerifyReceipt`, `proto.GatewayKeyID`, the `ToolErr*` codes (2.3); `LoadPlugins`, `Config` (5.1); `fetch.New` (4.3); `sandbox.Plugin.Call` (4.2).
+- Consumes: `proto.ToolFrame`, `proto.ToolCodec`, `proto.VerifyReceipt`, `proto.GatewayKeyID`, the `ToolErr*` codes (2.3); `loadPlugins`, `Config` (5.1); `fetch.New` (4.3); `sandbox.Plugin.Call` (4.2).
 - Produces:
 
 ```go
@@ -836,7 +835,7 @@ Behaviour the tests pin:
 - Create: `cmd/ct-exec/main.go`, `cmd/ct-exec/main_test.go`
 
 **Interfaces:**
-- Consumes: `execnode.Run`, `LoadConfig`, `SaveConfig`, `LoadSecrets`, `LoadPlugins` (5.1, 5.2).
+- Consumes: `execnode.Run`, `LoadConfig`, `SaveConfig`, `LoadSecrets`, `loadPlugins` (5.1, 5.2).
 - Produces the commands, each taking `--dir PATH` (default `execnode.DefaultDir()`):
 
 ```

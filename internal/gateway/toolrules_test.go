@@ -1,0 +1,124 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// objectOfSize returns a JSON object that is exactly n bytes long.
+func objectOfSize(t *testing.T, n int) json.RawMessage {
+	t.Helper()
+	const wrap = `{"a":""}`
+	if n < len(wrap) {
+		t.Fatalf("size %d is below the smallest object", n)
+	}
+	return json.RawMessage(`{"a":"` + strings.Repeat("x", n-len(wrap)) + `"}`)
+}
+
+// nested returns JSON nested to depth: the top-level object is depth 1, and each further level is
+// an array inside the one before.
+func nested(depth int) json.RawMessage {
+	return json.RawMessage(`{"a":` + strings.Repeat("[", depth-1) + strings.Repeat("]", depth-1) + `}`)
+}
+
+// TestBaseToolChecks: each base rule at its edge, and each refusal names its rule.
+func TestBaseToolChecks(t *testing.T) {
+	checks := baseToolChecks()
+	cases := []struct {
+		name string
+		args json.RawMessage
+		rule string // "" means the call passes
+	}{
+		{"empty object", json.RawMessage(`{}`), ""},
+		{"no arguments", nil, ""},
+		{"size at the limit", objectOfSize(t, 16384), ""},
+		{"size over the limit", objectOfSize(t, 16385), "args-size"},
+		{"depth 8", nested(8), ""},
+		{"depth 9", nested(9), "args-depth"},
+		{"depth 9 in objects", json.RawMessage(`{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":{"a":1}}}}}}}}}`), "args-depth"},
+		{"brackets in a string do not nest", json.RawMessage(`{"a":"[[[[[[[[[[[[[[[["}`), ""},
+		{"escaped quote does not end a string", json.RawMessage(`{"a":"\"[[[[[[[[[[[[[["}`), ""},
+		{"line feed, tab and carriage return pass", json.RawMessage("{\"a\":\"x\\n\\t\\r\ty\"}"), ""},
+		{"escaped line feed passes", json.RawMessage(`{"a":"\u000a\u0009\u000d"}`), ""},
+		{"null in a value", json.RawMessage(`{"a":"x\u0000y"}`), "args-control"},
+		{"raw control in a value", json.RawMessage("{\"a\":\"x\x01y\"}"), "args-control"},
+		{"bell escaped", json.RawMessage(`{"a":"\u0007"}`), "args-control"},
+		{"delete", json.RawMessage("{\"a\":\"x\x7fy\"}"), "args-control"},
+		{"delete escaped", json.RawMessage(`{"a":"\u007f"}`), "args-control"},
+		{"right-to-left override in a value", json.RawMessage("{\"a\":\"\u202e\"}"), "args-control"},
+		{"right-to-left override escaped", json.RawMessage(`{"a":"\u202e"}`), "args-control"},
+		{"right-to-left override in a key", json.RawMessage("{\"\u202e\":1}"), "args-control"},
+		{"embedding start", json.RawMessage("{\"a\":\"\u202a\"}"), "args-control"},
+		{"embedding end of the range", json.RawMessage("{\"a\":\"\u202e\"}"), "args-control"},
+		{"just above the embedding range", json.RawMessage("{\"a\":\"\u202f\"}"), ""},
+		{"isolate start", json.RawMessage("{\"a\":\"\u2066\"}"), "args-control"},
+		{"isolate end of the range", json.RawMessage("{\"a\":\"\u2069\"}"), "args-control"},
+		{"just below the line separator", json.RawMessage("{\"a\":\"\u2027\"}"), ""},
+		{"Arabic letter mark", json.RawMessage("{\"a\":\"\u061c\"}"), "args-control"},
+		{"Arabic letter mark escaped", json.RawMessage(`{"a":"\u061C"}`), "args-control"},
+		{"left-to-right mark", json.RawMessage("{\"a\":\"\u200e\"}"), "args-control"},
+		{"right-to-left mark", json.RawMessage("{\"a\":\"\u200f\"}"), "args-control"},
+		{"right-to-left mark escaped", json.RawMessage(`{"a":"\u200f"}`), "args-control"},
+		{"just below the marks", json.RawMessage("{\"a\":\"\u200d\"}"), ""},
+		{"line separator", json.RawMessage("{\"a\":\"\u2028\"}"), "args-control"},
+		{"paragraph separator", json.RawMessage("{\"a\":\"\u2029\"}"), "args-control"},
+		{"paragraph separator escaped", json.RawMessage(`{"a":"\u2029"}`), "args-control"},
+		{"invalid UTF-8 in a value", json.RawMessage("{\"a\":\"x\xffy\"}"), "args-control"},
+		{"invalid UTF-8 in a key", json.RawMessage("{\"\xc3\":1}"), "args-control"},
+		{"a cut multibyte sequence", json.RawMessage("{\"a\":\"\xe2\x80\"}"), "args-control"},
+		{"just above the isolate range", json.RawMessage("{\"a\":\"\u206a\"}"), ""},
+		{"escaped backslash is text", json.RawMessage(`{"a":"\\u202e"}`), ""},
+		{"ordinary unicode", json.RawMessage(`{"a":"héllo 世界"}`), ""},
+		{"invalid JSON passes the base rules", json.RawMessage(`{"a":`), ""},
+		{"size is checked before depth", json.RawMessage(string(objectOfSize(t, 16385)[:16380]) + strings.Repeat("[", 9)), "args-size"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rule, refuse, err := runToolChecks(t.Context(), checks, "tool", c.args)
+			if err != nil || refuse != (c.rule != "") || rule != c.rule {
+				t.Fatalf("got rule %q refuse %v err %v, want rule %q", rule, refuse, err, c.rule)
+			}
+		})
+	}
+}
+
+// TestToolChecksStopAtFirst: with two checks that both refuse, the second never runs, a passing
+// first check leaves the second to decide, and a check that fails stops the run with its error.
+func TestToolChecksStopAtFirst(t *testing.T) {
+	var ran []string
+	boom := errors.New("classifier unreachable")
+	mk := func(name string, refuse bool, err error) ToolCheck {
+		return func(context.Context, string, json.RawMessage) (string, bool, error) {
+			ran = append(ran, name)
+			return name, refuse, err
+		}
+	}
+	rule, refuse, err := runToolChecks(t.Context(), []ToolCheck{mk("first", true, nil), mk("second", true, nil)}, "tool", nil)
+	if err != nil || !refuse || rule != "first" || len(ran) != 1 || ran[0] != "first" {
+		t.Fatalf("two refusing checks: rule %q refuse %v err %v ran %v", rule, refuse, err, ran)
+	}
+	ran = nil
+	rule, refuse, err = runToolChecks(t.Context(), []ToolCheck{mk("first", false, nil), mk("second", true, nil)}, "tool", nil)
+	if err != nil || !refuse || rule != "second" || len(ran) != 2 {
+		t.Fatalf("pass then refuse: rule %q refuse %v err %v ran %v", rule, refuse, err, ran)
+	}
+	ran = nil
+	_, _, err = runToolChecks(t.Context(), []ToolCheck{mk("first", false, boom), mk("second", true, nil)}, "tool", nil)
+	if !errors.Is(err, boom) || len(ran) != 1 {
+		t.Fatalf("a failing check: err %v ran %v, want its error and no second check", err, ran)
+	}
+	if rule, refuse, err = runToolChecks(t.Context(), nil, "tool", nil); err != nil || refuse || rule != "" {
+		t.Fatalf("no checks: rule %q refuse %v err %v", rule, refuse, err)
+	}
+}
+
+// TestGatewayHoldsBaseToolChecks: NewGateway sets the three base rules.
+func TestGatewayHoldsBaseToolChecks(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	if got := len(e.gw.toolChecks); got != 3 {
+		t.Fatalf("gateway holds %d tool checks, want 3", got)
+	}
+}

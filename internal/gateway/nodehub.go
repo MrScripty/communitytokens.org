@@ -26,9 +26,12 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// Errors Call returns when the node did not run the call to an end.
+// Errors Call returns when the node did not run the call to an end. ErrNodeOffline means the call
+// frame was never written, so the node saw nothing; ErrNodeLost means the frame was written and the
+// connection ended before a result, so the node may have run the call.
 var (
 	ErrNodeOffline = errors.New("node offline")
+	ErrNodeLost    = errors.New("node connection ended with the call sent")
 	ErrNodeBusy    = errors.New("node busy")
 	ErrNodeTimeout = errors.New("node timed out")
 	ErrNodeFailed  = errors.New("node failed the call")
@@ -89,7 +92,7 @@ func (h *NodeHub) PublicKey() ed25519.PublicKey {
 }
 
 // Close closes every node connection and waits until each ServeNode and heartbeat has returned.
-// Calls in flight end with ErrNodeOffline; nodes that connect afterwards get 503. It is the
+// Calls in flight end with ErrNodeLost; nodes that connect afterwards get 503. It is the
 // gateway's shutdown hook, and safe to call more than once.
 func (h *NodeHub) Close() {
 	h.mu.Lock()
@@ -373,7 +376,7 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		delete(h.nodes, node.Name)
 	}
 	h.mu.Unlock()
-	nc.failAll() // after the node shows offline, so a caller who sees ErrNodeOffline sees it offline
+	nc.failAll() // after the node shows offline, so a caller who sees ErrNodeLost sees it offline
 	close(nc.done)
 	if n := nc.droppedCount(); n > 0 {
 		h.logf("node %s: dropped %d results for calls that had ended", node.Name, n)
@@ -476,7 +479,8 @@ type NodeCall struct {
 
 // Call signs a receipt for c, sends it to node with the arguments, and waits for the result until
 // c.Timeout plus Grace. It returns the result's text and whether the tool reported an error, or
-// ErrNodeOffline, ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
+// ErrNodeOffline (the frame was not written), ErrNodeLost (the frame was written and the
+// connection ended), ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
 // arguments that are not JSON, which reach no node.
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error) {
 	switch {
@@ -516,7 +520,7 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 	select {
 	case r, ok := <-ch:
 		if !ok {
-			return "", false, ErrNodeOffline
+			return "", false, ErrNodeLost
 		}
 		return h.outcome(nc.name, id, c, r)
 	case <-deadline:

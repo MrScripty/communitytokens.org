@@ -45,19 +45,19 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   revoke-vouch box|key|node ID [BY]  revoke an active peer vouch (default BY: steward)
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS days (default 7)
   add-node NAME            make an Execution Node and print its token, shown once
-  disable-node NAME        disable a node: its connection closes within one heartbeat (15 s) and it cannot connect
+  disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
   nodes                    list nodes with their vouch counts, disabled ones marked
   approve-plugin FILE      approve the plugin manifest in FILE, in place of an earlier one of that name;
                            new hosts remove the plugin's bindings
-  disable-plugin NAME      record a plugin as disabled
-  enable-plugin NAME       clear that record
-  bind-plugin NAME NODE    record that NODE may run a plugin that has outbound hosts
-  unbind-plugin NAME NODE  remove that record
+  disable-plugin NAME      disable a plugin: the next call to it is refused
+  enable-plugin NAME       enable it again
+  bind-plugin NAME NODE    let NODE run a plugin that has outbound hosts, from the next call on
+  unbind-plugin NAME NODE  take that back, from the next call on
   plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
-  pause-tools on|off       record the plugin tools pause switch as on or off
+  pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS days (default 7)
-  tool-refusals            count refusals by key label and step, with the boxes that vouched for each key`
+  tool-refusals            count refusals by key label and step, with every box that vouched for each key`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
 // the database, which the serving process reads per request (the answer cap at most once in 2
@@ -460,7 +460,7 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return fmt.Errorf("%s takes box, key or node as its first argument\n%s", cmd, AdminUsage)
 		}
 		if cmd == "vouch" {
-			if err := st.AddVouch(ctx, stType, subID, by, now().UTC()); err != nil {
+			if err := giveVouch(ctx, st, stType, subID, by, now().UTC()); err != nil {
 				return err
 			}
 			return done("vouched %s %s by %s\n", stType, subID, by)
@@ -746,12 +746,29 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 			if label == "" {
 				label = "-"
 			}
-			if err := done("%-9s  %-6s  %5d  %s\n", label, r.Step, r.N, dashIfEmpty(r.Vouchers)); err != nil {
+			if err := done("%-9s  %-6s  %5d  %s\n", label, r.Step, r.N, refusalVouchers(r.Vouchers)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// refusalVouchers names every box that vouched for a refused key, a revoked vouch marked
+// "(revoked)" and one whose voucher no longer counts marked "(not counting)", or a dash for none.
+func refusalVouchers(vs []store.RefusalVoucher) string {
+	names := make([]string, 0, len(vs))
+	for _, v := range vs {
+		switch {
+		case v.Revoked:
+			names = append(names, v.Voucher+" (revoked)")
+		case !v.Counts:
+			names = append(names, v.Voucher+" (not counting)")
+		default:
+			names = append(names, v.Voucher)
+		}
+	}
+	return dashIfEmpty(names)
 }
 
 // dashIfEmpty joins a list with commas, or gives a dash for an empty one.

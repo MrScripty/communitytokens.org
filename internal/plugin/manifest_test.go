@@ -56,6 +56,18 @@ func TestManifestValidate(t *testing.T) {
 		{"schema too big", func(m *Manifest) {
 			m.InputSchema = json.RawMessage(`{"type":"object","description":"` + strings.Repeat("a", 16384) + `"}`)
 		}, "input_schema"},
+		{"schema header at root", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","x-mcp-header":"X-City"}`)
+		}, "input_schema"},
+		{"schema header on a property", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"city":{"type":"string","x-mcp-header":"X-City"}}}`)
+		}, "input_schema"},
+		{"schema header deep", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"object","x-mcp-header":"X-B"}}}}}}`)
+		}, "input_schema"},
+		{"schema header as a property name", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"x-mcp-header":{"type":"string"}}}`)
+		}, ""},
 		{"sha short", func(m *Manifest) { m.SHA256 = "abc" }, "sha256"},
 		{"sha upper", func(m *Manifest) { m.SHA256 = strings.Repeat("A", 64) }, "sha256"},
 		{"sha not hex", func(m *Manifest) { m.SHA256 = strings.Repeat("g", 64) }, "sha256"},
@@ -204,6 +216,8 @@ func TestCheckArgs(t *testing.T) {
 		{"not json", `{`, false},
 		{"array", `[]`, false},
 		{"trailing", `{"city":"a"} {}`, false},
+		{"duplicate key", `{"city":"Oslo","city":"Bergen"}`, false},
+		{"duplicate key once escaped", `{"city":"Oslo","\u0063ity":"Bergen"}`, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -220,6 +234,27 @@ func TestCheckArgs(t *testing.T) {
 			t.Errorf("CheckArgs(%q) on a schema with no required field: %v", a, err)
 		}
 	}
+	for _, a := range []string{`{"n":3,"o":{"a":1,"a":2}}`, `{"n":3,"o":[{"a":1},{"b":{"c":1,"c":1}}]}`, `{"n":3,"n":3}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err == nil {
+			t.Errorf("CheckArgs(%q) passed a duplicate key", a)
+		}
+	}
+	for _, a := range []string{`{"mode":"read","Mode":"delete"}`, `{"n":3,"o":{"mode":"read","MODE":"delete"}}`, `{"o":[{"b":{"k":1,"K":2}}]}`,
+		`{"mode":1,"\u004dode":2}`, `{"k":1,"\u212a":2}`, "{\"k\":1,\"\u212a\":2}"} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err == nil {
+			t.Errorf("CheckArgs(%q) passed keys that differ in case alone", a)
+		}
+	}
+	for _, a := range []string{`{"o":{"mode":1},"p":{"Mode":1}}`, `{"o":[{"k":1},{"K":2}]}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
+			t.Errorf("CheckArgs(%q): case twins in separate objects are no duplicate: %v", a, err)
+		}
+	}
+	for _, a := range []string{`{"n":3,"o":{"a":1},"p":{"a":1}}`, `{"o":[{"a":1},{"a":2}]}`, `{"o":{"a":{"a":{"a":1}}}}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
+			t.Errorf("CheckArgs(%q): the same key in separate objects is no duplicate: %v", a, err)
+		}
+	}
 	if err := loose.CheckArgs(json.RawMessage(`{"n":1.5}`)); err == nil {
 		t.Error("a fractional number passed an integer schema")
 	}
@@ -227,6 +262,18 @@ func TestCheckArgs(t *testing.T) {
 	broken.InputSchema = json.RawMessage(`{"type":`)
 	if err := broken.CheckArgs(json.RawMessage(`{}`)); err == nil {
 		t.Error("a broken schema checked an argument")
+	}
+}
+
+// TestFoldKey: two keys share a foldKey exactly when strings.EqualFold reports them equal.
+func TestFoldKey(t *testing.T) {
+	keys := []string{"mode", "Mode", "MODE", "k", "K", "\u212a", "σ", "ς", "Σ", "ss", "ß", "straße", "STRASSE", "a", "b", "", "é", "É"}
+	for _, a := range keys {
+		for _, b := range keys {
+			if (foldKey(a) == foldKey(b)) != strings.EqualFold(a, b) {
+				t.Errorf("foldKey(%q)==foldKey(%q) is %v, EqualFold is %v", a, b, foldKey(a) == foldKey(b), strings.EqualFold(a, b))
+			}
+		}
 	}
 }
 

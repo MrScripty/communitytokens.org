@@ -151,3 +151,65 @@ func (s *Store) BoxVouchCountsAll(ctx context.Context) (map[string]int, error) {
 	    GROUP BY v.subject_id`, VouchSubjectBox, VoucherSteward)
 	return counts, err
 }
+
+// keyVouchesGiven counts the key vouches a voucher gave that are not revoked, with the voucher and
+// VouchSubjectKey as its arguments. Box and node vouches are left out, and so is whether the key is
+// disabled: a vouch for a disabled key still takes a place under the cap.
+const keyVouchesGiven = `SELECT COUNT(*) FROM vouches WHERE voucher=? AND subject_type=? AND revoked_at IS NULL`
+
+// KeyVouchesGiven returns the number of key vouches voucher gave that are not revoked
+// (keyVouchesGiven), the count the cap in AddKeyVouchCapped reads.
+func (s *Store) KeyVouchesGiven(ctx context.Context, voucher string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, keyVouchesGiven, voucher, VouchSubjectKey).Scan(&n)
+	return n, err
+}
+
+// keyVouchesGivenSince counts the key vouches a voucher gave or restored since a time, revoked ones
+// included, with the voucher, VouchSubjectKey and the time (Unix seconds) as its arguments. A
+// vouch row holds the time of its latest giving, so a restored vouch counts from the restore.
+const keyVouchesGivenSince = `SELECT COUNT(*) FROM vouches WHERE voucher=? AND subject_type=? AND vouched_at>?`
+
+// ErrVouchCap reports that a voucher already holds the most key vouches it may give.
+var ErrVouchCap = errors.New("key vouch cap reached")
+
+// ErrVouchDayCap reports that a voucher gave the most key vouches it may give in the window, revoked
+// ones included.
+var ErrVouchDayCap = errors.New("key vouch cap for the window reached")
+
+// AddKeyVouchCapped gives a key vouch from voucher for keyID, or restores it, in one statement: it
+// writes only while voucher holds fewer than limit key vouches that are not revoked
+// (keyVouchesGiven) and has given fewer than limit in the window before at, revoked ones included
+// (keyVouchesGivenSince), or already holds a standing vouch for keyID. It answers ErrVouchCap when
+// the standing count is at the limit and ErrVouchDayCap otherwise. Two vouches given at once cannot
+// pass the count together.
+func (s *Store) AddKeyVouchCapped(ctx context.Context, keyID, voucher string, at time.Time, limit int, window time.Duration) error {
+	since := at.Add(-window).Unix()
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO vouches(subject_type, subject_id, voucher, vouched_at, revoked_at)
+		 SELECT ?, ?, ?, ?, NULL
+		 WHERE ((`+keyVouchesGiven+`) < ? AND (`+keyVouchesGivenSince+`) < ?)
+		    OR EXISTS (SELECT 1 FROM vouches WHERE voucher=? AND subject_type=? AND subject_id=? AND revoked_at IS NULL)
+		 ON CONFLICT(subject_type, subject_id, voucher)
+		 DO UPDATE SET vouched_at=excluded.vouched_at, revoked_at=NULL`,
+		VouchSubjectKey, keyID, voucher, at.Unix(),
+		voucher, VouchSubjectKey, limit,
+		voucher, VouchSubjectKey, since, limit,
+		voucher, VouchSubjectKey, keyID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n > 0 {
+		return nil
+	}
+	standing, err := s.KeyVouchesGiven(ctx, voucher)
+	if err != nil {
+		return err
+	}
+	if standing >= limit {
+		return ErrVouchCap
+	}
+	return ErrVouchDayCap
+}

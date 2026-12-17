@@ -211,7 +211,11 @@ func TestToolRefusals(t *testing.T) {
 			r = g
 		}
 	}
-	want := ToolRefusal{KeyID: "key_a", Label: "abc123", Step: RefusedVouch, N: 3, LastAt: toolsT0.Add(2 * time.Minute), Vouchers: []string{"good"}}
+	want := ToolRefusal{KeyID: "key_a", Label: "abc123", Step: RefusedVouch, N: 3, LastAt: toolsT0.Add(2 * time.Minute), Vouchers: []RefusalVoucher{
+		{Voucher: "good", Counts: true},
+		{Voucher: "off"},
+		{Voucher: VoucherSteward, Revoked: true},
+	}}
 	if !reflect.DeepEqual(r, want) {
 		t.Fatalf("vouch refusal = %+v\nwant %+v", r, want)
 	}
