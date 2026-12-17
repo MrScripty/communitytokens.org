@@ -52,8 +52,14 @@ the gateway, the store or the agent, `fetchside` keeps the fetch from importing 
 - `Load` builds one runtime per plugin with `WithMemoryLimitPages(memory_mb * 16)`,
   `WithCloseOnContextDone(true)`, the WebAssembly 2.0 features with reference types turned off
   and a compilation cache shared by the process, instantiates WASI and the host module `ct` in
-  it, compiles the plugin and checks its imports, exports and table.
-- `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`. Output past the
+  it, compiles the plugin and checks its imports, exports and table. `Load` ends at its context's
+  deadline; wazero's compile reads no context, so it runs on to its end and fills the cache. A
+  load of a module that another load is compiling waits for that compile, then reads the cache.
+  The node gives each load 30 seconds, and a plugin whose load ran past them loads again at each
+  recheck until it loads. A plugin skipped for any other reason waits for a change to the node's
+  files.
+- `Call` runs a fresh anonymous instance under a deadline of `limits.timeout_ms`, which covers the
+  whole call: the instance's start, the guest's runtime start and its main. Output past the
   cap stops the instance at once. The guest's sleep is a timer that also ends with the call, so a
   guest asleep in `poll_oneoff` stops at the deadline.
 - Outcomes: a result, a tool error, `ErrTimeout`, `ErrTooLarge` or `ErrCrashed`, or the caller's
@@ -62,7 +68,8 @@ the gateway, the store or the agent, `fetchside` keeps the fetch from importing 
   above 1 while the call's deadline has not passed is `ErrCrashed`, wazero's reserved codes
   included. The contexts decide before the exit: once the call's deadline has passed, or `Close`
   or the caller has ended the call, `Call` answers that outcome also when the guest exited
-  cleanly, since a fetch the end cut short may have shaped the guest's result. A node maps any error other than the three sentinels to
+  cleanly, since a fetch the end cut short may have shaped the guest's result. A node maps the caller's context error to
+  `proto.ToolErrTimeout` and any other error besides the three sentinels to
   `proto.ToolErrSandbox`.
 - `Close` cancels the plugin's lifetime context, which ends every running call through its
   context with `ErrCrashed`, waits for those calls to return, and then closes the runtime. A call

@@ -103,7 +103,7 @@ flowchart LR
       <img src="web/img/bunny.png" width="76" alt="AI User Bunny"><br>
       <strong>Use Public AI</strong><br><br>
       Chat in <a href="https://communitytokens.org/messenger">Public AI Messenger</a> (1-on-1, voice, Co-Create rooms) or point any OpenAI SDK at <code>https://&lt;box&gt;.communitytokens.org/v1</code>.<br><br>
-      Supports chat, images, speech, transcription, video and MCP (<code>/mcp</code>).
+      Supports chat, images, speech, transcription, video and MCP (<code>/mcp</code>): seven read-only directory tools for anyone, and approved community tools for a vouched key. Community tools run on Execution Nodes, behind one permission chain.
     </td>
   </tr>
 </table>
@@ -138,11 +138,16 @@ go run ./cmd/ct-gateway serve \
 |---|---|
 | `cmd/ct-gateway` | Gateway binary: web UI, OpenAI proxy, MCP server, WSS hub and admin CLI |
 | `cmd/ct-agent` | Provider agent: enrolment, outbound WSS tunnel and loopback forwarding |
+| `cmd/ct-exec` | Execution Node: runs approved tool plugins in a WebAssembly sandbox for the gateway (`docs/exec-node.md`) |
 | `internal/agent` | Agent connection lifecycle, heartbeat, forwarding and configuration |
+| `internal/execnode` | Execution Node: configuration, plugin loading, the gateway connection and signed tool calls |
 | `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, llama-server and media engines |
 | `internal/gateway` | Enrolment, hub, proxy, media metering, browser nodes, rooms, showcase, badges, leaderboard |
 | `internal/proto` | Wire frames shared by the gateway and agent |
 | `internal/plugin` | The plugin manifest: its parser, validation rules and argument check |
+| `internal/plugkit` | The guest side of the plugin interface, for plugins written in Go (`docs/plugins.md`) |
+| `internal/sandbox` | The wazero sandbox that runs one plugin call in a fresh instance |
+| `internal/fetch` | A plugin's one way out: the host-checked HTTP request |
 | `internal/store` | SQLite ledger, box registry, vouches, awards, showcases and browser-tab counts |
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
 | `internal/hw` | Hardware detection for box cards |

@@ -199,33 +199,29 @@ func TestMeterCapturedStreams(t *testing.T) {
 	}
 }
 
-// FuzzBaseToolChecks: whatever bytes a tool call carries, the base rules do not panic, name one of
-// their three rules when they refuse, and give the same answer twice.
+// FuzzBaseToolChecks: whatever bytes a tool call carries, the base rules do not panic or fail, pass
+// only empty arguments or one valid JSON value, and give the same answer twice.
 //
 //	go test ./internal/gateway/ -run '^$' -fuzz FuzzBaseToolChecks -fuzztime 20s
 func FuzzBaseToolChecks(f *testing.F) {
 	for _, s := range []string{
 		``, `{}`, `null`, `{"a":"b"}`, `{"a":`, `{"a":"\u202e"}`, `{"a":"\u00`, `{"a":"\`, `"\u`,
 		"{\"a\":\"\x00\"}", "{\"\u202e\":1}", `[[[[[[[[[]]]]]]]]]`, `{"a":"\\u202e"}`, "\xe2\x80", "\xff\xfe",
-		strings.Repeat("[", 20000),
+		`{"a":"\ud800"}`, `{} {}`, strings.Repeat("[", 20000),
 	} {
 		f.Add([]byte(s))
 	}
-	rules := map[string]bool{"args-size": true, "args-depth": true, "args-control": true}
 	checks := baseToolChecks()
 	f.Fuzz(func(t *testing.T, args []byte) {
-		rule, refuse, err := runToolChecks(t.Context(), checks, "tool", args)
+		refuse, err := runToolChecks(t.Context(), checks, "tool", args)
 		if err != nil {
 			t.Fatalf("a base rule failed: %v", err)
 		}
-		if refuse && !rules[rule] {
-			t.Fatalf("refusal names %q", rule)
+		if !refuse && len(bytes.TrimSpace(args)) > 0 && !json.Valid(args) {
+			t.Fatalf("passed %q, which is no JSON value", args)
 		}
-		if !refuse && rule != "" {
-			t.Fatalf("a pass names %q", rule)
-		}
-		if r2, f2, _ := runToolChecks(t.Context(), checks, "tool", args); r2 != rule || f2 != refuse {
-			t.Fatalf("second answer differs: %q %v then %q %v", rule, refuse, r2, f2)
+		if f2, _ := runToolChecks(t.Context(), checks, "tool", args); f2 != refuse {
+			t.Fatalf("second answer differs: %v then %v", refuse, f2)
 		}
 	})
 }

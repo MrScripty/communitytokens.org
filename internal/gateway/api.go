@@ -373,11 +373,11 @@ func clientIP(r *http.Request) string {
 
 // Secrets are random bytes in lowercase base32 behind a prefix secret scanners can recognise.
 const (
-	prefixKey       = "ctk_" // consumer and owner keys
-	prefixToken     = "ctt_" // box tokens
-	prefixSecret    = "cts_" // enrollment browser and redeem secrets
-	prefixInvite    = "cti_" // producer invites
-	prefixNodeToken = "cte_" // Execution Node tokens (ADR 0023)
+	prefixKey       = "ctk_"                // consumer and owner keys
+	prefixToken     = "ctt_"                // box tokens
+	prefixSecret    = "cts_"                // enrollment browser and redeem secrets
+	prefixInvite    = "cti_"                // producer invites
+	prefixNodeToken = proto.NodeTokenPrefix // Execution Node tokens (ADR 0023)
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)

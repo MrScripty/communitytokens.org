@@ -106,7 +106,7 @@ The parts inside the gateway (hub, proxy, enrollment, site handlers) are on [3-c
 | Technology | SQLite through `modernc.org/sqlite`, a pure Go driver; WAL journal; a 5 s wait when the file is busy; one open connection per process, so the gateway's writes run one at a time | `internal/store/store.go:14`, `internal/store/store.go:72-79` |
 | Responsibility | The lasting record: producer invites, enrollments, boxes, agent connection periods, keys, the usage ledger, settings and the activity journal | `internal/store/store.go:19-52`, `internal/store/store.go:1026-1032` |
 | Listens on | A file, `/var/lib/ct/ct.db`, with no network port; each process that uses it opens the file directly | `deploy/ct-gateway.service:15`, `cmd/ct-gateway/main.go:24` |
-| Talks to | Opened by the serving gateway, and by `ct-gateway admin`, a second process on the same file, when the administrator runs `deploy/admin.sh` over SSH. Before each deploy or rollback, the deploy job copies it with SQLite's online backup into `/var/lib/ct/backups` | `internal/store/store.go:66-71`, `deploy/admin.sh:31-40`, `deploy/remote.sh:377-388` |
+| Talks to | Opened by the serving gateway, and by `ct-gateway admin`, a second process on the same file, when the administrator runs `deploy/admin.sh` over SSH. Before each deploy or rollback, the deploy job copies it with SQLite's online backup into `/var/lib/ct/backups` | `internal/store/store.go:66-71`, `deploy/admin.sh:31-40`, `deploy/remote.sh:378-389` |
 | Data it holds | Eight tables: `invites`, `enrollments`, `boxes`, `connections`, `keys`, `usage`, `settings`, `events`. Keys, box tokens, invites, enrollment codes, browser and redeem secrets and confirmation codes are stored as SHA-256 hashes. Private fields: the address a key was requested from (blanked once the key is an hour old), the key's note, and the producer's machine card with its hostname and engine address. The ledger holds counts and timings and keeps no prompt or answer text | `internal/store/store.go:19-52`, `internal/store/store.go:1026-1032`, `internal/gateway/hub.go:125-129`, `internal/gateway/proxy.go:286-287` |
 
 ### Web pages
@@ -123,11 +123,11 @@ The parts inside the gateway (hub, proxy, enrollment, site handlers) are on [3-c
 
 | | What | Source |
 |---|---|---|
-| Technology | A folder in the current release, `/opt/ct/dl`, where `/opt/ct` links to the live folder under `/opt/ct-releases` | `deploy/ct-gateway.service:15`, `deploy/remote.sh:52-54`, `deploy/remote.sh:501-503` |
+| Technology | A folder in the current release, `/opt/ct/dl`, where `/opt/ct` links to the live folder under `/opt/ct-releases` | `deploy/ct-gateway.service:15`, `deploy/remote.sh:52-54`, `deploy/remote.sh:502-504` |
 | Responsibility | Gives a producer's computer the installer and the agent binary that the page's install command asks for | `internal/gateway/enroll.go:276-278`, `deploy/install.sh:1-10` |
 | Listens on | Served through the gateway's public listener at `GET /install.sh` and `GET /dl/{file}`. A name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, and `os.OpenRoot` refuses any path that resolves outside the folder, symlinks included | `internal/gateway/api.go:103-104`, `internal/gateway/api.go:767-809` |
 | Talks to | Read by the gateway; fetched by `curl` in the producer's terminal and then by `install.sh` | `deploy/install.sh:84-89` |
-| Data it holds | `install.sh`, `SHA256SUMS`, and four agent builds: `ct-agent-darwin-arm64`, `ct-agent-darwin-amd64`, `ct-agent-linux-arm64`, `ct-agent-linux-amd64` | `deploy/remote.sh:65`, `scripts/build.sh:55-61` |
+| Data it holds | `install.sh`, `SHA256SUMS`, four agent builds (`ct-agent-darwin-arm64`, `ct-agent-darwin-amd64`, `ct-agent-linux-arm64`, `ct-agent-linux-amd64`) and four Execution Node builds (`ct-exec-darwin-arm64`, `ct-exec-darwin-amd64`, `ct-exec-linux-arm64`, `ct-exec-linux-amd64`) | `deploy/remote.sh:65`, `scripts/build.sh:55-61` |
 
 ### ct-agent
 
@@ -140,6 +140,18 @@ The parts inside the gateway (hub, proxy, enrollment, site handlers) are on [3-c
 | Data it holds | `~/.communitytokens/config.json`, mode 0600 in a 0700 folder: the server, the box name, the box token, the shared model names and the engine address. A run lock, `config.json.lock`, which holds the run's process id and box. In memory, the card it sends in `hello`: hostname, hardware, engine and models. Its log shows model names, statuses, token counts and timings, and no prompt or answer text | `internal/agent/agent.go:73-81`, `internal/agent/agent.go:83-90`, `internal/agent/agent.go:109-139`, `internal/agent/agent.go:750`, `internal/agent/agent.go:867`, `internal/agent/agent.go:1363-1364` |
 
 The parts inside the agent are on [3-components-agent.md](3-components-agent.md).
+
+### ct-exec
+
+| | What | Source |
+|---|---|---|
+| Technology | One Go binary per platform (macOS and Linux, arm64 and amd64), downloaded from `/dl/` and checked against `SHA256SUMS` by the operator, and run as a user of its own; on Linux, under `deploy/ct-exec.service` with the binary in a root-owned `/opt/ct-exec` | `scripts/build.sh`, `docs/exec-node.md`, `deploy/ct-exec.service` |
+| Responsibility | The Execution Node. It enrols once (`ct-exec enroll`), then serves plugin calls (`ct-exec run`): keeps one WebSocket open to the gateway, checks each call's signed receipt, runs the plugin in the WebAssembly sandbox and sends back the text. It stops with exit status 78 on a fatal error: a changed gateway key, an unknown node token or a configuration it cannot read | `cmd/ct-exec/main.go`, `internal/execnode/node.go` (`Run`, `admit`, `checkReceipt`) |
+| Listens on | Opens no listening socket: every connection it makes starts on the node's computer | `internal/execnode/node.go` (`session`) |
+| Talks to | The gateway: one WebSocket to `wss://communitytokens.org/exec/connect` with `Authorization: Bearer <node token>`, 15 s to connect, closed after 45 s with no frame, and a reconnect after 1 s that doubles up to 60 s; a 401 stops the node and a 403 retries. The hosts a plugin's manifest names, over HTTPS through the checked fetch, which refuses private, loopback and link-local addresses | `internal/execnode/node.go` (`session`, `watch`, `backoff`), `internal/fetch/fetch.go`, `internal/gateway/nodehub.go` (`ServeNode`) |
+| Data it holds | In the node directory (`~/.communitytokens/exec`, or `/var/lib/ct-exec` under the unit): `config.json` (server, node token, pinned gateway key, enabled plugins, `max_calls`) and `secrets.json` (operator secrets), both mode 0600; `plugins/<name>.wasm` and `<name>.json`; and `receipts.jsonl`, one signed receipt per call with no argument text, which grows until the operator rotates it | `internal/execnode/config.go`, `internal/execnode/node.go` (`keepReceipt`), `docs/exec-node.md` |
+
+The node's design is ADR 0023 and ADR 0024; its concepts and packages are on [9-tools-domain-model.md](9-tools-domain-model.md).
 
 ### Ollama, LM Studio, vLLM or llama.cpp's llama-server
 
@@ -182,7 +194,7 @@ The numbers follow the order of the arrows in the picture's source.
 | 14 | Caddy | Public listener | HTTP to `127.0.0.1:8080`, `reverse_proxy` with `flush_interval -1`, for the apex and every box host. Caddy answers `www.communitytokens.org` itself with a 301 to the apex | Caddy appends the client's address to `X-Forwarded-For`; the gateway reads the last entry when the request comes from loopback | `deploy/Caddyfile:38-57`, `internal/gateway/api.go:249-266` |
 | 15 | Caddy | Internal listener | HTTP to `127.0.0.1:8081`, `GET /internal/tls-ask?domain=<name>`, before a certificate for a box host | The call stays on loopback; the gateway answers 200 for the apex, `www` and enrolled boxes, and 404 for any other name | `deploy/Caddyfile:10-14`, `internal/gateway/api.go:224-247` |
 | 16 | Caddy | Let's Encrypt | ACME over HTTPS | An ACME account key, with no account email | `deploy/Caddyfile:7-8`, `deploy/caddy.service:2-3` |
-| 17 | Public listener | SQLite database | SQL inside the process, through `modernc.org/sqlite` | File permissions: `/var/lib/ct` belongs to `ct` with mode 0700 | `internal/store/store.go:14`, `internal/store/store.go:72-102`, `deploy/remote.sh:327` |
+| 17 | Public listener | SQLite database | SQL inside the process, through `modernc.org/sqlite` | File permissions: `/var/lib/ct` belongs to `ct` with mode 0700 | `internal/store/store.go:14`, `internal/store/store.go:72-102`, `deploy/remote.sh:328` |
 | 18 | Internal listener | SQLite database | A lookup of the asked box name, inside the process | | `internal/gateway/api.go:234-239` |
 | 19 | Public listener | Agent download | File read through `os.OpenRoot`, on each request | The name pattern check | `internal/gateway/api.go:767-809` |
 | 20 | Administrator | SQLite database | SSH, TCP 22, then `sudo -u ct /opt/ct/ct-gateway admin` | An SSH key, with the host key pinned in `deploy/aws/known_hosts` | `deploy/admin.sh:31-40`, `deploy/aws/create-infra.sh:41` |

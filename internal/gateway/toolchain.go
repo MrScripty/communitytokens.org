@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/past5/communitytokens.org/internal/plugin"
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -260,11 +261,11 @@ func (g *Gateway) toolChain(ctx context.Context, caller mcpCaller, name string, 
 			ok, err := g.proxy.allow(sctx, caller.key.ID, g.now())
 			return !ok, err
 		}},
-		// Arguments past args-size's limit are refused before CheckArgs decodes them, so the cost of
-		// step 6 stays bounded by that limit. Step 7's args-size rule stays for every ToolCheck list.
+		// Arguments past maxToolArgsBytes are refused before CheckArgs decodes them, so the cost of
+		// step 6 and of every ToolCheck at step 7 stays bounded by that limit.
 		{stepSchema, func() (bool, error) { return len(args) > maxToolArgsBytes || out.m.CheckArgs(args) != nil, nil }},
 		{stepRules, func() (bool, error) {
-			_, refuse, err := runToolChecks(ctx, g.toolChecks, name, args)
+			refuse, err := runToolChecks(ctx, g.toolChecks, name, args)
 			return refuse, err
 		}},
 		{stepNoNode, func() (bool, error) {
@@ -327,7 +328,7 @@ func (g *Gateway) noteNSFCPause(ctx context.Context, key store.Key) {
 
 // toolNodes returns the nodes that may run the plugin m describes, in the order to try them.
 func (g *Gateway) toolNodes(ctx context.Context, m plugin.Manifest) ([]string, error) {
-	hosting := g.nodes.Hosting(m.Name, m.SHA256)
+	hosting := g.nodes.Hosting(proto.NodePlugin{Name: m.Name, SHA256: m.SHA256, ManifestSHA256: m.ManifestSHA256})
 	if len(hosting) == 0 {
 		return nil, nil
 	}
@@ -366,12 +367,11 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 	return n > 0, err
 }
 
-// forwardToolCall sends the call to the first node that takes it, trying each remaining node once
-// when one is busy or offline before the call frame's write began, and writes one ledger row. A
-// node whose connection ends after the write began (ErrNodeLost) may have read the arguments and
-// run the call: the call goes to no other node, and the node_error row names that node.
+// forwardToolCall sends the call to each node in turn, moving on only for the errors nodeRanNothing
+// names, and writes one ledger row that names the node that answered last. ErrNodeOffline and the
+// errors beside it state what each answer means for the arguments (ADR 0023).
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
-	c := NodeCall{ID: newID(), Tool: m.Name, SHA256: m.SHA256, Args: args,
+	c := NodeCall{ID: newID(), Tool: m.Name, SHA256: m.SHA256, ManifestSHA256: m.ManifestSHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}
 	var (
 		node, text string
@@ -380,7 +380,7 @@ func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugi
 	)
 	for _, node = range nodes {
 		text, isError, err = g.nodes.Call(ctx, node, c)
-		if !errors.Is(err, ErrNodeBusy) && !errors.Is(err, ErrNodeOffline) {
+		if !nodeRanNothing(err) {
 			break
 		}
 	}
@@ -394,7 +394,7 @@ func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugi
 		row.Status = store.ToolTimeout
 	default:
 		row.Status = store.ToolNodeError
-		if !errors.Is(err, ErrNodeBusy) && !errors.Is(err, ErrNodeOffline) && !errors.Is(err, ErrNodeFailed) {
+		if !nodeRanNothing(err) && !errors.Is(err, ErrNodeFailed) {
 			log.Printf("tool %s on node %s: %v", m.Name, node, err)
 		}
 	}
@@ -403,6 +403,12 @@ func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugi
 		return mcpText(toolUnavailable, true)
 	}
 	return mcpText(text, isError)
+}
+
+// nodeRanNothing reports whether err from NodeHub.Call means the node ran no part of the call, so
+// the next node may take it: the node was busy, or offline before the write began.
+func nodeRanNothing(err error) bool {
+	return errors.Is(err, ErrNodeBusy) || errors.Is(err, ErrNodeOffline)
 }
 
 // recordToolCall writes c as a ledger row dated start, with the time since start as its duration.

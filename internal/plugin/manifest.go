@@ -32,6 +32,10 @@ type Manifest struct {
 	Hosts       []Host          `json:"hosts"`
 	Secrets     []string        `json:"secrets"`
 	Limits      Limits          `json:"limits"`
+
+	// ManifestSHA256 is the manifest hash: ManifestHash of the bytes Parse read. It is no field of
+	// the file.
+	ManifestSHA256 string `json:"-"`
 }
 
 // Host is one origin the plugin may call, with the methods it may use and, optionally, the secret
@@ -98,12 +102,23 @@ func Parse(b []byte) (Manifest, error) {
 	if err := m.Validate(); err != nil {
 		return Manifest{}, err
 	}
+	m.ManifestSHA256 = ManifestHash(b)
 	return m, nil
 }
+
+// ManifestHash is the manifest hash of a manifest file: the SHA-256, in lower-case hex, of the
+// file's bytes exactly as the steward approved them, with no canonical rewriting. Whitespace, key
+// order and escapes count, so the node's <name>.json must be a byte-for-byte copy of the approved
+// file (ADR 0023). `shasum -a 256 <name>.json` gives the same value.
+func ManifestHash(b []byte) string { return FileSHA256(b) }
 
 // ValidName reports whether name is a plugin name the manifest rules allow: ^[a-z][a-z0-9_]{2,47}$,
 // not starting with ct_, which the directory tools use.
 func ValidName(name string) bool { return nameRe.MatchString(name) && !strings.HasPrefix(name, "ct_") }
+
+// ValidSecretName reports whether name is a secret name a manifest may list:
+// ^[A-Z][A-Z0-9_]{1,47}$.
+func ValidSecretName(name string) bool { return secretRe.MatchString(name) }
 
 // ValidSHA256 reports whether s is a module hash as a manifest writes it: 64 lower-case hex
 // characters.
@@ -334,7 +349,7 @@ func (m Manifest) checkSecrets() error {
 	}
 	seen := map[string]bool{}
 	for _, s := range m.Secrets {
-		if !secretRe.MatchString(s) {
+		if !ValidSecretName(s) {
 			return fmt.Errorf("secrets: %q must match ^[A-Z][A-Z0-9_]{1,47}$", s)
 		}
 		if seen[s] {
@@ -394,8 +409,12 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return errors.New("arguments: more than one JSON value")
 		}
-		if err := noDuplicateKeys(t); err != nil {
+		a, err := ScanArgs(t)
+		if err != nil {
 			return fmt.Errorf("arguments: %w", err)
+		}
+		if a.DupKey {
+			return errors.New("arguments: an object holds a key twice") // the key is argument text, kept out of the error
 		}
 	}
 	if err := r.Validate(v); err != nil {
@@ -404,37 +423,53 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 	return nil
 }
 
-// noDuplicateKeys walks the tokens of b, one valid JSON value, and fails on the first object that
-// holds a key twice. Keys compare as decoded, so an escaped spelling of a key is the same key, and
-// under strings.EqualFold, so "mode" and "Mode" are the same key: Go's encoding/json matches field
-// names without regard to case, and a plugin built on it would read the value the schema did not
-// check.
-func noDuplicateKeys(b []byte) error {
+// Args is what ScanArgs finds in a tool call's arguments.
+type Args struct {
+	Depth   int  // the deepest nesting of objects and arrays; the top-level object is depth 1
+	DupKey  bool // an object holds a key twice
+	BadText bool // a key or string value breaks TextScan's rule
+}
+
+// ScanArgs walks the tokens of b, one JSON value, once. Keys and strings are read decoded, so an
+// escape counts as the character it stands for, and each is a text of its own. Keys compare under
+// strings.EqualFold, so "mode" and "Mode" are the same key: Go's encoding/json matches field names
+// without regard to case, and a plugin built on it would read the value the schema did not check.
+// The decoder reads invalid UTF-8 as U+FFFD, so a caller that refuses it checks the raw bytes. For
+// anything other than one JSON value ScanArgs returns an error with what it read up to there.
+func ScanArgs(b []byte) (Args, error) {
 	type frame struct {
 		seen    map[string]bool // nil for an array
 		wantKey bool
 	}
-	var stack []*frame
+	var (
+		a     Args
+		stack []*frame
+		done  bool // one whole value has been read
+	)
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
 	for {
 		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return nil
+		if errors.Is(err, io.EOF) && len(stack) == 0 {
+			return a, nil
+		}
+		if err == nil && done {
+			err = errors.New("more than one JSON value")
 		}
 		if err != nil {
-			return err
+			return a, err
 		}
 		var top *frame
 		if len(stack) > 0 {
 			top = stack[len(stack)-1]
 		}
+		if s, ok := tok.(string); ok && !SafeText(s) {
+			a.BadText = true
+		}
 		if top != nil && top.seen != nil && top.wantKey {
-			if raw, ok := tok.(string); ok {
-				key := foldKey(raw)
-				if top.seen[key] {
-					return errors.New("an object holds a key twice") // the key is argument text, kept out of the error
-				}
+			if s, ok := tok.(string); ok {
+				key := foldKey(s)
+				a.DupKey = a.DupKey || top.seen[key]
 				top.seen[key], top.wantKey = true, false
 				continue
 			}
@@ -450,6 +485,8 @@ func noDuplicateKeys(b []byte) error {
 		case json.Delim('}'), json.Delim(']'):
 			stack = stack[:len(stack)-1]
 		}
+		a.Depth = max(a.Depth, len(stack))
+		done = len(stack) == 0
 	}
 }
 

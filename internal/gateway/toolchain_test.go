@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/past5/communitytokens.org/internal/plugin"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
@@ -79,16 +80,27 @@ func (e *toolEnv) addKey(id, secret string) {
 	}
 }
 
-// node adds, vouches for and connects a node that hosts plugins at sha.
+// node adds, vouches for and connects a node that hosts plugins at module hash sha, each under the
+// manifest hash of its approved manifest.
 func (e *toolEnv) node(name, sha string, plugins ...string) *fakeNode {
 	e.t.Helper()
 	tok := e.nodes.addNode(name)
 	e.mustAdmin("vouch", "node", name)
 	var ps []proto.NodePlugin
 	for _, p := range plugins {
-		ps = append(ps, proto.NodePlugin{Name: p, SHA256: sha})
+		ps = append(ps, proto.NodePlugin{Name: p, SHA256: sha, ManifestSHA256: e.approvedManifestSHA(p)})
 	}
 	return e.nodes.connect(name, tok, true, card(ps...))
+}
+
+// approvedManifestSHA is the manifest hash of the approved manifest of name.
+func (e *toolEnv) approvedManifestSHA(name string) string {
+	e.t.Helper()
+	p, err := e.st.GetPlugin(e.t.Context(), name)
+	if err != nil {
+		e.t.Fatalf("plugin %s: %v", name, err)
+	}
+	return plugin.ManifestHash([]byte(p.ManifestJSON))
 }
 
 // answerAll answers every call the node receives with text until its connection ends.
@@ -558,7 +570,7 @@ func TestKillSwitches(t *testing.T) {
 func TestNodeNeedsVouch(t *testing.T) {
 	e := newToolEnv(t)
 	tok := e.nodes.addNode("node-a")
-	e.nodes.connect("node-a", tok, true, card(proto.NodePlugin{Name: toolName, SHA256: toolSHA})).answerAll("sunny")
+	e.nodes.connect("node-a", tok, true, card(proto.NodePlugin{Name: toolName, SHA256: toolSHA, ManifestSHA256: e.approvedManifestSHA(toolName)})).answerAll("sunny")
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
 	e.wantLastRow("", store.ToolNoNode)
 	e.mustAdmin("vouch", "node", "node-a")
@@ -597,6 +609,20 @@ func TestNodeHashMismatchIsSkipped(t *testing.T) {
 	e.wantLastRow("node-b", store.ToolOK)
 }
 
+// A plugin approved again with the same module and a changed manifest goes to no node that still
+// runs it under the old manifest: the steward's latest limits and hosts are what runs.
+func TestNodeOldManifestIsSkipped(t *testing.T) {
+	e := newToolEnv(t)
+	e.node("node-a", toolSHA, toolName).answerAll("under the old manifest")
+	e.mustAdmin("approve-plugin", e.manifestFile(strings.Replace(toolManifest(toolName, false), `"timeout_ms":5000`, `"timeout_ms":4000`, 1)))
+	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
+	e.wantLastRow("", store.ToolNoNode)
+	n := e.node("node-b", toolSHA, toolName)
+	n.answerAll("sunny")
+	wantToolText(t, e.call(toolKey, toolName, goodArgs), "sunny", false)
+	e.wantLastRow("node-b", store.ToolOK)
+}
+
 func TestBusyNodeFailsOver(t *testing.T) {
 	e := newToolEnv(t)
 	nodes := map[string]*fakeNode{"node-a": e.node("node-a", toolSHA, toolName), "node-b": e.node("node-b", toolSHA, toolName)}
@@ -626,6 +652,41 @@ func TestBusyNodeFailsOver(t *testing.T) {
 	}
 	if rows := e.toolCallRows(); len(rows) != 2 {
 		t.Fatalf("ledger %+v, want one row per call", rows)
+	}
+}
+
+// TestNodeThatHadTheArgumentsKeepsTheCall: a node that answers unknown_plugin or hash_mismatch, or
+// sandbox after a failed receipt write, received the call frame and its arguments, as with
+// ErrNodeLost.
+func TestNodeThatHadTheArgumentsKeepsTheCall(t *testing.T) {
+	for _, code := range []string{proto.ToolErrUnknown, proto.ToolErrHash, proto.ToolErrSandbox} {
+		t.Run(code, func(t *testing.T) {
+			e := newToolEnv(t)
+			nodes := map[string]*fakeNode{"node-a": e.node("node-a", toolSHA, toolName), "node-b": e.node("node-b", toolSHA, toolName)}
+			ch := e.callAsync(toolKey, toolName, goodArgs)
+			var first string
+			select {
+			case f := <-nodes["node-a"].calls:
+				first = "node-a"
+				nodes["node-a"].send(proto.ToolFrame{T: "result", ID: f.ID, Err: code})
+			case f := <-nodes["node-b"].calls:
+				first = "node-b"
+				nodes["node-b"].send(proto.ToolFrame{T: "result", ID: f.ID, Err: code})
+			case <-time.After(5 * time.Second):
+				t.Fatal("no node got the call within 5 s")
+			}
+			wantToolText(t, recvResp(t, ch), toolUnavailable, true)
+			e.wantLastRow(first, store.ToolNodeError)
+			other := map[string]string{"node-a": "node-b", "node-b": "node-a"}[first]
+			select {
+			case f := <-nodes[other].calls:
+				t.Fatalf("%s answered %s and the call went on to %s: %+v", first, code, other, f)
+			default:
+			}
+			if rows := e.toolCallRows(); len(rows) != 1 {
+				t.Fatalf("ledger %+v, want one row", rows)
+			}
+		})
 	}
 }
 
@@ -931,9 +992,7 @@ func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
 }
 
 // TestOversizedArgsRefusedAtSchema: arguments over maxToolArgsBytes are refused at step 6, before
-// CheckArgs decodes them, and counted as schema. The arguments match the schema, so a count of
-// nsfc would mean step 6 decoded them and step 7's args-size refused them. Arguments of
-// maxToolArgsBytes pass to the node.
+// CheckArgs decodes them, and counted as schema. Arguments of maxToolArgsBytes pass to the node.
 func TestOversizedArgsRefusedAtSchema(t *testing.T) {
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
@@ -948,21 +1007,20 @@ func TestOversizedArgsRefusedAtSchema(t *testing.T) {
 	}
 }
 
-// TestToolCheckDecidesOnItsFlag: a check that refuses with an empty rule name still refuses, a
-// check that names a rule without refusing passes, and a check that fails answers toolUnavailable
-// with no refusal counted.
+// TestToolCheckDecidesOnItsFlag: a check that refuses is counted at step 7, a check that passes
+// lets the call through, and a check that fails answers toolUnavailable with no refusal counted.
 func TestToolCheckDecidesOnItsFlag(t *testing.T) {
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
-	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) { return "", true, nil }}
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (bool, error) { return true, nil }}
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolRefused, true)
 	if got, want := e.refusals(), []string{toolKeyID + " nsfc 1"}; !slices.Equal(got, want) {
 		t.Fatalf("refusals %v, want %v", got, want)
 	}
-	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) { return "named", false, nil }}
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (bool, error) { return false, nil }}
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), "sunny", false)
-	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (string, bool, error) {
-		return "classifier", false, errors.New("classifier unreachable")
+	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (bool, error) {
+		return false, errors.New("classifier unreachable")
 	}}
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
 	if got, want := e.refusals(), []string{toolKeyID + " nsfc 1"}; !slices.Equal(got, want) {

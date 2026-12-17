@@ -43,7 +43,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
                            update a box's display name, city, or description without re-enrolling
   vouch box|key|node ID [BY]  record a zero-PII peer vouch for a box, key or node (default BY: steward)
   revoke-vouch box|key|node ID [BY]  revoke an active peer vouch (default BY: steward)
-  mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS days (default 7)
+  mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS UTC days, today included (default 7)
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
@@ -56,7 +56,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   unbind-plugin NAME NODE  take that back, from the next call on
   plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
-  tool-calls [DAYS]        count tool calls by tool, node and status over DAYS days (default 7)
+  tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
   tool-refusals            count refusals by key label and step, with every box that vouched for each key`
 
 // Admin runs one admin command against the database the serving gateway uses. Every change is in
@@ -472,19 +472,11 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		}
 		return done("revoked vouch on %s %s by %s\n", stType, subID, by)
 	case "mcp-counts":
-		days := 7
-		if len(rest) > 1 {
-			return fmt.Errorf("mcp-counts takes at most one argument\n%s", AdminUsage)
+		since, err := sinceDays(cmd, rest, now())
+		if err != nil {
+			return err
 		}
-		if len(rest) == 1 {
-			n, err := strconv.Atoi(strings.TrimSpace(rest[0]))
-			if err != nil || n < 1 {
-				return fmt.Errorf("mcp-counts takes a whole number of days, 1 or more\n%s", AdminUsage)
-			}
-			days = n
-		}
-		since := now().UTC().AddDate(0, 0, 1-days).Format("2006-01-02")
-		rows, err := st.MCPCounts(ctx, since)
+		rows, err := st.MCPCounts(ctx, since.Format("2006-01-02"))
 		if err != nil {
 			return err
 		}
@@ -613,7 +605,7 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 		if err != nil {
 			return err
 		}
-		if err := done("plugin %s approved, module sha256 %s\n", m.Name, m.SHA256); err != nil {
+		if err := done("plugin %s approved, module sha256 %s, manifest sha256 %s\n", m.Name, m.SHA256, m.ManifestSHA256); err != nil {
 			return err
 		}
 		if len(removed) > 0 {
@@ -707,18 +699,11 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 		}
 		return done("%s\n", map[string]string{"1": "plugin tools pause recorded as on", "0": "plugin tools pause recorded as off"}[v])
 	case "tool-calls":
-		days := 7
-		if len(rest) > 1 {
-			return fmt.Errorf("tool-calls takes at most one argument\n%s", AdminUsage)
+		since, err := sinceDays(cmd, rest, now())
+		if err != nil {
+			return err
 		}
-		if len(rest) == 1 {
-			n, err := strconv.Atoi(strings.TrimSpace(rest[0]))
-			if err != nil || n < 1 {
-				return fmt.Errorf("tool-calls takes a whole number of days, 1 or more\n%s", AdminUsage)
-			}
-			days = n
-		}
-		rows, err := st.ToolCallCounts(ctx, now().UTC().AddDate(0, 0, -days))
+		rows, err := st.ToolCallCounts(ctx, since)
 		if err != nil {
 			return err
 		}
@@ -818,4 +803,22 @@ func sameHosts(oldJSON string, m plugin.Manifest) bool {
 		return out
 	}
 	return slices.Equal(key(old.Hosts), key(m.Hosts))
+}
+
+// sinceDays reads the optional DAYS argument of cmd, 7 when it is absent and at least 1, and
+// returns the start of the first of those UTC calendar days, today included.
+func sinceDays(cmd string, rest []string, now time.Time) (time.Time, error) {
+	days := 7
+	if len(rest) > 1 {
+		return time.Time{}, fmt.Errorf("%s takes at most one argument\n%s", cmd, AdminUsage)
+	}
+	if len(rest) == 1 {
+		n, err := strconv.Atoi(strings.TrimSpace(rest[0]))
+		if err != nil || n < 1 {
+			return time.Time{}, fmt.Errorf("%s takes a whole number of days, 1 or more\n%s", cmd, AdminUsage)
+		}
+		days = n
+	}
+	y, m, d := now.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1-days), nil
 }

@@ -29,7 +29,8 @@ import (
 // Errors Call returns when the node did not run the call to an end. ErrNodeOffline means the call
 // frame was never written, so the node saw nothing; ErrNodeLost means the write of the frame began
 // and the connection ended before a result, so the node may have read the arguments and run the
-// call.
+// call. ErrNodeFailed covers every code but busy and timeout, unknown_plugin and hash_mismatch
+// among them: the node received the arguments.
 var (
 	ErrNodeOffline = errors.New("node offline")
 	ErrNodeLost    = errors.New("node connection ended with the call sent")
@@ -109,8 +110,9 @@ func (h *NodeHub) Close() {
 	h.wg.Wait()
 }
 
-// Hosting returns the online nodes whose latest hello lists plugin with that SHA-256, sorted.
-func (h *NodeHub) Hosting(plugin, sha256 string) []string {
+// Hosting returns the online nodes whose latest hello lists want, sorted: the plugin's name, its
+// module hash and its manifest hash, all three equal.
+func (h *NodeHub) Hosting(want proto.NodePlugin) []string {
 	h.mu.Lock()
 	conns := make([]*nodeConn, 0, len(h.nodes))
 	for _, nc := range h.nodes {
@@ -119,7 +121,7 @@ func (h *NodeHub) Hosting(plugin, sha256 string) []string {
 	h.mu.Unlock()
 	out := []string{}
 	for _, nc := range conns {
-		if nc.hosts(plugin, sha256) {
+		if nc.hosts(want) {
 			out = append(out, nc.name)
 		}
 	}
@@ -218,13 +220,13 @@ func (nc *nodeConn) lastSeen() time.Time {
 	return nc.seen
 }
 
-// setCard keeps c's plugins whose name and hash a manifest could carry, and holds MaxCalls to 0
-// through maxNodeCalls.
+// setCard keeps c's plugins whose name, module hash and manifest hash a manifest could carry, and
+// holds MaxCalls to 0 through maxNodeCalls.
 func (nc *nodeConn) setCard(c *proto.NodeCard) {
 	card := *c
 	card.Plugins = nil
 	for _, p := range c.Plugins {
-		if plugin.ValidName(p.Name) && plugin.ValidSHA256(p.SHA256) {
+		if plugin.ValidName(p.Name) && plugin.ValidSHA256(p.SHA256) && plugin.ValidSHA256(p.ManifestSHA256) {
 			card.Plugins = append(card.Plugins, p)
 		}
 	}
@@ -234,10 +236,10 @@ func (nc *nodeConn) setCard(c *proto.NodeCard) {
 	nc.mu.Unlock()
 }
 
-func (nc *nodeConn) hosts(plugin, sha256 string) bool {
+func (nc *nodeConn) hosts(want proto.NodePlugin) bool {
 	nc.mu.Lock()
 	defer nc.mu.Unlock()
-	return nc.card != nil && slices.Contains(nc.card.Plugins, proto.NodePlugin{Name: plugin, SHA256: sha256})
+	return nc.card != nil && slices.Contains(nc.card.Plugins, want)
 }
 
 // add registers a call in flight; false when the connection has ended.
@@ -494,6 +496,7 @@ func (h *NodeHub) heartbeat(ctx context.Context, nc *nodeConn) {
 type NodeCall struct {
 	ID, Tool       string
 	SHA256         string // the plugin's approved module hash, which the frame and the receipt carry
+	ManifestSHA256 string // the approved manifest hash (plugin.ManifestHash), which the frame and the receipt carry
 	Args           json.RawMessage
 	Timeout        time.Duration // the plugin's timeout; the hub waits Grace longer
 	MaxResultBytes int
@@ -501,17 +504,16 @@ type NodeCall struct {
 
 // Call signs a receipt for c, sends it to node with the arguments, and waits for the result until
 // c.Timeout plus Grace. It returns the result's text and whether the tool reported an error, or
-// ErrNodeOffline (no byte of the frame was written), ErrNodeLost (the write of the frame began and
-// the connection ended), ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
-// arguments that are not JSON, which reach no node.
+// one of the errors above, ctx's error, or an error for arguments that are not JSON, which reach
+// no node.
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error) {
 	switch {
 	case c.Timeout <= 0:
 		return "", false, errors.New("node call: the timeout must be above 0")
 	case c.MaxResultBytes < 1:
 		return "", false, errors.New("node call: the result limit must be 1 byte or more")
-	case !plugin.ValidSHA256(c.SHA256):
-		return "", false, errors.New("node call: the plugin hash must be 64 lower-case hex characters")
+	case !plugin.ValidSHA256(c.SHA256) || !plugin.ValidSHA256(c.ManifestSHA256):
+		return "", false, errors.New("node call: the module and manifest hashes must be 64 lower-case hex characters")
 	}
 	args, err := wireArgs(c.Args)
 	if err != nil {
@@ -524,8 +526,8 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 		return "", false, ErrNodeOffline
 	}
 	sum := sha256.Sum256(args)
-	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: 1, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
-		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
+	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: proto.ReceiptVersion, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
+		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, ManifestSHA256: c.ManifestSHA256, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
 		return "", false, err
 	}
@@ -539,7 +541,8 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 	// the frame's front. A send that fails on a connection that had not ended may have reached the
 	// node, so it counts as begun: the call goes to no other node.
 	ended := nc.ended()
-	if h.send(ctx, nc, proto.ToolFrame{T: "call", ID: id, Tool: c.Tool, SHA256: c.SHA256, Args: args, Receipt: body, Sig: sig}) != nil {
+	if h.send(ctx, nc, proto.ToolFrame{T: "call", ID: id, Tool: c.Tool, SHA256: c.SHA256, ManifestSHA256: c.ManifestSHA256,
+		Args: args, Receipt: body, Sig: sig}) != nil {
 		nc.remove(id)
 		if ended {
 			return "", false, ErrNodeOffline
@@ -597,6 +600,10 @@ func (h *NodeHub) outcome(node string, id uint64, c NodeCall, r nodeResult) (str
 	}
 	if !r.utf8OK {
 		h.logf("node %s: call %d (%s) failed: the result is not UTF-8", node, id, c.Tool)
+		return "", false, ErrNodeFailed
+	}
+	if !plugin.SafeText(r.f.Text) {
+		h.logf("node %s: call %d (%s) failed: the result holds a refused character", node, id, c.Tool)
 		return "", false, ErrNodeFailed
 	}
 	if len(r.f.Text) > c.MaxResultBytes {

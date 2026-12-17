@@ -74,10 +74,8 @@ type Guard struct {
 // New returns a guard for the plugin m. secrets maps each secret name in the manifest to the
 // operator's value, and userAgent is the User-Agent every request carries. New keeps its own copy
 // of the secrets the manifest names, and drops the rest. It refuses a secret the manifest names
-// that holds a control character other than tab, which no header can carry, that starts or ends
-// with a space or tab, which the transport trims on the wire, or that holds no field of
-// minSecretBytes or more, split on spaces and tabs. A secret the operator has not set is refused
-// at each request with not_allowed.
+// whose value CheckSecret refuses. A secret the operator has not set is refused at each request
+// with not_allowed.
 func New(m plugin.Manifest, secrets map[string]string, userAgent string) (*Guard, error) {
 	kept := map[string]string{}
 	scan := map[string][]string{}
@@ -86,23 +84,9 @@ func New(m plugin.Manifest, secrets map[string]string, userAgent string) (*Guard
 		if !ok {
 			continue
 		}
-		if !validHeaderValue(v) {
-			return nil, fmt.Errorf("fetch: secret %s holds a control character", name)
-		}
-		if v != strings.Trim(v, " \t") {
-			return nil, fmt.Errorf("fetch: secret %s starts or ends with a space or tab", name)
-		}
-		var long []string
-		for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == '\t' }) {
-			if len(f) >= minSecretBytes {
-				long = append(long, f)
-			}
-		}
-		if len(long) == 0 {
-			return nil, fmt.Errorf("fetch: secret %s holds no field of %d bytes", name, minSecretBytes)
-		}
-		if long[0] != v {
-			long = append(long, v)
+		long, err := secretFields(v)
+		if err != nil {
+			return nil, fmt.Errorf("fetch: secret %s %w", name, err)
 		}
 		scan[name] = long
 		kept[name] = v
@@ -118,6 +102,37 @@ func New(m plugin.Manifest, secrets map[string]string, userAgent string) (*Guard
 		},
 		dial: d.DialContext,
 	}, nil
+}
+
+// CheckSecret reports why a value cannot be an operator secret, or nil when New takes it. The
+// error names no part of the value.
+func CheckSecret(v string) error {
+	_, err := secretFields(v)
+	return err
+}
+
+// secretFields checks v as CheckSecret does and returns what the reflection scan looks for: each
+// field of minSecretBytes or more, and the whole value when it is not one of them.
+func secretFields(v string) ([]string, error) {
+	if !validHeaderValue(v) {
+		return nil, errors.New("holds a control character")
+	}
+	if v != strings.Trim(v, " \t") {
+		return nil, errors.New("starts or ends with a space or tab")
+	}
+	var long []string
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == '\t' }) {
+		if len(f) >= minSecretBytes {
+			long = append(long, f)
+		}
+	}
+	if len(long) == 0 {
+		return nil, fmt.Errorf("holds no field of %d bytes", minSecretBytes)
+	}
+	if long[0] != v {
+		long = append(long, v)
+	}
+	return long, nil
 }
 
 // Session counts the requests of one tool call. Start one per call.

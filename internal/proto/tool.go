@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/coder/websocket"
 )
@@ -16,19 +17,20 @@ import (
 // ToolFrame is one message on the Execution Node connection. T is one of:
 // hello welcome call result ping pong.
 type ToolFrame struct {
-	T       string          `json:"t"`
-	ID      uint64          `json:"id,omitempty"`
-	Node    *NodeCard       `json:"node,omitempty"`     // hello
-	Name    string          `json:"name,omitempty"`     // welcome: the node's name
-	Key     []byte          `json:"key,omitempty"`      // welcome: the gateway's Ed25519 public key
-	Tool    string          `json:"tool,omitempty"`     // call
-	SHA256  string          `json:"sha256,omitempty"`   // call: the approved SHA-256 of the plugin's module
-	Args    json.RawMessage `json:"args,omitempty"`     // call
-	Receipt []byte          `json:"receipt,omitempty"`  // call: the signed bytes
-	Sig     []byte          `json:"sig,omitempty"`      // call
-	Text    string          `json:"text,omitempty"`     // result
-	IsError bool            `json:"is_error,omitempty"` // result: the tool reported an error
-	Err     string          `json:"e,omitempty"`        // result: the node could not run the call
+	T              string          `json:"t"`
+	ID             uint64          `json:"id,omitempty"`
+	Node           *NodeCard       `json:"node,omitempty"`            // hello
+	Name           string          `json:"name,omitempty"`            // welcome: the node's name
+	Key            []byte          `json:"key,omitempty"`             // welcome: the gateway's Ed25519 public key
+	Tool           string          `json:"tool,omitempty"`            // call
+	SHA256         string          `json:"sha256,omitempty"`          // call: the approved SHA-256 of the plugin's module
+	ManifestSHA256 string          `json:"manifest_sha256,omitempty"` // call: the approved manifest hash (plugin.ManifestHash)
+	Args           json.RawMessage `json:"args,omitempty"`            // call
+	Receipt        []byte          `json:"receipt,omitempty"`         // call: the signed bytes
+	Sig            []byte          `json:"sig,omitempty"`             // call
+	Text           string          `json:"text,omitempty"`            // result
+	IsError        bool            `json:"is_error,omitempty"`        // result: the tool reported an error
+	Err            string          `json:"e,omitempty"`               // result: the node could not run the call
 }
 
 // NodeCard is what a node reports in its hello frame.
@@ -40,10 +42,12 @@ type NodeCard struct {
 	Plugins  []NodePlugin `json:"plugins"`
 }
 
-// NodePlugin names a plugin a node holds and the SHA-256 of its module.
+// NodePlugin names a plugin a node holds, the SHA-256 of its module and the manifest hash of the
+// manifest it runs under (plugin.ManifestHash).
 type NodePlugin struct {
-	Name   string `json:"name"`
-	SHA256 string `json:"sha256"`
+	Name           string `json:"name"`
+	SHA256         string `json:"sha256"`
+	ManifestSHA256 string `json:"manifest_sha256"`
 }
 
 // Codes a node puts in ToolFrame.Err when it could not run a call.
@@ -82,18 +86,40 @@ func DecodeToolFrame(b []byte) (ToolFrame, error) {
 	return f, err
 }
 
+// ReceiptVersion is the receipt's v: the gateway writes it, and the node accepts no other.
+const ReceiptVersion = 1
+
+// NodeTokenPrefix starts every node token (ADR 0023).
+const NodeTokenPrefix = "cte_"
+
+// ValidNodeToken reports whether token has the form the gateway issues: NodeTokenPrefix and 52
+// lower-case base32 characters (a to z, 2 to 7), the encoding of 32 random bytes.
+func ValidNodeToken(token string) bool {
+	rest, ok := strings.CutPrefix(token, NodeTokenPrefix)
+	if !ok || len(rest) != 52 {
+		return false
+	}
+	for _, c := range rest {
+		if (c < 'a' || c > 'z') && (c < '2' || c > '7') {
+			return false
+		}
+	}
+	return true
+}
+
 // Receipt is what the gateway signs for one tool call. It holds the hash of the arguments and
 // carries none of their text.
 type Receipt struct {
-	V            int    `json:"v"`             // 1
-	Gateway      string `json:"gateway"`       // the gateway's domain
-	KeyID        string `json:"kid"`           // GatewayKeyID of the signing key
-	Call         string `json:"call"`          // the tool call's id, which is the ledger row's id
-	Node         string `json:"node"`          //
-	Tool         string `json:"tool"`          //
-	PluginSHA256 string `json:"plugin_sha256"` // the approved SHA-256 of the plugin's module
-	TS           int64  `json:"ts"`            // Unix seconds
-	ArgsSHA256   string `json:"args_sha256"`   // of the frame's Args bytes
+	V              int    `json:"v"`               // ReceiptVersion
+	Gateway        string `json:"gateway"`         // the gateway's domain
+	KeyID          string `json:"kid"`             // GatewayKeyID of the signing key
+	Call           string `json:"call"`            // the tool call's id, which is the ledger row's id
+	Node           string `json:"node"`            //
+	Tool           string `json:"tool"`            //
+	PluginSHA256   string `json:"plugin_sha256"`   // the approved SHA-256 of the plugin's module
+	ManifestSHA256 string `json:"manifest_sha256"` // the approved manifest hash (plugin.ManifestHash)
+	TS             int64  `json:"ts"`              // Unix seconds
+	ArgsSHA256     string `json:"args_sha256"`     // of the frame's Args bytes
 }
 
 // SignReceipt marshals r and signs the bytes. The node verifies the signature over those exact

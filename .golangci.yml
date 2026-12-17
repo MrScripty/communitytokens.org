@@ -72,10 +72,11 @@ linters:
             - "!**/internal/proto/**"
             - "!**/internal/gateway/**"
             - "!**/internal/agent/**"
+            - "!**/internal/execnode/**"
             - "!**/test/**"
           deny:
             - pkg: github.com/coder/websocket
-              desc: websockets live in proto, gateway and agent
+              desc: websockets live in proto, gateway, agent and execnode
         # The tools packages are pure types and checks: no HTTP layer, no SQL layer, no agent.
         pure:
           list-mode: lax
@@ -135,6 +136,20 @@ linters:
               desc: the tool side holds no SQL (docs/architecture/9-tools-domain-model.md)
             - pkg: github.com/past5/communitytokens.org/internal/agent
               desc: the tool side is no part of the agent (docs/architecture/9-tools-domain-model.md)
+        # The node sits beside the gateway: it dials it and shares no code with it. Its tests run
+        # against a running node hub, so they may import the gateway and the store.
+        execnode:
+          list-mode: lax
+          files:
+            - "**/internal/execnode/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/past5/communitytokens.org/internal/gateway
+              desc: the node shares no code with the gateway (docs/architecture/9-tools-domain-model.md)
+            - pkg: github.com/past5/communitytokens.org/internal/store
+              desc: the node holds no SQL (docs/architecture/9-tools-domain-model.md)
+            - pkg: github.com/past5/communitytokens.org/internal/agent
+              desc: the node is no part of the agent (docs/architecture/9-tools-domain-model.md)
         # The fetch is checked on its own; the node hands a Session to the sandbox (ADR 0024).
         fetchside:
           list-mode: lax
@@ -148,6 +163,13 @@ linters:
           list-mode: strict
           files:
             - "**/internal/plugkit/**"
+          allow:
+            - $gostd
+        # The private-file writer sits below the agent, the node and the gateway, which all import it.
+        privfile:
+          list-mode: strict
+          files:
+            - "**/internal/privfile/**"
           allow:
             - $gostd
         # Test packages never reach a shipped binary.
