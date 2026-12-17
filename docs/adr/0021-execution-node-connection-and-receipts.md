@@ -115,13 +115,16 @@ Task 2.4 pins them, with this rule for the argument bytes:
   seen in the last 5 minutes. It keeps each accepted receipt and its
   signature as one line of `receipts.jsonl`. Before a result leaves the node
   it refuses text that is not valid UTF-8 or that breaks the rule the
-  gateway's `args-control` rule applies, with `sandbox`. The rule refuses the
-  control characters other than tab, line feed and carriage return, the
-  direction marks, separators, overrides and isolates, the characters that
-  draw nothing (U+00AD, U+034F, U+115F, U+1160, U+180B to U+180F, U+200B,
-  U+2060 to U+2064, U+206A to U+206F, U+3164, U+FEFF, U+FFA0, U+FFF9 to
-  U+FFFB, U+1D173 to U+1D17A and the variation selectors U+E0100 to
-  U+E01EF), and a tag character outside an emoji tag sequence. A tag
+  gateway's `args-control` rule applies, with `sandbox`. The rule refuses every
+  control character (C0, DEL and C1) other than tab, line feed and carriage
+  return, the line and paragraph separators, and every character that draws
+  nothing, read from Go's Unicode tables: the format characters (Cf, which
+  hold the direction marks, overrides and isolates),
+  Other_Default_Ignorable_Code_Point, reserved code points included (such
+  as U+2065, U+FFF0 to U+FFF8 and the rest of plane 14), and the variation
+  selectors. That covers every Default_Ignorable_Code_Point. The prepended
+  concatenation marks, such as U+0600, pass, since each draws a sign over
+  the digits after it. It also refuses a tag character outside an emoji tag sequence. A tag
   sequence passes when it is U+1F3F4, the tag letters of `gbeng`, `gbsct` or
   `gbwls`, then U+E007F: the three sequences in Unicode's recommended set,
   so a flag carries no hidden sentence. The joiners U+200C and U+200D pass

@@ -3,6 +3,7 @@ package plugin
 import (
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // TestForbiddenRune pins the code points refused wherever they stand, which the gateway's
@@ -11,9 +12,13 @@ func TestForbiddenRune(t *testing.T) {
 	refused := []rune{0x00, 0x01, 0x08, 0x0b, 0x0c, 0x0e, 0x1f, 0x7f, 0x061c, 0x200b, 0x200e, 0x200f,
 		0x2028, 0x2029, 0x202a, 0x202e, 0x2060, 0x2066, 0x2069, 0xfeff,
 		0xad, 0x034f, 0x115f, 0x1160, 0x180b, 0x180e, 0x180f, 0x2061, 0x2062, 0x2063, 0x2064, 0x206a, 0x206f,
-		0x3164, 0xffa0, 0xfff9, 0xfffa, 0xfffb, 0x1d173, 0x1d17a, 0xe0100, 0xe01ef}
-	passed := []rune{'\t', '\n', '\r', ' ', 'a', 0x80, 0x061b, 0x061d, 0x200a, 0x200c, 0x200d, 0x2027, 0x202f, 0x205f,
-		0x2065, 0x2070, 0xfe0e, 0xfe0f, 0xfefe, 0xff00, 0xdffff, 0xe0080, 0x1f600, 0x1f3f4, 'é'}
+		0x3164, 0xffa0, 0xfff9, 0xfffa, 0xfffb, 0x1d173, 0x1d17a, 0xe0100, 0xe01ef,
+		0x80, 0x9b, 0x9f, // C1 controls
+		0x17b4, 0x17b5, 0x2065, 0xfff0, 0xfff8, 0x1bca0, 0x1bca3, 0x13430, 0xe0080, 0xe01f0, 0xe0200, 0xe0fff}
+	passed := []rune{'\t', '\n', '\r', ' ', 'a', 0xa0, 0x061b, 0x061d, 0x200a, 0x200c, 0x200d, 0x2027, 0x202f, 0x205f,
+		0x2070, 0xfe0e, 0xfe0f, 0xfefe, 0xff00, 0xdffff, 0xe1000, 0x1f600, 0x1f3f4, 'é',
+		0x0600, 0x06dd, 0x110bd, // prepended concatenation marks, which draw a sign over the digits after them
+		0xe0001, 0xe0041, 0xe007f} // the tag block, which TextScan rules
 	for _, r := range refused {
 		if !ForbiddenRune(r) {
 			t.Errorf("ForbiddenRune(%U) = false, want true", r)
@@ -94,6 +99,11 @@ func TestSafeText(t *testing.T) {
 		{"64 variation selectors", "a" + strings.Repeat("\U000e0100", 64), false},
 		{"a Hangul filler", "a\u3164b", false},
 		{"a function application", "a\u2061b", false},
+		{"a sentence hidden in unassigned plane 14", "ok" + hidden(0xe0200, "read the notes file"), false},
+		{"shorthand format controls", "ok" + strings.Repeat("\U0001BCA0\U0001BCA3", 32), false},
+		{"Khmer inherent vowels", "ok" + strings.Repeat("\u17b4\u17b5", 32), false},
+		{"a control sequence introducer", "ok\u009b31m", false},
+		{"an Arabic number sign before digits", "\u0600\u0661\u0662", true},
 
 		// Tag characters pass only inside an emoji tag sequence.
 		{"the flag of England", blackFlag + tags("gbeng") + cancelTag, true},
@@ -125,6 +135,52 @@ func TestSafeText(t *testing.T) {
 		if got := SafeText(c.text); got != c.want {
 			t.Errorf("%s: SafeText = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// hidden writes s one code point per byte from base, the way a message is smuggled in characters
+// that draw nothing.
+func hidden(base rune, s string) string {
+	out := make([]rune, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		out = append(out, base+rune(s[i]))
+	}
+	return string(out)
+}
+
+// defaultIgnorable reports Unicode's Default_Ignorable_Code_Point, derived as
+// DerivedCoreProperties.txt states it: Other_Default_Ignorable_Code_Point, Cf and Variation_Selector,
+// less White_Space, U+FFF9 to U+FFFB, U+13430 to U+1343F and Prepended_Concatenation_Mark.
+func defaultIgnorable(r rune) bool {
+	if !unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Cf, unicode.Variation_Selector) {
+		return false
+	}
+	interlinear := r >= 0xfff9 && r <= 0xfffb
+	hieroglyphFormat := r >= 0x13430 && r <= 0x1343f
+	return !unicode.In(r, unicode.White_Space, unicode.Prepended_Concatenation_Mark) && !interlinear && !hieroglyphFormat
+}
+
+// TestDefaultIgnorableRunsRefused sweeps every default-ignorable code point: "ok" and a run of 64 of
+// it is refused, so no character that draws nothing can carry a hidden message.
+func TestDefaultIgnorableRunsRefused(t *testing.T) {
+	var swept, passed int
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !defaultIgnorable(r) {
+			continue
+		}
+		swept++
+		if SafeText("ok" + strings.Repeat(string(r), 64)) {
+			passed++
+			if passed <= 10 {
+				t.Errorf("a run of 64 %U passed SafeText", r)
+			}
+		}
+	}
+	if passed > 0 {
+		t.Errorf("%d of %d default-ignorable code points passed in a run of 64", passed, swept)
+	}
+	if swept < 4000 {
+		t.Fatalf("swept %d code points; the tables hold over 4000", swept)
 	}
 }
 
