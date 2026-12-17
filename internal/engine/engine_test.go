@@ -819,3 +819,22 @@ func TestProbeCapabilitiesGlobalJSONParser(t *testing.T) {
 		t.Fatalf("catch-all 400 fallback: caps %v, want [chat]", got)
 	}
 }
+
+// TestDetectModelDevice: a /v1/models entry's "device" is read, trimmed and lowercased, as the
+// device the engine declares it runs the model on; an entry without one leaves it empty.
+func TestDetectModelDevice(t *testing.T) {
+	srv := openAIStub(map[string]string{"/v1/models": `{"object":"list","data":[
+{"id":"a","object":"model","device":" CPU "},{"id":"b","object":"model","device":"cuda"},{"id":"c","object":"model"}]}`})
+	defer srv.Close()
+	_, models, err := DetectAt(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range models {
+		got = append(got, m.Device)
+	}
+	if strings.Join(got, ",") != "cpu,cuda," {
+		t.Fatalf("devices %q", got)
+	}
+}

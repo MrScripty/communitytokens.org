@@ -144,6 +144,10 @@ type Model struct {
 	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama. On
 	// Ollama the agent serves such a model through its native chat with thinking off.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
+	// Device is the device the engine declares it runs the model on, lowercased, from the model's
+	// "device" in /v1/models ("cpu", "cuda" and so on); empty when the engine declares none. When
+	// every shared model is on "cpu", the card leaves out the GPU (ADR 0026).
+	Device string `json:"device,omitempty"`
 }
 
 // ModelKeyOnce reports whether a chat request body is a JSON object with at most one top-level key

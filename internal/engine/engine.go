@@ -416,6 +416,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			MaxModelLen      int    `json:"max_model_len"`
 			ContextLength    int    `json:"context_length"`
 			MaxContextLength int    `json:"max_context_length"`
+			Device           string `json:"device"`
 		} `json:"data"`
 	}
 	hdr, err := doWithHeader(ctx, http.MethodGet, base+"/v1/models", nil, &list)
@@ -467,7 +468,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
-		m := proto.Model{Name: d.ID}
+		m := proto.Model{Name: d.ID, Device: modelDevice(d.Device)}
 		n := servedCtx
 		if n <= 0 {
 			switch {
@@ -485,6 +486,16 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 		models = append(models, m)
 	}
 	return info, models, nil
+}
+
+// modelDevice is a /v1/models entry's declared "device", trimmed and lowercased; "" when it is
+// missing or longer than 32 bytes, so a card carries no long text from it.
+func modelDevice(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) > 32 {
+		return ""
+	}
+	return s
 }
 
 // genericHTTPServers are common HTTP runtimes or proxies whose Server header names the web
