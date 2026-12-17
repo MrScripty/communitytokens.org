@@ -930,6 +930,24 @@ func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
 	}
 }
 
+// TestOversizedArgsRefusedAtSchema: arguments over maxToolArgsBytes are refused at step 6, before
+// CheckArgs decodes them, and counted as schema. The arguments match the schema, so a count of
+// nsfc would mean step 6 decoded them and step 7's args-size refused them. Arguments of
+// maxToolArgsBytes pass to the node.
+func TestOversizedArgsRefusedAtSchema(t *testing.T) {
+	e := newToolEnv(t)
+	e.node("node-a", toolSHA, toolName).answerAll("sunny")
+	city := func(n int) string { return `{"city":"` + strings.Repeat("x", n-len(`{"city":""}`)) + `"}` }
+	wantToolText(t, e.call(toolKey, toolName, city(maxToolArgsBytes+1)), toolRefused, true)
+	if got, want := e.refusals(), []string{toolKeyID + " schema 1"}; !slices.Equal(got, want) {
+		t.Fatalf("refusals %v, want %v", got, want)
+	}
+	wantToolText(t, e.call(toolKey, toolName, city(maxToolArgsBytes)), "sunny", false)
+	if rows := e.toolCallRows(); len(rows) != 1 {
+		t.Fatalf("ledger %+v, want one row for the call at the limit", rows)
+	}
+}
+
 // TestToolCheckDecidesOnItsFlag: a check that refuses with an empty rule name still refuses, a
 // check that names a rule without refusing passes, and a check that fails answers toolUnavailable
 // with no refusal counted.

@@ -44,7 +44,7 @@ const (
 	stepPlugin                      // 3: the plugin is not approved, or disabled
 	stepVouch                       // 4: the key is neither an owner key nor vouched
 	stepRate                        // 5: the key's rate limit refused the call
-	stepSchema                      // 6: the arguments do not match the manifest's schema
+	stepSchema                      // 6: the arguments pass maxToolArgsBytes or do not match the manifest's schema
 	stepRules                       // 7: a ToolCheck refused the arguments
 	stepNoNode                      // 8: no enabled, vouched (and, for outbound, bound) node hosts the plugin
 )
@@ -260,7 +260,9 @@ func (g *Gateway) toolChain(ctx context.Context, caller mcpCaller, name string, 
 			ok, err := g.proxy.allow(sctx, caller.key.ID, g.now())
 			return !ok, err
 		}},
-		{stepSchema, func() (bool, error) { return out.m.CheckArgs(args) != nil, nil }},
+		// Arguments past args-size's limit are refused before CheckArgs decodes them, so the cost of
+		// step 6 stays bounded by that limit. Step 7's args-size rule stays for every ToolCheck list.
+		{stepSchema, func() (bool, error) { return len(args) > maxToolArgsBytes || out.m.CheckArgs(args) != nil, nil }},
 		{stepRules, func() (bool, error) {
 			_, refuse, err := runToolChecks(ctx, g.toolChecks, name, args)
 			return refuse, err
@@ -365,8 +367,8 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 }
 
 // forwardToolCall sends the call to the first node that takes it, trying each remaining node once
-// when one is busy or offline before the call frame went out, and writes one ledger row. A node
-// whose connection ends after the frame went out (ErrNodeLost) has seen the arguments and may have
+// when one is busy or offline before the call frame's write began, and writes one ledger row. A
+// node whose connection ends after the write began (ErrNodeLost) may have read the arguments and
 // run the call: the call goes to no other node, and the node_error row names that node.
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
 	c := NodeCall{ID: newID(), Tool: m.Name, SHA256: m.SHA256, Args: args,

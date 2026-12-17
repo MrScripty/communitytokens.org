@@ -27,8 +27,9 @@ import (
 )
 
 // Errors Call returns when the node did not run the call to an end. ErrNodeOffline means the call
-// frame was never written, so the node saw nothing; ErrNodeLost means the frame was written and the
-// connection ended before a result, so the node may have run the call.
+// frame was never written, so the node saw nothing; ErrNodeLost means the write of the frame began
+// and the connection ended before a result, so the node may have read the arguments and run the
+// call.
 var (
 	ErrNodeOffline = errors.New("node offline")
 	ErrNodeLost    = errors.New("node connection ended with the call sent")
@@ -146,6 +147,7 @@ type nodeConn struct {
 	card    *proto.NodeCard
 	calls   map[uint64]chan nodeResult // calls in flight by frame id; each channel holds one result
 	closed  bool
+	shut    bool // the hub's CloseNow has returned, so no later write reaches the node
 	seen    time.Time
 	why     string // why the hub closed the connection, for the close line
 	dropped int    // results for calls that had ended, logged once when the connection closes
@@ -157,7 +159,24 @@ func (nc *nodeConn) closeWith(why string) {
 		nc.why = why
 	}
 	nc.mu.Unlock()
+	nc.shutNow()
+}
+
+// shutNow closes the socket and then records that it is closed.
+func (nc *nodeConn) shutNow() {
 	_ = nc.ws.CloseNow()
+	nc.mu.Lock()
+	nc.shut = true
+	nc.mu.Unlock()
+}
+
+// ended reports whether the hub's CloseNow had returned, so a write that starts now sends no
+// byte. A finished reader alone does not count: the socket can still be open, so ServeNode closes
+// it first.
+func (nc *nodeConn) ended() bool {
+	nc.mu.Lock()
+	defer nc.mu.Unlock()
+	return nc.shut
 }
 
 // closeReason is why the connection ended: the reason the hub closed it with, or else what ended
@@ -376,6 +395,9 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		delete(h.nodes, node.Name)
 	}
 	h.mu.Unlock()
+	// The socket closes before failAll, so a call that add let through either reads ended as
+	// true and sends no byte, or sends on a socket the hub had not closed and counts as begun.
+	nc.shutNow()
 	nc.failAll() // after the node shows offline, so a caller who sees ErrNodeLost sees it offline
 	close(nc.done)
 	if n := nc.droppedCount(); n > 0 {
@@ -479,8 +501,8 @@ type NodeCall struct {
 
 // Call signs a receipt for c, sends it to node with the arguments, and waits for the result until
 // c.Timeout plus Grace. It returns the result's text and whether the tool reported an error, or
-// ErrNodeOffline (the frame was not written), ErrNodeLost (the frame was written and the
-// connection ended), ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
+// ErrNodeOffline (no byte of the frame was written), ErrNodeLost (the write of the frame began and
+// the connection ended), ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
 // arguments that are not JSON, which reach no node.
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error) {
 	switch {
@@ -513,9 +535,16 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 		return "", false, ErrNodeOffline
 	}
 	deadline := h.After(c.Timeout + h.Grace) // set before the node can see the call
+	// The websocket does not say how much of a failed write went out, and the arguments sit near
+	// the frame's front. A send that fails on a connection that had not ended may have reached the
+	// node, so it counts as begun: the call goes to no other node.
+	ended := nc.ended()
 	if h.send(ctx, nc, proto.ToolFrame{T: "call", ID: id, Tool: c.Tool, SHA256: c.SHA256, Args: args, Receipt: body, Sig: sig}) != nil {
 		nc.remove(id)
-		return "", false, ErrNodeOffline
+		if ended {
+			return "", false, ErrNodeOffline
+		}
+		return "", false, ErrNodeLost
 	}
 	select {
 	case r, ok := <-ch:

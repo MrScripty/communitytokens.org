@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ type Manifest struct {
 }
 
 // Host is one origin the plugin may call, with the methods it may use and, optionally, the secret
-// the node adds in a header.
+// the node adds in a header and the path prefix every request's path must sit under.
 type Host struct {
 	Scheme       string   `json:"scheme"`
 	Host         string   `json:"host"`
@@ -42,6 +43,7 @@ type Host struct {
 	Methods      []string `json:"methods"`
 	Secret       string   `json:"secret,omitempty"`
 	SecretHeader string   `json:"secret_header,omitempty"`
+	PathPrefix   string   `json:"path_prefix,omitempty"`
 }
 
 // Limits are the ceilings one call runs under.
@@ -58,6 +60,7 @@ const (
 	maxSchemaDepth = 32
 	maxHosts       = 8
 	maxSecrets     = 8
+	maxPathPrefix  = 256
 )
 
 var (
@@ -67,8 +70,17 @@ var (
 	headerRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,63}$`)
 	labelRe  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	tldRe    = regexp.MustCompile(`[a-z]`)
+	// prefixRe is an absolute path of unreserved and sub-delimiter characters, without ';', with no
+	// empty segment and no trailing slash, or "/" alone.
+	prefixRe = regexp.MustCompile(`^/([A-Za-z0-9._~!$&'()*+,=:@-]+(/[A-Za-z0-9._~!$&'()*+,=:@-]+)*)?$`)
 
-	forbiddenHeaders = []string{"host", "content-length", "transfer-encoding", "connection", "cookie"}
+	// forbiddenHeaders are the names a secret may not travel in: headers that frame or route the
+	// request, that the node sets itself, and the three a guest may set.
+	forbiddenHeaders = []string{
+		"host", "content-length", "transfer-encoding", "connection", "cookie",
+		"user-agent", "accept-encoding", "expect", "upgrade", "te", "trailer", "proxy-authorization",
+		"accept", "accept-language", "content-type",
+	}
 )
 
 // Parse reads one JSON object, refuses unknown fields and anything after the object, then
@@ -267,6 +279,9 @@ func (m Manifest) checkHosts() error {
 				return fmt.Errorf("hosts[%d].methods: %q is not GET or POST", i, mt)
 			}
 		}
+		if h.PathPrefix != "" && !validPathPrefix(h.PathPrefix) {
+			return fmt.Errorf("hosts[%d].path_prefix: must be an absolute path of at most %d bytes with no dot segment, empty segment, trailing slash, escape or ';'", i, maxPathPrefix)
+		}
 		if (h.Secret == "") != (h.SecretHeader == "") {
 			return fmt.Errorf("hosts[%d].secret: secret and secret_header are given together", i)
 		}
@@ -280,6 +295,18 @@ func (m Manifest) checkHosts() error {
 		}
 	}
 	return nil
+}
+
+func validPathPrefix(p string) bool {
+	if len(p) > maxPathPrefix || !prefixRe.MatchString(p) {
+		return false
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func validHostName(h string) bool {
@@ -441,14 +468,46 @@ func foldKey(s string) string {
 // Outbound reports whether the manifest names at least one host.
 func (m Manifest) Outbound() bool { return len(m.Hosts) > 0 }
 
-// Allows returns the manifest host that matches the method, scheme, host and port exactly.
-func (m Manifest) Allows(method, scheme, host string, port int) (Host, bool) {
+// Allows returns the manifest host that matches the method, scheme, host and port exactly, and
+// whose path_prefix, when it has one, holds path. path is the request's path as it is sent, with
+// its escapes; a host without a path_prefix matches every path.
+func (m Manifest) Allows(method, scheme, host string, port int, path string) (Host, bool) {
 	for _, h := range m.Hosts {
-		if h.Scheme == scheme && h.Host == host && h.Port == port && slices.Contains(h.Methods, method) {
+		if h.Scheme == scheme && h.Host == host && h.Port == port && slices.Contains(h.Methods, method) &&
+			underPrefix(h.PathPrefix, path) {
 			return h, true
 		}
 	}
 	return Host{}, false
+}
+
+// underPrefix reports whether the escaped path, decoded, is prefix or lies below it. It refuses
+// every path a server could read as another.
+func underPrefix(prefix, escaped string) bool {
+	if prefix == "" {
+		return true
+	}
+	if escaped == "" {
+		escaped = "/"
+	}
+	if low := strings.ToLower(escaped); strings.Contains(low, "%2f") || strings.Contains(low, "%5c") {
+		return false
+	}
+	p, err := url.PathUnescape(escaped)
+	if err != nil || !strings.HasPrefix(p, "/") || !utf8.ValidString(p) || strings.ContainsAny(p, "\\%") ||
+		strings.IndexFunc(p, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0 {
+		return false
+	}
+	segs := strings.Split(p[1:], "/")
+	for i, seg := range segs {
+		if seg == "" && i < len(segs)-1 {
+			return false
+		}
+		if name, _, _ := strings.Cut(seg, ";"); name != "" && strings.Trim(name, ". ") == "" {
+			return false
+		}
+	}
+	return prefix == "/" || p == prefix || strings.HasPrefix(p, prefix+"/")
 }
 
 // FileSHA256 returns the lower-case hex SHA-256 of b.
