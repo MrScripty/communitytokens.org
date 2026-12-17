@@ -89,7 +89,7 @@ func DecodeToolFrame(b []byte) (ToolFrame, error) {
 // ReceiptVersion is the receipt's v: the gateway writes it, and the node accepts no other.
 const ReceiptVersion = 1
 
-// NodeTokenPrefix starts every node token (ADR 0021).
+// NodeTokenPrefix starts every node token (ADR 0023).
 const NodeTokenPrefix = "cte_"
 
 // ValidNodeToken reports whether token has the form the gateway issues: NodeTokenPrefix and 52
