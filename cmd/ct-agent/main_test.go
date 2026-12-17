@@ -135,7 +135,7 @@ func TestKeepAliveFlag(t *testing.T) {
 	const native = "models ct-agent serves through Ollama's native chat"
 	var out bytes.Buffer
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]") ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--events json] [--drain-timeout DURATION] [--config PATH]") ||
 		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
 		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), native) ||
 		!strings.Contains(out.String(), "other models keep the engine's own setting") {
@@ -155,8 +155,8 @@ func TestRunCommands(t *testing.T) {
 		code        int
 		out, errOut string
 	}{
-		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]", ""},
-		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]", ""},
+		{[]string{"enroll", "--help"}, 0, "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]", ""},
+		{[]string{"configure", "--help"}, 0, "Usage: ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]", ""},
 		{[]string{"help"}, 0, "127.0.0.1", ""},
 		{[]string{"version"}, 0, "ct-agent 0.1.12 (dev)\n", ""},
 		{[]string{}, 2, "", "Usage:"},

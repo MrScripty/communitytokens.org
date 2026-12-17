@@ -1,11 +1,12 @@
 // Command ct-agent shares a model on this computer through communitytokens.org.
 //
 //	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
-//	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]
-//	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]
+//	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]
+//	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]
 //	ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N]
-//	             [--config PATH]
-//	ct-agent status [--config PATH]
+//	             [--events json] [--drain-timeout DURATION] [--config PATH]
+//	ct-agent status [--json] [--config PATH]
+//	ct-agent version [--json]
 package main
 
 import (
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/agent"
+	"github.com/past5/communitytokens.org/internal/agent/event"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -42,10 +44,17 @@ Usage:
 
 Each command takes --config PATH (default ~/.communitytokens/config.json).
 
+For a program that runs ct-agent:
+  enroll, configure, status and version take --json: standard output holds JSON lines, the last one
+  the result or an error with a stable code, and nothing is asked (enroll and configure need --model).
+  run takes --events json: one JSON line per event on standard output, human lines on standard error.
+  On SIGTERM, run lets the calls in flight finish, up to --drain-timeout DURATION (default 30s),
+  and answers new calls with 503; Ctrl-C or a second signal stops them at once.
+
 A program that supervises ct-agent can keep the box token out of config.json: enroll
---no-save-token prints the token once, on a line that starts with "ct-box-token: ", and
-run --token-stdin or --token-fd N reads it from the first line of standard input or of
-descriptor N at each start.
+--no-save-token prints the token once, on a line that starts with "ct-box-token: " (with --json,
+in the enrolled line's box_token), and run --token-stdin or --token-fd N reads it from the first
+line of standard input or of descriptor N at each start.
 
 enroll, configure and run take --engine-key-fd N on macOS and Linux: a supervisor whose engine
 wants a key passes it on the first line of inherited descriptor N. ct-agent sends it as a bearer
@@ -55,6 +64,14 @@ token to the engine alone, and never prints or saves it; enroll and configure ne
 // runAgent serves the box; tests stand in for it.
 var runAgent = agent.Run
 
+// termDrain closes when SIGTERM asks run to drain; main sets it, and nil never closes.
+var termDrain <-chan struct{}
+
+// defaultOpenTTY opens the terminal enroll and configure ask on; openTTY is it, and tests stand in.
+func defaultOpenTTY() (*os.File, error) { return os.Open("/dev/tty") }
+
+var openTTY = defaultOpenTTY
+
 // enrollAgent enrolls this computer; tests stand in for it.
 var enrollAgent = agent.Enroll
 
@@ -63,38 +80,91 @@ var stdin io.Reader
 
 var synopsis = map[string]string{
 	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
-		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
-	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
-	"status":    "ct-agent status [--config PATH]",
+		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]",
+	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]",
+	"run": "ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] " +
+		"[--events json] [--drain-timeout DURATION] [--config PATH]",
+	"status": "ct-agent status [--json] [--config PATH]",
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-ctx.Done()
-		stop() // a second Ctrl-C ends the program at once
-	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	drain := make(chan struct{})
+	termDrain = drain
+	go watchSignals(sigs, len(os.Args) > 1 && os.Args[1] == "run", drain, cancel, func() { signal.Stop(sigs) })
 	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// watchSignals turns signals into stops. Ctrl-C stops at once (cancel). SIGTERM closes drain when
+// drains is set, as for run, which then lets its calls in flight finish; a signal after that stops
+// at once. Other commands stop at once on SIGTERM too. After cancel the signals take their default
+// action again (reset), so one more ends the program at once.
+func watchSignals(sigs <-chan os.Signal, drains bool, drain chan<- struct{}, cancel, reset func()) {
+	s := <-sigs
+	if drains && s == syscall.SIGTERM {
+		close(drain)
+		<-sigs
+	}
+	cancel()
+	reset()
+}
+
+// wantsJSON reports whether args ask for JSON output, read before the flags are parsed, so an
+// error in the flags themselves comes back as JSON too.
+func wantsJSON(args []string) bool {
+	for i, a := range args {
+		switch a {
+		case "--json", "-json", "--json=true", "-json=true", "--events=json", "-events=json":
+			return true
+		case "--events", "-events":
+			if i+1 < len(args) && args[i+1] == "json" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// failure ends a command that failed. Without JSON it returns human, the exit code the command
+// always had. With JSON it writes the error line, with err's stable code, and returns that code's
+// exit code.
+func failure(w *event.Writer, cmd, code, msg string, human int) int {
+	if w == nil {
+		return human
+	}
+	exit := event.ExitCode(code)
+	_ = w.Write(&event.Failure{Command: cmd, Error: code, Message: msg, ExitCode: exit})
+	return exit
+}
+
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	var w *event.Writer
+	if wantsJSON(args) {
+		w = event.NewWriter(stdout, nil)
+	}
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, usage)
 		return 2
 	}
 	cmd, args := args[0], args[1:]
+	usageFailure := func(msg string) int { return failure(w, cmd, event.CodeUsage, msg, 2) }
 	switch cmd {
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprint(stdout, usage)
 		return 0
 	case "version", "--version":
+		if w != nil {
+			_ = w.Write(&event.Version{Version: agent.Version, Revision: agent.Revision})
+			return 0
+		}
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
 	case "enroll", "configure", "run", "status":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
-		return 2
+		return usageFailure(fmt.Sprintf("unknown command %q", cmd))
 	}
 
 	fs := flag.NewFlagSet("ct-agent "+cmd, flag.ContinueOnError)
@@ -105,6 +175,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	configPath := fs.String("config", "", "configuration `file` (default ~/.communitytokens/config.json)")
 	server, engineURL := new(string), new(string)
 	var models []string
+	jsonFlag := new(bool)
 	if cmd == "enroll" {
 		fs.StringVar(server, "server", agent.DefaultServer, "the gateway's `URL`")
 	}
@@ -115,12 +186,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return nil
 		})
 	}
+	if cmd == "enroll" || cmd == "configure" || cmd == "status" {
+		fs.BoolVar(jsonFlag, "json", false, "write JSON lines on standard output, the last one the result or an error with a stable code; "+
+			"human text goes to standard error, and nothing is asked")
+	}
 	keepAlive := new(time.Duration)
 	slots := new(int)
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
 	vouchedOnly := new(bool)
 	engineKeyFD := new(int)
+	events := new(string)
+	drainTimeout := new(time.Duration)
 	if cmd == "enroll" || cmd == "configure" || cmd == "run" {
 		fs.IntVar(engineKeyFD, "engine-key-fd", -1, "read the engine's key from the first line of inherited file `descriptor` N "+
 			"(macOS and Linux) and send it to the engine alone as a bearer token; never printed or saved")
@@ -145,6 +222,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+
 				"reaches; other models keep the engine's own setting")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
+		fs.StringVar(events, "events", "", "`json` writes one JSON line per event on standard output (starting, engine_detected, "+
+			"engine_lost, connected, models_changed, disconnected, call, shutting_down, stopped, error) and moves the human lines to standard error")
+		fs.DurationVar(drainTimeout, "drain-timeout", agent.DefaultDrainTimeout,
+			"after SIGTERM, how long the calls in flight may finish before run stops them; new calls get 503 meanwhile")
 	}
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
@@ -155,17 +236,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if err != nil {
-		return 2
+		return usageFailure(err.Error())
+	}
+	// The flags decide: --json=false, say, turns the JSON lines off again.
+	w = nil
+	if *jsonFlag || *events == "json" {
+		w = event.NewWriter(stdout, nil)
+	}
+	bad := func(msg string) int {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
+		fs.Usage()
+		return failure(w, cmd, event.CodeUsage, msg, 2)
+	}
+	if *events != "" && *events != "json" {
+		return bad("--events takes json")
 	}
 	if *keepAlive < 0 {
-		_, _ = fmt.Fprintf(stderr, "ct-agent: --keep-alive must be 0 or more, such as 30m or 2h\n")
-		fs.Usage()
-		return 2
+		return bad("--keep-alive must be 0 or more, such as 30m or 2h")
 	}
 	if *slots < 0 || *slots > 2 {
-		_, _ = fmt.Fprintf(stderr, "ct-agent: --slots must be between 0 and 2\n")
-		fs.Usage()
-		return 2
+		return bad("--slots must be between 0 and 2")
+	}
+	if *drainTimeout < 0 {
+		return bad("--drain-timeout must be 0 or more, such as 30s or 2m")
 	}
 	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet, engineKeyFDSet bool
 	fs.Visit(func(f *flag.Flag) {
@@ -184,9 +277,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	})
 	allowEndpoints, epErr := parseEndpointsFlag(*allowEndpointsRaw)
 	if epErr != nil {
-		_, _ = fmt.Fprintf(stderr, "ct-agent: %v\n", epErr)
-		fs.Usage()
-		return 2
+		return bad(epErr.Error())
 	}
 	msg := ""
 	switch {
@@ -199,14 +290,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		msg = fdFlagProblem("--engine-key-fd", *engineKeyFD)
 	}
 	if msg != "" {
-		_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
-		fs.Usage()
-		return 2
+		return bad(msg)
 	}
 	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
-		return 2
+		return failure(w, cmd, event.CodeUsage, "Usage: "+synopsis[cmd], 2)
+	}
+	if w != nil && (cmd == "enroll" || cmd == "configure") && len(models) == 0 {
+		return bad("--json needs --model NAME (or all): with --json ct-agent asks nothing")
 	}
 	// Secrets from a supervisor go to the agent in memory only (ADR 0021, ADR 0022).
 	var token, engineKey string
@@ -225,7 +317,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
-		return 1
+		return failure(w, cmd, event.CodeUsage, err.Error(), 1)
 	}
 	modelArg := strings.Join(models, ",")
 	env := agent.Env{
@@ -240,32 +332,44 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		AllowEndpointsSet: allowEndpointsSet,
 		VouchedOnly:       *vouchedOnly,
 		VouchedOnlySet:    vouchedOnlySet,
+		Events:            w,
 		Token:             token,
 		NoSaveToken:       *noSaveToken,
 		EngineKey:         engineKey,
 	}
+	if w != nil { // standard output holds the JSON lines alone
+		env.Out = stderr
+	}
+	// ask is where enroll and configure read their answers: the terminal, unless --json asks nothing.
+	ask := func() (io.Reader, func()) {
+		if w != nil {
+			return nil, func() {}
+		}
+		return promptInput(os.Stdin, openTTY)
+	}
 	switch cmd {
 	case "enroll":
-		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		in, done := ask()
 		env.In = in
 		err = enrollAgent(ctx, env, pos[0], *server, modelArg)
 		done()
 	case "configure":
-		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		in, done := ask()
 		env.In = in
 		err = agent.Configure(ctx, env, modelArg)
 		done()
 	case "run":
+		env.Drain, env.DrainTimeout = termDrain, *drainTimeout
 		err = runAgent(ctx, env)
 	case "status":
 		err = agent.Status(ctx, env)
 		if errors.Is(err, agent.ErrNotEnrolled) {
-			return 1 // Status said why
+			return failure(w, cmd, event.CodeNotEnrolled, err.Error(), 1) // Status said why
 		}
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
-		return 1
+		return failure(w, cmd, agent.ErrorCode(err), err.Error(), 1)
 	}
 	return 0
 }

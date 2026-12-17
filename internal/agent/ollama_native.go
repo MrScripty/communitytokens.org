@@ -559,6 +559,7 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 		nr.KeepAlive = rl.keepAlive.String()
 	}
 	n := rl.seq.Add(1)
+	noteRequest(ctx, n)
 	start := time.Now()
 	rl.say("request %d: %s", n, model)
 	b, _ := json.Marshal(nr)
@@ -573,12 +574,14 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 		rl.fail(ctx, send, req.ID, n, "engine unavailable", err)
 		return
 	}
+	noteReached(ctx)
 	defer func() { _ = resp.Body.Close() }() // before the answer ends this closes the engine connection, which ends the generation
 	done := func(status int, c *nativeChunk) {
 		tokens := ""
 		if c != nil {
 			if u := c.usage(); u != nil {
 				tokens = fmt.Sprintf(", %d prompt + %d completion tokens", u["prompt_tokens"], u["completion_tokens"])
+				noteTokens(ctx, true, u["prompt_tokens"], u["completion_tokens"])
 			}
 		}
 		rl.say("request %d done: %d%s, %.1f s", n, status, tokens, time.Since(start).Seconds())
