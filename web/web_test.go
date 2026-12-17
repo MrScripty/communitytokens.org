@@ -112,8 +112,9 @@ var links = map[string]bool{
 	"https://github.com/economyofwisdom/communitytokens.org": true,
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
-	"mailto:sev@economyofwisdom.com":                         true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.communitytokens.org/v1":             true, // the API address the AI user section shows as text
+	"https://bc-ai.ca/":                          true, // the partner the landing page's footer names (ADR 0025)
+	"mailto:sev@economyofwisdom.com":             true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.communitytokens.org/v1": true, // the API address the AI user section shows as text
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
