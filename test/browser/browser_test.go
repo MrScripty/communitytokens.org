@@ -615,6 +615,12 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Donate shows without a donate URL")
 		}
 	}
+	// The key form's rate line shows the limits /api/site gives, the proxy's defaults here.
+	p.wait("the rate line", `!document.querySelector("[data-rate-line]").hidden`, 5*time.Second)
+	if got, want := eval[string](p, "the rate line", `document.querySelector("[data-rate-line]").textContent`),
+		"Each key allows 120 calls a minute and 2,000 a day."; got != want {
+		t.Errorf("rate line %q, want %q", got, want)
+	}
 	checkPage(t, p)
 	checkTextSizes(t, p)
 	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1 .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
@@ -787,9 +793,14 @@ func walk(t *testing.T, vp viewport) {
 
 	p.wait("the machine summary", `!document.querySelector("#enroll-machine").hidden`, 10*time.Second)
 	facts := p.text("#machine-facts")
-	for _, want := range []string{"studio-mbp", "Apple M4 Pro", "48 GB", "20", "macOS 15.7.4", "Ollama 0.40.21", model + " (56.8B, nvfp4, context 1,048,576, model maximum)"} {
+	for _, want := range []string{"studio-mbp", "Apple M4 Pro", "48 GB", "20", "macOS", "Ollama", model + " (56.8B, nvfp4, context 1,048,576, model maximum)"} {
 		if !strings.Contains(facts, want) {
 			t.Errorf("machine summary %q lacks %q", facts, want)
+		}
+	}
+	for _, leak := range []string{"15.7.4", "0.40.21"} {
+		if strings.Contains(facts, leak) {
+			t.Errorf("machine summary %q leaked version %q", facts, leak)
 		}
 	}
 	p.snap("machine-confirm", "#enroll-machine")
@@ -932,11 +943,16 @@ func walk(t *testing.T, vp viewport) {
 	}
 	d.wait("the badges on the card", `[...document.querySelectorAll("`+card+` .badge-row a")].map((a) => a.hash).join(" ") === `+jsString(badgeRow()), 3*live)
 	cardText := d.text(card)
-	for _, want := range []string{"Studio laptop", "Online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS 15.7.4",
-		"Ollama 0.40.21", model + " (56.8B, nvfp4, context 1,048,576, model maximum)", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
+	for _, want := range []string{"Studio laptop", "Online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
+		"Ollama", model + " (56.8B, nvfp4, context 1,048,576, model maximum)", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
 		"Get an API key on the home page to try this box."} {
 		if !strings.Contains(cardText, want) {
 			t.Errorf("card %q lacks %q", cardText, want)
+		}
+	}
+	for _, leak := range []string{"15.7.4", "0.40.21"} {
+		if strings.Contains(cardText, leak) {
+			t.Errorf("card %q leaked version %q", cardText, leak)
 		}
 	}
 	// The title is the producer's declared display name, tagged as the other declared fields are.
