@@ -287,7 +287,7 @@ func (h *Hub) onlineSnapshots() []boxSnapshot {
 		out = append(out, boxSnapshot{
 			name:         name,
 			models:       slices.Clone(b.card.Models),
-			capabilities: slices.Clone(b.card.Capabilities),
+			capabilities: capabilitiesForCard(*b.card),
 			allowTools:   allowToolsOf(*b.card),
 			vouchedOnly:  b.card.VouchedOnly,
 			running:      b.running,

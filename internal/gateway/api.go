@@ -750,6 +750,23 @@ func capabilitiesOf(caps []string) []string {
 	return out
 }
 
+// capabilitiesForCard normalizes a box's reported capabilities and strips false media endpoints
+// emitted by pre-fix agents probing engines whose global JSON body parser answers 415 on every
+// POST path (such as LM Studio, which serves chat and models only).
+func capabilitiesForCard(c proto.Card) []string {
+	caps := capabilitiesOf(c.Capabilities)
+	if strings.EqualFold(strings.TrimSpace(c.Engine.Name), "LM Studio") {
+		out := make([]string, 0, len(caps))
+		for _, name := range caps {
+			if name == proto.CapChat {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	return caps
+}
+
 // allowToolsSince is the first agent version whose hello card reports allow_tools (ADR 0012).
 var allowToolsSince = [3]int{0, 1, 8}
 
@@ -845,7 +862,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 			log.Printf("box %s: card: %v", b.Name, err)
 		}
 	}
-	caps := capabilitiesOf(c.Capabilities)
+	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
