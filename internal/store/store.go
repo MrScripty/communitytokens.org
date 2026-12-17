@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS badge_awards (
   source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
   PRIMARY KEY (box, badge));
 CREATE TABLE IF NOT EXISTS vouches (
-  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key')),
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key','node')),
   subject_id TEXT NOT NULL,
   voucher TEXT NOT NULL,
   vouched_at INTEGER NOT NULL,
@@ -94,6 +94,26 @@ CREATE TABLE IF NOT EXISTS mcp_counts (
   keyed INTEGER NOT NULL CHECK (keyed IN (0,1)),
   calls INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, tool, keyed));
+CREATE TABLE IF NOT EXISTS exec_nodes (
+  name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
+  disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)));
+CREATE INDEX IF NOT EXISTS exec_nodes_token_hash ON exec_nodes(token_hash);
+CREATE TABLE IF NOT EXISTS plugins (
+  name TEXT PRIMARY KEY, manifest_json TEXT NOT NULL, sha256 TEXT NOT NULL,
+  approved_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)));
+CREATE TABLE IF NOT EXISTS plugin_nodes (
+  plugin TEXT NOT NULL, node TEXT NOT NULL, PRIMARY KEY (plugin, node));
+CREATE TABLE IF NOT EXISTS tool_calls (
+  id TEXT PRIMARY KEY, ts INTEGER NOT NULL, node TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL,
+  key_id TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK (status IN ('ok','tool_error','node_error','timeout','no_node')));
+CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
+CREATE TABLE IF NOT EXISTS tool_refusals (
+  key_id TEXT NOT NULL, step TEXT NOT NULL CHECK (step IN ('vouch','rate','schema','nsfc')),
+  n INTEGER NOT NULL DEFAULT 0, last_at INTEGER NOT NULL, PRIMARY KEY (key_id, step));
+CREATE TABLE IF NOT EXISTS nsfc_refusals (
+  key_id TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS nsfc_refusals_key ON nsfc_refusals(key_id, at);
 `
 
 // addedColumns are the columns added after the first schema, as (table, column, definition).
@@ -162,7 +182,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -1815,4 +1835,36 @@ func (s *Store) CountBrowserTabs(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM browser_tabs`).Scan(&n)
 	return n, err
+}
+
+// migrateVouchSubjects rebuilds a vouches table whose CHECK predates the node subject. SQLite
+// changes a CHECK only by making the table again, so the rows move to a new table and the index
+// is made again. It runs in Open's transaction.
+func migrateVouchSubjects(ctx context.Context, tx *sql.Tx) error {
+	var ddl string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='vouches'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'"+VouchSubjectNode+"'") {
+		return nil
+	}
+	for _, q := range []string{
+		`CREATE TABLE vouches_new (
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key','node')),
+  subject_id TEXT NOT NULL,
+  voucher TEXT NOT NULL,
+  vouched_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  PRIMARY KEY (subject_type, subject_id, voucher))`,
+		`INSERT INTO vouches_new(subject_type,subject_id,voucher,vouched_at,revoked_at)
+		 SELECT subject_type,subject_id,voucher,vouched_at,revoked_at FROM vouches`,
+		`DROP TABLE vouches`,
+		`ALTER TABLE vouches_new RENAME TO vouches`,
+		`CREATE INDEX IF NOT EXISTS vouches_voucher ON vouches(voucher)`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }

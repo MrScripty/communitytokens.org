@@ -314,7 +314,7 @@
     </div>
     <div class="flow">
       <form id="key-form" class="panel" novalidate>
-        <p id="notice" class="notice">Your prompts are processed on the producer's own computer, which can read them. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.</p>
+        <p id="notice" class="notice">Your prompts are processed on the producer's own computer, which can read them. Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.</p>
         <div class="check">
           <input type="checkbox" id="accept" aria-describedby="notice">
           <label for="accept">I accept this notice</label>
@@ -328,7 +328,7 @@
           <button type="submit" class="go" id="key-button">Get a key</button>
           <p id="key-message" class="message" role="status"></p>
         </div>
-        <p class="hint">Each key allows 20 calls a minute and 200 a day.</p>
+        <p class="hint" data-rate-line hidden>Each key allows <span data-rate-minute></span> calls a minute and <span data-rate-day></span> a day.</p>
       </form>
 
       <div id="key-result" class="panel step" hidden>
@@ -402,13 +402,21 @@
 
 <footer class="window site-foot">
   <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
+    <div class="foot-logos">
+      <picture>
+        <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
+        <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
+      </picture>
+      <picture>
+        <source type="image/webp" srcset="/img/partners/bcai-logo.webp">
+        <img class="partner-logo" src="/img/partners/bcai-logo.png" width="180" height="180" alt="BC + AI Ecosystem Association logo">
+      </picture>
+    </div>
     <div class="foot-text">
       <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+      <p>In partnership with the <a href="https://bc-ai.ca/" target="_blank" rel="noopener noreferrer"><span class="nowrap">BC + AI</span> Ecosystem Association</a></p>
       <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
+      <p>Partner logos belong to their owners</p>
       <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
     </div>
   </div>

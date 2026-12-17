@@ -240,28 +240,39 @@ func MultipartModel(contentType string, body []byte) (string, error) {
 	return model, nil
 }
 
-// Codec sends and receives Frames as JSON text messages over a websocket.
-type Codec struct {
+// wire holds the websocket send and receive bodies that Codec and ToolCodec share: one JSON text
+// message per frame, writes serialized.
+type wire struct {
 	conn *websocket.Conn
 	mu   sync.Mutex
 }
 
-func NewCodec(c *websocket.Conn) *Codec { return &Codec{conn: c} }
-
-// Send writes one frame. It is safe for concurrent use.
-func (c *Codec) Send(ctx context.Context, f Frame) error {
-	b, err := json.Marshal(f)
+func (w *wire) send(ctx context.Context, v any) error {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.conn.Write(ctx, websocket.MessageText, b)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.conn.Write(ctx, websocket.MessageText, b)
 }
+
+func (w *wire) recv(ctx context.Context) ([]byte, error) {
+	_, b, err := w.conn.Read(ctx)
+	return b, err
+}
+
+// Codec sends and receives Frames as JSON text messages over a websocket.
+type Codec struct{ w wire }
+
+func NewCodec(c *websocket.Conn) *Codec { return &Codec{w: wire{conn: c}} }
+
+// Send writes one frame. It is safe for concurrent use.
+func (c *Codec) Send(ctx context.Context, f Frame) error { return c.w.send(ctx, f) }
 
 // Recv reads the next frame. Only one goroutine should call it at a time.
 func (c *Codec) Recv(ctx context.Context) (Frame, error) {
-	_, b, err := c.conn.Read(ctx)
+	b, err := c.w.recv(ctx)
 	if err != nil {
 		return Frame{}, err
 	}

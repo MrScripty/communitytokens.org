@@ -3,12 +3,46 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/store"
 )
+
+// maxKeyVouchesPerBox is how many key vouches one box may give at a time, and how many it may give
+// in vouchCapWindow, revoked ones included. Box vouches have no cap.
+const maxKeyVouchesPerBox = 20
+
+// vouchCapWindow is the time the daily count of key vouches covers.
+const vouchCapWindow = 24 * time.Hour
+
+// errVouchCap is the refusal for a box's key vouch past the cap: the text of the 409 and of the
+// admin error.
+var errVouchCap = fmt.Errorf("This box has given %d key vouches. Revoke one before giving another.", maxKeyVouchesPerBox) //nolint:staticcheck // the text is a sentence that people read
+
+// errVouchDayCap is the refusal for a box's key vouch past the cap in vouchCapWindow.
+var errVouchDayCap = fmt.Errorf("This box has given %d key vouches in the last 24 hours. Try again later.", maxKeyVouchesPerBox) //nolint:staticcheck // the text is a sentence that people read
+
+// giveVouch records a vouch from by for (subjectType, subjectID), or restores it. A box's key vouch
+// goes through the caps (store.AddKeyVouchCapped): errVouchCap answers one past 20 that stand, and
+// errVouchDayCap one past 20 given in 24 hours, revoked ones included. The steward
+// and box and node vouches have no cap. The admin command and POST /api/vouches both give vouches
+// here.
+func giveVouch(ctx context.Context, st *store.Store, subjectType, subjectID, by string, at time.Time) error {
+	if subjectType != store.VouchSubjectKey || by == store.VoucherSteward {
+		return st.AddVouch(ctx, subjectType, subjectID, by, at)
+	}
+	err := st.AddKeyVouchCapped(ctx, subjectID, by, at, maxKeyVouchesPerBox, vouchCapWindow)
+	if errors.Is(err, store.ErrVouchCap) {
+		return errVouchCap
+	}
+	if errors.Is(err, store.ErrVouchDayCap) {
+		return errVouchDayCap
+	}
+	return err
+}
 
 type vouchReq struct {
 	SubjectType string `json:"subject_type"` // "box" or "key"
@@ -167,7 +201,12 @@ func (g *Gateway) addVouch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot vouch for your own key")
 		return
 	}
-	if err := g.st.AddVouch(sctx, stType, subID, owner.OwnerBox, g.now().UTC()); err != nil {
+	err := giveVouch(sctx, g.st, stType, subID, owner.OwnerBox, g.now().UTC())
+	if errors.Is(err, errVouchCap) || errors.Is(err, errVouchDayCap) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	if err != nil {
 		internalError(w, "add vouch", err)
 		return
 	}
@@ -272,4 +311,38 @@ func (g *Gateway) getVouches(w http.ResponseWriter, r *http.Request) {
 		Count:       len(vouchers),
 		Vouchers:    vouchers,
 	})
+}
+
+// keyTrust is how far a key is trusted by the vouch gates: the vouched-only proxy, the unified
+// route, browser nodes, the showcase and the tool permission chain.
+type keyTrust int
+
+const (
+	trustNone    keyTrust = iota
+	trustOwner            // the owner key of an enabled box
+	trustVouched          // a key with at least one vouch that counts
+)
+
+// keyTrustOf reads key's trust from the store on every call. The owner key of an enabled box is
+// trustOwner. Any other key, the owner of a disabled or missing box included, is trustVouched when
+// it holds a vouch that counts (store.CountActiveVouches) and trustNone otherwise. It reads
+// key.OwnerBox and key.ID alone: the caller has already turned away a disabled key.
+func keyTrustOf(ctx context.Context, st *store.Store, key store.Key) (keyTrust, error) {
+	if key.OwnerBox != "" {
+		b, err := st.GetBox(ctx, key.OwnerBox)
+		if err == nil && !b.Disabled {
+			return trustOwner, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
+			return trustNone, err
+		}
+	}
+	n, err := st.CountActiveVouches(ctx, store.VouchSubjectKey, key.ID)
+	if err != nil {
+		return trustNone, err
+	}
+	if n > 0 {
+		return trustVouched, nil
+	}
+	return trustNone, nil
 }

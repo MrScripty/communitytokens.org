@@ -2,9 +2,10 @@
 #
 # The default rules, plus rules for the gateway's own secret formats: a
 # prefix followed by unpadded base32 of random bytes. Consumer and owner keys
-# carry 32 characters (20 bytes); box tokens, enrollment secrets and invite
-# codes carry 52 (32 bytes). Each rule takes 32 or more characters so either
-# length matches. The gateway writes lower case, so the rules ignore case.
+# carry 32 characters (20 bytes); box tokens, enrollment secrets, invite
+# codes and Execution Node tokens carry 52 (32 bytes). Each rule takes 32 or
+# more characters so either length matches. The gateway writes lower case, so
+# the rules ignore case.
 #
 # ./check.sh secrets and ./check.sh precommit read this file.
 # scripts/test/test_check.sh feeds each fixture under testdata/secrets/ to
@@ -49,3 +50,9 @@ id = "ct-invite"
 description = "Community Tokens producer invite code"
 regex = '''(?i)\b(cti_[A-Z2-7]{32,})\b'''
 keywords = ["cti_"]
+
+[[rules]]
+id = "ct-node-token"
+description = "Community Tokens Execution Node token"
+regex = '''(?i)\b(cte_[A-Z2-7]{32,})\b'''
+keywords = ["cte_"]

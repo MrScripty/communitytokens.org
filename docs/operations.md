@@ -1,6 +1,7 @@
 # Operations
 
-How merges, gate changes, flaky tests, the change freeze and CI outages work.
+How merges, gate changes, flaky tests, the change freeze, CI outages and the
+receipt key work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -106,3 +107,73 @@ A CI run bills 14 to 15 minutes: nine jobs, each rounded up to the whole
 minute (read on 11 December 2026, when December's use stood at 353
 minutes). Read the remaining minutes before the freeze on Tuesday 15
 December 2026.
+
+## Tools and nodes
+
+The steward runs these with `deploy/admin.sh`. Each writes its record to the
+database. The permission chain reads it on every plugin tool call, so each
+switch applies on the next call, with no restart.
+
+| Command | Its effect on the next call |
+|---|---|
+| `pause-tools on` | Sets `tools_paused` in the settings table. Every plugin tool call is refused and keyed tool lists show no plugin tool. `pause-tools off` sets it back. |
+| `disable-plugin NAME` | Marks the plugin disabled. Calls to it are refused and lists leave it out. `enable-plugin NAME` clears the mark. |
+| `disable-node NAME` | Marks the node disabled. The chain sends it no call, and its connection closes at its next heartbeat, within 15 s, and it cannot connect. `enable-node NAME` lets it connect again. |
+| `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. A plugin with hosts runs on bound nodes alone. |
+| `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. A key with no vouch that counts, and no enabled box of its own, is refused. |
+| `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. A node with no vouch that counts gets no call. |
+| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. |
+
+Setting up a node:
+
+1. `add-node NAME` prints the node's `cte_` token once. Give it to the node's
+   operator by a private route; the gateway stores its hash alone.
+2. `vouch node NAME` records the steward's vouch, and `vouch node NAME BOX`
+   records a box's.
+3. `approve-plugin FILE` approves a manifest that passes `plugin.Parse`. It
+   refuses an input schema that holds a `$ref`, `$dynamicRef` or `$defs` key,
+   in any case, or nests deeper than 32 levels, and the error names the tool and the rule
+   (ADR 0025). Approving again replaces the
+   earlier manifest of that name and keeps its disabled mark. When the new
+   manifest's hosts, schemes, ports or methods differ, the plugin's bindings
+   are removed and the command names the nodes. The command prints the
+   module hash and the manifest hash. A node runs the plugin only with a
+   byte-for-byte copy of that manifest (ADR 0023).
+4. `bind-plugin NAME NODE` records that NODE may run a plugin that has
+   outbound hosts.
+
+Reading the counts:
+
+- `plugins` lists each plugin's module hash, its hosts and its bound nodes,
+  with disabled ones marked. `nodes` lists each node's active vouches.
+- `tool-calls [DAYS]` counts calls by tool, node and status over DAYS UTC days, today included
+  (7 by default). `mcp-counts [DAYS]` counts the directory tools.
+- `tool-refusals` counts refusals by key label and chain step, with every box
+  that has vouched for each key: a revoked vouch is marked `(revoked)` and a
+  box whose vouches no longer count `(not counting)`, so a box stays on the
+  record after it revokes. It shows labels, never key ids, and no arguments
+  or results: the ledger holds counts and timings only.
+
+## The receipt key
+
+The gateway signs a receipt for each tool call it sends an Execution Node
+(ADR 0023). The key is an Ed25519 seed in base64 in one file, mode 0600,
+owned by the gateway's user.
+
+- Where it lives: `receipt-ed25519.key` beside the database, which is
+  `/var/lib/ct/receipt-ed25519.key` on the host, unless
+  `ct-gateway serve --receipt-key PATH` names another file. The gateway makes
+  the file at its first start.
+- The gateway refuses to start when group or others can read the file. Set it
+  back with `chmod 600` and start again.
+- Backups: the deploy job's copies in `/var/lib/ct/backups` hold `ct.db`
+  alone. A backup of `/var/lib/ct` holds the key, and a copy of the key is as
+  secret as the key: anyone with one signs receipts as this gateway.
+- Rotation stops every node. A node pins the key from its first `welcome`
+  and runs no call after a `welcome` with another key. To rotate, tell each
+  node's operator first, then replace the file with a new key, or remove it
+  so the gateway makes one, and restart the gateway. Each operator then
+  re-runs `ct-exec enroll`, which clears the pin, and the node pins the new
+  key at its next `welcome`. `GET /api/gateway-key` shows the new key id.
+  Receipts signed before the rotation verify under the old public key alone,
+  so keep that public key where whoever checks old receipts can find it.

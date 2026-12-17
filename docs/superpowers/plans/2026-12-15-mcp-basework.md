@@ -21,6 +21,7 @@ Each stage is one pull request and leaves working, tested software. A stage bran
 | 3 | `feat/mcp-chain` | One vouch check, the vouch cap, the NSFC hook, the permission chain and plugin tools on `/mcp` |
 | 4 | `feat/mcp-sandbox` | The sandbox, the checked fetch, the plugin kit and the test plugin |
 | 5 | `feat/mcp-exec` | `ct-exec`, the end-to-end test, the build and the release lists |
+| 6 | `feat/mcp-conncore` | One connection core for the agent hub and the node hub, and one rate window |
 
 The design's build order put the plugin kit and the test plugins last. They move into stage 4, since the sandbox's tests need a guest to run. Stage 5 holds the node program and the end-to-end test.
 
@@ -213,7 +214,7 @@ func (s *Store) SetExecNodeDisabled(ctx context.Context, name string, disabled b
 func (s *Store) ListExecNodes(ctx context.Context) ([]ExecNode, error) // by name
 
 type Plugin struct { Name, ManifestJSON, SHA256 string; ApprovedAt time.Time; Disabled bool }
-func (s *Store) ApprovePlugin(ctx context.Context, p Plugin) error // inserts, or replaces manifest, hash and time; disabled stays as it was
+func (s *Store) ApprovePlugin(ctx context.Context, p Plugin, dropBindings bool) ([]string, error) // inserts, or replaces manifest, hash and time; disabled stays as it was; dropBindings removes the plugin's bindings in the same transaction and returns their nodes
 func (s *Store) GetPlugin(ctx context.Context, name string) (Plugin, error)
 func (s *Store) ListPlugins(ctx context.Context) ([]Plugin, error) // by name
 func (s *Store) SetPluginDisabled(ctx context.Context, name string, disabled bool) error
@@ -291,7 +292,7 @@ Validation rules, each with its own table case:
 |---|---|
 | `name` | `^[a-z][a-z0-9_]{2,47}$`, and no `ct_` prefix (the directory tools hold it) |
 | `description` | 1 to 1024 bytes of valid UTF-8 with no control character |
-| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12 |
+| `input_schema` | a JSON object of at most 16 384 bytes whose `type` is `object`, which resolves under draft 2020-12; it holds no `$ref`, `$dynamicRef` or `$defs` key anywhere, and no object or array sits deeper than 32 levels, unknown keywords included (ADR 0025) |
 | `sha256` | 64 lower-case hex characters |
 | `hosts` | at most 8; `scheme` is `https`; `host` is a lower-case DNS name with a dot, no trailing dot, no IP literal and no `localhost`; `port` 1 to 65535; `methods` a non-empty subset of `GET`, `POST` |
 | `secret`, `secret_header` | given together; the secret is in `secrets`; the header matches `^[A-Za-z][A-Za-z0-9-]{0,63}$` and is none of `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Cookie` |
@@ -301,9 +302,9 @@ Validation rules, each with its own table case:
 | `limits.max_result_bytes` | 1 to 262 144 |
 | `limits.max_requests`, `limits.max_response_bytes` | both 0 with no hosts; with hosts, 1 to 16 and 1 to 4 194 304 |
 
-- [ ] **Step 1: Write the failing tests.** `TestManifestValidate` (one valid manifest, then one mutation per rule, each expecting an error that names the field); `TestManifestParseStrict` (unknown field, two objects, an array); `TestCheckArgs` (schema with a required string and `additionalProperties: false`: missing, extra, wrong type and valid; `null` passes a schema with no required field); `TestAllows` (method, scheme, host and port each have to match; host compare is exact and lower-case); `FuzzManifestParse` (no panic; a manifest that parses also validates).
+- [ ] **Step 1: Write the failing tests.** `TestManifestValidate` (one valid manifest, then one mutation per rule, each expecting an error that names the field); `TestManifestParseStrict` (unknown field, two objects, an array); `TestCheckArgs` (schema with a required string and `additionalProperties: false`: missing, extra, wrong type and valid; `null` passes a schema with no required field); `TestAllows` (method, scheme, host and port each have to match; host compare is exact and lower-case); `FuzzManifestParse` (no panic; a manifest that parses also validates; its arguments are fuzzed too); `TestValidateBoundsSchema` (the schema walk refuses `$ref`, `$dynamicRef`, `$defs` and nesting past 32 levels, ADR 0025); `FuzzSchemaArgs` (`Validate`, then `CheckArgs` and the SDK's `AddTool`, end within 2 s with no panic).
 - [ ] **Step 2: Run** `go test ./internal/plugin -count=1`. Expected: FAIL (undefined).
-- [ ] **Step 3: Implement.** `CheckArgs` unmarshals the schema into `jsonschema.Schema`, resolves it with `Resolve(nil)` and calls `Validate` on the decoded arguments.
+- [ ] **Step 3: Implement.** `Validate` first walks the schema's raw JSON once and refuses a reference key or nesting past 32 levels (ADR 0025). `CheckArgs` unmarshals the schema into `jsonschema.Schema`, resolves it with `Resolve(nil)` and calls `Validate` on the decoded arguments.
 - [ ] **Step 4: Run** `go test ./internal/plugin -race -shuffle=on -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(plugin): the plugin manifest and its checks`.
 
@@ -365,7 +366,6 @@ type Receipt struct {
 	Call       string `json:"call"`        // the tool call's id, which is the ledger row's id
 	Node       string `json:"node"`
 	Tool       string `json:"tool"`
-	Label      string `json:"key"`         // the caller's key label
 	TS         int64  `json:"ts"`          // Unix seconds
 	ArgsSHA256 string `json:"args_sha256"` // of the frame's Args bytes
 }
@@ -408,11 +408,11 @@ type NodeHub struct {
 func NewNodeHub(st *store.Store, now func() time.Time, key ed25519.PrivateKey, domain string) *NodeHub
 func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request)
 func (h *NodeHub) Hosting(plugin, sha256 string) []string // online nodes whose latest hello lists that plugin with that hash, sorted
-type NodeCall struct { ID, Tool, KeyLabel string; Args json.RawMessage; Timeout time.Duration; MaxResultBytes int }
+type NodeCall struct { ID, Tool string; Args json.RawMessage; Timeout time.Duration; MaxResultBytes int }
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error)
 func (h *NodeHub) PublicKey() ed25519.PublicKey
 func (h *NodeHub) Close()
-var ErrNodeOffline, ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed error
+var ErrNodeOffline, ErrNodeLost, ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed error
 
 func (g *Gateway) SetNodes(h *NodeHub) // nil leaves the gateway with the directory tools alone
 ```
@@ -421,14 +421,14 @@ Behaviour the tests pin:
 
 - `ServeNode`: `Authorization: Bearer cte_...`; a missing or unknown token answers 401 and a disabled node 403. The node sends `hello` with its card within 10 s, or the hub closes the socket. The hub answers `welcome` with the node's name and the public key. A second connection on one token replaces the first. A later `hello` replaces the card. The read limit is 1 MiB.
 - Heartbeat as `Hub.heartbeat`: ping every `PingEvery`, close after `OfflineAfter` of silence, and close when the database shows the node disabled, deleted or given another token.
-- `Call`: build the receipt (`V: 1`, the domain, the key id, `c.ID`, the node, the tool, the label, `now()`, the SHA-256 of `c.Args`), sign it, send `call`, and wait for the `result` with that id until `c.Timeout + Grace`. Past that: `ErrNodeTimeout`, and a result that arrives later is dropped. The connection ending first: `ErrNodeOffline`. `e` of `busy`: `ErrNodeBusy`. `e` of `timeout`: `ErrNodeTimeout`. Any other `e`, text that is invalid UTF-8, or text longer than `c.MaxResultBytes`: `ErrNodeFailed`.
+- `Call`: build the receipt (`V: 1`, the domain, the key id, `c.ID`, the node, the tool, `now()`, the SHA-256 of `c.Args`), sign it, send `call`, and wait for the `result` with that id until `c.Timeout + Grace`. Past that: `ErrNodeTimeout`, and a result that arrives later is dropped. The connection ending first: `ErrNodeLost`, or `ErrNodeOffline` when the frame was never written. `e` of `busy`: `ErrNodeBusy`. `e` of `timeout`: `ErrNodeTimeout`. Any other `e`, text that is invalid UTF-8, or text longer than `c.MaxResultBytes`: `ErrNodeFailed`.
 - `GET /api/gateway-key` answers `{"alg":"ed25519","key_id":"...","public_key":"<base64>"}`.
 - The hub's log lines name the node and a reason. They hold no arguments and no result text.
 
 - [ ] **Step 1: Write the failing tests**, with a `fakeNode` helper beside `fakeAgent` that dials the test server and speaks `ToolFrame`.
   - `TestReceiptKeyFile`: a new path gets a 0600 file; a second load returns the same key; a 0644 file is refused; a file of garbage is refused.
   - `TestNodeConnectAuth`, `TestNodeHelloTimeout`, `TestNodeReplaced`, `TestNodeDisabledClosesConnection` (after `SetExecNodeDisabled`, the next heartbeat closes it and `Hosting` drops it).
-  - `TestNodeCallRoundTrip`: the node receives the tool and the exact argument bytes; the receipt verifies under `PublicKey()` and holds the node, tool, label, call id, time and argument hash; the result text comes back.
+  - `TestNodeCallRoundTrip`: the node receives the tool and the exact argument bytes; the receipt verifies under `PublicKey()` and holds the node, tool, call id, time and argument hash and no key label (ADR 0023); the result text comes back.
   - `TestNodeCallTimeout`, `TestNodeLateResultDropped`, `TestNodeGoesOfflineMidCall`, `TestNodeBusy`, `TestNodeResultTooLarge`, `TestNodeResultNotUTF8`, `TestNodeErrCodes` (`timeout` gives `ErrNodeTimeout`; each other `ToolErr*` but busy gives `ErrNodeFailed`).
   - `TestHosting`: a plugin under another hash is left out; an offline node is left out; a later `hello` without the plugin removes the node.
   - `TestGatewayKeyEndpoint`: the key id and public key match the hub's.
@@ -534,8 +534,8 @@ Each of the four sites keeps its own extra rule (the proxy's own-box shortcut, t
 - Produces:
 
 ```go
-// ToolCheck inspects one tool call before it is forwarded. It names the rule the call breaks.
-type ToolCheck func(ctx context.Context, tool string, args json.RawMessage) (rule string, refuse bool)
+// ToolCheck inspects one tool call before it is forwarded and reports whether to refuse it.
+type ToolCheck func(ctx context.Context, tool string, args json.RawMessage) (refuse bool, err error)
 func baseToolChecks() []ToolCheck
 ```
 
@@ -543,11 +543,10 @@ The base rules are deterministic and hold no content list. The rules that name c
 
 | Rule | Refuses |
 |---|---|
-| `args-size` | arguments over 16 384 bytes |
 | `args-depth` | JSON nested deeper than 8 |
 | `args-control` | a key or string value holding U+0000 to U+001F other than tab, line feed and carriage return, U+007F, U+202A to U+202E, or U+2066 to U+2069 |
 
-- [ ] **Step 1: Write the failing tests.** `TestBaseToolChecks`: each rule at its edge (16 384 bytes pass and 16 385 are refused; depth 8 passes and 9 is refused; `"‮"` in a value and in a key is refused; a line feed passes), each refusal naming its rule. `TestToolChecksStopAtFirst`: with two checks that both refuse, the second never runs. `FuzzBaseToolChecks`: arbitrary bytes cause no panic.
+- [ ] **Step 1: Write the failing tests.** `TestBaseToolChecks`: each rule at its edge (depth 8 passes and 9 is refused; `"‮"` in a value and in a key is refused; a line feed passes), each refusal naming its rule. `TestToolChecksStopAtFirst`: with two checks that both refuse, the second never runs. `FuzzBaseToolChecks`: arbitrary bytes cause no panic.
 - [ ] **Step 2: Run** `go test ./internal/gateway -run 'TestBaseToolChecks|TestToolChecksStopAtFirst' -count=1`. Expected: FAIL (undefined).
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/gateway -race -shuffle=on -count=1`. Expected: PASS.
@@ -576,7 +575,7 @@ The chain inside `callPluginTool`. Each step reads the database at call time.
 | # | Step | On failure |
 |---|---|---|
 | 1 | The request carries a valid key | Plugin tools exist on keyed servers alone, so the SDK answers -32602 unknown tool |
-| 2 | `tools_paused` is off | `toolRefused`, uncounted |
+| 2 | `tools_paused` is off, and the key is not in its NSFC cool-down | `toolRefused`, uncounted |
 | 3 | The plugin is approved and enabled | `toolRefused`, uncounted |
 | 4 | `keyTrustOf` is `trustOwner` or `trustVouched` | `toolRefused`, count `vouch` |
 | 5 | `Proxy.allow(key.ID)` | `toolRefused`, count `rate` |
@@ -584,7 +583,7 @@ The chain inside `callPluginTool`. Each step reads the database at call time.
 | 7 | Every `ToolCheck` | `toolRefused`, count `nsfc` |
 | 8 | A node: in `Hosting(name, sha256)`, enabled, holding a vouch that counts, and bound to the plugin when the manifest names hosts | `toolUnavailable`, one row with status `no_node` |
 
-Past step 8 the gateway picks among the nodes in turn, calls `NodeHub.Call` with the manifest's timeout and result cap, and on `ErrNodeBusy` or `ErrNodeOffline` tries each remaining node once. It writes one `tool_calls` row: `ok`, `tool_error` (the node's `is_error`), `node_error`, `timeout` or `no_node`, with the duration from the chain's start. `ok` and `tool_error` return the node's text; the other three return `toolUnavailable`. Every answer from this function is a tool result with text content; the refusals and failures set `isError`.
+Past step 8 the gateway picks among the nodes in turn, calls `NodeHub.Call` with the manifest's timeout and result cap, and on `ErrNodeBusy` or `ErrNodeOffline` tries each remaining node once. `ErrNodeLost` (the connection ended after the call frame went out) ends the call there with a `node_error` row naming that node. It writes one `tool_calls` row: `ok`, `tool_error` (the node's `is_error`), `node_error`, `timeout` or `no_node`, with the duration from the chain's start. `ok` and `tool_error` return the node's text; the other three return `toolUnavailable`. Every answer from this function is a tool result with text content; the refusals and failures set `isError`.
 
 A keyed `tools/list` holds the seven directory tools, then the plugin tools by name. A plugin tool's name, description and schema come from its approved manifest, with `ReadOnlyHint: false`, `DestructiveHint: false` and `OpenWorldHint` true when the manifest names hosts.
 
@@ -679,7 +678,7 @@ func (p *Plugin) Call(ctx context.Context, args []byte, f Fetcher) (Result, erro
 func (p *Plugin) Close(ctx context.Context) error
 ```
 
-`Load` builds the runtime with `WithCloseOnContextDone(true)`, `WithMemoryLimitPages(lim.MemoryMB * 16)` and the shared cache, instantiates WASI and the `ct` host module, and compiles the module. `Call` runs one fresh anonymous instance under a deadline of `lim.TimeoutMS`, with stdin set to the arguments, stdout capped at `lim.MaxResultBytes`, stderr discarded, and `WithSysWalltime()`, `WithSysNanotime()`, `WithSysNanosleep()`, `WithRandSource(rand.Reader)`. The call's `Fetcher` and its held response travel in the context. Outcomes: exit 0 gives `Result{Text}`; exit 1 gives `IsError`; the deadline gives `ErrTimeout`; output past the cap gives `ErrTooLarge`; any other exit, or text that is invalid UTF-8, gives `ErrCrashed`.
+`Load` builds the runtime with `WithCloseOnContextDone(true)`, `WithMemoryLimitPages(lim.MemoryMB * 16)` and the shared cache, instantiates WASI and the `ct` host module, and compiles the module. `Load` ends at its context's deadline while the compile runs on and fills the cache, and a load of a module another load is compiling waits for that compile. `Call` runs one fresh anonymous instance under a deadline of `lim.TimeoutMS`, which covers the instance's start, the guest's runtime start and its main, with stdin set to the arguments, stdout capped at `lim.MaxResultBytes`, stderr discarded, and `WithSysWalltime()`, `WithSysNanotime()`, `WithSysNanosleep()`, `WithRandSource(rand.Reader)`. The call's `Fetcher` and its held response travel in the context. Outcomes: exit 0 gives `Result{Text}`; exit 1 gives `IsError`; the deadline gives `ErrTimeout`; output past the cap gives `ErrTooLarge`; any other exit, or text that is invalid UTF-8, gives `ErrCrashed`.
 
 - [ ] **Step 1: Write the failing tests.** A helper builds the test plugin once per test binary with `go build` (`GOOS=wasip1 GOARCH=wasm`) into a temporary directory and loads it once.
   - `TestCallEcho`, `TestCallToolError` (`fail` gives `IsError` and the message), `TestCallCrash` (`exit3` and `panic` give `ErrCrashed`).
@@ -778,9 +777,9 @@ func DefaultDir() (string, error) // ~/.communitytokens/exec
 func LoadConfig(dir string) (Config, error); func SaveConfig(dir string, c Config) error // written whole, then renamed
 func LoadSecrets(dir string) (map[string]string, error) // <dir>/secrets.json; refused when group or others can read it
 
-type Loaded struct { Manifest plugin.Manifest; Plugin *sandbox.Plugin }
-type Skipped struct { Name, Reason string } // Reason: "no manifest", "bad manifest", "hash mismatch", "missing secret", "load failed"
-func LoadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache) ([]Loaded, []Skipped)
+type loadedPlugin struct { Manifest plugin.Manifest; Plugin *sandbox.Plugin }
+type skippedPlugin struct { Name, Reason string } // Reason: "no manifest", "bad manifest", "hash mismatch", "missing secret", "load failed", "load ran past its deadline"
+func loadPlugins(ctx context.Context, dir string, enabled []string, secrets map[string]string, cache *sandbox.Cache) ([]loadedPlugin, []skippedPlugin)
 ```
 
 A plugin is the pair `<dir>/plugins/<name>.wasm` and `<dir>/plugins/<name>.json`. It loads when it is enabled, the manifest parses, the file's SHA-256 equals the manifest's, and every secret the manifest names has a value.
@@ -800,7 +799,7 @@ This package imports no wazero (the depguard rule of Task 4.2): the cache is `sa
 - Modify: `.golangci.yml` (depguard: `github.com/coder/websocket` is also allowed in `internal/execnode`)
 
 **Interfaces:**
-- Consumes: `proto.ToolFrame`, `proto.ToolCodec`, `proto.VerifyReceipt`, `proto.GatewayKeyID`, the `ToolErr*` codes (2.3); `LoadPlugins`, `Config` (5.1); `fetch.New` (4.3); `sandbox.Plugin.Call` (4.2).
+- Consumes: `proto.ToolFrame`, `proto.ToolCodec`, `proto.VerifyReceipt`, `proto.GatewayKeyID`, the `ToolErr*` codes (2.3); `loadPlugins`, `Config` (5.1); `fetch.New` (4.3); `sandbox.Plugin.Call` (4.2).
 - Produces:
 
 ```go
@@ -813,7 +812,7 @@ Behaviour the tests pin:
 - It dials `<server>/exec/connect` with `Authorization: Bearer <token>` and `User-Agent: ct-exec/<version>`, sends `hello` with its card (version, OS, architecture, `max_calls`, the loaded plugins with their hashes) and expects `welcome`.
 - The first `welcome` pins the gateway's key into `config.json`. A later `welcome` with another key is a fatal error that names both key ids and runs no call.
 - On `call`, in order: more than `max_calls` in flight answers `busy`; the receipt has to verify under the pinned key with `v` 1, this node's name, the frame's tool, the SHA-256 of the frame's arguments, a time within 120 s of now, and a call id unseen in the last 5 minutes, else `bad_receipt`; the plugin has to be loaded, else `unknown_plugin`. The node appends `{"receipt":"<base64>","sig":"<base64>"}` as one line to `<dir>/receipts.jsonl`, then runs the plugin with a fresh `fetch` session. `ErrTimeout`, `ErrTooLarge` and `ErrCrashed` answer `timeout`, `too_large` and `sandbox`.
-- Before each call and every 5 s it checks the modification times of `config.json`, `secrets.json` and the plugin directory. A change reloads the plugins and sends a new `hello`, so `ct-exec disable NAME` applies on the next call.
+- Before each call and every 5 s it checks the modification times of `config.json`, `secrets.json` and the plugin directory. A change reloads the plugins and sends a new `hello`, so `ct-exec disable NAME` applies on the next call. A plugin whose load ran past its 30 s deadline loads again at each recheck with no change, and a new `hello` follows when it loads; a plugin skipped for any other reason waits for a change.
 - It answers `ping` with `pong`, and treats 45 s without a frame as a lost connection.
 - Its output names connections, reloads, skipped plugins with their reason, and for each call the tool, a status and a duration. It holds no arguments, no results, no token and no secret.
 
@@ -823,7 +822,7 @@ Behaviour the tests pin:
   - `TestNodePinsGatewayKey`: the first connection saves the key; a hub with another key gives the fatal error and no call runs.
   - `TestNodeBusy` (with `max_calls` 1 and one `spin` call in flight), `TestNodeUnknownPlugin`.
   - `TestNodeDisableAppliesOnNextCall`: after removing the name from `config.json`, the next call answers `unknown_plugin` and `Hosting` no longer lists the node.
-  - `TestNodeKeepsReceipts`: the file's line verifies under the hub's public key, names the tool and the label, and holds no argument text.
+  - `TestNodeKeepsReceipts`: the file's line verifies under the hub's public key, names the tool and the call id, and holds no key label and no argument text.
   - `TestNodeReconnects`: after the hub closes the socket, the node connects again and serves a call.
   - `TestNodeOutputHoldsNoContent`: the captured output holds neither the argument marker, the result marker, the token nor a secret.
 - [ ] **Step 2: Run** `go test ./internal/execnode -run TestNode -count=1`. Expected: FAIL (undefined).
@@ -837,7 +836,7 @@ Behaviour the tests pin:
 - Create: `cmd/ct-exec/main.go`, `cmd/ct-exec/main_test.go`
 
 **Interfaces:**
-- Consumes: `execnode.Run`, `LoadConfig`, `SaveConfig`, `LoadSecrets`, `LoadPlugins` (5.1, 5.2).
+- Consumes: `execnode.Run`, `LoadConfig`, `SaveConfig`, `LoadSecrets`, `loadPlugins` (5.1, 5.2).
 - Produces the commands, each taking `--dir PATH` (default `execnode.DefaultDir()`):
 
 ```
@@ -898,6 +897,43 @@ ct-exec version
 - [ ] **Step 5: Commit** `build: ship ct-exec beside the agent`. Gate changes: `scripts/build.sh`, `scripts/test/test_build.sh`, `scripts/test/test_remote_switch.sh`, `deploy/deploy.sh`, `deploy/remote.sh` and `deploy/ct-exec.service`, each with its reason.
 
 Then close the stage.
+
+## Stage 6: One connection core for Hub and NodeHub
+
+Branch `feat/mcp-conncore` off `feat/mcp-exec`, its own pull request. Source: the architecture audit of the stack, findings 1 and 6: `NodeHub` copies `Hub`'s connection lifecycle and the copies have drifted, and the gateway keeps two sliding-window rate limiters.
+
+### Task 6.1: Prove or clear the agent side's missing close state
+
+Files: `internal/gateway/hub_test.go`.
+
+- `nodeConn` records `shut` after `CloseNow` returns, so a send after the hub's close counts as unsent and the call fails over (`nodeConn.ended`, `NodeHub.Call`). `agentConn.closeWith` has no such state.
+- Write a test: start a hub with one agent connection, run the gateway's close hook, then send a prompt to that box. Assert the caller gets the same error a box that is offline gives, and the ledger counts no answered call.
+- If it fails, it is the bug Task 6.2 fixes. If it passes, the agent path has no observable fault: the pull request says so, and the test stays as the guard.
+
+### Task 6.2: `wsConn`, the shared connection core
+
+Files: new `internal/gateway/wsconn.go` and `wsconn_test.go`; `hub.go`, `nodehub.go`.
+
+- `wsConn` holds the socket, `why`, `seen`, `shut`, `done`, and has `closeWith(reason)`, `closeReason(err, peer) string`, `touch`, `lastSeen`, `ended() bool`, `send(ctx, frame) error`, and `heartbeat(ctx, recheck func() bool, ping func() error)`.
+- `agentConn` and `nodeConn` embed it and keep only their routing: `Stream` maps for agents, `chan nodeResult` for nodes, and each hub's `outcome` mapping.
+- `ServeAgent` and `ServeNode` keep their own authentication and their own read loop; the open, ping, timeout and close sequence moves into `wsConn`.
+- `connSet` holds each hub's accepted connections, its closed state and its wait group: the accept sequence and the shutdown in `Close` are one code for both hubs.
+- One log shape for `closeReason`: the node side's, which leaves out `err.Error()` text and the peer's close text, since both can carry peer data.
+- Tests: `wsconn_test.go` covers close once, close reason, heartbeat drop on a silent peer, send after close (with an injected clock). The existing hub, nodehub and nodestall tests pass unchanged.
+
+### Task 6.3: One rate window
+
+Files: `mcp_guard.go`, `proxy.go`, new `ratewindow.go` and its test.
+
+- One `rateWindow` type: per-minute cap, optional per-day cap, and the idle sweep the MCP one has. `Proxy.allow` and the MCP guard both use it.
+- Tests: a table over both caps and the sweep, on an injected clock. `proxy_test.go` and `mcp_guard_test.go` pass unchanged.
+
+### Acceptance
+
+- `./check.sh` passes on the branch head; `./check.sh integration` and `soak` pass, since both drive the agent hub.
+- `go test -race -count=3 ./internal/gateway/` clean.
+- Net lines removed from `internal/gateway` non-test code: about 150 or more.
+- The pull request's Gate changes section is empty (no gate file touched) and its What changed cites this section.
 
 ## Left for later work
 

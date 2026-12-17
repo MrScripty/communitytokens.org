@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tests scripts/build.sh: every artefact for its platform, a SHA256SUMS that verifies, the version
-# and commit stamped into both binaries, other files in the output folder left alone, and the same
+# and commit stamped into every binary, other files in the output folder left alone, and the same
 # bytes from two builds in different folders.
 #
 # Usage: scripts/test/test_build.sh
@@ -44,7 +44,8 @@ printf 'expecting version %s, revision %s, toolchain %s\n' "${version}" "${revis
 expect "go.mod names a toolchain" test -n "${toolchain}"
 
 agents="ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64"
-want_files="BUILDINFO SHA256SUMS ${agents} ct-gateway-linux-arm64 install.sh"
+execs="ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64"
+want_files="BUILDINFO SHA256SUMS ${agents} ${execs} ct-gateway-linux-arm64 install.sh"
 
 build() { # build OUT LOG [ENV...]: run scripts/build.sh OUT with ENV, its output in LOG
 	local out=$1 logfile=$2
@@ -87,6 +88,10 @@ expect "linux/arm64 agent is a static ELF" filetype "${a}/ct-agent-linux-arm64" 
 expect "linux/amd64 agent is a static ELF" filetype "${a}/ct-agent-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
 expect "darwin/amd64 agent is Mach-O x86_64" filetype "${a}/ct-agent-darwin-amd64" '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
+expect "linux/arm64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+expect "linux/amd64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
+expect "darwin/arm64 ct-exec is Mach-O arm64" filetype "${a}/ct-exec-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
+expect "darwin/amd64 ct-exec is Mach-O x86_64" filetype "${a}/ct-exec-darwin-amd64" '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
 expect "install.sh is deploy/install.sh" cmp -s "${a}/install.sh" "${root}/deploy/install.sh"
 
 # BUILDINFO records the build: the commit, the agent version and `go version` of the pinned toolchain.
@@ -101,11 +106,12 @@ built_with() { # built_with BINARY: go version -m names the go.mod toolchain
 }
 expect "gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-arm64"
 expect "darwin/arm64 agent built with ${toolchain}" built_with "${a}/ct-agent-darwin-arm64"
+expect "darwin/arm64 ct-exec built with ${toolchain}" built_with "${a}/ct-exec-darwin-arm64"
 
 sums_verify() { (cd "$1" && shasum -a 256 -c SHA256SUMS >/dev/null); }
 expect "SHA256SUMS verifies" sums_verify "${a}"
 summed=$(awk '{print $2}' "${a}/SHA256SUMS" | tr '\n' ' ')
-expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ct-gateway-linux-arm64 install.sh "
+expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ${execs} ct-gateway-linux-arm64 install.sh "
 
 # With -trimpath, go version -m leaves -ldflags out, so the stamped strings are looked for in the
 # binary itself; the native agent's `version` and the deploy's `ct-gateway version` read them back.
@@ -127,7 +133,7 @@ stamped() { # stamped BINARY STRING...: each STRING is in BINARY, built with -tr
 	done
 }
 expect "gateway carries the version and revision" stamped "${a}/ct-gateway-linux-arm64" "${version}" "${revision}"
-for f in ${agents}; do
+for f in ${agents} ${execs}; do
 	expect "${f} carries the version and revision" stamped "${a}/${f}" "${version}" "${revision}"
 done
 
@@ -143,8 +149,14 @@ if [[ -x "${native}" ]]; then
 	said=$("${native}" version)
 	expect "the native agent says: ct-agent ${version} (${revision})" test "${said}" = "ct-agent ${version} (${revision})"
 fi
+native_exec=${a}/ct-exec-${host_os}-${host_arch}
+if [[ -x "${native_exec}" ]]; then
+	said=$("${native_exec}" version)
+	expect "the native ct-exec says: ct-exec ${version} (${revision})" test "${said}" = "ct-exec ${version} (${revision})"
+fi
 if [[ "${host_os}" = darwin ]] && command -v codesign >/dev/null; then
 	expect "darwin/arm64 agent carries a valid ad-hoc signature" codesign -v "${a}/ct-agent-darwin-arm64"
+	expect "darwin/arm64 ct-exec carries a valid ad-hoc signature" codesign -v "${a}/ct-exec-darwin-arm64"
 fi
 
 # A second build into another folder: the same bytes.
