@@ -6,8 +6,6 @@ The running single-gateway system is described in [2-containers.md](2-containers
 
 ## Request path and security model
 
-![CommunityTokens.org Request Path and Security Model](../img/c4-task-allocation-security.jpg)
-
 ```mermaid
 flowchart TB
   user(["User / Client<br/>Consumer<br/>Owns keys, consent and explicit opt-in"])
