@@ -1,4 +1,4 @@
-# 0022. A plugin is a WASI command module with one host fetch, run fresh for every call
+# 0024. A plugin is a WASI command module with one host fetch, run fresh for every call
 
 ## Status
 

@@ -109,7 +109,7 @@ func Parse(b []byte) (Manifest, error) {
 // ManifestHash is the manifest hash of a manifest file: the SHA-256, in lower-case hex, of the
 // file's bytes exactly as the steward approved them, with no canonical rewriting. Whitespace, key
 // order and escapes count, so the node's <name>.json must be a byte-for-byte copy of the approved
-// file (ADR 0021). `shasum -a 256 <name>.json` gives the same value.
+// file (ADR 0023). `shasum -a 256 <name>.json` gives the same value.
 func ManifestHash(b []byte) string { return FileSHA256(b) }
 
 // ValidName reports whether name is a plugin name the manifest rules allow: ^[a-z][a-z0-9_]{2,47}$,
@@ -227,7 +227,7 @@ var refKeys = []string{"$ref", "$dynamicRef", "$defs"}
 // object and array, those under unknown keywords such as x-note included, since the MCP SDK
 // re-encodes them all. With no references and the schema held to maxSchemaBytes, CheckArgs costs
 // at most the schema's size times the arguments' size, and the caller bounds the arguments: the
-// gateway's /mcp handler reads at most maxJSONBody (ADR 0023).
+// gateway's /mcp handler reads at most maxJSONBody (ADR 0025).
 func boundSchema(raw json.RawMessage) error {
 	type open struct{ object, wantKey bool } // wantKey: the object's next token is a key or its end
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -246,7 +246,7 @@ func boundSchema(raw json.RawMessage) error {
 		}
 		if key, ok := tok.(string); ok && top != nil && top.wantKey {
 			if slices.ContainsFunc(refKeys, func(k string) bool { return strings.EqualFold(k, key) }) {
-				return fmt.Errorf("key %q is refused: a schema holds no reference (ADR 0023)", key)
+				return fmt.Errorf("key %q is refused: a schema holds no reference (ADR 0025)", key)
 			}
 			top.wantKey = false
 			continue

@@ -55,7 +55,7 @@ const schemaCheckBound = 2 * time.Second
 
 // FuzzSchemaArgs: for any input schema and arguments, Validate refuses the schema, or the schema
 // checks the arguments and the MCP SDK takes it as a tool's input schema, with no panic and within
-// schemaCheckBound (ADR 0023).
+// schemaCheckBound (ADR 0025).
 //
 //	go test ./internal/plugin/ -run '^$' -fuzz '^FuzzSchemaArgs$' -fuzztime 30s
 func FuzzSchemaArgs(f *testing.F) {

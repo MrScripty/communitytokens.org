@@ -159,7 +159,7 @@ const maxCachedManifests = 256
 
 // manifestOf returns the parsed manifest of the stored plugin p, parsing its text once. It fails
 // when the text does not parse or fails plugin.Validate (a row approved before the schema rules
-// included, ADR 0023), or when the manifest's name or hash differs from the row's, so
+// included, ADR 0025), or when the manifest's name or hash differs from the row's, so
 // every reader of a stored plugin gets the same checks.
 func (g *Gateway) manifestOf(p store.Plugin) (plugin.Manifest, error) {
 	key := sha256.Sum256([]byte(p.ManifestJSON))
@@ -369,7 +369,7 @@ func nodeVouched(ctx context.Context, st *store.Store, name string) (bool, error
 
 // forwardToolCall sends the call to each node in turn, moving on only for the errors nodeRanNothing
 // names, and writes one ledger row that names the node that answered last. ErrNodeOffline and the
-// errors beside it state what each answer means for the arguments (ADR 0021).
+// errors beside it state what each answer means for the arguments (ADR 0023).
 func (g *Gateway) forwardToolCall(ctx context.Context, caller mcpCaller, m plugin.Manifest, args json.RawMessage, nodes []string, start time.Time) *mcp.CallToolResult {
 	c := NodeCall{ID: newID(), Tool: m.Name, SHA256: m.SHA256, ManifestSHA256: m.ManifestSHA256, Args: args,
 		Timeout: time.Duration(m.Limits.TimeoutMS) * time.Millisecond, MaxResultBytes: m.Limits.MaxResultBytes}

@@ -1,6 +1,6 @@
 // Package execnode is the Execution Node: its configuration, the plugins it loads, and the loop
-// that dials the gateway, checks each signed call and runs it in the sandbox (ADR 0017, ADR 0021,
-// ADR 0022). cmd/ct-exec is its thin entry point.
+// that dials the gateway, checks each signed call and runs it in the sandbox (ADR 0017, ADR 0023,
+// ADR 0024). cmd/ct-exec is its thin entry point.
 package execnode
 
 import (
