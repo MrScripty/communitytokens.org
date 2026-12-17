@@ -1,4 +1,4 @@
-# 0023. Plugin manifests are untrusted input, and Validate is their boundary
+# 0025. Plugin manifests are untrusted input, and Validate is their boundary
 
 ## Status
 
