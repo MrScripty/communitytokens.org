@@ -1237,7 +1237,13 @@ func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "donate_url setting", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, siteView{DonateURL: link, MaxTokens: n, GatewayName: g.gatewayNameNow(context.WithoutCancel(r.Context()))})
+	perMin, perDay, err := g.proxy.rateLimits(context.WithoutCancel(r.Context()))
+	if err != nil {
+		internalError(w, "rate limit setting", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, siteView{DonateURL: link, MaxTokens: n, GatewayName: g.gatewayNameNow(context.WithoutCancel(r.Context())),
+		RatePerMinute: perMin, RatePerDay: perDay})
 }
 
 // siteView is /api/site, and /_/site on a box host.
@@ -1246,6 +1252,10 @@ type siteView struct {
 	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 4096 until it is set
 	// GatewayName is the community the gateway serves: admin gateway-name's setting, or DefaultGatewayName.
 	GatewayName string `json:"gateway_name"`
+	// RatePerMinute and RatePerDay are the calls each key may make, as the proxy enforces them:
+	// admin rate-limit's setting, or DefaultPerMinute and DefaultPerDay. The landing page shows them.
+	RatePerMinute int `json:"rate_per_minute"`
+	RatePerDay    int `json:"rate_per_day"`
 }
 
 // DefaultGatewayName is the name the pages show for the gateway until admin gateway-name sets another.
