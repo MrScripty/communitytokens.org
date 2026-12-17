@@ -305,6 +305,7 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 | Type | Direction | Carries | Agent code |
 |---|---|---|---|
 | `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version | `internal/agent/agent.go:867`, `:1044` |
+| `hello` (later) | agent to gateway | `card` with the shared models a rescan found; sent after SIGHUP when the set changed, at least 10 s after the last card | `internal/agent/agent.go` (`serve`, `rescan`) |
 | `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:1047-1055` |
 | `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1134-1150`; `internal/gateway/proxy.go:257-258` |
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1333-1337`; `internal/agent/ollama_native.go:531`, `:596` |
@@ -454,3 +455,15 @@ The code decides in each case.
 - `internal/gateway/api.go`
 - `internal/gateway/hub.go`
 - `internal/gateway/proxy.go`
+
+## Rescan on SIGHUP
+
+`ct-agent run` reads the engine's models when it starts. A program that loads and unloads the engine's models sends the run SIGHUP after a change. The run then reads the engine's `/v1/models` once and shares the configured models it lists now (`rescan` in `internal/agent/agent.go`; `rescanSignal` in `cmd/ct-agent/main.go`).
+
+- A configured model the engine no longer lists is withdrawn. The agent refuses its calls with 400 `model not shared: <name>`, and calls already running finish.
+- A configured model the engine lists again returns, with the details engine detection reads.
+- A model the configuration does not name stays unshared.
+- When the set changed, the agent sends the new card in a later `hello`. The gateway takes such a hello at most once every 10 s (`Hub.CardEvery`), so the agent waits out the rest of those 10 s after the last card first.
+- With no shared model left, the box stays online with no models and the log says so; the next rescan can bring them back.
+- When the engine does not answer, the shared set stays as it was and the log says why.
+- Signals that come while a rescan waits count as one. The run never polls the engine by itself.

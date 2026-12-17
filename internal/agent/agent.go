@@ -70,6 +70,9 @@ const (
 	maxSSELine     = 1 << 20
 	chunkSize      = 32 << 10
 	stableAfter    = 15 * time.Second // a connection this old starts the reconnect delays again at 1 s
+	// cardEvery is how often the gateway takes a hello after a connection's first (Hub.CardEvery):
+	// it drops one sooner, so run waits this long after the last card before sending the next.
+	cardEvery = 10 * time.Second
 )
 
 // ErrNotEnrolled means there is no configuration: this computer has not been enrolled.
@@ -187,6 +190,9 @@ type Env struct {
 	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
 	// Config.VouchedOnly.
 	VouchedOnlySet bool
+	// Rescan tells run that the engine's model list changed: run reads the engine once and sends
+	// the gateway the models it still shares. ct-agent run feeds it from SIGHUP; nil never fires.
+	Rescan <-chan struct{}
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -1220,6 +1226,7 @@ type runner struct {
 	server string
 	card   proto.Card
 	relay  *relay
+	mu     sync.Mutex // card's models, while a session reads the card and rescan replaces them
 }
 
 // say prints one timestamped status line.
@@ -1323,6 +1330,106 @@ func (r *runner) reload(ctx context.Context) error {
 	return nil
 }
 
+// currentCard returns a copy of the card the next hello carries.
+func (r *runner) currentCard() proto.Card {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.card
+	c.Models = slices.Clone(c.Models)
+	return c
+}
+
+// sharedText names the shared models, or says there are none.
+func sharedText(ms []proto.Model) string {
+	if len(ms) == 0 {
+		return "none until a shared model is served again"
+	}
+	return strings.Join(modelNames(ms), ", ")
+}
+
+// rescan reads the engine's model list once and shares the configured models it lists now. A
+// model the engine stopped serving is withdrawn, and one it serves again returns, with the card
+// details detection reads. Models the configuration does not name stay unshared. With none left
+// the box stays online with no models, so the gateway refuses their calls with its reason and the
+// next rescan can bring them back. It reports whether the shared set changed; when the engine
+// does not answer, it keeps the set and says why.
+func (r *runner) rescan(ctx context.Context) bool {
+	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
+	listed, err := r.listed(ctx, base)
+	if err != nil {
+		r.say("rescan: could not read the engine's models, so the shared models stay as they were: %v", err)
+		return false
+	}
+	old := r.currentCard().Models
+	var shared []proto.Model
+	var detected []proto.Model // read once, for a model that returns
+	for _, name := range r.cfg.Models {
+		if !listed[name] {
+			continue
+		}
+		m := proto.Model{Name: name}
+		if j := slices.IndexFunc(old, func(o proto.Model) bool { return o.Name == name }); j >= 0 {
+			m = old[j] // keep what was read before, thinking setting included
+		} else {
+			if detected == nil {
+				_, detected, _ = engine.DetectAt(ctx, base) // without it the card names the model only
+			}
+			if i := slices.IndexFunc(detected, func(d proto.Model) bool { return d.Name == name }); i >= 0 {
+				m = detected[i]
+			}
+		}
+		shared = append(shared, m)
+	}
+	if slices.Equal(modelNames(shared), modelNames(old)) {
+		r.say("rescan: the shared models are unchanged")
+		return false
+	}
+	r.relay.setShared(shared)
+	r.mu.Lock()
+	r.card.Models = shared
+	r.mu.Unlock()
+	for _, m := range old {
+		if !slices.Contains(modelNames(shared), m.Name) {
+			r.say("rescan: %s is no longer served; withdrawn", m.Name)
+		}
+	}
+	for _, m := range shared {
+		if !slices.Contains(modelNames(old), m.Name) {
+			r.say("rescan: %s is served again; shared", m.Name)
+		}
+	}
+	return true
+}
+
+// listed reads the model names the engine's /v1/models lists now.
+func (r *runner) listed(ctx context.Context, base string) (map[string]bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.relay.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the engine answered %d", resp.StatusCode)
+	}
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
+		return nil, errors.New("the engine sent a model list ct-agent cannot read")
+	}
+	names := map[string]bool{}
+	for _, d := range list.Data {
+		names[d.ID] = true
+	}
+	return names, nil
+}
+
 // reason says in a few words why a connection ended.
 func reason(err error) string {
 	var ce websocket.CloseError
@@ -1366,7 +1473,8 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	ws.SetReadLimit(readLimit)
 	codec := proto.NewCodec(ws)
 	hctx, hcancel := context.WithTimeout(ctx, welcomeTimeout)
-	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &r.card})
+	card := r.currentCard()
+	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &card})
 	var w proto.Frame
 	if err == nil {
 		w, err = codec.Recv(hctx)
@@ -1380,7 +1488,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	}
 	welcomedAt := r.env.Now()
 	r.say("connected: %s is online at %s, sharing %s", r.cfg.Box, apiAddress(r.server, r.cfg.Box),
-		strings.Join(modelNames(r.card.Models), ", "))
+		strings.Join(modelNames(card.Models), ", "))
 	return welcomedAt, r.serve(ctx, ws, codec)
 }
 
@@ -1408,7 +1516,35 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		stop     = make(chan struct{})
 	)
 	lastSeen.Store(r.env.Now().UnixNano())
-	bg.Add(2)
+	bg.Add(3)
+	go func() { // rescan: read the engine's list again and send the new card in a later hello
+		defer bg.Done()
+		lastCard := r.env.Now()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-r.env.Rescan:
+			}
+			if !r.rescan(ctx) {
+				continue
+			}
+			if wait := cardEvery - r.env.Now().Sub(lastCard); wait > 0 {
+				select {
+				case <-stop:
+					return
+				case <-r.env.After(wait):
+				}
+			}
+			card := r.currentCard()
+			if err := send(proto.Frame{T: "hello", Card: &card}); err != nil {
+				r.say("sending the new model list failed: %v", err)
+				continue
+			}
+			lastCard = r.env.Now()
+			r.say("sent the gateway the shared models: %s", sharedText(card.Models))
+		}
+	}()
 	go func() { // heartbeat; a close it decides on carries its reason, which the gateway's log shows
 		defer bg.Done()
 		for {
@@ -1467,7 +1603,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			reqs.Add(1)
 			go func() {
 				defer reqs.Done()
-				r.relay.serve(rc, send, f)
+				r.relay.serve(rc, send, f) // reload replaces relay only between sessions
 				cancel()
 				mu.Lock()
 				delete(inflight, f.ID)
@@ -1496,7 +1632,8 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 type relay struct {
 	base       string
 	client     *http.Client
-	shared     map[string]bool
+	sharedMu   sync.RWMutex
+	shared     map[string]bool // replaced whole by setShared, read through isShared
 	native     map[string]int  // model: the num_ctx its calls ask for
 	keepAlive  time.Duration   // sent with each native chat; 0 sends none
 	allowTools bool            // producer opt-in for client-side OpenAI tool-calling fields
@@ -1657,7 +1794,10 @@ func (rl *relay) models(ctx context.Context, send func(proto.Frame) error, id ui
 		reply(send, id, http.StatusBadGateway, fmt.Sprintf("engine answered %d", resp.StatusCode))
 		return
 	}
-	list, err := filterModels(body, rl.shared)
+	rl.sharedMu.RLock()
+	shared := rl.shared
+	rl.sharedMu.RUnlock()
+	list, err := filterModels(body, shared)
 	if err != nil {
 		rl.say("request %d failed: %v", n, err)
 		reply(send, id, http.StatusBadGateway, "engine sent a model list ct-agent cannot read")
@@ -1673,6 +1813,24 @@ func (rl *relay) models(ctx context.Context, send func(proto.Frame) error, id ui
 		}
 	}
 	rl.say("request %d done: 200", n)
+}
+
+// isShared reports whether model is shared now.
+func (rl *relay) isShared(model string) bool {
+	rl.sharedMu.RLock()
+	defer rl.sharedMu.RUnlock()
+	return rl.shared[model]
+}
+
+// setShared makes models the shared set. Calls already past the check carry on.
+func (rl *relay) setShared(models []proto.Model) {
+	m := make(map[string]bool, len(models))
+	for _, x := range models {
+		m[x.Name] = true
+	}
+	rl.sharedMu.Lock()
+	rl.shared = m
+	rl.sharedMu.Unlock()
 }
 
 // filterModels keeps the entries of an OpenAI model list whose id is shared; other fields stay.
@@ -1728,7 +1886,7 @@ func (rl *relay) checkSharedJSON(send func(proto.Frame) error, req proto.Frame) 
 		reply(send, req.ID, http.StatusBadRequest, "model is required")
 		return nil, "", false
 	}
-	if !rl.shared[model] {
+	if !rl.isShared(model) {
 		rl.say("refused a call for %q: not shared", model)
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
 		return nil, "", false
@@ -1785,7 +1943,7 @@ func (rl *relay) transcription(ctx context.Context, send func(proto.Frame) error
 		reply(send, req.ID, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !rl.shared[model] {
+	if !rl.isShared(model) {
 		rl.say("refused a call for %q: not shared", model)
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
 		return

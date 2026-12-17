@@ -32,7 +32,8 @@ Usage:
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
   ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
                                                        through Ollama's native chat, Ollama keeps them
-                                                       loaded DURATION after each call (default 30m)
+                                                       loaded DURATION after each call (default 30m);
+                                                       SIGHUP makes it read the engine's models again
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
@@ -182,6 +183,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = agent.Configure(ctx, env, modelArg)
 		done()
 	case "run":
+		env.Rescan = rescanSignal(ctx)
 		err = runAgent(ctx, env)
 	case "status":
 		err = agent.Status(ctx, env)
@@ -194,6 +196,30 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// rescanSignal turns SIGHUP into a rescan of the engine's model list: a program that loads and
+// unloads the engine's models sends it after a change. Signals that come while a rescan waits
+// count as one.
+func rescanSignal(ctx context.Context) <-chan struct{} {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGHUP)
+	out := make(chan struct{}, 1)
+	go func() {
+		defer signal.Stop(sig)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sig:
+				select {
+				case out <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	return out
 }
 
 // parseArgs parses flags wherever they appear, so "enroll CODE --model NAME" works as well as

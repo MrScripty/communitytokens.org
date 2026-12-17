@@ -1,0 +1,212 @@
+package agent
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/proto"
+)
+
+// listEngine is an OpenAI-compatible engine whose model list a test changes, as a model manager
+// that loads and unloads models does. A chat whose message is "hold" waits for release.
+type listEngine struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	models  []string
+	held    chan struct{} // a "hold" chat has started
+	release chan struct{}
+}
+
+func newListEngine(t *testing.T, models ...string) *listEngine {
+	e := &listEngine{models: models, held: make(chan struct{}, 4), release: make(chan struct{})}
+	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			e.mu.Lock()
+			var data []map[string]string
+			for _, m := range e.models {
+				data = append(data, map[string]string{"id": m, "object": "model"})
+			}
+			e.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
+			b, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(b), `"hold"`) {
+				e.held <- struct{}{}
+				<-e.release
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+func (e *listEngine) set(models ...string) {
+	e.mu.Lock()
+	e.models = models
+	e.mu.Unlock()
+}
+
+// rescanEnv is a test environment whose rescan signal the test sends, and whose wait before a
+// later hello passes at once and is recorded.
+func rescanEnv(t *testing.T, gw *fakeGateway, eng *listEngine, models ...string) (Env, *syncBuf, chan struct{}, func() []time.Duration) {
+	env, out := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, models...)
+	rescan := make(chan struct{}, 1)
+	env.Rescan = rescan
+	env.PingEvery = time.Hour
+	var mu sync.Mutex
+	var waits []time.Duration
+	env.After = func(d time.Duration) <-chan time.Time {
+		if d == time.Hour {
+			return time.After(d)
+		}
+		mu.Lock()
+		waits = append(waits, d)
+		mu.Unlock()
+		c := make(chan time.Time, 1)
+		c <- time.Now()
+		return c
+	}
+	return env, out, rescan, func() []time.Duration { mu.Lock(); defer mu.Unlock(); return slices.Clone(waits) }
+}
+
+// nextHello waits for a later hello on c and returns its models' names.
+func nextHello(t *testing.T, c *gwConn) []string {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case f := <-c.frames:
+			if f.T == "hello" {
+				return modelNames(f.Card.Models)
+			}
+		case <-timeout:
+			t.Fatal("no later hello")
+		}
+	}
+}
+
+func chatStatus(t *testing.T, c *gwConn, id uint64, model string) (int, string) {
+	t.Helper()
+	a := c.do(id, "POST", "/v1/chat/completions", chatJSON(model, "hi", false))
+	return a.head.Status, a.body()
+}
+
+// TestRescanWithdrawsAndReturns: after SIGHUP, a shared model the engine no longer lists leaves
+// the card and its calls get the agent's 400 with the reason; when the engine lists it again, it
+// returns. The agent refuses withdrawn models itself, so a gateway that ignores a later hello
+// (one older than hello replacing the card) still relays no call for them to the engine.
+func TestRescanWithdrawsAndReturns(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha", "beta"), newFakeGateway(t)
+	env, out, rescan, waits := rescanEnv(t, gw, eng, "alpha", "beta")
+	startRun(t, env)
+	c := gw.next(t)
+	if got := modelNames(c.hello.Card.Models); !slices.Equal(got, []string{"alpha", "beta"}) {
+		t.Fatalf("opening card %v", got)
+	}
+
+	eng.set("alpha")
+	rescan <- struct{}{}
+	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
+		t.Fatalf("after withdraw: card %v", got)
+	}
+	waitOut(t, out, "beta is no longer served; withdrawn")
+	if s, b := chatStatus(t, c, 1, "beta"); s != 400 || !strings.Contains(b, "model not shared: beta") {
+		t.Fatalf("withdrawn model: %d %q", s, b)
+	}
+	if s, _ := chatStatus(t, c, 2, "alpha"); s != 200 {
+		t.Fatalf("kept model: %d", s)
+	}
+
+	eng.set("alpha", "beta")
+	rescan <- struct{}{}
+	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha", "beta"}) {
+		t.Fatalf("after return: card %v", got)
+	}
+	if s, _ := chatStatus(t, c, 3, "beta"); s != 200 {
+		t.Fatalf("returned model: %d", s)
+	}
+	for _, w := range waits() { // each later hello waits out the gateway's spacing, no longer
+		if w <= 0 || w > cardEvery {
+			t.Fatalf("waited %v before a later hello", w)
+		}
+	}
+}
+
+// TestRescanKeepsUnpicked: a model the engine starts serving that the configuration does not name
+// stays unshared, and an unchanged set sends no hello.
+func TestRescanKeepsUnpicked(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	env, out, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	startRun(t, env)
+	c := gw.next(t)
+	eng.set("alpha", "gamma")
+	rescan <- struct{}{}
+	waitOut(t, out, "the shared models are unchanged")
+	if s, _ := chatStatus(t, c, 1, "gamma"); s != 400 {
+		t.Fatalf("unpicked model: %d", s)
+	}
+	select {
+	case f := <-c.frames:
+		if f.T == "hello" {
+			t.Fatalf("unexpected hello %+v", f.Card.Models)
+		}
+	default:
+	}
+}
+
+// TestRescanInFlightFinishes: a call already relayed for a model that is then withdrawn finishes.
+func TestRescanInFlightFinishes(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha", "beta"), newFakeGateway(t)
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha", "beta")
+	startRun(t, env)
+	c := gw.next(t)
+	c.send(proto.Frame{T: "req", ID: 7, Method: "POST", Path: "/v1/chat/completions",
+		Body: []byte(chatJSON("beta", "hold", false)), Header: map[string]string{"Content-Type": "application/json"}})
+	<-eng.held
+	eng.set("alpha")
+	rescan <- struct{}{}
+	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
+		t.Fatalf("card %v", got)
+	}
+	close(eng.release)
+	if a := c.collect(7); a.head.Status != 200 || a.last.T != "end" {
+		t.Fatalf("in-flight call: %+v %q %+v", a.head, a.body(), a.last)
+	}
+}
+
+// TestRescanNoneLeft: with every shared model withdrawn the box stays connected with no models,
+// says so, and takes them back when they return.
+func TestRescanNoneLeft(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	env, out, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	startRun(t, env)
+	c := gw.next(t)
+	eng.set()
+	rescan <- struct{}{}
+	if got := nextHello(t, c); len(got) != 0 {
+		t.Fatalf("card %v", got)
+	}
+	waitOut(t, out, "none until a shared model is served again")
+	eng.set("alpha")
+	rescan <- struct{}{}
+	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
+		t.Fatalf("card %v", got)
+	}
+	if n := gw.dials.Load(); n != 1 {
+		t.Fatalf("%d dials, want 1", n)
+	}
+}
