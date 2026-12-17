@@ -35,6 +35,11 @@ call on the latest card, and a replaced card leaves calls in flight alone.
 - With no shared model left, the box stays online with no models and the
   log says so. The supervising program can load a model and signal again,
   and the box serves it at once with no reconnect.
+- `run` starts even when the engine has none of the configured models
+  loaded. It logs `<engine> at <address> has none of the shared models
+  (<names>)` with the reason, goes online with no models, and the first
+  SIGHUP after a model loads shares it. A supervisor can start the agent
+  before any model is loaded.
 - When the engine does not answer, the shared set stays as it was and the
   log says why.
 

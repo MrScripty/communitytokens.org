@@ -1127,8 +1127,9 @@ func (r *runner) prepare(ctx context.Context) error {
 		}
 		shared = append(shared, m)
 	}
-	if len(shared) == 0 {
-		return fmt.Errorf("%s at %s has none of the shared models (%s)", info.Name, base, strings.Join(cfg.Models, ", "))
+	if len(shared) == 0 { // run still serves, with no models, until a rescan finds one loaded
+		r.say("%s at %s has none of the shared models (%s); the box goes online with no models, and SIGHUP shares them once they load",
+			info.Name, base, strings.Join(cfg.Models, ", "))
 	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {

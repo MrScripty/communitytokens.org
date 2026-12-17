@@ -30,7 +30,7 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
 			e.mu.Lock()
-			var data []map[string]string
+			data := []map[string]string{} // an engine with none loaded lists [], not null
 			for _, m := range e.models {
 				data = append(data, map[string]string{"id": m, "object": "model"})
 			}
@@ -208,5 +208,26 @@ func TestRescanNoneLeft(t *testing.T) {
 	}
 	if n := gw.dials.Load(); n != 1 {
 		t.Fatalf("%d dials, want 1", n)
+	}
+}
+
+// TestRunStartsWithNoModels: run starts and goes online when the engine has none of the
+// configured models loaded, says why, and shares a model that loads later on the next rescan.
+func TestRunStartsWithNoModels(t *testing.T) {
+	eng, gw := newListEngine(t), newFakeGateway(t)
+	env, out, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	startRun(t, env)
+	c := gw.next(t)
+	waitOut(t, out, "has none of the shared models (alpha); the box goes online with no models")
+	if s, b := chatStatus(t, c, 1, "alpha"); s != 400 || !strings.Contains(b, "model not shared: alpha") {
+		t.Fatalf("before it loads: %d %q", s, b)
+	}
+	eng.set("alpha")
+	rescan <- struct{}{}
+	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
+		t.Fatalf("card %v", got)
+	}
+	if s, b := chatStatus(t, c, 2, "alpha"); s != 200 {
+		t.Fatalf("after it loads: %d %q", s, b)
 	}
 }

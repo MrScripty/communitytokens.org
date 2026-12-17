@@ -465,5 +465,6 @@ The code decides in each case.
 - A model the configuration does not name stays unshared.
 - When the set changed, the agent sends the new card in a later `hello`. The gateway takes such a hello at most once every 10 s (`Hub.CardEvery`), so the agent waits out the rest of those 10 s after the last card first.
 - With no shared model left, the box stays online with no models and the log says so; the next rescan can bring them back.
+- `run` starts the same way when the engine has none of the configured models at start: it logs `<engine> at <address> has none of the shared models (<names>)`, goes online with no models, and a SIGHUP after a model loads shares it.
 - When the engine does not answer, the shared set stays as it was and the log says why.
 - Signals that come while a rescan waits count as one. The run never polls the engine by itself.
