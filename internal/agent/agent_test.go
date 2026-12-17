@@ -70,6 +70,7 @@ type stubEngine struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	hits    []string // "METHOD /path" of every request
+	auths   []string // the Authorization header of every request, in order
 	bodies  [][]byte // chat request bodies
 	started chan string
 	aborted chan string  // chats whose caller went away before the answer ended
@@ -147,6 +148,7 @@ func newStubEngine(t *testing.T) *stubEngine {
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		e.hits = append(e.hits, r.Method+" "+r.URL.Path)
+		e.auths = append(e.auths, r.Header.Get("Authorization"))
 		e.mu.Unlock()
 		m.ServeHTTP(w, r)
 	}))
