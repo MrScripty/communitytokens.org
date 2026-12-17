@@ -71,7 +71,7 @@ flowchart LR
     gateway["Community Gateway<br/>communitytokens.org"]
     agent["ct-agent<br/>dedicated box (outbound WSS)"]
     tab["BrowserNode.exe<br/>vouched WebGPU/WASM tab"]
-    model["Local engines<br/>Ollama, LM Studio, vLLM, Strata,<br/>llama-server, ComfyUI, Whisper, Kokoro"]
+    model["Local engines<br/>Ollama, LM Studio, vLLM, Strata,<br/>Pumas Library, llama-server, ComfyUI, Whisper, Kokoro"]
 
     user -->|"API key + OpenAI call"| gateway
     agent -->|"dials out over WSS"| gateway
@@ -141,7 +141,7 @@ go run ./cmd/ct-gateway serve \
 | `cmd/ct-exec` | Execution Node: runs approved tool plugins in a WebAssembly sandbox for the gateway (`docs/exec-node.md`) |
 | `internal/agent` | Agent connection lifecycle, heartbeat, forwarding and configuration |
 | `internal/execnode` | Execution Node: configuration, plugin loading, the gateway connection and signed tool calls |
-| `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, llama-server and media engines |
+| `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, Pumas Library, llama-server and media engines, with each model's own engine and capabilities when a gateway over several runtimes names them (ADR 0025) |
 | `internal/gateway` | Enrolment, hub, proxy, media metering, browser nodes, rooms, showcase, badges, leaderboard |
 | `internal/proto` | Wire frames shared by the gateway and agent |
 | `internal/plugin` | The plugin manifest: its parser, validation rules and argument check |

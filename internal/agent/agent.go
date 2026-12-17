@@ -792,22 +792,6 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return coded(event.CodeModelUnavailable, err)
 	}
-	client := engineClient(env.EngineKey)
-	for i := range chosen {
-		var read bool
-		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
-			env.printf("Could not read %s's details; thinking stays on.\n", chosen[i].Name)
-		}
-		// The card keeps the context detection read, as run's first hello does: what the engine serves
-		// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
-		// chat asks for no other context, so the two agree whenever the model's load state is the same.
-		if c := contextText(chosen[i]); c != "" {
-			env.printf("Sharing %s: %s.\n", chosen[i].Name, c)
-		} else {
-			env.printf("Sharing %s.\n", chosen[i].Name)
-		}
-	}
-
 	// A re-enrollment keeps each producer control saved in config.json unless this command passed
 	// its flag, as configure and run do, so enrolling again without --vouched-only leaves a
 	// vouched-only box vouched-only. A computer with no configuration takes the flags as given.
@@ -825,7 +809,27 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 			vouchedOnly = env.VouchedOnly
 		}
 	}
-	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	chosen, err = allowedModels(env.printf, chosen, allowEndpoints)
+	if err != nil {
+		return err
+	}
+	client := engineClient(env.EngineKey)
+	for i := range chosen {
+		var read bool
+		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
+			env.printf("Could not read %s's details; thinking stays on.\n", chosen[i].Name)
+		}
+		// The card keeps the context detection read, as run's first hello does: what the engine serves
+		// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
+		// chat asks for no other context, so the two agree whenever the model's load state is the same.
+		if c := contextText(chosen[i]); c != "" {
+			env.printf("Sharing %s: %s.\n", chosen[i].Name, c)
+		} else {
+			env.printf("Sharing %s.\n", chosen[i].Name)
+		}
+	}
+
+	caps := boxCapabilities(filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints), chosen)
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
 	switch {
@@ -1249,6 +1253,13 @@ func (r *runner) prepare(ctx context.Context) error {
 	if len(shared) == 0 {
 		return coded(event.CodeModelUnavailable, fmt.Errorf("%s at %s has none of the shared models (%s)", info.Name, base, strings.Join(cfg.Models, ", ")))
 	}
+	allowEndpoints := proto.NormalizeCapabilities(cfg.AllowEndpoints)
+	if env.AllowEndpointsSet {
+		allowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
+	}
+	if shared, err = allowedModels(env.printf, shared, allowEndpoints); err != nil {
+		return err
+	}
 	hwInfo, err := env.Hardware(ctx)
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
@@ -1257,22 +1268,21 @@ func (r *runner) prepare(ctx context.Context) error {
 	if env.AllowToolsSet {
 		allowTools = env.AllowTools
 	}
-	allowEndpoints := proto.NormalizeCapabilities(cfg.AllowEndpoints)
-	if env.AllowEndpointsSet {
-		allowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
-	}
 	epSet := map[string]bool{}
 	for _, ep := range allowEndpoints {
 		epSet[ep] = true
 	}
 	old := r.relay
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, allowTools: allowTools, endpoints: epSet, say: r.say}
+		keepAlive: env.KeepAlive, allowTools: allowTools, endpoints: epSet, modelCaps: map[string][]string{}, say: r.say}
 	if old != nil {
 		r.relay.seq.Store(old.seq.Load())
 	}
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
+		if len(m.Capabilities) > 0 {
+			r.relay.modelCaps[m.Name] = m.Capabilities
+		}
 	}
 	vouchedOnly := cfg.VouchedOnly || env.VouchedOnly
 	if env.VouchedOnlySet {
@@ -1312,7 +1322,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		_, native = r.relay.native[m.Name]
 		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
 	}
-	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	caps := boxCapabilities(filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints), shared)
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	r.engineDown.Store(false)
@@ -1784,8 +1794,85 @@ type relay struct {
 	keepAlive  time.Duration   // sent with each native chat; 0 sends none
 	allowTools bool            // producer opt-in for client-side OpenAI tool-calling fields
 	endpoints  map[string]bool // empty allows all endpoints; otherwise only listed capability names
-	say        func(format string, args ...any)
-	seq        atomic.Int64
+	// modelCaps holds the endpoints each model serves when its engine says, after the allowlist
+	// (allowedModels). A model missing here takes the box's endpoints (ADR 0025).
+	modelCaps map[string][]string
+	say       func(format string, args ...any)
+	seq       atomic.Int64
+}
+
+// allowedModels applies the producer's endpoint allowlist to each model's own capabilities, as
+// filterCapabilities does to the box's (ADR 0012, ADR 0025). A model whose engine names no
+// capabilities keeps none and takes the box's. A model whose every capability the allowlist leaves
+// out is not shared, and say prints a line for it. It returns an error when no model is left.
+func allowedModels(say func(format string, args ...any), models []proto.Model, allow []string) ([]proto.Model, error) {
+	if len(proto.NormalizeCapabilities(allow)) == 0 {
+		return models, nil
+	}
+	kept := make([]proto.Model, 0, len(models))
+	var dropped []string
+	for _, m := range models {
+		if len(m.Capabilities) > 0 {
+			caps := filterCapabilities(m.Capabilities, allow)
+			if len(caps) == 0 {
+				say("%s serves %s, which --allow-endpoints leaves out; it is not shared.\n", m.Name, strings.Join(m.Capabilities, ", "))
+				dropped = append(dropped, m.Name)
+				continue
+			}
+			m.Capabilities = caps
+		}
+		kept = append(kept, m)
+	}
+	if len(kept) == 0 {
+		return nil, fmt.Errorf("--allow-endpoints leaves nothing of %s to share: allow an endpoint these models serve, or share another model",
+			strings.Join(dropped, ", "))
+	}
+	return kept, nil
+}
+
+// boxCapabilities is the endpoints the box offers: probed, the engine's endpoints after the
+// allowlist, narrowed to what the shared models serve when every one of them names its own
+// capabilities (ADR 0025). An engine in front of several runtimes has routes for endpoints that
+// none of the shared models serves, and the card would otherwise offer them. When any shared
+// model names none, it takes the box's endpoints, so the probed ones stand, as they do when the
+// models serve none of them.
+func boxCapabilities(probed []string, models []proto.Model) []string {
+	served := map[string]bool{}
+	for _, m := range models {
+		if len(m.Capabilities) == 0 {
+			return probed
+		}
+		for _, c := range m.Capabilities {
+			served[c] = true
+		}
+	}
+	if len(models) == 0 || len(probed) == 0 {
+		return probed
+	}
+	out := make([]string, 0, len(probed))
+	for _, c := range probed {
+		if served[c] {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 { // an empty list reads as an older agent's chat box; keep what was probed
+		return probed
+	}
+	return out
+}
+
+// servesEndpoint is the reason the relay refuses a call to path for model, or "" when the model
+// serves it. Only a model whose engine named its capabilities is checked; the endpoint allowlist
+// and the box's own endpoints are checked before this. The refusal is a 404, as the allowlist's
+// is: the unified router fails over on 404 and cools only this model's endpoint on this box, so
+// a call another box can serve is not stuck here.
+func (rl *relay) servesEndpoint(model, path string) string {
+	caps, ok := rl.modelCaps[model]
+	capName := endpointCapability(path)
+	if !ok || capName == "" || slices.Contains(caps, capName) {
+		return ""
+	}
+	return fmt.Sprintf("model %s does not serve %s on this box; it serves %s", model, capName, strings.Join(caps, ", "))
 }
 
 // filterCapabilities intersects probed capabilities with a producer's endpoint allowlist.
@@ -2019,6 +2106,11 @@ func (rl *relay) checkSharedJSON(ctx context.Context, send func(proto.Frame) err
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
 		return nil, "", false
 	}
+	if msg := rl.servesEndpoint(model, req.Path); msg != "" {
+		rl.say("refused a call: %s", msg)
+		reply(send, req.ID, http.StatusNotFound, msg)
+		return nil, "", false
+	}
 	return body, model, true
 }
 
@@ -2075,6 +2167,11 @@ func (rl *relay) transcription(ctx context.Context, send func(proto.Frame) error
 	if !rl.shared[model] {
 		rl.say("refused a call for %q: not shared", model)
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
+		return
+	}
+	if msg := rl.servesEndpoint(model, req.Path); msg != "" {
+		rl.say("refused a call: %s", msg)
+		reply(send, req.ID, http.StatusNotFound, msg)
 		return
 	}
 	rl.forward(ctx, send, req.ID, req.Path, ct, req.Body, model+" ("+req.Path+")")

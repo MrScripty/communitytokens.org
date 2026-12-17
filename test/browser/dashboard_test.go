@@ -202,6 +202,12 @@ func (f *fakeAPI) set(boxes []standIn, events []map[string]any) {
 func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
 	out := []map[string]any{}
 	for i, b := range boxes {
+		models := []any{map[string]any{"name": "qwen2.5:0.5b", "parameters": "494.03M", "quantization": "Q4_K_M", "context_length": 32768,
+			"context_label": "served"}}
+		if i == 0 { // a model with its own engine, as a gateway over several runtimes reports it (ADR 0025)
+			models = append(models, map[string]any{"name": "flux2-klein", "parameters": "", "quantization": "", "context_length": 0,
+				"context_label": "", "engine": map[string]any{"name": "sd.cpp"}, "capabilities": []string{"images"}})
+		}
 		out = append(out, map[string]any{
 			"name": b.name, "display_name": b.name, "status": "online", "location": b.place,
 			"address": f.origin(), "api_base": "http://" + b.name + "." + domain + ":" + strconv.Itoa(f.port) + "/v1",
@@ -209,8 +215,7 @@ func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
 			"usage":    map[string]any{"requests_served": 10 + i, "tokens_served": 123456 - 9000*i},
 			"hardware": map[string]any{"chip": "Apple M2", "memory_gb": 16, "gpu_cores": 10, "os": "macOS 15.7.4"},
 			"engine":   map[string]any{"name": "Ollama", "version": "0.40.21"},
-			"models": []any{map[string]any{"name": "qwen2.5:0.5b", "parameters": "494.03M", "quantization": "Q4_K_M", "context_length": 32768,
-				"context_label": "served"}},
+			"models":   models,
 		})
 	}
 	return out
@@ -278,6 +283,13 @@ func TestNetworkLabels(t *testing.T) {
 					checkNetwork(t, p, boxes)
 					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "qwen2.5:0.5b (494.03M, Q4_K_M, context 32,768, served)") {
 						t.Errorf("card %q lacks the served context", txt)
+					}
+					if txt := p.text("#box-" + boxes[0].name); !strings.Contains(txt, "flux2-klein (sd.cpp)") {
+						t.Errorf("card %q lacks the model's own engine", txt)
+					}
+					// Try it sends a chat: a model whose own capabilities lack chat is not offered.
+					if opts := p.text("#box-" + boxes[0].name + ` select[data-f="model"]`); opts != "qwen2.5:0.5b" {
+						t.Errorf("Try it offers %q, want qwen2.5:0.5b alone", opts)
 					}
 					checkPage(t, p)
 					checkFits(t, p)

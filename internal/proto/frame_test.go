@@ -132,6 +132,44 @@ func TestFrameWireKeys(t *testing.T) {
 	}
 }
 
+// TestModelEngineWireKeys pins the per-model engine and capabilities a gateway over several
+// runtimes reports (ADR 0025). Both are left out when the engine does not say, so a card from an
+// engine with one runtime encodes as it did before, and an older gateway ignores the two keys.
+func TestModelEngineWireKeys(t *testing.T) {
+	m := Model{Name: "qwen3-8b", ContextLength: 32768, ContextLabel: "served",
+		Engine: &ModelEngine{Name: "llama.cpp", Version: "b1234"}, Capabilities: []string{CapChat}}
+	const golden = `{"Name":"qwen3-8b","Parameters":"","Quantization":"","ContextLength":32768,"context_label":"served",` +
+		`"engine":{"name":"llama.cpp","version":"b1234"},"capabilities":["chat"]}`
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != golden {
+		t.Fatalf("wire format changed:\n got %s\nwant %s", b, golden)
+	}
+	var back Model
+	if err := json.Unmarshal(b, &back); err != nil || !reflect.DeepEqual(back, m) {
+		t.Fatalf("decode: got %+v (%v) want %+v", back, err, m)
+	}
+	b, _ = json.Marshal(Model{Name: "m", Engine: &ModelEngine{Name: "sd.cpp"}})
+	if string(b) != `{"Name":"m","Parameters":"","Quantization":"","ContextLength":0,"engine":{"name":"sd.cpp"}}` {
+		t.Fatalf("no version or capabilities: %s", b)
+	}
+	b, _ = json.Marshal(Model{Name: "m"})
+	if strings.Contains(string(b), "engine") || strings.Contains(string(b), "capabilities") {
+		t.Fatalf("a model without them carries the keys: %s", b)
+	}
+	// An older gateway's Model has neither field and decodes the new card without an error.
+	var old struct {
+		Name          string
+		ContextLength int
+		ContextLabel  string `json:"context_label,omitempty"`
+	}
+	if err := json.Unmarshal([]byte(golden), &old); err != nil || old.Name != "qwen3-8b" || old.ContextLength != 32768 {
+		t.Fatalf("older decode: %+v %v", old, err)
+	}
+}
+
 // TestModelKeyOnce: the gateway and the agent both refuse a chat body that names its model in a
 // second spelling or twice. Ollama decodes keys without regard to case and keeps the last value,
 // while both check the exact key "model", so either could run a model the check never saw.

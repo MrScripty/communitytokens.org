@@ -628,6 +628,23 @@ type modelView struct {
 	Quantization  string `json:"quantization"`
 	ContextLength int    `json:"context_length"`
 	ContextLabel  string `json:"context_label"` // "served" or "model maximum"; empty from an agent older than 8b
+	// Engine and Capabilities are the model's own, detected by the agent from an engine that fronts
+	// several runtimes (ADR 0025); both are left out when the card has none.
+	Engine       *engineView `json:"engine,omitempty"`
+	Capabilities []string    `json:"capabilities,omitempty"`
+}
+
+// maxModelEngineField is the longest model engine name a view shows, the agent's own limit
+// (internal/engine, maxEngineField). A longer name leaves the engine out.
+const maxModelEngineField = 64
+
+// modelEngineOf is the view of a model's own engine, or nil when the card names none. Like the
+// box's engine, it shows the name alone: public views leave engine versions out.
+func modelEngineOf(e *proto.ModelEngine) *engineView {
+	if e == nil || e.Name == "" || len(e.Name) > maxModelEngineField {
+		return nil
+	}
+	return &engineView{Name: e.Name}
 }
 
 // totalsView counts served requests (2xx rows), engine-reported tokens, media units (images,
@@ -749,7 +766,8 @@ func modelsOf(ms []proto.Model) []modelView {
 			label = ""
 		}
 		out = append(out, modelView{Name: m.Name, Parameters: m.Parameters, Quantization: m.Quantization,
-			ContextLength: m.ContextLength, ContextLabel: label})
+			ContextLength: m.ContextLength, ContextLabel: label, Engine: modelEngineOf(m.Engine),
+			Capabilities: proto.NormalizeCapabilities(m.Capabilities)})
 	}
 	return out
 }

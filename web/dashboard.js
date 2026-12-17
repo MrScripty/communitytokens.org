@@ -1205,6 +1205,10 @@ function main(handed, takeKey) {
 
   function modelDetail(m) {
     const parts = [];
+    const own = m.engine; // the model's own engine, behind a gateway over several runtimes (ADR 0025)
+    if (own && own.name) {
+      parts.push([own.name, own.version].filter(Boolean).join(" "));
+    }
     if (m.parameters) {
       parts.push(m.parameters);
     }
@@ -1350,14 +1354,16 @@ function main(handed, takeKey) {
       entry.models = modelsKey;
       fillModels(f.models, c.models);
       const keep = f.model.value;
-      const opts = (c.models || []).map((md) => {
+      // Try it sends a chat, so a model whose own capabilities lack chat is not offered.
+      const chatModels = (c.models || []).filter((md) => !Array.isArray(md.capabilities) || md.capabilities.includes("chat"));
+      const opts = chatModels.map((md) => {
         const o = document.createElement("option");
         o.value = md.name || "";
         o.textContent = md.name || "";
         return o;
       });
       f.model.replaceChildren(...opts);
-      if (keep && (c.models || []).some((md) => md.name === keep)) {
+      if (keep && chatModels.some((md) => md.name === keep)) {
         f.model.value = keep;
       }
     }

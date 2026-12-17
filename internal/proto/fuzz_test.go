@@ -25,6 +25,8 @@ func FuzzFrameDecode(f *testing.F) {
 			`"Engine":{"Name":"Ollama","Version":"0.40.21","BaseURL":"http://127.0.0.1:11434"},` +
 			`"Models":[{"Name":"qwen4:35b-a3b","Parameters":"56.8B","Quantization":"nvfp4","ContextLength":1048576,"think_off":{"think":false}}],"AgentVersion":"0.1.0"}}`,
 		`{"t":"hello","card":{"Models":[{"Name":"m","think_off":null}]}}`,
+		`{"t":"hello","card":{"Models":[{"Name":"qwen3-8b","ContextLength":32768,"engine":{"name":"llama.cpp","version":"b1234"},"capabilities":["chat"]},` +
+			`{"Name":"flux2","engine":{},"capabilities":[]},{"Name":"x","engine":null,"capabilities":null}],"capabilities":["chat","images"]}}`,
 		`{"t":"hello","card":null,"T":"req","ID":1}`,
 		`{"t":"body","b":"not base64"}`,
 		`{"t":"head","s":-1,"id":-1}`,

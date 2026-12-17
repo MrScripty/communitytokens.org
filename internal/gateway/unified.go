@@ -137,8 +137,21 @@ func looksNonChatModel(name string) bool {
 
 // pickAutoModel selects the matching concrete model on a box for model="auto" so dual-model boxes
 // (for example kokoro + whisper) route each endpoint to its matching model, and legacy agents with
-// empty capabilities serving an image/audio/video model are not selected for chat.
+// empty capabilities serving an image/audio/video model are not selected for chat. A model whose
+// card names its own capabilities (ADR 0025) is picked by them: the first that serves reqCap wins,
+// and one that does not serve it is never picked. The name patterns guess for the other models.
 func pickAutoModel(models []proto.Model, reqCap string, declaredCaps []string) string {
+	var guessed []proto.Model
+	for _, m := range models {
+		own := proto.NormalizeCapabilities(m.Capabilities)
+		switch {
+		case len(own) == 0:
+			guessed = append(guessed, m)
+		case m.Name != "" && slices.Contains(own, reqCap):
+			return m.Name
+		}
+	}
+	models = guessed
 	if len(models) == 0 {
 		return ""
 	}
@@ -279,7 +292,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reqCap := capabilityForPath(r.URL.Path)
-	cands, skippedVouched, skippedTools, err := g.unifiedCandidates(sctx, key, reqCap, reqModel, hasTools)
+	cands, skippedVouched, skippedTools, serves, err := g.unifiedCandidates(sctx, key, reqCap, reqModel, hasTools)
 	if err != nil {
 		internalError(w, "unified candidates", err)
 		return
@@ -294,6 +307,8 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, notVouched(key.Label))
 		case skippedTools > 0:
 			writeError(w, http.StatusBadRequest, "tool calls are disabled on boxes serving this model")
+		case len(serves) > 0:
+			writeError(w, http.StatusBadRequest, "model "+reqModel+" does not serve "+reqCap+"; it serves "+strings.Join(serves, ", "))
 		case reqModel == unifiedModelAuto:
 			writeError(w, http.StatusServiceUnavailable, "no online box available for "+reqCap)
 		default:
@@ -413,8 +428,9 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 				}
 				entry.replicas++
 				entry.nodes = append(entry.nodes, snap.name)
-				for _, capName := range caps {
+				for _, capName := range modelCapabilities(m, snap.capabilities) {
 					entry.caps[capName] = true
+					fleetCaps[capName] = true
 				}
 			}
 			if len(nodeModels) > 0 {
@@ -504,6 +520,15 @@ func sortedCapKeys(m map[string]bool) []string {
 	return proto.NormalizeCapabilities(slices.Collect(maps.Keys(m)))
 }
 
+// modelCapabilities is the endpoints model m serves on a box whose card reports boxCaps: the
+// model's own when its card names them (ADR 0025), and the box's otherwise.
+func modelCapabilities(m proto.Model, boxCaps []string) []string {
+	if own := proto.NormalizeCapabilities(m.Capabilities); len(own) > 0 {
+		return own
+	}
+	return effectiveCapabilities(boxCaps)
+}
+
 func effectiveCapabilities(caps []string) []string {
 	norm := proto.NormalizeCapabilities(caps)
 	if len(norm) == 0 {
@@ -529,24 +554,22 @@ func capabilityForPath(path string) string {
 	}
 }
 
-func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap, reqModel string, hasTools bool) ([]unifiedCandidate, int, int, error) {
+// unifiedCandidates lists the online boxes that can take a call for reqCap with reqModel, and
+// counts those left out for the caller's vouch or for tool calls. serves gathers what reqModel
+// serves on the boxes left out because the model's own capabilities (ADR 0025) lack reqCap, so
+// the refusal can say so.
+func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap, reqModel string,
+	hasTools bool) (cands []unifiedCandidate, skippedVouched, skippedTools int, serves []string, err error) {
 	disabled, err := g.disabledBoxSet(sctx)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, nil, err
 	}
 	snaps := g.hub.onlineSnapshots()
 	ca := &callerAccess{key: key}
-
-	var cands []unifiedCandidate
-	skippedVouched := 0
-	skippedTools := 0
+	servedCaps := map[string]bool{}
 
 	for _, snap := range snaps {
 		if disabled[snap.name] || isTest(snap.name) || len(snap.models) == 0 {
-			continue
-		}
-		caps := effectiveCapabilities(snap.capabilities)
-		if reqCap != "" && !slices.Contains(caps, reqCap) {
 			continue
 		}
 		concrete := ""
@@ -563,6 +586,15 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		if concrete == "" {
 			continue
 		}
+		m := snap.models[slices.IndexFunc(snap.models, func(m proto.Model) bool { return m.Name == concrete })]
+		if caps := modelCapabilities(m, snap.capabilities); reqCap != "" && !slices.Contains(caps, reqCap) {
+			if len(proto.NormalizeCapabilities(m.Capabilities)) > 0 {
+				for _, c := range caps {
+					servedCaps[c] = true
+				}
+			}
+			continue
+		}
 		if hasTools && snap.allowTools != nil && !*snap.allowTools {
 			skippedTools++
 			continue
@@ -570,7 +602,7 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		if snap.vouchedOnly {
 			ok, err := g.canCallVouchedBox(sctx, ca, snap.name)
 			if err != nil {
-				return nil, 0, 0, err
+				return nil, 0, 0, nil, err
 			}
 			if !ok {
 				skippedVouched++
@@ -579,9 +611,10 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		}
 		cands = append(cands, unifiedCandidate{box: snap.name, model: concrete, snap: snap})
 	}
+	serves = sortedCapKeys(servedCaps)
 
 	if len(cands) <= 1 {
-		return cands, skippedVouched, skippedTools, nil
+		return cands, skippedVouched, skippedTools, serves, nil
 	}
 
 	// Sort deterministically by box name first, then rotate tie-break order by an atomic counter
@@ -597,8 +630,8 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 	capRE := capModelRE[reqCap]
 	slices.SortStableFunc(cands, func(a, b unifiedCandidate) int {
 		if reqModel == unifiedModelAuto && capRE != nil {
-			aMatch := capRE.MatchString(a.model)
-			bMatch := capRE.MatchString(b.model)
+			aMatch := knownToServe(a, reqCap, capRE)
+			bMatch := knownToServe(b, reqCap, capRE)
 			if aMatch != bMatch {
 				if aMatch {
 					return -1
@@ -626,7 +659,18 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		}
 		return 0
 	})
-	return cands, skippedVouched, skippedTools, nil
+	return cands, skippedVouched, skippedTools, serves, nil
+}
+
+// knownToServe reports whether an auto candidate's model is known to serve reqCap: its own
+// capabilities (ADR 0025) name it, or, for a model without its own, its name reads as reqCap's.
+// pickAutoModel picks a model with its own capabilities only when they hold reqCap.
+func knownToServe(c unifiedCandidate, reqCap string, capRE *regexp.Regexp) bool {
+	if i := slices.IndexFunc(c.snap.models, func(m proto.Model) bool { return m.Name == c.model }); i >= 0 &&
+		slices.Contains(proto.NormalizeCapabilities(c.snap.models[i].Capabilities), reqCap) {
+		return true
+	}
+	return capRE.MatchString(c.model)
 }
 
 type failedUnifiedAttempt struct {
