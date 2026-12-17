@@ -778,6 +778,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	var lastErr error
 	var lastBox, lastModel string
 	var lastFailed *failedUnifiedAttempt
+	anyNonUnsupported := false
 
 	handleStream := func(prep prepared, s *Stream, hasMore bool) bool {
 		status := normalizedStreamStatus(s.Head.Status)
@@ -785,7 +786,10 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			capUnsupported := isUnsupportedCapStatus(status)
 			visionOnly := !capUnsupported && hasImages && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity)
 			g.replicaHealth.recordFailure(prep.cand.box, prep.model, reqCap, visionOnly, capUnsupported, p.now())
-			if hasMore {
+			if !capUnsupported {
+				anyNonUnsupported = true
+			}
+			if hasMore || (capUnsupported && reqCap != proto.CapChat && !anyNonUnsupported) {
 				lastFailed = captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s)
 				p.ledger(sctx, prep.cand.box, key.ID, prep.model, start, status, nil)
 				return false
@@ -869,6 +873,10 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	}
 
 	if ctx.Err() == nil && lastFailed != nil {
+		if !anyNonUnsupported && reqCap != proto.CapChat && isUnsupportedCapStatus(lastFailed.status) {
+			writeError(w, http.StatusServiceUnavailable, "no online box currently supports "+reqCap)
+			return
+		}
 		writeFailedAttempt(w, lastFailed)
 		return
 	}
