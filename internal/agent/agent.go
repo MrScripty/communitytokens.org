@@ -207,8 +207,8 @@ type Env struct {
 	NoSaveToken bool
 	// EngineKey is the key a supervisor gave this one process through --engine-key-fd (ADR 0024).
 	// Every request to the engine carries it as "Authorization: Bearer EngineKey": detection's,
-	// the model reads and every relayed call. Nothing else is sent it, and it is never printed or
-	// saved. Enroll and configure take it only with EngineURL. Status sends none.
+	// the model reads and every relayed call. It goes on no other request, and the agent neither
+	// prints nor saves it. Enroll and configure take it only with EngineURL. Status sends none.
 	EngineKey string
 }
 

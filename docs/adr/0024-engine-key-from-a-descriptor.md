@@ -16,9 +16,9 @@ The key must not leave the computer, must not reach any engine other than the on
 
 - `ct-agent enroll`, `configure` and `run` take `--engine-key-fd N`. The agent reads the key from the first line of inherited descriptor `N`, without its line ending, and then closes the descriptor. An empty first line, or one with anything but visible ASCII (no spaces, no control characters), exits 1, and no message repeats what was read. Descriptors 1 and 2 exit 2.
 - The agent sends the key as `Authorization: Bearer <key>` on every request to the engine: detection's probes, the model reads, the start check of Ollama's native chat and every relayed call. It sends it on no request to the gateway.
-- The key lives in the agent's memory for that one process. It is not written to `config.json`, printed, or logged.
+- The key lives in the agent's memory for that one process. The agent writes it to no file, `config.json` included, and prints or logs it nowhere.
 - `enroll` and `configure` refuse a key without `--engine`. Without it they probe the usual ports of Ollama, LM Studio, vLLM and llama-server, and the key would go to engines nobody named.
-- `status` takes no key and probes without one. It reports a key-protected engine as not answering, which is what it is for a caller without the key.
+- `status` takes no key and probes without one. It reports a key-protected engine as not answering, since such an engine refuses a caller without the key.
 - `--engine-key-fd` works on macOS and Linux, where `ct-agent` ships. A build for another system refuses it with exit 1.
 
 ## Consequences
