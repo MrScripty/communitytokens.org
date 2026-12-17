@@ -30,7 +30,7 @@ It installs ct-agent without administrator rights, checks it against the publish
 
 ## Consumers
 
-Anyone can get a key on the landing page after accepting a notice: the producer's own computer processes each prompt and can read it. A key allows 20 calls a minute and 200 a day. Each box serves an OpenAI-compatible API at `https://<box>.communitytokens.org/v1`, so curl, an OpenAI SDK, the dashboard's Try it and the Public AI Messenger all call it. The site's key links carry the key in the address, and the browser's history keeps it. On a shared computer, use a private window or a fresh browser profile.
+Anyone can get a key on the landing page after accepting a notice: the producer's own computer processes each prompt and can read it. A key allows 120 calls a minute and 2,000 a day until the operator sets other limits, and the landing page shows the limits in force. Each box serves an OpenAI-compatible API at `https://<box>.communitytokens.org/v1`, so curl, an OpenAI SDK, the dashboard's Try it and the Public AI Messenger all call it. The site's key links carry the key in the address, and the browser's history keeps it. On a shared computer, use a private window or a fresh browser profile.
 
 ## The network
 

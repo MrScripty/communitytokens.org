@@ -323,14 +323,14 @@ The card holds no secret (`internal/proto/frame.go:98-147`). Frame types the age
 
 | Command | Positional arguments | Flags | What it does | Network calls | Code |
 |---|---|---|---|---|---|
-| `enroll CODE` | exactly 1 | `--config`, `--server`, `--engine`, `--model` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
-| `configure` | none | `--config`, `--engine`, `--model` | Updates the saved `engine_base_url` and `models` in `config.json` while keeping `server`, `box` and `token` unchanged, requiring no new enrollment code; the next `ct-agent run` publishes the refreshed card in its opening `hello` | the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
-| `run` | none | `--config`, `--keep-alive` | Serves the box until Ctrl-C | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:48`, `:153`, `:184-185`; `internal/agent/agent.go:1001-1037` |
-| `status` | none | `--config` | Prints the box, server, API address, shared models, engine and the box's status on the gateway | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go:49`, `:153`, `:186-190`; `internal/agent/agent.go:916-977` |
-| `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:71-73` |
-| `help`, `-h`, `-help`, `--help` | | | Prints the usage text to standard output | none | `cmd/ct-agent/main.go:68-70` |
-| (no command) | | | Prints the usage text to standard error, exit 2 | none | `cmd/ct-agent/main.go:62-65` |
-| anything else | | | Prints `ct-agent: unknown command "<x>"` and the usage text, exit 2 | none | `cmd/ct-agent/main.go:74-78` |
+| `enroll CODE` | exactly 1 | `--config`, `--server`, `--engine`, `--model`, `--no-save-token`, `--token-stdin`, `--token-fd`, `--engine-key-fd` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go:65-66`, `:248-252`; `internal/agent/agent.go:713-850` |
+| `configure` | none | `--config`, `--engine`, `--model`, `--engine-key-fd` | Updates the saved `engine_base_url` and `models` in `config.json` while keeping `server`, `box` and `token` unchanged, requiring no new enrollment code; the next `ct-agent run` publishes the refreshed card in its opening `hello` | the engine on loopback | `cmd/ct-agent/main.go:67`, `:253-257`; `internal/agent/agent.go:855-923` |
+| `run` | none | `--config`, `--keep-alive`, `--token-stdin`, `--token-fd`, `--engine-key-fd` | Serves the box until Ctrl-C | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:68`, `:153`, `:258-259`; `internal/agent/agent.go:1063-1114` |
+| `status` | none | `--config` | Prints the box, server, API address, shared models, engine and the box's status on the gateway | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go:69`, `:153`, `:260-265`; `internal/agent/agent.go:968-1037` |
+| `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:91-93` |
+| `help`, `-h`, `-help`, `--help` | | | Prints the usage text to standard output | none | `cmd/ct-agent/main.go:88-90` |
+| (no command) | | | Prints the usage text to standard error, exit 2 | none | `cmd/ct-agent/main.go:82-85` |
+| anything else | | | Prints `ct-agent: unknown command "<x>"` and the usage text, exit 2 | none | `cmd/ct-agent/main.go:94-97` |
 
 | Flag | Commands | Default | Meaning | Code |
 |---|---|---|---|---|
@@ -338,43 +338,59 @@ The card holds no secret (`internal/proto/frame.go:98-147`). Frame types the age
 | `--server URL` | enroll | `https://communitytokens.org` | The gateway's address: `https`, or `http` to a loopback host; no user, query, fragment, or path other than `/` | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `--engine URL` | enroll, configure | empty | Loopback port (`8080`, `:8080`) or address (`http://127.0.0.1:<port>` or `http://[::1]:<port>`) of the local engine; host names are refused, because `ct-agent` forwards only to loopback IPs on this computer | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `--model NAME` | enroll, configure | empty | The model to share, matching exact name or `<name>:latest` when `<name>` carries no tag; without it the command lists the engine's models (loaded models first) and asks `Share which model? [1]` | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
-| `--keep-alive DURATION` | run | `30m` | How long Ollama keeps a natively served model loaded after each call; `0` sends none and leaves Ollama's own setting; models on the passthrough keep the engine's own setting, and the start lines say which is which; a negative value exits 2 | `cmd/ct-agent/main.go:108-113`, `:126-130`; `internal/agent/agent.go:59`; `internal/agent/ollama_native.go:558-560` |
-| `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:82-84`, `:115-122` |
+| `--engine-key-fd N` | enroll, configure, run | none | Reads the engine's key from the first line of inherited descriptor `N` (macOS and Linux) and sends it as `Authorization: Bearer <key>` on every request to the engine, from detection and from the relay, and on no other request; never printed or saved; enroll and configure need `--engine` with it; descriptors 1 and 2 exit 2; `status` has no such flag and probes without a key (ADR 0022) | `cmd/ct-agent/main.go:123-126`, `:198-200`, `:223-225`; `cmd/ct-agent/secret.go:27-28`, `:49-57`; `internal/agent/agent.go:304-331`, `:608`, `:1007`, `:1158`; `internal/engine/engine.go:49-62` |
+| `--keep-alive DURATION` | run | `30m` | How long Ollama keeps a natively served model loaded after each call; `0` sends none and leaves Ollama's own setting; models on the passthrough keep the engine's own setting, and the start lines say which is which; a negative value exits 2 | `cmd/ct-agent/main.go:143-146`, `:160-164`; `internal/agent/agent.go:59`; `internal/agent/ollama_native.go:558-560` |
+| `--no-save-token` | enroll | off | Saves `config.json` without the box token, with `token_from_supervisor: true`, and prints the token once on standard output, on its own line, as `ct-box-token: <token>`, for the program that ran enroll to keep (ADR 0021) | `cmd/ct-agent/main.go:138-141`; `internal/agent/agent.go:98`, `:832-834`, `:841-845` |
+| `--token-stdin` | enroll, run | off | Reads the box token from the first line of standard input, trimmed. `run` serves with it in place of a saved token; `enroll` sends it as `box_token`, the proof of possession for a taken name. The token stays in memory: the agent writes it to no file and prints it nowhere (ADR 0021) | `cmd/ct-agent/main.go:133-134`, `:214-219`; `cmd/ct-agent/secret.go:33-46`; `internal/agent/agent.go:803-804`, `:1082-1085` |
+| `--token-fd N` | enroll, run | unset | As `--token-stdin`, from the first line of inherited descriptor `N`, which the agent then closes. Descriptors 1 and 2 exit 2; a descriptor that is not open exits 1. macOS and Linux only; another system exits 1 and names `--token-stdin` | `cmd/ct-agent/main.go:135-136`, `:195-197`, `:220-221`; `cmd/ct-agent/secret_fd_unix.go:15-23`; `cmd/ct-agent/secret_fd_other.go:9-10` |
+| `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:102-104`, `:154-156` |
 
 A flag given to a command that does not define it fails with `flag provided but not defined`, exit 2 (`cmd/ct-agent/main_test.go:119`).
 
 | Case | Exit code | Code |
 |---|---|---|
-| Success, help, version | 0 | `cmd/ct-agent/main.go:69-73`, `:121` |
-| Ctrl-C or SIGTERM during `run`: the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:53-57`; `internal/agent/agent.go:1212-1215`, `:1411-1418` |
-| A second Ctrl-C | ends the program at once | `cmd/ct-agent/main.go:54-57` |
-| Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive | 2 | `cmd/ct-agent/main.go:64`, `:77`, `:124`, `:156`, `:129` |
-| `status` with no configuration | 1 | `cmd/ct-agent/main.go:188-190` |
-| Any other error from enroll, run or status, printed as `ct-agent: <error>` | 1 | `cmd/ct-agent/main.go:192-195` |
+| Success, help, version | 0 | `cmd/ct-agent/main.go:88-93`, `:270` |
+| Ctrl-C or SIGTERM during `run`: the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:73-77`; `internal/agent/agent.go:1292-1295`, `:1495-1500` |
+| A second Ctrl-C | ends the program at once | `cmd/ct-agent/main.go:74-77` |
+| Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive, both `--token-stdin` and `--token-fd`, `--token-fd` below 0 or naming standard output or error | 2 | `cmd/ct-agent/main.go:84`, `:97`, `:158`, `:163`, `:204`, `:209` |
+| `status` with no configuration | 1 | `cmd/ct-agent/main.go:262-264` |
+| Any other error from enroll, run or status, printed as `ct-agent: <error>` | 1 | `cmd/ct-agent/main.go:266-269` |
 
 ## The configuration file
 
 | Property | Value | Code |
 |---|---|---|
-| Default path | `~/.communitytokens/config.json` | `internal/agent/agent.go:92-99` |
-| Override | `--config PATH` | `cmd/ct-agent/main.go:85` |
+| Default path | `~/.communitytokens/config.json` | `internal/agent/agent.go:104-110` |
+| Override | `--config PATH` | `cmd/ct-agent/main.go:105` |
 | File mode | `0600`, set on the temporary file before anything is written | `internal/privfile/privfile.go:62-75` |
 | Folder mode | `0700` when the folder is created | `internal/privfile/privfile.go:30` |
-| Write method | JSON with two-space indent and a trailing newline, written to `.config-*.json` in the same folder, synced to disk, then renamed over the target | `internal/agent/agent.go:120-126`; `internal/privfile/privfile.go:28-42`, `:62-88` |
-| Written by | `enroll`, after the producer presses Confirm | `internal/agent/agent.go:783-790` |
-| Read by | `run` at start and after a refused token; `status`; `enroll`, to find an old token for the same server | `internal/agent/agent.go:1006`, `:1269`, `:1276`, `:921`, `:690` |
-| Missing file | `not enrolled: no configuration at <path>; run the command from communitytokens.org to enroll this computer` | `internal/agent/agent.go:105-108` |
-| Incomplete file | `run` refuses one with an empty `box`, `token` or `models` | `internal/agent/agent.go:1017-1019` |
+| Write method | JSON with two-space indent and a trailing newline, written to `.config-*.json` in the same folder, synced to disk, then renamed over the target | `internal/agent/agent.go:131-137`; `internal/privfile/privfile.go:28-42`, `:62-88` |
+| Written by | `enroll`, after the producer presses Confirm | `internal/agent/agent.go:830-837` |
+| Read by | `run` at start and after a refused token; `status`; `enroll`, to find an old token for the same server | `internal/agent/agent.go:1068`, `:1353`, `:1360`, `:973`, `:730` |
+| Missing file | `not enrolled: no configuration at <path>; run the command from communitytokens.org to enroll this computer` | `internal/agent/agent.go:116-118` |
+| Incomplete file | `run` refuses one with an empty `box` or `models`. With no `token` and none from `--token-stdin` or `--token-fd`, `run` says how to supply one, naming `--no-save-token` when `token_from_supervisor` is set | `internal/agent/agent.go:1079-1093` |
 
 | JSON key | Type | Secret | Meaning | Code |
 |---|---|---|---|---|
-| `server` | string | no | The gateway's address, as `scheme://host[:port]` | `internal/agent/agent.go:82`, `:787` |
-| `box` | string | no | The box name the gateway assigned | `internal/agent/agent.go:83`, `:787` |
-| `token` | string | **yes: the box token.** It lets this computer serve the box, and the agent never prints it | Sent as `Authorization: Bearer` on the WebSocket dial, and as `box_token` at a later redeem to the same server | `internal/agent/agent.go:80-84`, `:762-764`, `:1329` |
-| `models` | list of strings | no | The shared model names; enroll writes one | `internal/agent/agent.go:85`, `:787` |
-| `engine_base_url` | string | no | The engine address enroll found, such as `http://127.0.0.1:11434` | `internal/agent/agent.go:86`, `:787` |
+| `server` | string | no | The gateway's address, as `scheme://host[:port]` | `internal/agent/agent.go:84`, `:830` |
+| `box` | string | no | The box name the gateway assigned | `internal/agent/agent.go:85`, `:830` |
+| `token` | string, left out when empty | **yes: the box token.** It lets this computer serve the box, and the agent prints it only once, at `enroll --no-save-token`, which leaves it out of the file | Sent as `Authorization: Bearer` on the WebSocket dial, and as `box_token` at a later redeem to the same server | `internal/agent/agent.go:80-86`, `:803-806`, `:832-834`, `:1413` |
+| `token_from_supervisor` | boolean, left out when false | no | Set by `enroll --no-save-token`: the file holds no `token`, and the supervisor of `ct-agent run` supplies it at each start. `status` then prints `Box token: supplied by the supervisor to ct-agent run (--token-stdin or --token-fd); not saved`, and `configure` accepts the file | `internal/agent/agent.go:87`, `:832-834`, `:864`, `:987-988` |
+| `models` | list of strings | no | The shared model names; enroll writes one | `internal/agent/agent.go:88`, `:830` |
+| `engine_base_url` | string | no | The engine address enroll found, such as `http://127.0.0.1:11434` | `internal/agent/agent.go:89`, `:830` |
 
-`status` and `enroll` print the config path and the box name; the token stays off the screen (`internal/agent/agent.go:792-795`, `:930`, `:975`).
+`status` and `enroll` print the config path and the box name; the token stays off the screen (`internal/agent/agent.go:838-847`, `:982-992`, `:1035`). `enroll --no-save-token` is the one exception, and prints it once for a supervisor (below).
+
+### A supervisor keeps the box token
+
+A program that starts and stops `ct-agent`, such as a desktop model manager, can keep the box token in its own secret store (ADR 0021):
+
+1. It runs `ct-agent enroll CODE --no-save-token` and reads standard output. The one line that starts with `ct-box-token: ` carries the token to the end of the line; every other line is the usual enrollment text. `config.json` holds the rest of the configuration and `token_from_supervisor: true`.
+2. At each start it runs `ct-agent run --token-stdin` and writes the token and a newline to the child's standard input, or passes a pipe as descriptor `N` and runs `ct-agent run --token-fd N`.
+3. When the gateway refuses that token, `run` exits 1 with `the gateway refused the box token from the supervisor for <box>: enroll again, then restart ct-agent run with the new token`. It reads no token from the file in its place.
+4. To enroll the same box again, the supervisor passes the token with `--token-stdin` or `--token-fd` to `enroll`, which sends it as `box_token`.
+
+The agent takes no token from an environment variable, since another process of the same user can read a process's environment.
 
 ### The run lock file
 
@@ -393,10 +409,10 @@ A flag given to a command that does not define it fails with `flag provided but 
 
 | Item | Marker | Where it lives | How it travels | Code |
 |---|---|---|---|---|
-| Box token | **secret** | `token` in the config file, mode 0600 | `Authorization: Bearer` header on the WebSocket dial; `box_token` in the redeem body when the saved config is for the same server | `internal/agent/agent.go:762-764`, `:1328-1329` |
-| Enrollment code (`CODE`) | **secret** | Command-line argument | `code` in the redeem JSON body; `X-Enroll-Code` header on each token poll, kept out of the URL | `cmd/ct-agent/main.go:177`; `internal/agent/agent.go:761`, `:874-880` |
-| Redeem secret | **secret** | Memory only, from the redeem answer | `X-Redeem-Secret` header on each token poll | `internal/agent/agent.go:772-776`, `:880` |
-| Confirmation code | sensitive, short-lived | Printed as `XXX-XXX` for the producer to type on the page | Screen only | `internal/agent/agent.go:459-465`, `:779` |
+| Box token | **secret** | `token` in the config file, mode 0600; or, after `enroll --no-save-token`, the supervisor's own store, and the agent's memory while it runs | `Authorization: Bearer` header on the WebSocket dial; `box_token` in the redeem body when `--token-stdin` or `--token-fd` supplies it or the saved config is for the same server; the `ct-box-token:` line on standard output, once, at `enroll --no-save-token` | `internal/agent/agent.go:803-806`, `:832-834`, `:843`, `:1413` |
+| Enrollment code (`CODE`) | **secret** | Command-line argument | `code` in the redeem JSON body; `X-Enroll-Code` header on each token poll, kept out of the URL | `cmd/ct-agent/main.go:251`; `internal/agent/agent.go:801`, `:932` |
+| Redeem secret | **secret** | Memory only, from the redeem answer | `X-Redeem-Secret` header on each token poll | `internal/agent/agent.go:815-821`, `:932` |
+| Confirmation code | sensitive, short-lived | Printed as `XXX-XXX` for the producer to type on the page | Screen only | `internal/agent/agent.go:496-502`, `:822` |
 
 Caddy's log filter deletes `Authorization`, `X-Redeem-Secret`, `X-Enroll-Code` and a `code` query parameter from logged requests (`deploy/Caddyfile:21-35`). [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers the whole system's secrets.
 
