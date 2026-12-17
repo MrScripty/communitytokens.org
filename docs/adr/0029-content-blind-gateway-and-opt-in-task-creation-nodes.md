@@ -16,7 +16,7 @@ Placing workload inspection, task planning or automatic pipeline fan-out inside 
 
 ## Decision
 
-- **Content-blind hot path.** The gateway routes default requests on keys, vouching, available slots, advertised capabilities and box health. From the request it reads only the fields that routing, limits and metering need: the model, whether the call carries tools or images (ADR 0016), the `max_tokens` and `n` it caps, and the `stream_options` it sets so the engine reports token counts. It plans no work from a prompt, fans out nothing, and keeps prompt and answer text out of logs and storage (definition of done, item 5). That is what content-blind means in this record.
+- **Content-blind hot path.** The gateway routes default requests on keys, vouching, available slots, advertised capabilities and box health. From the request it reads only the fields that routing, limits and metering need, such as the model, whether the call carries tools or images (ADR 0016), the token limits and `n` it caps, the `stream_options` it sets so the engine reports token counts, and on media calls the length of a speech input or an uploaded WAV file (ADR 0014). It plans no work from a prompt, fans out nothing, and keeps prompt and answer text out of logs and storage (definition of done, item 5). That is what content-blind means in this record.
 - **Dedicated opt-in Task Creation Nodes.** Any workload inspection, task decomposition, subtask allocation or result assembly runs outside the gateway on a dedicated Task Creation Node (or a client-side sidecar) that a user explicitly chooses to call.
 - **Two-sided opt-in.** Consumers retain full control and explicitly opt in when sending a workload to a Task Creation Node. Operators explicitly opt in to host a Task Creation Node with their own limits and approval gates, leaving standard inference boxes dedicated to pure model inference.
 - **Subtask dispatch through the same checks.** A Task Creation Node dispatches its generated subtasks back through the gateway (or future direct peer-to-peer links) using capability metadata, reaching Inference Nodes and opt-in Execution Nodes (ADR 0017). A subtask that calls a tool passes ADR 0019's permission chain, which checks its arguments against the manifest's schema and the community's rules before the call reaches a node.
@@ -31,6 +31,6 @@ Placing workload inspection, task planning or automatic pipeline fan-out inside 
 
 ## Options turned down
 
-- **Inspecting payloads inside the gateway by default.** Doing so breaks content-blind routing, zero-logging privacy guarantees, compliance boundaries and compatibility with end-to-end encrypted peer-to-peer connections.
+- **Inspecting payloads inside the gateway by default.** Doing so breaks content-blind routing, the promise that calls are logged as counts and never as text, compliance boundaries and compatibility with end-to-end encrypted peer-to-peer connections.
 - **Running background task loops on every inference node by default.** Plain GPU boxes should remain stateless inference workers; hosting stateful task loops is an explicit operator choice.
 

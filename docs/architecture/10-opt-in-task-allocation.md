@@ -46,7 +46,7 @@ flowchart TB
 | Role | Scope | Security boundary |
 |---|---|---|
 | **User / Client** | Chooses default inference (Path A) or explicitly opts in to task allocation (Path B). | Holds keys, approvals and explicit consent over which node inspects a workload. |
-| **Community Gateway** | Content-blind router on the hot request path. | Routes on keys, vouching, capabilities, slots and health, and reads only the request fields that routing, limits and metering need. Keeps prompt, answer and tool argument text out of logs and storage. |
+| **Community Gateway** | Content-blind router on the hot request path. | Routes on keys, vouching, capabilities, slots and health, and reads only the request fields that routing, limits and metering need. A tool call also passes ADR 0019's permission chain, which checks its arguments in memory against the manifest's schema and the community's rules. Keeps prompt, answer and tool argument text out of logs and storage. |
 | **Task Creation Node** | Dedicated opt-in node or client-side sidecar for task decomposition and orchestration. | Inspects explicitly opted-in workloads alone, splits work into subtasks, dispatches them through the gateway and assembles results under operator-controlled gates. |
 | **Inference Nodes** | Pure model inference worker pool. | Answers scoped inference calls matched by capability, without hosting gateway orchestration state. |
 | **Execution Nodes** | Opt-in sandboxed tool network ([ADR 0017](../adr/0017-mcp-front-door-and-execution-nodes.md)). | Runs scoped tools gated by two-sided vouching, allowlists and pre-execution safety checks ([ADR 0019](../adr/0019-tool-permission-chain-and-accountability.md)). |
@@ -58,7 +58,7 @@ flowchart TB
 
 ## Architectural invariants
 
-1. **Content-blind gateway:** The shared routing path reads only the request fields that routing, limits and metering need, plans no work and keeps workload text out of logs and storage. Separating routing from planning keeps default requests private and preserves the path to direct end-to-end encrypted peer-to-peer connections ([#2](https://github.com/economyofwisdom/communitytokens.org/issues/2)).
+1. **Content-blind gateway:** The shared routing path reads only the request fields that routing, limits and metering need, plans no work and keeps workload text out of logs and storage. A tool call also passes ADR 0019's checks, which read its arguments in memory before a node sees them. Separating routing from planning keeps default requests private and preserves the path to direct end-to-end encrypted peer-to-peer connections ([#2](https://github.com/economyofwisdom/communitytokens.org/issues/2)).
 2. **Explicit user and operator opt-in:** Task allocation runs only when a consumer explicitly calls a Task Creation Node and an operator has explicitly opted in to host one.
 3. **Clear compliance and trust boundaries:** Each party holds a defined scope: the gateway relays and enforces access controls, Task Creation Nodes inspect only opted-in workloads, Inference Nodes run pure inference and Execution Nodes run sandboxed tools under vouching and safety gates.
 
