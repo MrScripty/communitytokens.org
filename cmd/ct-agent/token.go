@@ -12,7 +12,7 @@ import (
 const maxTokenLine = 4096
 
 // readToken reads the box token from the first line of r, trimmed (ADR 0021). flag and what name
-// the source in errors, such as "--token-stdin" and "standard input". No error repeats what r held.
+// the source in errors, such as "--token-stdin" and "standard input". Errors leave out what r held.
 func readToken(r io.Reader, flag, what string) (string, error) {
 	line, err := bufio.NewReader(io.LimitReader(r, maxTokenLine)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
