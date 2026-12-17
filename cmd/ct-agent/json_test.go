@@ -250,7 +250,7 @@ func TestUsageNamesJSON(t *testing.T) {
 		"status":    "Usage: ct-agent status [--json] [--config PATH]",
 		"configure": "Usage: ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]",
 		"enroll":    "Usage: ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] [--token-stdin | --token-fd N] [--engine-key-fd N] [--json] [--config PATH]",
-		"run":       "Usage: ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--events json] [--drain-timeout DURATION] [--config PATH]",
+		"run":       "Usage: ct-agent run [--keep-alive DURATION] [--rescan-every DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--events json] [--drain-timeout DURATION] [--config PATH]",
 	} {
 		out.Reset()
 		if code := run(context.Background(), []string{cmd, "--help"}, &out, &bytes.Buffer{}); code != 0 || !strings.Contains(out.String(), s) {

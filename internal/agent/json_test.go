@@ -306,9 +306,6 @@ func TestRunEventsStartFailures(t *testing.T) {
 		{"engine not answering", func(env Env) {
 			saveTestConfig(t, env, "http://127.0.0.1:1", closed, "qwen2.5:0.5b")
 		}, event.CodeEngineUnavailable, true},
-		{"none of the models", func(env Env) {
-			saveTestConfig(t, env, "http://127.0.0.1:1", eng.srv.URL, "gone:1b")
-		}, event.CodeModelUnavailable, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, _ := newTestEnv(t, "")
