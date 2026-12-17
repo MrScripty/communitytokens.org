@@ -1,6 +1,6 @@
 #!/bin/bash
 # shellcheck disable=SC2310 # the gate calls release_kind, origin_gate and ci_green in conditions to read their status
-# The release workflow's gate (.github/workflows/release.yml, ADR 0026). It passes a tag only when:
+# The release workflow's gate (.github/workflows/release.yml, ADR 0023). It passes a tag only when:
 #   - the tag reads vX.Y.Z, or vX.Y.Z-PRE for a pre-release (PRE: dot-separated parts, each of
 #     letters, digits and hyphens, with at least one dot, as in pre.1 or rc.2);
 #   - the tag's commit is on origin/main (deploy.sh's origin_gate, with build/demo not accepted);
