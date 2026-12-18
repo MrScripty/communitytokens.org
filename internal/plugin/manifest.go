@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,10 +32,14 @@ type Manifest struct {
 	Hosts       []Host          `json:"hosts"`
 	Secrets     []string        `json:"secrets"`
 	Limits      Limits          `json:"limits"`
+
+	// ManifestSHA256 is the manifest hash: ManifestHash of the bytes Parse read. It is no field of
+	// the file.
+	ManifestSHA256 string `json:"-"`
 }
 
 // Host is one origin the plugin may call, with the methods it may use and, optionally, the secret
-// the node adds in a header.
+// the node adds in a header and the path prefix every request's path must sit under.
 type Host struct {
 	Scheme       string   `json:"scheme"`
 	Host         string   `json:"host"`
@@ -42,6 +47,7 @@ type Host struct {
 	Methods      []string `json:"methods"`
 	Secret       string   `json:"secret,omitempty"`
 	SecretHeader string   `json:"secret_header,omitempty"`
+	PathPrefix   string   `json:"path_prefix,omitempty"`
 }
 
 // Limits are the ceilings one call runs under.
@@ -58,6 +64,7 @@ const (
 	maxSchemaDepth = 32
 	maxHosts       = 8
 	maxSecrets     = 8
+	maxPathPrefix  = 256
 )
 
 var (
@@ -67,8 +74,17 @@ var (
 	headerRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,63}$`)
 	labelRe  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	tldRe    = regexp.MustCompile(`[a-z]`)
+	// prefixRe is an absolute path of unreserved and sub-delimiter characters, without ';', with no
+	// empty segment and no trailing slash, or "/" alone.
+	prefixRe = regexp.MustCompile(`^/([A-Za-z0-9._~!$&'()*+,=:@-]+(/[A-Za-z0-9._~!$&'()*+,=:@-]+)*)?$`)
 
-	forbiddenHeaders = []string{"host", "content-length", "transfer-encoding", "connection", "cookie"}
+	// forbiddenHeaders are the names a secret may not travel in: headers that frame or route the
+	// request, that the node sets itself, and the three a guest may set.
+	forbiddenHeaders = []string{
+		"host", "content-length", "transfer-encoding", "connection", "cookie",
+		"user-agent", "accept-encoding", "expect", "upgrade", "te", "trailer", "proxy-authorization",
+		"accept", "accept-language", "content-type",
+	}
 )
 
 // Parse reads one JSON object, refuses unknown fields and anything after the object, then
@@ -86,12 +102,23 @@ func Parse(b []byte) (Manifest, error) {
 	if err := m.Validate(); err != nil {
 		return Manifest{}, err
 	}
+	m.ManifestSHA256 = ManifestHash(b)
 	return m, nil
 }
+
+// ManifestHash is the manifest hash of a manifest file: the SHA-256, in lower-case hex, of the
+// file's bytes exactly as the steward approved them, with no canonical rewriting. Whitespace, key
+// order and escapes count, so the node's <name>.json must be a byte-for-byte copy of the approved
+// file (ADR 0023). `shasum -a 256 <name>.json` gives the same value.
+func ManifestHash(b []byte) string { return FileSHA256(b) }
 
 // ValidName reports whether name is a plugin name the manifest rules allow: ^[a-z][a-z0-9_]{2,47}$,
 // not starting with ct_, which the directory tools use.
 func ValidName(name string) bool { return nameRe.MatchString(name) && !strings.HasPrefix(name, "ct_") }
+
+// ValidSecretName reports whether name is a secret name a manifest may list:
+// ^[A-Z][A-Z0-9_]{1,47}$.
+func ValidSecretName(name string) bool { return secretRe.MatchString(name) }
 
 // ValidSHA256 reports whether s is a module hash as a manifest writes it: 64 lower-case hex
 // characters.
@@ -147,6 +174,9 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 	if obj["type"] != "object" {
 		return nil, errors.New(`type must be "object"`)
 	}
+	if holdsHeaderKeyword(obj, false) {
+		return nil, errors.New(headerKeyword + " is refused: tool arguments travel in the body alone")
+	}
 	var s jsonschema.Schema
 	if err := json.Unmarshal(m.InputSchema, &s); err != nil {
 		return nil, err
@@ -156,6 +186,34 @@ func (m Manifest) resolveSchema() (*jsonschema.Resolved, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// headerKeyword is the MCP schema keyword that copies an argument into a request header. The MCP
+// SDK refuses a tool whose schema misuses it, so the manifest refuses it anywhere.
+const headerKeyword = "x-mcp-header"
+
+// holdsHeaderKeyword reports whether the decoded schema v uses headerKeyword as a keyword at any
+// depth. Inside a properties object the keys are property names, so one named x-mcp-header is
+// allowed and its schema is still searched.
+func holdsHeaderKeyword(v any, propertyNames bool) bool {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, sub := range t {
+			if k == headerKeyword && !propertyNames {
+				return true
+			}
+			if holdsHeaderKeyword(sub, !propertyNames && (k == "properties" || k == "patternProperties" || k == "$defs" || k == "definitions" || k == "dependentSchemas")) {
+				return true
+			}
+		}
+	case []any:
+		for _, sub := range t {
+			if holdsHeaderKeyword(sub, false) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // refKeys are the schema keywords that point at another schema. A schema that holds none of them
@@ -236,6 +294,9 @@ func (m Manifest) checkHosts() error {
 				return fmt.Errorf("hosts[%d].methods: %q is not GET or POST", i, mt)
 			}
 		}
+		if h.PathPrefix != "" && !validPathPrefix(h.PathPrefix) {
+			return fmt.Errorf("hosts[%d].path_prefix: must be an absolute path of at most %d bytes with no dot segment, empty segment, trailing slash, escape or ';'", i, maxPathPrefix)
+		}
 		if (h.Secret == "") != (h.SecretHeader == "") {
 			return fmt.Errorf("hosts[%d].secret: secret and secret_header are given together", i)
 		}
@@ -249,6 +310,18 @@ func (m Manifest) checkHosts() error {
 		}
 	}
 	return nil
+}
+
+func validPathPrefix(p string) bool {
+	if len(p) > maxPathPrefix || !prefixRe.MatchString(p) {
+		return false
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func validHostName(h string) bool {
@@ -276,7 +349,7 @@ func (m Manifest) checkSecrets() error {
 	}
 	seen := map[string]bool{}
 	for _, s := range m.Secrets {
-		if !secretRe.MatchString(s) {
+		if !ValidSecretName(s) {
 			return fmt.Errorf("secrets: %q must match ^[A-Z][A-Z0-9_]{1,47}$", s)
 		}
 		if seen[s] {
@@ -319,7 +392,9 @@ func (m Manifest) checkLimits() error {
 }
 
 // CheckArgs validates a call's arguments against the input schema. Null or empty arguments count
-// as an empty object.
+// as an empty object. Arguments with a duplicate key in any object fail: a decoder keeps the last
+// of two equal keys, so the schema would check one reading and a plugin's parser could act on
+// another.
 func (m Manifest) CheckArgs(args json.RawMessage) error {
 	r, err := m.resolveSchema()
 	if err != nil {
@@ -334,6 +409,13 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return errors.New("arguments: more than one JSON value")
 		}
+		a, err := ScanArgs(t)
+		if err != nil {
+			return fmt.Errorf("arguments: %w", err)
+		}
+		if a.DupKey {
+			return errors.New("arguments: an object holds a key twice") // the key is argument text, kept out of the error
+		}
 	}
 	if err := r.Validate(v); err != nil {
 		return fmt.Errorf("arguments: %w", err)
@@ -341,17 +423,128 @@ func (m Manifest) CheckArgs(args json.RawMessage) error {
 	return nil
 }
 
+// Args is what ScanArgs finds in a tool call's arguments.
+type Args struct {
+	Depth   int  // the deepest nesting of objects and arrays; the top-level object is depth 1
+	DupKey  bool // an object holds a key twice
+	BadText bool // a key or string value breaks TextScan's rule
+}
+
+// ScanArgs walks the tokens of b, one JSON value, once. Keys and strings are read decoded, so an
+// escape counts as the character it stands for, and each is a text of its own. Keys compare under
+// strings.EqualFold, so "mode" and "Mode" are the same key: Go's encoding/json matches field names
+// without regard to case, and a plugin built on it would read the value the schema did not check.
+// The decoder reads invalid UTF-8 as U+FFFD, so a caller that refuses it checks the raw bytes. For
+// anything other than one JSON value ScanArgs returns an error with what it read up to there.
+func ScanArgs(b []byte) (Args, error) {
+	type frame struct {
+		seen    map[string]bool // nil for an array
+		wantKey bool
+	}
+	var (
+		a     Args
+		stack []*frame
+		done  bool // one whole value has been read
+	)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) && len(stack) == 0 {
+			return a, nil
+		}
+		if err == nil && done {
+			err = errors.New("more than one JSON value")
+		}
+		if err != nil {
+			return a, err
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if s, ok := tok.(string); ok && !SafeText(s) {
+			a.BadText = true
+		}
+		if top != nil && top.seen != nil && top.wantKey {
+			if s, ok := tok.(string); ok {
+				key := foldKey(s)
+				a.DupKey = a.DupKey || top.seen[key]
+				top.seen[key], top.wantKey = true, false
+				continue
+			}
+		}
+		if top != nil && top.seen != nil {
+			top.wantKey = true // a value ends here, or the object closes below
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &frame{seen: map[string]bool{}, wantKey: true})
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+		}
+		a.Depth = max(a.Depth, len(stack))
+		done = len(stack) == 0
+	}
+}
+
+// foldKey maps each rune of s to the smallest rune of its simple case-folding orbit, so two
+// strings have the same foldKey exactly when strings.EqualFold reports them equal.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, s)
+}
+
 // Outbound reports whether the manifest names at least one host.
 func (m Manifest) Outbound() bool { return len(m.Hosts) > 0 }
 
-// Allows returns the manifest host that matches the method, scheme, host and port exactly.
-func (m Manifest) Allows(method, scheme, host string, port int) (Host, bool) {
+// Allows returns the manifest host that matches the method, scheme, host and port exactly, and
+// whose path_prefix, when it has one, holds path. path is the request's path as it is sent, with
+// its escapes; a host without a path_prefix matches every path.
+func (m Manifest) Allows(method, scheme, host string, port int, path string) (Host, bool) {
 	for _, h := range m.Hosts {
-		if h.Scheme == scheme && h.Host == host && h.Port == port && slices.Contains(h.Methods, method) {
+		if h.Scheme == scheme && h.Host == host && h.Port == port && slices.Contains(h.Methods, method) &&
+			underPrefix(h.PathPrefix, path) {
 			return h, true
 		}
 	}
 	return Host{}, false
+}
+
+// underPrefix reports whether the escaped path, decoded, is prefix or lies below it. It refuses
+// every path a server could read as another.
+func underPrefix(prefix, escaped string) bool {
+	if prefix == "" {
+		return true
+	}
+	if escaped == "" {
+		escaped = "/"
+	}
+	if low := strings.ToLower(escaped); strings.Contains(low, "%2f") || strings.Contains(low, "%5c") {
+		return false
+	}
+	p, err := url.PathUnescape(escaped)
+	if err != nil || !strings.HasPrefix(p, "/") || !utf8.ValidString(p) || strings.ContainsAny(p, "\\%") ||
+		strings.IndexFunc(p, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0 {
+		return false
+	}
+	segs := strings.Split(p[1:], "/")
+	for i, seg := range segs {
+		if seg == "" && i < len(segs)-1 {
+			return false
+		}
+		if name, _, _ := strings.Cut(seg, ";"); name != "" && strings.Trim(name, ". ") == "" {
+			return false
+		}
+	}
+	return prefix == "/" || p == prefix || strings.HasPrefix(p, prefix+"/")
 }
 
 // FileSHA256 returns the lower-case hex SHA-256 of b.

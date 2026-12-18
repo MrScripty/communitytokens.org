@@ -111,17 +111,18 @@ December 2026.
 ## Tools and nodes
 
 The steward runs these with `deploy/admin.sh`. Each writes its record to the
-database, which the serving gateway reads without a restart.
+database. The permission chain reads it on every plugin tool call, so each
+switch applies on the next call, with no restart.
 
-| Command | What it records, and its effect today |
+| Command | Its effect on the next call |
 |---|---|
-| `pause-tools on` | The tools pause switch, `tools_paused` in the settings table. `pause-tools off` sets it back. |
-| `disable-plugin NAME` | The plugin's disabled mark. `enable-plugin NAME` clears it. |
-| `disable-node NAME` | The node's disabled mark. Its connection closes at its next heartbeat, within 15 s, and it cannot connect. `enable-node NAME` lets it connect again. |
-| `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. |
-| `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. |
-| `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. |
-| `disable-key ID` | The key's disabled mark: the directory tools refuse the key. |
+| `pause-tools on` | Sets `tools_paused` in the settings table. Every plugin tool call is refused and keyed tool lists show no plugin tool. `pause-tools off` sets it back. |
+| `disable-plugin NAME` | Marks the plugin disabled. Calls to it are refused and lists leave it out. `enable-plugin NAME` clears the mark. |
+| `disable-node NAME` | Marks the node disabled. The chain sends it no call, and its connection closes at its next heartbeat, within 15 s, and it cannot connect. `enable-node NAME` lets it connect again. |
+| `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. A plugin with hosts runs on bound nodes alone. |
+| `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. A key with no vouch that counts, and no enabled box of its own, is refused. |
+| `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. A node with no vouch that counts gets no call. |
+| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. |
 
 Setting up a node:
 
@@ -135,7 +136,9 @@ Setting up a node:
    (ADR 0025). Approving again replaces the
    earlier manifest of that name and keeps its disabled mark. When the new
    manifest's hosts, schemes, ports or methods differ, the plugin's bindings
-   are removed and the command names the nodes.
+   are removed and the command names the nodes. The command prints the
+   module hash and the manifest hash. A node runs the plugin only with a
+   byte-for-byte copy of that manifest (ADR 0023).
 4. `bind-plugin NAME NODE` records that NODE may run a plugin that has
    outbound hosts.
 
@@ -143,10 +146,12 @@ Reading the counts:
 
 - `plugins` lists each plugin's module hash, its hosts and its bound nodes,
   with disabled ones marked. `nodes` lists each node's active vouches.
-- `tool-calls [DAYS]` counts calls by tool, node and status over DAYS days
+- `tool-calls [DAYS]` counts calls by tool, node and status over DAYS UTC days, today included
   (7 by default). `mcp-counts [DAYS]` counts the directory tools.
-- `tool-refusals` counts refusals by key label and chain step, with the boxes
-  that vouched for each key. It shows labels, never key ids, and no arguments
+- `tool-refusals` counts refusals by key label and chain step, with every box
+  that has vouched for each key: a revoked vouch is marked `(revoked)` and a
+  box whose vouches no longer count `(not counting)`, so a box stays on the
+  record after it revokes. It shows labels, never key ids, and no arguments
   or results: the ledger holds counts and timings only.
 
 ## The receipt key

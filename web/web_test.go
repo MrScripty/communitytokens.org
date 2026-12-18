@@ -743,6 +743,7 @@ func TestPageCopy(t *testing.T) {
 			"Community Centre for the People: a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
 		"Your prompts are processed on the producer's own computer, which can read them. " +
+			"Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
 			"logged as counts, never as text.",
 		"Waiting for your computer", "Your box is live",

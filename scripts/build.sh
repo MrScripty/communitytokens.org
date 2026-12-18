@@ -1,10 +1,11 @@
 #!/bin/bash
 # Builds a release into OUT (default dist/): the gateway for the server (linux/arm64), the agent
-# for every platform install.sh supports, install.sh, and SHA256SUMS listing them all.
+# and the Execution Node (ct-exec) for every platform install.sh supports, install.sh, and
+# SHA256SUMS listing them all.
 #
 # Builds are reproducible: the same commit gives the same bytes on any machine. GOTOOLCHAIN is pinned
 # to go.mod's toolchain line, CGO is off, paths are trimmed, VCS stamping is off, and the agent
-# version (from internal/agent) and the commit are stamped into both binaries with -ldflags -X. A
+# version (from internal/agent) and the commit are stamped into every binary with -ldflags -X. A
 # tree with changes is stamped <commit>-dirty, which deploy/deploy.sh refuses. BUILDINFO records the
 # commit, the agent version and `go version`; it names the builder's platform, so SHA256SUMS leaves
 # it out.
@@ -57,17 +58,18 @@ for platform in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
 	os=${platform%/*}
 	arch=${platform#*/}
 	build "${os}" "${arch}" ./cmd/ct-agent "ct-agent-${os}-${arch}" "${agent_flags}"
+	build "${os}" "${arch}" ./cmd/ct-exec "ct-exec-${os}-${arch}" "${gateway_flags}"
 done
 cp deploy/install.sh "${stage}/install.sh"
 chmod 0755 "${stage}"/ct-*
 chmod 0644 "${stage}/install.sh"
 
 if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
-(cd "${stage}" && "${sum[@]}" ct-agent-* ct-gateway-* install.sh >SHA256SUMS)
+(cd "${stage}" && "${sum[@]}" ct-agent-* ct-exec-* ct-gateway-* install.sh >SHA256SUMS)
 printf 'revision %s\nagent version %s\n%s\n' "${revision}" "${version}" "${goversion}" >"${stage}/BUILDINFO"
 chmod 0644 "${stage}/SHA256SUMS" "${stage}/BUILDINFO"
 
-rm -f "${out}"/ct-agent-* "${out}"/ct-gateway-* "${out}/install.sh" "${out}/SHA256SUMS" "${out}/BUILDINFO"
+rm -f "${out}"/ct-agent-* "${out}"/ct-exec-* "${out}"/ct-gateway-* "${out}/install.sh" "${out}/SHA256SUMS" "${out}/BUILDINFO"
 mv "${stage}"/* "${out}/"
 
 printf '\n%s\nversion %s, revision %s, in %s:\n' "${goversion}" "${version}" "${revision}" "${out}"

@@ -56,6 +56,18 @@ func TestManifestValidate(t *testing.T) {
 		{"schema too big", func(m *Manifest) {
 			m.InputSchema = json.RawMessage(`{"type":"object","description":"` + strings.Repeat("a", 16384) + `"}`)
 		}, "input_schema"},
+		{"schema header at root", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","x-mcp-header":"X-City"}`)
+		}, "input_schema"},
+		{"schema header on a property", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"city":{"type":"string","x-mcp-header":"X-City"}}}`)
+		}, "input_schema"},
+		{"schema header deep", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"a":{"type":"array","items":{"type":"object","properties":{"b":{"type":"object","x-mcp-header":"X-B"}}}}}}`)
+		}, "input_schema"},
+		{"schema header as a property name", func(m *Manifest) {
+			m.InputSchema = json.RawMessage(`{"type":"object","properties":{"x-mcp-header":{"type":"string"}}}`)
+		}, ""},
 		{"sha short", func(m *Manifest) { m.SHA256 = "abc" }, "sha256"},
 		{"sha upper", func(m *Manifest) { m.SHA256 = strings.Repeat("A", 64) }, "sha256"},
 		{"sha not hex", func(m *Manifest) { m.SHA256 = strings.Repeat("g", 64) }, "sha256"},
@@ -101,6 +113,32 @@ func TestManifestValidate(t *testing.T) {
 		{"header Transfer-Encoding", func(m *Manifest) { m.Hosts[0].SecretHeader = "Transfer-Encoding" }, "hosts"},
 		{"header Connection", func(m *Manifest) { m.Hosts[0].SecretHeader = "CONNECTION" }, "hosts"},
 		{"header Cookie", func(m *Manifest) { m.Hosts[0].SecretHeader = "Cookie" }, "hosts"},
+		{"header User-Agent", func(m *Manifest) { m.Hosts[0].SecretHeader = "User-Agent" }, "hosts"},
+		{"header accept-encoding", func(m *Manifest) { m.Hosts[0].SecretHeader = "accept-encoding" }, "hosts"},
+		{"header Expect", func(m *Manifest) { m.Hosts[0].SecretHeader = "Expect" }, "hosts"},
+		{"header Upgrade", func(m *Manifest) { m.Hosts[0].SecretHeader = "Upgrade" }, "hosts"},
+		{"header TE", func(m *Manifest) { m.Hosts[0].SecretHeader = "TE" }, "hosts"},
+		{"header Trailer", func(m *Manifest) { m.Hosts[0].SecretHeader = "Trailer" }, "hosts"},
+		{"header Proxy-Authorization", func(m *Manifest) { m.Hosts[0].SecretHeader = "Proxy-Authorization" }, "hosts"},
+		{"header Accept", func(m *Manifest) { m.Hosts[0].SecretHeader = "Accept" }, "hosts"},
+		{"header Accept-Language", func(m *Manifest) { m.Hosts[0].SecretHeader = "Accept-Language" }, "hosts"},
+		{"header Content-Type", func(m *Manifest) { m.Hosts[0].SecretHeader = "Content-Type" }, "hosts"},
+		{"path prefix", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1" }, ""},
+		{"path prefix deep", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/forecast-2_x.y~z" }, ""},
+		{"path prefix root", func(m *Manifest) { m.Hosts[0].PathPrefix = "/" }, ""},
+		{"path prefix relative", func(m *Manifest) { m.Hosts[0].PathPrefix = "v1" }, "hosts"},
+		{"path prefix trailing slash", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/" }, "hosts"},
+		{"path prefix dot dot", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/../admin" }, "hosts"},
+		{"path prefix dot", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1/./x" }, "hosts"},
+		{"path prefix double slash", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1//x" }, "hosts"},
+		{"path prefix escape", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1%2fx" }, "hosts"},
+		{"path prefix space", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1 x" }, "hosts"},
+		{"path prefix query", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1?x" }, "hosts"},
+		{"path prefix fragment", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1#x" }, "hosts"},
+		{"path prefix semicolon", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1;x" }, "hosts"},
+		{"path prefix backslash", func(m *Manifest) { m.Hosts[0].PathPrefix = "/v1\\x" }, "hosts"},
+		{"path prefix longest", func(m *Manifest) { m.Hosts[0].PathPrefix = "/" + strings.Repeat("a", 255) }, ""},
+		{"path prefix too long", func(m *Manifest) { m.Hosts[0].PathPrefix = "/" + strings.Repeat("a", 256) }, "hosts"},
 		{"header bad char", func(m *Manifest) { m.Hosts[0].SecretHeader = "X Key" }, "hosts"},
 		{"header digit first", func(m *Manifest) { m.Hosts[0].SecretHeader = "1Key" }, "hosts"},
 		{"header too long", func(m *Manifest) { m.Hosts[0].SecretHeader = "X" + strings.Repeat("a", 64) }, "hosts"},
@@ -204,6 +242,8 @@ func TestCheckArgs(t *testing.T) {
 		{"not json", `{`, false},
 		{"array", `[]`, false},
 		{"trailing", `{"city":"a"} {}`, false},
+		{"duplicate key", `{"city":"Oslo","city":"Bergen"}`, false},
+		{"duplicate key once escaped", `{"city":"Oslo","\u0063ity":"Bergen"}`, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -220,6 +260,27 @@ func TestCheckArgs(t *testing.T) {
 			t.Errorf("CheckArgs(%q) on a schema with no required field: %v", a, err)
 		}
 	}
+	for _, a := range []string{`{"n":3,"o":{"a":1,"a":2}}`, `{"n":3,"o":[{"a":1},{"b":{"c":1,"c":1}}]}`, `{"n":3,"n":3}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err == nil {
+			t.Errorf("CheckArgs(%q) passed a duplicate key", a)
+		}
+	}
+	for _, a := range []string{`{"mode":"read","Mode":"delete"}`, `{"n":3,"o":{"mode":"read","MODE":"delete"}}`, `{"o":[{"b":{"k":1,"K":2}}]}`,
+		`{"mode":1,"\u004dode":2}`, `{"k":1,"\u212a":2}`, "{\"k\":1,\"\u212a\":2}"} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err == nil {
+			t.Errorf("CheckArgs(%q) passed keys that differ in case alone", a)
+		}
+	}
+	for _, a := range []string{`{"o":{"mode":1},"p":{"Mode":1}}`, `{"o":[{"k":1},{"K":2}]}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
+			t.Errorf("CheckArgs(%q): case twins in separate objects are no duplicate: %v", a, err)
+		}
+	}
+	for _, a := range []string{`{"n":3,"o":{"a":1},"p":{"a":1}}`, `{"o":[{"a":1},{"a":2}]}`, `{"o":{"a":{"a":{"a":1}}}}`} {
+		if err := loose.CheckArgs(json.RawMessage(a)); err != nil {
+			t.Errorf("CheckArgs(%q): the same key in separate objects is no duplicate: %v", a, err)
+		}
+	}
 	if err := loose.CheckArgs(json.RawMessage(`{"n":1.5}`)); err == nil {
 		t.Error("a fractional number passed an integer schema")
 	}
@@ -227,6 +288,56 @@ func TestCheckArgs(t *testing.T) {
 	broken.InputSchema = json.RawMessage(`{"type":`)
 	if err := broken.CheckArgs(json.RawMessage(`{}`)); err == nil {
 		t.Error("a broken schema checked an argument")
+	}
+}
+
+// TestFoldKey: two keys share a foldKey exactly when strings.EqualFold reports them equal.
+func TestFoldKey(t *testing.T) {
+	keys := []string{"mode", "Mode", "MODE", "k", "K", "\u212a", "σ", "ς", "Σ", "ss", "ß", "straße", "STRASSE", "a", "b", "", "é", "É"}
+	for _, a := range keys {
+		for _, b := range keys {
+			if (foldKey(a) == foldKey(b)) != strings.EqualFold(a, b) {
+				t.Errorf("foldKey(%q)==foldKey(%q) is %v, EqualFold is %v", a, b, foldKey(a) == foldKey(b), strings.EqualFold(a, b))
+			}
+		}
+	}
+}
+
+// TestScanArgs: nesting depth, a key held twice under case folding, the text rule on decoded keys
+// and strings, and an error with what was read so far for anything other than one JSON value.
+func TestScanArgs(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want Args
+		err  bool
+	}{
+		{"empty", ``, Args{}, false},
+		{"flat", `{"a":"b"}`, Args{Depth: 1}, false},
+		{"nested", `{"a":[{"b":[]}]}`, Args{Depth: 4}, false},
+		{"siblings do not add up", `[[1],[2]]`, Args{Depth: 2}, false},
+		{"brackets in a string", `{"a":"[[["}`, Args{Depth: 1}, false},
+		{"a key held twice", `{"a":1,"a":2}`, Args{Depth: 1, DupKey: true}, false},
+		{"an escaped key twin", `{"a":1,"a":2}`, Args{Depth: 1, DupKey: true}, false},
+		{"a case twin", `{"k":1,"\u212a":2}`, Args{Depth: 1, DupKey: true}, false},
+		{"twins in separate objects", `[{"a":1},{"A":1}]`, Args{Depth: 2}, false},
+		{"a value equal to its key", `{"a":"a","b":"a"}`, Args{Depth: 1}, false},
+		{"an escaped override in a value", `{"a":"\u202e"}`, Args{Depth: 1, BadText: true}, false},
+		{"an escaped control in a key", `{"\u0001":1}`, Args{Depth: 1, BadText: true}, false},
+		{"a backspace escape", `["\b"]`, Args{Depth: 1, BadText: true}, false},
+		{"a lone escaped surrogate", `{"a":"\ud800"}`, Args{Depth: 1}, false},
+		{"a tag sequence left open", "{\"a\":\"\U0001f3f4\U000e0067\"}", Args{Depth: 1, BadText: true}, false},
+		{"cut off", `{"a":[`, Args{Depth: 2}, true},
+		{"two values", `{} {}`, Args{Depth: 1}, true},
+		{"a raw control in a string", "{\"a\":\"\x01\"}", Args{Depth: 1}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ScanArgs([]byte(c.in))
+			if got != c.want || (err != nil) != c.err {
+				t.Fatalf("ScanArgs(%q) = %+v, %v; want %+v, error %v", c.in, got, err, c.want, c.err)
+			}
+		})
 	}
 }
 
@@ -251,7 +362,7 @@ func TestAllows(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h, ok := m.Allows(tc.method, tc.scheme, tc.host, tc.port)
+			h, ok := m.Allows(tc.method, tc.scheme, tc.host, tc.port, "/any/path")
 			if ok != tc.ok {
 				t.Fatalf("Allows = %v, want %v", ok, tc.ok)
 			}
@@ -260,9 +371,79 @@ func TestAllows(t *testing.T) {
 			}
 		})
 	}
-	h, _ := m.Allows("GET", "https", "api.example.org", 443)
+	h, _ := m.Allows("GET", "https", "api.example.org", 443, "/")
 	if h.Secret != "API_KEY" || h.SecretHeader != "X-Api-Key" {
 		t.Fatalf("host lost its secret: %+v", h)
+	}
+}
+
+// TestAllowsPathPrefix checks the path against a host's path_prefix as decoded, after refusing
+// any spelling a server could read as another path.
+func TestAllowsPathPrefix(t *testing.T) {
+	m := mustValid(t)
+	m.Hosts[0].PathPrefix = "/v1"
+	m.Hosts = append(m.Hosts, Host{Scheme: "https", Host: "open.example.org", Port: 443, Methods: []string{"GET"}})
+	tests := []struct {
+		path string
+		ok   bool
+	}{
+		{"/v1", true},
+		{"/v1/forecast", true},
+		{"/v1/forecast/", true},
+		{"/v1/a%20b", true},
+		{"/v1/caf%C3%A9", true},
+		{"", false},
+		{"/", false},
+		{"/v1x", false},
+		{"/v2/forecast", false},
+		{"/V1/forecast", false},
+		{"/admin/v1", false},
+		{"/v1/../admin", false},
+		{"/v1/%2e%2e/admin", false},
+		{"/v1/%2E%2E/admin", false},
+		{"/v1/./forecast", false},
+		{"/v1/..;/admin", false},
+		{"/v1/.;x/admin", false},
+		{"/v1%2fforecast", false},
+		{"/v1/a%2Fb", false},
+		{"/v1/a%5cb", false},
+		{"/v1/%5c..%5cadmin", false},
+		{"/v1//forecast", false},
+		{"/v1/a%00b", false},
+		{"/v1/a%zzb", false},
+		{"/v1/a%", false},
+		{"//v1/forecast", false},
+		{"/v1/a..b", true},
+		{"/v1/.well-known", true},
+		{"/v1/%c0%ae%c0%ae/admin", false},
+		{"/v1/%ff", false},
+		{"/v1/..%20/admin", false},
+		{"/v1/.../admin", false},
+		{"/v1/%20./admin", false},
+		{"/v1/%20%20/admin", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			if _, ok := m.Allows("GET", "https", "api.example.org", 443, tc.path); ok != tc.ok {
+				t.Fatalf("Allows(%q) = %v, want %v", tc.path, ok, tc.ok)
+			}
+		})
+	}
+	// A host with no path_prefix matches every path.
+	for _, p := range []string{"", "/", "/v1/../admin", "/a%2Fb"} {
+		if _, ok := m.Allows("GET", "https", "open.example.org", 443, p); !ok {
+			t.Errorf("open host refused %q", p)
+		}
+	}
+	// A root prefix matches every path that passes the spelling checks.
+	m.Hosts[0].PathPrefix = "/"
+	for _, tc := range []struct {
+		path string
+		ok   bool
+	}{{"/", true}, {"/anything/here", true}, {"", true}, {"/a/../b", false}} {
+		if _, ok := m.Allows("GET", "https", "api.example.org", 443, tc.path); ok != tc.ok {
+			t.Errorf("root prefix: Allows(%q) = %v, want %v", tc.path, ok, tc.ok)
+		}
 	}
 }
 

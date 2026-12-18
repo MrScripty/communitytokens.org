@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -60,6 +61,9 @@ const (
 // page (messenger.go), and everything else is served by the Proxy. Internal routes are served only
 // by Internal, on a separate listener.
 type Gateway struct {
+	toolChecks []ToolCheck   // the rules a tool call passes before it is forwarded, set in NewGateway
+	manifests  manifestCache // parsed plugin manifests by the hash of their stored text (manifestOf)
+
 	Site  http.Handler // the landing page; nil answers 404
 	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404
 	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
@@ -78,6 +82,9 @@ type Gateway struct {
 	hub   *Hub
 	proxy *Proxy
 	nodes *NodeHub // the Execution Node hub behind /exec/connect, set by SetNodes; nil serves neither route
+	// nodeTurn counts the plugin tool calls that reached node choice, so each starts at the next
+	// node in turn (toolchain.go).
+	nodeTurn atomic.Uint64
 	// st takes each request's context without its cancellation: a store call takes milliseconds and
 	// runs to the end when the client leaves, so a write lands and a figure the cache keeps serves
 	// the next reader.
@@ -106,7 +113,7 @@ type statsCache struct {
 // NewGateway returns the gateway for h and p, sharing their store, clock and domain. The hub and
 // the proxy check rule badges through it from then on.
 func NewGateway(h *Hub, p *Proxy) *Gateway {
-	g := &Gateway{hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux()}
+	g := &Gateway{hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks()}
 	h.checkBadges = g.checkBadges
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
@@ -366,11 +373,11 @@ func clientIP(r *http.Request) string {
 
 // Secrets are random bytes in lowercase base32 behind a prefix secret scanners can recognise.
 const (
-	prefixKey       = "ctk_" // consumer and owner keys
-	prefixToken     = "ctt_" // box tokens
-	prefixSecret    = "cts_" // enrollment browser and redeem secrets
-	prefixInvite    = "cti_" // producer invites
-	prefixNodeToken = "cte_" // Execution Node tokens (ADR 0023)
+	prefixKey       = "ctk_"                // consumer and owner keys
+	prefixToken     = "ctt_"                // box tokens
+	prefixSecret    = "cts_"                // enrollment browser and redeem secrets
+	prefixInvite    = "cti_"                // producer invites
+	prefixNodeToken = proto.NodeTokenPrefix // Execution Node tokens (ADR 0023)
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)

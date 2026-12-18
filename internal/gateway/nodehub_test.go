@@ -195,11 +195,11 @@ func recvCall(t *testing.T, ch <-chan callResult) callResult {
 }
 
 func testCall(id string) NodeCall {
-	return NodeCall{ID: id, Tool: "weather", SHA256: weather.SHA256, Args: json.RawMessage(`{"q":"rain"}`),
+	return NodeCall{ID: id, Tool: "weather", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256, Args: json.RawMessage(`{"q":"rain"}`),
 		Timeout: 5 * time.Second, MaxResultBytes: 1024}
 }
 
-var weather = proto.NodePlugin{Name: "weather", SHA256: strings.Repeat("a", 64)}
+var weather = proto.NodePlugin{Name: "weather", SHA256: strings.Repeat("a", 64), ManifestSHA256: strings.Repeat("c", 64)}
 
 func TestNodeConnectAuth(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
@@ -272,10 +272,10 @@ func TestNodeReplaced(t *testing.T) {
 	first.nextCall()
 	second := e.connect("node-two", token, true, card(weather))
 	first.waitClosed("the replaced connection")
-	if r := recvCall(t, inFlight); !errors.Is(r.err, ErrNodeOffline) {
-		t.Fatalf("a call in flight on the replaced connection: %+v, want ErrNodeOffline", r)
+	if r := recvCall(t, inFlight); !errors.Is(r.err, ErrNodeLost) {
+		t.Fatalf("a call in flight on the replaced connection: %+v, want ErrNodeLost", r)
 	}
-	if got := e.hub.Hosting(weather.Name, weather.SHA256); !slices.Equal(got, []string{"node-two"}) {
+	if got := e.hub.Hosting(weather); !slices.Equal(got, []string{"node-two"}) {
 		t.Fatalf("Hosting %v after the replacement", got)
 	}
 	res := e.callAsync("node-two", testCall("call-1"))
@@ -306,7 +306,7 @@ func TestNodeDisabledClosesConnection(t *testing.T) {
 	waitFor(t, "heartbeat timer", func() bool { return fc.dueIn(15 * time.Second) })
 	fc.Advance(15 * time.Second)
 	n.waitClosed("a disabled node")
-	waitFor(t, "node offline", func() bool { return len(e.hub.Hosting(weather.Name, weather.SHA256)) == 0 })
+	waitFor(t, "node offline", func() bool { return len(e.hub.Hosting(weather)) == 0 })
 }
 
 // TestNodeHeartbeatOffline: a node silent for OfflineAfter is closed.
@@ -348,7 +348,7 @@ func TestNodeCallRoundTrip(t *testing.T) {
 		c.Args = json.RawMessage(tc.args)
 		res := e.callAsync("node-rt", c)
 		f := n.nextCall()
-		if f.Tool != "weather" || f.SHA256 != weather.SHA256 || string(f.Args) != tc.wire {
+		if f.Tool != "weather" || f.SHA256 != weather.SHA256 || f.ManifestSHA256 != weather.ManifestSHA256 || string(f.Args) != tc.wire {
 			t.Fatalf("%s: node got tool %q args %s, want weather %s", tc.name, f.Tool, f.Args, tc.wire)
 		}
 		r, err := proto.VerifyReceipt(e.hub.PublicKey(), f.Receipt, f.Sig)
@@ -364,7 +364,7 @@ func TestNodeCallRoundTrip(t *testing.T) {
 		}
 		sum := sha256.Sum256(f.Args)
 		want := proto.Receipt{V: 1, Gateway: testDomain, KeyID: proto.GatewayKeyID(e.hub.PublicKey()), Call: c.ID,
-			Node: "node-rt", Tool: "weather", PluginSHA256: weather.SHA256, TS: fc.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
+			Node: "node-rt", Tool: "weather", PluginSHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256, TS: fc.Now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])}
 		if r != want {
 			t.Fatalf("%s: receipt %+v, want %+v", tc.name, r, want)
 		}
@@ -448,7 +448,7 @@ func TestNodeLateResultDropped(t *testing.T) {
 	}
 }
 
-// TestNodeGoesOfflineMidCall: the connection ending fails every call in flight with ErrNodeOffline
+// TestNodeGoesOfflineMidCall: the connection ending fails every call in flight with ErrNodeLost
 // at once, well before the deadline.
 func TestNodeGoesOfflineMidCall(t *testing.T) {
 	fc := newFakeClock()
@@ -460,14 +460,14 @@ func TestNodeGoesOfflineMidCall(t *testing.T) {
 	n.nextCall()
 	_ = n.ws.CloseNow()
 	for _, ch := range []<-chan callResult{a, b} {
-		if r := recvCall(t, ch); !errors.Is(r.err, ErrNodeOffline) {
-			t.Fatalf("got %+v, want ErrNodeOffline", r)
+		if r := recvCall(t, ch); !errors.Is(r.err, ErrNodeLost) || errors.Is(r.err, ErrNodeOffline) {
+			t.Fatalf("got %+v, want ErrNodeLost alone", r)
 		}
 	}
-	waitFor(t, "node offline", func() bool { return len(e.hub.Hosting(weather.Name, weather.SHA256)) == 0 })
+	waitFor(t, "node offline", func() bool { return len(e.hub.Hosting(weather)) == 0 })
 }
 
-// TestNodeHubClose: Close fails calls in flight with ErrNodeOffline and refuses new connections.
+// TestNodeHubClose: Close fails calls in flight with ErrNodeLost and refuses new connections.
 func TestNodeHubClose(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	token := e.addNode("node-close")
@@ -475,8 +475,8 @@ func TestNodeHubClose(t *testing.T) {
 	res := e.callAsync("node-close", testCall("call-close"))
 	n.nextCall()
 	e.hub.Close()
-	if r := recvCall(t, res); !errors.Is(r.err, ErrNodeOffline) {
-		t.Fatalf("got %+v, want ErrNodeOffline", r)
+	if r := recvCall(t, res); !errors.Is(r.err, ErrNodeLost) {
+		t.Fatalf("got %+v, want ErrNodeLost", r)
 	}
 	n.waitClosed("after Close")
 	if _, status, _ := dialExec(e.srv.URL, token); status != http.StatusServiceUnavailable {
@@ -534,13 +534,53 @@ func TestNodeResultNotUTF8(t *testing.T) {
 	}
 }
 
+// TestNodeResultRefusedCharacter: a result holding a character the text rule refuses fails the
+// call, whatever the node's own scan did; a safe result passes. The log line names the cause and
+// holds no result text.
+func TestNodeResultRefusedCharacter(t *testing.T) {
+	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
+	n := e.connect("node-text", e.addNode("node-text"), true, card(weather))
+	for _, tc := range []struct {
+		name string
+		text string
+		want error
+	}{
+		{"safe text", "rain, 12 degrees \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f", nil},
+		{"right-to-left override", "ab\u202ecd", ErrNodeFailed},
+		{"bare tag characters", "ab\U000e0067\U000e0062cd", ErrNodeFailed},
+		{"zero-width space", "ab\u200bcd", ErrNodeFailed},
+	} {
+		res := e.callAsync("node-text", testCall("call-text"))
+		f := n.nextCall()
+		n.send(proto.ToolFrame{T: "result", ID: f.ID, Text: tc.text})
+		r := recvCall(t, res)
+		if !errors.Is(r.err, tc.want) {
+			t.Fatalf("%s: got %+v, want %v", tc.name, r, tc.want)
+		}
+		if tc.want == nil && r.text != tc.text {
+			t.Fatalf("%s: text changed to %q", tc.name, r.text)
+		}
+	}
+	e.logs.mu.Lock()
+	defer e.logs.mu.Unlock()
+	found := 0
+	for _, line := range e.logs.lines {
+		if strings.Contains(line, "the result holds a refused character") {
+			found++
+		}
+	}
+	if found != 3 {
+		t.Fatalf("%d refusal lines, want 3: %q", found, e.logs.lines)
+	}
+}
+
 func jsonNumber(id uint64) string {
 	b, _ := json.Marshal(id)
 	return string(b)
 }
 
-// TestNodeErrCodes: timeout gives ErrNodeTimeout, busy ErrNodeBusy, and every other code and any
-// unknown one ErrNodeFailed.
+// TestNodeErrCodes: timeout gives ErrNodeTimeout, busy ErrNodeBusy, and every other code, with
+// unknown_plugin, hash_mismatch and any code the hub does not know, ErrNodeFailed.
 func TestNodeErrCodes(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-codes", e.addNode("node-codes"), true, card(weather))
@@ -563,27 +603,36 @@ func TestNodeErrCodes(t *testing.T) {
 	}
 }
 
-// TestHosting: nodes whose latest hello lists the plugin under that hash, online, sorted.
+// news is a second plugin, at weather's hashes.
+var news = proto.NodePlugin{Name: "news", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256}
+
+// TestHosting: nodes whose latest hello lists the plugin under its module hash and its manifest
+// hash, online, sorted. A node that runs the approved module under another manifest is left out.
 func TestHosting(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
-	other := proto.NodePlugin{Name: weather.Name, SHA256: strings.Repeat("b", 64)}
+	other := proto.NodePlugin{Name: weather.Name, SHA256: strings.Repeat("b", 64), ManifestSHA256: weather.ManifestSHA256}
+	oldManifest := proto.NodePlugin{Name: weather.Name, SHA256: weather.SHA256, ManifestSHA256: strings.Repeat("d", 64)}
 	c := e.connect("node-c", e.addNode("node-c"), true, card(weather))
 	e.connect("node-b", e.addNode("node-b"), true, card(other))
-	a := e.connect("node-a", e.addNode("node-a"), true, card(proto.NodePlugin{Name: "news", SHA256: weather.SHA256}, weather))
-	if got := e.hub.Hosting(weather.Name, weather.SHA256); !slices.Equal(got, []string{"node-a", "node-c"}) {
-		t.Fatalf("Hosting %v, want [node-a node-c]", got)
+	e.connect("node-d", e.addNode("node-d"), true, card(oldManifest))
+	a := e.connect("node-a", e.addNode("node-a"), true, card(news, weather))
+	if got := e.hub.Hosting(weather); !slices.Equal(got, []string{"node-a", "node-c"}) {
+		t.Fatalf("Hosting %v, want [node-a node-c]: node-d runs the module under another manifest", got)
 	}
-	if got := e.hub.Hosting("absent", weather.SHA256); len(got) != 0 {
+	if got := e.hub.Hosting(oldManifest); !slices.Equal(got, []string{"node-d"}) {
+		t.Fatalf("Hosting under the other manifest %v, want [node-d]", got)
+	}
+	if got := e.hub.Hosting(proto.NodePlugin{Name: "absent", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256}); len(got) != 0 {
 		t.Fatalf("Hosting of an absent plugin %v", got)
 	}
 	_ = c.ws.CloseNow()
 	waitFor(t, "node-c offline", func() bool { return !e.hub.online("node-c") })
-	if got := e.hub.Hosting(weather.Name, weather.SHA256); !slices.Equal(got, []string{"node-a"}) {
+	if got := e.hub.Hosting(weather); !slices.Equal(got, []string{"node-a"}) {
 		t.Fatalf("Hosting %v after node-c left, want [node-a]", got)
 	}
-	a.send(proto.ToolFrame{T: "hello", Node: card(proto.NodePlugin{Name: "news", SHA256: weather.SHA256})})
-	waitFor(t, "the later hello", func() bool { return len(e.hub.Hosting(weather.Name, weather.SHA256)) == 0 })
-	if got := e.hub.Hosting("news", weather.SHA256); !slices.Equal(got, []string{"node-a"}) {
+	a.send(proto.ToolFrame{T: "hello", Node: card(news)})
+	waitFor(t, "the later hello", func() bool { return len(e.hub.Hosting(weather)) == 0 })
+	if got := e.hub.Hosting(news); !slices.Equal(got, []string{"node-a"}) {
 		t.Fatalf("Hosting(news) %v, want [node-a]", got)
 	}
 }
@@ -718,7 +767,7 @@ func TestNodeResultAtCeiling(t *testing.T) {
 	const ceiling = 262144
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-ceiling", e.addNode("node-ceiling"), true, card(weather))
-	for _, ch := range []string{"<", "\x01"} {
+	for _, ch := range []string{"<", "&"} {
 		c := testCall("call-ceiling")
 		c.MaxResultBytes = ceiling
 		res := e.callAsync("node-ceiling", c)
@@ -734,15 +783,17 @@ func TestNodeResultAtCeiling(t *testing.T) {
 	}
 }
 
-// TestNodeCardFiltered: hello entries whose name or hash fails the manifest's patterns are dropped,
-// and MaxCalls is held to 0 through maxNodeCalls.
+// TestNodeCardFiltered: hello entries whose name, module hash or manifest hash fails the manifest's
+// patterns are dropped, and MaxCalls is held to 0 through maxNodeCalls.
 func TestNodeCardFiltered(t *testing.T) {
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	c := card(weather,
-		proto.NodePlugin{Name: "Bad Name", SHA256: weather.SHA256},
-		proto.NodePlugin{Name: "ct_search", SHA256: weather.SHA256},
-		proto.NodePlugin{Name: "news", SHA256: "ABC"},
-		proto.NodePlugin{Name: "news", SHA256: strings.Repeat("A", 64)})
+		proto.NodePlugin{Name: "Bad Name", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256},
+		proto.NodePlugin{Name: "ct_search", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256},
+		proto.NodePlugin{Name: "news", SHA256: "ABC", ManifestSHA256: weather.ManifestSHA256},
+		proto.NodePlugin{Name: "news", SHA256: strings.Repeat("A", 64), ManifestSHA256: weather.ManifestSHA256},
+		proto.NodePlugin{Name: "news", SHA256: weather.SHA256},
+		proto.NodePlugin{Name: "news", SHA256: weather.SHA256, ManifestSHA256: strings.Repeat("C", 64)})
 	c.MaxCalls = 1 << 30
 	n := e.connect("node-card", e.addNode("node-card"), true, c)
 	got := e.hub.card("node-card")

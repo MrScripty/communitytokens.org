@@ -10,6 +10,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/tetratelabs/wazero v1.12.0
 	modernc.org/sqlite v1.63.0
 )
 

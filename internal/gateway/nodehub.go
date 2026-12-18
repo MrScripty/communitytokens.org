@@ -10,9 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -26,9 +24,14 @@ import (
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// Errors Call returns when the node did not run the call to an end.
+// Errors Call returns when the node did not run the call to an end. ErrNodeOffline means the call
+// frame was never written, so the node saw nothing; ErrNodeLost means the write of the frame began
+// and the connection ended before a result, so the node may have read the arguments and run the
+// call. ErrNodeFailed covers every code but busy and timeout, unknown_plugin and hash_mismatch
+// among them: the node received the arguments.
 var (
 	ErrNodeOffline = errors.New("node offline")
+	ErrNodeLost    = errors.New("node connection ended with the call sent")
 	ErrNodeBusy    = errors.New("node busy")
 	ErrNodeTimeout = errors.New("node timed out")
 	ErrNodeFailed  = errors.New("node failed the call")
@@ -43,8 +46,9 @@ const (
 )
 
 // NodeHub holds the connected Execution Nodes, the plugins each one reports, and the calls in
-// flight on each connection. It follows Hub: one connection per node, a later connection on the
-// same token replacing the earlier one, and a heartbeat that also re-reads the node's row.
+// flight on each connection. It shares Hub's connection core, wsConn, and follows Hub: one
+// connection per node, a later connection on the same token replacing the earlier one, and a
+// heartbeat that also re-reads the node's row.
 type NodeHub struct {
 	PingEvery    time.Duration // heartbeat interval; 0 turns the heartbeat off
 	OfflineAfter time.Duration // silence after which a node is offline and its connection closes
@@ -62,11 +66,10 @@ type NodeHub struct {
 	logf   func(format string, args ...any) // the hub's lines on node connections; log.Printf outside tests
 	nextID atomic.Uint64
 
-	mu     sync.Mutex
-	nodes  map[string]*nodeConn   // each node's current connection, from its welcome until it ends
-	conns  map[*nodeConn]struct{} // every accepted connection, before and after hello
-	closed bool
-	wg     sync.WaitGroup // ServeNode handlers and heartbeats
+	conns connSet // node connections, and ServeNode handlers and heartbeats
+
+	mu    sync.Mutex
+	nodes map[string]*nodeConn // each node's current connection, from its welcome until it ends
 }
 
 // NewNodeHub returns a node hub with the production limits that signs receipts with key for the
@@ -77,7 +80,7 @@ func NewNodeHub(st *store.Store, now func() time.Time, key ed25519.PrivateKey, d
 	}
 	h := &NodeHub{PingEvery: 15 * time.Second, OfflineAfter: 45 * time.Second, SendTimeout: 10 * time.Second,
 		Grace: 2 * time.Second, After: time.After, st: st, now: now, key: key, domain: domain, logf: log.Printf,
-		nodes: map[string]*nodeConn{}, conns: map[*nodeConn]struct{}{}}
+		nodes: map[string]*nodeConn{}}
 	h.kid = proto.GatewayKeyID(h.PublicKey())
 	return h
 }
@@ -89,24 +92,16 @@ func (h *NodeHub) PublicKey() ed25519.PublicKey {
 }
 
 // Close closes every node connection and waits until each ServeNode and heartbeat has returned.
-// Calls in flight end with ErrNodeOffline; nodes that connect afterwards get 503. It is the
+// Calls in flight end with ErrNodeLost; nodes that connect afterwards get 503. It is the
 // gateway's shutdown hook, and safe to call more than once.
 func (h *NodeHub) Close() {
-	h.mu.Lock()
-	h.closed = true
-	conns := make([]*nodeConn, 0, len(h.conns))
-	for nc := range h.conns {
-		conns = append(conns, nc)
-	}
-	h.mu.Unlock()
-	for _, nc := range conns {
-		nc.closeWith("the gateway is shutting down")
-	}
-	h.wg.Wait()
+	h.conns.shut()
+	h.conns.wg.Wait()
 }
 
-// Hosting returns the online nodes whose latest hello lists plugin with that SHA-256, sorted.
-func (h *NodeHub) Hosting(plugin, sha256 string) []string {
+// Hosting returns the online nodes whose latest hello lists want, sorted: the plugin's name, its
+// module hash and its manifest hash, all three equal.
+func (h *NodeHub) Hosting(want proto.NodePlugin) []string {
 	h.mu.Lock()
 	conns := make([]*nodeConn, 0, len(h.nodes))
 	for _, nc := range h.nodes {
@@ -115,7 +110,7 @@ func (h *NodeHub) Hosting(plugin, sha256 string) []string {
 	h.mu.Unlock()
 	out := []string{}
 	for _, nc := range conns {
-		if nc.hosts(plugin, sha256) {
+		if nc.hosts(want) {
 			out = append(out, nc.name)
 		}
 	}
@@ -130,79 +125,27 @@ type nodeResult struct {
 	utf8OK bool
 }
 
-// nodeConn is one node's websocket.
+// nodeConn is one node's websocket and the calls in flight on it.
 type nodeConn struct {
-	name        string
-	tokenHash   string // the node token it authenticated with
-	ws          *websocket.Conn
-	codec       *proto.ToolCodec
-	done        chan struct{} // closed when the connection has ended
-	pongPending atomic.Bool
+	*wsConn
+	name      string
+	tokenHash string // the node token it authenticated with
+	codec     *proto.ToolCodec
 
 	mu      sync.Mutex
 	card    *proto.NodeCard
 	calls   map[uint64]chan nodeResult // calls in flight by frame id; each channel holds one result
 	closed  bool
-	seen    time.Time
-	why     string // why the hub closed the connection, for the close line
-	dropped int    // results for calls that had ended, logged once when the connection closes
+	dropped int // results for calls that had ended, logged once when the connection closes
 }
 
-func (nc *nodeConn) closeWith(why string) {
-	nc.mu.Lock()
-	if nc.why == "" {
-		nc.why = why
-	}
-	nc.mu.Unlock()
-	_ = nc.ws.CloseNow()
-}
-
-// closeReason is why the connection ended: the reason the hub closed it with, or else what ended
-// the reader. It names no frame content.
-func (nc *nodeConn) closeReason(err error) string {
-	nc.mu.Lock()
-	why := nc.why
-	nc.mu.Unlock()
-	if why != "" {
-		return why
-	}
-	var ce websocket.CloseError
-	var se *json.SyntaxError
-	var te *json.UnmarshalTypeError
-	switch {
-	case errors.As(err, &ce):
-		return fmt.Sprintf("the node closed it with status %v", ce.Code)
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		return "the connection ended without a close frame"
-	case errors.Is(err, websocket.ErrMessageTooBig):
-		return fmt.Sprintf("the node sent a frame over the %d MiB limit", nodeReadLimit>>20)
-	case errors.As(err, &se), errors.As(err, &te):
-		return "the node sent a frame the gateway cannot read"
-	case err == nil:
-		return "the reader ended"
-	}
-	return "reading from the node failed"
-}
-
-func (nc *nodeConn) touch(t time.Time) {
-	nc.mu.Lock()
-	nc.seen = t
-	nc.mu.Unlock()
-}
-
-func (nc *nodeConn) lastSeen() time.Time {
-	nc.mu.Lock()
-	defer nc.mu.Unlock()
-	return nc.seen
-}
-
-// setCard keeps c's plugins whose name and hash a manifest could carry, and holds MaxCalls to 0
-// through maxNodeCalls.
+// setCard keeps c's plugins whose name, module hash and manifest hash a manifest could carry, and
+// holds MaxCalls to 0 through maxNodeCalls.
 func (nc *nodeConn) setCard(c *proto.NodeCard) {
 	card := *c
 	card.Plugins = nil
 	for _, p := range c.Plugins {
-		if plugin.ValidName(p.Name) && plugin.ValidSHA256(p.SHA256) {
+		if plugin.ValidName(p.Name) && plugin.ValidSHA256(p.SHA256) && plugin.ValidSHA256(p.ManifestSHA256) {
 			card.Plugins = append(card.Plugins, p)
 		}
 	}
@@ -212,10 +155,10 @@ func (nc *nodeConn) setCard(c *proto.NodeCard) {
 	nc.mu.Unlock()
 }
 
-func (nc *nodeConn) hosts(plugin, sha256 string) bool {
+func (nc *nodeConn) hosts(want proto.NodePlugin) bool {
 	nc.mu.Lock()
 	defer nc.mu.Unlock()
-	return nc.card != nil && slices.Contains(nc.card.Plugins, proto.NodePlugin{Name: plugin, SHA256: sha256})
+	return nc.card != nil && slices.Contains(nc.card.Plugins, want)
 }
 
 // add registers a call in flight; false when the connection has ended.
@@ -267,20 +210,9 @@ func (nc *nodeConn) failAll() {
 	nc.calls, nc.closed = map[uint64]chan nodeResult{}, true
 }
 
-// send writes one frame with its own deadline, as Hub.send does, and closes the connection when
-// the write fails.
+// send writes f to the node as wsConn.send does.
 func (h *NodeHub) send(ctx context.Context, nc *nodeConn, f proto.ToolFrame) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.SendTimeout)
-	defer cancel()
-	err := nc.codec.Send(ctx, f)
-	switch {
-	case err == nil, errors.Is(err, net.ErrClosed):
-	case errors.Is(err, context.DeadlineExceeded):
-		nc.closeWith(fmt.Sprintf("a %s frame took longer than the %v send timeout", f.T, h.SendTimeout))
-	default:
-		nc.closeWith(fmt.Sprintf("sending a %s frame failed", f.T))
-	}
-	return err
+	return nc.send(ctx, h.SendTimeout, f.T, func(ctx context.Context) error { return nc.codec.Send(ctx, f) })
 }
 
 // ServeNode accepts an Execution Node's websocket at /exec/connect. The node authenticates with
@@ -309,47 +241,28 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "node disabled")
 		return
 	}
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
+	if !h.conns.enter() {
 		writeError(w, http.StatusServiceUnavailable, "gateway shutting down")
 		return
 	}
-	h.wg.Add(1)
-	h.mu.Unlock()
-	defer h.wg.Done()
-	ws, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return // Accept has written the response
-	}
-	defer func() { _ = ws.CloseNow() }()
-	ws.SetReadLimit(nodeReadLimit)
-	nc := &nodeConn{name: node.Name, tokenHash: node.TokenHash, ws: ws, codec: proto.NewToolCodec(ws),
-		done: make(chan struct{}), calls: map[uint64]chan nodeResult{}}
-	h.mu.Lock()
-	if h.closed { // Close ran between the check above and here
-		h.mu.Unlock()
+	defer h.conns.wg.Done()
+	c, end, ok := h.conns.accept(w, r, "node", "node "+node.Name, nodeReadLimit)
+	if !ok {
 		return
 	}
-	h.conns[nc] = struct{}{}
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.conns, nc)
-		h.mu.Unlock()
-	}()
+	defer end()
+	nc := &nodeConn{wsConn: c, name: node.Name, tokenHash: node.TokenHash, codec: proto.NewToolCodec(c.ws), calls: map[uint64]chan nodeResult{}}
 
 	hello, ok := h.awaitHello(ctx, nc)
 	if !ok {
-		_ = ws.Close(websocket.StatusPolicyViolation, "expected hello with a node card")
+		_ = nc.ws.Close(websocket.StatusPolicyViolation, "expected hello with a node card")
 		return
 	}
 	nc.setCard(hello.Node)
 	if h.send(ctx, nc, proto.ToolFrame{T: "welcome", Name: node.Name, Key: h.PublicKey()}) != nil {
 		return
 	}
-	connected := h.now()
-	nc.touch(connected)
+	nc.open(h.now())
 	h.mu.Lock()
 	old := h.nodes[node.Name]
 	h.nodes[node.Name] = nc
@@ -358,13 +271,9 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		old.closeWith("replaced by a new connection on the same node token")
 	}
 	h.logf("node %s: online", node.Name)
-	if h.PingEvery > 0 {
-		h.wg.Add(1) // this handler's own count is held, so Close cannot be past Wait
-		go func() {
-			defer h.wg.Done()
-			h.heartbeat(context.WithoutCancel(ctx), nc)
-		}()
-	}
+	bctx := context.WithoutCancel(ctx)
+	nc.startHeartbeat(&h.conns.wg, pulse{every: h.PingEvery, offline: h.OfflineAfter, now: h.now, after: h.After},
+		func() string { return h.recheck(bctx, nc) }, func() error { return h.send(bctx, nc, proto.ToolFrame{T: "ping"}) })
 
 	readErr := h.read(ctx, nc)
 
@@ -373,12 +282,15 @@ func (h *NodeHub) ServeNode(w http.ResponseWriter, r *http.Request) {
 		delete(h.nodes, node.Name)
 	}
 	h.mu.Unlock()
-	nc.failAll() // after the node shows offline, so a caller who sees ErrNodeOffline sees it offline
+	// The socket closes before failAll, so a call that add let through either reads ended as
+	// true and sends no byte, or sends on a socket the hub had not closed and counts as begun.
+	nc.shutNow()
+	nc.failAll() // after the node shows offline, so a caller who sees ErrNodeLost sees it offline
 	close(nc.done)
 	if n := nc.droppedCount(); n > 0 {
 		h.logf("node %s: dropped %d results for calls that had ended", node.Name, n)
 	}
-	h.logf("node %s: connection closed after %v: %s", node.Name, h.now().Sub(connected).Round(time.Second), nc.closeReason(readErr))
+	h.logf("%s", nc.closedLine(h.now(), readErr))
 }
 
 // awaitHello reads the node's first frame, which must be hello with a card, within helloTimeout on
@@ -416,12 +328,7 @@ func (h *NodeHub) read(ctx context.Context, nc *nodeConn) error {
 		case "result":
 			nc.route(nodeResult{f: f, utf8OK: utf8.Valid(b)})
 		case "ping":
-			if nc.pongPending.CompareAndSwap(false, true) {
-				go func() {
-					_ = h.send(ctx, nc, proto.ToolFrame{T: "pong"}) // a failed write closes the websocket, which ends read
-					nc.pongPending.Store(false)
-				}()
-			}
+			nc.pong(func() error { return h.send(ctx, nc, proto.ToolFrame{T: "pong"}) })
 		case "hello": // a later hello replaces the card
 			if f.Node != nil {
 				nc.setCard(f.Node)
@@ -430,38 +337,13 @@ func (h *NodeHub) read(ctx context.Context, nc *nodeConn) error {
 	}
 }
 
-// heartbeat is Hub.heartbeat for nodes: it pings every PingEvery, closes the connection once
-// nothing has arrived for OfflineAfter, and closes it when the node's row is gone, disabled or
-// holds another token.
-func (h *NodeHub) heartbeat(ctx context.Context, nc *nodeConn) {
-	lastPing := h.now()
-	for {
-		wait := h.PingEvery
-		if left := nc.lastSeen().Add(h.OfflineAfter).Sub(h.now()); left < wait {
-			wait = left
-		}
-		select {
-		case <-nc.done:
-			return
-		case <-h.After(wait):
-		}
-		now := h.now()
-		if now.Sub(nc.lastSeen()) >= h.OfflineAfter {
-			nc.closeWith(fmt.Sprintf("no heartbeat: no frame from the node for %v", h.OfflineAfter))
-			return
-		}
-		if now.Sub(lastPing) < h.PingEvery {
-			continue
-		}
-		lastPing = now
-		if n, err := h.st.GetExecNode(ctx, nc.name); errors.Is(err, store.ErrNoRows) || err == nil && (n.Disabled || n.TokenHash != nc.tokenHash) {
-			nc.closeWith("the node was disabled, deleted or given another token")
-			return
-		}
-		if h.send(ctx, nc, proto.ToolFrame{T: "ping"}) != nil { // send has closed the connection
-			return
-		}
+// recheck is the heartbeat's read of the node's row: it closes the connection when the row is
+// gone, disabled or holds another token.
+func (h *NodeHub) recheck(ctx context.Context, nc *nodeConn) string {
+	if n, err := h.st.GetExecNode(ctx, nc.name); errors.Is(err, store.ErrNoRows) || err == nil && (n.Disabled || n.TokenHash != nc.tokenHash) {
+		return "the node was disabled, deleted or given another token"
 	}
+	return ""
 }
 
 // NodeCall is one tool call for a node. ID is the tool call's id, which the receipt carries. Args
@@ -469,6 +351,7 @@ func (h *NodeHub) heartbeat(ctx context.Context, nc *nodeConn) {
 type NodeCall struct {
 	ID, Tool       string
 	SHA256         string // the plugin's approved module hash, which the frame and the receipt carry
+	ManifestSHA256 string // the approved manifest hash (plugin.ManifestHash), which the frame and the receipt carry
 	Args           json.RawMessage
 	Timeout        time.Duration // the plugin's timeout; the hub waits Grace longer
 	MaxResultBytes int
@@ -476,16 +359,16 @@ type NodeCall struct {
 
 // Call signs a receipt for c, sends it to node with the arguments, and waits for the result until
 // c.Timeout plus Grace. It returns the result's text and whether the tool reported an error, or
-// ErrNodeOffline, ErrNodeBusy, ErrNodeTimeout, ErrNodeFailed, ctx's error, or an error for
-// arguments that are not JSON, which reach no node.
+// one of the errors above, ctx's error, or an error for arguments that are not JSON, which reach
+// no node.
 func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text string, isError bool, err error) {
 	switch {
 	case c.Timeout <= 0:
 		return "", false, errors.New("node call: the timeout must be above 0")
 	case c.MaxResultBytes < 1:
 		return "", false, errors.New("node call: the result limit must be 1 byte or more")
-	case !plugin.ValidSHA256(c.SHA256):
-		return "", false, errors.New("node call: the plugin hash must be 64 lower-case hex characters")
+	case !plugin.ValidSHA256(c.SHA256) || !plugin.ValidSHA256(c.ManifestSHA256):
+		return "", false, errors.New("node call: the module and manifest hashes must be 64 lower-case hex characters")
 	}
 	args, err := wireArgs(c.Args)
 	if err != nil {
@@ -498,8 +381,8 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 		return "", false, ErrNodeOffline
 	}
 	sum := sha256.Sum256(args)
-	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: 1, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
-		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
+	body, sig, err := proto.SignReceipt(h.key, proto.Receipt{V: proto.ReceiptVersion, Gateway: h.domain, KeyID: h.kid, Call: c.ID,
+		Node: node, Tool: c.Tool, PluginSHA256: c.SHA256, ManifestSHA256: c.ManifestSHA256, TS: h.now().Unix(), ArgsSHA256: hex.EncodeToString(sum[:])})
 	if err != nil {
 		return "", false, err
 	}
@@ -509,14 +392,22 @@ func (h *NodeHub) Call(ctx context.Context, node string, c NodeCall) (text strin
 		return "", false, ErrNodeOffline
 	}
 	deadline := h.After(c.Timeout + h.Grace) // set before the node can see the call
-	if h.send(ctx, nc, proto.ToolFrame{T: "call", ID: id, Tool: c.Tool, SHA256: c.SHA256, Args: args, Receipt: body, Sig: sig}) != nil {
+	// The websocket does not say how much of a failed write went out, and the arguments sit near
+	// the frame's front. A send that fails on a connection that had not ended may have reached the
+	// node, so it counts as begun: the call goes to no other node.
+	ended := nc.ended()
+	if h.send(ctx, nc, proto.ToolFrame{T: "call", ID: id, Tool: c.Tool, SHA256: c.SHA256, ManifestSHA256: c.ManifestSHA256,
+		Args: args, Receipt: body, Sig: sig}) != nil {
 		nc.remove(id)
-		return "", false, ErrNodeOffline
+		if ended {
+			return "", false, ErrNodeOffline
+		}
+		return "", false, ErrNodeLost
 	}
 	select {
 	case r, ok := <-ch:
 		if !ok {
-			return "", false, ErrNodeOffline
+			return "", false, ErrNodeLost
 		}
 		return h.outcome(nc.name, id, c, r)
 	case <-deadline:
@@ -564,6 +455,10 @@ func (h *NodeHub) outcome(node string, id uint64, c NodeCall, r nodeResult) (str
 	}
 	if !r.utf8OK {
 		h.logf("node %s: call %d (%s) failed: the result is not UTF-8", node, id, c.Tool)
+		return "", false, ErrNodeFailed
+	}
+	if !plugin.SafeText(r.f.Text) {
+		h.logf("node %s: call %d (%s) failed: the result holds a refused character", node, id, c.Tool)
 		return "", false, ErrNodeFailed
 	}
 	if len(r.f.Text) > c.MaxResultBytes {
