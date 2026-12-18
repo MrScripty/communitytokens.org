@@ -37,6 +37,13 @@ type StubEngine struct {
 	// before the calls.
 	Pad int
 
+	// CallTool, when set, answers a chat on /api/chat that carries tools and ends with a user's
+	// message with one call to this function, arguments {"city":"Vancouver"}, in the native shape
+	// Ollama's API documentation shows (docs/api.md, "Chat request (Streaming with tools)"): no id,
+	// the arguments as an object, empty content, then a done line with done_reason "stop". A chat
+	// that ends with a tool's result gets StubAnswer. Set it before the calls.
+	CallTool string
+
 	srv       *httptest.Server
 	tags      []byte
 	show      map[string][]byte
@@ -195,15 +202,19 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning, noCounts, hold, pad := e.Reasoning, e.NoCounts, e.Hold, e.Pad
+	reasoning, noCounts, hold, pad, callTool := e.Reasoning, e.NoCounts, e.Hold, e.Pad, e.CallTool
 	e.mu.Unlock()
 	if !holdFor(r, hold) {
 		return
 	}
 	req := struct {
-		Model  string `json:"model"`
-		Stream *bool  `json:"stream"`
-		Think  *bool  `json:"think"`
+		Model    string            `json:"model"`
+		Stream   *bool             `json:"stream"`
+		Think    *bool             `json:"think"`
+		Tools    []json.RawMessage `json:"tools"`
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
 	}{}
 	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
@@ -223,6 +234,24 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	if noCounts {
 		delete(final, "prompt_eval_count")
 		delete(final, "eval_count")
+	}
+	if n := len(req.Messages); callTool != "" && len(req.Tools) > 0 && n > 0 && req.Messages[n-1].Role == "user" {
+		msg := map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"function": map[string]any{
+			"name": callTool, "arguments": map[string]any{"city": "Vancouver"}}}}}
+		if !noCounts {
+			final["eval_count"] = 9
+		}
+		if req.Stream != nil && !*req.Stream {
+			final["message"] = msg
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write(line(final))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write(line(map[string]any{"message": msg, "done": false}))
+		final["message"] = map[string]string{"role": "assistant", "content": ""}
+		_, _ = w.Write(line(final))
+		return
 	}
 	if req.Stream != nil && !*req.Stream {
 		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "") + padding(pad)}

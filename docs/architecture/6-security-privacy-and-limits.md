@@ -72,7 +72,7 @@ What guards each crossing:
 | Caddy to ct-gateway, over host loopback | The gateway listens on 127.0.0.1. Its systemd unit allows traffic to and from localhost alone and lets it bind TCP 8080 and 8081 alone. Caddy's certificate question goes to a separate listener, since Caddy's proxied requests also arrive from 127.0.0.1. | `deploy/ct-gateway.service:15`, `:58-63`; `internal/gateway/api.go:205-211` |
 | Browser to gateway | Apex pages send a Content-Security-Policy that allows the site and the box hosts, grant no cross-origin reads, and accept state-changing POSTs as `application/json` alone (415 otherwise), which forces a preflight the apex never grants. The box API allows the apex origin alone. | `internal/gateway/api.go:191-197`, `:303-306`, `:417-426`; `internal/gateway/proxy.go:241-246` |
 | Producer computer to internet | ct-agent opens no listening socket. It dials one WebSocket out to `wss://communitytokens.org/agent/connect` with the box token, and calls arrive back down that connection. | `internal/agent/agent.go:1318-1330`, `:1437-1453` |
-| ct-agent to the engine, over producer loopback | The engine address must be a loopback IP, and the agent's HTTP client dials loopback IPs alone, with no proxy and no redirects. The agent takes two routes from the gateway, the model list and chat completions, and sends them to the engine's `/v1/models` and `/v1/chat/completions`. On Ollama, a chat for a model whose card turns thinking off goes to Ollama's own `/api/chat` with thinking off. | `internal/agent/agent.go:267-295`, `:1576-1597`, `:1730-1742`; `internal/agent/ollama_native.go:463-478`, `:565` |
+| ct-agent to the engine, over producer loopback | The engine address must be a loopback IP, and the agent's HTTP client dials loopback IPs alone, with no proxy and no redirects. The agent takes two routes from the gateway, the model list and chat completions, and sends them to the engine's `/v1/models` and `/v1/chat/completions`. On Ollama, a chat for a model whose card turns thinking off goes to Ollama's own `/api/chat` with thinking off. | `internal/agent/agent.go:267-295`, `:1576-1597`, `:1730-1742`; `internal/agent/ollama_native.go:772-787`, `:874` |
 | Operator to gateway host | SSH as `ubuntu` with a key passed by path, batch mode, the host key pinned in `deploy/aws/known_hosts`, and no agent forwarding. Admin commands run as user `ct`. | `deploy/deploy.sh:108-119`; `deploy/admin.sh:47-56` |
 | Inside the gateway host | ct-gateway runs as user `ct`, with a read-only release and `/var/lib/ct` as its one writable path. Caddy runs as user `caddy`, with `CAP_NET_BIND_SERVICE` as its one capability. | `deploy/ct-gateway.service:13-25`; `deploy/caddy.service:12-13`, `:27-29` |
 
@@ -159,7 +159,7 @@ These name things and open nothing.
 | Secrets in clear | Every secret is stored as hex SHA-256. | `internal/gateway/hub.go:131-135` |
 | Access logs | Caddy keeps none, and its log filter deletes `Authorization`, `X-Browser-Secret`, `X-Redeem-Secret`, `X-Enroll-Code` and the `code` query parameter from the lines it writes. The gateway's own log lines carry box names, the owner key id at Confirm, and errors. | `deploy/Caddyfile:21-35`; `internal/gateway/enroll.go:510`; `internal/gateway/hub.go:478`, `:495`, `internal/gateway/wsconn.go:186-190` |
 | Browser storage | The pages keep keys in script memory; their tests fail on `localStorage`, `sessionStorage`, `indexedDB` or `document.cookie`. | `web/web_test.go:150-158`; `web/messenger_test.go:157-165` |
-| Text in the agent's output | ct-agent prints the status, token counts and seconds for each request. | `internal/agent/agent.go:1833`; `internal/agent/ollama_native.go:577-585` |
+| Text in the agent's output | ct-agent prints the status, token counts and seconds for each request. | `internal/agent/agent.go:1834`; `internal/agent/ollama_native.go:886-894` |
 
 ## Limits
 
@@ -273,7 +273,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 |---|---|---|
 | Engine address | `http://` to a loopback IP; host names refused, `localhost` included | `internal/agent/agent.go:267-279` |
 | Engine connections | loopback IPs alone, no proxy, no redirects, 5 s to connect | `internal/agent/agent.go:283-295` |
-| Routes forwarded to the engine | the gateway's `GET /v1/models` and `POST /v1/chat/completions`, sent to the same paths on the engine; on Ollama, a chat for a model whose card turns thinking off goes to `POST /api/chat` with thinking off (carrying text and base64 data-URI `image_url` parts in `messages[].images`), unless its body carries a field the native chat would drop (`tools`, `response_format`, a remote image URL and the like), which goes to `/v1/chat/completions` unchanged. A chat for a model that is not shared gets 400 "model not shared"; another method or path gets 404 | `internal/agent/agent.go`, `internal/agent/ollama_native.go` |
+| Routes forwarded to the engine | the gateway's `GET /v1/models` and `POST /v1/chat/completions`, sent to the same paths on the engine; on Ollama, a chat for a model whose card turns thinking off goes to `POST /api/chat` with thinking off (carrying text and base64 data-URI `image_url` parts in `messages[].images`), tools and tool calls included, unless its body carries a field the native chat would drop (`response_format`, a `tool_choice` that asks for a call, a remote image URL and the like), which goes to `/v1/chat/completions` unchanged. A chat for a model that is not shared gets 400 "model not shared"; another method or path gets 404 | `internal/agent/agent.go`, `internal/agent/ollama_native.go` |
 | Gateway address | `https://`, or `http://` to a loopback host | `internal/agent/agent.go:242-265` |
 | Largest message read from the gateway | 4 MiB | `internal/agent/agent.go:64` |
 | Connect; hello and welcome; each frame write | 15 s; 10 s; 10 s | `internal/agent/agent.go:65-67` |
@@ -281,9 +281,9 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Reconnect delay | 1 s, doubling to 30 s | `internal/agent/agent.go:63`, `:1230-1234` |
 | Each gateway API call | 30 s; the answer read up to 1 MiB; redirects refused | `internal/agent/agent.go:68-69`, `:182-184` |
 | Wait for Confirm during enrollment | 10 minutes, polling every 2 s | `internal/agent/agent.go:62`, `:194-196` |
-| Engine JSON read | 4 MiB for the model list and for a non-streamed answer on Ollama's native chat; a larger one fails with 502. On the `/v1` chat path a non-streamed answer passes through whole, and the agent reads token counts for its log line from the first 4 MiB alone | `internal/agent/agent.go:70`, `:1628`, `:1855-1862`, `:1898-1905`; `internal/agent/ollama_native.go:623-632` |
-| One stream line from the engine | 1 MiB. On Ollama's native chat a longer line ends the call with "engine stopped mid-answer"; on the `/v1` chat path the line passes through and the agent's token meter drops it | `internal/agent/agent.go:71`, `:1873-1875`; `internal/agent/ollama_native.go:666`, `:704-710`, `:719-732` |
-| `num_predict` on Ollama's native chat | 4096 when the request has no usable maximum; the gateway sends one, at most its answer cap | `internal/agent/ollama_native.go:38`, `:163-172` |
+| Engine JSON read | 4 MiB for the model list and for a non-streamed answer on Ollama's native chat; a larger one fails with 502. On the `/v1` chat path a non-streamed answer passes through whole, and the agent reads token counts for its log line from the first 4 MiB alone | `internal/agent/agent.go:70`, `:1628`, `:1856-1863`, `:1899-1906`; `internal/agent/ollama_native.go:932-941` |
+| One stream line from the engine | 1 MiB. On Ollama's native chat a longer line ends the call with "engine stopped mid-answer"; on the `/v1` chat path the line passes through and the agent's token meter drops it | `internal/agent/agent.go:71`, `:1874-1876`; `internal/agent/ollama_native.go:979`, `:1018-1024`, `:1033-1046` |
+| `num_predict` on Ollama's native chat | 4096 when the request has no usable maximum; the gateway sends one, at most its answer cap | `internal/agent/ollama_native.go:46`, `:339-348` |
 | Runs per configuration file | one, held by a lock file on macOS and Linux that names the box; a second run for the same box says the open run takes any new enrollment and exits 0 | `internal/agent/agent.go:1023-1026`, `:1046-1065`; `internal/agent/lock_unix.go:14-35` |
 
 ## What a producer can and cannot see
@@ -295,8 +295,8 @@ A producer runs the agent and the model, so the text of every call to their box 
 | What | How | Where in the code |
 |---|---|---|
 | Every message in each call to their box: the system message, earlier turns, the new message, the model and its settings | The gateway sends the shaped request body to the agent in a `req` frame, and the agent passes it to the engine on the same computer | `internal/gateway/proxy.go:326-348`; `internal/gateway/hub.go:684`; `internal/agent/agent.go:1780-1796` |
-| Every answer their engine writes | The engine runs on their computer, and the agent streams its output back | `internal/agent/agent.go:1810-1831` |
-| A log line per call | ct-agent prints the status, token counts and seconds | `internal/agent/agent.go:1833` |
+| Every answer their engine writes | The engine runs on their computer, and the agent streams its output back | `internal/agent/agent.go:1810-1832` |
+| A log line per call | ct-agent prints the status, token counts and seconds | `internal/agent/agent.go:1834` |
 | The key label behind a call | The public ledger lists each call's arrival time, box, model and key label | `internal/gateway/api.go:1050-1063`, `:1101` |
 | How many calls the gateway relayed between two of theirs | The `id` in each `req` frame comes from one counter for every box, which starts again when the gateway restarts | `internal/gateway/hub.go:662` |
 | The computer that redeemed their enrollment code | The page holding the browser secret shows its hostname, hardware, engine and models | `internal/gateway/enroll.go:402-432`; `web/app.js:283-297` |

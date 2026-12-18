@@ -111,8 +111,8 @@ sequenceDiagram
 | 7 | The box proxy checks the key, the rate limit, the box and the body, reads the answer cap (the `max_tokens` setting, 4096 until `admin max-tokens` sets another, read at most once in 2 s), then the hub gives the call one of the box's 2 slots. | `internal/gateway/proxy.go:238-348`, `internal/gateway/hub.go:540-611` |
 | 8 | The hub sends a `req` frame carrying the method, the path, one `Content-Type` header and the shaped body; the consumer's key and other headers stay at the gateway. | `internal/gateway/proxy.go:404-405`, `internal/gateway/hub.go:659-689` |
 | 9 | The agent serves each `req` in its own goroutine, accepts only `POST /v1/chat/completions` and `GET /v1/models`, and calls the engine through a client that connects only to loopback addresses, with no proxy and no redirects. | `internal/agent/agent.go:1437-1453`, `:1576-1597`, `:281-295` |
-| 10 | The engine streams its answer. For an Ollama model with thinking turned off, and a request whose fields that chat carries, the agent calls Ollama's `/api/chat` and turns the answer back into the OpenAI shape; a request with `tools`, `response_format` or another field it would drop goes to `/v1/chat/completions` unchanged. | `internal/agent/agent.go:1730-1739`, `internal/agent/ollama_native.go:551-571` |
-| 11 | The agent sends the engine's status and `Content-Type` in a `head` frame, each read of up to 32 KiB in a `body` frame, then `end`. | `internal/agent/agent.go:72`, `:1802-1829`, `internal/gateway/hub.go:753-770` |
+| 10 | The engine streams its answer. For an Ollama model with thinking turned off, and a request whose fields that chat carries, the agent calls Ollama's `/api/chat` and turns the answer back into the OpenAI shape; tools and tool calls go there too, and a request with `response_format`, a `tool_choice` that asks for a call or another field it would drop goes to `/v1/chat/completions` unchanged. | `internal/agent/agent.go:1730-1739`, `internal/agent/ollama_native.go:857-880` |
+| 11 | The agent sends the engine's status and `Content-Type` in a `head` frame, each read of up to 32 KiB in a `body` frame, then `end`. | `internal/agent/agent.go:72`, `:1802-1830`, `internal/gateway/hub.go:753-770` |
 | 12 | The gateway writes and flushes each chunk as it arrives, each write within 30 s, and Caddy passes each flush on. | `internal/gateway/proxy.go:562-605`, `deploy/Caddyfile:54-56` |
 | 13 | The gateway writes one `usage` row: box, key id, model, token counts from the engine's usage report, time to first token, duration and status. | `internal/gateway/proxy.go:353`, `:465-483`, `internal/store/store.go:473-490` |
 
@@ -212,8 +212,8 @@ The set rests on these files. A path ending in `/` means every file in that fold
 - `web/index.html:125-154`, `:297-299`
 - `cmd/ct-agent/main.go:26-46`, `:67-78`, `:89`
 - `cmd/ct-gateway/main.go:26`, `:87-88`, `:112-131`, `:155-172`
-- `internal/agent/agent.go:53`, `:62-68`, `:72`, `:79-87`, `:139-141`, `:183`, `:194-202`, `:281-325`, `:760-765`, `:779-781`, `:874-912`, `:962`, `:1010`, `:1208-1254`, `:1318-1362`, `:1390-1410`, `:1388`, `:1426`, `:1437-1453`, `:1576-1597`, `:1730-1739`, `:1802-1829`
-- `internal/agent/ollama_native.go:551-571`
+- `internal/agent/agent.go:53`, `:62-68`, `:72`, `:79-87`, `:139-141`, `:183`, `:194-202`, `:281-325`, `:760-765`, `:779-781`, `:874-912`, `:962`, `:1010`, `:1208-1254`, `:1318-1362`, `:1390-1410`, `:1388`, `:1426`, `:1437-1453`, `:1576-1597`, `:1730-1739`, `:1802-1830`
+- `internal/agent/ollama_native.go:857-880`
 - `internal/engine/engine.go:22-25`
 - `internal/proto/frame.go:18-69`, `:270-279`
 - `internal/gateway/api.go:36`, `:39`, `:115-165`, `:324-347`, `:393-394`, `:472-512`, `:514-565`, `:884-901`, `:1050-1067`
