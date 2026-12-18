@@ -478,11 +478,12 @@ func nativeModels(info proto.EngineInfo, shared []proto.Model, numCtx map[string
 }
 
 // loadedFor is run's start line on how long the engine keeps a shared model loaded after each
-// call: the keep-alive the agent sends with every native chat, Ollama's own setting when that is
-// 0, and the engine's own setting on the /v1 path, which carries no keep-alive from the agent.
-func loadedFor(engineName string, native bool, keepAlive time.Duration) string {
+// call. On Ollama that is the keep-alive, which each native chat carries and a refresh sends
+// after calls through /v1 (keepalive.go), or Ollama's own setting when the keep-alive is 0.
+// Another engine's OpenAI-compatible API takes no keep-alive, so its own setting decides.
+func loadedFor(engineName string, keepAlive time.Duration) string {
 	switch {
-	case !native:
+	case engineName != "Ollama":
 		return "keep-alive cannot be set on " + engineName + "'s OpenAI-compatible API, so " + engineName +
 			"'s own setting decides how long it stays loaded"
 	case keepAlive > 0:
@@ -615,6 +616,9 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 			done(resp.StatusCode, nil)
 		}
 		return
+	}
+	if nr.KeepAlive != "" {
+		rl.noteKept(model) // Ollama took the call and its keep-alive, so a /v1 call soon after needs no refresh
 	}
 
 	out := &openAIStream{id: completionID(), model: model, created: time.Now().Unix()}

@@ -28,6 +28,14 @@ func nativeRun(t *testing.T) (*stubEngine, *gwConn, *syncBuf) {
 
 func nativeRunWith(t *testing.T, tweak func(*Env)) (*stubEngine, *gwConn, *syncBuf) {
 	t.Helper()
+	eng, c, out, _ := nativeRunStop(t, tweak)
+	return eng, c, out
+}
+
+// nativeRunStop is nativeRunWith, and returns stop as well, which ends the run and returns once
+// every call the agent started has returned.
+func nativeRunStop(t *testing.T, tweak func(*Env)) (*stubEngine, *gwConn, *syncBuf, func() error) {
+	t.Helper()
 	eng, gw := newStubEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")
 	env.KeepAlive = DefaultKeepAlive
@@ -35,13 +43,13 @@ func nativeRunWith(t *testing.T, tweak func(*Env)) (*stubEngine, *gwConn, *syncB
 		tweak(&env)
 	}
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
-	startRun(t, env)
+	stop := startRun(t, env)
 	c := gw.next(t)
 	ms := c.hello.Card.Models
 	if len(ms) != 2 || string(ms[0].ThinkOff) != `{"think":false}` || len(ms[1].ThinkOff) != 0 {
 		t.Fatalf("card models %+v", ms)
 	}
-	return eng, c, out
+	return eng, c, out, stop
 }
 
 // lastBody is the body of the engine's latest chat request, decoded.
@@ -357,8 +365,10 @@ func TestNativeRefusals(t *testing.T) {
 
 // TestNativeKeepAlive: every native chat asks Ollama to keep the model loaded for the keep-alive,
 // in the form Ollama's /api/chat reads (a Go duration string), and the start lines say for how
-// long. A keep-alive of 0 sends none, which leaves Ollama's own setting. A model on the /v1 path
-// gets no keep-alive, and the start lines say it cannot be set there.
+// long. A keep-alive of 0 sends none, which leaves Ollama's own setting. A call for a model on the
+// /v1 path goes to Ollama as it came, with no keep-alive in it; after its answer the agent asks
+// Ollama for the same keep-alive in a call of its own, and with 0 sends no such call. The start
+// lines say the same for both models.
 func TestNativeKeepAlive(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -366,21 +376,20 @@ func TestNativeKeepAlive(t *testing.T) {
 		want      any // keep_alive in the body; nil when absent
 		line      string
 	}{
-		{"default", DefaultKeepAlive, "30m0s", "qwen4:35b-a3b: Ollama keeps it loaded for 30 minutes after each call"},
-		{"two hours", 2 * time.Hour, "2h0m0s", "qwen4:35b-a3b: Ollama keeps it loaded for 2 hours after each call"},
-		{"ninety seconds", 90 * time.Second, "1m30s", "qwen4:35b-a3b: Ollama keeps it loaded for 90 seconds after each call"},
-		{"zero", 0, nil, "qwen4:35b-a3b: Ollama's own setting decides how long it stays loaded after each call"},
+		{"default", DefaultKeepAlive, "30m0s", "Ollama keeps it loaded for 30 minutes after each call"},
+		{"two hours", 2 * time.Hour, "2h0m0s", "Ollama keeps it loaded for 2 hours after each call"},
+		{"ninety seconds", 90 * time.Second, "1m30s", "Ollama keeps it loaded for 90 seconds after each call"},
+		{"zero", 0, nil, "Ollama's own setting decides how long it stays loaded after each call"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng, gw := newStubEngine(t), newFakeGateway(t)
 			env, out := newTestEnv(t, "")
 			env.KeepAlive = tc.keepAlive
 			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b", "qwen2.5:0.5b")
-			startRun(t, env)
+			stop := startRun(t, env)
 			c := gw.next(t)
-			waitOut(t, out, tc.line+"\n")
-			waitOut(t, out, "qwen2.5:0.5b: keep-alive cannot be set on Ollama's OpenAI-compatible API, "+
-				"so Ollama's own setting decides how long it stays loaded\n")
+			waitOut(t, out, "qwen4:35b-a3b: "+tc.line+"\n")
+			waitOut(t, out, "qwen2.5:0.5b: "+tc.line+"\n")
 			for i, stream := range []bool{true, false} {
 				c.do(uint64(i+1), "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", stream))
 				got, ok := eng.lastBody(t)["keep_alive"]
@@ -391,6 +400,22 @@ func TestNativeKeepAlive(t *testing.T) {
 			c.do(3, "POST", "/v1/chat/completions", chatJSON("qwen2.5:0.5b", "hi", true))
 			if _, ok := eng.lastBody(t)["keep_alive"]; ok {
 				t.Errorf("the /v1 passthrough gained a keep_alive")
+			}
+			if tc.want != nil {
+				if gens := eng.waitGens(t, 1); gens[0]["keep_alive"] != tc.want {
+					t.Errorf("POST /api/generate %v, want keep_alive %#v", gens[0], tc.want)
+				}
+			}
+			waitOut(t, out, "request 3 done: 200")
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			wantGens := 1
+			if tc.want == nil {
+				wantGens = 0
+			}
+			if gens := eng.genList(t); len(gens) != wantGens {
+				t.Errorf("POST /api/generate %v, want %d of them", gens, wantGens)
 			}
 		})
 	}
@@ -424,7 +449,7 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 		body := `{"model":"qwen4:35b-a3b","stream":true,` + msg + `,` + extra + `}`
 		before := eng.hitList()
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", body)
-		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
+		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
 			t.Errorf("%s: the engine saw %q; head %+v", extra, after, a.head)
 			continue
 		}
@@ -446,7 +471,7 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 		body := `{"model":"qwen4:35b-a3b","stream":false,"messages":[` + m + `]}`
 		before := eng.hitList()
 		c.do(uint64(100+i), "POST", "/v1/chat/completions", body)
-		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
 			t.Errorf("%s: the engine saw %q", m, after)
 		}
 	}
@@ -456,7 +481,7 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 	for i, extra := range []string{`"think":false`, `"n":1`, `"stream_options":{"include_usage":true}`, `"tools":null`} {
 		before := eng.hitList()
 		c.do(uint64(200+i), "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","stream":true,`+msg+`,`+extra+`}`)
-		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
+		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
 			t.Errorf("%s: the engine saw %q", extra, after)
 		}
 	}
@@ -505,7 +530,7 @@ func TestPassthroughWithoutThinkOff(t *testing.T) {
 	before := eng.hitList()
 	body := `{"model":"qwen2.5:0.5b","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":64,"tools":[]}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
-	if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+	if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
 		t.Fatalf("the engine saw %q", after)
 	}
 	eng.mu.Lock()

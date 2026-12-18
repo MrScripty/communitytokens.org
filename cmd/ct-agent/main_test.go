@@ -130,20 +130,22 @@ func TestKeepAliveFlag(t *testing.T) {
 			t.Errorf("%q: no usage line in %q", tc.args, errOut.String())
 		}
 	}
-	// The help says which models the keep-alive reaches: those served through Ollama's native
-	// chat. The /v1 passthrough carries none, so other models keep the engine's own setting.
-	const native = "models ct-agent serves through Ollama's native chat"
+	// The help says which calls the keep-alive reaches: every shared model's on Ollama. A native
+	// chat carries it, and after a call through Ollama's OpenAI-compatible API ct-agent sends it
+	// on its own. Other engines keep their own setting.
 	var out bytes.Buffer
+	help := func() string { return strings.Join(strings.Fields(out.String()), " ") }
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
 		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]") ||
 		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
-		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), native) ||
-		!strings.Contains(out.String(), "other models keep the engine's own setting") {
+		!strings.Contains(help(), "how long Ollama keeps a shared model loaded after each call") ||
+		!strings.Contains(help(), "after a call through Ollama's OpenAI-compatible API, ct-agent sends it in a short call of its own") ||
+		!strings.Contains(help(), "other engines keep their own setting") {
 		t.Errorf("run --help: exit %d\n%s", code, out.String())
 	}
 	out.Reset()
 	if code := run(context.Background(), []string{"help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "for "+native+", Ollama keeps them loaded DURATION") {
+		!strings.Contains(help(), "Ollama keeps each shared model loaded DURATION after each call") {
 		t.Errorf("help: exit %d\n%s", code, out.String())
 	}
 }
