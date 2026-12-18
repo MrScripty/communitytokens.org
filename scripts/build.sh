@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds a release into OUT (default dist/): the gateway for the server (linux/arm64), the agent
-# and the Execution Node (ct-exec) for every platform install.sh supports, install.sh, and
+# and the Execution Node (ct-exec) for every platform install.sh supports, the agent alone for
+# windows/amd64 and windows/arm64 (ct-agent-windows-ARCH.exe, ADR 0031), install.sh, and
 # SHA256SUMS listing them all.
 #
 # Builds are reproducible: the same commit gives the same bytes on any machine. GOTOOLCHAIN is pinned
@@ -59,6 +60,9 @@ for platform in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
 	arch=${platform#*/}
 	build "${os}" "${arch}" ./cmd/ct-agent "ct-agent-${os}-${arch}" "${agent_flags}"
 	build "${os}" "${arch}" ./cmd/ct-exec "ct-exec-${os}-${arch}" "${gateway_flags}"
+done
+for arch in amd64 arm64; do
+	build windows "${arch}" ./cmd/ct-agent "ct-agent-windows-${arch}.exe" "${agent_flags}"
 done
 cp deploy/install.sh "${stage}/install.sh"
 chmod 0755 "${stage}"/ct-*

@@ -273,3 +273,20 @@ func TestRotateOwnerKeyCommandRemoved(t *testing.T) {
 		t.Fatalf("rotate-owner-key should be rejected until hardware-backed proof (#117): code=%d out=%q err=%q", code, out.String(), errOut.String())
 	}
 }
+
+// TestTerminalFor: enroll and configure ask on the terminal: /dev/tty on macOS and Linux, and the
+// console's input buffer, CONIN$, on Windows, opened for reading and writing as Windows asks.
+func TestTerminalFor(t *testing.T) {
+	for _, tc := range []struct {
+		goos, name string
+		flag       int
+	}{
+		{"darwin", "/dev/tty", os.O_RDONLY},
+		{"linux", "/dev/tty", os.O_RDONLY},
+		{"windows", "CONIN$", os.O_RDWR},
+	} {
+		if name, flag := terminalFor(tc.goos); name != tc.name || flag != tc.flag {
+			t.Errorf("%s: %q flag %d, want %q flag %d", tc.goos, name, flag, tc.name, tc.flag)
+		}
+	}
+}

@@ -1,4 +1,8 @@
+//go:build !windows
+
 package privfile
+
+// These tests read Unix modes; restrict_windows_test.go checks the access list Windows gets.
 
 import (
 	"errors"

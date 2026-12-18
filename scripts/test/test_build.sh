@@ -43,7 +43,7 @@ toolchain=$(sed -n 's/^toolchain \(go[0-9][0-9.]*\)$/\1/p' "${root}/go.mod")
 printf 'expecting version %s, revision %s, toolchain %s\n' "${version}" "${revision}" "${toolchain}"
 expect "go.mod names a toolchain" test -n "${toolchain}"
 
-agents="ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64"
+agents="ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 execs="ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64"
 want_files="BUILDINFO SHA256SUMS ${agents} ${execs} ct-gateway-linux-arm64 install.sh"
 
@@ -88,6 +88,8 @@ expect "linux/arm64 agent is a static ELF" filetype "${a}/ct-agent-linux-arm64" 
 expect "linux/amd64 agent is a static ELF" filetype "${a}/ct-agent-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
 expect "darwin/amd64 agent is Mach-O x86_64" filetype "${a}/ct-agent-darwin-amd64" '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
+expect "windows/amd64 agent is a PE32+ x86-64 console program" filetype "${a}/ct-agent-windows-amd64.exe" '^PE32\+ executable \(console\) x86-64'
+expect "windows/arm64 agent is a PE32+ Aarch64 console program" filetype "${a}/ct-agent-windows-arm64.exe" '^PE32\+ executable \(console\) Aarch64'
 expect "linux/arm64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
 expect "linux/amd64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "darwin/arm64 ct-exec is Mach-O arm64" filetype "${a}/ct-exec-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
