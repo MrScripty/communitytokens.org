@@ -99,9 +99,9 @@ func rescanEnv(t *testing.T, gw *fakeGateway, eng *listEngine, models ...string)
 
 // ticks sends n ticks and waits until the engine has had n more model list reads than it had, so
 // every rescan before the last one has finished.
-func ticks(t *testing.T, eng *listEngine, tick chan time.Time, n int) {
+func ticks(t *testing.T, eng *listEngine, tick chan time.Time, n int32) {
 	t.Helper()
-	want := eng.lists.Load() + int32(n)
+	want := eng.lists.Load() + n
 	for range n {
 		tick <- time.Now()
 	}
