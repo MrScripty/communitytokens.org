@@ -38,6 +38,7 @@ Ruling 1 of that ledger, quoted because ledgers are untracked:
   disabled key gets 401 `invalid key`, the answer banter, showcase and vouching give, through one
   check (`authKey` in `internal/gateway/vouch.go`). The messenger sends its key with both, and a
   person with no key reads "Paste an API key first." with the "Get a key" link in the room bar.
+  The arena mode of `examples/quorum-council.py` sends its `CT_API_KEY` with both too.
 - **Reads open to whoever holds the code.** `GET /api/rooms/{code}` and
   `GET /api/rooms/{code}/stream` take the code alone. The messenger reads a room through
   `EventSource`, which cannot send an `Authorization` header, and a key in the stream's address
