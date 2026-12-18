@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ type listEngine struct {
 	models  []string
 	held    chan struct{} // a "hold" chat has started
 	release chan struct{}
+	lists   atomic.Int32 // model list reads so far
+	down    atomic.Bool  // the model list answers 503
 }
 
 func newListEngine(t *testing.T, models ...string) *listEngine {
@@ -29,6 +32,11 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			defer e.lists.Add(1)
+			if e.down.Load() {
+				http.Error(w, "loading", http.StatusServiceUnavailable)
+				return
+			}
 			e.mu.Lock()
 			data := []map[string]string{} // an engine with none loaded lists [], not null
 			for _, m := range e.models {
@@ -59,13 +67,15 @@ func (e *listEngine) set(models ...string) {
 	e.mu.Unlock()
 }
 
-// rescanEnv is a test environment whose rescan signal the test sends, and whose wait before a
-// later hello passes at once and is recorded.
-func rescanEnv(t *testing.T, gw *fakeGateway, eng *listEngine, models ...string) (Env, *syncBuf, chan struct{}, func() []time.Duration) {
+// rescanEnv is a test environment that polls on a ticker the test drives: each send on the
+// returned channel is one --rescan-every tick. Its wait before a later hello passes at once and is
+// recorded.
+func rescanEnv(t *testing.T, gw *fakeGateway, eng *listEngine, models ...string) (Env, *syncBuf, chan time.Time, func() []time.Duration) {
 	env, out := newTestEnv(t, "")
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, models...)
-	rescan := make(chan struct{}, 1)
-	env.Rescan = rescan
+	tick := make(chan time.Time, 1)
+	env.RescanEvery = 30 * time.Second
+	env.Ticker = func(time.Duration) (<-chan time.Time, func()) { return tick, func() {} }
 	env.PingEvery = time.Hour
 	var mu sync.Mutex
 	var waits []time.Duration
@@ -80,7 +90,30 @@ func rescanEnv(t *testing.T, gw *fakeGateway, eng *listEngine, models ...string)
 		c <- time.Now()
 		return c
 	}
-	return env, out, rescan, func() []time.Duration { mu.Lock(); defer mu.Unlock(); return slices.Clone(waits) }
+	return env, out, tick, func() []time.Duration { mu.Lock(); defer mu.Unlock(); return slices.Clone(waits) }
+}
+
+// ticks sends n ticks and waits until the engine has had n more model list reads than it had, so
+// every rescan before the last one has finished.
+func ticks(t *testing.T, eng *listEngine, tick chan time.Time, n int) {
+	t.Helper()
+	want := eng.lists.Load() + int32(n)
+	for range n {
+		tick <- time.Now()
+	}
+	waitFor(t, "model list reads", func() bool { return eng.lists.Load() >= want })
+}
+
+// noHello fails if c gets a later hello soon.
+func noHello(t *testing.T, c *gwConn) {
+	t.Helper()
+	select {
+	case f := <-c.frames:
+		if f.T == "hello" {
+			t.Fatalf("unexpected hello %+v", f.Card.Models)
+		}
+	case <-time.After(100 * time.Millisecond):
+	}
 }
 
 // nextHello waits for a later hello on c and returns its models' names.
@@ -105,7 +138,7 @@ func chatStatus(t *testing.T, c *gwConn, id uint64, model string) (int, string) 
 	return a.head.Status, a.body()
 }
 
-// TestRescanWithdrawsAndReturns: after SIGHUP, a shared model the engine no longer lists leaves
+// TestRescanWithdrawsAndReturns: after a tick, a shared model the engine no longer lists leaves
 // the card and its calls get the agent's 400 with the reason; when the engine lists it again, it
 // returns. The agent refuses withdrawn models itself, so a gateway that ignores a later hello
 // (one older than hello replacing the card) still relays no call for them to the engine.
@@ -119,7 +152,7 @@ func TestRescanWithdrawsAndReturns(t *testing.T) {
 	}
 
 	eng.set("alpha")
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
 		t.Fatalf("after withdraw: card %v", got)
 	}
@@ -132,7 +165,7 @@ func TestRescanWithdrawsAndReturns(t *testing.T) {
 	}
 
 	eng.set("alpha", "beta")
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha", "beta"}) {
 		t.Fatalf("after return: card %v", got)
 	}
@@ -147,24 +180,22 @@ func TestRescanWithdrawsAndReturns(t *testing.T) {
 }
 
 // TestRescanKeepsUnpicked: a model the engine starts serving that the configuration does not name
-// stays unshared, and an unchanged set sends no hello.
+// stays unshared, and an unchanged set sends no hello and logs nothing, so polling stays quiet.
 func TestRescanKeepsUnpicked(t *testing.T) {
 	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
 	env, out, rescan, _ := rescanEnv(t, gw, eng, "alpha")
 	startRun(t, env)
 	c := gw.next(t)
+	waitOut(t, out, "connected: ")
+	before := out.String()
 	eng.set("alpha", "gamma")
-	rescan <- struct{}{}
-	waitOut(t, out, "the shared models are unchanged")
+	ticks(t, eng, rescan, 2)
 	if s, _ := chatStatus(t, c, 1, "gamma"); s != 400 {
 		t.Fatalf("unpicked model: %d", s)
 	}
-	select {
-	case f := <-c.frames:
-		if f.T == "hello" {
-			t.Fatalf("unexpected hello %+v", f.Card.Models)
-		}
-	default:
+	noHello(t, c)
+	if after := strings.TrimPrefix(out.String(), before); strings.Contains(after, "rescan") {
+		t.Fatalf("an unchanged rescan logged %q", after)
 	}
 }
 
@@ -178,7 +209,7 @@ func TestRescanInFlightFinishes(t *testing.T) {
 		Body: []byte(chatJSON("beta", "hold", false)), Header: map[string]string{"Content-Type": "application/json"}})
 	<-eng.held
 	eng.set("alpha")
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
 		t.Fatalf("card %v", got)
 	}
@@ -196,13 +227,13 @@ func TestRescanNoneLeft(t *testing.T) {
 	startRun(t, env)
 	c := gw.next(t)
 	eng.set()
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); len(got) != 0 {
 		t.Fatalf("card %v", got)
 	}
 	waitOut(t, out, "none until a shared model is served again")
 	eng.set("alpha")
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
 		t.Fatalf("card %v", got)
 	}
@@ -223,7 +254,7 @@ func TestRunStartsWithNoModels(t *testing.T) {
 		t.Fatalf("before it loads: %d %q", s, b)
 	}
 	eng.set("alpha")
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
 		t.Fatalf("card %v", got)
 	}

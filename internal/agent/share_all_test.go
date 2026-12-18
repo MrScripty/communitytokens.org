@@ -5,10 +5,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // shareAllEnv is rescanEnv with the configuration set to share every model the engine serves.
-func shareAllEnv(t *testing.T, gw *fakeGateway, eng *listEngine) (Env, *syncBuf, chan struct{}) {
+func shareAllEnv(t *testing.T, gw *fakeGateway, eng *listEngine) (Env, *syncBuf, chan time.Time) {
 	t.Helper()
 	env, out, rescan, _ := rescanEnv(t, gw, eng)
 	cfg, err := LoadConfig(env.ConfigPath)
@@ -100,7 +101,7 @@ func TestShareAllZeroThenLoads(t *testing.T) {
 	}
 	waitOut(t, out, "shares every model it serves once one loads")
 	eng.set("alpha")
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha"}) {
 		t.Fatalf("card %v", got)
 	}
@@ -120,7 +121,7 @@ func TestShareAllUnloadWithdraws(t *testing.T) {
 		t.Fatalf("opening card %v", got)
 	}
 	eng.set("alpha", "gamma")
-	rescan <- struct{}{}
+	rescan <- time.Now()
 	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha", "gamma"}) {
 		t.Fatalf("card %v", got)
 	}

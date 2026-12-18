@@ -33,9 +33,8 @@ Usage:
   ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
                                                        through Ollama's native chat, Ollama keeps them
                                                        loaded DURATION after each call (default 30m);
-                                                       SIGHUP makes it read the engine's models again;
-                                                       --rescan-every DURATION also reads them on an
-                                                       interval, for engines that tell no one (off by default)
+                                                       --rescan-every DURATION reads the engine's models
+                                                       again on that interval (default 30s; 0 turns it off)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
@@ -44,6 +43,10 @@ Each command takes --config PATH (default ~/.communitytokens/config.json).
 
 // runAgent serves the box; tests stand in for it.
 var runAgent = agent.Run
+
+// defaultRescanEvery is how often run reads the engine's models when --rescan-every is left out: a
+// model loaded or unloaded shows on the box within it, for one loopback read of /v1/models.
+const defaultRescanEvery = 30 * time.Second
 
 var synopsis = map[string]string{
 	"enroll":    "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
@@ -113,9 +116,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
 				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+
 				"reaches; other models keep the engine's own setting")
-		fs.DurationVar(rescanEvery, "rescan-every", 0,
-			"also read the engine's models on this interval, such as 30s or 5m, and share the configured ones it lists; "+
-				"for engines that tell no one their models changed. Off when left out; SIGHUP rescans at once on Linux and macOS")
+		fs.DurationVar(rescanEvery, "rescan-every", defaultRescanEvery,
+			"read the engine's models again on this interval, such as 30s or 5m, and share the configured ones it lists "+
+				"now, for engines that tell no one their models changed; 0 turns it off")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 	}
 	fs.Usage = func() {
@@ -134,8 +137,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	if isSet(fs, "rescan-every") && *rescanEvery <= 0 {
-		_, _ = fmt.Fprintf(stderr, "ct-agent: --rescan-every must be more than 0, such as 30s or 5m; leave it out to rescan only on SIGHUP\n")
+	if *rescanEvery < 0 {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: --rescan-every must be 0 or more, such as 30s or 5m; 0 turns it off\n")
 		fs.Usage()
 		return 2
 	}
@@ -194,7 +197,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		err = agent.Configure(ctx, env, modelArg)
 		done()
 	case "run":
-		env.Rescan = rescanSignal(ctx)
 		err = runAgent(ctx, env)
 	case "status":
 		err = agent.Status(ctx, env)
@@ -207,36 +209,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-// rescanSignal turns SIGHUP into a rescan of the engine's model list: a program that loads and
-// unloads the engine's models sends it after a change. Signals that come while a rescan waits
-// count as one.
-func rescanSignal(ctx context.Context) <-chan struct{} {
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGHUP)
-	out := make(chan struct{}, 1)
-	go func() {
-		defer signal.Stop(sig)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-sig:
-				select {
-				case out <- struct{}{}:
-				default:
-				}
-			}
-		}
-	}()
-	return out
-}
-
-// isSet reports whether the command line passed the flag name.
-func isSet(fs *flag.FlagSet, name string) (set bool) {
-	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
-	return set
 }
 
 // parseArgs parses flags wherever they appear, so "enroll CODE --model NAME" works as well as

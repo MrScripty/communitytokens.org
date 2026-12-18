@@ -194,11 +194,9 @@ type Env struct {
 	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
 	// Config.VouchedOnly.
 	VouchedOnlySet bool
-	// Rescan tells run that the engine's model list changed: run reads the engine once and sends
-	// the gateway the models it still shares. ct-agent run feeds it from SIGHUP; nil never fires.
-	Rescan <-chan struct{}
-	// RescanEvery makes run rescan on an interval as well, for engines that tell no one their
-	// models changed. 0 polls nothing. A tick and a Rescan waiting together start one rescan.
+	// RescanEvery is how often run reads the engine's model list again and sends the gateway the
+	// models it shares now, since most engines tell no one their models changed. 0 polls nothing;
+	// ct-agent run passes 30 s unless --rescan-every says otherwise.
 	RescanEvery time.Duration
 	// Ticker starts RescanEvery's ticks and returns a function that stops them; nil is time.NewTicker.
 	Ticker func(time.Duration) (<-chan time.Time, func())
@@ -951,7 +949,7 @@ func isAll(want string) bool { return strings.EqualFold(strings.TrimSpace(want),
 
 // noModelServedAll is noModelServed for a box saved to share every model the engine serves.
 func noModelServedAll(info proto.EngineInfo) string {
-	return info.Name + " serves no model yet, so the box is saved with no models served; ct-agent run shares every model it serves once one loads (send it SIGHUP or pass --rescan-every)."
+	return info.Name + " serves no model yet, so the box is saved with no models served; ct-agent run shares every model it serves once one loads, on its next rescan."
 }
 
 // noModelServed is the line enroll and configure print when the engine answers but serves no
@@ -961,7 +959,7 @@ func noModelServed(info proto.EngineInfo, picks []string) string {
 	if len(picks) == 0 {
 		return line + "; name the models to share with ct-agent configure --model NAME once the engine loads them."
 	}
-	return line + "; ct-agent run shares " + strings.Join(picks, ", ") + " once the engine loads them (send it SIGHUP or pass --rescan-every)."
+	return line + "; ct-agent run shares " + strings.Join(picks, ", ") + " once the engine loads them, on its next rescan."
 }
 
 // pollToken asks for the box token every PollEvery until Confirm (202 until then), for up to the
@@ -1299,6 +1297,9 @@ type runner struct {
 	card   proto.Card
 	relay  *relay
 	mu     sync.Mutex // card's models, while a session reads the card and rescan replaces them
+	// listDown records that the last rescan could not read the engine's models; only the rescan
+	// loop of the one session at a time touches it.
+	listDown bool
 }
 
 // say prints one timestamped status line.
@@ -1422,13 +1423,20 @@ func sharedText(ms []proto.Model) string {
 // details detection reads. Models the configuration does not name stay unshared. With none left
 // the box stays online with no models, so the gateway refuses their calls with its reason and the
 // next rescan can bring them back. It reports whether the shared set changed; when the engine
-// does not answer, it keeps the set and says why.
+// does not answer, it keeps the set and says why, once until it answers again.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
 	listed, err := r.listed(ctx, base)
 	if err != nil {
-		r.say("rescan: could not read the engine's models, so the shared models stay as they were: %v", err)
+		if !r.listDown { // once per outage, not on every tick
+			r.say("rescan: could not read the engine's models, so the shared models stay as they were: %v", err)
+		}
+		r.listDown = true
 		return false
+	}
+	if r.listDown {
+		r.say("rescan: the engine's models can be read again")
+		r.listDown = false
 	}
 	old := r.currentCard().Models
 	var shared []proto.Model
@@ -1450,8 +1458,7 @@ func (r *runner) rescan(ctx context.Context) bool {
 		}
 		shared = append(shared, m)
 	}
-	if slices.Equal(modelNames(shared), modelNames(old)) {
-		r.say("rescan: the shared models are unchanged")
+	if slices.Equal(modelNames(shared), modelNames(old)) { // quiet: run polls every 30 s by default
 		return false
 	}
 	r.relay.setShared(shared)
@@ -1598,7 +1605,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 	)
 	lastSeen.Store(r.env.Now().UnixNano())
 	bg.Add(3)
-	go func() { // rescan: read the engine's list again and send the new card in a later hello
+	go func() { // rescan: read the engine's list on each tick and send a new card in a later hello
 		defer bg.Done()
 		var tick <-chan time.Time // nil, which never fires, unless run polls
 		if r.env.RescanEvery > 0 {
@@ -1611,16 +1618,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			select {
 			case <-stop:
 				return
-			case <-r.env.Rescan:
 			case <-tick:
-			}
-			select { // a tick and a signal waiting together are one rescan
-			case <-r.env.Rescan:
-			default:
-			}
-			select {
-			case <-tick:
-			default:
 			}
 			if !r.rescan(ctx) {
 				continue

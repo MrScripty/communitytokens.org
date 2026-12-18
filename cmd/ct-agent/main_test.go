@@ -148,8 +148,9 @@ func TestKeepAliveFlag(t *testing.T) {
 	}
 }
 
-// TestRescanEveryFlag: run takes --rescan-every as a Go duration and polls nothing without it. A
-// value that is no duration, or 0 or less, stops run before it starts, with the reason and usage.
+// TestRescanEveryFlag: run takes --rescan-every as a Go duration, polls every 30 s without it, and
+// polls nothing with 0. A value that is no duration, or less than 0, stops run before it starts,
+// with the reason and usage.
 func TestRescanEveryFlag(t *testing.T) {
 	var got []time.Duration
 	runAgent = func(_ context.Context, env agent.Env) error {
@@ -164,11 +165,11 @@ func TestRescanEveryFlag(t *testing.T) {
 		want   time.Duration
 		errOut string
 	}{
-		{[]string{"run", "--config", config}, 0, 0, ""},
-		{[]string{"run", "--rescan-every", "30s", "--config", config}, 0, 30 * time.Second, ""},
+		{[]string{"run", "--config", config}, 0, 30 * time.Second, ""},
+		{[]string{"run", "--rescan-every", "5m", "--config", config}, 0, 5 * time.Minute, ""},
 		{[]string{"run", "--rescan-every=1ms", "--config", config}, 0, time.Millisecond, ""},
-		{[]string{"run", "--rescan-every", "0", "--config", config}, 2, 0, "--rescan-every must be more than 0, such as 30s or 5m"},
-		{[]string{"run", "--rescan-every", "-1m", "--config", config}, 2, 0, "--rescan-every must be more than 0, such as 30s or 5m"},
+		{[]string{"run", "--rescan-every", "0", "--config", config}, 0, 0, ""},
+		{[]string{"run", "--rescan-every", "-1m", "--config", config}, 2, 0, "--rescan-every must be 0 or more, such as 30s or 5m; 0 turns it off"},
 		{[]string{"run", "--rescan-every", "often", "--config", config}, 2, 0, `invalid value "often" for flag -rescan-every`},
 		{[]string{"configure", "--rescan-every", "30s"}, 2, 0, "flag provided but not defined: -rescan-every"},
 	} {
