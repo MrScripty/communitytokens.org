@@ -49,7 +49,7 @@ func TestProducerToolControls(t *testing.T) {
 				t.Errorf("%s: got status %d (%s), want 400", extra, a.head.Status, a.body())
 			}
 		}
-		if got := eng.hitList()[before:]; len(got) != 0 {
+		if got := withoutLoadedReads(eng.hitList()[before:]); len(got) != 0 {
 			t.Fatalf("refused tool requests reached the engine: %v", got)
 		}
 

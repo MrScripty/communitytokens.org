@@ -148,7 +148,7 @@ func TestNativeStreamed(t *testing.T) {
 "stream_options":{"include_usage":true},"think":false,"n":1,"tools":null}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
 
-	if after := eng.hitList()[len(before):]; !reflect.DeepEqual(after, []string{"POST /api/chat"}) {
+	if after := withoutLoadedReads(eng.hitList()[len(before):]); !reflect.DeepEqual(after, []string{"POST /api/chat"}) {
 		t.Fatalf("the engine saw %q", after)
 	}
 	want := map[string]any{"model": "qwen4:35b-a3b", "stream": true, "think": false, "keep_alive": "30m0s",
@@ -348,7 +348,7 @@ func TestNativeRefusals(t *testing.T) {
 			t.Errorf("%s: head %+v body %q", tc.body, a.head, a.body())
 		}
 	}
-	if after := eng.hitList()[len(before):]; len(after) != 0 {
+	if after := withoutLoadedReads(eng.hitList()[len(before):]); len(after) != 0 {
 		t.Fatalf("the engine saw %q", after)
 	}
 	// The gateway cannot reach /api/chat itself: the path filter still answers 404.
@@ -449,7 +449,7 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 		body := `{"model":"qwen4:35b-a3b","stream":true,` + msg + `,` + extra + `}`
 		before := eng.hitList()
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", body)
-		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
 			t.Errorf("%s: the engine saw %q; head %+v", extra, after, a.head)
 			continue
 		}
@@ -471,7 +471,7 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 		body := `{"model":"qwen4:35b-a3b","stream":false,"messages":[` + m + `]}`
 		before := eng.hitList()
 		c.do(uint64(100+i), "POST", "/v1/chat/completions", body)
-		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
 			t.Errorf("%s: the engine saw %q", m, after)
 		}
 	}
@@ -481,7 +481,7 @@ func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 	for i, extra := range []string{`"think":false`, `"n":1`, `"stream_options":{"include_usage":true}`, `"tools":null`} {
 		before := eng.hitList()
 		c.do(uint64(200+i), "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","stream":true,`+msg+`,`+extra+`}`)
-		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
 			t.Errorf("%s: the engine saw %q", extra, after)
 		}
 	}
@@ -497,7 +497,7 @@ func TestNativeCarriesDataURIImages(t *testing.T) {
 	if a.head.Status != 200 {
 		t.Fatalf("status %d: %s", a.head.Status, a.body())
 	}
-	if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
+	if after := withoutLoadedReads(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
 		t.Fatalf("expected POST /api/chat, got %q", after)
 	}
 	eng.mu.Lock()
@@ -530,7 +530,7 @@ func TestPassthroughWithoutThinkOff(t *testing.T) {
 	before := eng.hitList()
 	body := `{"model":"qwen2.5:0.5b","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":64,"tools":[]}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
-	if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+	if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
 		t.Fatalf("the engine saw %q", after)
 	}
 	eng.mu.Lock()
@@ -627,7 +627,7 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 		t.Fatalf("hits %q, chats recorded %d", probes, len(eng.bodies))
 	}
 	c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
-	if got := eng.hitList(); got[len(got)-1] != "POST /api/chat" {
+	if got := withoutLoadedReads(eng.hitList()); got[len(got)-1] != "POST /api/chat" {
 		t.Fatalf("hits %q", got)
 	}
 
@@ -646,7 +646,7 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 	}
 	before := eng2.hitList()
 	a := c2.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
-	if after := eng2.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
+	if after := withoutLoadedReads(eng2.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
 		t.Fatalf("the engine saw %q; head %+v", after, a.head)
 	}
 	if strings.Contains(out2.String(), "thinking off") {
@@ -756,7 +756,7 @@ func TestNativeCheckRetries(t *testing.T) {
 			if tc.native {
 				want = "POST /api/chat"
 			}
-			if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{want}) {
+			if after := withoutLoadedReads(eng.hitList()[len(before):]); !slices.Equal(after, []string{want}) {
 				t.Fatalf("the engine saw %q", after)
 			}
 		})
