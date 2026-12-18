@@ -328,7 +328,7 @@ func engineClient(key string) *http.Client {
 	if key != "" {
 		rt = keyTransport{rt: rt, key: key}
 	}
-	return &http.Client{Transport: rt, CheckRedirect: noRedirect}
+	return &http.Client{Transport: timedTransport{rt: rt}, CheckRedirect: noRedirect}
 }
 
 // call sends one request to the gateway's API and returns its status and body.
@@ -1520,6 +1520,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			}
 		case "req":
 			rc, cancel := context.WithCancel(reqCtx)
+			rc, sendTimed := timed(rc, send) // the end frame carries the engine's timing (timing.go)
 			mu.Lock()
 			if old := inflight[f.ID]; old != nil {
 				old() // an id reused while its request runs: the older one stops
@@ -1529,7 +1530,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			reqs.Add(1)
 			go func() {
 				defer reqs.Done()
-				r.relay.serve(rc, send, f)
+				r.relay.serve(rc, sendTimed, f)
 				cancel()
 				mu.Lock()
 				delete(inflight, f.ID)

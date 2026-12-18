@@ -26,7 +26,18 @@ type Frame struct {
 	Header map[string]string `json:"h,omitempty"`
 	Body   []byte            `json:"b,omitempty"`
 	Err    string            `json:"e,omitempty"`
-	Card   *Card             `json:"card,omitempty"` // hello only
+	Card   *Card             `json:"card,omitempty"`   // hello only
+	Timing *Timing           `json:"timing,omitempty"` // end only, from agents that measure it
+}
+
+// Timing is the agent's own clock on one call, carried on its end frame: milliseconds from when
+// the req frame arrived to when the agent sent the request to the engine, and to when the
+// engine's first answer byte came. Each is a duration on the agent's clock, so the gateway's and
+// the agent's clocks need not agree. A mark the agent did not take is nil; older agents send no
+// Timing at all.
+type Timing struct {
+	EngineSentMS      *int `json:"engine_sent_ms,omitempty"`
+	EngineFirstByteMS *int `json:"engine_first_byte_ms,omitempty"`
 }
 
 // Capability names reported on Card.Capabilities and exposed on /api/boxes and /_/status.
