@@ -39,6 +39,14 @@ calls under 15 agenda items in 6 meetings. `test/integration/civic_brief_test.go
 `minutes-map.json` gives the minutes of two meetings, as issue #235 links them: the public hearing
 of 3 February (meeting 18874) and the public hearing of 23 July (meeting 18922).
 
+`minutes.json` is the `--minutes` file for the tests. It gives the minutes of the five meetings
+issue #235 links, and a reading for each of its six items: the deciding vote and the page of the
+minutes from the issue's table, a one-sentence outcome, and what each vote was. The words that
+describe each vote stay as general as the issue's table ("an amendment to the motion").
+`examples/civic-brief-minutes.json`, the file the showcase run passes to `--minutes`, holds the
+same five meetings and six readings. A reading of another item goes there once someone has read
+its minutes.
+
 ## The items
 
 | Meeting | Item | Votes | Why it is here |
