@@ -1144,7 +1144,7 @@ pre.code code {
   width: 4.5rem;
 }
 
-/* The landing page's footer: the Foundation's logo, then the partner's (ADR 0025). */
+/* The landing page's footer: the Foundation's logo, then the partner's (ADR 0027). */
 .foot-logos {
   display: flex;
   align-items: center;
