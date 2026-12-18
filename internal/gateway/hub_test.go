@@ -1111,10 +1111,12 @@ func (l *logLines) closed(t *testing.T, box string) string {
 }
 
 // stallListener hands out server connections whose writes hang once stalled is set, as a write to
-// an agent whose network has stopped taking data does, until the connection is closed.
+// an agent whose network has stopped taking data does, until the connection is closed. closing,
+// when set, runs once as a connection's Close begins, before its reader can see it closed.
 type stallListener struct {
 	net.Listener
 	stalled atomic.Bool
+	closing func()
 }
 
 func (l *stallListener) Accept() (net.Conn, error) {
@@ -1122,12 +1124,13 @@ func (l *stallListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &stallConn{Conn: c, stalled: &l.stalled, gone: make(chan struct{})}, nil
+	return &stallConn{Conn: c, stalled: &l.stalled, closing: l.closing, gone: make(chan struct{})}, nil
 }
 
 type stallConn struct {
 	net.Conn
 	stalled *atomic.Bool
+	closing func()
 	gone    chan struct{} // closed by Close
 	once    sync.Once
 }
@@ -1141,7 +1144,12 @@ func (c *stallConn) Write(p []byte) (int, error) {
 }
 
 func (c *stallConn) Close() error {
-	c.once.Do(func() { close(c.gone) })
+	c.once.Do(func() {
+		if c.closing != nil {
+			c.closing()
+		}
+		close(c.gone)
+	})
 	return c.Conn.Close()
 }
 
