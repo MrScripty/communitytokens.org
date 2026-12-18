@@ -286,8 +286,11 @@ window.CT = (function () {
 
   // siteInfo asks once for the site's settings and shows the Stripe links only when a payment link
   // is set. Without one, or when the settings do not load, the donation page shows its email line.
+  // It also fills the key form's rate line with the limits the gateway enforces, and leaves the line
+  // hidden when the settings do not load or lack them.
   async function siteInfo() {
     const r = await call("GET", "/api/site");
+    rateLine(r.ok && r.data ? r.data.rate_per_minute : undefined, r.ok && r.data ? r.data.rate_per_day : undefined);
     const link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
     if (!DONATE_RE.test(link)) {
       for (const p of document.querySelectorAll("[data-donate-fallback]")) {
@@ -307,6 +310,23 @@ window.CT = (function () {
       a.rel = "noopener noreferrer";
     }
     for (const p of document.querySelectorAll("[data-donate-line]")) {
+      p.hidden = false;
+    }
+  }
+
+  // rateLine shows each [data-rate-line] with the per-key limits /api/site gave, when both are whole
+  // numbers above zero. Otherwise the line stays hidden, since the page states no figure of its own.
+  function rateLine(perMinute, perDay) {
+    if (!Number.isInteger(perMinute) || !Number.isInteger(perDay) || perMinute < 1 || perDay < 1) {
+      return;
+    }
+    for (const p of document.querySelectorAll("[data-rate-line]")) {
+      for (const s of p.querySelectorAll("[data-rate-minute]")) {
+        s.textContent = perMinute.toLocaleString("en-CA");
+      }
+      for (const s of p.querySelectorAll("[data-rate-day]")) {
+        s.textContent = perDay.toLocaleString("en-CA");
+      }
       p.hidden = false;
     }
   }

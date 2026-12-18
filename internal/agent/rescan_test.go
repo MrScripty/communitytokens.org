@@ -25,11 +25,15 @@ type listEngine struct {
 	release chan struct{}
 	lists   atomic.Int32 // model list reads so far
 	down    atomic.Bool  // the model list answers 503
+	auths   []string     // every request's Authorization header, under mu
 }
 
 func newListEngine(t *testing.T, models ...string) *listEngine {
 	e := &listEngine{models: models, held: make(chan struct{}, 4), release: make(chan struct{})}
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		e.auths = append(e.auths, r.Method+" "+r.URL.Path+": "+r.Header.Get("Authorization"))
+		e.mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
 			defer e.lists.Add(1)
@@ -260,5 +264,27 @@ func TestRunStartsWithNoModels(t *testing.T) {
 	}
 	if s, b := chatStatus(t, c, 2, "alpha"); s != 200 {
 		t.Fatalf("after it loads: %d %q", s, b)
+	}
+}
+
+// TestRescanSendsEngineKey: every request a rescan makes, the list read and the detection of a
+// model that returns, carries the engine key (ADR 0022).
+func TestRescanSendsEngineKey(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha", "beta")
+	env.EngineKey = testEngineKey
+	startRun(t, env)
+	c := gw.next(t)
+	eng.set("alpha", "beta")
+	rescan <- time.Now()
+	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha", "beta"}) {
+		t.Fatalf("card %v", got)
+	}
+	eng.mu.Lock()
+	defer eng.mu.Unlock()
+	for _, a := range eng.auths {
+		if !strings.HasSuffix(a, ": Bearer "+testEngineKey) {
+			t.Errorf("engine request without the key: %s", a)
+		}
 	}
 }

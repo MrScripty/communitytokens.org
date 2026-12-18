@@ -121,7 +121,7 @@ GITLEAKS_FLAGS=(--config "${root}/.gitleaks.toml" --no-banner --no-color --redac
 # path allowlist that hides it from the scans.
 SECRET_FIXTURES=(ct-consumer-key.txt:ct-consumer-key ct-box-token.txt:ct-box-token
   ct-box-token-long.txt:ct-box-token ct-enrollment-secret.txt:ct-enrollment-secret
-  ct-invite.txt:ct-invite aws-access-key.txt:aws-access-token)
+  ct-invite.txt:ct-invite aws-access-key.txt:aws-access-token ct-node-token.txt:ct-node-token)
 # A golangci-lint text finding: path:line[:col]: message (linter)
 GO_FINDING_RE='^[^:]+:[0-9]+(:[0-9]+)?: .* \([A-Za-z0-9_-]+\)$'
 # A shellcheck gcc finding: path:line:col: severity: message [SCnnnn]
