@@ -146,7 +146,8 @@ imports nothing from the agent:
   `serving` and takes calls.
 - **End of a window (pause):** the agent sends `avail` with state `paused`.
   It answers each new `req` with 503 and the message "box is off schedule
-  until HH:MM". Calls in flight get a grace of 2 minutes. After the grace the
+  until HH:MM", apart from the reads of a video job it already took (see
+  Routing below), which it answers as today. Calls in flight get a grace of 2 minutes. After the grace the
   agent cancels the calls still running, and each ends with an `error`
   frame. The websocket, its pings and its pongs carry on.
 - **Connecting:** the hello carries the state at that moment (below), so the
@@ -206,7 +207,7 @@ imports nothing from the agent:
   |---|---|---|
   | Pause | the row closes | `box_offline` |
   | Resume | a row opens | `box_online` |
-  | Disconnect while paused | none open | nothing |
+  | Disconnect while paused | none open; `last_disconnect` set | nothing |
   | Connect while paused | none opened | nothing |
   | A new connection replaces a serving one, both serving | new opens, old closes | nothing |
   | A new connection that is paused replaces a serving one | old closes | `box_offline` |
@@ -216,6 +217,18 @@ imports nothing from the agent:
 - **`Online` keeps its meaning: connected.** Enrollment's check of the
   connection (`enroll.go`), `lastSeen`, the card's `last_seen` and the
   card cache read `Online` as today.
+- **`last_seen` of an offline box.** An offline card takes `last_seen` from
+  `MAX(disconnected_at)` (`store.go:1240`, read at `api.go:893`). A paused
+  box's last row closed at the pause, so a box that pauses at 1 h and
+  disconnects at 10 h would show 1 h. A new column, `boxes.last_disconnect`
+  (Unix seconds, null until first set), holds the time the box's connection
+  last ended. The hub writes it at every disconnect, paused or serving, and
+  at gateway shutdown for each connected box. The offline card reads
+  `last_seen` from it, and from `MAX(disconnected_at)` for a box with no
+  value yet. A serving box's disconnect writes the same time to both, so its
+  card reads as today. A zero-length connection row at the disconnect would
+  fix `last_seen` too, but it adds a `box_online` and `box_offline` pair to
+  the feed, so this design keeps the time on the box.
 - **Routing.** `Hub.Serving(box)` means connected and not paused.
   `Hub.acquire` refuses a paused box with a new error, `ErrPaused`, which the
   proxy answers with 503 and a `Retry-After` header counting the seconds to
@@ -223,10 +236,21 @@ imports nothing from the agent:
   waiting in the box's queue with `ErrPaused`. `onlineSnapshots` skips paused
   boxes, so the unified router never picks one. Every check that gates work
   moves from `Online` to `Serving`: the box proxy (`proxy.go`), the unified
-  router's video and relay paths (`unified.go`), and the messenger's choice
-  of box (`messenger.go`). The card's status and `/api/stats` read both
-  (`online`, `paused`, `offline`).
+  router's relay path, `POST /v1/videos` among them (`unified.go`), and the
+  messenger's choice of box (`messenger.go`). The card's status and
+  `/api/stats` read both (`online`, `paused`, `offline`).
   Calls in flight finish, or end when the agent cancels them after the grace.
+- **Video job reads pass while paused.** A video job is async: once
+  `POST /v1/videos` answers with a job id, the box has no call in flight,
+  and the status (`GET /v1/videos/{id}`) and `/content` arrive later as new
+  `req`s (`proto.ValidVideoJobPath`). The grace never covers them. A job
+  taken at 17:55 runs on in the engine past 18:00. Refusing its reads would
+  leave the consumer waiting for the next window on the box host, and on the
+  unified host the gateway forgets the job 2 hours after the POST
+  (`videoJobTTL`) and answers 404. So both GETs pass while paused:
+  `acquire` lets a video job read through, the unified host's video read
+  keeps its `Online` check (`unified.go:1174`), and the agent answers it. A
+  new `POST /v1/videos` is new work and gets 503.
 
 ### Read API, for the pages later
 
@@ -262,7 +286,9 @@ connection rows above.
   carries the state; a pause sends `avail paused`, answers a new call with
   503 and cancels a running call after the grace; a resume sends `avail
   serving`; a schedule change in `config.json` is picked up at the next
-  check; a reconnect while paused stays paused.
+  check; a reconnect while paused stays paused; a video job's status and
+  `/content` reads are answered while paused, and a `POST /v1/videos` gets
+  503.
 - Gateway, with the hub's injected clock: a pause closes the connection row
   and a resume opens one; `hours_online` leaves out paused time; `acquire`
   returns `ErrPaused` and the proxy sets `Retry-After`; queued requests are
@@ -270,7 +296,12 @@ connection rows above.
   messenger skip a paused box; a card from an older agent shows no
   schedule; an `avail` updates the stored schedule inside the hello limit;
   the eleventh `avail` in a minute closes the connection; each row of the
-  feed table above.
+  feed table above; a video job's status and `/content` reads reach a
+  paused box on the box host and the unified host; a box that pauses at
+  1 h and disconnects at 10 h shows `last_seen` at 10 h, and the feed gains
+  no event at 10 h; a box that serves to its disconnect shows `last_seen` as
+  today; a database from before the column reads `last_seen` from its
+  connection rows.
 - API: a card shows `status: "paused"`, `schedule` and `next_change`;
   `/api/stats` counts paused boxes apart.
 - End to end: an integration case with a gateway and an agent on loopback
@@ -282,7 +313,9 @@ connection rows above.
   them, which keeps the agent's gate simple: the agent cannot tell an owner's
   call from a consumer's without a new marker on `req`.
 - Is 2 minutes the right grace for calls in flight at the end of a window?
-  Video jobs can run longer and would be cut.
+  It applies to calls that hold a stream or wait for one answer, such as
+  chat, images, speech and transcription. Video jobs pass by the rule in
+  Routing.
 
 ## Left to the builder
 

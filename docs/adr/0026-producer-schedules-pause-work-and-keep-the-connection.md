@@ -37,9 +37,13 @@ not know (`Hub.read`).
   its state; the gateway mirrors it.
 - At the end of a window, calls in flight get 2 minutes, then the agent
   cancels them.
-- The gateway routes nothing to a paused box and answers 503 with
-  `Retry-After`. A pause closes the box's connection row and a resume opens
-  a new one, so online hours count serving time only.
+- The gateway routes no new work to a paused box and answers 503 with
+  `Retry-After`. Reads of a video job the box already took (its status and
+  `/content`) pass, since an async job outlives the grace. A pause closes
+  the box's connection row and a resume opens a new one, so online hours
+  count serving time only. The box keeps the time its connection last ended
+  in its own column, so an offline card's `last_seen` stays right after a
+  paused disconnect.
 - The card carries the schedule (declared) and the read API carries the
   status `paused` and the next change, for the pages to use later.
 - The parser lives in `internal/schedule`, apart from the agent, so ct-exec
