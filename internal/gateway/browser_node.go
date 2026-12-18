@@ -269,23 +269,26 @@ func (g *Gateway) verifyBrowserWorkerKeyHash(ctx context.Context, keyHash string
 		log.Printf("browser node key lookup: %v", err)
 		return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
 	}
-	if k.OwnerBox != "" {
-		b, berr := g.st.GetBox(ctx, k.OwnerBox)
-		if errors.Is(berr, store.ErrNoRows) || (berr == nil && b.Disabled) {
-			return store.Key{}, nil, "", http.StatusForbidden, "box is disabled"
-		}
-		if berr != nil {
-			log.Printf("browser node owner box lookup: %v", berr)
-			return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
-		}
+	trust, err := keyTrustOf(ctx, g.st, k)
+	if err != nil {
+		log.Printf("browser node trust lookup: %v", err)
+		return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
+	}
+	switch {
+	case trust == trustOwner:
 		return k, []string{k.OwnerBox}, "Box owner browser tab", http.StatusOK, ""
+	case k.OwnerBox != "":
+		// The owner key of a disabled or missing box shares no tab, whatever vouches it holds.
+		return store.Key{}, nil, "", http.StatusForbidden, "box is disabled"
+	case trust == trustNone:
+		return store.Key{}, nil, "", http.StatusForbidden, "sharing a browser tab requires a peer-vouched key or a box owner key"
 	}
 	vs, err := g.st.ActiveVouchers(ctx, store.VouchSubjectKey, k.ID)
 	if err != nil {
 		log.Printf("browser node vouch lookup: %v", err)
 		return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
 	}
-	if len(vs) == 0 {
+	if len(vs) == 0 { // revoked between the two reads
 		return store.Key{}, nil, "", http.StatusForbidden, "sharing a browser tab requires a peer-vouched key or a box owner key"
 	}
 	return k, vs, "Vouched browser tab", http.StatusOK, ""

@@ -68,30 +68,30 @@ What guards each crossing:
 
 | Crossing | What guards it | Where in the code |
 |---|---|---|
-| Internet to gateway host | The security group opens TCP 80 and 443 to every address and TCP 22 to the operator's address. Caddy ends TLS with Let's Encrypt certificates, registered with no account email, and speaks HTTP/1.1 and HTTP/2. A box host gets a certificate only when the internal listener answers 200: the apex, www, or a name with a box row. | `deploy/aws/create-infra.sh:39-41`; `deploy/Caddyfile:7-19`; `internal/gateway/api.go:226-247` |
-| Caddy to ct-gateway, over host loopback | The gateway listens on 127.0.0.1. Its systemd unit allows traffic to and from localhost alone and lets it bind TCP 8080 and 8081 alone. Caddy's certificate question goes to a separate listener, since Caddy's proxied requests also arrive from 127.0.0.1. | `deploy/ct-gateway.service:15`, `:58-63`; `internal/gateway/api.go:131-137` |
-| Browser to gateway | Apex pages send a Content-Security-Policy that allows the site and the box hosts, grant no cross-origin reads, and accept state-changing POSTs as `application/json` alone (415 otherwise), which forces a preflight the apex never grants. The box API allows the apex origin alone. | `internal/gateway/api.go:121-127`, `:219-222`, `:310-331`; `internal/gateway/proxy.go:180-184` |
-| Producer computer to internet | ct-agent opens no listening socket. It dials one WebSocket out to `wss://communitytokens.org/agent/connect` with the box token, and calls arrive back down that connection. | `internal/agent/agent.go:1015-1027`, `:1134-1150` |
-| ct-agent to the engine, over producer loopback | The engine address must be a loopback IP, and the agent's HTTP client dials loopback IPs alone, with no proxy and no redirects. The agent takes two routes from the gateway, the model list and chat completions, and sends them to the engine's `/v1/models` and `/v1/chat/completions`. On Ollama, a chat for a model whose card turns thinking off goes to Ollama's own `/api/chat` with thinking off. | `internal/agent/agent.go:258-286`, `:1181-1191`, `:1309-1321`; `internal/agent/ollama_native.go:399-414`, `:501` |
-| Operator to gateway host | SSH as `ubuntu` with a key passed by path, batch mode, the host key pinned in `deploy/aws/known_hosts`, and no agent forwarding. Admin commands run as user `ct`. | `deploy/deploy.sh:107-118`; `deploy/admin.sh:31-40` |
+| Internet to gateway host | The security group opens TCP 80 and 443 to every address and TCP 22 to the operator's address. Caddy ends TLS with Let's Encrypt certificates, registered with no account email, and speaks HTTP/1.1 and HTTP/2. A box host gets a certificate only when the internal listener answers 200: the apex, www, or a name with a box row. | `deploy/aws/create-infra.sh:39-41`; `deploy/Caddyfile:7-19`; `internal/gateway/api.go:326-353` |
+| Caddy to ct-gateway, over host loopback | The gateway listens on 127.0.0.1. Its systemd unit allows traffic to and from localhost alone and lets it bind TCP 8080 and 8081 alone. Caddy's certificate question goes to a separate listener, since Caddy's proxied requests also arrive from 127.0.0.1. | `deploy/ct-gateway.service:15`, `:58-63`; `internal/gateway/api.go:205-211` |
+| Browser to gateway | Apex pages send a Content-Security-Policy that allows the site and the box hosts, grant no cross-origin reads, and accept state-changing POSTs as `application/json` alone (415 otherwise), which forces a preflight the apex never grants. The box API allows the apex origin alone. | `internal/gateway/api.go:191-197`, `:303-306`, `:417-426`; `internal/gateway/proxy.go:241-246` |
+| Producer computer to internet | ct-agent opens no listening socket. It dials one WebSocket out to `wss://communitytokens.org/agent/connect` with the box token, and calls arrive back down that connection. | `internal/agent/agent.go:1318-1330`, `:1437-1453` |
+| ct-agent to the engine, over producer loopback | The engine address must be a loopback IP, and the agent's HTTP client dials loopback IPs alone, with no proxy and no redirects. The agent takes two routes from the gateway, the model list and chat completions, and sends them to the engine's `/v1/models` and `/v1/chat/completions`. On Ollama, a chat for a model whose card turns thinking off goes to Ollama's own `/api/chat` with thinking off. | `internal/agent/agent.go:267-295`, `:1576-1597`, `:1730-1742`; `internal/agent/ollama_native.go:463-478`, `:565` |
+| Operator to gateway host | SSH as `ubuntu` with a key passed by path, batch mode, the host key pinned in `deploy/aws/known_hosts`, and no agent forwarding. Admin commands run as user `ct`. | `deploy/deploy.sh:108-119`; `deploy/admin.sh:47-56` |
 | Inside the gateway host | ct-gateway runs as user `ct`, with a read-only release and `/var/lib/ct` as its one writable path. Caddy runs as user `caddy`, with `CAP_NET_BIND_SERVICE` as its one capability. | `deploy/ct-gateway.service:13-25`; `deploy/caddy.service:12-13`, `:27-29` |
 
 ## Secrets
 
-Every secret is random bytes from `crypto/rand`. Most are written in lowercase base32 behind a prefix that secret scanners recognize (`internal/gateway/api.go:267-294`); the confirmation code uses six Crockford base32 characters (`internal/gateway/enroll.go:47-66`). The gateway stores each one as a hex SHA-256 hash and checks a presented secret by hashing it (`internal/gateway/hub.go:125-129`, `internal/gateway/api.go:296-302`). Examples write a key as `ctk_your_key`.
+Every secret is random bytes from `crypto/rand`. Most are written in lowercase base32 behind a prefix that secret scanners recognize (`internal/gateway/api.go:374-394`); the confirmation code uses six Crockford base32 characters (`internal/gateway/enroll.go:47-66`). The gateway stores each one as a hex SHA-256 hash and checks a presented secret by hashing it (`internal/gateway/hub.go:131-135`, `internal/gateway/api.go:403-409`). Examples write a key as `ctk_your_key`.
 
 ### Secrets of the service
 
 | Secret | Prefix and form | Who holds it | Where it is stored | How it is checked | Lifetime | Where in the code |
 |---|---|---|---|---|---|---|
-| Producer invite | `cti_` and 52 characters (32 random bytes) | The operator, who prints it once with `ct-gateway admin invite NOTE`; the producer pastes it into the page's invite field, which is masked like a password until the producer presses Show | `invites.code` holds its SHA-256, beside a note saying who it is for | Its hash is looked up at start; refused once `used_at` is set | Until a Confirm uses it. One invite can start several enrollments, and the first Confirm wins. We haven't found an expiry time for invites. | `internal/gateway/admin.go:39-50`; `internal/gateway/enroll.go:224-237`; `internal/store/store.go:20-21` |
-| Enrollment code | 52 characters, no prefix | The producer's browser page, and the install command in the producer's terminal; ct-agent takes it as an argument | `enrollments.code` holds its SHA-256 | Its hash is looked up; it travels in a JSON body or the `X-Enroll-Code` header, and a `?code=` in a URL gets 400 | 10 minutes from start to Confirm, and redeem does not extend it. Confirm moves its expiry to 10 minutes after Confirm, and until then the code, with the redeem secret, collects the box token, so a code can be in use for up to about 20 minutes after start. Once the box token is collected, the token poll answers 410. | `internal/gateway/api.go:32`; `internal/gateway/enroll.go:268-272`, `:283-302`, `:375-384`, `:476`, `:503-531`; `internal/store/store.go:656-659`, `:673` |
-| Browser secret | `cts_` and 52 characters | The page that started the enrollment, in script memory | `enrollments.browser_secret_hash` | Constant-time comparison of hashes (`secretOK`) on status and confirm | Lives with its enrollment | `internal/gateway/api.go:295-302`; `internal/gateway/enroll.go:268`, `:396-399`, `:431-434` |
-| Redeem secret | `cts_` and 52 characters | ct-agent, in memory during `enroll` | `enrollments.redeem_secret_hash` | `secretOK` on each token poll, sent as `X-Redeem-Secret` | Until the box token is collected or the enrollment expires | `internal/gateway/enroll.go:352-353`, `:513-516`; `internal/agent/agent.go:584-588`, `:615-618` |
-| Confirmation code | 6 Crockford base32 characters (30 random bits), printed `XXX-XXX` | ct-agent prints it in the producer's terminal; the producer types it on the page | `enrollments.confirm_hash` | `secretOK` at Confirm; the fifth wrong code expires the enrollment | Inside the enrollment's 10 minutes | `internal/gateway/enroll.go:47-66`, `:446-465` |
-| Box token | `ctt_` and 52 characters | ct-agent, in `~/.communitytokens/config.json` with mode 0600 | `boxes.token_hash` and `enrollments.box_token_hash` | Its hash is looked up on `/agent/connect`; a disabled box gets 403; the heartbeat re-reads the box row every 15 s and closes a connection whose token hash changed | Handed out once, within 10 minutes of Confirm; holds until the box is enrolled again or its name released | `internal/gateway/enroll.go:503-546`; `internal/gateway/hub.go:310-325`, `:451-460`; `internal/agent/agent.go:73-81`, `:109-139` |
-| Owner key | `ctk_` and 32 characters (20 random bytes) | The producer; Confirm shows it once, masked behind Show, and `ct-gateway admin rotate-owner-key` prints a replacement once | `keys.hash`, with `owner_box` set to the box | Its hash is looked up on every box API call and vouch request, and a disabled key gets 401; on its own box it puts calls ahead of consumers in the queue | Kept across re-enrollment; `admin rotate-owner-key` mints a new one and disables the old one (leaving `owner_box` set so prior self-calls stay excluded from consumer totals); `disable-key` turns it off; after `release-name` it works as an ordinary key | `internal/gateway/enroll.go:472-500`; `internal/gateway/admin.go:181-196`; `internal/gateway/vouch.go:49-89`; `internal/gateway/proxy.go:280-328`; `internal/store/store.go:875-955` |
-| Consumer key | `ctk_` and 32 characters (20 random bytes) | The consumer; `POST /api/keys` shows it once | `keys.hash`, with `owner_box` empty | The same lookup as the owner key | Until `disable-key` | `internal/gateway/api.go:364-404`; `internal/gateway/proxy.go:303-314`; `internal/gateway/admin.go:100-114` |
+| Producer invite | `cti_` and 52 characters (32 random bytes) | The operator, who prints it once with `ct-gateway admin invite NOTE`; the producer pastes it into the page's invite field, which is masked like a password until the producer presses Show | `invites.code` holds its SHA-256, beside a note saying who it is for | Its hash is looked up at start; refused once `used_at` is set | Until a Confirm uses it. One invite can start several enrollments, and the first Confirm wins. We haven't found an expiry time for invites. | `internal/gateway/admin.go:90-101`; `internal/gateway/enroll.go:231-244`; `internal/store/store.go:20-21` |
+| Enrollment code | 52 characters, no prefix | The producer's browser page, and the install command in the producer's terminal; ct-agent takes it as an argument | `enrollments.code` holds its SHA-256 | Its hash is looked up; it travels in a JSON body or the `X-Enroll-Code` header, and a `?code=` in a URL gets 400 | 10 minutes from start to Confirm, and redeem does not extend it. Confirm moves its expiry to 10 minutes after Confirm, and until then the code, with the redeem secret, collects the box token, so a code can be in use for up to about 20 minutes after start. Once the box token is collected, the token poll answers 410. | `internal/gateway/api.go:36`; `internal/gateway/enroll.go:285-289`, `:300-319`, `:391-400`, `:492`, `:522-550`; `internal/store/store.go:801-804`, `:818` |
+| Browser secret | `cts_` and 52 characters | The page that started the enrollment, in script memory | `enrollments.browser_secret_hash` | Constant-time comparison of hashes (`secretOK`) on status and confirm | Lives with its enrollment | `internal/gateway/api.go:403-409`; `internal/gateway/enroll.go:285`, `:412-415`, `:447-450` |
+| Redeem secret | `cts_` and 52 characters | ct-agent, in memory during `enroll` | `enrollments.redeem_secret_hash` | `secretOK` on each token poll, sent as `X-Redeem-Secret` | Until the box token is collected or the enrollment expires | `internal/gateway/enroll.go:369-370`, `:532-535`; `internal/agent/agent.go:815-821`, `:932` |
+| Confirmation code | 6 Crockford base32 characters (30 random bits), printed `XXX-XXX` | ct-agent prints it in the producer's terminal; the producer types it on the page | `enrollments.confirm_hash` | `secretOK` at Confirm; the fifth wrong code expires the enrollment | Inside the enrollment's 10 minutes | `internal/gateway/enroll.go:47-66`, `:462-481` |
+| Box token | `ctt_` and 52 characters | ct-agent, in `~/.communitytokens/config.json` with mode 0600; after `enroll --no-save-token`, the program that supervises ct-agent, which hands it to `run` through standard input or an inherited descriptor (ADR 0021) | `boxes.token_hash` and `enrollments.box_token_hash` | Its hash is looked up on `/agent/connect`; a disabled box gets 403; the heartbeat re-reads the box row every 15 s and closes a connection whose token hash changed | Handed out once, within 10 minutes of Confirm; holds until the box is enrolled again or its name released | `internal/gateway/enroll.go:507-550`; `internal/gateway/hub.go:427-439`, `:480`, `:529-534`; `internal/agent/agent.go:79-93`, `:131-137`, `:1082-1093` |
+| Owner key | `ctk_` and 32 characters (20 random bytes) | The producer; Confirm shows it once, masked behind Show, and `ct-gateway admin rotate-owner-key` prints a replacement once | `keys.hash`, with `owner_box` set to the box | Its hash is looked up on every box API call and vouch request, and a disabled key gets 401; on its own box it puts calls ahead of consumers in the queue | Kept across re-enrollment; `admin rotate-owner-key` mints a new one and disables the old one (leaving `owner_box` set so prior self-calls stay excluded from consumer totals); `disable-key` turns it off; after `release-name` it works as an ordinary key | `internal/gateway/enroll.go:488-492`, `:514-519`; `internal/gateway/admin.go:230-246`; `internal/gateway/vouch.go:90-100`; `internal/gateway/proxy.go:263-270`, `:351`; `internal/store/store.go:883-907`, `:987-1019`, `:1039` |
+| Consumer key | `ctk_` and 32 characters (20 random bytes) | The consumer; `POST /api/keys` shows it once | `keys.hash`, with `owner_box` empty | The same lookup as the owner key | Until `disable-key` | `internal/gateway/api.go:472-512`; `internal/gateway/proxy.go:485-496`; `internal/gateway/admin.go:206-218` |
 
 ### Identifiers
 
@@ -99,21 +99,21 @@ These name things and open nothing.
 
 | Identifier | Form | Who sees it | Where in the code |
 |---|---|---|---|
-| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column; `GET /api/vouches` answers anyone who names a label with the boxes (and `steward`) that vouched for its key, which links the label to those boxes | `internal/gateway/api.go:308-311`, `:898`; `internal/gateway/vouch.go:256-275` |
-| Key id | `key_` and 16 characters | the operator, and the key holder in the key response; the gateway log names the owner key id at Confirm | `internal/gateway/api.go:294`, `:403`; `internal/gateway/enroll.go:494` |
-| Usage id | 32 hex characters | public, in the ledger | `internal/gateway/proxy.go:523-527` |
+| Key label | the 6 characters after `ctk_` | public, in the ledger's Key column; `GET /api/vouches` answers anyone who names a label with the boxes (and `steward`) that vouched for its key, which links the label to those boxes | `internal/gateway/api.go:396-399`, `:1056`, `:1101`; `internal/gateway/vouch.go:295-314` |
+| Key id | `key_` and 16 characters | the operator, and the key holder in the key response; the gateway log names the owner key id at Confirm | `internal/gateway/api.go:401`, `:511`; `internal/gateway/enroll.go:510` |
+| Usage id | 32 hex characters | public, in the ledger | `internal/gateway/proxy.go:896-900` |
 | Machine id | SHA-256 of chip, memory and operating system family | stored, shown nowhere | `internal/gateway/enroll.go:99-115` |
 
 ### Operator and host secrets
 
 | Secret | Who holds it | Where it is kept | How it is used | Lifetime | Where in the code |
 |---|---|---|---|---|---|
-| SSH private key | The operator | `~/.ssh/id_rsa` or `$CT_SSH_KEY` on the operator's computer | Passed by path to ssh and scp with `IdentitiesOnly=yes` and `BatchMode=yes`, no agent forwarding | The operator's existing key; `create-infra.sh` imports its public half once | `deploy/deploy.sh:107-118`; `deploy/admin.sh:37-40`; `deploy/aws/create-infra.sh:16`, `:24-28` |
+| SSH private key | The operator | `~/.ssh/id_rsa` or `$CT_SSH_KEY` on the operator's computer | Passed by path to ssh and scp with `IdentitiesOnly=yes` and `BatchMode=yes`, no agent forwarding | The operator's existing key; `create-infra.sh` imports its public half once | `deploy/deploy.sh:108-119`; `deploy/admin.sh:53-56`; `deploy/aws/create-infra.sh:16`, `:24-28` |
 | AWS credentials | The operator | AWS CLI profile `communitytokens` | `create-infra.sh` creates the instance, address, security group and DNS records | Outside this code | `deploy/aws/create-infra.sh:10` |
-| GitHub login | The operator | `gh`'s own store | Two read-only GETs in the release gate | Outside this code | `deploy/deploy.sh:215`, `:236` |
+| GitHub login | The operator | `gh`'s own store | Two read-only GETs in the release gate | Outside this code | `deploy/deploy.sh:216`, `:237` |
 | GitHub workflow token | GitHub Actions | `github.token` | The nightly `repo-settings` and `smoke-issue` jobs | Outside this code | `.github/workflows/nightly.yml:219`, `:237` |
-| TLS private keys and the ACME account key | Caddy | `/var/lib/caddy`, user caddy, mode 0700 | Caddy's own store | The nightly smoke job fails when the apex certificate has 14 days or fewer left | `deploy/caddy.service:22-23`; `deploy/remote.sh:328`; `check.sh:89`, `:801-808` |
-| The database and its backups | The gateway host | `/var/lib/ct/ct.db` and `/var/lib/ct/backups/*.db`; folders owned by `ct` with mode 0700, backups 0600 | Hold the hashes above, client addresses and cards | Backups: the newest 20 after each healthy deploy | `deploy/remote.sh:60-64`, `:327`, `:383-385`, `:472-477` |
+| TLS private keys and the ACME account key | Caddy | `/var/lib/caddy`, user caddy, mode 0700 | Caddy's own store | The nightly smoke job fails when the apex certificate has 14 days or fewer left | `deploy/caddy.service:22-23`; `deploy/remote.sh:329`; `check.sh:92`, `:830-838` |
+| The database and its backups | The gateway host | `/var/lib/ct/ct.db` and `/var/lib/ct/backups/*.db`; folders owned by `ct` with mode 0700, backups 0600 | Hold the hashes above, client addresses and cards | Backups: the newest 20 after each healthy deploy | `deploy/remote.sh:60-64`, `:328`, `:384-386`, `:473-478` |
 
 ## What is stored
 
@@ -121,26 +121,26 @@ These name things and open nothing.
 
 | Kept | Holds | Who can see it | Where in the code |
 |---|---|---|---|
-| `keys.hash` | SHA-256 of the key | the gateway, to check calls | `internal/store/store.go:35-38`; `internal/gateway/api.go:393` |
-| `keys.id`, `keys.label` | the key id and the 6-character label | the label is public in the ledger; the id goes to the operator and the key holder | `internal/gateway/api.go:292-294` |
-| `keys.ip` | the client address when the key was issued: the last `X-Forwarded-For` entry, the one Caddy appended | the operator; it feeds the per-address key limit. The store blanks it once the key is an hour old (`KeyRateWindow`, the window the limit counts over): each key issued blanks the addresses of keys created an hour or more before, and each opening of the database, by the serving gateway at start or by an admin command, does the same, so no address outlives its use by more than the time until the next issue or start | `internal/gateway/api.go:249-266`, `:393-394`; `internal/store/store.go:93-99`, `:693-705`, `:715-731` |
-| `keys.note` | the consumer's own label for the key, up to 64 characters | the operator; left off every public page | `internal/store/store.go:60`; `internal/gateway/api.go:341-347`, `:393` |
-| `keys.created_at`, `keys.disabled` | when the key was issued, and whether the operator turned it off | the operator | `internal/store/store.go:35-38` |
-| One `usage` row per recorded call | arrival time, box, key id, model, prompt and completion token counts from the engine's report, time to first token, duration, status | public in the ledger, with the key label in place of the key id, except that the rows and totals of a disabled box are left out; a token count outside 0 to 10,000,000 is stored as empty; the activity journal's call events show the box, its location, the model, token counts, tokens per second and status, with no key label or key id | `internal/gateway/proxy.go:286-301`, `:493-520`; `internal/gateway/api.go:706-722`, `:751`, `:1043-1058`; `internal/store/store.go:866-930`, `:1194-1198` |
-| A `key_issued` event | the time alone, with neither key id nor label | public as the day's count | `internal/store/store.go:731`; `internal/gateway/api.go:978-981`, `:1027-1030` |
+| `keys.hash` | SHA-256 of the key | the gateway, to check calls | `internal/store/store.go:39-42`; `internal/gateway/api.go:501` |
+| `keys.id`, `keys.label` | the key id and the 6-character label | the label is public in the ledger; the id goes to the operator and the key holder | `internal/gateway/api.go:399-401` |
+| `keys.ip` | the client address when the key was issued: the last `X-Forwarded-For` entry, the one Caddy appended | the operator; it feeds the per-address key limit. The store blanks it once the key is an hour old (`KeyRateWindow`, the window the limit counts over): each key issued blanks the addresses of keys created an hour or more before, and each opening of the database, by the serving gateway at start or by an admin command, does the same, so no address outlives its use by more than the time until the next issue or start | `internal/gateway/api.go:355-372`, `:501-502`; `internal/store/store.go:190-194`, `:838-850`, `:864-866` |
+| `keys.note` | the consumer's own label for the key, up to 64 characters | the operator; left off every public page | `internal/store/store.go:127`; `internal/gateway/api.go:449-455`, `:501` |
+| `keys.created_at`, `keys.disabled` | when the key was issued, and whether the operator turned it off | the operator | `internal/store/store.go:39-42` |
+| One `usage` row per recorded call | arrival time, box, key id, model, prompt and completion token counts from the engine's report, time to first token, duration, status | public in the ledger, with the key label in place of the key id, except that the rows and totals of a disabled box are left out; a token count outside 0 to 10,000,000 is stored as empty; the activity journal's call events show the box, its location, the model, token counts, tokens per second and status, with no key label or key id | `internal/gateway/proxy.go:462-483`, `:771-791`; `internal/gateway/api.go:1051-1067`, `:1101`, `:1519-1526`; `internal/store/store.go:473-490`, `:1197-1201` |
+| A `key_issued` event | the time alone, with neither key id nor label | public as the day's count | `internal/store/store.go:876`; `internal/gateway/api.go:1443-1446`, `:1502-1505` |
 
 ### About producers
 
 | Kept | Holds | Who can see it | Where in the code |
 |---|---|---|---|
-| `invites.note` | who the invite is for | the operator | `internal/gateway/admin.go:39-50` |
-| `boxes.name`, `display_name`, `location` | what the producer declared | public on the card | `internal/store/store.go:28-32`, `:61-63` |
-| `boxes.card_json`, `enrollments.machine_json` | the card the agent sends: hostname, hardware, engine name, version and address, models, agent version | the public card shows hardware, engine name and version, models and agent version; the hostname, engine address and ThinkOff setting stay off it; during enrollment the page holding the browser secret sees the hostname. The hub holds memory above 16,384 GB and GPU cores above 1,024 to 0 before it stores a card, and drops a later `hello` that arrives within 10 s of the box's last card | `internal/proto/frame.go:29-65`; `internal/gateway/api.go:406-426`; `internal/gateway/enroll.go:386-416` |
+| `invites.note` | who the invite is for | the operator | `internal/gateway/admin.go:90-101` |
+| `boxes.name`, `display_name`, `location` | what the producer declared | public on the card | `internal/store/store.go:30-34`, `:128-130` |
+| `boxes.card_json`, `enrollments.machine_json` | the card the agent sends: hostname, hardware, engine name, version and address, models, agent version | the public card shows hardware, engine name and version, models and agent version; the hostname, engine address and ThinkOff setting stay off it; during enrollment the page holding the browser secret sees the hostname. The hub holds memory above 16,384 GB and GPU cores above 1,024 to 0 before it stores a card, and drops a later `hello` that arrives within 10 s of the box's last card | `internal/proto/frame.go:99-147`; `internal/gateway/api.go:514-534`; `internal/gateway/enroll.go:402-432` |
 | `boxes.machine_id` | SHA-256 of chip, memory and operating system family | shown nowhere | `internal/gateway/enroll.go:99-115` |
-| The owner key row | the owner key's hash, id and the producer's client address at Confirm | the operator | `internal/gateway/enroll.go:472-476` |
-| `boxes.token_hash` | SHA-256 of the current box token | the gateway, to check the agent | `internal/store/store.go:28-32`; `internal/gateway/hub.go:310-321` |
-| `connections` | each connect and disconnect time | public as hours online and last seen; the activity journal serves online and offline events for 24 hours | `internal/store/store.go:33-34`; `internal/gateway/api.go:1023-1025` |
-| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models, engine address, and the producer controls `allow_tools`, `allow_endpoints` and `vouched_only`), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:78-89`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:109-114` |
+| The owner key row | the owner key's hash, id and the producer's client address at Confirm | the operator | `internal/gateway/enroll.go:488-492` |
+| `boxes.token_hash` | SHA-256 of the current box token | the gateway, to check the agent | `internal/store/store.go:32`; `internal/gateway/hub.go:425-436` |
+| `connections` | each connect and disconnect time | public as hours online and last seen; the activity journal serves online and offline events for 24 hours | `internal/store/store.go:37-38`; `internal/gateway/api.go:1498-1500` |
+| On the producer's own computer | `~/.communitytokens/config.json` (server, box, box token, models, engine address, and the producer controls `allow_tools`, `allow_endpoints` and `vouched_only`), `config.json.lock` with the run's process id and box, and the agent binary with `SHA256SUMS` in `~/.communitytokens/bin` | the producer | `internal/agent/agent.go:79-90`; `internal/agent/lock_unix.go:19-34`; `deploy/install.sh:109-114` |
 
 ### About vouches
 
@@ -148,18 +148,18 @@ These name things and open nothing.
 
 | Kept | Holds | Who can see it | Where in the code |
 |---|---|---|---|
-| `vouches` | one row per subject and voucher: the subject's type (`box` or `key`), the subject (a box name or a key id), the voucher (a box name or `steward`), the time of the latest vouch, and a revoke time only while that vouch stays revoked, since a new vouch clears it | a box's count of active vouches is public on its card as `vouches`. `GET /api/vouches` answers anyone who names a box, or a key by its label or id, with the box names (and `steward`) whose vouches count, so a key's public label links to the boxes that vouched for it. That answer, and the answers to `POST /api/vouches` and `POST /api/vouches/revoke`, name the subject as the caller sent it: a caller who sent a label gets the label back. `GET /api/vouches/mine` answers only the holder of a box's owner key, with the vouches that box gave that stand, each subject as a box name or a key's label and never a key id. The operator reads the whole table in the database | `internal/store/store.go:56-63`; `internal/store/vouches.go:43-152`; `internal/gateway/vouch.go:17-275`; `internal/gateway/api.go:116-119` |
+| `vouches` | one row per subject and voucher: the subject's type (`box` or `key`), the subject (a box name or a key id), the voucher (a box name or `steward`), the time of the latest vouch, and a revoke time only while that vouch stays revoked, since a new vouch clears it | a box's count of active vouches is public on its card as `vouches`. `GET /api/vouches` answers anyone who names a box, or a key by its label or id, with the box names (and `steward`) whose vouches count, so a key's public label links to the boxes that vouched for it. That answer, and the answers to `POST /api/vouches` and `POST /api/vouches/revoke`, name the subject as the caller sent it: a caller who sent a label gets the label back. `GET /api/vouches/mine` answers only the holder of a box's owner key, with the vouches that box gave that stand, each subject as a box name or a key's label and never a key id. The operator reads the whole table in the database | `internal/store/store.go:61-68`; `internal/store/vouches.go:44-153`; `internal/gateway/vouch.go:17-275`; `internal/gateway/api.go:149-152` |
 
 ### What stays out of storage
 
 | Left out | What the code does | Where in the code |
 |---|---|---|
-| Prompt and answer text | The ledger row holds counts and timings. While a response runs, the gateway's meter holds a non-streamed answer of up to 1 MiB, or a partial stream line, in memory to read the usage report; the ledger keeps the two token counts and the first-token time from it. | `internal/gateway/proxy.go:286-301`, `:406-447`, `:500-521` |
-| The consumer's key, key id, address and headers, on the way to the producer | The `req` frame carries the shaped body and a fixed `Content-Type` header. | `internal/gateway/proxy.go:257-258`; `internal/gateway/hub.go:577` |
-| Secrets in clear | Every secret is stored as hex SHA-256. | `internal/gateway/hub.go:125-129` |
-| Access logs | Caddy keeps none, and its log filter deletes `Authorization`, `X-Browser-Secret`, `X-Redeem-Secret`, `X-Enroll-Code` and the `code` query parameter from the lines it writes. The gateway's own log lines carry box names, the owner key id at Confirm, and errors. | `deploy/Caddyfile:21-35`; `internal/gateway/enroll.go:494`; `internal/gateway/hub.go:381`, `:402` |
-| Browser storage | The pages keep keys in script memory; their tests fail on `localStorage`, `sessionStorage`, `indexedDB` or `document.cookie`. | `web/web_test.go:123-131`; `web/messenger_test.go:147-155` |
-| Text in the agent's output | ct-agent prints the status, token counts and seconds for each request. | `internal/agent/agent.go:1364`; `internal/agent/ollama_native.go:513-521` |
+| Prompt and answer text | The ledger row holds counts and timings. While a response runs, the gateway's meter holds a non-streamed answer of up to 1 MiB, or a partial stream line, in memory to read the usage report; the ledger keeps the two token counts and the first-token time from it. | `internal/gateway/proxy.go:462-483`, `:655-735`, `:771-894` |
+| The consumer's key, key id, address and headers, on the way to the producer | The `req` frame carries the shaped body and a fixed `Content-Type` header. | `internal/gateway/proxy.go:404-405`; `internal/gateway/hub.go:684` |
+| Secrets in clear | Every secret is stored as hex SHA-256. | `internal/gateway/hub.go:131-135` |
+| Access logs | Caddy keeps none, and its log filter deletes `Authorization`, `X-Browser-Secret`, `X-Redeem-Secret`, `X-Enroll-Code` and the `code` query parameter from the lines it writes. The gateway's own log lines carry box names, the owner key id at Confirm, and errors. | `deploy/Caddyfile:21-35`; `internal/gateway/enroll.go:510`; `internal/gateway/hub.go:478`, `:495`, `internal/gateway/wsconn.go:186-190` |
+| Browser storage | The pages keep keys in script memory; their tests fail on `localStorage`, `sessionStorage`, `indexedDB` or `document.cookie`. | `web/web_test.go:150-158`; `web/messenger_test.go:157-165` |
+| Text in the agent's output | ct-agent prints the status, token counts and seconds for each request. | `internal/agent/agent.go:1833`; `internal/agent/ollama_native.go:577-585` |
 
 ## Limits
 
@@ -169,15 +169,15 @@ These name things and open nothing.
 |---|---|---|---|
 | Chat calls per key, rolling minute | 120 by default (`rate_limit_per_minute` setting; `ct-gateway admin rate-limit PER_MIN PER_DAY` changes both live within 2 s, `--clear` restores defaults); 429 "rate limit" past it | gateway memory, per key id | `internal/gateway/proxy.go` |
 | Chat calls per key, rolling 24 hours | 2000 by default (`rate_limit_per_day` setting; tunable via `ct-gateway admin rate-limit`) | gateway memory, per key id | `internal/gateway/proxy.go` |
-| Write to the consumer | 30 s for each write and flush of a relayed answer; a consumer who stops reading fails the write, the call ends as a departure (status 499) and the slot frees | the proxy's `Proxy.WriteTimeout` | `internal/gateway/proxy.go:52-54`, `:98`, `:354-380` |
-| Model list calls | uncounted; answered from the card without a slot | gateway proxy | `internal/gateway/proxy.go:207`, `:233-236` |
-| Routes on a box host | `POST /v1/chat/completions` and `GET /v1/models` go to the proxy. `GET` or `HEAD` of `/` and of paths under `/_/` serve the messenger: the page and its files, `/_/status` (the box's name, display name, status, slots, calls running, queue, answer cap and models) and `/_/site` (the donate link and the answer cap). `OPTIONS` gets 204 for the browser's preflight. Other methods and paths get 404. | the gateway's box page for the messenger paths, the proxy for the rest | `internal/gateway/api.go:113-117`, `:842-857`; `internal/gateway/messenger.go:15-18`, `:28-33`, `:58-74`, `:103-112`; `internal/gateway/proxy.go:185-188`, `:194-198`; `cmd/ct-gateway/main.go:118` |
-| Request body | 1 MiB; 413 above it | gateway proxy | `internal/gateway/proxy.go:29`, `:237-256` |
-| Answer cap | the `max_tokens` setting: 4096 until `ct-gateway admin max-tokens N` sets another, N from 1 to 32768; the proxy reads it at most once every 2 s, so a change applies within 2 s, and a failed read is 500 `internal error` | the proxy, from the `settings` table | `internal/gateway/proxy.go:28-33`, `:68-92`, `:242-247`; `internal/gateway/admin.go:81-98` |
-| `max_tokens` | kept when a whole number from 1 to the answer cap, otherwise set to the cap, and added when absent | request shaping | `internal/gateway/proxy.go:540`, `:576`, `:624-635` |
-| `max_completion_tokens`, `num_predict`, `n` | the same cap; `num_predict` removed unless 1 to the cap; `n` forced to 1 | request shaping | `internal/gateway/proxy.go:577-593` |
-| Token counts the ledger takes from an engine's report | 0 to 10,000,000; any other count is stored as empty | the meter | `internal/gateway/proxy.go:493-520` |
-| Model | must be on the box's current card | request shaping | `internal/gateway/proxy.go:562-575` |
+| Write to the consumer | 30 s for each write and flush of a relayed answer; a consumer who stops reading fails the write, the call ends as a departure (status 499) and the slot frees | the proxy's `Proxy.WriteTimeout` | `internal/gateway/proxy.go:66-68`, `:164`, `:563-585` |
+| Model list calls | uncounted; answered from the card without a slot | gateway proxy | `internal/gateway/proxy.go:272`, `:321-323` |
+| Routes on a box host | `POST /v1/chat/completions` and `GET /v1/models` go to the proxy. `GET` or `HEAD` of `/` and of paths under `/_/` serve the messenger: the page and its files, `/_/status` (the box's name, display name, status, slots, calls running, queue, answer cap and models) and `/_/site` (the donate link and the answer cap). `OPTIONS` gets 204 for the browser's preflight. Other methods and paths get 404. | the gateway's box page for the messenger paths, the proxy for the rest | `internal/gateway/api.go:179-186`, `:1224-1236`; `internal/gateway/messenger.go:15-18`, `:28-33`, `:58-74`, `:110-125`; `internal/gateway/proxy.go:247-250`, `:258-262`; `cmd/ct-gateway/main.go:131` |
+| Request body | 1 MiB; 413 above it | gateway proxy | `internal/gateway/proxy.go:30`, `:326-348` |
+| Answer cap | the `max_tokens` setting: 4096 until `ct-gateway admin max-tokens N` sets another, N from 1 to 32768; the proxy reads it at most once every 2 s, so a change applies within 2 s, and a failed read is 500 `internal error` | the proxy, from the `settings` table | `internal/gateway/proxy.go:29-36`, `:97-121`, `:395-400`; `internal/gateway/admin.go:128-144` |
+| `max_tokens` | kept when a whole number from 1 to the answer cap, otherwise set to the cap, and added when absent | request shaping | `internal/gateway/proxy.go:918`, `:959`, `:1007-1018` |
+| `max_completion_tokens`, `num_predict`, `n` | the same cap; `num_predict` removed unless 1 to the cap; `n` forced to 1 | request shaping | `internal/gateway/proxy.go:960-976` |
+| Token counts the ledger takes from an engine's report | 0 to 10,000,000; any other count is stored as empty | the meter | `internal/gateway/proxy.go:766`, `:889-894` |
+| Model | must be on the box's current card | request shaping | `internal/gateway/proxy.go:945-958` |
 
 ### The `/mcp` endpoint (gateway)
 
@@ -192,106 +192,126 @@ A POST to `/mcp` passes four checks in this order before the SDK sees it. Any ot
 
 A request with a bad key spends the client address window before it gets 401, a failed key lookup answers 500 internal error, and a body that is a JSON array (a batch) answers 400 batch requests are refused. The window lives in gateway memory, so a restart clears it, and it drops an id once the id has no hit in the last minute. It bounds floods on the endpoint. A call to a box counts against the key's own limits above.
 
-The gateway counts each `tools/call` once in `mcp_counts`: the UTC day, the tool's name (`(unknown)` when the name is no directory tool), whether the call carried a key, and the number of calls. The row holds no arguments, result, key id or address. `ct-gateway admin mcp-counts [DAYS]` prints the rows for the last DAYS days (7 by default).
+A request with a valid key also sees the plugin tools: the approved, enabled plugins, while tools are not paused. A call to one passes the permission chain, each step read from the database or the node hub at call time, so a kill switch or a revoked vouch applies to the next call with no restart.
+
+| Step | Check | Answer when it fails | Recorded |
+|---|---|---|---|
+| 1 | The request carries a valid key | JSON-RPC -32602 unknown tool: plugin tools exist on keyed servers alone | nothing |
+| 2 | `tools_paused` is off, and the key is not in an NSFC cool-down: 3 `nsfc` refusals within an hour pause the key for 24 hours (`nsfc_refusals`, read on every call; the gateway logs one steward line with the key's label and the count when a pause starts) | the refusal text | nothing |
+| 3 | The plugin is approved and enabled | the refusal text | nothing |
+| 4 | The key is the owner key of an enabled box, or holds a vouch that counts | the refusal text | `tool_refusals`, step `vouch` |
+| 5 | The key's rate limit, shared with its calls to boxes | the refusal text | step `rate` |
+| 6 | The arguments are at most 16,384 bytes, checked before they are decoded, and match the manifest's input schema | the refusal text | step `schema` |
+| 7 | Every rule check: arguments nested at most 8 deep, one JSON value in valid UTF-8, and every key and string value, read decoded, keeping the text rule of ADR 0023 (`plugin.TextScan`, `internal/plugin/text.go`) | the refusal text | step `nsfc` |
+| 8 | A node that hosts the plugin at its approved module hash and manifest hash, is enabled, holds a vouch that counts and, for a plugin with hosts, is bound to it | "This tool is unavailable at the moment. Try again later." | one `tool_calls` row, status `no_node` |
+
+The refusal text is the same at every step: "This tool call was refused. Tool calls take a vouched key and follow the community's rules." A refused call reaches no node. A passed call goes to the nodes in turn and tries each remaining node once when one is busy or offline before the call went out. A node whose connection ends after the write of the call began, a write that fails part way or times out included, may have seen the arguments: the call goes to no other node, and its `node_error` row names that node. It writes one `tool_calls` row: the call id, the time, the node, the tool, the key id, the duration from the chain's start and a status (`ok`, `tool_error`, `node_error`, `timeout` or `no_node`). `tool_refusals` holds a count and a last time per key and step. Neither table holds arguments or results, and the gateway's log lines about a call carry the node, the tool, a status or reason and a duration. `ct-gateway admin tool-calls` and `tool-refusals` print the counts to the steward alone.
+
+The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: the UTC day, the tool's name (`(unknown)` when the name is no tool on the server), whether the call carried a key, and the number of calls. A call to a plugin tool is recorded in `tool_calls` alone. The row holds no arguments, result, key id or address. `ct-gateway admin mcp-counts [DAYS]` prints the rows for the last DAYS UTC days, today included (7 by default).
 
 ### Per box (gateway hub)
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| Calls running at once | 2 | `internal/gateway/hub.go:97` |
-| Calls waiting | 20; when the list is full, an owner-key call takes the place of the consumer who arrived last | `internal/gateway/hub.go:97`, `:483-508` |
-| Longest wait for a slot | 90 s, then 429 "box busy" | `internal/gateway/hub.go:97`, `:512-539` |
-| Wait for the first answer bytes of a streamed call | 5 minutes, then 504. A batch call's first bytes are the whole answer, so it waits up to the longest call (ADR 0010) | `internal/gateway/hub.go:98`, `:562-610` |
+| Calls running at once | 2 | `internal/gateway/hub.go:108` |
+| Calls waiting | 20; when the list is full, an owner-key call takes the place of the consumer who arrived last | `internal/gateway/hub.go:108`, `:555-580` |
+| Longest wait for a slot | 90 s, then 429 "box busy" | `internal/gateway/hub.go:108`, `:584-611` |
+| Wait for the first answer bytes of a streamed call | 5 minutes, then 504. A batch call's first bytes are the whole answer, so it waits up to the longest call (ADR 0010) | `internal/gateway/hub.go:58`, `:109`, `:674-682` |
 | Longest call, counted from the relay | 10 minutes (`Total`) for chat, image and audio calls; 30 minutes (`VideoTotal`) for `/v1/videos` calls so local 5 to 7 second video generations have headroom. A batch call with no answer by then gets 504 "box timed out". Otherwise the response head (the engine's status, usually 200) has gone out: a JSON answer is cut off and a stream ends with a `data:` error event. The ledger records 504. | `internal/gateway/hub.go`, `internal/gateway/proxy.go` |
-| Answer bytes held for a slow consumer | 8 MiB. The response head has gone out by then: a JSON answer is cut off and a stream ends with a `data:` error event, "consumer too slow". The ledger records 502. | `internal/gateway/hub.go:47`, `:656-657`; `internal/gateway/proxy.go:260-264`, `:353`, `:383-391` |
-| Largest message read from an agent | 4 MiB | `internal/gateway/hub.go:46`, `:340` |
-| Time for an agent's first `hello` | 10 s | `internal/gateway/hub.go:45`, `:356-362` |
-| Heartbeat | a ping every 15 s; the connection closes after 45 s of silence | `internal/gateway/hub.go:97-98`, `:434-466` |
-| Each frame written to an agent | 10 s | `internal/gateway/hub.go:99` |
-| Cards from one connection | the first `hello` always sets the card; a later one replaces it at most once every 10 s | `internal/gateway/hub.go:61`, `:99`, `:200-224`, `:423-426` |
-| Hardware figures on a card | memory 0 to 16,384 GB and GPU cores 0 to 1,024; a figure outside that is stored as 0, and the pages show it blank | `internal/gateway/api.go:463-480`; `internal/gateway/hub.go:205-210` |
+| Answer bytes held for a slow consumer | 8 MiB. The response head has gone out by then: a JSON answer is cut off and a stream ends with a `data:` error event, "consumer too slow". The ledger records 502. | `internal/gateway/hub.go:47`, `:761-762`; `internal/gateway/proxy.go:219-220`, `:598` |
+| Largest message read from an agent | 4 MiB | `internal/gateway/hub.go:46`, `:446` |
+| Time for an agent's first `hello` | 10 s | `internal/gateway/hub.go:45`, `:453-458` |
+| Heartbeat | a ping every 15 s; the connection closes after 45 s of silence | `internal/gateway/hub.go:108-109`, `internal/gateway/wsconn.go:241-270`, `internal/gateway/hub.go:522-537` |
+| Each frame written to an agent | 10 s | `internal/gateway/hub.go:110` |
+| Cards from one connection | the first `hello` always sets the card; a later one replaces it at most once every 10 s | `internal/gateway/hub.go:62`, `:110`, `:287-317`, `:513-516` |
+| Hardware figures on a card | memory 0 to 16,384 GB and GPU cores 0 to 1,024; a figure outside that is stored as 0, and the pages show it blank | `internal/gateway/api.go:666-688`; `internal/gateway/hub.go:292-297` |
 
 ### Keys and enrollment (gateway apex)
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| New consumer keys per client address | 5 an hour by default; admin `key-rate N` changes it, and admin `pause-keys on` stops issuance with 503 | `internal/gateway/api.go:33`, `:349-404`; `internal/store/store.go:713-735`; `internal/gateway/admin.go:51-80` |
-| Enrollment code | 10 minutes from start to Confirm; Confirm moves its expiry to the end of the token window, so a code can be in use for up to about 20 minutes | `internal/gateway/api.go:32`; `internal/gateway/enroll.go:268-272`, `:294`, `:476`; `internal/store/store.go:656-659`, `:673` |
-| Token window after Confirm | 10 minutes | `internal/gateway/enroll.go:472-476` |
-| Wrong confirmation codes | the fifth expires the enrollment | `internal/gateway/enroll.go:52`, `:446-465` |
-| Body of start, confirm and key requests | 64 KiB | `internal/gateway/api.go:34` |
-| Body of a redeem | 1 MiB, since it carries the card | `internal/gateway/api.go:35` |
-| Box name | 3 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit; `www`, `api`, `admin`, `mail`, `dl`, `agent` and `status` are reserved | `internal/gateway/enroll.go:45`, `:86-97`; `internal/gateway/proxy.go:39-41` |
-| Location | up to 40 characters of letters, spaces, hyphens, apostrophes and periods | `internal/gateway/enroll.go:151-205` |
-| Display name and key note | 64 characters kept | `internal/gateway/api.go:36`, `:341-347` |
+| New consumer keys per client address | 5 an hour by default; admin `key-rate N` changes it, and admin `pause-keys on` stops issuance with 503 | `internal/gateway/api.go:37`, `:457-512`; `internal/store/store.go:858-880`; `internal/gateway/admin.go:102-127` |
+| Enrollment code | 10 minutes from start to Confirm; Confirm moves its expiry to the end of the token window, so a code can be in use for up to about 20 minutes | `internal/gateway/api.go:36`; `internal/gateway/enroll.go:285-289`, `:311`, `:492`; `internal/store/store.go:801-804`, `:818` |
+| Token window after Confirm | 10 minutes | `internal/gateway/enroll.go:488-492` |
+| Wrong confirmation codes | the fifth expires the enrollment | `internal/gateway/enroll.go:52`, `:462-481` |
+| Body of start, confirm and key requests | 64 KiB | `internal/gateway/api.go:38` |
+| Body of a redeem | 1 MiB, since it carries the card | `internal/gateway/api.go:39` |
+| Box name | 3 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit; `www`, `api`, `admin`, `mail`, `dl`, `agent` and `status` are reserved | `internal/gateway/enroll.go:45`, `:86-97`; `internal/gateway/proxy.go:53-55` |
+| Location | up to 40 characters of letters, spaces, hyphens, apostrophes and periods | `internal/gateway/enroll.go:156-210` |
+| Display name and key note | 64 characters kept | `internal/gateway/api.go:40`, `:449-455` |
+| Key vouches a box gives | 20 that stand. The 21st answers 409 `This box has given 20 key vouches. Revoke one before giving another.` from `POST /api/vouches`, and the admin `vouch key ID BOX` returns the same text. Vouching again for a key the box already vouches for passes at 20, a revoke frees one, box vouches have no cap, and the steward has none. A box also gives at most 20 key vouches in 24 hours, revoked ones included: past that, 409 `This box has given 20 key vouches in the last 24 hours. Try again later.` | `internal/gateway/vouch.go`; `internal/gateway/admin.go`; `internal/store/vouches.go` |
 
 ### Public reads
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| Ledger rows per request | 50 by default, 500 at most | `internal/gateway/api.go:37-38`, `:725-765` |
-| Activity events per request | 50 by default, 1 to 200 | `internal/gateway/api.go:39-40`, `:1075-1113` |
-| Box online and offline events in the activity journal | served for 24 hours | `internal/gateway/api.go:1023-1025` |
-| Key events | served as the day's count alone | `internal/gateway/api.go:1027-1030` |
-| `/api/site` | the donate link and the answer cap, the cap read at most once every 2 s | `internal/gateway/api.go:841-857`; `internal/gateway/proxy.go:68-92` |
-| Ledger and totals | rows and totals of a disabled box are left out | `internal/store/store.go:866-930` |
-| `/api/stats` | computed at most once every 2 s | `internal/gateway/api.go:41` |
-| Card totals | read at most once every 2 s | `internal/gateway/api.go:42` |
+| Ledger rows per request | 50 by default, 500 at most | `internal/gateway/api.go:41-42`, `:1075-1078` |
+| Activity events per request | 50 by default, 1 to 200 | `internal/gateway/api.go:43-44`, `:1569-1577` |
+| Box online and offline events in the activity journal | served for 24 hours | `internal/gateway/api.go:1498-1500` |
+| Key events | served as the day's count alone | `internal/gateway/api.go:1502-1505` |
+| `/api/site` | the donate link and the answer cap, the cap read at most once every 2 s | `internal/gateway/api.go:1224-1236`; `internal/gateway/proxy.go:97-121` |
+| Ledger and totals | rows and totals of a disabled box are left out | `internal/store/store.go:1157-1159`, `:1195-1199` |
+| `/api/stats` | computed at most once every 2 s | `internal/gateway/api.go:45` |
+| Card totals | read at most once every 2 s | `internal/gateway/api.go:46` |
 
 ### The gateway's web server and host
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| Request header read | 10 s | `cmd/ct-gateway/main.go:186` |
-| Idle connection | 120 s | `cmd/ct-gateway/main.go:186` |
-| Write timeout | unset on the server, so a relayed answer can stream for the full 10-minute call limit; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go:184-186`; `internal/gateway/proxy.go:354-380` |
-| Shutdown | agent connections close first, so calls still relaying end with "box went offline" and the ledger records 503; the listeners then wait up to 15 s for handlers to return and write their ledger rows; systemd stops the unit after 20 s | `cmd/ct-gateway/main.go:25`, `:166-176`; `internal/gateway/hub.go:108-123`; `internal/gateway/proxy.go:143-144`; `deploy/ct-gateway.service:18-19` |
+| Request header read | 10 s | `cmd/ct-gateway/main.go:211` |
+| Idle connection | 120 s | `cmd/ct-gateway/main.go:211` |
+| Write timeout | unset on the server, so a relayed answer can stream for the full 10-minute call limit; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go:209-211`; `internal/gateway/proxy.go:563-585` |
+| Shutdown | agent connections close first, so calls still relaying end with "box went offline" and the ledger records 503; the listeners then wait up to 15 s for handlers to return and write their ledger rows; systemd stops the unit after 20 s | `cmd/ct-gateway/main.go:27`, `:189-201`; `internal/gateway/hub.go:121-129`, `internal/gateway/wsconn.go:92-108`; `internal/gateway/proxy.go:213-214`; `deploy/ct-gateway.service:18-19` |
 | Open ports | TCP 80 and 443 to every address; TCP 22 to the operator's address | `deploy/aws/create-infra.sh:39-41` |
 | HTTP versions at Caddy | HTTP/1.1 and HTTP/2 | `deploy/Caddyfile:16-19` |
-| Box certificates | issued for names the internal listener approves | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:226-247` |
+| Box certificates | issued for names the internal listener approves | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:326-353` |
 | Gateway network | loopback alone; binds TCP 8080 and 8081 | `deploy/ct-gateway.service:58-63` |
 
 ### ct-agent on the producer's computer
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| Engine address | `http://` to a loopback IP; host names refused, `localhost` included | `internal/agent/agent.go:258-270` |
-| Engine connections | loopback IPs alone, no proxy, no redirects, 5 s to connect | `internal/agent/agent.go:274-286` |
+| Engine address | `http://` to a loopback IP; host names refused, `localhost` included | `internal/agent/agent.go:267-279` |
+| Engine connections | loopback IPs alone, no proxy, no redirects, 5 s to connect | `internal/agent/agent.go:283-295` |
 | Routes forwarded to the engine | the gateway's `GET /v1/models` and `POST /v1/chat/completions`, sent to the same paths on the engine; on Ollama, a chat for a model whose card turns thinking off goes to `POST /api/chat` with thinking off (carrying text and base64 data-URI `image_url` parts in `messages[].images`), unless its body carries a field the native chat would drop (`tools`, `response_format`, a remote image URL and the like), which goes to `/v1/chat/completions` unchanged. A chat for a model that is not shared gets 400 "model not shared"; another method or path gets 404 | `internal/agent/agent.go`, `internal/agent/ollama_native.go` |
-| Gateway address | `https://`, or `http://` to a loopback host | `internal/agent/agent.go:233-256` |
-| Largest message read from the gateway | 4 MiB | `internal/agent/agent.go:58` |
-| Connect; hello and welcome; each frame write | 15 s; 10 s; 10 s | `internal/agent/agent.go:59-61` |
-| Gateway silence | the connection closes after 45 s, checked every 15 s | `internal/agent/agent.go:191-196`, `:1087-1107` |
-| Reconnect delay | 1 s, doubling to 30 s | `internal/agent/agent.go:57`, `:927-931` |
-| Each gateway API call | 30 s; the answer read up to 1 MiB; redirects refused | `internal/agent/agent.go:62-63`, `:176-178` |
-| Wait for Confirm during enrollment | 10 minutes, polling every 2 s | `internal/agent/agent.go:56`, `:188-190` |
-| Engine JSON read | 4 MiB for the model list and for a non-streamed answer on Ollama's native chat; a larger one fails with 502. On the `/v1` chat path a non-streamed answer passes through whole, and the agent reads token counts for its log line from the first 4 MiB alone | `internal/agent/agent.go:64`, `:1222`, `:1383-1390`, `:1426-1433`; `internal/agent/ollama_native.go:559-568` |
-| One stream line from the engine | 1 MiB. On Ollama's native chat a longer line ends the call with "engine stopped mid-answer"; on the `/v1` chat path the line passes through and the agent's token meter drops it | `internal/agent/agent.go:65`, `:1401-1403`; `internal/agent/ollama_native.go:602`, `:640-646`, `:655-668` |
-| `num_predict` on Ollama's native chat | 4096 when the request has no usable maximum; the gateway sends one, at most its answer cap | `internal/agent/ollama_native.go:38`, `:155-164` |
-| Runs per configuration file | one, held by a lock file on macOS and Linux that names the box; a second run for the same box says the open run takes any new enrollment and exits 0 | `internal/agent/agent.go:750-753`, `:773-792`; `internal/agent/lock_unix.go:14-35` |
+| Gateway address | `https://`, or `http://` to a loopback host | `internal/agent/agent.go:242-265` |
+| Largest message read from the gateway | 4 MiB | `internal/agent/agent.go:64` |
+| Connect; hello and welcome; each frame write | 15 s; 10 s; 10 s | `internal/agent/agent.go:65-67` |
+| Gateway silence | the connection closes after 45 s, checked every 15 s | `internal/agent/agent.go:197-202`, `:1390-1410` |
+| Reconnect delay | 1 s, doubling to 30 s | `internal/agent/agent.go:63`, `:1230-1234` |
+| Each gateway API call | 30 s; the answer read up to 1 MiB; redirects refused | `internal/agent/agent.go:68-69`, `:182-184` |
+| Wait for Confirm during enrollment | 10 minutes, polling every 2 s | `internal/agent/agent.go:62`, `:194-196` |
+| Engine JSON read | 4 MiB for the model list and for a non-streamed answer on Ollama's native chat; a larger one fails with 502. On the `/v1` chat path a non-streamed answer passes through whole, and the agent reads token counts for its log line from the first 4 MiB alone | `internal/agent/agent.go:70`, `:1628`, `:1855-1862`, `:1898-1905`; `internal/agent/ollama_native.go:623-632` |
+| One stream line from the engine | 1 MiB. On Ollama's native chat a longer line ends the call with "engine stopped mid-answer"; on the `/v1` chat path the line passes through and the agent's token meter drops it | `internal/agent/agent.go:71`, `:1873-1875`; `internal/agent/ollama_native.go:666`, `:704-710`, `:719-732` |
+| `num_predict` on Ollama's native chat | 4096 when the request has no usable maximum; the gateway sends one, at most its answer cap | `internal/agent/ollama_native.go:38`, `:163-172` |
+| Runs per configuration file | one, held by a lock file on macOS and Linux that names the box; a second run for the same box says the open run takes any new enrollment and exits 0 | `internal/agent/agent.go:1023-1026`, `:1046-1065`; `internal/agent/lock_unix.go:14-35` |
 
 ## What a producer can and cannot see
 
-A producer runs the agent and the model, so the text of every call to their box passes through their computer. The notice a consumer accepts before getting a key says: "Your prompts are processed on the producer's own computer, which can read them." (`web/index.html:233`). The messenger shows the same warning (`web/chat/messenger.html:93`), and `POST /api/keys` refuses a request without `"accept": true` (`internal/gateway/api.go:364-376`).
+A producer runs the agent and the model, so the text of every call to their box passes through their computer. The notice a consumer accepts before getting a key says: "Your prompts are processed on the producer's own computer, which can read them." (`web/index.html:317`). It goes on: "Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results." The messenger shows the same warning (`web/chat/messenger.html:56`), and `POST /api/keys` refuses a request without `"accept": true` (`internal/gateway/api.go:478-484`).
 
 ### Can see
 
 | What | How | Where in the code |
 |---|---|---|
-| Every message in each call to their box: the system message, earlier turns, the new message, the model and its settings | The gateway sends the shaped request body to the agent in a `req` frame, and the agent passes it to the engine on the same computer | `internal/gateway/proxy.go:237-258`; `internal/gateway/hub.go:577`; `internal/agent/agent.go:1181-1191` |
-| Every answer their engine writes | The engine runs on their computer, and the agent streams its output back | `internal/agent/agent.go:1331-1362` |
-| A log line per call | ct-agent prints the status, token counts and seconds | `internal/agent/agent.go:1364` |
-| The key label behind a call | The public ledger lists each call's arrival time, box, model and key label | `internal/gateway/api.go:706-719`, `:751` |
-| How many calls the gateway relayed between two of theirs | The `id` in each `req` frame comes from one counter for every box, which starts again when the gateway restarts | `internal/gateway/hub.go:569` |
-| The computer that redeemed their enrollment code | The page holding the browser secret shows its hostname, hardware, engine and models | `internal/gateway/enroll.go:386-416`; `web/app.js:266-280` |
+| Every message in each call to their box: the system message, earlier turns, the new message, the model and its settings | The gateway sends the shaped request body to the agent in a `req` frame, and the agent passes it to the engine on the same computer | `internal/gateway/proxy.go:326-348`; `internal/gateway/hub.go:684`; `internal/agent/agent.go:1780-1796` |
+| Every answer their engine writes | The engine runs on their computer, and the agent streams its output back | `internal/agent/agent.go:1810-1831` |
+| A log line per call | ct-agent prints the status, token counts and seconds | `internal/agent/agent.go:1833` |
+| The key label behind a call | The public ledger lists each call's arrival time, box, model and key label | `internal/gateway/api.go:1050-1063`, `:1101` |
+| How many calls the gateway relayed between two of theirs | The `id` in each `req` frame comes from one counter for every box, which starts again when the gateway restarts | `internal/gateway/hub.go:662` |
+| The computer that redeemed their enrollment code | The page holding the browser secret shows its hostname, hardware, engine and models | `internal/gateway/enroll.go:402-432`; `web/app.js:283-297` |
+
+### What an Execution Node operator can read
+
+An Execution Node runs a plugin tool call on its operator's computer, so the operator can read the call's arguments and the result their node returns, can keep both, and can change the result. The plugin's pinned module and manifest hashes are deployment integrity: they keep a cooperating node on the approved plugin, and the operator controls the computer that checks them (`docs/exec-node.md`). The call frame also carries the plugin's name and approved hash and a receipt the gateway signed: gateway, call id, node, tool, the time and a SHA-256 of the arguments. It carries no consumer key id, address or request header. A node sees only the calls the gateway sends it.
 
 ### Cannot see
 
 | What | Why | Where in the code |
 |---|---|---|
-| The consumer's key, key id, address and request headers | The `req` frame carries the body and a fixed `Content-Type` header | `internal/gateway/proxy.go:257-258` |
-| Calls to other boxes | The hub relays each call on the connection of the box it names | `internal/gateway/hub.go:562-578` |
-| The database: hashes, client addresses, key notes, other producers' hostnames | It sits on the gateway host in a folder owned by `ct` with mode 0700, and cards leave the hostname and engine address out | `deploy/remote.sh:327`; `internal/gateway/api.go:406` |
+| The consumer's key, key id, address and request headers | The `req` frame carries the body and a fixed `Content-Type` header | `internal/gateway/proxy.go:404-405` |
+| Calls to other boxes | The hub relays each call on the connection of the box it names | `internal/gateway/hub.go:657-685` |
+| The database: hashes, client addresses, key notes, other producers' hostnames | It sits on the gateway host in a folder owned by `ct` with mode 0700, and cards leave the hostname and engine address out | `deploy/remote.sh:328`; `internal/gateway/api.go:514` |
 
 ## Operational hazards
 
@@ -299,28 +319,28 @@ Each row states what the code does today, with its location.
 
 | # | Fact | Where in the code |
 |---|---|---|
-| 1 | The gateway runs on one EC2 `t4g.small` with one SQLite file, which the process opens through a single connection. | `deploy/aws/create-infra.sh:50`; `internal/store/store.go:73-78` |
+| 1 | The gateway runs on one EC2 `t4g.small` with one SQLite file, which the process opens through a single connection. | `deploy/aws/create-infra.sh:50`; `internal/store/store.go:152-157` |
 | 2 | Database backups sit in `/var/lib/ct/backups` on the instance's root volume, which is created with `DeleteOnTermination=true`. | `deploy/remote.sh:60-62`; `deploy/aws/create-infra.sh:52` |
-| 3 | Backups are taken before each deploy and each rollback. We haven't found a scheduled backup or a restore step in `deploy/`. | `deploy/remote.sh:377-388`, `:513`, `:550` |
-| 4 | Per-key rate counters live in gateway memory, so a gateway restart clears them. | `internal/gateway/proxy.go:60-61`, `:156-175` |
-| 5 | A chat call counts toward its key's limits before the box checks, so a call later refused for an unknown, disabled or offline box, or for a bad body, still counts. | `internal/gateway/proxy.go:207-256` |
-| 6 | Refused calls leave no ledger row: an invalid key, the rate limit, a disabled box, an unreadable body, a failed read of the answer cap and shaping errors. A call to an offline box writes a 503 row. | `internal/gateway/proxy.go:189-256`, `:226-232` |
-| 7 | The ledger records a call's final outcome, which can differ from the status line the consumer already received: a 200 head followed by a lost box records 503. | `internal/gateway/proxy.go:378-392` |
-| 8 | Token counts and card figures come from the producer's computer: the gateway reads the usage report in the answer and stores the card the agent sends. It stores no token count outside 0 to 10,000,000 and holds a card's memory and GPU core figures to 16,384 GB and 1,024 cores. | `internal/gateway/proxy.go:500-521`; `internal/gateway/enroll.go:40-43`; `internal/gateway/hub.go:200-224` |
-| 9 | The answer text comes from the producer's computer too. The gateway checks its status and `Content-Type`, then passes the body through. | `internal/gateway/proxy.go:330-377` |
-| 10 | `release-name` deletes the box's `connections` rows and its `box_online` and `box_offline` events, and keeps its `usage` rows and call events. We haven't found other code that prunes `usage`, `events` or `connections`, and expired enrollments stay as rows. The hub keeps an in-memory entry for every box that has connected since it started. | `internal/store/store.go:774-804`; `internal/gateway/admin.go:22`; `internal/gateway/enroll.go:283-302`; `internal/gateway/hub.go:141-148` |
-| 11 | We haven't found a `Strict-Transport-Security` header in the gateway or the Caddyfile, and the live site's headers on 11 December 2026 carried none. | `internal/gateway/api.go:121-127`; `deploy/Caddyfile:38-57` |
-| 12 | The security group's SSH rule names the operator's address from the first run of `create-infra.sh`, and a rerun leaves it as it was. `deploy.sh` stops and reports when SSH fails. | `deploy/aws/create-infra.sh:34-42`; `deploy/deploy.sh:144-152` |
-| 13 | Any process on the gateway host can reach the public listener: the unit allows `localhost`, and the deploy health check calls `127.0.0.1:8080` as root. | `deploy/ct-gateway.service:59-60`; `deploy/remote.sh:418` |
-| 14 | When the installed Caddy already reports v2.11.9, setup skips the download and leaves that binary's checksum unchecked. | `deploy/remote.sh:290-294` |
+| 3 | Backups are taken before each deploy and each rollback. We haven't found a scheduled backup or a restore step in `deploy/`. | `deploy/remote.sh:378-389`, `:514`, `:551` |
+| 4 | Per-key rate counters live in gateway memory, so a gateway restart clears them. | `internal/gateway/proxy.go:74`, `internal/gateway/ratewindow.go:11-16`, `internal/gateway/proxy.go:226-235`, `internal/gateway/ratewindow.go:22-44` |
+| 5 | A chat call counts toward its key's limits before the box checks, so a call later refused for an unknown, disabled or offline box, or for a bad body, still counts. | `internal/gateway/proxy.go:272-348` |
+| 6 | Refused calls leave no ledger row: an invalid key, the rate limit, a disabled box, an unreadable body, a failed read of the answer cap and shaping errors. A call to an offline box writes a 503 row. | `internal/gateway/proxy.go:251-349`, `:314-320` |
+| 7 | The ledger records a call's final outcome, which can differ from the status line the consumer already received: a 200 head followed by a lost box records 503. | `internal/gateway/proxy.go:586-600` |
+| 8 | Token counts and card figures come from the producer's computer: the gateway reads the usage report in the answer and stores the card the agent sends. It stores no token count outside 0 to 10,000,000 and holds a card's memory and GPU core figures to 16,384 GB and 1,024 cores. | `internal/gateway/proxy.go:771-894`; `internal/gateway/api.go:666-688`; `internal/gateway/hub.go:287-317` |
+| 9 | The answer text comes from the producer's computer too. The gateway checks its status and `Content-Type`, then passes the body through. | `internal/gateway/proxy.go:527-585` |
+| 10 | `release-name` deletes the box's `connections` rows and its `box_online` and `box_offline` events, and keeps its `usage` rows and call events. We haven't found other code that prunes `usage`, `events` or `connections`, and expired enrollments stay as rows. The hub keeps an in-memory entry for every box that has connected since it started. | `internal/store/store.go:1022-1061`; `internal/gateway/admin.go:247-257`; `internal/gateway/enroll.go:289`, `:311-316`; `internal/gateway/hub.go:147-154` |
+| 11 | We haven't found a `Strict-Transport-Security` header in the gateway or the Caddyfile, and the live site's headers on 11 December 2026 carried none. | `internal/gateway/api.go:191-202`; `deploy/Caddyfile:38-57` |
+| 12 | The security group's SSH rule names the operator's address from the first run of `create-infra.sh`, and a rerun leaves it as it was. `deploy.sh` stops and reports when SSH fails. | `deploy/aws/create-infra.sh:34-42`; `deploy/deploy.sh:145-153` |
+| 13 | Any process on the gateway host can reach the public listener: the unit allows `localhost`, and the deploy health check calls `127.0.0.1:8080` as root. | `deploy/ct-gateway.service:59-60`; `deploy/remote.sh:419` |
+| 14 | When the installed Caddy already reports v2.11.9, setup skips the download and leaves that binary's checksum unchecked. | `deploy/remote.sh:291-295` |
 | 15 | `install.sh` downloads `SHA256SUMS` and the agent binary from the same server. | `deploy/install.sh:86-89` |
-| 16 | The box token sits in clear in the producer's `config.json`, mode 0600. Whoever can read that file can serve the box and prove possession when re-enrolling it until it is enrolled again, disabled, or its name released. A box token alone cannot mint a new owner key or take over the box's vouching role; self-service rotation waits for hardware-backed Secure Enclave / TPM 2.0 proof (#117). | `internal/agent/agent.go:78-89`; `internal/gateway/hub.go:470-505`, `:625-635`; `internal/gateway/admin.go:181-196` |
-| 17 | The landing page writes a new consumer key as page text and into the curl and Python examples, and its Dashboard and Messenger links carry the key in a `#k=` fragment while they are followed. The pages take the key out of the address bar, and the browser's history keeps the keyed address it opened; the key panel tells people on a shared computer to use a private window or a fresh browser profile. | `web/app.js:383-387`, `:408`, `:444-469` |
-| 18 | After `release-name`, the box's former owner key keeps working as an ordinary key without queue priority. | `internal/store/store.go:774-790` |
-| 19 | Confirmation codes carry 30 random bits and are stored as plain SHA-256; the other secrets carry 160 bits or more. | `internal/gateway/enroll.go:47-66`, `:352-353`; `internal/gateway/api.go:267-293` |
-| 20 | Two computers holding the same box token replace each other's connection in turn; the run lock covers one configuration file on one computer. | `internal/gateway/hub.go:373-380`; `internal/agent/agent.go:750-753` |
-| 21 | A display name, a location and a model name come from the producer, and the gateway only trims them, so they can hold right-to-left letters or bidirectional controls. The messenger puts each in a `<bdi>` element, or between first-strong isolate characters in a picker option, and the dashboard's card title does the same, so they cannot reorder the words around them. A box name has to match the gateway's name rule before the messenger lists it. | `web/chat/messenger.js:14-15`, `:243-270`, `:397-410`; `web/dashboard.html:240-242` |
-| 22 | ct-agent forwards `/v1/chat/completions` to the producer's local engine on loopback. Plain inference servers (Ollama, llama-server, vLLM) return `tool_calls` to the caller rather than executing them, whereas an MCP-enabled engine or agentic wrapper on that port would expose its local tools to incoming prompts. `ShapeRequest` refuses vendor server-side integration keys (`integrations`, `mcp_servers`) while keeping standard client-side `tools`, and `ct-agent` locally refuses `integrations`/`mcp_servers` as well as non-null `tools`/`tool_choice`/`functions`/`function_call` by default unless the producer passes `--allow-tools` (plus optional `--allow-endpoints`). `ct-agent` also warns producers in the terminal to disable server-side MCP and tool execution on the shared engine. | `internal/gateway/proxy.go:801-804`, `:829-833`; `internal/agent/agent.go:47-49`, `:739`, `:860`, `:1157`, `:1552-1598` |
+| 16 | The box token sits in clear in the producer's `config.json`, mode 0600. Whoever can read that file can serve the box and prove possession when re-enrolling it until it is enrolled again, disabled, or its name released. A box token alone cannot mint a new owner key or take over the box's vouching role; self-service rotation waits for hardware-backed Secure Enclave / TPM 2.0 proof (#117). | `internal/agent/agent.go:79-90`; `internal/gateway/hub.go:414-443`, `:526-532`, `internal/gateway/wsconn.go:262-265`; `internal/gateway/admin.go:230-246` |
+| 17 | The landing page writes a new consumer key as page text and into the curl and Python examples, and its Dashboard and Messenger links carry the key in a `#k=` fragment while they are followed. The pages take the key out of the address bar, and the browser's history keeps the keyed address it opened; the key panel tells people on a shared computer to use a private window or a fresh browser profile. | `web/app.js:400-404`, `:425`, `:507-532` |
+| 18 | After `release-name`, the box's former owner key keeps working as an ordinary key without queue priority. | `internal/store/store.go:1039` |
+| 19 | Confirmation codes carry 30 random bits and are stored as plain SHA-256; the other secrets carry 160 bits or more. | `internal/gateway/enroll.go:47-66`, `:369-370`; `internal/gateway/api.go:385-401` |
+| 20 | Two computers holding the same box token replace each other's connection in turn; the run lock covers one configuration file on one computer. | `internal/gateway/hub.go:470-477`; `internal/agent/agent.go:1020-1030` |
+| 21 | A display name, a location and a model name come from the producer, and the gateway only trims them, so they can hold right-to-left letters or bidirectional controls. The messenger puts each in a `<bdi>` element, or between first-strong isolate characters in a picker option, and the dashboard's card title does the same, so they cannot reorder the words around them. A box name has to match the gateway's name rule before the messenger lists it. | `web/chat/messenger.js:14-15`, `:623-650`, `:883-897`; `web/dashboard.html:359-361` |
+| 22 | ct-agent forwards `/v1/chat/completions` to the producer's local engine on loopback. Plain inference servers (Ollama, llama-server, vLLM) return `tool_calls` to the caller rather than executing them, whereas an MCP-enabled engine or agentic wrapper on that port would expose its local tools to incoming prompts. `ShapeRequest` refuses vendor server-side integration keys (`integrations`, `mcp_servers`) while keeping standard client-side `tools`, and `ct-agent` locally refuses `integrations`/`mcp_servers` as well as non-null `tools`/`tool_choice`/`functions`/`function_call` by default unless the producer passes `--allow-tools` (plus optional `--allow-endpoints`). `ct-agent` also warns producers in the terminal to disable server-side MCP and tool execution on the shared engine. | `internal/gateway/proxy.go:906-909`, `:933-938`; `internal/agent/agent.go:48-50`, `:717`, `:838`, `:1135`, `:1535-1574` |
 
 ## Source of truth
 

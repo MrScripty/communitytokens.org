@@ -84,12 +84,12 @@ func TestScriptFacts(t *testing.T) {
 	}
 }
 
-// TestDocsHouseRules: the demo's documents, the ADRs and the repository settings keep the house
-// prose rules a test can read: Canadian -ize spellings, and no sentence that opens with No,
-// Nothing or Never (ruling (m)).
+// TestDocsHouseRules: the demo's documents, the ADRs, the architecture pages, the repository
+// settings and the Execution Node and plugin pages keep the house prose rules a test can read:
+// Canadian -ize spellings, and no sentence that opens with No, Nothing or Never.
 func TestDocsHouseRules(t *testing.T) {
-	names := []string{"repo-settings.md"}
-	for _, pattern := range []string{"demo/*.md", "adr/*.md"} {
+	names := []string{"repo-settings.md", "exec-node.md", "plugins.md"}
+	for _, pattern := range []string{"demo/*.md", "adr/*.md", "architecture/*.md"} {
 		m, err := filepath.Glob(pattern)
 		if err != nil || len(m) == 0 {
 			t.Fatalf("no files match %s: %v", pattern, err)
@@ -163,6 +163,11 @@ func TestOpenSourceCommunityFiles(t *testing.T) {
 		{"LICENSE", "GNU AFFERO GENERAL PUBLIC LICENSE"},
 		{"LICENSE-ARTWORK", "Attribution-NonCommercial-NoDerivatives 4.0 International"},
 		{"LICENSE-ARTWORK", "web/img/badges/"},
+		// ADR 0027: partner logos sit outside the artwork licence, in each place that names its scope.
+		{"LICENSE-ARTWORK", "and tools/art/, outside web/img/partners/"},
+		{"LICENSE-ARTWORK", "Partner logos under web/img/partners/ belong to their owners."},
+		{"README.md", "Partner logos:** the logos under `web/img/partners/` belong to their owners"},
+		{"CONTRIBUTING.md", "Partner logos under `web/img/partners/` belong to their owners"},
 		{"README.md", "https://communitytokens.org/donate"},
 		{"README.md", "AGPL-3.0"},
 		{"README.md", "LICENSE-ARTWORK"},

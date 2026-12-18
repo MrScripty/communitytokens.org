@@ -105,6 +105,15 @@ func (c *fakeClock) Advance(d time.Duration) {
 	}
 }
 
+// dueIn reports whether a timer is due d from now. The node hub's tests wait on it: the hello
+// timer, which nobody stops, also counts in Pending.
+func (c *fakeClock) dueIn(d time.Duration) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at := c.t.Add(d)
+	return slices.ContainsFunc(c.timers, func(tm fakeTimer) bool { return tm.at.Equal(at) })
+}
+
 func (c *fakeClock) Pending() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1157,16 +1166,13 @@ func TestCloseReasonLogged(t *testing.T) {
 		e, lines := start(t, nil)
 		a := e.connect(box, "tok", true, m1)
 		_ = a.ws.Close(websocket.StatusNormalClosure, "ct-agent stopped")
-		want(t, lines.closed(t, box), `: the agent closed it: StatusNormalClosure "ct-agent stopped"`)
+		want(t, lines.closed(t, box), ": the agent closed it with status StatusNormalClosure")
 	})
 	t.Run("no close frame", func(t *testing.T) {
 		e, lines := start(t, nil)
 		a := e.connect(box, "tok", true, m1)
 		_ = a.ws.CloseNow()
-		line := lines.closed(t, box)
-		if !strings.Contains(line, ": the connection ended without a close frame (") || !strings.Contains(line, "EOF") {
-			t.Fatalf("close line %q", line)
-		}
+		want(t, lines.closed(t, box), ": the connection ended without a close frame")
 	})
 	t.Run("replaced", func(t *testing.T) {
 		e, lines := start(t, nil)
@@ -1385,4 +1391,90 @@ func pause(ctx context.Context, d time.Duration) {
 	case <-tm.C:
 	case <-ctx.Done():
 	}
+}
+
+// TestSendAfterCloseIsOffline: once the hub has closed an agent's connection, a prompt for that
+// box answers as an offline box does, reaches no agent and adds no answered call to the ledger.
+// The node hub needed its shut state for the window between the close and the reader's end; the
+// second case holds the reader in that window.
+func TestSendAfterCloseIsOffline(t *testing.T) {
+	const box = "test-after-close"
+	noAnswer := func(t *testing.T, e *env, a *fakeAgent) {
+		t.Helper()
+		select {
+		case f := <-a.reqs:
+			t.Fatalf("the agent got request %d after the close", f.ID)
+		default:
+		}
+		rows, err := e.st.ListUsage(t.Context(), box)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range rows {
+			if u.Status == http.StatusOK {
+				t.Fatalf("ledger counts an answered call after the close: %+v", u)
+			}
+		}
+	}
+
+	t.Run("after the gateway's close hook", func(t *testing.T) {
+		e := newEnv(t, nil)
+		e.addBox(box, "tok")
+		e.addBox("test-never", "tok-never")
+		e.addKey("k1", "ctk_one", "", false)
+		offline := e.post("test-never", "ctk_one", chatBody("m1", "q", true))
+		expectError(t, offline, http.StatusServiceUnavailable, ErrOffline.Error())
+		a := e.connect(box, "tok", true, m1)
+		e.hub.Close()
+		expectError(t, e.post(box, "ctk_one", chatBody("m1", "q", true)), offline.status, errMessage(t, offline.body))
+		noAnswer(t, e, a)
+	})
+
+	t.Run("after closeWith, before the reader ends", func(t *testing.T) {
+		// The reader stamps each frame it reads with the hub's clock; the test holds it there, so
+		// the reader has not ended when the prompt arrives.
+		var hold atomic.Pointer[chan struct{}]
+		entered, gate := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(gate) }) }
+		t.Cleanup(release)
+		e := newEnv(t, nil, func(h *Hub) {
+			h.PingEvery = 0
+			h.now = func() time.Time {
+				if g := hold.Swap(nil); g != nil {
+					close(entered)
+					<-*g
+				}
+				return time.Now()
+			}
+		})
+		e.addBox(box, "tok")
+		e.addKey("k1", "ctk_one", "", false)
+		a := e.connect(box, "tok", true, m1)
+		e.hub.mu.Lock()
+		ac := e.hub.boxes[box].conn
+		e.hub.mu.Unlock()
+		hold.Store(&gate)
+		a.send(proto.Frame{T: "pong"})
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the reader did not reach the hub's clock within 5 s of the agent's frame")
+		}
+		ac.closeWith("closed by the test")
+		if !e.hub.Online(box) {
+			t.Fatal("the box went offline while its reader was held")
+		}
+		_, err := e.hub.Do(t.Context(), box, false, true, proto.Frame{Method: "POST", Path: "/v1/chat/completions"})
+		if !errors.Is(err, ErrOffline) && !errors.Is(err, ErrWentOffline) {
+			t.Fatalf("Do after closeWith: %v, want ErrOffline or ErrWentOffline", err)
+		}
+		if statusOf(err) != http.StatusServiceUnavailable {
+			t.Fatalf("Do after closeWith: %v answers %d, want 503", err, statusOf(err))
+		}
+		t.Logf("Do after closeWith, before the reader ended: %v", err)
+		release()
+		waitFor(t, "box offline", func() bool { return !e.hub.Online(box) })
+		noAnswer(t, e, a)
+	})
 }
