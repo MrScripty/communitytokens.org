@@ -130,20 +130,22 @@ func TestKeepAliveFlag(t *testing.T) {
 			t.Errorf("%q: no usage line in %q", tc.args, errOut.String())
 		}
 	}
-	// The help says which models the keep-alive reaches: those served through Ollama's native
-	// chat. The /v1 passthrough carries none, so other models keep the engine's own setting.
-	const native = "models ct-agent serves through Ollama's native chat"
+	// The help says which calls the keep-alive reaches: every shared model's on Ollama. A native
+	// chat carries it, and after a call through Ollama's OpenAI-compatible API ct-agent sends it
+	// on its own. Other engines keep their own setting.
 	var out bytes.Buffer
+	help := func() string { return strings.Join(strings.Fields(out.String()), " ") }
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
 		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--rescan-every DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]") ||
 		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
-		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), native) ||
-		!strings.Contains(out.String(), "other models keep the engine's own setting") {
+		!strings.Contains(help(), "how long Ollama keeps a shared model loaded after each call") ||
+		!strings.Contains(help(), "after a call through Ollama's OpenAI-compatible API, ct-agent sends it in a short call of its own") ||
+		!strings.Contains(help(), "other engines keep their own setting") {
 		t.Errorf("run --help: exit %d\n%s", code, out.String())
 	}
 	out.Reset()
 	if code := run(context.Background(), []string{"help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "for "+native+", Ollama keeps them loaded DURATION") {
+		!strings.Contains(help(), "Ollama keeps each shared model loaded DURATION after each call") {
 		t.Errorf("help: exit %d\n%s", code, out.String())
 	}
 }
@@ -310,5 +312,22 @@ func TestRotateOwnerKeyCommandRemoved(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := run(context.Background(), []string{"rotate-owner-key"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), `unknown command "rotate-owner-key"`) {
 		t.Fatalf("rotate-owner-key should be rejected until hardware-backed proof (#117): code=%d out=%q err=%q", code, out.String(), errOut.String())
+	}
+}
+
+// TestTerminalFor: enroll and configure ask on the terminal: /dev/tty on macOS and Linux, and the
+// console's input buffer, CONIN$, on Windows, opened for reading and writing as Windows asks.
+func TestTerminalFor(t *testing.T) {
+	for _, tc := range []struct {
+		goos, name string
+		flag       int
+	}{
+		{"darwin", "/dev/tty", os.O_RDONLY},
+		{"linux", "/dev/tty", os.O_RDONLY},
+		{"windows", "CONIN$", os.O_RDWR},
+	} {
+		if name, flag := terminalFor(tc.goos); name != tc.name || flag != tc.flag {
+			t.Errorf("%s: %q flag %d, want %q flag %d", tc.goos, name, flag, tc.name, tc.flag)
+		}
 	}
 }

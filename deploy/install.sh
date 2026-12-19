@@ -58,6 +58,7 @@ main() {
 	case ${system} in
 	Darwin) os=darwin ;;
 	Linux) os=linux ;;
+	MINGW* | MSYS* | CYGWIN*) fail "ct-agent runs on Windows from the steps in the README, https://github.com/economyofwisdom/communitytokens.org#share-from-windows; install.sh is for macOS and Linux." ;;
 	*) fail "ct-agent runs on macOS and Linux; this system reports ${system}." ;;
 	esac
 	case ${machine} in

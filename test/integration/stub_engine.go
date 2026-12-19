@@ -15,7 +15,8 @@ import (
 
 // StubEngine is an Ollama for tests only: it answers Ollama's detection calls with replies
 // captured from Ollama 0.40.21, and streams a fixed answer on /v1/chat/completions in Ollama's
-// OpenAI chunk shape and on /api/chat in its native NDJSON shape. The product never uses it.
+// OpenAI chunk shape and on /api/chat in its native NDJSON shape. It answers the agent's keep-alive
+// refresh, POST /api/generate with no prompt, as Ollama does. The product never uses it.
 type StubEngine struct {
 	URL string
 
@@ -36,11 +37,12 @@ type StubEngine struct {
 	// before the calls.
 	Pad int
 
-	srv      *httptest.Server
-	tags     []byte
-	show     map[string][]byte
-	mu       sync.Mutex
-	requests []StubRequest
+	srv       *httptest.Server
+	tags      []byte
+	show      map[string][]byte
+	mu        sync.Mutex
+	requests  []StubRequest
+	refreshes []map[string]any
 }
 
 // StubRequest is one chat request as the engine received it.
@@ -77,6 +79,7 @@ func NewStubEngine(tags []byte, show map[string][]byte) *StubEngine {
 	})
 	m.HandleFunc("POST /v1/chat/completions", e.chat)
 	m.HandleFunc("POST /api/chat", e.nativeChat)
+	m.HandleFunc("POST /api/generate", e.generate)
 	e.srv = httptest.NewServer(m)
 	e.URL = e.srv.URL
 	return e
@@ -93,6 +96,14 @@ func (e *StubEngine) Requests() []StubRequest {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]StubRequest(nil), e.requests...)
+}
+
+// Refreshes returns the bodies of the POST /api/generate calls received so far, decoded: the
+// agent's keep-alive refreshes.
+func (e *StubEngine) Refreshes() []map[string]any {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]map[string]any(nil), e.refreshes...)
 }
 
 func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
@@ -255,6 +266,23 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	final["message"] = map[string]string{"role": "assistant", "content": ""}
 	_, _ = w.Write(line(final))
+}
+
+// generate is Ollama's POST /api/generate as Ollama answers a call with no prompt, the agent's
+// keep-alive refresh: it keeps the model loaded for the call's keep_alive and answers one JSON
+// object with done_reason "load". It records the body.
+func (e *StubEngine) generate(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
+		return
+	}
+	e.mu.Lock()
+	e.refreshes = append(e.refreshes, body)
+	e.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"model": body["model"], "created_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"response": "", "done": true, "done_reason": "load"})
 }
 
 // holdFor waits for a send on hold, when set, before the engine answers r, and reports false when
