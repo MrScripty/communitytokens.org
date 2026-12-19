@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -86,6 +87,80 @@ func TestConfigureKeepsShareAll(t *testing.T) {
 	}
 	if cfg, _ := LoadConfig(env.ConfigPath); !cfg.ShareAll {
 		t.Fatal("configure without --model dropped share_all")
+	}
+}
+
+// TestConfigurePickClearsShareAll: after configure --model all, a configure that picks one model
+// at the prompt, or takes model 1 with no terminal to ask, saves that model alone and clears
+// share_all, so run shares that model and refuses the others.
+func TestConfigurePickClearsShareAll(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   io.Reader
+	}{
+		{"prompt", strings.NewReader("1\n")},
+		{"no terminal", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newListEngine(t, "alpha", "beta"), newFakeGateway(t)
+			env, out, _, _ := rescanEnv(t, gw, eng)
+			env.EngineURL = eng.srv.URL
+			if err := Configure(context.Background(), env, "all"); err != nil {
+				t.Fatalf("configure --model all: %v\n%s", err, out)
+			}
+			env.In = tc.in
+			if err := Configure(context.Background(), env, ""); err != nil {
+				t.Fatalf("configure: %v\n%s", err, out)
+			}
+			cfg, err := LoadConfig(env.ConfigPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.ShareAll || !slices.Equal(cfg.Models, []string{"alpha"}) {
+				t.Errorf("saved share_all=%v models %q, want false [alpha]", cfg.ShareAll, cfg.Models)
+			}
+			startRun(t, env)
+			c := gw.next(t)
+			if got := modelNames(c.hello.Card.Models); !slices.Equal(got, []string{"alpha"}) {
+				t.Fatalf("opening card %v, want [alpha]", got)
+			}
+			if s, b := chatStatus(t, c, 1, "beta"); s != 400 || !strings.Contains(b, "model not shared: beta") {
+				t.Fatalf("call for beta: %d %q, want 400", s, b)
+			}
+		})
+	}
+}
+
+// TestEnrollPickClearsShareAll: enrolling again over a share-all configuration, with a pick at the
+// prompt or model 1 with no terminal to ask, saves that model alone with no share-all choice.
+func TestEnrollPickClearsShareAll(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   io.Reader
+	}{
+		{"prompt", strings.NewReader("1\n")},
+		{"no terminal", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng := newListEngine(t, "alpha", "beta")
+			gw, _ := enrollGateway(t)
+			env, out := newTestEnv(t, eng.srv.URL)
+			if err := SaveConfig(env.ConfigPath, Config{Server: gw.URL, Box: "kk-m2", Token: "ctb_tok",
+				Models: []string{"alpha", "beta"}, ShareAll: true, EngineBaseURL: eng.srv.URL}); err != nil {
+				t.Fatal(err)
+			}
+			env.In = tc.in
+			if err := Enroll(context.Background(), env, "CODE123", gw.URL, ""); err != nil {
+				t.Fatalf("Enroll: %v\n%s", err, out)
+			}
+			cfg, err := LoadConfig(env.ConfigPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.ShareAll || !slices.Equal(cfg.Models, []string{"alpha"}) {
+				t.Fatalf("saved share_all=%v models %q, want false [alpha]", cfg.ShareAll, cfg.Models)
+			}
+		})
 	}
 }
 

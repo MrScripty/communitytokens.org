@@ -937,10 +937,9 @@ func Configure(ctx context.Context, env Env, model string) error {
 				env.printf("Sharing %s.\n", shared.Name)
 			}
 		}
-		cfg.Models = modelNames(chosen)
-		if model != "" {
-			cfg.ShareAll = isAll(model)
-		}
+		// Every pick here is explicit, at the prompt, by --model, or model 1 with no terminal to
+		// ask, so it replaces a saved share-all choice; --model all alone saves one.
+		cfg.Models, cfg.ShareAll = modelNames(chosen), isAll(model)
 	}
 
 	cfg.EngineBaseURL = info.BaseURL

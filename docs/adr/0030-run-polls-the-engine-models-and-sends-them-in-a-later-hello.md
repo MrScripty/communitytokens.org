@@ -73,8 +73,11 @@ replaced card leaves calls in flight alone.
   `"share_all": true` in `config.json`, a field absent before. `run` then
   shares every model the engine lists, at start and on each rescan, and
   withdraws those it stops listing. `models` still holds what the engine
-  served when it was saved. Explicit names (`--model a,b`) save no such
-  choice and clear one saved before. `configure` without `--model` keeps it.
+  served when it was saved. Every other pick saves no such choice and clears
+  one saved before: names given with `--model a,b`, an answer at the "Share
+  which model?" prompt, and model 1 taken with no terminal to ask. A
+  `configure` that makes no pick keeps it: one with no `--model` while the
+  engine serves no model.
 
 ## Consequences
 
