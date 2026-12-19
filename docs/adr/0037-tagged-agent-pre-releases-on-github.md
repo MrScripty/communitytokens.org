@@ -1,4 +1,4 @@
-# 0026. A pushed version tag publishes ct-agent as a GitHub release, gated like a deploy
+# 0037. A pushed version tag publishes ct-agent as a GitHub release, gated like a deploy
 
 ## Status
 
@@ -35,13 +35,19 @@ private repository, are available on the Free plan.
   - build runs `scripts/build.sh` with `CT_VERSION` set from the tag, then
     `./check.sh vulns-binary`.
   - publish checks `SHA256SUMS`, records build provenance with
-    `actions/attest-build-provenance` v4.2.2, and runs `gh release create`.
+    `actions/attest-build-provenance` v4.2.2, and runs `gh release create`
+    on the files `scripts/release-assets.sh` names.
 - A tag with a pre-release suffix publishes a GitHub pre-release at once. A
   `vX.Y.Z` tag makes a draft, which waits for the signing step the gates
   design describes.
-- The assets carry the names the site serves under `/dl/`:
-  `ct-agent-{darwin,linux}-{arm64,amd64}`, `ct-gateway-linux-arm64`,
-  `install.sh` and `SHA256SUMS`, so `install.sh` can later read either.
+- The assets are each file `SHA256SUMS` lists, then `SHA256SUMS`, which
+  `scripts/release-assets.sh` reads from the build. On today's main that is
+  `ct-agent-{darwin,linux}-{arm64,amd64}`,
+  `ct-agent-windows-{amd64,arm64}.exe` (ADR 0031),
+  `ct-exec-{darwin,linux}-{arm64,amd64}`, `ct-gateway-linux-arm64`,
+  `install.sh` and `SHA256SUMS`: the names the site serves under `/dl/`, so
+  `install.sh` can later read either. A file `scripts/build.sh` adds joins
+  the release with no edit to the workflow.
 - `scripts/build.sh` stays the one build recipe. `CT_VERSION`, when set,
   replaces the version read from `internal/agent/agent.go`; a value that is
   not `X.Y.Z` or `X.Y.Z-PRE` stops the build.
@@ -70,3 +76,6 @@ private repository, are available on the Free plan.
   until `deploy/sign-release.sh` is built.
 - A gate written in the workflow: the deploy gate is tested in
   `scripts/test/test_deploy_gate.sh`, and a copy would drift from it.
+- An asset list kept in the workflow: it fell behind when `scripts/build.sh`
+  added `ct-exec`, and the uploaded files then failed
+  `sha256sum --check --strict SHA256SUMS`.
