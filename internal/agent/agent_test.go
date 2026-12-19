@@ -189,6 +189,35 @@ func newStubEngine(t *testing.T) *stubEngine {
 // stubChatAnswer is the stub's /v1 answer to a chat that is not streamed, for the model it names.
 const stubChatAnswer = `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hello from the stub"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}`
 
+// The stub's tool call, for a chat whose first message is "toolcall": in the OpenAI shape Ollama's
+// /v1 writes (openai.ToToolCalls: id, index, type, and the arguments as a JSON string), and in the
+// native shape /api/chat answers with (an id, function.index, and the arguments as an object).
+// The arguments' keys are out of alphabetical order, as a model may write them.
+const (
+	stubToolCallV1     = `{"id":"call_abc","index":0,"type":"function","function":{"name":"get_weather","arguments":"{\"units\":\"celsius\",\"city\":\"Tokyo\"}"}}`
+	stubToolCallNative = `{"id":"call_abc","function":{"index":0,"name":"get_weather","arguments":{"units":"celsius","city":"Tokyo"}}}`
+)
+
+// toolCallV1 answers a /v1 chat whose first message is "toolcall" as Ollama's /v1 does
+// (middleware.ChatWriter): one tool call, finish_reason "tool_calls", and when streamed a chunk
+// with the role, empty content and the call, a finish chunk, the usage chunk and [DONE].
+func toolCallV1(w http.ResponseWriter, model string, stream bool) {
+	head := fmt.Sprintf(`"id":"chatcmpl-1","created":1,"model":%q,"system_fingerprint":"fp_ollama"`, model)
+	usage := `"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}`
+	if !stream {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{%s,"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[%s]},"finish_reason":"tool_calls"}],%s}`,
+			head, stubToolCallV1, usage)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, "data: {%s,\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[%s]},\"finish_reason\":null}]}\n\n",
+		head, stubToolCallV1)
+	_, _ = fmt.Fprintf(w, "data: {%s,\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n", head)
+	_, _ = fmt.Fprintf(w, "data: {%s,\"object\":\"chat.completion.chunk\",\"choices\":[],%s}\n\n", head, usage)
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
+}
+
 func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	e.chatsOpen.Add(1)
 	defer e.chatsOpen.Add(-1)
@@ -216,6 +245,10 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, `{"error":{"message":"llama runner process has terminated","type":"api_error","param":null,"code":null}}`)
+		return
+	}
+	if content == "toolcall" {
+		toolCallV1(w, req.Model, req.Stream)
 		return
 	}
 	if !req.Stream {
@@ -253,7 +286,13 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 // sends a line of 40 KiB; "unicode" sends text beyond ASCII, and "halves" sends it with each line
 // in two writes cut inside a character; "missing" answers 404 and "crash" 500 with Ollama's error body;
 // "garbled" answers 502 with a body that is not JSON; "midfail" sends an error line after one
-// token; "cut" ends the answer without its done line. Anything else gets "tok0 tok1 tok2 ".
+// token; "cut" ends the answer without its done line. Tool calls come in Ollama's native shape
+// (docs/api.md, "Chat request (Streaming with tools)"): "toolcall" answers stubToolCallNative,
+// with empty content, then a done line with done_reason "stop"; "toolcut" answers the same call,
+// then a done line with done_reason "length"; "toolcalls" answers two calls with no id and no
+// index, as Ollama's API documentation shows them, in a line each when streamed. A chat whose
+// last message has the role "tool" gets "It is 11 degrees." in two words.
+// Anything else gets "tok0 tok1 tok2 ".
 func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	if e.plain.Load() {
 		http.NotFound(w, r)
@@ -290,7 +329,7 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Model    string
 		Stream   bool
-		Messages []struct{ Content string }
+		Messages []struct{ Role, Content string }
 		Options  struct {
 			NumPredict int `json:"num_predict"`
 		}
@@ -299,6 +338,9 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	content := ""
 	if len(req.Messages) > 0 {
 		content = req.Messages[0].Content
+		if req.Messages[len(req.Messages)-1].Role == "tool" {
+			content = "toolresult"
+		}
 	}
 	e.started <- content
 	line := func(v map[string]any) []byte {
@@ -341,6 +383,32 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = io.WriteString(w, "<html>bad gateway</html>")
 		return
+	case "toolcall", "toolcut", "toolcalls":
+		calls := []json.RawMessage{json.RawMessage(stubToolCallNative)}
+		if content == "toolcalls" {
+			calls = []json.RawMessage{json.RawMessage(`{"function":{"name":"get_weather","arguments":{"city":"Paris, FR"}}}`),
+				json.RawMessage(`{"function":{"name":"get_time","arguments":{}}}`)}
+		}
+		reason := "stop"
+		if content == "toolcut" {
+			reason = "length"
+		}
+		call := func(cs ...json.RawMessage) map[string]any {
+			return map[string]any{"message": map[string]any{"role": "assistant", "content": "", "tool_calls": cs}, "done": false}
+		}
+		if !req.Stream {
+			v := final(reason, 3)
+			v["message"] = call(calls...)["message"]
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write(line(v))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		for _, c := range calls {
+			_, _ = w.Write(line(call(c)))
+		}
+		_, _ = w.Write(line(final(reason, 3)))
+		return
 	}
 	words := []string{"tok0 ", "tok1 ", "tok2 "}
 	reason := "stop"
@@ -360,6 +428,8 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		words = []string{strings.Repeat("wide ", 8<<10) + "end"} // one line of 40 KiB
 	case "unicode", "halves":
 		words = []string{"Café ", "日本語 ", "🌲 ", "<b>&</b>"}
+	case "toolresult":
+		words = []string{"It is ", "11 degrees."}
 	}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

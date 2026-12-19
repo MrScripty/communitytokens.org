@@ -1586,9 +1586,9 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 
 // relay answers the gateway's requests from the engine at base, for the shared models only.
 // Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go),
-// unless they carry a field that translation would drop (carriedNatively): those, and chats for
-// every other model, go to /v1/chat/completions unchanged. On Ollama, a call through /v1 is
-// followed by a keep-alive refresh (keepalive.go).
+// tools included, unless they carry a field that translation would drop (uncarried): those, and
+// chats for every other model, go to /v1/chat/completions unchanged. On Ollama, a call through
+// /v1 is followed by a keep-alive refresh (keepalive.go).
 type relay struct {
 	base       string
 	client     *http.Client
@@ -1851,13 +1851,14 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 	}
 	via := ""
 	if _, ok := rl.native[model]; ok {
-		if carriedNatively(body) {
+		gap := uncarried(body)
+		if gap == "" {
 			rl.serveNative(ctx, send, req, body, model)
 			return
 		}
 		// A field the native chat would drop: the body goes to /v1 as it came, with the model's
-		// thinking left on, so the field works as it does for every other model.
-		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request"
+		// thinking left on, so the field works as it does for every other model. The line names it.
+		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry " + gap
 	}
 	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via, model)
 }

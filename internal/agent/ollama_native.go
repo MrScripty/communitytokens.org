@@ -12,6 +12,12 @@ package agent
 // ("Reply with exactly three words: ...") still drew reasoning into the answer in 1 run of 5, and
 // Task 8 saw stray "</think>" tags open an answer, so the agent strips those, and empty
 // "<think></think>" blocks, which Qwen-family models also open an answer with (answerStart).
+//
+// Tools go the same way (ADR 0033). /api/chat takes OpenAI's function tools as they are, and
+// answers with tool calls whose arguments are a JSON object (Ollama's docs/api.md, "Chat request
+// (with tools)"); the agent turns those into OpenAI's tool_calls as Ollama's own /v1 does
+// (openai.ToToolCalls): an id, the call's index, type "function", and the arguments as a JSON
+// string. A follow-up turn's tool calls and tool results go back in /api/chat's message shape.
 
 import (
 	"bufio"
@@ -23,9 +29,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,11 +45,13 @@ import (
 // this keeps an unshaped request from running unbounded.
 const nativeMaxTokens = 4096
 
-// nativeRequest is the body of Ollama's POST /api/chat. The agent writes every key itself, so no
-// key a caller sent reaches the engine, in any spelling.
+// nativeRequest is the body of Ollama's POST /api/chat. The agent writes every top-level key
+// itself, so no top-level key a caller sent reaches the engine, in any spelling. The tools go as
+// the caller sent them, as Ollama's /v1 hands them to the same chat (openai.FromChatRequest).
 type nativeRequest struct {
 	Model    string                     `json:"model"`
 	Messages []nativeMessage            `json:"messages"`
+	Tools    []json.RawMessage          `json:"tools,omitempty"`
 	Stream   bool                       `json:"stream"`
 	Think    bool                       `json:"think"`
 	Options  map[string]json.RawMessage `json:"options"`
@@ -51,81 +61,213 @@ type nativeRequest struct {
 }
 
 type nativeMessage struct {
-	Role    string   `json:"role"`
-	Content string   `json:"content"`
-	Images  []string `json:"images,omitempty"`
+	Role       string           `json:"role"`
+	Content    string           `json:"content"`
+	Images     []string         `json:"images,omitempty"`
+	ToolCalls  []nativeToolCall `json:"tool_calls,omitempty"`
+	ToolName   string           `json:"tool_name,omitempty"`    // a tool result: the function that gave it
+	ToolCallID string           `json:"tool_call_id,omitempty"` // a tool result: the call it answers
 }
 
-// carriedNatively reports whether toNative carries every field of a chat completion body. It
-// carries model, messages, max_tokens, max_completion_tokens, temperature, top_p, seed, stop and
-// stream, and three fields only in the form the native chat gives anyway: stream_options asking
-// for usage alone (the native answer always reports it), n of 1, and "think": false (the gateway
-// adds it from the card when the caller sets neither think nor reasoning_effort). A message
-// carries a role and content: text, text parts, or base64 data-URI image_url parts (which Ollama's
-// /api/chat takes in messages[].images so vision models keep thinking off). A null counts as left
-// out. Any other field, tools, response_format, the caller's think or reasoning_effort and
-// logprobs among them, or a remote image URL or non-auto detail, is one the translation would
-// drop, so relay.chat sends such a request through the /v1 passthrough unchanged. A body toNative
-// refuses as malformed counts as carried, so the caller gets toNative's 400.
-func carriedNatively(body map[string]json.RawMessage) bool {
-	for k, v := range body {
+// nativeToolCall is a tool call in /api/chat's shape, in a request's history or in an answer: the
+// arguments are a JSON object. Ollama may leave the id out.
+type nativeToolCall struct {
+	ID       string `json:"id,omitempty"`
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
+}
+
+// knownFields are the request fields of OpenAI's chat completions API and of Ollama's chat. When
+// the native chat cannot carry one, the status line names it; any other key is the caller's own
+// text, which stays off the agent's output.
+var knownFields = map[string]bool{
+	"audio": true, "format": true, "frequency_penalty": true, "function_call": true, "functions": true, "keep_alive": true,
+	"logit_bias": true, "logprobs": true, "max_completion_tokens": true, "max_tokens": true, "messages": true, "metadata": true,
+	"modalities": true, "model": true, "n": true, "options": true, "parallel_tool_calls": true, "prediction": true,
+	"presence_penalty": true, "prompt_cache_key": true, "reasoning": true, "reasoning_effort": true, "response_format": true,
+	"safety_identifier": true, "seed": true, "service_tier": true, "shift": true, "stop": true, "store": true, "stream": true,
+	"stream_options": true, "temperature": true, "think": true, "tool_choice": true, "tools": true, "top_logprobs": true,
+	"top_p": true, "truncate": true, "user": true, "verbosity": true, "web_search_options": true,
+}
+
+// knownMessageFields are the message fields of the same two APIs.
+var knownMessageFields = map[string]bool{
+	"audio": true, "content": true, "function_call": true, "images": true, "name": true, "reasoning": true,
+	"reasoning_content": true, "refusal": true, "role": true, "thinking": true, "tool_call_id": true, "tool_calls": true,
+	"tool_name": true,
+}
+
+// uncarried says what of a chat completion body toNative cannot carry, or "" when it carries it
+// all. It carries model, messages, max_tokens, max_completion_tokens, temperature, top_p, seed,
+// stop and stream; tools that are named functions, which go as sent; tool_choice "auto", Ollama's
+// only behaviour, and "none", which sends no tools; and three fields only in the form the native
+// chat gives anyway: stream_options asking for usage alone (the native answer always reports it),
+// n of 1, and "think": false (the gateway adds it from the card when the caller sets neither think
+// nor reasoning_effort). A message carries a role and content: text, text parts, or base64
+// data-URI image_url parts (which Ollama's /api/chat takes in messages[].images so vision models
+// keep thinking off). An assistant's message also carries function tool_calls, and a tool's
+// message its tool_call_id and name. A null counts as left out. Any other field, response_format,
+// a tool_choice that asks for a call, the legacy functions and function_call, the caller's think
+// or reasoning_effort and logprobs among them, or a remote image URL or non-auto detail, is one the
+// translation would drop, so relay.chat sends such a request through the /v1 passthrough
+// unchanged. A body toNative refuses as malformed counts as carried, so the caller gets toNative's
+// 400. The answer names a field the two APIs define, quoted, and calls any other unknown.
+func uncarried(body map[string]json.RawMessage) string {
+	for _, k := range slices.Sorted(maps.Keys(body)) {
+		v := body[k]
 		if isNull(v) {
 			continue
 		}
+		ok := true
 		switch k {
 		case "model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "seed", "stop", "stream":
 		case "stream_options":
 			var o map[string]json.RawMessage
-			if json.Unmarshal(v, &o) != nil {
-				return false
-			}
-			for ok := range o {
-				if ok != "include_usage" {
-					return false
-				}
+			ok = json.Unmarshal(v, &o) == nil
+			for ok2 := range o {
+				ok = ok && ok2 == "include_usage"
 			}
 		case "n":
 			var n float64
-			if json.Unmarshal(v, &n) != nil || n != 1 {
-				return false
-			}
+			ok = json.Unmarshal(v, &n) == nil && n == 1
 		case "think":
 			var on bool
-			if json.Unmarshal(v, &on) != nil || on {
-				return false
-			}
+			ok = json.Unmarshal(v, &on) == nil && !on
+		case "tools":
+			ok = functionTools(v)
+		case "tool_choice":
+			var c string
+			ok = json.Unmarshal(v, &c) == nil && (c == "auto" || c == "none")
 		default:
-			return false
+			ok = false
+		}
+		if !ok {
+			if knownFields[k] {
+				return `"` + k + `"`
+			}
+			return "an unknown field"
 		}
 	}
 	var msgs []map[string]json.RawMessage
 	if json.Unmarshal(body["messages"], &msgs) != nil {
-		return true
+		return ""
 	}
 	for _, m := range msgs {
-		for k, v := range m {
+		var role string
+		_ = json.Unmarshal(m["role"], &role)
+		role = strings.ToLower(role) // as Ollama reads it
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			v := m[k]
+			ok := true
 			switch {
 			case isNull(v), k == "role":
 			case k == "content":
-				var parts []map[string]json.RawMessage
-				if json.Unmarshal(v, &parts) != nil {
-					continue // text, or content toNative refuses
+				if why := uncarriedParts(v); why != "" {
+					return why
 				}
-				for _, p := range parts {
-					var typ string
-					_ = json.Unmarshal(p["type"], &typ)
-					switch typ {
-					case "text":
-						for pk := range p {
-							if pk != "type" && pk != "text" {
-								return false
-							}
-						}
-					case "image_url":
-						if _, ok := parseNativeImagePart(p); !ok {
-							return false
-						}
-					default:
+			case k == "tool_calls" && role == "assistant":
+				ok = functionCalls(v)
+			case (k == "tool_call_id" || k == "name") && role == "tool":
+				var s string
+				ok = json.Unmarshal(v, &s) == nil
+			default:
+				ok = false
+			}
+			if !ok {
+				if knownMessageFields[k] {
+					return `a message's "` + k + `"`
+				}
+				return "an unknown message field"
+			}
+		}
+	}
+	return ""
+}
+
+// uncarriedParts says which part of a message's content the native chat cannot carry, or "" when
+// it carries them all: text, or content toNative refuses, counts as carried.
+func uncarriedParts(content json.RawMessage) string {
+	var parts []map[string]json.RawMessage
+	if json.Unmarshal(content, &parts) != nil {
+		return ""
+	}
+	for _, p := range parts {
+		var typ string
+		_ = json.Unmarshal(p["type"], &typ)
+		switch typ {
+		case "text":
+			for pk := range p {
+				if pk != "type" && pk != "text" {
+					return "a content part"
+				}
+			}
+		case "image_url":
+			if _, ok := parseNativeImagePart(p); !ok {
+				return "an image_url part"
+			}
+		default:
+			return "a content part"
+		}
+	}
+	return ""
+}
+
+// functionTools reports whether raw is a list of tools Ollama's /api/chat takes: each a
+// "function" tool whose function has a name. Ollama reads them as /v1 does, so they go as sent.
+func functionTools(raw json.RawMessage) bool {
+	var tools []struct {
+		Type     string `json:"type"`
+		Function *struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(raw, &tools) != nil {
+		return false
+	}
+	for _, t := range tools {
+		if t.Type != "function" || t.Function == nil || t.Function.Name == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// functionCalls reports whether raw is an assistant's list of tool calls in OpenAI's function
+// shape with nothing more: an id, the index a stream gave it, type "function", and a function with
+// a name and its arguments as a string. Arguments that are not a JSON object count as carried, so
+// toNative refuses them as Ollama's /v1 does.
+func functionCalls(raw json.RawMessage) bool {
+	var calls []map[string]json.RawMessage
+	if json.Unmarshal(raw, &calls) != nil {
+		return false
+	}
+	for _, c := range calls {
+		for k, v := range c {
+			var s string
+			var n float64
+			switch {
+			case isNull(v):
+			case k == "id":
+				if json.Unmarshal(v, &s) != nil {
+					return false
+				}
+			case k == "index":
+				if json.Unmarshal(v, &n) != nil {
+					return false
+				}
+			case k == "type":
+				if json.Unmarshal(v, &s) != nil || s != "function" {
+					return false
+				}
+			case k == "function":
+				var f map[string]json.RawMessage
+				if json.Unmarshal(v, &f) != nil {
+					return false
+				}
+				for fk, fv := range f {
+					if (fk != "name" && fk != "arguments") || json.Unmarshal(fv, &s) != nil {
 						return false
 					}
 				}
@@ -138,11 +280,15 @@ func carriedNatively(body map[string]json.RawMessage) bool {
 }
 
 // toNative translates an OpenAI chat completion body, already checked for a shared model named
-// once and for fields it does not carry (carriedNatively), into Ollama's native chat with
-// thinking off and options.num_ctx set to numCtx when it is above 0. It keeps the messages' roles
-// and text (a content array's text parts joined with newlines), max_tokens or
-// max_completion_tokens as options.num_predict (the smaller when both are set), temperature,
-// top_p, seed and stop as options, and stream. The error is a message for a 400.
+// once and for fields it does not carry (uncarried), into Ollama's native chat with thinking off
+// and options.num_ctx set to numCtx when it is above 0. It keeps the messages' roles and text (a
+// content array's text parts joined with newlines), an assistant's tool calls with their
+// arguments as a JSON object, a tool result as Ollama's /v1 builds it (toolResult) with its
+// tool_call_id and its function's name as tool_name (from name, or from the call its
+// tool_call_id names, as Ollama's /v1 finds it), the tools unless
+// tool_choice is "none", max_tokens or max_completion_tokens as options.num_predict (the smaller
+// when both are set), temperature, top_p, seed and stop as options, and stream. The error is a
+// message for a 400.
 func toNative(body map[string]json.RawMessage, model string, numCtx int) (nativeRequest, error) {
 	nr := nativeRequest{Model: model, Messages: []nativeMessage{}, Options: map[string]json.RawMessage{}}
 	var msgs []map[string]json.RawMessage
@@ -154,11 +300,41 @@ func toNative(body map[string]json.RawMessage, model string, numCtx int) (native
 		if json.Unmarshal(m["role"], &role) != nil || role == "" {
 			return nr, errors.New("each message needs a role")
 		}
+		if strings.ToLower(role) == "tool" { // as Ollama reads it, and uncarried
+			var id, name string
+			_ = json.Unmarshal(m["tool_call_id"], &id)
+			_ = json.Unmarshal(m["name"], &name)
+			if name == "" && id != "" {
+				name = calledName(nr.Messages, id)
+			}
+			results, err := toolResult(m["content"])
+			if err != nil {
+				return nr, err
+			}
+			for _, r := range results {
+				r.Role, r.ToolName, r.ToolCallID = role, name, id
+				nr.Messages = append(nr.Messages, r)
+			}
+			continue
+		}
 		text, images, err := messageParts(m["content"])
 		if err != nil {
 			return nr, err
 		}
-		nr.Messages = append(nr.Messages, nativeMessage{Role: role, Content: text, Images: images})
+		nm := nativeMessage{Role: role, Content: text, Images: images}
+		if raw, ok := m["tool_calls"]; ok && !isNull(raw) {
+			if nm.ToolCalls, err = historyCalls(raw); err != nil {
+				return nr, err
+			}
+		}
+		nr.Messages = append(nr.Messages, nm)
+	}
+	var choice string
+	_ = json.Unmarshal(body["tool_choice"], &choice)
+	if v, ok := body["tools"]; ok && !isNull(v) && choice != "none" {
+		if json.Unmarshal(v, &nr.Tools) != nil {
+			return nr, errors.New("tools must be a list of tools")
+		}
 	}
 	n := 0
 	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
@@ -194,6 +370,74 @@ func toNative(body map[string]json.RawMessage, model string, numCtx int) (native
 		return nr, errors.New("stream must be true or false")
 	}
 	return nr, nil
+}
+
+// historyCalls turns an assistant's OpenAI tool calls into /api/chat's: the id and name as they
+// are, and the arguments, a JSON string, as the JSON object it holds, its keys in their order.
+// Arguments that are not a JSON object get Ollama's own error (openai.FromCompletionToolCall).
+func historyCalls(raw json.RawMessage) ([]nativeToolCall, error) {
+	var calls []struct {
+		ID       string `json:"id"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}
+	if json.Unmarshal(raw, &calls) != nil {
+		return nil, errors.New("tool_calls must be a list of tool calls")
+	}
+	out := make([]nativeToolCall, 0, len(calls))
+	for _, c := range calls {
+		args := bytes.TrimSpace([]byte(c.Function.Arguments))
+		if !json.Valid(args) || args[0] != '{' {
+			return nil, errors.New("invalid tool call arguments")
+		}
+		tc := nativeToolCall{ID: c.ID}
+		tc.Function.Name, tc.Function.Arguments = c.Function.Name, args
+		out = append(out, tc)
+	}
+	return out, nil
+}
+
+// calledName is the function name of the latest call in msgs with this id, or "".
+func calledName(msgs []nativeMessage, id string) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		for _, tc := range msgs[i].ToolCalls {
+			if tc.ID == id {
+				return tc.Function.Name
+			}
+		}
+	}
+	return ""
+}
+
+// toolResult is a tool message's content as the messages Ollama's /v1 builds from it
+// (openai.FromChatRequest): one message whose text parts are merged with nothing between them, or,
+// when an image is among the parts, a message a part, so each image keeps its place among the text.
+func toolResult(raw json.RawMessage) ([]nativeMessage, error) {
+	var parts []json.RawMessage
+	if json.Unmarshal(raw, &parts) != nil {
+		text, images, err := messageParts(raw)
+		return []nativeMessage{{Content: text, Images: images}}, err
+	}
+	msgs := make([]nativeMessage, 0, len(parts))
+	withImage := false
+	for _, p := range parts {
+		text, images, err := messageParts(json.RawMessage("[" + string(p) + "]"))
+		if err != nil {
+			return nil, err
+		}
+		withImage = withImage || len(images) > 0
+		msgs = append(msgs, nativeMessage{Content: text, Images: images})
+	}
+	if withImage {
+		return msgs, nil
+	}
+	var merged strings.Builder
+	for _, m := range msgs {
+		merged.WriteString(m.Content)
+	}
+	return []nativeMessage{{Content: merged.String()}}, nil
 }
 
 // parseNativeImagePart checks whether an OpenAI content part is an image_url carrying a base64
@@ -294,8 +538,9 @@ func isNull(raw json.RawMessage) bool { return bytes.Equal(bytes.TrimSpace(raw),
 // nativeChunk is one line of /api/chat's answer, or the whole answer when not streamed.
 type nativeChunk struct {
 	Message struct {
-		Content  string `json:"content"`
-		Thinking string `json:"thinking"`
+		Content   string           `json:"content"`
+		Thinking  string           `json:"thinking"`
+		ToolCalls []nativeToolCall `json:"tool_calls"`
 	} `json:"message"`
 	Done       bool   `json:"done"`
 	DoneReason string `json:"done_reason"`
@@ -328,10 +573,14 @@ func errorText(raw json.RawMessage) string {
 	return o.Message
 }
 
-// finishReason maps Ollama's done_reason to OpenAI's finish_reason.
-func finishReason(r string) string {
-	if r == "length" {
+// finishReason maps Ollama's done_reason to OpenAI's finish_reason. An answer that called a tool
+// and stopped finishes with "tool_calls", as Ollama's /v1 writes it (openai.FinishChunk).
+func finishReason(r string, called bool) string {
+	switch {
+	case r == "length":
 		return "length"
+	case called:
+		return "tool_calls"
 	}
 	return "stop"
 }
@@ -420,11 +669,66 @@ func completionID() string {
 	return "chatcmpl-" + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b)
 }
 
+// toolCallID is an id for a tool call Ollama sent without one, in the form Ollama gives its own.
+func toolCallID() string {
+	b := make([]byte, 5)
+	rand.Read(b)
+	return "call_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(b))
+}
+
+// openAIToolCall is a tool call in an OpenAI answer, with the fields in the order Ollama's /v1
+// writes them (openai.ToolCall).
+type openAIToolCall struct {
+	ID       string `json:"id"`
+	Index    int    `json:"index"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// argumentsText is a tool call's arguments as OpenAI's JSON string: the object as Ollama wrote it,
+// its keys in their order; a string as it is; "{}" when Ollama sent none.
+func argumentsText(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || isNull(raw) {
+		return "{}"
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		return string(raw)
+	}
+	return b.String()
+}
+
 // openAIStream writes /api/chat's answer as OpenAI's chat.completion.chunk events.
 type openAIStream struct {
 	id, model string
 	created   int64
 	role      bool // the role went out with the first content
+	calls     int  // the tool calls so far: the next call's index
+}
+
+// toolCalls turns Ollama's tool calls into OpenAI's. Each takes the next index in the answer,
+// counted across a stream's lines, so a client that gathers deltas by index keeps calls apart,
+// and an id of its own when Ollama sent none.
+func (o *openAIStream) toolCalls(calls []nativeToolCall) []openAIToolCall {
+	out := make([]openAIToolCall, 0, len(calls))
+	for _, c := range calls {
+		tc := openAIToolCall{ID: c.ID, Index: o.calls, Type: "function"}
+		if tc.ID == "" {
+			tc.ID = toolCallID()
+		}
+		tc.Function.Name, tc.Function.Arguments = c.Function.Name, argumentsText(c.Function.Arguments)
+		out = append(out, tc)
+		o.calls++
+	}
+	return out
 }
 
 func (o *openAIStream) event(v map[string]any) []byte {
@@ -437,8 +741,10 @@ func (o *openAIStream) event(v map[string]any) []byte {
 	return append(append([]byte("data: "), b...), '\n', '\n')
 }
 
-func (o *openAIStream) delta(content, reasoning string) []byte {
-	d := map[string]string{}
+// delta is a chunk with the next words of the answer, its reasoning, or its tool calls, which go
+// with empty content as Ollama's /v1 sends them.
+func (o *openAIStream) delta(content, reasoning string, calls []openAIToolCall) []byte {
+	d := map[string]any{}
 	if !o.role {
 		d["role"], o.role = "assistant", true
 	}
@@ -447,6 +753,9 @@ func (o *openAIStream) delta(content, reasoning string) []byte {
 	}
 	if reasoning != "" {
 		d["reasoning"] = reasoning
+	}
+	if len(calls) > 0 {
+		d["tool_calls"] = calls
 	}
 	return o.event(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": d, "finish_reason": nil}}})
 }
@@ -546,9 +855,9 @@ func noAnswer(err error, wait time.Duration) string {
 }
 
 // serveNative serves a chat completion through Ollama's /api/chat with thinking off. The
-// shared-model and model-key checks have passed; a request the translation refuses gets 400 and
-// never reaches the engine. Like the passthrough it prints counts, never text, and aborts the
-// engine's work when ctx ends.
+// shared-model, model-key and tool checks have passed; a request the translation refuses gets 400
+// and never reaches the engine. Like the passthrough it prints counts, never text, tool names or
+// arguments, and aborts the engine's work when ctx ends.
 func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, req proto.Frame,
 	body map[string]json.RawMessage, model string) {
 	nr, err := toNative(body, model, rl.native[model])
@@ -643,13 +952,17 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 			}
 			return
 		}
-		msg := map[string]string{"role": "assistant", "content": lead.next(c.Message.Content) + lead.flush()}
+		msg := map[string]any{"role": "assistant", "content": lead.next(c.Message.Content) + lead.flush()}
 		if c.Message.Thinking != "" {
 			msg["reasoning"] = c.Message.Thinking
 		}
+		if calls := out.toolCalls(c.Message.ToolCalls); len(calls) > 0 {
+			msg["tool_calls"] = calls
+		}
 		whole := map[string]any{"id": out.id, "object": "chat.completion", "created": out.created, "model": model,
 			"system_fingerprint": "fp_ollama",
-			"choices":            []any{map[string]any{"index": 0, "message": msg, "finish_reason": finishReason(c.DoneReason)}}}
+			"choices": []any{map[string]any{"index": 0, "message": msg,
+				"finish_reason": finishReason(c.DoneReason, out.calls > 0)}}}
 		if u := c.usage(); u != nil {
 			whole["usage"] = u
 		}
@@ -685,16 +998,17 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 			if c.Done {
 				content += lead.flush()
 			}
-			if content != "" || c.Message.Thinking != "" {
-				if !sendBody(out.delta(content, c.Message.Thinking)) {
+			calls := out.toolCalls(c.Message.ToolCalls)
+			if content != "" || c.Message.Thinking != "" || len(calls) > 0 {
+				if !sendBody(out.delta(content, c.Message.Thinking, calls)) {
 					return
 				}
 			}
 			if c.Done {
-				if !out.role && !sendBody(out.delta("", "")) { // an empty answer still names its role
+				if !out.role && !sendBody(out.delta("", "", nil)) { // an empty answer still names its role
 					return
 				}
-				if !sendBody(out.finish(finishReason(c.DoneReason))) {
+				if !sendBody(out.finish(finishReason(c.DoneReason, out.calls > 0))) {
 					return
 				}
 				if u := c.usage(); u != nil && !sendBody(out.usage(u)) {

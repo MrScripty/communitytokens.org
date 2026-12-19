@@ -1,7 +1,9 @@
 // Package privfile writes and reads files that hold a secret: mode 0600, written whole through a
 // temporary file in the same directory, so a reader or a crash sees the old file or the new one.
-// ct-agent's configuration, ct-exec's config.json and secrets.json, and the gateway's receipt key
-// use it. It imports the standard library alone.
+// On Windows, where mode bits grant no access, a written file gets an access list that lets its
+// user alone open it (restrict_windows.go). ct-agent's configuration, ct-exec's config.json and
+// secrets.json, and the gateway's receipt key use it. It imports the standard library, and
+// golang.org/x/sys/windows on Windows.
 package privfile
 
 import (
@@ -23,8 +25,8 @@ func (e *ModeError) Error() string {
 	return fmt.Sprintf("mode %v lets group or others read it", e.Mode)
 }
 
-// Write replaces path with b at mode 0600: a temporary file in path's directory is set to 0600,
-// written, synced and renamed over path. A missing directory is made with mode 0700.
+// Write replaces path with b at mode 0600: a temporary file in path's directory is set to 0600
+// (on Windows, its user's alone), written, synced and renamed over path. A missing directory is made with mode 0700.
 func Write(path string, b []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -71,7 +73,7 @@ func writeTemp(path string, b []byte) (tmp string, err error) {
 			_ = os.Remove(tmp)
 		}
 	}()
-	if err = f.Chmod(0o600); err != nil {
+	if err = restrict(f); err != nil {
 		return "", err
 	}
 	if _, err = f.Write(b); err != nil {
@@ -101,7 +103,8 @@ func syncDir(dir string) error {
 
 // Read reads path, at most limit bytes. It refuses a file whose mode lets group or others read or
 // write it with a *ModeError, checked on the open file before any byte is read, and a file over
-// limit with ErrTooLarge. A missing file is an error that wraps fs.ErrNotExist.
+// limit with ErrTooLarge. Windows reports every writable file as mode 0666, so there Read refuses
+// every file; its callers, the gateway and ct-exec, ship for macOS and Linux. A missing file is an error that wraps fs.ErrNotExist.
 func Read(path string, limit int64) ([]byte, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: the caller names its own private file
 	if err != nil {

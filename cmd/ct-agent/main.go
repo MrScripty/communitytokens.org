@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -49,9 +50,13 @@ A program that supervises ct-agent can keep the box token out of config.json: en
 run --token-stdin or --token-fd N reads it from the first line of standard input or of
 descriptor N at each start.
 
-enroll, configure and run take --engine-key-fd N on macOS and Linux: a supervisor whose engine
-wants a key passes it on the first line of inherited descriptor N. ct-agent sends it as a bearer
+enroll, configure and run take --engine-key-fd N: a supervisor whose engine wants a key passes it
+on the first line of inherited descriptor N. ct-agent sends it as a bearer
 token to the engine alone, and never prints or saves it; enroll and configure need --engine with it.
+
+On Windows, N in --token-fd and --engine-key-fd is the value of an inherited handle, and
+Ctrl-Break stops a run as Ctrl-C does. A supervisor that starts ct-agent in a new process group
+stops it with Ctrl-Break.
 `
 
 // runAgent serves the box; tests stand in for it.
@@ -71,8 +76,13 @@ var synopsis = map[string]string{
 	"status":    "ct-agent status [--config PATH]",
 }
 
+// stopSignals end a run the way Ctrl-C does: the agent finishes the calls in flight and exits. On
+// Windows, Go delivers Ctrl-C and Ctrl-Break as os.Interrupt, and closing the console, logging off
+// and shutting down as syscall.SIGTERM.
+var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	go func() {
 		<-ctx.Done()
 		stop() // a second Ctrl-C ends the program at once
@@ -126,7 +136,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	engineKeyFD := new(int)
 	if cmd == "enroll" || cmd == "configure" || cmd == "run" {
 		fs.IntVar(engineKeyFD, "engine-key-fd", -1, "read the engine's key from the first line of inherited file `descriptor` N "+
-			"(macOS and Linux) and send it to the engine alone as a bearer token; never printed or saved")
+			"(on Windows, an inherited handle's value) and send it to the engine alone as a bearer token; never printed or saved")
 		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions,videos, or all)")
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
@@ -136,7 +146,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.BoolVar(tokenStdin, "token-stdin", false, "read the box token from the first line of standard input; "+
 			"for a supervisor that keeps the token out of config.json")
 		fs.IntVar(tokenFD, "token-fd", -1, "read the box token from the first line of inherited file `descriptor` N "+
-			"(macOS and Linux), then close it")
+			"(on Windows, an inherited handle's value), then close it")
 	}
 	if cmd == "enroll" {
 		fs.BoolVar(noSaveToken, "no-save-token", false, "save config.json without the box token and print the token once, "+
@@ -254,12 +264,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	switch cmd {
 	case "enroll":
-		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		in, done := promptInput(os.Stdin, openTerminal)
 		env.In = in
 		err = enrollAgent(ctx, env, pos[0], *server, modelArg)
 		done()
 	case "configure":
-		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		in, done := promptInput(os.Stdin, openTerminal)
 		env.In = in
 		err = agent.Configure(ctx, env, modelArg)
 		done()
@@ -292,6 +302,22 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 		}
 		pos, args = append(pos, args[0]), args[1:]
 	}
+}
+
+// terminalFor names the file that is the terminal on goos, and the flags to open it with: the
+// console's input buffer, CONIN$, on Windows, which opens for reading and writing, and /dev/tty
+// elsewhere.
+func terminalFor(goos string) (name string, flag int) {
+	if goos == "windows" {
+		return "CONIN$", os.O_RDWR
+	}
+	return "/dev/tty", os.O_RDONLY
+}
+
+// openTerminal opens this process's terminal for the prompts.
+func openTerminal() (*os.File, error) {
+	name, flag := terminalFor(runtime.GOOS)
+	return os.OpenFile(name, flag, 0) //nolint:gosec // G304: name is /dev/tty or CONIN$, from terminalFor
 }
 
 // promptInput is where enroll reads the answer to "Share which model?": the terminal, which
