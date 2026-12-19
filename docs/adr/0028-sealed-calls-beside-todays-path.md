@@ -11,7 +11,7 @@ Today Caddy ends TLS on the gateway host and the gateway parses each call it rel
 Five sources ask for more than that:
 
 - Issue #2 records Sev's decision of 11 December 2026: an end-to-end encrypted path is the intended default, a relay that cannot read the traffic is the fallback, and the gateway "never holds a key that can decrypt a call".
-- Contributors asked on 17 December 2026 for encryption at the consumer and the agent, and pointed out that a gateway which brokers the key exchange is a man in the middle.
+- Contributors asked on 17 December 2026 (issue #245) for encryption at the consumer and the agent, and pointed out that a gateway which brokers the key exchange is a man in the middle.
 - Issue #117 records Sev's ruling of 13 December 2026: self-service owner key rotation must prove execution on the physical hardware.
 - The gates design (`docs/design/2026-12-10-gates-design.json`) specifies releases signed with a key kept off the host. That part is unbuilt, and `deploy/install.sh` checks the agent against a hash from the same server.
 - Pull request #232 proposes a gateway that avoids payload inspection, with planning on opt-in nodes. Its reviewer asked how a consumer finds a planner they trust without the gateway inspecting anything.
@@ -43,7 +43,7 @@ Follow-up records settle the rest when their stage starts: release signing as th
 - Plugin tool calls through `/mcp` stay on today's path, since the gateway checks their arguments. A sealed tool call waits for a check on the tool node.
 - The messenger stays on today's path until the consumer's client serves the messenger page. The dashboard's Try it stays on today's path, since only the gateway serves the dashboard. Sealing in a page the gateway serves protects against a reader of the host and gives no protection against an operator who changes the page.
 - A refusal of `integrations` or `mcp_servers` that reaches the agent waits for a slot and writes a status 400 ledger row, where today's gateway refusal takes no slot and writes no row. The client's own scan keeps that rare.
-- A sealed call names at most a fixed number of boxes, so it can have fewer failover targets than an unsealed call.
+- A sealed call names at most a fixed number of boxes, so it can have fewer failover targets than an unsealed call. The client can lower that number per call, so fewer boxes can open it.
 - Rooms joined by code alone stay as they are. A sealed room is a new kind with its own key.
 - The agent gains work: it opens, checks, seals and re-emits each sealed answer. A second request path adds tests, which must fit the 60 second budget.
 - The key notice changes, which moves the text pinned by `TestPageCopy`, the demo design, the demo plan, the security architecture page and the handout.
