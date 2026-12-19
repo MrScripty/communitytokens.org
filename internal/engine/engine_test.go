@@ -821,53 +821,12 @@ func TestProbeCapabilitiesGlobalJSONParser(t *testing.T) {
 	}
 }
 
-// TestDetectPumas: Pumas Library is a gateway over several runtimes. It is named Pumas Library
-// when its /v1/models entries say "owned_by": "pumas" or its Server header names Pumas, and the
-// version comes from the Server header. The header wins over an owned_by that names a runtime
-// behind it, such as llamacpp.
-func TestDetectPumas(t *testing.T) {
-	for _, tc := range []struct {
-		name, header, models, wantVer string
-	}{
-		{"owned_by pumas, no header", "", string(fixture(t, "pumas-v1-models.json")), ""},
-		{"owned_by pumas with Pumas header", "Pumas/0.9.0", string(fixture(t, "pumas-v1-models.json")), "0.9.0"},
-		{"pumas-library header", "pumas-library/0.9.1 (linux)", `{"object":"list","data":[{"id":"m","owned_by":"local"}]}`, "0.9.1"},
-		{"Pumas header over owned_by llamacpp", "Pumas/0.9.0", `{"object":"list","data":[{"id":"m","owned_by":"llamacpp"}]}`, "0.9.0"},
-	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if tc.header != "" {
-				w.Header().Set("Server", tc.header)
-			}
-			if r.URL.Path == "/v1/models" {
-				_, _ = w.Write([]byte(tc.models))
-				return
-			}
-			http.NotFound(w, r) // Pumas answers no /props or /version
-		}))
-		info, _, err := DetectAt(context.Background(), srv.URL)
-		srv.Close()
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		if info.Name != NamePumas || info.Version != tc.wantVer {
-			t.Errorf("%s: info %+v, want (%q, %q)", tc.name, info, NamePumas, tc.wantVer)
-		}
-	}
-	// Pumas on llama-server's port among the four default addresses is still Pumas Library.
-	srv := openAIStub(map[string]string{"/v1/models": string(fixture(t, "pumas-v1-models.json"))})
-	defer srv.Close()
-	found, err := detectAll(context.Background(), closedURL(t), closedURL(t), closedURL(t), srv.URL)
-	if err != nil || len(found) != 1 || found[0].Info.Name != NamePumas || !found[0].HasLoaded {
-		t.Fatalf("detectAll: %+v %v", found, err)
-	}
-}
-
-// TestDetectPerModelEngines: a gateway that fronts several runtimes says, for each /v1/models
+// TestDetectPerModelEngines: a server that fronts several runtimes says, for each /v1/models
 // entry, which engine serves the model and which endpoints it serves. Detection reads both into
-// the model, for Pumas Library and for any other server, and keeps reading context_length. A model
-// without them has neither, so the box's own engine and capabilities apply to it.
+// the model and keeps reading context_length. A model without them has neither, so the box's own
+// engine and capabilities apply to it.
 func TestDetectPerModelEngines(t *testing.T) {
-	srv := openAIStub(map[string]string{"/v1/models": string(fixture(t, "pumas-v1-models.json"))})
+	srv := openAIStub(map[string]string{"/v1/models": string(fixture(t, "router-v1-models.json"))})
 	defer srv.Close()
 	_, models, err := DetectAt(context.Background(), srv.URL)
 	if err != nil {
@@ -884,13 +843,14 @@ func TestDetectPerModelEngines(t *testing.T) {
 		t.Fatalf("models\n got %+v\nwant %+v", models, want)
 	}
 
-	// Any OpenAI-compatible gateway may send the fields. Capabilities keep the known names in their
-	// canonical order; an engine given as a bare string is a name; an engine without a name, or
-	// with a name or version past 64 bytes, is left out; whitespace is trimmed.
+	// Capabilities keep the known names in their canonical order; an engine of another shape, or
+	// without a name, or with a name past 64 bytes, is left out, and so is a version past 64 bytes;
+	// whitespace is trimmed.
 	long := strings.Repeat("x", 65)
 	other := openAIStub(map[string]string{"/v1/models": `{"object":"list","data":[` +
 		`{"id":"a","owned_by":"openai","engine":" vllm ","capabilities":["Images","embeddings","chat","chat"]},` +
-		`{"id":"b","owned_by":"openai","engine":{"version":"1.0"},"capabilities":["embeddings"]},` +
+		`{"id":"b","owned_by":"openai","engine":{"name":" vllm ","version":" 0.9 "},"capabilities":["embeddings"]},` +
+		`{"id":"b2","owned_by":"openai","engine":{"version":"1.0"}},` +
 		`{"id":"c","owned_by":"openai","engine":{"name":"` + long + `"}},` +
 		`{"id":"d","owned_by":"openai","engine":{"name":"exllamav3","version":"` + long + `"}},` +
 		`{"id":"e","owned_by":"openai","engine":42,"capabilities":"chat"}]}`})
@@ -903,8 +863,9 @@ func TestDetectPerModelEngines(t *testing.T) {
 		t.Errorf("info %+v, want %s", info, NameGeneric)
 	}
 	want = []proto.Model{
-		{Name: "a", Engine: &proto.ModelEngine{Name: "vllm"}, Capabilities: []string{proto.CapChat, proto.CapImages}},
-		{Name: "b"},
+		{Name: "a", Capabilities: []string{proto.CapChat, proto.CapImages}},
+		{Name: "b", Engine: &proto.ModelEngine{Name: "vllm", Version: "0.9"}},
+		{Name: "b2"},
 		{Name: "c"},
 		{Name: "d", Engine: &proto.ModelEngine{Name: "exllamav3"}},
 		{Name: "e"},

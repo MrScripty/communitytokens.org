@@ -1612,7 +1612,7 @@ type relay struct {
 	allowTools bool             // producer opt-in for client-side OpenAI tool-calling fields
 	endpoints  map[string]bool  // empty allows all endpoints; otherwise only listed capability names
 	// modelCaps holds the endpoints each model serves when its engine says, after the allowlist
-	// (allowedModels). A model missing here takes the box's endpoints (ADR 0025).
+	// (allowedModels). A model missing here takes the box's endpoints (ADR 0038).
 	modelCaps map[string][]string
 	say       func(format string, args ...any)
 	seq       atomic.Int64
@@ -1621,7 +1621,7 @@ type relay struct {
 }
 
 // allowedModels applies the producer's endpoint allowlist to each model's own capabilities, as
-// filterCapabilities does to the box's (ADR 0012, ADR 0025). A model whose engine names no
+// filterCapabilities does to the box's (ADR 0012, ADR 0038). A model whose engine names no
 // capabilities keeps none and takes the box's. A model whose every capability the allowlist leaves
 // out is not shared, and say prints a line for it. It returns an error when no model is left.
 func allowedModels(say func(format string, args ...any), models []proto.Model, allow []string) ([]proto.Model, error) {
@@ -1651,7 +1651,7 @@ func allowedModels(say func(format string, args ...any), models []proto.Model, a
 
 // boxCapabilities is the endpoints the box offers: probed, the engine's endpoints after the
 // allowlist, narrowed to what the shared models serve when every one of them names its own
-// capabilities (ADR 0025). An engine in front of several runtimes has routes for endpoints that
+// capabilities (ADR 0038). An engine in front of several runtimes has routes for endpoints that
 // none of the shared models serves, and the card would otherwise offer them. When any shared
 // model names none, it takes the box's endpoints, so the probed ones stand, as they do when the
 // models serve none of them.

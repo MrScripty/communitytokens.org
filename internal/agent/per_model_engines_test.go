@@ -15,26 +15,27 @@ import (
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
-// pumasModels is a Pumas Library model list as ADR 0025 describes it: each entry names the
-// runtime that serves it and the endpoints it serves, and one older entry names neither.
-const pumasModels = `{"object":"list","data":[` +
-	`{"id":"qwen3-8b","object":"model","owned_by":"pumas","engine":{"name":"llama.cpp","version":"b1234"},"capabilities":["chat"],"context_length":32768},` +
-	`{"id":"flux2-klein","object":"model","owned_by":"pumas","engine":{"name":"sd.cpp","version":"master-ab12cd3"},"capabilities":["images"]},` +
-	`{"id":"kokoro-82m","object":"model","owned_by":"pumas","engine":{"name":"ONNX Runtime","version":"1.22.0"},"capabilities":["speech"]},` +
-	`{"id":"plain-model","object":"model","owned_by":"pumas"},` +
-	`{"id":"whisper-v3","object":"model","owned_by":"pumas","engine":{"name":"whisper.cpp"},"capabilities":["transcriptions"]}]}`
+// routerModels is the model list of a server in front of several runtimes, as ADR 0038 describes
+// it: each entry names the runtime that serves it and the endpoints it serves, and one entry names
+// neither.
+const routerModels = `{"object":"list","data":[` +
+	`{"id":"qwen3-8b","object":"model","owned_by":"router","engine":{"name":"llama.cpp","version":"b1234"},"capabilities":["chat"],"context_length":32768},` +
+	`{"id":"flux2-klein","object":"model","owned_by":"router","engine":{"name":"sd.cpp","version":"master-ab12cd3"},"capabilities":["images"]},` +
+	`{"id":"kokoro-82m","object":"model","owned_by":"router","engine":{"name":"ONNX Runtime","version":"1.22.0"},"capabilities":["speech"]},` +
+	`{"id":"plain-model","object":"model","owned_by":"router"},` +
+	`{"id":"whisper-v3","object":"model","owned_by":"router","engine":{"name":"whisper.cpp"},"capabilities":["transcriptions"]}]}`
 
-// pumasEngine stands in for Pumas Library: one OpenAI-compatible address in front of several
-// runtimes, with an OpenAPI list of the endpoints it serves. It counts the calls that reach it.
-type pumasEngine struct {
+// routerEngine stands in for one OpenAI-compatible address in front of several runtimes, with an
+// OpenAPI list of the endpoints it serves. It counts the calls that reach it.
+type routerEngine struct {
 	srv          *httptest.Server
 	chats, image atomic.Int32
 }
 
-func newPumasEngine(t *testing.T) *pumasEngine {
-	e := &pumasEngine{}
+func newRouterEngine(t *testing.T) *routerEngine {
+	e := &routerEngine{}
 	m := http.NewServeMux()
-	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, pumasModels) })
+	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, routerModels) })
 	m.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"paths":{"/v1/chat/completions":{},"/v1/images/generations":{},"/v1/audio/speech":{}}}`)
 	})
@@ -49,22 +50,22 @@ func newPumasEngine(t *testing.T) *pumasEngine {
 		_, _ = io.WriteString(w, `{"created":1,"data":[{"b64_json":"AA=="}]}`)
 	})
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Server", "Pumas/0.9.0")
+		w.Header().Set("Server", "router/1.2.0")
 		m.ServeHTTP(w, r)
 	}))
 	t.Cleanup(e.srv.Close)
 	return e
 }
 
-// TestPumasPerModelEngines: run serves a Pumas Library box whose models each carry their own
-// engine and capabilities. The card names Pumas Library and each model's engine, and each model's
+// TestRunPerModelEngines: run serves a box whose models each carry their own engine and
+// capabilities. The card names the server and each model's engine, and each model's
 // capabilities pass through the producer's endpoint allowlist, as the box's do (ADR 0012): a model
 // whose every capability the allowlist leaves out is not shared, and says so. The relay refuses a
 // call for an endpoint the model does not serve with 404 and a reason, before the engine sees it,
 // so the unified router fails over to another box and cools only that model's endpoint on this
 // one; a model without capabilities of its own takes the box's.
-func TestPumasPerModelEngines(t *testing.T) {
-	eng, gw := newPumasEngine(t), newFakeGateway(t)
+func TestRunPerModelEngines(t *testing.T) {
+	eng, gw := newRouterEngine(t), newFakeGateway(t)
 	env, out := newTestEnv(t, "")
 	env.AllowEndpoints, env.AllowEndpointsSet = []string{proto.CapChat, proto.CapImages}, true
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen3-8b", "flux2-klein", "kokoro-82m", "plain-model")
@@ -72,7 +73,7 @@ func TestPumasPerModelEngines(t *testing.T) {
 	c := gw.next(t)
 
 	card := c.hello.Card
-	if card.Engine.Name != engine.NamePumas || card.Engine.Version != "0.9.0" {
+	if card.Engine.Name != "router" || card.Engine.Version != "1.2.0" {
 		t.Fatalf("card engine %+v", card.Engine)
 	}
 	if want := []string{proto.CapChat, proto.CapImages}; !reflect.DeepEqual(card.Capabilities, want) {
@@ -117,7 +118,7 @@ func TestPumasPerModelEngines(t *testing.T) {
 // and its capabilities after the allowlist, and leaves out a model the allowlist leaves nothing
 // of. When the allowlist leaves nothing of any chosen model, enroll stops before it redeems.
 func TestEnrollPerModelEngines(t *testing.T) {
-	eng := newPumasEngine(t)
+	eng := newRouterEngine(t)
 	tgw := newTestGateway(t)
 	env, out := newTestEnv(t, eng.srv.URL)
 	env.AllowEndpoints, env.AllowEndpointsSet = []string{proto.CapImages}, true
@@ -138,7 +139,7 @@ func TestEnrollPerModelEngines(t *testing.T) {
 		{Name: "flux2-klein", Engine: &proto.ModelEngine{Name: "sd.cpp", Version: "master-ab12cd3"}, Capabilities: []string{proto.CapImages}},
 		{Name: "plain-model"},
 	}
-	if card.Engine.Name != engine.NamePumas || !reflect.DeepEqual(card.Models, want) {
+	if card.Engine.Name != "router" || !reflect.DeepEqual(card.Models, want) {
 		t.Fatalf("redeemed card %+v\nmodels %+v", card.Engine, card.Models)
 	}
 	if cfg := loadTestConfig(t, env); !reflect.DeepEqual(cfg.Models, []string{"flux2-klein", "plain-model"}) {
@@ -153,11 +154,11 @@ func TestEnrollPerModelEngines(t *testing.T) {
 	}
 }
 
-// TestPumasBoxCapabilitiesFromModels: when every shared model names its own capabilities, the
+// TestBoxCapabilitiesFromModels: when every shared model names its own capabilities, the
 // box offers only what those models serve, so a box sharing one chat model does not offer images
 // because its engine has an images route. A shared model without capabilities of its own keeps
 // the box's probed endpoints.
-func TestPumasBoxCapabilitiesFromModels(t *testing.T) {
+func TestBoxCapabilitiesFromModels(t *testing.T) {
 	for _, tc := range []struct {
 		models []string
 		want   []string
@@ -168,7 +169,7 @@ func TestPumasBoxCapabilitiesFromModels(t *testing.T) {
 		{[]string{"whisper-v3"}, []string{proto.CapChat, proto.CapImages, proto.CapSpeech}}, // serves none of them
 	} {
 		t.Run(strings.Join(tc.models, "+"), func(t *testing.T) {
-			eng, gw := newPumasEngine(t), newFakeGateway(t)
+			eng, gw := newRouterEngine(t), newFakeGateway(t)
 			env, _ := newTestEnv(t, "")
 			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, tc.models...)
 			startRun(t, env)
@@ -180,7 +181,7 @@ func TestPumasBoxCapabilitiesFromModels(t *testing.T) {
 	}
 
 	// enroll sends the same on the card it redeems with.
-	eng := newPumasEngine(t)
+	eng := newRouterEngine(t)
 	tgw := newTestGateway(t)
 	env, out := newTestEnv(t, eng.srv.URL)
 	s := tgw.start(t, "sevslaptop")

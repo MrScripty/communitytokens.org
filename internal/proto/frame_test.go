@@ -133,7 +133,7 @@ func TestFrameWireKeys(t *testing.T) {
 }
 
 // TestModelEngineWireKeys pins the per-model engine and capabilities a gateway over several
-// runtimes reports (ADR 0025). Both are left out when the engine does not say, so a card from an
+// runtimes reports (ADR 0038). Both are left out when the engine does not say, so a card from an
 // engine with one runtime encodes as it did before, and an older gateway ignores the two keys.
 func TestModelEngineWireKeys(t *testing.T) {
 	m := Model{Name: "qwen3-8b", ContextLength: 32768, ContextLabel: "served",

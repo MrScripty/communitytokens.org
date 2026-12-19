@@ -158,18 +158,18 @@ type Model struct {
 	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama. On
 	// Ollama the agent serves such a model through its native chat with thinking off.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
-	// Engine names the runtime that serves this model when the engine is a gateway over several
-	// runtimes, such as Pumas Library, and says so in its model list. Nil when it does not say: the
-	// card's Engine serves the model (ADR 0025).
+	// Engine names the runtime that serves this model when the engine is a server in front of
+	// several runtimes and says so in its model list. Nil when it does not say: the card's Engine
+	// serves the model (ADR 0038).
 	Engine *ModelEngine `json:"engine,omitempty"`
 	// Capabilities lists the endpoints this model serves, in the names of Card.Capabilities, after
 	// the producer's endpoint allowlist. Empty when the engine does not say: the card's
-	// Capabilities apply to the model (ADR 0025).
+	// Capabilities apply to the model (ADR 0038).
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
-// ModelEngine is the runtime behind one model of a gateway that fronts several, such as
-// llama.cpp for chat and sd.cpp for images behind Pumas Library.
+// ModelEngine is the runtime behind one model of a server that fronts several, such as llama.cpp
+// for chat and sd.cpp for images behind one router.
 type ModelEngine struct {
 	Name    string `json:"name"`
 	Version string `json:"version,omitempty"`

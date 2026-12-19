@@ -1,5 +1,5 @@
-// Package engine detects a local Ollama, LM Studio, vLLM, llama.cpp llama-server, Strata, Pumas
-// Library or another OpenAI-compatible server and lists its models.
+// Package engine detects a local Ollama, LM Studio, vLLM or llama.cpp llama-server and lists its
+// models.
 package engine
 
 import (
@@ -32,7 +32,6 @@ const (
 	NameVLLM     = "vLLM"
 	NameLlama    = "llama.cpp llama-server"
 	NameStrata   = "Strata"
-	NamePumas    = "Pumas Library"
 	NameGeneric  = "OpenAI-compatible server"
 )
 
@@ -409,10 +408,10 @@ func parameterCount(mi map[string]json.RawMessage) string {
 //	llama-server (ggml-org/llama.cpp, tools/server/README.md): each /v1/models entry has
 //	"owned_by": "llamacpp"; GET /props has default_generation_settings.n_ctx, the context the
 //	server runs with, and model_path.
-//	Pumas Library, a gateway over several runtimes: each /v1/models entry has "owned_by": "pumas",
-//	and its Server header is Pumas/<version>. Each entry may name the runtime that serves it, as
-//	"engine": {"name": ..., "version": ...}, and the endpoints it serves, as "capabilities".
-//	detectOpenAI reads those two from any server's entries (modelEngine, modelCapabilities).
+//	A server in front of several runtimes may name, in each /v1/models entry, the runtime that
+//	serves the model, as "engine": {"name": ..., "version": ...}, and the endpoints it serves, as
+//	"capabilities" (ADR 0038). detectOpenAI reads both from any server (modelEngine,
+//	modelCapabilities).
 func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo, []proto.Model, error) {
 	var list struct {
 		Data []struct {
@@ -439,14 +438,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	}
 	servedCtx := 0
 	lowerOwned := strings.ToLower(ownedBy)
-	serverName, serverVer := parseServerHeader(hdr.Get("Server"))
-	pumasHeader := isPumas(serverName)
 	switch {
-	case pumasHeader || strings.Contains(lowerOwned, "pumas"):
-		info.Name = NamePumas
-		if pumasHeader {
-			info.Version = serverVer
-		}
 	case lowerOwned == "vllm":
 		info.Name = NameVLLM
 		var ver struct {
@@ -474,9 +466,9 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			info.Version = ver.Version
 		}
 	default:
-		if serverName != "" {
-			info.Name = serverName
-			info.Version = serverVer
+		if name, ver := parseServerHeader(hdr.Get("Server")); name != "" {
+			info.Name = name
+			info.Version = ver
 		}
 	}
 	models := make([]proto.Model, 0, len(list.Data))
@@ -505,16 +497,13 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 // is left out, as parseServerHeader leaves out a long product token.
 const maxEngineField = 64
 
-// modelEngine reads a model list entry's "engine": {"name": ..., "version": ...}, or a bare
-// string, which is the name. It is nil when the entry names no engine, the name is past
-// maxEngineField, or the value has another shape. A version past maxEngineField is left out.
+// modelEngine reads a model list entry's "engine": {"name": ..., "version": ...}. It is nil when
+// the entry names no engine, the name is past maxEngineField, or the value has another shape. A
+// version past maxEngineField is left out.
 func modelEngine(raw json.RawMessage) *proto.ModelEngine {
 	var e proto.ModelEngine
-	if json.Unmarshal(raw, &e.Name) != nil {
-		e.Name = ""
-		if json.Unmarshal(raw, &e) != nil {
-			return nil
-		}
+	if json.Unmarshal(raw, &e) != nil {
+		return nil
 	}
 	e.Name, e.Version = strings.TrimSpace(e.Name), strings.TrimSpace(e.Version)
 	if e.Name == "" || len(e.Name) > maxEngineField {
@@ -534,16 +523,6 @@ func modelCapabilities(raw json.RawMessage) []string {
 		return nil
 	}
 	return proto.NormalizeCapabilities(caps)
-}
-
-// isPumas reports whether a Server header's product token names Pumas Library: Pumas or
-// pumas-library, in any case.
-func isPumas(product string) bool {
-	switch strings.ToLower(product) {
-	case "pumas", "pumas-library", "pumaslibrary":
-		return true
-	}
-	return false
 }
 
 // genericHTTPServers are common HTTP runtimes or proxies whose Server header names the web
