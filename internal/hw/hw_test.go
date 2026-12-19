@@ -74,3 +74,30 @@ func TestParseLinuxMultiGPU(t *testing.T) {
 		t.Fatalf("unparseable VRAM: got %q, want %q", g.GPU, "Tesla T4")
 	}
 }
+
+func TestParseWindows(t *testing.T) {
+	got := ParseWindows(" AMD Ryzen 9 7950X 16-Core Processor  ", 68_719_476_736, "NVIDIA GeForce RTX 5090, 32607 MiB\n")
+	want := proto.Hardware{Chip: "AMD Ryzen 9 7950X 16-Core Processor", MemoryGB: 64, GPU: "NVIDIA GeForce RTX 5090 (32 GB)"}
+	if got != want {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	if g := ParseWindows("Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU", 34_359_738_368, ""); g.GPU != "" || g.MemoryGB != 32 {
+		t.Fatalf("no nvidia-smi: got %+v", g)
+	}
+}
+
+func TestWindowsOS(t *testing.T) {
+	for _, tc := range []struct {
+		major, minor, build uint32
+		want                string
+	}{
+		{10, 0, 26100, "Windows 11 (build 26100)"},
+		{10, 0, 22000, "Windows 11 (build 22000)"},
+		{10, 0, 19045, "Windows 10 (build 19045)"},
+		{6, 3, 9600, "Windows 6.3 (build 9600)"},
+	} {
+		if got := WindowsOS(tc.major, tc.minor, tc.build); got != tc.want {
+			t.Errorf("WindowsOS(%d, %d, %d) = %q, want %q", tc.major, tc.minor, tc.build, got, tc.want)
+		}
+	}
+}

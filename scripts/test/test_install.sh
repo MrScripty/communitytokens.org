@@ -230,6 +230,14 @@ for row in "Linux riscv64" "Linux i686" "Linux armv7l" "FreeBSD amd64" "MINGW64_
 	expect "uname ${s} ${m}: nothing downloaded or run" untouched
 done
 
+# Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps in the README.
+for s in MINGW64_NT-10.0-19045 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-22631; do
+	newhome
+	run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" "FAKE_UNAME_S=${s}" "FAKE_UNAME_M=x86_64" -- "${code}"
+	expect "uname ${s} points to the README's Windows steps" failed_with "#share-from-windows"
+	expect "uname ${s}: nothing downloaded or run" untouched
+done
+
 # The code: required, one argument, and only the characters a code has.
 newhome
 run_install "${home}" /bin/sh --

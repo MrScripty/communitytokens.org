@@ -57,7 +57,8 @@ readonly RELEASE_GATE=origin-main
 readonly INTERIM_BRANCH=build/demo
 readonly DOMAIN=communitytokens.org
 readonly REPO=economyofwisdom/communitytokens.org
-readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64"
+readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64
+	ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 readonly EXECS="ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64"
 readonly REMOTE=/usr/local/lib/ct/deploy-remote.sh
 readonly JOBS=/var/lib/ct-deploy
