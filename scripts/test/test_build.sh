@@ -115,6 +115,33 @@ expect "SHA256SUMS verifies" sums_verify "${a}"
 summed=$(awk '{print $2}' "${a}/SHA256SUMS" | tr '\n' ' ')
 expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ${execs} ct-gateway-linux-arm64 install.sh "
 
+# The release workflow uploads the files scripts/release-assets.sh names: each file SHA256SUMS
+# lists, then SHA256SUMS. Copied alone into a folder of their own, they verify.
+assets=$("${root}/scripts/release-assets.sh" "${a}" 2>&1 | tr '\n' ' ') || true
+expect "release assets are every file SHA256SUMS lists, then SHA256SUMS" test "${assets}" = "${summed}SHA256SUMS "
+r=${work}/release
+mkdir -p "${r}"
+for f in ${assets}; do
+	if [[ -f "${a}/${f}" ]]; then cp "${a}/${f}" "${r}/"; fi
+done
+expect "the release assets alone verify" sums_verify "${r}"
+refuses() { # refuses DIR: scripts/release-assets.sh DIR fails and prints no asset name
+	local said
+	if said=$("${root}/scripts/release-assets.sh" "$1" 2>/dev/null); then return 1; fi
+	test -z "${said}"
+}
+e=${work}/assets-missing
+mkdir -p "${e}"
+cp "${a}/SHA256SUMS" "${e}/"
+expect "release assets refuse a SHA256SUMS whose files are absent" refuses "${e}"
+e=${work}/assets-path
+mkdir -p "${e}/sub"
+printf 'x\n' >"${e}/sub/x"
+printf '%064d  sub/x\n' 0 >"${e}/SHA256SUMS"
+expect "release assets refuse a name with a folder in it" refuses "${e}"
+mkdir -p "${work}/assets-none"
+expect "release assets refuse a folder with no SHA256SUMS" refuses "${work}/assets-none"
+
 # With -trimpath, go version -m leaves -ldflags out, so the stamped strings are looked for in the
 # binary itself; the native agent's `version` and the deploy's `ct-gateway version` read them back.
 stamped() { # stamped BINARY STRING...: each STRING is in BINARY, built with -trimpath and no CGO
