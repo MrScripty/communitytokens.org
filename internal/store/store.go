@@ -608,6 +608,7 @@ var (
 	ErrInviteUsed  = errors.New("invite already used")
 	ErrStale       = errors.New("enrollment is not in the state this step needs")
 	ErrBoxDisabled = errors.New("box is disabled")
+	ErrKeyDisabled = errors.New("owner key is disabled")
 )
 
 // Invite is one producer invite. Code is the SHA-256 of what the admin handed out.
@@ -751,15 +752,18 @@ type Confirm struct {
 	Now        time.Time
 }
 
-// ConfirmEnrollment, in one transaction, uses the enrollment's invite and marks the enrollment
-// confirmed. For a free name it creates the box with c.OwnerKey as its owner key. For a taken name
-// the enrollment must have proved possession of that same box (its Proof is the box's owner key
-// id); the box keeps its created time, usage and owner key unchanged, takes the new card, and its
-// token is cleared until the agent collects a new one. Either way the box records the enrollment,
-// so only this enrollment's agent collects the next token. An empty display name keeps the box's own,
-// or on a new box is the box name. The enrollment's location replaces the box's; a nil one keeps it
-// (none on a new box). It returns the owner key id and whether c.OwnerKey was issued.
-// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this box).
+// ConfirmEnrollment, in one transaction, uses the enrollment's invite (when one was supplied) and
+// marks the enrollment confirmed. For a free name an invite is required and it creates the box
+// with c.OwnerKey as its owner key. For a taken name the enrollment must have proved possession of
+// that same box (its Proof is the box's owner key id); the box keeps its created time, usage and
+// owner key unchanged, takes the new card, and its token is cleared until the agent collects a new
+// one. An uninvited re-enrollment (empty invite) requires an existing, enabled box whose owner key
+// is enabled and matches Proof. Either way the box records the enrollment, so only this
+// enrollment's agent collects the next token. An empty display name keeps the box's own, or on a
+// new box is the box name. The enrollment's location replaces the box's; a nil one keeps it (none
+// on a new box). It returns the owner key id and whether c.OwnerKey was issued.
+// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this
+// box), ErrBoxDisabled, ErrKeyDisabled.
 func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -777,17 +781,23 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 	if state != "redeemed" || exp <= c.Now.Unix() {
 		return "", false, ErrStale
 	}
-	if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
-		if errors.Is(err, ErrStale) {
-			return "", false, ErrInviteUsed
+	if invite != "" {
+		if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
+			if errors.Is(err, ErrStale) {
+				return "", false, ErrInviteUsed
+			}
+			return "", false, err
 		}
-		return "", false, err
 	}
 	k := c.OwnerKey
 	k.OwnerBox = box
 	var ownerID string
-	err = tx.QueryRowContext(ctx, `SELECT owner_key_id FROM boxes WHERE name=?`, box).Scan(&ownerID)
+	var boxDisabled bool
+	err = tx.QueryRowContext(ctx, `SELECT owner_key_id, disabled FROM boxes WHERE name=?`, box).Scan(&ownerID, &boxDisabled)
 	if errors.Is(err, sql.ErrNoRows) {
+		if invite == "" {
+			return "", false, ErrNameTaken
+		}
 		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil {
 			return "", false, err
 		}
@@ -816,18 +826,26 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	if err != nil {
 		return "", false, err
 	}
+	if invite == "" && boxDisabled {
+		return "", false, ErrBoxDisabled
+	}
 	if proof == "" || proof != ownerID {
 		return "", false, ErrNameTaken
 	}
 	issued := false
-	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM keys WHERE id=?`, ownerID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+	var keyDisabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT disabled FROM keys WHERE id=?`, ownerID).Scan(&keyDisabled); errors.Is(err, sql.ErrNoRows) {
+		if invite == "" {
+			return "", false, ErrKeyDisabled
+		}
 		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
 			return "", false, err
 		}
 		ownerID, issued = k.ID, true
 	} else if err != nil {
 		return "", false, err
+	} else if invite == "" && keyDisabled {
+		return "", false, ErrKeyDisabled
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
 machine_id=?, owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,

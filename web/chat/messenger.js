@@ -539,7 +539,7 @@
       if (state.box && state.box.isPool) {
         if (name === "auto") {
           const n = state.box.onlineCount;
-          return "auto (best available · " + n + (n === 1 ? " box" : " boxes") + ")";
+          return "auto (fastest available · " + n + (n === 1 ? " box" : " boxes") + ")";
         }
         const count = state.box.modelReplicas ? (state.box.modelReplicas.get(name) || 0) : 0;
         return count > 1 ? isolated(name) + " (" + count + " boxes)" : isolated(name);

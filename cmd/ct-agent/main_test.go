@@ -91,6 +91,50 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
+// TestPreloadFlag: run preloads the first shared model unless --no-preload says otherwise, and the
+// help says what the flag turns off and why a producer would. Other commands take no such flag.
+func TestPreloadFlag(t *testing.T) {
+	var got []bool
+	runAgent = func(_ context.Context, env agent.Env) error {
+		got = append(got, env.Preload)
+		return nil
+	}
+	t.Cleanup(func() { runAgent = agent.Run })
+	config := filepath.Join(t.TempDir(), "config.json")
+	for _, tc := range []struct {
+		args   []string
+		code   int
+		want   []bool
+		errOut string
+	}{
+		{[]string{"run", "--config", config}, 0, []bool{true}, ""},
+		{[]string{"run", "--no-preload", "--config", config}, 0, []bool{false}, ""},
+		{[]string{"run", "--no-preload=false", "--config", config}, 0, []bool{true}, ""},
+		{[]string{"status", "--no-preload"}, 2, nil, "flag provided but not defined: -no-preload"},
+	} {
+		got = nil
+		var errOut bytes.Buffer
+		if code := run(context.Background(), tc.args, io.Discard, &errOut); code != tc.code || !reflect.DeepEqual(got, tc.want) ||
+			!strings.Contains(errOut.String(), tc.errOut) {
+			t.Errorf("%q: exit %d, agent got %v\nstderr %q", tc.args, code, got, errOut.String())
+		}
+	}
+	var out bytes.Buffer
+	help := func() string { return strings.Join(strings.Fields(out.String()), " ") }
+	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]") ||
+		!strings.Contains(help(), "-no-preload leave the first shared model unloaded until a call needs it") ||
+		!strings.Contains(help(), "a large model holds the computer's memory while it stays loaded") {
+		t.Errorf("run --help: exit %d\n%s", code, out.String())
+	}
+	out.Reset()
+	if code := run(context.Background(), []string{"help"}, &out, io.Discard); code != 0 ||
+		!strings.Contains(help(), "ct-agent run [--keep-alive DURATION] [--no-preload]") ||
+		!strings.Contains(help(), "loads the first shared model once connected and keeps it loaded") {
+		t.Errorf("help: exit %d\n%s", code, out.String())
+	}
+}
+
 // TestKeepAliveFlag: run takes --keep-alive as a Go duration, 30m when it is left out; 0 reaches
 // the agent as 0, which leaves Ollama's own setting. A value that is no duration, or below 0, stops
 // run before it starts, with the flag's usage.
@@ -130,20 +174,22 @@ func TestKeepAliveFlag(t *testing.T) {
 			t.Errorf("%q: no usage line in %q", tc.args, errOut.String())
 		}
 	}
-	// The help says which models the keep-alive reaches: those served through Ollama's native
-	// chat. The /v1 passthrough carries none, so other models keep the engine's own setting.
-	const native = "models ct-agent serves through Ollama's native chat"
+	// The help says which calls the keep-alive reaches: every shared model's on Ollama. A native
+	// chat carries it, and after a call through Ollama's OpenAI-compatible API ct-agent sends it
+	// on its own. Other engines keep their own setting.
 	var out bytes.Buffer
+	help := func() string { return strings.Join(strings.Fields(out.String()), " ") }
 	if code := run(context.Background(), []string{"run", "--help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]") ||
+		!strings.Contains(out.String(), "Usage: ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]") ||
 		!strings.Contains(out.String(), "-keep-alive duration") || !strings.Contains(out.String(), "(default 30m0s)") ||
-		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), native) ||
-		!strings.Contains(out.String(), "other models keep the engine's own setting") {
+		!strings.Contains(help(), "how long Ollama keeps a shared model loaded after each call") ||
+		!strings.Contains(help(), "after a call through Ollama's OpenAI-compatible API, ct-agent sends it in a short call of its own") ||
+		!strings.Contains(help(), "other engines keep their own setting") {
 		t.Errorf("run --help: exit %d\n%s", code, out.String())
 	}
 	out.Reset()
 	if code := run(context.Background(), []string{"help"}, &out, io.Discard); code != 0 ||
-		!strings.Contains(strings.Join(strings.Fields(out.String()), " "), "for "+native+", Ollama keeps them loaded DURATION") {
+		!strings.Contains(help(), "Ollama keeps each shared model loaded DURATION after each call") {
 		t.Errorf("help: exit %d\n%s", code, out.String())
 	}
 }
