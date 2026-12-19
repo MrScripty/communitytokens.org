@@ -416,6 +416,9 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			MaxModelLen      int    `json:"max_model_len"`
 			ContextLength    int    `json:"context_length"`
 			MaxContextLength int    `json:"max_context_length"`
+			// Device is any JSON value, so a value of another type leaves the model's device out
+			// and the rest of the list still reads (modelDevice).
+			Device json.RawMessage `json:"device"`
 		} `json:"data"`
 	}
 	hdr, err := doWithHeader(ctx, http.MethodGet, base+"/v1/models", nil, &list)
@@ -467,7 +470,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
-		m := proto.Model{Name: d.ID}
+		m := proto.Model{Name: d.ID, Device: modelDevice(d.Device)}
 		n := servedCtx
 		if n <= 0 {
 			switch {
@@ -485,6 +488,16 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 		models = append(models, m)
 	}
 	return info, models, nil
+}
+
+// modelDevice reads a model list entry's "device": a known device name (proto.NormalizeDevice), or
+// "" when the entry names none, names another, or holds something other than a string.
+func modelDevice(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return proto.NormalizeDevice(s)
 }
 
 // genericHTTPServers are common HTTP runtimes or proxies whose Server header names the web

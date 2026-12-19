@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"slices"
 	"strings"
 	"sync"
 
@@ -158,6 +159,43 @@ type Model struct {
 	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama. On
 	// Ollama the agent serves such a model through its native chat with thinking off.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
+	// Device is where the engine runs this model, from its /v1/models entry's "device": "cpu" or a
+	// GPU kind (NormalizeDevice). Empty when the engine does not say; the card's Hardware is then
+	// all that is known of it (ADR 0039).
+	Device string `json:"device,omitempty"`
+}
+
+// DeviceCPU is the Device of a model the engine runs on the CPU.
+const DeviceCPU = "cpu"
+
+// knownDevices are the names a model's Device may hold: the CPU, and the kinds of GPU an engine
+// names.
+var knownDevices = []string{DeviceCPU, "cuda", "rocm", "vulkan", "metal", "sycl", "opencl"}
+
+// NormalizeDevice is s trimmed and in lower case when it is a known device name, else "": a name
+// outside the list is no device, so no text an engine chose reaches a page.
+func NormalizeDevice(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if slices.Contains(knownDevices, s) {
+		return s
+	}
+	return ""
+}
+
+// ServesOnGPU reports whether the card's GPU does a shared model's work: the card reports a GPU,
+// by name or by its cores, and some shared model runs on a GPU or does not say where it runs. A
+// card whose every shared model runs on the CPU, by its engine's word, has a GPU that serves none
+// of them (ADR 0039).
+func (c Card) ServesOnGPU() bool {
+	if strings.TrimSpace(c.Hardware.GPU) == "" && c.Hardware.GPUCores <= 0 {
+		return false
+	}
+	for _, m := range c.Models {
+		if NormalizeDevice(m.Device) != DeviceCPU {
+			return true
+		}
+	}
+	return len(c.Models) == 0
 }
 
 // ModelKeyOnce reports whether a chat request body is a JSON object with at most one top-level key
