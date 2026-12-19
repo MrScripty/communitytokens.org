@@ -403,7 +403,7 @@ ct-agent ships for windows/amd64 and windows/arm64 as `ct-agent-windows-<arch>.e
 | The prompts | `enroll` and `configure` ask on the console's input buffer, `CONIN$`, in place of `/dev/tty` | `cmd/ct-agent/main.go` |
 | `config.json` | Mode 0600 grants nothing on Windows. The file gets a protected access list with one entry, full access for the user who wrote it, so it inherits no entry from its folder. An administrator can still take ownership of it, as root can read a 0600 file. The folder keeps the access list it inherits from the user's profile | `internal/privfile/restrict_windows.go` |
 | Hardware | The processor's name from the registry, memory from `GlobalMemoryStatusEx`, the Windows version from `RtlGetVersion` (build 22000 and later reads as Windows 11), and NVIDIA GPUs from `nvidia-smi` when it is on `PATH` | `internal/hw/hw_windows.go`; `internal/hw/hw.go` |
-| Install | `install.sh` is for macOS and Linux. On Windows, the producer downloads `ct-agent-windows-<arch>.exe` and `SHA256SUMS` from `/dl/`, checks the checksum and runs `enroll` and `run` by hand, as the README shows | `README.md` |
+| Install | `install.sh` is for macOS and Linux. On Windows, the producer downloads `ct-agent-windows-<arch>.exe` and `SHA256SUMS` from `/dl/`, checks the checksum and runs `enroll` and `run` by hand, as [docs/windows.md](../windows.md) shows | `docs/windows.md` |
 
 ### The run lock file
 
