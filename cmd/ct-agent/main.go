@@ -3,7 +3,7 @@
 //	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
 //	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]
 //	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
+//	ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N]
 //	             [--engine-key-fd N] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
@@ -40,6 +40,8 @@ Usage:
                                                        (default 30m), and ct-agent loads the first
                                                        shared model once connected and keeps it loaded
                                                        while idle, unless --no-preload
+                                                       --rescan-every DURATION reads the engine's models
+                                                       again on that interval (default 30s; 0 turns it off)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
@@ -62,6 +64,10 @@ stops it with Ctrl-Break.
 // runAgent serves the box; tests stand in for it.
 var runAgent = agent.Run
 
+// defaultRescanEvery is how often run reads the engine's models when --rescan-every is left out: a
+// model loaded or unloaded shows on the box within it, for one loopback read of /v1/models.
+const defaultRescanEvery = 30 * time.Second
+
 // enrollAgent enrolls this computer; tests stand in for it.
 var enrollAgent = agent.Enroll
 
@@ -72,8 +78,9 @@ var synopsis = map[string]string{
 	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
 		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
-	"status":    "ct-agent status [--config PATH]",
+	"run": "ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] " +
+		"[--engine-key-fd N] [--config PATH]",
+	"status": "ct-agent status [--config PATH]",
 }
 
 // stopSignals end a run the way Ctrl-C does: the agent finishes the calls in flight and exits. On
@@ -122,12 +129,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if cmd == "enroll" || cmd == "configure" {
 		fs.StringVar(engineURL, "engine", "", "local loopback `port or URL` on 127.0.0.1 or ::1 (for example 8080 or http://127.0.0.1:8080)")
-		fs.Func("model", "the `model` (or comma-separated models, or all) to share; may be repeated; without it ct-agent lists the engine's models and asks", func(v string) error {
+		fs.Func("model", "the `model` (or comma-separated models, or all: every model the engine serves, now and later) to share; may be repeated; without it ct-agent lists the engine's models and asks", func(v string) error {
 			models = append(models, v)
 			return nil
 		})
 	}
-	keepAlive := new(time.Duration)
+	keepAlive, rescanEvery := new(time.Duration), new(time.Duration)
 	noPreload := new(bool)
 	slots := new(int)
 	allowTools := new(bool)
@@ -161,6 +168,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			"leave the first shared model unloaded until a call needs it. Without this flag, on Ollama with a keep-alive "+
 				"above 0, ct-agent loads the first shared model once connected and keeps it loaded while idle, so a chat "+
 				"waits for no load; a large model holds the computer's memory while it stays loaded")
+		fs.DurationVar(rescanEvery, "rescan-every", defaultRescanEvery,
+			"read the engine's models again on this interval, such as 30s or 5m, and share the configured ones it lists "+
+				"now, for engines that tell no one their models changed; 0 turns it off")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 	}
 	fs.Usage = func() {
@@ -176,6 +186,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if *keepAlive < 0 {
 		_, _ = fmt.Fprintf(stderr, "ct-agent: --keep-alive must be 0 or more, such as 30m or 2h\n")
+		fs.Usage()
+		return 2
+	}
+	if *rescanEvery < 0 {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: --rescan-every must be 0 or more, such as 30s or 5m; 0 turns it off\n")
 		fs.Usage()
 		return 2
 	}
@@ -251,6 +266,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		EngineURL:         *engineURL,
 		KeepAlive:         *keepAlive,
 		Preload:           !*noPreload,
+		RescanEvery:       *rescanEvery,
 		Slots:             *slots,
 		AllowTools:        *allowTools,
 		AllowToolsSet:     allowToolsSet,
