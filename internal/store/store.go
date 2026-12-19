@@ -45,7 +45,9 @@ CREATE TABLE IF NOT EXISTS usage (
   model TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER, completion_tokens INTEGER, ttft_ms INTEGER,
   duration_ms INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0,
   test INTEGER NOT NULL DEFAULT 0 CHECK (test IN (0,1)),
-  media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER);
+  media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER,
+  queue_ms INTEGER, sent_ms INTEGER, first_byte_ms INTEGER, first_reasoning_ms INTEGER, first_content_ms INTEGER,
+  last_byte_ms INTEGER, streamed INTEGER, agent_engine_sent_ms INTEGER, agent_engine_first_byte_ms INTEGER);
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
@@ -136,6 +138,16 @@ var addedColumns = [][3]string{
 	{"enrollments", "referred_by", "TEXT NOT NULL DEFAULT ''"},     // box name of the producer who referred this enrollment; "" when none
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
+	// A relayed call's per-hop marks (Hops), for admin timings alone; NULL when unknown.
+	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
+	{"usage", "sent_ms", "INTEGER"},                    // the request frame went to the agent
+	{"usage", "first_byte_ms", "INTEGER"},              // the first body frame came back
+	{"usage", "first_reasoning_ms", "INTEGER"},         // the first reasoning delta
+	{"usage", "first_content_ms", "INTEGER"},           // the first content delta: the first answer word
+	{"usage", "last_byte_ms", "INTEGER"},               // the last body frame came back
+	{"usage", "streamed", "INTEGER"},                   // 1 for a server-sent event stream, 0 for one body
+	{"usage", "agent_engine_sent_ms", "INTEGER"},       // the agent sent the request to the engine, in ms from its req frame
+	{"usage", "agent_engine_first_byte_ms", "INTEGER"}, // the engine's first answer byte reached the agent
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -265,6 +277,7 @@ type Key struct {
 // Usage is one ledger row. Token counts and TTFTMS are nil when the engine did not report them.
 // MediaKind, MediaUnit and MediaQty hold factual gateway measurements on image and audio calls;
 // EquivalentTokens holds the disclosed v1 equivalent only when the engine reported no tokens.
+// InsertUsage writes Hops; the ledger's reads leave them out, and HopTimings reads them.
 type Usage struct {
 	ID               string
 	TS               time.Time
@@ -280,6 +293,31 @@ type Usage struct {
 	MediaUnit        string
 	MediaQty         *float64
 	EquivalentTokens *int
+	Hops             Hops
+}
+
+// Hops are one relayed call's per-hop timings, counts of milliseconds for the operator alone
+// (admin timings), each nil when unknown. The gateway's marks count from the call's arrival on
+// the gateway's clock. The agent's count from when its req frame arrived, on the agent's clock,
+// so the two clocks need not agree; an agent older than these marks sends none.
+type Hops struct {
+	QueueMS          *int  // a slot was granted: the queue wait, with the gateway's checks before it
+	SentMS           *int  // the request frame went to the agent
+	FirstByteMS      *int  // the first body frame came back from the agent
+	FirstReasoningMS *int  // the first reasoning delta; for one body, the first byte
+	FirstContentMS   *int  // the first content delta, the first answer word; for one body, the first byte
+	LastByteMS       *int  // the last body frame came back
+	Streamed         *bool // the answer came as server-sent events; nil when no answer came
+	// The agent's marks.
+	AgentEngineSentMS      *int // it sent the request to the engine
+	AgentEngineFirstByteMS *int // the engine's first answer byte reached it
+}
+
+func nullBool(p *bool) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
@@ -476,10 +514,14 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+	h := u.Hops
+	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens,
+queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
-		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens)); err != nil {
+		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens),
+		nullInt(h.QueueMS), nullInt(h.SentMS), nullInt(h.FirstByteMS), nullInt(h.FirstReasoningMS), nullInt(h.FirstContentMS),
+		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS)); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)

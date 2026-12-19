@@ -709,10 +709,11 @@ func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.
 	if err := h.acquire(ctx, box, owner, wait); err != nil {
 		return nil, err
 	}
+	slotAt := h.now()
 	h.mu.Lock()
 	ac := h.boxes[box].conn
 	h.mu.Unlock()
-	s := &Stream{h: h, ac: ac, box: box, id: h.nextID.Add(1), notify: make(chan struct{}, 1), ctx: context.WithoutCancel(ctx)}
+	s := &Stream{h: h, ac: ac, box: box, id: h.nextID.Add(1), notify: make(chan struct{}, 1), ctx: context.WithoutCancel(ctx), slotAt: slotAt}
 	if ac == nil || !ac.add(s) {
 		h.release(box)
 		return nil, ErrOffline
@@ -740,6 +741,10 @@ func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.
 		s.Close()
 		return nil, ErrWentOffline
 	}
+	sentAt := h.now()
+	s.mu.Lock()
+	s.sentAt = sentAt
+	s.mu.Unlock()
 	for {
 		s.mu.Lock()
 		head, body, done, err := s.head, len(s.chunks) > 0, s.done, s.err
@@ -787,6 +792,28 @@ type Stream struct {
 	stopTotal func() bool // stops the Total limit's timer
 	notify    chan struct{}
 	closeOnce sync.Once
+
+	// The call's marks on the hub's clock (marks), zero until each happens, and the agent's own
+	// timing from its end frame.
+	slotAt, sentAt      time.Time
+	firstByte, lastByte time.Time
+	timing              *proto.Timing
+}
+
+// hopMarks are a relayed call's times on the hub's clock: when its slot was granted, when the
+// request frame went to the agent, and when the first and the last body frames came back, each
+// zero when it did not happen; and the timing the agent sent on its end frame, nil from an agent
+// that sent none.
+type hopMarks struct {
+	slot, sent, firstByte, lastByte time.Time
+	timing                          *proto.Timing
+}
+
+// marks returns the stream's hopMarks so far.
+func (s *Stream) marks() hopMarks {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return hopMarks{slot: s.slotAt, sent: s.sentAt, firstByte: s.firstByte, lastByte: s.lastByte, timing: s.timing}
 }
 
 func (s *Stream) poke() {
@@ -797,6 +824,7 @@ func (s *Stream) poke() {
 }
 
 func (s *Stream) deliver(f proto.Frame) {
+	at := s.h.now()
 	s.mu.Lock()
 	if s.done {
 		s.mu.Unlock()
@@ -816,9 +844,14 @@ func (s *Stream) deliver(f proto.Frame) {
 		default:
 			s.chunks = append(s.chunks, f.Body)
 			s.buffered += len(f.Body)
+			if s.firstByte.IsZero() {
+				s.firstByte = at
+			}
+			s.lastByte = at
 		}
 	case "end":
 		s.done, s.agentDone = true, true
+		s.timing = f.Timing
 	case "error":
 		s.done, s.agentDone, s.err = true, true, &AgentError{Msg: f.Err}
 	}

@@ -8,9 +8,9 @@ Community Tokens, an initiative under the Economy of Wisdom Foundation, runs the
 
 1. **Outbound only.** We haven't found a listening socket in the agent's code: a search of its five packages (`cmd/ct-agent`, `internal/agent`, `internal/engine`, `internal/hw`, `internal/proto`) for `net.Listen`, `ListenAndServe` and `http.Serve` outside the tests comes back empty. Every connection the agent makes, it opens itself.
 2. **One WebSocket.** `ct-agent run` dials `wss://<server host>/agent/connect` within 15 s, with two headers: `Authorization: Bearer <box token>` and `User-Agent: ct-agent/<version>` (`internal/agent/agent.go:1322-1330`). Caddy on the AWS host terminates TLS and passes the connection to the gateway on `127.0.0.1:8080` with `flush_interval -1` (`deploy/Caddyfile:38-42`, `:50-57`); the gateway serves the route at `/agent/connect` (`internal/gateway/api.go:158`).
-3. **Hello, then chat requests come down.** The agent's first frame is `hello` with its card; it waits for `welcome` (`agent.go:1347-1358`). From then on the gateway sends each consumer chat call, `POST /v1/chat/completions`, down the same connection as a `req` frame (`internal/gateway/proxy.go:258`, `:404-405`, `:351`, `:513`; `internal/gateway/hub.go:684`; `agent.go:1437-1453`). A consumer's `GET /v1/models` stops at the gateway: it answers from the shared models on the box's latest card, takes no slot and sends the agent nothing (`internal/gateway/proxy.go:322-323`, `:443-459`; `internal/gateway/hub.go:212-220`).
-4. **The engine on the same computer.** The agent checks each request against its allowlist (`agent.go:1576-1597`), then calls the engine through a client whose dialer refuses any address that is not a loopback IP, with no proxy and no redirects (`agent.go:283-295`).
-5. **The answer goes back up.** The agent streams the engine's answer up the same connection as `head`, then `body` frames of up to 32 KiB as the bytes arrive, then `end` (`agent.go:1802-1832`). Frames are JSON text messages (`internal/proto/frame.go:270-279`).
+3. **Hello, then chat requests come down.** The agent's first frame is `hello` with its card; it waits for `welcome` (`agent.go:1347-1358`). From then on the gateway sends each consumer chat call, `POST /v1/chat/completions`, down the same connection as a `req` frame (`internal/gateway/proxy.go:258`, `:404-405`, `:351`, `:513`; `internal/gateway/hub.go:685`; `agent.go:1437-1453`). A consumer's `GET /v1/models` stops at the gateway: it answers from the shared models on the box's latest card, takes no slot and sends the agent nothing (`internal/gateway/proxy.go:322-323`, `:443-459`; `internal/gateway/hub.go:212-220`).
+4. **The engine on the same computer.** The agent checks each request against its allowlist (`agent.go:1577-1598`), then calls the engine through a client whose dialer refuses any address that is not a loopback IP, with no proxy and no redirects (`agent.go:283-295`).
+5. **The answer goes back up.** The agent streams the engine's answer up the same connection as `head`, then `body` frames of up to 32 KiB as the bytes arrive, then `end`, which carries the agent's own times to the engine request and to the engine's first answer byte (`agent.go:1887-1916`, `timing.go:26-99`). Frames are JSON text messages (`internal/proto/frame.go:281-290`).
 6. **Plain HTTPS for setup.** Besides the WebSocket, `enroll` and `status` make ordinary HTTPS calls to the gateway's API (`agent.go:298-325`, `:765`, `:877-912`, `:962`).
 
 ## Component diagram
@@ -120,8 +120,8 @@ flowchart LR
 | Address checks | `checkServer` accepts `https`, or `http` to a loopback host; `checkEngineURL` accepts `http` to a loopback IP and refuses host names, `localhost` included | `internal/agent/agent.go:242-279` |
 | Gateway API client | `Env.call` through an `http.Client` with a 30 s timeout and no redirects; sets `User-Agent: ct-agent/<version>`; reads at most 1 MiB of an answer | `internal/agent/agent.go:182-184`, `:229`, `:298-325` |
 | WebSocket client | `websocket.Dial` from `github.com/coder/websocket` v1.8.14 with the two headers; read limit 4 MiB | `go.mod:10`; `internal/agent/agent.go:1326-1344` |
-| Frame codec | `proto.Codec`: `Send` writes one JSON text message under a mutex, so frames from many goroutines stay whole; `Recv` decodes one, and a malformed message ends the connection | `internal/proto/frame.go:245-289`; `internal/agent/agent.go:1423-1424` |
-| Request allowlist | Matches the frame's method and path exactly; for chat, checks the body is a JSON object, names the model once as `model`, and names a shared model | `internal/agent/agent.go:1576-1597`, `:1691-1715`; `internal/proto/frame.go:149-177` |
+| Frame codec | `proto.Codec`: `Send` writes one JSON text message under a mutex, so frames from many goroutines stay whole; `Recv` decodes one, and a malformed message ends the connection | `internal/proto/frame.go:256-300`; `internal/agent/agent.go:1423-1424` |
+| Request allowlist | Matches the frame's method and path exactly; for chat, checks the body is a JSON object, names the model once as `model`, and names a shared model | `internal/agent/agent.go:1576-1597`, `:1691-1715`; `internal/proto/frame.go:160-188` |
 | Ollama passthrough | Model list cut to the shared models; chat body forwarded byte for byte to the engine's `/v1/chat/completions`, answer streamed back in reads of up to 32 KiB; serves LM Studio, vLLM and llama-server the same way, and a native model's chat whose body holds a field the native chat would drop. On Ollama, once a call's answer has gone out whole, it sends a keep-alive refresh ([Keeping a model loaded](#keeping-a-model-loaded)) | `internal/agent/agent.go:1614-1677`, `:1729-1739`, `:1775-1834`; `internal/agent/keepalive.go` |
 | Native chat translation | For an Ollama model whose card turns thinking off, when the body holds only fields the native chat carries (`uncarried` finds nothing): rebuilds the body for Ollama's `/api/chat` with `think: false`, the tools, and the turns' tool calls and tool results, then turns Ollama's answer, tool calls included, back into OpenAI chat completion JSON or server-sent events | `internal/agent/ollama_native.go:102-441`, `:539-586`, `:666-787`, `:820-842`, `:857-1027` |
 | Engine client | `engineClient`: its dialer refuses any address that is not a loopback IP; `Proxy: nil`; no redirects; 5 s dial timeout | `internal/agent/agent.go:281-295` |
@@ -160,7 +160,7 @@ flowchart LR
 | Run loop | Engine client | on Ollama, while connected: `GET /api/ps`, the preload and the idle refreshes, both `POST /api/generate` | `internal/agent/warm.go:44-78`, `:80-160`; `internal/agent/keepalive.go:78-123` |
 | Run loop | WebSocket client | dials within 15 s | `internal/agent/agent.go:1326-1330` |
 | Run loop | Frame codec | `hello`, `ping`, `pong`, `loaded`; reads every frame | `internal/agent/agent.go:1347-1350`, `:1404`, `:1433`, `:1423`; `internal/agent/warm.go:135` |
-| Frame codec | WebSocket client | one frame per text message | `internal/proto/frame.go:274-280` |
+| Frame codec | WebSocket client | one frame per text message | `internal/proto/frame.go:285-291` |
 | Run loop | Request allowlist | each `req` frame, in its own goroutine | `internal/agent/agent.go:1437-1453` |
 | Request allowlist | Ollama passthrough | model list; chat for other shared models, and for a native model whose body holds a field the native chat drops | `internal/agent/agent.go:1583-1586`, `:1819-1830` |
 | Request allowlist | Native chat translation | chat for a native model, tools included, when the native chat carries every field of the body | `internal/agent/agent.go:1820-1825` |
@@ -238,7 +238,7 @@ flowchart TB
 | `POST /v1/chat/completions`, other shared models | `POST <engine>/v1/chat/completions`, body byte for byte, `Content-Type: application/json` | Same checks; a native model's chat comes here when its body holds a field the native chat drops, and the agent prints `request N: <model>, through Ollama's OpenAI-compatible API: the native chat cannot carry <what>`. `<what>` names a field the OpenAI or Ollama chat API defines, quoted (`"response_format"`, `"tool_choice"`), or a message's field (`a message's "name"`), or says `an image_url part` or `a content part`; any other key is `an unknown field` or `an unknown message field`, so no text a caller chose reaches the output | `internal/agent/agent.go:1820-1830`; `internal/agent/ollama_native.go:82-215` |
 | Anything else | none | Prints `refused "<m>" "<p>": only the model list and chat completions are shared`; answers 404 `not found` | `internal/agent/agent.go:1593-1595` |
 
-The agent reads `id`, `m`, `p` and `b` of a `req` frame and ignores `h` (`internal/agent/agent.go:1576-1597`, `:1691-1715`). The exact refusal messages are in `internal/agent/agent.go:1693-1713`; `request must name the model once, as "model"` is the full text of the second.
+The agent reads `id`, `m`, `p` and `b` of a `req` frame and ignores `h` (`internal/agent/agent.go:1577-1598`, `:1692-1716`). The exact refusal messages are in `internal/agent/agent.go:1694-1714`; `request must name the model once, as "model"` is the full text of the second.
 
 ### Which models take the native path
 
@@ -314,16 +314,16 @@ sequenceDiagram
 | 1 to 3: frame read, goroutine started, context stored by `id`; a reused `id` cancels the older request | `internal/agent/agent.go:1421-1453` |
 | 4: allowlist | `internal/agent/agent.go:1576-1597`, `:1691-1715` |
 | 5 to 7: engine call through the loopback-only client, and the engine's answer | `internal/agent/agent.go:1780-1801`, `:283-295`; `internal/agent/ollama_native.go:874-885` |
-| 8 to 13: `head`, `body` reads of up to 32 KiB, `end`; each write has a 10 s timeout and the codec's mutex | `internal/agent/agent.go:1373-1377`, `:1802-1832`; `internal/proto/frame.go:274-280` |
+| 8 to 13: `head`, `body` reads of up to 32 KiB, `end`; each write has a 10 s timeout and the codec's mutex | `internal/agent/agent.go:1373-1377`, `:1802-1832`; `internal/proto/frame.go:285-291` |
 | Native note: `head` 200 `text/event-stream`, one `body` per event, `data: [DONE]`, `end` | `internal/agent/ollama_native.go:973-1015` |
-| 14 to 17, cancel: the gateway sends it when it closes a stream the agent is still working on | `internal/gateway/hub.go:818-838`; `internal/agent/agent.go:1454-1460` |
+| 14 to 17, cancel: the gateway sends it when it closes a stream the agent is still working on | `internal/gateway/hub.go:851-871`; `internal/agent/agent.go:1454-1460` |
 | An engine failure sends an `error` frame instead, unless the request was cancelled | `internal/agent/agent.go:1679-1687` |
 
 Each request runs in its own goroutine; the agent sets no limit of its own on how many run at once, and the gateway's two slots per box bound them (`internal/agent/agent.go:1446-1453`; `internal/gateway/hub.go:108`). The agent prints model names, status codes, token counts and timings for each request; prompt and answer text, tool names, arguments and results stay off its output (`internal/agent/agent.go:1783`, `:1834`; `internal/agent/ollama_native.go:872`, `:893`).
 
 ## Frames the agent sends and reads
 
-One frame per WebSocket text message, as JSON; every key except `t` is left out when empty (`internal/proto/frame.go:20-30`, `:245-289`).
+One frame per WebSocket text message, as JSON; every key except `t` is left out when empty (`internal/proto/frame.go:20-30`, `:256-300`).
 
 | Type | Direction | Carries | Agent code |
 |---|---|---|---|
@@ -332,14 +332,14 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 | `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1437-1453`; `internal/gateway/proxy.go:404-405` |
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1802-1806`; `internal/agent/ollama_native.go:904`, `:973` |
 | `body` | agent to gateway | `id`, `b` | `internal/agent/agent.go:1816`; `internal/agent/ollama_native.go:976` |
-| `end` | agent to gateway | `id` | `internal/agent/agent.go:1830`; `internal/agent/ollama_native.go:1013` |
+| `end` | agent to gateway | `id`; `timing` when the request reached the engine: `engine_sent_ms` and `engine_first_byte_ms`, milliseconds from the `req` frame's arrival to the request sent to the engine and to the first byte of the engine's answer body, on the agent's clock. A refusal the agent answers itself ends without `timing`, and so does every `end` from an agent before this field (ADR 0035) | `internal/agent/agent.go:1914`; `internal/agent/ollama_native.go:1013`; `internal/agent/timing.go:31-36`, `:51-66` |
 | `error` | agent to gateway | `id`, `e`: `engine unavailable`, `engine stopped mid-answer`, or `engine sent an answer ct-agent cannot read` | `internal/agent/agent.go:1686`; `internal/agent/ollama_native.go:983`, `:934` |
 | `cancel` | gateway to agent | `id` | `internal/agent/agent.go:1454-1460` |
 | `ping` | both ways | `t` | `internal/agent/agent.go:1404`, `:1428` |
 | `pong` | both ways | `t` | `internal/agent/agent.go:1433` |
 | `loaded` | agent to gateway | `loaded`: the shared models Ollama has loaded, in card order, left out when none is; on Ollama, at each connection's start and whenever the list changes | `internal/agent/warm.go:134-139` |
 
-The card holds no secret (`internal/proto/frame.go:98-147`). Frame types the agent does not handle are ignored (`internal/agent/agent.go:1427-1461`).
+The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the agent does not handle are ignored (`internal/agent/agent.go:1427-1461`).
 
 ## Commands and flags
 

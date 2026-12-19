@@ -107,7 +107,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 
 ## How a producer's laptop reaches the network
 
-ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:322-323`, `:443-444`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:513`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:303`).
+ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:322-323`, `:443-444`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:512`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:303`).
 
 | Step | What happens | Source |
 |---|---|---|
