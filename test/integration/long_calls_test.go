@@ -54,9 +54,8 @@ func TestLongCallsKeepTheConnection(t *testing.T) {
 		Hardware: func(context.Context) (proto.Hardware, error) {
 			return proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, OS: "macOS 26.1", Arch: "arm64"}, nil
 		},
-		Hostname:   func() string { return "kk-macbook" },
-		PollEvery:  100 * time.Millisecond,
-		AllowTools: true, // this test exercises the /v1 passthrough using a tools request
+		Hostname:  func() string { return "kk-macbook" },
+		PollEvery: 100 * time.Millisecond,
 	}
 	key := enroll(t, s, s.url, box, model, env, out)
 	eng.mu.Lock()
@@ -127,8 +126,7 @@ func TestLongCallsKeepTheConnection(t *testing.T) {
 
 	native := call(map[string]any{"stream": false})
 	chats(1)
-	passthrough := call(map[string]any{"stream": false, // tools take the /v1 passthrough
-		"tools": []any{map[string]any{"type": "function", "function": map[string]any{"name": "read_file", "parameters": map[string]any{"type": "object"}}}}})
+	passthrough := call(map[string]any{"stream": false, "user": "u1"}) // a field the native chat cannot carry takes the /v1 passthrough
 	chats(2)
 	if r := eng.Requests(); r[0].Path != "/api/chat" || r[1].Path != "/v1/chat/completions" {
 		t.Fatalf("engine paths %s and %s, want /api/chat and /v1/chat/completions", r[0].Path, r[1].Path)

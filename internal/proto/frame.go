@@ -16,7 +16,7 @@ import (
 )
 
 // Frame is one message on the agent connection. T is one of:
-// hello welcome req head body end error cancel ping pong.
+// hello welcome req head body end error cancel ping pong loaded.
 type Frame struct {
 	T      string            `json:"t"`
 	ID     uint64            `json:"id,omitempty"`
@@ -26,7 +26,21 @@ type Frame struct {
 	Header map[string]string `json:"h,omitempty"`
 	Body   []byte            `json:"b,omitempty"`
 	Err    string            `json:"e,omitempty"`
-	Card   *Card             `json:"card,omitempty"` // hello only
+	Card   *Card             `json:"card,omitempty"`   // hello only
+	Timing *Timing           `json:"timing,omitempty"` // end only, from agents that measure it
+	// Loaded names the shared models the engine has loaded, in card order; loaded only, and empty
+	// when none is. The gateway keeps it in memory to route "auto" and shows it on no page.
+	Loaded []string `json:"loaded,omitempty"`
+}
+
+// Timing is the agent's own clock on one call, carried on its end frame: milliseconds from when
+// the req frame arrived to when the agent sent the request to the engine, and to when the
+// engine's first answer byte came. Each is a duration on the agent's clock, so the gateway's and
+// the agent's clocks need not agree. A mark the agent did not take is nil; older agents send no
+// Timing at all.
+type Timing struct {
+	EngineSentMS      *int `json:"engine_sent_ms,omitempty"`
+	EngineFirstByteMS *int `json:"engine_first_byte_ms,omitempty"`
 }
 
 // Capability names reported on Card.Capabilities and exposed on /api/boxes and /_/status.
@@ -255,28 +269,39 @@ func MultipartModel(contentType string, body []byte) (string, error) {
 	return model, nil
 }
 
-// Codec sends and receives Frames as JSON text messages over a websocket.
-type Codec struct {
+// wire holds the websocket send and receive bodies that Codec and ToolCodec share: one JSON text
+// message per frame, writes serialized.
+type wire struct {
 	conn *websocket.Conn
 	mu   sync.Mutex
 }
 
-func NewCodec(c *websocket.Conn) *Codec { return &Codec{conn: c} }
-
-// Send writes one frame. It is safe for concurrent use.
-func (c *Codec) Send(ctx context.Context, f Frame) error {
-	b, err := json.Marshal(f)
+func (w *wire) send(ctx context.Context, v any) error {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.conn.Write(ctx, websocket.MessageText, b)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.conn.Write(ctx, websocket.MessageText, b)
 }
+
+func (w *wire) recv(ctx context.Context) ([]byte, error) {
+	_, b, err := w.conn.Read(ctx)
+	return b, err
+}
+
+// Codec sends and receives Frames as JSON text messages over a websocket.
+type Codec struct{ w wire }
+
+func NewCodec(c *websocket.Conn) *Codec { return &Codec{w: wire{conn: c}} }
+
+// Send writes one frame. It is safe for concurrent use.
+func (c *Codec) Send(ctx context.Context, f Frame) error { return c.w.send(ctx, f) }
 
 // Recv reads the next frame. Only one goroutine should call it at a time.
 func (c *Codec) Recv(ctx context.Context) (Frame, error) {
-	_, b, err := c.conn.Read(ctx)
+	b, err := c.w.recv(ctx)
 	if err != nil {
 		return Frame{}, err
 	}

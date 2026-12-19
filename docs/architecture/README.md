@@ -54,12 +54,12 @@ flowchart LR
 
 | Part | What it does | Code |
 |---|---|---|
-| `ct-agent` | Runs on the producer's computer (macOS or Linux, arm64 or amd64). Enrolls the computer, then dials out to the gateway and relays each call to the engine. | `cmd/ct-agent/main.go:37-43`, `internal/agent/agent.go:1015-1059`, `deploy/install.sh:56-73` |
-| Ollama, LM Studio, vLLM or llama.cpp's llama-server | The producer's engine, software outside this repository, reached at `http://127.0.0.1:11434`, `http://127.0.0.1:1234`, `http://127.0.0.1:8000` or `http://127.0.0.1:8080`, the first that answers. | `internal/engine/engine.go:21-24` |
-| Caddy | Holds the TLS certificates and binds ports 80 and 443, which the security group opens to the internet. It answers `www.communitytokens.org` itself with a permanent redirect to `https://communitytokens.org` and passes the apex and every box host to the gateway on `127.0.0.1:8080`. Before it gets a certificate for a box host, it asks the gateway's internal listener at `127.0.0.1:8081/internal/tls-ask`, which answers 200 only for the apex, www and enrolled box names. | `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/aws/create-infra.sh:39-40`, `internal/gateway/api.go:224-247` |
-| `ct-gateway serve` | One Go process with two listeners. `127.0.0.1:8080` serves the landing page, dashboard and messenger, the enrollment and key APIs, every box address, the agent connections and the ledger; `127.0.0.1:8081` answers only Caddy's certificate check. | `cmd/ct-gateway/main.go:81-82`, `:101-120`, `:137-154`, `internal/gateway/api.go:86-136`, `deploy/ct-gateway.service:15` |
-| SQLite database | One database, `/var/lib/ct/ct.db`, in WAL mode, so SQLite keeps `ct.db-wal` and `ct.db-shm` beside it. It holds invites, enrollments, boxes, keys, connections, the ledger (`usage`), settings and the activity journal (`events`). | `cmd/ct-gateway/main.go:24`, `internal/store/store.go:19-52`, `:79`, `:1026-1037` |
-| `ct-gateway admin` | The operator's commands (`invite`, `pause-keys`, `key-rate`, `max-tokens`, `disable-key`, `disable-box`, `release-name`), run on the host over SSH against the same database. | `deploy/admin.sh:31-40`, `internal/gateway/admin.go:14-145` |
+| `ct-agent` | Runs on the producer's computer (macOS or Linux, arm64 or amd64). Enrolls the computer, then dials out to the gateway and relays each call to the engine. | `cmd/ct-agent/main.go:43-49`, `internal/agent/agent.go:1318-1362`, `deploy/install.sh:56-73` |
+| Ollama, LM Studio, vLLM or llama.cpp's llama-server | The producer's engine, software outside this repository, reached at `http://127.0.0.1:11434`, `http://127.0.0.1:1234`, `http://127.0.0.1:8000` or `http://127.0.0.1:8080`, the first that answers. | `internal/engine/engine.go:22-25` |
+| Caddy | Holds the TLS certificates and binds ports 80 and 443, which the security group opens to the internet. It answers `www.communitytokens.org` itself with a permanent redirect to `https://communitytokens.org` and passes the apex and every box host to the gateway on `127.0.0.1:8080`. Before it gets a certificate for a box host, it asks the gateway's internal listener at `127.0.0.1:8081/internal/tls-ask`, which answers 200 only for the apex, www and enrolled box names. | `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/aws/create-infra.sh:39-40`, `internal/gateway/api.go:324-347` |
+| `ct-gateway serve` | One Go process with two listeners. `127.0.0.1:8080` serves the landing page, dashboard and messenger, the enrollment and key APIs, every box address, the agent connections and the ledger; `127.0.0.1:8081` answers only Caddy's certificate check. | `cmd/ct-gateway/main.go:87-88`, `:112-131`, `:155-172`, `internal/gateway/api.go:115-165`, `deploy/ct-gateway.service:15` |
+| SQLite database | One database, `/var/lib/ct/ct.db`, in WAL mode, so SQLite keeps `ct.db-wal` and `ct.db-shm` beside it. It holds invites, enrollments, boxes, keys, connections, the ledger (`usage`), settings and the activity journal (`events`). | `cmd/ct-gateway/main.go:26`, `internal/store/store.go:19-119`, `:170`, `:1361-1376` |
+| `ct-gateway admin` | The operator's commands (`invite`, `pause-keys`, `key-rate`, `max-tokens`, `disable-key`, `disable-box`, `release-name`), run on the host over SSH against the same database. | `deploy/admin.sh:47-56`, `internal/gateway/admin.go:21-154` |
 
 ## How the agent reaches the network
 
@@ -67,13 +67,13 @@ The agent opens every connection it uses. We haven't found a listening socket an
 
 | Command | What it sends to the gateway | Code |
 |---|---|---|
-| `ct-agent enroll CODE` | `POST /api/enroll/redeem` with the enrollment code, the machine's card and, when the computer already holds a box token for the same server, that token. Then `GET /api/enroll/token` every 2 s, with the code and the redeem secret in the `X-Enroll-Code` and `X-Redeem-Secret` headers, until the producer presses Confirm or 10 minutes pass; the answer to the last poll carries the box token. | `internal/agent/agent.go:56`, `:188-189`, `:573-578`, `:612-650`, `internal/gateway/api.go:90`, `:93` |
-| `ct-agent status` | `GET /api/boxes/<box>`, to show whether the box is online. | `internal/agent/agent.go:689`, `internal/gateway/api.go:96` |
-| `ct-agent run` | One WebSocket to `wss://<server host>/agent/connect`, which it keeps open and dials again when it drops. | `internal/agent/agent.go:737`, `:905-951`, `:1015-1059`, `internal/gateway/api.go:105` |
+| `ct-agent enroll CODE` | `POST /api/enroll/redeem` with the enrollment code, the machine's card and, when the computer already holds a box token for the same server, that token. Then `GET /api/enroll/token` every 2 s, with the code and the redeem secret in the `X-Enroll-Code` and `X-Redeem-Secret` headers, until the producer presses Confirm or 10 minutes pass; the answer to the last poll carries the box token. | `internal/agent/agent.go:62`, `:194-195`, `:760-765`, `:874-912`, `internal/gateway/api.go:120`, `:123` |
+| `ct-agent status` | `GET /api/boxes/<box>`, to show whether the box is online. | `internal/agent/agent.go:962`, `internal/gateway/api.go:126` |
+| `ct-agent run` | One WebSocket to `wss://<server host>/agent/connect`, which it keeps open and dials again when it drops. | `internal/agent/agent.go:1010`, `:1208-1254`, `:1318-1362`, `internal/gateway/api.go:158` |
 
-The server is `https://communitytokens.org` unless `enroll --server` names another, and the configuration file keeps it for `run` and `status`. On communitytokens.org each request goes through Caddy's apex block. Each carries `User-Agent: ct-agent/<version>`, and the HTTPS calls use a client with a 30 s timeout that follows no redirect. (`internal/agent/agent.go:47`, `:62`, `:177`, `:289-316`, `:1025-1026`, `cmd/ct-agent/main.go:81`, `deploy/Caddyfile:38-42`)
+The server is `https://communitytokens.org` unless `enroll --server` names another, and the configuration file keeps it for `run` and `status`. On communitytokens.org each request goes through Caddy's apex block. Each carries `User-Agent: ct-agent/<version>`, and the HTTPS calls use a client with a 30 s timeout that follows no redirect. (`internal/agent/agent.go:53`, `:68`, `:183`, `:298-325`, `:1328-1329`, `cmd/ct-agent/main.go:89`, `deploy/Caddyfile:38-42`)
 
-While `run` holds the connection, the gateway sends each consumer's chat call down it, the agent asks the engine on the same computer, and the answer travels back up the same connection. The gateway answers `GET /v1/models` itself from the box's latest card; that call sends nothing to the agent and takes no slot. (`internal/gateway/proxy.go:233-235`, `:267-284`, `:321`) The sequence below follows `ct-agent run` and one chat call.
+While `run` holds the connection, the gateway sends each consumer's chat call down it, the agent asks the engine on the same computer, and the answer travels back up the same connection. The gateway answers `GET /v1/models` itself from the box's latest card; that call sends nothing to the agent and takes no slot. (`internal/gateway/proxy.go:322-323`, `:443-460`, `:512`) The sequence below follows `ct-agent run` and one chat call.
 
 ```mermaid
 sequenceDiagram
@@ -102,25 +102,25 @@ sequenceDiagram
 
 | Step | What happens | Code |
 |---|---|---|
-| 1 | `ct-agent run` dials `wss://<server host>/agent/connect` within 15 s, sending `Authorization: Bearer <box token>` and `User-Agent: ct-agent/<version>`. | `internal/agent/agent.go:59`, `:1019-1027` |
-| 2 | Caddy's apex block proxies the upgrade to the gateway, whose route `/agent/connect` goes to the hub. The hub looks the token up by its hash and refuses a disabled box. | `deploy/Caddyfile:38-42`, `internal/gateway/api.go:105`, `internal/gateway/hub.go:302-342` |
-| 3 | The agent's first frame is `hello` with its card; the gateway waits up to 10 s for it and saves the card. | `internal/agent/agent.go:1043-1044`, `internal/gateway/hub.go:45`, `:356-363` |
-| 4 | The gateway answers `welcome`, and the box shows online. | `internal/gateway/hub.go:364-380`, `internal/agent/agent.go:1047-1058` |
-| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js:446-469`, `web/dashboard.js:1273-1279`, `web/chat/messenger.js:1006-1012` |
+| 1 | `ct-agent run` dials `wss://<server host>/agent/connect` within 15 s, sending `Authorization: Bearer <box token>` and `User-Agent: ct-agent/<version>`. | `internal/agent/agent.go:65`, `:1322-1330` |
+| 2 | Caddy's apex block proxies the upgrade to the gateway, whose route `/agent/connect` goes to the hub. The hub looks the token up by its hash and refuses a disabled box. | `deploy/Caddyfile:38-42`, `internal/gateway/api.go:158`, `internal/gateway/hub.go:417-460` |
+| 3 | The agent's first frame is `hello` with its card; the gateway waits up to 10 s for it and saves the card. | `internal/agent/agent.go:1347`, `internal/gateway/hub.go:45`, `:453-458` |
+| 4 | The gateway answers `welcome`, and the box shows online. | `internal/gateway/hub.go:461-477`, `internal/agent/agent.go:1356-1361` |
+| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js:509-532`, `web/dashboard.js:1480-1486`, `web/chat/messenger.js:5135-5141` |
 | 6 | Caddy's box-host block, with a certificate issued on demand, proxies the call to the gateway. | `deploy/Caddyfile:49-57` |
-| 7 | The box proxy checks the key, the rate limit, the box and the body, reads the answer cap (the `max_tokens` setting, 4096 until `admin max-tokens` sets another, read at most once in 2 s), then the hub gives the call one of the box's 2 slots. | `internal/gateway/proxy.go:177-260`, `internal/gateway/hub.go:471-540` |
-| 8 | The hub sends a `req` frame carrying the method, the path, one `Content-Type` header and the shaped body; the consumer's key and other headers stay at the gateway. | `internal/gateway/proxy.go:257-258`, `internal/gateway/hub.go:566-582` |
-| 9 | The agent serves each `req` in its own goroutine, accepts only `POST /v1/chat/completions` and `GET /v1/models`, and calls the engine through a client that connects only to loopback addresses, with no proxy and no redirects. | `internal/agent/agent.go:1134-1150`, `:1181-1191`, `:272-286` |
-| 10 | The engine streams its answer. For an Ollama model with thinking turned off, and a request whose fields that chat carries, the agent calls Ollama's `/api/chat` and turns the answer back into the OpenAI shape; a request with `tools`, `response_format` or another field it would drop goes to `/v1/chat/completions` unchanged. | `internal/agent/agent.go:1309-1332`, `internal/agent/ollama_native.go:487-507` |
-| 11 | The agent sends the engine's status and `Content-Type` in a `head` frame, each read of up to 32 KiB in a `body` frame, then `end`. | `internal/agent/agent.go:1333-1363`, `internal/gateway/hub.go:648-665` |
-| 12 | The gateway writes and flushes each chunk as it arrives, each write within 30 s, and Caddy passes each flush on. | `internal/gateway/proxy.go:353-397`, `deploy/Caddyfile:54-56` |
-| 13 | The gateway writes one `usage` row: box, key id, model, token counts from the engine's usage report, time to first token, duration and status. | `internal/gateway/proxy.go:261`, `:288-301`, `internal/store/store.go:377-393` |
+| 7 | The box proxy checks the key, the rate limit, the box and the body, reads the answer cap (the `max_tokens` setting, 4096 until `admin max-tokens` sets another, read at most once in 2 s), then the hub gives the call one of the box's 2 slots. | `internal/gateway/proxy.go:238-348`, `internal/gateway/hub.go:540-611` |
+| 8 | The hub sends a `req` frame carrying the method, the path, one `Content-Type` header and the shaped body; the consumer's key and other headers stay at the gateway. | `internal/gateway/proxy.go:404-405`, `internal/gateway/hub.go:660-690` |
+| 9 | The agent serves each `req` in its own goroutine, accepts only `POST /v1/chat/completions` and `GET /v1/models`, and calls the engine through a client that connects only to loopback addresses, with no proxy and no redirects. | `internal/agent/agent.go:1437-1453`, `:1577-1598`, `:281-295` |
+| 10 | The engine streams its answer. For an Ollama model with thinking turned off, and a request whose fields that chat carries, the agent calls Ollama's `/api/chat` and turns the answer back into the OpenAI shape; tools and tool calls go there too, and a request with `response_format`, a `tool_choice` that asks for a call or another field it would drop goes to `/v1/chat/completions` unchanged. | `internal/agent/agent.go:1731-1740`, `internal/agent/ollama_native.go:857-880` |
+| 11 | The agent sends the engine's status and `Content-Type` in a `head` frame, each read of up to 32 KiB in a `body` frame, then `end`. | `internal/agent/agent.go:72`, `:1803-1830`, `internal/gateway/hub.go:781-803` |
+| 12 | The gateway writes and flushes each chunk as it arrives, each write within 30 s, and Caddy passes each flush on. | `internal/gateway/proxy.go:562-605`, `deploy/Caddyfile:54-56` |
+| 13 | The gateway writes one `usage` row: box, key id, model, token counts from the engine's usage report, time to first token, duration and status. | `internal/gateway/proxy.go:353`, `:466-482`, `internal/store/store.go:511-532` |
 
 Keeping the line open:
 
-- Each frame is one JSON object in one WebSocket text message; its field `t` names the type. (`internal/proto/frame.go:14-26`, `:105-114`)
-- Each side sends a `ping` frame every 15 s, and any frame counts as a sign of life. After 45 s of silence the gateway closes the connection and the box shows offline; the agent closes it after 45 s without a frame from the gateway. (`internal/gateway/hub.go:97-98`, `:434-466`; `internal/agent/agent.go:154-155`, `:191-196`, `:1087-1107`, `:1123`)
-- When the connection drops, the agent dials again after 1 s, doubling the wait up to 30 s. (`internal/agent/agent.go:57`, `:905-951`)
+- Each frame is one JSON object in one WebSocket text message; its field `t` names the type. (`internal/proto/frame.go:18-30`, `:281-290`)
+- Each side sends a `ping` frame every 15 s, and any frame counts as a sign of life. After 45 s of silence the gateway closes the connection and the box shows offline; the agent closes it after 45 s without a frame from the gateway. (`internal/gateway/hub.go:108`, `internal/gateway/wsconn.go:241-270`, `internal/gateway/hub.go:522-524`; `internal/agent/agent.go:140-141`, `:197-202`, `:1390-1410`, `:1426`)
+- When the connection drops, the agent dials again after 1 s, doubling the wait up to 30 s. (`internal/agent/agent.go:63`, `:1208-1254`)
 
 [3-components-agent.md](3-components-agent.md) shows the agent's parts, [5-dynamic-chat-call.md](5-dynamic-chat-call.md) follows one call in full, and [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) lists each secret and limit on this path.
 
@@ -153,6 +153,8 @@ C4's fourth level, code, is the source files themselves: every document names th
 | [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) | Which secrets exist, where is each kept, what stays private, and which limits apply? |
 | [7-delivery-and-gates.md](7-delivery-and-gates.md) | Which checks does a change pass on its way from a branch to production? |
 | [8-peer-vouching.md](8-peer-vouching.md) | How do box owners and the steward vouch for boxes and keys, and which keys does a vouched-only box take? |
+| [9-tools-domain-model.md](9-tools-domain-model.md) | Which concepts make up the MCP tools work, which package owns each, and which way may packages import? |
+| [10-opt-in-task-allocation.md](10-opt-in-task-allocation.md) | Planned: how does opt-in multi-node task allocation work while keeping the gateway content-blind ([ADR 0029](../adr/0029-content-blind-gateway-and-opt-in-task-creation-nodes.md))? |
 
 For a first explanation, read this page, then [1-system-context.md](1-system-context.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md).
 
@@ -161,25 +163,26 @@ For a first explanation, read this page, then [1-system-context.md](1-system-con
 | Term | Meaning | Code |
 |---|---|---|
 | producer | A person who enrolls a computer that runs a language model engine and shares one of its models. | `internal/gateway/enroll.go:19-43` |
-| consumer | A person or program that holds a consumer key and calls a box. | `internal/gateway/proxy.go:177-265` |
+| consumer | A person or program that holds a consumer key and calls a box. | `internal/gateway/proxy.go:238-358` |
 | compute provider, AI user | The words the site uses for producer and consumer. The code and these documents keep producer and consumer. | `web/index.html` |
 | community gateway | Planned, not built. A gateway that sits in a community centre, aggregates the community's local compute (small data centres and computers people share) and can network with the gateways of other communities. Today one gateway runs, shown as the "Vancouver Community Gateway". See [Direction: community gateways](1-system-context.md#direction-community-gateways), [#55](https://github.com/economyofwisdom/communitytokens.org/issues/55) and [#58](https://github.com/economyofwisdom/communitytokens.org/issues/58). | none (planned) |
 | community centre | The place in a community where its gateway sits. Planned, as above. | none (planned) |
-| box | An enrolled computer's public name, which is also its address, `https://<box>.communitytokens.org`. A name is 3 to 32 lowercase letters, digits and hyphens; `www`, `api`, `admin`, `mail`, `dl`, `agent` and `status` are reserved. | `internal/store/store.go:28-32`, `internal/gateway/enroll.go:45`, `:86-97` |
-| card | The public description of a box: the hardware and engine the agent detected, the shared models, the name and location the producer declared, and the gateway's counts. The agent sends its machine card (hostname, hardware, engine, models and agent version) when it redeems the enrollment code and in each `hello` frame; the hostname and the engine's address stay off the public card. | `internal/proto/frame.go:28-65`, `internal/agent/agent.go:573-574`, `:1044`, `internal/gateway/api.go:35`, `:406-457` |
-| agent | `ct-agent`, the Go program on the producer's computer, with the commands `enroll`, `run`, `status` and `version`, and `help` for its usage text. | `cmd/ct-agent/main.go:23-33`, `:60-71` |
-| gateway | `ct-gateway serve`, the one Go process on the AWS host, behind Caddy, that serves the site, the APIs, every box address and the agent connections. | `cmd/ct-gateway/main.go:101-120` |
-| hub | The part of the gateway that holds each box's agent connection, its slots and wait list, and the heartbeat. | `internal/gateway/hub.go:50-106` |
-| slot | Room for one call in progress on a box. Each box has 2; up to 20 more calls wait up to 90 s, owner calls ahead of consumer calls. A call still waiting after 90 s gets 429 `box busy`, and so does a consumer call that finds the wait list full. An owner call that finds the list full takes the place of the consumer who arrived last, and that consumer gets 429; when all 20 waiting calls are owners', the owner call gets 429. | `internal/gateway/hub.go:97`, `:468-554`, `internal/gateway/proxy.go:141-142` |
-| wait list | The calls waiting for one of a box's slots, owner calls first, then in order of arrival. Also called the queue: the cards and `/_/status` report its length as `queue`. | `internal/gateway/hub.go:50`, `:54-55`, `:82`, `:158-163`, `internal/gateway/api.go:416`, `internal/gateway/messenger.go:109` |
-| owner key | A `ctk_` key shown once when a producer confirms a new box. Its calls to that box wait ahead of consumer calls, and it proves the producer holds the box when they enroll its name again. | `internal/gateway/enroll.go:473-474`, `:123-136`, `internal/gateway/proxy.go:260` |
-| consumer key | A `ctk_` key from `POST /api/keys`, shown once after the consumer accepts the notice. The landing page calls it an API key. Each key gets 20 chat calls a minute and 200 a day. | `internal/gateway/api.go:364-404`, `internal/gateway/proxy.go:98`, `web/index.html:225-227` |
-| box token | A `ctt_` secret the agent collects after Confirm and keeps in `~/.communitytokens/config.json` with mode 0600. The agent sends it each time it dials the gateway. | `internal/gateway/enroll.go:532-545`, `internal/agent/agent.go:73-81`, `:1025-1026` |
-| invite | A `cti_` code the operator makes with `ct-gateway admin invite NOTE`. A producer needs one to start an enrollment, and Confirm marks it used. | `internal/gateway/admin.go:39-50`, `internal/gateway/enroll.go:225-237`, `internal/store/store.go:603` |
-| enrollment code | A 52-character code, 32 random bytes in base32, that the landing page gets from `POST /api/enroll/start` and puts in the install command. It lasts 10 minutes. | `internal/gateway/enroll.go:267-278`, `internal/gateway/api.go:32`, `:286-287` |
-| confirmation code | Six characters the agent prints as `XXX-XXX` after it redeems the enrollment code. The producer types them on the page to confirm that computer; the fifth wrong code expires the enrollment. | `internal/gateway/enroll.go:47-66`, `internal/agent/agent.go:592-594` |
-| ledger | The `usage` table: one row for each chat call the box proxy hands to the hub, whatever the outcome, and one for each chat sent to an offline box. Calls the hub turns away before anything reaches the agent get a row too: 429 `box busy`, or 499 when the consumer left while waiting. The ledger and its totals leave out the rows of a disabled box. A row holds the box, the key, the model, token counts from the engine's usage report (empty when a count is outside 0 to 10,000,000), time to first token, duration and status. `GET /api/ledger` publishes it with the key's 6-character label in place of the key id. | `internal/store/store.go:39-43`, `internal/gateway/proxy.go:137-153`, `:226-232`, `:260-261`, `:288-301`, `:321-327`, `internal/gateway/api.go:725-765` |
-| frame | One message on the agent connection: a JSON object in one WebSocket text message, whose field `t` is `hello`, `welcome`, `req`, `head`, `body`, `end`, `error`, `cancel`, `ping` or `pong`. | `internal/proto/frame.go:14-26`, `:105-114` |
+| task creation node | Planned. A dedicated opt-in node or client-side sidecar that inspects explicitly opted-in workloads, splits work into subtasks, dispatches them through the content-blind gateway and assembles results. See [10-opt-in-task-allocation.md](10-opt-in-task-allocation.md), [ADR 0029](../adr/0029-content-blind-gateway-and-opt-in-task-creation-nodes.md) and [#144](https://github.com/economyofwisdom/communitytokens.org/issues/144). | none (planned) |
+| box | An enrolled computer's public name, which is also its address, `https://<box>.communitytokens.org`. A name is 3 to 32 lowercase letters, digits and hyphens; `www`, `api`, `admin`, `mail`, `dl`, `agent` and `status` are reserved. | `internal/store/store.go:30-36`, `internal/gateway/enroll.go:45`, `:86-97` |
+| card | The public description of a box: the hardware and engine the agent detected, the shared models, the name and location the producer declared, and the gateway's counts. The agent sends its machine card (hostname, hardware, engine, models and agent version) when it redeems the enrollment code and in each `hello` frame; the hostname and the engine's address stay off the public card. | `internal/proto/frame.go:109-146`, `internal/agent/agent.go:760-761`, `:1347`, `internal/gateway/api.go:39`, `:514-565` |
+| agent | `ct-agent`, the Go program on the producer's computer, with the commands `enroll`, `run`, `status` and `version`, and `help` for its usage text. | `cmd/ct-agent/main.go:26-36`, `:67-78` |
+| gateway | `ct-gateway serve`, the one Go process on the AWS host, behind Caddy, that serves the site, the APIs, every box address and the agent connections. | `cmd/ct-gateway/main.go:112-131` |
+| hub | The part of the gateway that holds each box's agent connection, its slots and wait list, and the heartbeat. | `internal/gateway/hub.go:50-118` |
+| slot | Room for one call in progress on a box. Each box has 2; up to 20 more calls wait up to 90 s, owner calls ahead of consumer calls. A call still waiting after 90 s gets 429 `box busy`, and so does a consumer call that finds the wait list full. An owner call that finds the list full takes the place of the consumer who arrived last, and that consumer gets 429; when all 20 waiting calls are owners', the owner call gets 429. | `internal/gateway/hub.go:108`, `:536-626`, `internal/gateway/proxy.go:211-212` |
+| wait list | The calls waiting for one of a box's slots, owner calls first, then in order of arrival. Also called the queue: the cards and `/_/status` report its length as `queue`. | `internal/gateway/hub.go:50`, `:54-55`, `:90`, `:166-171`, `internal/gateway/api.go:525`, `internal/gateway/messenger.go:119` |
+| owner key | A `ctk_` key shown once when a producer confirms a new box. Its calls to that box wait ahead of consumer calls, and it proves the producer holds the box when they enroll its name again. | `internal/gateway/enroll.go:489-490`, `:128-141`, `internal/gateway/proxy.go:351` |
+| consumer key | A `ctk_` key from `POST /api/keys`, shown once after the consumer accepts the notice. The landing page calls it an API key. Each key gets 120 chat calls a minute and 2000 a day by default. | `internal/gateway/api.go:472-512`, `internal/gateway/proxy.go:164`, `web/index.html:297-299` |
+| box token | A `ctt_` secret the agent collects after Confirm and keeps in `~/.communitytokens/config.json` with mode 0600. The agent sends it each time it dials the gateway. | `internal/gateway/enroll.go:551-564`, `internal/agent/agent.go:79-87`, `:1328-1329` |
+| invite | A `cti_` code the operator makes with `ct-gateway admin invite NOTE`. A producer needs one to start an enrollment, and Confirm marks it used. | `internal/gateway/admin.go:92-103`, `internal/gateway/enroll.go:232-244`, `internal/store/store.go:780` |
+| enrollment code | A 52-character code, 32 random bytes in base32, that the landing page gets from `POST /api/enroll/start` and puts in the install command. It lasts 10 minutes. | `internal/gateway/enroll.go:284-295`, `internal/gateway/api.go:36`, `:393-394` |
+| confirmation code | Six characters the agent prints as `XXX-XXX` after it redeems the enrollment code. The producer types them on the page to confirm that computer; the fifth wrong code expires the enrollment. | `internal/gateway/enroll.go:47-66`, `internal/agent/agent.go:779-781` |
+| ledger | The `usage` table: one row for each chat call the box proxy hands to the hub, whatever the outcome, and one for each chat sent to an offline box. Calls the hub turns away before anything reaches the agent get a row too: 429 `box busy`, or 499 when the consumer left while waiting. The ledger and its totals leave out the rows of a disabled box. A row holds the box, the key, the model, token counts from the engine's usage report (empty when a count is outside 0 to 10,000,000), time to first token, duration and status. `GET /api/ledger` publishes it with the key's 6-character label in place of the key id. | `internal/store/store.go:43-50`, `internal/gateway/proxy.go:207-223`, `:314-320`, `:351-353`, `:466-482`, `:513-518`, `internal/gateway/api.go:1050-1067` |
+| frame | One message on the agent connection: a JSON object in one WebSocket text message, whose field `t` is `hello`, `welcome`, `req`, `head`, `body`, `end`, `error`, `cancel`, `ping`, `pong` or `loaded`. | `internal/proto/frame.go:18-48`, `:281-290` |
 
 ## Source-of-truth files
 
@@ -206,19 +209,19 @@ The set rests on these files. A path ending in `/` means every file in that fold
 ## Source of truth
 
 - `CLAUDE.md:5-7`
-- `web/index.html:83-112`, `:225-227`
-- `cmd/ct-agent/main.go:23-43`, `:60-71`, `:81`
-- `cmd/ct-gateway/main.go:24`, `:81-82`, `:101-120`, `:137-154`
-- `internal/agent/agent.go:47`, `:56-62`, `:73-81`, `:153-155`, `:177`, `:188-196`, `:272-316`, `:573-578`, `:592-594`, `:612-650`, `:689`, `:737`, `:905-951`, `:1015-1059`, `:1087-1107`, `:1123`, `:1134-1150`, `:1181-1191`, `:1309-1363`
-- `internal/agent/ollama_native.go:487-507`
-- `internal/engine/engine.go:21-24`
-- `internal/proto/frame.go:14-65`, `:105-114`
-- `internal/gateway/api.go:32`, `:35`, `:86-136`, `:224-247`, `:286-287`, `:364-404`, `:406-457`, `:725-765`
-- `internal/gateway/hub.go:45`, `:50-106`, `:158-163`, `:302-380`, `:434-466`, `:468-582`, `:648-665`
-- `internal/gateway/proxy.go:98`, `:137-153`, `:177-301`, `:321-327`, `:353-397`
-- `internal/gateway/enroll.go:19-66`, `:86-97`, `:123-136`, `:225-237`, `:267-278`, `:473-474`, `:532-545`
-- `internal/gateway/messenger.go:109`
-- `internal/gateway/admin.go:14-145`
-- `internal/store/store.go:19-52`, `:79`, `:377-393`, `:603`, `:1026-1037`
-- `web/app.js:446-469`, `web/dashboard.js:1273-1279`, `web/chat/messenger.js:1006-1012`
-- `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/ct-gateway.service:15`, `deploy/install.sh:56-73`, `deploy/admin.sh:31-40`, `deploy/aws/create-infra.sh:39-40`
+- `web/index.html:125-154`, `:297-299`
+- `cmd/ct-agent/main.go:26-46`, `:67-78`, `:89`
+- `cmd/ct-gateway/main.go:26`, `:87-88`, `:112-131`, `:155-172`
+- `internal/agent/agent.go:53`, `:62-68`, `:72`, `:79-87`, `:139-141`, `:183`, `:194-202`, `:281-325`, `:760-765`, `:779-781`, `:874-912`, `:962`, `:1010`, `:1208-1254`, `:1318-1362`, `:1390-1410`, `:1388`, `:1426`, `:1437-1453`, `:1577-1598`, `:1731-1740`, `:1803-1830`
+- `internal/agent/ollama_native.go:857-880`
+- `internal/engine/engine.go:22-25`
+- `internal/proto/frame.go:18-80`, `:281-290`
+- `internal/gateway/api.go:36`, `:39`, `:115-165`, `:324-347`, `:393-394`, `:472-512`, `:514-565`, `:884-901`, `:1050-1067`
+- `internal/gateway/hub.go:45`, `:50-118`, `:164-169`, `:417-478`, `internal/gateway/wsconn.go:241-270`, `internal/gateway/hub.go:522-524`, `:536-690`, `:781-803`
+- `internal/gateway/proxy.go:164`, `:207-223`, `:238-482`, `:513-518`, `:562-605`
+- `internal/gateway/enroll.go:19-66`, `:86-97`, `:128-141`, `:232-244`, `:284-295`, `:489-490`, `:551-564`
+- `internal/gateway/messenger.go:119`
+- `internal/gateway/admin.go:21-154`
+- `internal/store/store.go:19-119`, `:170`, `:511-532`, `:780`, `:1361-1376`
+- `web/app.js:509-532`, `web/dashboard.js:1480-1486`, `web/chat/messenger.js:5135-5141`
+- `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/ct-gateway.service:15`, `deploy/install.sh:56-73`, `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:39-40`

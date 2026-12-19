@@ -112,8 +112,9 @@ var links = map[string]bool{
 	"https://github.com/economyofwisdom/communitytokens.org": true,
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
-	"mailto:sev@economyofwisdom.com":                         true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.communitytokens.org/v1":             true, // the API address the AI user section shows as text
+	"https://bc-ai.ca/":                          true, // the partner the landing page's footer names (ADR 0027)
+	"mailto:sev@economyofwisdom.com":             true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.communitytokens.org/v1": true, // the API address the AI user section shows as text
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -300,12 +301,18 @@ func TestCardIDsReserved(t *testing.T) {
 	}
 	// The invite code is masked too, with a Show button beside it: the form is on the projector
 	// when a producer scrolls back to it, and anyone who reads the invite can enroll with it.
+	// The recovery owner key input on the start form is also masked with its own Show button.
 	html := squash(read(t, "index.html"))
 	for _, want := range []string{`<input id="invite" name="invite" type="password"`,
-		`<button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`} {
+		`<button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`,
+		`<input id="start-owner-key" name="owner_key" type="password"`,
+		`<button type="button" id="start-owner-key-show" aria-pressed="false" aria-controls="start-owner-key">Show</button>`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
 		}
+	}
+	if regexp.MustCompile(`<input[^>]*id="invite"[^>]*\brequired\b`).MatchString(html) {
+		t.Error("the invite field is still marked required; re-enrolling with an owner key needs no invite")
 	}
 }
 
@@ -742,6 +749,7 @@ func TestPageCopy(t *testing.T) {
 			"Community Centre for the People: a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
 		"Your prompts are processed on the producer's own computer, which can read them. " +
+			"Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
 			"logged as counts, never as text.",
 		"Waiting for your computer", "Your box is live",

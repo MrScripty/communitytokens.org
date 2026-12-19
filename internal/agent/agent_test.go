@@ -64,12 +64,13 @@ func waitOut(t *testing.T, out *syncBuf, s string) {
 // stubEngine is an OpenAI-compatible engine that answers Ollama's detection calls and its native
 // /api/chat. It exists only in tests. A chat whose first message is "endless" streams until its
 // caller goes away; one whose first message is "stall" sends nothing until its caller goes away,
-// as a model still reading a long prompt does. nativeChat describes the other words /api/chat
-// knows.
+// as a model still reading a long prompt does; one whose first message is "crash" answers 500 with
+// Ollama's error. nativeChat describes the other words /api/chat knows.
 type stubEngine struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	hits    []string // "METHOD /path" of every request
+	auths   []string // the Authorization header of every request, in order
 	bodies  [][]byte // chat request bodies
 	started chan string
 	aborted chan string  // chats whose caller went away before the answer ended
@@ -77,10 +78,23 @@ type stubEngine struct {
 	plain   atomic.Bool  // no native chat: /api/chat answers 404 in plain text, as a server without it does
 	numCtx  atomic.Int32 // num_ctx in Qwen4's /api/show parameters; 0 sets none, as Ollama ships it
 	psCtx   atomic.Int32 // Qwen4 loaded per /api/ps with this context; 0 is not loaded
+	psSmall atomic.Bool  // /api/ps leaves qwen2.5 out, as after Ollama unloaded it
 	// The start check (POST /api/chat with no model): checkDrops of them have their connection
 	// closed with no answer, and checkSlow of them answer after 400 ms.
 	checkDrops, checkSlow atomic.Int32
 	checks                atomic.Int32 // start checks seen
+	// POST /api/generate, which the agent sends to keep a model loaded: gens holds each body and
+	// genOpen how many /v1 chats were still open when it came. With genHold set, each answers once
+	// genHold closes. genStatus, when set, is the status each answers with, with Ollama's error.
+	gens      [][]byte
+	genOpen   []int32
+	genHold   chan struct{}
+	genStatus atomic.Int32
+	chatsOpen atomic.Int32 // /v1 chats whose answer has not ended
+	// genClock, when set before the run starts, is the agent's clock: genAt holds its reading as
+	// each POST /api/generate came.
+	genClock func() time.Time
+	genAt    []time.Time
 }
 
 // How the stub engine's /api/show answers.
@@ -128,12 +142,15 @@ func newStubEngine(t *testing.T) *stubEngine {
 			http.Error(w, `{"error":"model not found"}`, 404)
 		}
 	})
-	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded; Qwen4 per psCtx
-		q4 := ""
-		if n := e.psCtx.Load(); n > 0 {
-			q4 = fmt.Sprintf(`,{"name":"qwen4:35b-a3b","model":"qwen4:35b-a3b","context_length":%d}`, n)
+	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded unless psSmall; Qwen4 per psCtx
+		var loaded []string
+		if !e.psSmall.Load() {
+			loaded = append(loaded, `{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}`)
 		}
-		_, _ = io.WriteString(w, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}`+q4+`]}`)
+		if n := e.psCtx.Load(); n > 0 {
+			loaded = append(loaded, fmt.Sprintf(`{"name":"qwen4:35b-a3b","model":"qwen4:35b-a3b","context_length":%d}`, n))
+		}
+		_, _ = io.WriteString(w, `{"models":[`+strings.Join(loaded, ",")+`]}`)
 	})
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -143,10 +160,22 @@ func newStubEngine(t *testing.T) *stubEngine {
 {"id":"llama3.2:3b","object":"model","created":1782086000,"owned_by":"library"}]}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", e.chat)
+	m.HandleFunc("POST /v1/images/generations", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"created":1,"data":[{"b64_json":"aW1hZ2U="}]}`)
+	})
+	m.HandleFunc("POST /v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"text":"a cedar by the sea"}`)
+	})
 	m.HandleFunc("POST /api/chat", e.nativeChat)
+	m.HandleFunc("POST /api/generate", e.generate)
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		e.hits = append(e.hits, r.Method+" "+r.URL.Path)
+		e.auths = append(e.auths, r.Header.Get("Authorization"))
 		e.mu.Unlock()
 		m.ServeHTTP(w, r)
 	}))
@@ -157,7 +186,41 @@ func newStubEngine(t *testing.T) *stubEngine {
 	return e
 }
 
+// stubChatAnswer is the stub's /v1 answer to a chat that is not streamed, for the model it names.
+const stubChatAnswer = `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hello from the stub"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}`
+
+// The stub's tool call, for a chat whose first message is "toolcall": in the OpenAI shape Ollama's
+// /v1 writes (openai.ToToolCalls: id, index, type, and the arguments as a JSON string), and in the
+// native shape /api/chat answers with (an id, function.index, and the arguments as an object).
+// The arguments' keys are out of alphabetical order, as a model may write them.
+const (
+	stubToolCallV1     = `{"id":"call_abc","index":0,"type":"function","function":{"name":"get_weather","arguments":"{\"units\":\"celsius\",\"city\":\"Tokyo\"}"}}`
+	stubToolCallNative = `{"id":"call_abc","function":{"index":0,"name":"get_weather","arguments":{"units":"celsius","city":"Tokyo"}}}`
+)
+
+// toolCallV1 answers a /v1 chat whose first message is "toolcall" as Ollama's /v1 does
+// (middleware.ChatWriter): one tool call, finish_reason "tool_calls", and when streamed a chunk
+// with the role, empty content and the call, a finish chunk, the usage chunk and [DONE].
+func toolCallV1(w http.ResponseWriter, model string, stream bool) {
+	head := fmt.Sprintf(`"id":"chatcmpl-1","created":1,"model":%q,"system_fingerprint":"fp_ollama"`, model)
+	usage := `"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}`
+	if !stream {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{%s,"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"","tool_calls":[%s]},"finish_reason":"tool_calls"}],%s}`,
+			head, stubToolCallV1, usage)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = fmt.Fprintf(w, "data: {%s,\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[%s]},\"finish_reason\":null}]}\n\n",
+		head, stubToolCallV1)
+	_, _ = fmt.Fprintf(w, "data: {%s,\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n", head)
+	_, _ = fmt.Fprintf(w, "data: {%s,\"object\":\"chat.completion.chunk\",\"choices\":[],%s}\n\n", head, usage)
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
+}
+
 func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
+	e.chatsOpen.Add(1)
+	defer e.chatsOpen.Add(-1)
 	body, _ := io.ReadAll(r.Body)
 	e.mu.Lock()
 	e.bodies = append(e.bodies, body)
@@ -178,9 +241,19 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		e.aborted <- content
 		return
 	}
+	if content == "crash" { // Ollama's OpenAI-compatible error for a model runner that stopped
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":{"message":"llama runner process has terminated","type":"api_error","param":null,"code":null}}`)
+		return
+	}
+	if content == "toolcall" {
+		toolCallV1(w, req.Model, req.Stream)
+		return
+	}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"id":"c1","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"hello from the stub"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}`, req.Model)
+		_, _ = fmt.Fprintf(w, stubChatAnswer, req.Model)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -213,7 +286,13 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 // sends a line of 40 KiB; "unicode" sends text beyond ASCII, and "halves" sends it with each line
 // in two writes cut inside a character; "missing" answers 404 and "crash" 500 with Ollama's error body;
 // "garbled" answers 502 with a body that is not JSON; "midfail" sends an error line after one
-// token; "cut" ends the answer without its done line. Anything else gets "tok0 tok1 tok2 ".
+// token; "cut" ends the answer without its done line. Tool calls come in Ollama's native shape
+// (docs/api.md, "Chat request (Streaming with tools)"): "toolcall" answers stubToolCallNative,
+// with empty content, then a done line with done_reason "stop"; "toolcut" answers the same call,
+// then a done line with done_reason "length"; "toolcalls" answers two calls with no id and no
+// index, as Ollama's API documentation shows them, in a line each when streamed. A chat whose
+// last message has the role "tool" gets "It is 11 degrees." in two words.
+// Anything else gets "tok0 tok1 tok2 ".
 func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	if e.plain.Load() {
 		http.NotFound(w, r)
@@ -250,7 +329,7 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Model    string
 		Stream   bool
-		Messages []struct{ Content string }
+		Messages []struct{ Role, Content string }
 		Options  struct {
 			NumPredict int `json:"num_predict"`
 		}
@@ -259,6 +338,9 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	content := ""
 	if len(req.Messages) > 0 {
 		content = req.Messages[0].Content
+		if req.Messages[len(req.Messages)-1].Role == "tool" {
+			content = "toolresult"
+		}
 	}
 	e.started <- content
 	line := func(v map[string]any) []byte {
@@ -301,6 +383,32 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		_, _ = io.WriteString(w, "<html>bad gateway</html>")
 		return
+	case "toolcall", "toolcut", "toolcalls":
+		calls := []json.RawMessage{json.RawMessage(stubToolCallNative)}
+		if content == "toolcalls" {
+			calls = []json.RawMessage{json.RawMessage(`{"function":{"name":"get_weather","arguments":{"city":"Paris, FR"}}}`),
+				json.RawMessage(`{"function":{"name":"get_time","arguments":{}}}`)}
+		}
+		reason := "stop"
+		if content == "toolcut" {
+			reason = "length"
+		}
+		call := func(cs ...json.RawMessage) map[string]any {
+			return map[string]any{"message": map[string]any{"role": "assistant", "content": "", "tool_calls": cs}, "done": false}
+		}
+		if !req.Stream {
+			v := final(reason, 3)
+			v["message"] = call(calls...)["message"]
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write(line(v))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		for _, c := range calls {
+			_, _ = w.Write(line(call(c)))
+		}
+		_, _ = w.Write(line(final(reason, 3)))
+		return
 	}
 	words := []string{"tok0 ", "tok1 ", "tok2 "}
 	reason := "stop"
@@ -320,6 +428,8 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		words = []string{strings.Repeat("wide ", 8<<10) + "end"} // one line of 40 KiB
 	case "unicode", "halves":
 		words = []string{"Café ", "日本語 ", "🌲 ", "<b>&</b>"}
+	case "toolresult":
+		words = []string{"It is ", "11 degrees."}
 	}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -374,6 +484,66 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	_, _ = w.Write(line(final(reason, len(words))))
+}
+
+// generate is Ollama's POST /api/generate as Ollama's server answers a call with no prompt: it
+// loads the model, or keeps it loaded, for the call's keep_alive, and answers one JSON object with
+// done_reason "load". It records the body, and how many /v1 chats were still open when it came.
+// With genHold set it answers once genHold closes; with genStatus set it answers that status and
+// Ollama's error.
+func (e *stubEngine) generate(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	e.mu.Lock()
+	e.gens = append(e.gens, body)
+	e.genOpen = append(e.genOpen, e.chatsOpen.Load())
+	if e.genClock != nil {
+		e.genAt = append(e.genAt, e.genClock())
+	}
+	hold := e.genHold
+	e.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if s := e.genStatus.Load(); s != 0 {
+		w.WriteHeader(int(s))
+		_, _ = io.WriteString(w, `{"error":"llama runner process has terminated"}`)
+		return
+	}
+	var req struct{ Model string }
+	_ = json.Unmarshal(body, &req)
+	_, _ = fmt.Fprintf(w, `{"model":%q,"created_at":"2026-12-18T10:00:00Z","response":"","done":true,"done_reason":"load"}`, req.Model)
+}
+
+// genList is the bodies of the POST /api/generate calls the engine got, decoded.
+func (e *stubEngine) genList(t *testing.T) []map[string]any {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]map[string]any, 0, len(e.gens))
+	for _, b := range e.gens {
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("POST /api/generate body %q: %v", b, err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// waitGens waits until the engine has got n POST /api/generate calls and returns their bodies.
+func (e *stubEngine) waitGens(t *testing.T, n int) []map[string]any {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("%d POST /api/generate", n), func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return len(e.gens) >= n
+	})
+	return e.genList(t)
 }
 
 // count is how many requests the engine saw for "METHOD /path".
@@ -467,7 +637,8 @@ type gwConn struct {
 	ws     *websocket.Conn
 	c      *proto.Codec
 	hello  proto.Frame
-	frames chan proto.Frame // everything after hello except pings
+	frames chan proto.Frame // everything after hello except pings and loaded frames
+	loaded chan []string    // the models each loaded frame names
 	pings  atomic.Int32
 	done   chan struct{} // closed when the connection ends
 	ended  error         // what ended the gateway's read; set before done closes
@@ -502,7 +673,8 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		g.mu.Lock()
 		g.all = append(g.all, ws)
 		g.mu.Unlock()
-		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), done: make(chan struct{})}
+		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), loaded: make(chan []string, 256),
+			done: make(chan struct{})}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		hello, err := c.c.Recv(ctx)
@@ -542,6 +714,10 @@ func (c *gwConn) read(ctx context.Context, g *fakeGateway) {
 			if !g.silent.Load() {
 				c.sendOn(ctx, proto.Frame{T: "pong"})
 			}
+			continue
+		}
+		if f.T == "loaded" {
+			c.loaded <- f.Loaded
 			continue
 		}
 		c.frames <- f
@@ -768,7 +944,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 		}
 		id++
 	}
-	after := eng.hitList()[len(before):]
+	after := withoutLoadedReads(eng.hitList()[len(before):])
 	// Qwen4's chat goes to Ollama's native chat, with thinking off.
 	if want := []string{"GET /v1/models", "POST /api/chat"}; !reflect.DeepEqual(after, want) {
 		t.Fatalf("the engine saw %q, want %q", after, want)
@@ -1275,7 +1451,7 @@ func TestAdoptsNewEnrollment(t *testing.T) {
 	}
 	for _, line := range []string{
 		env.ConfigPath + " holds a new enrollment for sevslaptop, sharing qwen2.5:0.5b; reading the engine again\n",
-		"qwen2.5:0.5b: keep-alive cannot be set on Ollama's OpenAI-compatible API",
+		"qwen2.5:0.5b: Ollama's own setting decides how long it stays loaded after each call\n",
 		env.ConfigPath + " has a new box token; connecting with it\n",
 		"request 2: qwen2.5:0.5b\n",
 	} {

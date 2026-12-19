@@ -250,6 +250,19 @@ func TestChatBidiIsolation(t *testing.T) {
 	}
 }
 
+// TestChatAutoLabel: the pool's model menu names "auto" for what the router picks on each box, a
+// model the box has loaded, else its smallest chat model: "fastest available", with the count of
+// online boxes.
+func TestChatAutoLabel(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	if !strings.Contains(js, `return "auto (fastest available · " + n + (n === 1 ? " box" : " boxes") + ")";`) {
+		t.Error(`messenger.js does not label auto "fastest available" with the count of boxes`)
+	}
+	if strings.Contains(js, "best available") {
+		t.Error(`messenger.js still says "best available"`)
+	}
+}
+
 // TestChatCopy: the window, the four contacts with their exact system messages and avatars, the
 // footer and operator line; none of the left-out marks; the house rules on every file.
 func TestChatCopy(t *testing.T) {

@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +24,76 @@ func openStore(t *testing.T) *store.Store {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return st
+}
+
+func testKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// TestReceiptKeyFlag: --receipt-key defaults to receipt-ed25519.key beside the database; the site
+// serves the key's public half at /api/gateway-key; serve stops at start-up on a key file others
+// can read.
+func TestReceiptKeyFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "/var/lib/ct/receipt-ed25519.key"},
+		{[]string{"--db", "/srv/ct/data.db"}, "/srv/ct/receipt-ed25519.key"},
+		{[]string{"--receipt-key", "/etc/ct/receipt.key"}, "/etc/ct/receipt.key"},
+	} {
+		cfg, err := parseServe(tc.args)
+		if err != nil || cfg.receiptKey != tc.want {
+			t.Errorf("%q: receipt key %q %v, want %q", tc.args, cfg.receiptKey, err, tc.want)
+		}
+	}
+
+	cfg, err := parseServe(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := testKey(t)
+	hub, nodes, gw, err := newSite(t.Context(), openStore(t), cfg, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hub.Close)
+	t.Cleanup(nodes.Close)
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/gateway-key", nil)
+	r.Host = "communitytokens.org"
+	rec := httptest.NewRecorder()
+	gw.ServeHTTP(rec, r)
+	pub, _ := key.Public().(ed25519.PublicKey)
+	if !strings.Contains(rec.Body.String(), `"public_key":"`+base64.StdEncoding.EncodeToString(pub)+`"`) {
+		t.Fatalf("gateway-key: %d %s", rec.Code, rec.Body)
+	}
+
+	dir := t.TempDir()
+	loose := filepath.Join(dir, "loose.key")
+	if err := os.WriteFile(loose, []byte(base64.StdEncoding.EncodeToString(key.Seed())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(loose, 0o644); err != nil { //nolint:gosec // G302: the test widens the mode on purpose to see the refusal
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(t.Context(), []string{"--db", filepath.Join(dir, "ct.db"), "--listen", "127.0.0.1:0",
+			"--internal-listen", "127.0.0.1:0", "--receipt-key", loose})
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "0600") {
+			t.Fatalf("serve with a 0644 key: %v, want a refusal naming 0600", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve started with a key file others can read")
+	}
 }
 
 // TestServeFlags: --origin defaults to https://<domain>; a local run on the .localhost domain
@@ -47,11 +120,12 @@ func TestServeFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := openStore(t)
-	hub, gw, err := newSite(t.Context(), st, cfg)
+	hub, nodes, gw, err := newSite(t.Context(), st, cfg, testKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
+	t.Cleanup(nodes.Close)
 	serve := func(method, host, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		r.Host = host
@@ -95,7 +169,7 @@ func TestServeFlags(t *testing.T) {
 
 	for _, bad := range []string{"http://localhost:8080", "ftp://communitytokens.localhost", "communitytokens.localhost:8080"} {
 		cfg.origin = bad
-		if h, _, err := newSite(t.Context(), openStore(t), cfg); err == nil {
+		if h, _, _, err := newSite(t.Context(), openStore(t), cfg, testKey(t)); err == nil {
 			h.Close()
 			t.Errorf("origin %q accepted", bad)
 		}
@@ -109,11 +183,12 @@ func TestDashboardPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub, gw, err := newSite(t.Context(), openStore(t), cfg)
+	hub, nodes, gw, err := newSite(t.Context(), openStore(t), cfg, testKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
+	t.Cleanup(nodes.Close)
 	get := func(host, path string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
 		r.Host = host
@@ -150,21 +225,22 @@ func TestDonateFlag(t *testing.T) {
 	if err != nil || cfg.donate != link {
 		t.Fatalf("flag %+v %v", cfg, err)
 	}
-	hub, gw, err := newSite(t.Context(), openStore(t), cfg)
+	hub, nodes, gw, err := newSite(t.Context(), openStore(t), cfg, testKey(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(hub.Close)
+	t.Cleanup(nodes.Close)
 	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/site", nil)
 	r.Host = "communitytokens.org"
 	rec := httptest.NewRecorder()
 	gw.ServeHTTP(rec, r)
-	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"donate_url":"`+link+`","max_tokens":4096,"gateway_name":"Vancouver Community Gateway"}` {
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"donate_url":"`+link+`","max_tokens":4096,"gateway_name":"Vancouver Community Gateway","rate_per_minute":120,"rate_per_day":2000}` {
 		t.Fatalf("site: %d %s", rec.Code, rec.Body)
 	}
 	for _, bad := range []string{"https://example.org/donate", "http://buy.stripe.com/abc"} {
 		cfg.donate = bad
-		if h, _, err := newSite(t.Context(), openStore(t), cfg); err == nil {
+		if h, _, _, err := newSite(t.Context(), openStore(t), cfg, testKey(t)); err == nil {
 			h.Close()
 			t.Errorf("donate URL %q accepted", bad)
 		}

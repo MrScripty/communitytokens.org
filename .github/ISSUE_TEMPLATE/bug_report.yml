@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible problem in ct-gateway, ct-agent, BrowserNode.exe or the web UI
+description: Report a reproducible problem in ct-gateway, ct-agent, ct-exec, BrowserNode.exe or the web UI
 labels: ["bug"]
 body:
   - type: markdown
@@ -13,6 +13,7 @@ body:
       options:
         - ct-gateway
         - ct-agent
+        - ct-exec (Execution Node)
         - BrowserNode.exe (/browser-node)
         - Public AI Messenger (/messenger)
         - Dashboard / HeroProfile / Badges / Leaderboard

@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 
@@ -20,16 +21,32 @@ const (
 
 // mcpServer builds the server that answers one request. It holds the seven read-only directory
 // tools, which expose only public network data (stats, boxes, ledger counts, leaderboard, vouches),
-// store nothing and log no arguments or results.
+// store nothing and log no arguments or results. A request with a valid key also gets the plugin
+// tools when the gateway has a node hub: each call to one passes the permission chain
+// (toolchain.go), and the list it sees is cached privately.
 func (g *Gateway) mcpServer(r *http.Request) *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: mcpServerVersion}, &mcp.ServerOptions{
+	caller := mcpCallerOf(r.Context())
+	opts := &mcp.ServerOptions{
 		Instructions: mcpInstructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-	})
-	srv.AddReceivingMiddleware(g.countMCP(mcpCallerOf(r.Context()).keyed))
+	}
+	if caller.keyed {
+		opts.SetCacheable = func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.CacheScope = "private" }
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: mcpServerVersion}, opts)
 	for _, t := range g.directoryTools() {
 		srv.AddTool(t.def, g.directoryHandler(t))
 	}
+	plugins := map[string]bool{}
+	if caller.keyed && g.nodes != nil {
+		ps, err := g.readPluginState(context.WithoutCancel(r.Context()))
+		if err != nil {
+			log.Printf("mcp plugin tools: %v", err) // the request gets the directory tools alone
+		}
+		plugins = g.addPluginTools(srv, caller, ps)
+		srv.AddReceivingMiddleware(listPluginTools(plugins, ps))
+	}
+	srv.AddReceivingMiddleware(g.countMCP(caller.keyed, plugins))
 	return srv
 }
 

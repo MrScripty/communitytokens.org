@@ -45,7 +45,9 @@ CREATE TABLE IF NOT EXISTS usage (
   model TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER, completion_tokens INTEGER, ttft_ms INTEGER,
   duration_ms INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0,
   test INTEGER NOT NULL DEFAULT 0 CHECK (test IN (0,1)),
-  media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER);
+  media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER,
+  queue_ms INTEGER, sent_ms INTEGER, first_byte_ms INTEGER, first_reasoning_ms INTEGER, first_content_ms INTEGER,
+  last_byte_ms INTEGER, streamed INTEGER, agent_engine_sent_ms INTEGER, agent_engine_first_byte_ms INTEGER);
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
@@ -59,7 +61,7 @@ CREATE TABLE IF NOT EXISTS badge_awards (
   source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
   PRIMARY KEY (box, badge));
 CREATE TABLE IF NOT EXISTS vouches (
-  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key')),
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key','node')),
   subject_id TEXT NOT NULL,
   voucher TEXT NOT NULL,
   vouched_at INTEGER NOT NULL,
@@ -94,6 +96,26 @@ CREATE TABLE IF NOT EXISTS mcp_counts (
   keyed INTEGER NOT NULL CHECK (keyed IN (0,1)),
   calls INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, tool, keyed));
+CREATE TABLE IF NOT EXISTS exec_nodes (
+  name TEXT PRIMARY KEY, token_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
+  disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)));
+CREATE INDEX IF NOT EXISTS exec_nodes_token_hash ON exec_nodes(token_hash);
+CREATE TABLE IF NOT EXISTS plugins (
+  name TEXT PRIMARY KEY, manifest_json TEXT NOT NULL, sha256 TEXT NOT NULL,
+  approved_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)));
+CREATE TABLE IF NOT EXISTS plugin_nodes (
+  plugin TEXT NOT NULL, node TEXT NOT NULL, PRIMARY KEY (plugin, node));
+CREATE TABLE IF NOT EXISTS tool_calls (
+  id TEXT PRIMARY KEY, ts INTEGER NOT NULL, node TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL,
+  key_id TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL CHECK (status IN ('ok','tool_error','node_error','timeout','no_node')));
+CREATE INDEX IF NOT EXISTS tool_calls_ts ON tool_calls(ts);
+CREATE TABLE IF NOT EXISTS tool_refusals (
+  key_id TEXT NOT NULL, step TEXT NOT NULL CHECK (step IN ('vouch','rate','schema','nsfc')),
+  n INTEGER NOT NULL DEFAULT 0, last_at INTEGER NOT NULL, PRIMARY KEY (key_id, step));
+CREATE TABLE IF NOT EXISTS nsfc_refusals (
+  key_id TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS nsfc_refusals_key ON nsfc_refusals(key_id, at);
 `
 
 // addedColumns are the columns added after the first schema, as (table, column, definition).
@@ -116,6 +138,16 @@ var addedColumns = [][3]string{
 	{"enrollments", "referred_by", "TEXT NOT NULL DEFAULT ''"},     // box name of the producer who referred this enrollment; "" when none
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
+	// A relayed call's per-hop marks (Hops), for admin timings alone; NULL when unknown.
+	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
+	{"usage", "sent_ms", "INTEGER"},                    // the request frame went to the agent
+	{"usage", "first_byte_ms", "INTEGER"},              // the first body frame came back
+	{"usage", "first_reasoning_ms", "INTEGER"},         // the first reasoning delta
+	{"usage", "first_content_ms", "INTEGER"},           // the first content delta: the first answer word
+	{"usage", "last_byte_ms", "INTEGER"},               // the last body frame came back
+	{"usage", "streamed", "INTEGER"},                   // 1 for a server-sent event stream, 0 for one body
+	{"usage", "agent_engine_sent_ms", "INTEGER"},       // the agent sent the request to the engine, in ms from its req frame
+	{"usage", "agent_engine_first_byte_ms", "INTEGER"}, // the engine's first answer byte reached the agent
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -162,7 +194,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -245,6 +277,7 @@ type Key struct {
 // Usage is one ledger row. Token counts and TTFTMS are nil when the engine did not report them.
 // MediaKind, MediaUnit and MediaQty hold factual gateway measurements on image and audio calls;
 // EquivalentTokens holds the disclosed v1 equivalent only when the engine reported no tokens.
+// InsertUsage writes Hops; the ledger's reads leave them out, and HopTimings reads them.
 type Usage struct {
 	ID               string
 	TS               time.Time
@@ -260,6 +293,31 @@ type Usage struct {
 	MediaUnit        string
 	MediaQty         *float64
 	EquivalentTokens *int
+	Hops             Hops
+}
+
+// Hops are one relayed call's per-hop timings, counts of milliseconds for the operator alone
+// (admin timings), each nil when unknown. The gateway's marks count from the call's arrival on
+// the gateway's clock. The agent's count from when its req frame arrived, on the agent's clock,
+// so the two clocks need not agree; an agent older than these marks sends none.
+type Hops struct {
+	QueueMS          *int  // a slot was granted: the queue wait, with the gateway's checks before it
+	SentMS           *int  // the request frame went to the agent
+	FirstByteMS      *int  // the first body frame came back from the agent
+	FirstReasoningMS *int  // the first reasoning delta; for one body, the first byte
+	FirstContentMS   *int  // the first content delta, the first answer word; for one body, the first byte
+	LastByteMS       *int  // the last body frame came back
+	Streamed         *bool // the answer came as server-sent events; nil when no answer came
+	// The agent's marks.
+	AgentEngineSentMS      *int // it sent the request to the engine
+	AgentEngineFirstByteMS *int // the engine's first answer byte reached it
+}
+
+func nullBool(p *bool) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
@@ -456,10 +514,14 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+	h := u.Hops
+	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens,
+queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
-		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens)); err != nil {
+		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens),
+		nullInt(h.QueueMS), nullInt(h.SentMS), nullInt(h.FirstByteMS), nullInt(h.FirstReasoningMS), nullInt(h.FirstContentMS),
+		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS)); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)
@@ -546,6 +608,7 @@ var (
 	ErrInviteUsed  = errors.New("invite already used")
 	ErrStale       = errors.New("enrollment is not in the state this step needs")
 	ErrBoxDisabled = errors.New("box is disabled")
+	ErrKeyDisabled = errors.New("owner key is disabled")
 )
 
 // Invite is one producer invite. Code is the SHA-256 of what the admin handed out.
@@ -689,15 +752,18 @@ type Confirm struct {
 	Now        time.Time
 }
 
-// ConfirmEnrollment, in one transaction, uses the enrollment's invite and marks the enrollment
-// confirmed. For a free name it creates the box with c.OwnerKey as its owner key. For a taken name
-// the enrollment must have proved possession of that same box (its Proof is the box's owner key
-// id); the box keeps its created time, usage and owner key unchanged, takes the new card, and its
-// token is cleared until the agent collects a new one. Either way the box records the enrollment,
-// so only this enrollment's agent collects the next token. An empty display name keeps the box's own,
-// or on a new box is the box name. The enrollment's location replaces the box's; a nil one keeps it
-// (none on a new box). It returns the owner key id and whether c.OwnerKey was issued.
-// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this box).
+// ConfirmEnrollment, in one transaction, uses the enrollment's invite (when one was supplied) and
+// marks the enrollment confirmed. For a free name an invite is required and it creates the box
+// with c.OwnerKey as its owner key. For a taken name the enrollment must have proved possession of
+// that same box (its Proof is the box's owner key id); the box keeps its created time, usage and
+// owner key unchanged, takes the new card, and its token is cleared until the agent collects a new
+// one. An uninvited re-enrollment (empty invite) requires an existing, enabled box whose owner key
+// is enabled and matches Proof. Either way the box records the enrollment, so only this
+// enrollment's agent collects the next token. An empty display name keeps the box's own, or on a
+// new box is the box name. The enrollment's location replaces the box's; a nil one keeps it (none
+// on a new box). It returns the owner key id and whether c.OwnerKey was issued.
+// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this
+// box), ErrBoxDisabled, ErrKeyDisabled.
 func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -715,17 +781,23 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 	if state != "redeemed" || exp <= c.Now.Unix() {
 		return "", false, ErrStale
 	}
-	if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
-		if errors.Is(err, ErrStale) {
-			return "", false, ErrInviteUsed
+	if invite != "" {
+		if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
+			if errors.Is(err, ErrStale) {
+				return "", false, ErrInviteUsed
+			}
+			return "", false, err
 		}
-		return "", false, err
 	}
 	k := c.OwnerKey
 	k.OwnerBox = box
 	var ownerID string
-	err = tx.QueryRowContext(ctx, `SELECT owner_key_id FROM boxes WHERE name=?`, box).Scan(&ownerID)
+	var boxDisabled bool
+	err = tx.QueryRowContext(ctx, `SELECT owner_key_id, disabled FROM boxes WHERE name=?`, box).Scan(&ownerID, &boxDisabled)
 	if errors.Is(err, sql.ErrNoRows) {
+		if invite == "" {
+			return "", false, ErrNameTaken
+		}
 		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil {
 			return "", false, err
 		}
@@ -754,18 +826,26 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	if err != nil {
 		return "", false, err
 	}
+	if invite == "" && boxDisabled {
+		return "", false, ErrBoxDisabled
+	}
 	if proof == "" || proof != ownerID {
 		return "", false, ErrNameTaken
 	}
 	issued := false
-	var one int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM keys WHERE id=?`, ownerID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+	var keyDisabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT disabled FROM keys WHERE id=?`, ownerID).Scan(&keyDisabled); errors.Is(err, sql.ErrNoRows) {
+		if invite == "" {
+			return "", false, ErrKeyDisabled
+		}
 		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
 			return "", false, err
 		}
 		ownerID, issued = k.ID, true
 	} else if err != nil {
 		return "", false, err
+	} else if invite == "" && keyDisabled {
+		return "", false, ErrKeyDisabled
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
 machine_id=?, owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,
@@ -1815,4 +1895,36 @@ func (s *Store) CountBrowserTabs(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM browser_tabs`).Scan(&n)
 	return n, err
+}
+
+// migrateVouchSubjects rebuilds a vouches table whose CHECK predates the node subject. SQLite
+// changes a CHECK only by making the table again, so the rows move to a new table and the index
+// is made again. It runs in Open's transaction.
+func migrateVouchSubjects(ctx context.Context, tx *sql.Tx) error {
+	var ddl string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='vouches'`).Scan(&ddl); err != nil {
+		return err
+	}
+	if strings.Contains(ddl, "'"+VouchSubjectNode+"'") {
+		return nil
+	}
+	for _, q := range []string{
+		`CREATE TABLE vouches_new (
+  subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key','node')),
+  subject_id TEXT NOT NULL,
+  voucher TEXT NOT NULL,
+  vouched_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  PRIMARY KEY (subject_type, subject_id, voucher))`,
+		`INSERT INTO vouches_new(subject_type,subject_id,voucher,vouched_at,revoked_at)
+		 SELECT subject_type,subject_id,voucher,vouched_at,revoked_at FROM vouches`,
+		`DROP TABLE vouches`,
+		`ALTER TABLE vouches_new RENAME TO vouches`,
+		`CREATE INDEX IF NOT EXISTS vouches_voucher ON vouches(voucher)`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
 }

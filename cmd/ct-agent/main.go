@@ -1,8 +1,10 @@
 // Command ct-agent shares a model on this computer through communitytokens.org.
 //
-//	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]
-//	ct-agent configure [--engine URL] [--model NAME] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--config PATH]
+//	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
+//	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]
+//	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]
+//	ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
+//	             [--engine-key-fd N] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
 
@@ -14,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -28,29 +31,58 @@ It forwards only to an engine bound on loopback (127.0.0.1 or ::1) on this compu
 
 Usage:
   ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME]
+                  [--no-save-token] [--token-stdin | --token-fd N]
                                                        enroll this computer with the code from the page
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
-  ct-agent run [--keep-alive DURATION]                 serve the box until Ctrl-C; for models ct-agent serves
-                                                       through Ollama's native chat, Ollama keeps them
-                                                       loaded DURATION after each call (default 30m)
+  ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
+                                                       serve the box until Ctrl-C; Ollama keeps each
+                                                       shared model loaded DURATION after each call
+                                                       (default 30m), and ct-agent loads the first
+                                                       shared model once connected and keeps it loaded
+                                                       while idle, unless --no-preload
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
 Each command takes --config PATH (default ~/.communitytokens/config.json).
+
+A program that supervises ct-agent can keep the box token out of config.json: enroll
+--no-save-token prints the token once, on a line that starts with "ct-box-token: ", and
+run --token-stdin or --token-fd N reads it from the first line of standard input or of
+descriptor N at each start.
+
+enroll, configure and run take --engine-key-fd N: a supervisor whose engine wants a key passes it
+on the first line of inherited descriptor N. ct-agent sends it as a bearer
+token to the engine alone, and never prints or saves it; enroll and configure need --engine with it.
+
+On Windows, N in --token-fd and --engine-key-fd is the value of an inherited handle, and
+Ctrl-Break stops a run as Ctrl-C does. A supervisor that starts ct-agent in a new process group
+stops it with Ctrl-Break.
 `
 
 // runAgent serves the box; tests stand in for it.
 var runAgent = agent.Run
 
+// enrollAgent enrolls this computer; tests stand in for it.
+var enrollAgent = agent.Enroll
+
+// stdin is where --token-stdin reads; nil is os.Stdin. Tests stand in for it.
+var stdin io.Reader
+
 var synopsis = map[string]string{
-	"enroll":    "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--config PATH]",
-	"configure": "ct-agent configure [--engine URL] [--model NAME] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--config PATH]",
+	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
+		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
+	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]",
+	"run":       "ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 }
 
+// stopSignals end a run the way Ctrl-C does: the agent finishes the calls in flight and exits. On
+// Windows, Go delivers Ctrl-C and Ctrl-Break as os.Interrupt, and closing the console, logging off
+// and shutting down as syscall.SIGTERM.
+var stopSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
+
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	go func() {
 		<-ctx.Done()
 		stop() // a second Ctrl-C ends the program at once
@@ -96,20 +128,39 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		})
 	}
 	keepAlive := new(time.Duration)
+	noPreload := new(bool)
 	slots := new(int)
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
 	vouchedOnly := new(bool)
+	engineKeyFD := new(int)
 	if cmd == "enroll" || cmd == "configure" || cmd == "run" {
+		fs.IntVar(engineKeyFD, "engine-key-fd", -1, "read the engine's key from the first line of inherited file `descriptor` N "+
+			"(on Windows, an inherited handle's value) and send it to the engine alone as a bearer token; never printed or saved")
 		fs.BoolVar(allowTools, "allow-tools", false, "allow client-side OpenAI tool-calling fields (tools, tool_choice, functions, function_call); off by default")
 		fs.StringVar(allowEndpointsRaw, "allow-endpoints", "", "comma-separated endpoints to relay (subset of chat,images,speech,transcriptions,videos, or all)")
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
+	tokenStdin, tokenFD, noSaveToken := new(bool), new(int), new(bool)
+	if cmd == "enroll" || cmd == "run" {
+		fs.BoolVar(tokenStdin, "token-stdin", false, "read the box token from the first line of standard input; "+
+			"for a supervisor that keeps the token out of config.json")
+		fs.IntVar(tokenFD, "token-fd", -1, "read the box token from the first line of inherited file `descriptor` N "+
+			"(on Windows, an inherited handle's value), then close it")
+	}
+	if cmd == "enroll" {
+		fs.BoolVar(noSaveToken, "no-save-token", false, "save config.json without the box token and print the token once, "+
+			"on a line that starts with \"ct-box-token: \", for a supervisor to keep")
+	}
 	if cmd == "run" {
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
-			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
-				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+
-				"reaches; other models keep the engine's own setting")
+			"how long Ollama keeps a shared model loaded after each call, such as 30m or 2h; 0 leaves Ollama's "+
+				"own setting. A native chat carries it; after a call through Ollama's OpenAI-compatible API, ct-agent sends it "+
+				"in a short call of its own. The start lines say how long each model stays; other engines keep their own setting")
+		fs.BoolVar(noPreload, "no-preload", false,
+			"leave the first shared model unloaded until a call needs it. Without this flag, on Ollama with a keep-alive "+
+				"above 0, ct-agent loads the first shared model once connected and keeps it loaded while idle, so a chat "+
+				"waits for no load; a large model holds the computer's memory while it stays loaded")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 	}
 	fs.Usage = func() {
@@ -133,9 +184,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	var allowToolsSet, allowEndpointsSet, vouchedOnlySet bool
+	var allowToolsSet, allowEndpointsSet, vouchedOnlySet, tokenFDSet, engineKeyFDSet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "token-fd":
+			tokenFDSet = true
+		case "engine-key-fd":
+			engineKeyFDSet = true
 		case "allow-tools":
 			allowToolsSet = true
 		case "allow-endpoints":
@@ -150,18 +205,52 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
+	msg := ""
+	switch {
+	case *tokenStdin && tokenFDSet:
+		msg = "pass the box token with one of --token-stdin and --token-fd"
+	case tokenFDSet:
+		msg = fdFlagProblem("--token-fd", *tokenFD)
+	}
+	if msg == "" && engineKeyFDSet {
+		msg = fdFlagProblem("--engine-key-fd", *engineKeyFD)
+	}
+	if msg != "" {
+		_, _ = fmt.Fprintf(stderr, "ct-agent: %s\n", msg)
+		fs.Usage()
+		return 2
+	}
 	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
 	if len(pos) != want {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
 	}
-
+	// Secrets from a supervisor go to the agent in memory only (ADR 0021, ADR 0022).
+	var token, engineKey string
+	switch {
+	case *tokenStdin:
+		in := stdin
+		if in == nil {
+			in = os.Stdin
+		}
+		token, err = boxTokenSecret.read(in, "--token-stdin", "standard input")
+	case tokenFDSet:
+		token, err = boxTokenSecret.readFD(*tokenFD, "--token-fd")
+	}
+	if err == nil && engineKeyFDSet {
+		engineKey, err = engineKeySecret.readFD(*engineKeyFD, "--engine-key-fd")
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
+		return 1
+	}
 	modelArg := strings.Join(models, ",")
 	env := agent.Env{
 		ConfigPath:        *configPath,
 		Out:               stdout,
 		EngineURL:         *engineURL,
 		KeepAlive:         *keepAlive,
+		Preload:           !*noPreload,
 		Slots:             *slots,
 		AllowTools:        *allowTools,
 		AllowToolsSet:     allowToolsSet,
@@ -169,15 +258,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		AllowEndpointsSet: allowEndpointsSet,
 		VouchedOnly:       *vouchedOnly,
 		VouchedOnlySet:    vouchedOnlySet,
+		Token:             token,
+		NoSaveToken:       *noSaveToken,
+		EngineKey:         engineKey,
 	}
 	switch cmd {
 	case "enroll":
-		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		in, done := promptInput(os.Stdin, openTerminal)
 		env.In = in
-		err = agent.Enroll(ctx, env, pos[0], *server, modelArg)
+		err = enrollAgent(ctx, env, pos[0], *server, modelArg)
 		done()
 	case "configure":
-		in, done := promptInput(os.Stdin, func() (*os.File, error) { return os.Open("/dev/tty") })
+		in, done := promptInput(os.Stdin, openTerminal)
 		env.In = in
 		err = agent.Configure(ctx, env, modelArg)
 		done()
@@ -210,6 +302,22 @@ func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 		}
 		pos, args = append(pos, args[0]), args[1:]
 	}
+}
+
+// terminalFor names the file that is the terminal on goos, and the flags to open it with: the
+// console's input buffer, CONIN$, on Windows, which opens for reading and writing, and /dev/tty
+// elsewhere.
+func terminalFor(goos string) (name string, flag int) {
+	if goos == "windows" {
+		return "CONIN$", os.O_RDWR
+	}
+	return "/dev/tty", os.O_RDONLY
+}
+
+// openTerminal opens this process's terminal for the prompts.
+func openTerminal() (*os.File, error) {
+	name, flag := terminalFor(runtime.GOOS)
+	return os.OpenFile(name, flag, 0) //nolint:gosec // G304: name is /dev/tty or CONIN$, from terminalFor
 }
 
 // promptInput is where enroll reads the answer to "Share which model?": the terminal, which

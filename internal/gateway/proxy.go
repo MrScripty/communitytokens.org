@@ -71,8 +71,7 @@ type Proxy struct {
 	st  *store.Store // takes each request's context without its cancellation, as Gateway.st does
 	now func() time.Time
 
-	mu   sync.Mutex
-	hits map[string][]time.Time // admitted requests per key id, oldest first, within a day
+	window *rateWindow // admitted requests per key id within a day
 
 	capMu sync.Mutex // held while the answer cap is read, so one read serves every request in capTTL
 	capAt time.Time  // when capN was read; zero before the first read
@@ -162,7 +161,7 @@ func boundedSetting(v string, lo, hi int) int {
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
-		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, hits: map[string][]time.Time{}}
+		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour)}
 }
 
 // boxName reads the box from Host (<box>.<Domain> or <box>.gateway.<Domain>). X-CT-Box is
@@ -224,30 +223,16 @@ func statusOf(err error) int {
 }
 
 // allow counts one request for key id at now, or refuses it past the active per-minute or per-day
-// limit.
+// limit. A limit below 1 refuses every request; the window reads a per-day cap of 0 as none.
 func (p *Proxy) allow(ctx context.Context, id string, now time.Time) (bool, error) {
 	perMin, perDay, err := p.rateLimits(ctx)
 	if err != nil {
 		return false, err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	hs := p.hits[id]
-	i := 0
-	for i < len(hs) && now.Sub(hs[i]) >= 24*time.Hour {
-		i++
-	}
-	hs = hs[i:]
-	minute := 0
-	for j := len(hs) - 1; j >= 0 && now.Sub(hs[j]) < time.Minute; j-- {
-		minute++
-	}
-	if minute >= perMin || len(hs) >= perDay {
-		p.hits[id] = hs
+	if perMin < 1 || perDay < 1 {
 		return false, nil
 	}
-	p.hits[id] = append(hs, now)
-	return true, nil
+	return p.window.allow(id, now, perMin, perDay), nil
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -394,25 +379,13 @@ func notVouched(label string) string {
 }
 
 // callerVouched reports whether key may call a --vouched-only box: always allowed for the box's
-// own owner, any active enabled box owner, or a consumer key with at least one active peer vouch.
+// own owner, and otherwise for any key keyTrustOf trusts.
 func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (bool, error) {
 	if key.OwnerBox == box {
 		return true, nil
 	}
-	if key.OwnerBox != "" {
-		owner, err := p.st.GetBox(ctx, key.OwnerBox)
-		if err == nil && !owner.Disabled {
-			return true, nil
-		}
-		if err != nil && !errors.Is(err, store.ErrNoRows) {
-			return false, err
-		}
-	}
-	n, err := p.st.CountActiveVouches(ctx, store.VouchSubjectKey, key.ID)
-	if err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	trust, err := keyTrustOf(ctx, p.st, key)
+	return trust != trustNone, err
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
@@ -487,18 +460,17 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 }
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
-// come from the engine's usage report and stay NULL without one. A served call outside the tests
-// then has the gateway check the box's rule badges.
+// come from the engine's usage report and stay NULL without one. A call that got an answer head
+// also gets its per-hop marks (meter.hops), which only admin timings reads. A served call outside
+// the tests then has the gateway check the box's rule badges.
 func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter) {
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
 		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-")}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
-		if !m.first.IsZero() {
-			ttft := int(m.first.Sub(start).Milliseconds())
-			u.TTFTMS = &ttft
-		}
+		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)
 		u.MediaKind, u.MediaUnit, u.MediaQty, u.EquivalentTokens = m.media(status, u.PromptTokens != nil || u.CompletionTokens != nil)
+		u.Hops = m.hops(start, status, u.DurationMS)
 	}
 	if err := p.st.InsertUsage(ctx, u); err != nil {
 		log.Printf("box %s: ledger: %v", box, err) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
@@ -583,6 +555,7 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		respType: mt,
 		req:      rm,
 	}
+	defer func() { m.marks = s.marks() }() // runs before the deferred s.Close
 	if m.sse {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
@@ -684,19 +657,22 @@ const maxLine = MaxBody // longest SSE line or JSON body the meter reads; longer
 // meter watches a response for the engine's usage report, first token timing on streams, and
 // factual media measurements (image count or WAV audio duration). It never keeps prompt or answer text.
 type meter struct {
-	sse       bool
-	jsonBody  bool
-	respType  string
-	req       requestMedia
-	now       func() time.Time
-	first     time.Time
-	line      []byte // a partial SSE line
-	skip      bool   // the current line or JSON body is too long and is being skipped
-	body      []byte // a JSON response, read for usage/media counts when it ends
-	head      []byte // first wavHeaderLimit bytes of a binary audio response for RIFF/WAVE header parsing
-	images    imageKeys
-	respBytes int64
-	usage     *usageReport
+	sse            bool
+	jsonBody       bool
+	respType       string
+	req            requestMedia
+	now            func() time.Time
+	first          time.Time // the first delta with content or reasoning: ttft_ms
+	firstReasoning time.Time // the first reasoning delta
+	firstContent   time.Time // the first content delta: the first answer word
+	marks          hopMarks  // the hub's marks for the call, taken when the relay ends
+	line           []byte    // a partial SSE line
+	skip           bool      // the current line or JSON body is too long and is being skipped
+	body           []byte    // a JSON response, read for usage/media counts when it ends
+	head           []byte    // first wavHeaderLimit bytes of a binary audio response for RIFF/WAVE header parsing
+	images         imageKeys
+	respBytes      int64
+	usage          *usageReport
 }
 
 type usageReport struct {
@@ -774,17 +750,61 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 	if json.Unmarshal(data, &c) != nil {
 		return
 	}
-	if m.first.IsZero() {
-		for _, ch := range c.Choices {
-			if d := ch.Delta; d.Content != "" || d.ReasoningContent != "" || d.Reasoning != "" {
-				m.first = at
-				break
-			}
+	for _, ch := range c.Choices {
+		d := ch.Delta
+		reasoning := d.ReasoningContent != "" || d.Reasoning != ""
+		if m.first.IsZero() && (d.Content != "" || reasoning) {
+			m.first = at
+		}
+		if m.firstReasoning.IsZero() && reasoning {
+			m.firstReasoning = at
+		}
+		if m.firstContent.IsZero() && d.Content != "" {
+			m.firstContent = at
 		}
 	}
 	if c.Usage != nil {
 		m.usage = c.Usage
 	}
+}
+
+// msSince is t's time after start in whole milliseconds, or nil when t is zero.
+func msSince(start, t time.Time) *int {
+	if t.IsZero() {
+		return nil
+	}
+	ms := int(t.Sub(start).Milliseconds())
+	return &ms
+}
+
+// hops are the call's per-hop marks in milliseconds from start: the hub's (hopMarks), the first
+// reasoning and first content deltas, whether the answer came as server-sent events, and the
+// agent's own marks. A 2xx answer in one body has no deltas, so its first byte stands in for the
+// first reasoning and the first content. An agent mark counts from 0 to the call's duration on the
+// gateway's clock; a value outside that is no measure of this call, and the row leaves it empty.
+func (m *meter) hops(start time.Time, status, durationMS int) store.Hops {
+	h := store.Hops{QueueMS: msSince(start, m.marks.slot), SentMS: msSince(start, m.marks.sent),
+		FirstByteMS: msSince(start, m.marks.firstByte), FirstReasoningMS: msSince(start, m.firstReasoning),
+		FirstContentMS: msSince(start, m.firstContent), LastByteMS: msSince(start, m.marks.lastByte)}
+	streamed := m.sse
+	h.Streamed = &streamed
+	if !m.sse && status >= 200 && status <= 299 {
+		h.FirstReasoningMS, h.FirstContentMS = h.FirstByteMS, h.FirstByteMS
+	}
+	if t := m.marks.timing; t != nil {
+		h.AgentEngineSentMS = agentMark(t.EngineSentMS, durationMS)
+		h.AgentEngineFirstByteMS = agentMark(t.EngineFirstByteMS, durationMS)
+	}
+	return h
+}
+
+// agentMark is the agent's mark ms when it is from 0 to durationMS, otherwise nil.
+func agentMark(ms *int, durationMS int) *int {
+	if ms == nil || *ms < 0 || *ms > durationMS {
+		return nil
+	}
+	v := *ms
+	return &v
 }
 
 // maxReportedTokens is the largest token count the ledger takes from an engine's usage report.

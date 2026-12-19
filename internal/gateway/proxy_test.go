@@ -435,6 +435,27 @@ func TestKeyLimits(t *testing.T) {
 	expectError(t, e.post(box, "", body), 401, "invalid key")
 }
 
+// TestKeyLimitsZeroRefuses: a proxy built with a per-minute or per-day limit of 0 refuses every
+// counted request.
+func TestKeyLimitsZeroRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		perMin, perDay int
+	}{
+		{"per day 0", DefaultPerMinute, 0},
+		{"per minute 0", 0, DefaultPerDay},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, newFakeClock())
+			e.proxy.PerMinute, e.proxy.PerDay = tc.perMin, tc.perDay
+			const box = "test-zero"
+			e.addBox(box, "tok")
+			e.addKey("k1", "ctk_one", "", false)
+			expectError(t, e.post(box, "ctk_one", chatBody("m1", "q", true)), 429, "rate limit")
+		})
+	}
+}
+
 // TestRateLimitSetting verifies admin rate-limit changes per-key limits on a live gateway within
 // capTTL (2 s) without restarting, works on both per-box and unified /v1 paths, and --clear
 // restores the defaults (120/min and 2000/day).
