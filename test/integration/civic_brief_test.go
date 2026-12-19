@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -178,12 +179,13 @@ type civicOutput struct {
 			} `json:"positions"`
 		} `json:"votes"`
 		Summary *struct {
-			Status     string `json:"status"`
-			Text       string `json:"text"`
-			Draft      string `json:"draft"`
-			HeldReason string `json:"held_reason"`
-			Category   string `json:"category"`
-			Node       string `json:"node"`
+			Status     string       `json:"status"`
+			Text       string       `json:"text"`
+			Draft      string       `json:"draft"`
+			HeldReason string       `json:"held_reason"`
+			Category   string       `json:"category"`
+			Node       string       `json:"node"`
+			Review     *civicReview `json:"review"`
 			Verify     *struct {
 				Verdict  string `json:"verdict"`
 				Node     string `json:"node"`
@@ -220,7 +222,16 @@ type civicOutput struct {
 		ChecksSameBox   int      `json:"summaries_checked_same_box"`
 		ExcludedBoxes   []string `json:"excluded_boxes"`
 		StatefulBoxes   []string `json:"stateful_boxes"`
-		Stages          []struct {
+		WallS           float64  `json:"wall_s"`
+		ComputeAllS     float64  `json:"compute_all_s"`
+		CallsInFlight   *float64 `json:"calls_in_flight"`
+		HeldAfterReview int      `json:"summaries_held_after_review"`
+		TrHeldReview    int      `json:"translations_held_after_review"`
+		Calls           []struct {
+			OK       bool    `json:"ok"`
+			LatencyS float64 `json:"latency_s"`
+		} `json:"calls"`
+		Stages []struct {
 			Stage     string `json:"stage"`
 			Completed int    `json:"completed"`
 			Total     int    `json:"total"`
@@ -230,10 +241,19 @@ type civicOutput struct {
 
 // civicTranslation is one language of a card summary or of the year-in-review script.
 type civicTranslation struct {
-	Status     string `json:"status"`
-	Text       string `json:"text"`
-	Node       string `json:"node"`
-	HeldReason string `json:"held_reason"`
+	Status     string       `json:"status"`
+	Text       string       `json:"text"`
+	Draft      string       `json:"draft"`
+	Node       string       `json:"node"`
+	HeldReason string       `json:"held_reason"`
+	Review     *civicReview `json:"review"`
+}
+
+// civicReview is the record a hold from --hold leaves on a summary or a translation: the hold's
+// own reason, which stays in the JSON, and the status the text had before.
+type civicReview struct {
+	Reason       string `json:"reason"`
+	StatusBefore string `json:"status_before"`
 }
 
 // civicPayload is the part of showcase_payload.json the tests read.
@@ -245,16 +265,51 @@ type civicPayload struct {
 	} `json:"nodes"`
 }
 
+// civicNoNet is the exit code civicNoNetDriver ends the script with at its first attempt to reach
+// the network.
+const civicNoNet = 97
+
+// civicNoNetDriver runs the script named by its first argument, with the rest as the script's own
+// arguments, under an audit hook. The hook ends the process with exit code civicNoNet, and names
+// the event, at the first name lookup, socket connect, bind or send, or URL request: before any
+// byte leaves, to the gateway, the City or any other host.
+const civicNoNetDriver = `
+import os, runpy, sys
+NET = {"socket.connect", "socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", "socket.sendto", "socket.sendmsg",
+       "socket.bind", "urllib.Request"}
+def hook(event, args):
+    if event in NET:
+        sys.stderr.write("civic-brief: network attempt: " + event + "\n")
+        sys.stderr.flush()
+        os._exit(97)
+sys.addaudithook(hook)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+`
+
 // runCivicBriefCode runs examples/civic-brief.py with args and env and returns what it printed
 // and its exit code.
 func runCivicBriefCode(t *testing.T, env []string, args ...string) (string, int) {
+	t.Helper()
+	return runCivicBriefPython(t, env, nil, args...)
+}
+
+// runCivicBriefOffline runs examples/civic-brief.py as runCivicBriefCode does, under
+// civicNoNetDriver: an attempt to reach the network ends it with exit code civicNoNet.
+func runCivicBriefOffline(t *testing.T, env []string, args ...string) (string, int) {
+	t.Helper()
+	return runCivicBriefPython(t, env, []string{"-I", "-c", civicNoNetDriver}, args...)
+}
+
+// runCivicBriefPython runs python3 with the interpreter flags in pre, then the script and args.
+func runCivicBriefPython(t *testing.T, env, pre []string, args ...string) (string, int) {
 	t.Helper()
 	py, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not installed")
 	}
 	script := filepath.Join("..", "..", "examples", "civic-brief.py")
-	cmd := exec.CommandContext(t.Context(), py, append([]string{script}, args...)...) //nolint:gosec // G204: test runs local repo example script
+	cmd := exec.CommandContext(t.Context(), py, slices.Concat(pre, []string{script}, args)...) //nolint:gosec // G204: test runs local repo example script
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
@@ -1103,7 +1158,8 @@ func civicMadeItem(id, heading, date, meetingType string, votes ...[]any) *civic
 // "carrying capacity" hold nothing; a number the heading lacks holds the summary (F4). A script
 // sentence that names an item with several votes gets no outcome either. civicRerunCases adds the
 // texts Sev's 13:58 rerun put on the page (F1 to F4, F6, F7) and those the review of the fixes
-// found passing (R1 to R4, N5, N6).
+// found passing (R1 to R4, N5, N6). civicReviewCases adds the texts the checks of the third run
+// found (ledger, Holds and render-only rebuild).
 func TestCivicBriefGuard(t *testing.T) {
 	py, err := exec.LookPath("python3")
 	if err != nil {
@@ -1181,6 +1237,7 @@ func TestCivicBriefGuard(t *testing.T) {
 		{Cards: []string{emptyHomes, transport, mainQuebec}, Text: "Council approved the active transportation network 8-0.", Held: false},
 	}
 	cases = append(cases, civicRerunCases(mainQuebec, emptyHomes, waste)...)
+	cases = append(cases, civicReviewCases(emptyHomes)...)
 	in, err := json.Marshal(cases)
 	if err != nil {
 		t.Fatal(err)
@@ -1486,6 +1543,88 @@ func civicRerunCases(mainQuebec, emptyHomes, waste string) []civicGuardCase {
 	}
 }
 
+// civicReviewCases are the texts the three checks of the third run (19 December) found on the
+// page, word for word, with the items of the City's export they were written for, and texts that
+// must still pass. The summaries check's V2 and the data check's V2: the council, a committee or
+// the City named as the proposer of an item that Lost, has several votes or is a referral. The
+// summaries check's V3: a Public Hearing item called a proposal to hold a hearing. Its V1 and N6:
+// the act guard runs on every item, so an act passes only where the heading holds the word.
+func civicReviewCases(emptyHomes string) []civicGuardCase {
+	var (
+		nextDay = civicMadeItem("18792-11761", "CD-1 Rezoning: 111 East 5th Avenue and 2060 Quebec Street - Refer Report to Next Day", "2026-07-14",
+			"Council", []any{"11761", "Lost", 4, 7})
+		livingWage = civicMadeItem("18818-11306", "Good Pay for Good People's Work: Recertifying Vancouver as a Living Wage Employer", "2026-01-21",
+			"Policy & Strategic Priorities", []any{"11306", "Lost", 4, 7})
+		waterfront = civicMadeItem("18829-11791", "Motion 6 - Protecting and Planning Vancouver's Waterfront Precinct - Referred", "2026-07-15",
+			"City Finance & Services", []any{"11791", "Carried Unanimously", 10, 0})
+		prior = civicMadeItem("18873-11403", "Item 4. CD-1 (915) Text Amendment: 450-496 Prior Street, 550 Malkin Avenue and 1002 Station Street", "2026-02-19",
+			"Public Hearing", []any{"11403", "Carried Unanimously", 7, 0})
+		commercial = civicMadeItem("18804-11436", "2. CD-1 Rezoning: 3295-3333 Commercial Drive", "2026-03-05", "Public Hearing",
+			[]any{"11436", "Carried Unanimously", 8, 0})
+		ogden   = civicMadeItem("18921-11920", "Item 4. CD-1 Rezoning: 1905 Ogden Avenue", "2026-07-28", "Public Hearing", []any{"11920", "Carried Unanimously", 11, 0})
+		west8th = civicMadeItem("18790-11635", "Vancouver ODP Amendment and CD-1 Rezoning: 1745 West 8th Avenue", "2026-05-19", "Council",
+			[]any{"11635", "Carried Unanimously", 11, 0})
+		multiplex = civicMadeItem("18905-11668", "Motion 9. 9. Review and Refinement of Multiplex Housing Policies Based on Early Implementation Experience",
+			"2026-05-21", "City Finance & Services", []any{"11668", "Carried", 8, 1})
+		molson = civicMadeItem("18785-11407", "R6. Issues Report: Proposed Land Use Change for Former Molson Brewery Exceptional Industrial Site", "2026-02-24",
+			"Council", []any{"11407", "Carried", 10, 1})
+		procurement = civicMadeItem("18829-11774", "Report 3. Changes to the Procurement Policy and Delegated Authority", "2026-07-15",
+			"City Finance & Services", []any{"11774", "Carried Unanimously", 10, 0})
+		patiosC = civicMadeItem("18908-11754", "Continuing the Success of the Granville Street Pedestrian Zone Pilot and Temporary Patios throughout the City - amended amendment to C",
+			"2026-07-02", "Special Council", []any{"11754", "Carried Unanimously", 9, 0})
+		carFree = civicMadeItem("18786-11450", "Urgent Action to Save Car Free Days 2026 - AMENDED AMENDMENT", "2026-03-10", "Council",
+			[]any{"11450", "Carried Unanimously", 11, 0})
+		capitalFinal = civicMadeItem("18912-11843", "2027-2030 Capital Plan - Final Motion as Amended", "2026-07-16", "Council",
+			[]any{"11843", "Carried Unanimously", 11, 0})
+	)
+	return []civicGuardCase{
+		// The council, a committee or the City as the proposer of an item that Lost, has several
+		// votes or is a referral (summaries V2, data V2; the Empty Homes text of the live page).
+		{Made: nextDay, Text: "Council proposed referring the report regarding the CD-1 Rezoning at 111 East 5th Avenue and 2060 Quebec Street to the next day.",
+			Held: true, Why: "council proposed"},
+		{Item: emptyHomes, Text: "The council proposed tripling the empty homes tax and strengthening protections for residents.", Held: true, Why: "council proposed"},
+		{Made: livingWage, Text: "The City requested recertifying Vancouver as a Living Wage Employer.", Held: true, Why: "city requested"},
+		{Made: livingWage, Text: "The committee sought to recertify Vancouver as a Living Wage Employer.", Held: true, Why: "committee sought"},
+		{Made: livingWage, Text: "The City seeks to recertify Vancouver as a Living Wage Employer.", Held: true, Why: "city seeks"},
+		{Made: nextDay, Text: "The item proposed referring the report regarding the CD-1 Rezoning at 111 East 5th Avenue and 2060 Quebec Street to the next day.",
+			Held: false},
+		// A bare verb after "that" says what a motion asked for, and names no proposer (review F3).
+		{Made: livingWage, Text: "The motion asked that the City seek recertification as a Living Wage Employer.", Held: false},
+		// A referral that Carried (review F2): the guard reads the heading's "- Referred".
+		{Made: waterfront, Text: "Council proposed referring the report on protecting and planning Vancouver's waterfront precinct.", Held: true,
+			Why: "council proposed"},
+		{Made: waterfront, Text: "A motion to refer the report on protecting and planning Vancouver's waterfront precinct.", Held: false},
+		// On a one-vote item that Carried and names no referral, the attribution is left to the
+		// review (summaries N3, data V3), as the task scopes this guard.
+		{Made: prior, Text: "The council proposed amending the text for the development at 450-496 Prior Street, 550 Malkin Avenue, and 1002 Station Street in CD-1.",
+			Held: false},
+		// A Public Hearing item called a proposal to hold a hearing (summaries V3), and the live
+		// page's texts of the same items, which pass. At a Council meeting such a proposal passes.
+		{Made: commercial, Text: "The agenda item was a proposal to hold a public hearing for CD-1 Rezoning: 3295-3333 Commercial Drive.", Held: true, Why: "public hearing"},
+		{Made: ogden, Text: "The council considered a proposal for a public hearing on a rezoning motion for CD-1 regarding 1905 Ogden Avenue.", Held: true,
+			Why: "public hearing"},
+		{Made: commercial, Text: "A public hearing was held for a rezoning proposal for properties at 3295-3333 Commercial Drive.", Held: false},
+		{Made: ogden, Text: "The agenda item proposes a rezoning review (CD-1) for the property at 1905 Ogden Avenue during a Public Hearing.", Held: false},
+		{Made: west8th, Text: "The agenda item was a proposal to hold a public hearing for the Vancouver ODP Amendment and CD-1 Rezoning at 1745 West 8th Avenue.",
+			Held: false},
+		// The act guard on every item (summaries V1, N6): an act passes only where the heading holds
+		// the word, as "Delegated" does; the live page's text of 18905-11668 passes.
+		{Made: multiplex, Text: "The council reviewed and refined multiplex housing policies based on early implementation experience.", Held: true, Why: "refined"},
+		{Made: molson, Text: "Council received an issues report on a proposed land use change for the former Molson Brewery site, an exceptional industrial site.",
+			Held: true, Why: "received"},
+		{Made: multiplex, Text: "The motion asks for a review and refinement of multiplex housing policies based on early implementation experience.", Held: false},
+		{Made: molson, Text: "An issues report on a proposed land use change for the former Molson Brewery site, an exceptional industrial site.", Held: false},
+		{Made: procurement, Text: "The agenda item proposed changes to the City's Procurement Policy and Delegated Authority.", Held: false},
+		// A phrase the heading holds passes, read with the word before or after it ("amended
+		// amendment"), as the third run showed these two; an act the heading phrase does not hold
+		// is held.
+		{Made: patiosC, Text: "An amended amendment to C was proposed for continuing the success of the Granville Street Pedestrian Zone Pilot and " +
+			"Temporary Patios throughout the City.", Held: false},
+		{Made: carFree, Text: "This item is an amended amendment proposing urgent action to save Car Free Days 2026.", Held: false},
+		{Made: capitalFinal, Text: "Council amended the 2027-2030 Capital Plan.", Held: true, Why: "amended"},
+	}
+}
+
 // civicStandIn is a loopback stand-in for the gateway with one box, alpha, that fails on purpose
 // as a real pool does. It cuts the first answer to the year-in-review script and to the Lobbyist
 // Registry summary short and closes the connection, as proxy.go does when a box drops
@@ -1735,11 +1874,38 @@ func TestCivicBriefFaults(t *testing.T) {
 		"<td>Checks against the computed facts</td><td>13 / 13</td>",
 		"<th>Calls answered / made</th>",
 		`data-figure="calls_in_flight"`,
-		"Average calls in flight (summed call time ",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the page lacks %q", want)
 		}
+	}
+	// The calls in flight count every call, answered and rejected, and the label gives the formula
+	// and what it counts; a call that got no answer has no measured time and counts 0 s. The credit
+	// cards' averages cover answered calls and say so.
+	var all float64
+	untimed := 0
+	for _, c := range out.AI.Calls {
+		all += c.LatencyS
+		if !c.OK && c.LatencyS == 0 {
+			untimed++
+		}
+	}
+	inFlight := -1.0
+	if out.AI.CallsInFlight != nil {
+		inFlight = *out.AI.CallsInFlight
+	}
+	if out.AI.WallS <= 0 || untimed == 0 || all-out.AI.ComputeAllS > 0.01 || out.AI.ComputeAllS-all > 0.01 ||
+		inFlight-all/out.AI.WallS > 0.011 || all/out.AI.WallS-inFlight > 0.011 {
+		t.Errorf("calls in flight %.2f from %.2f s of all calls (JSON %.2f s) over %.2f s, %d calls with no answer; want the sum over every call over wall time",
+			inFlight, all, out.AI.ComputeAllS, out.AI.WallS, untimed)
+	}
+	flight := fmt.Sprintf("Average calls in flight over all %d calls, answered and rejected (summed call time %.1f s / wall time %.1f s); "+
+		"the %d calls that got no answer count 0 s", len(out.AI.Calls), out.AI.ComputeAllS, out.AI.WallS, untimed)
+	if !strings.Contains(text, flight) {
+		t.Errorf("the page lacks %q", flight)
+	}
+	if !strings.Contains(text, " s per answered call</div>") {
+		t.Error("a credit card's average does not say it covers answered calls")
 	}
 	if strings.Contains(page, "speedup") || strings.Contains(raw, `"speedup"`) {
 		t.Error("the page or the JSON calls the average calls in flight a speedup")
@@ -2130,6 +2296,30 @@ func TestCivicBriefBoxes(t *testing.T) {
 	if !strings.Contains(text, "a translation that fails its check is left off") {
 		t.Error("a run with --languages: the notice does not say a translation that fails its check is left off")
 	}
+	// A card whose summary is held prints one line for its translations, all held with it, in place
+	// of a "Translations (3)" that opens on three held marks; a card whose summary shows counts the
+	// translations it shows.
+	for _, it := range out.Items {
+		card := regexp.MustCompile(`(?s)<article class="card" id="card-` + regexp.QuoteMeta(it.ID) + `">.*?</article>`).FindString(page)
+		if card == "" || it.Summary == nil {
+			t.Errorf("item %s has no card or no summary record", it.ID)
+			continue
+		}
+		shownTr := 0
+		for _, tr := range it.Translations {
+			if tr.Status == "ok" {
+				shownTr++
+			}
+		}
+		switch {
+		case it.Summary.Status == "held" && (strings.Contains(card, "<summary>Translations (") ||
+			strings.Count(card, "Translations held for review in every language") != 1):
+			t.Errorf("card %s: summary held, translations block %q, want one line saying they are held, and no count", it.ID,
+				regexp.MustCompile(`(?s)<details><summary>Translations.*?</details>`).FindString(card))
+		case it.Summary.Status == "ok" && !strings.Contains(card, fmt.Sprintf("<summary>Translations (%d)</summary>", shownTr)):
+			t.Errorf("card %s: want the label to count its %d shown translations", it.ID, shownTr)
+		}
+	}
 
 	// F1: --exclude-box warden sends warden nothing: every request names alpha or beta. N4: with
 	// --model auto, each request asks for the box's first chat model in the agent's order, as the
@@ -2246,6 +2436,11 @@ func TestCivicBriefBoxes(t *testing.T) {
 			t.Errorf("no check ran and no --languages: the page says %q", claim)
 		}
 	}
+	// A summary whose check did not run shows a dash, and no box is credited with a summary beside it.
+	if strings.Contains(text5, "Summary by ") {
+		t.Errorf("no check ran: the page credits a summary it does not show: %q",
+			regexp.MustCompile(`data-status="none">-</div>[^<]*<span class="card-meta">Summary by [^<]*</span>`).FindString(page5))
+	}
 
 	// N3: --exclude-box covers the chat calls, which name their box. --speech and --audio go through
 	// the router, which can pick any box, so the run refuses them before it sends anything.
@@ -2255,4 +2450,317 @@ func TestCivicBriefBoxes(t *testing.T) {
 	if code6 == 0 || !strings.Contains(printed6, "--speech") || len(st6.snapshot()) != 0 {
 		t.Errorf("--exclude-box with --speech: exit %d, %d calls, output %q, want a refusal naming --speech before any call", code6, len(st6.snapshot()), printed6)
 	}
+}
+
+// The render tests hold the summary of one item and the Spanish translation of another, each with
+// a reason of its own that must stay in the JSON.
+const (
+	civicReviewLine = "Held after review against the City's records"
+	civicHoldX      = "18874-11387" // Carried Unanimously 8-0: its summary is held
+	civicHoldY      = "18828-11660" // Carried 7-3: its Spanish translation is held
+	civicReasonX    = "reads the rezoning as approved at a meeting that only heard it"
+	civicReasonY    = "a word of the Spanish names the wrong street"
+)
+
+// writeCivicHolds writes a --hold file and returns its path.
+func writeCivicHolds(t *testing.T, holds []map[string]string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "holds.json")
+	b, err := json.Marshal(holds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// checkCivicHeld checks a build in which X's summary and Y's Spanish translation were held after
+// review, against the run with no holds: the ledger, every outcome and every roll call as they
+// were; X's summary held with the neutral line and the fixed mark, its own reason and draft kept
+// in the JSON, and its translations held with it; Y's Spanish left off its card; neither reason
+// nor any held text on the page or in the payload; and the notice and a figure count the holds.
+// wantTr is the number of translations the review held that had been written.
+func checkCivicHeld(t *testing.T, items map[string]*civicItem, run civicOutput, runPage string, out civicOutput, raw, page, payload string, wantTr int) {
+	t.Helper()
+	checkCivicLedger(t, items, out, page)
+	for _, re := range []*regexp.Regexp{civicOutcomeRE, civicRollRE} {
+		if !slices.Equal(re.FindAllString(runPage, -1), re.FindAllString(page, -1)) {
+			t.Errorf("an outcome or a roll call (%s) differs from the run with no holds", re)
+		}
+	}
+	byID := map[string]int{}
+	for i, it := range out.Items {
+		byID[it.ID] = i
+	}
+	x, y := out.Items[byID[civicHoldX]], out.Items[byID[civicHoldY]]
+	if s := x.Summary; s == nil || s.Status != "held" || s.HeldReason != civicReviewLine || s.Review == nil || s.Review.Reason != civicReasonX ||
+		s.Review.StatusBefore != "ok" || s.Draft != civicTookUp(x.Heading) {
+		t.Errorf("item %s: summary %+v, want held after review, with the hold's reason and the draft in the JSON", civicHoldX, s)
+	}
+	for lang, tr := range x.Translations {
+		if tr.Status != "held" || tr.Text != "" {
+			t.Errorf("item %s: the %s translation is %q with its summary held, want held", civicHoldX, lang, tr.Status)
+		}
+	}
+	if tr := y.Translations["es"]; tr.Status != "held" || tr.HeldReason != civicReviewLine || tr.Review == nil || tr.Review.Reason != civicReasonY ||
+		tr.Draft != "Resumen en español. "+civicTookUp(y.Heading) {
+		t.Errorf("item %s: the Spanish translation %+v, want held after review, with the hold's reason and the text in the JSON", civicHoldY, tr)
+	}
+	if tr := y.Translations["pa"]; tr.Status != "ok" || y.Summary.Status != "ok" {
+		t.Errorf("item %s: summary %q and Punjabi %q, want both shown", civicHoldY, y.Summary.Status, tr.Status)
+	}
+	if out.AI == nil || run.AI == nil || out.AI.HeldAfterReview != 1 || out.AI.TrHeldReview != wantTr || out.AI.SummariesHeld != run.AI.SummariesHeld {
+		t.Fatalf("ai %+v, want 1 summary and %d translations held after review, and the code and check holds as the run had them", out.AI, wantTr)
+	}
+	text := html.UnescapeString(page)
+	for _, reason := range []string{civicReasonX, civicReasonY} {
+		if strings.Contains(page, reason) || strings.Contains(payload, reason) {
+			t.Errorf("the page or the payload prints the hold's own reason %q", reason)
+		}
+		if !strings.Contains(raw, reason) {
+			t.Errorf("the JSON lacks the hold's reason %q", reason)
+		}
+	}
+	for _, held := range []string{civicTookUp(x.Heading), "Resumen en español. " + civicTookUp(y.Heading)} {
+		if strings.Contains(text, held) {
+			t.Errorf("the page shows the held text %q", held)
+		}
+	}
+	block := fmt.Sprintf(`<div class="summary" data-item="%s" data-status="held">Summary held for review. The roll call shown here is the City's record of the vote.</div>`+
+		` <span class="held">%s</span>`, civicHoldX, civicReviewLine)
+	if n := strings.Count(text, block); n != 2 {
+		t.Errorf("item %s: the page shows %d times %q, want it on the card and in the ledger", civicHoldX, n, block)
+	}
+	cardOf := func(id string) string {
+		return regexp.MustCompile(`(?s)<article class="card" id="card-` + regexp.QuoteMeta(id) + `">.*?</article>`).FindString(page)
+	}
+	if card := cardOf(civicHoldX); strings.Contains(card, "<summary>Translations (") || !strings.Contains(card, "Translations held for review in every language") {
+		t.Errorf("card %s: its summary is held, want one line saying its translations are held", civicHoldX)
+	}
+	if card := cardOf(civicHoldY); !strings.Contains(card, "<summary>Translations (1)</summary>") || strings.Contains(card, `lang="es"`) {
+		t.Errorf("card %s: want its one shown translation counted and the Spanish left off", civicHoldY)
+	}
+	translations := fmt.Sprintf("%d translations", wantTr)
+	if wantTr == 1 {
+		translations = "1 translation"
+	}
+	for _, want := range []string{
+		// The notice names the review alone: a translation can be held for its language (review P5).
+		fmt.Sprintf("After review, 1 summary and %s were held.", translations),
+		`<div class="kpi" data-figure="held_after_review"><div class="kpi-val">1</div>`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	var p civicPayload
+	if err := json.Unmarshal([]byte(payload), &p); err != nil || p.HTML != page {
+		t.Errorf("the payload's html is not the page (%v)", err)
+	}
+}
+
+// TestCivicBriefRender rebuilds the page, the JSON and the showcase payload from a saved
+// civic-brief.json with --render-json (H1): with no key, and under civicNoNetDriver, which ends a
+// rebuild at its first attempt to reach the network, an unchanged JSON gives the run's page and
+// payload byte for byte, and the JSON gains only its record of the rebuild. The ledger is computed
+// again from the saved vote data, and a JSON whose own ledger it no longer gives is refused.
+// --hold holds summaries and translations a review found wrong (H2), in a rebuild and in a full
+// run: checkCivicHeld. A rebuild of the held JSON, with or without the hold file, gives the same
+// page. A hold that names an item the run lacks, or a language it did not translate, stops the run
+// before it writes anything or sends any call; a hold file of another shape, or a hold with a key
+// it does not know, stops a full run before it fetches the City's data.
+func TestCivicBriefRender(t *testing.T) {
+	const model = "qwen4:35b-a3b"
+	items := civicFixture(t)
+	key := "ctk_" + strings.Repeat("civicrender", 3)
+	args := func(url string) []string {
+		return []string{"--city-json", civicRowsFile, "--minutes-map", civicMinutesFile, "--base-url", url + "/v1", "--model", model,
+			"--workers", "4", "--retries", "1", "--backoff", "0.05", "--retry-wait", "0.2", "--top", "15", "--languages", "es,pa,tl", "--exclude-box", "warden"}
+	}
+	st := newCivicBoxes(t, model, civicBoxOptions{})
+	runDir := t.TempDir()
+	runCivicBrief(t, civicEnv(key), append(args(st.url), "--out", runDir)...)
+	saved := filepath.Join(runDir, "civic-brief.json")
+	runOut, _, runPage := readCivic(t, runDir)
+	readFile := func(dir, name string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // G304: path inside t.TempDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	// A rebuild runs with no key, and under civicNoNetDriver, so that any attempt to reach the
+	// network, the gateway's included, ends it with exit code civicNoNet.
+	render := func(args ...string) (string, string, int) {
+		t.Helper()
+		dir := t.TempDir()
+		out, code := runCivicBriefOffline(t, civicEnv(""), append([]string{"--out", dir}, args...)...)
+		if code == civicNoNet {
+			t.Errorf("%q tried to reach the network, want no call\n%s", args, out)
+		}
+		return dir, out, code
+	}
+
+	// H1: the same page and payload, byte for byte, with no call.
+	sameDir, printed, code := render("--render-json", saved)
+	if code != 0 {
+		t.Fatalf("--render-json: exit %d\n%s", code, printed)
+	}
+	for _, name := range []string{"civic-brief.html", "showcase_payload.json"} {
+		if a, b := readFile(runDir, name), readFile(sameDir, name); !bytes.Equal(a, b) {
+			t.Errorf("%s rebuilt from the JSON differs from the run's: %d and %d bytes", name, len(a), len(b))
+		}
+	}
+	var before, after map[string]any
+	if json.Unmarshal(readFile(runDir, "civic-brief.json"), &before) != nil || json.Unmarshal(readFile(sameDir, "civic-brief.json"), &after) != nil {
+		t.Fatal("decode civic-brief.json")
+	}
+	renders := after["renders"]
+	delete(after, "renders")
+	if b1, b2 := mustJSON(t, before), mustJSON(t, after); !bytes.Equal(b1, b2) {
+		t.Error("the rebuilt JSON differs from the run's apart from its record of the rebuild")
+	}
+	script, err := os.ReadFile(filepath.Join("..", "..", "examples", "civic-brief.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`[{"from":{"file":"civic-brief.json","sha256":"%x"},"generator":{"file":"examples/civic-brief.py","sha256":"%x"},"holds":null}]`,
+		sha256.Sum256(readFile(runDir, "civic-brief.json")), sha256.Sum256(script))
+	if got := string(mustJSON(t, renders)); got != want {
+		t.Errorf("the record of the rebuild is %s, want %s", got, want)
+	}
+
+	// A saved tally the saved votes do not give: refused, and nothing written.
+	var tampered map[string]any
+	if err := json.Unmarshal(readFile(runDir, "civic-brief.json"), &tampered); err != nil {
+		t.Fatal(err)
+	}
+	savedItems, okItems := tampered["items"].([]any)
+	if !okItems || len(savedItems) == 0 {
+		t.Fatal("civic-brief.json has no items")
+	}
+	first, okFirst := savedItems[0].(map[string]any)
+	votes, okVotes := first["votes"].([]any)
+	if !okFirst || !okVotes || len(votes) == 0 {
+		t.Fatal("the first item has no votes")
+	}
+	vote, okVote := votes[0].(map[string]any)
+	firstID, okID := first["id"].(string)
+	if !okVote || !okID {
+		t.Fatal("the first item has no id or its first vote is no object")
+	}
+	vote["tally"] = "99-0"
+	tamperedPath := filepath.Join(t.TempDir(), "civic-brief.json")
+	if err := os.WriteFile(tamperedPath, mustJSON(t, tampered), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badDir, printed, code := render("--render-json", tamperedPath)
+	if entries, _ := os.ReadDir(badDir); code != 2 || !strings.Contains(printed, firstID) || len(entries) != 0 {
+		t.Errorf("a saved tally its votes do not give: exit %d, %d files written, output %q; want exit 2 naming the item, and nothing written",
+			code, len(entries), printed)
+	}
+
+	// H2 in a rebuild: every written translation of X's summary is held with it (es and pa; tl
+	// failed its check), and Y's Spanish.
+	holds := writeCivicHolds(t, []map[string]string{
+		{"item": civicHoldX, "what": "summary", "reason": civicReasonX},
+		{"item": civicHoldY, "what": "translation", "lang": "es", "reason": civicReasonY},
+	})
+	heldDir, printed, code := render("--render-json", saved, "--hold", holds)
+	if code != 0 {
+		t.Fatalf("--render-json with --hold: exit %d\n%s", code, printed)
+	}
+	held, heldRaw, heldPage := readCivic(t, heldDir)
+	_, heldPayload := readCivicPayload(t, heldDir)
+	checkCivicHeld(t, items, runOut, runPage, held, heldRaw, heldPage, heldPayload, 3)
+	for _, again := range [][]string{{"--render-json", filepath.Join(heldDir, "civic-brief.json")},
+		{"--render-json", filepath.Join(heldDir, "civic-brief.json"), "--hold", holds}} {
+		dir, printed, code := render(again...)
+		if code != 0 || !bytes.Equal(readFile(dir, "civic-brief.html"), []byte(heldPage)) {
+			t.Errorf("%q: exit %d, the page differs from the held build's\n%s", again, code, printed)
+		}
+	}
+
+	// A hold that names an item the run lacks, or a language it did not translate.
+	for _, bad := range []struct {
+		holds []map[string]string
+		want  string
+	}{
+		{[]map[string]string{{"item": "18874-99999", "what": "summary", "reason": "no such item"}}, "18874-99999"},
+		{[]map[string]string{{"item": civicHoldY, "what": "translation", "lang": "fa", "reason": "no such language"}}, `"fa"`},
+	} {
+		dir, printed, code := render("--render-json", saved, "--hold", writeCivicHolds(t, bad.holds))
+		if entries, _ := os.ReadDir(dir); code != 2 || !strings.Contains(printed, bad.want) || len(entries) != 0 {
+			t.Errorf("hold %v: exit %d, %d files written, output %q; want exit 2 naming %s, and nothing written", bad.holds, code, len(entries), printed, bad.want)
+		}
+		stBad := newCivicBoxes(t, model, civicBoxOptions{})
+		printed, code = runCivicBriefCode(t, civicEnv(key), append(args(stBad.url), "--out", t.TempDir(), "--hold", writeCivicHolds(t, bad.holds))...)
+		if code != 2 || len(stBad.snapshot()) != 0 {
+			t.Errorf("a full run with hold %v: exit %d, %d calls, output %q; want exit 2 before any call", bad.holds, code, len(stBad.snapshot()), printed)
+		}
+	}
+
+	// A hold file of another shape, or a hold with a key it does not know: exit 2 with nothing
+	// written, in a rebuild, and in a full run that fetches the City's data, before the fetch.
+	holdOf := func(rest string) string {
+		return `[{"item": "` + civicHoldX + `", ` + rest + `}]`
+	}
+	missing := filepath.Join(t.TempDir(), "no-such-holds.json")
+	for _, bad := range []struct{ name, body, want string }{
+		{"not JSON", "not json", "--hold: Expecting value"},
+		{"no list", `{"item": "` + civicHoldX + `", "what": "summary", "reason": "r"}`, "--hold: want a JSON list of holds"},
+		{"no object", `["` + civicHoldX + `"]`, "--hold: hold 1: want a JSON object"},
+		{"no reason", holdOf(`"what": "summary"`), "--hold: hold 1: give the hold's reason"},
+		{"bad what", holdOf(`"what": "sumary", "reason": "r"`), "--hold: hold 1: what 'sumary' is none of summary, translation"},
+		{"summary with a lang", holdOf(`"what": "summary", "lang": "es", "reason": "r"`), "a summary hold holds every language, so it names no lang"},
+		{"translation with no lang", holdOf(`"what": "translation", "reason": "r"`), "a translation hold names its language (lang)"},
+		{"bad item id", `[{"item": "card 20", "what": "summary", "reason": "r"}]`, `--hold: hold 1: item 'card 20' is no "<meeting>-<vote>" id`},
+		{"unknown key", holdOf(`"what": "summary", "langs": "es", "reason": "r"`), "--hold: hold 1: key 'langs' is none of item, what, lang, reason"},
+		{"no file", "", "--hold: [Errno 2] No such file or directory"},
+	} {
+		path := missing
+		if bad.body != "" {
+			path = filepath.Join(t.TempDir(), "holds.json")
+			if err := os.WriteFile(path, []byte(bad.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dir, printed, code := render("--render-json", saved, "--hold", path)
+		if entries, _ := os.ReadDir(dir); code != 2 || !strings.Contains(printed, bad.want) || len(entries) != 0 {
+			t.Errorf("a rebuild with a hold file of another shape (%s): exit %d, %d files written, output %q; want exit 2 saying %q, and nothing written",
+				bad.name, code, len(entries), printed, bad.want)
+		}
+		fullDir := t.TempDir()
+		printed, code = runCivicBriefOffline(t, civicEnv(key), "--from", "2026-01-01", "--to", "2026-01-31", "--out", fullDir, "--hold", path)
+		if entries, _ := os.ReadDir(fullDir); code != 2 || !strings.Contains(printed, bad.want) || len(entries) != 0 {
+			t.Errorf("a full run with a hold file of another shape (%s): exit %d, %d files written, output %q; want exit 2 saying %q, "+
+				"before it fetches the City's data", bad.name, code, len(entries), printed, bad.want)
+		}
+	}
+
+	// H2 in a full run: X's summary is held before the translations, so none is asked for.
+	st2 := newCivicBoxes(t, model, civicBoxOptions{})
+	fullDir := t.TempDir()
+	runCivicBrief(t, civicEnv(key), append(args(st2.url), "--out", fullDir, "--hold", holds)...)
+	full, fullRaw, fullPage := readCivic(t, fullDir)
+	_, fullPayload := readCivicPayload(t, fullDir)
+	checkCivicHeld(t, items, runOut, runPage, full, fullRaw, fullPage, fullPayload, 1)
+	for _, c := range st2.snapshot() {
+		if c.Stage == "TRANSLATE" && strings.Contains(c.User, "15-27 West Hastings") {
+			t.Errorf("a full run asked for the %s translation of the held summary of %s", c.Lang, civicHoldX)
+		}
+	}
+}
+
+// mustJSON encodes v as JSON, with the keys of every object sorted.
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

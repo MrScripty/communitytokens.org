@@ -17,18 +17,21 @@ The AI stages run through the community pool's OpenAI-compatible gateway:
   A1  a plain-English summary and A4 a category per item, in one call; every summary describes
       what was on the agenda and states no outcome or tally;
   A2  a guard in code, the gate. It holds a summary that states an outcome, a paraphrase of one
-      ("voted to", "unanimously", "directed staff") or a tally; on an item that Lost or had
-      several votes, one that states an act ("amended", "will consider", "is set to", "now
-      includes", "Council extends", or any verb in the past tense outside a short neutral list);
-      one of an amendment, a referral or a call for the vote that does not name that kind of vote,
-      in words of its own where the heading's title holds the kind word ("Text Amendment"); one
-      that shares no word with its own heading; and one with a number, an address read as a span,
-      or a capitalized name the heading and the computed facts lack, also at the start of a
-      sentence. It holds a year-in-review script (--script) whose sentence gives an item with
-      several votes an outcome, gives a one-vote item the outcome opposite its decision, calls a
-      decision pending in any of several ways, or gives a figure, in digits or words, the facts do
-      not hold as they count it. A held summary stays off the page and out of translations, and a
-      held script stays off the page;
+      ("voted to", "unanimously", "directed staff") or a tally; one that states an act the
+      heading does not hold ("amended", "will consider", "is set to", "now includes", "Council
+      extends", "reviewed and refined", "received", or any verb in the past tense outside a
+      short neutral list), on any item; on an item that Lost, had several votes or is a
+      referral, one that names the council, a committee or the City as its proposer ("Council
+      proposed referring the report"); at a Public Hearing, one that calls the item a proposal
+      to hold a hearing; one of an amendment, a referral or a call for the vote that does not
+      name that kind of vote, in words of its own where the heading's title holds the kind word
+      ("Text Amendment"); one that shares no word with its own heading; and one with a number,
+      an address read as a span, or a capitalized name the heading and the computed facts lack,
+      also at the start of a sentence. It holds a year-in-review script (--script) whose
+      sentence gives an item with several votes an outcome, gives a one-vote item the outcome
+      opposite its decision, calls a decision pending in any of several ways, or gives a figure,
+      in digits or words, the facts do not hold as they count it. A held summary stays off the
+      page and out of translations, and a held script stays off the page;
   A3  a check of each summary the guard passed against the computed facts, on a box other than
       the one that wrote it where the pool has one; a failed check holds the summary, and the page
       counts the checks on another box and on the same box. The page names a failed check with a
@@ -43,8 +46,9 @@ The AI stages run through the community pool's OpenAI-compatible gateway:
   A6  transcription of council audio (--audio) in chunks, segment digests, one synthesis, and
       spoken briefs (--speech);
   A7  credits per serving box from X-CT-Box and the response's "communitytokens" object, with
-      measured timings per stage and the average number of calls in flight (summed call time over
-      wall time).
+      measured timings per stage, each box's average time per answered call, and the average
+      number of calls in flight: the summed time of every call, answered or rejected, over wall
+      time (a call that failed before any answer has no measured time and counts 0 s).
 A work-stealing queue spreads the calls across the boxes. A call that meets a 429, a 5xx, a
 network error or a body cut short is retried; summaries that still fail are asked for once more
 after --retry-wait seconds, the gateway's rate window. An answer with no text that used the whole
@@ -68,11 +72,30 @@ auto (the one the router picks), passes over a box whose last call failed past i
 another answers, and asks another box once when it fails. --no-ai builds the ledger alone.
 
 Outputs in --out: civic-brief.html (self-contained, no script), civic-brief.json (every item with
-every vote ID, each member's position and any reading of the minutes, the boxes excluded or found
-to keep one conversation, the SHA-256 of this file, and any spoken brief's file name) and
-showcase_payload.json. --publish sends the page to POST /api/showcase, and refuses when more than
-one summary in twenty failed unless --publish-partial is given. Python 3.9 or later, standard
-library only; ffmpeg, when present, cuts audio into chunks.
+every vote ID, each member's position and any reading of the minutes, the cards in order, the
+boxes excluded or found to keep one conversation, the SHA-256 of this file, and any spoken
+brief's file name) and showcase_payload.json. --publish sends the page to POST /api/showcase, and
+refuses when more than one summary in twenty failed unless --publish-partial is given. Python 3.9
+or later, standard library only; ffmpeg, when present, cuts audio into chunks.
+
+--render-json FILE rebuilds the three outputs from a saved civic-brief.json, with no call to the
+gateway or any model. It computes the ledger again from the saved vote data (with --minutes or
+--minutes-map, from those files) and stops when that ledger differs from the saved one; it
+computes the AI record's figures again from the saved calls; and it records the rebuild under
+"renders" in the JSON: the SHA-256 of this file, of the JSON it read and of any hold file. An
+unchanged JSON gives the same page and payload byte for byte. A JSON written before the cards
+were saved takes the --top items with the most votes in opposition, as the run did.
+
+--hold FILE is a JSON list of holds a review found, for a run or a rebuild: {"item":
+"<meeting>-<vote>", "what": "summary" | "translation", "lang": "<code, for a translation>",
+"reason": "<short text>"}. A held summary shows the neutral line marked "Held after review
+against the City's records", and every translation of it is held too (a run asks for none); a
+held translation is left off its card. The page counts these holds apart from those of code or a
+check; each hold's own reason and the held text stay in the JSON only. A hold file of another
+shape, or a hold with a key other than these four, stops a run before it reads or fetches the
+City's data. A hold of an item the run lacks, of a translation of an item that is no card, or of a
+language the run did not translate stops it before it writes anything or sends any call.
+examples/civic-brief-holds-2026-12-19.json holds the review of the third run's output.
 
 --minutes FILE is a JSON object: {"meetings": {"<meeting_id>": "<minutes PDF URL>"}, "items":
 {"<item_id>": {"resolution": "decided" | "referred" | "unresolved", "deciding_vote": "<vote_number>",
@@ -96,6 +119,9 @@ Other uses:
   CT_KEY=ctk_your_key python3 examples/civic-brief.py --from 2026-01-01 --to 2026-12-15 \\
     --minutes examples/civic-brief-minutes.json --exclude-box warden --script \\
     --languages es,zh-Hant,pa,tl,fa --out ./civic-brief --publish
+  python3 examples/civic-brief.py --render-json ./civic-brief/civic-brief.json \\
+    --hold examples/civic-brief-holds-2026-12-19.json --minutes examples/civic-brief-minutes.json \\
+    --out ./civic-brief-held
 
 Data: Contains information licensed under the Open Government Licence - Vancouver.
 macOS python.org tip: set SSL_CERT_FILE=/etc/ssl/cert.pem if the system certificates are unlinked.
@@ -198,6 +224,11 @@ NON_CHAT_RE = re.compile(
 RESOLUTIONS = ("decided", "referred", "unresolved")
 MINUTES_SITE = "https://council.vancouver.ca/"
 SOURCE_HELD = "the English text is held"
+# A hold from --hold: the page prints this line, and the hold's own reason stays in the JSON.
+REVIEW_HELD = "Held after review against the City's records"
+REVIEW_SOURCE = "its English summary is held after review"
+HOLD_KINDS = ("summary", "translation")
+HOLD_KEYS = ("item", "what", "lang", "reason")
 STAGES = [
     ("summary", "Item summaries and categories"),
     ("check", "Checks against the computed facts"),
@@ -259,8 +290,25 @@ SUBJECT_ACT_RE = re.compile(
     r"|triples|recertifies|directs|decides|agrees|endorses|passes|commits|creates|expands|increases|reduces|removes|restores|ends|bans)\b",
     re.I,
 )
-# On an item that Lost or had several votes, any verb in the past tense states an act, apart from
-# these words, which describe what was on the agenda ("a proposed motion, discussed and debated").
+# The council, a committee or the City named as the one who proposed, requested or sought what an
+# item that Lost, had several votes or is a referral put to the vote: "Council proposed referring
+# the report", "The council proposed tripling the empty homes tax". A motion, an amendment or a
+# report proposes; council votes on it. The bare verb names no proposer: "The motion asked that
+# the City seek funding" says what the motion asked for.
+PROPOSER_RE = re.compile(
+    r"\b(council|committee|city)\s+(?:also\s+|formally\s+|first\s+)?(propos(?:ed|es|ing)|request(?:ed|s|ing)|s(?:ought|eeks|eeking))\b",
+    re.I,
+)
+# At a Public Hearing the meeting is the hearing, so a summary that calls its item a proposal to
+# hold one reads the referral to the hearing in place of the decision after it.
+HEARING_PROPOSAL_RE = re.compile(
+    r"\bproposal\s+(?:for|to\s+hold|to\s+schedule)\s+(?:a\s+|the\s+)?public\s+hearing\b"
+    r"|\b(?:hold|holding|schedul(?:e|es|ed|ing)|call(?:s|ed|ing)?\s+for)\s+(?:a\s+|the\s+)?public\s+hearing\b"
+    r"|\brefer(?:s|red|ring|ral)?\s+(?:[\w,()-]+\s+){0,8}?to\s+(?:a\s+|the\s+)?public\s+hearing\b",
+    re.I,
+)
+# On any item, any verb in the past tense states an act, apart from these words, which describe
+# what was on the agenda ("a proposed motion, discussed and debated"), and a word of the heading.
 ED_NEUTRAL = set(
     "considered included proposed discussed related unrelated titled entitled located situated designed presented focused "
     "associated addressed aimed intended concerned interested reviewed asked requested described outlined suggested called "
@@ -875,19 +923,26 @@ def decided_against(item: dict[str, Any]) -> bool:
     return no_single_outcome(item) or not item["votes"][0]["decision"].startswith("Carried")
 
 
+def item_what(item: dict[str, Any]) -> str:
+    """The item as a held reason names it: "an item with several votes", "an item that Lost"."""
+    return "an item with several votes" if no_single_outcome(item) else f"an item that {item['votes'][0]['decision']}"
+
+
 def act_reason(item: dict[str, Any], text: str) -> str:
-    """The reason text states an act or what will happen on an item that Lost or had several
-    votes, or "": a word of ACT_RE, an act in the present tense with the council or the City as
-    its subject, or any verb in the past tense outside ED_NEUTRAL. A phrase the text copies from
-    the heading ("as Amended"), or a word of the heading, does not count."""
-    if not decided_against(item):
-        return ""
-    what = "an item with several votes" if no_single_outcome(item) else f"an item that {item['votes'][0]['decision']}"
+    """The reason text states an act or what will happen, on any item, or "": a word of ACT_RE,
+    an act in the present tense with the council or the City as its subject, or any verb in the
+    past tense outside ED_NEUTRAL ("reviewed and refined", "received"). On an item that Lost or
+    had several votes such a text contradicts the page or goes past it; on one that Carried it
+    claims more than the agenda shows. A phrase the text copies from the heading, read with the
+    word before or after it ("as Amended", "amended amendment"), or a word of the heading
+    ("Delegated"), does not count."""
+    what = item_what(item)
     heading_words = f" {' '.join(_words(item['heading']))} "
     for m in ACT_RE.finditer(text):
         matched = _words(m.group(0))
         before = _words(text[: m.start()])[-1:]
-        if before and f" {' '.join(before + matched)} " in heading_words:
+        after = _words(text[m.end() :])[:1]
+        if any(side and f" {' '.join(phrase)} " in heading_words for side, phrase in ((before, before + matched), (after, matched + after))):
             continue
         label = "going to" if "going" in matched else " ".join(matched)
         return f'"{label}" states an act on {what}'
@@ -903,6 +958,34 @@ def act_reason(item: dict[str, Any], text: str) -> str:
         if (w.endswith("ed") and len(w) >= 5 and not w.endswith("eed") and w not in NOT_PAST) or w in IRREGULAR_PAST:
             return f'"{w}" states an act on {what}'
     return ""
+
+
+def proposer_reason(item: dict[str, Any], text: str) -> str:
+    """The reason text names the council, a committee or the City as the one who proposed,
+    requested or sought what an item that Lost, had several votes or is a referral put to the
+    vote, or "". Council voted the referral of 18792-11761 down 4-7; "Council proposed referring
+    the report" says the opposite of who asked."""
+    kind = vote_kind(item["heading"])
+    referral = bool(kind) and kind[0] == "a referral"
+    if not (decided_against(item) or referral):
+        return ""
+    m = PROPOSER_RE.search(text)
+    if not m:
+        return ""
+    who = m.group(1).lower()
+    what = "a referral" if referral and not decided_against(item) else item_what(item)
+    return f'"{who} {m.group(2).lower()}" names the {who} as the proposer of {what}'
+
+
+def hearing_reason(item: dict[str, Any], text: str) -> str:
+    """The reason a summary of an item of a Public Hearing calls it a proposal to hold a hearing,
+    or "": the meeting is the hearing, and its vote decided the item."""
+    if (item.get("meeting_type") or "").strip().lower() != "public hearing":
+        return ""
+    m = HEARING_PROPOSAL_RE.search(text)
+    if not m:
+        return ""
+    return f'"{match_label(m.group(0))}": the meeting is the public hearing, and the summary calls the item a proposal to hold one'
 
 
 def vote_kind(heading: str) -> tuple[str, re.Pattern[str], re.Pattern[str], str] | None:
@@ -1028,12 +1111,17 @@ def cut_reason(text: str) -> str:
 
 def guard_summary(item: dict[str, Any], text: str) -> str:
     """The reason to hold a summary, or "" to let it through. Every summary describes what was on
-    the agenda and states no outcome and no tally, for one vote or several: the page shows the
-    outcome code computed, or a reading of the minutes gave, beside it. On an item that Lost or had
-    several votes it states no act either. A summary of an amendment, a referral or a call for
-    the vote names that kind of vote; it shares a word with its own heading; and every number and
-    name it gives is in the heading or the computed facts."""
-    for check in (no_outcome_reason, act_reason, kind_reason, topic_reason, unsupported_reason):
+    the agenda and states no outcome, no tally and no act the heading lacks, for one vote or
+    several: the page shows the outcome code computed, or a reading of the minutes gave, beside
+    it. On an item that Lost, had several votes or is a referral, it names no council, committee
+    or City as the proposer; at a Public Hearing, it calls no item a proposal to hold a hearing. A
+    summary of an amendment, a referral or a call for the vote names that kind of vote; it shares
+    a word with its own heading; and every number and name it gives is in the heading or the
+    computed facts. On an item that Carried, the act is checked last, so the reason a text gives
+    for a number, a name or another item comes first, as it did before the act guard ran there."""
+    rest = [proposer_reason, hearing_reason, kind_reason, topic_reason, unsupported_reason]
+    checks = [no_outcome_reason, act_reason, *rest] if decided_against(item) else [no_outcome_reason, *rest, act_reason]
+    for check in checks:
         reason = check(item, text)
         if reason:
             return reason
@@ -1260,6 +1348,101 @@ def held_line(item: dict[str, Any]) -> str:
     if item.get("same_heading_as"):
         return "Summary held for review. The City files this motion under two headings: check the minutes for the decision."
     return "Summary held for review. The roll call shown here is the City's record of the vote."
+
+
+# ---------------------------------------------------------------------------------------------
+# Holds after review (--hold): texts a reader checked against the City's records and found wrong.
+# ---------------------------------------------------------------------------------------------
+
+
+def load_holds(path: str) -> list[dict[str, str]]:
+    """The holds of --hold: a JSON list of {"item": "<meeting>-<vote>", "what": "summary" |
+    "translation", "lang": "<code, for a translation>", "reason": "<short text>"}. Raises
+    ValueError for a file of another shape, and for a hold with any other key ("langs"), which
+    would otherwise be dropped unread."""
+    if not path:
+        return []
+    try:
+        raw = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        raise ValueError(f"--hold: {err}") from err
+    if not isinstance(raw, list):
+        raise ValueError("--hold: want a JSON list of holds")
+    out = []
+    for n, h in enumerate(raw, 1):
+        where = f"--hold: hold {n}"
+        if not isinstance(h, dict):
+            raise ValueError(f"{where}: want a JSON object")
+        for k in h:
+            if k not in HOLD_KEYS:
+                raise ValueError(f"{where}: key {k!r} is none of {', '.join(HOLD_KEYS)}")
+        item, what, lang = (str(h.get(k) or "").strip() for k in ("item", "what", "lang"))
+        reason = clean_text(str(h.get("reason") or ""))
+        if not re.fullmatch(r"\d+-\d+", item):
+            raise ValueError(f'{where}: item {item!r} is no "<meeting>-<vote>" id')
+        if what not in HOLD_KINDS:
+            raise ValueError(f"{where}: what {what!r} is none of {', '.join(HOLD_KINDS)}")
+        if what == "translation" and not lang:
+            raise ValueError(f"{where}: a translation hold names its language (lang)")
+        if what == "summary" and lang:
+            raise ValueError(f"{where}: a summary hold holds every language, so it names no lang")
+        if not reason:
+            raise ValueError(f"{where}: give the hold's reason")
+        out.append({"item": item, "what": what, "lang": lang, "reason": reason})
+    return out
+
+
+def hold_problems(holds: list[dict[str, str]], items: list[dict[str, Any]], cards: list[dict[str, Any]], langs: list[str], rendered: bool) -> list[str]:
+    """What stops a run or a rebuild before it writes anything or sends any call: a hold of an
+    item the run lacks, a translation of an item that is no card or in a language the run did not
+    translate, and in a rebuild a hold of a text the JSON does not hold."""
+    by_id = {it["id"]: it for it in items}
+    card_ids = {it["id"] for it in cards}
+    out = []
+    for h in holds:
+        it = by_id.get(h["item"])
+        name = f"--hold: the {h['what']} of {h['item']}" + (f' in "{h["lang"]}"' if h["lang"] else "")
+        if it is None:
+            out.append(f"{name}: the run has no item {h['item']}")
+        elif h["what"] == "translation" and h["item"] not in card_ids:
+            out.append(f"{name}: translations are of the {len(cards)} cards, and this item is no card")
+        elif h["what"] == "translation" and h["lang"] not in langs:
+            out.append(f"{name}: the run translated {', '.join(langs) or 'no language'}")
+        elif rendered and h["what"] == "summary" and not it["summary"]:
+            out.append(f"{name}: the JSON holds no summary of it")
+        elif rendered and h["what"] == "translation" and h["lang"] not in (it.get("translations") or {}):
+            out.append(f"{name}: the JSON holds no such translation")
+    return out
+
+
+def apply_holds(items: list[dict[str, Any]], holds: list[dict[str, str]], kinds: tuple[str, ...] = HOLD_KINDS) -> None:
+    """Hold what a review found wrong, for the holds of the kinds given. A held summary shows the
+    neutral line marked REVIEW_HELD, and every translation of it that was written is held with
+    it; a held translation is left off its card. Each held text keeps its own reason and the
+    status it had under "review", and its text under "draft", in the JSON only. A text held
+    again changes no further, so a rebuild of a held JSON with the same file gives the same page."""
+    by_id = {it["id"]: it for it in items}
+    reasons: dict[tuple[str, str, str], list[str]] = {}
+    for h in holds:
+        if h["what"] in kinds:
+            rs = reasons.setdefault((h["item"], h["what"], h["lang"]), [])
+            if h["reason"] not in rs:
+                rs.append(h["reason"])
+    for (item_id, what, lang), rs in sorted(reasons.items(), key=lambda kv: kv[0][1] != "summary"):
+        it = by_id[item_id]
+        target = it["summary"] if what == "summary" else (it.get("translations") or {}).get(lang)
+        if not target:
+            warn(f"[hold] {item_id} has no {what}{' in ' + lang if lang else ''} to hold")
+            continue
+        target["review"] = {"reason": "; ".join(rs), "status_before": (target.get("review") or {}).get("status_before", target["status"])}
+        if what == "summary":
+            if target["status"] != "held":
+                target.update(status="held", text=held_line(it), held_reason=REVIEW_HELD)
+            for tr in (it.get("translations") or {}).values():
+                if tr["status"] == "ok":
+                    tr.update(status="held", draft=tr["text"], text="", held_reason=SOURCE_HELD, review={"reason": REVIEW_SOURCE, "status_before": "ok"})
+        elif target["status"] == "ok":
+            target.update(status="held", draft=target["text"], text="", held_reason=REVIEW_HELD)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2024,6 +2207,41 @@ def stage_rows(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+def ai_figures(calls: list[dict[str, Any]], wall_s: float, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """The figures of the AI record, from the calls, the wall time and the items, the same way in a
+    run and in a rebuild from its JSON. The calls in flight count every call, answered or
+    rejected: their summed call time over the wall time. A call that failed before any answer has
+    no measured time and counts 0 s; calls_untimed counts those. Summaries held after review
+    (REVIEW_HELD) count apart from those code or a failed check held."""
+    ok = [c for c in calls if c["ok"]]
+    compute = sum(float(c["latency_s"]) for c in ok)
+    compute_all = sum(float(c["latency_s"]) for c in calls)
+    toks = [c[k] for c in ok for k in ("prompt_tokens", "completion_tokens") if isinstance(c.get(k), int)]
+    summaries = [it["summary"] for it in items if it["summary"]]
+    ran = [x for x in summaries if (x.get("verify") or {}).get("verdict") in ("pass", "fail") and x["status"] in ("ok", "held")]
+    reviewed = [x for x in summaries if x["status"] == "held" and x.get("held_reason") == REVIEW_HELD]
+    translations = [tr for it in items for tr in (it.get("translations") or {}).values()]
+    return {
+        "tasks_completed": len(ok),
+        "tasks_failed": len(calls) - len(ok),
+        "wall_s": wall_s,
+        "compute_s": round(compute, 2),
+        "compute_all_s": round(compute_all, 2),
+        "calls_untimed": sum(1 for c in calls if not c["ok"] and not float(c["latency_s"])),
+        "calls_in_flight": round(compute_all / wall_s, 2) if wall_s > 0 and calls else None,
+        "tokens": sum(toks) if toks else None,
+        "summaries_shown": sum(1 for x in summaries if x["status"] == "ok"),
+        "summaries_checked_other_box": sum(1 for x in ran if x["verify"].get("cross_box")),
+        "summaries_checked_same_box": sum(1 for x in ran if not x["verify"].get("cross_box")),
+        "summaries_held": sum(1 for x in summaries if x["status"] == "held") - len(reviewed),
+        "summaries_held_after_review": len(reviewed),
+        "summaries_failed": sum(1 for x in summaries if x["status"] == "error"),
+        "translations_held_after_review": sum(1 for tr in translations if (tr.get("review") or {}).get("status_before") == "ok"),
+        "credits": credits_of(calls),
+        "stages": stage_rows(calls),
+    }
+
+
 # ---------------------------------------------------------------------------------------------
 # The page: self-contained HTML with no script.
 # ---------------------------------------------------------------------------------------------
@@ -2089,6 +2307,40 @@ def kpi(figure: str, value: Any, label: str) -> str:
     return f'<div class="kpi" data-figure="{esc(figure)}"><div class="kpi-val">{num(value)}</div><div class="kpi-lbl">{esc(label)}</div></div>'
 
 
+def counted(n: int, one: str, many: str) -> str:
+    return f"{num(n)} {one if n == 1 else many}"
+
+
+def flight_label(ai: dict[str, Any]) -> str:
+    """The label of the average calls in flight: what it counts and its formula."""
+    calls = ai.get("calls") or []
+    label = (
+        f"Average calls in flight over all {counted(len(calls), 'call', 'calls')}, answered and rejected "
+        f"(summed call time {ai['compute_all_s']:.1f} s / wall time {ai['wall_s']:.1f} s)"
+    )
+    untimed = ai.get("calls_untimed") or 0
+    if untimed:
+        label += f"; the {counted(untimed, 'call that got no answer counts', 'calls that got no answer count')} 0 s"
+    return label
+
+
+def review_sentence(ai: dict[str, Any]) -> str:
+    """The notice's sentences on the holds after review, or "" when the review held nothing."""
+    n, m = ai.get("summaries_held_after_review") or 0, ai.get("translations_held_after_review") or 0
+    if not (n or m):
+        return ""
+    held = " and ".join(counted(k, one, many) for k, one, many in ((n, "summary", "summaries"), (m, "translation", "translations")) if k)
+    # The review read the summaries against the City's records and the translations for their
+    # language too, so this sentence names the review alone; REVIEW_HELD marks a held summary.
+    out = f" After review, {held} {'was' if n + m == 1 else 'were'} held."
+    if n:
+        out += f" A summary held after review shows a neutral line marked &quot;{esc(REVIEW_HELD)}&quot;"
+        out += ", and stays held in every language." if ai.get("languages") else "."
+    if m:
+        out += " A translation held after review is left off."
+    return out
+
+
 def rollcall_table(item: dict[str, Any]) -> str:
     rows = []
     for v in item["votes"]:
@@ -2142,32 +2394,38 @@ def summary_block(item: dict[str, Any]) -> str:
     text = s["text"] if s["status"] in ("ok", "held") else "-"
     mark = ""
     if s["status"] == "held":
-        mark = f' <span class="held">Held for review: {esc(s["held_reason"])}</span>'
+        # A hold after review prints its fixed line; the hold's own reason stays in the JSON.
+        line = REVIEW_HELD if s["held_reason"] == REVIEW_HELD else f"Held for review: {s['held_reason']}"
+        mark = f' <span class="held">{esc(line)}</span>'
     elif s["status"] == "ok" and (s.get("verify") or {}).get("verdict") == "pass":
         v = s["verify"]
         where = esc(v["node"]) if v.get("cross_box") else f"the same box ({esc(v.get('node') or '-')})"
         mark = f' <span class="checked">Checked on {where}</span>'
-    who = f" <span class=\"card-meta\">Summary by {esc(s['node'])}</span>" if s.get("node") else ""
+    # A dash, where the check did not run, credits no box with a summary.
+    shows = s["status"] in ("ok", "held") and s.get("node")
+    who = f" <span class=\"card-meta\">Summary by {esc(s['node'])}</span>" if shows else ""
     return f'<div class="summary" data-item="{esc(item["id"])}" data-status="{status}">{esc(text)}</div>{mark}{who}'
 
 
 def translations_block(trs: dict[str, dict[str, Any]]) -> str:
-    """The translations that passed their check, or the mark of an English text held in every
-    language. A translation that failed its check twice, or did not come back, stays off the page."""
+    """The translations the page shows, under a label that counts them. When the English text is
+    held, every language is held with it, and one line says so. A translation that failed its
+    check twice, did not come back or was held after review stays off the page."""
     parts = []
+    source_held = False
     for lang, tr in trs.items():
-        name = LANGUAGE_NAMES.get(lang, lang)
-        direction = ' dir="rtl"' if lang in RTL_LANGUAGES else ""
-        if tr["status"] == "held" and tr.get("held_reason") == SOURCE_HELD:
-            body = '<span class="held">Held for review in every language</span>'
-        elif tr["status"] == "ok":
+        if tr["status"] == "ok":
+            name = LANGUAGE_NAMES.get(lang, lang)
+            direction = ' dir="rtl"' if lang in RTL_LANGUAGES else ""
             body = f'<div lang="{esc(lang)}"{direction}>{esc(tr["text"])}</div><div class="card-meta">Box: {esc(tr.get("node"))}</div>'
-        else:
-            continue
-        parts.append(f'<div class="lang"><strong>{esc(name)}</strong>{body}</div>')
-    if not parts:
-        return ""
-    return f"<details><summary>Translations ({len(parts)})</summary>{''.join(parts)}</details>"
+            parts.append(f'<div class="lang"><strong>{esc(name)}</strong>{body}</div>')
+        elif tr["status"] == "held" and tr.get("held_reason") == SOURCE_HELD:
+            source_held = True
+    if parts:
+        return f"<details><summary>Translations ({len(parts)})</summary>{''.join(parts)}</details>"
+    if source_held:
+        return '<div class="card-meta"><span class="held">Translations held for review in every language</span></div>'
+    return ""
 
 
 def render_page(report: dict[str, Any], cards: list[dict[str, Any]], site: str, with_positions: bool = True) -> str:
@@ -2226,6 +2484,7 @@ def render_page(report: dict[str, Any], cards: list[dict[str, Any]], site: str, 
             "a paraphrase of one, a tally, or a number or name its heading lacks; a neutral line stands in its place."
             + check_line
             + (" A held summary stays held in every language, and a translation that fails its check is left off." if translated else "")
+            + review_sentence(ai)
             + "</p>"
         )
     else:
@@ -2247,15 +2506,11 @@ def render_page(report: dict[str, Any], cards: list[dict[str, Any]], site: str, 
             if ai["summaries_checked_same_box"]:
                 w(kpi("checked_same_box", ai["summaries_checked_same_box"], "Summaries checked on the box that wrote them"))
         w(kpi("held", ai["summaries_held"], "Summaries held for review"))
+        if ai.get("summaries_held_after_review"):
+            w(kpi("held_after_review", ai["summaries_held_after_review"], f"Summaries {REVIEW_HELD[0].lower()}{REVIEW_HELD[1:]}"))
         w(kpi("tokens", ai["tokens"], "Tokens the engines reported on answered calls"))
         flight = f"{ai['calls_in_flight']:.2f}" if ai["calls_in_flight"] is not None else None
-        w(
-            kpi(
-                "calls_in_flight",
-                flight,
-                f"Average calls in flight (summed call time {ai['compute_s']:.1f} s / wall time {ai['wall_s']:.1f} s)",
-            )
-        )
+        w(kpi("calls_in_flight", flight, flight_label(ai)))
     w("</div></div></section>")
 
     if ai:
@@ -2265,7 +2520,7 @@ def render_page(report: dict[str, Any], cards: list[dict[str, Any]], site: str, 
             w(
                 f'<div class="credit-card" data-box="{esc(c["box"])}"><div class="credit-head"><a href="{esc(site)}/hero/{esc(c["box"])}">{esc(c["box"])}</a>'
                 f'<span>{c["tasks"]} tasks ({c["share_pct"]:.1f}%)</span></div><div class="credit-meta">{esc(", ".join(c["models"]))} &middot; '
-                f'{esc("+".join(c["stages"]))} &middot; {num(c["tokens"])} tokens &middot; avg {c["avg_s"]:.2f} s</div></div>'
+                f'{esc("+".join(c["stages"]))} &middot; {num(c["tokens"])} tokens &middot; avg {c["avg_s"]:.2f} s per answered call</div></div>'
             )
         w(
             "</div><h3>Stages, as measured</h3><table><tr><th>Stage</th><th>Calls answered / made</th>"
@@ -2426,6 +2681,180 @@ def publish(url: str, key: str, payload: dict[str, Any]) -> dict[str, Any]:
         raise SystemExit(f"publish failed: HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:300]}") from e
 
 
+def write_and_publish(report: dict[str, Any], cards: list[dict[str, Any]], args: argparse.Namespace, key: str) -> int:
+    """Write civic-brief.json, civic-brief.html and showcase_payload.json to --out, the same way for
+    a run and a rebuild, and send the payload to the showcase with --publish."""
+    s = report["summary"]
+    items = report["items"]
+    site = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(args.showcase_url))
+    page = render_page(report, cards, site)
+    if len(page.encode("utf-8")) > MAX_SHOWCASE_HTML:
+        log("[page] over the showcase limit: the full ledger drops member positions (the cards and the JSON keep them)")
+        page = render_page(report, cards, site, with_positions=False)
+    out_dir = Path(args.out).expanduser().resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "civic-brief.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    (out_dir / "civic-brief.html").write_text(page, encoding="utf-8")
+
+    credits = (report.get("ai") or {}).get("credits") or []
+    payload = {
+        "slug": args.slug,
+        "title": f"CivicBrief: Vancouver council votes {s['first_vote_date']} to {s['last_vote_date']}"[:80],
+        "summary": card_summary(s, items)[:200],
+        "nodes": [{"box": c["box"], "model": ", ".join(c["models"])[:64], "role": f"{c['tasks']} tasks"[:24]} for c in credits if c["box"] != "unknown"][:24],
+        "item_count": s["items"],
+        "html": page,
+    }
+    (out_dir / "showcase_payload.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    size = len(page.encode("utf-8"))
+    log(f"[done] {out_dir / 'civic-brief.html'} ({size / 1024:.0f} KiB), {out_dir / 'civic-brief.json'}")
+    ai = report.get("ai") or {}
+    if ai:
+        flight = f"{ai['calls_in_flight']:.2f}" if ai["calls_in_flight"] is not None else "-"
+        log(
+            f"[pool] {ai['tasks_completed']} tasks in {ai['wall_s']:.1f} s wall, {ai['compute_all_s']:.1f} s summed call time over all "
+            f"{len(ai.get('calls') or [])} calls ({flight} calls in flight on average); {ai['summaries_held']} summaries held by code or a "
+            f"check, {ai.get('summaries_held_after_review', 0)} after review"
+        )
+        if ai.get("stateful_boxes"):
+            warn(f"[pool] boxes that keep one conversation across requests, whose answers were dropped: {', '.join(ai['stateful_boxes'])}")
+        for c in credits:
+            log(f"  - {c['box']}: {c['tasks']} tasks ({c['share_pct']}%), {num(c['tokens'])} tokens, avg {c['avg_s']:.2f} s per answered call")
+    if args.publish:
+        if size > MAX_SHOWCASE_HTML:
+            warn("the page is over the showcase's 4 MiB limit; it was not published")
+            return 1
+        lost, asked = ai.get("summaries_failed", 0), ai.get("summaries_asked", 0)
+        if asked and lost / asked > MAX_FAILED_SHARE and not args.publish_partial:
+            warn(
+                f"{lost} of {asked} summaries failed, over one in {round(1 / MAX_FAILED_SHARE)}; the page was not published. "
+                "Rerun later, or pass --publish-partial to publish it with those summaries missing."
+            )
+            return 1
+        res = publish(args.showcase_url, key, payload)
+        log(f"[publish] {res.get('id', args.slug)}: {res.get('preview_url', '')}")
+    return 0
+
+
+# The fields of an item that the ledger gives, which a rebuild computes again from the vote data.
+LEDGER_FIELDS = (
+    "id", "meeting_id", "meeting_type", "date", "dates", "heading", "heading_raw", "several_votes", "outcome", "minutes_url",
+    "records_url", "max_opposed", "same_heading_as", "minutes_reading", "votes",
+)  # fmt: skip
+
+
+def ledger_problems(report: dict[str, Any], args: argparse.Namespace) -> list[str]:
+    """Where a saved JSON's ledger differs from the one its own vote data gives: the rows come
+    back from each item's votes and positions, and the ledger is built again with the minutes the
+    JSON holds, or with --minutes and --minutes-map when given. Empty when they agree."""
+    items = report["items"]
+    rows = []
+    try:
+        for it in items:
+            for v in it["votes"]:
+                for p in v["positions"]:
+                    rows.append(
+                        {
+                            "meeting_id": it["meeting_id"],
+                            "vote_number": v["vote_number"],
+                            "agenda_description": it["heading_raw"],
+                            "vote_date": v["vote_date"],
+                            "vote_start_date_time": v["start"],
+                            "vote": p["vote"],
+                            "decision": v["decision"],
+                            "vote_detail_id": p["vote_detail_id"],
+                            "council_member": p["member"],
+                            "meeting_type": it["meeting_type"],
+                        }
+                    )
+    except (KeyError, TypeError) as err:
+        return [f"the saved items lack their vote data ({type(err).__name__}: {err})"]
+    if args.minutes or args.minutes_map:
+        meetings, readings = load_minutes(args.minutes)
+        minutes_map = {**load_minutes_map(args.minutes_map), **meetings}
+    else:
+        minutes_map = {str(it["meeting_id"]): it["minutes_url"] for it in items if it.get("minutes_url")}
+        readings = {it["id"]: it["minutes_reading"] for it in items if it.get("minutes_reading")}
+    ledger = build_ledger(rows, minutes_map)
+    apply_readings(ledger["items"], readings)
+    out = []
+    if ledger["summary"] != report["summary"]:
+        out.append("the headline counts differ from the ones the vote data gives")
+    if ledger["members"] != report.get("members"):
+        out.append("the members table differs from the one the vote data gives")
+    if [it["id"] for it in ledger["items"]] != [it.get("id") for it in items]:
+        out.append("the items differ in number or order from the ones the vote data gives")
+        return out
+    for got, saved in zip(ledger["items"], items):
+        fields = [f for f in LEDGER_FIELDS if got.get(f) != saved.get(f)]
+        if fields:
+            out.append(f"item {saved['id']}: {', '.join(fields)} differ from what the vote data gives")
+    return out
+
+
+def read_holds(path: str) -> list[dict[str, str]] | None:
+    """load_holds, with its error printed: None for a hold file of another shape. A run reads its
+    hold file before it reads or fetches anything else, so a wrong file stops it first."""
+    try:
+        return load_holds(path)
+    except ValueError as err:
+        warn(str(err))
+        return None
+
+
+def render_json(args: argparse.Namespace, key: str, holds: list[dict[str, str]]) -> int:
+    """--render-json: rebuild the page, the JSON and the showcase payload from a saved
+    civic-brief.json, with no call to the gateway or any model. The ledger is computed again from
+    the saved vote data and must equal the saved one. The cards are the saved ones (a JSON from
+    before they were saved: the --top items with the most votes in opposition). The holds of
+    --hold apply, the AI record's figures are computed again from its calls, and the JSON records
+    the rebuild under "renders": this file's SHA-256, and the names and SHA-256 of the JSON and of
+    the hold file. A rebuild of an unchanged JSON gives the same page and payload byte for byte."""
+    path = Path(args.render_json).expanduser()
+    try:
+        raw = path.read_bytes()
+        report = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        warn(f"--render-json: {err}")
+        return 2
+    if not isinstance(report, dict) or not isinstance(report.get("items"), list) or not isinstance(report.get("summary"), dict):
+        warn(f"--render-json: {path.name} is no civic-brief.json: it lacks its items or its summary")
+        return 2
+    problems = ledger_problems(report, args)
+    items = report["items"]
+    by_id = {it["id"]: it for it in items}
+    saved_cards = report.get("cards")
+    if isinstance(saved_cards, list):
+        problems += [f"card {i} is none of the items" for i in saved_cards if i not in by_id]
+    if problems:
+        for p in problems[:20]:
+            warn(f"--render-json: {p}")
+        return 2
+    cards = [by_id[i] for i in saved_cards] if isinstance(saved_cards, list) else pick_cards(items, args.top)
+    ai = report.get("ai")
+    langs = list((ai or {}).get("languages") or [])
+    problems = hold_problems(holds, items, cards, langs, rendered=True)
+    if problems:
+        for p in problems:
+            warn(p)
+        return 2
+    apply_holds(items, holds)
+    if ai:
+        ai.update(ai_figures(ai.get("calls") or [], float(ai.get("wall_s") or 0), items))
+        report["credits"] = ai["credits"]
+    report["cards"] = [it["id"] for it in cards]
+    hold_file = Path(args.hold).expanduser() if args.hold else None
+    report.setdefault("renders", []).append(
+        {
+            "generator": {"file": "examples/civic-brief.py", "sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},
+            "from": {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest()},
+            "holds": {"file": hold_file.name, "sha256": hashlib.sha256(hold_file.read_bytes()).hexdigest()} if hold_file else None,
+        }
+    )
+    log(f"[render] {path.name}: {len(items)} items, {len(cards)} cards, {len(holds)} holds; no call to the gateway or any model")
+    return write_and_publish(report, cards, args, key)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Vancouver City Council brief from the City's open data, with AI stages on CommunityTokens.org.")
     src = ap.add_argument_group("data")
@@ -2436,8 +2865,20 @@ def main() -> int:
     src.add_argument(
         "--minutes", default="", help="Readings of the minutes: a JSON object of meetings (meeting_id to minutes URL) and items (see the docstring)"
     )
+    src.add_argument(
+        "--render-json",
+        default="",
+        metavar="FILE",
+        help="Rebuild the page, the JSON and the payload from a saved civic-brief.json, with no call to the gateway or any model",
+    )
     ap.add_argument("--out", required=True, help="Output folder for civic-brief.html, civic-brief.json and showcase_payload.json")
     ap.add_argument("--no-ai", action="store_true", help="Build the ledger alone, with no call to the pool")
+    ap.add_argument(
+        "--hold",
+        default="",
+        metavar="FILE",
+        help="Holds after review: a JSON list of {item, what (summary or translation), lang, reason}; with a run or --render-json",
+    )
     pool_args = ap.add_argument_group("pool")
     pool_args.add_argument("--base-url", default=DEFAULT_BASE_URL, help=f"OpenAI-compatible base URL (default {DEFAULT_BASE_URL})")
     pool_args.add_argument("--model", default="auto", help="Chat model for every text stage (default auto: the gateway picks)")
@@ -2474,11 +2915,34 @@ def main() -> int:
     pub.add_argument("--publish-partial", action="store_true", help="Publish even when more than one summary in twenty failed")
     args = ap.parse_args()
 
+    key = (os.environ.get("CT_KEY") or os.environ.get("CT_API_KEY") or "").strip()
+    if args.render_json:
+        run_flags = (
+            ("--city-json", args.city_json),
+            ("--from", args.date_from),
+            ("--to", args.date_to),
+            ("--no-ai", args.no_ai),
+            ("--languages", args.languages),
+            ("--exclude-box", args.exclude_box),
+            ("--script", args.script),
+            ("--audio", args.audio),
+            ("--speech", args.speech),
+            ("--limit", args.limit),
+        )
+        given = [flag for flag, value in run_flags if value]
+        if given:
+            ap.error(f"--render-json rebuilds from the saved JSON, which holds the data and the AI text; leave out {', '.join(given)}")
+        if args.publish and not key:
+            warn("Set CT_KEY to a Community Tokens key (CT_API_KEY works too) for --publish.")
+            return 2
+        holds = read_holds(args.hold)
+        return 2 if holds is None else render_json(args, key, holds)
     if bool(args.city_json) == bool(args.date_from or args.date_to):
         ap.error("give --city-json, or --from and --to")
     if not args.city_json and not (args.date_from and args.date_to):
         ap.error("--from and --to go together")
-    key = (os.environ.get("CT_KEY") or os.environ.get("CT_API_KEY") or "").strip()
+    if args.hold and args.no_ai:
+        ap.error("--hold holds AI text, and --no-ai writes none")
     if (not args.no_ai or args.publish) and not key:
         warn("Set CT_KEY to a Community Tokens key (CT_API_KEY works too) for the AI stages and --publish.")
         return 2
@@ -2490,6 +2954,9 @@ def main() -> int:
             f"--exclude-box covers the chat calls, which name their box; {flags} go through the gateway's router, which can pick "
             f"any box. Leave out {flags}, or --exclude-box."
         )
+        return 2
+    holds = read_holds(args.hold)
+    if holds is None:
         return 2
 
     if args.city_json:
@@ -2512,6 +2979,11 @@ def main() -> int:
     items = ledger["items"]
     cards = pick_cards(items, args.top)
     langs = [x.strip() for x in args.languages.split(",") if x.strip()]
+    problems = hold_problems(holds, items, cards, langs, rendered=False)
+    if problems:
+        for p in problems:
+            warn(p)
+        return 2
 
     report: dict[str, Any] = {
         "generated_utc": datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -2525,6 +2997,7 @@ def main() -> int:
         "members": ledger["members"],
         "notes": ledger["notes"],
         "items": items,
+        "cards": [it["id"] for it in cards],
         "script": None,
         "audio": [],
         "ai": None,
@@ -2573,6 +3046,9 @@ def main() -> int:
             time.sleep(max(0.0, args.retry_wait))
             run_queue(failed, one, args.workers, "summary")
             drop_stateful()
+        # Summaries held after review go before the script and the translations, which then hold
+        # them in every language and ask for none of them.
+        apply_holds(items, holds, ("summary",))
         if args.script:
             try:
                 report["script"] = year_script(pool, ledger, cards, max(args.max_tokens, 500))
@@ -2638,13 +3114,8 @@ def main() -> int:
                         continue
                     holder.setdefault("speech", []).append({"file": fname, "node": rec["node"], "latency_s": rec["latency_s"]})
 
-        wall = time.perf_counter() - wall0
-        calls = pool.calls
-        ok = [c for c in calls if c["ok"]]
-        compute = sum(float(c["latency_s"]) for c in ok)
-        toks = [c[k] for c in ok for k in ("prompt_tokens", "completion_tokens") if isinstance(c.get(k), int)]
-        summaries = [it["summary"] for it in items if it["summary"]]
-        ran = [x for x in summaries if (x.get("verify") or {}).get("verdict") in ("pass", "fail") and x["status"] in ("ok", "held")]
+        # Translations held after review leave the cards; their summaries were held above.
+        apply_holds(items, holds, ("translation",))
         report["ai"] = {
             "base_url": args.base_url,
             "model": args.model,
@@ -2652,72 +3123,13 @@ def main() -> int:
             "languages": langs,
             "excluded_boxes": excluded,
             "stateful_boxes": sorted(pool.stateful),
-            "tasks_completed": len(ok),
-            "tasks_failed": len(calls) - len(ok),
-            "wall_s": round(wall, 2),
-            "compute_s": round(compute, 2),
-            "calls_in_flight": round(compute / wall, 2) if wall > 0 and ok else None,
-            "tokens": sum(toks) if toks else None,
             "summaries_asked": len(todo),
-            "summaries_shown": sum(1 for x in summaries if x["status"] == "ok"),
-            "summaries_checked_other_box": sum(1 for x in ran if x["verify"].get("cross_box")),
-            "summaries_checked_same_box": sum(1 for x in ran if not x["verify"].get("cross_box")),
-            "summaries_held": sum(1 for x in summaries if x["status"] == "held"),
-            "summaries_failed": sum(1 for x in summaries if x["status"] == "error"),
-            "credits": credits_of(calls),
-            "stages": stage_rows(calls),
-            "calls": calls,
         }
+        report["ai"].update(ai_figures(pool.calls, round(time.perf_counter() - wall0, 2), items))
+        report["ai"]["calls"] = pool.calls
         report["credits"] = report["ai"]["credits"]
 
-    site = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(args.showcase_url))
-    page = render_page(report, cards, site)
-    if len(page.encode("utf-8")) > MAX_SHOWCASE_HTML:
-        log("[page] over the showcase limit: the full ledger drops member positions (the cards and the JSON keep them)")
-        page = render_page(report, cards, site, with_positions=False)
-    out_dir = Path(args.out).expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "civic-brief.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    (out_dir / "civic-brief.html").write_text(page, encoding="utf-8")
-
-    credits = (report.get("ai") or {}).get("credits") or []
-    payload = {
-        "slug": args.slug,
-        "title": f"CivicBrief: Vancouver council votes {s['first_vote_date']} to {s['last_vote_date']}"[:80],
-        "summary": card_summary(s, items)[:200],
-        "nodes": [{"box": c["box"], "model": ", ".join(c["models"])[:64], "role": f"{c['tasks']} tasks"[:24]} for c in credits if c["box"] != "unknown"][:24],
-        "item_count": s["items"],
-        "html": page,
-    }
-    (out_dir / "showcase_payload.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    size = len(page.encode("utf-8"))
-    log(f"[done] {out_dir / 'civic-brief.html'} ({size / 1024:.0f} KiB), {out_dir / 'civic-brief.json'}")
-    if report.get("ai"):
-        a = report["ai"]
-        flight = f"{a['calls_in_flight']:.2f}" if a["calls_in_flight"] is not None else "-"
-        log(
-            f"[pool] {a['tasks_completed']} tasks in {a['wall_s']:.1f} s wall, {a['compute_s']:.1f} s summed call time "
-            f"({flight} calls in flight on average); {a['summaries_held']} summaries held"
-        )
-        if a["stateful_boxes"]:
-            warn(f"[pool] boxes that keep one conversation across requests, whose answers were dropped: {', '.join(a['stateful_boxes'])}")
-        for c in credits:
-            log(f"  - {c['box']}: {c['tasks']} tasks ({c['share_pct']}%), {num(c['tokens'])} tokens, avg {c['avg_s']:.2f} s")
-    if args.publish:
-        if size > MAX_SHOWCASE_HTML:
-            warn("the page is over the showcase's 4 MiB limit; it was not published")
-            return 1
-        ai = report.get("ai") or {}
-        lost, asked = ai.get("summaries_failed", 0), ai.get("summaries_asked", 0)
-        if asked and lost / asked > MAX_FAILED_SHARE and not args.publish_partial:
-            warn(
-                f"{lost} of {asked} summaries failed, over one in {round(1 / MAX_FAILED_SHARE)}; the page was not published. "
-                "Rerun later, or pass --publish-partial to publish it with those summaries missing."
-            )
-            return 1
-        res = publish(args.showcase_url, key, payload)
-        log(f"[publish] {res.get('id', args.slug)}: {res.get('preview_url', '')}")
-    return 0
+    return write_and_publish(report, cards, args, key)
 
 
 if __name__ == "__main__":
