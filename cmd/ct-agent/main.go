@@ -35,9 +35,9 @@ Usage:
                                                        enroll this computer with the code from the page
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
   ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N]
-                                                       serve the box until Ctrl-C; for models ct-agent serves
-                                                       through Ollama's native chat, Ollama keeps them
-                                                       loaded DURATION after each call (default 30m)
+                                                       serve the box until Ctrl-C; Ollama keeps each
+                                                       shared model loaded DURATION after each call
+                                                       (default 30m)
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
@@ -151,9 +151,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if cmd == "run" {
 		fs.DurationVar(keepAlive, "keep-alive", agent.DefaultKeepAlive,
-			"for models ct-agent serves through Ollama's native chat (Ollama models that think), how long Ollama keeps them "+
-				"loaded after each call, such as 30m or 2h; 0 leaves Ollama's own setting. The start lines say which models it "+
-				"reaches; other models keep the engine's own setting")
+			"how long Ollama keeps a shared model loaded after each call, such as 30m or 2h; 0 leaves Ollama's "+
+				"own setting. A native chat carries it; after a call through Ollama's OpenAI-compatible API, ct-agent sends it "+
+				"in a short call of its own. The start lines say how long each model stays; other engines keep their own setting")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 	}
 	fs.Usage = func() {
