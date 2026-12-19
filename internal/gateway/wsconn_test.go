@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -142,6 +144,69 @@ func TestWSConnSendFailureCloses(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWSConnSendTimeoutReasonBeforeClose: a write that outlasts the send timeout has its reason
+// recorded before the socket closes. The reader wakes when the socket closes and writes the close
+// line straight away, so a reason recorded after the close loses to "reading from the peer
+// failed".
+func TestWSConnSendTimeoutReasonBeforeClose(t *testing.T) {
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c atomic.Pointer[wsConn]
+	atClose := make(chan string, 1)
+	sl := &stallListener{Listener: l, closing: func() {
+		if cur := c.Load(); cur != nil {
+			atClose <- cur.closeReason(nil)
+		}
+	}}
+	accepted := make(chan *wsConn, 1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		accepted <- newWSConn(ws, "agent", "box test-stall", 2<<20)
+		<-r.Context().Done()
+	}))
+	_ = srv.Listener.Close()
+	srv.Listener = sl
+	srv.Start()
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
+	peer, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.CloseNow() })
+	select {
+	case ac := <-accepted:
+		c.Store(ac)
+		t.Cleanup(func() { _ = ac.ws.CloseNow() })
+	case <-ctx.Done():
+		t.Fatal("the test server accepted no websocket within 5 s")
+	}
+	ac := c.Load()
+	sl.stalled.Store(true)
+	err = ac.send(t.Context(), 50*time.Millisecond, "ping", func(ctx context.Context) error {
+		return ac.ws.Write(ctx, websocket.MessageText, []byte(`{"t":"ping"}`))
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("send on a stalled socket returned %v, want a deadline error", err)
+	}
+	const want = "a ping frame took longer than the 50ms send timeout"
+	select {
+	case got := <-atClose:
+		if got != want {
+			t.Fatalf("close reason %q as the socket closed, want %q", got, want)
+		}
+	case <-ctx.Done():
+		t.Fatal("the socket did not close within 5 s")
 	}
 }
 

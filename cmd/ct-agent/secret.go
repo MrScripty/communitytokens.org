@@ -18,7 +18,7 @@ type secret struct {
 	shape  string              // why a line is refused, after "is no <noun>; "
 	trim   func(string) string // how the line is cut down to the secret
 	valid  func(string) bool
-	fdElse string // added to --*-fd's refusal on systems without descriptors
+	fdElse string // added to --*-fd's refusal on systems with neither descriptors nor handles
 }
 
 var (
@@ -45,13 +45,14 @@ func (s secret) read(r io.Reader, flag, what string) (string, error) {
 	return v, nil
 }
 
-// fdFlagProblem says what is wrong with descriptor fd passed to flag, or "" when nothing is.
+// fdFlagProblem says what is wrong with descriptor fd passed to flag, or "" when nothing is. On
+// Windows fd is the value of an inherited handle (secret_fd_windows.go).
 func fdFlagProblem(flag string, fd int) string {
 	switch {
 	case fd < 0:
 		return flag + " must be a descriptor number, 0 or more"
-	case fd == 1 || fd == 2:
-		return fmt.Sprintf("%s %d is standard output or standard error; pass a descriptor of its own, such as 3", flag, fd)
+	case stdOutOrErr(fd):
+		return fmt.Sprintf("%s %d is standard output or standard error; %s", flag, fd, ownFD)
 	}
 	return ""
 }

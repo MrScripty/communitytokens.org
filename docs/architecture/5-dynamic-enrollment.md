@@ -213,13 +213,15 @@ The schema allows only these four states (`internal/store/store.go:26`). Expiry 
 
 ## Re-enrollment with proof of possession
 
-A box name stays with its box. To enroll a taken name again, the producer proves they hold that box: with its owner key typed on the page, or with its box token, which the agent on the computer that serves the box sends by itself. The data the agent reports about the computer proves nothing, since most of it is public (`internal/gateway/enroll.go:40-43`). Re-enrollment also needs an unused invite, because start checks the invite before the name (`internal/gateway/enroll.go:232-244`) and Confirm marks it used (`internal/store/store.go:738`).
+A box name stays with its box. To enroll a taken name again, the producer proves they hold that box: with its owner key typed on the page, or with its box token, which the agent on the computer that serves the box sends by itself. The data the agent reports about the computer proves nothing, since most of it is public (`internal/gateway/enroll.go:40-44`).
+
+When the box exists and is enabled, presenting its valid, enabled owner key at start needs no new invite code: start skips the invite lookup, stores an empty invite hash, and enforces a per-owner-key rate limit (`5` starts per minute and `20` per 24 hours per owner key id; `20` failed uninvited starts per minute per client address). At Confirm, an uninvited re-enrollment re-checks that the box and its owner key exist and remain enabled, preserves the box's created time, owner key, usage, vouches and badges, clears the old token hash, and leaves all invite rows untouched. Brand-new box names, box-token-only re-enrollment, disabled boxes, and missing or disabled owner keys still require an unused invite.
 
 | Proof | Who presents it | Where the gateway checks it | Code |
 |---|---|---|---|
-| Owner key | The page, when the producer uses the "This name is taken" form. The form starts a fresh enrollment with `owner_key` in the start body | At start: it must be the box's enabled owner key, else 409. The enrollment records the owner key's id as its proof, and the page says "Owner key accepted." | `web/index.html:234-245`, `web/app.js:127-136`, `web/app.js:151-153`, `internal/gateway/enroll.go:128-141`, `internal/gateway/enroll.go:255-273` |
-| Box token | The agent, from `config.json`, whenever that file holds a token for the same server | At redeem: it must match `boxes.token_hash`, else 409 | `internal/agent/agent.go:761-764`, `internal/gateway/enroll.go:348-363` |
-| Either | | At Confirm: the recorded proof must equal the box's current owner key id, else 409 | `internal/store/store.go:777-779`, `internal/gateway/enroll.go:494-496` |
+| Owner key (with or without invite) | The page: either directly in the main start form (`#start-owner-key`, with invite blank) or in the "This name is taken" form (`#owner-key`). Sends `owner_key` in the start body | At start: it must be the box's enabled owner key (and when invite is empty, the box must exist and be enabled, within the owner-key rate limit, else 403 or 429; with an invite, a bad owner key gets 409). The enrollment records the owner key's id as its proof, and the page says "Owner key accepted." | `web/index.html:194-255`, `web/app.js:73-185`, `internal/gateway/enroll.go:128-145`, `internal/gateway/enroll.go:220-355` |
+| Box token | The agent, from `config.json`, whenever that file holds a token for the same server (requires an unused invite at start) | At redeem: it must match `boxes.token_hash`, else 409 | `internal/agent/agent.go:761-764`, `internal/gateway/enroll.go:380-415` |
+| Either | | At Confirm: the recorded proof must equal the box's current owner key id, else 409; for uninvited re-enrollment, the box and owner key must remain enabled, else 403 | `internal/store/store.go:721-820`, `internal/gateway/enroll.go:540-565` |
 
 The diagram follows the box token path on the computer that serves the box, while its earlier `ct-agent run` is still open. T1 is the box token the computer holds before; T2 is the one re-enrollment issues.
 
@@ -282,8 +284,12 @@ What happens to the agent that served the box before, case by case:
 
 | When | Answer | Code |
 |---|---|---|
-| Start with an invite the gateway does not know | 403 `invalid invite` | `internal/gateway/enroll.go:234-237` |
-| Start with an invite another enrollment has confirmed | 403 `invite already used` | `internal/gateway/enroll.go:241-243` |
+| Start with an invite the gateway does not know | 403 `invalid invite` | `internal/gateway/enroll.go` |
+| Start with an invite another enrollment has confirmed | 403 `invite already used` | `internal/gateway/enroll.go` |
+| Start with empty invite and a new box name | 403 `invalid invite: an invite code is required for a new box` | `internal/gateway/enroll.go` |
+| Start with empty invite and a wrong or disabled owner key | 403 `invalid owner key` | `internal/gateway/enroll.go` |
+| Start, redeem or Confirm with empty invite on a disabled box | 403 `box is disabled` | `internal/gateway/enroll.go`, `internal/store/store.go` |
+| Start with empty invite above the per-owner-key limit (5/min or 20/24h) or per-address failed limit (20/min) | 429 with `Retry-After: 60` | `internal/gateway/enroll.go` |
 | Redeem after the 10 minutes | 410 `enrollment code expired` | `internal/gateway/enroll.go:337-339` |
 | Redeem of a code another agent redeemed | 409 `enrollment code already used` | `internal/gateway/enroll.go:340-342` |
 | Redeem of a taken name with no proof | 409 `box name is taken: enroll it again with its owner key, or from the agent that holds its box token; ...` | `internal/gateway/enroll.go:122-126`, `internal/gateway/enroll.go:360-362` |

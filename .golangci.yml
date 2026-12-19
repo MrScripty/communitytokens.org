@@ -166,12 +166,14 @@ linters:
           allow:
             - $gostd
         # The private-file writer sits below the agent, the node and the gateway, which all import it.
+        # On Windows it sets a file's access list through golang.org/x/sys/windows (ADR 0031).
         privfile:
           list-mode: strict
           files:
             - "**/internal/privfile/**"
           allow:
             - $gostd
+            - golang.org/x/sys/windows
         # Test packages never reach a shipped binary.
         prod:
           list-mode: lax

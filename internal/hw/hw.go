@@ -83,6 +83,31 @@ func ParseLinux(cpuinfo, meminfo, nvidiaSMI string) proto.Hardware {
 	return h
 }
 
+// ParseWindows builds a Hardware from the processor's name (the registry's ProcessorNameString),
+// the installed memory in bytes (GlobalMemoryStatusEx's ullTotalPhys) and the output of
+// `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader` (may be empty). OS and Arch are
+// left for the caller.
+func ParseWindows(cpu string, memBytes uint64, nvidiaSMI string) proto.Hardware {
+	return proto.Hardware{
+		Chip:     strings.TrimSpace(cpu),
+		MemoryGB: int(math.Round(float64(memBytes) / gib)),
+		GPU:      parseNvidiaGPUs(nvidiaSMI),
+	}
+}
+
+// WindowsOS names a Windows version from RtlGetVersion's numbers. Windows 11 reports version 10.0
+// with build 22000 or later.
+func WindowsOS(major, minor, build uint32) string {
+	name := fmt.Sprintf("Windows %d.%d", major, minor)
+	switch {
+	case major == 10 && minor == 0 && build >= 22000:
+		name = "Windows 11"
+	case major == 10 && minor == 0:
+		name = "Windows 10"
+	}
+	return fmt.Sprintf("%s (build %d)", name, build)
+}
+
 // parseNvidiaGPUs reads every line of `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`,
 // groups identical (name, VRAM) cards with counts, and orders groups by total VRAM descending so
 // compute GPUs appear ahead of display cards.

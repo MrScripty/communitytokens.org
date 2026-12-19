@@ -192,23 +192,29 @@ func (c *wsConn) closedLine(now time.Time, readErr error) string {
 
 // send runs write, which writes one frame of type typ, with its own deadline, so a caller going
 // away never interrupts a write (an interrupted write closes the websocket) and a stalled peer
-// cannot block senders for long: write gets ctx's values and none of its cancellation. A write
+// cannot block senders for long: write gets ctx's values and none of its cancellation. The
+// deadline is send's own timer rather than a context deadline: coder/websocket closes the socket
+// the moment a write's context expires, and the reader, woken by that close, would write the close
+// line before send could record why. The timer records the reason first and then closes. A write
 // that fails closes the connection, with the failure as the reason the close line gives; one on a
 // connection already closed leaves the reason to whatever closed it, and a frame that cannot be
 // encoded never reached the socket, so the connection stays.
 func (c *wsConn) send(ctx context.Context, timeout time.Duration, typ string, write func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	defer cancel()
-	err := write(ctx)
+	slow := fmt.Sprintf("a %s frame took longer than the %v send timeout", typ, timeout)
+	timer := time.AfterFunc(timeout, func() { c.closeWith(slow) })
+	err := write(context.WithoutCancel(ctx))
+	if !timer.Stop() { // the timer closed the socket under write
+		err = errors.Join(context.DeadlineExceeded, err)
+	}
 	var badType *json.UnsupportedTypeError
 	var badValue *json.UnsupportedValueError
 	var badMarshal *json.MarshalerError
 	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		c.closeWith(slow) // the timer's close may still run: this one returns with the socket shut
 	case err == nil, errors.Is(err, net.ErrClosed):
 	case errors.As(err, &badType), errors.As(err, &badValue), errors.As(err, &badMarshal):
 		log.Printf("%s: encoding a %s frame failed", c.label, typ)
-	case errors.Is(err, context.DeadlineExceeded):
-		c.closeWith(fmt.Sprintf("a %s frame took longer than the %v send timeout", typ, timeout))
 	default:
 		c.closeWith(fmt.Sprintf("sending a %s frame failed", typ))
 	}
