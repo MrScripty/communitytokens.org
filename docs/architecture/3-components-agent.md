@@ -21,7 +21,7 @@ Blue boxes are systems outside the agent; sand-coloured cylinders are files on d
 flowchart LR
   producer["Producer<br/>types commands in a terminal"]
 
-  subgraph laptop["Producer's computer, macOS or Linux"]
+  subgraph laptop["Producer's computer, macOS, Linux or Windows"]
     subgraph agent["ct-agent, one Go binary"]
       subgraph cmds["Commands"]
         cli["CLI commands<br/>enroll, run, status,<br/>version, help"]
@@ -126,11 +126,11 @@ flowchart LR
 | Native chat translation | For an Ollama model whose card turns thinking off, when the body holds only fields the native chat carries (`carriedNatively`): rebuilds the body for Ollama's `/api/chat` with `think: false`, then turns Ollama's answer back into OpenAI chat completion JSON or server-sent events | `internal/agent/ollama_native.go:140-197`, `:463-478`, `:511-533`, `:551-713` |
 | Engine client | `engineClient`: its dialer refuses any address that is not a loopback IP; `Proxy: nil`; no redirects; 5 s dial timeout | `internal/agent/agent.go:281-295` |
 | Engine detection | `engine.DetectAll` probes Ollama at `127.0.0.1:11434`, LM Studio at `:1234`, vLLM at `:8000` and llama-server or other OpenAI-compatible servers at `:8080` concurrently; `engine.DetectAt` probes one saved or `--engine` loopback address as Ollama, then as an OpenAI-shaped server, naming vLLM, llama-server or Strata from its own replies (`owned_by` or `Server` header; LM Studio on port 1234, an OpenAI-compatible server elsewhere) and reading `max_model_len` or `context_length` when reported; Ollama models loaded in `/api/ps` sort ahead of unloaded models; every call has its own 2 s timeout | `internal/engine/engine.go` |
-| Hardware detection | `hw.Detect` reads chip, memory, GPU (enumerating every NVIDIA GPU with VRAM on Linux, ordered by total VRAM descending), OS and architecture on macOS or Linux, and refuses other systems; `hw.Hostname` reads the computer's name | `internal/hw/hw_darwin.go`, `hw_linux.go`, `hw_other.go`, `hw.go` |
+| Hardware detection | `hw.Detect` reads chip, memory, GPU (enumerating every NVIDIA GPU with VRAM on Linux and Windows, ordered by total VRAM descending), OS and architecture on macOS, Linux or Windows, and refuses other systems; `hw.Hostname` reads the computer's name | `internal/hw/hw_darwin.go`, `hw_linux.go`, `hw_windows.go`, `hw_other.go`, `hw.go` |
 | Config store | Finds the default path, reads the file, writes it through a temporary file renamed into place | `internal/agent/agent.go:79-126` |
-| Run lock | Takes an exclusive, non-blocking `flock` on `<config>.lock` on macOS and Linux, and writes the holder's process id and box into it | `internal/agent/lock_unix.go:14-35`; `internal/agent/lock_other.go:1-6` |
+| Run lock | Takes an exclusive, non-blocking `flock` on `<config>.lock` on macOS and Linux, or `LockFileEx` on Windows, and writes the holder's process id and box into it | `internal/agent/lock_unix.go:14-35`; `internal/agent/lock_windows.go`; `internal/agent/lock_other.go:1-7` |
 | Engine | Ollama, LM Studio, vLLM or llama.cpp's llama-server, at the addresses detection probes | `internal/engine/engine.go:22-25` |
-| Operating system probes | `sysctl`, `system_profiler`, `sw_vers` and `scutil` on macOS; `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` and `nvidia-smi` on Linux | `internal/hw/hw_darwin.go:21-36`; `internal/hw/hw_linux.go:18-39`; `internal/hw/hw.go:171` |
+| Operating system probes | `sysctl`, `system_profiler`, `sw_vers` and `scutil` on macOS; `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` and `nvidia-smi` on Linux; the registry's `ProcessorNameString`, `GlobalMemoryStatusEx`, `RtlGetVersion` and `nvidia-smi` on Windows | `internal/hw/hw_darwin.go:21-36`; `internal/hw/hw_linux.go:18-39`; `internal/hw/hw_windows.go`; `internal/hw/hw.go:171` |
 | config.json | The settings file | `internal/agent/agent.go:92-99` |
 | config.json.lock | The run lock's file | `internal/agent/agent.go:1023`; `internal/agent/lock_unix.go:19` |
 | Caddy | Terminates TLS for `communitytokens.org` and the box hosts | `deploy/Caddyfile:38-42`, `:50-57` |
@@ -338,11 +338,11 @@ The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the ag
 | `--server URL` | enroll | `https://communitytokens.org` | The gateway's address: `https`, or `http` to a loopback host; no user, query, fragment, or path other than `/` | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `--engine URL` | enroll, configure | empty | Loopback port (`8080`, `:8080`) or address (`http://127.0.0.1:<port>` or `http://[::1]:<port>`) of the local engine; host names are refused, because `ct-agent` forwards only to loopback IPs on this computer | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
 | `--model NAME` | enroll, configure | empty | The model to share, matching exact name or `<name>:latest` when `<name>` carries no tag; without it the command lists the engine's models (loaded models first) and asks `Share which model? [1]` | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
-| `--engine-key-fd N` | enroll, configure, run | none | Reads the engine's key from the first line of inherited descriptor `N` (macOS and Linux) and sends it as `Authorization: Bearer <key>` on every request to the engine, from detection and from the relay, and on no other request; never printed or saved; enroll and configure need `--engine` with it; descriptors 1 and 2 exit 2; `status` has no such flag and probes without a key (ADR 0022) | `cmd/ct-agent/main.go:123-126`, `:198-200`, `:223-225`; `cmd/ct-agent/secret.go:27-28`, `:49-57`; `internal/agent/agent.go:304-331`, `:608`, `:1007`, `:1158`; `internal/engine/engine.go:49-62` |
+| `--engine-key-fd N` | enroll, configure, run | none | Reads the engine's key from the first line of inherited descriptor `N` (on Windows, an inherited handle's value) and sends it as `Authorization: Bearer <key>` on every request to the engine, from detection and from the relay, and on no other request; never printed or saved; enroll and configure need `--engine` with it; descriptors 1 and 2 (on Windows, the standard output and error handles) exit 2; `status` has no such flag and probes without a key (ADR 0022) | `cmd/ct-agent/main.go:123-126`, `:198-200`, `:223-225`; `cmd/ct-agent/secret.go:27-28`, `:49-57`; `internal/agent/agent.go:304-331`, `:608`, `:1007`, `:1158`; `internal/engine/engine.go:49-62` |
 | `--keep-alive DURATION` | run | `30m` | How long Ollama keeps a natively served model loaded after each call; `0` sends none and leaves Ollama's own setting; models on the passthrough keep the engine's own setting, and the start lines say which is which; a negative value exits 2 | `cmd/ct-agent/main.go:143-146`, `:160-164`; `internal/agent/agent.go:59`; `internal/agent/ollama_native.go:558-560` |
 | `--no-save-token` | enroll | off | Saves `config.json` without the box token, with `token_from_supervisor: true`, and prints the token once on standard output, on its own line, as `ct-box-token: <token>`, for the program that ran enroll to keep (ADR 0021) | `cmd/ct-agent/main.go:138-141`; `internal/agent/agent.go:98`, `:832-834`, `:841-845` |
 | `--token-stdin` | enroll, run | off | Reads the box token from the first line of standard input, trimmed. `run` serves with it in place of a saved token; `enroll` sends it as `box_token`, the proof of possession for a taken name. The token stays in memory: the agent writes it to no file and prints it nowhere (ADR 0021) | `cmd/ct-agent/main.go:133-134`, `:214-219`; `cmd/ct-agent/secret.go:33-46`; `internal/agent/agent.go:803-804`, `:1082-1085` |
-| `--token-fd N` | enroll, run | unset | As `--token-stdin`, from the first line of inherited descriptor `N`, which the agent then closes. Descriptors 1 and 2 exit 2; a descriptor that is not open exits 1. macOS and Linux only; another system exits 1 and names `--token-stdin` | `cmd/ct-agent/main.go:135-136`, `:195-197`, `:220-221`; `cmd/ct-agent/secret_fd_unix.go:15-23`; `cmd/ct-agent/secret_fd_other.go:9-10` |
+| `--token-fd N` | enroll, run | unset | As `--token-stdin`, from the first line of inherited descriptor `N`, which the agent then closes. On Windows `N` is the value of an inherited handle. Descriptors 1 and 2 (on Windows, the standard output and error handles) exit 2; a descriptor or handle that is not open exits 1. macOS, Linux and Windows; another system exits 1 and names `--token-stdin` | `cmd/ct-agent/main.go:135-136`, `:195-197`, `:220-221`; `cmd/ct-agent/secret_fd_unix.go`; `cmd/ct-agent/secret_fd_windows.go`; `cmd/ct-agent/secret_fd_other.go` |
 | `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:102-104`, `:154-156` |
 
 A flag given to a command that does not define it fails with `flag provided but not defined`, exit 2 (`cmd/ct-agent/main_test.go:119`).
@@ -350,7 +350,7 @@ A flag given to a command that does not define it fails with `flag provided but 
 | Case | Exit code | Code |
 |---|---|---|
 | Success, help, version | 0 | `cmd/ct-agent/main.go:88-93`, `:270` |
-| Ctrl-C or SIGTERM during `run`: the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:73-77`; `internal/agent/agent.go:1292-1295`, `:1495-1500` |
+| Ctrl-C or SIGTERM during `run` (on Windows, Ctrl-C, Ctrl-Break, closing the console, logging off or shutting down): the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:73-77`; `internal/agent/agent.go:1292-1295`, `:1495-1500` |
 | A second Ctrl-C | ends the program at once | `cmd/ct-agent/main.go:74-77` |
 | Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive, both `--token-stdin` and `--token-fd`, `--token-fd` below 0 or naming standard output or error | 2 | `cmd/ct-agent/main.go:84`, `:97`, `:158`, `:163`, `:204`, `:209` |
 | `status` with no configuration | 1 | `cmd/ct-agent/main.go:262-264` |
@@ -386,11 +386,24 @@ A flag given to a command that does not define it fails with `flag provided but 
 A program that starts and stops `ct-agent`, such as a desktop model manager, can keep the box token in its own secret store (ADR 0021):
 
 1. It runs `ct-agent enroll CODE --no-save-token` and reads standard output. The one line that starts with `ct-box-token: ` carries the token to the end of the line; every other line is the usual enrollment text. `config.json` holds the rest of the configuration and `token_from_supervisor: true`.
-2. At each start it runs `ct-agent run --token-stdin` and writes the token and a newline to the child's standard input, or passes a pipe as descriptor `N` and runs `ct-agent run --token-fd N`.
+2. At each start it runs `ct-agent run --token-stdin` and writes the token and a newline to the child's standard input, or passes a pipe as descriptor `N` and runs `ct-agent run --token-fd N`. On Windows it makes the pipe's read handle inheritable, starts the agent with handle inheritance on, and passes the handle's value as `N`.
 3. When the gateway refuses that token, `run` exits 1 with `the gateway refused the box token from the supervisor for <box>: enroll again, then restart ct-agent run with the new token`. It reads no token from the file in its place.
 4. To enroll the same box again, the supervisor passes the token with `--token-stdin` or `--token-fd` to `enroll`, which sends it as `box_token`.
 
 The agent takes no token from an environment variable, since another process of the same user can read a process's environment.
+
+### On Windows
+
+ct-agent ships for windows/amd64 and windows/arm64 as `ct-agent-windows-<arch>.exe` (ADR 0031). It works as on macOS and Linux, with these differences:
+
+| Topic | On Windows | Code |
+|---|---|---|
+| Stopping `run` | Go turns Ctrl-C and Ctrl-Break into `os.Interrupt`, and closing the console, logging off and shutting down into `SIGTERM`, so each one drains the run as Ctrl-C does. A supervisor starts the agent with `CREATE_NEW_PROCESS_GROUP` and sends `CTRL_BREAK_EVENT` to that group: a new group ignores Ctrl-C, and the event reaches the agent alone. The event reaches processes that share the sender's console; a supervisor with no console of its own attaches to the agent's with `AttachConsole` first | `cmd/ct-agent/main.go`; `cmd/ct-agent/stop_test.go` |
+| `--token-fd N`, `--engine-key-fd N` | `N` is the decimal value of an inherited handle, such as the read end of an anonymous pipe made inheritable. A Go supervisor sets `SysProcAttr.AdditionalInheritedHandles`; another sets `bInheritHandles` in `CreateProcess`, ideally with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` naming that handle alone | `cmd/ct-agent/secret_fd_windows.go` |
+| The prompts | `enroll` and `configure` ask on the console's input buffer, `CONIN$`, in place of `/dev/tty` | `cmd/ct-agent/main.go` |
+| `config.json` | Mode 0600 grants nothing on Windows. The file gets a protected access list with one entry, full access for the user who wrote it, so it inherits no entry from its folder. An administrator can still take ownership of it, as root can read a 0600 file. The folder keeps the access list it inherits from the user's profile | `internal/privfile/restrict_windows.go` |
+| Hardware | The processor's name from the registry, memory from `GlobalMemoryStatusEx`, the Windows version from `RtlGetVersion` (build 22000 and later reads as Windows 11), and NVIDIA GPUs from `nvidia-smi` when it is on `PATH` | `internal/hw/hw_windows.go`; `internal/hw/hw.go` |
+| Install | `install.sh` is for macOS and Linux. On Windows, the producer downloads `ct-agent-windows-<arch>.exe` and `SHA256SUMS` from `/dl/`, checks the checksum and runs `enroll` and `run` by hand, as the README shows | `README.md` |
 
 ### The run lock file
 
@@ -398,12 +411,12 @@ The agent takes no token from an environment variable, since another process of 
 |---|---|---|
 | Path | `<config path>.lock` | `internal/agent/agent.go:1023` |
 | Mode | `0600`, created when missing | `internal/agent/lock_unix.go:19` |
-| Lock | `flock` exclusive and non-blocking, held until `run` returns or the process ends | `internal/agent/lock_unix.go:23`, `:34` |
+| Lock | `flock` exclusive and non-blocking, held until `run` returns or the process ends. On Windows, `LockFileEx` exclusive and failing at once, on one byte far past the contents, since a Windows lock also stops other handles reading the bytes it covers | `internal/agent/lock_unix.go:23`, `:34`; `internal/agent/lock_windows.go` |
 | Contents | The holder's process id and box name, as `PID BOX`; a reader takes up to 128 bytes | `internal/agent/lock_unix.go:26`, `:31-33` |
 | Taken already, for the same box | `another ct-agent run (process <pid>) is already serving <box> from <path> and takes any new enrollment saved there, so this run ends here`, and the run returns success, so a second install command ends with exit 0 while the open run reads the new enrollment (`reload`) | `internal/agent/agent.go:1023-1026`, `:1046-1065` |
 | Taken already, for another box | `another ct-agent run (process <pid>) is serving <old box> from <path>, which now names <box>: stop it, then run ct-agent run again` | `internal/agent/agent.go:1059-1061` |
 | Taken already, with no box in the lock | The older text: `another ct-agent run (process <pid>) is already serving <box> from <path>: stop it first, since two runs on one box token knock each other offline`; the lock file of an agent older than this change names no box | `internal/agent/agent.go:1063-1064` |
-| Platforms | macOS and Linux; a build for another system takes no lock | `internal/agent/lock_unix.go:1`; `internal/agent/lock_other.go:1-6` |
+| Platforms | macOS, Linux and Windows; a build for another system takes no lock | `internal/agent/lock_unix.go:1`; `internal/agent/lock_windows.go:1`; `internal/agent/lock_other.go:1-7` |
 
 ### Secrets the agent handles
 
