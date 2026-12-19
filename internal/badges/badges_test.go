@@ -21,7 +21,7 @@ var design = []struct {
 }{
 	{"compute-provider", "Compute Provider", KindRule, "The box answered its first call (a 2xx ledger row).", map[string]int{"calls": 1}},
 	{"genesis-member", "Genesis Member", KindRule, "The box was enrolled by the end of 31 December 2026, Vancouver time.", map[string]int{"year": 2026, "month": 12, "day": 31}},
-	{"gpu-contributor", "GPU Contributor", KindRule, "The box's card reports a GPU.", map[string]int{}},
+	{"gpu-contributor", "GPU Contributor", KindRule, "The box's card reports a GPU, and its shared models do not all run on the CPU.", map[string]int{}},
 	{"network-node", "Network Node", KindRule, "The box has been online for 24 hours in total.", map[string]int{"hours": 24}},
 	{"public-ai-supporter", "Public AI Supporter", KindRule, "The box has answered 100 calls.", map[string]int{"calls": 100}},
 	{"friend-bringer", "Friend Bringer", KindRule, "A box enrolled through this box's invite link answered its first call for another key.", map[string]int{"referrals": 1}},

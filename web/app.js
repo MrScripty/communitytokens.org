@@ -273,6 +273,9 @@
     if (m.context_length) { // what the figure is: "served" by the engine, or the "model maximum"
       parts.push("context " + num(m.context_length) + (m.context_label ? ", " + m.context_label : ""));
     }
+    if (m.device) { // where the engine runs it, when it said: "cpu" or a GPU kind such as "cuda"
+      parts.push(m.device === "cpu" ? "on the CPU" : "on the GPU (" + m.device + ")");
+    }
     return parts.join(", ");
   }
 

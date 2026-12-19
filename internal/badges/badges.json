@@ -26,7 +26,7 @@
     "icon": "gpu-card",
     "theme": "teal",
     "kind": "rule",
-    "how_earned": "The box's card reports a GPU.",
+    "how_earned": "The box's card reports a GPU, and its shared models do not all run on the CPU.",
     "params": {}
   },
   {

@@ -634,6 +634,9 @@ type modelView struct {
 	Quantization  string `json:"quantization"`
 	ContextLength int    `json:"context_length"`
 	ContextLabel  string `json:"context_label"` // "served" or "model maximum"; empty from an agent older than 8b
+	// Device is where the engine runs the model, "cpu" or a GPU kind (proto.NormalizeDevice); empty
+	// when the engine did not say, and then the box's hardware is all that is known (ADR 0039).
+	Device string `json:"device"`
 }
 
 // totalsView counts served requests (2xx rows), engine-reported tokens, media units (images,
@@ -755,7 +758,7 @@ func modelsOf(ms []proto.Model) []modelView {
 			label = ""
 		}
 		out = append(out, modelView{Name: m.Name, Parameters: m.Parameters, Quantization: m.Quantization,
-			ContextLength: m.ContextLength, ContextLabel: label})
+			ContextLength: m.ContextLength, ContextLabel: label, Device: proto.NormalizeDevice(m.Device)})
 	}
 	return out
 }
@@ -1456,9 +1459,11 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 		}
 		v.BoxesOnline++
 		v.MemoryGBShared += hw.MemoryGB
-		v.GPUsShared += gpus
-		v.GPUVRAMGBShared += vramGB
-		v.GPUCoresShared += hw.GPUCores
+		if c.ServesOnGPU() { // a GPU that runs none of the box's models is not shared (ADR 0039)
+			v.GPUsShared += gpus
+			v.GPUVRAMGBShared += vramGB
+			v.GPUCoresShared += hw.GPUCores
+		}
 		for _, m := range c.Models {
 			models[m.Name] = true
 		}
