@@ -42,11 +42,19 @@ type refreshRequest struct {
 	KeepAlive string `json:"keep_alive"`
 }
 
-// noteKept records that Ollama took model's keep-alive with a native chat.
+// noteKept records that Ollama took model's keep-alive with a native chat or the preload.
 func (rl *relay) noteKept(model string) {
 	rl.keptMu.Lock()
 	defer rl.keptMu.Unlock()
 	rl.keptAt[model] = rl.now()
+}
+
+// forget drops model's last refresh, native chat or preload, once Ollama no longer lists the model
+// as loaded (warm.go). A call through /v1 that loads it again then gets its refresh at once.
+func (rl *relay) forget(model string) {
+	rl.keptMu.Lock()
+	defer rl.keptMu.Unlock()
+	delete(rl.keptAt, model)
 }
 
 // refreshDue reports whether a call through /v1 for model is due a refresh: the engine is Ollama,
@@ -68,31 +76,48 @@ func (rl *relay) refreshDue(model string) bool {
 }
 
 // refresh asks Ollama to keep model loaded for the keep-alive. forwardMethod calls it after the end
-// frame of a call through /v1 whose answer went out whole, when refreshDue let it. A refresh that
-// fails prints one status line and changes nothing else; one that a stop or a dropped connection
-// cuts short prints none.
+// frame of a call through /v1 whose answer went out whole, when refreshDue let it, and warm calls it
+// while the preloaded model sits idle (warm.go). A refresh that fails prints one status line and
+// changes nothing else; one that a stop or a dropped connection cuts short prints none.
 func (rl *relay) refresh(ctx context.Context, model string) {
-	rctx, cancel := context.WithTimeout(ctx, refreshWait)
+	rl.ask(ctx, model, refreshWait, "keep it loaded", "asked Ollama to keep it loaded for "+spoken(rl.keepAlive))
+}
+
+// ask sends Ollama POST /api/generate with model and the keep-alive and no prompt, within wait,
+// and prints one line with the model's name: done when Ollama answers 200, else that asking it to
+// do what failed. It reports false, and prints nothing, when ctx ended first: a stop or a dropped
+// connection cut the call short.
+func (rl *relay) ask(ctx context.Context, model string, wait time.Duration, what, done string) bool {
+	status, err := rl.askToKeep(ctx, model, wait)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return false
+	case err != nil:
+		rl.say("%s: asking Ollama to %s got no answer %s", model, what, noAnswer(err, wait))
+	case status != http.StatusOK:
+		rl.say("%s: asking Ollama to %s failed: Ollama answered %d", model, what, status)
+	default:
+		rl.say("%s: %s", model, done)
+	}
+	return true
+}
+
+// askToKeep sends the call ask describes and returns Ollama's status. Ollama loads the model
+// when it is not loaded, answers once it is, and keeps it for the keep-alive.
+func (rl *relay) askToKeep(ctx context.Context, model string, wait time.Duration) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	b, _ := json.Marshal(refreshRequest{Model: model, KeepAlive: rl.keepAlive.String()})
-	req, err := http.NewRequestWithContext(rctx, http.MethodPost, rl.base+"/api/generate", bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rl.base+"/api/generate", bytes.NewReader(b))
 	if err != nil {
-		rl.say("%s: asking Ollama to keep it loaded failed (%v)", model, err)
-		return
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := rl.client.Do(req)
 	if err != nil {
-		if ctx.Err() == nil {
-			rl.say("%s: asking Ollama to keep it loaded got no answer %s", model, noAnswer(err, refreshWait))
-		}
-		return
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAPIBody))
-	if resp.StatusCode != http.StatusOK {
-		rl.say("%s: asking Ollama to keep it loaded failed: Ollama answered %d", model, resp.StatusCode)
-		return
-	}
-	rl.say("%s: asked Ollama to keep it loaded for %s", model, spoken(rl.keepAlive))
+	return resp.StatusCode, nil
 }

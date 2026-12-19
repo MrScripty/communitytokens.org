@@ -14,10 +14,17 @@ import (
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
-// withoutRefreshes is hits without the agent's keep-alive refreshes, which reach the engine after
-// a /v1 call's answer, at a time the test does not pick.
-func withoutRefreshes(hits []string) []string {
-	return slices.DeleteFunc(slices.Clone(hits), func(h string) bool { return h == "POST /api/generate" })
+// withoutLoadedReads is hits without the agent's reads of Ollama's loaded models, GET /api/ps,
+// which reach the engine once connected and after each call, at times the test does not pick.
+func withoutLoadedReads(hits []string) []string {
+	return slices.DeleteFunc(slices.Clone(hits), func(h string) bool { return h == "GET /api/ps" })
+}
+
+// withoutOwnCalls is hits without the agent's own calls to Ollama, which reach the engine beside
+// the relayed ones at times the test does not pick: the reads of the loaded models and the
+// keep-alive refreshes after a /v1 call's answer.
+func withoutOwnCalls(hits []string) []string {
+	return slices.DeleteFunc(withoutLoadedReads(hits), func(h string) bool { return h == "POST /api/generate" })
 }
 
 // qwen4ViaV1 is a chat for Qwen4, a native model, that goes through /v1: it carries "user", a field
@@ -231,7 +238,7 @@ func TestKeepAliveRefreshAfterRefusedNativeChat(t *testing.T) {
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	if hits := withoutRefreshes(eng.hitList()); !slices.Contains(hits, "POST /api/chat") || eng.count("POST /v1/chat/completions") != 1 {
+	if hits := withoutOwnCalls(eng.hitList()); !slices.Contains(hits, "POST /api/chat") || eng.count("POST /v1/chat/completions") != 1 {
 		t.Fatalf("the calls took the wrong paths: %q", hits)
 	}
 	if models, want := refreshModels(t, eng), []any{"qwen4:35b-a3b"}; !reflect.DeepEqual(models, want) {

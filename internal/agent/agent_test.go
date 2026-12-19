@@ -78,6 +78,7 @@ type stubEngine struct {
 	plain   atomic.Bool  // no native chat: /api/chat answers 404 in plain text, as a server without it does
 	numCtx  atomic.Int32 // num_ctx in Qwen4's /api/show parameters; 0 sets none, as Ollama ships it
 	psCtx   atomic.Int32 // Qwen4 loaded per /api/ps with this context; 0 is not loaded
+	psSmall atomic.Bool  // /api/ps leaves qwen2.5 out, as after Ollama unloaded it
 	// The start check (POST /api/chat with no model): checkDrops of them have their connection
 	// closed with no answer, and checkSlow of them answer after 400 ms.
 	checkDrops, checkSlow atomic.Int32
@@ -90,6 +91,10 @@ type stubEngine struct {
 	genHold   chan struct{}
 	genStatus atomic.Int32
 	chatsOpen atomic.Int32 // /v1 chats whose answer has not ended
+	// genClock, when set before the run starts, is the agent's clock: genAt holds its reading as
+	// each POST /api/generate came.
+	genClock func() time.Time
+	genAt    []time.Time
 }
 
 // How the stub engine's /api/show answers.
@@ -137,12 +142,15 @@ func newStubEngine(t *testing.T) *stubEngine {
 			http.Error(w, `{"error":"model not found"}`, 404)
 		}
 	})
-	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded; Qwen4 per psCtx
-		q4 := ""
-		if n := e.psCtx.Load(); n > 0 {
-			q4 = fmt.Sprintf(`,{"name":"qwen4:35b-a3b","model":"qwen4:35b-a3b","context_length":%d}`, n)
+	m.HandleFunc("GET /api/ps", func(w http.ResponseWriter, r *http.Request) { // qwen2.5 loaded unless psSmall; Qwen4 per psCtx
+		var loaded []string
+		if !e.psSmall.Load() {
+			loaded = append(loaded, `{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}`)
 		}
-		_, _ = io.WriteString(w, `{"models":[{"name":"qwen2.5:0.5b","model":"qwen2.5:0.5b","context_length":4096}`+q4+`]}`)
+		if n := e.psCtx.Load(); n > 0 {
+			loaded = append(loaded, fmt.Sprintf(`{"name":"qwen4:35b-a3b","model":"qwen4:35b-a3b","context_length":%d}`, n))
+		}
+		_, _ = io.WriteString(w, `{"models":[`+strings.Join(loaded, ",")+`]}`)
 	})
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -488,6 +496,9 @@ func (e *stubEngine) generate(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	e.gens = append(e.gens, body)
 	e.genOpen = append(e.genOpen, e.chatsOpen.Load())
+	if e.genClock != nil {
+		e.genAt = append(e.genAt, e.genClock())
+	}
 	hold := e.genHold
 	e.mu.Unlock()
 	if hold != nil {
@@ -626,7 +637,8 @@ type gwConn struct {
 	ws     *websocket.Conn
 	c      *proto.Codec
 	hello  proto.Frame
-	frames chan proto.Frame // everything after hello except pings
+	frames chan proto.Frame // everything after hello except pings and loaded frames
+	loaded chan []string    // the models each loaded frame names
 	pings  atomic.Int32
 	done   chan struct{} // closed when the connection ends
 	ended  error         // what ended the gateway's read; set before done closes
@@ -661,7 +673,8 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		g.mu.Lock()
 		g.all = append(g.all, ws)
 		g.mu.Unlock()
-		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), done: make(chan struct{})}
+		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), loaded: make(chan []string, 256),
+			done: make(chan struct{})}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		hello, err := c.c.Recv(ctx)
@@ -701,6 +714,10 @@ func (c *gwConn) read(ctx context.Context, g *fakeGateway) {
 			if !g.silent.Load() {
 				c.sendOn(ctx, proto.Frame{T: "pong"})
 			}
+			continue
+		}
+		if f.T == "loaded" {
+			c.loaded <- f.Loaded
 			continue
 		}
 		c.frames <- f
@@ -927,7 +944,7 @@ func TestOnlyAllowedPaths(t *testing.T) {
 		}
 		id++
 	}
-	after := eng.hitList()[len(before):]
+	after := withoutLoadedReads(eng.hitList()[len(before):])
 	// Qwen4's chat goes to Ollama's native chat, with thinking off.
 	if want := []string{"GET /v1/models", "POST /api/chat"}; !reflect.DeepEqual(after, want) {
 		t.Fatalf("the engine saw %q, want %q", after, want)

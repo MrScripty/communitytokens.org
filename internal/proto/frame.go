@@ -16,7 +16,7 @@ import (
 )
 
 // Frame is one message on the agent connection. T is one of:
-// hello welcome req head body end error cancel ping pong.
+// hello welcome req head body end error cancel ping pong loaded.
 type Frame struct {
 	T      string            `json:"t"`
 	ID     uint64            `json:"id,omitempty"`
@@ -27,6 +27,9 @@ type Frame struct {
 	Body   []byte            `json:"b,omitempty"`
 	Err    string            `json:"e,omitempty"`
 	Card   *Card             `json:"card,omitempty"` // hello only
+	// Loaded names the shared models the engine has loaded, in card order; loaded only, and empty
+	// when none is. The gateway keeps it in memory to route "auto" and shows it on no page.
+	Loaded []string `json:"loaded,omitempty"`
 }
 
 // Capability names reported on Card.Capabilities and exposed on /api/boxes and /_/status.

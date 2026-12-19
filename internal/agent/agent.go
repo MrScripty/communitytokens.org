@@ -158,6 +158,13 @@ type Env struct {
 	// carries it, and a refresh sends it after a call through /v1. 0 sends none, which leaves
 	// Ollama's own setting; ct-agent run passes DefaultKeepAlive unless --keep-alive says otherwise.
 	KeepAlive time.Duration
+	// Preload loads the box's first shared model on Ollama once run is connected, and keeps it
+	// loaded while Ollama lists it, also when no call comes (warm.go). It needs a keep-alive above
+	// 0. ct-agent run sets it unless --no-preload.
+	Preload bool
+	// WarmAfter is the wait between reads of Ollama's loaded models while connected, on Now's
+	// clock; nil is time.After.
+	WarmAfter func(time.Duration) <-chan time.Time
 	// Slots caps concurrent calls the gateway relays to this box (1..2); 0 uses the gateway default.
 	Slots int
 	// AllowTools opts into forwarding client-side OpenAI tool-calling fields (tools, tool_choice,
@@ -232,6 +239,9 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.After == nil {
 		e.After = time.After
+	}
+	if e.WarmAfter == nil {
+		e.WarmAfter = time.After
 	}
 	return e, nil
 }
@@ -1197,9 +1207,14 @@ func (r *runner) prepare(ctx context.Context) error {
 		epSet[ep] = true
 	}
 	old := r.relay
+	keep := "" // the model to preload: the first shared one, on Ollama with a keep-alive (warm.go)
+	if env.Preload && info.Name == "Ollama" && env.KeepAlive > 0 {
+		keep = shared[0].Name
+	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", now: env.Now, allowTools: allowTools, endpoints: epSet,
-		say: r.say, keptAt: map[string]time.Time{}}
+		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", warm: keep, now: env.Now, allowTools: allowTools,
+		endpoints: epSet, say: r.say, keptAt: map[string]time.Time{}}
+	r.preload = keep
 	if old != nil {
 		r.relay.seq.Store(old.seq.Load())
 	}
@@ -1243,6 +1258,9 @@ func (r *runner) prepare(ctx context.Context) error {
 		}
 		r.say("%s: %s", m.Name, loadedFor(info.Name, env.KeepAlive))
 	}
+	if keep != "" {
+		r.say("%s: loads once connected and stays loaded while idle (--no-preload turns this off)", keep)
+	}
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
@@ -1276,6 +1294,10 @@ type runner struct {
 	server string
 	card   proto.Card
 	relay  *relay
+	// preload is the model to load once the gateway welcomes the agent (warm.go): the first shared
+	// model, when Env.Preload is on. It is "" once the preload was sent, and when none is due; a
+	// later connection then preloads only when Ollama has no model loaded.
+	preload string
 	// supervised: the box token came from the supervisor (Env.Token). A refusal of it ends run,
 	// since the configuration holds no token to take in its place.
 	supervised bool
@@ -1449,7 +1471,8 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 
 // serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
 // each req in its own goroutine and aborts one on cancel. It pings every PingEvery and closes the
-// connection after Silence with no frame. When it returns, every engine call it started has been
+// connection after Silence with no frame. Beside them, warm preloads the first shared model,
+// reports the loaded models and keeps the preloaded one loaded while idle (warm.go). When it returns, every engine call it started has been
 // aborted and has returned, so nothing keeps generating on this computer.
 func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
 	// Frames and reads take ctx's values without its cancellation: a stop closes the websocket
@@ -1469,9 +1492,14 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		lastSeen atomic.Int64
 		pongBusy atomic.Bool
 		stop     = make(chan struct{})
+		poke     = make(chan struct{}, 1) // a call has ended: warm reads the loaded models
 	)
 	lastSeen.Store(r.env.Now().UnixNano())
-	bg.Add(2)
+	bg.Add(3)
+	go func() { // the preload, the loaded models and the idle refresh, until the requests' end
+		defer bg.Done()
+		r.warm(reqCtx, send, poke)
+	}()
 	go func() { // heartbeat; a close it decides on carries its reason, which the gateway's log shows
 		defer bg.Done()
 		for {
@@ -1535,6 +1563,10 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 				mu.Lock()
 				delete(inflight, f.ID)
 				mu.Unlock()
+				select {
+				case poke <- struct{}{}:
+				default: // a read is due already
+				}
 			}()
 		case "cancel":
 			mu.Lock()
@@ -1564,6 +1596,7 @@ type relay struct {
 	native     map[string]int   // model: the num_ctx its calls ask for
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
+	warm       string           // the preloaded model, refreshed while idle and loaded (warm.go); "" for none
 	now        func() time.Time // the agent's clock, which times the refreshes
 	allowTools bool             // producer opt-in for client-side OpenAI tool-calling fields
 	endpoints  map[string]bool  // empty allows all endpoints; otherwise only listed capability names

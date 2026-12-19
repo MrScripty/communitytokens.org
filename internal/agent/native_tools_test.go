@@ -134,7 +134,7 @@ func TestNativeToolsGoNative(t *testing.T) {
 			`"messages":[{"role":"user","content":"weather?"}],` + tc.extra + `}`
 		before := eng.hitList()
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", body)
-		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) || a.head.Status != 200 {
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) || a.head.Status != 200 {
 			t.Errorf("%s: the engine saw %q; head %+v", tc.extra, after, a.head)
 			continue
 		}
@@ -169,8 +169,8 @@ func TestNativeToolCallAnswer(t *testing.T) {
 	for i, stream := range []bool{false, true} {
 		before := eng.hitList()
 		native := c.do(uint64(10*i+1), "POST", "/v1/chat/completions", body("qwen4:35b-a3b", stream))
-		// The first pass's /v1 call sends its keep-alive refresh after its end frame, so it may land here.
-		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
+		// The first pass's /v1 call sends its keep-alive refresh after its end frame, and Ollama reads /api/ps and preloads.
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
 			t.Fatalf("stream %v: the engine saw %q", stream, after)
 		}
 		v1 := c.do(uint64(10*i+2), "POST", "/v1/chat/completions", body("qwen2.5:0.5b", stream))
@@ -336,7 +336,7 @@ func TestNativeToolRolesAnyCase(t *testing.T) {
 	a := c.do(1, "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","stream":false,"messages":[{"role":"user","content":"toolcall"},`+
 		`{"role":"Assistant","content":null,"tool_calls":[{"id":"call_abc","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"Tokyo\"}"}}]},`+
 		`{"role":"Tool","tool_call_id":"call_abc","content":"11 degrees"}]}`)
-	if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) || a.head.Status != 200 {
+	if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) || a.head.Status != 200 {
 		t.Fatalf("the engine saw %q; head %+v %s", after, a.head, a.body())
 	}
 	want := []any{
@@ -385,7 +385,7 @@ func TestNativeToolFollowUp(t *testing.T) {
 			`],"tools":` + weatherTools + `,"tool_choice":"auto"}`
 		before := eng.hitList()
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", body)
-		if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) || a.head.Status != 200 {
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) || a.head.Status != 200 {
 			t.Errorf("%s: the engine saw %q; head %+v %s", tc.result, after, a.head, a.body())
 			continue
 		}
@@ -416,7 +416,7 @@ func TestNativeToolFollowUp(t *testing.T) {
 			t.Errorf("arguments %q: head %+v body %s", args, a.head, a.body())
 		}
 	}
-	if after := eng.hitList()[len(before):]; len(after) != 0 {
+	if after := withoutOwnCalls(eng.hitList()[len(before):]); len(after) != 0 {
 		t.Fatalf("the engine saw %q", after)
 	}
 }
@@ -439,7 +439,7 @@ func TestNativeToolRoundTrip(t *testing.T) {
 		`{"role":"tool","tool_call_id":"` + calls[0].ID + `","content":"11 degrees"}]}`
 	before := eng.hitList()
 	b := c.do(2, "POST", "/v1/chat/completions", follow)
-	if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
+	if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
 		t.Fatalf("second round: the engine saw %q", after)
 	}
 	got := eng.lastBody(t)
@@ -478,7 +478,7 @@ func TestNativeToolsRefusedWithoutAllowTools(t *testing.T) {
 			t.Errorf("%s: head %+v body %s", extra, a.head, a.body())
 		}
 	}
-	if after := eng.hitList()[len(before):]; len(after) != 0 {
+	if after := withoutOwnCalls(eng.hitList()[len(before):]); len(after) != 0 {
 		t.Fatalf("the engine saw %q", after)
 	}
 	waitOut(t, out, "refused chat for qwen4:35b-a3b: tool calls are disabled on this box")
@@ -492,7 +492,7 @@ func TestNativeToolsRefusedWithoutAllowTools(t *testing.T) {
 			t.Errorf("%s: head %+v body %s", extra, a.head, a.body())
 		}
 	}
-	if after := eng2.hitList()[len(before):]; len(after) != 0 {
+	if after := withoutOwnCalls(eng2.hitList()[len(before):]); len(after) != 0 {
 		t.Fatalf("the engine saw %q", after)
 	}
 }

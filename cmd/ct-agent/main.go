@@ -3,8 +3,8 @@
 //	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
 //	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]
 //	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N]
-//	             [--config PATH]
+//	ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
+//	             [--engine-key-fd N] [--config PATH]
 //	ct-agent status [--config PATH]
 package main
 
@@ -34,10 +34,12 @@ Usage:
                   [--no-save-token] [--token-stdin | --token-fd N]
                                                        enroll this computer with the code from the page
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
-  ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N]
+  ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
                                                        serve the box until Ctrl-C; Ollama keeps each
                                                        shared model loaded DURATION after each call
-                                                       (default 30m)
+                                                       (default 30m), and ct-agent loads the first
+                                                       shared model once connected and keeps it loaded
+                                                       while idle, unless --no-preload
   ct-agent status                                      show the box, the engine and whether the box is online
   ct-agent version
 
@@ -70,7 +72,7 @@ var synopsis = map[string]string{
 	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
 		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]",
-	"run":       "ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
+	"run":       "ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
 	"status":    "ct-agent status [--config PATH]",
 }
 
@@ -126,6 +128,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		})
 	}
 	keepAlive := new(time.Duration)
+	noPreload := new(bool)
 	slots := new(int)
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
@@ -154,6 +157,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			"how long Ollama keeps a shared model loaded after each call, such as 30m or 2h; 0 leaves Ollama's "+
 				"own setting. A native chat carries it; after a call through Ollama's OpenAI-compatible API, ct-agent sends it "+
 				"in a short call of its own. The start lines say how long each model stays; other engines keep their own setting")
+		fs.BoolVar(noPreload, "no-preload", false,
+			"leave the first shared model unloaded until a call needs it. Without this flag, on Ollama with a keep-alive "+
+				"above 0, ct-agent loads the first shared model once connected and keeps it loaded while idle, so a chat "+
+				"waits for no load; a large model holds the computer's memory while it stays loaded")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
 	}
 	fs.Usage = func() {
@@ -243,6 +250,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Out:               stdout,
 		EngineURL:         *engineURL,
 		KeepAlive:         *keepAlive,
+		Preload:           !*noPreload,
 		Slots:             *slots,
 		AllowTools:        *allowTools,
 		AllowToolsSet:     allowToolsSet,
