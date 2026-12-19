@@ -38,18 +38,23 @@ import (
 // none, so the producer has no code to type and the stranger's agent never goes live.
 //
 // A taken name is enrolled again only by whoever holds the box: its owner key, presented by the
-// browser at start, or its current box token, presented by the agent at redeem. The enrollment
-// records the owner key id of the box it proved, so Confirm accepts it only for that same box. The
-// card proves nothing: every value in it is reported by the agent and most are public.
+// browser at start, or its current box token, presented by the agent at redeem. When the box
+// exists, is enabled, and its enabled owner key is presented at start, no invite code is required
+// (rate-limited per owner key). The enrollment records the owner key id of the box it proved, so
+// Confirm accepts it only for that same box. The card proves nothing: every value in it is
+// reported by the agent and most are public.
 
 var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true}
 
 // Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
 // as XXX-XXX and typed on the page.
 const (
-	confirmAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // no I, L, O, U
-	confirmLen      = 6
-	maxConfirmTries = 5 // the fifth wrong code expires the enrollment
+	confirmAlphabet            = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // no I, L, O, U
+	confirmLen                 = 6
+	maxConfirmTries            = 5  // the fifth wrong code expires the enrollment
+	ownerReenrollPerMinute     = 5  // owner-key-only re-enrollment starts per owner key per minute
+	ownerReenrollPerDay        = 20 // owner-key-only re-enrollment starts per owner key per 24 hours
+	enrollUninvitedIPPerMinute = 20 // failed uninvited enrollment starts per client address per minute
 )
 
 // newConfirmCode is confirmLen characters from crypto/rand. 256 is a multiple of 32, so taking
@@ -230,43 +235,114 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	invite := normInvite(req.Invite)
-	in, err := g.st.GetInvite(sctx, hashSecret(invite))
-	switch {
-	case invite == "" || errors.Is(err, store.ErrNoRows):
-		writeError(w, http.StatusForbidden, "invalid invite")
-		return
-	case err != nil:
-		internalError(w, "enroll start", err)
-		return
-	case in.UsedAt != nil:
-		writeError(w, http.StatusForbidden, "invite already used")
-		return
-	}
+	ownerKey := strings.TrimSpace(req.OwnerKey)
 	box := strings.TrimSpace(req.Box)
-	if rule := boxNameRule(box); rule != "" {
-		writeError(w, http.StatusBadRequest, rule)
-		return
-	}
-	location, ok := locationOf(req.Location)
-	if !ok {
-		writeError(w, http.StatusBadRequest, locationRule)
-		return
-	}
-	b, err := g.st.GetBox(sctx, box)
-	taken := err == nil // the page can say so now; the agent may still prove possession at redeem
-	if err != nil && !errors.Is(err, store.ErrNoRows) {
-		internalError(w, "enroll start", err)
-		return
-	}
-	var proof string
-	if taken && req.OwnerKey != "" {
-		ok, err := g.ownerKeyProves(sctx, b, req.OwnerKey)
+	var (
+		inviteCode string
+		b          store.Box
+		taken      bool
+		proof      string
+		location   *string
+	)
+	if invite != "" {
+		in, err := g.st.GetInvite(sctx, hashSecret(invite))
+		switch {
+		case errors.Is(err, store.ErrNoRows):
+			writeError(w, http.StatusForbidden, "invalid invite")
+			return
+		case err != nil:
+			internalError(w, "enroll start", err)
+			return
+		case in.UsedAt != nil:
+			writeError(w, http.StatusForbidden, "invite already used")
+			return
+		}
+		if rule := boxNameRule(box); rule != "" {
+			writeError(w, http.StatusBadRequest, rule)
+			return
+		}
+		var ok bool
+		location, ok = locationOf(req.Location)
+		if !ok {
+			writeError(w, http.StatusBadRequest, locationRule)
+			return
+		}
+		b, err = g.st.GetBox(sctx, box)
+		taken = err == nil // the page can say so now; the agent may still prove possession at redeem
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
+			internalError(w, "enroll start", err)
+			return
+		}
+		if taken && ownerKey != "" {
+			ok, err := g.ownerKeyProves(sctx, b, ownerKey)
+			if err != nil {
+				internalError(w, "enroll start", err)
+				return
+			}
+			if !ok {
+				writeError(w, http.StatusConflict, takenMessage(box))
+				return
+			}
+			proof = b.OwnerKeyID
+		}
+		inviteCode = in.Code
+	} else {
+		if ownerKey == "" {
+			writeError(w, http.StatusForbidden, "invalid invite")
+			return
+		}
+		if rule := boxNameRule(box); rule != "" {
+			writeError(w, http.StatusBadRequest, rule)
+			return
+		}
+		var ok bool
+		location, ok = locationOf(req.Location)
+		if !ok {
+			writeError(w, http.StatusBadRequest, locationRule)
+			return
+		}
+		var err error
+		b, err = g.st.GetBox(sctx, box)
+		taken = err == nil
+		if err != nil && !errors.Is(err, store.ErrNoRows) {
+			internalError(w, "enroll start", err)
+			return
+		}
+		if !taken {
+			if !g.enrollUninvitedIP.allow(clientIP(r), g.now(), enrollUninvitedIPPerMinute, 0) {
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
+			writeError(w, http.StatusForbidden, "invalid invite: an invite code is required for a new box")
+			return
+		}
+		ok, err = g.ownerKeyProves(sctx, b, ownerKey)
 		if err != nil {
 			internalError(w, "enroll start", err)
 			return
 		}
 		if !ok {
-			writeError(w, http.StatusConflict, takenMessage(box))
+			if !g.enrollUninvitedIP.allow(clientIP(r), g.now(), enrollUninvitedIPPerMinute, 0) {
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
+			writeError(w, http.StatusForbidden, "invalid owner key")
+			return
+		}
+		if b.Disabled {
+			if !g.enrollUninvitedIP.allow(clientIP(r), g.now(), enrollUninvitedIPPerMinute, 0) {
+				w.Header().Set("Retry-After", "60")
+				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
+			writeError(w, http.StatusForbidden, "box is disabled")
+			return
+		}
+		if !g.ownerReenroll.allow(b.OwnerKeyID, g.now(), ownerReenrollPerMinute, ownerReenrollPerDay) {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "too many re-enrollment starts for this owner key: try again later")
 			return
 		}
 		proof = b.OwnerKeyID
@@ -285,7 +361,7 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	code, browser := newSecret(""), newSecret(prefixSecret)
 	expires := time.Unix(g.now().Add(enrollTTL).Unix(), 0).UTC() // stored to the second
 	e := store.Enrollment{Code: hashSecret(code), Box: box, DisplayName: display, BrowserSecretHash: hashSecret(browser),
-		State: "waiting", ExpiresAt: expires, Invite: in.Code, Proof: proof, Location: location, ReferredBy: referredBy}
+		State: "waiting", ExpiresAt: expires, Invite: inviteCode, Proof: proof, Location: location, ReferredBy: referredBy}
 	if err := g.st.InsertEnrollment(sctx, e); err != nil {
 		internalError(w, "enroll start", err)
 		return
@@ -351,8 +427,15 @@ func (g *Gateway) enrollRedeem(w http.ResponseWriter, r *http.Request) {
 	b, err := g.st.GetBox(sctx, e.Box)
 	switch {
 	case errors.Is(err, store.ErrNoRows):
+		if e.Invite == "" {
+			writeError(w, http.StatusConflict, takenMessage(e.Box))
+			return
+		}
 	case err != nil:
 		internalError(w, "enroll redeem", err)
+		return
+	case e.Invite == "" && b.Disabled:
+		writeError(w, http.StatusForbidden, "box is disabled")
 		return
 	case proof != "" && proof == b.OwnerKeyID:
 	case b.OwnerKeyID != "" && secretOK(req.BoxToken, b.TokenHash):
@@ -493,6 +576,12 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNameTaken): // no proof for the box that holds the name now
 		writeError(w, http.StatusConflict, takenMessage(e.Box))
+		return
+	case errors.Is(err, store.ErrBoxDisabled):
+		writeError(w, http.StatusForbidden, "box is disabled")
+		return
+	case errors.Is(err, store.ErrKeyDisabled):
+		writeError(w, http.StatusForbidden, "owner key is disabled")
 		return
 	case errors.Is(err, store.ErrInviteUsed):
 		writeError(w, http.StatusConflict, "invite already used")

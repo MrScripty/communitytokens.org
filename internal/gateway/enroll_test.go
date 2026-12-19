@@ -957,3 +957,218 @@ func TestTokenBoundToEnrollment(t *testing.T) {
 		}
 	})
 }
+
+// TestReenrollWithOwnerKeyAlone: an existing, enabled box can re-enroll with its valid owner key
+// and no invite code (e.g. after losing config.json on a container rebuild). All box history,
+// owner key, display name, location, vouches and badges stay intact, and no invite row is used.
+func TestReenrollWithOwnerKeyAlone(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	inv1 := e.invite()
+	var st1 startJSON
+	e.do("POST", "/api/enroll/start", map[string]string{
+		"invite": inv1, "box": "sevslaptop", "display_name": "Sev's laptop", "location": "Vancouver",
+	}).want(t, 200).decode(t, &st1)
+	var rd1 struct {
+		RedeemSecret string `json:"redeem_secret"`
+	}
+	e.redeem(st1.Code, &card).want(t, 200).decode(t, &rd1)
+	var cf1 confirmJSON
+	e.confirm(st1.Code, st1.BrowserSecret).want(t, 200).decode(t, &cf1)
+	var tk1 tokenJSON
+	e.token(st1.Code, rd1.RedeemSecret).want(t, 200).decode(t, &tk1)
+
+	old := e.connectCard("sevslaptop", tk1.Token, true, &card)
+	box0, err := e.st.GetBox(t.Context(), "sevslaptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner0, err := e.st.KeyByHash(t.Context(), hashSecret(cf1.OwnerKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.insertUsage("sevslaptop", owner0.ID, 200, intp(12), intp(24))
+	e.insertUsage("sevslaptop", "k-consumer", 200, intp(5), intp(10))
+	e.mustAdmin("vouch", "box", "sevslaptop")
+	badgesBefore, err := e.st.Awards(t.Context(), "sevslaptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep an unused invite in the database to verify re-enrollment leaves invites untouched.
+	unusedInv := e.invite()
+
+	// Start re-enrollment with empty invite and the box's valid owner key alone.
+	var st2 startJSON
+	e.startWith("", "sevslaptop", "", cf1.OwnerKey).want(t, 200).decode(t, &st2)
+	if !st2.Taken || !st2.Proved || st2.Code == "" || st2.BrowserSecret == "" {
+		t.Fatalf("start without invite: %+v", st2)
+	}
+	// Redeem with a fresh card and no box token (simulating a lost config.json).
+	rebuilt := testCard("sevs-docker")
+	rebuilt.Models = append(rebuilt.Models, proto.Model{Name: "qwen2.5:0.5b"})
+	var rd2 struct {
+		RedeemSecret string `json:"redeem_secret"`
+	}
+	e.redeem(st2.Code, &rebuilt).want(t, 200).decode(t, &rd2)
+
+	var cf2 confirmJSON
+	e.confirm(st2.Code, st2.BrowserSecret).want(t, 200).decode(t, &cf2)
+	if cf2.OwnerKey != "" || !cf2.OwnerKeyKept || !strings.Contains(cf2.Message, "still works") {
+		t.Fatalf("confirm without invite: %+v", cf2)
+	}
+	select {
+	case <-old.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("old agent connection kept after Confirm")
+	}
+
+	var tk2 tokenJSON
+	e.token(st2.Code, rd2.RedeemSecret).want(t, 200).decode(t, &tk2)
+	if tk2.Box != "sevslaptop" || !strings.HasPrefix(tk2.Token, "ctt_") || tk2.Token == tk1.Token {
+		t.Fatalf("fresh box token %+v (old %q)", tk2, tk1.Token)
+	}
+
+	// All existing box state is preserved.
+	box1, err := e.st.GetBox(t.Context(), "sevslaptop")
+	if err != nil || !box1.CreatedAt.Equal(box0.CreatedAt) || box1.OwnerKeyID != box0.OwnerKeyID ||
+		box1.DisplayName != "Sev's laptop" || box1.Location != "Vancouver" ||
+		box1.TokenHash != hashSecret(tk2.Token) || box1.MachineID != machineID(rebuilt) {
+		t.Fatalf("box after re-enroll %+v (was %+v)", box1, box0)
+	}
+	if vouches, err := e.st.ActiveVouchers(t.Context(), "box", "sevslaptop"); err != nil || len(vouches) != 1 {
+		t.Fatalf("vouches after re-enroll: %+v %v", vouches, err)
+	}
+	badgesAfter, err := e.st.Awards(t.Context(), "sevslaptop")
+	if err != nil || len(badgesAfter) < len(badgesBefore) {
+		t.Fatalf("badges after re-enroll: %+v (was %+v) %v", badgesAfter, badgesBefore, err)
+	}
+	var c cardJSON
+	e.do("GET", "/api/boxes/sevslaptop", nil).want(t, 200).decode(t, &c)
+	if c.Usage.Requests != 2 || c.Usage.Tokens != 51 || len(c.Models) != 2 {
+		t.Fatalf("card after re-enroll %+v", c)
+	}
+	// The unused invite stays unused.
+	in, err := e.st.GetInvite(t.Context(), hashSecret(unusedInv))
+	if err != nil || in.UsedAt != nil {
+		t.Fatalf("unused invite touched: %+v %v", in, err)
+	}
+	// Old token is rejected; fresh token connects and serves with the original owner key.
+	if _, status, err := e.dialAgent(tk1.Token); err == nil || status != 401 {
+		t.Fatalf("old token status %d %v", status, err)
+	}
+	a := e.connectCard("sevslaptop", tk2.Token, true, &rebuilt)
+	if got := e.chat("sevslaptop", cf1.OwnerKey, a); got != 200 {
+		t.Fatalf("owner key chat after re-enroll: %d", got)
+	}
+}
+
+// TestReenrollOwnerKeyAloneRejections: skipping an invite is refused for new boxes, disabled
+// boxes, invalid or disabled owner keys, and boxes disabled or released before Confirm.
+func TestReenrollOwnerKeyAloneRejections(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	card := testCard("sevs-mbp")
+	sev := e.enroll("sevslaptop", card, "Sev's laptop")
+	other := e.enroll("other-box", testCard("other-host"), "")
+	var consumer keyResp
+	e.do("POST", "/api/keys", map[string]any{"accept": true}).want(t, 200).decode(t, &consumer)
+
+	// New box name with empty invite is refused even with a real owner key.
+	e.startWith("", "brand-new", "", sev.ownerKey).wantError(t, 403, "invalid invite")
+	e.startWith("", "brand-new", "", "ctk_"+strings.Repeat("a", 32)).wantError(t, 403, "invalid invite")
+	e.startWith("", "brand-new", "", "").wantError(t, 403, "invalid invite")
+
+	// Existing box with empty invite and wrong, other, consumer, or box-token secret is refused.
+	for _, bad := range []string{"", "ctk_" + strings.Repeat("a", 32), other.ownerKey, consumer.Key, sev.token} {
+		e.startWith("", "sevslaptop", "", bad).want(t, 403)
+	}
+
+	// Disabled box cannot re-enroll with owner key alone.
+	e.mustAdmin("disable-box", "sevslaptop")
+	e.startWith("", "sevslaptop", "", sev.ownerKey).wantError(t, 403, "disabled")
+	e.exec(`UPDATE boxes SET disabled=0 WHERE name='sevslaptop'`)
+
+	// Disabled owner key cannot re-enroll with owner key alone.
+	e.mustAdmin("disable-key", other.confirmedKeyID(e))
+	e.startWith("", "other-box", "", other.ownerKey).want(t, 403)
+
+	// Box disabled between start and redeem/confirm is refused at both steps.
+	var st startJSON
+	e.startWith("", "sevslaptop", "", sev.ownerKey).want(t, 200).decode(t, &st)
+	e.mustAdmin("disable-box", "sevslaptop")
+	e.redeem(st.Code, &card).wantError(t, 403, "disabled")
+	e.exec(`UPDATE boxes SET disabled=0 WHERE name='sevslaptop'`)
+
+	var st2 startJSON
+	e.startWith("", "sevslaptop", "", sev.ownerKey).want(t, 200).decode(t, &st2)
+	e.redeem(st2.Code, &card).want(t, 200)
+	e.mustAdmin("disable-box", "sevslaptop")
+	e.confirm(st2.Code, st2.BrowserSecret).wantError(t, 403, "disabled")
+	e.exec(`UPDATE boxes SET disabled=0 WHERE name='sevslaptop'`)
+
+	// Owner key disabled between redeem and confirm is refused at confirm.
+	var st3 startJSON
+	e.startWith("", "sevslaptop", "", sev.ownerKey).want(t, 200).decode(t, &st3)
+	e.redeem(st3.Code, &card).want(t, 200)
+	e.mustAdmin("disable-key", sev.confirmedKeyID(e))
+	e.confirm(st3.Code, st3.BrowserSecret).wantError(t, 403, "disabled")
+
+	// An uninvited enrollment can never create a new box in the store even if Confirm is reached.
+	third := e.enroll("third-box", testCard("third-host"), "")
+	var st4 startJSON
+	e.startWith("", "third-box", "", third.ownerKey).want(t, 200).decode(t, &st4)
+	e.redeem(st4.Code, &card).want(t, 200)
+	e.mustAdmin("release-name", "third-box")
+	e.confirm(st4.Code, st4.BrowserSecret).wantError(t, 410, "expired")
+	e.exec(`UPDATE enrollments SET state='redeemed' WHERE code=?`, hashSecret(st4.Code))
+	e.confirm(st4.Code, st4.BrowserSecret).want(t, 409)
+	if _, err := e.st.GetBox(t.Context(), "third-box"); !errors.Is(err, store.ErrNoRows) {
+		t.Fatalf("uninvited Confirm recreated released box: %v", err)
+	}
+}
+
+// TestReenrollOwnerKeyRateLimit: owner-key re-enrollment starts without an invite are rate-limited
+// per owner key (per minute and per 24 hours) so a leaked key cannot flood enrollments, and failed
+// uninvited starts are rate-limited per client address.
+func TestReenrollOwnerKeyRateLimit(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	card := testCard("sevs-mbp")
+	sev := e.enroll("sevslaptop", card, "")
+	other := e.enroll("other-box", testCard("other-host"), "")
+
+	// 5 per minute per owner key; the 6th gets 429 with Retry-After.
+	for i := 0; i < 5; i++ {
+		e.startWith("", "sevslaptop", "", sev.ownerKey).want(t, 200)
+	}
+	r := e.startWith("", "sevslaptop", "", sev.ownerKey)
+	r.wantError(t, 429, "too many")
+	if got := r.hdr.Get("Retry-After"); got != "60" {
+		t.Fatalf("Retry-After = %q, want 60", got)
+	}
+	// Another box's owner key keeps its own window.
+	e.startWith("", "other-box", "", other.ownerKey).want(t, 200)
+
+	// Next minute opens another 5, up to 20 in 24 hours.
+	for batch := 1; batch < 4; batch++ {
+		fc.Advance(time.Minute)
+		for i := 0; i < 5; i++ {
+			e.startWith("", "sevslaptop", "", sev.ownerKey).want(t, 200)
+		}
+	}
+	fc.Advance(time.Minute)
+	e.startWith("", "sevslaptop", "", sev.ownerKey).wantError(t, 429, "too many")
+
+	// After 24 hours the daily window clears.
+	fc.Advance(24 * time.Hour)
+	e.startWith("", "sevslaptop", "", sev.ownerKey).want(t, 200)
+
+	// Failed uninvited attempts from one address hit 429 too.
+	for i := 0; i < 20; i++ {
+		e.startWith("", "sevslaptop", "", "ctk_"+strings.Repeat("b", 32)).want(t, 403)
+	}
+	bad := e.startWith("", "sevslaptop", "", "ctk_"+strings.Repeat("b", 32))
+	bad.wantError(t, 429, "rate limit")
+	if got := bad.hdr.Get("Retry-After"); got != "60" {
+		t.Fatalf("Retry-After on bad key flood = %q, want 60", got)
+	}
+}
