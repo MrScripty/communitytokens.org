@@ -129,11 +129,20 @@ imports nothing from the agent:
 
 ### ct-agent
 
-- A flag `--online SCHEDULE` on `enroll`, `configure` and `run`. It is saved
-  in `config.json` as `"online"`, the way `--allow-tools` and
-  `--vouched-only` are saved (an `OnlineSet` field on `Env` records that it
-  was passed). `--online 24/7` clears a saved schedule. A box with no
-  schedule serves whenever it runs, as today.
+- A flag `--online SCHEDULE` on `enroll`, `configure` and `run`. Each of the
+  three writes it to `config.json` as `"online"` (an `OnlineSet` field on
+  `Env` records that it was passed). `--online 24/7` clears a saved
+  schedule. A box with no schedule serves whenever it runs, as today.
+- **`config.json` is the one source of the schedule.** `run` lays
+  `--allow-tools` and `--vouched-only` over the file in memory and saves
+  neither (`agent.go:1197-1200`, `1224-1227`); only `Enroll` and `Configure`
+  call `SaveConfig`. A schedule held that way would lose to the 30-second
+  poll below, which reads the file: `run --online "22:00-07:00"` with
+  nothing saved would serve all day after 30 seconds. So `run --online`
+  writes the schedule to `config.json` before the runner starts, and the
+  latest write wins: a later `configure --online` replaces it, and the
+  running agent applies that within 30 seconds. A `run` without `--online`
+  leaves the saved schedule as it is.
 - `ct-agent status` prints the schedule, whether the box serves now, and the
   next change in local time.
 - **A running agent picks up a change.** It reads the `online` field of
@@ -229,16 +238,26 @@ imports nothing from the agent:
   card reads as today. A zero-length connection row at the disconnect would
   fix `last_seen` too, but it adds a `box_online` and `box_offline` pair to
   the feed, so this design keeps the time on the box.
-- **Routing.** `Hub.Serving(box)` means connected and not paused.
-  `Hub.acquire` refuses a paused box with a new error, `ErrPaused`, which the
-  proxy answers with 503 and a `Retry-After` header counting the seconds to
-  `until` (left out when `until` is unknown). A pause turns away the requests
-  waiting in the box's queue with `ErrPaused`. `onlineSnapshots` skips paused
-  boxes, so the unified router never picks one. Every check that gates work
-  moves from `Online` to `Serving`: the box proxy (`proxy.go`), the unified
-  router's relay path, `POST /v1/videos` among them (`unified.go`), and the
-  messenger's choice of box (`messenger.go`). The card's status and
-  `/api/stats` read both (`online`, `paused`, `offline`).
+- **Routing.** `Hub.Serving(box)` means connected and not paused. The pause
+  gate sits in `Hub.acquire`, which every call to a box passes through
+  (`Hub.do`). `acquire` gains a `jobRead bool`: `do` sets it from the
+  request frame when the call is a `GET` that `proto.ValidVideoJobPath`
+  accepts. `acquire` refuses a paused box with a new error, `ErrPaused`,
+  unless `jobRead` is set. The proxy answers `ErrPaused` with 503 and a
+  `Retry-After` header counting the seconds to `until` (left out when
+  `until` is unknown). A pause turns away the requests waiting in the box's
+  queue with `ErrPaused`, apart from video job reads.
+- The box proxy's check before the call (`proxy.go:314`) stays on `Online`:
+  a paused box is connected, so its calls reach `acquire`. Moved to
+  `Serving`, that check would answer a paused box's video job reads with
+  503 "box offline" and no `Retry-After`, and `ErrPaused` would come up only
+  in a race. The unified host's video read keeps its `Online` check
+  (`unified.go:1236`) for the same reason.
+- Checks that choose a box for new work move to `Serving`:
+  `onlineSnapshots` skips paused boxes, so the unified router never picks
+  one, `POST /v1/videos` among its calls (`unified.go`), and the
+  messenger's choice of box (`messenger.go`) passes a paused box by. The
+  card's status and `/api/stats` read both (`online`, `paused`, `offline`).
   Calls in flight finish, or end when the agent cancels them after the grace.
 - **Video job reads pass while paused.** A video job is async: once
   `POST /v1/videos` answers with a job id, the box has no call in flight,
@@ -247,10 +266,11 @@ imports nothing from the agent:
   taken at 17:55 runs on in the engine past 18:00. Refusing its reads would
   leave the consumer waiting for the next window on the box host, and on the
   unified host the gateway forgets the job 2 hours after the POST
-  (`videoJobTTL`) and answers 404. So both GETs pass while paused:
-  `acquire` lets a video job read through, the unified host's video read
-  keeps its `Online` check (`unified.go:1174`), and the agent answers it. A
-  new `POST /v1/videos` is new work and gets 503.
+  (`videoJobTTL`) and answers 404. So both GETs pass while paused, on the
+  box host and the unified host: each keeps its `Online` check, `acquire`
+  lets the read through, and the agent answers it. The `/content` read
+  writes its ledger row with the agent's status. A new `POST /v1/videos` is
+  new work and gets 503.
 
 ### Read API, for the pages later
 
@@ -288,7 +308,10 @@ connection rows above.
   serving`; a schedule change in `config.json` is picked up at the next
   check; a reconnect while paused stays paused; a video job's status and
   `/content` reads are answered while paused, and a `POST /v1/videos` gets
-  503.
+  503; `run --online "22:00-07:00"` writes the schedule to `config.json`,
+  and the box is still paused at noon after the next poll; a
+  `configure --online 24/7` that follows it makes the running box serve
+  within one poll; a `run` without `--online` keeps the saved schedule.
 - Gateway, with the hub's injected clock: a pause closes the connection row
   and a resume opens one; `hours_online` leaves out paused time; `acquire`
   returns `ErrPaused` and the proxy sets `Retry-After`; queued requests are
@@ -296,8 +319,10 @@ connection rows above.
   messenger skip a paused box; a card from an older agent shows no
   schedule; an `avail` updates the stored schedule inside the hello limit;
   the eleventh `avail` in a minute closes the connection; each row of the
-  feed table above; a video job's status and `/content` reads reach a
-  paused box on the box host and the unified host; a box that pauses at
+  feed table above; with a video job taken and then the box paused, its
+  status and `/content` reads reach the agent on the box host and the
+  unified host, and the `/content` ledger row holds the agent's status; a
+  box that pauses at
   1 h and disconnects at 10 h shows `last_seen` at 10 h, and the feed gains
   no event at 10 h; a box that serves to its disconnect shows `last_seen` as
   today; a database from before the column reads `last_seen` from its

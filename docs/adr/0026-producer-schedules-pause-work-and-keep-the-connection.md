@@ -30,7 +30,8 @@ not know (`Hub.read`).
 - ct-agent takes `--online SCHEDULE` in a subset of the OpenStreetMap
   `opening_hours` syntax, such as `Mo-Fr 18:00-08:00; Sa,Su 00:00-24:00`,
   on the computer's local clock. `config.json` keeps it, and a running agent
-  reads it again every 30 seconds.
+  reads it again every 30 seconds. `enroll`, `configure` and `run` each
+  write the flag to the file, so the latest write wins.
 - Outside the schedule the agent keeps its websocket and takes no work. It
   reports its state in the hello and in a new `avail` frame (`serving` or
   `paused`, and the time of the next change). The agent is the authority for
@@ -38,7 +39,8 @@ not know (`Hub.read`).
 - At the end of a window, calls in flight get 2 minutes, then the agent
   cancels them.
 - The gateway routes no new work to a paused box and answers 503 with
-  `Retry-After`. Reads of a video job the box already took (its status and
+  `Retry-After`. The gate sits in `Hub.acquire`, which every call passes
+  through; the checks before it keep reading `Online` (connected). Reads of a video job the box already took (its status and
   `/content`) pass, since an async job outlives the grace. A pause closes
   the box's connection row and a resume opens a new one, so online hours
   count serving time only. The box keeps the time its connection last ended
