@@ -60,6 +60,33 @@ func waitRows(t *testing.T, e *gwEnv, n int) {
 	waitFor(t, fmt.Sprintf("%d ledger rows", n), func() bool { return e.rows("usage") == n })
 }
 
+// waitSent waits until the hub has stamped sentAt after writing the req frame, so advancing the
+// fake clock right after a.nextReq() cannot race ahead of the stamp on a loaded runner.
+func waitSent(t *testing.T, e *gwEnv, box string, id uint64) {
+	t.Helper()
+	waitFor(t, "req frame sentAt recorded", func() bool {
+		e.hub.mu.Lock()
+		var ac *agentConn
+		if b := e.hub.boxes[box]; b != nil {
+			ac = b.conn
+		}
+		e.hub.mu.Unlock()
+		if ac == nil {
+			return false
+		}
+		ac.mu.Lock()
+		s := ac.streams[id]
+		ac.mu.Unlock()
+		if s == nil {
+			return false
+		}
+		s.mu.Lock()
+		ok := !s.sentAt.IsZero()
+		s.mu.Unlock()
+		return ok
+	})
+}
+
 // hopEnv is a gateway on a fake clock with box sev online, sharing m1 with the given slots (0
 // takes the gateway's default), and the keys k1 (ctk_one) and k2 (ctk_two). Each tune runs with
 // the clock before the servers start, as newGatewayEnv's tune does.
@@ -133,6 +160,7 @@ func TestLedgerFirstAnswerAfterReasoning(t *testing.T) {
 			e, fc, a := hopEnv(t, 0)
 			ch := hopStart(t, e, route, "ctk_one", true)
 			f := a.nextReq()
+			waitSent(t, e, "sev", f.ID)
 			fc.Advance(50 * time.Millisecond)
 			a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
 				proto.Frame{T: "body", ID: f.ID, Body: sseData(`{"role":"assistant","content":""}`)})
@@ -182,6 +210,7 @@ func TestLedgerFirstByteWhenNotStreamed(t *testing.T) {
 	e, fc, a := hopEnv(t, 0)
 	ch := hopStart(t, e, "box", "ctk_one", false)
 	f := a.nextReq()
+	waitSent(t, e, "sev", f.ID)
 	fc.Advance(2 * time.Second)
 	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
 		proto.Frame{T: "body", ID: f.ID, Body: []byte(`{"choices":[{"message":{"role":"assistant","content":"Hi"}}],"usage":{"prompt_tokens":9,"completion_tokens":3}}`)},
@@ -203,6 +232,7 @@ func TestLedgerQueueWait(t *testing.T) {
 	e, fc, a := hopEnv(t, 1)
 	chA := hopStart(t, e, "box", "ctk_one", true)
 	fa := a.nextReq()
+	waitSent(t, e, "sev", fa.ID)
 	chB := hopStart(t, e, "box", "ctk_two", true)
 	waitFor(t, "the second call to queue", func() bool { return e.hub.Queue("sev") == 1 })
 	fc.Advance(3 * time.Second)
@@ -211,6 +241,7 @@ func TestLedgerQueueWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	fb := a.nextReq() // the slot and the frame came at 3,000 ms
+	waitSent(t, e, "sev", fb.ID)
 	fc.Advance(500 * time.Millisecond)
 	a.answer(fb.ID, "b")
 	if _, err := io.ReadAll(hopBody(t, chB)); err != nil {
@@ -248,6 +279,7 @@ func TestLedgerFrameSentAfterSlot(t *testing.T) {
 	if !moved.Load() {
 		t.Fatal("the hub set no Total timer before the req frame")
 	}
+	waitSent(t, e, "sev", f.ID)
 	fc.Advance(460 * time.Millisecond) // 500 ms
 	a.answer(f.ID, "a")
 	if _, err := io.ReadAll(hopBody(t, ch)); err != nil {
@@ -267,6 +299,7 @@ func TestLedgerErrorBodyHasNoFirstContent(t *testing.T) {
 	e, fc, a := hopEnv(t, 0)
 	ch := hopStart(t, e, "box", "ctk_one", false)
 	f := a.nextReq()
+	waitSent(t, e, "sev", f.ID)
 	fc.Advance(700 * time.Millisecond)
 	a.send(proto.Frame{T: "head", ID: f.ID, Status: 502, Header: map[string]string{"Content-Type": "application/json"}},
 		proto.Frame{T: "body", ID: f.ID, Body: []byte(`{"error":{"message":"model failed to load"}}`)},
@@ -310,6 +343,7 @@ func TestLedgerAgentTiming(t *testing.T) {
 			e, fc, a := hopEnv(t, 0)
 			ch := hopStart(t, e, "box", "ctk_one", false)
 			f := a.nextReq()
+			waitSent(t, e, "sev", f.ID)
 			fc.Advance(2 * time.Second)
 			a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "application/json"}},
 				proto.Frame{T: "body", ID: f.ID, Body: []byte(`{"choices":[{"message":{"role":"assistant","content":"Hi"}}]}`)})
@@ -348,6 +382,7 @@ func TestLedgerTimingsStayOffPublicRoutes(t *testing.T) {
 	e, fc, a := hopEnv(t, 0)
 	ch := hopStart(t, e, "box", "ctk_one", true)
 	f := a.nextReq()
+	waitSent(t, e, "sev", f.ID)
 	fc.Advance(100 * time.Millisecond)
 	a.send(proto.Frame{T: "head", ID: f.ID, Status: 200, Header: map[string]string{"Content-Type": "text/event-stream"}},
 		proto.Frame{T: "body", ID: f.ID, Body: sseData(`{"reasoning":"Hmm."}`)},
