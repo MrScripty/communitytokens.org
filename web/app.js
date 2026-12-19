@@ -71,16 +71,26 @@
     boxInput.removeAttribute("aria-invalid");
   });
   $("invite").addEventListener("input", () => $("invite").removeAttribute("aria-invalid"));
+  $("start-owner-key").addEventListener("input", () => $("start-owner-key").removeAttribute("aria-invalid"));
 
-  // The invite is masked like a password, since the form may be on a projector and anyone who
-  // reads an invite can enroll with it. Show shows it while it is typed; Get the command, and
-  // starting again, mask it.
+  // The invite and recovery owner key are masked like passwords, since the form may be on a
+  // projector and anyone who reads them can start enrollment. Show reveals them while typed; Get
+  // the command, and starting again, mask them.
   function showInvite(on) {
     $("invite").type = on ? "text" : "password";
     $("invite-show").setAttribute("aria-pressed", on ? "true" : "false");
     $("invite-show").textContent = on ? "Hide" : "Show";
   }
   $("invite-show").addEventListener("click", () => showInvite($("invite-show").getAttribute("aria-pressed") !== "true"));
+
+  function showStartOwnerKey(on) {
+    $("start-owner-key").type = on ? "text" : "password";
+    $("start-owner-key-show").setAttribute("aria-pressed", on ? "true" : "false");
+    $("start-owner-key-show").textContent = on ? "Hide" : "Show";
+  }
+  $("start-owner-key-show").addEventListener("click", () =>
+    showStartOwnerKey($("start-owner-key-show").getAttribute("aria-pressed") !== "true")
+  );
 
   function clearEnrollment() {
     statusPoller.stop();
@@ -98,18 +108,22 @@
     forgetSecret("owner-key-value");
     $("confirm-code").value = "";
     $("owner-key").value = "";
+    $("start-owner-key").value = "";
+    showStartOwnerKey(false);
     $("confirm-button").disabled = false;
   }
 
   $("enroll-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     showInvite(false);
+    showStartOwnerKey(false);
     const msg = $("start-message");
     const invite = $("invite").value.trim();
+    const startOwnerKey = $("start-owner-key").value.trim();
     const box = boxInput.value.trim().toLowerCase();
     const display = $("display-name").value.trim();
-    if (!invite) {
-      say(msg, "Enter your invite code.", true);
+    if (!invite && !startOwnerKey) {
+      say(msg, "Enter an invite code, or enter your box's owner key to re-enroll it.", true);
       $("invite").setAttribute("aria-invalid", "true");
       $("invite").focus();
       return;
@@ -121,7 +135,7 @@
       return;
     }
     boxInput.value = box;
-    await start({ invite: invite, box: box, display: display }, "");
+    await start({ invite: invite, box: box, display: display }, startOwnerKey, false);
   });
 
   $("owner-form").addEventListener("submit", async (ev) => {
@@ -132,20 +146,21 @@
       $("owner-key").focus();
       return;
     }
-    await start({ invite: en.invite, box: en.box, display: en.display }, key);
+    await start({ invite: en.invite, box: en.box, display: en.display }, key, true);
   });
 
-  // start begins an enrollment. A declared location goes with it when the field holds one. With
-  // the owner key the field's value always goes: prefilled from the box it keeps the box's
-  // location, emptied it clears it. Without a location the gateway keeps a re-enrolled box's.
-  async function start(f, ownerKey) {
-    const msg = ownerKey ? $("owner-message") : $("start-message");
+  // start begins an enrollment. A declared location goes with it when the field holds one. From
+  // the taken-name owner-key form, the field's value always goes: prefilled from the box it keeps
+  // the box's location, emptied it clears it. From the main form without a location, the gateway
+  // keeps a re-enrolled box's existing location.
+  async function start(f, ownerKey, fromTaken) {
+    const msg = fromTaken ? $("owner-message") : $("start-message");
     const buttons = [$("start-button"), $("owner-button")];
     buttons.forEach((b) => (b.disabled = true));
     say(msg, "Starting.");
     const body = { invite: f.invite, box: f.box, display_name: f.display };
     const place = $("location").value.trim();
-    if (ownerKey || place) {
+    if (fromTaken || place) {
       body.location = place;
     }
     if (ownerKey) {

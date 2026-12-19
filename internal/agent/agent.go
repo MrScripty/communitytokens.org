@@ -33,6 +33,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/past5/communitytokens.org/internal/engine"
 	"github.com/past5/communitytokens.org/internal/hw"
+	"github.com/past5/communitytokens.org/internal/privfile"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -51,10 +52,11 @@ const serverSideToolWarning = "Note: point ct-agent at a plain model server with
 // DefaultServer is the gateway an agent enrolls with unless told otherwise.
 const DefaultServer = "https://communitytokens.org"
 
-// DefaultKeepAlive is how long run asks Ollama to keep a shared model served through its native
-// chat loaded after each call, so a box that sits idle between calls answers without loading the
-// model again (about 11 s for Qwen4). Ollama's own default is 5 minutes. The /v1 passthrough
-// carries no keep-alive, so other models keep the engine's own setting.
+// DefaultKeepAlive is how long run asks Ollama to keep a shared model loaded after each call, so
+// a box that sits idle between calls answers without loading the model again (about 11 s for
+// Qwen4). Ollama's own default is 5 minutes. A native chat carries the keep-alive; a call through
+// Ollama's /v1 passthrough carries none, so a refresh sends it after the answer (keepalive.go).
+// Other engines keep their own setting.
 const DefaultKeepAlive = 30 * time.Minute
 
 const (
@@ -76,17 +78,28 @@ const (
 var ErrNotEnrolled = errors.New("not enrolled")
 
 // Config is what enroll saves and run reads, at ~/.communitytokens/config.json with mode 0600.
-// Token is the box token: it lets this computer serve the box, and it is never printed.
+// Token is the box token: it lets this computer serve the box, and it is never printed. It is
+// empty when the producer enrolled with --no-save-token; TokenFromSupervisor then records that the
+// program supervising ct-agent run holds the token and supplies it at each start (ADR 0021).
 type Config struct {
-	Server         string   `json:"server"`
-	Box            string   `json:"box"`
-	Token          string   `json:"token"`
-	Models         []string `json:"models"`
-	EngineBaseURL  string   `json:"engine_base_url"`
-	AllowTools     bool     `json:"allow_tools,omitempty"`
-	AllowEndpoints []string `json:"allow_endpoints,omitempty"`
-	VouchedOnly    bool     `json:"vouched_only,omitempty"`
+	Server              string   `json:"server"`
+	Box                 string   `json:"box"`
+	Token               string   `json:"token,omitempty"`
+	TokenFromSupervisor bool     `json:"token_from_supervisor,omitempty"`
+	Models              []string `json:"models"`
+	EngineBaseURL       string   `json:"engine_base_url"`
+	AllowTools          bool     `json:"allow_tools,omitempty"`
+	AllowEndpoints      []string `json:"allow_endpoints,omitempty"`
+	VouchedOnly         bool     `json:"vouched_only,omitempty"`
 }
+
+// TokenLinePrefix starts the one line enroll --no-save-token prints with the new box token, so the
+// supervisor that ran enroll can read the token from standard output and keep it (ADR 0021). The
+// token follows the prefix to the end of the line.
+const TokenLinePrefix = "ct-box-token: " //nolint:gosec // G101: the label of an output line, which holds no credential
+
+// supervisorFlags is how a supervisor hands run its box token.
+const supervisorFlags = "--token-stdin or --token-fd N"
 
 // DefaultConfigPath is ~/.communitytokens/config.json.
 func DefaultConfigPath() (string, error) {
@@ -117,34 +130,11 @@ func LoadConfig(path string) (Config, error) {
 // SaveConfig writes c to path with mode 0600 through a temporary file renamed into place, so a
 // crash never leaves half a configuration. A missing folder is made with mode 0700.
 func SaveConfig(path string, c Config) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".config-*.json")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() { _ = os.Remove(tmp) }() // gone already after the rename
-	for _, step := range []func() error{
-		func() error { return f.Chmod(0o600) },
-		func() error { _, err := f.Write(append(b, '\n')); return err },
-		f.Sync,
-	} {
-		if err := step(); err != nil {
-			_ = f.Close()
-			return err
-		}
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return privfile.Write(path, append(b, '\n'))
 }
 
 // Env is what the agent uses of the computer it runs on. A zero field means the real thing; tests
@@ -164,9 +154,9 @@ type Env struct {
 	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
 	Now        func() time.Time
 	After      func(time.Duration) <-chan time.Time // the heartbeat's waits, on Now's clock; nil is time.After
-	// KeepAlive is how long Ollama keeps a model served through its native chat loaded after each
-	// call. 0 sends none, which leaves Ollama's own setting; ct-agent run passes DefaultKeepAlive
-	// unless --keep-alive says otherwise.
+	// KeepAlive is how long Ollama keeps a shared model loaded after each call: each native chat
+	// carries it, and a refresh sends it after a call through /v1. 0 sends none, which leaves
+	// Ollama's own setting; ct-agent run passes DefaultKeepAlive unless --keep-alive says otherwise.
 	KeepAlive time.Duration
 	// Slots caps concurrent calls the gateway relays to this box (1..2); 0 uses the gateway default.
 	Slots int
@@ -187,6 +177,18 @@ type Env struct {
 	// VouchedOnlySet records that VouchedOnly was explicitly passed on the command line, overriding
 	// Config.VouchedOnly.
 	VouchedOnlySet bool
+	// Token is the box token a supervisor supplied through --token-stdin or --token-fd. It takes
+	// the place of the token in the configuration, for enroll's proof of possession and for run,
+	// and is never written to disk or printed.
+	Token string
+	// NoSaveToken makes enroll save the configuration without the box token and print the token
+	// once, on a line that starts with TokenLinePrefix, for the supervisor to keep.
+	NoSaveToken bool
+	// EngineKey is the key a supervisor gave this one process through --engine-key-fd (ADR 0022).
+	// Every request to the engine carries it as "Authorization: Bearer EngineKey": detection's,
+	// the model reads and every relayed call. It goes on no other request, and the agent neither
+	// prints nor saves it. Enroll and configure take it only with EngineURL. Status sends none.
+	EngineKey string
 }
 
 func (e Env) withDefaults() (Env, error) {
@@ -300,9 +302,22 @@ func checkEngineURL(raw string) error {
 		raw, engine.OllamaURL)
 }
 
-// engineClient calls the engine. Its dialer connects only to loopback addresses, and it follows no
-// redirect and uses no proxy, so a relayed call reaches nothing but the engine on this computer.
-func engineClient() *http.Client {
+// keyTransport sends the engine key on every request through rt.
+type keyTransport struct {
+	rt  http.RoundTripper
+	key string
+}
+
+func (k keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context()) // a RoundTripper must not change the caller's request
+	req.Header.Set("Authorization", "Bearer "+k.key)
+	return k.rt.RoundTrip(req)
+}
+
+// engineClient calls the engine, sending key, when there is one, as a bearer token on every
+// request. Its dialer connects only to loopback addresses, and it follows no redirect and uses no
+// proxy, so a relayed call, and the key, reach nothing but the engine on this computer.
+func engineClient(key string) *http.Client {
 	d := &net.Dialer{Timeout: 5 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
@@ -310,10 +325,11 @@ func engineClient() *http.Client {
 		}
 		return nil
 	}}
-	return &http.Client{
-		Transport:     &http.Transport{Proxy: nil, DialContext: d.DialContext, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second},
-		CheckRedirect: noRedirect,
+	var rt http.RoundTripper = &http.Transport{Proxy: nil, DialContext: d.DialContext, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second}
+	if key != "" {
+		rt = keyTransport{rt: rt, key: key}
 	}
+	return &http.Client{Transport: rt, CheckRedirect: noRedirect}
 }
 
 // call sends one request to the gateway's API and returns its status and body.
@@ -590,11 +606,14 @@ func detectEngine(ctx context.Context, env Env, wantModel string) (proto.EngineI
 		if err != nil {
 			return proto.EngineInfo{}, nil, err
 		}
-		info, models, err := engine.DetectAt(ctx, base)
+		info, models, err := engine.DetectAt(engine.WithKey(ctx, env.EngineKey), base)
 		if err != nil {
 			return proto.EngineInfo{}, nil, fmt.Errorf("%w: start Ollama, LM Studio, vLLM, llama.cpp's llama-server or another OpenAI-compatible server on this computer and run the command again", err)
 		}
 		return info, models, nil
+	}
+	if env.EngineKey != "" {
+		return proto.EngineInfo{}, nil, errors.New("an engine key goes only to the engine it is for: name that engine with --engine")
 	}
 	found, err := engine.DetectAll(ctx)
 	if err != nil {
@@ -745,7 +764,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
-	client := engineClient()
+	client := engineClient(env.EngineKey)
 	for i := range chosen {
 		var read bool
 		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
@@ -781,7 +800,10 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
-	if oldErr == nil && old.Server == server && old.Token != "" {
+	switch {
+	case env.Token != "":
+		body["box_token"] = env.Token
+	case oldErr == nil && old.Server == server && old.Token != "":
 		body["box_token"] = old.Token
 	}
 	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
@@ -808,12 +830,21 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	cfg := Config{Server: server, Box: box, Token: token, Models: modelNames(chosen), EngineBaseURL: info.BaseURL,
 		AllowTools: allowTools, AllowEndpoints: allowEndpoints, VouchedOnly: vouchedOnly}
+	if env.NoSaveToken {
+		cfg.Token, cfg.TokenFromSupervisor = "", true
+	}
 	if err := SaveConfig(env.ConfigPath, cfg); err != nil {
 		return fmt.Errorf("saving %s: %w", env.ConfigPath, err)
 	}
 	env.printf("\nEnrolled %s.\n", box)
 	env.printf("API: %s\n", apiAddress(server, box))
 	env.printf("Card: %s/#%s\n", server, box)
+	if env.NoSaveToken {
+		env.printf("Saved the configuration in %s without the box token\n", env.ConfigPath)
+		env.printf("%s%s\n", TokenLinePrefix, token)
+		env.printf("Serve it with: ct-agent run --token-stdin, with the box token on standard input\n")
+		return nil
+	}
 	env.printf("Saved the box token in %s\n", env.ConfigPath)
 	env.printf("Serve it with: ct-agent run\n")
 	return nil
@@ -831,7 +862,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Box == "" || cfg.Token == "" || cfg.Server == "" {
+	if cfg.Box == "" || (cfg.Token == "" && !cfg.TokenFromSupervisor) || cfg.Server == "" {
 		return fmt.Errorf("%s lacks a box, token or server: enroll again from communitytokens.org", env.ConfigPath)
 	}
 	info, models, err := detectEngine(ctx, env, model)
@@ -951,6 +982,14 @@ func Status(ctx context.Context, env Env) error {
 	}
 	env.printf("Box: %s\n", cfg.Box)
 	env.printf("Server: %s\n", cfg.Server)
+	switch {
+	case cfg.Token != "":
+		env.printf("Box token: saved in the configuration\n")
+	case cfg.TokenFromSupervisor:
+		env.printf("Box token: supplied by the supervisor to ct-agent run (--token-stdin or --token-fd); not saved\n")
+	default:
+		env.printf("Box token: missing; enroll again or supply it with --token-stdin or --token-fd\n")
+	}
 	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
 	env.printf("Shared models: %s\n", strings.Join(cfg.Models, ", "))
 	if cfg.AllowTools {
@@ -1020,6 +1059,8 @@ var errStopped = errors.New("stopped")
 // enrollment poll interval plus 1 s; it carries on with a new token found there. It returns nil
 // when ctx ends, and an error when another run holds the configuration, the configuration or
 // engine is unusable, or the gateway refuses the box token and the configuration holds no new one.
+// A box token in env.Token, from the supervisor, takes the place of the saved one; a refusal of it
+// ends run at once, since the file holds no token the supervisor chose (ADR 0021).
 func Run(ctx context.Context, env Env) error {
 	env, err := env.withDefaults()
 	if err != nil {
@@ -1036,8 +1077,20 @@ func Run(ctx context.Context, env Env) error {
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		return err
 	}
-	if cfg.Box == "" || cfg.Token == "" || len(cfg.Models) == 0 {
-		return fmt.Errorf("%s lacks a box, token or model: enroll again from communitytokens.org", env.ConfigPath)
+	if cfg.Box == "" || len(cfg.Models) == 0 {
+		return fmt.Errorf("%s lacks a box or model: enroll again from communitytokens.org", env.ConfigPath)
+	}
+	supervised := env.Token != ""
+	switch {
+	case supervised:
+		cfg.Token = env.Token
+	case cfg.Token != "":
+	case cfg.TokenFromSupervisor:
+		return fmt.Errorf("%s holds no box token: this computer was enrolled with --no-save-token, so pass the token "+
+			"to ct-agent run with %s", env.ConfigPath, supervisorFlags)
+	default:
+		return fmt.Errorf("%s holds no box token: pass it to ct-agent run with %s, or enroll again from communitytokens.org",
+			env.ConfigPath, supervisorFlags)
 	}
 	// One run per configuration: two on one box token take turns replacing each other's
 	// connection, and every call in flight fails with "box went offline". The lock file names the
@@ -1050,9 +1103,12 @@ func Run(ctx context.Context, env Env) error {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
 	}
 	defer release()
-	r := &runner{env: env, cfg: cfg, server: server}
+	r := &runner{env: env, cfg: cfg, server: server, supervised: supervised}
 	if err := r.prepare(ctx); err != nil {
 		return err
+	}
+	if supervised {
+		r.say("box token: supplied by the supervisor, not saved")
 	}
 	r.say("%s: connecting to %s", cfg.Box, server)
 	return r.loop(ctx)
@@ -1100,12 +1156,12 @@ func validBox(s string) bool {
 func (r *runner) prepare(ctx context.Context) error {
 	env, cfg := r.env, r.cfg
 	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
-	info, models, err := engine.DetectAt(ctx, base)
+	info, models, err := engine.DetectAt(engine.WithKey(ctx, env.EngineKey), base)
 	if err != nil {
 		return fmt.Errorf("%w: start the engine and run ct-agent run again", err)
 	}
 	info.BaseURL = base
-	client := engineClient()
+	client := engineClient(env.EngineKey)
 	var shared []proto.Model
 	numCtx := map[string]int{} // each model's own num_ctx parameter
 	for _, name := range cfg.Models {
@@ -1142,7 +1198,8 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	old := r.relay
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, allowTools: allowTools, endpoints: epSet, say: r.say}
+		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", now: env.Now, allowTools: allowTools, endpoints: epSet,
+		say: r.say, keptAt: map[string]time.Time{}}
 	if old != nil {
 		r.relay.seq.Store(old.seq.Load())
 	}
@@ -1184,8 +1241,7 @@ func (r *runner) prepare(ctx context.Context) error {
 			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
 			delete(r.relay.native, m.Name)
 		}
-		_, native = r.relay.native[m.Name]
-		r.say("%s: %s", m.Name, loadedFor(info.Name, native, env.KeepAlive))
+		r.say("%s: %s", m.Name, loadedFor(info.Name, env.KeepAlive))
 	}
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
@@ -1220,6 +1276,9 @@ type runner struct {
 	server string
 	card   proto.Card
 	relay  *relay
+	// supervised: the box token came from the supervisor (Env.Token). A refusal of it ends run,
+	// since the configuration holds no token to take in its place.
+	supervised bool
 }
 
 // say prints one timestamped status line.
@@ -1240,6 +1299,10 @@ func (r *runner) loop(ctx context.Context) error {
 			return err
 		}
 		refused := errors.Is(err, errTokenRefused)
+		if refused && r.supervised { // the configuration holds no token to read in its place
+			return &fatalError{"the gateway refused the box token from the supervisor for " + r.cfg.Box +
+				": enroll again, then restart ct-agent run with the new token"}
+		}
 		what := "could not connect"
 		if !welcomedAt.IsZero() {
 			what = "disconnected"
@@ -1492,17 +1555,22 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 // relay answers the gateway's requests from the engine at base, for the shared models only.
 // Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go),
 // unless they carry a field that translation would drop (carriedNatively): those, and chats for
-// every other model, go to /v1/chat/completions unchanged.
+// every other model, go to /v1/chat/completions unchanged. On Ollama, a call through /v1 is
+// followed by a keep-alive refresh (keepalive.go).
 type relay struct {
 	base       string
 	client     *http.Client
 	shared     map[string]bool
-	native     map[string]int  // model: the num_ctx its calls ask for
-	keepAlive  time.Duration   // sent with each native chat; 0 sends none
-	allowTools bool            // producer opt-in for client-side OpenAI tool-calling fields
-	endpoints  map[string]bool // empty allows all endpoints; otherwise only listed capability names
+	native     map[string]int   // model: the num_ctx its calls ask for
+	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
+	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
+	now        func() time.Time // the agent's clock, which times the refreshes
+	allowTools bool             // producer opt-in for client-side OpenAI tool-calling fields
+	endpoints  map[string]bool  // empty allows all endpoints; otherwise only listed capability names
 	say        func(format string, args ...any)
 	seq        atomic.Int64
+	keptMu     sync.Mutex
+	keptAt     map[string]time.Time // model: when Ollama last took its keep-alive from the agent
 }
 
 // filterCapabilities intersects probed capabilities with a producer's endpoint allowlist.
@@ -1609,7 +1677,7 @@ func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req pr
 	case req.Method == http.MethodPost && (req.Path == "/v1/images/generations" || req.Path == "/v1/audio/speech" || req.Path == "/v1/videos"):
 		rl.jsonPost(ctx, send, req)
 	case req.Method == http.MethodGet && func() bool { _, _, ok := proto.ValidVideoJobPath(req.Path); return ok }():
-		rl.forwardMethod(ctx, send, req.ID, http.MethodGet, req.Path, "", nil, req.Path)
+		rl.forwardMethod(ctx, send, req.ID, http.MethodGet, req.Path, "", nil, req.Path, "")
 	case req.Method == http.MethodPost && req.Path == "/v1/audio/transcriptions":
 		rl.transcription(ctx, send, req)
 	default:
@@ -1758,7 +1826,7 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		// thinking left on, so the field works as it does for every other model.
 		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request"
 	}
-	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via)
+	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via, model)
 }
 
 // jsonPost relays POST /v1/images/generations and POST /v1/audio/speech for a shared model.
@@ -1767,7 +1835,7 @@ func (rl *relay) jsonPost(ctx context.Context, send func(proto.Frame) error, req
 	if !ok {
 		return
 	}
-	rl.forward(ctx, send, req.ID, req.Path, "application/json", req.Body, model+" ("+req.Path+")")
+	rl.forward(ctx, send, req.ID, req.Path, "application/json", req.Body, model+" ("+req.Path+")", model)
 }
 
 // transcription relays multipart/form-data POST /v1/audio/transcriptions for a shared model,
@@ -1790,16 +1858,20 @@ func (rl *relay) transcription(ctx context.Context, send func(proto.Frame) error
 		reply(send, req.ID, http.StatusBadRequest, "model not shared: "+model)
 		return
 	}
-	rl.forward(ctx, send, req.ID, req.Path, ct, req.Body, model+" ("+req.Path+")")
+	rl.forward(ctx, send, req.ID, req.Path, ct, req.Body, model+" ("+req.Path+")", model)
 }
 
-// forward streams one validated POST call to rl.base+path and relays its response in chunks.
-func (rl *relay) forward(ctx context.Context, send func(proto.Frame) error, id uint64, path, contentType string, body []byte, label string) {
-	rl.forwardMethod(ctx, send, id, http.MethodPost, path, contentType, body, label)
+// forward streams one validated POST call to rl.base+path and relays its response in chunks. keep
+// is the shared model the call names, which a whole 2xx answer may keep loaded (forwardMethod).
+func (rl *relay) forward(ctx context.Context, send func(proto.Frame) error, id uint64, path, contentType string, body []byte, label, keep string) {
+	rl.forwardMethod(ctx, send, id, http.MethodPost, path, contentType, body, label, keep)
 }
 
 // forwardMethod streams one validated HTTP call to rl.base+path and relays its response in chunks.
-func (rl *relay) forwardMethod(ctx context.Context, send func(proto.Frame) error, id uint64, method, path, contentType string, body []byte, label string) {
+// When keep names a model and the engine's answer goes out whole with a 2xx status, it settles
+// before the end frame whether a keep-alive refresh is due (refreshDue), and sends the refresh
+// after it (keepalive.go). An empty keep sends none.
+func (rl *relay) forwardMethod(ctx context.Context, send func(proto.Frame) error, id uint64, method, path, contentType string, body []byte, label, keep string) {
 	n := rl.seq.Add(1)
 	start := time.Now()
 	rl.say("request %d: %s", n, label)
@@ -1848,11 +1920,17 @@ func (rl *relay) forwardMethod(ctx context.Context, send func(proto.Frame) error
 			return
 		}
 	}
+	// Settled before the end frame, so a call that ends after this one sees its place in the window.
+	// An end frame that fails leaves the place taken, as a refresh a dropped connection cuts short does.
+	due := keep != "" && resp.StatusCode >= 200 && resp.StatusCode < 300 && rl.refreshDue(keep)
 	if send(proto.Frame{T: "end", ID: id}) != nil {
 		return
 	}
 	m.finish()
 	rl.say("request %d done: %d%s, %.1f s", n, resp.StatusCode, m.tokens(), time.Since(start).Seconds())
+	if due {
+		rl.refresh(ctx, keep)
+	}
 }
 
 // meter reads the engine's token counts beside the relay: the last "usage" object in an SSE

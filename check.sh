@@ -85,6 +85,9 @@ OTHER_STAGES=(budget precommit commit-msg setup selftest integration browser eng
   vulns-binary smoke repo-settings changed-gates)
 TOOLS=(golangci-lint gitleaks shellcheck actionlint govulncheck)
 TARGETS=(darwin/arm64 darwin/amd64 linux/amd64 linux/arm64)
+# ct-agent alone also ships for Windows (ADR 0031): types builds it and vets it and the packages
+# of this module it imports for these targets, and lint checks those packages for windows/amd64.
+AGENT_TARGETS=(windows/amd64 windows/arm64)
 BUDGET_SECONDS="${CHECK_BUDGET_SECONDS:-60}"
 OLLAMA_MIN=0.40.21
 # The test the engine stage exists for: one subtest per model on the laptop's Ollama.
@@ -121,7 +124,7 @@ GITLEAKS_FLAGS=(--config "${root}/.gitleaks.toml" --no-banner --no-color --redac
 # path allowlist that hides it from the scans.
 SECRET_FIXTURES=(ct-consumer-key.txt:ct-consumer-key ct-box-token.txt:ct-box-token
   ct-box-token-long.txt:ct-box-token ct-enrollment-secret.txt:ct-enrollment-secret
-  ct-invite.txt:ct-invite aws-access-key.txt:aws-access-token)
+  ct-invite.txt:ct-invite aws-access-key.txt:aws-access-token ct-node-token.txt:ct-node-token)
 # A golangci-lint text finding: path:line[:col]: message (linter)
 GO_FINDING_RE='^[^:]+:[0-9]+(:[0-9]+)?: .* \([A-Za-z0-9_-]+\)$'
 # A shellcheck gcc finding: path:line:col: severity: message [SCnnnn]
@@ -318,13 +321,25 @@ stage_lint() {
   lint_workflows "${al}" "${sc}"
 }
 
-# LINT_RUNS: golangci-lint runs once per module and target: <module dir>:<GOOS>/<GOARCH>.
-LINT_RUNS=(.:darwin/arm64 .:linux/amd64 tools:darwin/arm64 tools:linux/amd64)
+# LINT_RUNS: golangci-lint runs once per module and target: <module dir>:<GOOS>/<GOARCH>, on
+# ./..., or with :agent after it on ct-agent's packages alone (agent_packages).
+LINT_RUNS=(.:darwin/arm64 .:linux/amd64 tools:darwin/arm64 tools:linux/amd64 .:windows/amd64:agent)
+
+# agent_packages GOOS GOARCH: ct-agent and the packages of this module it imports on GOOS, as
+# ./relative paths, one per line. When go list fails it prints ./cmd/ct-agent alone, and the
+# build of ct-agent reports the cause.
+agent_packages() {
+  local mod=github.com/past5/communitytokens.org list
+  list=$(GOOS=${1} GOARCH=${2} go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./cmd/ct-agent 2>/dev/null) || list=
+  list=$(sed -n "s#^${mod}\(/.*\)\{0,1\}\$#.\1#p" <<<"${list}")
+  if [[ -z "${list}" ]]; then list=./cmd/ct-agent; fi
+  printf '%s\n' "${list}"
+}
 
 # lint_go: golangci-lint for each of LINT_RUNS, in parallel; findings go to
 # ${tmp}/raw with paths from the repository root.
 lint_go() {
-  local gl=${1} out run mod target i rc pids=()
+  local gl=${1} out run mod target rest p i rc pids=() pkgs=()
   # The config file decides; no environment override may change the run.
   out=$(compgen -e)
   while IFS= read -r out; do
@@ -341,8 +356,15 @@ lint_go() {
   for i in "${!LINT_RUNS[@]}"; do
     run=${LINT_RUNS[${i}]}
     mod=${run%%:*}
-    target=${run#*:}
-    (cd "${mod}" && GOOS=${target%/*} GOARCH=${target#*/} "${gl}" run "${GOLANGCI_RUN_FLAGS[@]}" ./...) \
+    rest=${run#*:}
+    target=${rest%%:*}
+    pkgs=(./...)
+    if [[ "${rest}" = *:agent ]]; then
+      out=$(cd "${mod}" && agent_packages "${target%/*}" "${target#*/}")
+      pkgs=()
+      while IFS= read -r p; do pkgs+=("${p}"); done <<<"${out}"
+    fi
+    (cd "${mod}" && GOOS=${target%/*} GOARCH=${target#*/} "${gl}" run "${GOLANGCI_RUN_FLAGS[@]}" "${pkgs[@]}") \
       >"${tmp}/lint-${i}.out" 2>"${tmp}/lint-${i}.err" &
     pids+=("$!")
   done
@@ -352,14 +374,16 @@ lint_go() {
     rc=0
     wait "${pids[${i}]}" || rc=$?
     # Exit 1 means findings; anything else means golangci-lint did not finish.
+    target=${run#*:}
+    target=${target%%:*}
     if [[ "${rc}" -ne 0 && "${rc}" -ne 1 ]]; then
-      problem "golangci-lint failed in ${mod} for ${run#*:} (exit ${rc}):"
+      problem "golangci-lint failed in ${mod} for ${target} (exit ${rc}):"
       indent_file "${tmp}/lint-${i}.err"
       indent_file "${tmp}/lint-${i}.out"
     fi
     out=$(grep -v -E "${GO_FINDING_RE}" "${tmp}/lint-${i}.out" | grep -v '^$' || true)
     if [[ -n "${out}" ]]; then
-      problem "golangci-lint printed lines that are not findings in ${mod} for ${run#*:}:"
+      problem "golangci-lint printed lines that are not findings in ${mod} for ${target}:"
       indent "${out}"
     fi
     # Paths are relative to the module; the tools module's gain its folder.
@@ -459,6 +483,23 @@ stage_types() {
         indent "${out}"
       fi
     done
+  done
+  local p pkgs=()
+  for target in "${AGENT_TARGETS[@]}"; do
+    goos=${target%/*}
+    goarch=${target#*/}
+    if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go build -o /dev/null ./cmd/ct-agent 2>&1); then
+      problem "go build failed in . for ${target}:"
+      indent "${out}"
+      continue
+    fi
+    out=$(agent_packages "${goos}" "${goarch}")
+    pkgs=()
+    while IFS= read -r p; do pkgs+=("${p}"); done <<<"${out}"
+    if ! out=$(CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go vet "${pkgs[@]}" 2>&1); then
+      problem "go vet failed in . for ${target}:"
+      indent "${out}"
+    fi
   done
 }
 

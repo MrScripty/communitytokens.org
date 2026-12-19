@@ -839,6 +839,10 @@ button:disabled {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
+
+  .field.full {
+    grid-column: 1 / -1;
+  }
 }
 
 .field {
@@ -1142,6 +1146,30 @@ pre.code code {
 
 .site-foot .eow {
   width: 4.5rem;
+}
+
+/* The landing page's footer: the Foundation's logo, then the partner's (ADR 0027). */
+.foot-logos {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+/* The partner's logo is set type on its navy square: scaled smoothly, as its owner drew it. */
+.site-foot .partner-logo {
+  width: 4.5rem;
+  image-rendering: auto;
+}
+
+@media (max-width: 599px) {
+  .foot-logos {
+    flex-direction: column;
+  }
+}
+
+/* Keeps a name such as BC + AI on one line. */
+.nowrap {
+  white-space: nowrap;
 }
 
 .foot-text {

@@ -14,6 +14,15 @@
 #   deploy/admin.sh title BOX "Infra Architect"   (the leaderboard's player class, at most 24 characters)
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #   deploy/admin.sh mcp-counts [DAYS]             (directory tool calls by tool, with and without a key, over DAYS days; 7 by default)
+#   deploy/admin.sh add-node NAME                 (makes an Execution Node and prints its cte_ token once; only its hash is stored)
+#   deploy/admin.sh disable-node NAME | enable-node NAME | nodes   (a disabled node gets no tool call from the next one on)
+#   deploy/admin.sh approve-plugin FILE           (approves the manifest in FILE, in place of an earlier one of that name; new hosts remove its bindings)
+#   deploy/admin.sh disable-plugin NAME | enable-plugin NAME | plugins   (a disabled plugin's next call is refused)
+#   deploy/admin.sh bind-plugin NAME NODE | unbind-plugin NAME NODE   (which nodes may run a plugin that has outbound hosts, from the next call)
+#   deploy/admin.sh pause-tools on|off            (pauses or resumes every plugin tool call, from the next call)
+#   deploy/admin.sh tool-calls [DAYS]             (plugin tool calls by tool, node and status; 7 days by default)
+#   deploy/admin.sh tool-refusals                 (refusals by key label and step, with the boxes that vouched for each key)
+#   deploy/admin.sh vouch node NODE [BY]          (vouch and revoke-vouch take box, key or node)
 #
 # SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from deploy/aws/infra.env, the key
 # ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent

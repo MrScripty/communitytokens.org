@@ -99,3 +99,43 @@ func FuzzModelKeyOnce(f *testing.F) {
 		}
 	})
 }
+
+// FuzzDecodeToolFrame: any message the node or the gateway receives decodes without a panic, and a
+// frame that decodes encodes to a form that decodes to the same encoding again.
+//
+//	go test ./internal/proto/ -run '^$' -fuzz FuzzDecodeToolFrame -fuzztime 20s
+func FuzzDecodeToolFrame(f *testing.F) {
+	for _, s := range []string{
+		`{"t":"ping"}`,
+		`{"t":"hello","node":{"version":"0.1.0","os":"linux","arch":"amd64","max_calls":4,"plugins":[{"name":"echo","sha256":"ab"}]}}`,
+		`{"t":"welcome","name":"sevs-node","key":"AAECAw=="}`,
+		`{"t":"call","id":3,"tool":"echo","args":{"q":"hi"},"receipt":"e30=","sig":"AAEC"}`,
+		`{"t":"result","id":3,"text":"hi","is_error":true,"e":"busy"}`,
+		`{"t":"call","id":18446744073709551615,"args":null}`,
+		`{"t":"hello","node":null}`,
+		`{"t":"call","sig":"not base64"}`,
+		`{"t":"call","args":{"a":`,
+		"{\"t\":\"\xff\xfe\"}",
+		`[]`, `null`, `{`, ``,
+	} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, msg []byte) {
+		fr, err := DecodeToolFrame(msg)
+		if err != nil {
+			return
+		}
+		b1, err := json.Marshal(fr)
+		if err != nil {
+			t.Fatalf("a decoded frame does not encode: %v (%+v)", err, fr)
+		}
+		fr2, err := DecodeToolFrame(b1)
+		if err != nil {
+			t.Fatalf("an encoded frame does not decode: %v\n%s", err, b1)
+		}
+		b2, err := json.Marshal(fr2)
+		if err != nil || !bytes.Equal(b1, b2) {
+			t.Fatalf("encoding drifts:\n%s\n%s (%v)", b1, b2, err)
+		}
+	})
+}

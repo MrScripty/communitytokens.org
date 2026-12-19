@@ -11,7 +11,8 @@
 # It also checks that start-rollback and rollback refuse when /opt/ct is not the release they expect,
 # and that the units and Caddyfile go back with the release: after a failed health check, after a
 # deploy that fails before its switch, and after a rollback, in whole deploy and rollback jobs run
-# on a scratch host.
+# on a scratch host. The same jobs check that a release's dl/ holds the agent and ct-exec downloads
+# and that an upload whose SHA256SUMS lacks the ct-exec files is refused before the switch.
 #
 # Usage: scripts/test/test_remote_switch.sh
 # bash 3.2 (macOS) or later; python3 does the renames, as rename(2) over a symlink.
@@ -264,7 +265,9 @@ upload() {
 	chmod 755 "${j}/ct-gateway-linux-arm64"
 	: >"${j}/SHA256SUMS"
 	for f in ct-gateway-linux-arm64 ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 \
-		ct-agent-linux-amd64 install.sh; do
+		ct-agent-linux-amd64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64 \
+		install.sh; do
+		if [[ -n "${NO_EXEC:-}" && "${f}" = ct-exec-* ]]; then continue; fi
 		if [[ ! -e "${j}/${f}" ]]; then printf '%s\n' "${f}" >"${j}/${f}"; fi
 		printf '0  %s\n' "${f}" >>"${j}/SHA256SUMS"
 	done
@@ -319,12 +322,26 @@ on_host "${h}" "" job 20261211T000002Z-bbbbbbb deploy bbbbbbb || true
 expect_config "a deploy that fails before its switch restores the units and Caddyfile" \
 	"${h}" "${old_config}" 20261202T000000Z-0000002
 
+h=${work}/host-noexec
+new_host "${h}"
+NO_EXEC=1 upload "${h}" 20261211T000006Z-eeeeeee eeeeeee
+on_host "${h}" "" job 20261211T000006Z-eeeeeee deploy eeeeeee || true
+expect_config "an upload whose SHA256SUMS lacks a ct-exec file is refused before the switch" \
+	"${h}" "${old_config}" 20261202T000000Z-0000002
+
 h=${work}/host-rollback
 new_host "${h}"
 upload "${h}" 20261211T000003Z-ddddddd ddddddd
 on_host "${h}" "" job 20261211T000003Z-ddddddd deploy ddddddd || true
 live=$(readlink "${h}/opt/ct")
 expect_config "a healthy deploy keeps its new units and Caddyfile" "${h}" "${new_config}" "${live##*/}"
+dl_files=$(find "${live}/dl" -type f -exec basename {} \; 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')
+want_dl="SHA256SUMS ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64 install.sh "
+if [[ "${dl_files}" = "${want_dl}" ]]; then
+	pass "a healthy deploy puts the agent and ct-exec downloads into the release's dl/"
+else
+	fail "a healthy deploy puts the agent and ct-exec downloads into the release's dl/: got '${dl_files}', want '${want_dl}'"
+fi
 mkdir -p "${h}/jobs/20261211T000004Z-rollback" "${h}/jobs/20261211T000005Z-rollback" # launch makes these
 on_host "${h}" "" job 20261211T000004Z-rollback rollback "${live}" || true
 expect_config "a rollback restores the units and Caddyfile of the release it returns to" \

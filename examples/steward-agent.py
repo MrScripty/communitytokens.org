@@ -2,7 +2,7 @@
 """Local Steward Assistant & Continuous Network Watchdog for CommunityTokens.org.
 
 Connects a local reasoning + tool-calling model (default: qwen4:35b-a3b on Ollama or
-a --allow-tools Community Tokens box) to the read-only Gateway MCP endpoint (POST /mcp).
+a --allow-tools Community Tokens box) to the Gateway MCP endpoint (POST /mcp), which it calls without a key.
 
 Modes:
   1. Invite assistant with explicit human approval:
@@ -15,7 +15,8 @@ Modes:
      python3 examples/steward-agent.py --ask "Which boxes are online and which models are missing?"
 
 Security boundary:
-  - The Gateway MCP endpoint (/mcp) is strictly read-only.
+  - Without a key, the Gateway MCP endpoint (/mcp) lists the seven read-only directory tools alone.
+    This script sends no key, so every tool it can call is read-only.
   - Admin actions (issuing invite codes) run ONLY locally on the operator's laptop and require
     explicit interactive terminal approval before executing deploy/admin.sh (or --local-db).
   - Watch mode registers zero write tools.
