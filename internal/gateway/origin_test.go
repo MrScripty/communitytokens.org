@@ -170,3 +170,74 @@ func TestLocalhostRouting(t *testing.T) {
 		t.Errorf("site: %d %q", got.status, got.body)
 	}
 }
+
+// TestStrictTransportSecurity: under an https:// origin, every public response carries
+// Strict-Transport-Security: max-age=300 (apex pages, /api/*, box hosts and gateway.<domain>).
+// Under an http:// origin (local runs and browser tests), the header is omitted.
+func TestStrictTransportSecurity(t *testing.T) {
+	newEnv := func(domain, origin string) *gwEnv {
+		t.Helper()
+		site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("site")) })
+		chat := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("chat")) })
+		return newGatewayEnv(t, nil, func(g *Gateway) {
+			g.proxy.Domain = domain
+			if origin != "" {
+				if err := g.SetOrigin(origin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.Site = site
+			g.Chat = chat
+		})
+	}
+
+	checkAll := func(t *testing.T, e *gwEnv, domain, hostPort, wantHSTS string) {
+		t.Helper()
+		e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+		reqs := []struct {
+			name   string
+			method string
+			host   string
+			path   string
+			body   string
+			ct     string
+		}{
+			{"apex", "GET", domain + hostPort, "/", "", ""},
+			{"api-keys", "POST", domain + hostPort, "/api/keys", `{"accept":true}`, "application/json"},
+			{"box-models", "GET", "sevslaptop." + domain + hostPort, "/v1/models", "", ""},
+			{"box-page", "GET", "sevslaptop." + domain + hostPort, "/", "", ""},
+			{"gateway-v1", "GET", "gateway." + domain + hostPort, "/v1/models", "", ""},
+			{"gateway-404", "GET", "gateway." + domain + hostPort, "/", "", ""},
+		}
+		for _, tc := range reqs {
+			var rd *strings.Reader
+			if tc.body != "" {
+				rd = strings.NewReader(tc.body)
+			} else {
+				rd = strings.NewReader("")
+			}
+			r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, rd)
+			r.Host = tc.host
+			if tc.ct != "" {
+				r.Header.Set("Content-Type", tc.ct)
+			}
+			got := e.serve(r)
+			if h := got.hdr.Get("Strict-Transport-Security"); h != wantHSTS {
+				t.Errorf("%s (%s %s%s): Strict-Transport-Security = %q, want %q", tc.name, tc.method, tc.host, tc.path, h, wantHSTS)
+			}
+		}
+	}
+
+	t.Run("https default origin", func(t *testing.T) {
+		e := newEnv("communitytokens.org", "")
+		checkAll(t, e, "communitytokens.org", "", "max-age=300")
+	})
+	t.Run("https explicit origin", func(t *testing.T) {
+		e := newEnv("communitytokens.org", "https://communitytokens.org")
+		checkAll(t, e, "communitytokens.org", "", "max-age=300")
+	})
+	t.Run("http local origin", func(t *testing.T) {
+		e := newEnv("communitytokens.localhost", localOrigin)
+		checkAll(t, e, "communitytokens.localhost", ":8080", "")
+	})
+}

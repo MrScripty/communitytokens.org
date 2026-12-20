@@ -179,6 +179,12 @@ window.CT = (function () {
     revealSecret(id, false);
   }
 
+  // setSecretText stores secretText for Copy while displaying displayText on screen.
+  function setSecretText(id, secretText, displayText) {
+    secrets.set(id, secretText);
+    setText($(id), displayText);
+  }
+
   function forgetSecret(id) {
     secrets.delete(id);
     revealSecret(id, false);
@@ -436,6 +442,6 @@ window.CT = (function () {
 
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
-    setSecret, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo,
+    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo,
   };
 })();

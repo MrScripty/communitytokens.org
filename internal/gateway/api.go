@@ -172,6 +172,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(g.baseURL(), "https://") {
+		w.Header().Set("Strict-Transport-Security", "max-age=300")
+	}
 	if g.isGatewayHost(r) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			g.serveUnified(w, r)

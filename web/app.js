@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, forgetSecret, revealSecret, keyOnClick } = CT;
+  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
   // Card values are the producer's to set. Only these shapes go into a shell or Python example.
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
@@ -40,6 +40,11 @@
 
   $("owner-key-show").addEventListener("click", () => {
     revealSecret("owner-key-value", $("owner-key-show").getAttribute("aria-pressed") !== "true");
+  });
+
+  $("key-show").addEventListener("click", () => {
+    revealSecret("key-value", $("key-show").getAttribute("aria-pressed") !== "true");
+    renderExamples();
   });
 
   const siteHost = location.host.replace(/^www\./, "");
@@ -473,7 +478,7 @@
     }
     say(msg, "");
     consumerKey = r.data.key;
-    $("key-value").textContent = consumerKey;
+    setSecret("key-value", consumerKey);
     showVouch(typeof r.data.label === "string" && /^[a-z2-7]{6}$/.test(r.data.label) ? r.data.label : "");
     btn.textContent = "Get another key";
     await pollCards(); // the examples name the first online box
@@ -557,20 +562,22 @@
         ? "The examples call " + card.name + (card.status === "online" ? ", which is online." : ", which is offline right now.")
         : "Replace BOX and MODEL with a box and model from a card on the dashboard."
     );
-    setText($("example-curl"),
+    const shown = $("key-show").getAttribute("aria-pressed") === "true";
+    const displayedKey = shown ? consumerKey : "ctk_your_key";
+    const curlWith = (k) =>
       "curl " + base + "/chat/completions \\\n" +
-      '  -H "Authorization: Bearer ' + consumerKey + '" \\\n' +
+      '  -H "Authorization: Bearer ' + k + '" \\\n' +
       '  -H "Content-Type: application/json" \\\n' +
       "  -d '{\n" +
       '    "model": "' + model + '",\n' +
       '    "messages": [{"role": "user", "content": "Hello"}],\n' +
       '    "stream": true\n' +
-      "  }'");
-    setText($("example-python"),
+      "  }'";
+    const pythonWith = (k) =>
       "from openai import OpenAI\n\n" +
       "client = OpenAI(\n" +
       '    base_url="' + base + '",\n' +
-      '    api_key="' + consumerKey + '",\n' +
+      '    api_key="' + k + '",\n' +
       ")\n" +
       "stream = client.chat.completions.create(\n" +
       '    model="' + model + '",\n' +
@@ -580,7 +587,9 @@
       "for chunk in stream:\n" +
       "    if chunk.choices and chunk.choices[0].delta.content:\n" +
       '        print(chunk.choices[0].delta.content, end="", flush=True)\n' +
-      "print()");
+      "print()";
+    setSecretText("example-curl", curlWith(consumerKey), curlWith(displayedKey));
+    setSecretText("example-python", pythonWith(consumerKey), pythonWith(displayedKey));
   }
 
   // ---- Featured Community Showcase & Hero Boxes ----

@@ -1313,3 +1313,37 @@ func TestKeyRefusalGuidance(t *testing.T) {
 		}
 	}
 }
+
+// TestConsumerKeyMasked verifies the newly minted consumer key is masked behind Show/Hide and Copy
+// matching #owner-key-value, and that #example-curl and #example-python display ctk_your_key until
+// Show is toggled on while Copy copies the working command with the actual key.
+func TestConsumerKeyMasked(t *testing.T) {
+	index, app, common := squash(read(t, "index.html")), read(t, "app.js"), read(t, "common.js")
+	for _, want := range []string{
+		`<code id="key-value" class="code"></code>`,
+		`<button type="button" id="key-show" aria-pressed="false" aria-controls="key-value">Show</button>`,
+		`<button type="button" class="copy" data-copy="key-value" aria-label="Copy the key">Copy</button>`,
+	} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`setSecret("key-value", consumerKey)`,
+		`$("key-show").addEventListener("click"`,
+		`revealSecret("key-value",`,
+		`setSecretText("example-curl"`,
+		`setSecretText("example-python"`,
+		`"ctk_your_key"`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	if strings.Contains(app, `$("key-value").textContent = consumerKey`) {
+		t.Error("app.js still writes the raw consumer key directly to #key-value")
+	}
+	if !strings.Contains(common, `function setSecretText(`) {
+		t.Error("common.js lacks setSecretText")
+	}
+}

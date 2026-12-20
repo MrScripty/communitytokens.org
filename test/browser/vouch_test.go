@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -66,7 +67,12 @@ func TestKeyPageVouch(t *testing.T) {
 	p.click("#accept")
 	p.click("#key-button")
 	p.wait("the key's label", `/^[a-z2-7]{6}$/.test(document.querySelector("#key-public-label").textContent)`, 10*time.Second)
+	if got := p.text("#key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
+		t.Errorf("consumer key on screen %q, want ctk_ and 32 dots", got)
+	}
+	p.click("#key-show")
 	key, label := p.text("#key-value"), p.text("#key-public-label")
+	p.click("#key-show")
 	if len(key) < 10 || label != key[4:10] {
 		t.Errorf("label %q for key %q, want the 6 characters after ctk_", label, key)
 	}
