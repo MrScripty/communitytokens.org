@@ -20,6 +20,9 @@ func FuzzFrameDecode(f *testing.F) {
 		`{"t":"head","id":3,"s":200,"h":{"Content-Type":"text/event-stream"}}`,
 		`{"t":"body","id":3,"b":"ZGF0YTogW0RPTkVdCgo="}`,
 		`{"t":"error","id":3,"e":"engine stopped mid-answer"}`,
+		`{"t":"end","id":3,"timing":{"engine_sent_ms":2,"engine_first_byte_ms":1500}}`,
+		`{"t":"end","id":3,"timing":{"engine_sent_ms":-1,"engine_first_byte_ms":1e30}}`,
+		`{"t":"end","id":3,"timing":{}}`,
 		`{"t":"cancel","id":18446744073709551615}`,
 		`{"t":"hello","card":{"Hostname":"sevslaptop","Hardware":{"Chip":"Apple M4 Pro","MemoryGB":48,"GPU":"Apple M4 Pro","GPUCores":20,"OS":"macOS 15.7.4","Arch":"arm64"},` +
 			`"Engine":{"Name":"Ollama","Version":"0.40.21","BaseURL":"http://127.0.0.1:11434"},` +

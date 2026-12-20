@@ -92,6 +92,11 @@ type boxState struct {
 	cardAt  time.Time // when card last replaced the box's card
 	running int
 	waiting []*waiter // owners first, then arrival order
+	// loaded holds the models on the card that the open connection's latest "loaded" frame names:
+	// the models the engine has loaded. It lives in memory alone, for "auto" (pickAutoModel); no
+	// table and no public view holds it. A new connection starts it empty, and so does the end of
+	// one. Each frame stores a new map and none is changed once stored, so snapshots share it.
+	loaded map[string]bool
 }
 
 type waiter struct {
@@ -263,6 +268,7 @@ type boxSnapshot struct {
 	running      int
 	queue        int
 	slots        int
+	loaded       map[string]bool // models the box reports loaded; for routing alone
 }
 
 // onlineSnapshots returns a point-in-time view of every currently connected box in the hub.
@@ -283,6 +289,7 @@ func (h *Hub) onlineSnapshots() []boxSnapshot {
 			running:      b.running,
 			queue:        len(b.waiting),
 			slots:        h.boxSlots(b),
+			loaded:       b.loaded, // never changed once stored (setLoaded)
 		})
 	}
 	return out
@@ -318,6 +325,45 @@ func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bo
 		return
 	}
 	h.checkBox(ctx, box) // the card may report a GPU
+}
+
+// setLoaded keeps the models a "loaded" frame from ac names that are on the box's card, as the
+// box's loaded models. A frame from a connection the box no longer uses counts for nothing. The
+// hub's lock is held for a read and a store alone: the names are matched outside it, against a set
+// of the card's names that ac keeps until a later hello replaces the card. So a frame costs work in
+// proportion to the names it carries, and a box that sends many frames slows its own reader alone.
+// ac's reader, the only caller, owns that set.
+func (h *Hub) setLoaded(ac *agentConn, names []string) {
+	h.mu.Lock()
+	b := h.boxes[ac.box]
+	var card *proto.Card
+	if b != nil && b.conn == ac {
+		card = b.card
+	}
+	h.mu.Unlock()
+	if card == nil {
+		return
+	}
+	if ac.namesOf != card {
+		ac.cardNames = make(map[string]bool, len(card.Models))
+		for _, m := range card.Models {
+			if m.Name != "" {
+				ac.cardNames[m.Name] = true
+			}
+		}
+		ac.namesOf = card
+	}
+	loaded := map[string]bool{}
+	for _, n := range names {
+		if ac.cardNames[n] {
+			loaded[n] = true
+		}
+	}
+	h.mu.Lock()
+	if b.conn == ac && b.card == card {
+		b.loaded = loaded
+	}
+	h.mu.Unlock()
 }
 
 // checkBox has the gateway check box's rule badges.
@@ -376,6 +422,11 @@ type agentConn struct {
 	mu      sync.Mutex
 	streams map[uint64]*Stream
 	closed  bool
+
+	// namesOf is the card whose model names cardNames holds, for the "loaded" frames (setLoaded).
+	// Only the connection's reader touches the two.
+	namesOf   *proto.Card
+	cardNames map[string]bool
 }
 
 func (ac *agentConn) add(s *Stream) bool {
@@ -478,7 +529,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	b := h.box(box.Name)
 	old := b.conn
-	b.conn = ac
+	b.conn, b.loaded = ac, nil // the new connection has reported nothing loaded yet
 	h.mu.Unlock()
 	if old != nil { // the agent reconnected, or a second agent runs on the token; the old connection's reader cleans up
 		old.closeWith("replaced by a new connection on the same box token")
@@ -492,7 +543,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 
 	h.mu.Lock()
 	if b.conn == ac {
-		b.conn = nil
+		b.conn, b.loaded = nil, nil
 	}
 	h.mu.Unlock()
 	ac.failAll(ErrWentOffline) // after the box shows offline, so a consumer who sees the error sees it offline
@@ -522,6 +573,8 @@ func (h *Hub) read(ctx context.Context, ac *agentConn) error {
 			if f.Card != nil {
 				h.setCard(ctx, ac.box, f.Card, false)
 			}
+		case "loaded":
+			h.setLoaded(ac, f.Loaded)
 		}
 	}
 }
@@ -681,10 +734,11 @@ func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.
 		h.release(box)
 		return nil, ErrOffline
 	}
+	slotAt := h.now()
 	h.mu.Lock()
 	ac := h.boxes[box].conn
 	h.mu.Unlock()
-	s := &Stream{h: h, ac: ac, box: box, id: h.nextID.Add(1), notify: make(chan struct{}, 1), ctx: context.WithoutCancel(ctx)}
+	s := &Stream{h: h, ac: ac, box: box, id: h.nextID.Add(1), notify: make(chan struct{}, 1), ctx: context.WithoutCancel(ctx), slotAt: slotAt}
 	if ac == nil || !ac.add(s) {
 		h.release(box)
 		return nil, ErrOffline
@@ -712,6 +766,10 @@ func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.
 		s.Close()
 		return nil, ErrWentOffline
 	}
+	sentAt := h.now()
+	s.mu.Lock()
+	s.sentAt = sentAt
+	s.mu.Unlock()
 	for {
 		s.mu.Lock()
 		head, body, done, err := s.head, len(s.chunks) > 0, s.done, s.err
@@ -759,6 +817,28 @@ type Stream struct {
 	stopTotal func() bool // stops the Total limit's timer
 	notify    chan struct{}
 	closeOnce sync.Once
+
+	// The call's marks on the hub's clock (marks), zero until each happens, and the agent's own
+	// timing from its end frame.
+	slotAt, sentAt      time.Time
+	firstByte, lastByte time.Time
+	timing              *proto.Timing
+}
+
+// hopMarks are a relayed call's times on the hub's clock: when its slot was granted, when the
+// request frame went to the agent, and when the first and the last body frames came back, each
+// zero when it did not happen; and the timing the agent sent on its end frame, nil from an agent
+// that sent none.
+type hopMarks struct {
+	slot, sent, firstByte, lastByte time.Time
+	timing                          *proto.Timing
+}
+
+// marks returns the stream's hopMarks so far.
+func (s *Stream) marks() hopMarks {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return hopMarks{slot: s.slotAt, sent: s.sentAt, firstByte: s.firstByte, lastByte: s.lastByte, timing: s.timing}
 }
 
 func (s *Stream) poke() {
@@ -769,6 +849,7 @@ func (s *Stream) poke() {
 }
 
 func (s *Stream) deliver(f proto.Frame) {
+	at := s.h.now()
 	s.mu.Lock()
 	if s.done {
 		s.mu.Unlock()
@@ -788,9 +869,14 @@ func (s *Stream) deliver(f proto.Frame) {
 		default:
 			s.chunks = append(s.chunks, f.Body)
 			s.buffered += len(f.Body)
+			if s.firstByte.IsZero() {
+				s.firstByte = at
+			}
+			s.lastByte = at
 		}
 	case "end":
 		s.done, s.agentDone = true, true
+		s.timing = f.Timing
 	case "error":
 		s.done, s.agentDone, s.err = true, true, &AgentError{Msg: f.Err}
 	}

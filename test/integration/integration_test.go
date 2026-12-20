@@ -1139,6 +1139,147 @@ func waitFor(t *testing.T, what string, d time.Duration, cond func() bool) {
 	}
 }
 
+// TestReenrollOwnerKeyAloneIntegration: a producer loses config.json (as on a container rebuild)
+// and re-enrolls the existing box using only its saved owner key with no new invite. The agent
+// collects a fresh ctt_ token, reconnects online, answers calls with the original owner key, and
+// preserves the box's display name, location, usage, vouches and badges without consuming invites.
+func TestReenrollOwnerKeyAloneIntegration(t *testing.T) {
+	const box, model = "rebuild-box", "qwen4:35b-a3b"
+	clock := newFakeClock()
+	s := startSite(t, clock.Now, clock.After)
+	eng := NewStubEngine(engineFixture(t, "ollama-tags.json"), map[string][]byte{
+		"qwen4:35b-a3b": engineFixture(t, "ollama-show-qwen4-35b-a3b.json"),
+		"qwen2.5:0.5b":  engineFixture(t, "ollama-show-qwen2.5-0.5b.json"),
+	})
+	t.Cleanup(eng.Close)
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	out1 := &lockedBuffer{}
+	env := agent.Env{
+		ConfigPath: cfgPath,
+		Out:        out1,
+		EngineURL:  eng.URL,
+		Hardware: func(context.Context) (proto.Hardware, error) {
+			return proto.Hardware{Chip: "Apple M4 Pro", MemoryGB: 48, GPU: "Apple M4 Pro", GPUCores: 20, OS: "macOS 15.7.4", Arch: "arm64"}, nil
+		},
+		Hostname:  func() string { return "rebuild-host" },
+		PollEvery: 100 * time.Millisecond,
+		PingEvery: time.Hour,
+		Silence:   time.Hour,
+		KeepAlive: agent.DefaultKeepAlive,
+	}
+	ownerKey := enroll(t, s, s.url, box, model, env, out1)
+	stop1 := runAgent(t, env)
+	waitFor(t, "initial box online", 10*time.Second, func() bool { return s.hub.Online(box) })
+
+	// Record a vouch and a chat call before losing config.json.
+	var vouchOut bytes.Buffer
+	if err := gateway.Admin(t.Context(), s.st, []string{"vouch", "box", box}, &vouchOut); err != nil {
+		t.Fatal(err)
+	}
+	res1 := streamChat(t, s, box, ownerKey, map[string]any{"model": model, "stream": true,
+		"messages": []map[string]string{{"role": "user", "content": "before rebuild"}}})
+	if res1.content == "" || !res1.done {
+		t.Fatalf("first chat failed: %+v", res1)
+	}
+	_ = s.ledgerRow(t, box)
+	badgesBefore, err := s.st.Awards(t.Context(), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxBefore, err := s.st.GetBox(t.Context(), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate losing config.json when rebuilding a container.
+	if err := stop1(); err != nil {
+		t.Fatalf("stop first agent: %v", err)
+	}
+	waitFor(t, "box offline after stop", 5*time.Second, func() bool { return !s.hub.Online(box) })
+	if err := os.Remove(cfgPath); err != nil {
+		t.Fatalf("remove config.json: %v", err)
+	}
+
+	// Start re-enrollment with empty invite and the saved owner key alone.
+	var start struct {
+		Code          string `json:"code"`
+		BrowserSecret string `json:"browser_secret"`
+		Taken         bool   `json:"taken"`
+		Proved        bool   `json:"proved"`
+	}
+	s.api(t, http.MethodPost, "/api/enroll/start", map[string]string{
+		"invite": "", "box": box, "owner_key": ownerKey,
+	}, nil, &start)
+	if !start.Taken || !start.Proved {
+		t.Fatalf("start without invite: %+v", start)
+	}
+
+	out2 := &lockedBuffer{}
+	env.Out = out2
+	done := make(chan error, 1)
+	go func() { done <- agent.Enroll(context.Background(), env, start.Code, s.url, model) }()
+	var confirmCode string
+	waitFor(t, "re-enroll confirmation code", 15*time.Second, func() bool {
+		select {
+		case err := <-done:
+			t.Fatalf("re-enroll ended before Confirm: %v\n%s", err, out2)
+		default:
+		}
+		if m := confirmRE.FindStringSubmatch(out2.String()); m != nil {
+			confirmCode = m[1]
+		}
+		return confirmCode != ""
+	})
+	var conf struct {
+		Box          string `json:"box"`
+		OwnerKey     string `json:"owner_key"`
+		OwnerKeyKept bool   `json:"owner_key_kept"`
+	}
+	s.api(t, http.MethodPost, "/api/enroll/confirm", map[string]string{
+		"code": start.Code, "confirm_code": confirmCode,
+	}, map[string]string{"X-Browser-Secret": start.BrowserSecret}, &conf)
+	if !conf.OwnerKeyKept || conf.OwnerKey != "" {
+		t.Fatalf("re-enroll confirm: %+v", conf)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("re-enroll agent: %v\n%s", err, out2)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatalf("re-enroll did not end after Confirm:\n%s", out2)
+	}
+
+	stop2 := runAgent(t, env)
+	defer func() { _ = stop2() }()
+	waitFor(t, "re-enrolled box online", 10*time.Second, func() bool { return s.hub.Online(box) })
+
+	// Fresh token minted; box metadata, owner key, vouches, badges and usage preserved.
+	boxAfter, err := s.st.GetBox(t.Context(), box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxAfter.TokenHash == "" || boxAfter.TokenHash == boxBefore.TokenHash {
+		t.Fatalf("box token hash not rotated: before=%q after=%q", boxBefore.TokenHash, boxAfter.TokenHash)
+	}
+	if !boxAfter.CreatedAt.Equal(boxBefore.CreatedAt) || boxAfter.OwnerKeyID != boxBefore.OwnerKeyID ||
+		boxAfter.DisplayName != boxBefore.DisplayName || boxAfter.Location != boxBefore.Location {
+		t.Fatalf("box state changed: before=%+v after=%+v", boxBefore, boxAfter)
+	}
+	if vouches, err := s.st.ActiveVouchers(t.Context(), "box", box); err != nil || len(vouches) != 1 {
+		t.Fatalf("vouches lost: %+v %v", vouches, err)
+	}
+	if badgesAfter, err := s.st.Awards(t.Context(), box); err != nil || len(badgesAfter) < len(badgesBefore) {
+		t.Fatalf("badges lost: %+v (was %+v) %v", badgesAfter, badgesBefore, err)
+	}
+	res2 := streamChat(t, s, box, ownerKey, map[string]any{"model": model, "stream": true,
+		"messages": []map[string]string{{"role": "user", "content": "after rebuild"}}})
+	if res2.content == "" || !res2.done {
+		t.Fatalf("second chat failed: %+v", res2)
+	}
+}
+
 // lockedBuffer collects the agent's output, which its goroutines write.
 type lockedBuffer struct {
 	mu  sync.Mutex

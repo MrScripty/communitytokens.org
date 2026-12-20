@@ -46,6 +46,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   vouch box|key|node ID [BY]  record a zero-PII peer vouch for a box, key or node (default BY: steward)
   revoke-vouch box|key|node ID [BY]  revoke an active peer vouch (default BY: steward)
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS UTC days, today included (default 7)
+  timings [HOURS]          per box and model, the p50 and p90 of each per-hop time of the 2xx calls in the last HOURS hours (default 24),
+                           and the share whose first content came within 3 s; for the operator, served on no public route
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
@@ -496,6 +498,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 				return err
 			}
 		}
+	case "timings":
+		return adminTimings(ctx, st, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
 		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals":
 		return adminTools(ctx, st, cmd, rest, out, now)

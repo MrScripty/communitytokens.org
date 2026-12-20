@@ -196,9 +196,10 @@
           <div class="field">
             <label for="invite">Invite code</label>
             <div class="secret-field">
-              <input id="invite" name="invite" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+              <input id="invite" name="invite" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="invite-hint">
               <button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>
             </div>
+            <p class="hint" id="invite-hint">Required for a new box. Leave blank when re-enrolling an existing box with your owner key.</p>
           </div>
           <div class="field">
             <label for="box">Box name</label>
@@ -214,6 +215,14 @@
             <label for="location">Location (optional)</label>
             <input id="location" name="location" type="text" autocomplete="off" maxlength="40" dir="auto" aria-describedby="location-hint">
             <p class="hint" id="location-hint">A city, shown on your card and the network map as you declare it. Up to 40 letters, spaces, hyphens, apostrophes and periods.</p>
+          </div>
+          <div class="field full">
+            <label for="start-owner-key">Owner key (optional, for re-enrolling an existing box)</label>
+            <div class="secret-field">
+              <input id="start-owner-key" name="owner_key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="start-owner-key-hint">
+              <button type="button" id="start-owner-key-show" aria-pressed="false" aria-controls="start-owner-key">Show</button>
+            </div>
+            <p class="hint" id="start-owner-key-hint">Lost config.json or rebuilt a container? Enter your box name and saved owner key to recover and re-enroll without a new invite code.</p>
           </div>
         </div>
         <div class="actions">

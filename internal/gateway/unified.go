@@ -15,6 +15,7 @@ import (
 	"net/textproto"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -126,6 +127,10 @@ var capModelRE = map[string]*regexp.Regexp{
 	"videos":         regexp.MustCompile(`(?i)\bwan\b|wan2|ltx|mochi|hunyuan[-_]?video|cogvideo|veo|sora|video|t2v|i2v`),
 }
 
+// embedModelRE matches embedding and reranking models, which answer no chat. "auto" leaves them out
+// of chat, where the smallest model would win otherwise (ADR 0034).
+var embedModelRE = regexp.MustCompile(`(?i)embed|minilm|\bbge\b|rerank`)
+
 func looksNonChatModel(name string) bool {
 	for _, re := range capModelRE {
 		if re.MatchString(name) {
@@ -137,16 +142,27 @@ func looksNonChatModel(name string) bool {
 
 // pickAutoModel selects the matching concrete model on a box for model="auto" so dual-model boxes
 // (for example kokoro + whisper) route each endpoint to its matching model, and legacy agents with
-// empty capabilities serving an image/audio/video model are not selected for chat.
-func pickAutoModel(models []proto.Model, reqCap string, declaredCaps []string) string {
+// empty capabilities serving an image/audio/video model are not selected for chat. Chat also
+// passes over embedding and reranking models (embedModelRE).
+//
+// For chat it takes the fastest chat model to answer (ADR 0034): one the box reports loaded
+// (loaded, from the agent's "loaded" frame), so the chat waits for no load; then the one with the
+// fewest parameters on the card; then the first in card order, which also decides when no chat
+// model's size is known. Producers order their list, and ct-agent preloads the first model.
+func pickAutoModel(models []proto.Model, reqCap string, declaredCaps []string, loaded map[string]bool) string {
 	if len(models) == 0 {
 		return ""
 	}
 	if reqCap == "chat" {
-		for _, m := range models {
-			if m.Name != "" && !looksNonChatModel(m.Name) {
-				return m.Name
+		best := -1
+		for i, m := range models {
+			if m.Name != "" && !looksNonChatModel(m.Name) && !embedModelRE.MatchString(m.Name) &&
+				(best < 0 || fasterChat(m, models[best], loaded)) {
+				best = i
 			}
+		}
+		if best >= 0 {
+			return models[best].Name
 		}
 		if len(proto.NormalizeCapabilities(declaredCaps)) == 0 {
 			return ""
@@ -176,6 +192,52 @@ func pickAutoModel(models []proto.Model, reqCap string, declaredCaps []string) s
 		}
 	}
 	return models[0].Name
+}
+
+// fasterChat reports whether chat model a should answer "auto" ahead of b, which comes before it
+// on the card: a is loaded and b is not; or both or neither are loaded and a has the smaller
+// parameter count, a known count counting as smaller than an unknown one. Otherwise b keeps its
+// place.
+func fasterChat(a, b proto.Model, loaded map[string]bool) bool {
+	if loaded[a.Name] != loaded[b.Name] {
+		return loaded[a.Name]
+	}
+	na, okA := parameterCount(a.Parameters)
+	nb, okB := parameterCount(b.Parameters)
+	if okA && okB {
+		return na < nb
+	}
+	return okA && !okB
+}
+
+// parameterCount reads a card's parameter count as engines write it: a number and K, M, B or T,
+// such as 56.8B, 494.03M or 135K, with the letter in either case. ok is false for anything else,
+// "8x7B" included, and for a count that is not above 0.
+func parameterCount(s string) (n float64, ok bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 {
+		return 0, false
+	}
+	var exp string // the letter as an exponent, so 56.8B parses as 56.8e9 does
+	switch s[len(s)-1] {
+	case 'K', 'k':
+		exp = "e3"
+	case 'M', 'm':
+		exp = "e6"
+	case 'B', 'b':
+		exp = "e9"
+	case 'T', 't':
+		exp = "e12"
+	}
+	num := s[:len(s)-1]
+	if exp == "" || strings.Trim(num, "0123456789.") != "" { // digits and a point: no sign, space, exponent, Inf or NaN
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(num+exp, 64)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // serveUnified handles the pool-level OpenAI-compatible /v1 API on gateway.<Domain> and <Domain>.
@@ -554,7 +616,7 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 		}
 		concrete := ""
 		if reqModel == unifiedModelAuto {
-			concrete = pickAutoModel(snap.models, reqCap, snap.capabilities)
+			concrete = pickAutoModel(snap.models, reqCap, snap.capabilities, snap.loaded)
 		} else {
 			for _, m := range snap.models {
 				if m.Name == reqModel {

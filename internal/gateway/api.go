@@ -88,17 +88,19 @@ type Gateway struct {
 	// st takes each request's context without its cancellation: a store call takes milliseconds and
 	// runs to the end when the client leaves, so a write lands and a figure the cache keeps serves
 	// the next reader.
-	st            *store.Store
-	now           func() time.Time
-	mux           *http.ServeMux
-	stats         statsCache
-	board         statsCache // the leaderboard, cached as the stats are
-	cardAggs      cardAggCache
-	banter        banterState        // ephemeral live mascot banter, in memory only
-	showcase      showcaseState      // ephemeral community-built portfolios, in memory only
-	rooms         roomState          // ephemeral co-creative group chat rooms, in memory only
-	browserNodes  browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
-	replicaHealth replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
+	st                *store.Store
+	now               func() time.Time
+	mux               *http.ServeMux
+	stats             statsCache
+	board             statsCache // the leaderboard, cached as the stats are
+	cardAggs          cardAggCache
+	banter            banterState        // ephemeral live mascot banter, in memory only
+	showcase          showcaseState      // ephemeral community-built portfolios, in memory only
+	rooms             roomState          // ephemeral co-creative group chat rooms, in memory only
+	browserNodes      browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
+	replicaHealth     replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
+	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
+	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts per client address
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -113,7 +115,11 @@ type statsCache struct {
 // NewGateway returns the gateway for h and p, sharing their store, clock and domain. The hub and
 // the proxy check rule badges through it from then on.
 func NewGateway(h *Hub, p *Proxy) *Gateway {
-	g := &Gateway{hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks()}
+	g := &Gateway{
+		hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks(),
+		ownerReenroll:     newRateWindow(24 * time.Hour),
+		enrollUninvitedIP: newRateWindow(time.Minute),
+	}
 	h.checkBadges = g.checkBadges
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)

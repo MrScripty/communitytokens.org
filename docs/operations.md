@@ -188,6 +188,32 @@ Reading the counts:
   record after it revokes. It shows labels, never key ids, and no arguments
   or results: the ledger holds counts and timings only.
 
+## Reading call timings
+
+`deploy/admin.sh timings [HOURS]` prints where relayed calls spend their
+time, per box and model, over the 2xx calls of the last HOURS hours (24 by
+default, 8760 at most), test boxes left out. It reads the `usage` table and
+changes nothing. These figures are the operator's: the ledger, the activity
+feed, the box cards and the dashboard show none of them (ADR 0035).
+
+- The line for each box and model gives its calls, how many streamed, and
+  how many of the calls with a first content mark had it within 3 s. That
+  share is the 3-second rule's figure for the first answer word.
+- Each mark's line gives how many calls have it and its p50 and p90 in
+  milliseconds, by nearest rank. A dash stands for a mark that no call has.
+- The gateway's marks count from the call's arrival: `queue (slot
+  granted)`, `frame sent`, `first byte`, `first reasoning`, `first content`
+  and `last byte`. A call answered in one body uses its first byte for the
+  first reasoning and the first content.
+- The agent's marks count from its receipt of the call, on its own clock:
+  `agent: engine request` and `agent: engine first byte`. Calls from agents
+  older than these marks have neither.
+- For one call, the time from `frame sent` to `first byte`, less the agent's
+  `engine first byte`, is the trip to the agent and back. The agent's
+  `engine first byte` less its `engine request` is the engine's own wait,
+  a model load and the prompt included. These differences hold for one call
+  at a time: one mark's p50 less another's is no call's figure.
+
 ## The receipt key
 
 The gateway signs a receipt for each tool call it sends an Execution Node

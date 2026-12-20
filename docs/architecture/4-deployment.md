@@ -107,7 +107,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 
 ## How a producer's laptop reaches the network
 
-ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:322-323`, `:443-444`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:513`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:303`).
+ct-agent opens the connection, and each consumer chat call reaches the laptop back along it. The gateway answers `GET /v1/models` itself, from the box's card, and sends nothing to the agent for it (`internal/gateway/proxy.go:322-323`, `:443-444`); `POST /v1/chat/completions` is the one consumer request it relays through the hub (`internal/gateway/proxy.go:512`). We haven't found a listening socket in the agent's non-test code: a search of `cmd/ct-agent`, `internal/agent` and `internal/engine` for `Listen` finds one hit, in a test that starts a loopback server (`internal/engine/engine_test.go:303`).
 
 | Step | What happens | Source |
 |---|---|---|
@@ -259,6 +259,7 @@ The TLS approval route, `GET /internal/tls-ask`, is served on the internal liste
 |---|---|---|
 | Install command | `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, given by the enrollment page. When a `ct-agent run` already serves this computer's box, the run the installer starts says so and exits 0, and the open run takes the new enrollment | `deploy/install.sh:3-5`, `:10-11`; `internal/gateway/enroll.go:293-295` |
 | Downloads | the URL paths `/install.sh`, `/dl/SHA256SUMS` and `/dl/ct-agent-OS-ARCH` on the gateway, over HTTPS with TLS 1.2 or later | `deploy/install.sh:84-89`; `internal/gateway/api.go:156-157` |
+| Versioned releases | a pushed tag `vX.Y.Z-PRE` publishes a GitHub pre-release, and `vX.Y.Z` a draft, with the same file names as `/dl/` and build provenance; the tag's commit must be on main with a green `ci-status` (ADR 0037) | `.github/workflows/release.yml`; `deploy/release-gate.sh` |
 | Platforms | macOS or Linux, arm64 or amd64; under Rosetta the installer picks arm64 | `deploy/install.sh:56-73` |
 | Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with `SHA256SUMS` beside it | `deploy/install.sh:77`, `:109-111` |
 | Configuration | `~/.communitytokens/config.json`, mode 0600, holds the box token | `internal/agent/agent.go:79-84`, `:92-98`, `:118` |
@@ -377,7 +378,7 @@ Both deploy and rollback switch binaries and leave the database file in place. W
 | `/opt/ct` | root, link | the current release; replaced by a new link and one rename | the switch | `deploy/remote.sh:53`, `:393-397` |
 | `/opt/ct-releases/` | root, 0755 | one folder per release | setup | `deploy/remote.sh:52`, `:327` |
 | `/opt/ct-releases/UTC-REV/ct-gateway` | root, 0755 | the gateway binary, from `ct-gateway-linux-arm64` | release | `deploy/remote.sh:500-503` |
-| `/opt/ct-releases/UTC-REV/dl/` | root, 0755; files 0644 | the four agent binaries, the four `ct-exec` binaries, `install.sh` and `SHA256SUMS`, served at the URL paths `/install.sh` and `/dl/` | release | `deploy/remote.sh:65-66`, `:502-504`; `deploy/ct-gateway.service:15` |
+| `/opt/ct-releases/UTC-REV/dl/` | root, 0755; files 0644 | the six agent binaries, the four `ct-exec` binaries, `install.sh` and `SHA256SUMS`, served at the URL paths `/install.sh` and `/dl/` | release | `deploy/remote.sh:65-67`, `:502-504`; `deploy/ct-gateway.service:15` |
 | `/opt/ct-releases/UTC-REV/config/` | root, 0755; files 0644 | the two units and the Caddyfile this release runs under, which a rollback to it puts back. A release made before releases kept `config/` gets the units and Caddyfile it ran under, from the next deploy's `before/` | release | `deploy/remote.sh:232-236`, `:505-506`, `:517-528` |
 | `/opt/ct-releases/UTC-REV/RELEASE` | root | revision, install time, the gateway's version line, the Go version line | release | `deploy/remote.sh:507-508` |
 | `/opt/ct-releases/PREVIOUS` | root | the full path of the release before the current one | the three switches | `deploy/remote.sh:54`, `:399-411` |
