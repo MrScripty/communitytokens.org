@@ -265,6 +265,18 @@ case_lint_tools_finding() {
   ok
 }
 
+case_lint_windows_finding() {
+  case_name=lint_windows_finding
+  reset_copy
+  # A file only Windows builds: the windows/amd64 run on ct-agent's packages finds it.
+  printf 'package agent\n\nimport "os"\n\nfunc plantedLint() {\n\tos.Remove("x")\n}\n' | plant internal/agent/zz_planted_windows.go
+  run_check lint
+  must_fail
+  must_show "internal/agent/zz_planted_windows.go:6"
+  must_show "errcheck"
+  ok
+}
+
 case_lint_nolint_without_reason() {
   case_name=lint_nolint_without_reason
   reset_copy
@@ -337,6 +349,18 @@ case_types_linux_only_error() {
   must_fail
   must_show "zz_planted_linux.go"
   must_show "linux/amd64"
+  ok
+}
+
+case_types_windows_error() {
+  case_name=types_windows_error
+  reset_copy
+  printf 'package agent\n\nvar plantedWindows int = "x"\n' | plant internal/agent/zz_planted_windows.go
+  run_check types
+  must_fail
+  must_show "zz_planted_windows.go"
+  must_show "windows/amd64"
+  must_show "windows/arm64"
   ok
 }
 
@@ -961,6 +985,7 @@ main() {
   case_lint_clean
   case_lint_new_go_finding
   case_lint_tools_finding
+  case_lint_windows_finding
   case_lint_nolint_without_reason
   case_lint_shellcheck_finding
   case_lint_unpinned_action
@@ -968,6 +993,7 @@ main() {
   case_lint_pinned_action
   case_types_clean
   case_types_linux_only_error
+  case_types_windows_error
   case_types_tools_vet
   case_test_clean_and_sandboxed
   case_test_failing_test

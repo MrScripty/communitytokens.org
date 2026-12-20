@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds a release into OUT (default dist/): the gateway for the server (linux/arm64), the agent
-# and the Execution Node (ct-exec) for every platform install.sh supports, install.sh, and
+# and the Execution Node (ct-exec) for every platform install.sh supports, the agent alone for
+# windows/amd64 and windows/arm64 (ct-agent-windows-ARCH.exe, ADR 0031), install.sh, and
 # SHA256SUMS listing them all.
 #
 # Builds are reproducible: the same commit gives the same bytes on any machine. GOTOOLCHAIN is pinned
@@ -13,6 +14,7 @@
 # Other files in OUT (dist/screenshots/, say) are left alone.
 #
 # Usage: scripts/build.sh [OUT]     (OUT is relative to the repository root)
+#        CT_VERSION=X.Y.Z[-PRE] scripts/build.sh [OUT]
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
@@ -21,7 +23,15 @@ cd "${root}"
 out=${1:-dist}
 mod=github.com/past5/communitytokens.org
 
-version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' internal/agent/agent.go)
+# CT_VERSION (the release workflow sets it from its tag) replaces the version in internal/agent.
+version=${CT_VERSION:-}
+if [[ -n "${version}" && ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+	echo "build.sh: CT_VERSION ${version} is not a version (X.Y.Z or X.Y.Z-PRE)" >&2
+	exit 1
+fi
+if [[ -z "${version}" ]]; then
+	version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' internal/agent/agent.go)
+fi
 if [[ -z "${version}" ]]; then
 	echo "build.sh: could not read Version from internal/agent/agent.go" >&2
 	exit 1
@@ -59,6 +69,9 @@ for platform in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
 	arch=${platform#*/}
 	build "${os}" "${arch}" ./cmd/ct-agent "ct-agent-${os}-${arch}" "${agent_flags}"
 	build "${os}" "${arch}" ./cmd/ct-exec "ct-exec-${os}-${arch}" "${gateway_flags}"
+done
+for arch in amd64 arm64; do
+	build windows "${arch}" ./cmd/ct-agent "ct-agent-windows-${arch}.exe" "${agent_flags}"
 done
 cp deploy/install.sh "${stage}/install.sh"
 chmod 0755 "${stage}"/ct-*

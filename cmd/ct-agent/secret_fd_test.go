@@ -1,25 +1,23 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/agent"
 )
 
-// secretPipe returns the number of a descriptor that reads what was written to a pipe, as a
-// supervisor passes one to its child, and the pipe's write end, still open. The descriptor is a
-// duplicate, so run may close it without touching a file the test holds.
+// secretPipe returns the number of a descriptor (on Windows, a handle's value) that reads what was
+// written to a pipe, as a supervisor passes one to its child, and the pipe's write end, still
+// open. The descriptor is a duplicate, so run may close it without touching a file the test holds.
 func secretPipe(t *testing.T, content string) (int, *os.File) {
 	t.Helper()
 	r, w, err := os.Pipe()
@@ -30,10 +28,7 @@ func secretPipe(t *testing.T, content string) (int, *os.File) {
 	if _, err := w.WriteString(content); err != nil {
 		t.Fatal(err)
 	}
-	fd, err := syscall.Dup(int(r.Fd()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	fd := dupFD(t, r)
 	_ = r.Close()
 	return fd, w
 }
@@ -61,6 +56,7 @@ var fdFlags = []struct {
 // descriptor held.
 func TestSecretFD(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.json")
+	stdout, stderr := stdFDs()
 	for _, f := range fdFlags {
 		for _, tc := range []struct {
 			name   string
@@ -71,13 +67,13 @@ func TestSecretFD(t *testing.T) {
 		}{
 			{"first line", func() int { return closedPipe(t, "ctt_fromfd\nignored\n") }, 0, "ctt_fromfd", ""},
 			{"no newline", func() int { return closedPipe(t, "ctt_fromfd") }, 0, "ctt_fromfd", ""},
-			{"empty", func() int { return closedPipe(t, "") }, 1, "", f.flag + ": descriptor"},
+			{"empty", func() int { return closedPipe(t, "") }, 1, "", f.flag + ": " + fdWord},
 			{"blank line", func() int { return closedPipe(t, "\nctt_second\n") }, 1, "", "held no " + f.noun + " on its first line"},
 			{"control character", func() int { return closedPipe(t, "ctt_a\x01b\n") }, 1, "", "is no " + f.noun + "; "},
-			{"standard output", func() int { return 1 }, 2, "", f.flag + " 1 is standard output or standard error"},
-			{"standard error", func() int { return 2 }, 2, "", f.flag + " 2 is standard output or standard error"},
+			{"standard output", func() int { return stdout }, 2, "", f.flag + " " + strconv.Itoa(stdout) + " is standard output or standard error"},
+			{"standard error", func() int { return stderr }, 2, "", f.flag + " " + strconv.Itoa(stderr) + " is standard output or standard error"},
 			{"negative", func() int { return -5 }, 2, "", f.flag + " must be a descriptor number, 0 or more"},
-			{"not open", func() int { fd := closedPipe(t, ""); _ = syscall.Close(fd); return fd }, 1, "", ": descriptor is not open"},
+			{"not open", func() int { fd := closedPipe(t, ""); closeFD(fd); return fd }, 1, "", ": " + fdWord + " is not open"},
 		} {
 			t.Run(f.flag+"/"+tc.name, func(t *testing.T) {
 				seen := stubAgents(t, strings.NewReader(""))
@@ -110,8 +106,8 @@ func TestSecretFD(t *testing.T) {
 				len(*seen) != 1 || f.got((*seen)[0]) != "ctt_fromfd" {
 				t.Fatalf("exit %d, agent got %+v", code, *seen)
 			}
-			if _, err := w.WriteString("x"); !errors.Is(err, syscall.EPIPE) {
-				t.Fatalf("writing after run read the secret: %v; want EPIPE, since run closes its descriptor", err)
+			if _, err := w.WriteString("x"); !readerGone(err) {
+				t.Fatalf("writing after run read the secret: %v; want a closed pipe, since run closes its descriptor", err)
 			}
 		})
 	}

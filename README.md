@@ -110,6 +110,18 @@ flowchart LR
 
 ---
 
+## Quick start: share a computer
+
+Start a local model (Ollama, LM Studio, vLLM or llama-server), get a one-time code at [Share your computer](https://communitytokens.org/#share-your-computer), and run:
+
+```sh
+curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE
+```
+
+**Instructions for Windows:** see [docs/windows.md](docs/windows.md) for Windows 10/11 PowerShell setup.
+
+---
+
 ## Hack on it locally
 
 Needs Go (version in `go.mod`) and `git`. Optional: Google Chrome for `./check.sh browser`.

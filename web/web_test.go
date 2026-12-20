@@ -301,12 +301,18 @@ func TestCardIDsReserved(t *testing.T) {
 	}
 	// The invite code is masked too, with a Show button beside it: the form is on the projector
 	// when a producer scrolls back to it, and anyone who reads the invite can enroll with it.
+	// The recovery owner key input on the start form is also masked with its own Show button.
 	html := squash(read(t, "index.html"))
 	for _, want := range []string{`<input id="invite" name="invite" type="password"`,
-		`<button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`} {
+		`<button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`,
+		`<input id="start-owner-key" name="owner_key" type="password"`,
+		`<button type="button" id="start-owner-key-show" aria-pressed="false" aria-controls="start-owner-key">Show</button>`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
 		}
+	}
+	if regexp.MustCompile(`<input[^>]*id="invite"[^>]*\brequired\b`).MatchString(html) {
+		t.Error("the invite field is still marked required; re-enrolling with an owner key needs no invite")
 	}
 }
 
