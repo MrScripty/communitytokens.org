@@ -364,6 +364,8 @@ class TestEndToEndMultimodalAndPeerVerification(unittest.TestCase):
                 self.assertEqual(mod["translations"]["es"]["status"], "ok")
                 self.assertTrue(mod["translations"]["es"]["peer_verify"]["cross_box"])
                 self.assertEqual(mod["image"]["status"], "ok")
+                self.assertEqual(len(mod["poster_panels"]), 3)
+                self.assertTrue(all(p["status"] == "ok" and p.get("data_uri") for p in mod["poster_panels"]))
                 self.assertEqual(mod["video"]["status"], "ok")
                 self.assertEqual(mod["speech"]["status"], "ok")
 

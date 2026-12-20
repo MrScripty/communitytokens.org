@@ -181,17 +181,34 @@ STAGES = [
     ("verify", "Cross-box quorum peer verification"),
     ("translate", "Multilingual community translation"),
     ("verify_translation", "Cross-box translation verification"),
-    ("image", "Visual preparedness poster generation"),
-    ("video", "Motion awareness clip generation"),
+    ("poster_plan", "3-panel infographic art direction"),
+    ("image", "Instructional infographic poster generation"),
+    ("video", "Motion awareness clip generation (opt-in)"),
     ("speech", "Spoken offline briefing synthesis"),
 ]
+
+POSTER_STYLE = (
+    "Swiss mid-century public safety instructional poster illustration, clean flat vector graphic design, "
+    "bold geometric shapes, warm off-white paper background, deep navy blue, vermilion red, ochre gold, "
+    "and forest green accents, clear unmistakable silhouettes and objects, crisp editorial composition, "
+    "strictly zero text, zero letters, zero words, zero numbers, zero watermarks."
+)
+
+HAZARD_ACCENTS = {
+    "emergency-kit": "#1b5e20",
+    "wildfire-smoke": "#b45309",
+    "disaster-food": "#0f766e",
+    "winter-storms": "#1d4ed8",
+    "extreme-heat": "#c2410c",
+    "emergency-meds": "#6d28d9",
+}
 
 # Official U.S. CDC public-domain audio briefings (17 U.S.C. 105: works of the U.S. Federal Government).
 DEFAULT_CORPUS: list[dict[str, str]] = [
     {
         "slug": "emergency-kit",
         "title": "What's In Your Emergency Kit?",
-        "category": "72-Hour Kit & Household Supplies",
+        "category": "Emergency Kit & Household Supplies",
         "agency": "U.S. Centers for Disease Control and Prevention (CDC)",
         "series": "CDC Emergency Preparedness and You",
         "licence": "Public Domain (U.S. Federal Government Work, 17 U.S.C. 105)",
@@ -619,6 +636,7 @@ class Pool:
         self.stateful: set[str] = set()
         self.in_flight: collections.Counter[str] = collections.Counter()
         self.failing: collections.Counter[str] = collections.Counter()
+        self.thinking_stuck: collections.Counter[str] = collections.Counter()
         self._turn = 0
 
         self.box_info: dict[str, dict[str, Any]] = {}
@@ -747,15 +765,20 @@ class Pool:
     def available_chat_boxes(self, avoid: set[str] | frozenset[str] = frozenset()) -> list[str]:
         with self.lock:
             boxes = sorted(b for b in self.chat_boxes if b.lower() not in self.exclude and b not in self.stateful)
-            healthy = [b for b in boxes if not self.failing[b]]
-            return [b for b in healthy if b not in avoid] or [b for b in boxes if b not in avoid]
+            healthy = [b for b in boxes if not self.failing[b] and self.thinking_stuck[b] < 2]
+            pool_list = [b for b in healthy if b not in avoid] or [b for b in boxes if b not in avoid]
+            if len(pool_list) > 1:
+                self._turn += 1
+                off = self._turn % len(pool_list)
+                pool_list = pool_list[off:] + pool_list[:off]
+            return pool_list
 
     def pick_chat_box(self, avoid: set[str] | frozenset[str] = frozenset()) -> str | None:
         if self.box_route("box") is None:
             return None
         with self.lock:
             boxes = sorted(b for b in self.chat_boxes if b.lower() not in self.exclude and b not in self.stateful)
-            healthy = [b for b in boxes if not self.failing[b]]
+            healthy = [b for b in boxes if not self.failing[b] and self.thinking_stuck[b] < 2]
             preferred = [b for b in healthy if b not in avoid] or [b for b in boxes if b not in avoid]
             if not preferred:
                 return None
@@ -834,8 +857,20 @@ class Pool:
             if res.get("error") == SPENT and node not in ("", "unknown") and self.box_route(node) is not None:
                 log(f"[{stage}] box {node}: {SPENT}; retrying once with enable_thinking=false")
                 res = self._chat_once(stage, messages, max_tokens, box=node, thinking_off=True, temperature=temperature)
+                if res.get("error") == SPENT:
+                    with self.lock:
+                        self.thinking_stuck[node] += 1
+                        if self.thinking_stuck[node] == 2:
+                            warn(f"[pool] box {node} repeatedly exhausted token budget thinking; demoting behind healthy boxes")
+                elif res.get("ok"):
+                    with self.lock:
+                        self.thinking_stuck[node] = 0
+            elif res.get("ok") and node:
+                with self.lock:
+                    self.thinking_stuck[node] = 0
             failed_transport = not res.get("ok") and float(res.get("latency_s") or 0.0) == 0.0
-            if not str(res.get("error") or "").startswith(STATEFUL) and not failed_transport:
+            stuck_spent = res.get("error") == SPENT
+            if not str(res.get("error") or "").startswith(STATEFUL) and not failed_transport and not stuck_spent:
                 return res
             if node:
                 tried.add(node)
@@ -1364,8 +1399,25 @@ AUTHOR_SYSTEM = (
     '"do_not": ["1-3 safety warnings or mistakes to avoid, grounded in transcript"], '
     '"key_quotes": ["1-2 short verbatim sentences from the transcript"], '
     '"visual_prompt": "clean flat-vector public safety instructional poster illustration showing the key preparedness items and calm community scene, high contrast, zero text or letters in the image", '
+    '"poster_panels": ['
+    '{"phase": "before", "headline": "3-5 word action title", "scene": "concrete visual scene of preparing supplies before the hazard, zero text"}, '
+    '{"phase": "during", "headline": "3-5 word action title", "scene": "concrete visual scene of the key protective action during the hazard, zero text"}, '
+    '{"phase": "after", "headline": "3-5 word action title", "scene": "concrete visual scene of safe recovery or key hazard to avoid, zero text"}'
+    '], '
     '"video_prompt": "calm 4-second educational motion scene illustrating safe household emergency preparation, clean lighting, no text overlay", '
     '"spoken_brief": "calm 45-65 word spoken community radio summary ending in a complete sentence"}'
+)
+
+POSTER_PLAN_SYSTEM = (
+    "RESILIENCE-KIT ART DIRECTOR. Turn this verified emergency preparedness card into a cohesive 3-panel "
+    "visual instructional poster storyboard (Before, During, After/Avoid). Each scene must depict clear, "
+    "concrete physical objects and calm human actions recognizable at a glance with ZERO text, letters, "
+    "labels, or numbers inside the artwork. Reply with JSON ONLY:\n"
+    '{"panels": ['
+    '{"phase": "before", "headline": "3-5 word title", "scene": "1-2 vivid sentences describing objects and action"}, '
+    '{"phase": "during", "headline": "3-5 word title", "scene": "1-2 vivid sentences describing protective action"}, '
+    '{"phase": "after", "headline": "3-5 word title", "scene": "1-2 vivid sentences describing safe recovery or hazard to avoid"}'
+    "]}"
 )
 
 PEER_VERIFY_SYSTEM = (
@@ -1536,7 +1588,7 @@ def author_and_verify_module(
             vres = pool.chat(
                 "verify",
                 [{"role": "system", "content": PEER_VERIFY_SYSTEM}, {"role": "user", "content": verify_user}],
-                max_tokens=450,
+                max_tokens=700,
                 box=v_box,
                 temperature=0.1,
             )
@@ -1685,7 +1737,7 @@ def translate_and_verify_card(
             vres = pool.chat(
                 "verify_translation",
                 [{"role": "system", "content": TRANSLATE_VERIFY_SYSTEM}, {"role": "user", "content": vuser}],
-                max_tokens=300,
+                max_tokens=500,
                 box=vbox,
                 temperature=0.1,
             )
@@ -1927,65 +1979,174 @@ def compute_stage_summary(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 CSS = """
 *{box-sizing:border-box}
-body{margin:0;padding:14px;background:#008080;color:#111;font:13px/1.45 Tahoma,Verdana,Arial,sans-serif}
-.wrap{max-width:1160px;margin:0 auto}
-.win{background:#c0c0c0;border:2px solid #fff;border-right-color:#404040;border-bottom-color:#404040;box-shadow:2px 2px 0 #000;margin-bottom:14px}
-.titlebar{background:linear-gradient(90deg,#000080,#1084d0);color:#fff;padding:6px 10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:700}
-.title-sub{font-weight:400;font-size:12px}
-.win-body{padding:12px}
-.notice{background:#ffffe1;border:2px solid #808000;padding:10px 12px;margin-bottom:12px;font-size:12.5px}
-.notice p{margin:4px 0}
-.safety-bar{background:#ffebee;border:2px solid #b71c1c;color:#7f0000;padding:8px 10px;margin-bottom:12px;font-weight:700;font-size:12.5px}
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:10px 0}
+body{margin:0;padding:16px;background:#008080;color:#14181f;font:13.5px/1.5 Tahoma,Verdana,Arial,sans-serif}
+.wrap{max-width:1180px;margin:0 auto}
+.win{background:#c0c0c0;border:2px solid #fff;border-right-color:#404040;border-bottom-color:#404040;box-shadow:3px 3px 0 #000;margin-bottom:16px}
+.titlebar{background:linear-gradient(90deg,#000080,#1084d0);color:#fff;padding:7px 12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-weight:700;letter-spacing:.2px}
+.title-sub{font-weight:400;font-size:12px;opacity:.92}
+.win-body{padding:14px}
+.hero{background:linear-gradient(135deg,#0f2942 0%,#163d61 60%,#1f5378 100%);color:#fff;padding:18px 20px;border:2px solid #091a2b;margin-bottom:12px}
+.hero h1{margin:0 0 6px;font-size:24px;letter-spacing:.3px;line-height:1.2}
+.hero p{margin:4px 0 0;font-size:13.5px;color:#e6f1fa;max-width:860px}
+.jump-bar{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.jump-pill{display:inline-block;background:#fff;color:#0f2942;text-decoration:none;font-size:12px;font-weight:700;padding:4px 10px;border:2px solid #cbd5e1;border-radius:2px}
+.jump-pill:hover{background:#fef3c7;border-color:#d97706}
+.safety-bar{background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d;padding:9px 12px;margin-bottom:12px;font-weight:700;font-size:12.5px}
+.notice{background:#ffffe1;border:2px solid #808000;padding:9px 12px;margin-bottom:12px;font-size:12.5px}
+.notice p{margin:3px 0}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:10px 0 4px}
 .kpi{background:#fff;border:2px solid #808080;border-right-color:#fff;border-bottom-color:#fff;padding:8px 10px}
-.kpi-val{font-size:19px;font-weight:700;color:#000080}
-.kpi-lbl{font-size:11px;color:#444}
-h3{margin:10px 0 6px;font-size:13.5px;color:#000080}
+.kpi-val{font-size:20px;font-weight:700;color:#0f2942}
+.kpi-lbl{font-size:11px;color:#475569}
+h3{margin:12px 0 6px;font-size:14px;color:#000080}
 table{width:100%;border-collapse:collapse;font-size:12px;background:#fff}
-th,td{border:1px solid #bdbdbd;padding:4px 6px;text-align:left;vertical-align:top}
-th{background:#dfdfdf}
+th,td{border:1px solid #bdbdbd;padding:5px 7px;text-align:left;vertical-align:top}
+th{background:#e2e8f0;color:#0f172a}
 .num{text-align:right;white-space:nowrap}
-.badge{display:inline-block;font-size:11px;padding:1px 6px;border:1px solid #888;font-weight:700;margin-right:4px}
-.b-ok{background:#e8f5e9;border-color:#2e7d32;color:#1b5e20}
-.b-warn{background:#fff8e1;border-color:#f57f17;color:#6d4c00}
-.b-held{background:#ffebee;border-color:#c62828;color:#8e0000}
-.b-mod{background:#e3f2fd;border-color:#1565c0;color:#0d47a1}
-.b-pending{background:#eceff1;border-color:#607d8b;color:#37474f}
-.card{background:#fff;border:2px solid #808080;border-right-color:#fff;border-bottom-color:#fff;margin-bottom:12px;padding:10px 12px}
-.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;border-bottom:1px solid #d0d0d0;padding-bottom:6px;margin-bottom:8px}
-.card-head h4{margin:0;font-size:15px;color:#000080}
-.card-meta{font-size:11.5px;color:#444;margin-top:2px}
-.card-grid{display:grid;grid-template-columns:2fr 1fr;gap:12px}
-@media(max-width:820px){.card-grid{grid-template-columns:1fr}}
-.phase-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:8px 0}
-.phase{background:#f8f9fb;border:1px solid #c5cfd8;padding:8px}
-.phase h5{margin:0 0 5px;font-size:12px;text-transform:uppercase;color:#000080}
-.phase ul{margin:0;padding-left:18px;font-size:12px}
-.phase li{margin-bottom:3px}
-.donot{background:#fff5f5;border:1px solid #e57373;padding:7px 9px;margin:8px 0;font-size:12px}
-.donot strong{color:#b71c1c}
-.supplies{background:#f1f8e9;border:1px solid #81c784;padding:7px 9px;margin:8px 0;font-size:12px}
-.media-box{background:#f4f4f4;border:1px solid #999;padding:8px;text-align:center}
-.media-box img{max-width:100%;height:auto;border:1px solid #666;display:block;margin:0 auto 6px}
-.media-cap{font-size:11px;color:#444;text-align:left}
-.strip{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:6px}
-.strip img{width:100%;height:auto;border:1px solid #777}
-details{margin:6px 0}
-details summary{cursor:pointer;font-weight:700;color:#000080;font-size:12.5px}
-.lang-card{background:#f7f9fc;border:1px solid #bbb;padding:7px 9px;margin:5px 0;font-size:12.5px}
-.quote{font-style:italic;border-left:3px solid #000080;padding-left:8px;color:#333;margin:6px 0;font-size:12px}
-.transcript{white-space:pre-wrap;background:#fafafa;border:1px solid #ccc;padding:8px;font-size:11.5px;max-height:260px;overflow:auto}
+.badge{display:inline-block;font-size:11px;padding:2px 7px;border:1px solid #888;font-weight:700;margin-right:4px;border-radius:2px}
+.b-ok{background:#dcfce7;border-color:#15803d;color:#14532d}
+.b-warn{background:#fef3c7;border-color:#d97706;color:#78350f}
+.b-held{background:#fee2e2;border-color:#b91c1c;color:#7f1d1d}
+.b-mod{background:#dbeafe;border-color:#1d4ed8;color:#1e3a8a}
+.b-pending{background:#f1f5f9;border-color:#64748b;color:#334155}
+.poster-card{background:#fffdf8;border:2px solid #475569;box-shadow:3px 3px 0 rgba(0,0,0,.25);margin-bottom:18px;overflow:hidden}
+.poster-banner{padding:12px 16px;color:#fff;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.poster-banner h4{margin:0;font-size:18px;letter-spacing:.2px}
+.poster-sub{font-size:12px;opacity:.92;margin-top:3px}
+.poster-body{padding:14px 16px}
+.poster-summary{font-size:14px;color:#1e293b;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid #e2e8f0}
+.strip-3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:10px 0 14px}
+@media(max-width:860px){.strip-3{grid-template-columns:1fr}}
+.panel{background:#fff;border:2px solid #cbd5e1;display:flex;flex-direction:column}
+.panel-bar{padding:6px 10px;color:#fff;font-size:11.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;display:flex;justify-content:space-between;align-items:center}
+.ph-before{background:#0f4c81}
+.ph-during{background:#b45309}
+.ph-after{background:#991b1b}
+.panel-art{background:#f8f5ec;border-bottom:1px solid #cbd5e1;aspect-ratio:1/1;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;position:relative}
+.panel-art img{width:100%;height:100%;object-fit:cover;display:block}
+.panel-placeholder{padding:16px;text-align:center;color:#334155;font-size:12px;line-height:1.4}
+.panel-placeholder svg{width:76px;height:76px;margin-bottom:8px}
+.panel-content{padding:10px 12px;flex:1}
+.panel-title{font-size:13.5px;font-weight:700;color:#0f172a;margin:0 0 6px}
+.panel-content ul{margin:0;padding-left:17px;font-size:12.5px;color:#1e293b}
+.panel-content li{margin-bottom:4px}
+.panel-foot{padding:5px 10px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:10.5px;color:#475569}
+.extras-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+@media(max-width:760px){.extras-grid{grid-template-columns:1fr}}
+.supplies{background:#f0fdf4;border:2px solid #86efac;padding:10px 12px;font-size:12.5px}
+.supplies h5{margin:0 0 6px;font-size:12px;text-transform:uppercase;color:#166534;letter-spacing:.4px}
+.supply-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:4px 10px;list-style:none;margin:0;padding:0}
+.supply-list li::before{content:"☐ ";font-weight:700;color:#15803d}
+.donot{background:#fef2f2;border:2px solid #fca5a5;padding:10px 12px;font-size:12.5px}
+.donot h5{margin:0 0 6px;font-size:12px;text-transform:uppercase;color:#991b1b;letter-spacing:.4px}
+.donot ul{margin:0;padding-left:18px;color:#7f1d1d}
+.donot li{margin-bottom:3px}
+.quote{font-style:italic;border-left:4px solid #0f4c81;background:#f8fafc;padding:7px 10px;color:#334155;margin:8px 0;font-size:12px}
+details{margin:8px 0}
+details summary{cursor:pointer;font-weight:700;color:#000080;font-size:12.5px;padding:4px 0}
+.lang-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px;margin-top:6px}
+.lang-card{background:#f8fafc;border:1px solid #cbd5e1;padding:9px 11px;font-size:12.5px}
+.lang-card ul{margin:5px 0 0;padding-left:18px}
+.transcript{white-space:pre-wrap;background:#fafafa;border:1px solid #ccc;padding:8px;font-size:11.5px;max-height:240px;overflow:auto}
 .footer{color:#fff;font-size:11.5px;text-align:center;padding:8px}
 a{color:#000080}
 @media print{
-  body{background:#fff;padding:0;color:#000;font-size:11pt}
-  .win{background:#fff;border:1px solid #000;box-shadow:none;page-break-inside:avoid}
-  .titlebar{background:#fff;color:#000;border-bottom:2px solid #000}
-  .no-print{display:none}
-  .card{border:1px solid #000;page-break-inside:avoid}
+  body{background:#fff;padding:0;color:#000;font-size:10.5pt}
+  .win{background:#fff;border:1px solid #000;box-shadow:none}
+  .titlebar,.hero{background:#fff;color:#000;border:1px solid #000}
+  .hero p{color:#222}
+  .no-print,.jump-bar{display:none}
+  .poster-card{border:1.5px solid #000;box-shadow:none;page-break-inside:avoid;margin-bottom:14px}
+  .poster-banner{background:#111 !important;color:#fff !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .strip-3{grid-template-columns:repeat(3,1fr)}
   .footer{color:#000}
 }
 """
+
+PHASE_SVG = {
+    "before": (
+        '<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        '<rect x="10" y="14" width="44" height="40" rx="5" fill="#e0f2fe" stroke="#0f4c81" stroke-width="3"/>'
+        '<path d="M24 14V10a8 8 0 0 1 16 0v4" stroke="#0f4c81" stroke-width="3"/>'
+        '<path d="M32 25v18M23 34h18" stroke="#b91c1c" stroke-width="4" stroke-linecap="round"/></svg>'
+    ),
+    "during": (
+        '<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        '<path d="M32 8L8 28h7v24h34V28h7L32 8z" fill="#fef3c7" stroke="#b45309" stroke-width="3" stroke-linejoin="round"/>'
+        '<rect x="25" y="34" width="14" height="18" fill="#fff" stroke="#b45309" stroke-width="3"/></svg>'
+    ),
+    "after": (
+        '<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        '<circle cx="32" cy="32" r="22" fill="#fee2e2" stroke="#991b1b" stroke-width="3"/>'
+        '<path d="M32 20v14" stroke="#991b1b" stroke-width="4" stroke-linecap="round"/>'
+        '<circle cx="32" cy="43" r="2.8" fill="#991b1b"/></svg>'
+    ),
+}
+
+
+def fallback_poster_panels(mod: dict[str, Any], card: dict[str, Any]) -> list[dict[str, str]]:
+    """Build 3 cohesive, zero-text Swiss safety-poster prompts from a verified card."""
+    title = clean_text(str(card.get("title") or mod.get("title") or "Emergency Preparedness"))
+    b_step = (card.get("before_steps") or ["Prepare household emergency supplies"])[0]
+    d_step = (card.get("during_steps") or ["Follow official safety steps indoors"])[0]
+    a_step = (card.get("do_not") or card.get("after_steps") or ["Stay cautious and check official updates"])[0]
+    existing = card.get("poster_panels") or []
+    defaults = [
+        ("before", "Prepare Supplies Early", f"Calm household preparing for {title}: {b_step}. {POSTER_STYLE}"),
+        ("during", "Take Protective Action", f"Clear protective safety action during {title}: {d_step}. {POSTER_STYLE}"),
+        ("after", "Recover & Avoid Hazards", f"Clear safety recovery and hazard avoidance for {title}: {a_step}. {POSTER_STYLE}"),
+    ]
+    out: list[dict[str, str]] = []
+    for idx, (phase, def_head, def_prompt) in enumerate(defaults):
+        src = existing[idx] if idx < len(existing) and isinstance(existing[idx], dict) else {}
+        headline = clean_text(str(src.get("headline") or def_head))
+        scene = clean_text(str(src.get("scene") or ""))
+        prompt = f"{scene} {POSTER_STYLE}" if scene else def_prompt
+        out.append({"phase": phase, "headline": headline, "prompt": prompt})
+    return out
+
+
+def ensure_poster_panels(pool: Pool, mod: dict[str, Any], panel_count: int) -> list[dict[str, Any]]:
+    """Ensure a verified module has panel_count art-directed visual poster panel specs."""
+    card = mod.get("card") or {}
+    existing = mod.get("poster_panels") or []
+    if len(existing) >= panel_count and all(isinstance(p, dict) and p.get("prompt") for p in existing[:panel_count]):
+        return existing[:panel_count]
+
+    if not (isinstance(card.get("poster_panels"), list) and len(card.get("poster_panels")) >= panel_count) and pool.chat_boxes:
+        brief = json.dumps(
+            {
+                "title": card.get("title") or mod.get("title"),
+                "category": mod.get("category"),
+                "summary": card.get("summary"),
+                "before_steps": (card.get("before_steps") or [])[:3],
+                "during_steps": (card.get("during_steps") or [])[:3],
+                "after_steps": (card.get("after_steps") or [])[:2],
+                "do_not": (card.get("do_not") or [])[:2],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        res = pool.chat(
+            "poster_plan",
+            [{"role": "system", "content": POSTER_PLAN_SYSTEM}, {"role": "user", "content": brief}],
+            max_tokens=650,
+            temperature=0.3,
+        )
+        obj = parse_json_object(res.get("text") or "") if res.get("ok") else {}
+        if isinstance(obj.get("panels"), list) and len(obj["panels"]) >= panel_count:
+            card["poster_panels"] = obj["panels"][:panel_count]
+
+    specs = fallback_poster_panels(mod, card)[:panel_count]
+    merged: list[dict[str, Any]] = []
+    for idx, spec in enumerate(specs):
+        prev = existing[idx] if idx < len(existing) and isinstance(existing[idx], dict) else {}
+        if prev.get("status") == "ok" and prev.get("data_uri"):
+            merged.append({**spec, **prev})
+        else:
+            merged.append({**spec, "status": prev.get("status") or "pending_node"})
+    mod["poster_panels"] = merged
+    return merged
 
 
 def esc(val: Any) -> str:
@@ -2009,11 +2170,16 @@ def render_html(state: dict[str, Any]) -> str:
     cross_box_reviews = sum(
         1 for m in modules for r in (m.get("peer_reviews") or []) if r.get("ok") and r.get("cross_box")
     )
-    img_done = sum(1 for m in modules if (m.get("image") or {}).get("status") == "ok")
-    vid_done = sum(1 for m in modules if (m.get("video") or {}).get("status") == "ok")
+    img_done = sum(
+        1
+        for m in modules
+        for p in (m.get("poster_panels") or ([m["image"]] if isinstance(m.get("image"), dict) else []))
+        if isinstance(p, dict) and p.get("status") == "ok" and p.get("data_uri")
+    )
     speech_done = sum(1 for m in modules if (m.get("speech") or {}).get("status") == "ok")
     tr_ok = sum(1 for m in modules for tr in (m.get("translations") or {}).values() if tr.get("status") == "ok")
     audio_secs = sum(float(m.get("duration_s") or 0.0) for m in modules)
+
     active_modalities = []
     if any(m.get("transcript") for m in modules):
         active_modalities.append("Whisper Audio")
@@ -2022,43 +2188,203 @@ def render_html(state: dict[str, Any]) -> str:
     if tr_ok:
         active_modalities.append("Multilingual")
     if img_done:
-        active_modalities.append("Images")
-    if vid_done:
-        active_modalities.append("Video")
+        active_modalities.append(f"Infographic Posters ({img_done} panels)")
     if speech_done:
-        active_modalities.append("Speech")
+        active_modalities.append("Spoken Audio")
 
     gen_ts = esc(state.get("generated_at") or now_iso())
+    jump_links = "".join(
+        f'<a class="jump-pill" href="#card-{esc(m.get("slug"))}">{esc((m.get("card") or {}).get("title") or m.get("title"))}</a>'
+        for m in modules
+    )
 
     parts: list[str] = [
         "<!doctype html>",
         '<html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        "<title>ResilienceKit.exe - Peer-Verified Community Emergency Preparedness Kit</title>",
+        "<title>ResilienceKit.exe - Illustrated Community Emergency Preparedness Guide</title>",
         f"<style>{CSS}</style></head><body><div class=\"wrap\">",
         '<div class="win"><div class="titlebar">',
-        "<span>ResilienceKit.exe — Offline-Ready Community Emergency Preparedness Kit</span>",
+        "<span>ResilienceKit.exe — Illustrated Community Emergency Preparedness Guide</span>",
         f'<span class="title-sub">Generated {gen_ts} on CommunityTokens.org</span>',
         '</div><div class="win-body">',
+        '<div class="hero">',
+        "<h1>Community Emergency Preparedness Posters</h1>",
+        "<p>Printable, offline-ready 3-panel instructional field guides transcribed from official U.S. CDC public-domain audio briefings, peer-verified across independent community computers, and translated for local households.</p>",
+        f'<div class="jump-bar">{jump_links}</div>',
+        "</div>",
         '<div class="safety-bar">EMERGENCY NOTICE: In an active life-threatening emergency call 911 (or local emergency services). '
-        "This kit summarizes official U.S. CDC public-domain audio briefings with multi-box AI peer verification; verify local municipal orders (PreparedBC / EmergencyInfoBC / City of Vancouver) during an event.</div>",
+        "Verify active local orders (PreparedBC / EmergencyInfoBC / City of Vancouver) during an event.</div>",
         '<div class="notice">',
-        "<p><strong>Provenance &amp; Separation:</strong> Every checklist item below is extracted strictly from verbatim Whisper transcripts of official public-domain CDC audio briefings (17 U.S.C. 105), passed through deterministic code guards, and independently audited by separate community compute boxes. Visual poster plates and motion clips are clearly labelled as AI-illustrated educational aids separate from public-agency facts.</p>",
-        f'<p><strong>Active Modalities Exercised:</strong> {esc(", ".join(active_modalities) or "None yet")} · <strong>Offline &amp; Printable:</strong> Zero external scripts, fonts, or network calls. Press Print to save or post fridge/community sheets.</p>',
+        "<p><strong>Provenance &amp; Safety Separation:</strong> Every checklist item is extracted strictly from verbatim Whisper transcripts of public-domain CDC audio (17 U.S.C. 105), gated by deterministic code checks, and audited by independent community boxes. Illustrated poster panels are clearly marked as AI-generated visual aids separate from public-agency facts.</p>",
+        f'<p><strong>Active Modalities:</strong> {esc(", ".join(active_modalities) or "None yet")} · <strong>100% Offline &amp; Printable:</strong> Zero scripts or external network calls. Press Print to save or hang on a fridge or community board.</p>',
         "</div>",
         '<div class="kpi-grid">',
-        f'<div class="kpi"><div class="kpi-val">{verified_count}/{len(modules)}</div><div class="kpi-lbl">Modules Peer-Verified ({held_count} held)</div></div>',
+        f'<div class="kpi"><div class="kpi-val">{verified_count}/{len(modules)}</div><div class="kpi-lbl">Guides Peer-Verified ({held_count} held)</div></div>',
+        f'<div class="kpi"><div class="kpi-val">{img_done}</div><div class="kpi-lbl">Illustrated Poster Panels</div></div>',
         f'<div class="kpi"><div class="kpi-val">{cross_box_reviews}</div><div class="kpi-lbl">Cross-Box Peer Audits</div></div>',
-        f'<div class="kpi"><div class="kpi-val">{len(accuracy)}</div><div class="kpi-lbl">Community Boxes Participated</div></div>',
-        f'<div class="kpi"><div class="kpi-val">{clock(audio_secs)}</div><div class="kpi-lbl">Public-Domain Audio Transcribed</div></div>',
-        f'<div class="kpi"><div class="kpi-val">{tr_ok}</div><div class="kpi-lbl">Verified Community Translations</div></div>',
-        f'<div class="kpi"><div class="kpi-val">{img_done} img / {vid_done} vid / {speech_done} tts</div><div class="kpi-lbl">Generated Media Assets</div></div>',
+        f'<div class="kpi"><div class="kpi-val">{len(accuracy)}</div><div class="kpi-lbl">Community Boxes</div></div>',
+        f'<div class="kpi"><div class="kpi-val">{clock(audio_secs)}</div><div class="kpi-lbl">Public Audio Transcribed</div></div>',
+        f'<div class="kpi"><div class="kpi-val">{tr_ok}</div><div class="kpi-lbl">Verified Translations</div></div>',
         "</div>",
         "</div></div>",
     ]
 
-    # Window 2: Box Accuracy & Peer Verification Scorecard
-    parts.append('<div class="win"><div class="titlebar"><span>BoxAccuracyLedger.exe — Per-Box Accuracy &amp; Peer Verification Scorecard</span><span class="title-sub">Measured from live calls, zero estimates</span></div><div class="win-body">')
+    # Window 1 (Main showcase): Illustrated 3-Panel Instructional Infographic Posters FIRST
+    parts.append('<div class="win"><div class="titlebar"><span>PreparednessPosters.exe — 3-Panel Visual Field Guides (Before · During · After)</span><span class="title-sub">Print-ready · peer-verified checklists</span></div><div class="win-body">')
+    for mod in modules:
+        card = mod.get("card") or {}
+        slug = str(mod.get("slug") or "module")
+        accent = HAZARD_ACCENTS.get(slug, "#0f4c81")
+        status = str(mod.get("status") or "pending")
+        reviews = mod.get("peer_reviews") or []
+        cross_pass = sum(1 for r in reviews if r.get("ok") and r.get("passed") and r.get("cross_box"))
+        cross_tot = sum(1 for r in reviews if r.get("ok") and r.get("cross_box"))
+
+        if status == "verified":
+            s_badge = f'<span class="badge b-ok">PEER VERIFIED ({cross_pass}/{cross_tot} cross-boxes)</span>'
+        elif status == "verified_same_box":
+            s_badge = '<span class="badge b-warn">VERIFIED (single-box pool)</span>'
+        elif status == "held":
+            s_badge = '<span class="badge b-held">HELD BY AUDIT</span>'
+        else:
+            s_badge = f'<span class="badge b-pending">{esc(status.upper())}</span>'
+
+        parts.append(f'<section class="poster-card" id="card-{esc(slug)}">')
+        parts.append(f'<div class="poster-banner" style="background:{esc(accent)}"><div>')
+        parts.append(f'<h4>{esc(card.get("title") or mod.get("title"))}</h4>')
+        parts.append(
+            f'<div class="poster-sub">{esc(mod.get("category"))} · '
+            f'Source: {esc(mod.get("agency"))} ({clock(float(mod.get("duration_s") or 0.0))}) · '
+            f'Authored by <strong>{esc(mod.get("author_box") or "—")}</strong> ({esc(mod.get("author_model") or "—")})</div>'
+        )
+        parts.append(f'</div><div>{s_badge}</div></div><div class="poster-body">')
+
+        if status == "held":
+            parts.append(
+                f'<div class="donot"><h5>Held Off Published Guide</h5>'
+                f'<p>This draft did not pass deterministic safety gates or cross-box peer verification and was quarantined from the printable guide.</p>'
+                f'<p><strong>Audit note:</strong> {esc(mod.get("held_reason") or "see resilience-kit.json")}</p></div>'
+            )
+        elif card:
+            parts.append(f'<p class="poster-summary">{esc(card.get("summary"))}</p>')
+
+            # 3-Panel Visual Instructional Infographic Strip
+            panel_meta = [
+                ("before", "01 · Before (Prepare)", "ph-before", card.get("before_steps") or []),
+                ("during", "02 · During (Stay Safe)", "ph-during", card.get("during_steps") or []),
+                ("after", "03 · After &amp; Avoid", "ph-after", (card.get("after_steps") or []) + (card.get("do_not") or [])[:1]),
+            ]
+            raw_panels = mod.get("poster_panels") or []
+            if not raw_panels and isinstance(mod.get("image"), dict) and mod["image"].get("status") == "ok":
+                raw_panels = [mod["image"]]
+            fallback_specs = fallback_poster_panels(mod, card)
+
+            parts.append('<div class="strip-3">')
+            for idx, (phase, bar_label, bar_cls, steps_list) in enumerate(panel_meta):
+                p_obj = raw_panels[idx] if idx < len(raw_panels) and isinstance(raw_panels[idx], dict) else {}
+                spec = fallback_specs[idx]
+                headline = clean_text(str(p_obj.get("headline") or spec["headline"]))
+                parts.append('<div class="panel">')
+                parts.append(f'<div class="panel-bar {bar_cls}"><span>{bar_label}</span><span>STEP {idx + 1}</span></div>')
+                parts.append('<div class="panel-art">')
+                if p_obj.get("status") == "ok" and p_obj.get("data_uri"):
+                    parts.append(f'<img src="{p_obj["data_uri"]}" alt="AI-illustrated {esc(phase)} safety panel for {esc(slug)}">')
+                else:
+                    parts.append(
+                        f'<div class="panel-placeholder">{PHASE_SVG.get(phase, "")}'
+                        f'<div><strong>{esc(headline)}</strong></div>'
+                        f'<div style="font-size:11px;color:#64748b;margin-top:4px">Artwork pending image node (<code>--resume --stages image,render</code>)</div></div>'
+                    )
+                parts.append("</div>")
+                parts.append('<div class="panel-content">')
+                parts.append(f'<div class="panel-title">{esc(headline)}</div><ul>')
+                for st_line in steps_list[:4]:
+                    parts.append(f"<li>{esc(st_line)}</li>")
+                parts.append("</ul></div>")
+                if p_obj.get("status") == "ok":
+                    parts.append(
+                        f'<div class="panel-foot">AI-illustrated visual aid · Box: <strong>{esc(p_obj.get("node"))}</strong> '
+                        f'({esc(p_obj.get("model"))}, {fmt_opt(p_obj.get("latency_s"), "s")})</div>'
+                    )
+                else:
+                    parts.append('<div class="panel-foot">Verified checklist · Image prompt ready for community image node</div>')
+                parts.append("</div>")
+            parts.append("</div>")
+
+            # Printable Supplies Checklist + Crimson Do-NOT Warnings
+            if card.get("supply_items") or card.get("do_not"):
+                parts.append('<div class="extras-grid">')
+                if card.get("supply_items"):
+                    parts.append(
+                        '<div class="supplies"><h5>Printable Supplies Checklist</h5><ul class="supply-list">'
+                        + "".join(f"<li>{esc(x)}</li>" for x in card["supply_items"])
+                        + "</ul></div>"
+                    )
+                if card.get("do_not"):
+                    parts.append(
+                        '<div class="donot"><h5>Critical Safety Warnings (Do NOT)</h5><ul>'
+                        + "".join(f"<li>{esc(x)}</li>" for x in card["do_not"])
+                        + "</ul></div>"
+                    )
+                parts.append("</div>")
+
+            for q in (card.get("key_quotes") or [])[:2]:
+                parts.append(f'<div class="quote">"{esc(q)}" — verbatim source audio transcript</div>')
+
+            sp = mod.get("speech") or {}
+            if sp.get("status") == "ok":
+                parts.append(
+                    f'<div style="font-size:12px;margin-top:6px"><span class="badge b-mod">SPOKEN AUDIO</span> '
+                    f'Box: <strong>{esc(sp.get("node"))}</strong> ({esc(sp.get("model"))}) · File: <code>{esc(Path(sp.get("file") or "").name)}</code></div>'
+                )
+
+        # Multilingual community pocket guides
+        trs = mod.get("translations") or {}
+        if trs:
+            ok_trs = sum(1 for t in trs.values() if t.get("status") == "ok")
+            parts.append(f'<details><summary>Multilingual Community Pocket Guides ({ok_trs}/{len(trs)} verified)</summary><div class="lang-grid">')
+            for lang, tr in trs.items():
+                if tr.get("status") == "ok":
+                    pv = tr.get("peer_verify") or {}
+                    vnote = f' · Audited by <strong>{esc(pv.get("verifier_box"))}</strong> ({pv.get("fidelity_score")}/5)' if pv.get("passed") else ""
+                    parts.append(
+                        f'<div class="lang-card"><strong>{esc(tr.get("lang_name") or lang)}</strong>'
+                        f'<div style="font-size:11px;color:#475569">Translated by <strong>{esc(tr.get("translator_box"))}</strong>{vnote}</div>'
+                        f'<div style="margin-top:4px"><strong>{esc(tr.get("title"))}</strong>: {esc(tr.get("summary"))}</div>'
+                        f'<ul>{"".join(f"<li>{esc(x)}</li>" for x in (tr.get("key_steps") or []))}</ul></div>'
+                    )
+                else:
+                    parts.append(
+                        f'<div class="lang-card"><strong>{esc(tr.get("lang_name") or lang)}</strong> '
+                        f'<span class="badge b-held">HELD</span> {esc(tr.get("held_reason") or "")}</div>'
+                    )
+            parts.append("</div></details>")
+
+        # Peer-verification audit trail & verbatim transcript
+        if reviews:
+            parts.append(f'<details class="no-print"><summary>Cross-Box Peer Verification Trail ({len(reviews)} box reviews)</summary><table><thead><tr><th>Verifier Box</th><th>Cross-Box</th><th>Verdict</th><th>Scores (G/S/C)</th><th>Audit Notes</th></tr></thead><tbody>')
+            for r in reviews:
+                parts.append(
+                    f'<tr><td><strong>{esc(r.get("verifier_box"))}</strong> ({esc(r.get("verifier_model"))})</td>'
+                    f'<td>{"Yes" if r.get("cross_box") else "No (same box)"}</td>'
+                    f'<td>{esc(r.get("verdict"))}</td>'
+                    f'<td>{fmt_opt(r.get("grounding_score"))} / {fmt_opt(r.get("safety_score"))} / {fmt_opt(r.get("completeness_score"))}</td>'
+                    f'<td>{esc(r.get("notes"))}</td></tr>'
+                )
+            parts.append("</tbody></table></details>")
+
+        if mod.get("transcript"):
+            t_boxes = sorted({str(s.get("node") or "") for s in (mod.get("segments") or []) if s.get("node")})
+            parts.append(
+                f'<details class="no-print"><summary>Verbatim Whisper Transcript &amp; Audio Provenance (SHA-256: {esc(str(mod.get("sha256") or "")[:16])}… · Box: {esc(", ".join(t_boxes) or "—")})</summary>'
+                f'<div class="transcript">{esc(mod.get("transcript"))}</div></details>'
+            )
+        parts.append("</div></section>")
+    parts.append("</div></div>")
+
+    # Window 2: Box Accuracy & Peer Verification Scorecard (below the visual field guides)
+    parts.append('<div class="win no-print"><div class="titlebar"><span>BoxAccuracyLedger.exe — Per-Box Accuracy &amp; Peer Verification Scorecard</span><span class="title-sub">Measured from live community compute calls</span></div><div class="win-body">')
     if accuracy:
         parts.append(
             "<table><thead><tr>"
@@ -2112,158 +2438,11 @@ def render_html(state: dict[str, Any]) -> str:
         parts.append("</tbody></table>")
     parts.append("</div></div>")
 
-    # Window 3: Hazard Preparedness Modules
-    parts.append('<div class="win"><div class="titlebar"><span>PreparednessCards.exe — Peer-Verified Community Field Guides</span><span class="title-sub">Printable checklists + multimodal aids</span></div><div class="win-body">')
-    for mod in modules:
-        card = mod.get("card") or {}
-        status = str(mod.get("status") or "pending")
-        reviews = mod.get("peer_reviews") or []
-        cross_pass = sum(1 for r in reviews if r.get("ok") and r.get("passed") and r.get("cross_box"))
-        cross_tot = sum(1 for r in reviews if r.get("ok") and r.get("cross_box"))
-
-        if status == "verified":
-            s_badge = f'<span class="badge b-ok">PEER VERIFIED ({cross_pass}/{cross_tot} cross-boxes)</span>'
-        elif status == "verified_same_box":
-            s_badge = '<span class="badge b-warn">VERIFIED (single-box pool)</span>'
-        elif status == "held":
-            s_badge = '<span class="badge b-held">HELD BY AUDIT</span>'
-        else:
-            s_badge = f'<span class="badge b-pending">{esc(status.upper())}</span>'
-
-        parts.append('<div class="card"><div class="card-head"><div>')
-        parts.append(f'<h4>{esc(card.get("title") or mod.get("title"))}</h4>')
-        parts.append(
-            f'<div class="card-meta">Category: <strong>{esc(mod.get("category"))}</strong> · '
-            f'Source: {esc(mod.get("agency"))} ({clock(float(mod.get("duration_s") or 0.0))}) · '
-            f'Author box: <strong>{esc(mod.get("author_box") or "—")}</strong> ({esc(mod.get("author_model") or "—")})</div>'
-        )
-        parts.append(f"</div><div>{s_badge}</div></div>")
-
-        if status == "held":
-            parts.append(
-                f'<div class="donot"><strong>Held off published kit:</strong> This draft did not pass deterministic safety gates or cross-box peer verification. '
-                f'Audit summary: {esc(mod.get("held_reason") or "see resilience-kit.json")}</div>'
-            )
-        elif card:
-            parts.append('<div class="card-grid"><div>')
-            parts.append(f'<p>{esc(card.get("summary"))}</p>')
-            parts.append('<div class="phase-grid">')
-            for heading, key in (("Before", "before_steps"), ("During", "during_steps"), ("After", "after_steps")):
-                items = card.get(key) or []
-                parts.append(f'<div class="phase"><h5>{heading}</h5><ul>')
-                for step in items:
-                    parts.append(f"<li>{esc(step)}</li>")
-                parts.append("</ul></div>")
-            parts.append("</div>")
-
-            if card.get("supply_items"):
-                parts.append(
-                    '<div class="supplies"><strong>Supplies mentioned in briefing:</strong> '
-                    + esc(" · ".join(str(x) for x in card["supply_items"]))
-                    + "</div>"
-                )
-            if card.get("do_not"):
-                parts.append(
-                    '<div class="donot"><strong>Safety Warnings (Do NOT):</strong><ul>'
-                    + "".join(f"<li>{esc(x)}</li>" for x in card["do_not"])
-                    + "</ul></div>"
-                )
-            for q in (card.get("key_quotes") or [])[:2]:
-                parts.append(f'<div class="quote">"{esc(q)}" — source audio transcript</div>')
-            parts.append("</div>")
-
-            # Right column: Multimodal visual poster + Wan2.1 video storyboard + Speech brief
-            parts.append('<div class="media-box">')
-            img = mod.get("image") or {}
-            if img.get("status") == "ok" and img.get("data_uri"):
-                parts.append(f'<img src="{img["data_uri"]}" alt="AI-illustrated preparedness poster for {esc(mod.get("slug"))}">')
-                parts.append(
-                    f'<div class="media-cap"><span class="badge b-mod">AI-ILLUSTRATED POSTER</span> '
-                    f'Box: <strong>{esc(img.get("node"))}</strong> ({esc(img.get("model"))}, {fmt_opt(img.get("latency_s"), "s")})</div>'
-                )
-            else:
-                parts.append(
-                    f'<div class="media-cap"><span class="badge b-pending">POSTER: {esc(img.get("status") or "pending_node")}</span> '
-                    f'Prompt ready for image node (<code>--resume --stages image,render</code>):<br><em>{esc(card.get("visual_prompt") or "")}</em></div>'
-                )
-
-            vid = mod.get("video") or {}
-            if vid.get("status") == "ok":
-                frames = vid.get("storyboard_uris") or []
-                if frames:
-                    parts.append('<div class="strip">' + "".join(f'<img src="{u}" alt="Generated video frame">' for u in frames) + "</div>")
-                parts.append(
-                    f'<div class="media-cap" style="margin-top:6px"><span class="badge b-mod">AI MOTION CLIP</span> '
-                    f'Box: <strong>{esc(vid.get("node"))}</strong> ({esc(vid.get("model"))}, {fmt_opt(vid.get("latency_s"), "s")}) · '
-                    f'File: <code>{esc(Path(vid.get("file") or "").name)}</code></div>'
-                )
-            elif vid.get("status"):
-                parts.append(
-                    f'<div class="media-cap" style="margin-top:6px"><span class="badge b-pending">VIDEO: {esc(vid.get("status"))}</span></div>'
-                )
-
-            sp = mod.get("speech") or {}
-            if sp.get("status") == "ok":
-                parts.append(
-                    f'<div class="media-cap" style="margin-top:6px"><span class="badge b-mod">SPOKEN BRIEFING</span> '
-                    f'Box: <strong>{esc(sp.get("node"))}</strong> ({esc(sp.get("model"))}) · '
-                    f'File: <code>{esc(Path(sp.get("file") or "").name)}</code></div>'
-                )
-            elif card.get("spoken_brief"):
-                parts.append(
-                    f'<div class="media-cap" style="margin-top:6px"><span class="badge b-pending">SPOKEN SCRIPT READY</span> '
-                    f'{esc(card.get("spoken_brief"))}</div>'
-                )
-            parts.append("</div></div>")
-
-        # Multilingual community translations
-        trs = mod.get("translations") or {}
-        if trs:
-            parts.append(f'<details><summary>Community Translations ({sum(1 for t in trs.values() if t.get("status") == "ok")}/{len(trs)} verified)</summary>')
-            for lang, tr in trs.items():
-                if tr.get("status") == "ok":
-                    pv = tr.get("peer_verify") or {}
-                    vnote = f' · Verified by <strong>{esc(pv.get("verifier_box"))}</strong> ({pv.get("fidelity_score")}/5)' if pv.get("passed") else ""
-                    parts.append(
-                        f'<div class="lang-card"><strong>{esc(tr.get("lang_name") or lang)}</strong> — '
-                        f'Translated by <strong>{esc(tr.get("translator_box"))}</strong>{vnote}'
-                        f'<div><strong>{esc(tr.get("title"))}</strong>: {esc(tr.get("summary"))}</div>'
-                        f'<ul>{"".join(f"<li>{esc(x)}</li>" for x in (tr.get("key_steps") or []))}</ul></div>'
-                    )
-                else:
-                    parts.append(
-                        f'<div class="lang-card"><strong>{esc(tr.get("lang_name") or lang)}</strong> '
-                        f'<span class="badge b-held">HELD</span> {esc(tr.get("held_reason") or "")}</div>'
-                    )
-            parts.append("</details>")
-
-        # Peer-verification audit trail & verbatim transcript
-        if reviews:
-            parts.append(f'<details class="no-print"><summary>Peer Verification Audit Trail ({len(reviews)} box reviews)</summary><table><thead><tr><th>Verifier Box</th><th>Cross-Box</th><th>Verdict</th><th>Scores (G/S/C)</th><th>Notes</th></tr></thead><tbody>')
-            for r in reviews:
-                parts.append(
-                    f'<tr><td><strong>{esc(r.get("verifier_box"))}</strong> ({esc(r.get("verifier_model"))})</td>'
-                    f'<td>{"Yes" if r.get("cross_box") else "No (same box)"}</td>'
-                    f'<td>{esc(r.get("verdict"))}</td>'
-                    f'<td>{fmt_opt(r.get("grounding_score"))} / {fmt_opt(r.get("safety_score"))} / {fmt_opt(r.get("completeness_score"))}</td>'
-                    f'<td>{esc(r.get("notes"))}</td></tr>'
-                )
-            parts.append("</tbody></table></details>")
-
-        if mod.get("transcript"):
-            t_boxes = sorted({str(s.get("node") or "") for s in (mod.get("segments") or []) if s.get("node")})
-            parts.append(
-                f'<details class="no-print"><summary>Verbatim Whisper Transcript &amp; Audio Provenance (SHA-256: {esc(str(mod.get("sha256") or "")[:16])}… · Box: {esc(", ".join(t_boxes) or "—")})</summary>'
-                f'<div class="transcript">{esc(mod.get("transcript"))}</div></details>'
-            )
-        parts.append("</div>")
-    parts.append("</div></div>")
-
     # Footer
     parts.append(
         '<div class="footer">ResilienceKit.exe · Built on CommunityTokens.org distributed public compute · '
         f'Pool snapshot chat={len(pool_snap.get("chat_boxes") or {})} transcribe={len(pool_snap.get("transcribe_boxes") or {})} '
-        f'images={len(pool_snap.get("image_boxes") or {})} video={len(pool_snap.get("video_boxes") or {})} '
+        f'images={len(pool_snap.get("image_boxes") or {})} '
         f'speech={len(pool_snap.get("speech_boxes") or {})} · Audio: U.S. CDC Public Domain (17 U.S.C. 105)</div>'
     )
     parts.append("</div></body></html>")
@@ -2350,7 +2529,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--chunk-seconds", type=int, default=90, help="Audio chunk length for Whisper (default: 90s)")
     p.add_argument("--max-tokens", type=int, default=1100, help="Max completion tokens for authoring/translation")
     p.add_argument("--max-modules", type=int, default=0, help="Limit number of corpus modules (0 = all)")
-    p.add_argument("--max-videos", type=int, default=2, help="Max Wan2.1 awareness video clips to generate (default: 2; 0 to skip)")
+    p.add_argument("--panels", type=int, default=3, help="Illustrated infographic poster panels per module (default: 3: Before/During/After)")
+    p.add_argument("--max-videos", type=int, default=0, help="Optional Wan2.1 video clips to generate (default: 0, disabled)")
     p.add_argument("--image-size", default="1024x1024", help="Image generation size (default: 1024x1024)")
     p.add_argument("--image-steps", type=int, default=8, help="Image generation steps (default: 8)")
     p.add_argument("--exclude-box", action="append", default=[], help="Box name to exclude from routing (repeatable)")
@@ -2384,6 +2564,10 @@ def main(argv: list[str] | None = None) -> int:
     ckpt_path = out_dir / "resilience-kit.json"
     if args.resume and ckpt_path.exists():
         state = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        default_cats = {d["slug"]: d["category"] for d in DEFAULT_CORPUS}
+        for mod in state.get("modules") or []:
+            if mod.get("slug") in default_cats:
+                mod["category"] = default_cats[mod["slug"]]
         log(f"[resume] loaded checkpoint from {ckpt_path} ({len(state.get('modules') or [])} modules)")
     else:
         if args.manifest:
@@ -2543,38 +2727,51 @@ def main(argv: list[str] | None = None) -> int:
     media_dir = out_dir / "media"
     media_dir.mkdir(parents=True, exist_ok=True)
 
-    # S6a: Visual Preparedness Poster Generation (/v1/images/generations)
-    if "image" in wanted_stages:
+    # S6a: Visual 3-Panel Instructional Infographic Poster Generation (/v1/images/generations)
+    if "image" in wanted_stages and args.panels > 0:
         for mod in state["modules"]:
             if mod.get("status") not in ("verified", "verified_same_box"):
                 continue
-            if (mod.get("image") or {}).get("status") == "ok":
-                continue
-            prompt = clean_text(str((mod.get("card") or {}).get("visual_prompt") or ""))
-            if not prompt:
-                continue
-            if not pool.image_boxes:
-                mod["image"] = {"status": "pending_node", "prompt": prompt, "note": "No online image box during this run; re-run with --resume --stages image,render once an image node connects."}
-                continue
-            log(f"[image] generating visual poster for {mod['slug']}")
-            rec, img_bytes, mime = pool.generate_image(prompt, model=args.image_model, size=args.image_size, steps=args.image_steps)
-            if rec.get("ok") and img_bytes:
-                ext = ".jpg" if "jpeg" in mime else ".png"
-                img_path = media_dir / f"{mod['slug']}-poster{ext}"
-                img_path.write_bytes(img_bytes)
-                mod["image"] = {
-                    "status": "ok",
-                    "file": str(img_path),
-                    "sha256": sha256_bytes(img_bytes),
-                    "node": rec["node"],
-                    "model": rec["model"],
-                    "latency_s": rec["latency_s"],
-                    "prompt": prompt,
-                    "data_uri": image_bytes_to_thumbnail_uri(img_bytes),
-                }
-            else:
-                mod["image"] = {"status": "failed", "error": rec.get("error", ""), "prompt": prompt}
-            checkpoint()
+            panels = ensure_poster_panels(pool, mod, max(1, min(3, args.panels)))
+            updated = False
+            for idx, panel in enumerate(panels):
+                if panel.get("status") == "ok" and panel.get("data_uri"):
+                    continue
+                prompt = clean_text(str(panel.get("prompt") or ""))
+                if not prompt:
+                    continue
+                if not pool.image_boxes:
+                    panel["status"] = "pending_node"
+                    updated = True
+                    continue
+                log(f"[image] generating panel {idx + 1}/{len(panels)} ({panel['phase']}) for {mod['slug']}")
+                rec, img_bytes, mime = pool.generate_image(
+                    prompt, model=args.image_model, size=args.image_size, steps=args.image_steps
+                )
+                if rec.get("ok") and img_bytes:
+                    ext = ".jpg" if "jpeg" in mime else ".png"
+                    img_path = media_dir / f"{mod['slug']}-panel-{idx + 1}-{panel['phase']}{ext}"
+                    img_path.write_bytes(img_bytes)
+                    panel.update(
+                        {
+                            "status": "ok",
+                            "file": str(img_path),
+                            "sha256": sha256_bytes(img_bytes),
+                            "node": rec["node"],
+                            "model": rec["model"],
+                            "latency_s": rec["latency_s"],
+                            "data_uri": image_bytes_to_thumbnail_uri(img_bytes, max_dim=576, quality=76),
+                        }
+                    )
+                else:
+                    panel.update({"status": "failed", "error": rec.get("error", "")})
+                updated = True
+                if idx == 0:
+                    mod["image"] = dict(panel)
+                checkpoint()
+            if updated and panels and not mod.get("image"):
+                mod["image"] = dict(panels[0])
+                checkpoint()
 
     # S6b: Motion Awareness Video Generation (/v1/videos)
     if "video" in wanted_stages and args.max_videos > 0:
