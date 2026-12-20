@@ -80,14 +80,15 @@ window.CT = (function () {
     try {
       res = await fetch(path, init);
     } catch (e) {
-      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again." };
+      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again.", retryAfter: "" };
     }
+    const retryAfter = res.headers ? res.headers.get("Retry-After") || "" : "";
     let data = null;
     try {
       data = await res.json(); // the same signal bounds the body
     } catch (e) {
       if (late(e)) {
-        return { ok: false, status: 0, data: null, message: LATE };
+        return { ok: false, status: 0, data: null, message: LATE, retryAfter: "" };
       }
       data = null;
     }
@@ -95,7 +96,7 @@ window.CT = (function () {
     if (!res.ok && !message) {
       message = "The server answered " + res.status + ".";
     }
-    return { ok: res.ok, status: res.status, data: data, message: message };
+    return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter };
   }
 
   // poller runs fn every `every` ms, one call at a time, and sleeps while the tab is hidden.

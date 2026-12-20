@@ -108,6 +108,26 @@ minute (read on 11 December 2026, when December's use stood at 353
 minutes). Read the remaining minutes before the freeze on Tuesday 15
 December 2026.
 
+## Raising the key limit before an event
+
+The gateway allows 5 new consumer keys per client address each hour by
+default. Attendees at a meetup or workshop share the venue Wi-Fi address, so
+the sixth person hits a 429 refusal unless the steward raises the limit first.
+
+Before an event starts, run:
+
+```
+deploy/admin.sh key-rate 100
+```
+
+Pick a whole number `N` that covers the expected room size. The setting writes
+to SQLite and applies to the next `POST /api/keys` call without restarting the
+gateway. Once the event ends, return the limit to its default:
+
+```
+deploy/admin.sh key-rate 5
+```
+
 ## Switch a box off
 
 Switch a box off to stop its calls until a problem is understood, and bring

@@ -1291,3 +1291,25 @@ func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 		t.Error("index.html should not render the redundant Featured Hero Boxes strip inside CommunityShowcase.exe")
 	}
 }
+
+// TestKeyRefusalGuidance verifies app.js turns 429 and 503 refusals from POST /api/keys into
+// plain-language guidance with a local HH:MM retry time and a link to /messenger.
+func TestKeyRefusalGuidance(t *testing.T) {
+	app, common := read(t, "app.js"), read(t, "common.js")
+	if !strings.Contains(common, `Retry-After`) {
+		t.Error("common.js does not read the Retry-After response header")
+	}
+	for _, want := range []string{
+		`r.status === 429`,
+		`r.status === 503`,
+		`r.data.retry_at`,
+		`This network has used its keys for this hour. Try again at `,
+		`, or paste a key you saved.`,
+		`New keys are paused. Keys already issued still work.`,
+		`"/messenger"`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+}

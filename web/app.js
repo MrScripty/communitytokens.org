@@ -418,6 +418,32 @@
   keyOnClick($("key-dashboard"), () => (consumerKey ? "/dashboard#k=" + encodeURIComponent(consumerKey) : ""));
   keyOnClick($("key-messenger"), () => (consumerKey ? "/messenger#k=" + encodeURIComponent(consumerKey) : ""));
 
+  function retryDate(r) {
+    if (r.data && typeof r.data.retry_at === "string") {
+      const d = new Date(r.data.retry_at);
+      if (!Number.isNaN(d.getTime())) {
+        return d;
+      }
+    }
+    const wait = Number.parseInt(r.retryAfter || "", 10);
+    if (Number.isFinite(wait) && wait > 0) {
+      return new Date(Date.now() + wait * 1000);
+    }
+    return null;
+  }
+
+  function localHHMM(d) {
+    return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+
+  function showKeyRefusal(msg, text) {
+    const link = document.createElement("a");
+    link.href = "/messenger";
+    link.textContent = "Open the messenger";
+    msg.replaceChildren(document.createTextNode(text + " "), link, document.createTextNode("."));
+    msg.classList.add("error");
+  }
+
   $("key-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const msg = $("key-message");
@@ -432,7 +458,17 @@
     const r = await call("POST", "/api/keys", { body: { accept: true, label: $("key-label").value.trim() } });
     btn.disabled = false;
     if (!r.ok || !r.data || !r.data.key) {
-      say(msg, r.message || "The server's answer lacks a key.", true);
+      if (r.status === 429) {
+        const at = retryDate(r);
+        const text = at
+          ? "This network has used its keys for this hour. Try again at " + localHHMM(at) + ", or paste a key you saved."
+          : "This network has used its keys for this hour. Try again later, or paste a key you saved.";
+        showKeyRefusal(msg, text);
+      } else if (r.status === 503) {
+        showKeyRefusal(msg, "New keys are paused. Keys already issued still work.");
+      } else {
+        say(msg, r.message || "The server's answer lacks a key.", true);
+      }
       return;
     }
     say(msg, "");

@@ -241,6 +241,57 @@ func TestKeyIssueLimits(t *testing.T) {
 	expectError(t, e.post("test-keys", k.Key, chatBody("m1", "q", true)), 503, "box offline")
 }
 
+// TestKeyRefusalSaysWhenToRetry: when the per-address hourly key limit refuses a request, the 429
+// carries Retry-After in seconds and retry_at in RFC3339 UTC computed from the oldest key in the
+// current 1-hour window, alongside the existing error message.
+func TestKeyRefusalSaysWhenToRetry(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
+	fc := clockAt(t0)
+	e := newGatewayEnv(t, fc)
+	const addr = "203.0.113.99"
+	xff := []string{"X-Forwarded-For", addr}
+
+	// Keys at minutes 0, 10, 20, 30, 40.
+	for i := 0; i < 5; i++ {
+		if i > 0 {
+			fc.Advance(10 * time.Minute)
+		}
+		e.do("POST", "/api/keys", map[string]any{"accept": true}, xff...).want(t, 200)
+	}
+
+	// At minute 50, the oldest key (minute 0) leaves the 1-hour window at minute 60 (600 s away).
+	fc.Advance(10 * time.Minute)
+	r := e.do("POST", "/api/keys", map[string]any{"accept": true}, xff...)
+	r.wantError(t, http.StatusTooManyRequests, "5 keys an hour")
+	if got := r.hdr.Get("Retry-After"); got != "600" {
+		t.Errorf("Retry-After = %q, want %q", got, "600")
+	}
+	var body struct {
+		RetryAt string `json:"retry_at"`
+	}
+	r.decode(t, &body)
+	wantRetryAt := t0.Add(time.Hour).Format(time.RFC3339)
+	if body.RetryAt != wantRetryAt {
+		t.Errorf("retry_at = %q, want %q", body.RetryAt, wantRetryAt)
+	}
+
+	// One millisecond before minute 60, Retry-After rounds up to the 1-second minimum.
+	fc.set(t0.Add(time.Hour - time.Millisecond))
+	r2 := e.do("POST", "/api/keys", map[string]any{"accept": true}, xff...)
+	r2.wantError(t, http.StatusTooManyRequests, "5 keys an hour")
+	if got := r2.hdr.Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After near boundary = %q, want %q", got, "1")
+	}
+	r2.decode(t, &body)
+	if body.RetryAt != wantRetryAt {
+		t.Errorf("retry_at near boundary = %q, want %q", body.RetryAt, wantRetryAt)
+	}
+
+	// At minute 60, the oldest key has aged out and a new key succeeds.
+	fc.set(t0.Add(time.Hour))
+	e.do("POST", "/api/keys", map[string]any{"accept": true}, xff...).want(t, 200)
+}
+
 // TestClientIP: the last X-Forwarded-For entry counts, and only on requests from loopback, which is
 // Caddy (ruling 8 as corrected).
 func TestClientIP(t *testing.T) {

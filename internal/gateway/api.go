@@ -505,13 +505,29 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	key := newKey()
 	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r), Note: clip(req.Label)}
-	ok, err := g.st.InsertKeyLimited(sctx, k, now.Add(-store.KeyRateWindow), rate)
+	ok, retryAt, err := g.st.InsertKeyLimitedRetry(sctx, k, now.Add(-store.KeyRateWindow), rate)
 	if err != nil {
 		internalError(w, "keys", err)
 		return
 	}
 	if !ok {
-		writeError(w, http.StatusTooManyRequests, "key limit reached: "+strconv.Itoa(rate)+" keys an hour from one address")
+		if retryAt.IsZero() {
+			retryAt = now.UTC().Add(store.KeyRateWindow)
+		}
+		secs := int(math.Ceil(retryAt.Sub(now).Seconds()))
+		if secs < 1 {
+			secs = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		var resp struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			RetryAt string `json:"retry_at"`
+		}
+		resp.Error.Message = "key limit reached: " + strconv.Itoa(rate) + " keys an hour from one address"
+		resp.RetryAt = retryAt.UTC().Format(time.RFC3339)
+		writeJSON(w, http.StatusTooManyRequests, resp)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"key": key, "key_id": k.ID, "label": k.Label})
