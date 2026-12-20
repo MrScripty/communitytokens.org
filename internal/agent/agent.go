@@ -173,7 +173,7 @@ func SaveConfig(path string, c Config) error {
 		return err
 	}
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(filepath.Dir(path), 0o700); err != nil {
+		if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G302: owner-only directory requires 0700 execute bit
 			return err
 		}
 	}
@@ -1588,8 +1588,8 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 		return never, fmt.Errorf("the gateway answered hello with %q", w.T)
 	}
 	welcomedAt := r.env.Now()
-	r.say("connected: %s is online at %s, sharing %s", r.cfg.Box, apiAddress(r.server, r.cfg.Box),
-		strings.Join(modelNames(r.card.Models), ", "))
+	r.say("connected: %s is online at %s, sharing %s. Press Ctrl-C or run ct-agent stop to stop sharing.",
+		r.cfg.Box, apiAddress(r.server, r.cfg.Box), strings.Join(modelNames(r.card.Models), ", "))
 	return welcomedAt, r.serve(ctx, ws, codec)
 }
 
