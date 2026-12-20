@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/past5/communitytokens.org/web"
 )
 
 const localOrigin = "http://communitytokens.localhost:8080"
@@ -240,4 +242,33 @@ func TestStrictTransportSecurity(t *testing.T) {
 		e := newEnv("communitytokens.localhost", localOrigin)
 		checkAll(t, e, "communitytokens.localhost", ":8080", "")
 	})
+}
+
+// TestSecurityPageHeaders verifies GET /security through the gateway serves 200 text/html with
+// standard security headers and HSTS under an https:// origin.
+func TestSecurityPageHeaders(t *testing.T) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) {
+		g.Site = web.Handler()
+	})
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/security", nil)
+	r.Host = "communitytokens.org"
+	got := e.serve(r)
+	if got.status != http.StatusOK {
+		t.Fatalf("GET /security: %d %s", got.status, got.body)
+	}
+	if ct := got.hdr.Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if ns := got.hdr.Get("X-Content-Type-Options"); ns != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", ns)
+	}
+	if rp := got.hdr.Get("Referrer-Policy"); rp != "no-referrer" {
+		t.Errorf("Referrer-Policy = %q", rp)
+	}
+	if csp := got.hdr.Get("Content-Security-Policy"); csp != wantCSP("https://*.communitytokens.org") {
+		t.Errorf("Content-Security-Policy = %q", csp)
+	}
+	if hsts := got.hdr.Get("Strict-Transport-Security"); hsts != "max-age=300" {
+		t.Errorf("Strict-Transport-Security = %q", hsts)
+	}
 }

@@ -3829,3 +3829,42 @@ td.none {
 .home-showcase-actions .button {
   padding: 0.35rem 0.85rem;
 }
+
+/* Security and Privacy FAQ */
+
+.faq-body {
+  display: grid;
+  gap: 1rem;
+}
+
+.faq-toc-list {
+  margin: 0;
+  padding-left: 1.3rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.faq-item {
+  gap: 0.7rem;
+}
+
+.faq-item h3 {
+  font-size: clamp(1.1rem, 2.2vw, 1.35rem);
+  line-height: 1.25;
+}
+
+.faq-item p,
+.faq-item li {
+  max-width: 66ch;
+}
+
+.faq-item code {
+  overflow-wrap: anywhere;
+}
+
+.faq-list {
+  margin: 0;
+  padding-left: 1.3rem;
+  display: grid;
+  gap: 0.5rem;
+}
