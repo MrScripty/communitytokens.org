@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, forgetSecret, revealSecret, keyOnClick } = CT;
+  const { $, num, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
   // Card values are the producer's to set. Only these shapes go into a shell or Python example.
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
@@ -40,6 +40,11 @@
 
   $("owner-key-show").addEventListener("click", () => {
     revealSecret("owner-key-value", $("owner-key-show").getAttribute("aria-pressed") !== "true");
+  });
+
+  $("key-show").addEventListener("click", () => {
+    revealSecret("key-value", $("key-show").getAttribute("aria-pressed") !== "true");
+    renderExamples();
   });
 
   const siteHost = location.host.replace(/^www\./, "");
@@ -418,6 +423,32 @@
   keyOnClick($("key-dashboard"), () => (consumerKey ? "/dashboard#k=" + encodeURIComponent(consumerKey) : ""));
   keyOnClick($("key-messenger"), () => (consumerKey ? "/messenger#k=" + encodeURIComponent(consumerKey) : ""));
 
+  function retryDate(r) {
+    if (r.data && typeof r.data.retry_at === "string") {
+      const d = new Date(r.data.retry_at);
+      if (!Number.isNaN(d.getTime())) {
+        return d;
+      }
+    }
+    const wait = Number.parseInt(r.retryAfter || "", 10);
+    if (Number.isFinite(wait) && wait > 0) {
+      return new Date(Date.now() + wait * 1000);
+    }
+    return null;
+  }
+
+  function localHHMM(d) {
+    return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+
+  function showKeyRefusal(msg, text) {
+    const link = document.createElement("a");
+    link.href = "/messenger";
+    link.textContent = "Open the messenger";
+    msg.replaceChildren(document.createTextNode(text + " "), link, document.createTextNode("."));
+    msg.classList.add("error");
+  }
+
   $("key-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const msg = $("key-message");
@@ -432,12 +463,22 @@
     const r = await call("POST", "/api/keys", { body: { accept: true, label: $("key-label").value.trim() } });
     btn.disabled = false;
     if (!r.ok || !r.data || !r.data.key) {
-      say(msg, r.message || "The server's answer lacks a key.", true);
+      if (r.status === 429) {
+        const at = retryDate(r);
+        const text = at
+          ? "This network has used its keys for this hour. Try again at " + localHHMM(at) + ", or paste a key you saved."
+          : "This network has used its keys for this hour. Try again later, or paste a key you saved.";
+        showKeyRefusal(msg, text);
+      } else if (r.status === 503) {
+        showKeyRefusal(msg, "New keys are paused. Keys already issued still work.");
+      } else {
+        say(msg, r.message || "The server's answer lacks a key.", true);
+      }
       return;
     }
     say(msg, "");
     consumerKey = r.data.key;
-    $("key-value").textContent = consumerKey;
+    setSecret("key-value", consumerKey);
     showVouch(typeof r.data.label === "string" && /^[a-z2-7]{6}$/.test(r.data.label) ? r.data.label : "");
     btn.textContent = "Get another key";
     await pollCards(); // the examples name the first online box
@@ -521,20 +562,22 @@
         ? "The examples call " + card.name + (card.status === "online" ? ", which is online." : ", which is offline right now.")
         : "Replace BOX and MODEL with a box and model from a card on the dashboard."
     );
-    setText($("example-curl"),
+    const shown = $("key-show").getAttribute("aria-pressed") === "true";
+    const displayedKey = shown ? consumerKey : "ctk_your_key";
+    const curlWith = (k) =>
       "curl " + base + "/chat/completions \\\n" +
-      '  -H "Authorization: Bearer ' + consumerKey + '" \\\n' +
+      '  -H "Authorization: Bearer ' + k + '" \\\n' +
       '  -H "Content-Type: application/json" \\\n' +
       "  -d '{\n" +
       '    "model": "' + model + '",\n' +
       '    "messages": [{"role": "user", "content": "Hello"}],\n' +
       '    "stream": true\n' +
-      "  }'");
-    setText($("example-python"),
+      "  }'";
+    const pythonWith = (k) =>
       "from openai import OpenAI\n\n" +
       "client = OpenAI(\n" +
       '    base_url="' + base + '",\n' +
-      '    api_key="' + consumerKey + '",\n' +
+      '    api_key="' + k + '",\n' +
       ")\n" +
       "stream = client.chat.completions.create(\n" +
       '    model="' + model + '",\n' +
@@ -544,7 +587,9 @@
       "for chunk in stream:\n" +
       "    if chunk.choices and chunk.choices[0].delta.content:\n" +
       '        print(chunk.choices[0].delta.content, end="", flush=True)\n' +
-      "print()");
+      "print()";
+    setSecretText("example-curl", curlWith(consumerKey), curlWith(displayedKey));
+    setSecretText("example-python", pythonWith(consumerKey), pythonWith(displayedKey));
   }
 
   // ---- Featured Community Showcase & Hero Boxes ----

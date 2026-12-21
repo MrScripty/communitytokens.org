@@ -919,27 +919,48 @@ func forgetKeyAddresses(ctx context.Context, q execer, before time.Time) error {
 // every key created at or before since loses its address, which the limit no longer counts. It
 // reports whether k was inserted.
 func (s *Store) InsertKeyLimited(ctx context.Context, k Key, since time.Time, max int) (bool, error) {
+	ok, _, err := s.InsertKeyLimitedRetry(ctx, k, since, max)
+	return ok, err
+}
+
+// InsertKeyLimitedRetry behaves like InsertKeyLimited and, when the limit refuses k, also returns
+// the earliest UTC time a key from k.IP leaves the current window so another key can be issued.
+func (s *Store) InsertKeyLimitedRetry(ctx context.Context, k Key, since time.Time, max int) (bool, time.Time, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := forgetKeyAddresses(ctx, tx, since); err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
 	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
 SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
 	if err := changed(res, err); err != nil {
 		if errors.Is(err, ErrStale) {
-			return false, tx.Commit() // the addresses blanked above stay blank
+			var oldestUnix int64
+			offset := max - 1
+			if offset < 0 {
+				offset = 0
+			}
+			qerr := tx.QueryRowContext(ctx,
+				`SELECT created_at FROM keys WHERE ip=? AND owner_box='' AND created_at>? ORDER BY created_at DESC LIMIT 1 OFFSET ?`,
+				k.IP, since.Unix(), offset).Scan(&oldestUnix)
+			var retryAt time.Time
+			if qerr == nil {
+				retryAt = time.Unix(oldestUnix, 0).UTC().Add(KeyRateWindow)
+			} else if !errors.Is(qerr, sql.ErrNoRows) {
+				return false, time.Time{}, qerr
+			}
+			return false, retryAt, tx.Commit() // the addresses blanked above stay blank
 		}
-		return false, err
+		return false, time.Time{}, err
 	}
 	if err := insertEvent(ctx, tx, k.CreatedAt, EventKeyIssued, "", ""); err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
-	return true, tx.Commit()
+	return true, time.Time{}, tx.Commit()
 }
 
 // DisableKey disables the key whose id is ref or, failing that, the one key whose label is ref.
