@@ -155,7 +155,14 @@
         </div>
         <div id="quick-start" class="quick-start" role="region" aria-labelledby="quick-start-title" hidden>
           <h3 id="quick-start-title">Start Public AI Chat</h3>
-          <p class="quick-start-notice">Prompts run on a volunteer's computer, which can read them. Do not send personal or confidential information. Fair-use limits apply; token counts alone are logged. Your browser session lasts 24 hours in this tab.</p>
+          <p class="quick-start-notice">Prompts run on a volunteer's computer, which can read them. Do not send personal or confidential information. Fair-use limits apply; token counts alone are logged. Your browser session lasts 24 hours.</p>
+          <div class="quick-start-persist">
+            <label class="quick-start-remember">
+              <input id="quick-start-remember" type="checkbox" checked aria-describedby="quick-start-warning">
+              <span>Remember this 24-hour session on this device</span>
+            </label>
+            <p id="quick-start-warning" class="quick-start-warning">Stored in this browser for up to 24 hours. Uncheck on a shared or public computer.</p>
+          </div>
           <div class="quick-start-actions">
             <button id="quick-start-btn" class="btn btn-go quick-start-btn" type="button">Accept &amp; Start Chatting</button>
             <button id="quick-start-paste" class="btn btn-sm quick-start-paste" type="button">Have a developer API key? Paste it</button>

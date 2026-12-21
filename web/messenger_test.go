@@ -155,11 +155,52 @@ func TestChatKeepsToCSP(t *testing.T) {
 		t.Error("the script is not in the head, so it would run after the body is drawn")
 	}
 	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
-		"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
+		"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "sessionStorage",
 		"indexedDB", "document.cookie", "console.", "http://", "https://", "setTimeout(\"", "location.href =", "location.assign",
 		"window.open", "postMessage", "sendBeacon", "caches."} {
 		if strings.Contains(js, bad) {
 			t.Errorf("messenger.js uses %q", bad)
+		}
+	}
+	// ADR 0041: localStorage is allowed only in messenger.js inside the isolated 24-hour session
+	// key helper (readStoredSession, saveStoredSession, clearStoredSession), keyed by
+	// SESSION_STORAGE_KEY. Every other chat file keeps zero localStorage access.
+	for name, content := range map[string]string{
+		"messenger.html":    html,
+		"messenger.css":     css,
+		"window-buttons.js": read(t, "window-buttons.js"),
+	} {
+		if strings.Contains(content, "localStorage") {
+			t.Errorf("%s uses localStorage; only messenger.js's scoped session helper may access it", name)
+		}
+	}
+	messengerJS := readChat(t, "messenger.js")
+	noComments := regexp.MustCompile(`(?m)^\s*//.*$|\s// .*$`).ReplaceAllString(messengerJS, "")
+	var lsLines []string
+	for _, line := range strings.Split(noComments, "\n") {
+		if strings.Contains(line, "localStorage") {
+			lsLines = append(lsLines, strings.TrimSpace(line))
+		}
+	}
+	wantLS := []string{
+		`window.localStorage.getItem(SESSION_STORAGE_KEY)`,
+		`window.localStorage.setItem(SESSION_STORAGE_KEY,`,
+		`window.localStorage.removeItem(SESSION_STORAGE_KEY)`,
+	}
+	if len(lsLines) != len(wantLS) {
+		t.Errorf("messenger.js has %d localStorage lines (%q), want %d scoped helper calls", len(lsLines), lsLines, len(wantLS))
+	} else {
+		for _, want := range wantLS {
+			found := false
+			for _, line := range lsLines {
+				if strings.Contains(line, want) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("messenger.js localStorage lines %q lack %q", lsLines, want)
+			}
 		}
 	}
 	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
@@ -857,6 +898,67 @@ func TestChatQuickStartOnboarding(t *testing.T) {
 		}
 	}
 	for _, want := range []string{`.quick-start`, `.quick-start-btn`, `.show-key-paste`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
+
+// TestChatRememberSessionKey verifies #324 (ADR 0041): /messenger remembers 24-hour session keys
+// in localStorage behind a default-checked checkbox with a shared-device warning, expires stale
+// entries on load, clears storage on 401 and Forget session, and keeps permanent developer keys
+// and #k= hand-off keys out of localStorage.
+func TestChatRememberSessionKey(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	text := regexp.MustCompile(`\s+`).ReplaceAllString(html, " ")
+	for _, want := range []string{
+		`id="quick-start-remember"`,
+		`Remember this 24-hour session on this device`,
+		`id="quick-start-warning"`,
+		`Stored in this browser for up to 24 hours. Uncheck on a shared or public computer.`,
+		`aria-describedby="quick-start-warning"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	rememberInput := regexp.MustCompile(`<input\b[^>]*\bid="quick-start-remember"[^>]*>`).FindString(html)
+	if !strings.Contains(rememberInput, `type="checkbox"`) || !regexp.MustCompile(`\bchecked\b`).MatchString(rememberInput) {
+		t.Errorf("quick-start-remember input %q must be a checkbox checked by default", rememberInput)
+	}
+	for _, want := range []string{
+		`const SESSION_STORAGE_KEY = "ct.messenger.session.v1";`,
+		`function readStoredSession(`,
+		`function saveStoredSession(`,
+		`function clearStoredSession(`,
+		`Date.parse(`,
+		`Date.now() >=`,
+		`"Forget session"`,
+		`quickStartRemember: $("quick-start-remember")`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	if top, _, ok := strings.Cut(js, `document.addEventListener("DOMContentLoaded"`); !ok || strings.Contains(top, "saveStoredSession(") {
+		t.Error("top-level #k= fragment handler must not write keys to localStorage")
+	}
+	if useKeyBody := chatFunc(t, js, "useKey"); strings.Contains(useKeyBody, "saveStoredSession(") || strings.Contains(useKeyBody, "localStorage") {
+		t.Error("useKey must not write manual developer keys to localStorage")
+	}
+	for _, name := range []string{"forgetKey", "forgetSessionEnded"} {
+		if !strings.Contains(chatFunc(t, js, name), "clearStoredSession()") {
+			t.Errorf("%s does not clear stored session key", name)
+		}
+	}
+	mintBody := chatFunc(t, js, "mintSessionKey")
+	if !strings.Contains(mintBody, "saveStoredSession(") || !strings.Contains(mintBody, "expires_at") {
+		t.Error("mintSessionKey does not store session key with expires_at")
+	}
+	if !strings.Contains(chatFunc(t, js, "forgetSessionEnded"), "quickStartRemember") {
+		t.Error("forgetSessionEnded does not wire the remember choice on 401 recovery")
+	}
+	for _, want := range []string{`.quick-start-remember`, `.quick-start-warning`} {
 		if !strings.Contains(css, want) {
 			t.Errorf("messenger.css lacks %q", want)
 		}

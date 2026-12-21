@@ -656,6 +656,40 @@ label,
   color: var(--ink);
 }
 
+.quick-start-persist {
+  margin: 0 0 0.55rem;
+}
+
+.quick-start-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.quick-start-remember input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+
+.quick-start-warning {
+  margin: 0.2rem 0 0 1.5rem;
+  font-size: 0.92rem;
+  color: var(--dark);
+}
+
+.key-note-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
 .quick-start-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1658,6 +1692,15 @@ label,
 
   .quick-start {
     padding: 0.55rem 0.6rem;
+  }
+
+  .quick-start-remember {
+    align-items: flex-start;
+  }
+
+  .quick-start-warning {
+    margin: 0.2rem 0 0;
+    font-size: 0.88rem;
   }
 
   .quick-start-actions {

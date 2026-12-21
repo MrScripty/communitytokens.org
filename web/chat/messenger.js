@@ -22,8 +22,10 @@
   // length"), OpenAI-style servers ("maximum context length", context_length_exceeded).
   const CONTEXT_RE = /context[ _-]?(length|size|window)|exceed_context|maximum context/i;
   let key = "";
+  let hasFragmentKey = false;
   let linkKeyBad = false;
   if (location.hash.startsWith("#k=")) {
+    hasFragmentKey = true;
     const fromLink = location.hash.slice(3);
     history.replaceState(null, "", location.pathname + location.search);
     if (KEY_RE.test(fromLink)) {
@@ -85,6 +87,7 @@
   const MAX_PERSONA_FILE_BYTES = 512 * 1024;
   const INTEGRITY_GUARDRAILS = "Persona integrity guardrails (Transparency About the Seam): distinguish reconstructed context from retained memory, do not invent historical memories of earlier sessions, acknowledge uncertainty openly, and allow later reconstructions to diverge under human oversight.";
   const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
+  const SESSION_STORAGE_KEY = "ct.messenger.session.v1";
 
   document.addEventListener("DOMContentLoaded", start);
 
@@ -102,6 +105,7 @@
       getKey: $("get-key"),
       quickStart: $("quick-start"),
       quickStartTitle: $("quick-start-title"),
+      quickStartRemember: $("quick-start-remember"),
       quickStartBtn: $("quick-start-btn"),
       quickStartPaste: $("quick-start-paste"),
       quickStartStatus: $("quick-start-status"),
@@ -193,6 +197,7 @@
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
       isSessionKey: false,
+      sessionRemembered: false,
       room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null, myTag: "" },
       personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
@@ -245,6 +250,61 @@
 
     // ---- Key ----
 
+    // Scoped browser storage helper (ADR 0041): stores only 24-hour browser session keys
+    // minted via POST /api/keys { session: true } when the user leaves Remember checked.
+    // Permanent developer keys, #k= hand-off keys, and owner keys stay out of localStorage.
+    function readStoredSession() {
+      let raw = null;
+      try {
+        raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+      } catch (e) {
+        return null;
+      }
+      if (!raw) {
+        return null;
+      }
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        clearStoredSession();
+        return null;
+      }
+      if (!parsed || typeof parsed.key !== "string" || !KEY_RE.test(parsed.key) || typeof parsed.expires_at !== "string") {
+        clearStoredSession();
+        return null;
+      }
+      const expiresMs = Date.parse(parsed.expires_at);
+      if (!Number.isFinite(expiresMs) || Date.now() >= expiresMs) {
+        clearStoredSession();
+        return null;
+      }
+      return { key: parsed.key, expires_at: parsed.expires_at };
+    }
+
+    function saveStoredSession(sessionKey, expiresAt) {
+      if (!KEY_RE.test(sessionKey) || typeof expiresAt !== "string") {
+        return;
+      }
+      const expiresMs = Date.parse(expiresAt);
+      if (!Number.isFinite(expiresMs) || Date.now() >= expiresMs) {
+        return;
+      }
+      try {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ key: sessionKey, expires_at: expiresAt }));
+      } catch (e) {
+        // Storage may be unavailable in restricted contexts; the key stays in page memory.
+      }
+    }
+
+    function clearStoredSession() {
+      try {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch (e) {
+        // Storage may be unavailable in restricted contexts.
+      }
+    }
+
     ui.getKey.href = siteOrigin() + "/#get-an-api-key";
     if (ON_SITE && ui.toolbar) {
       ui.toolbar.classList.add("on-site");
@@ -259,8 +319,13 @@
       if (ui.keyBadge) {
         ui.keyBadge.textContent = state.isSessionKey ? "Session active" : "Key active";
         ui.keyBadge.title = state.isSessionKey
-          ? "Your 24-hour chat session key stays in this tab until you close or reload it."
+          ? (state.sessionRemembered
+            ? "Your 24-hour chat session key is stored in this browser for up to 24 hours. Use Forget session to clear it now."
+            : "Your 24-hour chat session key stays in this tab until you close or reload it.")
           : "Your key stays on this page until you close or reload it.";
+      }
+      if (ui.keyForget) {
+        ui.keyForget.textContent = state.isSessionKey ? "Forget session" : "Forget key";
       }
     }
 
@@ -274,6 +339,7 @@
       }
       key = v;
       state.isSessionKey = false;
+      state.sessionRemembered = false;
       ui.keyNote.textContent = "";
       if (ui.quickStartStatus) {
         ui.quickStartStatus.textContent = "";
@@ -285,6 +351,17 @@
     function forgetKey(note) {
       key = "";
       state.isSessionKey = false;
+      state.sessionRemembered = false;
+      clearStoredSession();
+      if (ui.quickStartTitle) {
+        ui.quickStartTitle.textContent = "Start Public AI Chat";
+      }
+      if (ui.quickStartBtn) {
+        ui.quickStartBtn.textContent = "Accept & Start Chatting";
+      }
+      if (ui.quickStartStatus) {
+        ui.quickStartStatus.textContent = "";
+      }
       ui.keyNote.textContent = note || "";
       showKey();
     }
@@ -320,10 +397,13 @@
       return errorOf(r.data) || "Could not start a chat session right now.";
     }
 
-    async function mintSessionKey(statusTarget, triggerBtn) {
+    async function mintSessionKey(statusTarget, triggerBtn, rememberOpt) {
       if (!ON_SITE) {
         return false;
       }
+      const remember = typeof rememberOpt === "boolean"
+        ? rememberOpt
+        : Boolean(ui.quickStartRemember && ui.quickStartRemember.checked);
       if (triggerBtn) {
         triggerBtn.disabled = true;
       }
@@ -340,6 +420,13 @@
         }
         key = r.data.key;
         state.isSessionKey = true;
+        if (remember && typeof r.data.expires_at === "string") {
+          saveStoredSession(r.data.key, r.data.expires_at);
+          state.sessionRemembered = true;
+        } else {
+          clearStoredSession();
+          state.sessionRemembered = false;
+        }
         ui.keyNote.textContent = "";
         if (statusTarget) {
           statusTarget.textContent = "";
@@ -368,6 +455,8 @@
     function forgetSessionEnded() {
       key = "";
       state.isSessionKey = false;
+      state.sessionRemembered = false;
+      clearStoredSession();
       showKey();
       if (ON_SITE) {
         if (ui.quickStartTitle) {
@@ -379,12 +468,22 @@
         if (ui.quickStartStatus) {
           ui.quickStartStatus.textContent = "Your 24-hour chat session ended. Accept to start a new session.";
         }
+        const rememberLabel = el("label", "key-note-remember");
+        const rememberBox = el("input");
+        rememberBox.type = "checkbox";
+        rememberBox.checked = ui.quickStartRemember ? ui.quickStartRemember.checked : true;
+        rememberBox.addEventListener("change", () => {
+          if (ui.quickStartRemember) {
+            ui.quickStartRemember.checked = rememberBox.checked;
+          }
+        });
+        rememberLabel.append(rememberBox, " Remember 24-hour session on this device");
         const btn = el("button", "btn btn-sm btn-go", "Start new session");
         btn.type = "button";
         btn.addEventListener("click", () => {
-          mintSessionKey(ui.keyNote, btn);
+          mintSessionKey(ui.keyNote, btn, rememberBox.checked);
         });
-        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", btn);
+        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", rememberLabel, " ", btn);
       } else {
         const link = el("a", "", "Start new session");
         link.href = siteOrigin() + "/messenger";
@@ -392,6 +491,14 @@
       }
     }
 
+    if (ui.quickStartRemember) {
+      ui.quickStartRemember.addEventListener("change", () => {
+        const noteCheck = ui.keyNote.querySelector(".key-note-remember input");
+        if (noteCheck) {
+          noteCheck.checked = ui.quickStartRemember.checked;
+        }
+      });
+    }
     if (ui.quickStartBtn) {
       ui.quickStartBtn.addEventListener("click", () => {
         mintSessionKey(ui.quickStartStatus, ui.quickStartBtn);
@@ -417,13 +524,36 @@
       }
     });
     ui.keyForget.addEventListener("click", () => {
+      const wasSession = state.isSessionKey;
       forgetKey("");
-      ui.key.focus();
+      if (wasSession && ON_SITE) {
+        if (ui.toolbar) {
+          ui.toolbar.classList.remove("show-key-paste");
+        }
+        if (ui.quickStartBtn && ui.quickStart && !ui.quickStart.hidden) {
+          ui.quickStartBtn.focus();
+        }
+      } else {
+        ui.key.focus();
+      }
     });
+    let restoredSession = false;
+    if (ON_SITE && !hasFragmentKey && !key) {
+      const stored = readStoredSession();
+      if (stored) {
+        key = stored.key;
+        state.isSessionKey = true;
+        state.sessionRemembered = true;
+        restoredSession = true;
+      }
+    }
     if (linkKeyBad) {
       ui.keyNote.textContent = "The link held no usable key. Paste one here.";
     }
     showKey();
+    if (restoredSession) {
+      ui.message.focus();
+    }
 
     // ---- Box, model and status ----
 
