@@ -601,8 +601,17 @@ func (p *chatTab) text(sel string) string {
 // wait polls a JavaScript predicate until it is true, for at most d.
 func (p *chatTab) wait(what, predicate string, d time.Duration) {
 	p.t.Helper()
-	_, err := chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
-		chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(d)))
+	deadline := time.Now().Add(d)
+	var err error
+	for {
+		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
+			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
+		// A newly loaded page can drop the context the poll started in; poll again.
+		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+			break
+		}
+		pause(p.t.Context(), 100*time.Millisecond)
+	}
 	if err != nil {
 		p.t.Fatalf("waiting %v for %s: %v", d, what, err)
 	}
@@ -612,8 +621,16 @@ func (p *chatTab) wait(what, predicate string, d time.Duration) {
 // steps after it do not depend on.
 func (p *chatTab) waitOr(what, predicate string, d time.Duration) bool {
 	p.t.Helper()
-	_, err := chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
-		chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(d)))
+	deadline := time.Now().Add(d)
+	var err error
+	for {
+		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
+			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
+		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+			break
+		}
+		pause(p.t.Context(), 100*time.Millisecond)
+	}
 	if err != nil {
 		p.t.Errorf("waiting %v for %s: %v", d, what, err)
 		return false

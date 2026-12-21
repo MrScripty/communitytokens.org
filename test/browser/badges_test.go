@@ -246,7 +246,7 @@ func TestBadgeRow(t *testing.T) {
 			d.click(card + ` .badge-row a[href$="#compute-provider"]`)
 			d.wait("the badge's entry", `location.pathname === "/badges" && location.search === "?box=`+box+`" &&
 				document.querySelector("#compute-provider.chosen") !== null &&
-				document.querySelector("#embed-compute-provider").textContent.includes("/dashboard#`+box+`")`, 10*time.Second)
+				document.querySelector("#embed-compute-provider").textContent.includes("/hero/`+box+`")`, 10*time.Second)
 			d.finish(s)
 		})
 	}
@@ -255,8 +255,8 @@ func TestBadgeRow(t *testing.T) {
 // TestBadgesPage: /badges at 1920x1080 and 390x844, in the site's window style. It lists every
 // badge from /api/badges with its image (2x, and 4x on the phone), label, kind and how it is
 // earned, and the code that shows it on another site, which Copy copies. The code links to the
-// card of the box named in ?box= when the page is opened from a card, and has YOUR-BOX in its
-// place otherwise; the entry named in the address is marked and scrolled to. The icon library
+// verified hero profile of the box named in ?box= when the page is opened from a card, and has
+// YOUR-BOX in its place otherwise; the entry named in the address is marked and scrolled to. The icon library
 // follows by group, each master at four times its size and each mark at full size, with its description and id.
 func TestBadgesPage(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
@@ -296,7 +296,7 @@ func TestBadgesPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	snippet := func(name, id, label string) string {
-		return `<a href="` + s.origin + `/dashboard#` + name + `"><img src="` + s.origin + `/img/badges/` + id +
+		return `<a href="` + s.origin + `/hero/` + name + `"><img src="` + s.origin + `/img/badges/` + id +
 			`.png" width="88" height="31" alt="` + label + `"></a>`
 	}
 	kinds := map[string]string{badges.KindRule: "Rule badge", badges.KindAdmin: "Foundation badge"}
@@ -358,7 +358,7 @@ func TestBadgesPage(t *testing.T) {
 				}
 			}
 			checkArt(t, p, vp, lib2art(lib))
-			if got := p.text("#embed-for"); got != "To show a badge on your own site, copy its code and put your box's name in place of YOUR-BOX." {
+			if got := p.text("#embed-for"); got != "To show a badge on your own site, copy its code and put your box's name in place of YOUR-BOX. Each badge links to that box's verified hero profile." {
 				t.Errorf("the line above the badges reads %q", got)
 			}
 
@@ -436,7 +436,7 @@ func TestBadgesPage(t *testing.T) {
 				t.Errorf("Copy copied %q", copied)
 			}
 
-			// Opened from a card: the codes link to that box's card, and its badge's entry is marked
+			// Opened from a card: the codes link to that box's hero profile, and its badge's entry is marked
 			// and at the top of the screen.
 			p.do("open /badges from a card", chromedp.Navigate(s.origin+"/badges?box="+box+"#gpu-contributor"))
 			p.wait("the marked entry", ready+` && document.querySelector("#gpu-contributor.chosen") !== null &&
@@ -446,8 +446,11 @@ func TestBadgesPage(t *testing.T) {
 			if code := p.text("#embed-gpu-contributor"); code != snippet(box, gpu.ID, gpu.Label) {
 				t.Errorf("the code from a card %q, want %q", code, snippet(box, gpu.ID, gpu.Label))
 			}
-			if got := p.text("#embed-for"); got != "Each code links to the card of "+box+" on the dashboard." {
+			if got := p.text("#embed-for"); got != "Each code links to the verified hero profile of "+box+". Open "+box+" hero profile" {
 				t.Errorf("the line above the badges from a card reads %q", got)
+			}
+			if href := eval[string](p, "the hero profile link", `document.querySelector("#embed-for a")?.getAttribute("href") || ""`); href != "/hero/"+box {
+				t.Errorf("the hero profile link points to %q, want /hero/%s", href, box)
 			}
 			p.snap("from-a-card", "")
 			// A name that is not a box name leaves the placeholder.
@@ -456,10 +459,10 @@ func TestBadgesPage(t *testing.T) {
 			if code := p.text("#embed-gpu-contributor"); code != snippet("YOUR-BOX", gpu.ID, gpu.Label) {
 				t.Errorf("the code with a bad name %q", code)
 			}
-			// The code's link reaches the box's card on the dashboard.
-			p.do("follow a code's link", chromedp.Navigate(s.origin+"/dashboard#"+box))
-			p.wait("the card at the top", `document.querySelector("#box-`+box+`") !== null &&
-				Math.abs(document.querySelector("#box-`+box+`").getBoundingClientRect().top) < 60`, 10*time.Second)
+			// The code's link reaches the box's verified hero profile.
+			p.do("follow a code's link", chromedp.Navigate(s.origin+"/hero/"+box))
+			p.wait("the hero profile", `!document.querySelector("#hero-profile").hidden &&
+				document.querySelector("#hero-name").textContent.trim() === "Studio laptop"`, 10*time.Second)
 			p.do("back to /badges", chromedp.Navigate(s.origin+"/badges"))
 			p.wait("the badges", ready, 10*time.Second)
 			p.snap("page-full", "body")
