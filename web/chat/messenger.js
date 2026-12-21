@@ -91,13 +91,20 @@
   function start() {
     const $ = (id) => document.getElementById(id);
     const ui = {
+      toolbar: $("toolbar"),
       keyAsk: $("key-ask"),
       keyHeld: $("key-held"),
+      keyBadge: $("key-badge"),
       key: $("key"),
       keyUse: $("key-use"),
       keyForget: $("key-forget"),
       keyNote: $("key-note"),
       getKey: $("get-key"),
+      quickStart: $("quick-start"),
+      quickStartTitle: $("quick-start-title"),
+      quickStartBtn: $("quick-start-btn"),
+      quickStartPaste: $("quick-start-paste"),
+      quickStartStatus: $("quick-start-status"),
       optionsToggle: $("options-toggle"),
       optionsPanel: $("options-panel"),
       voiceAutoSend: $("voice-auto-send"),
@@ -185,6 +192,7 @@
       lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
+      isSessionKey: false,
       room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null, myTag: "" },
       personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
@@ -238,10 +246,22 @@
     // ---- Key ----
 
     ui.getKey.href = siteOrigin() + "/#get-an-api-key";
+    if (ON_SITE && ui.toolbar) {
+      ui.toolbar.classList.add("on-site");
+    }
 
     function showKey() {
       ui.keyAsk.hidden = key !== "";
       ui.keyHeld.hidden = key === "";
+      if (ui.quickStart) {
+        ui.quickStart.hidden = !ON_SITE || key !== "";
+      }
+      if (ui.keyBadge) {
+        ui.keyBadge.textContent = state.isSessionKey ? "Session active" : "Key active";
+        ui.keyBadge.title = state.isSessionKey
+          ? "Your 24-hour chat session key stays in this tab until you close or reload it."
+          : "Your key stays on this page until you close or reload it.";
+      }
     }
 
     function useKey() {
@@ -253,13 +273,18 @@
         return;
       }
       key = v;
+      state.isSessionKey = false;
       ui.keyNote.textContent = "";
+      if (ui.quickStartStatus) {
+        ui.quickStartStatus.textContent = "";
+      }
       showKey();
       ui.message.focus();
     }
 
     function forgetKey(note) {
       key = "";
+      state.isSessionKey = false;
       ui.keyNote.textContent = note || "";
       showKey();
     }
@@ -314,9 +339,16 @@
           return false;
         }
         key = r.data.key;
+        state.isSessionKey = true;
         ui.keyNote.textContent = "";
         if (statusTarget) {
           statusTarget.textContent = "";
+        }
+        if (ui.quickStartTitle) {
+          ui.quickStartTitle.textContent = "Start Public AI Chat";
+        }
+        if (ui.quickStartBtn) {
+          ui.quickStartBtn.textContent = "Accept & Start Chatting";
         }
         showKey();
         ui.message.focus();
@@ -335,8 +367,18 @@
 
     function forgetSessionEnded() {
       key = "";
+      state.isSessionKey = false;
       showKey();
       if (ON_SITE) {
+        if (ui.quickStartTitle) {
+          ui.quickStartTitle.textContent = "Session ended";
+        }
+        if (ui.quickStartBtn) {
+          ui.quickStartBtn.textContent = "Accept & Start New Session";
+        }
+        if (ui.quickStartStatus) {
+          ui.quickStartStatus.textContent = "Your 24-hour chat session ended. Accept to start a new session.";
+        }
         const btn = el("button", "btn btn-sm btn-go", "Start new session");
         btn.type = "button";
         btn.addEventListener("click", () => {
@@ -348,6 +390,23 @@
         link.href = siteOrigin() + "/messenger";
         ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", link, " or paste another key.");
       }
+    }
+
+    if (ui.quickStartBtn) {
+      ui.quickStartBtn.addEventListener("click", () => {
+        mintSessionKey(ui.quickStartStatus, ui.quickStartBtn);
+      });
+    }
+    if (ui.quickStartPaste) {
+      ui.quickStartPaste.addEventListener("click", () => {
+        if (ui.toolbar) {
+          ui.toolbar.classList.add("show-key-paste");
+        }
+        if (ui.quickStart) {
+          ui.quickStart.hidden = true;
+        }
+        ui.key.focus();
+      });
     }
 
     ui.keyUse.addEventListener("click", useKey);

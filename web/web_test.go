@@ -745,8 +745,9 @@ func TestPageCopy(t *testing.T) {
 		"<title>Community Tokens</title>",
 		"<span>Community Compute.</span> <span>Community Access.</span> <span>Community Empowerment.</span>",
 		"By the People. For the People.",
-		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
-		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
+		`href="/messenger">Try Public AI<`, `href="#compute-community-centre">Join the Community<`,
+		`href="#share-your-computer">Share Compute<`, `href="#get-an-api-key">Get an API key<`,
+		`href="/dashboard">Open the dashboard<`,
 		">Compute provider: share your computer<", ">AI user: get an API key<", ">The Compute Community Centre for the People<",
 		"Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute " +
 			"Community Centre for the People: a community centre with a compute room inside it.",
@@ -1348,5 +1349,32 @@ func TestConsumerKeyMasked(t *testing.T) {
 	}
 	if !strings.Contains(common, `function setSecretText(`) {
 		t.Error("common.js lacks setSecretText")
+	}
+}
+
+// TestMobileFirstLandingPaths verifies #247: the landing page opens with three unmistakable paths
+// (Try Public AI, Join the Community, Share Compute) with Try Public AI linking directly to
+// /messenger without a key fragment, while keeping the Developer API (#get-an-api-key) one tap away.
+func TestMobileFirstLandingPaths(t *testing.T) {
+	html, css := squash(read(t, "index.html")), read(t, "style.css")
+	for _, want := range []string{
+		`class="buttons hero-paths"`,
+		`id="try-public-ai" href="/messenger">Try Public AI<`,
+		`id="join-community" href="#compute-community-centre">Join the Community<`,
+		`id="share-compute" href="#share-your-computer">Share Compute<`,
+		`href="#get-an-api-key">Get an API key<`,
+		`href="/browser-node">BrowserNode.exe<`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	if strings.Contains(html, `id="try-public-ai" href="/messenger#k=`) {
+		t.Error("Try Public AI must never carry a key fragment in its link")
+	}
+	for _, want := range []string{`.hero-paths`, `.hero-secondary`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
 	}
 }
