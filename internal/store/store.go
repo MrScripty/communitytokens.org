@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS connections (
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL,
   owner_box TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
-  ip TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '');
+  ip TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+  expires_at INTEGER);
 CREATE TABLE IF NOT EXISTS usage (
   id TEXT PRIMARY KEY, ts INTEGER NOT NULL, box TEXT NOT NULL, key_id TEXT NOT NULL,
   model TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER, completion_tokens INTEGER, ttft_ms INTEGER,
@@ -149,6 +150,7 @@ var addedColumns = [][3]string{
 	{"usage", "streamed", "INTEGER"},                   // 1 for a server-sent event stream, 0 for one body
 	{"usage", "agent_engine_sent_ms", "INTEGER"},       // the agent sent the request to the engine, in ms from its req frame
 	{"usage", "agent_engine_first_byte_ms", "INTEGER"}, // the engine's first answer byte reached the agent
+	{"keys", "expires_at", "INTEGER"},                  // Unix seconds when a session key expires; NULL for permanent keys
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -268,13 +270,20 @@ type Box struct {
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
-// Note is the consumer's own label, never shown publicly.
+// Note is the consumer's own label, never shown publicly. ExpiresAt is nil for permanent keys
+// and set for expiring browser session keys.
 type Key struct {
 	ID, Label, Hash, OwnerBox string
 	CreatedAt                 time.Time
+	ExpiresAt                 *time.Time
 	IP                        string
 	Disabled                  bool
 	Note                      string
+}
+
+// IsExpired reports whether k carries an expiry time and now is at or past it.
+func (k Key) IsExpired(now time.Time) bool {
+	return k.ExpiresAt != nil && !now.Before(*k.ExpiresAt)
 }
 
 // Usage is one ledger row. Token counts and TTFTMS are nil when the engine did not report them.
@@ -480,10 +489,17 @@ func (s *Store) ListConnections(ctx context.Context, box string) ([]Connection, 
 	return out, rows.Err()
 }
 
-const insertKeySQL = `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note) VALUES(?,?,?,?,?,?,?,?)`
+const insertKeySQL = `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note,expires_at) VALUES(?,?,?,?,?,?,?,?,?)`
+
+func nullTime(p *time.Time) any {
+	if p == nil {
+		return nil
+	}
+	return p.Unix()
+}
 
 func keyArgs(k Key) []any {
-	return []any{k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled, k.Note}
+	return []any{k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled, k.Note, nullTime(k.ExpiresAt)}
 }
 
 func (s *Store) InsertKey(ctx context.Context, k Key) error {
@@ -494,9 +510,14 @@ func (s *Store) InsertKey(ctx context.Context, k Key) error {
 func (s *Store) GetKey(ctx context.Context, id string) (Key, error) {
 	var k Key
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT id,label,hash,owner_box,created_at,ip,disabled,note FROM keys WHERE id=?`, id).
-		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled, &k.Note)
+	var expires sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT id,label,hash,owner_box,created_at,ip,disabled,note,expires_at FROM keys WHERE id=?`, id).
+		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled, &k.Note, &expires)
 	k.CreatedAt = time.Unix(created, 0).UTC()
+	if expires.Valid {
+		t := time.Unix(expires.Int64, 0).UTC()
+		k.ExpiresAt = &t
+	}
 	return k, err
 }
 
@@ -935,8 +956,8 @@ func (s *Store) InsertKeyLimitedRetry(ctx context.Context, k Key, since time.Tim
 		return false, time.Time{}, err
 	}
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
-	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
-SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
+	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note,expires_at)
+SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
 	if err := changed(res, err); err != nil {
 		if errors.Is(err, ErrStale) {
 			var oldestUnix int64

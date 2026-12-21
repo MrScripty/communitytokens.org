@@ -806,3 +806,22 @@ func TestChatPortableConversationsAndPersonas(t *testing.T) {
 		}
 	}
 }
+
+// TestChatSessionEndedRecovery verifies #255: messenger.js detects a 401 session-ended answer,
+// forgets the expired key, and offers a one-tap button to mint a fresh 24-hour session key via
+// POST /api/keys without adding extra fetch sites.
+func TestChatSessionEndedRecovery(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{
+		`function isSessionEnded(`,
+		`"session ended"`,
+		`async function mintSessionKey(`,
+		`getJSON("/api/keys", { accept: true, session: true })`,
+		`function forgetSessionEnded(`,
+		`"Start new session"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+}

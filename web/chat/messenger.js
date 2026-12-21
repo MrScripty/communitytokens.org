@@ -264,6 +264,92 @@
       showKey();
     }
 
+    function isSessionEnded(status, data) {
+      return status === 401 && errorOf(data).toLowerCase().includes("session ended");
+    }
+
+    function sessionRetryText(r) {
+      if (r.status === 429) {
+        let at = null;
+        if (r.data && typeof r.data.retry_at === "string") {
+          const d = new Date(r.data.retry_at);
+          if (!Number.isNaN(d.getTime())) {
+            at = d;
+          }
+        }
+        if (!at) {
+          const wait = Number.parseInt(r.retryAfter || "", 10);
+          if (Number.isFinite(wait) && wait > 0) {
+            at = new Date(Date.now() + wait * 1000);
+          }
+        }
+        if (at) {
+          const hhmm = at.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
+          return "This network has used its keys for this hour. Try again at " + hhmm + ", or paste a saved key.";
+        }
+        return "This network has used its keys for this hour. Try again later, or paste a saved key.";
+      }
+      if (r.status === 503) {
+        return "New keys are paused. Keys already issued still work.";
+      }
+      return errorOf(r.data) || "Could not start a chat session right now.";
+    }
+
+    async function mintSessionKey(statusTarget, triggerBtn) {
+      if (!ON_SITE) {
+        return false;
+      }
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+      }
+      if (statusTarget) {
+        statusTarget.textContent = "Starting chat session.";
+      }
+      try {
+        const r = await getJSON("/api/keys", { accept: true, session: true });
+        if (!r.ok || !r.data || typeof r.data.key !== "string" || !KEY_RE.test(r.data.key)) {
+          if (statusTarget) {
+            statusTarget.textContent = sessionRetryText(r);
+          }
+          return false;
+        }
+        key = r.data.key;
+        ui.keyNote.textContent = "";
+        if (statusTarget) {
+          statusTarget.textContent = "";
+        }
+        showKey();
+        ui.message.focus();
+        return true;
+      } catch (e) {
+        if (statusTarget) {
+          statusTarget.textContent = "Could not reach the server to start a session.";
+        }
+        return false;
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+        }
+      }
+    }
+
+    function forgetSessionEnded() {
+      key = "";
+      showKey();
+      if (ON_SITE) {
+        const btn = el("button", "btn btn-sm btn-go", "Start new session");
+        btn.type = "button";
+        btn.addEventListener("click", () => {
+          mintSessionKey(ui.keyNote, btn);
+        });
+        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", btn);
+      } else {
+        const link = el("a", "", "Start new session");
+        link.href = siteOrigin() + "/messenger";
+        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", link, " or paste another key.");
+      }
+    }
+
     ui.keyUse.addEventListener("click", useKey);
     ui.key.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
@@ -748,7 +834,7 @@
           }
           data = null;
         }
-        return { ok: res.ok, status: res.status, data: data };
+        return { ok: res.ok, status: res.status, data: data, retryAfter: res.headers ? (res.headers.get("Retry-After") || "") : "" };
       } finally {
         clearTimeout(timer);
       }
@@ -2038,7 +2124,9 @@
       } catch (e) {
         data = null;
       }
-      if (res.status === 401) {
+      if (isSessionEnded(res.status, data)) {
+        forgetSessionEnded();
+      } else if (res.status === 401) {
         forgetKey("The box refused this key. Paste another one.");
       }
       return failed(box, res.status, data);
@@ -5009,6 +5097,10 @@
     // roomRefusal is the text for a refused open or post: the gateway's own message, or fallback.
     // A refused key is forgotten, as a box's refusal forgets it.
     function roomRefusal(r, fallback) {
+      if (isSessionEnded(r.status, r.data)) {
+        forgetSessionEnded();
+        return "Your 24-hour chat session ended. Start a new session to keep chatting.";
+      }
       if (r.status === 401) {
         forgetKey("The gateway refused this key. Paste another one.");
         return "The gateway refused this key. Paste another one.";
