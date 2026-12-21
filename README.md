@@ -228,7 +228,10 @@ go run ./cmd/ct-gateway serve \
 
 <div align="center">
 
-<a href="https://bc-ai.ca/"><img src="web/img/partners/bcai-logo.png" width="140" alt="BC + AI Ecosystem Association logo"></a>
-<p>In partnership with the <a href="https://bc-ai.ca/">BC + AI Ecosystem Association</a></p>
+<a href="https://economyofwisdom.org/compute-community-centre/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/economyofwisdom-logo-dark.png"><img src="web/img/economyofwisdom-logo.png" height="96" alt="Economy of Wisdom Foundation logo"></picture></a>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="https://bc-ai.ca/"><img src="web/img/partners/bcai-logo.png" height="96" alt="BC + AI Ecosystem Association logo"></a>
+
+<p>An open-source initiative of the <a href="https://economyofwisdom.org/compute-community-centre/">Economy of Wisdom Foundation</a> in partnership with the <a href="https://bc-ai.ca/">BC + AI Ecosystem Association</a></p>
 
 </div>
