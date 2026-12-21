@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/past5/communitytokens.org/web"
 )
 
 const localOrigin = "http://communitytokens.localhost:8080"
@@ -168,5 +170,105 @@ func TestLocalhostRouting(t *testing.T) {
 	r.Host = "communitytokens.localhost:8080"
 	if got := e.serve(r); got.status != 200 || string(got.body) != "landing page" {
 		t.Errorf("site: %d %q", got.status, got.body)
+	}
+}
+
+// TestStrictTransportSecurity: under an https:// origin, every public response carries
+// Strict-Transport-Security: max-age=300 (apex pages, /api/*, box hosts and gateway.<domain>).
+// Under an http:// origin (local runs and browser tests), the header is omitted.
+func TestStrictTransportSecurity(t *testing.T) {
+	newEnv := func(domain, origin string) *gwEnv {
+		t.Helper()
+		site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("site")) })
+		chat := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("chat")) })
+		return newGatewayEnv(t, nil, func(g *Gateway) {
+			g.proxy.Domain = domain
+			if origin != "" {
+				if err := g.SetOrigin(origin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.Site = site
+			g.Chat = chat
+		})
+	}
+
+	checkAll := func(t *testing.T, e *gwEnv, domain, hostPort, wantHSTS string) {
+		t.Helper()
+		e.enroll("sevslaptop", testCard("sevs-mbp"), "")
+		reqs := []struct {
+			name   string
+			method string
+			host   string
+			path   string
+			body   string
+			ct     string
+		}{
+			{"apex", "GET", domain + hostPort, "/", "", ""},
+			{"api-keys", "POST", domain + hostPort, "/api/keys", `{"accept":true}`, "application/json"},
+			{"box-models", "GET", "sevslaptop." + domain + hostPort, "/v1/models", "", ""},
+			{"box-page", "GET", "sevslaptop." + domain + hostPort, "/", "", ""},
+			{"gateway-v1", "GET", "gateway." + domain + hostPort, "/v1/models", "", ""},
+			{"gateway-404", "GET", "gateway." + domain + hostPort, "/", "", ""},
+		}
+		for _, tc := range reqs {
+			var rd *strings.Reader
+			if tc.body != "" {
+				rd = strings.NewReader(tc.body)
+			} else {
+				rd = strings.NewReader("")
+			}
+			r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, rd)
+			r.Host = tc.host
+			if tc.ct != "" {
+				r.Header.Set("Content-Type", tc.ct)
+			}
+			got := e.serve(r)
+			if h := got.hdr.Get("Strict-Transport-Security"); h != wantHSTS {
+				t.Errorf("%s (%s %s%s): Strict-Transport-Security = %q, want %q", tc.name, tc.method, tc.host, tc.path, h, wantHSTS)
+			}
+		}
+	}
+
+	t.Run("https default origin", func(t *testing.T) {
+		e := newEnv("communitytokens.org", "")
+		checkAll(t, e, "communitytokens.org", "", "max-age=300")
+	})
+	t.Run("https explicit origin", func(t *testing.T) {
+		e := newEnv("communitytokens.org", "https://communitytokens.org")
+		checkAll(t, e, "communitytokens.org", "", "max-age=300")
+	})
+	t.Run("http local origin", func(t *testing.T) {
+		e := newEnv("communitytokens.localhost", localOrigin)
+		checkAll(t, e, "communitytokens.localhost", ":8080", "")
+	})
+}
+
+// TestSecurityPageHeaders verifies GET /security through the gateway serves 200 text/html with
+// standard security headers and HSTS under an https:// origin.
+func TestSecurityPageHeaders(t *testing.T) {
+	e := newGatewayEnv(t, nil, func(g *Gateway) {
+		g.Site = web.Handler()
+	})
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/security", nil)
+	r.Host = "communitytokens.org"
+	got := e.serve(r)
+	if got.status != http.StatusOK {
+		t.Fatalf("GET /security: %d %s", got.status, got.body)
+	}
+	if ct := got.hdr.Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if ns := got.hdr.Get("X-Content-Type-Options"); ns != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", ns)
+	}
+	if rp := got.hdr.Get("Referrer-Policy"); rp != "no-referrer" {
+		t.Errorf("Referrer-Policy = %q", rp)
+	}
+	if csp := got.hdr.Get("Content-Security-Policy"); csp != wantCSP("https://*.communitytokens.org") {
+		t.Errorf("Content-Security-Policy = %q", csp)
+	}
+	if hsts := got.hdr.Get("Strict-Transport-Security"); hsts != "max-age=300" {
+		t.Errorf("Strict-Transport-Security = %q", hsts)
 	}
 }
