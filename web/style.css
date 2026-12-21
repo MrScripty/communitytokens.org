@@ -729,9 +729,25 @@ html.has-taskbar .window.is-max {
   gap: 0.7rem;
 }
 
+.hero-paths {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.hero-secondary {
+  margin-top: 0.65rem;
+  gap: 0.5rem;
+}
+
 .hero-side .button {
   font-size: 1.25rem;
   min-height: 3.2rem;
+}
+
+.hero-side .hero-secondary .button {
+  font-size: 1rem;
+  min-height: 2.5rem;
+  padding: 0.35rem 0.75rem;
 }
 
 .mascots {

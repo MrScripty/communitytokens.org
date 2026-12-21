@@ -270,6 +270,10 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 
 	key, err := p.key(r)
 	if err != nil {
+		if errors.Is(err, errKeyExpired) {
+			writeError(w, http.StatusUnauthorized, errMsgSessionEnded)
+			return
+		}
 		if !errors.Is(err, store.ErrNoRows) {
 			log.Printf("unified key lookup: %v", err)
 		}

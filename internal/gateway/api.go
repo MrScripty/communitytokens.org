@@ -34,6 +34,7 @@ import (
 
 const (
 	enrollTTL          = 10 * time.Minute // an enrollment code's life, and the box token window after Confirm
+	sessionKeyTTL      = 24 * time.Hour   // a browser chat session key's life
 	defaultKeyRate     = 5                // consumer keys per client address per hour, until admin key-rate
 	maxJSONBody        = 64 << 10
 	maxRedeemBody      = 1 << 20 // a redeem carries the machine's card
@@ -481,8 +482,9 @@ func (g *Gateway) keyRate(ctx context.Context) (int, error) {
 func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var req struct {
-		Accept bool   `json:"accept"`
-		Label  string `json:"label"`
+		Accept  bool   `json:"accept"`
+		Label   string `json:"label"`
+		Session bool   `json:"session"`
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
 		return
@@ -506,8 +508,13 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := g.now()
+	var exp *time.Time
+	if req.Session {
+		t := now.UTC().Truncate(time.Second).Add(sessionKeyTTL)
+		exp = &t
+	}
 	key := newKey()
-	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r), Note: clip(req.Label)}
+	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, ExpiresAt: exp, IP: clientIP(r), Note: clip(req.Label)}
 	ok, retryAt, err := g.st.InsertKeyLimitedRetry(sctx, k, now.Add(-store.KeyRateWindow), rate)
 	if err != nil {
 		internalError(w, "keys", err)
@@ -533,7 +540,11 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusTooManyRequests, resp)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"key": key, "key_id": k.ID, "label": k.Label})
+	resp := map[string]string{"key": key, "key_id": k.ID, "label": k.Label}
+	if exp != nil {
+		resp["expires_at"] = exp.Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // Card JSON. The hostname (a machine id input), the engine's URL and ThinkOff stay private.

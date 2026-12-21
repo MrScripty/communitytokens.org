@@ -142,7 +142,7 @@ func (g *Gateway) ownerKeyProves(ctx context.Context, b store.Box, key string) (
 	if err != nil {
 		return false, err
 	}
-	return !k.Disabled && k.ID == b.OwnerKeyID, nil
+	return !k.Disabled && !k.IsExpired(g.now()) && k.ID == b.OwnerKeyID, nil
 }
 
 // cardRule returns what a redeemed card lacks, or "".

@@ -806,3 +806,59 @@ func TestChatPortableConversationsAndPersonas(t *testing.T) {
 		}
 	}
 }
+
+// TestChatSessionEndedRecovery verifies #255: messenger.js detects a 401 session-ended answer,
+// forgets the expired key, and offers a one-tap button to mint a fresh 24-hour session key via
+// POST /api/keys without adding extra fetch sites.
+func TestChatSessionEndedRecovery(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{
+		`function isSessionEnded(`,
+		`"session ended"`,
+		`async function mintSessionKey(`,
+		`getJSON("/api/keys", { accept: true, session: true })`,
+		`function forgetSessionEnded(`,
+		`"Start new session"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+}
+
+// TestChatQuickStartOnboarding verifies #247: /messenger greets a visitor without a key with a
+// mobile-friendly Start Public AI Chat card, explicit privacy notice acceptance, one-tap session
+// key minting in page memory, and a secondary developer key paste toggle.
+func TestChatQuickStartOnboarding(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="quick-start"`,
+		`id="quick-start-title"`,
+		`Start Public AI Chat`,
+		`id="quick-start-btn"`,
+		`Accept &amp; Start Chatting`,
+		`id="quick-start-status"`,
+		`id="quick-start-paste"`,
+		`Have a developer API key? Paste it`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`quickStart: $("quick-start")`,
+		`quickStartBtn: $("quick-start-btn")`,
+		`quickStartPaste: $("quick-start-paste")`,
+		`show-key-paste`,
+		`"Session active"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.quick-start`, `.quick-start-btn`, `.show-key-paste`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}

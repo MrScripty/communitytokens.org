@@ -91,13 +91,20 @@
   function start() {
     const $ = (id) => document.getElementById(id);
     const ui = {
+      toolbar: $("toolbar"),
       keyAsk: $("key-ask"),
       keyHeld: $("key-held"),
+      keyBadge: $("key-badge"),
       key: $("key"),
       keyUse: $("key-use"),
       keyForget: $("key-forget"),
       keyNote: $("key-note"),
       getKey: $("get-key"),
+      quickStart: $("quick-start"),
+      quickStartTitle: $("quick-start-title"),
+      quickStartBtn: $("quick-start-btn"),
+      quickStartPaste: $("quick-start-paste"),
+      quickStartStatus: $("quick-start-status"),
       optionsToggle: $("options-toggle"),
       optionsPanel: $("options-panel"),
       voiceAutoSend: $("voice-auto-send"),
@@ -185,6 +192,7 @@
       lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
+      isSessionKey: false,
       room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null, myTag: "" },
       personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
@@ -238,10 +246,22 @@
     // ---- Key ----
 
     ui.getKey.href = siteOrigin() + "/#get-an-api-key";
+    if (ON_SITE && ui.toolbar) {
+      ui.toolbar.classList.add("on-site");
+    }
 
     function showKey() {
       ui.keyAsk.hidden = key !== "";
       ui.keyHeld.hidden = key === "";
+      if (ui.quickStart) {
+        ui.quickStart.hidden = !ON_SITE || key !== "";
+      }
+      if (ui.keyBadge) {
+        ui.keyBadge.textContent = state.isSessionKey ? "Session active" : "Key active";
+        ui.keyBadge.title = state.isSessionKey
+          ? "Your 24-hour chat session key stays in this tab until you close or reload it."
+          : "Your key stays on this page until you close or reload it.";
+      }
     }
 
     function useKey() {
@@ -253,15 +273,140 @@
         return;
       }
       key = v;
+      state.isSessionKey = false;
       ui.keyNote.textContent = "";
+      if (ui.quickStartStatus) {
+        ui.quickStartStatus.textContent = "";
+      }
       showKey();
       ui.message.focus();
     }
 
     function forgetKey(note) {
       key = "";
+      state.isSessionKey = false;
       ui.keyNote.textContent = note || "";
       showKey();
+    }
+
+    function isSessionEnded(status, data) {
+      return status === 401 && errorOf(data).toLowerCase().includes("session ended");
+    }
+
+    function sessionRetryText(r) {
+      if (r.status === 429) {
+        let at = null;
+        if (r.data && typeof r.data.retry_at === "string") {
+          const d = new Date(r.data.retry_at);
+          if (!Number.isNaN(d.getTime())) {
+            at = d;
+          }
+        }
+        if (!at) {
+          const wait = Number.parseInt(r.retryAfter || "", 10);
+          if (Number.isFinite(wait) && wait > 0) {
+            at = new Date(Date.now() + wait * 1000);
+          }
+        }
+        if (at) {
+          const hhmm = at.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
+          return "This network has used its keys for this hour. Try again at " + hhmm + ", or paste a saved key.";
+        }
+        return "This network has used its keys for this hour. Try again later, or paste a saved key.";
+      }
+      if (r.status === 503) {
+        return "New keys are paused. Keys already issued still work.";
+      }
+      return errorOf(r.data) || "Could not start a chat session right now.";
+    }
+
+    async function mintSessionKey(statusTarget, triggerBtn) {
+      if (!ON_SITE) {
+        return false;
+      }
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+      }
+      if (statusTarget) {
+        statusTarget.textContent = "Starting chat session.";
+      }
+      try {
+        const r = await getJSON("/api/keys", { accept: true, session: true });
+        if (!r.ok || !r.data || typeof r.data.key !== "string" || !KEY_RE.test(r.data.key)) {
+          if (statusTarget) {
+            statusTarget.textContent = sessionRetryText(r);
+          }
+          return false;
+        }
+        key = r.data.key;
+        state.isSessionKey = true;
+        ui.keyNote.textContent = "";
+        if (statusTarget) {
+          statusTarget.textContent = "";
+        }
+        if (ui.quickStartTitle) {
+          ui.quickStartTitle.textContent = "Start Public AI Chat";
+        }
+        if (ui.quickStartBtn) {
+          ui.quickStartBtn.textContent = "Accept & Start Chatting";
+        }
+        showKey();
+        ui.message.focus();
+        return true;
+      } catch (e) {
+        if (statusTarget) {
+          statusTarget.textContent = "Could not reach the server to start a session.";
+        }
+        return false;
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+        }
+      }
+    }
+
+    function forgetSessionEnded() {
+      key = "";
+      state.isSessionKey = false;
+      showKey();
+      if (ON_SITE) {
+        if (ui.quickStartTitle) {
+          ui.quickStartTitle.textContent = "Session ended";
+        }
+        if (ui.quickStartBtn) {
+          ui.quickStartBtn.textContent = "Accept & Start New Session";
+        }
+        if (ui.quickStartStatus) {
+          ui.quickStartStatus.textContent = "Your 24-hour chat session ended. Accept to start a new session.";
+        }
+        const btn = el("button", "btn btn-sm btn-go", "Start new session");
+        btn.type = "button";
+        btn.addEventListener("click", () => {
+          mintSessionKey(ui.keyNote, btn);
+        });
+        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", btn);
+      } else {
+        const link = el("a", "", "Start new session");
+        link.href = siteOrigin() + "/messenger";
+        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", link, " or paste another key.");
+      }
+    }
+
+    if (ui.quickStartBtn) {
+      ui.quickStartBtn.addEventListener("click", () => {
+        mintSessionKey(ui.quickStartStatus, ui.quickStartBtn);
+      });
+    }
+    if (ui.quickStartPaste) {
+      ui.quickStartPaste.addEventListener("click", () => {
+        if (ui.toolbar) {
+          ui.toolbar.classList.add("show-key-paste");
+        }
+        if (ui.quickStart) {
+          ui.quickStart.hidden = true;
+        }
+        ui.key.focus();
+      });
     }
 
     ui.keyUse.addEventListener("click", useKey);
@@ -748,7 +893,7 @@
           }
           data = null;
         }
-        return { ok: res.ok, status: res.status, data: data };
+        return { ok: res.ok, status: res.status, data: data, retryAfter: res.headers ? (res.headers.get("Retry-After") || "") : "" };
       } finally {
         clearTimeout(timer);
       }
@@ -2038,7 +2183,9 @@
       } catch (e) {
         data = null;
       }
-      if (res.status === 401) {
+      if (isSessionEnded(res.status, data)) {
+        forgetSessionEnded();
+      } else if (res.status === 401) {
         forgetKey("The box refused this key. Paste another one.");
       }
       return failed(box, res.status, data);
@@ -5009,6 +5156,10 @@
     // roomRefusal is the text for a refused open or post: the gateway's own message, or fallback.
     // A refused key is forgotten, as a box's refusal forgets it.
     function roomRefusal(r, fallback) {
+      if (isSessionEnded(r.status, r.data)) {
+        forgetSessionEnded();
+        return "Your 24-hour chat session ended. Start a new session to keep chatting.";
+      }
       if (r.status === 401) {
         forgetKey("The gateway refused this key. Paste another one.");
         return "The gateway refused this key. Paste another one.";

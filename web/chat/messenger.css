@@ -636,6 +636,47 @@ label,
   gap: 0.35rem;
 }
 
+.quick-start {
+  flex: 0 0 auto;
+  padding: 0.65rem 0.8rem;
+  background: var(--light);
+  color: var(--ink);
+  border: 2px solid;
+  border-color: var(--paper) var(--dark) var(--dark) var(--paper);
+}
+
+.quick-start h3 {
+  margin: 0 0 0.35rem;
+  font: 400 1.2rem/1.2 var(--pixel);
+  color: var(--navy);
+}
+
+.quick-start-notice {
+  margin: 0 0 0.55rem;
+  color: var(--ink);
+}
+
+.quick-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+}
+
+.quick-start-btn {
+  min-height: 2.5rem;
+}
+
+.quick-start-status {
+  margin: 0.4rem 0 0;
+  color: var(--them);
+  font-weight: 700;
+}
+
+.quick-start-status:empty {
+  display: none;
+}
+
 .chat-head {
   display: flex;
   align-items: center;
@@ -1609,6 +1650,25 @@ label,
   .toolbar-right {
     flex: 1 1 100%;
     justify-content: space-between;
+  }
+
+  .toolbar.on-site:not(.show-key-paste) #key-ask {
+    display: none;
+  }
+
+  .quick-start {
+    padding: 0.55rem 0.6rem;
+  }
+
+  .quick-start-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .quick-start-btn,
+  .quick-start-paste {
+    width: 100%;
+    min-height: 2.6rem;
   }
 
   .key {

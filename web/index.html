@@ -69,11 +69,14 @@
 <section class="hero" aria-labelledby="hero-title">
   <h1 id="hero-title" class="ticker" tabindex="0"><span class="ticker-track"><span class="ticker-run"><span class="line"><span class="year">1999:</span> The People Shared Music.</span> <span class="line"><span class="year">2026:</span> The People Share Compute.</span> <span class="line"><span class="year">The Next Frontier:</span> Community-Powered Intelligence.</span></span> <span class="ticker-run" aria-hidden="true"><span class="tick"><span class="year">1999:</span> The People Shared Music.</span> <span class="tick"><span class="year">2026:</span> The People Share Compute.</span> <span class="tick"><span class="year">The Next Frontier:</span> Community-Powered Intelligence.</span></span></span></h1>
   <div class="hero-side">
-    <div class="buttons">
-      <a class="button go" href="#share-your-computer">Join the Community</a>
+    <div class="buttons hero-paths">
+      <a class="button go" id="try-public-ai" href="/messenger">Try Public AI</a>
+      <a class="button" id="join-community" href="#compute-community-centre">Join the Community</a>
+      <a class="button" id="share-compute" href="#share-your-computer">Share Compute</a>
+    </div>
+    <div class="buttons hero-secondary">
       <a class="button" href="#get-an-api-key">Get an API key</a>
       <a class="button" href="/dashboard">Open the dashboard</a>
-      <a class="button" href="/messenger">Open the messenger</a>
       <a class="button" href="/showcase">Community showcase</a>
     </div>
     <div class="mascots">
@@ -190,6 +193,7 @@
     </div>
     <p><a class="button" href="mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request&amp;body=Name%3A%0D%0A%0D%0AComputer%20and%20memory%3A%0D%0A%0D%0AModel%20I%20plan%20to%20share%3A%0D%0A%0D%0ABox%20name%20I%20would%20like%3A%0D%0A">Request an invite code</a></p>
     <p class="hint">Questions about safety, privacy, or what is shared? <a href="/security">Read the Security &amp; Privacy FAQ</a>.</p>
+    <p class="hint">Want to share from a browser tab instead? Open <a href="/browser-node">BrowserNode.exe</a> (requires a vouched key or box owner key).</p>
 
     <div class="flow">
       <p id="referral-note" class="note" hidden></p>
@@ -325,6 +329,7 @@
       </ol>
     </div>
     <div class="flow">
+      <p class="note">Chatting in your browser? <a href="/messenger">Try Public AI in the messenger</a> with a 24-hour session key and zero copying or pasting. Use the Developer API form below for scripts, curl, Python and OpenAI-compatible apps.</p>
       <form id="key-form" class="panel" novalidate>
         <p id="notice" class="notice">Your prompts are processed on the producer's own computer, which can read them. Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.</p>
         <div class="check">
