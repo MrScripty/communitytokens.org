@@ -461,6 +461,13 @@ func (p *tab) snap(name, sel string) {
 
 func (p *tab) click(sel string) {
 	p.t.Helper()
+	// Let any pending focus scroll settle, then jump straight to the target without smooth-scroll
+	// lag so chromedp clicks its settled coordinates.
+	p.do("scroll to "+sel, chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => {
+		const el = document.querySelector(`+jsString(sel)+`);
+		if (el) el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+		requestAnimationFrame(done);
+	}))`, chromedp.EvalAwaitPromise))
 	p.do("click "+sel, chromedp.Click(chromedp.CSS(sel)))
 }
 
