@@ -1378,3 +1378,19 @@ func TestMobileFirstLandingPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestLivePanelSaysHowToStop verifies the live box panel inside #share-your-computer tells
+// producers how to stop sharing and how to remove local files.
+func TestLivePanelSaysHowToStop(t *testing.T) {
+	index := read(t, "index.html")
+	m := regexp.MustCompile(`(?s)<div id="enroll-live"[^>]*>(.*?)</div>\s*</div>\s*</div>\s*</section>`).FindStringSubmatch(index)
+	if len(m) < 2 {
+		t.Fatal("index.html lacks #enroll-live panel")
+	}
+	live := squash(m[1])
+	for _, want := range []string{"Ctrl-C", "ct-agent stop", "ct-agent uninstall"} {
+		if !strings.Contains(live, want) {
+			t.Errorf("#enroll-live panel lacks %q:\n%s", want, live)
+		}
+	}
+}

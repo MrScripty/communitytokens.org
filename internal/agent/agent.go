@@ -2,9 +2,10 @@
 //
 // Enroll trades the enrollment code from communitytokens.org for the box's token once the producer
 // confirms in the browser. Run keeps one outbound websocket to the gateway and relays only
-// GET /v1/models and POST /v1/chat/completions, /v1/images/generations, /v1/audio/speech, and
-// /v1/audio/transcriptions, for the shared models only, to the engine on 127.0.0.1. Nothing else
-// on the computer is reachable through it.
+// GET /v1/models, POST /v1/chat/completions, POST /v1/images/generations, POST /v1/audio/speech,
+// POST /v1/audio/transcriptions, POST /v1/videos, GET /v1/videos/{id}, and
+// GET /v1/videos/{id}/content, for the shared models only, to the engine on loopback. Every other
+// path and address on the computer stays unreachable through it.
 package agent
 
 import (
@@ -22,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,6 +70,7 @@ const (
 	sendTimeout    = 10 * time.Second
 	apiTimeout     = 30 * time.Second
 	maxAPIBody     = 1 << 20
+	maxConfigBytes = 1 << 20
 	maxEngineJSON  = 4 << 20 // a model list, or a non-streamed answer read for its token counts
 	maxSSELine     = 1 << 20
 	chunkSize      = 32 << 10
@@ -110,13 +113,22 @@ func DefaultConfigPath() (string, error) {
 	return filepath.Join(home, ".communitytokens", "config.json"), nil
 }
 
-// LoadConfig reads the configuration at path. ErrNotEnrolled (wrapped) when there is none.
+// LoadConfig reads the configuration at path. ErrNotEnrolled (wrapped) when there is none. On
+// macOS and Linux a file whose mode lets group or others read or write it is refused with a
+// *privfile.ModeError, since it holds the box token.
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(path) //nolint:gosec // G304: path is the producer's own configuration file, from --config or the default
+	b, err := readConfigFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, fmt.Errorf("%w: no configuration at %s; run the command from communitytokens.org to enroll this computer",
 			ErrNotEnrolled, path)
+	}
+	var me *privfile.ModeError
+	if errors.As(err, &me) {
+		return c, fmt.Errorf("%s: %w; run chmod 600 %s", path, me, path)
+	}
+	if errors.Is(err, privfile.ErrTooLarge) {
+		return c, fmt.Errorf("%s: larger than %d bytes", path, maxConfigBytes)
 	}
 	if err != nil {
 		return c, err
@@ -127,14 +139,117 @@ func LoadConfig(path string) (Config, error) {
 	return c, nil
 }
 
+// readConfigFile reads path, enforcing mode 0600 through privfile.Read on Unix systems. On
+// Windows every writable file reports mode 0666 and access is protected by the file's ACL
+// (privfile/restrict_windows.go), so readConfigFile reads path with the same size limit there.
+func readConfigFile(path string) ([]byte, error) {
+	if runtime.GOOS != "windows" {
+		return privfile.Read(path, maxConfigBytes)
+	}
+	f, err := os.Open(path) //nolint:gosec // G304: path is the producer's own configuration file, from --config or the default
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxConfigBytes {
+		return nil, privfile.ErrTooLarge
+	}
+	return b, nil
+}
+
 // SaveConfig writes c to path with mode 0600 through a temporary file renamed into place, so a
-// crash never leaves half a configuration. A missing folder is made with mode 0700.
+// crash never leaves half a configuration. A missing folder is made with mode 0700, and an
+// existing folder on Unix is tightened to mode 0700.
 func SaveConfig(path string, c Config) error {
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	return privfile.Write(path, append(b, '\n'))
+	if err := privfile.Write(path, append(b, '\n')); err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G302: owner-only directory requires 0700 execute bit
+			return err
+		}
+	}
+	return nil
+}
+
+// shareSummary holds the live settings reported by enroll, run and status through one formatter.
+type shareSummary struct {
+	Models         []string
+	AllowEndpoints []string
+	AllowTools     bool
+	VouchedOnly    bool
+}
+
+// shareSummaryLines formats what this box shares and how to stop it, in one place for enroll, run
+// and status. When live is true (ct-agent run's timestamped log), labels use lowercase and enabled
+// opt-in flags are named beside their values.
+func shareSummaryLines(s shareSummary, live bool) []string {
+	eps := proto.NormalizeCapabilities(s.AllowEndpoints)
+	endpoints := "all (chat, images, speech, transcriptions, videos)"
+	if len(eps) > 0 {
+		endpoints = strings.Join(eps, ", ")
+	}
+	tools := "disabled (pass --allow-tools to enable)"
+	if s.AllowTools {
+		if live {
+			tools = "enabled (--allow-tools)"
+		} else {
+			tools = "enabled"
+		}
+	}
+	access := "any valid key"
+	if s.VouchedOnly {
+		if live {
+			access = "vouched keys and box owners only (--vouched-only)"
+		} else {
+			access = "vouched keys and box owners only"
+		}
+	}
+	rows := []struct{ label, value string }{
+		{"Shared models", strings.Join(s.Models, ", ")},
+		{"Allowed endpoints", endpoints},
+		{"Tool calls", tools},
+		{"Access", access},
+		{"Prompt privacy", "the local engine reads every prompt"},
+		{"Network", "outbound connection only; zero listening ports"},
+		{"Stop", "press Ctrl-C or run ct-agent stop"},
+	}
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		label := row.label
+		if live {
+			label = strings.ToLower(label)
+		}
+		lines[i] = label + ": " + row.value
+	}
+	return lines
+}
+
+// checkConfigPermissions prints warnings and chmod fix commands when the configuration file or its
+// parent folder grants group or other access on Unix systems.
+func checkConfigPermissions(env Env, configPath string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if fi, err := os.Stat(configPath); err == nil {
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			env.printf("Warning: %s has mode %04o (expected 0600); run: chmod 600 %s\n", configPath, perm, configPath)
+		}
+	}
+	dir := filepath.Dir(configPath)
+	if di, err := os.Stat(dir); err == nil {
+		if perm := di.Mode().Perm(); perm&0o077 != 0 {
+			env.printf("Warning: %s has mode %04o (expected 0700); run: chmod 700 %s\n", dir, perm, dir)
+		}
+	}
 }
 
 // Env is what the agent uses of the computer it runs on. A zero field means the real thing; tests
@@ -174,7 +289,7 @@ type Env struct {
 	// configure or run), overriding a saved Config.AllowTools value.
 	AllowToolsSet bool
 	// AllowEndpoints restricts which endpoints ct-agent relays (subset of chat, images, speech,
-	// transcriptions). Empty means allow every endpoint detected on the engine.
+	// transcriptions, videos). Empty means allow every endpoint detected on the engine.
 	AllowEndpoints []string
 	// AllowEndpointsSet records that AllowEndpoints was explicitly passed, overriding Config.AllowEndpoints.
 	AllowEndpointsSet bool
@@ -807,6 +922,14 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 			vouchedOnly = env.VouchedOnly
 		}
 	}
+	for _, line := range shareSummaryLines(shareSummary{
+		Models:         modelNames(chosen),
+		AllowEndpoints: allowEndpoints,
+		AllowTools:     allowTools,
+		VouchedOnly:    vouchedOnly,
+	}, false) {
+		env.printf("%s\n", line)
+	}
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
@@ -987,10 +1110,17 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
 		return ErrNotEnrolled
 	}
+	var me *privfile.ModeError
+	if errors.As(err, &me) {
+		env.printf("Agent version: %s (%s)\n", Version, Revision)
+		checkConfigPermissions(env, env.ConfigPath)
+		return err
+	}
 	if err != nil {
 		return err
 	}
 	env.printf("Box: %s\n", cfg.Box)
+	env.printf("Agent version: %s (%s)\n", Version, Revision)
 	env.printf("Server: %s\n", cfg.Server)
 	switch {
 	case cfg.Token != "":
@@ -1001,17 +1131,13 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Box token: missing; enroll again or supply it with --token-stdin or --token-fd\n")
 	}
 	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
-	env.printf("Shared models: %s\n", strings.Join(cfg.Models, ", "))
-	if cfg.AllowTools {
-		env.printf("Tool calls: enabled\n")
-	} else {
-		env.printf("Tool calls: disabled\n")
-	}
-	if eps := proto.NormalizeCapabilities(cfg.AllowEndpoints); len(eps) > 0 {
-		env.printf("Allowed endpoints: %s\n", strings.Join(eps, ", "))
-	}
-	if cfg.VouchedOnly {
-		env.printf("Access: vouched keys and box owners only\n")
+	for _, line := range shareSummaryLines(shareSummary{
+		Models:         cfg.Models,
+		AllowEndpoints: cfg.AllowEndpoints,
+		AllowTools:     cfg.AllowTools,
+		VouchedOnly:    cfg.VouchedOnly,
+	}, false) {
+		env.printf("%s\n", line)
 	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		env.printf("Engine: %v\n", err)
@@ -1044,6 +1170,7 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Box status: %v\n", apiError(status, body))
 	}
 	env.printf("Configuration: %s\n", env.ConfigPath)
+	checkConfigPermissions(env, env.ConfigPath)
 	return nil
 }
 
@@ -1227,16 +1354,13 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	r.say("engine: %s", engineLine(info))
 	r.say("%s", serverSideToolWarning)
-	if allowTools {
-		r.say("tool calls: enabled (--allow-tools)")
-	} else {
-		r.say("tool calls: disabled (pass --allow-tools to enable)")
-	}
-	if len(allowEndpoints) > 0 {
-		r.say("allowed endpoints: %s", strings.Join(allowEndpoints, ", "))
-	}
-	if vouchedOnly {
-		r.say("access: vouched keys and box owners only (--vouched-only)")
+	for _, line := range shareSummaryLines(shareSummary{
+		Models:         modelNames(shared),
+		AllowEndpoints: allowEndpoints,
+		AllowTools:     allowTools,
+		VouchedOnly:    vouchedOnly,
+	}, true) {
+		r.say("%s", line)
 	}
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
@@ -1464,8 +1588,8 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 		return never, fmt.Errorf("the gateway answered hello with %q", w.T)
 	}
 	welcomedAt := r.env.Now()
-	r.say("connected: %s is online at %s, sharing %s", r.cfg.Box, apiAddress(r.server, r.cfg.Box),
-		strings.Join(modelNames(r.card.Models), ", "))
+	r.say("connected: %s is online at %s, sharing %s. Press Ctrl-C or run ct-agent stop to stop sharing.",
+		r.cfg.Box, apiAddress(r.server, r.cfg.Box), strings.Join(modelNames(r.card.Models), ", "))
 	return welcomedAt, r.serve(ctx, ws, codec)
 }
 

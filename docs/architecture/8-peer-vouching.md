@@ -1,6 +1,6 @@
 # Peer Vouching (Zero-PII Community Trust)
 
-Community Tokens provides community-level trust ("peer KYC without ID collection") by letting active enrolled box owners and gateway stewards vouch for other boxes and for consumer keys. SQLite stores only opaque box names, key identifiers, the built-in `steward` marker, and timestamps. Government IDs, legal names, email addresses, and personal profiles are kept out of storage and out of every API response.
+Community Tokens provides community-level trust ("peer KYC without ID collection") by letting active enrolled box owners and gateway stewards vouch for other boxes and for consumer keys. SQLite stores only opaque box names, key identifiers, node names, the built-in `steward` marker, and timestamps. Government IDs, legal names, email addresses, and personal profiles are kept out of storage and out of every API response.
 
 For the decision record, see [ADR 0013](../adr/0013-peer-vouching.md). For general gateway security and limits, see [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md).
 
@@ -62,8 +62,8 @@ Each vouch row in SQLite (`internal/store/store.go`, `internal/store/vouches.go`
 
 | Column | Values | Privacy note |
 |---|---|---|
-| `subject_type` | `box` or `key` | Distinguishes a vouched compute box from a vouched consumer key |
-| `subject_id` | Box name or opaque `key_...` id | Raw secret keys and user names stay out of this column |
+| `subject_type` | `box`, `key` or `node` | Distinguishes a vouched compute box, a vouched consumer key and a vouched Execution Node; only the admin command gives a `node` vouch |
+| `subject_id` | Box name, opaque `key_...` id or node name | Raw secret keys and user names stay out of this column |
 | `voucher` | Enrolled box name or `steward` | A box name counts only while that box passes the check below |
 | `vouched_at` | Unix timestamp | When the latest vouch was given |
 | `revoked_at` | Unix timestamp or `NULL` | When the latest vouch was revoked; `NULL` while it stands |
@@ -103,8 +103,9 @@ Rules enforced by `internal/gateway/vouch.go`:
 3. Consumer keys can be named by exact key id or by their unique 6-character public ledger label, so a consumer who asks a peer for a vouch shares the label alone.
 4. The answers to `POST /api/vouches`, `POST /api/vouches/revoke` and `GET /api/vouches` name the subject as the caller sent it: a caller who sent a label gets the label back, and the key id goes only to the operator and the key holder.
 5. Re-vouching after revocation clears `revoked_at` and updates `vouched_at`.
-6. `GET /api/vouches?subject_type=key&subject_id=<label>` answers anyone, so a key's public ledger label links to the boxes that vouched for it.
-7. `GET /api/vouches/mine` answers the holder of an enabled box's owner key, sent as `Authorization: Bearer <owner key>`, with the vouches that box gave that stand, newest first: each subject's type, the box name or the key's 6-character label, and when it was given. It names no key id, and leaves out a disabled subject and a key without a label. A missing, unknown or disabled key gets 401, and so does a consumer key, which holds no box.
+6. A box that is not the steward gives at most 20 key vouches that stand and at most 20 in any 24 hours, revoked ones included, and past either limit `POST /api/vouches` and `ct-gateway admin vouch key ID BY` answer 409 with the reason. Box and node vouches, and the steward's, have no limit (`internal/gateway/vouch.go:14-50`).
+7. `GET /api/vouches?subject_type=key&subject_id=<label>` answers anyone, so a key's public ledger label links to the boxes that vouched for it.
+8. `GET /api/vouches/mine` answers the holder of an enabled box's owner key, sent as `Authorization: Bearer <owner key>`, with the vouches that box gave that stand, newest first: each subject's type, the box name or the key's 6-character label, and when it was given. It names no key id, and leaves out a disabled subject and a key without a label. A missing, unknown or disabled key gets 401, and so does a consumer key, which holds no box.
 
 ### 3. Producer `--vouched-only` Access Control Flow
 
