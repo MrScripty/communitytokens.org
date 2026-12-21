@@ -162,6 +162,33 @@ the ledger rows, ct-agent stops at its next connect with "the operator has
 disabled NAME", and no command undoes it. `box-off` and `box-on` refuse a
 disabled box. The decision is ADR 0036.
 
+## Per-key call limits
+
+Each consumer key gets 120 calls in any minute and 2,000 in any 24 hours by
+default. Calls to boxes count (chat, images, speech, transcriptions and videos), and
+so do a browser tab's chat calls and plugin tool calls. A key past either
+figure gets 429 "rate limit". The steward sets other figures, from a computer
+with SSH to the host:
+
+```
+deploy/admin.sh rate-limit PER_MIN PER_DAY
+deploy/admin.sh rate-limit --clear
+```
+
+- `PER_MIN` is 1 to 10,000 and `PER_DAY` is `PER_MIN` to 1,000,000. The
+  command writes `rate_limit_per_minute` and `rate_limit_per_day` to the
+  settings table.
+- The gateway reads the setting at most once in 2 seconds, so a change applies
+  within that time, with no restart. The counts themselves live in the
+  gateway's memory, and a restart clears them.
+- `--clear` returns to the defaults.
+- `/api/site` gives the limits in force as `rate_per_minute` and
+  `rate_per_day`, and the landing page shows them.
+- `/mcp` counts each key in its own window, 300 requests a minute, and this
+  setting leaves it as it is.
+
+The decision is ADR 0039.
+
 ## Tools and nodes
 
 The steward runs these with `deploy/admin.sh`. Each writes its record to the
