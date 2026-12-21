@@ -17,7 +17,7 @@ Producers need local control inside `ct-agent` itself so they do not rely solely
   - Producers who want to serve coding agents or OpenAI tool-calling clients opt in explicitly via `--allow-tools` on `ct-agent enroll`, `configure`, or `run` (persisted in `config.json` when set via `enroll` or `configure`).
   - Vendor server-side integration keys (`integrations`, `mcp_servers`) are always refused locally by `ct-agent` with highest priority as well as by the gateway's `ShapeRequest`.
 - **Per-endpoint allowlist (`--allow-endpoints`):**
-  - Producers may pass `--allow-endpoints chat,images` (any subset of `chat`, `images`, `speech`, `transcriptions`, or `all` to clear).
+  - Producers may pass `--allow-endpoints chat,images` (any subset of `chat`, `images`, `speech`, `transcriptions`, `videos`, or `all` to clear).
   - `ct-agent` enforces the allowlist locally (returning HTTP 404 for disabled endpoints) and intersects probed `Card.Capabilities` with it (returning empty when nothing was probed) so the gateway and Public AI Messenger only route permitted endpoints to the box.
 - **Public card visibility and backward compatibility:**
   - `/api/boxes`, `/api/boxes/{name}` and `/_/status` show `allow_tools` as an agent of `0.1.8` or later reports it in `proto.Card.AllowTools` (`allow_tools`, `omitempty`), and leave the field out for an older agent or for an agent version the gateway cannot read. A `0.1.8` agent with tool calls off sends no `allow_tools` either, so the gateway reads the card's agent version to tell the two apart.
