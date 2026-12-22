@@ -82,7 +82,8 @@ func TestRescanRefreshesModelDevices(t *testing.T) {
 	eng := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
 			defer lists.Add(1)
-			_, _ = io.WriteString(w, list.Load().(string))
+			body, _ := list.Load().(string)
+			_, _ = io.WriteString(w, body)
 			return
 		}
 		http.NotFound(w, r)
