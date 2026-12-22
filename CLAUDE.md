@@ -67,6 +67,10 @@ December 2026.
   `testdata/secrets/`: every file a selftest tests or reads. A change to one
   makes CI run selftest, and a pull request that changes one says what and
   why in its Gate changes section.
+- Bump `Version` in `internal/agent/agent.go` (and update `cmd/ct-agent/main_test.go`)
+  in any pull request that changes `ct-agent` behaviour, flags, commands or
+  protocol, so updated producer boxes are recognizable on cards, in
+  `ct-agent version` and in `/dl/` releases.
 - A decision made or reversed gets its ADR in the same pull request.
 - Keys, box tokens, invites and enrollment secrets stay out of files, commits,
   logs and chat. Examples write a key as `ctk_your_key`.
