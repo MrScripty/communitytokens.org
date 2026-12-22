@@ -208,7 +208,7 @@ deploy/admin.sh rate-limit --show
   key's own limits with their end times. It changes no row.
 - `/api/site` gives the gateway-wide pair alone.
 
-The decisions are ADR 0039 and, for one key's own limits, ADR 0045.
+The decisions are ADR 0039 and, for one key's own limits, ADR 0048.
 
 ## Tools and nodes
 

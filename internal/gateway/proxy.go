@@ -162,7 +162,7 @@ func (p *Proxy) rateLimits(ctx context.Context) (int, int, error) {
 }
 
 // keyRateLimits returns the per-minute and per-day limits for key id at now: the key's own limit
-// while its end time is after now (ADR 0045), otherwise the gateway-wide pair (rateLimits). A
+// while its end time is after now (ADR 0048), otherwise the gateway-wide pair (rateLimits). A
 // limit set or cleared applies within capTTL; one that ends applies from its end time.
 func (p *Proxy) keyRateLimits(ctx context.Context, id string, now time.Time) (int, int, error) {
 	perMin, perDay, err := p.rateLimits(ctx)

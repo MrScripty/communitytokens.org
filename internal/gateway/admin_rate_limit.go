@@ -20,7 +20,7 @@ const (
 	rateLimitForms = "rate-limit takes PER_MIN PER_DAY, --clear, --show, --key ID PER_MIN PER_DAY --for DURATION or --key ID --clear"
 )
 
-// adminKeyRateLimit runs rate-limit --show and rate-limit --key (ADR 0045). A key's own limit has
+// adminKeyRateLimit runs rate-limit --show and rate-limit --key (ADR 0048). A key's own limit has
 // an end time, after which the gateway-wide pair applies to it again; the serving gateway reads the
 // limits at most once in capTTL. --show writes nothing.
 func adminKeyRateLimit(ctx context.Context, st *store.Store, rest []string, out io.Writer, now time.Time) error {
