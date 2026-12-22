@@ -1,4 +1,4 @@
-# 0044. The operator reads one key, ranks keys by ledger rows, and enables a key, except a retired owner key
+# 0047. The operator reads one key, ranks keys by ledger rows, and enables a key, except a retired owner key
 
 ## Status
 

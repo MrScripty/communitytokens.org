@@ -184,7 +184,7 @@ deploy/admin.sh enable-key ID
   row for each box it tried, and counts once against the key's limit.
 - `enable-key` clears the disabled flag, and the key's next call is served.
   It refuses the owner key of a box that `rotate-owner-key` gave a new one,
-  since that key would hold the box's owner rights again (ADR 0044). A
+  since that key would hold the box's owner rights again (ADR 0047). A
   released box's former owner key holds no box, and enables as a consumer key.
 
 ## Per-key call limits
