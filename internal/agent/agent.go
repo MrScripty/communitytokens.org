@@ -1446,8 +1446,8 @@ func (r *runner) prepare(ctx context.Context) error {
 		epSet[ep] = true
 	}
 	old := r.relay
-	keep := "" // the model to preload: the first shared one, on Ollama with a keep-alive (warm.go)
-	if env.Preload && info.Name == "Ollama" && env.KeepAlive > 0 {
+	keep := "" // the model to preload: the first shared one, if any, on Ollama with a keep-alive (warm.go)
+	if env.Preload && info.Name == "Ollama" && env.KeepAlive > 0 && len(shared) > 0 {
 		keep = shared[0].Name
 	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
