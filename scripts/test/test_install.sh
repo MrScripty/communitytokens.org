@@ -185,6 +185,7 @@ for shell in /bin/sh /bin/dash "/bin/bash --posix"; do
 		ran "darwin-arm64 enroll ${code} --server ${base}" "darwin-arm64 run"
 	expect "${shell}: installs the checked agent, mode 0755, and SHA256SUMS" installed darwin-arm64
 	expect "${shell}: leaves no download folder" no_leftovers
+	expect "${shell}: prints the version and commit it installs" said "ct-agent 9.8.7 (abc1234)"
 	expect "${shell}: never prints the code" code_unseen
 	mode=$(stat -c %a "${home}/.communitytokens" 2>/dev/null || stat -f %Lp "${home}/.communitytokens")
 	expect "${shell}: ~/.communitytokens is private (0700)" test "${mode}" = 700
@@ -196,6 +197,15 @@ for shell in /bin/sh /bin/dash "/bin/bash --posix"; do
 	run_install "${home}" "${shell}" "PATH=${shim}:${PATH}" FAKE_UNAME_S=Darwin FAKE_UNAME_M=arm64 -- "${code}"
 	expect "${shell}: a tampered agent fails on its checksum" failed_with "does not match"
 	expect "${shell}: a tampered agent is never run or installed, and leaves no download folder" kept_out
+
+	stage
+	# shellcheck disable=SC2016 # $* and $CT_TEST_LOG belong to the substitute script
+	printf '#!/bin/sh\nprintf "SUBSTITUTE %%s\\n" "$*" >>"$CT_TEST_LOG"\n' >"${dl}/ct-agent-darwin-arm64"
+	(cd "${dl}" && shasum -a 256 ct-agent-* install.sh >SHA256SUMS)
+	newhome
+	run_install "${home}" "${shell}" "PATH=${shim}:${PATH}" FAKE_UNAME_S=Darwin FAKE_UNAME_M=arm64 -- "${code}"
+	expect "${shell}: the agent and SHA256SUMS swapped together on the host are refused" failed_with "does not match"
+	expect "${shell}: the swapped agent is never run or installed, and leaves no download folder" kept_out
 	stage
 done
 
