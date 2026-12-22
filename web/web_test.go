@@ -785,9 +785,10 @@ func TestPageCopy(t *testing.T) {
 			t.Errorf("index.html lacks %q", want)
 		}
 	}
-	// The hero follows the ticker, then How it works, the two role buttons and the two forms.
+	// The hero follows the ticker, then How it works, the two role buttons, the two forms,
+	// CommunityShowcase.exe, and The Compute Community Centre for the People.
 	var at []int
-	for _, m := range []string{"</h1>", `<div class="window hero-art">`, `<section id="how-it-works"`, `<div class="roles"`, `<section id="share-your-computer"`, `<section id="get-an-api-key"`} {
+	for _, m := range []string{"</h1>", `<div class="window hero-art">`, `<section id="how-it-works"`, `<div class="roles"`, `<section id="share-your-computer"`, `<section id="get-an-api-key"`, `<section id="community-showcase"`, `<section id="compute-community-centre"`} {
 		at = append(at, strings.Index(html, m))
 	}
 	if !sort.IntsAreSorted(at) || at[0] < 0 {
