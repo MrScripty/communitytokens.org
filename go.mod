@@ -5,14 +5,14 @@ go 1.27.0
 toolchain go1.27.5
 
 require (
-	github.com/chromedp/cdproto v0.160.12
-	github.com/chromedp/chromedp v0.24.1
-	github.com/coder/websocket v1.8.15
+	github.com/chromedp/cdproto v0.161.2
+	github.com/chromedp/chromedp v0.24.6
+	github.com/coder/websocket v1.8.16
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/tetratelabs/wazero v1.12.0
-	golang.org/x/sys v0.49.0
-	modernc.org/sqlite v1.63.0
+	golang.org/x/sys v0.51.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

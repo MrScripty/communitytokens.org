@@ -461,6 +461,13 @@ func (p *tab) snap(name, sel string) {
 
 func (p *tab) click(sel string) {
 	p.t.Helper()
+	// Let any pending focus scroll settle, then jump straight to the target without smooth-scroll
+	// lag so chromedp clicks its settled coordinates.
+	p.do("scroll to "+sel, chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => {
+		const el = document.querySelector(`+jsString(sel)+`);
+		if (el) el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+		requestAnimationFrame(done);
+	}))`, chromedp.EvalAwaitPromise))
 	p.do("click "+sel, chromedp.Click(chromedp.CSS(sel)))
 }
 
@@ -985,9 +992,52 @@ func walk(t *testing.T, vp viewport) {
 	p.typeInto("#key-label", "phone")
 	p.click("#key-button")
 	p.wait("the key", `!document.querySelector("#key-result").hidden`, 10*time.Second)
-	key := p.text("#key-value")
+	// The consumer key is masked on the screen behind Show/Copy, and the examples show ctk_your_key
+	// until Show is toggled on while Copy puts the working command on the clipboard.
+	if got := p.text("#key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
+		t.Errorf("consumer key on screen %q, want ctk_ and 32 dots", got)
+	}
+	if got := run(p, "key Show pressed", chromedp.AttributeValue(chromedp.CSS("#key-show"), "aria-pressed")); got.Value != "false" {
+		t.Errorf("key Show aria-pressed %q before a click", got.Value)
+	}
+	p.click(`button[data-copy="key-value"]`)
+	p.wait("key Copied", `document.querySelector('button[data-copy="key-value"]').textContent === "Copied"`, 5*time.Second)
+	key := run(p, "consumer key clipboard", chromedp.Evaluate[string](`navigator.clipboard.readText()`, chromedp.EvalAwaitPromise))
 	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(key) {
 		t.Errorf("key %q", key)
+	}
+	if got := p.text("#key-value"); strings.Contains(got, key[4:]) {
+		t.Error("Copy showed the consumer key")
+	}
+	curlHidden, pythonHidden := p.text("#example-curl"), p.text("#example-python")
+	if !strings.Contains(curlHidden, "Bearer ctk_your_key") || strings.Contains(curlHidden, key) {
+		t.Errorf("hidden curl example %q should show ctk_your_key", curlHidden)
+	}
+	if !strings.Contains(pythonHidden, `api_key="ctk_your_key"`) || strings.Contains(pythonHidden, key) {
+		t.Errorf("hidden Python example %q should show ctk_your_key", pythonHidden)
+	}
+	p.click(`button[data-copy="example-curl"]`)
+	p.wait("curl Copied", `document.querySelector('button[data-copy="example-curl"]').textContent === "Copied"`, 5*time.Second)
+	copiedCurl := run(p, "curl clipboard", chromedp.Evaluate[string](`navigator.clipboard.readText()`, chromedp.EvalAwaitPromise))
+	for _, want := range []string{"curl " + boxURL + "/v1/chat/completions", "Bearer " + key, `"model": "` + model + `",` + "\n"} {
+		if !strings.Contains(copiedCurl, want) {
+			t.Errorf("copied curl example %q lacks %q", copiedCurl, want)
+		}
+	}
+	p.click(`button[data-copy="example-python"]`)
+	p.wait("python Copied", `document.querySelector('button[data-copy="example-python"]').textContent === "Copied"`, 5*time.Second)
+	copiedPython := run(p, "python clipboard", chromedp.Evaluate[string](`navigator.clipboard.readText()`, chromedp.EvalAwaitPromise))
+	for _, want := range []string{`base_url="` + boxURL + `/v1"`, `api_key="` + key + `"`, `model="` + model + `"`} {
+		if !strings.Contains(copiedPython, want) {
+			t.Errorf("copied Python example %q lacks %q", copiedPython, want)
+		}
+	}
+	p.click("#key-show")
+	if got := p.text("#key-value"); got != key {
+		t.Errorf("shown consumer key %q, want %q", got, key)
+	}
+	if got := run(p, "key Show pressed", chromedp.AttributeValue(chromedp.CSS("#key-show"), "aria-pressed")); got.Value != "true" {
+		t.Errorf("key Show aria-pressed %q after a click", got.Value)
 	}
 	curl, python := p.text("#example-curl"), p.text("#example-python")
 	for _, want := range []string{"curl " + boxURL + "/v1/chat/completions", "Bearer " + key, `"model": "` + model + `",` + "\n"} {
@@ -999,6 +1049,13 @@ func walk(t *testing.T, vp viewport) {
 		if !strings.Contains(python, want) {
 			t.Errorf("Python example %q lacks %q", python, want)
 		}
+	}
+	p.click("#key-show")
+	if got := p.text("#key-value"); got == key {
+		t.Error("Hide left the consumer key on the screen")
+	}
+	if !strings.Contains(p.text("#example-curl"), "Bearer ctk_your_key") || !strings.Contains(p.text("#example-python"), `api_key="ctk_your_key"`) {
+		t.Error("Hide left the consumer key in the examples")
 	}
 	followedKey := map[string]string{}
 	for id, plain := range map[string]string{"#key-dashboard": "/dashboard", "#key-messenger": "/messenger"} {

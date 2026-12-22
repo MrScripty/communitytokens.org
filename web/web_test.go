@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "hero.js", "window-buttons.js"}
+	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "hero.js", "security.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -34,6 +34,8 @@ func TestHandler(t *testing.T) {
 		"/showcase.js":                         "text/javascript; charset=utf-8",
 		"/hero":                                "text/html; charset=utf-8",
 		"/hero.js":                             "text/javascript; charset=utf-8",
+		"/security":                            "text/html; charset=utf-8",
+		"/security.js":                         "text/javascript; charset=utf-8",
 		"/window-buttons.js":                   "text/javascript; charset=utf-8",
 		"/common.js":                           "text/javascript; charset=utf-8",
 		"/app.js":                              "text/javascript; charset=utf-8",
@@ -81,7 +83,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -130,6 +132,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"security.html":    {`<script src="/common.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)
@@ -742,8 +745,9 @@ func TestPageCopy(t *testing.T) {
 		"<title>Community Tokens</title>",
 		"<span>Community Compute.</span> <span>Community Access.</span> <span>Community Empowerment.</span>",
 		"By the People. For the People.",
-		`href="#share-your-computer">Join the Community<`, `href="#get-an-api-key">Get an API key<`,
-		`href="/dashboard">Open the dashboard<`, `href="/messenger">Open the messenger<`,
+		`href="/messenger">Try Public AI<`, `href="#compute-community-centre">Join the Community<`,
+		`href="#share-your-computer">Share Compute<`, `href="#get-an-api-key">Get an API key<`,
+		`href="/dashboard">Open the dashboard<`,
 		">Compute provider: share your computer<", ">AI user: get an API key<", ">The Compute Community Centre for the People<",
 		"Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute " +
 			"Community Centre for the People: a community centre with a compute room inside it.",
@@ -1289,5 +1293,104 @@ func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 	}
 	if strings.Contains(index, `id="home-hero-boxes"`) {
 		t.Error("index.html should not render the redundant Featured Hero Boxes strip inside CommunityShowcase.exe")
+	}
+}
+
+// TestKeyRefusalGuidance verifies app.js turns 429 and 503 refusals from POST /api/keys into
+// plain-language guidance with a local HH:MM retry time and a link to /messenger.
+func TestKeyRefusalGuidance(t *testing.T) {
+	app, common := read(t, "app.js"), read(t, "common.js")
+	if !strings.Contains(common, `Retry-After`) {
+		t.Error("common.js does not read the Retry-After response header")
+	}
+	for _, want := range []string{
+		`r.status === 429`,
+		`r.status === 503`,
+		`r.data.retry_at`,
+		`This network has used its keys for this hour. Try again at `,
+		`, or paste a key you saved.`,
+		`New keys are paused. Keys already issued still work.`,
+		`"/messenger"`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+}
+
+// TestConsumerKeyMasked verifies the newly minted consumer key is masked behind Show/Hide and Copy
+// matching #owner-key-value, and that #example-curl and #example-python display ctk_your_key until
+// Show is toggled on while Copy copies the working command with the actual key.
+func TestConsumerKeyMasked(t *testing.T) {
+	index, app, common := squash(read(t, "index.html")), read(t, "app.js"), read(t, "common.js")
+	for _, want := range []string{
+		`<code id="key-value" class="code"></code>`,
+		`<button type="button" id="key-show" aria-pressed="false" aria-controls="key-value">Show</button>`,
+		`<button type="button" class="copy" data-copy="key-value" aria-label="Copy the key">Copy</button>`,
+	} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`setSecret("key-value", consumerKey)`,
+		`$("key-show").addEventListener("click"`,
+		`revealSecret("key-value",`,
+		`setSecretText("example-curl"`,
+		`setSecretText("example-python"`,
+		`"ctk_your_key"`,
+	} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	if strings.Contains(app, `$("key-value").textContent = consumerKey`) {
+		t.Error("app.js still writes the raw consumer key directly to #key-value")
+	}
+	if !strings.Contains(common, `function setSecretText(`) {
+		t.Error("common.js lacks setSecretText")
+	}
+}
+
+// TestMobileFirstLandingPaths verifies #247: the landing page opens with three unmistakable paths
+// (Try Public AI, Join the Community, Share Compute) with Try Public AI linking directly to
+// /messenger without a key fragment, while keeping the Developer API (#get-an-api-key) one tap away.
+func TestMobileFirstLandingPaths(t *testing.T) {
+	html, css := squash(read(t, "index.html")), read(t, "style.css")
+	for _, want := range []string{
+		`class="buttons hero-paths"`,
+		`id="try-public-ai" href="/messenger">Try Public AI<`,
+		`id="join-community" href="#compute-community-centre">Join the Community<`,
+		`id="share-compute" href="#share-your-computer">Share Compute<`,
+		`href="#get-an-api-key">Get an API key<`,
+		`href="/browser-node">BrowserNode.exe<`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("index.html lacks %q", want)
+		}
+	}
+	if strings.Contains(html, `id="try-public-ai" href="/messenger#k=`) {
+		t.Error("Try Public AI must never carry a key fragment in its link")
+	}
+	for _, want := range []string{`.hero-paths`, `.hero-secondary`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+}
+
+// TestLivePanelSaysHowToStop verifies the live box panel inside #share-your-computer tells
+// producers how to stop sharing and how to remove local files.
+func TestLivePanelSaysHowToStop(t *testing.T) {
+	index := read(t, "index.html")
+	m := regexp.MustCompile(`(?s)<div id="enroll-live"[^>]*>(.*?)</div>\s*</div>\s*</div>\s*</section>`).FindStringSubmatch(index)
+	if len(m) < 2 {
+		t.Fatal("index.html lacks #enroll-live panel")
+	}
+	live := squash(m[1])
+	for _, want := range []string{"Ctrl-C", "ct-agent stop", "ct-agent uninstall"} {
+		if !strings.Contains(live, want) {
+			t.Errorf("#enroll-live panel lacks %q:\n%s", want, live)
+		}
 	}
 }
