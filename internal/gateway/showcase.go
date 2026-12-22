@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	maxShowcaseItems   = 6
+	maxShowcaseItems   = 200
 	maxShowcaseHTML    = 4 << 20 // 4 MiB self-contained HTML bundle (with embedded images)
 	maxShowcaseBody    = 5 << 20 // JSON envelope around HTML
 	showcaseMinGap     = 5 * time.Second
