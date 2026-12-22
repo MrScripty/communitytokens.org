@@ -1147,6 +1147,9 @@ func Run(ctx context.Context, env Env) error {
 	r := &runner{env: env, cfg: cfg, server: server, supervised: supervised, aborted: aborted}
 	r.report(&event.Starting{Box: cfg.Box, Server: server, AgentVersion: Version})
 	if err := r.prepare(ctx); err != nil {
+		if ctx.Err() != nil {
+			return r.stopped() // a stop or a drain while run reads the engine is a clean exit, as in loop
+		}
 		return err
 	}
 	if supervised {
@@ -1449,7 +1452,7 @@ const rereads = 2
 // rereads times. Run takes the new enrollment for the same box on the same server: the new token,
 // and when the shared models or the engine address changed, those too, reading the engine again
 // (prepare). It ends when the file names another box or server. It returns errStopped when ctx
-// ends, or the wait fails, while it waits.
+// ends, or the wait fails, while it waits or reads the engine.
 func (r *runner) reload(ctx context.Context) error {
 	gone := "the gateway no longer accepts this computer's box token for " + r.cfg.Box
 	cfg, err := LoadConfig(r.env.ConfigPath)
@@ -1483,6 +1486,9 @@ func (r *runner) reload(ctx context.Context) error {
 		strings.Join(cfg.Models, ", "))
 	r.cfg = cfg
 	if err := r.prepare(ctx); err != nil {
+		if ctx.Err() != nil {
+			return errStopped
+		}
 		return event.WithCode(event.Code(err), &fatalError{"the new enrollment in " + r.env.ConfigPath + ": " + err.Error()})
 	}
 	return nil

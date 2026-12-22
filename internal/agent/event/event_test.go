@@ -169,6 +169,11 @@ func TestCode(t *testing.T) {
 	if c := Code(fmt.Errorf("detecting: %w", context.Canceled)); c != CodeStopped {
 		t.Errorf("a cancelled context reads %q", c)
 	}
+	// The code a call site gives an error that a stop caused, such as an engine read cut off by
+	// Ctrl-C, gives way to stopped: a supervisor must not read its own stop as a missing engine.
+	if c := Code(WithCode(CodeEngineUnavailable, fmt.Errorf("no engine answers: %w", context.Canceled))); c != CodeStopped {
+		t.Errorf("a stop during an engine read reads %q", c)
+	}
 	if c := Code(base); c != CodeInternal {
 		t.Errorf("an uncoded error reads %q", c)
 	}

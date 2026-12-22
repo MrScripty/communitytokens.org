@@ -273,11 +273,15 @@ func (e *codedError) Error() string { return e.err.Error() }
 func (e *codedError) Unwrap() error { return e.err }
 
 // WithCode gives err the code its error line carries. An error that carries a code already keeps
-// it, so the code set nearest the cause wins. The text stays err's, so the human line is as before.
+// it, so the code set nearest the cause wins, and an error a cancelled context caused takes
+// CodeStopped whatever code the call site gives. The text stays err's, so the human line is as before.
 func WithCode(code string, err error) error {
 	var c *codedError
 	if err == nil || errors.As(err, &c) {
 		return err
+	}
+	if errors.Is(err, context.Canceled) { // a stop cut the work short: it is no engine or gateway failure
+		code = CodeStopped
 	}
 	return &codedError{code: code, err: err}
 }

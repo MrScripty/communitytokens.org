@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -483,6 +484,102 @@ func TestConfigureReports(t *testing.T) {
 	}
 }
 
+// newStallEngine answers nothing: each request waits for its client to go, and held hears of it.
+func newStallEngine(t *testing.T) (url string, held <-chan struct{}) {
+	ch := make(chan struct{}, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // a handler that reads no body would not see its client go
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(func() {
+		srv.CloseClientConnections()
+		srv.Close()
+	})
+	return srv.URL, ch
+}
+
+// stalled points env at an engine that answers nothing, and gives a context that a stop ends
+// once the command is reading that engine.
+func stalled(t *testing.T, env *Env) context.Context {
+	url, held := newStallEngine(t)
+	env.EngineURL = url
+	ctx, stop := context.WithCancel(t.Context())
+	go func() {
+		select {
+		case <-held:
+			stop()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx
+}
+
+// TestStopDuringPrepare: a drain or a stop while run reads the engine, at start or for a new
+// enrollment after the gateway refused the token, ends run as a stop does anywhere else:
+// shutting_down and stopped last, and Run returns nil. It is no engine_unavailable error.
+func TestStopDuringPrepare(t *testing.T) {
+	for _, at := range []string{"start", "reload"} {
+		for _, mode := range []string{event.ModeDrain, event.ModeAbort} {
+			t.Run(at+"/"+mode, func(t *testing.T) {
+				eng, gw := newStubEngine(t), newFakeGateway(t)
+				stall, held := newStallEngine(t)
+				env, _ := newTestEnv(t, "")
+				evs := withEvents(&env)
+				env.Sleep = func(ctx context.Context, d time.Duration) error { return ctx.Err() }
+				first := eng.srv.URL
+				if at == "start" {
+					first = stall
+				}
+				saveTestConfig(t, env, gw.srv.URL, first, "qwen2.5:0.5b")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				drain := make(chan struct{})
+				env.Drain = drain
+				errc := make(chan error, 1)
+				go func() { errc <- Run(ctx, env) }()
+				if at == "reload" { // enrolled again at another engine address while run is open
+					c1 := gw.next(t)
+					cfg := loadTestConfig(t, env)
+					cfg.Token, cfg.EngineBaseURL = "ctt_new", stall
+					if err := SaveConfig(env.ConfigPath, cfg); err != nil {
+						t.Fatal(err)
+					}
+					gw.revoked.Store("Bearer ctt_test", true)
+					_ = c1.ws.CloseNow()
+				}
+				select {
+				case <-held:
+				case <-time.After(5 * time.Second):
+					t.Fatal("run did not read the engine")
+				}
+				if mode == event.ModeDrain {
+					close(drain)
+				} else {
+					cancel()
+				}
+				select {
+				case err := <-errc:
+					if err != nil {
+						t.Fatalf("Run: %v (code %s)", err, event.Code(err))
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("Run did not return")
+				}
+				want := map[string]string{event.ModeDrain: event.ReasonDrained, event.ModeAbort: event.ReasonStopped}[mode]
+				all := lines(t, evs)
+				if sd, last := all[len(all)-2], all[len(all)-1]; sd["type"] != "shutting_down" || sd["mode"] != mode ||
+					last["type"] != "stopped" || last["reason"] != want {
+					t.Errorf("last lines %v %v", sd, last)
+				}
+			})
+		}
+	}
+}
+
 // TestErrorCodes: each failure a supervisor tells apart carries its code.
 func TestErrorCodes(t *testing.T) {
 	eng, gw := newStubEngine(t), newFakeGateway(t)
@@ -544,6 +641,21 @@ func TestErrorCodes(t *testing.T) {
 		{"configure without enrollment", event.CodeNotEnrolled, func(env Env) error {
 			env.ConfigPath = filepath.Join(t.TempDir(), "none.json")
 			return Configure(t.Context(), env, "qwen2.5:0.5b")
+		}},
+		{"enroll stopped while it reads the engine", event.CodeStopped, func(env Env) error {
+			env.ConfigPath = filepath.Join(t.TempDir(), "c.json")
+			return Enroll(stalled(t, &env), env, "ABCD", gwEnroll.srv.URL, "qwen2.5:0.5b")
+		}},
+		{"configure stopped while it reads the engine", event.CodeStopped, func(env Env) error {
+			return Configure(stalled(t, &env), env, "qwen2.5:0.5b")
+		}},
+		{"enroll stopped while it reaches the gateway", event.CodeStopped, func(env Env) error {
+			env.ConfigPath = filepath.Join(t.TempDir(), "c.json")
+			engineURL := env.EngineURL
+			ctx := stalled(t, &env) // the stalled server stands in for the gateway here
+			server := env.EngineURL
+			env.EngineURL = engineURL
+			return Enroll(ctx, env, "ABCD", server, "qwen2.5:0.5b")
 		}},
 	}
 	for _, c := range cases {
