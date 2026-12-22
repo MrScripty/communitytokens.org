@@ -184,8 +184,8 @@ func TestShapeEmbeddingsRequest(t *testing.T) {
 }
 
 // TestUnifiedEmbeddings: the unified /v1 router sends an embeddings call only to a box whose card
-// advertises embeddings. A model no such box serves gets 503, and a pool with no embeddings box
-// answers "auto" with 503.
+// advertises embeddings. "auto" takes the model the card says embeds, then one whose name says so.
+// A model no box serves gets 503, and a pool with no embeddings box answers "auto" with 503.
 func TestUnifiedEmbeddings(t *testing.T) {
 	e := newGatewayEnv(t, nil)
 	// The chat box serves an embedding model too, but its card does not advertise embeddings.
@@ -221,9 +221,11 @@ func TestUnifiedEmbeddings(t *testing.T) {
 		return 200, map[string]string{"Content-Type": "application/json"}, [][]byte{[]byte(embeddingsReply)}
 	})
 
-	got = call(`{"model":"gemma-300m","input":["a","b"]}`)
-	if got.status != 200 || got.hdr.Get("X-CT-Box") != "embbox" || got.hdr.Get("X-CT-Model") != "gemma-300m" {
-		t.Fatalf("gemma-300m: %d box=%q model=%q body=%s", got.status, got.hdr.Get("X-CT-Box"), got.hdr.Get("X-CT-Model"), got.body)
+	for _, model := range []string{"auto", "gemma-300m"} {
+		got = call(`{"model":"` + model + `","input":["a","b"]}`)
+		if got.status != 200 || got.hdr.Get("X-CT-Box") != "embbox" || got.hdr.Get("X-CT-Model") != "gemma-300m" {
+			t.Fatalf("%s: %d box=%q model=%q body=%s", model, got.status, got.hdr.Get("X-CT-Box"), got.hdr.Get("X-CT-Model"), got.body)
+		}
 	}
 	got = call(`{"model":"nomic-embed-text","input":"hi"}`)
 	if got.status != 503 || errMessage(t, string(got.body)) != "no online box serving model: nomic-embed-text" {
@@ -231,6 +233,28 @@ func TestUnifiedEmbeddings(t *testing.T) {
 	}
 	if chatHits != 0 {
 		t.Fatalf("the box without embeddings got %d calls", chatHits)
+	}
+}
+
+// TestPickAutoEmbeddingsModel: "auto" for embeddings takes a model the card says embeds, then one
+// whose name looks like an embedding model, then the first; chat passes over a model the card says
+// embeds.
+func TestPickAutoEmbeddingsModel(t *testing.T) {
+	declared := proto.Model{Name: "gemma-300m", Capabilities: []string{proto.CapEmbeddings}}
+	for _, tc := range []struct {
+		name   string
+		models []proto.Model
+		cap    string
+		want   string
+	}{
+		{"declared first", []proto.Model{{Name: "nomic-embed-text"}, declared}, "embeddings", "gemma-300m"},
+		{"by name", []proto.Model{{Name: "qwen3:8b"}, {Name: "nomic-embed-text"}}, "embeddings", "nomic-embed-text"},
+		{"first otherwise", []proto.Model{{Name: "qwen3:8b"}, {Name: "llama3"}}, "embeddings", "qwen3:8b"},
+		{"chat skips a declared embedder", []proto.Model{declared, {Name: "qwen3:8b", Parameters: "8.2B"}}, "chat", "qwen3:8b"},
+	} {
+		if got := pickAutoModel(tc.models, tc.cap, []string{"chat", "embeddings"}, nil); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
