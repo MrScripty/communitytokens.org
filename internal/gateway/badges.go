@@ -118,7 +118,7 @@ func dayAfter(p map[string]int) time.Time {
 }
 
 // gpuRule: the box's card reports a GPU, by name or by its cores, that does a shared model's work
-// (proto.Card.ServesOnGPU, ADR 0039): a box whose every model runs on the CPU earns none. It dates from the Confirm of the
+// (proto.Card.ServesOnGPU, ADR 0043): a box whose every model runs on the CPU earns none. It dates from the Confirm of the
 // first enrollment since the box was created whose card reported one; else from now, when the card
 // that reports it arrived.
 func gpuRule(ctx context.Context, g *Gateway, b store.Box, _ map[string]int, now time.Time) (time.Time, bool, error) {

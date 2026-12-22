@@ -153,6 +153,8 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			}
 		case "/api/browser-nodes":
 			body = []any{}
+		case "/api/showcase":
+			body = []any{}
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
 			if gwName != "" {

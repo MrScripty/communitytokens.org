@@ -31,7 +31,7 @@ type deviceBoxJSON struct {
 // TestBoxViewsModelDevices: a box's public card keeps the hardware its agent detected, GPU
 // included, and each model says where it runs when its engine said: on a box with one model on
 // the GPU and one on the CPU, each model names its own. A device outside the list shows as none,
-// as does a model whose engine said nothing (ADR 0039).
+// as does a model whose engine said nothing (ADR 0043).
 func TestBoxViewsModelDevices(t *testing.T) {
 	e := newGatewayEnv(t, clockAt(demoNow), quietHub)
 	e.online("mixed", deviceCard("mixed-host", "cuda", "cpu", "", "<b>npu</b>"))

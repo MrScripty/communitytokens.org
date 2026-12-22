@@ -161,7 +161,7 @@ type Model struct {
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
 	// Device is where the engine runs this model, from its /v1/models entry's "device": "cpu" or a
 	// GPU kind (NormalizeDevice). Empty when the engine does not say; the card's Hardware is then
-	// all that is known of it (ADR 0039).
+	// all that is known of it (ADR 0043).
 	Device string `json:"device,omitempty"`
 }
 
@@ -185,7 +185,7 @@ func NormalizeDevice(s string) string {
 // ServesOnGPU reports whether the card's GPU does a shared model's work: the card reports a GPU,
 // by name or by its cores, and some shared model runs on a GPU or does not say where it runs. A
 // card whose every shared model runs on the CPU, by its engine's word, has a GPU that serves none
-// of them (ADR 0039).
+// of them (ADR 0043).
 func (c Card) ServesOnGPU() bool {
 	if strings.TrimSpace(c.Hardware.GPU) == "" && c.Hardware.GPUCores <= 0 {
 		return false

@@ -164,8 +164,22 @@ func TestLookupsCardsAndConnections(t *testing.T) {
 		t.Fatalf("unknown token: %v", err)
 	}
 	k, err := s.KeyByHash(t.Context(), "key-hash")
-	if err != nil || k.ID != "k1" || k.OwnerBox != "sevslaptop" {
+	if err != nil || k.ID != "k1" || k.OwnerBox != "sevslaptop" || k.ExpiresAt != nil || k.IsExpired(now.Add(100*time.Hour)) {
 		t.Fatalf("key by hash %+v %v", k, err)
+	}
+	exp := now.Add(24 * time.Hour)
+	if ok, err := s.InsertKeyLimited(t.Context(), Key{ID: "k-sess", Label: "sess01", Hash: "sess-hash", CreatedAt: now, ExpiresAt: &exp, IP: "203.0.113.1"}, now.Add(-KeyRateWindow), 5); err != nil || !ok {
+		t.Fatalf("insert session key: ok=%v err=%v", ok, err)
+	}
+	sk, err := s.KeyByHash(t.Context(), "sess-hash")
+	if err != nil || sk.ExpiresAt == nil || !sk.ExpiresAt.Equal(exp) {
+		t.Fatalf("session key %+v %v", sk, err)
+	}
+	if sk.IsExpired(exp.Add(-time.Second)) {
+		t.Error("session key expired before expires_at")
+	}
+	if !sk.IsExpired(exp) {
+		t.Error("session key not expired at expires_at")
 	}
 	if _, err := s.KeyByHash(t.Context(), "nope"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("unknown key: %v", err)

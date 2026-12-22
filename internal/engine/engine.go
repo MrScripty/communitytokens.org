@@ -417,7 +417,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			ContextLength    int    `json:"context_length"`
 			MaxContextLength int    `json:"max_context_length"`
 			// Device is any JSON value, so a value of another type leaves the model's device out
-			// and the rest of the list still reads (modelDevice).
+			// and the rest of the list still reads (EntryDevice).
 			Device json.RawMessage `json:"device"`
 		} `json:"data"`
 	}
@@ -470,7 +470,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
-		m := proto.Model{Name: d.ID, Device: modelDevice(d.Device)}
+		m := proto.Model{Name: d.ID, Device: EntryDevice(d.Device)}
 		n := servedCtx
 		if n <= 0 {
 			switch {
@@ -490,9 +490,9 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	return info, models, nil
 }
 
-// modelDevice reads a model list entry's "device": a known device name (proto.NormalizeDevice), or
+// EntryDevice reads a model list entry's "device": a known device name (proto.NormalizeDevice), or
 // "" when the entry names none, names another, or holds something other than a string.
-func modelDevice(raw json.RawMessage) string {
+func EntryDevice(raw json.RawMessage) string {
 	var s string
 	if json.Unmarshal(raw, &s) != nil {
 		return ""

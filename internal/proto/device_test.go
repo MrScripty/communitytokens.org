@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestModelDeviceWireKey pins the optional device a model carries on the card (ADR 0039). It is
+// TestModelDeviceWireKey pins the optional device a model carries on the card (ADR 0043). It is
 // left out when the engine does not say, so a card from such an engine encodes as before, and a
 // gateway older than the key decodes the card without it.
 func TestModelDeviceWireKey(t *testing.T) {

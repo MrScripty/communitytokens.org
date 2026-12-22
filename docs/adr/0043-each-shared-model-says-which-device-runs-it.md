@@ -1,4 +1,4 @@
-# 0039. Each shared model says which device runs it, and the card keeps the machine's hardware
+# 0043. Each shared model says which device runs it, and the card keeps the machine's hardware
 
 ## Status
 
@@ -20,7 +20,7 @@ An engine that places models knows where each one runs and can say so in its `/v
   - Each model in `/api/boxes`, `/api/boxes/{name}`, the enrollment status and the MCP directory tools gains `device`, `""` when the engine said nothing. The dashboard and the enrollment page add `on the CPU` or `on the GPU (<kind>)` to the model's line.
   - `proto.Card.ServesOnGPU` says whether the card's GPU does a shared model's work: the card reports a GPU, and some shared model runs on a GPU or names no device. GPU Contributor and the shared GPUs, VRAM and cores in `/api/stats` read it. The totals count every enrolled box's hardware, as before.
   - A model that names no device counts as one that may run on the GPU, so a box whose engine says nothing keeps today's badge and counts.
-- **Freshness.** The device is read wherever detection is read: at `enroll` and when `run` builds its card. A model the engine moves to another device shows on the next card that detection builds.
+- **Freshness.** The device is read wherever detection is read: at `enroll` and when `run` builds its card. Each rescan (ADR 0030) also reads it from the same `/v1/models` read that lists the names, and compares each shared model by name and device. A model the engine moves to another device goes out in the next `hello`, and `run` prints `rescan: <model> runs on <device> now`.
 
 ## Consequences
 

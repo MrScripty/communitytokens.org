@@ -11,7 +11,7 @@ import (
 // TestDetectModelDevice: an OpenAI-compatible server may say, in each /v1/models entry, where it
 // runs the model ("device": "cpu", or a GPU kind). Detection reads it into the model, in lower
 // case. A device outside the list, or a value that is no string, is left out and the rest of the
-// list still reads (ADR 0039).
+// list still reads (ADR 0043).
 func TestDetectModelDevice(t *testing.T) {
 	srv := openAIStub(map[string]string{"/v1/models": `{"object":"list","data":[` +
 		`{"id":"a","owned_by":"x","device":"cpu"},` +
