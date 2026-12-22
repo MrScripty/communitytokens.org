@@ -316,14 +316,20 @@ func TestCommunityChroniclesPipeline(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = archive.Close() })
 		const filename = "002_standalone.png"
+		// run passes boxes in --events; with boxes empty it passes no --events, so the run reads the
+		// curator's edits back from the previous chronicles.json.
 		run := func(boxes string, wantCalls int64, valid bool, flags ...string) {
 			t.Helper()
-			input := []byte(`{"002_standalone.png":{"panel_boxes":` + boxes + `}}`)
-			if err := os.WriteFile(eventsPath, input, 0o600); err != nil {
-				t.Fatal(err)
+			args := []string{script, "--input", inDir, "--out", outDir, "--base-url", srv.URL + "/v1"}
+			if boxes != "" {
+				input := []byte(`{"002_standalone.png":{"panel_boxes":` + boxes + `}}`)
+				if err := os.WriteFile(eventsPath, input, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--events", eventsPath)
 			}
 			before := calls.Load()
-			args := append([]string{script, "--input", inDir, "--out", outDir, "--events", eventsPath, "--base-url", srv.URL + "/v1"}, flags...)
+			args = append(args, flags...)
 			cmd := exec.CommandContext(t.Context(), py, args...) //nolint:gosec // G204: local example and loopback fixture
 			cmd.Env = resumeCmd.Env
 			out, err := cmd.CombinedOutput()
@@ -335,6 +341,22 @@ func TestCommunityChroniclesPipeline(t *testing.T) {
 			}
 			if got := calls.Load() - before; got != wantCalls {
 				t.Fatalf("panel edit sent %d chat calls, want %d", got, wantCalls)
+			}
+		}
+		checkTemplate := func(x int) {
+			t.Helper()
+			data, err := archive.ReadFile("events.template.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var template map[string]struct {
+				Boxes [][4]int `json:"panel_boxes"`
+			}
+			if err := json.Unmarshal(data, &template); err != nil {
+				t.Fatal(err)
+			}
+			if b := template[filename].Boxes; len(b) != 2 || b[0] != [4]int{x, 0, 64, 64} || b[1] != [4]int{0, 0, x, 64} {
+				t.Errorf("template lost the curator's boxes at x=%d: %v", x, b)
 			}
 		}
 		checkSplit := func(x int) {
@@ -358,19 +380,7 @@ func TestCommunityChroniclesPipeline(t *testing.T) {
 			if cfg, err := jpeg.DecodeConfig(bytes.NewReader(crop)); err != nil || cfg.Width != 64-x || cfg.Height != 64 {
 				t.Fatalf("wrong first crop, got %dx%d, err=%v", cfg.Width, cfg.Height, err)
 			}
-			data, err = archive.ReadFile("events.template.json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var template map[string]struct {
-				Boxes [][4]int `json:"panel_boxes"`
-			}
-			if err := json.Unmarshal(data, &template); err != nil {
-				t.Fatal(err)
-			}
-			if b := template[filename].Boxes; len(b) != 2 || b[0] != e.PanelBoxes[0] || b[1] != e.PanelBoxes[1] {
-				t.Errorf("template lost the curator's boxes: %v", b)
-			}
+			checkTemplate(x)
 		}
 		const split = `[[20,0,64,64],[0,0,20,64]]`
 		const moved = `[[24,0,64,64],[0,0,24,64]]`
@@ -387,5 +397,10 @@ func TestCommunityChroniclesPipeline(t *testing.T) {
 		checkSplit(24)
 		// Both the detected collage and the curator split now need whole-image summaries.
 		run(moved, 2, true, "--resume", "--skip-panels")
+		// A --skip-panels pass keeps the curator's boxes for the next split run.
+		checkTemplate(24)
+		// Both images split again: the collage's 4 panels and the curator's 2, each with its Strategy C.
+		run("", 8, true, "--resume")
+		checkSplit(24)
 	})
 }

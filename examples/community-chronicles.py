@@ -30,7 +30,9 @@ Curator corrections in events.json (requires Pillow):
   Give two or more boxes in reading order. Coordinates are integer pixels
   [left, top, right, bottom] after EXIF rotation, before resizing. Right and
   bottom are exclusive. The whole image still goes to Strategy A. Use
-  --resume to apply edits, --skip-panels for whole images only. Removing
+  --resume to apply edits, --skip-panels for whole images only. A
+  --skip-panels run keeps panel_boxes in chronicles.json and
+  events.template.json for the next split run. Removing
   panel_boxes from the supplied metadata restores automatic detection.
 
 Usage:
@@ -887,7 +889,8 @@ def main() -> int:
             if prev_ev.get("panel_source") == "curator":
                 metadata["panel_boxes"] = prev_ev["panel_boxes"]
         manual = "panel_boxes" in metadata and not args.skip_panels
-        override = metadata.pop("panel_boxes", None)
+        # A --skip-panels pass keeps the curator's boxes in human_metadata for the next split run.
+        override = metadata.pop("panel_boxes", None) if manual else None
         if manual and not HAS_PIL:
             ap.error(f"{fpath.name}: panel_boxes requires Pillow")
         panel_source = "whole" if args.skip_panels else "automatic"
@@ -1240,6 +1243,8 @@ def main() -> int:
         }
         if rec["panel_source"] == "curator":
             template[rec["filename"]]["panel_boxes"] = rec["panel_boxes"]
+        elif "panel_boxes" in hm:
+            template[rec["filename"]]["panel_boxes"] = hm["panel_boxes"]
     (out_dir / "events.template.json").write_text(json.dumps(template, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # Build CSP-safe Win98 CommunityChronicles.exe showcase HTML (< 4 MiB).
