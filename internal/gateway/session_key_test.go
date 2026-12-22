@@ -19,7 +19,8 @@ import (
 func TestSessionKeyEnds(t *testing.T) {
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
-	e := newGatewayEnv(t, fc)
+	// Disable hub heartbeat so jumping the fake clock forward by 23h59m does not trip OfflineAfter.
+	e := newGatewayEnv(t, fc, func(g *Gateway) { g.hub.PingEvery = 0 })
 
 	// session: true still requires accept: true.
 	e.do("POST", "/api/keys", map[string]any{"session": true}).wantError(t, http.StatusBadRequest, "accept")
@@ -82,7 +83,8 @@ func TestSessionKeyEnds(t *testing.T) {
 func TestExpiredSessionKeyRefusedEverywhere(t *testing.T) {
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
-	e := newGatewayEnv(t, fc)
+	// Disable hub heartbeat so jumping the fake clock forward by 23h59m does not trip OfflineAfter.
+	e := newGatewayEnv(t, fc, func(g *Gateway) { g.hub.PingEvery = 0 })
 
 	// Create a permanent owner box and a browser node tab on it so we can test browser-node chat.
 	ownerKey := issueConsumerKey(t, e)
