@@ -222,6 +222,18 @@ case_hygiene_shellcheck_directive_without_reason() {
   ok
 }
 
+case_hygiene_conflict_markers() {
+  case_name=hygiene_conflict_markers
+  reset_copy
+  printf '# Planted\n\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> 1234567 (planted)\n' | plant docs/zz_planted.md
+  run_check hygiene
+  must_fail
+  must_show "docs/zz_planted.md:3"
+  must_show "docs/zz_planted.md:5"
+  must_show "docs/zz_planted.md:7"
+  ok
+}
+
 case_hygiene_hooks_path_unset() {
   case_name=hygiene_hooks_path_unset
   reset_copy
@@ -981,6 +993,7 @@ main() {
   case_hygiene_nolint_without_reason
   case_hygiene_nolint_with_reason
   case_hygiene_shellcheck_directive_without_reason
+  case_hygiene_conflict_markers
   case_hygiene_hooks_path_unset
   case_lint_clean
   case_lint_new_go_finding

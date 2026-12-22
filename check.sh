@@ -18,7 +18,7 @@
 #   fmt          gofmt and goimports report nothing
 #   hygiene      go.mod tidy and verified in both modules; core.hooksPath is
 #                .githooks (off CI); every //nolint and shellcheck directive
-#                gives a reason
+#                gives a reason; no text file holds merge conflict markers
 #   lint         golangci-lint (.golangci.yml) on both modules for GOOS=darwin
 #                and GOOS=linux, and shellcheck on every shell script; any
 #                finding fails; actionlint and action pins on workflows
@@ -305,6 +305,15 @@ stage_hygiene() {
     { prev = $0 }' /dev/null ${files[@]+"${files[@]}"})
   if [[ -n "${out}" ]]; then
     problem "shellcheck directives without a reason:"
+    indent "${out}"
+  fi
+
+  # A text file keeps none of a merge conflict's markers: a line that starts with seven <, |,
+  # = or >, as git writes them.
+  load_files
+  out=$(grep -n -I -E '^(<{7}( |$)|[|]{7}( |$)|={7}$|>{7}( |$))' /dev/null ${files[@]+"${files[@]}"} || true)
+  if [[ -n "${out}" ]]; then
+    problem "merge conflict markers left in the tree:"
     indent "${out}"
   fi
 }
