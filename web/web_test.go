@@ -1394,3 +1394,60 @@ func TestLivePanelSaysHowToStop(t *testing.T) {
 		}
 	}
 }
+
+// TestShowcaseGalleryLayout verifies the revamped /showcase gallery structure: concise lede,
+// measured stats banner, featured spotlight card, 2-column gallery grid, collapsible provenance
+// drawer, quiet sandbox note linking to /security, and clean status text in showcase.js.
+func TestShowcaseGalleryLayout(t *testing.T) {
+	html := squash(read(t, "showcase.html"))
+	js := read(t, "showcase.js")
+	css := read(t, "style.css")
+
+	for _, want := range []string{
+		`id="showcase-stats"`,
+		`class="showcase-stats"`,
+		`class="showcase-sandbox-note"`,
+		`href="/security"`,
+		`Civic tools, illustrated guides, and creative work built together by volunteer home computers on the network.`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("showcase.html lacks %q", want)
+		}
+	}
+	if strings.Contains(html, "rendered in a script-free sandbox.</p>") {
+		t.Error("showcase.html lede still ends with the old sandbox disclaimer")
+	}
+
+	for _, want := range []string{
+		`showcase-stats`,
+		`showcase-card is-featured`,
+		`Featured build`,
+		`Open full preview`,
+		`showcase-grid`,
+		`showcase-provenance-drawer`,
+		`Built by `,
+		`normalizeRole`,
+		`live community build`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("showcase.js lacks %q", want)
+		}
+	}
+	if strings.Contains(js, "(script-free sandbox)") {
+		t.Error("showcase.js still repeats (script-free sandbox) in the status line")
+	}
+
+	for _, want := range []string{
+		`.showcase-stats`,
+		`.showcase-card.is-featured`,
+		`.showcase-featured-badge`,
+		`.showcase-grid`,
+		`grid-template-columns: repeat(2, minmax(0, 1fr));`,
+		`.showcase-provenance-drawer`,
+		`.showcase-sandbox-note`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+}
