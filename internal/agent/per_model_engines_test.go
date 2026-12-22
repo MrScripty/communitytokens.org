@@ -41,7 +41,8 @@ func newRouterEngine(t *testing.T) *routerEngine {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		defer e.lists.Add(1)
-		_, _ = io.WriteString(w, e.models.Load().(string))
+		list, _ := e.models.Load().(string)
+		_, _ = io.WriteString(w, list)
 	})
 	m.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"paths":{"/v1/chat/completions":{},"/v1/images/generations":{},"/v1/audio/speech":{}}}`)
