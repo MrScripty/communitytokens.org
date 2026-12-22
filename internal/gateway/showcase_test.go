@@ -184,7 +184,7 @@ func TestShowcaseFlexibleNodesAndBackwardCompat(t *testing.T) {
 	}
 }
 
-func TestShowcaseRetainsMoreThanSixBuilds(t *testing.T) {
+func TestShowcaseNeverEvictsBuilds(t *testing.T) {
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
@@ -202,13 +202,13 @@ func TestShowcaseRetainsMoreThanSixBuilds(t *testing.T) {
 		return e.serve(r)
 	}
 
-	const total = 12
+	const total = 205
 	for i := 1; i <= total; i++ {
 		if i > 1 {
 			fc.Advance(showcaseMinGap)
 		}
 		body := fmt.Sprintf(
-			`{"slug":"build-%02d","title":"Build %02d","nodes":[{"box":"sev","model":"qwen4","role":"code"}],"html":"<h1>Build %02d</h1>"}`,
+			`{"slug":"build-%03d","title":"Build %03d","nodes":[{"box":"sev","model":"qwen4","role":"code"}],"html":"<h1>Build %03d</h1>"}`,
 			i, i, i,
 		)
 		post(body).want(t, http.StatusOK)
@@ -219,11 +219,11 @@ func TestShowcaseRetainsMoreThanSixBuilds(t *testing.T) {
 	if len(list) != total {
 		t.Fatalf("len(/api/showcase) = %d, want %d (oldest builds were evicted)", len(list), total)
 	}
-	if list[0].ID != "build-12" || list[total-1].ID != "build-01" {
-		t.Fatalf("showcase order = [%s .. %s], want [build-12 .. build-01]", list[0].ID, list[total-1].ID)
+	if list[0].ID != "build-205" || list[total-1].ID != "build-001" {
+		t.Fatalf("showcase order = [%s .. %s], want [build-205 .. build-001]", list[0].ID, list[total-1].ID)
 	}
-	prev := get("/api/showcase/build-01/preview").want(t, http.StatusOK)
-	if !strings.Contains(string(prev.body), "<h1>Build 01</h1>") {
+	prev := get("/api/showcase/build-001/preview").want(t, http.StatusOK)
+	if !strings.Contains(string(prev.body), "<h1>Build 001</h1>") {
 		t.Errorf("oldest build preview body = %q", prev.body)
 	}
 }
