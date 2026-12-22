@@ -148,7 +148,7 @@ func TestNativeStreamed(t *testing.T) {
 "stream_options":{"include_usage":true},"think":false,"n":1,"tools":null}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
 
-	if after := eng.hitList()[len(before):]; !reflect.DeepEqual(after, []string{"POST /api/chat"}) {
+	if after := withoutLoadedReads(eng.hitList()[len(before):]); !reflect.DeepEqual(after, []string{"POST /api/chat"}) {
 		t.Fatalf("the engine saw %q", after)
 	}
 	want := map[string]any{"model": "qwen4:35b-a3b", "stream": true, "think": false, "keep_alive": "30m0s",
@@ -348,7 +348,7 @@ func TestNativeRefusals(t *testing.T) {
 			t.Errorf("%s: head %+v body %q", tc.body, a.head, a.body())
 		}
 	}
-	if after := eng.hitList()[len(before):]; len(after) != 0 {
+	if after := withoutLoadedReads(eng.hitList()[len(before):]); len(after) != 0 {
 		t.Fatalf("the engine saw %q", after)
 	}
 	// The gateway cannot reach /api/chat itself: the path filter still answers 404.
@@ -423,65 +423,94 @@ func TestNativeKeepAlive(t *testing.T) {
 
 // TestNativeHandsOffWhatItCannotCarry: a request for a model served natively that carries a field
 // the native translation does not carry goes through the /v1 passthrough with its body unchanged,
-// so tools, a response format, the caller's thinking choice and log probabilities work as they do
-// for any other model on the box. "think": false is what the native chat sends, and stays native.
+// so a response format, a tool_choice that asks for a call, the legacy function fields, the
+// caller's thinking choice and log probabilities work as they do for any other model on the box.
+// The request's status line names what the native chat cannot carry: a field the OpenAI or Ollama
+// API defines by its name, any other as unknown, so no caller's text reaches the output. "think":
+// false is what the native chat sends, and stays native, and so do tools (TestNativeToolsGoNative).
 func TestNativeHandsOffWhatItCannotCarry(t *testing.T) {
 	eng, c, out := nativeRunWith(t, func(e *Env) { e.AllowTools = true })
 	msg := `"messages":[{"role":"user","content":"hi"}]`
-	for i, extra := range []string{
-		`"tools":[{"type":"function","function":{"name":"weather","parameters":{"type":"object"}}}]`,
-		`"tool_choice":"auto"`,
-		`"response_format":{"type":"json_object"}`,
-		`"think":true`,
-		`"reasoning_effort":"high"`,
-		`"logprobs":true`,
-		`"top_logprobs":3`,
-		`"frequency_penalty":0.5`,
-		`"presence_penalty":0.5`,
-		`"user":"u1"`,
-		`"n":2`,
-		`"stream_options":{"include_usage":true,"include_obfuscation":false}`,
-		`"options":{"num_ctx":4096}`,
-		`"keep_alive":"1h"`,
-		`"format":"json"`,
-		`"num_predict":32`,
+	tools := `"tools":[{"type":"function","function":{"name":"weather","parameters":{"type":"object"}}}]`
+	via := "qwen4:35b-a3b, through Ollama's OpenAI-compatible API: the native chat cannot carry "
+	n := 0 // the agent's number for the latest request
+	for i, tc := range []struct{ extra, why string }{
+		{tools + `,"tool_choice":"required"`, `"tool_choice"`},
+		{tools + `,"tool_choice":{"type":"function","function":{"name":"weather"}}`, `"tool_choice"`},
+		{tools + `,"parallel_tool_calls":false`, `"parallel_tool_calls"`},
+		{`"tools":[{"type":"web_search"}]`, `"tools"`},
+		{`"tools":[{"type":"function","function":{"parameters":{"type":"object"}}}]`, `"tools"`},
+		{`"tools":{"type":"function"}`, `"tools"`},
+		{`"functions":[{"name":"weather"}]`, `"functions"`},
+		{`"function_call":"auto"`, `"function_call"`},
+		{`"response_format":{"type":"json_object"}`, `"response_format"`},
+		{`"response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"type":"object"}}}`, `"response_format"`},
+		{`"think":true`, `"think"`},
+		{`"reasoning_effort":"high"`, `"reasoning_effort"`},
+		{`"logprobs":true`, `"logprobs"`},
+		{`"top_logprobs":3`, `"top_logprobs"`},
+		{`"frequency_penalty":0.5`, `"frequency_penalty"`},
+		{`"presence_penalty":0.5`, `"presence_penalty"`},
+		{`"user":"u1"`, `"user"`},
+		{`"n":2`, `"n"`},
+		{`"stream_options":{"include_usage":true,"include_obfuscation":false}`, `"stream_options"`},
+		{`"options":{"num_ctx":4096}`, `"options"`},
+		{`"keep_alive":"1h"`, `"keep_alive"`},
+		{`"format":"json"`, `"format"`},
+		{`"num_predict":32`, "an unknown field"},
+		{`"my secret plan":1`, "an unknown field"},
 	} {
-		body := `{"model":"qwen4:35b-a3b","stream":true,` + msg + `,` + extra + `}`
+		body := `{"model":"qwen4:35b-a3b","stream":true,` + msg + `,` + tc.extra + `}`
 		before := eng.hitList()
 		a := c.do(uint64(i+1), "POST", "/v1/chat/completions", body)
-		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
-			t.Errorf("%s: the engine saw %q; head %+v", extra, after, a.head)
+		n++
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
+			t.Errorf("%s: the engine saw %q; head %+v", tc.extra, after, a.head)
 			continue
 		}
 		eng.mu.Lock()
 		got := string(eng.bodies[len(eng.bodies)-1])
 		eng.mu.Unlock()
 		if got != body {
-			t.Errorf("%s: the engine got %s", extra, got)
+			t.Errorf("%s: the engine got %s", tc.extra, got)
 		}
+		waitOut(t, out, fmt.Sprintf("request %d: %s%s\n", n, via, tc.why))
 	}
-	// Messages too: a name, tool calls, a tool's answer and a remote image URL all go to /v1.
-	for i, m := range []string{
-		`{"role":"user","content":"hi","name":"sev"}`,
-		`{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"weather","arguments":"{}"}}]}`,
-		`{"role":"tool","tool_call_id":"c1","content":"sunny"}`,
-		`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"https://example.com/pic.png"}}]}`,
-		`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"high"}}]}`,
+	// Messages too: a name on a turn other than a tool's, reasoning, tool calls in a shape Ollama
+	// does not take or on a turn other than the assistant's, a part other than text, and a remote
+	// image URL all go to /v1.
+	for i, tc := range []struct{ m, why string }{
+		{`{"role":"user","content":"hi","name":"wren"}`, `a message's "name"`},
+		{`{"role":"assistant","content":"hi","reasoning":"Hmm."}`, `a message's "reasoning"`},
+		{`{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"custom","custom":{"name":"weather","input":"x"}}]}`, `a message's "tool_calls"`},
+		{`{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"weather","arguments":"{}","strict":true}}]}`, `a message's "tool_calls"`},
+		{`{"role":"user","content":"hi","tool_calls":[{"id":"c1","type":"function","function":{"name":"weather","arguments":"{}"}}]}`, `a message's "tool_calls"`},
+		{`{"role":"user","content":"hi","tool_call_id":"c1"}`, `a message's "tool_call_id"`},
+		{`{"role":"user","content":"hi","my secret":"x"}`, "an unknown message field"},
+		{`{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AAAA","format":"wav"}}]}`, "a content part"},
+		{`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"https://example.com/pic.png"}}]}`, "an image_url part"},
+		{`{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"high"}}]}`, "an image_url part"},
 	} {
-		body := `{"model":"qwen4:35b-a3b","stream":false,"messages":[` + m + `]}`
+		body := `{"model":"qwen4:35b-a3b","stream":false,"messages":[` + tc.m + `]}`
 		before := eng.hitList()
 		c.do(uint64(100+i), "POST", "/v1/chat/completions", body)
-		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
-			t.Errorf("%s: the engine saw %q", m, after)
+		n++
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+			t.Errorf("%s: the engine saw %q", tc.m, after)
+		}
+		waitOut(t, out, fmt.Sprintf("request %d: %s%s\n", n, via, tc.why))
+	}
+	for _, text := range []string{"secret", "wren"} {
+		if strings.Contains(out.String(), text) {
+			t.Errorf("the agent printed %q:\n%s", text, out)
 		}
 	}
-	waitOut(t, out, "request 1: qwen4:35b-a3b, through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request")
 
 	// What the native chat carries stays native.
 	for i, extra := range []string{`"think":false`, `"n":1`, `"stream_options":{"include_usage":true}`, `"tools":null`} {
 		before := eng.hitList()
 		c.do(uint64(200+i), "POST", "/v1/chat/completions", `{"model":"qwen4:35b-a3b","stream":true,`+msg+`,`+extra+`}`)
-		if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
+		if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
 			t.Errorf("%s: the engine saw %q", extra, after)
 		}
 	}
@@ -497,7 +526,7 @@ func TestNativeCarriesDataURIImages(t *testing.T) {
 	if a.head.Status != 200 {
 		t.Fatalf("status %d: %s", a.head.Status, a.body())
 	}
-	if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{"POST /api/chat"}) {
+	if after := withoutLoadedReads(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /api/chat"}) {
 		t.Fatalf("expected POST /api/chat, got %q", after)
 	}
 	eng.mu.Lock()
@@ -530,7 +559,7 @@ func TestPassthroughWithoutThinkOff(t *testing.T) {
 	before := eng.hitList()
 	body := `{"model":"qwen2.5:0.5b","stream":true,"messages":[{"role":"user","content":"hi"}],"max_tokens":64,"tools":[]}`
 	a := c.do(1, "POST", "/v1/chat/completions", body)
-	if after := withoutRefreshes(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
+	if after := withoutOwnCalls(eng.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) {
 		t.Fatalf("the engine saw %q", after)
 	}
 	eng.mu.Lock()
@@ -627,7 +656,7 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 		t.Fatalf("hits %q, chats recorded %d", probes, len(eng.bodies))
 	}
 	c.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
-	if got := eng.hitList(); got[len(got)-1] != "POST /api/chat" {
+	if got := withoutLoadedReads(eng.hitList()); got[len(got)-1] != "POST /api/chat" {
 		t.Fatalf("hits %q", got)
 	}
 
@@ -646,7 +675,7 @@ func TestNativeNeedsNativeChat(t *testing.T) {
 	}
 	before := eng2.hitList()
 	a := c2.do(1, "POST", "/v1/chat/completions", chatJSON("qwen4:35b-a3b", "hi", true))
-	if after := eng2.hitList()[len(before):]; !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
+	if after := withoutLoadedReads(eng2.hitList()[len(before):]); !slices.Equal(after, []string{"POST /v1/chat/completions"}) || a.head.Status != 200 {
 		t.Fatalf("the engine saw %q; head %+v", after, a.head)
 	}
 	if strings.Contains(out2.String(), "thinking off") {
@@ -756,7 +785,7 @@ func TestNativeCheckRetries(t *testing.T) {
 			if tc.native {
 				want = "POST /api/chat"
 			}
-			if after := eng.hitList()[len(before):]; !slices.Equal(after, []string{want}) {
+			if after := withoutLoadedReads(eng.hitList()[len(before):]); !slices.Equal(after, []string{want}) {
 				t.Fatalf("the engine saw %q", after)
 			}
 		})

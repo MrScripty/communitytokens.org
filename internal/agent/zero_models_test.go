@@ -69,6 +69,9 @@ func TestEnrollZeroModels(t *testing.T) {
 			if !strings.Contains(out.String(), "serves no model yet") {
 				t.Errorf("no reason line in:\n%s", out)
 			}
+			if !strings.Contains(out.String(), "\nShared models: none yet\n") {
+				t.Errorf("the summary names no shared models in:\n%s", out)
+			}
 		})
 	}
 }

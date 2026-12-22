@@ -2,9 +2,10 @@
 //
 // Enroll trades the enrollment code from communitytokens.org for the box's token once the producer
 // confirms in the browser. Run keeps one outbound websocket to the gateway and relays only
-// GET /v1/models and POST /v1/chat/completions, /v1/images/generations, /v1/audio/speech, and
-// /v1/audio/transcriptions, for the shared models only, to the engine on 127.0.0.1. Nothing else
-// on the computer is reachable through it.
+// GET /v1/models, POST /v1/chat/completions, POST /v1/images/generations, POST /v1/audio/speech,
+// POST /v1/audio/transcriptions, POST /v1/videos, GET /v1/videos/{id}, and
+// GET /v1/videos/{id}/content, for the shared models only, to the engine on loopback. Every other
+// path and address on the computer stays unreachable through it.
 package agent
 
 import (
@@ -22,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,6 +70,7 @@ const (
 	sendTimeout    = 10 * time.Second
 	apiTimeout     = 30 * time.Second
 	maxAPIBody     = 1 << 20
+	maxConfigBytes = 1 << 20
 	maxEngineJSON  = 4 << 20 // a model list, or a non-streamed answer read for its token counts
 	maxSSELine     = 1 << 20
 	chunkSize      = 32 << 10
@@ -117,13 +120,22 @@ func DefaultConfigPath() (string, error) {
 	return filepath.Join(home, ".communitytokens", "config.json"), nil
 }
 
-// LoadConfig reads the configuration at path. ErrNotEnrolled (wrapped) when there is none.
+// LoadConfig reads the configuration at path. ErrNotEnrolled (wrapped) when there is none. On
+// macOS and Linux a file whose mode lets group or others read or write it is refused with a
+// *privfile.ModeError, since it holds the box token.
 func LoadConfig(path string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(path) //nolint:gosec // G304: path is the producer's own configuration file, from --config or the default
+	b, err := readConfigFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, fmt.Errorf("%w: no configuration at %s; run the command from communitytokens.org to enroll this computer",
 			ErrNotEnrolled, path)
+	}
+	var me *privfile.ModeError
+	if errors.As(err, &me) {
+		return c, fmt.Errorf("%s: %w; run chmod 600 %s", path, me, path)
+	}
+	if errors.Is(err, privfile.ErrTooLarge) {
+		return c, fmt.Errorf("%s: larger than %d bytes", path, maxConfigBytes)
 	}
 	if err != nil {
 		return c, err
@@ -134,14 +146,121 @@ func LoadConfig(path string) (Config, error) {
 	return c, nil
 }
 
+// readConfigFile reads path, enforcing mode 0600 through privfile.Read on Unix systems. On
+// Windows every writable file reports mode 0666 and access is protected by the file's ACL
+// (privfile/restrict_windows.go), so readConfigFile reads path with the same size limit there.
+func readConfigFile(path string) ([]byte, error) {
+	if runtime.GOOS != "windows" {
+		return privfile.Read(path, maxConfigBytes)
+	}
+	f, err := os.Open(path) //nolint:gosec // G304: path is the producer's own configuration file, from --config or the default
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxConfigBytes {
+		return nil, privfile.ErrTooLarge
+	}
+	return b, nil
+}
+
 // SaveConfig writes c to path with mode 0600 through a temporary file renamed into place, so a
-// crash never leaves half a configuration. A missing folder is made with mode 0700.
+// crash never leaves half a configuration. A missing folder is made with mode 0700, and an
+// existing folder on Unix is tightened to mode 0700.
 func SaveConfig(path string, c Config) error {
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	return privfile.Write(path, append(b, '\n'))
+	if err := privfile.Write(path, append(b, '\n')); err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G302: owner-only directory requires 0700 execute bit
+			return err
+		}
+	}
+	return nil
+}
+
+// shareSummary holds the live settings reported by enroll, run and status through one formatter.
+type shareSummary struct {
+	Models         []string
+	AllowEndpoints []string
+	AllowTools     bool
+	VouchedOnly    bool
+}
+
+// shareSummaryLines formats what this box shares and how to stop it, in one place for enroll, run
+// and status. When live is true (ct-agent run's timestamped log), labels use lowercase and enabled
+// opt-in flags are named beside their values.
+func shareSummaryLines(s shareSummary, live bool) []string {
+	eps := proto.NormalizeCapabilities(s.AllowEndpoints)
+	endpoints := "all (chat, images, speech, transcriptions, videos)"
+	if len(eps) > 0 {
+		endpoints = strings.Join(eps, ", ")
+	}
+	tools := "disabled (pass --allow-tools to enable)"
+	if s.AllowTools {
+		if live {
+			tools = "enabled (--allow-tools)"
+		} else {
+			tools = "enabled"
+		}
+	}
+	access := "any valid key"
+	if s.VouchedOnly {
+		if live {
+			access = "vouched keys and box owners only (--vouched-only)"
+		} else {
+			access = "vouched keys and box owners only"
+		}
+	}
+	shared := strings.Join(s.Models, ", ")
+	if shared == "" { // the engine serves none of them yet; run shares them once it does
+		shared = "none yet"
+	}
+	rows := []struct{ label, value string }{
+		{"Shared models", shared},
+		{"Allowed endpoints", endpoints},
+		{"Tool calls", tools},
+		{"Access", access},
+		{"Prompt privacy", "the local engine reads every prompt"},
+		{"Network", "outbound connection only; zero listening ports"},
+		{"Stop", "press Ctrl-C or run ct-agent stop"},
+	}
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		label := row.label
+		if live {
+			label = strings.ToLower(label)
+		}
+		lines[i] = label + ": " + row.value
+	}
+	return lines
+}
+
+// checkConfigPermissions prints warnings and chmod fix commands when the configuration file or its
+// parent folder grants group or other access on Unix systems.
+func checkConfigPermissions(env Env, configPath string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if fi, err := os.Stat(configPath); err == nil {
+		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+			env.printf("Warning: %s has mode %04o (expected 0600); run: chmod 600 %s\n", configPath, perm, configPath)
+		}
+	}
+	dir := filepath.Dir(configPath)
+	if di, err := os.Stat(dir); err == nil {
+		if perm := di.Mode().Perm(); perm&0o077 != 0 {
+			env.printf("Warning: %s has mode %04o (expected 0700); run: chmod 700 %s\n", dir, perm, dir)
+		}
+	}
 }
 
 // Env is what the agent uses of the computer it runs on. A zero field means the real thing; tests
@@ -165,6 +284,13 @@ type Env struct {
 	// carries it, and a refresh sends it after a call through /v1. 0 sends none, which leaves
 	// Ollama's own setting; ct-agent run passes DefaultKeepAlive unless --keep-alive says otherwise.
 	KeepAlive time.Duration
+	// Preload loads the box's first shared model on Ollama once run is connected, and keeps it
+	// loaded while Ollama lists it, also when no call comes (warm.go). It needs a keep-alive above
+	// 0. ct-agent run sets it unless --no-preload.
+	Preload bool
+	// WarmAfter is the wait between reads of Ollama's loaded models while connected, on Now's
+	// clock; nil is time.After.
+	WarmAfter func(time.Duration) <-chan time.Time
 	// Slots caps concurrent calls the gateway relays to this box (1..2); 0 uses the gateway default.
 	Slots int
 	// AllowTools opts into forwarding client-side OpenAI tool-calling fields (tools, tool_choice,
@@ -174,7 +300,7 @@ type Env struct {
 	// configure or run), overriding a saved Config.AllowTools value.
 	AllowToolsSet bool
 	// AllowEndpoints restricts which endpoints ct-agent relays (subset of chat, images, speech,
-	// transcriptions). Empty means allow every endpoint detected on the engine.
+	// transcriptions, videos). Empty means allow every endpoint detected on the engine.
 	AllowEndpoints []string
 	// AllowEndpointsSet records that AllowEndpoints was explicitly passed, overriding Config.AllowEndpoints.
 	AllowEndpointsSet bool
@@ -245,6 +371,9 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.After == nil {
 		e.After = time.After
+	}
+	if e.WarmAfter == nil {
+		e.WarmAfter = time.After
 	}
 	if e.Ticker == nil {
 		e.Ticker = func(d time.Duration) (<-chan time.Time, func()) {
@@ -348,7 +477,7 @@ func engineClient(key string) *http.Client {
 	if key != "" {
 		rt = keyTransport{rt: rt, key: key}
 	}
-	return &http.Client{Transport: rt, CheckRedirect: noRedirect}
+	return &http.Client{Transport: timedTransport{rt: rt}, CheckRedirect: noRedirect}
 }
 
 // call sends one request to the gateway's API and returns its status and body.
@@ -822,6 +951,14 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 			vouchedOnly = env.VouchedOnly
 		}
 	}
+	for _, line := range shareSummaryLines(shareSummary{
+		Models:         modelNames(chosen),
+		AllowEndpoints: allowEndpoints,
+		AllowTools:     allowTools,
+		VouchedOnly:    vouchedOnly,
+	}, false) {
+		env.printf("%s\n", line)
+	}
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
@@ -1045,10 +1182,17 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
 		return ErrNotEnrolled
 	}
+	var me *privfile.ModeError
+	if errors.As(err, &me) {
+		env.printf("Agent version: %s (%s)\n", Version, Revision)
+		checkConfigPermissions(env, env.ConfigPath)
+		return err
+	}
 	if err != nil {
 		return err
 	}
 	env.printf("Box: %s\n", cfg.Box)
+	env.printf("Agent version: %s (%s)\n", Version, Revision)
 	env.printf("Server: %s\n", cfg.Server)
 	switch {
 	case cfg.Token != "":
@@ -1059,17 +1203,13 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Box token: missing; enroll again or supply it with --token-stdin or --token-fd\n")
 	}
 	env.printf("API: %s\n", apiAddress(cfg.Server, cfg.Box))
-	env.printf("Shared models: %s\n", strings.Join(cfg.Models, ", "))
-	if cfg.AllowTools {
-		env.printf("Tool calls: enabled\n")
-	} else {
-		env.printf("Tool calls: disabled\n")
-	}
-	if eps := proto.NormalizeCapabilities(cfg.AllowEndpoints); len(eps) > 0 {
-		env.printf("Allowed endpoints: %s\n", strings.Join(eps, ", "))
-	}
-	if cfg.VouchedOnly {
-		env.printf("Access: vouched keys and box owners only\n")
+	for _, line := range shareSummaryLines(shareSummary{
+		Models:         cfg.Models,
+		AllowEndpoints: cfg.AllowEndpoints,
+		AllowTools:     cfg.AllowTools,
+		VouchedOnly:    cfg.VouchedOnly,
+	}, false) {
+		env.printf("%s\n", line)
 	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
 		env.printf("Engine: %v\n", err)
@@ -1102,6 +1242,7 @@ func Status(ctx context.Context, env Env) error {
 		env.printf("Box status: %v\n", apiError(status, body))
 	}
 	env.printf("Configuration: %s\n", env.ConfigPath)
+	checkConfigPermissions(env, env.ConfigPath)
 	return nil
 }
 
@@ -1272,9 +1413,14 @@ func (r *runner) prepare(ctx context.Context) error {
 		epSet[ep] = true
 	}
 	old := r.relay
+	keep := "" // the model to preload: the first shared one, on Ollama with a keep-alive (warm.go)
+	if env.Preload && info.Name == "Ollama" && env.KeepAlive > 0 {
+		keep = shared[0].Name
+	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", now: env.Now, allowTools: allowTools, endpoints: epSet,
-		say: r.say, keptAt: map[string]time.Time{}}
+		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", warm: keep, now: env.Now, allowTools: allowTools,
+		endpoints: epSet, say: r.say, keptAt: map[string]time.Time{}}
+	r.preload = keep
 	if old != nil {
 		r.relay.seq.Store(old.seq.Load())
 	}
@@ -1287,16 +1433,13 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	r.say("engine: %s", engineLine(info))
 	r.say("%s", serverSideToolWarning)
-	if allowTools {
-		r.say("tool calls: enabled (--allow-tools)")
-	} else {
-		r.say("tool calls: disabled (pass --allow-tools to enable)")
-	}
-	if len(allowEndpoints) > 0 {
-		r.say("allowed endpoints: %s", strings.Join(allowEndpoints, ", "))
-	}
-	if vouchedOnly {
-		r.say("access: vouched keys and box owners only (--vouched-only)")
+	for _, line := range shareSummaryLines(shareSummary{
+		Models:         modelNames(shared),
+		AllowEndpoints: allowEndpoints,
+		AllowTools:     allowTools,
+		VouchedOnly:    vouchedOnly,
+	}, true) {
+		r.say("%s", line)
 	}
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
@@ -1317,6 +1460,9 @@ func (r *runner) prepare(ctx context.Context) error {
 			delete(r.relay.native, m.Name)
 		}
 		r.say("%s: %s", m.Name, loadedFor(info.Name, env.KeepAlive))
+	}
+	if keep != "" {
+		r.say("%s: loads once connected and stays loaded while idle (--no-preload turns this off)", keep)
 	}
 	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
@@ -1355,6 +1501,10 @@ type runner struct {
 	// listDown records that the last rescan could not read the engine's models; only the rescan
 	// loop of the one session at a time touches it.
 	listDown bool
+	// preload is the model to load once the gateway welcomes the agent (warm.go): the first shared
+	// model, when Env.Preload is on. It is "" once the preload was sent, and when none is due; a
+	// later connection then preloads only when Ollama has no model loaded.
+	preload string
 	// supervised: the box token came from the supervisor (Env.Token). A refusal of it ends run,
 	// since the configuration holds no token to take in its place.
 	supervised bool
@@ -1637,14 +1787,15 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 		return never, fmt.Errorf("the gateway answered hello with %q", w.T)
 	}
 	welcomedAt := r.env.Now()
-	r.say("connected: %s is online at %s, sharing %s", r.cfg.Box, apiAddress(r.server, r.cfg.Box),
-		strings.Join(modelNames(card.Models), ", "))
+	r.say("connected: %s is online at %s, sharing %s. Press Ctrl-C or run ct-agent stop to stop sharing.",
+		r.cfg.Box, apiAddress(r.server, r.cfg.Box), strings.Join(modelNames(card.Models), ", "))
 	return welcomedAt, r.serve(ctx, ws, codec)
 }
 
 // serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
 // each req in its own goroutine and aborts one on cancel. It pings every PingEvery and closes the
-// connection after Silence with no frame. When it returns, every engine call it started has been
+// connection after Silence with no frame. Beside them, warm preloads the first shared model,
+// reports the loaded models and keeps the preloaded one loaded while idle (warm.go). When it returns, every engine call it started has been
 // aborted and has returned, so nothing keeps generating on this computer.
 func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
 	// Frames and reads take ctx's values without its cancellation: a stop closes the websocket
@@ -1664,9 +1815,14 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		lastSeen atomic.Int64
 		pongBusy atomic.Bool
 		stop     = make(chan struct{})
+		poke     = make(chan struct{}, 1) // a call has ended: warm reads the loaded models
 	)
 	lastSeen.Store(r.env.Now().UnixNano())
-	bg.Add(3)
+	bg.Add(4)
+	go func() { // the preload, the loaded models and the idle refresh, until the requests' end
+		defer bg.Done()
+		r.warm(reqCtx, send, poke)
+	}()
 	go func() { // rescan: read the engine's list on each tick and send a new card in a later hello
 		defer bg.Done()
 		var tick <-chan time.Time // nil, which never fires, unless run polls
@@ -1750,6 +1906,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			}
 		case "req":
 			rc, cancel := context.WithCancel(reqCtx)
+			rc, sendTimed := timed(rc, send) // the end frame carries the engine's timing (timing.go)
 			mu.Lock()
 			if old := inflight[f.ID]; old != nil {
 				old() // an id reused while its request runs: the older one stops
@@ -1759,11 +1916,15 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			reqs.Add(1)
 			go func() {
 				defer reqs.Done()
-				r.relay.serve(rc, send, f) // reload replaces relay only between sessions
+				r.relay.serve(rc, sendTimed, f) // reload replaces relay only between sessions
 				cancel()
 				mu.Lock()
 				delete(inflight, f.ID)
 				mu.Unlock()
+				select {
+				case poke <- struct{}{}:
+				default: // a read is due already
+				}
 			}()
 		case "cancel":
 			mu.Lock()
@@ -1783,9 +1944,9 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 
 // relay answers the gateway's requests from the engine at base, for the shared models only.
 // Chats for the models in native go to Ollama's /api/chat with thinking off (ollama_native.go),
-// unless they carry a field that translation would drop (carriedNatively): those, and chats for
-// every other model, go to /v1/chat/completions unchanged. On Ollama, a call through /v1 is
-// followed by a keep-alive refresh (keepalive.go).
+// tools included, unless they carry a field that translation would drop (uncarried): those, and
+// chats for every other model, go to /v1/chat/completions unchanged. On Ollama, a call through
+// /v1 is followed by a keep-alive refresh (keepalive.go).
 type relay struct {
 	base       string
 	client     *http.Client
@@ -1794,6 +1955,7 @@ type relay struct {
 	native     map[string]int   // model: the num_ctx its calls ask for
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
+	warm       string           // the preloaded model, refreshed while idle and loaded (warm.go); "" for none
 	now        func() time.Time // the agent's clock, which times the refreshes
 	allowTools bool             // producer opt-in for client-side OpenAI tool-calling fields
 	endpoints  map[string]bool  // empty allows all endpoints; otherwise only listed capability names
@@ -2069,13 +2231,14 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 	}
 	via := ""
 	if _, ok := rl.native[model]; ok {
-		if carriedNatively(body) {
+		gap := uncarried(body)
+		if gap == "" {
 			rl.serveNative(ctx, send, req, body, model)
 			return
 		}
 		// A field the native chat would drop: the body goes to /v1 as it came, with the model's
-		// thinking left on, so the field works as it does for every other model.
-		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry the whole request"
+		// thinking left on, so the field works as it does for every other model. The line names it.
+		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry " + gap
 	}
 	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via, model)
 }

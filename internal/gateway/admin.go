@@ -32,6 +32,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   gateway-name --clear     return to the default name
   disable-key ID           disable a key, by id or by the label the ledger shows
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
+  box-off NAME             switch a box off: its agent is dropped within 15 s and refused with 503 until box-on; its card shows offline and its ledger rows stay
+  box-on NAME              switch a box back on: a running agent connects again at its next try, within 30 s
   rotate-owner-key NAME    issue a new owner key for a box and disable the old one; badges, token and ledger stay
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
   award NAME BADGE [NOTE]  grant an admin badge (eow-founder, eow-member or community-builder), or restore one revoked
@@ -44,6 +46,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   vouch box|key|node ID [BY]  record a zero-PII peer vouch for a box, key or node (default BY: steward)
   revoke-vouch box|key|node ID [BY]  revoke an active peer vouch (default BY: steward)
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS UTC days, today included (default 7)
+  timings [HOURS]          per box and model, the p50 and p90 of each per-hop time of the 2xx calls in the last HOURS hours (default 24),
+                           and the share whose first content came within 3 s; for the operator, served on no public route
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
@@ -227,6 +231,12 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("box %s disabled; its agent is dropped within 15 seconds\n", a)
+	case "box-off", "box-on":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		return switchBox(ctx, st, a, cmd == "box-off", done)
 	case "rotate-owner-key":
 		a, err := arg()
 		if err != nil {
@@ -488,6 +498,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 				return err
 			}
 		}
+	case "timings":
+		return adminTimings(ctx, st, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
 		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals":
 		return adminTools(ctx, st, cmd, rest, out, now)
@@ -737,6 +749,34 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 		}
 	}
 	return nil
+}
+
+// switchBox runs box-off (off true) and box-on for the box name, and writes what happened with done.
+// The hub reads the record at each heartbeat and at each agent connect (ADR 0036), and the routes
+// read it on each call. A disabled box is left to disable-box.
+func switchBox(ctx context.Context, st *store.Store, name string, off bool, done func(string, ...any) error) error {
+	b, err := st.GetBox(ctx, name)
+	if errors.Is(err, store.ErrNoRows) {
+		return fmt.Errorf("no box %s", name)
+	} else if err != nil {
+		return err
+	}
+	if b.Disabled {
+		return fmt.Errorf("box %s is disabled, and disable-box has no undo", name)
+	}
+	if b.SwitchedOff == off {
+		return done("box %s is already switched %s\n", name, map[bool]string{true: "off", false: "on"}[off])
+	}
+	if err := st.SetBoxSwitchedOff(ctx, name, off); errors.Is(err, store.ErrNoRows) {
+		return fmt.Errorf("no box %s", name)
+	} else if err != nil {
+		return err
+	}
+	if off {
+		return done("box %s switched off: its agent is dropped within 15 seconds and refused until box-on %s; "+
+			"its card shows offline and its ledger rows stay\n", name, name)
+	}
+	return done("box %s switched on: a running agent connects again at its next try, within 30 seconds\n", name)
 }
 
 // refusalVouchers names every box that vouched for a refused key, a revoked vouch marked

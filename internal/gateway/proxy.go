@@ -262,6 +262,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := p.key(r)
 	if err != nil {
+		if errors.Is(err, errKeyExpired) {
+			writeError(w, http.StatusUnauthorized, errMsgSessionEnded)
+			return
+		}
 		if !errors.Is(err, store.ErrNoRows) {
 			log.Printf("key lookup: %v", err)
 		}
@@ -311,7 +315,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Record a ledger row for relayed calls, skipping intermediate async video status polls
 	// (GET /v1/videos/{id}) while recording both creation (POST /v1/videos) and delivery (/content).
 	recordLedger := relayed && (!isVideoGet || videoContent)
-	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
+	// Before shaping: an offline box's models may be unknown. A box switched off is offline here
+	// from box-off on, before the heartbeat drops its agent.
+	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
 			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil)
@@ -357,7 +363,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var errInternal = errors.New("internal error")
+var (
+	errInternal   = errors.New("internal error")
+	errKeyExpired = errors.New("session ended")
+)
+
+const errMsgSessionEnded = "session ended: get a new key"
 
 func isRelayedPath(path string) bool {
 	switch path {
@@ -460,18 +471,17 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 }
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
-// come from the engine's usage report and stay NULL without one. A served call outside the tests
-// then has the gateway check the box's rule badges.
+// come from the engine's usage report and stay NULL without one. A call that got an answer head
+// also gets its per-hop marks (meter.hops), which only admin timings reads. A served call outside
+// the tests then has the gateway check the box's rule badges.
 func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter) {
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
 		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-")}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
-		if !m.first.IsZero() {
-			ttft := int(m.first.Sub(start).Milliseconds())
-			u.TTFTMS = &ttft
-		}
+		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)
 		u.MediaKind, u.MediaUnit, u.MediaQty, u.EquivalentTokens = m.media(status, u.PromptTokens != nil || u.CompletionTokens != nil)
+		u.Hops = m.hops(start, status, u.DurationMS)
 	}
 	if err := p.st.InsertUsage(ctx, u); err != nil {
 		log.Printf("box %s: ledger: %v", box, err) //nolint:gosec // G706: box passed validBoxName: lowercase letters, digits and hyphens
@@ -489,10 +499,16 @@ func (p *Proxy) key(r *http.Request) (store.Key, error) {
 		return store.Key{}, store.ErrNoRows
 	}
 	k, err := p.st.KeyByHash(sctx, hashSecret(tok))
-	if err == nil && k.Disabled {
-		err = store.ErrNoRows
+	if err != nil {
+		return store.Key{}, err
 	}
-	return k, err
+	if k.Disabled {
+		return store.Key{}, store.ErrNoRows
+	}
+	if k.IsExpired(p.now()) {
+		return store.Key{}, errKeyExpired
+	}
+	return k, nil
 }
 
 // streamed reports whether a shaped chat completion body asks for a streamed answer, as the engine
@@ -556,6 +572,7 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		respType: mt,
 		req:      rm,
 	}
+	defer func() { m.marks = s.marks() }() // runs before the deferred s.Close
 	if m.sse {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
@@ -657,19 +674,22 @@ const maxLine = MaxBody // longest SSE line or JSON body the meter reads; longer
 // meter watches a response for the engine's usage report, first token timing on streams, and
 // factual media measurements (image count or WAV audio duration). It never keeps prompt or answer text.
 type meter struct {
-	sse       bool
-	jsonBody  bool
-	respType  string
-	req       requestMedia
-	now       func() time.Time
-	first     time.Time
-	line      []byte // a partial SSE line
-	skip      bool   // the current line or JSON body is too long and is being skipped
-	body      []byte // a JSON response, read for usage/media counts when it ends
-	head      []byte // first wavHeaderLimit bytes of a binary audio response for RIFF/WAVE header parsing
-	images    imageKeys
-	respBytes int64
-	usage     *usageReport
+	sse            bool
+	jsonBody       bool
+	respType       string
+	req            requestMedia
+	now            func() time.Time
+	first          time.Time // the first delta with content or reasoning: ttft_ms
+	firstReasoning time.Time // the first reasoning delta
+	firstContent   time.Time // the first content delta: the first answer word
+	marks          hopMarks  // the hub's marks for the call, taken when the relay ends
+	line           []byte    // a partial SSE line
+	skip           bool      // the current line or JSON body is too long and is being skipped
+	body           []byte    // a JSON response, read for usage/media counts when it ends
+	head           []byte    // first wavHeaderLimit bytes of a binary audio response for RIFF/WAVE header parsing
+	images         imageKeys
+	respBytes      int64
+	usage          *usageReport
 }
 
 type usageReport struct {
@@ -747,17 +767,61 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 	if json.Unmarshal(data, &c) != nil {
 		return
 	}
-	if m.first.IsZero() {
-		for _, ch := range c.Choices {
-			if d := ch.Delta; d.Content != "" || d.ReasoningContent != "" || d.Reasoning != "" {
-				m.first = at
-				break
-			}
+	for _, ch := range c.Choices {
+		d := ch.Delta
+		reasoning := d.ReasoningContent != "" || d.Reasoning != ""
+		if m.first.IsZero() && (d.Content != "" || reasoning) {
+			m.first = at
+		}
+		if m.firstReasoning.IsZero() && reasoning {
+			m.firstReasoning = at
+		}
+		if m.firstContent.IsZero() && d.Content != "" {
+			m.firstContent = at
 		}
 	}
 	if c.Usage != nil {
 		m.usage = c.Usage
 	}
+}
+
+// msSince is t's time after start in whole milliseconds, or nil when t is zero.
+func msSince(start, t time.Time) *int {
+	if t.IsZero() {
+		return nil
+	}
+	ms := int(t.Sub(start).Milliseconds())
+	return &ms
+}
+
+// hops are the call's per-hop marks in milliseconds from start: the hub's (hopMarks), the first
+// reasoning and first content deltas, whether the answer came as server-sent events, and the
+// agent's own marks. A 2xx answer in one body has no deltas, so its first byte stands in for the
+// first reasoning and the first content. An agent mark counts from 0 to the call's duration on the
+// gateway's clock; a value outside that is no measure of this call, and the row leaves it empty.
+func (m *meter) hops(start time.Time, status, durationMS int) store.Hops {
+	h := store.Hops{QueueMS: msSince(start, m.marks.slot), SentMS: msSince(start, m.marks.sent),
+		FirstByteMS: msSince(start, m.marks.firstByte), FirstReasoningMS: msSince(start, m.firstReasoning),
+		FirstContentMS: msSince(start, m.firstContent), LastByteMS: msSince(start, m.marks.lastByte)}
+	streamed := m.sse
+	h.Streamed = &streamed
+	if !m.sse && status >= 200 && status <= 299 {
+		h.FirstReasoningMS, h.FirstContentMS = h.FirstByteMS, h.FirstByteMS
+	}
+	if t := m.marks.timing; t != nil {
+		h.AgentEngineSentMS = agentMark(t.EngineSentMS, durationMS)
+		h.AgentEngineFirstByteMS = agentMark(t.EngineFirstByteMS, durationMS)
+	}
+	return h
+}
+
+// agentMark is the agent's mark ms when it is from 0 to durationMS, otherwise nil.
+func agentMark(ms *int, durationMS int) *int {
+	if ms == nil || *ms < 0 || *ms > durationMS {
+		return nil
+	}
+	v := *ms
+	return &v
 }
 
 // maxReportedTokens is the largest token count the ledger takes from an engine's usage report.

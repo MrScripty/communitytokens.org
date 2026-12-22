@@ -155,11 +155,52 @@ func TestChatKeepsToCSP(t *testing.T) {
 		t.Error("the script is not in the head, so it would run after the body is drawn")
 	}
 	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
-		"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
+		"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "sessionStorage",
 		"indexedDB", "document.cookie", "console.", "http://", "https://", "setTimeout(\"", "location.href =", "location.assign",
 		"window.open", "postMessage", "sendBeacon", "caches."} {
 		if strings.Contains(js, bad) {
 			t.Errorf("messenger.js uses %q", bad)
+		}
+	}
+	// ADR 0041: localStorage is allowed only in messenger.js inside the isolated 24-hour session
+	// key helper (readStoredSession, saveStoredSession, clearStoredSession), keyed by
+	// SESSION_STORAGE_KEY. Every other chat file keeps zero localStorage access.
+	for name, content := range map[string]string{
+		"messenger.html":    html,
+		"messenger.css":     css,
+		"window-buttons.js": read(t, "window-buttons.js"),
+	} {
+		if strings.Contains(content, "localStorage") {
+			t.Errorf("%s uses localStorage; only messenger.js's scoped session helper may access it", name)
+		}
+	}
+	messengerJS := readChat(t, "messenger.js")
+	noComments := regexp.MustCompile(`(?m)^\s*//.*$|\s// .*$`).ReplaceAllString(messengerJS, "")
+	var lsLines []string
+	for _, line := range strings.Split(noComments, "\n") {
+		if strings.Contains(line, "localStorage") {
+			lsLines = append(lsLines, strings.TrimSpace(line))
+		}
+	}
+	wantLS := []string{
+		`window.localStorage.getItem(SESSION_STORAGE_KEY)`,
+		`window.localStorage.setItem(SESSION_STORAGE_KEY,`,
+		`window.localStorage.removeItem(SESSION_STORAGE_KEY)`,
+	}
+	if len(lsLines) != len(wantLS) {
+		t.Errorf("messenger.js has %d localStorage lines (%q), want %d scoped helper calls", len(lsLines), lsLines, len(wantLS))
+	} else {
+		for _, want := range wantLS {
+			found := false
+			for _, line := range lsLines {
+				if strings.Contains(line, want) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("messenger.js localStorage lines %q lack %q", lsLines, want)
+			}
 		}
 	}
 	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
@@ -247,6 +288,19 @@ func TestChatBidiIsolation(t *testing.T) {
 		default:
 			t.Errorf("a display name or location is shown unisolated: %s", strings.TrimSpace(m))
 		}
+	}
+}
+
+// TestChatAutoLabel: the pool's model menu names "auto" for what the router picks on each box, a
+// model the box has loaded, else its smallest chat model: "fastest available", with the count of
+// online boxes.
+func TestChatAutoLabel(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	if !strings.Contains(js, `return "auto (fastest available · " + n + (n === 1 ? " box" : " boxes") + ")";`) {
+		t.Error(`messenger.js does not label auto "fastest available" with the count of boxes`)
+	}
+	if strings.Contains(js, "best available") {
+		t.Error(`messenger.js still says "best available"`)
 	}
 }
 
@@ -503,6 +557,110 @@ func TestChatGroupRoomsAndUX(t *testing.T) {
 	}
 }
 
+// chatFunc is the body of the messenger function named name, at the page script's indent.
+func chatFunc(t *testing.T, js, name string) string {
+	t.Helper()
+	body := regexp.MustCompile(`(?s)\n    (async )?function ` + name + `\([^)]*\) \{\n.*?\n    \}\n`).FindString(js)
+	if body == "" {
+		t.Fatalf("messenger.js has no function %s", name)
+	}
+	return body
+}
+
+// TestChatRoomsTakeAKey pins the room code in messenger.js (ADR 0032). Opening a room and posting
+// in one send the page's key in Authorization, and with no key the room bar says to get one, in
+// the key field's words and with its link. A refusal shows the gateway's own words, and a 401
+// forgets the key. A human or AI line's label and a member end in the tag, with the typed name
+// isolated, and once the page has posted, its own lines are known by its tag. An AI post names a
+// box only when the answer named one. The join note says what the gateway holds and for how long,
+// and the hint shows a code of the new shape. TestChatRooms in test/browser walks the same steps
+// in Chrome.
+func TestChatRoomsTakeAKey(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	getJSON := chatFunc(t, js, "getJSON")
+	if !strings.Contains(getJSON, `init.headers.Authorization = "Bearer " + bearer;`) {
+		t.Error("getJSON cannot send a bearer key")
+	}
+	roomPost := chatFunc(t, js, "roomPost")
+	if !strings.Contains(roomPost, "return getJSON(url, body, key);") {
+		t.Errorf("roomPost does not send the page's key: %s", roomPost)
+	}
+	for _, name := range []string{"createNewRoom", "postToRoom"} {
+		body := chatFunc(t, js, name)
+		if !strings.Contains(body, `await roomPost("/api/rooms`) || strings.Contains(body, "getJSON(") {
+			t.Errorf("%s does not open or post through roomPost", name)
+		}
+	}
+	needsKey := chatFunc(t, js, "roomNeedsKey")
+	for _, want := range []string{`"Paste an API key first."`, `"Get a key"`, `ui.getKey.href`, `ui.roomMeta.replaceChildren(`} {
+		if !strings.Contains(needsKey, want) {
+			t.Errorf("roomNeedsKey lacks %s", want)
+		}
+	}
+	for _, name := range []string{"createNewRoom", "postToRoom", "sendRoomInput"} {
+		if !strings.Contains(chatFunc(t, js, name), "if (roomNeedsKey()) {") {
+			t.Errorf("%s goes ahead with no key", name)
+		}
+	}
+
+	refusal := chatFunc(t, js, "roomRefusal")
+	for _, want := range []string{"if (r.status === 401) {\n        forgetKey(\"The gateway refused this key. Paste another one.\");",
+		`return (r.data && r.data.error && r.data.error.message) || fallback;`} {
+		if !strings.Contains(refusal, want) {
+			t.Errorf("roomRefusal lacks %s", want)
+		}
+	}
+	for name, want := range map[string]string{
+		"createNewRoom": `updateRoomUI(roomRefusal(r, "Could not create a room right now."));`,
+		"postToRoom":    `note(groupPreset, "system", roomRefusal(r, "Could not send to room."));`,
+	} {
+		if !strings.Contains(chatFunc(t, js, name), want) {
+			t.Errorf("%s does not show the gateway's refusal: want %s", name, want)
+		}
+	}
+
+	appendMsg := chatFunc(t, js, "appendRoomMessage")
+	for _, want := range []string{`ROOM_TAG_RE.test(m.tag) ? " #" + m.tag : ""`, `const member = m.author + tag;`,
+		`state.room.members.push(member);`, `isolated(m.author || "Guest") + tag`,
+		`(m.box && m.model ? m.box + " · " + isolated(m.model) : isolated(m.author || "AI")) + tag`,
+		`m.kind === "human" && (state.room.myTag` + "\n        ? m.tag === state.room.myTag"} {
+		if !strings.Contains(appendMsg, want) {
+			t.Errorf("appendRoomMessage lacks %s", want)
+		}
+	}
+	if !strings.Contains(chatFunc(t, js, "postToRoom"), "state.room.myTag = r.data.tag;") {
+		t.Error("postToRoom does not keep the tag the gateway gave this page's post")
+	}
+	for _, name := range []string{"joinRoom", "leaveRoom"} {
+		if !strings.Contains(chatFunc(t, js, name), `state.room.myTag = "";`) {
+			t.Errorf("%s keeps the last room's tag", name)
+		}
+	}
+	if !strings.Contains(chatFunc(t, js, "memberText"), `return i > 0 ? isolated(m.slice(0, i)) + m.slice(i) : isolated(m);`) {
+		t.Error("memberText does not isolate the typed name")
+	}
+	if !strings.Contains(chatFunc(t, js, "updateRoomUI"), `"Participants: " + rm.members.map(memberText).join(", ")`) {
+		t.Error("the member list does not go through memberText")
+	}
+	if !strings.Contains(js, "const ROOM_TAG_RE = /^[a-z2-7]{5}$/;") {
+		t.Error("messenger.js has no ROOM_TAG_RE")
+	}
+
+	ask := chatFunc(t, js, "askRoomAI")
+	if strings.Contains(ask, "servedBox || boxLabelName(box)") || !strings.Contains(ask, "if (servedBox) {\n          post.box = servedBox;") {
+		t.Error("askRoomAI names a box it does not know")
+	}
+
+	join := chatFunc(t, js, "joinRoom")
+	if !strings.Contains(join, `". Messages stay in the gateway's memory until the room is idle for 45 minutes, and anyone with the room code can read them.`) {
+		t.Error("the join note does not say what the gateway holds")
+	}
+	hint := regexp.MustCompile(`for example ([a-z]+-[23456789abcdefghjkmnpqrstuvwxyz]{8})\)`).FindStringSubmatch(join)
+	if hint == nil {
+		t.Error("the room hint's example code is not a word, a hyphen and 8 code characters")
+	}
+}
+
 // TestChatCouncilSupport verifies /council fans out across online chat boxes via callBox and
 // synthesizes a consensus answer without adding extra fetch sites.
 func TestChatCouncilSupport(t *testing.T) {
@@ -684,6 +842,123 @@ func TestChatPortableConversationsAndPersonas(t *testing.T) {
 	for _, want := range []string{
 		`.options-files`, `.persona-editor`, `.persona-seam`, `.persona-card`,
 	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
+
+// TestChatSessionEndedRecovery verifies #255: messenger.js detects a 401 session-ended answer,
+// forgets the expired key, and offers a one-tap button to mint a fresh 24-hour session key via
+// POST /api/keys without adding extra fetch sites.
+func TestChatSessionEndedRecovery(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{
+		`function isSessionEnded(`,
+		`"session ended"`,
+		`async function mintSessionKey(`,
+		`getJSON("/api/keys", { accept: true, session: true })`,
+		`function forgetSessionEnded(`,
+		`"Start new session"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+}
+
+// TestChatQuickStartOnboarding verifies #247: /messenger greets a visitor without a key with a
+// mobile-friendly Start Public AI Chat card, explicit privacy notice acceptance, one-tap session
+// key minting in page memory, and a secondary developer key paste toggle.
+func TestChatQuickStartOnboarding(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="quick-start"`,
+		`id="quick-start-title"`,
+		`Start Public AI Chat`,
+		`id="quick-start-btn"`,
+		`Accept &amp; Start Chatting`,
+		`id="quick-start-status"`,
+		`id="quick-start-paste"`,
+		`Have a developer API key? Paste it`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`quickStart: $("quick-start")`,
+		`quickStartBtn: $("quick-start-btn")`,
+		`quickStartPaste: $("quick-start-paste")`,
+		`show-key-paste`,
+		`"Session active"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.quick-start`, `.quick-start-btn`, `.show-key-paste`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
+
+// TestChatRememberSessionKey verifies #324 (ADR 0041): /messenger remembers 24-hour session keys
+// in localStorage behind a default-checked checkbox with a shared-device warning, expires stale
+// entries on load, clears storage on 401 and Forget session, and keeps permanent developer keys
+// and #k= hand-off keys out of localStorage.
+func TestChatRememberSessionKey(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	text := regexp.MustCompile(`\s+`).ReplaceAllString(html, " ")
+	for _, want := range []string{
+		`id="quick-start-remember"`,
+		`Remember this 24-hour session on this device`,
+		`id="quick-start-warning"`,
+		`Stored in this browser for up to 24 hours. Uncheck on a shared or public computer.`,
+		`aria-describedby="quick-start-warning"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	rememberInput := regexp.MustCompile(`<input\b[^>]*\bid="quick-start-remember"[^>]*>`).FindString(html)
+	if !strings.Contains(rememberInput, `type="checkbox"`) || !regexp.MustCompile(`\bchecked\b`).MatchString(rememberInput) {
+		t.Errorf("quick-start-remember input %q must be a checkbox checked by default", rememberInput)
+	}
+	for _, want := range []string{
+		`const SESSION_STORAGE_KEY = "ct.messenger.session.v1";`,
+		`function readStoredSession(`,
+		`function saveStoredSession(`,
+		`function clearStoredSession(`,
+		`Date.parse(`,
+		`Date.now() >=`,
+		`"Forget session"`,
+		`quickStartRemember: $("quick-start-remember")`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	if top, _, ok := strings.Cut(js, `document.addEventListener("DOMContentLoaded"`); !ok || strings.Contains(top, "saveStoredSession(") {
+		t.Error("top-level #k= fragment handler must not write keys to localStorage")
+	}
+	if useKeyBody := chatFunc(t, js, "useKey"); strings.Contains(useKeyBody, "saveStoredSession(") || strings.Contains(useKeyBody, "localStorage") {
+		t.Error("useKey must not write manual developer keys to localStorage")
+	}
+	for _, name := range []string{"forgetKey", "forgetSessionEnded"} {
+		if !strings.Contains(chatFunc(t, js, name), "clearStoredSession()") {
+			t.Errorf("%s does not clear stored session key", name)
+		}
+	}
+	mintBody := chatFunc(t, js, "mintSessionKey")
+	if !strings.Contains(mintBody, "saveStoredSession(") || !strings.Contains(mintBody, "expires_at") {
+		t.Error("mintSessionKey does not store session key with expires_at")
+	}
+	if !strings.Contains(chatFunc(t, js, "forgetSessionEnded"), "quickStartRemember") {
+		t.Error("forgetSessionEnded does not wire the remember choice on 401 recovery")
+	}
+	for _, want := range []string{`.quick-start-remember`, `.quick-start-warning`} {
 		if !strings.Contains(css, want) {
 			t.Errorf("messenger.css lacks %q", want)
 		}

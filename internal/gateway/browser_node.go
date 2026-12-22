@@ -265,6 +265,9 @@ func (g *Gateway) verifyBrowserWorkerKeyHash(ctx context.Context, keyHash string
 	if errors.Is(err, store.ErrNoRows) || (err == nil && k.Disabled) {
 		return store.Key{}, nil, "", http.StatusUnauthorized, "invalid or disabled key"
 	}
+	if err == nil && k.IsExpired(g.now()) {
+		return store.Key{}, nil, "", http.StatusUnauthorized, errMsgSessionEnded
+	}
 	if err != nil {
 		log.Printf("browser node key lookup: %v", err)
 		return store.Key{}, nil, "", http.StatusInternalServerError, "internal error"
@@ -638,8 +641,22 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid API key")
 		return
 	}
+	if err == nil && callerKey.IsExpired(g.now()) {
+		writeError(w, http.StatusUnauthorized, errMsgSessionEnded)
+		return
+	}
 	if err != nil {
 		internalError(w, "browser node caller auth", err)
+		return
+	}
+	// A call to a tab spends the caller's per-key rate limit, the same count a box call spends.
+	ok, err = g.proxy.allow(sctx, callerKey.ID, g.now())
+	if err != nil {
+		internalError(w, "browser node rate limit", err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusTooManyRequests, "rate limit")
 		return
 	}
 

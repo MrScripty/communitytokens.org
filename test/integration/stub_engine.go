@@ -37,6 +37,21 @@ type StubEngine struct {
 	// before the calls.
 	Pad int
 
+	// Answer, when set, gives each chat's answer from the request body the engine received, in
+	// place of StubAnswer, sent as one chunk when the chat streams. Set it before the calls.
+	Answer func(body []byte) string
+
+	// Fail, when set, answers a chat with 500 and an error body when it reports true for the
+	// request body, as an engine that runs out of memory does. Set it before the calls.
+	Fail func(body []byte) bool
+
+	// CallTool, when set, answers a chat on /api/chat that carries tools and ends with a user's
+	// message with one call to this function, arguments {"city":"Vancouver"}, in the native shape
+	// Ollama's API documentation shows (docs/api.md, "Chat request (Streaming with tools)"): no id,
+	// the arguments as an object, empty content, then a done line with done_reason "stop". A chat
+	// that ends with a tool's result gets StubAnswer. Set it before the calls.
+	CallTool string
+
 	srv       *httptest.Server
 	tags      []byte
 	show      map[string][]byte
@@ -110,8 +125,13 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning, hold, pad := e.Reasoning, e.Hold, e.Pad
+	reasoning, hold, pad, answerFn, failFn := e.Reasoning, e.Hold, e.Pad, e.Answer, e.Fail
 	e.mu.Unlock()
+	if failFn != nil && failFn(body) {
+		http.Error(w, `{"error":{"message":"the stub engine failed"}}`, http.StatusInternalServerError)
+		return
+	}
+	answer := answerFor(answerFn, body)
 	if !holdFor(r, hold) {
 		return
 	}
@@ -123,11 +143,11 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"invalid body"}}`, http.StatusBadRequest)
 		return
 	}
-	completion := len(reasoning) + len(StubAnswer)
+	completion := len(reasoning) + len(answer)
 	usage := map[string]int{"prompt_tokens": StubPromptTokens, "completion_tokens": completion, "total_tokens": StubPromptTokens + completion}
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json")
-		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "") + padding(pad)}
+		msg := map[string]string{"role": "assistant", "content": strings.Join(answer, "") + padding(pad)}
 		if len(reasoning) > 0 {
 			msg["reasoning"] = strings.Join(reasoning, "")
 		}
@@ -168,7 +188,7 @@ func (e *StubEngine) chat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	for _, s := range StubAnswer {
+	for _, s := range answer {
 		if !chunk(delta(map[string]string{"content": s}), nil) {
 			return
 		}
@@ -195,15 +215,26 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	e.requests = append(e.requests, StubRequest{Path: r.URL.Path, Header: r.Header.Clone(), Body: body})
-	reasoning, noCounts, hold, pad := e.Reasoning, e.NoCounts, e.Hold, e.Pad
+	reasoning, noCounts, hold, pad, answerFn, failFn, callTool := e.Reasoning, e.NoCounts, e.Hold, e.Pad, e.Answer, e.Fail, e.CallTool
 	e.mu.Unlock()
+	if failFn != nil && failFn(body) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":"the stub engine failed"}`)
+		return
+	}
+	answer := answerFor(answerFn, body)
 	if !holdFor(r, hold) {
 		return
 	}
 	req := struct {
-		Model  string `json:"model"`
-		Stream *bool  `json:"stream"`
-		Think  *bool  `json:"think"`
+		Model    string            `json:"model"`
+		Stream   *bool             `json:"stream"`
+		Think    *bool             `json:"think"`
+		Tools    []json.RawMessage `json:"tools"`
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
 	}{}
 	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, `{"error":"invalid body"}`, http.StatusBadRequest)
@@ -212,7 +243,7 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	if req.Think != nil && !*req.Think {
 		reasoning = nil
 	}
-	completion := len(reasoning) + len(StubAnswer)
+	completion := len(reasoning) + len(answer)
 	line := func(v map[string]any) []byte {
 		v["model"], v["created_at"] = req.Model, time.Now().UTC().Format(time.RFC3339Nano)
 		b, _ := json.Marshal(v)
@@ -224,8 +255,26 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		delete(final, "prompt_eval_count")
 		delete(final, "eval_count")
 	}
+	if n := len(req.Messages); callTool != "" && len(req.Tools) > 0 && n > 0 && req.Messages[n-1].Role == "user" {
+		msg := map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"function": map[string]any{
+			"name": callTool, "arguments": map[string]any{"city": "Vancouver"}}}}}
+		if !noCounts {
+			final["eval_count"] = 9
+		}
+		if req.Stream != nil && !*req.Stream {
+			final["message"] = msg
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write(line(final))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write(line(map[string]any{"message": msg, "done": false}))
+		final["message"] = map[string]string{"role": "assistant", "content": ""}
+		_, _ = w.Write(line(final))
+		return
+	}
 	if req.Stream != nil && !*req.Stream {
-		msg := map[string]string{"role": "assistant", "content": strings.Join(StubAnswer, "") + padding(pad)}
+		msg := map[string]string{"role": "assistant", "content": strings.Join(answer, "") + padding(pad)}
 		if len(reasoning) > 0 {
 			msg["thinking"] = strings.Join(reasoning, "")
 		}
@@ -259,13 +308,22 @@ func (e *StubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	for _, s := range StubAnswer {
+	for _, s := range answer {
 		if !send(s, "") {
 			return
 		}
 	}
 	final["message"] = map[string]string{"role": "assistant", "content": ""}
 	_, _ = w.Write(line(final))
+}
+
+// answerFor is the answer to a chat with this body, in chunks: fn's text as one chunk when fn is
+// set, StubAnswer otherwise.
+func answerFor(fn func([]byte) string, body []byte) []string {
+	if fn == nil {
+		return StubAnswer
+	}
+	return []string{fn(body)}
 }
 
 // generate is Ollama's POST /api/generate as Ollama answers a call with no prompt, the agent's

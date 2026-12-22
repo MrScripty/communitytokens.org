@@ -3,9 +3,12 @@
 //	ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token]
 //	                     [--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]
 //	ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]
-//	ct-agent run [--keep-alive DURATION] [--rescan-every DURATION] [--token-stdin | --token-fd N]
+//	ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N]
 //	             [--engine-key-fd N] [--config PATH]
 //	ct-agent status [--config PATH]
+//	ct-agent stop [--config PATH]
+//	ct-agent service <install|remove> [--config PATH]
+//	ct-agent uninstall [--yes] [--config PATH]
 package main
 
 import (
@@ -34,16 +37,24 @@ Usage:
                   [--no-save-token] [--token-stdin | --token-fd N]
                                                        enroll this computer with the code from the page
   ct-agent configure [--engine URL] [--model NAME]     update the saved engine and model without a new code
-  ct-agent run [--keep-alive DURATION] [--token-stdin | --token-fd N]
+  ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
                                                        serve the box until Ctrl-C; Ollama keeps each
                                                        shared model loaded DURATION after each call
-                                                       (default 30m)
+                                                       (default 30m), and ct-agent loads the first
+                                                       shared model once connected and keeps it loaded
+                                                       while idle, unless --no-preload
                                                        --rescan-every DURATION reads the engine's models
                                                        again on that interval (default 30s; 0 turns it off)
   ct-agent status                                      show the box, the engine and whether the box is online
+  ct-agent stop                                        stop a running ct-agent for this configuration
+  ct-agent service <install|remove>                    write or remove an opt-in launchd or systemd user unit
+  ct-agent uninstall [--yes]                           stop the agent and remove local files under ~/.communitytokens
   ct-agent version
 
 Each command takes --config PATH (default ~/.communitytokens/config.json).
+
+After uninstall, local files and the box token on this computer are gone.
+Public ledger rows stay public, and the box card stays listed offline until an operator releases the name.
 
 A program that supervises ct-agent can keep the box token out of config.json: enroll
 --no-save-token prints the token once, on a line that starts with "ct-box-token: ", and
@@ -76,9 +87,12 @@ var synopsis = map[string]string{
 	"enroll": "ct-agent enroll CODE [--server URL] [--engine URL] [--model NAME] [--no-save-token] " +
 		"[--token-stdin | --token-fd N] [--engine-key-fd N] [--config PATH]",
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--config PATH]",
-	"run": "ct-agent run [--keep-alive DURATION] [--rescan-every DURATION] [--token-stdin | --token-fd N] " +
+	"run": "ct-agent run [--keep-alive DURATION] [--no-preload] [--rescan-every DURATION] [--token-stdin | --token-fd N] " +
 		"[--engine-key-fd N] [--config PATH]",
-	"status": "ct-agent status [--config PATH]",
+	"status":    "ct-agent status [--config PATH]",
+	"stop":      "ct-agent stop [--config PATH]",
+	"service":   "ct-agent service <install|remove> [--config PATH]",
+	"uninstall": "ct-agent uninstall [--yes] [--config PATH]",
 }
 
 // stopSignals end a run the way Ctrl-C does: the agent finishes the calls in flight and exits. On
@@ -108,7 +122,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "enroll", "configure", "run", "status":
+	case "enroll", "configure", "run", "status", "stop", "service", "uninstall":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -133,6 +147,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		})
 	}
 	keepAlive, rescanEvery := new(time.Duration), new(time.Duration)
+	noPreload := new(bool)
 	slots := new(int)
 	allowTools := new(bool)
 	allowEndpointsRaw := new(string)
@@ -161,10 +176,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			"how long Ollama keeps a shared model loaded after each call, such as 30m or 2h; 0 leaves Ollama's "+
 				"own setting. A native chat carries it; after a call through Ollama's OpenAI-compatible API, ct-agent sends it "+
 				"in a short call of its own. The start lines say how long each model stays; other engines keep their own setting")
+		fs.BoolVar(noPreload, "no-preload", false,
+			"leave the first shared model unloaded until a call needs it. Without this flag, on Ollama with a keep-alive "+
+				"above 0, ct-agent loads the first shared model once connected and keeps it loaded while idle, so a chat "+
+				"waits for no load; a large model holds the computer's memory while it stays loaded")
 		fs.DurationVar(rescanEvery, "rescan-every", defaultRescanEvery,
 			"read the engine's models again on this interval, such as 30s or 5m, and share the configured ones it lists "+
 				"now, for engines that tell no one their models changed; 0 turns it off")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
+	}
+	yes := new(bool)
+	if cmd == "uninstall" {
+		fs.BoolVar(yes, "yes", false, "remove local files without prompting for confirmation")
 	}
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
@@ -228,8 +251,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
+	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "uninstall": 0}[cmd]
 	if len(pos) != want {
+		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
+		return 2
+	}
+	if cmd == "service" && pos[0] != "install" && pos[0] != "remove" {
 		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
 		return 2
 	}
@@ -258,6 +285,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Out:               stdout,
 		EngineURL:         *engineURL,
 		KeepAlive:         *keepAlive,
+		Preload:           !*noPreload,
 		RescanEvery:       *rescanEvery,
 		Slots:             *slots,
 		AllowTools:        *allowTools,
@@ -288,6 +316,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if errors.Is(err, agent.ErrNotEnrolled) {
 			return 1 // Status said why
 		}
+	case "stop":
+		err = agent.Stop(ctx, env)
+	case "service":
+		if pos[0] == "install" {
+			binPath, berr := os.Executable()
+			if berr != nil {
+				binPath = "ct-agent"
+			}
+			err = agent.ServiceInstall(env, binPath)
+		} else {
+			err = agent.ServiceRemove(env)
+		}
+	case "uninstall":
+		if !*yes {
+			if stdin != nil {
+				env.In = stdin
+			} else {
+				in, done := promptInput(os.Stdin, openTerminal)
+				env.In = in
+				defer done()
+			}
+		}
+		err = agent.Uninstall(ctx, env, *yes)
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "ct-agent:", err)
