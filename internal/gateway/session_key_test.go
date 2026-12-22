@@ -19,7 +19,7 @@ import (
 func TestSessionKeyEnds(t *testing.T) {
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
-	e := newGatewayEnv(t, fc)
+	e := newGatewayEnv(t, fc, quietHub) // heartbeat off: this test moves the clock past 45 s
 
 	// session: true still requires accept: true.
 	e.do("POST", "/api/keys", map[string]any{"session": true}).wantError(t, http.StatusBadRequest, "accept")
