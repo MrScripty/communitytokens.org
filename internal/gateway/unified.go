@@ -270,6 +270,10 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 
 	key, err := p.key(r)
 	if err != nil {
+		if errors.Is(err, errKeyExpired) {
+			writeError(w, http.StatusUnauthorized, errMsgSessionEnded)
+			return
+		}
 		if !errors.Is(err, store.ErrNoRows) {
 			log.Printf("unified key lookup: %v", err)
 		}
@@ -395,14 +399,17 @@ func (g *Gateway) canCallVouchedBox(ctx context.Context, ca *callerAccess, box s
 	return ca.trust != trustNone, nil
 }
 
-func (g *Gateway) disabledBoxSet(ctx context.Context) (map[string]bool, error) {
+// outOfServiceBoxes names the boxes the pool sends no call to and lists no model of: those
+// disabled and those the steward has switched off, whose agents may stay connected until the next
+// heartbeat.
+func (g *Gateway) outOfServiceBoxes(ctx context.Context) (map[string]bool, error) {
 	boxes, err := g.st.ListBoxes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]bool, len(boxes))
 	for _, b := range boxes {
-		if b.Disabled {
+		if b.Disabled || b.SwitchedOff {
 			out[b.Name] = true
 		}
 	}
@@ -416,7 +423,7 @@ type unifiedAttribution struct {
 }
 
 func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter, r *http.Request, key store.Key) {
-	disabled, err := g.disabledBoxSet(sctx)
+	outOfService, err := g.outOfServiceBoxes(sctx)
 	if err != nil {
 		internalError(w, "unified models", err)
 		return
@@ -443,7 +450,7 @@ func (g *Gateway) writeUnifiedModels(sctx context.Context, w http.ResponseWriter
 	nodeKind := strings.ToLower(strings.TrimSpace(r.Header.Get(headerNodeKind)))
 	if nodeKind != nodeKindWasmTab {
 		for _, snap := range snaps {
-			if disabled[snap.name] || isTest(snap.name) || len(snap.models) == 0 {
+			if outOfService[snap.name] || isTest(snap.name) || len(snap.models) == 0 {
 				continue
 			}
 			if snap.vouchedOnly {
@@ -592,7 +599,7 @@ func capabilityForPath(path string) string {
 }
 
 func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap, reqModel string, hasTools bool) ([]unifiedCandidate, int, int, error) {
-	disabled, err := g.disabledBoxSet(sctx)
+	outOfService, err := g.outOfServiceBoxes(sctx)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -604,7 +611,7 @@ func (g *Gateway) unifiedCandidates(sctx context.Context, key store.Key, reqCap,
 	skippedTools := 0
 
 	for _, snap := range snaps {
-		if disabled[snap.name] || isTest(snap.name) || len(snap.models) == 0 {
+		if outOfService[snap.name] || isTest(snap.name) || len(snap.models) == 0 {
 			continue
 		}
 		caps := effectiveCapabilities(snap.capabilities)
@@ -1233,7 +1240,7 @@ func (g *Gateway) serveUnifiedVideoGet(sctx context.Context, w http.ResponseWrit
 			return
 		}
 	}
-	if !p.hub.Online(route.box) {
+	if b.SwitchedOff || !p.hub.Online(route.box) { // switched off counts as offline before the heartbeat drops the agent
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if isContent {
 			p.ledger(sctx, route.box, key.ID, route.model, start, http.StatusServiceUnavailable, nil)

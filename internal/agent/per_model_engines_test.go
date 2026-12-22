@@ -10,12 +10,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/engine"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
-// routerModels is the model list of a server in front of several runtimes, as ADR 0038 describes
+// routerModels is the model list of a server in front of several runtimes, as ADR 0042 describes
 // it: each entry names the runtime that serves it and the endpoints it serves, and one entry names
 // neither.
 const routerModels = `{"object":"list","data":[` +
@@ -30,12 +31,18 @@ const routerModels = `{"object":"list","data":[` +
 type routerEngine struct {
 	srv          *httptest.Server
 	chats, image atomic.Int32
+	models       atomic.Value // string: the model list it answers; routerModels until a test sets another
+	lists        atomic.Int32 // model list reads so far
 }
 
 func newRouterEngine(t *testing.T) *routerEngine {
 	e := &routerEngine{}
+	e.models.Store(routerModels)
 	m := http.NewServeMux()
-	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, routerModels) })
+	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
+		defer e.lists.Add(1)
+		_, _ = io.WriteString(w, e.models.Load().(string))
+	})
 	m.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"paths":{"/v1/chat/completions":{},"/v1/images/generations":{},"/v1/audio/speech":{}}}`)
 	})
@@ -196,5 +203,80 @@ func TestBoxCapabilitiesFromModels(t *testing.T) {
 	}
 	if want := []string{proto.CapChat}; !reflect.DeepEqual(card.Capabilities, want) {
 		t.Errorf("redeemed card capabilities %v, want %v", card.Capabilities, want)
+	}
+}
+
+// TestRescanRefreshesPerModelEngines: a rescan compares each shared model by value. A model that
+// stays listed but moves to another runtime, or serves other endpoints, gets the new engine and
+// capabilities on the card and in the relay, through the endpoint allowlist, and the card's
+// endpoints follow; a model whose new endpoints the allowlist leaves out is withdrawn and says
+// why. A model that returns goes through the allowlist too. A rescan that finds the same values
+// sends no card.
+func TestRescanRefreshesPerModelEngines(t *testing.T) {
+	eng, gw := newRouterEngine(t), newFakeGateway(t)
+	env, out := newTestEnv(t, "")
+	env.AllowEndpoints, env.AllowEndpointsSet = []string{proto.CapChat, proto.CapImages}, true
+	tick := make(chan time.Time, 1)
+	env.RescanEvery = 30 * time.Second
+	env.Ticker = func(time.Duration) (<-chan time.Time, func()) { return tick, func() {} }
+	env.PingEvery = time.Hour
+	env.After = func(d time.Duration) <-chan time.Time { // the wait before a later hello passes at once
+		if d == time.Hour {
+			return time.After(d)
+		}
+		c := make(chan time.Time, 1)
+		c <- time.Now()
+		return c
+	}
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen3-8b", "flux2-klein", "kokoro-82m")
+	startRun(t, env)
+	c := gw.next(t)
+	if got := modelNames(c.hello.Card.Models); !reflect.DeepEqual(got, []string{"qwen3-8b", "flux2-klein"}) {
+		t.Fatalf("opening card %v", got)
+	}
+
+	// The same list again: no card.
+	want := eng.lists.Load() + 1
+	tick <- time.Now()
+	waitFor(t, "a model list read", func() bool { return eng.lists.Load() >= want })
+	noHello(t, c)
+
+	// qwen3-8b moves to vLLM and serves images as well; flux2-klein now lists speech alone, which
+	// the allowlist leaves out; kokoro-82m now serves chat, so the allowlist lets it in.
+	eng.models.Store(`{"object":"list","data":[` +
+		`{"id":"qwen3-8b","object":"model","owned_by":"router","engine":{"name":"vLLM","version":"0.12.0"},"capabilities":["chat","images","speech"]},` +
+		`{"id":"flux2-klein","object":"model","owned_by":"router","engine":{"name":"sd.cpp"},"capabilities":["speech"]},` +
+		`{"id":"kokoro-82m","object":"model","owned_by":"router","engine":{"name":"ONNX Runtime"},"capabilities":["chat"]}]}`)
+	tick <- time.Now()
+	var card *proto.Card
+	for card == nil {
+		select {
+		case f := <-c.frames:
+			if f.T == "hello" {
+				card = f.Card
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no later hello")
+		}
+	}
+	wantModels := []proto.Model{
+		{Name: "qwen3-8b", ContextLength: 32768, ContextLabel: engine.ContextServed,
+			Engine: &proto.ModelEngine{Name: "vLLM", Version: "0.12.0"}, Capabilities: []string{proto.CapChat, proto.CapImages}},
+		{Name: "kokoro-82m", Engine: &proto.ModelEngine{Name: "ONNX Runtime"}, Capabilities: []string{proto.CapChat}},
+	}
+	if !reflect.DeepEqual(card.Models, wantModels) {
+		t.Fatalf("card models after the change\n got %+v\nwant %+v", card.Models, wantModels)
+	}
+	if want := []string{proto.CapChat, proto.CapImages}; !reflect.DeepEqual(card.Capabilities, want) {
+		t.Errorf("card capabilities %v, want %v", card.Capabilities, want)
+	}
+	waitOut(t, out, "flux2-klein serves speech, which --allow-endpoints leaves out; it is not shared.\n")
+	waitOut(t, out, "rescan: qwen3-8b: its engine or endpoints changed; sharing what the engine lists now")
+	if a := c.do(1, http.MethodPost, "/v1/images/generations", `{"model":"qwen3-8b","prompt":"a fox"}`); a.head.Status != http.StatusOK {
+		t.Errorf("images on qwen3-8b after it serves them: %d %s", a.head.Status, a.body())
+	}
+	if a := c.do(2, http.MethodPost, "/v1/images/generations", `{"model":"kokoro-82m","prompt":"a fox"}`); a.head.Status != http.StatusNotFound ||
+		!strings.Contains(a.body(), "model kokoro-82m does not serve images on this box; it serves chat") {
+		t.Errorf("images on kokoro-82m: %d %s", a.head.Status, a.body())
 	}
 }

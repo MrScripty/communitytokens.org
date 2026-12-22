@@ -121,8 +121,16 @@ func (w *wbPage) do(what string, steps ...chromedp.Action[chromedp.Void]) {
 // wait polls predicate, with WB in scope, until it is true, for at most d.
 func (w *wbPage) wait(what, predicate string, d time.Duration) {
 	w.t.Helper()
-	_, err := chromedp.Run(w.ctx, chromedp.Poll[chromedp.Void](`(() => { `+jsWB+` return !!(`+predicate+`); })()`,
-		chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(d)))
+	deadline := time.Now().Add(d)
+	var err error
+	for {
+		_, err = chromedp.Run(w.ctx, chromedp.Poll[chromedp.Void](`(() => { `+jsWB+` return !!(`+predicate+`); })()`,
+			chromedp.WithPollingInterval(50*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
+		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+			break
+		}
+		pause(w.t.Context(), 50*time.Millisecond)
+	}
 	if err != nil {
 		w.t.Fatalf("%s: waiting %v for %s: %v; windows %s; taskbar %s; focus %s; page %s", w.name, d, what, err,
 			w.get("states", "WB.states()"), w.get("taskbar", "WB.tasks()"), w.get("focus", "WB.focus()"),
@@ -474,10 +482,15 @@ func (w *wbPage) maximizeWalk(name string, scrolls bool) {
 func (w *wbPage) maximizeAtEnd(name string) {
 	w.t.Helper()
 	n := jsString(name)
-	const (
-		toEnd  = `(scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }), "")`
-		scroll = `String(Math.round(scrollY))`
-	)
+	// Scroll as far toward the end of the page as keeps this window's title bar on screen. When the
+	// window and footer fit inside the viewport this reaches the very end; on a phone, where they
+	// exceed viewport height, it puts the title bar near the top while maximizing still shortens
+	// the page behind the window past scrollY.
+	toEnd := `(() => { const r = WB.win(` + n + `).querySelector(":scope > .titlebar").getBoundingClientRect(); ` +
+		`const maxY = Math.max(0, document.documentElement.scrollHeight - innerHeight); ` +
+		`const topY = Math.max(0, Math.floor(r.top + scrollY) - 8); ` +
+		`scrollTo({ top: Math.min(maxY, topY), behavior: "instant" }); return ""; })()`
+	const scroll = `String(Math.round(scrollY))`
 	place := `(() => { const r = WB.win(` + n + `).querySelector(":scope > .titlebar").getBoundingClientRect();
 		return "page at " + Math.round(scrollY) + ", title bar at " + Math.round(r.top); })()`
 	title := `WB.title(WB.win(` + n + `))`
@@ -762,7 +775,7 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 	online := `document.querySelectorAll('#net-svg .node[data-status="online"]').length === ` + strconv.Itoa(n)
 	w.open(f.origin()+"/dashboard", `document.querySelector("#dash-status").textContent.startsWith("Live") && `+online)
 	pause(t.Context(), 300*time.Millisecond)
-	w.checkChrome(11, siteFace)
+	w.checkChrome(12, siteFace)
 	head, stats, net, consoleW, thr, top := "CommunityTokens.org", "Community Stats", "Global Compute Network", "Live Console", "Network Throughput", "Top boxes"
 	cards, ledger := "Compute you can use", "Ledger"
 

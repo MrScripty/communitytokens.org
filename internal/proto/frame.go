@@ -160,11 +160,11 @@ type Model struct {
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
 	// Engine names the runtime that serves this model when the engine is a server in front of
 	// several runtimes and says so in its model list. Nil when it does not say: the card's Engine
-	// serves the model (ADR 0038).
+	// serves the model (ADR 0042).
 	Engine *ModelEngine `json:"engine,omitempty"`
 	// Capabilities lists the endpoints this model serves, in the names of Card.Capabilities, after
 	// the producer's endpoint allowlist. Empty when the engine does not say: the card's
-	// Capabilities apply to the model (ADR 0038).
+	// Capabilities apply to the model (ADR 0042).
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 

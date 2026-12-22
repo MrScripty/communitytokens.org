@@ -142,7 +142,7 @@ func (g *Gateway) ownerKeyProves(ctx context.Context, b store.Box, key string) (
 	if err != nil {
 		return false, err
 	}
-	return !k.Disabled && k.ID == b.OwnerKeyID, nil
+	return !k.Disabled && !k.IsExpired(g.now()) && k.ID == b.OwnerKeyID, nil
 }
 
 // cardRule returns what a redeemed card lacks, or "".
@@ -152,8 +152,6 @@ func cardRule(c *proto.Card) string {
 		return "card is required"
 	case strings.TrimSpace(c.Hostname) == "":
 		return "card needs the computer's hostname"
-	case len(c.Models) == 0:
-		return "card must list at least one shared model"
 	}
 	return ""
 }

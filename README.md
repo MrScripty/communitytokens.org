@@ -91,7 +91,7 @@ flowchart LR
       <strong>Share a dedicated box</strong><br><br>
       Run Ollama, LM Studio, vLLM, Whisper, Kokoro or a video rig on loopback, then enrol at <a href="https://communitytokens.org/#share-your-computer">Share your computer</a>.<br><br>
       Outbound WSS only. Change models or media ports later with <code>ct-agent configure</code>.<br><br>
-      An app that supervises <code>ct-agent</code> can keep the box token in its own keyring with <code>enroll --no-save-token</code> and <code>run --token-stdin</code> (<a href="docs/adr/0021-supervisor-held-box-token.md">ADR 0021</a>).
+      An app that supervises <code>ct-agent</code> can keep the box token in its own keyring with <code>enroll --no-save-token</code> and <code>run --token-stdin</code> (<a href="docs/adr/0021-supervisor-held-box-token.md">ADR 0021</a>), and read JSON lines with <code>--json</code> and <code>run --events json</code> (<a href="docs/adr/0038-ct-agent-reports-in-json-lines-and-drains-on-sigterm.md">ADR 0038</a>).
     </td>
     <td align="center" width="33%" valign="top">
       <img src="web/img/critter.png" width="76" alt="BrowserNode Critter"><br>
@@ -107,6 +107,14 @@ flowchart LR
     </td>
   </tr>
 </table>
+
+<div align="center">
+
+<a href="https://communitytokens.org"><img src="docs/img/communitytokens_roxbury.gif" width="600" alt="CT // WAN Party 1997: The WAN Guys. Pixel-art parody of three characters in purple, pink and teal suits bobbing in a car, captioned: What is compute? Cloud, don't bill me! For the people. For the WAN. communitytokens.org, Join the WAN Party."></a>
+<br>
+<sub><strong>CT // WAN Party 1997</strong> · <a href="docs/img/communitytokens_roxbury.mp4">Watch full video with sound (MP4)</a></sub>
+
+</div>
 
 ---
 
@@ -153,7 +161,7 @@ go run ./cmd/ct-gateway serve \
 | `cmd/ct-exec` | Execution Node: runs approved tool plugins in a WebAssembly sandbox for the gateway (`docs/exec-node.md`) |
 | `internal/agent` | Agent connection lifecycle, heartbeat, forwarding and configuration |
 | `internal/execnode` | Execution Node: configuration, plugin loading, the gateway connection and signed tool calls |
-| `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, llama-server and media engines, with each model's own engine and capabilities when the server names them (ADR 0038) |
+| `internal/engine` | Auto-detection for Ollama, LM Studio, vLLM, Strata, llama-server and media engines, with each model's own engine and capabilities when the server names them (ADR 0042) |
 | `internal/gateway` | Enrolment, hub, proxy, media metering, browser nodes, rooms, showcase, badges, leaderboard |
 | `internal/proto` | Wire frames shared by the gateway and agent |
 | `internal/plugin` | The plugin manifest: its parser, validation rules and argument check |
@@ -164,7 +172,7 @@ go run ./cmd/ct-gateway serve \
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
 | `internal/hw` | Hardware detection for box cards |
 | `web/` | Retro Windows-98 site: landing page, dashboard, messenger, BrowserNode.exe, HeroProfile.exe, showcase, badges, leaderboard, donate |
-| `examples/` | Multi-node agent examples (portfolio builder, Modelfiles) |
+| `examples/` | Multi-node agent examples: portfolio builder, photo catalog, community chronicles, CivicBrief (Vancouver council votes from the City's open data, every roll call kept), Modelfiles |
 | `deploy/` | Production deploy script, `install.sh`, Caddyfile and systemd units |
 | `docs/` | Architecture guides, ADRs (`docs/adr/`), `operations.md` and `repo-settings.md` |
 | `test/` | Integration, end-to-end and headless Chrome browser tests |
@@ -214,3 +222,16 @@ go run ./cmd/ct-gateway serve \
 - **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/`, including April's mascots, pixel badges, stickers and banners.
 - **Third-party components:** Go modules, web fonts (`web/fonts/OFL-*.txt`) and vendored `@mlc-ai/web-llm` (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) keep their own licences.
 - **Partner logos:** the logos under `web/img/partners/` belong to their owners and sit outside both licences ([ADR 0027](docs/adr/0027-partner-logos-sit-outside-the-artwork-licence.md)).
+- **City of Vancouver data:** the council voting records under `test/integration/testdata/civic-brief/` are under the [Open Government Licence - Vancouver](https://opendata.vancouver.ca/pages/licence/) (see that folder's `README.md`).
+
+---
+
+<div align="center">
+
+<a href="https://economyofwisdom.org/compute-community-centre/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/economyofwisdom-logo-dark.png"><img src="web/img/economyofwisdom-logo.png" height="96" alt="Economy of Wisdom Foundation logo"></picture></a>
+&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="https://bc-ai.ca/"><img src="web/img/partners/bcai-logo.png" height="96" alt="BC + AI Ecosystem Association logo"></a>
+
+<p>An open-source initiative of the <a href="https://economyofwisdom.org/compute-community-centre/">Economy of Wisdom Foundation</a> in partnership with the <a href="https://bc-ai.ca/">BC + AI Ecosystem Association</a></p>
+
+</div>

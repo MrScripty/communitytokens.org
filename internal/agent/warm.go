@@ -110,7 +110,7 @@ func (r *runner) warm(ctx context.Context, send func(proto.Frame) error, poke <-
 	if r.preload != "" {
 		preload(r.preload)
 	}
-	shared := modelNames(r.card.Models)
+	shared := modelNames(r.currentCard().Models) // rescan may replace the card's models meanwhile
 	every := loadedEvery
 	if rl.warm != "" {
 		every = min(every, max(rl.keepAlive/4, time.Second))

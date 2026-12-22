@@ -410,8 +410,8 @@ func parameterCount(mi map[string]json.RawMessage) string {
 //	server runs with, and model_path.
 //	A server in front of several runtimes may name, in each /v1/models entry, the runtime that
 //	serves the model, as "engine": {"name": ..., "version": ...}, and the endpoints it serves, as
-//	"capabilities" (ADR 0038). detectOpenAI reads both from any server (modelEngine,
-//	modelCapabilities).
+//	"capabilities" (ADR 0042). detectOpenAI reads both from any server (EntryEngine,
+//	EntryCapabilities).
 func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo, []proto.Model, error) {
 	var list struct {
 		Data []struct {
@@ -420,8 +420,8 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			MaxModelLen      int             `json:"max_model_len"`
 			ContextLength    int             `json:"context_length"`
 			MaxContextLength int             `json:"max_context_length"`
-			Engine           json.RawMessage `json:"engine"`       // any shape: modelEngine reads it
-			Capabilities     json.RawMessage `json:"capabilities"` // any shape: modelCapabilities reads it
+			Engine           json.RawMessage `json:"engine"`       // any shape: EntryEngine reads it
+			Capabilities     json.RawMessage `json:"capabilities"` // any shape: EntryCapabilities reads it
 		} `json:"data"`
 	}
 	hdr, err := doWithHeader(ctx, http.MethodGet, base+"/v1/models", nil, &list)
@@ -473,7 +473,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 	}
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
-		m := proto.Model{Name: d.ID, Engine: modelEngine(d.Engine), Capabilities: modelCapabilities(d.Capabilities)}
+		m := proto.Model{Name: d.ID, Engine: EntryEngine(d.Engine), Capabilities: EntryCapabilities(d.Capabilities)}
 		n := servedCtx
 		if n <= 0 {
 			switch {
@@ -497,10 +497,10 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 // is left out, as parseServerHeader leaves out a long product token.
 const maxEngineField = 64
 
-// modelEngine reads a model list entry's "engine": {"name": ..., "version": ...}. It is nil when
+// EntryEngine reads a model list entry's "engine": {"name": ..., "version": ...}. It is nil when
 // the entry names no engine, the name is past maxEngineField, or the value has another shape. A
 // version past maxEngineField is left out.
-func modelEngine(raw json.RawMessage) *proto.ModelEngine {
+func EntryEngine(raw json.RawMessage) *proto.ModelEngine {
 	var e proto.ModelEngine
 	if json.Unmarshal(raw, &e) != nil {
 		return nil
@@ -515,9 +515,9 @@ func modelEngine(raw json.RawMessage) *proto.ModelEngine {
 	return &e
 }
 
-// modelCapabilities reads a model list entry's "capabilities": the known capability names it
+// EntryCapabilities reads a model list entry's "capabilities": the known capability names it
 // lists, in their canonical order, or nil when it lists none or the value is no list of strings.
-func modelCapabilities(raw json.RawMessage) []string {
+func EntryCapabilities(raw json.RawMessage) []string {
 	var caps []string
 	if json.Unmarshal(raw, &caps) != nil {
 		return nil

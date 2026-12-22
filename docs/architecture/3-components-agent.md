@@ -1,6 +1,6 @@
 # ct-agent components
 
-ct-agent is the small program a producer runs on their own computer, beside the engine that runs the local model (Ollama, LM Studio, vLLM, Strata, llama.cpp's llama-server, or an OpenAI-compatible image or audio server). It opens one connection out to the Community Tokens gateway and keeps it open; consumers' requests arrive back down that connection. The agent's allowlist passes the engine only five OpenAI endpoints: `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/images/generations`, `POST /v1/audio/speech` and `POST /v1/audio/transcriptions`, for the shared models only. The gateway answers `GET /v1/models` itself from the box's card and relays the four `POST` endpoints to the agent. This page names the parts inside the agent, the commands a producer types, and the settings file it keeps.
+ct-agent is the small program a producer runs on their own computer, beside the engine that runs the local model (Ollama, LM Studio, vLLM, Strata, llama.cpp's llama-server, or an OpenAI-compatible image, audio or video server). It opens one connection out to the Community Tokens gateway and keeps it open; consumers' requests arrive back down that connection. The agent's allowlist passes the engine only eight OpenAI endpoints: `GET /v1/models`, `POST /v1/chat/completions`, `POST /v1/images/generations`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `POST /v1/videos`, `GET /v1/videos/{id}` and `GET /v1/videos/{id}/content`, for the shared models only. The gateway answers `GET /v1/models` itself from the box's card and relays the other seven endpoints to the agent. This page names the parts inside the agent, the commands a producer types, and the settings file it keeps.
 
 Community Tokens, an initiative under the Economy of Wisdom Foundation, runs the gateway at communitytokens.org. This page is C4 level 3 for the agent. The level above it is [2-containers.md](2-containers.md), the gateway's own parts are in [3-components-gateway.md](3-components-gateway.md), and the order of messages is in [5-dynamic-enrollment.md](5-dynamic-enrollment.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md). The index is [README.md](README.md).
 
@@ -40,7 +40,7 @@ flowchart LR
       subgraph serving["Serving path"]
         ws["WebSocket client<br/>coder/websocket v1.8.14"]
         codec["Frame codec<br/>JSON text frames,<br/>one writer at a time"]
-        allow["Request allowlist<br/>GET /v1/models, POST /v1/chat/completions,<br/>/v1/images/generations, /v1/audio/speech,<br/>/v1/audio/transcriptions (shared models only)"]
+        allow["Request allowlist<br/>GET /v1/models, POST /v1/chat/completions,<br/>/v1/images/generations, /v1/audio/speech,<br/>/v1/audio/transcriptions, /v1/videos,<br/>GET /v1/videos/{id}, /v1/videos/{id}/content<br/>(shared models only)"]
         pass["Ollama passthrough<br/>the engine's /v1 API"]
         native["Native chat translation<br/>to Ollama /api/chat,<br/>think false"]
         eclient["Engine client<br/>loopback IPs only,<br/>no proxy, no redirects"]
@@ -113,7 +113,7 @@ flowchart LR
 
 | Box | What it does | Code |
 |---|---|---|
-| CLI commands | Reads the command and its flags, turns Ctrl-C and SIGTERM into a cancelled context, and calls Enroll, Run or Status | `cmd/ct-agent/main.go:52-59` |
+| CLI commands | Reads the command and its flags, turns SIGTERM (Ctrl-Break on Windows) into run's drain request and Ctrl-C into a cancelled context, and calls Enroll, Run or Status | `cmd/ct-agent/main.go` (`main`, `watchStops`); `cmd/ct-agent/stop_notwindows.go`; `cmd/ct-agent/stop_windows.go` |
 | Enroll | Detects the engine and the hardware, asks which model to share, redeems the code, prints the confirmation code, polls for the box token, saves the config | `internal/agent/agent.go:673-798` |
 | Status | Prints the saved box, server, API address, shared models, the engine's state and the box's status on the gateway | `internal/agent/agent.go:916-977` |
 | Run loop and connection | Loads the config, takes the lock, detects the engine at start and builds the card (`prepare`), dials, sends `hello`, serves frames, pings every 15 s, reconnects with backoff, rereads the config after a refused token and takes a new enrollment for the same box from it (`reload`, which reads the engine again when the models or the engine address changed). On Ollama, while connected, it preloads the first shared model, keeps it loaded while idle and reports the loaded models in `loaded` frames (`warm`; [Preloading the first shared model](#preloading-the-first-shared-model)) | `internal/agent/agent.go:1001-1037`, `:1078-1172`, `:1208-1302`, `:1320-1468` |
@@ -125,7 +125,7 @@ flowchart LR
 | Ollama passthrough | Model list cut to the shared models; chat body forwarded byte for byte to the engine's `/v1/chat/completions`, answer streamed back in reads of up to 32 KiB; serves LM Studio, vLLM and llama-server the same way, and a native model's chat whose body holds a field the native chat would drop. On Ollama, once a call's answer has gone out whole, it sends a keep-alive refresh ([Keeping a model loaded](#keeping-a-model-loaded)) | `internal/agent/agent.go:1614-1677`, `:1729-1739`, `:1775-1834`; `internal/agent/keepalive.go` |
 | Native chat translation | For an Ollama model whose card turns thinking off, when the body holds only fields the native chat carries (`uncarried` finds nothing): rebuilds the body for Ollama's `/api/chat` with `think: false`, the tools, and the turns' tool calls and tool results, then turns Ollama's answer, tool calls included, back into OpenAI chat completion JSON or server-sent events | `internal/agent/ollama_native.go:102-441`, `:539-586`, `:666-787`, `:820-842`, `:857-1027` |
 | Engine client | `engineClient`: its dialer refuses any address that is not a loopback IP; `Proxy: nil`; no redirects; 5 s dial timeout | `internal/agent/agent.go:281-295` |
-| Engine detection | `engine.DetectAll` probes Ollama at `127.0.0.1:11434`, LM Studio at `:1234`, vLLM at `:8000` and llama-server or other OpenAI-compatible servers at `:8080` concurrently; `engine.DetectAt` probes one saved or `--engine` loopback address as Ollama, then as an OpenAI-shaped server, naming vLLM, llama-server or Strata from its own replies (`owned_by` or `Server` header; LM Studio on port 1234, an OpenAI-compatible server elsewhere) and reading `max_model_len` or `context_length` when reported; from any OpenAI-shaped server it reads each `/v1/models` entry's `engine` (`{"name", "version"}`) and `capabilities` into the model, as ADR 0038 describes; Ollama models loaded in `/api/ps` sort ahead of unloaded models; every call has its own 2 s timeout | `internal/engine/engine.go` |
+| Engine detection | `engine.DetectAll` probes Ollama at `127.0.0.1:11434`, LM Studio at `:1234`, vLLM at `:8000` and llama-server or other OpenAI-compatible servers at `:8080` concurrently; `engine.DetectAt` probes one saved or `--engine` loopback address as Ollama, then as an OpenAI-shaped server, naming vLLM, llama-server or Strata from its own replies (`owned_by` or `Server` header; LM Studio on port 1234, an OpenAI-compatible server elsewhere) and reading `max_model_len` or `context_length` when reported; from any OpenAI-shaped server it reads each `/v1/models` entry's `engine` (`{"name", "version"}`) and `capabilities` into the model, as ADR 0042 describes; Ollama models loaded in `/api/ps` sort ahead of unloaded models; every call has its own 2 s timeout | `internal/engine/engine.go` |
 | Hardware detection | `hw.Detect` reads chip, memory, GPU (enumerating every NVIDIA GPU with VRAM on Linux and Windows, ordered by total VRAM descending), OS and architecture on macOS, Linux or Windows, and refuses other systems; `hw.Hostname` reads the computer's name | `internal/hw/hw_darwin.go`, `hw_linux.go`, `hw_windows.go`, `hw_other.go`, `hw.go` |
 | Config store | Finds the default path, reads the file, writes it through a temporary file renamed into place | `internal/agent/agent.go:79-126` |
 | Run lock | Takes an exclusive, non-blocking `flock` on `<config>.lock` on macOS and Linux, or `LockFileEx` on Windows, and writes the holder's process id and box into it | `internal/agent/lock_unix.go:14-35`; `internal/agent/lock_windows.go`; `internal/agent/lock_other.go:1-7` |
@@ -236,8 +236,9 @@ flowchart TB
 | `GET /v1/models`, which the gateway never sends | `GET <engine>/v1/models` | The answer keeps only entries whose `id` is a shared model; other fields stay | `internal/agent/agent.go:1614-1677`; `internal/gateway/proxy.go:322-323` |
 | `POST /v1/chat/completions`, model in the native map | `POST <engine>/api/chat`, body rebuilt | Body is a JSON object; `model` appears once, spelled `model`; the model is non-empty and shared; every field of the body is one the native chat carries (`uncarried` finds nothing) | `internal/agent/agent.go:1691-1715`, `:1820-1825`; `internal/agent/ollama_native.go:857-880` |
 | `POST /v1/chat/completions`, other shared models | `POST <engine>/v1/chat/completions`, body byte for byte, `Content-Type: application/json` | Same checks; a native model's chat comes here when its body holds a field the native chat drops, and the agent prints `request N: <model>, through Ollama's OpenAI-compatible API: the native chat cannot carry <what>`. `<what>` names a field the OpenAI or Ollama chat API defines, quoted (`"response_format"`, `"tool_choice"`), or a message's field (`a message's "name"`), or says `an image_url part` or `a content part`; any other key is `an unknown field` or `an unknown message field`, so no text a caller chose reaches the output | `internal/agent/agent.go:1820-1830`; `internal/agent/ollama_native.go:82-215` |
-| `POST` to an endpoint the named model does not serve | none | The model's engine named its capabilities (ADR 0038) and the endpoint is not among them after `--allow-endpoints`; answers 404 `model <name> does not serve <endpoint> on this box; it serves <capabilities>`, which the unified router fails over on (ADR 0016) | `internal/agent/agent.go`, `servesEndpoint` |
-| Anything else | none | Prints `refused "<m>" "<p>": only the model list and chat completions are shared`; answers 404 `not found` | `internal/agent/agent.go:1593-1595` |
+| `POST` to an endpoint the named model does not serve | none | The model's engine named its capabilities (ADR 0042) and the endpoint is not among them after `--allow-endpoints`; answers 404 `model <name> does not serve <endpoint> on this box; it serves <capabilities>`, which the unified router fails over on (ADR 0016) | `internal/agent/agent.go`, `servesEndpoint` |
+| `POST /v1/images/generations`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `POST /v1/videos`, `GET /v1/videos/{id}`, `GET /v1/videos/{id}/content` | Same method and path on `<engine>` | Allowed by `--allow-endpoints`; for `POST` calls, body names a shared model once (`model`); for `GET /v1/videos/{id}` and `/content`, job id is a single safe segment | `internal/agent/agent.go` |
+| Anything else | none | Prints `refused "<m>" "<p>": endpoint not shared`; answers 404 `not found` | `internal/agent/agent.go` |
 
 The agent reads `id`, `m`, `p` and `b` of a `req` frame and ignores `h` (`internal/agent/agent.go:1577-1598`, `:1692-1716`). The exact refusal messages are in `internal/agent/agent.go:1694-1714`; `request must name the model once, as "model"` is the full text of the second.
 
@@ -328,7 +329,8 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 
 | Type | Direction | Carries | Agent code |
 |---|---|---|---|
-| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models (each with its own `engine` and `capabilities` when the engine names them, ADR 0038), the box's capabilities (the probed endpoints after `--allow-endpoints`, narrowed to what the shared models serve when each names its own, ADR 0038), agent version | `internal/agent/agent.go:1169`, `:1347` |
+| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models (each with its own `engine` and `capabilities` when the engine names them, ADR 0042), the box's capabilities (the probed endpoints after `--allow-endpoints`, narrowed to what the shared models serve when each names its own, ADR 0042), agent version | `internal/agent/agent.go:1169`, `:1347` |
+| `hello` (later) | agent to gateway | `card` with the shared models a rescan found, each with the engine and capabilities the engine's model list names now; sent after a rescan (a `--rescan-every` tick, every 30 s by default) when the set or a shared model's engine or capabilities changed, at least 10 s after the last card | `internal/agent/agent.go` (`serve`, `rescan`) |
 | `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:1350-1358` |
 | `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1437-1453`; `internal/gateway/proxy.go:404-405` |
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1802-1806`; `internal/agent/ollama_native.go:904`, `:973` |
@@ -348,10 +350,13 @@ The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the ag
 
 | Command | Positional arguments | Flags | What it does | Network calls | Code |
 |---|---|---|---|---|---|
-| `enroll CODE` | exactly 1 | `--config`, `--server`, `--engine`, `--model`, `--no-save-token`, `--token-stdin`, `--token-fd`, `--engine-key-fd` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go:65-66`, `:248-252`; `internal/agent/agent.go:713-850` |
-| `configure` | none | `--config`, `--engine`, `--model`, `--engine-key-fd` | Updates the saved `engine_base_url` and `models` in `config.json` while keeping `server`, `box` and `token` unchanged, requiring no new enrollment code; the next `ct-agent run` publishes the refreshed card in its opening `hello` | the engine on loopback | `cmd/ct-agent/main.go:67`, `:253-257`; `internal/agent/agent.go:855-923` |
-| `run` | none | `--config`, `--keep-alive`, `--no-preload`, `--token-stdin`, `--token-fd`, `--engine-key-fd` | Serves the box until Ctrl-C | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:68`, `:153`, `:258-259`; `internal/agent/agent.go:1063-1114` |
-| `status` | none | `--config` | Prints the box, server, API address, shared models, engine and the box's status on the gateway | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go:69`, `:153`, `:260-265`; `internal/agent/agent.go:968-1037` |
+| `enroll CODE` | exactly 1 | `--config`, `--server`, `--engine`, `--model`, `--no-save-token`, `--token-stdin`, `--token-fd`, `--engine-key-fd`, `--json` | Enrolls this computer with the code from the page; [5-dynamic-enrollment.md](5-dynamic-enrollment.md) has the steps | `POST /api/enroll/redeem`, `GET /api/enroll/token` every 2 s; the engine on loopback | `cmd/ct-agent/main.go:65-66`, `:248-252`; `internal/agent/agent.go:713-850` |
+| `configure` | none | `--config`, `--engine`, `--model`, `--engine-key-fd`, `--json` | Updates the saved `engine_base_url`, `models` and `share_all` in `config.json` while keeping `server`, `box` and `token` unchanged, requiring no new enrollment code; the next `ct-agent run` publishes the refreshed card in its opening `hello` | the engine on loopback | `cmd/ct-agent/main.go:67`, `:253-257`; `internal/agent/agent.go:881-961` |
+| `run` | none | `--config`, `--keep-alive`, `--no-preload`, `--rescan-every`, `--token-stdin`, `--token-fd`, `--engine-key-fd`, `--events` | Serves the box until Ctrl-C, or until the calls in flight end after SIGTERM | WebSocket `/agent/connect`; the engine on loopback | `cmd/ct-agent/main.go:68`, `:153`, `:258-259`; `internal/agent/agent.go:1063-1114` |
+| `status` | none | `--config` | Prints the box, agent version, server, API address, sharing summary, engine, box status on the gateway and file permission warnings | `GET /api/boxes/<box>`; the engine on loopback | `cmd/ct-agent/main.go`; `internal/agent/agent.go` |
+| `stop` | none | `--config` | Reads the lock file's holder PID and sends `SIGTERM`, so a running `ct-agent run` drains (on Windows it ends the process), and waits up to 5 s for the lock to go | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
+| `service <install\|remove>` | exactly 1 (`install` or `remove`) | `--config` | Writes or removes an opt-in macOS launchd plist or Linux systemd user unit and prints the load/enable hint | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
+| `uninstall` | none | `--yes`, `--config` | Stops a running agent, removes any installed user service unit, deletes local files under `~/.communitytokens` and prints what stays public on the network | none | `cmd/ct-agent/main.go`; `internal/agent/lifecycle.go` |
 | `version`, `--version` | | | Prints `ct-agent <Version> (<Revision>)` | none | `cmd/ct-agent/main.go:91-93` |
 | `help`, `-h`, `-help`, `--help` | | | Prints the usage text to standard output | none | `cmd/ct-agent/main.go:88-90` |
 | (no command) | | | Prints the usage text to standard error, exit 2 | none | `cmd/ct-agent/main.go:82-85` |
@@ -369,6 +374,8 @@ The card holds no secret (`internal/proto/frame.go:109-158`). Frame types the ag
 | `--no-save-token` | enroll | off | Saves `config.json` without the box token, with `token_from_supervisor: true`, and prints the token once on standard output, on its own line, as `ct-box-token: <token>`, for the program that ran enroll to keep (ADR 0021) | `cmd/ct-agent/main.go:138-141`; `internal/agent/agent.go:98`, `:832-834`, `:841-845` |
 | `--token-stdin` | enroll, run | off | Reads the box token from the first line of standard input, trimmed. `run` serves with it in place of a saved token; `enroll` sends it as `box_token`, the proof of possession for a taken name. The token stays in memory: the agent writes it to no file and prints it nowhere (ADR 0021) | `cmd/ct-agent/main.go:133-134`, `:214-219`; `cmd/ct-agent/secret.go:33-46`; `internal/agent/agent.go:803-804`, `:1082-1085` |
 | `--token-fd N` | enroll, run | unset | As `--token-stdin`, from the first line of inherited descriptor `N`, which the agent then closes. On Windows `N` is the value of an inherited handle. Descriptors 1 and 2 (on Windows, the standard output and error handles) exit 2; a descriptor or handle that is not open exits 1. macOS, Linux and Windows; another system exits 1 and names `--token-stdin` | `cmd/ct-agent/main.go:135-136`, `:195-197`, `:220-221`; `cmd/ct-agent/secret_fd_unix.go`; `cmd/ct-agent/secret_fd_windows.go`; `cmd/ct-agent/secret_fd_other.go` |
+| `--json` | enroll, configure | off | Writes the command's result, or an error line with a stable code, as JSON lines on standard output, and the human lines on standard error; asks nothing, as with no terminal. [Reports for a program that runs ct-agent](#reports-for-a-program-that-runs-ct-agent) has the lines | `cmd/ct-agent/main.go`; `internal/agent/event/event.go` |
+| `--events json` | run | off | Writes one JSON line per event on standard output, and the human lines on standard error; any other value exits 2 | `cmd/ct-agent/main.go`; `internal/agent/event/event.go` |
 | `-h`, `-help`, `--help` after a command | enroll, run, status | | Prints that command's usage to standard output, exit 0 | `cmd/ct-agent/main.go:102-104`, `:154-156` |
 
 A flag given to a command that does not define it fails with `flag provided but not defined`, exit 2 (`cmd/ct-agent/main_test.go:119`).
@@ -376,11 +383,74 @@ A flag given to a command that does not define it fails with `flag provided but 
 | Case | Exit code | Code |
 |---|---|---|
 | Success, help, version | 0 | `cmd/ct-agent/main.go:88-93`, `:270` |
-| Ctrl-C or SIGTERM during `run` (on Windows, Ctrl-C, Ctrl-Break, closing the console, logging off or shutting down): the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go:73-77`; `internal/agent/agent.go:1292-1295`, `:1495-1500` |
-| A second Ctrl-C | ends the program at once | `cmd/ct-agent/main.go:74-77` |
+| Ctrl-C during `run` (on Windows also closing the console, logging off or shutting down): the WebSocket closes with reason `ct-agent stopped`, engine calls are aborted, and `run` returns | 0 | `cmd/ct-agent/main.go` (`watchStops`); `internal/agent/agent.go` (`serve`) |
+| SIGTERM during `run` (on Windows, Ctrl-Break): a drain. New calls get 503 `box is shutting down`, the calls in flight finish, then the WebSocket closes with reason `ct-agent stopped` and `run` returns. The gateway's call limits end a call that runs long with a `cancel` frame, so the drain lasts no longer than the gateway would wait. Not connected, `run` returns at once | 0 | `cmd/ct-agent/main.go` (`watchStops`); `internal/agent/agent.go` (`Run`, `serve`) |
+| SIGTERM or Ctrl-Break to `enroll`, `configure` or `status` | stops it as Ctrl-C does | `cmd/ct-agent/main.go` (`watchStops`) |
+| A signal during a drain, or a second Ctrl-C | stops at once; one more ends the program at once | `cmd/ct-agent/main.go` (`watchStops`) |
 | Missing or unknown command, flag error, wrong count of positional arguments, negative keep-alive, both `--token-stdin` and `--token-fd`, `--token-fd` below 0 or naming standard output or error | 2 | `cmd/ct-agent/main.go:84`, `:97`, `:158`, `:163`, `:204`, `:209` |
 | `status` with no configuration | 1 | `cmd/ct-agent/main.go:262-264` |
 | Any other error from enroll, run or status, printed as `ct-agent: <error>` | 1 | `cmd/ct-agent/main.go:266-269` |
+
+The exit codes are the same with `--json` and `--events json`; the error line's code tells the failures apart.
+
+## Reports for a program that runs ct-agent
+
+A program that starts `ct-agent` for its user, such as a desktop model manager that runs the engine as well, reads JSON lines on standard output: `--json` on `enroll` and `configure`, and `--events json` on `run`. Standard output then holds JSON lines alone, and the human lines that are no report go to standard error. Each report is one value of `internal/agent/event/event.go`, written once: as its JSON line under those flags, and otherwise as the human lines it always printed, which `internal/agent/output_test.go` pins word for word. `internal/agent/event/event_test.go` pins every line, and checks this page has a row for each type and code. ADR 0038 records the decision.
+
+Every line is one JSON object that opens with three fields:
+
+| Field | Meaning |
+|---|---|
+| `v` | The schema version, 1. A later release may add fields, types and codes under version 1; a rename or a removal takes version 2 |
+| `type` | The line's type, from the tables below |
+| `time` | When the line was written: RFC 3339 in UTC with milliseconds |
+
+A list is written as `[]` when empty. An optional field is left out when it has no value. Prompt and answer text appear in no line.
+
+### Results of enroll and configure
+
+`enroll --json` writes `confirm` as soon as the gateway gives the confirmation code, then waits for Confirm as it does without the flag, and writes `enrolled` or `error`. `configure --json` writes `configured` or `error`. With `--json` neither asks anything: without `--model` they share model 1, as with no terminal.
+
+| Type | Fields |
+|---|---|
+| `confirm` | `confirm_code` (`XXX-XXX`, for the producer to type on the page), `expires_at` (10 minutes after redeem) |
+| `enrolled` | `box`, `server`, `api`, `config`, and with `--no-save-token` `box_token`, which the line carries in place of the `ct-box-token: ` line (ADR 0021) |
+| `configured` | `box`, `config` |
+| `error` | `error` (a code below), `message` (the text a person reads); the last line of a command that failed, `run` included |
+
+### Events of run
+
+| Type | When | Fields |
+|---|---|---|
+| `starting` | `run` took the configuration's lock | `box`, `server`, `agent_version` |
+| `engine_detected` | `run` read the engine at start or after a new enrollment, or a call reached the engine again after `engine_lost` | `engine` (`name`, optional `version`, `url`), `models` (the shared models the engine has), `capabilities` (the endpoints on the card) |
+| `engine_lost` | a call could not reach the engine; written once until a call reaches it again | `engine_url`, `reason` |
+| `connected` | the gateway welcomed the agent: the box is online | `box`, `api`, `models` |
+| `disconnected` | the connection ended, or could not open | `reason`, `was_connected`, `token_refused` (`run` reads `config.json` again first), `retry_in_ms` |
+| `call` | one relayed call ended | `endpoint` (such as `/v1/chat/completions`), optional `model`, optional `status` (the HTTP status sent back), `outcome` (`completed`: the engine's answer went back; `refused`: the agent answered itself, as for a model not shared or a call during a drain; `failed`: an error frame, with optional `error`, such as `engine unavailable`; `cancelled`: the gateway or a stop ended it first), optional `tokens_in` and `tokens_out` (the engine's counts, left out when it reported none), `duration_ms` |
+| `shutting_down` | `run` began to stop | `mode` (`drain` after SIGTERM or Ctrl-Break, `abort` otherwise), `in_flight` |
+| `stopped` | `run` returns without an error: its last line | `box`, `reason` (`stopped`, `drained`, or `already_serving`: another run serves this box from this configuration) |
+
+### Error codes
+
+| Code | Meaning |
+|---|---|
+| `usage` | a command, flag or argument is wrong. A flag the parser refuses prints its human error alone, exit 2 |
+| `not_enrolled` | there is no `config.json` |
+| `config_invalid` | `config.json` cannot be read or lacks what the command needs, such as the box token for `run` |
+| `engine_address` | the engine address is not a loopback address |
+| `engine_unavailable` | no engine answers |
+| `model_unavailable` | the engine lacks the model, or has none |
+| `gateway_unreachable` | the gateway cannot be reached |
+| `gateway_refused` | the gateway answered with an error, such as an unknown enrollment code |
+| `token_refused` | the gateway no longer accepts the box token |
+| `box_disabled` | the operator disabled the box |
+| `confirm_timeout` | nobody pressed Confirm within 10 minutes |
+| `locked` | another run serves another box from this configuration |
+| `stopped` | a signal stopped the command before it finished |
+| `internal` | anything else |
+
+A code keeps its meaning; a later release may add codes.
 
 ## The configuration file
 
@@ -424,7 +494,7 @@ ct-agent ships for windows/amd64 and windows/arm64 as `ct-agent-windows-<arch>.e
 
 | Topic | On Windows | Code |
 |---|---|---|
-| Stopping `run` | Go turns Ctrl-C and Ctrl-Break into `os.Interrupt`, and closing the console, logging off and shutting down into `SIGTERM`, so each one drains the run as Ctrl-C does. A supervisor starts the agent with `CREATE_NEW_PROCESS_GROUP` and sends `CTRL_BREAK_EVENT` to that group: a new group ignores Ctrl-C, and the event reaches the agent alone. The event reaches processes that share the sender's console; a supervisor with no console of its own attaches to the agent's with `AttachConsole` first | `cmd/ct-agent/main.go`; `cmd/ct-agent/stop_test.go` |
+| Stopping `run` | Ctrl-Break drains the run as SIGTERM does elsewhere. Go turns Ctrl-C and Ctrl-Break alike into `os.Interrupt`, so a console control handler of the agent's own, which Windows calls before Go's, takes Ctrl-Break. Ctrl-C, and closing the console, logging off and shutting down, which Go turns into `SIGTERM`, stop at once. A supervisor starts the agent with `CREATE_NEW_PROCESS_GROUP` and sends `CTRL_BREAK_EVENT` to that group: a new group ignores Ctrl-C, and the event reaches the agent alone. A second `CTRL_BREAK_EVENT` stops at once. The event reaches processes that share the sender's console; a supervisor with no console of its own attaches to the agent's with `AttachConsole` first | `cmd/ct-agent/stop_windows.go`; `cmd/ct-agent/main.go` (`watchStops`); `cmd/ct-agent/stop_test.go` |
 | `--token-fd N`, `--engine-key-fd N` | `N` is the decimal value of an inherited handle, such as the read end of an anonymous pipe made inheritable. A Go supervisor sets `SysProcAttr.AdditionalInheritedHandles`; another sets `bInheritHandles` in `CreateProcess`, ideally with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` naming that handle alone | `cmd/ct-agent/secret_fd_windows.go` |
 | The prompts | `enroll` and `configure` ask on the console's input buffer, `CONIN$`, in place of `/dev/tty` | `cmd/ct-agent/main.go` |
 | `config.json` | Mode 0600 grants nothing on Windows. The file gets a protected access list with one entry, full access for the user who wrote it, so it inherits no entry from its folder. An administrator can still take ownership of it, as root can read a 0600 file. The folder keeps the access list it inherits from the user's profile | `internal/privfile/restrict_windows.go` |
@@ -502,6 +572,8 @@ The code decides in each case.
 - `internal/agent/ollama_native.go`
 - `internal/agent/keepalive.go`
 - `internal/agent/warm.go`
+- `internal/agent/timing.go`
+- `internal/agent/event/event.go`
 - `internal/agent/lock_unix.go`
 - `internal/agent/lock_other.go`
 - `internal/proto/frame.go`
@@ -516,3 +588,20 @@ The code decides in each case.
 - `internal/gateway/api.go`
 - `internal/gateway/hub.go`
 - `internal/gateway/proxy.go`
+
+## Rescan on an interval
+
+`ct-agent run` reads the engine's models when it starts. Most engines (vLLM, llama-server, Ollama run on its own) tell no one when their served models change, so `run` reads them again every `--rescan-every DURATION`, 30 s when the flag is left out, on every platform ([ADR 0030](../adr/0030-run-polls-the-engine-models-and-sends-them-in-a-later-hello.md)). Each tick reads the engine's `/v1/models` once and shares the configured models it lists now (`rescan` and `serve` in `internal/agent/agent.go`; `defaultRescanEvery` in `cmd/ct-agent/main.go`).
+
+- A configured model the engine no longer lists is withdrawn. The agent refuses its calls with 400 `model not shared: <name>`, and calls already running finish.
+- A configured model the engine lists again returns, with the details engine detection reads.
+- A model the engine names a runtime or endpoints for (ADR 0042) is compared by those too. One that stays listed with another `engine` or other `capabilities` takes the new ones on the card and in the relay's endpoint check, after `--allow-endpoints`, and the card's box-level endpoints follow. The log says `rescan: <model>: its engine or endpoints changed; sharing what the engine lists now`. A returning model goes through the allowlist as at start, and one it now leaves nothing of is withdrawn with the allowlist's line.
+- A model the configuration does not name stays unshared.
+- When the set changed, the agent sends the new card in a later `hello`. The gateway takes such a hello at most once every 10 s (`Hub.CardEvery`), so the agent waits out the rest of those 10 s after the last card first.
+- With no shared model left, the box stays online with no models and the log says so; the next rescan can bring them back.
+- `run` starts the same way when the engine has none of the configured models at start: it logs `<engine> at <address> has none of the shared models (<names>)`, goes online with no models, and the next rescan after a model loads shares it.
+- `enroll` and `configure` save the box when the engine answers but serves no model yet. They print `<engine> serves no model yet, so the box is saved with no models served` with what happens next. `enroll` sends a card with no models; the configured models are the names `--model` gives, unchecked, or none. `configure` without `--model` keeps the configured models. `run` with no configured models goes online with none and says to name them with `configure --model`. An engine that does not answer at all still stops both commands.
+- When the engine does not answer, the shared set stays as it was; the log says why once, and once more when the engine answers again.
+- A rescan that finds the same shared set sends no card and logs nothing.
+- `--model all` on `enroll` or `configure` saves `"share_all": true` in `config.json`: `run` shares every model the engine lists, at start and on each rescan, and withdraws those it stops listing, even when the engine served none at enrolment. `models` still holds what the engine served then, which an agent that predates `share_all` shares instead. Every other pick saves no such choice and clears one: names given with `--model`, an answer at the "Share which model?" prompt, and model 1 taken with no terminal to ask. A `configure` that makes no pick keeps it: one with no `--model` while the engine serves no model.
+- `--rescan-every` takes any Go duration of 0 or more, and 0 turns polling off; it refuses a negative value or a non-duration with the reason. It has no floor of its own: however often it ticks, the agent sends at most one card every 10 s. It is a `run` flag only, as `--keep-alive` and `--slots` are; `configure` does not save it.
