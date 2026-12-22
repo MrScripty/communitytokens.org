@@ -37,7 +37,7 @@ var samples = []struct {
 		`"engine_url":"http://127.0.0.1:11434","reason":"a call could not reach the engine"`, ""},
 	{&Connected{Box: "sevslaptop", API: "https://sevslaptop.communitytokens.org/v1", Models: List{"a", "b"}},
 		`"box":"sevslaptop","api":"https://sevslaptop.communitytokens.org/v1","models":["a","b"]`,
-		"connected: sevslaptop is online at https://sevslaptop.communitytokens.org/v1, sharing a, b"},
+		"connected: sevslaptop is online at https://sevslaptop.communitytokens.org/v1, sharing a, b. Press Ctrl-C or run ct-agent stop to stop sharing."},
 	{&Disconnected{Reason: "connection closed", WasConnected: true, RetryInMS: 2000, Box: "sevslaptop", Config: "/c.json"},
 		`"reason":"connection closed","was_connected":true,"token_refused":false,"retry_in_ms":2000`,
 		"disconnected (connection closed); reconnecting in 2s"},

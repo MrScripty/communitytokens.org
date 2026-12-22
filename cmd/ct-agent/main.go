@@ -6,6 +6,9 @@
 //	ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N]
 //	             [--engine-key-fd N] [--events json] [--config PATH]
 //	ct-agent status [--config PATH]
+//	ct-agent stop [--config PATH]
+//	ct-agent service <install|remove> [--config PATH]
+//	ct-agent uninstall [--yes] [--config PATH]
 package main
 
 import (
@@ -40,9 +43,15 @@ Usage:
                                                        shared model once connected and keeps it loaded
                                                        while idle, unless --no-preload
   ct-agent status                                      show the box, the engine and whether the box is online
+  ct-agent stop                                        stop a running ct-agent for this configuration
+  ct-agent service <install|remove>                    write or remove an opt-in launchd or systemd user unit
+  ct-agent uninstall [--yes]                           stop the agent and remove local files under ~/.communitytokens
   ct-agent version
 
 Each command takes --config PATH (default ~/.communitytokens/config.json).
+
+After uninstall, local files and the box token on this computer are gone.
+Public ledger rows stay public, and the box card stays listed offline until an operator releases the name.
 
 A program that supervises ct-agent can keep the box token out of config.json: enroll
 --no-save-token prints the token once, on a line that starts with "ct-box-token: ", and
@@ -84,7 +93,10 @@ var synopsis = map[string]string{
 	"configure": "ct-agent configure [--engine URL] [--model NAME] [--engine-key-fd N] [--json] [--config PATH]",
 	"run": "ct-agent run [--keep-alive DURATION] [--no-preload] [--token-stdin | --token-fd N] [--engine-key-fd N] " +
 		"[--events json] [--config PATH]",
-	"status": "ct-agent status [--config PATH]",
+	"status":    "ct-agent status [--config PATH]",
+	"stop":      "ct-agent stop [--config PATH]",
+	"service":   "ct-agent service <install|remove> [--config PATH]",
+	"uninstall": "ct-agent uninstall [--yes] [--config PATH]",
 }
 
 func main() {
@@ -123,7 +135,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "enroll", "configure", "run", "status":
+	case "enroll", "configure", "run", "status", "stop", "service", "uninstall":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -191,6 +203,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				"above 0, ct-agent loads the first shared model once connected and keeps it loaded while idle, so a chat "+
 				"waits for no load; a large model holds the computer's memory while it stays loaded")
 		fs.IntVar(slots, "slots", 0, "maximum concurrent calls relayed to this box (1 for image or audio GPUs, 2 for chat; 0 uses the gateway default)")
+	}
+	yes := new(bool)
+	if cmd == "uninstall" {
+		fs.BoolVar(yes, "yes", false, "remove local files without prompting for confirmation")
 	}
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage: %s\n\n", synopsis[cmd])
@@ -269,10 +285,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if msg != "" {
 		return usageError(msg)
 	}
-	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0}[cmd]
+	want := map[string]int{"enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "uninstall": 0}[cmd]
 	if len(pos) != want {
 		return failed(2, &event.Failure{Code: event.CodeUsage, Message: "Usage: " + synopsis[cmd]},
 			func() { _, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd]) })
+	}
+	if cmd == "service" && pos[0] != "install" && pos[0] != "remove" {
+		_, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd])
+		return 2
 	}
 	// Secrets from a supervisor go to the agent in memory only (ADR 0021, ADR 0022).
 	var token, engineKey string
@@ -341,6 +361,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if errors.Is(err, agent.ErrNotEnrolled) {
 			return 1 // Status said why
 		}
+	case "stop":
+		err = agent.Stop(ctx, env)
+	case "service":
+		if pos[0] == "install" {
+			binPath, berr := os.Executable()
+			if berr != nil {
+				binPath = "ct-agent"
+			}
+			err = agent.ServiceInstall(env, binPath)
+		} else {
+			err = agent.ServiceRemove(env)
+		}
+	case "uninstall":
+		if !*yes {
+			if stdin != nil {
+				env.In = stdin
+			} else {
+				in, done := promptInput(os.Stdin, openTerminal)
+				env.In = in
+				defer done()
+			}
+		}
+		err = agent.Uninstall(ctx, env, *yes)
 	}
 	if err != nil {
 		return commandError(err)

@@ -262,6 +262,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := p.key(r)
 	if err != nil {
+		if errors.Is(err, errKeyExpired) {
+			writeError(w, http.StatusUnauthorized, errMsgSessionEnded)
+			return
+		}
 		if !errors.Is(err, store.ErrNoRows) {
 			log.Printf("key lookup: %v", err)
 		}
@@ -311,7 +315,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Record a ledger row for relayed calls, skipping intermediate async video status polls
 	// (GET /v1/videos/{id}) while recording both creation (POST /v1/videos) and delivery (/content).
 	recordLedger := relayed && (!isVideoGet || videoContent)
-	if !p.hub.Online(box) { // before shaping: an offline box's models may be unknown
+	// Before shaping: an offline box's models may be unknown. A box switched off is offline here
+	// from box-off on, before the heartbeat drops its agent.
+	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
 			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil)
@@ -357,7 +363,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var errInternal = errors.New("internal error")
+var (
+	errInternal   = errors.New("internal error")
+	errKeyExpired = errors.New("session ended")
+)
+
+const errMsgSessionEnded = "session ended: get a new key"
 
 func isRelayedPath(path string) bool {
 	switch path {
@@ -488,10 +499,16 @@ func (p *Proxy) key(r *http.Request) (store.Key, error) {
 		return store.Key{}, store.ErrNoRows
 	}
 	k, err := p.st.KeyByHash(sctx, hashSecret(tok))
-	if err == nil && k.Disabled {
-		err = store.ErrNoRows
+	if err != nil {
+		return store.Key{}, err
 	}
-	return k, err
+	if k.Disabled {
+		return store.Key{}, store.ErrNoRows
+	}
+	if k.IsExpired(p.now()) {
+		return store.Key{}, errKeyExpired
+	}
+	return k, nil
 }
 
 // streamed reports whether a shaped chat completion body asks for a streamed answer, as the engine

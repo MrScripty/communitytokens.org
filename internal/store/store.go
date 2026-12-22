@@ -33,13 +33,14 @@ CREATE TABLE IF NOT EXISTS boxes (
   machine_id TEXT NOT NULL DEFAULT '', card_json TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
-  referred_by TEXT NOT NULL DEFAULT '');
+  referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
   id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL,
   owner_box TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
-  ip TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '');
+  ip TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
+  expires_at INTEGER);
 CREATE TABLE IF NOT EXISTS usage (
   id TEXT PRIMARY KEY, ts INTEGER NOT NULL, box TEXT NOT NULL, key_id TEXT NOT NULL,
   model TEXT NOT NULL DEFAULT '', prompt_tokens INTEGER, completion_tokens INTEGER, ttft_ms INTEGER,
@@ -138,6 +139,7 @@ var addedColumns = [][3]string{
 	{"enrollments", "referred_by", "TEXT NOT NULL DEFAULT ''"},     // box name of the producer who referred this enrollment; "" when none
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
+	{"boxes", "switched_off", "INTEGER NOT NULL DEFAULT 0"},        // 1 while the steward has the box switched off (box-off); box-on sets 0
 	// A relayed call's per-hop marks (Hops), for admin timings alone; NULL when unknown.
 	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
 	{"usage", "sent_ms", "INTEGER"},                    // the request frame went to the agent
@@ -148,6 +150,7 @@ var addedColumns = [][3]string{
 	{"usage", "streamed", "INTEGER"},                   // 1 for a server-sent event stream, 0 for one body
 	{"usage", "agent_engine_sent_ms", "INTEGER"},       // the agent sent the request to the engine, in ms from its req frame
 	{"usage", "agent_engine_first_byte_ms", "INTEGER"}, // the engine's first answer byte reached the agent
+	{"keys", "expires_at", "INTEGER"},                  // Unix seconds when a session key expires; NULL for permanent keys
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -257,21 +260,30 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Box is one enrolled computer. Location is the place its producer declared at enrollment, "" when none.
 // ReferredBy is the box whose invite link referred this box at its initial enrollment, "" when none.
+// SwitchedOff is true while the gateway steward has the box switched off (admin box-off).
 type Box struct {
 	Name, DisplayName, Description, OwnerKeyID, TokenHash, MachineID, CardJSON string
 	CreatedAt                                                                  time.Time
 	Disabled                                                                   bool
 	Location, Title, ReferredBy                                                string
+	SwitchedOff                                                                bool
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
-// Note is the consumer's own label, never shown publicly.
+// Note is the consumer's own label, never shown publicly. ExpiresAt is nil for permanent keys
+// and set for expiring browser session keys.
 type Key struct {
 	ID, Label, Hash, OwnerBox string
 	CreatedAt                 time.Time
+	ExpiresAt                 *time.Time
 	IP                        string
 	Disabled                  bool
 	Note                      string
+}
+
+// IsExpired reports whether k carries an expiry time and now is at or past it.
+func (k Key) IsExpired(now time.Time) bool {
+	return k.ExpiresAt != nil && !now.Before(*k.ExpiresAt)
 }
 
 // Usage is one ledger row. Token counts and TTFTMS are nil when the engine did not report them.
@@ -322,18 +334,18 @@ func nullBool(p *bool) any {
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
-location,referred_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
-		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy)
+location,referred_by,switched_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
+		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy, b.SwitchedOff)
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -477,10 +489,17 @@ func (s *Store) ListConnections(ctx context.Context, box string) ([]Connection, 
 	return out, rows.Err()
 }
 
-const insertKeySQL = `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note) VALUES(?,?,?,?,?,?,?,?)`
+const insertKeySQL = `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note,expires_at) VALUES(?,?,?,?,?,?,?,?,?)`
+
+func nullTime(p *time.Time) any {
+	if p == nil {
+		return nil
+	}
+	return p.Unix()
+}
 
 func keyArgs(k Key) []any {
-	return []any{k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled, k.Note}
+	return []any{k.ID, k.Label, k.Hash, k.OwnerBox, k.CreatedAt.Unix(), k.IP, k.Disabled, k.Note, nullTime(k.ExpiresAt)}
 }
 
 func (s *Store) InsertKey(ctx context.Context, k Key) error {
@@ -491,9 +510,14 @@ func (s *Store) InsertKey(ctx context.Context, k Key) error {
 func (s *Store) GetKey(ctx context.Context, id string) (Key, error) {
 	var k Key
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT id,label,hash,owner_box,created_at,ip,disabled,note FROM keys WHERE id=?`, id).
-		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled, &k.Note)
+	var expires sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT id,label,hash,owner_box,created_at,ip,disabled,note,expires_at FROM keys WHERE id=?`, id).
+		Scan(&k.ID, &k.Label, &k.Hash, &k.OwnerBox, &created, &k.IP, &k.Disabled, &k.Note, &expires)
 	k.CreatedAt = time.Unix(created, 0).UTC()
+	if expires.Valid {
+		t := time.Unix(expires.Int64, 0).UTC()
+		k.ExpiresAt = &t
+	}
 	return k, err
 }
 
@@ -916,27 +940,48 @@ func forgetKeyAddresses(ctx context.Context, q execer, before time.Time) error {
 // every key created at or before since loses its address, which the limit no longer counts. It
 // reports whether k was inserted.
 func (s *Store) InsertKeyLimited(ctx context.Context, k Key, since time.Time, max int) (bool, error) {
+	ok, _, err := s.InsertKeyLimitedRetry(ctx, k, since, max)
+	return ok, err
+}
+
+// InsertKeyLimitedRetry behaves like InsertKeyLimited and, when the limit refuses k, also returns
+// the earliest UTC time a key from k.IP leaves the current window so another key can be issued.
+func (s *Store) InsertKeyLimitedRetry(ctx context.Context, k Key, since time.Time, max int) (bool, time.Time, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err := forgetKeyAddresses(ctx, tx, since); err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	args := append(keyArgs(k), k.IP, since.Unix(), max)
-	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note)
-SELECT ?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
+	res, err := tx.ExecContext(ctx, `INSERT INTO keys(id,label,hash,owner_box,created_at,ip,disabled,note,expires_at)
+SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_box='' AND created_at>?) < ?`, args...)
 	if err := changed(res, err); err != nil {
 		if errors.Is(err, ErrStale) {
-			return false, tx.Commit() // the addresses blanked above stay blank
+			var oldestUnix int64
+			offset := max - 1
+			if offset < 0 {
+				offset = 0
+			}
+			qerr := tx.QueryRowContext(ctx,
+				`SELECT created_at FROM keys WHERE ip=? AND owner_box='' AND created_at>? ORDER BY created_at DESC LIMIT 1 OFFSET ?`,
+				k.IP, since.Unix(), offset).Scan(&oldestUnix)
+			var retryAt time.Time
+			if qerr == nil {
+				retryAt = time.Unix(oldestUnix, 0).UTC().Add(KeyRateWindow)
+			} else if !errors.Is(qerr, sql.ErrNoRows) {
+				return false, time.Time{}, qerr
+			}
+			return false, retryAt, tx.Commit() // the addresses blanked above stay blank
 		}
-		return false, err
+		return false, time.Time{}, err
 	}
 	if err := insertEvent(ctx, tx, k.CreatedAt, EventKeyIssued, "", ""); err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
-	return true, tx.Commit()
+	return true, time.Time{}, tx.Commit()
 }
 
 // DisableKey disables the key whose id is ref or, failing that, the one key whose label is ref.
@@ -974,6 +1019,12 @@ func (s *Store) DisableBox(ctx context.Context, name string) error {
 		return sql.ErrNoRows
 	}
 	return err
+}
+
+// SetBoxSwitchedOff records whether the gateway steward has the box switched off. Its row, card
+// and ledger rows stay either way. sql.ErrNoRows if unknown.
+func (s *Store) SetBoxSwitchedOff(ctx context.Context, name string, off bool) error {
+	return noRows(s.db.ExecContext(ctx, `UPDATE boxes SET switched_off=? WHERE name=?`, off, name))
 }
 
 // SetBoxTitle sets the player class the leaderboard shows for a box in place of its badge's; ""

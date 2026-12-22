@@ -194,7 +194,8 @@ func (*EngineLost) Text() string     { return "" }
 func (*Call) Text() string           { return "" }
 
 func (e *Connected) Text() string {
-	return fmt.Sprintf("connected: %s is online at %s, sharing %s", e.Box, e.API, strings.Join(e.Models, ", "))
+	return fmt.Sprintf("connected: %s is online at %s, sharing %s. Press Ctrl-C or run ct-agent stop to stop sharing.",
+		e.Box, e.API, strings.Join(e.Models, ", "))
 }
 
 func (e *Disconnected) Text() string {

@@ -1,18 +1,23 @@
 #!/bin/bash
 # Runs `ct-gateway admin COMMAND [ARG...]` on the gateway host over SSH, as the gateway's user ct,
-# against the live database. Changes apply at once, the answer cap, the donate link and the gateway name within 2
-# seconds; the gateway needs no restart. An invite prints here once: only its hash is stored.
+# against the live database. Changes apply at once, the answer cap, the per-key rate limit, the donate link and the
+# gateway name within 2 seconds; the gateway needs no restart. An invite prints here once: only its hash is stored.
 #
 # Usage: deploy/admin.sh COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   deploy/admin.sh invite "Sev's laptop"
 #   deploy/admin.sh key-rate 40
 #   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 32768; 4096 until set)
+#   deploy/admin.sh rate-limit 600 10000   (calls per key a minute and in 24 hours; 120 and 2000 until set)
+#   deploy/admin.sh rate-limit --clear     (back to 120 and 2000)
+#   deploy/admin.sh disable-key ID         (by id or ledger label: box calls and /mcp answer 401 to the key)
 #   deploy/admin.sh donate-url https://buy.stripe.com/...   (the Stripe Donate button; https://donate.stripe.com/... also)
 #   deploy/admin.sh donate-url --clear                       (the --donate-url flag applies again)
 #   deploy/admin.sh gateway-name "Fraser Valley Community Gateway"   (the name the site shows for the gateway: 1 to 40 letters, digits, spaces, hyphens, apostrophes)
 #   deploy/admin.sh gateway-name --clear                              (back to Vancouver Community Gateway)
 #   deploy/admin.sh title BOX "Infra Architect"   (the leaderboard's player class, at most 24 characters)
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
+#   deploy/admin.sh box-off BOX                   (drops the box's agent within 15 s and refuses it with 503; the card shows offline and the ledger keeps its rows)
+#   deploy/admin.sh box-on BOX                    (a running agent connects again at its next try, within 30 s)
 #   deploy/admin.sh mcp-counts [DAYS]             (directory tool calls by tool, with and without a key, over DAYS days; 7 by default)
 #   deploy/admin.sh add-node NAME                 (makes an Execution Node and prints its cte_ token once; only its hash is stored)
 #   deploy/admin.sh disable-node NAME | enable-node NAME | nodes   (a disabled node gets no tool call from the next one on)

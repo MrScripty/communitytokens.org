@@ -13,6 +13,8 @@
   const KEY_RE = /^ctk_[a-z2-7]{32}$/;
   // A box name, as the gateway accepts it: lowercase letters, digits and hyphens.
   const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+  // A room message's tag: the gateway's mark for the key that posted it, new in each room.
+  const ROOM_TAG_RE = /^[a-z2-7]{5}$/;
   // A Stripe payment link, as the gateway's --donate-url accepts it.
   const DONATE_RE = /^https:\/\/(buy|donate)\.stripe\.com\/[A-Za-z0-9_\/-]+$/;
   // An engine's error for a conversation longer than the model's context: llama.cpp's server
@@ -20,8 +22,10 @@
   // length"), OpenAI-style servers ("maximum context length", context_length_exceeded).
   const CONTEXT_RE = /context[ _-]?(length|size|window)|exceed_context|maximum context/i;
   let key = "";
+  let hasFragmentKey = false;
   let linkKeyBad = false;
   if (location.hash.startsWith("#k=")) {
+    hasFragmentKey = true;
     const fromLink = location.hash.slice(3);
     history.replaceState(null, "", location.pathname + location.search);
     if (KEY_RE.test(fromLink)) {
@@ -83,19 +87,28 @@
   const MAX_PERSONA_FILE_BYTES = 512 * 1024;
   const INTEGRITY_GUARDRAILS = "Persona integrity guardrails (Transparency About the Seam): distinguish reconstructed context from retained memory, do not invent historical memories of earlier sessions, acknowledge uncertainty openly, and allow later reconstructions to diverge under human oversight.";
   const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
+  const SESSION_STORAGE_KEY = "ct.messenger.session.v1";
 
   document.addEventListener("DOMContentLoaded", start);
 
   function start() {
     const $ = (id) => document.getElementById(id);
     const ui = {
+      toolbar: $("toolbar"),
       keyAsk: $("key-ask"),
       keyHeld: $("key-held"),
+      keyBadge: $("key-badge"),
       key: $("key"),
       keyUse: $("key-use"),
       keyForget: $("key-forget"),
       keyNote: $("key-note"),
       getKey: $("get-key"),
+      quickStart: $("quick-start"),
+      quickStartTitle: $("quick-start-title"),
+      quickStartRemember: $("quick-start-remember"),
+      quickStartBtn: $("quick-start-btn"),
+      quickStartPaste: $("quick-start-paste"),
+      quickStartStatus: $("quick-start-status"),
       optionsToggle: $("options-toggle"),
       optionsPanel: $("options-panel"),
       voiceAutoSend: $("voice-auto-send"),
@@ -183,7 +196,9 @@
       lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
       maxTokens: 0, // the answer cap: a box host's status gives it, the site's settings on the site; 0 until one does
-      room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null },
+      isSessionKey: false,
+      sessionRemembered: false,
+      room: { code: "", title: "", members: [], messages: [], seen: new Set(), es: null, myTag: "" },
       personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
 
@@ -235,11 +250,83 @@
 
     // ---- Key ----
 
+    // Scoped browser storage helper (ADR 0041): stores only 24-hour browser session keys
+    // minted via POST /api/keys { session: true } when the user leaves Remember checked.
+    // Permanent developer keys, #k= hand-off keys, and owner keys stay out of localStorage.
+    function readStoredSession() {
+      let raw = null;
+      try {
+        raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+      } catch (e) {
+        return null;
+      }
+      if (!raw) {
+        return null;
+      }
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (e) {
+        clearStoredSession();
+        return null;
+      }
+      if (!parsed || typeof parsed.key !== "string" || !KEY_RE.test(parsed.key) || typeof parsed.expires_at !== "string") {
+        clearStoredSession();
+        return null;
+      }
+      const expiresMs = Date.parse(parsed.expires_at);
+      if (!Number.isFinite(expiresMs) || Date.now() >= expiresMs) {
+        clearStoredSession();
+        return null;
+      }
+      return { key: parsed.key, expires_at: parsed.expires_at };
+    }
+
+    function saveStoredSession(sessionKey, expiresAt) {
+      if (!KEY_RE.test(sessionKey) || typeof expiresAt !== "string") {
+        return;
+      }
+      const expiresMs = Date.parse(expiresAt);
+      if (!Number.isFinite(expiresMs) || Date.now() >= expiresMs) {
+        return;
+      }
+      try {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ key: sessionKey, expires_at: expiresAt }));
+      } catch (e) {
+        // Storage may be unavailable in restricted contexts; the key stays in page memory.
+      }
+    }
+
+    function clearStoredSession() {
+      try {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch (e) {
+        // Storage may be unavailable in restricted contexts.
+      }
+    }
+
     ui.getKey.href = siteOrigin() + "/#get-an-api-key";
+    if (ON_SITE && ui.toolbar) {
+      ui.toolbar.classList.add("on-site");
+    }
 
     function showKey() {
       ui.keyAsk.hidden = key !== "";
       ui.keyHeld.hidden = key === "";
+      if (ui.quickStart) {
+        ui.quickStart.hidden = !ON_SITE || key !== "";
+      }
+      if (ui.keyBadge) {
+        ui.keyBadge.textContent = state.isSessionKey ? "Session active" : "Key active";
+        ui.keyBadge.title = state.isSessionKey
+          ? (state.sessionRemembered
+            ? "Your 24-hour chat session key is stored in this browser for up to 24 hours. Use Forget session to clear it now."
+            : "Your 24-hour chat session key stays in this tab until you close or reload it.")
+          : "Your key stays on this page until you close or reload it.";
+      }
+      if (ui.keyForget) {
+        ui.keyForget.textContent = state.isSessionKey ? "Forget session" : "Forget key";
+      }
     }
 
     function useKey() {
@@ -251,15 +338,182 @@
         return;
       }
       key = v;
+      state.isSessionKey = false;
+      state.sessionRemembered = false;
       ui.keyNote.textContent = "";
+      if (ui.quickStartStatus) {
+        ui.quickStartStatus.textContent = "";
+      }
       showKey();
       ui.message.focus();
     }
 
     function forgetKey(note) {
       key = "";
+      state.isSessionKey = false;
+      state.sessionRemembered = false;
+      clearStoredSession();
+      if (ui.quickStartTitle) {
+        ui.quickStartTitle.textContent = "Start Public AI Chat";
+      }
+      if (ui.quickStartBtn) {
+        ui.quickStartBtn.textContent = "Accept & Start Chatting";
+      }
+      if (ui.quickStartStatus) {
+        ui.quickStartStatus.textContent = "";
+      }
       ui.keyNote.textContent = note || "";
       showKey();
+    }
+
+    function isSessionEnded(status, data) {
+      return status === 401 && errorOf(data).toLowerCase().includes("session ended");
+    }
+
+    function sessionRetryText(r) {
+      if (r.status === 429) {
+        let at = null;
+        if (r.data && typeof r.data.retry_at === "string") {
+          const d = new Date(r.data.retry_at);
+          if (!Number.isNaN(d.getTime())) {
+            at = d;
+          }
+        }
+        if (!at) {
+          const wait = Number.parseInt(r.retryAfter || "", 10);
+          if (Number.isFinite(wait) && wait > 0) {
+            at = new Date(Date.now() + wait * 1000);
+          }
+        }
+        if (at) {
+          const hhmm = at.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
+          return "This network has used its keys for this hour. Try again at " + hhmm + ", or paste a saved key.";
+        }
+        return "This network has used its keys for this hour. Try again later, or paste a saved key.";
+      }
+      if (r.status === 503) {
+        return "New keys are paused. Keys already issued still work.";
+      }
+      return errorOf(r.data) || "Could not start a chat session right now.";
+    }
+
+    async function mintSessionKey(statusTarget, triggerBtn, rememberOpt) {
+      if (!ON_SITE) {
+        return false;
+      }
+      const remember = typeof rememberOpt === "boolean"
+        ? rememberOpt
+        : Boolean(ui.quickStartRemember && ui.quickStartRemember.checked);
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+      }
+      if (statusTarget) {
+        statusTarget.textContent = "Starting chat session.";
+      }
+      try {
+        const r = await getJSON("/api/keys", { accept: true, session: true });
+        if (!r.ok || !r.data || typeof r.data.key !== "string" || !KEY_RE.test(r.data.key)) {
+          if (statusTarget) {
+            statusTarget.textContent = sessionRetryText(r);
+          }
+          return false;
+        }
+        key = r.data.key;
+        state.isSessionKey = true;
+        if (remember && typeof r.data.expires_at === "string") {
+          saveStoredSession(r.data.key, r.data.expires_at);
+          state.sessionRemembered = true;
+        } else {
+          clearStoredSession();
+          state.sessionRemembered = false;
+        }
+        ui.keyNote.textContent = "";
+        if (statusTarget) {
+          statusTarget.textContent = "";
+        }
+        if (ui.quickStartTitle) {
+          ui.quickStartTitle.textContent = "Start Public AI Chat";
+        }
+        if (ui.quickStartBtn) {
+          ui.quickStartBtn.textContent = "Accept & Start Chatting";
+        }
+        showKey();
+        ui.message.focus();
+        return true;
+      } catch (e) {
+        if (statusTarget) {
+          statusTarget.textContent = "Could not reach the server to start a session.";
+        }
+        return false;
+      } finally {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+        }
+      }
+    }
+
+    function forgetSessionEnded() {
+      key = "";
+      state.isSessionKey = false;
+      state.sessionRemembered = false;
+      clearStoredSession();
+      showKey();
+      if (ON_SITE) {
+        if (ui.quickStartTitle) {
+          ui.quickStartTitle.textContent = "Session ended";
+        }
+        if (ui.quickStartBtn) {
+          ui.quickStartBtn.textContent = "Accept & Start New Session";
+        }
+        if (ui.quickStartStatus) {
+          ui.quickStartStatus.textContent = "Your 24-hour chat session ended. Accept to start a new session.";
+        }
+        const rememberLabel = el("label", "key-note-remember");
+        const rememberBox = el("input");
+        rememberBox.type = "checkbox";
+        rememberBox.checked = ui.quickStartRemember ? ui.quickStartRemember.checked : true;
+        rememberBox.addEventListener("change", () => {
+          if (ui.quickStartRemember) {
+            ui.quickStartRemember.checked = rememberBox.checked;
+          }
+        });
+        rememberLabel.append(rememberBox, " Remember 24-hour session on this device");
+        const btn = el("button", "btn btn-sm btn-go", "Start new session");
+        btn.type = "button";
+        btn.addEventListener("click", () => {
+          mintSessionKey(ui.keyNote, btn, rememberBox.checked);
+        });
+        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", rememberLabel, " ", btn);
+      } else {
+        const link = el("a", "", "Start new session");
+        link.href = siteOrigin() + "/messenger";
+        ui.keyNote.replaceChildren("Your 24-hour chat session ended. ", link, " or paste another key.");
+      }
+    }
+
+    if (ui.quickStartRemember) {
+      ui.quickStartRemember.addEventListener("change", () => {
+        const noteCheck = ui.keyNote.querySelector(".key-note-remember input");
+        if (noteCheck) {
+          noteCheck.checked = ui.quickStartRemember.checked;
+        }
+      });
+    }
+    if (ui.quickStartBtn) {
+      ui.quickStartBtn.addEventListener("click", () => {
+        mintSessionKey(ui.quickStartStatus, ui.quickStartBtn);
+      });
+    }
+    if (ui.quickStartPaste) {
+      ui.quickStartPaste.addEventListener("click", () => {
+        if (ui.toolbar) {
+          ui.toolbar.classList.add("show-key-paste");
+        }
+        if (ui.quickStart) {
+          ui.quickStart.hidden = true;
+        }
+        ui.key.focus();
+      });
     }
 
     ui.keyUse.addEventListener("click", useKey);
@@ -270,13 +524,36 @@
       }
     });
     ui.keyForget.addEventListener("click", () => {
+      const wasSession = state.isSessionKey;
       forgetKey("");
-      ui.key.focus();
+      if (wasSession && ON_SITE) {
+        if (ui.toolbar) {
+          ui.toolbar.classList.remove("show-key-paste");
+        }
+        if (ui.quickStartBtn && ui.quickStart && !ui.quickStart.hidden) {
+          ui.quickStartBtn.focus();
+        }
+      } else {
+        ui.key.focus();
+      }
     });
+    let restoredSession = false;
+    if (ON_SITE && !hasFragmentKey && !key) {
+      const stored = readStoredSession();
+      if (stored) {
+        key = stored.key;
+        state.isSessionKey = true;
+        state.sessionRemembered = true;
+        restoredSession = true;
+      }
+    }
     if (linkKeyBad) {
       ui.keyNote.textContent = "The link held no usable key. Paste one here.";
     }
     showKey();
+    if (restoredSession) {
+      ui.message.focus();
+    }
 
     // ---- Box, model and status ----
 
@@ -720,14 +997,19 @@
 
     // getJSON reads one of the site's answers. It throws when the server cannot be reached or has
     // not answered, body included, within READ_TIMEOUT; each caller shows that as a failed check.
+    // A body makes it a POST, and a bearer key given after the body goes in Authorization.
     async function getJSON(url) {
       const body = arguments.length > 1 ? arguments[1] : undefined;
+      const bearer = arguments.length > 2 ? arguments[2] : "";
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), READ_TIMEOUT);
       const init = { cache: "no-store", signal: ctl.signal };
       if (body !== undefined) {
         init.method = "POST";
         init.headers = { "Content-Type": "application/json" };
+        if (bearer) {
+          init.headers.Authorization = "Bearer " + bearer;
+        }
         init.body = JSON.stringify(body);
       }
       try {
@@ -741,7 +1023,7 @@
           }
           data = null;
         }
-        return { ok: res.ok, status: res.status, data: data };
+        return { ok: res.ok, status: res.status, data: data, retryAfter: res.headers ? (res.headers.get("Retry-After") || "") : "" };
       } finally {
         clearTimeout(timer);
       }
@@ -2031,7 +2313,9 @@
       } catch (e) {
         data = null;
       }
-      if (res.status === 401) {
+      if (isSessionEnded(res.status, data)) {
+        forgetSessionEnded();
+      } else if (res.status === 401) {
         forgetKey("The box refused this key. Paste another one.");
       }
       return failed(box, res.status, data);
@@ -4951,6 +5235,13 @@
       return fallback;
     }
 
+    // memberText is a "Name #tag" member with the typed name isolated, so a right-to-left name
+    // keeps its tag beside it.
+    function memberText(m) {
+      const i = m.lastIndexOf(" #");
+      return i > 0 ? isolated(m.slice(0, i)) + m.slice(i) : isolated(m);
+    }
+
     function updateRoomUI(statusMsg) {
       const rm = state.room;
       const joined = !!rm.code;
@@ -4961,7 +5252,7 @@
         if (state.preset.isGroup) {
           ui.chatName.textContent = (rm.title || "Co-Create Room") + " (" + rm.code + ")";
         }
-        const who = rm.members.length ? "Participants: " + rm.members.join(", ") : "Share the invite link to collaborate live.";
+        const who = rm.members.length ? "Participants: " + rm.members.map(memberText).join(", ") : "Share the invite link to collaborate live.";
         ui.roomMeta.textContent = statusMsg ? statusMsg + " · " + who : who;
       } else {
         if (state.preset.isGroup) {
@@ -4972,21 +5263,63 @@
       showButtons();
     }
 
+    // roomNeedsKey tells a person who holds no key, in the room bar and by the key field, to get
+    // one first: opening a room and posting in one take a key. It returns true when no key is held.
+    function roomNeedsKey() {
+      if (key) {
+        return false;
+      }
+      ui.keyNote.textContent = "Paste an API key first.";
+      const link = el("a", "", "Get a key");
+      link.href = ui.getKey.href;
+      ui.roomMeta.replaceChildren("Paste an API key first. ", link);
+      ui.key.focus();
+      return true;
+    }
+
+    // roomPost opens a room or posts in one with the page's key. Reading a room takes the code
+    // alone, so joinRoom and the stream send no key.
+    function roomPost(url, body) {
+      return getJSON(url, body, key);
+    }
+
+    // roomRefusal is the text for a refused open or post: the gateway's own message, or fallback.
+    // A refused key is forgotten, as a box's refusal forgets it.
+    function roomRefusal(r, fallback) {
+      if (isSessionEnded(r.status, r.data)) {
+        forgetSessionEnded();
+        return "Your 24-hour chat session ended. Start a new session to keep chatting.";
+      }
+      if (r.status === 401) {
+        forgetKey("The gateway refused this key. Paste another one.");
+        return "The gateway refused this key. Paste another one.";
+      }
+      return (r.data && r.data.error && r.data.error.message) || fallback;
+    }
+
+    // appendRoomMessage shows m once, its author or box beside the tag of the key that posted it.
+    // Before this page has posted in the room, its own lines are known by the typed name alone.
     function appendRoomMessage(m) {
       if (!m || !groupPreset || state.room.seen.has(m.id)) {
         return;
       }
       state.room.seen.add(m.id);
       state.room.messages.push(m);
-      if (m.kind === "human" && m.author && !state.room.members.includes(m.author)) {
-        state.room.members.push(m.author);
+      const tag = typeof m.tag === "string" && ROOM_TAG_RE.test(m.tag) ? " #" + m.tag : "";
+      if (m.kind === "human" && m.author) {
+        const member = m.author + tag;
+        if (!state.room.members.includes(member)) {
+          state.room.members.push(member);
+        }
       }
       const me = ui.roomHandle ? ui.roomHandle.value.trim() : "";
-      const isMe = m.kind === "human" && me && m.author.toLowerCase() === me.toLowerCase();
+      const isMe = m.kind === "human" && (state.room.myTag
+        ? m.tag === state.room.myTag
+        : !!me && String(m.author || "").toLowerCase() === me.toLowerCase());
       const cls = m.kind === "ai" ? "them" : (isMe ? "you" : "them");
       const label = m.kind === "ai"
-        ? (m.box && m.model ? m.box + " · " + m.model : (m.author || "AI"))
-        : (m.author || "Guest");
+        ? (m.box && m.model ? m.box + " · " + isolated(m.model) : isolated(m.author || "AI")) + tag
+        : isolated(m.author || "Guest") + tag;
       const body = line(groupPreset, label, cls);
       if (m.kind === "ai") {
         render(body, m.text || "", true);
@@ -5006,6 +5339,7 @@
       state.room.members = [];
       state.room.messages = [];
       state.room.seen = new Set();
+      state.room.myTag = "";
       if (groupPreset) {
         convos[groupPreset.id].el.replaceChildren();
         note(groupPreset, "meta", msg || "Create a new room or enter a room code above to start collaborating.");
@@ -5016,7 +5350,7 @@
     async function joinRoom(rawCode) {
       const code = String(rawCode || "").trim().toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{2,31}$/.test(code)) {
-        updateRoomUI("Enter a valid room code (for example cedar-4821).");
+        updateRoomUI("Enter a valid room code (for example cedar-k7m2p9qx).");
         return;
       }
       if (state.room.es) {
@@ -5035,8 +5369,9 @@
       state.room.members = Array.isArray(snap.members) ? snap.members.slice() : [];
       state.room.messages = [];
       state.room.seen = new Set();
+      state.room.myTag = "";
       convos[groupPreset.id].el.replaceChildren();
-      note(groupPreset, "meta", "Joined room " + snap.code + ". Messages are temporary and disappear when idle. Your API key stays on this page.");
+      note(groupPreset, "meta", "Joined room " + snap.code + ". Messages stay in the gateway's memory until the room is idle for 45 minutes, and anyone with the room code can read them. Your API key stays on this page.");
       for (const m of Array.isArray(snap.messages) ? snap.messages : []) {
         appendRoomMessage(m);
       }
@@ -5068,12 +5403,15 @@
     }
 
     async function createNewRoom() {
+      if (roomNeedsKey()) {
+        return;
+      }
       const handle = roomAuthor();
       updateRoomUI("Creating room...");
       try {
-        const r = await getJSON("/api/rooms", { title: "Co-Create Room", handle: handle });
+        const r = await roomPost("/api/rooms", { title: "Co-Create Room", handle: handle });
         if (!r.ok || !r.data || !r.data.code) {
-          updateRoomUI("Could not create a room right now.");
+          updateRoomUI(roomRefusal(r, "Could not create a room right now."));
           return;
         }
         await joinRoom(r.data.code);
@@ -5086,11 +5424,17 @@
       if (!state.room.code) {
         return false;
       }
+      if (roomNeedsKey()) {
+        return false;
+      }
       try {
-        const r = await getJSON("/api/rooms/" + encodeURIComponent(state.room.code) + "/messages", payload);
+        const r = await roomPost("/api/rooms/" + encodeURIComponent(state.room.code) + "/messages", payload);
         if (!r.ok || !r.data) {
-          note(groupPreset, "system", (r.data && r.data.error && r.data.error.message) || "Could not send to room.");
+          note(groupPreset, "system", roomRefusal(r, "Could not send to room."));
           return false;
+        }
+        if (typeof r.data.tag === "string" && ROOM_TAG_RE.test(r.data.tag)) {
+          state.room.myTag = r.data.tag; // this key's tag in this room
         }
         appendRoomMessage(r.data);
         updateRoomUI("Connected live");
@@ -5186,13 +5530,13 @@
         return;
       }
       if (answer.trim()) {
-        await postToRoom({
-          author: servedModel || model,
-          kind: "ai",
-          box: servedBox || boxLabelName(box),
-          model: servedModel || model,
-          text: answer.trim(),
-        });
+        const post = { author: servedModel || model, kind: "ai", model: servedModel || model, text: answer.trim() };
+        // The box goes only when the answer named it (X-CT-Box, the stream's node, or the chosen
+        // box or browser tab); the gateway refuses a box that is not enrolled or online.
+        if (servedBox) {
+          post.box = servedBox;
+        }
+        await postToRoom(post);
       }
     }
 
@@ -5204,6 +5548,9 @@
       const text = ui.message.value.trim();
       if (!text) {
         ui.message.focus();
+        return;
+      }
+      if (roomNeedsKey()) {
         return;
       }
       ui.message.value = "";
@@ -5220,6 +5567,9 @@
     ui.askAI.addEventListener("click", () => {
       const pending = ui.message.value.trim();
       if (pending) {
+        if (roomNeedsKey()) {
+          return;
+        }
         ui.message.value = "";
         postToRoom({ author: roomAuthor(), kind: "human", text: pending }).then((ok) => {
           if (ok) {

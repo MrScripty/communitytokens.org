@@ -180,7 +180,12 @@ func TestLiveWalk(t *testing.T) {
 	c.typeInto("#key-label", "walk phone")
 	c.click("#key-button")
 	w.wait(c, "the key", `!document.querySelector("#key-result").hidden`, 20*time.Second)
+	if got := c.text("#key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
+		t.Errorf("consumer key on screen begins %q, want ctk_ and 32 dots", got[:min(8, len(got))])
+	}
+	c.click("#key-show")
 	key := c.text("#key-value")
+	c.click("#key-show")
 	if !regexp.MustCompile(`^ctk_[a-z2-7]{32}$`).MatchString(key) {
 		t.Fatalf("key has an unexpected form")
 	}

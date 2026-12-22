@@ -166,6 +166,7 @@ func TestNavSupportLink(t *testing.T) {
 		"leaderboard.html": `<li><a href="/donate">Support</a></li>`,
 		"showcase.html":    `<li><a href="/donate">Support</a></li>`,
 		"hero.html":        `<li><a href="/donate">Support</a></li>`,
+		"security.html":    `<li><a href="/donate">Support</a></li>`,
 		"donate.html":      `<li><a href="/donate" aria-current="page">Support</a></li>`,
 	} {
 		if !strings.Contains(read(t, page), want) {

@@ -45,16 +45,22 @@ func TestHumanOutputUnchanged(t *testing.T) {
 		got := normalized(out.String(), gw.srv.URL, "GW", eng.srv.URL, "ENGINE", env.ConfigPath, "CONFIG")
 		want := `HH:MM:SS engine: Ollama 0.40.21 at ENGINE
 HH:MM:SS ` + serverSideToolWarning + `
+HH:MM:SS shared models: qwen4:35b-a3b
+HH:MM:SS allowed endpoints: all (chat, images, speech, transcriptions, videos)
 HH:MM:SS tool calls: disabled (pass --allow-tools to enable)
+HH:MM:SS access: any valid key
+HH:MM:SS prompt privacy: the local engine reads every prompt
+HH:MM:SS network: outbound connection only; zero listening ports
+HH:MM:SS stop: press Ctrl-C or run ct-agent stop
 HH:MM:SS qwen4:35b-a3b: thinking off, through Ollama's native chat, context 1048576 (model maximum)
 HH:MM:SS qwen4:35b-a3b: Ollama's own setting decides how long it stays loaded after each call
 HH:MM:SS sevslaptop: connecting to GW
-HH:MM:SS connected: sevslaptop is online at GW/v1 (with the header X-CT-Box: sevslaptop), sharing qwen4:35b-a3b
+HH:MM:SS connected: sevslaptop is online at GW/v1 (with the header X-CT-Box: sevslaptop), sharing qwen4:35b-a3b. Press Ctrl-C or run ct-agent stop to stop sharing.
 HH:MM:SS request 1: model list
 HH:MM:SS request 1 done: 200
 HH:MM:SS disconnected (the gateway closed the connection: replaced by a test); reconnecting in 1s
 HH:MM:SS could not connect (the gateway answered 503); reconnecting in 2s
-HH:MM:SS connected: sevslaptop is online at GW/v1 (with the header X-CT-Box: sevslaptop), sharing qwen4:35b-a3b
+HH:MM:SS connected: sevslaptop is online at GW/v1 (with the header X-CT-Box: sevslaptop), sharing qwen4:35b-a3b. Press Ctrl-C or run ct-agent stop to stop sharing.
 HH:MM:SS stopped: sevslaptop is offline
 `
 		if got != want {
@@ -112,6 +118,13 @@ Models:
   1. qwen2.5:0.5b: 494.03M, Q4_K_M, context 4096 (served)
   2. qwen4:35b-a3b: 56.8B, nvfp4, context 1048576 (model maximum)
 Sharing qwen2.5:0.5b: context 4096 (served).
+Shared models: qwen2.5:0.5b
+Allowed endpoints: all (chat, images, speech, transcriptions, videos)
+Tool calls: disabled (pass --allow-tools to enable)
+Access: any valid key
+Prompt privacy: the local engine reads every prompt
+Network: outbound connection only; zero listening ports
+Stop: press Ctrl-C or run ct-agent stop
 
 Confirmation code: XXX-XXX
 Type it on the page and press Confirm.
