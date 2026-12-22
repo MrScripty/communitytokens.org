@@ -618,10 +618,10 @@ func TestErrorCodes(t *testing.T) {
 			saveTestConfig(t, env, gw.srv.URL, nowhere.URL, "qwen2.5:0.5b")
 			return Run(t.Context(), env)
 		}},
-		{"model gone at run", event.CodeModelUnavailable, func(env Env) error {
+		{"unknown model at configure", event.CodeModelUnavailable, func(env Env) error {
 			env.ConfigPath = filepath.Join(t.TempDir(), "c.json")
-			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "gone:1b")
-			return Run(t.Context(), env)
+			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen2.5:0.5b")
+			return Configure(t.Context(), env, "gone:1b")
 		}},
 		{"malformed enrollment code", event.CodeUsage, func(env Env) error {
 			return Enroll(t.Context(), env, "bad code", gwEnroll.srv.URL, "qwen2.5:0.5b")
