@@ -177,7 +177,7 @@ type Model struct {
 	ContextLength int
 	ContextLabel  string `json:"context_label,omitempty"`
 	// ThinkOff holds JSON fields the gateway merges into a chat request for this model when the
-	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama. On
+	// caller does not ask for thinking, e.g. {"think":false} for Qwen4 on Ollama. On
 	// Ollama the agent serves such a model through its native chat with thinking off.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
 	// ThinkSwitch is what turns this model's thinking off on an engine other than Ollama, as the
