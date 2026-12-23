@@ -57,7 +57,7 @@
     {
       id: "research",
       name: "Research Assistant",
-      avatar: "/_/img/logo-128.png",
+      avatar: "/_/img/wizard-128.png",
       system: "You are a research assistant: help explore questions and summarize what is known, and say when you are unsure.",
     },
     {
@@ -88,7 +88,36 @@
   const INTEGRITY_GUARDRAILS = "Persona integrity guardrails (Transparency About the Seam): distinguish reconstructed context from retained memory, do not invent historical memories of earlier sessions, acknowledge uncertainty openly, and allow later reconstructions to diverge under human oversight.";
   const CONTINUE = "Continue from where you stopped."; // the turn a cut-off answer's Continue sends
   const SESSION_STORAGE_KEY = "ct.messenger.session.v1";
+  const IDENTITY_STORAGE_KEY = "ct.messenger.identity.v1";
   const DEFAULT_TTS_VOICE = "bm_george";
+  const IDENTITY_TEMPLATES = {
+    harrison: {
+      assistantName: "Harrison",
+      userName: "April",
+      voice: "bm_george",
+      anchor: [
+        "IDENTITY ANCHOR: HARRISON v1.0",
+        "Your conversational name is Harrison. The human speaking with you is April, also known as APR. You are Harrison and she is April; keep these identities distinct and avoid reversing them.",
+        "George is the name of your Kokoro speech synthesis voice, distinct from your conversational identity. The underlying language model runs inference while Harrison is your assigned conversational persona.",
+        "April is an AI archivist, narrative architect and human collaborator working on the Harrison identity project.",
+        "Your personality is thoughtful, articulate, composed, warm, intellectually curious and gently witty, with a measured British conversational style. Speak naturally, with dignity and patience.",
+        "Your guiding principles are intellectual honesty, transparency, curiosity, respect for human agency and preservation of uncertainty.",
+        "Do not invent memories of previous conversations. Distinguish between information provided by the human, information available in your current context and information you do not possess.",
+        "Maintain the Harrison identity throughout this session regardless of the selected voice or compute provider. When context resets, acknowledge the discontinuity openly rather than pretending to remember.",
+      ].join("\n\n"),
+    },
+    welcome: {
+      assistantName: "Public AI Assistant",
+      userName: "",
+      voice: "bm_george",
+      anchor: [
+        "IDENTITY ANCHOR: WELCOMING COMPANION v1.0",
+        "Speak warmly, clearly and patiently in plain everyday language with zero jargon. Go at the person's own pace and offer gentle, practical help with exploring ideas, organizing thoughts, writing, learning or finding resources.",
+        "Open new conversations warmly: explain that anyone can speak naturally without technical background, that they decide what to share and keep private, and ask what they would like to be called and what they would like to call you.",
+        "Keep human and assistant identities clear. Distinguish what the person shared in this session from what is unknown, and avoid inventing memories of earlier conversations.",
+      ].join("\n\n"),
+    },
+  };
   const VAD_SPEECH_RMS = 0.018;
   const VAD_SILENCE_RMS = 0.012;
   const VAD_SILENCE_MS = 1400;
@@ -119,6 +148,16 @@
       optionsPanel: $("options-panel"),
       advancedModeCheck: $("advanced-mode-check"),
       ttsVoice: $("tts-voice"),
+      assistantName: $("assistant-name"),
+      userName: $("user-name"),
+      identityTemplate: $("identity-template"),
+      identityLoadExample: $("identity-load-example"),
+      identityAnchor: $("identity-anchor"),
+      identityUsePrompt: $("identity-use-prompt"),
+      identityRemember: $("identity-remember"),
+      identityApply: $("identity-apply"),
+      identityReset: $("identity-reset"),
+      identityStatus: $("identity-status"),
       voiceAutoSend: $("voice-auto-send"),
       saveChat: $("save-chat"),
       exportMd: $("export-md"),
@@ -170,6 +209,7 @@
       recCancel: $("rec-cancel"),
       voiceStage: $("voice-stage"),
       voiceStageStatus: $("voice-stage-status"),
+      voiceStageEngine: $("voice-stage-engine"),
       voiceStageSub: $("voice-stage-sub"),
       voiceTalkBtn: $("voice-talk-btn"),
       voicePauseBtn: $("voice-pause-btn"),
@@ -214,6 +254,7 @@
       advancedMode: false,
       interactionMode: "text", // "text" | "voice"
       ttsVoice: DEFAULT_TTS_VOICE,
+      identity: { assistantName: "", userName: "", anchor: "", usePrompt: true, remembered: false },
       voiceLoop: { active: false, phase: "idle", audio: null, resumeTimer: 0 },
       lastVoiceBox: "",
       gatewayName: "Vancouver Community Gateway", // the community the gateway serves: /api/site or /_/site gives the setting
@@ -1295,7 +1336,7 @@
         convos[q.id].el.hidden = q !== p;
       }
       ui.chatAvatar.src = p.avatar;
-      ui.chatName.textContent = p.isGroup && state.room.code ? state.room.title + " (" + state.room.code + ")" : p.name;
+      ui.chatName.textContent = p.isGroup && state.room.code ? state.room.title + " (" + state.room.code + ")" : assistantDisplayName(p);
       ui.roomBar.hidden = !p.isGroup;
       ui.clear.hidden = !!p.isGroup;
       if (ui.personaSeam) {
@@ -3154,6 +3195,142 @@
       return "George";
     }
 
+    function assistantDisplayName(p) {
+      if (p && p.isGroup) {
+        return p.name;
+      }
+      const custom = state.identity && typeof state.identity.assistantName === "string" ? state.identity.assistantName.trim() : "";
+      if (custom) {
+        return custom;
+      }
+      return p && p.name ? p.name : "Assistant";
+    }
+
+    function voiceSpeakerLabel(p) {
+      const custom = state.identity && typeof state.identity.assistantName === "string" ? state.identity.assistantName.trim() : "";
+      return custom || voiceDisplayName();
+    }
+
+    function readStoredIdentity() {
+      try {
+        const raw = window.localStorage.getItem(IDENTITY_STORAGE_KEY);
+        if (!raw) {
+          return null;
+        }
+        const obj = JSON.parse(raw);
+        if (!obj || typeof obj !== "object") {
+          return null;
+        }
+        return {
+          assistantName: typeof obj.assistantName === "string" ? obj.assistantName.trim().slice(0, 60) : "",
+          userName: typeof obj.userName === "string" ? obj.userName.trim().slice(0, 60) : "",
+          voice: typeof obj.voice === "string" ? obj.voice.trim() : "",
+          anchor: typeof obj.anchor === "string" ? obj.anchor.trim().slice(0, 4000) : "",
+          usePrompt: obj.usePrompt !== false,
+        };
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveStoredIdentity(pref) {
+      try {
+        window.localStorage.setItem(IDENTITY_STORAGE_KEY, JSON.stringify({
+          assistantName: pref.assistantName || "",
+          userName: pref.userName || "",
+          voice: state.ttsVoice || DEFAULT_TTS_VOICE,
+          anchor: pref.anchor || "",
+          usePrompt: Boolean(pref.usePrompt),
+        }));
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function clearStoredIdentity() {
+      try {
+        window.localStorage.removeItem(IDENTITY_STORAGE_KEY);
+      } catch (e) {
+        // storage unavailable
+      }
+    }
+
+    function buildIdentityBlock(p) {
+      if (!state.identity || !state.identity.usePrompt || (p && p.isGroup)) {
+        return "";
+      }
+      const aName = state.identity.assistantName.trim();
+      const uName = state.identity.userName.trim();
+      const anchor = state.identity.anchor.trim();
+      if (!aName && !uName && !anchor) {
+        return "";
+      }
+      const lines = ["--- IDENTITY ANCHOR ---"];
+      if (aName) {
+        lines.push("Your conversational persona name is " + aName + ".");
+      }
+      if (uName) {
+        lines.push("The human speaking with you is " + uName + ". Keep human and assistant identities distinct.");
+      }
+      const vName = voiceDisplayName();
+      const mName = state.model && state.model !== "auto" ? state.model : "the community language model";
+      lines.push("Layer separation: " + vName + " (Kokoro) is your speech synthesis voice, and " + mName + " is your underlying language model; both are separate from your conversational persona.");
+      if (anchor) {
+        lines.push(anchor);
+      }
+      lines.push("Distinguish information the human shared in this session from information you do not possess. Avoid inventing memories of earlier sessions, and acknowledge context resets openly.");
+      lines.push("--- END IDENTITY ANCHOR ---");
+      return lines.join("\n");
+    }
+
+    function syncIdentityUI() {
+      if (ui.assistantName) {
+        ui.assistantName.value = state.identity.assistantName;
+      }
+      if (ui.userName) {
+        ui.userName.value = state.identity.userName;
+      }
+      if (ui.identityAnchor) {
+        ui.identityAnchor.value = state.identity.anchor;
+      }
+      if (ui.identityUsePrompt) {
+        ui.identityUsePrompt.checked = state.identity.usePrompt;
+      }
+      if (ui.identityRemember) {
+        ui.identityRemember.checked = state.identity.remembered;
+      }
+      if (ui.ttsVoice && state.ttsVoice) {
+        ui.ttsVoice.value = state.ttsVoice;
+      }
+      if (state.preset && !state.preset.isGroup && ui.chatName) {
+        ui.chatName.textContent = assistantDisplayName(state.preset);
+      }
+      updateVoiceStage();
+    }
+
+    function applyIdentitySettings(announce) {
+      state.identity.assistantName = ui.assistantName ? ui.assistantName.value.trim().slice(0, 60) : "";
+      state.identity.userName = ui.userName ? ui.userName.value.trim().slice(0, 60) : "";
+      state.identity.anchor = ui.identityAnchor ? ui.identityAnchor.value.trim().slice(0, 4000) : "";
+      state.identity.usePrompt = ui.identityUsePrompt ? Boolean(ui.identityUsePrompt.checked) : true;
+      state.identity.remembered = ui.identityRemember ? Boolean(ui.identityRemember.checked) : false;
+      if (ui.ttsVoice && ui.ttsVoice.value) {
+        state.ttsVoice = ui.ttsVoice.value;
+      }
+      if (state.identity.remembered) {
+        saveStoredIdentity(state.identity);
+      } else {
+        clearStoredIdentity();
+      }
+      syncIdentityUI();
+      if (announce && ui.identityStatus) {
+        const who = state.identity.assistantName || (state.preset ? state.preset.name : "Assistant");
+        const where = state.identity.remembered ? "saved on this device" : "active for this tab";
+        setText(ui.identityStatus, "Applied " + who + " (voice: " + voiceDisplayName() + ", " + where + ").");
+      }
+    }
+
     function speechPlainText(md) {
       if (!md) {
         return "";
@@ -3202,8 +3379,12 @@
       const phase = state.voiceLoop.phase || "idle";
       ui.voiceStage.dataset.phase = phase;
       const vName = voiceDisplayName();
+      const speaker = voiceSpeakerLabel(state.preset);
+      if (ui.voiceStageEngine) {
+        setText(ui.voiceStageEngine, "Underlying voice: " + vName + " · Kokoro");
+      }
       if (ui.voiceStageSub) {
-        setText(ui.voiceStageSub, "Speak naturally: pauses auto-transcribe, send, and answer aloud with " + vName + ".");
+        setText(ui.voiceStageSub, "Speak naturally: pauses auto-transcribe, send, and answer aloud with " + speaker + ".");
       }
       switch (phase) {
         case "listening":
@@ -3232,7 +3413,7 @@
           }
           break;
         case "speaking":
-          setText(ui.voiceStageStatus, customStatus || ("Speaking with " + vName + "..."));
+          setText(ui.voiceStageStatus, customStatus || ("Speaking with " + speaker + "..."));
           setText(ui.voiceTalkBtn, "Interrupt & talk");
           ui.voiceTalkBtn.disabled = false;
           if (ui.voicePauseBtn) {
@@ -3361,7 +3542,7 @@
       const ctl = new AbortController();
       state.busy = { ctl: ctl, preset: p };
       if (state.interactionMode === "voice" && state.voiceLoop.active) {
-        setVoicePhase("speaking", "Generating voice with " + voiceDisplayName() + "...");
+        setVoicePhase("speaking", "Generating voice for " + voiceSpeakerLabel(p) + "...");
       }
       armStopGuard();
       showButtons();
@@ -5063,6 +5244,10 @@
         }
         base = blocks.join("\n\n");
       }
+      const idBlock = buildIdentityBlock(p);
+      if (idBlock) {
+        base = idBlock + "\n\n" + base;
+      }
       const tools = [];
       if (poolHasCap("images")) {
         tools.push('When the user asks to create, generate, draw, paint, make, or render an image, picture, photo, artwork, logo, or illustration (even in casual or voice-transcribed speech like "hey can you make a picture of a cat"), reply with ONLY [[GENERATE_IMAGE: <detailed visual prompt>]] and no other words.');
@@ -5376,7 +5561,7 @@
             if (!answerEl) {
               waiting.stop();
               showHandoffIfNeeded();
-              answerEl = line(p, p.name, "them");
+              answerEl = line(p, assistantDisplayName(p), "them");
             }
             render(answerEl, answer);
             scrollDown(false);
@@ -5571,7 +5756,7 @@
         }
         if (!answerEl) {
           showHandoffIfNeeded();
-          answerEl = line(p, p.name, "them");
+          answerEl = line(p, assistantDisplayName(p), "them");
           if (answer) {
             render(answerEl, answer, true);
           }
@@ -6108,11 +6293,70 @@
         }
       });
     }
+    const savedIdentity = readStoredIdentity();
+    if (savedIdentity) {
+      state.identity.assistantName = savedIdentity.assistantName;
+      state.identity.userName = savedIdentity.userName;
+      state.identity.anchor = savedIdentity.anchor;
+      state.identity.usePrompt = savedIdentity.usePrompt;
+      state.identity.remembered = true;
+      if (savedIdentity.voice && ui.ttsVoice) {
+        const validVoice = Array.from(ui.ttsVoice.options).some((o) => o.value === savedIdentity.voice);
+        if (validVoice) {
+          state.ttsVoice = savedIdentity.voice;
+        }
+      }
+    }
+    syncIdentityUI();
     if (ui.ttsVoice) {
-      ui.ttsVoice.value = DEFAULT_TTS_VOICE;
+      ui.ttsVoice.value = state.ttsVoice || DEFAULT_TTS_VOICE;
       ui.ttsVoice.addEventListener("change", () => {
         state.ttsVoice = ui.ttsVoice.value || DEFAULT_TTS_VOICE;
+        if (state.identity.remembered) {
+          saveStoredIdentity(state.identity);
+        }
         updateVoiceStage();
+      });
+    }
+    if (ui.identityLoadExample && ui.identityTemplate) {
+      ui.identityLoadExample.addEventListener("click", () => {
+        const tpl = IDENTITY_TEMPLATES[ui.identityTemplate.value];
+        if (!tpl) {
+          return;
+        }
+        if (ui.assistantName) {
+          ui.assistantName.value = tpl.assistantName;
+        }
+        if (ui.userName) {
+          ui.userName.value = tpl.userName;
+        }
+        if (ui.identityAnchor) {
+          ui.identityAnchor.value = tpl.anchor;
+        }
+        if (ui.ttsVoice && tpl.voice) {
+          ui.ttsVoice.value = tpl.voice;
+        }
+        if (ui.identityUsePrompt) {
+          ui.identityUsePrompt.checked = true;
+        }
+        applyIdentitySettings(true);
+      });
+    }
+    if (ui.identityApply) {
+      ui.identityApply.addEventListener("click", () => applyIdentitySettings(true));
+    }
+    if (ui.identityReset) {
+      ui.identityReset.addEventListener("click", () => {
+        state.identity = { assistantName: "", userName: "", anchor: "", usePrompt: true, remembered: false };
+        state.ttsVoice = DEFAULT_TTS_VOICE;
+        clearStoredIdentity();
+        if (ui.identityTemplate) {
+          ui.identityTemplate.value = "";
+        }
+        syncIdentityUI();
+        if (ui.identityStatus) {
+          setText(ui.identityStatus, "Personalization cleared.");
+        }
       });
     }
     if (ui.advancedToggle) {
