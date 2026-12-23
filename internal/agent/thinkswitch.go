@@ -31,7 +31,11 @@ func thinkSwitch(ctx context.Context, client *http.Client, info proto.EngineInfo
 	case engine.NameVLLM:
 		return renderedSwitch(ctx, client, info.BaseURL+"/tokenize", "tokens", model)
 	}
-	return renderedSwitch(ctx, client, info.BaseURL+"/v1/tokenize", "tokens", model)
+	if s := renderedSwitch(ctx, client, info.BaseURL+"/v1/tokenize", "tokens", model); s != "" {
+		return s
+	}
+	// LM Studio moved off its own port answers as a server without a name (engine.DetectAt).
+	return listedSwitch(ctx, client, info.BaseURL+"/api/v1/models", model)
 }
 
 // renderedSwitch renders one line with each template variable on and off, and returns the first

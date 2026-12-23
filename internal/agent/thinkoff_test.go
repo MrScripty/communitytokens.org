@@ -88,6 +88,7 @@ func TestThinkSwitchPerEngine(t *testing.T) {
 		{"LM Studio, no reasoning", engine.NameLMStudio, lm, answers(lmModels), "qwen3-coder", proto.SwitchNone},
 		{"LM Studio, a model it does not list", engine.NameLMStudio, lm, answers(lmModels), "elsewhere", ""},
 		{"LM Studio, an older release", engine.NameLMStudio, "", nil, "qwen3-8b", ""},
+		{"LM Studio on another port, which no reply names", engine.NameGeneric, lm, answers(lmModels), "gemma-4-e4b-it", proto.SwitchEffort},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := http.NewServeMux()
