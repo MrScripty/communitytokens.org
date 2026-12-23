@@ -400,7 +400,7 @@ func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (b
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
-	shared := p.hub.models(box)
+	shared, engineName := p.hub.chatCard(box)
 	switch r.URL.Path {
 	case pathChatCompletions:
 		maxTokens, err := p.maxTokens(sctx)
@@ -408,7 +408,7 @@ func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, 
 			log.Printf("max_tokens setting: %v", err)
 			return proto.Frame{}, "", false, requestMedia{}, errInternal
 		}
-		shaped, model, err := ShapeRequest(body, shared, maxTokens)
+		shaped, model, err := ShapeRequest(body, shared, ChatLimits{Engine: engineName, Answer: maxTokens})
 		if err != nil {
 			return proto.Frame{}, "", false, requestMedia{}, err
 		}
@@ -965,7 +965,7 @@ func newID() string {
 
 // shapedKeys are the top-level keys ShapeRequest reads or sets, besides "model".
 var shapedKeys = []string{"max_tokens", "max_completion_tokens", "num_predict", "options", "n", "stream",
-	"stream_options", "think", "reasoning_effort"}
+	"stream_options", keyThink, keyEffort, keyReason, keyTemplate}
 
 // blockedIntegrationKeys are vendor-specific top-level request keys that ask a local engine or
 // wrapper to execute MCP servers or server-side tool integrations on the producer's machine.
@@ -974,12 +974,12 @@ var blockedIntegrationKeys = []string{"integrations", "mcp_servers"}
 
 // ShapeRequest applies the box limits to a chat completion body: it requires a shared model, named
 // once and spelled exactly "model" (the proxy calls it before the queue), refuses any other key it
-// sets spelled otherwise, caps max_tokens (and max_completion_tokens) at maxTokens, the answer cap
-// (a body without max_tokens gets it), removes Ollama's num_predict (top level or in options) unless
-// it is from 1 to maxTokens, forces n to 1, asks a stream for its usage, and merges the model's
-// ThinkOff fields when the caller sets neither think nor reasoning_effort. It returns the new body
-// and the model.
-func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, string, error) {
+// sets spelled otherwise, caps max_tokens (and max_completion_tokens) at the answer cap (a body
+// without max_tokens gets it), removes Ollama's num_predict (top level or in options) unless it is
+// from 1 to the answer cap, forces n to 1, asks a stream for its usage, and puts the caller's choice
+// on thinking in the serving engine's form, off when the caller makes none (shapeThinking). It
+// returns the new body and the model.
+func ShapeRequest(body []byte, shared []proto.Model, lim ChatLimits) ([]byte, string, error) {
 	if len(body) > MaxBody {
 		return nil, "", ErrTooLarge
 	}
@@ -1020,16 +1020,16 @@ func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, str
 	if found == nil {
 		return nil, "", fmt.Errorf("model not shared: %s", model)
 	}
-	req["max_tokens"] = capTokens(req["max_tokens"], maxTokens)
+	req["max_tokens"] = capTokens(req["max_tokens"], lim.Answer)
 	if raw, ok := req["max_completion_tokens"]; ok {
-		req["max_completion_tokens"] = capTokens(raw, maxTokens)
+		req["max_completion_tokens"] = capTokens(raw, lim.Answer)
 	}
-	if raw, ok := req["num_predict"]; ok && !withinCap(raw, maxTokens) {
+	if raw, ok := req["num_predict"]; ok && !withinCap(raw, lim.Answer) {
 		delete(req, "num_predict")
 	}
 	var opts map[string]json.RawMessage
 	if json.Unmarshal(req["options"], &opts) == nil && opts != nil {
-		if raw, ok := opts["num_predict"]; ok && !withinCap(raw, maxTokens) {
+		if raw, ok := opts["num_predict"]; ok && !withinCap(raw, lim.Answer) {
 			delete(opts, "num_predict")
 			b, _ := json.Marshal(opts)
 			req["options"] = b
@@ -1050,18 +1050,7 @@ func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, str
 		b, _ := json.Marshal(opts)
 		req["stream_options"] = b
 	}
-	_, think := req["think"]
-	_, effort := req["reasoning_effort"]
-	if len(found.ThinkOff) > 0 && !think && !effort {
-		var extra map[string]json.RawMessage
-		if json.Unmarshal(found.ThinkOff, &extra) == nil {
-			for k, v := range extra {
-				if _, set := req[k]; !set {
-					req[k] = v
-				}
-			}
-		}
-	}
+	shapeThinking(req, *found, lim.Engine)
 	out, err := json.Marshal(req)
 	return out, model, err
 }
