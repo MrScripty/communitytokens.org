@@ -37,7 +37,8 @@ var (
 	// unswitchedNameRE the releases of those families that have no switch.
 	switchedNameRE   = regexp.MustCompile(`qwen-?[34]|gemma-?4`)
 	unswitchedNameRE = regexp.MustCompile(`coder|instruct|thinking|embed|rerank`)
-	// alwaysThinksRE matches the lower-cased names of models that think on every call.
+	// alwaysThinksRE matches the lower-cased names of models that think on every call. On Ollama
+	// gpt-oss and DeepSeek-R1 do so with "think": false too.
 	alwaysThinksRE = regexp.MustCompile(`deepseek-?r1|qwq|gpt-?oss|glm-?5\.3|minimax-?m2|qwen3.*thinking`)
 )
 
@@ -113,6 +114,19 @@ func reasonChoice(raw json.RawMessage) choice {
 	return max(choiceOf(r["enabled"]), choiceOf(r["effort"]))
 }
 
+// field is raw's value under name, or nil when raw is no object or lacks it.
+func field(raw json.RawMessage, name string) json.RawMessage {
+	var o map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &o)
+	return o[name]
+}
+
+// saysNone reports whether raw is the effort "none".
+func saysNone(raw json.RawMessage) bool {
+	var s string
+	return json.Unmarshal(raw, &s) == nil && s == "none"
+}
+
 // shapeThinking puts the caller's choice on thinking in the form of m's switch. A caller who says
 // nothing gets thinking off, and one "on" outweighs any "off". A body for a model with no known
 // switch stays as sent, and so does one whose chat_template_kwargs is no object, which the engine
@@ -122,6 +136,7 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 	var tmpl map[string]json.RawMessage
 	object := req[keyTemplate] == nil || json.Unmarshal(req[keyTemplate], &tmpl) == nil
 	said := map[string]choice{keyThink: choiceOf(req[keyThink]), keyEffort: choiceOf(req[keyEffort]), keyReason: reasonChoice(req[keyReason])}
+	none := saysNone(req[keyEffort]) || saysNone(field(req[keyReason], "effort"))
 	inTmpl := map[string]choice{}
 	for _, v := range []string{proto.SwitchEnableThinking, proto.SwitchThinking} {
 		inTmpl[v] = choiceOf(tmpl[v])
@@ -131,7 +146,9 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 		asked = asked || c == choiceOn
 	}
 	known := sw.off != nil || sw.variable != ""
-	thinks = asked && !sw.none || !known && alwaysThinksRE.MatchString(strings.ToLower(m.Name))
+	// ThinkOff says that Ollama takes think, and some of its models think through it.
+	proven := known && len(m.ThinkOff) == 0
+	thinks = asked && !sw.none || !proven && alwaysThinksRE.MatchString(strings.ToLower(m.Name))
 	if !known || !object {
 		return thinks
 	}
@@ -164,6 +181,11 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 				req[k] = v
 			}
 		}
+		// Ollama's /v1 ignores think and reads the effort. ct-agent sends a call there when the native
+		// chat cannot carry it, and before 0.1.16 leaves the body as it comes.
+		if none && len(m.ThinkOff) > 0 {
+			req[keyEffort] = json.RawMessage(`"none"`)
+		}
 	}
 	return thinks
 }
@@ -172,10 +194,17 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 // own tokens.
 const contextSpare = 512
 
+// pictureTokens is the most a picture counts for: Qwen's vision models read their largest one as
+// 16384 tokens.
+const pictureTokens = 16384
+
+// pictureRE matches a picture written into a message as a data URI. JSON may escape its slashes.
+var pictureRE = regexp.MustCompile(`data:image\\?/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\\]+`)
+
 // giveRoom raises the limit of a call that thinks to lim.Thinking, so the reasoning leaves room for
-// the answer. A model whose context is known gets what the prompt leaves of it, counting a token for
-// every two bytes. A call whose own limit is higher keeps it. llama-server also takes a limit on the
-// reasoning alone, which keeps the answer at the length the caller asked for.
+// the answer. A model whose context is known gets what the prompt leaves of it (promptTokens). A
+// call whose own limit is higher keeps it. llama-server also takes a limit on the reasoning alone,
+// which keeps the answer at the length the caller asked for.
 func giveRoom(req map[string]json.RawMessage, m proto.Model, lim ChatLimits) {
 	own := tokenCount(req["max_tokens"])
 	if n := tokenCount(req["max_completion_tokens"]); n > 0 {
@@ -183,7 +212,7 @@ func giveRoom(req map[string]json.RawMessage, m proto.Model, lim ChatLimits) {
 	}
 	room := lim.Thinking
 	if m.ContextLength > 0 {
-		room = min(room, m.ContextLength-(encodedLen(req["messages"])+encodedLen(req["tools"]))/2-contextSpare)
+		room = min(room, m.ContextLength-promptTokens(req)-contextSpare)
 	}
 	if room <= own {
 		return
@@ -209,14 +238,22 @@ func tokenCount(raw json.RawMessage) int {
 	return int(n)
 }
 
-// encodedLen is raw's length as ShapeRequest writes it out, so shaping a body twice counts the
-// same prompt.
-func encodedLen(raw json.RawMessage) int {
-	if raw == nil {
-		return 0
+// promptTokens is a high guess at the tokens of req's messages and tools: one for every two bytes,
+// and pictureTokens at most for a picture. It measures them as ShapeRequest writes them out, so
+// shaping a body twice counts the same prompt.
+func promptTokens(req map[string]json.RawMessage) int {
+	size := 0
+	for _, k := range []string{"messages", "tools"} {
+		if req[k] == nil {
+			continue
+		}
+		b, _ := json.Marshal(req[k])
+		size += len(b)
+		for _, at := range pictureRE.FindAllIndex(b, -1) {
+			size -= max(0, at[1]-at[0]-2*pictureTokens)
+		}
 	}
-	b, _ := json.Marshal(raw)
-	return len(b)
+	return size / 2
 }
 
 // thinkingTokensOf reads a thinking_tokens setting under an answer cap: "off" is 0, which raises

@@ -143,13 +143,13 @@ Measured on production on 11 December 2026: the first streamed token reached the
 
 | The card says | A call that names no choice, or asks for off | A call that asks for thinking |
 |---|---|---|
-| `think_off` (Ollama) | those fields | the caller's fields |
+| `think_off` (Ollama) | those fields, with `reasoning_effort: "none"` beside them when the caller sent it | the caller's fields |
 | `think_switch` `enable_thinking` or `thinking` | `chat_template_kwargs` with that variable false | that variable true, without the effort level |
 | `think_switch` `effort` (LM Studio) | `reasoning_effort: "none"` | the caller's fields |
 | `think_switch` `none` | as sent | as sent |
 | neither, as from an older agent | by the model's name (Qwen 3 and 4, Gemma 4): `reasoning_effort: "none"` on LM Studio, `enable_thinking` false on other engines, and as sent on Ollama | by the same rule |
 
-A call that thinks, by its caller's choice or because its model has no switch, gets `max_tokens` and `max_completion_tokens` of four times the answer cap, at most 32,768, within the model's context, and never less than it would get otherwise. `ct-gateway admin thinking-tokens N` sets another limit, from 1 to 32,768, and `off` turns the room off; the proxy reads it with the answer cap, at most once in 2 s (`giveRoom`, `internal/gateway/thinking.go`; `chatLimits`, `internal/gateway/proxy.go`). On llama-server such a call also gets `reasoning_budget_tokens`, the raised limit less the caller's own, unless the caller sent a budget.
+A call thinks when its caller asks for it, unless the card says the model has no switch, and when its model is known by name to think on every call and the card names no `think_switch` that works: DeepSeek-R1, QwQ, gpt-oss, GLM 5.3, MiniMax M2 and the Qwen 3 thinking releases. Such a call gets `max_tokens` and `max_completion_tokens` of four times the answer cap, at most 32,768, within what the prompt leaves of the model's context (a token for every two bytes, and at most 16,384 for a picture), and never less than it would get otherwise. `ct-gateway admin thinking-tokens N` sets another limit, from 1 to 32,768, and `off` turns the room off; the proxy reads it with the answer cap, at most once in 2 s (`giveRoom`, `internal/gateway/thinking.go`; `chatLimits`, `internal/gateway/proxy.go`). On llama-server such a call also gets `reasoning_budget_tokens`, the raised limit less the caller's own, unless the caller sent a budget.
 
 ### When an answer reaches the cap
 

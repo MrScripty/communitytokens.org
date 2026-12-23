@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/engine"
@@ -24,6 +25,8 @@ var thinkShared = []proto.Model{
 	{Name: "gemma4:e4b"},
 	{Name: "newer", ThinkSwitch: "a switch this gateway does not know"},
 	{Name: "deepseek-r1:7b"},
+	{Name: "gpt-oss:20b", ThinkOff: json.RawMessage(`{"think":false}`)},
+	{Name: "openai/gpt-oss-20b", ThinkSwitch: proto.SwitchEnableThinking},
 	{Name: "small", ThinkSwitch: proto.SwitchEnableThinking, ContextLength: 8192},
 }
 
@@ -91,6 +94,9 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 		"effort":   {"reasoning_effort": "none"},
 	} {
 		for _, extra := range offForms {
+			if model == "ollama" && strings.Contains(extra, `"none"`) {
+				continue // TestOllamaKeepsTheCallersNone
+			}
 			m := shapeOn(t, `{"model":"`+model+`"`+extra+`}`, lim)
 			if got := thinkingFields(m); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s with %q: thinking fields %v, want %v", model, extra, got, want)
@@ -120,6 +126,28 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestOllamaKeepsTheCallersNone: ct-agent sends a call its native chat cannot carry through
+// Ollama's /v1, which ignores think and reads the effort. An agent before 0.1.16 leaves the body
+// as it comes, so the caller's "none" stays beside think.
+func TestOllamaKeepsTheCallersNone(t *testing.T) {
+	lim := ChatLimits{Engine: engineOllama, Answer: DefaultMaxTokens, Thinking: 16384}
+	want := map[string]any{"think": false, "reasoning_effort": "none"}
+	for _, extra := range []string{
+		`,"reasoning_effort":"none"`,
+		`,"reasoning_effort":"none","think":false`,
+		`,"reasoning":{"effort":"none"}`,
+		`,"reasoning_effort":"none","chat_template_kwargs":{"enable_thinking":false}`,
+	} {
+		m := shapeOn(t, `{"model":"ollama","response_format":{"type":"json_object"},"max_tokens":300`+extra+`}`, lim)
+		if got := thinkingFields(m); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: thinking fields %v, want %v", extra, got, want)
+		}
+		if m["max_tokens"] != 300.0 {
+			t.Errorf("%s: max_tokens %v, want the caller's 300", extra, m["max_tokens"])
+		}
+	}
 }
 
 // TestThinkingOffByName: a card from an older agent says nothing about the switch, so the engine

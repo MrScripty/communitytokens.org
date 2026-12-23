@@ -189,9 +189,9 @@ func TestShapeRequest(t *testing.T) {
 			t.Fatalf("model without ThinkOff: %v", m)
 		}
 	})
-	t.Run("reasoning_effort none becomes think false", func(t *testing.T) {
+	t.Run("reasoning_effort none gets think false beside it", func(t *testing.T) {
 		m := shape(t, `{"model":"qwen4:35b-a3b","reasoning_effort":"none"}`)
-		if _, ok := m["reasoning_effort"]; ok || m["think"] != false {
+		if m["reasoning_effort"] != "none" || m["think"] != false {
 			t.Fatalf("%v", m)
 		}
 	})

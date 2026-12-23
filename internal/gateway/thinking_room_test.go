@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/engine"
+	"github.com/past5/communitytokens.org/internal/proto"
 )
 
 // TestThinkingOnGetsRoom: a call that thinks, by the caller's choice or because its model always
@@ -31,6 +32,9 @@ func TestThinkingOnGetsRoom(t *testing.T) {
 		{"asked of a model nobody knows", "unknown", `,"think":true,"max_tokens":700`, room, "max_tokens", 16384.0},
 		{"a model that always thinks", "deepseek-r1:7b", `,"max_tokens":700`, room, "max_tokens", 16384.0},
 		{"a model that always thinks, asked not to", "deepseek-r1:7b", `,"think":false,"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a model that thinks through Ollama's off", "gpt-oss:20b", `,"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a model that thinks through Ollama's off, asked not to", "gpt-oss:20b", `,"think":false,"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a switch the engine showed outweighs the name", "openai/gpt-oss-20b", `,"max_tokens":700`, room, "max_tokens", 700.0},
 		{"max_completion_tokens", "enable", `,"think":true,"max_completion_tokens":900`, room, "max_completion_tokens", 16384.0},
 		{"max_tokens beside max_completion_tokens", "enable", `,"think":true,"max_completion_tokens":900`, room, "max_tokens", 16384.0},
 		{"max_completion_tokens the caller left out", "enable", `,"think":true,"max_tokens":700`, room, "max_completion_tokens", nil},
@@ -46,6 +50,41 @@ func TestThinkingOnGetsRoom(t *testing.T) {
 		m := shapeOn(t, `{"model":"`+tc.model+`"`+tc.extra+`}`, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens, Thinking: tc.thinking})
 		if got := m[tc.key]; got != tc.want {
 			t.Errorf("%s: %s %v, want %v", tc.name, tc.key, got, tc.want)
+		}
+	}
+}
+
+// TestPictureLeavesRoom: a picture in a message is base64 text many times longer than the tokens
+// the model reads it as, so it counts as pictureTokens at most.
+func TestPictureLeavesRoom(t *testing.T) {
+	picture := func(kind string, n int) string {
+		return `{"type":"image_url","image_url":{"url":"data:` + kind + `;base64,` + strings.Repeat("A", n) + `"}}`
+	}
+	for _, tc := range []struct {
+		name, parts string
+		context     int
+		want        float64
+	}{
+		{"a photo", picture("image/jpeg", 400_000), 131072, 16384},
+		{"two photos", picture("image/jpeg", 400_000) + "," + picture("image/png", 400_000), 131072, 16384},
+		{"slashes escaped", strings.ReplaceAll(picture("image/jpeg", 400_000), "/", `\/`), 131072, 16384},
+		{"more photos than the context holds", strings.Repeat(picture("image/jpeg", 40_000)+",", 8) + picture("image/jpeg", 40_000), 131072, 300},
+		{"a context one photo can fill", picture("image/jpeg", 400_000), 16384, 300},
+		{"text as long as a photo", `{"type":"text","text":"` + strings.Repeat("A", 400_000) + `"}`, 131072, 300},
+	} {
+		shared := []proto.Model{{Name: "seer", ContextLength: tc.context, ThinkSwitch: proto.SwitchEnableThinking}}
+		body := `{"model":"seer","think":true,"max_tokens":300,"messages":[{"role":"user","content":[` + tc.parts + `]}]}`
+		out, _, err := ShapeRequest([]byte(body), shared, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens, Thinking: 16384})
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		var got map[string]any
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["max_tokens"] != tc.want {
+			t.Errorf("%s: max_tokens %v, want %v", tc.name, got["max_tokens"], tc.want)
 		}
 	}
 }

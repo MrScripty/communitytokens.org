@@ -175,6 +175,7 @@ func TestV1KeepsThinkingOff(t *testing.T) {
 		{"on", "0.40.21", `"think":true`, true, nil},
 		{"an effort", "0.40.21", `"reasoning_effort":"high"`, nil, "high"},
 		{"an effort beside off", "0.40.21", `"think":false,"reasoning_effort":"high"`, false, "high"},
+		{"off, as a gateway writes a caller's none", "0.40.21", `"think":false,"reasoning_effort":"none"`, false, "none"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng, gw := newStubEngine(t), newFakeGateway(t)

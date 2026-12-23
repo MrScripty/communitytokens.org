@@ -103,7 +103,8 @@ rule kept at the gateway reaches every box with one deploy.
 
 An Ollama call the native chat cannot carry, such as one with
 `response_format`, goes to `/v1` with `reasoning_effort: "none"` on 0.12.4
-and later.
+and later. A caller's own "none" stays beside `think: false`, since an agent
+before 0.1.16 passes the body on as it came.
 
 **The gateway shapes the call:**
 
@@ -113,11 +114,13 @@ and later.
   the effort level is dropped, since templates refuse each other's levels.
   Other models get the caller's fields as sent.
 - Thinking on, or a model that always thinks (DeepSeek-R1, QwQ, gpt-oss,
-  GLM-5.3, MiniMax M2 and Qwen3 Thinking, by name, with no switch on the
-  card): `max_tokens` and
+  GLM-5.3, MiniMax M2 and Qwen3 Thinking, by name, unless ct-agent found a
+  switch that works; on Ollama, gpt-oss and DeepSeek-R1 think with
+  `think: false` too): `max_tokens` and
   `max_completion_tokens` both become four times the answer cap. That is
   16,384 today and at most 32,768, within the model's context, and never
-  below what the caller would get now.
+  below what the caller would get now. A picture counts as 16,384 tokens of
+  the context at most.
 - On llama-server such a call also gets `reasoning_budget_tokens`: the raised
   limit less the caller's own, so the answer keeps the length asked for. A
   budget the caller sent stays.

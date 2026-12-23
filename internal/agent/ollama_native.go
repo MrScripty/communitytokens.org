@@ -104,8 +104,8 @@ var knownMessageFields = map[string]bool{
 // stop and stream; tools that are named functions, which go as sent; tool_choice "auto", Ollama's
 // only behaviour, and "none", which sends no tools; and three fields only in the form the native
 // chat gives anyway: stream_options asking for usage alone (the native answer always reports it),
-// n of 1, and "think": false (the gateway adds it from the card when the caller sets neither think
-// nor reasoning_effort). A message carries a role and content: text, text parts, or base64
+// n of 1, and "think": false (the gateway adds it from the card unless the caller asks for
+// thinking). A message carries a role and content: text, text parts, or base64
 // data-URI image_url parts (which Ollama's /api/chat takes in messages[].images so vision models
 // keep thinking off). An assistant's message also carries function tool_calls, and a tool's
 // message its tool_call_id and name. A null counts as left out. Any other field, response_format,
