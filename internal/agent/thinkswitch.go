@@ -22,7 +22,7 @@ func thinkSwitch(ctx context.Context, client *http.Client, info proto.EngineInfo
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	switch info.Name {
-	case "Ollama":
+	case proto.EngineOllama:
 		return ""
 	case engine.NameLMStudio:
 		return listedSwitch(ctx, client, info.BaseURL+"/api/v1/models", model)

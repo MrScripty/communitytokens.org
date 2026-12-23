@@ -42,9 +42,9 @@
 **Interfaces:**
 - Produces, in `proto`: `Model.ThinkSwitch string` with tag `json:"think_switch,omitempty"`, and constants `SwitchEnableThinking = "enable_thinking"`, `SwitchThinking = "thinking"`, `SwitchEffort = "effort"`, `SwitchNone = "none"`. Empty means unknown. An unlisted value counts as unknown.
 - Produces, in `gateway`:
-  - `type ChatLimits struct { Engine string; Answer, Thinking int }`. `Thinking` 0 raises nothing.
-  - `ShapeRequest(body []byte, shared []proto.Model, lim ChatLimits) ([]byte, string, error)`
-  - `func (h *Hub) chatCard(box string) (models []proto.Model, engine string)`, read under one lock.
+  - `type ChatLimits struct { Answer, Thinking int }`. `Thinking` 0 raises nothing.
+  - `ShapeRequest(body []byte, shared []proto.Model, engineName string, lim ChatLimits) ([]byte, string, error)`
+  - `func (h *Hub) modelsAndEngine(box string) (models []proto.Model, engine string)`, read under one lock.
   - `func shapeThinking(req map[string]json.RawMessage, m proto.Model, engine string) (thinks bool)`
 
 **Rules for `shapeThinking`:**
@@ -65,7 +65,7 @@
   - Keep `TestTemplateKwargsSpelledExactly`.
 - [ ] **Step 2: Update the existing tests.** Pass `ChatLimits{Answer: n}` at each call in `proxy_test.go` and `fuzz_test.go`. Change "reasoning_effort left alone" to expect `think: false` and no `reasoning_effort`. Add fuzz seeds for each form and models with each switch.
 - [ ] **Step 3: Run** `go test ./internal/gateway -run 'Thinking|TemplateKwargs|ShapeRequest' -count=1`. Expected: build failure, undefined `ChatLimits`.
-- [ ] **Step 4: Implement**, with `prepareRelay` passing the engine from `chatCard`.
+- [ ] **Step 4: Implement**, with `prepareRelay` passing the engine from `modelsAndEngine`.
 - [ ] **Step 5: Run** the same command, then `go test ./internal/gateway -run '^$' -fuzz FuzzShapeRequest -fuzztime 20s`. Expected: both pass.
 - [ ] **Step 6: Commit** `feat(gateway): turn thinking off in each engine's own form`
 
@@ -81,7 +81,7 @@
   - `settingThinkingTokens = "thinking_tokens"`
   - `func thinkingTokensOf(v string, answer int) int`: `"off"` is 0; 1 to 32768 is itself; anything else is `min(4*answer, maxTokensCeiling)`
   - `func (p *Proxy) chatLimits(ctx context.Context) (ChatLimits, error)`: both settings, read at most once in `capTTL`. `maxTokens` stays for the pages.
-  - `func giveRoom(req map[string]json.RawMessage, m proto.Model, lim ChatLimits)`, called when `thinks` is true and `lim.Thinking > 0`
+  - `func giveRoom(req map[string]json.RawMessage, m proto.Model, engineName string, limit int)`, called when `thinks` is true and `lim.Thinking > 0`
 
 **Rules for `giveRoom`:**
 

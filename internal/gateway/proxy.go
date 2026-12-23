@@ -75,7 +75,7 @@ type Proxy struct {
 
 	limMu sync.Mutex // held while the token limits are read, so one read serves every request in capTTL
 	limAt time.Time  // when lim was read; zero before the first read
-	lim   ChatLimits // the token limits as the settings table gave them at limAt; Engine is empty
+	lim   ChatLimits // the token limits as the settings table gave them at limAt
 
 	rateMu  sync.Mutex // held while rate-limit overrides are read, cached for capTTL
 	rateAt  time.Time  // when rateMin/rateDay were read; zero before the first read
@@ -101,9 +101,9 @@ func (p *Proxy) maxTokens(ctx context.Context) (int, error) {
 	return lim.Answer, err
 }
 
-// chatLimits is the answer cap and the limit for a call that thinks (admin thinking-tokens), with
-// no engine named. It reads the database at most once in capTTL, so a chat completion adds no read
-// of its own, and a change applies within capTTL.
+// chatLimits is the answer cap and the limit for a call that thinks (admin thinking-tokens). It
+// reads the database at most once in capTTL, so a chat completion adds no read of its own, and a
+// change applies within capTTL.
 func (p *Proxy) chatLimits(ctx context.Context) (ChatLimits, error) {
 	p.limMu.Lock()
 	defer p.limMu.Unlock()
@@ -412,7 +412,7 @@ func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (b
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
-	shared, engineName := p.hub.chatCard(box)
+	shared, engineName := p.hub.modelsAndEngine(box)
 	switch r.URL.Path {
 	case pathChatCompletions:
 		lim, err := p.chatLimits(sctx)
@@ -420,8 +420,7 @@ func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, 
 			log.Printf("token limit settings: %v", err)
 			return proto.Frame{}, "", false, requestMedia{}, errInternal
 		}
-		lim.Engine = engineName
-		shaped, model, err := ShapeRequest(body, shared, lim)
+		shaped, model, err := ShapeRequest(body, shared, engineName, lim)
 		if err != nil {
 			return proto.Frame{}, "", false, requestMedia{}, err
 		}
@@ -993,7 +992,7 @@ var blockedIntegrationKeys = []string{"integrations", "mcp_servers"}
 // on thinking in the serving engine's form, off when the caller makes none (shapeThinking). A call
 // that thinks gets the thinking limit in place of the answer cap (giveRoom). It returns the new body
 // and the model.
-func ShapeRequest(body []byte, shared []proto.Model, lim ChatLimits) ([]byte, string, error) {
+func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim ChatLimits) ([]byte, string, error) {
 	if len(body) > MaxBody {
 		return nil, "", ErrTooLarge
 	}
@@ -1064,8 +1063,8 @@ func ShapeRequest(body []byte, shared []proto.Model, lim ChatLimits) ([]byte, st
 		b, _ := json.Marshal(opts)
 		req["stream_options"] = b
 	}
-	if shapeThinking(req, *found, lim.Engine) && lim.Thinking > 0 {
-		giveRoom(req, *found, lim)
+	if shapeThinking(req, *found, engineName) && lim.Thinking > 0 {
+		giveRoom(req, *found, engineName, lim.Thinking)
 	}
 	out, err := json.Marshal(req)
 	return out, model, err

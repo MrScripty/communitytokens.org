@@ -161,8 +161,19 @@ type Hardware struct {
 	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // usable GPU memory budget in GB
 }
 
+// The values of EngineInfo.Name that detection gives. A server that names itself in its Server
+// header keeps that name.
+const (
+	EngineOllama   = "Ollama"
+	EngineLMStudio = "LM Studio"
+	EngineVLLM     = "vLLM"
+	EngineLlama    = "llama.cpp llama-server"
+	EngineStrata   = "Strata"
+	EngineGeneric  = "OpenAI-compatible server"
+)
+
 type EngineInfo struct {
-	Name    string
+	Name    string // one of the Engine constants, or a server's own name
 	Version string
 	BaseURL string
 }

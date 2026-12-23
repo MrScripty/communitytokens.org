@@ -40,6 +40,7 @@ Owners update ct-agent by hand. A rule kept at the gateway reaches every box wit
 ## Options turned down
 
 - **Keep the rules in ct-agent.** Each rule would wait for every owner to update.
+- **Fold `think_off` into `think_switch`.** Agents up to 0.1.15 send `think_off` alone, and ct-agent reads it to choose Ollama's native chat, so both fields stay.
 - **Raise the ceiling alone.** A caller's small limit still returns an empty answer.
 - **Treat `max_completion_tokens` as a strict total.** OpenCode, LangChain and Zed send a user's answer limit under that name, so their users would keep getting empty answers.
 - **Limit the thinking on every engine.** Of the engines read, llama-server alone takes a budget per request without a start flag.

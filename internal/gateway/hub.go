@@ -234,9 +234,9 @@ func (h *Hub) models(box string) []proto.Model {
 	return nil
 }
 
-// chatCard returns the models box's agent shares and the name of the engine that serves them, both
+// modelsAndEngine returns the models box's agent shares and the name of the engine that serves them, both
 // from the card in its latest hello.
-func (h *Hub) chatCard(box string) (models []proto.Model, engineName string) {
+func (h *Hub) modelsAndEngine(box string) (models []proto.Model, engineName string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if b := h.boxes[box]; b != nil && b.card != nil {

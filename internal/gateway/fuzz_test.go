@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/past5/communitytokens.org/internal/engine"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -19,7 +18,7 @@ var fuzzShared = []proto.Model{{Name: "m1"}, {Name: "qwen4:35b-a3b", ThinkOff: j
 	{Name: "effort", ThinkSwitch: proto.SwitchEffort}, {Name: "plain", ThinkSwitch: proto.SwitchNone}, {Name: "qwen3-8b"},
 	{Name: "deepseek-r1:7b"}, {Name: "small", ThinkSwitch: proto.SwitchEnableThinking, ContextLength: 8192}}
 
-var fuzzLimits = ChatLimits{Engine: engine.NameLlama, Answer: DefaultMaxTokens, Thinking: 16384}
+var fuzzLimits = ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384}
 
 // FuzzShapeRequest: whatever body a consumer sends, a body ShapeRequest passes holds to the box
 // limits as an engine that decodes as Go does reads it (Ollama: keys without regard to case,
@@ -59,7 +58,7 @@ func FuzzShapeRequest(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		out, model, err := ShapeRequest(body, fuzzShared, fuzzLimits)
+		out, model, err := ShapeRequest(body, fuzzShared, proto.EngineLlama, fuzzLimits)
 		if err != nil {
 			if out != nil {
 				t.Fatalf("an error with a body: %v", err)
@@ -67,7 +66,7 @@ func FuzzShapeRequest(f *testing.F) {
 			return
 		}
 		checkShaped(t, body, out, model)
-		again, model2, err := ShapeRequest(out, fuzzShared, fuzzLimits)
+		again, model2, err := ShapeRequest(out, fuzzShared, proto.EngineLlama, fuzzLimits)
 		if err != nil || model2 != model || !bytes.Equal(again, out) {
 			t.Fatalf("shaping again changed it:\n%s\n%s\n%q %v", out, again, model2, err)
 		}

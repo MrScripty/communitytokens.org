@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -550,7 +549,7 @@ func apiError(status int, body []byte) error {
 // knows whether the model thinks, its calls keep the /v1 passthrough, and the caller says so.
 func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
 	wait time.Duration) (off json.RawMessage, numCtx int, read bool) {
-	if info.Name != "Ollama" {
+	if info.Name != proto.EngineOllama {
 		return nil, 0, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -1450,11 +1449,11 @@ func (r *runner) prepare(ctx context.Context) error {
 	}
 	old := r.relay
 	keep := "" // the model to preload: the first shared one, on Ollama with a keep-alive (warm.go)
-	if env.Preload && info.Name == "Ollama" && env.KeepAlive > 0 {
+	if env.Preload && info.Name == proto.EngineOllama && env.KeepAlive > 0 {
 		keep = shared[0].Name
 	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", v1Off: info.Name == "Ollama" && atLeast(info.Version, 0, 12, 4), warm: keep, now: env.Now, allowTools: allowTools,
+		keepAlive: env.KeepAlive, ollama: info.Name == proto.EngineOllama, v1Off: info.Name == proto.EngineOllama && atLeast(info.Version, 0, 12, 4), warm: keep, now: env.Now, allowTools: allowTools,
 		endpoints: epSet, say: r.say, keptAt: map[string]time.Time{}}
 	r.preload = keep
 	if old != nil {
@@ -2463,43 +2462,6 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry " + gap
 	}
 	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via, model)
-}
-
-// effortOff is raw with "think": false written as reasoning_effort "none", or raw itself when the
-// caller left think out, asked for thinking, or named an effort. body is raw decoded.
-func effortOff(raw []byte, body map[string]json.RawMessage) []byte {
-	on := true
-	effort := body["reasoning_effort"]
-	if json.Unmarshal(body["think"], &on) != nil || on || effort != nil && !isNull(effort) {
-		return raw
-	}
-	out := maps.Clone(body)
-	delete(out, "think")
-	out["reasoning_effort"] = json.RawMessage(`"none"`)
-	b, err := json.Marshal(out)
-	if err != nil {
-		return raw
-	}
-	return b
-}
-
-// atLeast reports whether version, as an engine names its release, is major.minor.patch or later.
-// It is false for a version it cannot read.
-func atLeast(version string, major, minor, patch int) bool {
-	version, _, _ = strings.Cut(version, "-") // a release candidate counts as its release
-	var got [3]int
-	parts := strings.Split(version, ".")
-	if len(parts) != len(got) {
-		return false
-	}
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return false
-		}
-		got[i] = n
-	}
-	return slices.Compare(got[:], []int{major, minor, patch}) >= 0
 }
 
 // jsonPost relays POST /v1/images/generations and POST /v1/audio/speech for a shared model.

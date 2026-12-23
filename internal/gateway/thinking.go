@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/past5/communitytokens.org/internal/engine"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -16,9 +15,8 @@ import (
 
 // ChatLimits is what ShapeRequest holds a chat call to.
 type ChatLimits struct {
-	Engine   string // the serving engine's name, from the box's card
-	Answer   int    // the answer cap: the most tokens a call that does not think gets
-	Thinking int    // the limit for a call that thinks; 0 raises nothing
+	Answer   int // the answer cap: the most tokens a call that does not think gets
+	Thinking int // the limit for a call that thinks; 0 raises nothing
 }
 
 // Request fields that speak of thinking.
@@ -28,9 +26,6 @@ const (
 	keyReason   = "reasoning"
 	keyTemplate = "chat_template_kwargs"
 )
-
-// engineOllama is the engine name on an Ollama box's card.
-const engineOllama = "Ollama"
 
 var (
 	// switchedNameRE matches the lower-cased names of model families whose thinking turns off, and
@@ -48,7 +43,7 @@ type thinkSwitch struct {
 	off      map[string]json.RawMessage // the fields that turn thinking off
 	variable string                     // or the chat template variable that sets it
 	none     bool                       // or the model has no switch
-	proven   bool                       // ct-agent saw the engine's switch change something
+	proven   bool                       // ct-agent saw the switch work; ThinkOff is no proof, since some Ollama models think through it
 }
 
 // switchOf is m's switch: what its card reports, else a guess from the engine and the model's
@@ -59,7 +54,7 @@ func switchOf(m proto.Model, engineName string) thinkSwitch {
 	if json.Unmarshal(m.ThinkOff, &off) == nil && len(off) > 0 {
 		return thinkSwitch{off: off}
 	}
-	if engineName == engineOllama {
+	if engineName == proto.EngineOllama {
 		return thinkSwitch{none: true}
 	}
 	kind, proven := m.ThinkSwitch, true
@@ -70,7 +65,7 @@ func switchOf(m proto.Model, engineName string) thinkSwitch {
 		name := strings.ToLower(m.Name)
 		if switchedNameRE.MatchString(name) && !unswitchedNameRE.MatchString(name) {
 			kind = proto.SwitchEnableThinking
-			if engineName == engine.NameLMStudio {
+			if engineName == proto.EngineLMStudio {
 				kind = proto.SwitchEffort
 			}
 		}
@@ -135,39 +130,51 @@ func saysNone(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &s) == nil && s == "none"
 }
 
+// choicesOf reads what each field of a request, and each variable of its chat template, says about
+// thinking. asked reports whether the caller asks for it: one "on" outweighs any "off".
+func choicesOf(req, tmpl map[string]json.RawMessage) (fields, vars map[string]choice, asked bool) {
+	fields = map[string]choice{keyThink: choiceOf(req[keyThink]), keyEffort: choiceOf(req[keyEffort]), keyReason: reasonChoice(req[keyReason])}
+	vars = map[string]choice{}
+	for _, v := range []string{proto.SwitchEnableThinking, proto.SwitchThinking} {
+		vars[v] = choiceOf(tmpl[v])
+	}
+	for _, said := range []map[string]choice{fields, vars} {
+		for _, c := range said {
+			asked = asked || c == choiceOn
+		}
+	}
+	return fields, vars, asked
+}
+
+// thinks reports whether the model called name will think on a call, given whether its caller asked
+// for that.
+func (sw thinkSwitch) thinks(name string, asked bool) bool {
+	return asked && !sw.none || !sw.proven && alwaysThinksRE.MatchString(strings.ToLower(name))
+}
+
 // shapeThinking puts the caller's choice on thinking in the form of m's switch. A caller who says
-// nothing gets thinking off, and one "on" outweighs any "off". A body for a model with no known
-// switch stays as sent, and so does one whose chat_template_kwargs is no object, which the engine
-// answers for. thinks reports whether the model will think on this call.
+// nothing gets thinking off. A body for a model with no known switch stays as sent, and so does one
+// whose chat_template_kwargs is no object, which the engine answers for. thinks reports whether the
+// model will think on this call.
 func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName string) (thinks bool) {
 	sw := switchOf(m, engineName)
 	var tmpl map[string]json.RawMessage
 	object := req[keyTemplate] == nil || json.Unmarshal(req[keyTemplate], &tmpl) == nil
-	said := map[string]choice{keyThink: choiceOf(req[keyThink]), keyEffort: choiceOf(req[keyEffort]), keyReason: reasonChoice(req[keyReason])}
+	fields, vars, asked := choicesOf(req, tmpl)
 	none := saysNone(req[keyEffort]) || saysNone(field(req[keyReason], "effort"))
-	inTmpl := map[string]choice{}
-	for _, v := range []string{proto.SwitchEnableThinking, proto.SwitchThinking} {
-		inTmpl[v] = choiceOf(tmpl[v])
-	}
-	asked := false
-	for _, c := range []choice{said[keyThink], said[keyEffort], said[keyReason], inTmpl[proto.SwitchEnableThinking], inTmpl[proto.SwitchThinking]} {
-		asked = asked || c == choiceOn
-	}
-	known := sw.off != nil || sw.variable != ""
-	// ThinkOff proves nothing: it says that Ollama takes think, and some of its models think through it.
-	thinks = asked && !sw.none || !sw.proven && alwaysThinksRE.MatchString(strings.ToLower(m.Name))
-	if !known || !object {
+	thinks = sw.thinks(m.Name, asked)
+	if sw.off == nil && sw.variable == "" || !object {
 		return thinks
 	}
 
 	// The caller's own "on" stays for a switch that is a request field, with its level.
 	stays := func(c choice) bool { return asked && sw.variable == "" && c == choiceOn }
-	for k, c := range said {
+	for k, c := range fields {
 		if !stays(c) {
 			delete(req, k)
 		}
 	}
-	for v, c := range inTmpl {
+	for v, c := range vars {
 		if !stays(c) {
 			delete(tmpl, v)
 		}
@@ -212,16 +219,16 @@ var (
 	pictureLinkRE = regexp.MustCompile(`"(?:image_)?url":"https?:`)
 )
 
-// giveRoom raises the limit of a call that thinks to lim.Thinking, so the reasoning leaves room for
-// the answer. A model whose context is known gets what the prompt leaves of it (promptTokens). A
-// call whose own limit is higher keeps it. llama-server also takes a limit on the reasoning alone,
-// which keeps the answer at the length the caller asked for.
-func giveRoom(req map[string]json.RawMessage, m proto.Model, lim ChatLimits) {
+// giveRoom raises the limit of a call that thinks to limit, so the reasoning leaves room for the
+// answer. A model whose context is known gets what the prompt leaves of it (promptTokens). A call
+// whose own limit is higher keeps it. llama-server also takes a limit on the reasoning alone, which
+// keeps the answer at the length the caller asked for.
+func giveRoom(req map[string]json.RawMessage, m proto.Model, engineName string, limit int) {
 	own := tokenCount(req["max_tokens"])
 	if n := tokenCount(req["max_completion_tokens"]); n > 0 {
 		own = min(own, n)
 	}
-	room := lim.Thinking
+	room := limit
 	if m.ContextLength > 0 {
 		room = min(room, m.ContextLength-promptTokens(req)-contextSpare)
 	}
@@ -232,7 +239,7 @@ func giveRoom(req map[string]json.RawMessage, m proto.Model, lim ChatLimits) {
 	if _, sent := req["max_completion_tokens"]; sent {
 		req["max_completion_tokens"] = req["max_tokens"]
 	}
-	if lim.Engine != engine.NameLlama {
+	if engineName != proto.EngineLlama {
 		return
 	}
 	_, reasoning := req["reasoning_budget_tokens"]

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/past5/communitytokens.org/internal/engine"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -36,13 +35,13 @@ var thinkShared = []proto.Model{
 
 // shapeOn shapes body under lim, checks that shaping again changes nothing, and returns the
 // shaped body.
-func shapeOn(t *testing.T, body string, lim ChatLimits) map[string]any {
+func shapeOn(t *testing.T, body, engineName string, lim ChatLimits) map[string]any {
 	t.Helper()
-	out, _, err := ShapeRequest([]byte(body), thinkShared, lim)
+	out, _, err := ShapeRequest([]byte(body), thinkShared, engineName, lim)
 	if err != nil {
 		t.Fatalf("%s: %v", body, err)
 	}
-	again, _, err := ShapeRequest(out, thinkShared, lim)
+	again, _, err := ShapeRequest(out, thinkShared, engineName, lim)
 	if err != nil || !bytes.Equal(again, out) {
 		t.Fatalf("shaping again changed it:\n%s\n%s\n%v", out, again, err)
 	}
@@ -90,7 +89,7 @@ var offForms = []string{
 // in any form the engines define, reaches the engine with the model's own switch alone. An engine
 // can refuse a form it lacks: vLLM 0.11 takes only low, medium and high as reasoning_effort.
 func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
-	lim := ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens}
+	engineName, lim := proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens}
 	for model, want := range map[string]map[string]any{
 		"ollama":   {"think": false},
 		"enable":   kwargs("enable_thinking", false),
@@ -101,7 +100,7 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 			if model == "ollama" && strings.Contains(extra, `"none"`) {
 				continue // TestOllamaKeepsTheCallersNone
 			}
-			m := shapeOn(t, `{"model":"`+model+`"`+extra+`}`, lim)
+			m := shapeOn(t, `{"model":"`+model+`"`+extra+`}`, engineName, lim)
 			if got := thinkingFields(m); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s with %q: thinking fields %v, want %v", model, extra, got, want)
 			}
@@ -111,12 +110,12 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 		}
 	}
 	t.Run("other template variables stay", func(t *testing.T) {
-		m := shapeOn(t, `{"model":"enable","chat_template_kwargs":{"custom":1}}`, lim)
+		m := shapeOn(t, `{"model":"enable","chat_template_kwargs":{"custom":1}}`, engineName, lim)
 		want := map[string]any{"chat_template_kwargs": map[string]any{"custom": 1.0, "enable_thinking": false}}
 		if got := thinkingFields(m); !reflect.DeepEqual(got, want) {
 			t.Errorf("%v, want %v", got, want)
 		}
-		m = shapeOn(t, `{"model":"effort","chat_template_kwargs":{"custom":1,"thinking":false}}`, lim)
+		m = shapeOn(t, `{"model":"effort","chat_template_kwargs":{"custom":1,"thinking":false}}`, engineName, lim)
 		want = map[string]any{"chat_template_kwargs": map[string]any{"custom": 1.0}, "reasoning_effort": "none"}
 		if got := thinkingFields(m); !reflect.DeepEqual(got, want) {
 			t.Errorf("%v, want %v", got, want)
@@ -124,7 +123,7 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 	})
 	t.Run("a model with no switch gets the body as the caller wrote it", func(t *testing.T) {
 		for _, model := range []string{"plain", "unknown"} {
-			m := shapeOn(t, `{"model":"`+model+`","reasoning_effort":"none","think":false}`, lim)
+			m := shapeOn(t, `{"model":"`+model+`","reasoning_effort":"none","think":false}`, engineName, lim)
 			if got, want := thinkingFields(m), (map[string]any{"reasoning_effort": "none", "think": false}); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s: %v, want %v", model, got, want)
 			}
@@ -136,7 +135,7 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 // Ollama's /v1, which ignores think and reads the effort. An agent before 0.1.16 leaves the body
 // as it comes, so the caller's "none" stays beside think.
 func TestOllamaKeepsTheCallersNone(t *testing.T) {
-	lim := ChatLimits{Engine: engineOllama, Answer: DefaultMaxTokens, Thinking: 16384}
+	engineName, lim := proto.EngineOllama, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384}
 	want := map[string]any{"think": false, "reasoning_effort": "none"}
 	for _, extra := range []string{
 		`,"reasoning_effort":"none"`,
@@ -144,7 +143,7 @@ func TestOllamaKeepsTheCallersNone(t *testing.T) {
 		`,"reasoning":{"effort":"none"}`,
 		`,"reasoning_effort":"none","chat_template_kwargs":{"enable_thinking":false}`,
 	} {
-		m := shapeOn(t, `{"model":"ollama","response_format":{"type":"json_object"},"max_tokens":300`+extra+`}`, lim)
+		m := shapeOn(t, `{"model":"ollama","response_format":{"type":"json_object"},"max_tokens":300`+extra+`}`, engineName, lim)
 		if got := thinkingFields(m); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: thinking fields %v, want %v", extra, got, want)
 		}
@@ -163,20 +162,20 @@ func TestThinkingOffByName(t *testing.T) {
 		engine, model string
 		want          map[string]any
 	}{
-		{engine.NameVLLM, "Qwen/Qwen4-35B-A3B", enable},
-		{engine.NameLlama, "Qwen/Qwen4-35B-A3B", enable},
-		{engine.NameGeneric, "Qwen/Qwen4-35B-A3B", enable},
-		{engine.NameLMStudio, "Qwen/Qwen4-35B-A3B", effort},
-		{"Ollama", "Qwen/Qwen4-35B-A3B", none},
-		{engine.NameVLLM, "gemma4:e4b", enable},
-		{engine.NameLMStudio, "gemma4:e4b", effort},
-		{engine.NameVLLM, "qwen3-coder", none},
-		{engine.NameLMStudio, "qwen3-coder", none},
-		{engine.NameVLLM, "Qwen3-Next-80B-A3B-Instruct", none},
-		{engine.NameVLLM, "newer", none}, // an unlisted switch counts as unknown, and the name says nothing
-		{engine.NameVLLM, "unknown", none},
+		{proto.EngineVLLM, "Qwen/Qwen4-35B-A3B", enable},
+		{proto.EngineLlama, "Qwen/Qwen4-35B-A3B", enable},
+		{proto.EngineGeneric, "Qwen/Qwen4-35B-A3B", enable},
+		{proto.EngineLMStudio, "Qwen/Qwen4-35B-A3B", effort},
+		{proto.EngineOllama, "Qwen/Qwen4-35B-A3B", none},
+		{proto.EngineVLLM, "gemma4:e4b", enable},
+		{proto.EngineLMStudio, "gemma4:e4b", effort},
+		{proto.EngineVLLM, "qwen3-coder", none},
+		{proto.EngineLMStudio, "qwen3-coder", none},
+		{proto.EngineVLLM, "Qwen3-Next-80B-A3B-Instruct", none},
+		{proto.EngineVLLM, "newer", none}, // an unlisted switch counts as unknown, and the name says nothing
+		{proto.EngineVLLM, "unknown", none},
 	} {
-		m := shapeOn(t, `{"model":"`+tc.model+`"}`, ChatLimits{Engine: tc.engine, Answer: DefaultMaxTokens})
+		m := shapeOn(t, `{"model":"`+tc.model+`"}`, tc.engine, ChatLimits{Answer: DefaultMaxTokens})
 		if got := thinkingFields(m); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s on %s: %v, want %v", tc.model, tc.engine, got, tc.want)
 		}
@@ -206,7 +205,7 @@ func TestThinkingOnInTheEnginesOwnForm(t *testing.T) {
 		{"ollama", `,"think":false,"reasoning_effort":"high"`, map[string]any{"reasoning_effort": "high"}},
 		{"plain", `,"reasoning_effort":"high"`, map[string]any{"reasoning_effort": "high"}},
 	} {
-		m := shapeOn(t, `{"model":"`+tc.model+`"`+tc.extra+`}`, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens})
+		m := shapeOn(t, `{"model":"`+tc.model+`"`+tc.extra+`}`, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
 		if got := thinkingFields(m); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s with %s: %v, want %v", tc.model, tc.extra, got, tc.want)
 		}
@@ -218,7 +217,7 @@ func TestThinkingOnInTheEnginesOwnForm(t *testing.T) {
 func TestTemplateKwargsLeftWhenMalformed(t *testing.T) {
 	for _, model := range []string{"ollama", "enable", "variable", "effort", "plain", "unknown"} {
 		for raw, want := range map[string]any{`[]`: []any{}, `"x"`: "x", `5`: 5.0, `true`: true} {
-			m := shapeOn(t, `{"model":"`+model+`","chat_template_kwargs":`+raw+`}`, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens})
+			m := shapeOn(t, `{"model":"`+model+`","chat_template_kwargs":`+raw+`}`, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
 			if !reflect.DeepEqual(m["chat_template_kwargs"], want) {
 				t.Errorf("%s: kwargs %s became %v", model, raw, m["chat_template_kwargs"])
 			}
@@ -231,7 +230,7 @@ func TestTemplateKwargsSpelledExactly(t *testing.T) {
 		`{"model":"enable","Chat_Template_Kwargs":{"enable_thinking":true}}`: `key "Chat_Template_Kwargs" must be spelled "chat_template_kwargs"`,
 		`{"model":"enable","Reasoning":{"enabled":true}}`:                    `key "Reasoning" must be spelled "reasoning"`,
 	} {
-		_, _, err := ShapeRequest([]byte(body), thinkShared, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens})
+		_, _, err := ShapeRequest([]byte(body), thinkShared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
 		if err == nil || err.Error() != want {
 			t.Errorf("%s: err %v, want %s", body, err, want)
 		}
@@ -242,8 +241,8 @@ func TestTemplateKwargsSpelledExactly(t *testing.T) {
 // card names, for a card from an agent too old to report one.
 func TestRelayedCallTurnsThinkingOff(t *testing.T) {
 	for name, want := range map[string]map[string]any{
-		engine.NameLMStudio: {"reasoning_effort": "none"},
-		engine.NameVLLM:     kwargs("enable_thinking", false),
+		proto.EngineLMStudio: {"reasoning_effort": "none"},
+		proto.EngineVLLM:     kwargs("enable_thinking", false),
 	} {
 		e := newEnv(t, nil)
 		const box = "test-think"

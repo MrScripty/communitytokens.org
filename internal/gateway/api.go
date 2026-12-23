@@ -550,7 +550,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Card JSON. The hostname (a machine id input), the engine's URL and ThinkOff stay private.
+// Card JSON. The hostname (a machine id input), the engine's URL, ThinkOff and ThinkSwitch stay private.
 type cardView struct {
 	Name         string       `json:"name"`
 	NodeKind     string       `json:"node_kind"` // "dedicated" for enrolled ct-agent boxes

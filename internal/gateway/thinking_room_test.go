@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/past5/communitytokens.org/internal/engine"
 	"github.com/past5/communitytokens.org/internal/proto"
 )
 
@@ -49,7 +48,7 @@ func TestThinkingOnGetsRoom(t *testing.T) {
 		{"a model with no switch", "plain", `,"reasoning_effort":"high","max_tokens":700`, room, "max_tokens", 700.0},
 		{"room turned off", "enable", `,"think":true,"max_tokens":700`, 0, "max_tokens", 700.0},
 	} {
-		m := shapeOn(t, `{"model":"`+tc.model+`"`+tc.extra+`}`, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens, Thinking: tc.thinking})
+		m := shapeOn(t, `{"model":"`+tc.model+`"`+tc.extra+`}`, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens, Thinking: tc.thinking})
 		if got := m[tc.key]; got != tc.want {
 			t.Errorf("%s: %s %v, want %v", tc.name, tc.key, got, tc.want)
 		}
@@ -64,15 +63,15 @@ func TestRoomByEngine(t *testing.T) {
 		engine, model, extra string
 		want                 float64
 	}{
-		{engine.NameVLLM, "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B", ``, 16384},
-		{engine.NameLMStudio, "deepseek/deepseek-r1-0528-qwen3-8b", ``, 16384},
-		{engine.NameVLLM, "Qwen/Qwen4-35B-A3B", ``, 300},
-		{engineOllama, "llama3.1:8b", `,"reasoning_effort":"medium"`, 300},
-		{engineOllama, "llama3.1:8b", `,"think":true`, 300},
-		{engineOllama, "deepseek-r1:7b", ``, 16384},
-		{engine.NameVLLM, "llama3.1:8b", `,"reasoning_effort":"medium"`, 16384},
+		{proto.EngineVLLM, "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B", ``, 16384},
+		{proto.EngineLMStudio, "deepseek/deepseek-r1-0528-qwen3-8b", ``, 16384},
+		{proto.EngineVLLM, "Qwen/Qwen4-35B-A3B", ``, 300},
+		{proto.EngineOllama, "llama3.1:8b", `,"reasoning_effort":"medium"`, 300},
+		{proto.EngineOllama, "llama3.1:8b", `,"think":true`, 300},
+		{proto.EngineOllama, "deepseek-r1:7b", ``, 16384},
+		{proto.EngineVLLM, "llama3.1:8b", `,"reasoning_effort":"medium"`, 16384},
 	} {
-		m := shapeOn(t, `{"model":"`+tc.model+`","max_tokens":300`+tc.extra+`}`, ChatLimits{Engine: tc.engine, Answer: DefaultMaxTokens, Thinking: 16384})
+		m := shapeOn(t, `{"model":"`+tc.model+`","max_tokens":300`+tc.extra+`}`, tc.engine, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
 		if m["max_tokens"] != tc.want {
 			t.Errorf("%s on %s with %q: max_tokens %v, want %v", tc.model, tc.engine, tc.extra, m["max_tokens"], tc.want)
 		}
@@ -85,7 +84,7 @@ func TestRoomFitsTheContext(t *testing.T) {
 	const context, digits = 32768, 20000
 	shared := []proto.Model{{Name: "m", ContextLength: context, ThinkSwitch: proto.SwitchEnableThinking}}
 	body := `{"model":"m","think":true,"messages":[{"role":"user","content":"` + strings.Repeat("3,", digits/2) + `"}]}`
-	out, _, err := ShapeRequest([]byte(body), shared, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens, Thinking: 16384})
+	out, _, err := ShapeRequest([]byte(body), shared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +120,7 @@ func TestPictureLeavesRoom(t *testing.T) {
 	} {
 		shared := []proto.Model{{Name: "seer", ContextLength: tc.context, ThinkSwitch: proto.SwitchEnableThinking}}
 		body := `{"model":"seer","think":true,"max_tokens":300,"messages":[{"role":"user","content":[` + tc.parts + `]}]}`
-		out, _, err := ShapeRequest([]byte(body), shared, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens, Thinking: 16384})
+		out, _, err := ShapeRequest([]byte(body), shared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -145,13 +144,13 @@ func TestThinkingBudgetOnLlamaServer(t *testing.T) {
 		engine, extra string
 		want          any // nil: absent
 	}{
-		{engine.NameLlama, `,"think":true,"max_tokens":700`, 15684.0},
-		{engine.NameLlama, `,"think":true,"max_tokens":700,"reasoning_budget_tokens":50`, 50.0},
-		{engine.NameLlama, `,"think":true,"max_tokens":700,"thinking_budget_tokens":50`, nil},
-		{engine.NameLlama, `,"max_tokens":700`, nil},
-		{engine.NameVLLM, `,"think":true,"max_tokens":700`, nil},
+		{proto.EngineLlama, `,"think":true,"max_tokens":700`, 15684.0},
+		{proto.EngineLlama, `,"think":true,"max_tokens":700,"reasoning_budget_tokens":50`, 50.0},
+		{proto.EngineLlama, `,"think":true,"max_tokens":700,"thinking_budget_tokens":50`, nil},
+		{proto.EngineLlama, `,"max_tokens":700`, nil},
+		{proto.EngineVLLM, `,"think":true,"max_tokens":700`, nil},
 	} {
-		m := shapeOn(t, `{"model":"enable"`+tc.extra+`}`, ChatLimits{Engine: tc.engine, Answer: DefaultMaxTokens, Thinking: 16384})
+		m := shapeOn(t, `{"model":"enable"`+tc.extra+`}`, tc.engine, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
 		if got := m["reasoning_budget_tokens"]; got != tc.want {
 			t.Errorf("%s with %s: reasoning_budget_tokens %v, want %v", tc.engine, tc.extra, got, tc.want)
 		}
