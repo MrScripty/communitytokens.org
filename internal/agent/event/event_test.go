@@ -78,6 +78,12 @@ var samples = []struct {
 			"Serve it with: ct-agent run --token-stdin, with the box token on standard input"},
 	{&Configured{Box: "sevslaptop", Config: "/c.json"}, `"box":"sevslaptop","config":"/c.json"`,
 		"Updated /c.json.\nStart or restart ct-agent run to publish the updated card."},
+	{&Updated{CurrentVersion: "ct-agent 0.1.14 (abc1234)", BinaryPath: "/bin/ct-agent", SHA256: "deadbeef", Updated: false, UpToDate: true},
+		`"current_version":"ct-agent 0.1.14 (abc1234)","binary_path":"/bin/ct-agent","sha256":"deadbeef","updated":false,"up_to_date":true`,
+		"ct-agent 0.1.14 (abc1234) is already up to date."},
+	{&Updated{CurrentVersion: "ct-agent 0.1.13 (oldrev1)", NewVersion: "ct-agent 0.1.14 (newrev2)", BinaryPath: "/bin/ct-agent", SHA256: "cafebabe", Updated: true, Restarted: true, Service: "launchd"},
+		`"current_version":"ct-agent 0.1.13 (oldrev1)","new_version":"ct-agent 0.1.14 (newrev2)","binary_path":"/bin/ct-agent","sha256":"cafebabe","updated":true,"up_to_date":false,"restarted":true,"service":"launchd"`,
+		"Updated ct-agent 0.1.13 (oldrev1) -> ct-agent 0.1.14 (newrev2) at /bin/ct-agent.\nRestarted launchd service."},
 	{&Failure{Code: CodeEngineUnavailable, Message: "no engine answers"},
 		`"error":"engine_unavailable","message":"no engine answers"`, "ct-agent: no engine answers"},
 }
