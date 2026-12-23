@@ -1,4 +1,4 @@
-# 0051. Relay OpenAI embeddings as a capability of its own
+# 0052. Relay OpenAI embeddings as a capability of its own
 
 ## Status
 

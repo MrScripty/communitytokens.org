@@ -1543,6 +1543,44 @@ label,
   color: var(--quiet);
 }
 
+.voice-stage-engine {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+
+.identity-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.45rem;
+  padding: 0.55rem 0.65rem;
+  background: var(--paper);
+  border: 2px solid;
+  border-color: var(--mid) var(--light) var(--light) var(--mid);
+}
+
+.identity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.6rem;
+}
+
+.identity-hint {
+  font-size: 0.85rem;
+  color: var(--quiet);
+}
+
+.identity-template-row,
+.identity-checks,
+.identity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+
 .compose-actions {
   display: flex;
   flex: 0 0 auto;
