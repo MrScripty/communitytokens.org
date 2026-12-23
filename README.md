@@ -38,6 +38,10 @@
 
 ---
 
+## Why
+
+Community Tokens puts people in control of the intelligence they use. Members share the models on their own computers, and the network brings their judgement and those models together.
+
 ## How Public AI works
 
 <table>
