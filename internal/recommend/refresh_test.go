@@ -80,28 +80,34 @@ func TestRefreshKeepsScoresOfOtherLicencesOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	merged, updated, unmapped := MergeArtificialAnalysis(base, []AAModel{
-		{ID: "1", Name: "FLUX.1 [dev]", Slug: "flux-1-dev", Modality: "images", Score: 1300},
-		{ID: "2", Name: "FLUX 3.1 [klein]", Slug: "flux-3-1-klein", Modality: "images", Score: 1290},
-		{ID: "3", Name: "Fish Audio S1 mini", Slug: "fish-audio-s1-mini", Modality: "speech", Score: 1200},
-		{ID: "4", Name: "Muse Glimmer 30B", Slug: "muse-glimmer-30b", Modality: "language", Score: 6},
-	}, "2026-12-23")
-	if len(updated) != 0 || len(unmapped) != 4 {
-		t.Fatalf("updated = %v, unmapped = %+v, want no entry updated", updated, unmapped)
+	scoreboard := func(modality, body string) []AAModel {
+		models, err := parseAAModelsJSON([]byte(body), modality, "test scoreboard")
+		if err != nil || len(models) == 0 {
+			t.Fatalf("%s scoreboard = %v, %v", modality, models, err)
+		}
+		return models
 	}
-	for i, m := range merged.Models {
-		if m.QualityTier != base.Models[i].QualityTier {
-			t.Errorf("%s took tier %d from another model", m.ID, m.QualityTier)
+
+	for _, relatives := range [][]AAModel{
+		scoreboard("images", `[{"name":"FLUX.1 [dev]","slug":"flux-1-dev","open_weights":true,"elo":1300},
+			{"name":"FLUX 3.1 [klein]","slug":"flux-3-1-klein","open_weights":true,"elo":1290}]`),
+		scoreboard("speech", `[{"name":"Fish Audio S1 mini","slug":"fish-audio-s1-mini","open_weights":true,"elo":1200}]`),
+		scoreboard("language", `[{"name":"Muse Glimmer 30B","slug":"muse-glimmer-30b","open_weights":true,"intelligence_index":6}]`),
+	} {
+		_, updated, unmapped := MergeArtificialAnalysis(base, relatives, "2026-12-23")
+		if len(updated) != 0 || len(unmapped) != len(relatives) {
+			t.Errorf("updated = %v, unmapped = %+v, want no entry updated from %+v", updated, unmapped, relatives)
 		}
 	}
 
-	_, updated, _ = MergeArtificialAnalysis(base, []AAModel{
-		{ID: "5", Name: "FLUX.1 [schnell]", Slug: "flux-1-schnell", Modality: "images", Score: 1100},
-		{ID: "6", Name: "Fish Audio S2 Pro", Slug: "fish-audio-s2-pro", Modality: "speech", Score: 1150},
-		{ID: "7", Name: "Muse Glimmer 1.5 (xhigh)", Slug: "muse-glimmer-1-5", Modality: "language", Score: 34},
-	}, "2026-12-23")
-	if len(updated) != 3 {
-		t.Fatalf("updated = %v, want the three catalog models matched", updated)
+	for _, own := range [][]AAModel{
+		scoreboard("images", `[{"name":"FLUX.1 [schnell]","slug":"flux-1-schnell","open_weights":true,"elo":1100}]`),
+		scoreboard("speech", `[{"name":"Fish Audio S2 Pro","slug":"fish-audio-s2-pro","open_weights":true,"elo":1150}]`),
+		scoreboard("language", `[{"name":"Muse Glimmer 1.5 (xhigh)","slug":"muse-glimmer-1-5","open_weights":true,"intelligence_index":34}]`),
+	} {
+		if _, updated, _ := MergeArtificialAnalysis(base, own, "2026-12-23"); len(updated) != 1 {
+			t.Errorf("updated = %v, want the entry of %+v alone", updated, own)
+		}
 	}
 }
 
