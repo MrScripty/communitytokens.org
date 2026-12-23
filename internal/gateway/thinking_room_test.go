@@ -131,7 +131,7 @@ func TestPictureLeavesRoom(t *testing.T) {
 		}
 		// The rest of the message counts for a few tokens.
 		const slack = 200
-		if n := got["max_tokens"].(float64); n > tc.want || n < tc.want-slack {
+		if n, ok := got["max_tokens"].(float64); !ok || n > tc.want || n < tc.want-slack {
 			t.Errorf("%s: max_tokens %v, want %v or up to %d less", tc.name, n, tc.want, slack)
 		}
 	}
