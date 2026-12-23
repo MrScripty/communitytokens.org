@@ -1,0 +1,169 @@
+package gateway
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/past5/communitytokens.org/internal/engine"
+)
+
+// TestThinkingOnGetsRoom: a call that thinks, by the caller's choice or because its model always
+// does, gets the thinking limit, so the reasoning leaves room for the answer. Every other call
+// keeps its own limit.
+func TestThinkingOnGetsRoom(t *testing.T) {
+	const room = 16384
+	long := strings.Repeat("a", 24000)
+	for _, tc := range []struct {
+		name, model, extra string
+		thinking           int
+		key                string
+		want               any // nil: absent
+	}{
+		{"think true", "ollama", `,"think":true,"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a think level", "ollama", `,"think":"high","max_tokens":700`, room, "max_tokens", 16384.0},
+		{"an effort", "enable", `,"reasoning_effort":"high","max_tokens":700`, room, "max_tokens", 16384.0},
+		{"reasoning", "enable", `,"reasoning":{"enabled":true},"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a template variable", "enable", `,"chat_template_kwargs":{"enable_thinking":true},"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"no limit of the caller's", "enable", `,"think":true`, room, "max_tokens", 16384.0},
+		{"asked of a model nobody knows", "unknown", `,"think":true,"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a model that always thinks", "deepseek-r1:7b", `,"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a model that always thinks, asked not to", "deepseek-r1:7b", `,"think":false,"max_tokens":700`, room, "max_tokens", 16384.0},
+		{"max_completion_tokens", "enable", `,"think":true,"max_completion_tokens":900`, room, "max_completion_tokens", 16384.0},
+		{"max_tokens beside max_completion_tokens", "enable", `,"think":true,"max_completion_tokens":900`, room, "max_tokens", 16384.0},
+		{"max_completion_tokens the caller left out", "enable", `,"think":true,"max_tokens":700`, room, "max_completion_tokens", nil},
+		{"a small context bounds it", "small", `,"think":true,"messages":[]`, room, "max_tokens", 8192.0 - 1 - 512},
+		{"a prompt that fills the context", "small", `,"think":true,"max_tokens":700,"messages":["` + long + `"]`, room, "max_tokens", 700.0},
+		{"tools count against the context", "small", `,"think":true,"max_tokens":700,"messages":[],"tools":["` + long + `"]`, room, "max_tokens", 700.0},
+		{"a room below the caller's limit", "enable", `,"think":true,"max_tokens":3000`, 2000, "max_tokens", 3000.0},
+		{"off", "enable", `,"think":false,"max_tokens":700`, room, "max_tokens", 700.0},
+		{"nothing said", "enable", `,"max_tokens":700`, room, "max_tokens", 700.0},
+		{"a model with no switch", "plain", `,"reasoning_effort":"high","max_tokens":700`, room, "max_tokens", 700.0},
+		{"room turned off", "enable", `,"think":true,"max_tokens":700`, 0, "max_tokens", 700.0},
+	} {
+		m := shapeOn(t, `{"model":"`+tc.model+`"`+tc.extra+`}`, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens, Thinking: tc.thinking})
+		if got := m[tc.key]; got != tc.want {
+			t.Errorf("%s: %s %v, want %v", tc.name, tc.key, got, tc.want)
+		}
+	}
+}
+
+// TestThinkingBudgetOnLlamaServer: llama-server takes a limit on the reasoning alone, so the
+// answer keeps the length the caller asked for.
+func TestThinkingBudgetOnLlamaServer(t *testing.T) {
+	for _, tc := range []struct {
+		engine, extra string
+		want          any // nil: absent
+	}{
+		{engine.NameLlama, `,"think":true,"max_tokens":700`, 15684.0},
+		{engine.NameLlama, `,"think":true,"max_tokens":700,"reasoning_budget_tokens":50`, 50.0},
+		{engine.NameLlama, `,"think":true,"max_tokens":700,"thinking_budget_tokens":50`, nil},
+		{engine.NameLlama, `,"max_tokens":700`, nil},
+		{engine.NameVLLM, `,"think":true,"max_tokens":700`, nil},
+	} {
+		m := shapeOn(t, `{"model":"enable"`+tc.extra+`}`, ChatLimits{Engine: tc.engine, Answer: DefaultMaxTokens, Thinking: 16384})
+		if got := m["reasoning_budget_tokens"]; got != tc.want {
+			t.Errorf("%s with %s: reasoning_budget_tokens %v, want %v", tc.engine, tc.extra, got, tc.want)
+		}
+	}
+}
+
+// TestThinkingTokensOf: unset, or a value admin thinking-tokens would refuse, is four times the
+// answer cap, up to the ceiling.
+func TestThinkingTokensOf(t *testing.T) {
+	for _, tc := range []struct {
+		setting      string
+		answer, want int
+	}{
+		{"", 4096, 16384}, {"", 100, 400}, {"", 8192, 32768}, {"", 20000, 32768},
+		{"off", 4096, 0}, {"1", 4096, 1}, {"32768", 4096, 32768},
+		{"0", 4096, 16384}, {"32769", 4096, 16384}, {"-1", 4096, 16384}, {"lots", 4096, 16384},
+	} {
+		if got := thinkingTokensOf(tc.setting, tc.answer); got != tc.want {
+			t.Errorf("setting %q under a cap of %d: %d, want %d", tc.setting, tc.answer, got, tc.want)
+		}
+	}
+}
+
+// TestThinkingTokensSetting: admin thinking-tokens changes the limit of a relayed call that
+// thinks within 2 s, and leaves the answer cap the pages show alone.
+func TestThinkingTokensSetting(t *testing.T) {
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, func(g *Gateway) { g.Chat = chat404 })
+	card := testCard("sevs-mbp")
+	en := e.enroll("sevslaptop", card, "")
+	e.addKey("key_consumer", "ctk_consumer", "", false)
+	a := e.connectCard("sevslaptop", en.token, true, &card)
+	sent := func() any {
+		t.Helper()
+		ch := e.postAsync("sevslaptop", "ctk_consumer", `{"model":"qwen4:35b-a3b","messages":[],"think":true,"max_tokens":700}`)
+		f := a.nextReq()
+		a.answer(f.ID, "ok")
+		if r := recv(t, ch); r.status != 200 {
+			t.Fatalf("call: %d %s", r.status, r.body)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(f.Body, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got["max_tokens"]
+	}
+	if got := sent(); got != 16384.0 {
+		t.Errorf("before any admin thinking-tokens: max_tokens %v, want 16384", got)
+	}
+	for _, tc := range []struct {
+		arg  string
+		want float64
+	}{{"8192", 8192}, {"off", 700}} {
+		e.mustAdmin("thinking-tokens", tc.arg)
+		fc.Advance(2 * time.Second)
+		if got := sent(); got != tc.want {
+			t.Errorf("2 s after thinking-tokens %s: max_tokens %v, want %v", tc.arg, got, tc.want)
+		}
+	}
+	var site map[string]any
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/site", nil)
+	r.Host = "communitytokens.org"
+	e.serve(r).want(t, 200).decode(t, &site)
+	if site["max_tokens"] != 4096.0 {
+		t.Errorf("/api/site max_tokens %v, want the answer cap", site["max_tokens"])
+	}
+}
+
+func TestAdminThinkingTokens(t *testing.T) {
+	e := newGatewayEnv(t, nil)
+	if line := "\n  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default 4 times max-tokens); off raises no limit\n"; !strings.Contains(AdminUsage, line) {
+		t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)
+	}
+	for arg, want := range map[string]string{
+		"1":     "1 token for a call that thinks\n",
+		"8192":  "8192 tokens for a call that thinks\n",
+		"32768": "32768 tokens for a call that thinks\n",
+		"off":   "calls that think keep the answer cap\n",
+	} {
+		if out := e.mustAdmin("thinking-tokens", arg); out != want {
+			t.Errorf("thinking-tokens %s printed %q, want %q", arg, out, want)
+		}
+		if v, _ := e.st.Setting(t.Context(), "thinking_tokens"); v != arg {
+			t.Errorf("thinking-tokens %s stored %q", arg, v)
+		}
+	}
+	e.mustAdmin("thinking-tokens", "2048")
+	for _, bad := range []string{"0", "32769", "-1", "1.5", "lots"} {
+		out, err := e.admin("thinking-tokens", bad)
+		if err == nil || !strings.Contains(err.Error(), "1 to 32768, or off") || out != "" {
+			t.Errorf("thinking-tokens %q: %v, printed %q; want a refusal naming 1 to 32768, or off", bad, err, out)
+		}
+	}
+	for _, bad := range [][]string{{""}, {}, {"10", "20"}} {
+		out, err := e.admin(append([]string{"thinking-tokens"}, bad...)...)
+		if err == nil || !strings.Contains(err.Error(), "needs one argument") || out != "" {
+			t.Errorf("thinking-tokens %q: %v, printed %q; want a refusal", bad, err, out)
+		}
+	}
+	if v, _ := e.st.Setting(t.Context(), "thinking_tokens"); v != "2048" {
+		t.Errorf("a refused thinking-tokens changed the setting to %q", v)
+	}
+}

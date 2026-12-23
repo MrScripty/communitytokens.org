@@ -37,7 +37,7 @@ const (
 	perMinuteCeiling = 10000    // highest per-minute limit admin rate-limit takes
 	perDayCeiling    = 1000000  // highest per-day limit admin rate-limit takes
 
-	capTTL = 2 * time.Second // the answer cap is read from the database at most once in this time
+	capTTL = 2 * time.Second // the token limits are read from the database at most once in this time
 
 	pathModels              = "/v1/models"
 	pathChatCompletions     = "/v1/chat/completions"
@@ -73,9 +73,9 @@ type Proxy struct {
 
 	window *rateWindow // admitted requests per key id within a day
 
-	capMu sync.Mutex // held while the answer cap is read, so one read serves every request in capTTL
-	capAt time.Time  // when capN was read; zero before the first read
-	capN  int        // the answer cap as the settings table gave it at capAt
+	limMu sync.Mutex // held while the token limits are read, so one read serves every request in capTTL
+	limAt time.Time  // when lim was read; zero before the first read
+	lim   ChatLimits // the token limits as the settings table gave them at limAt; Engine is empty
 
 	rateMu  sync.Mutex // held while rate-limit overrides are read, cached for capTTL
 	rateAt  time.Time  // when rateMin/rateDay were read; zero before the first read
@@ -95,21 +95,33 @@ type videoJobRoute struct {
 }
 
 // maxTokens is the answer cap: admin max-tokens' setting, or DefaultMaxTokens while it is unset or
-// holds anything but a whole number from 1 to maxTokensCeiling. It reads the database at most once
-// in capTTL, so a chat completion adds no read of its own, and a change applies within capTTL.
+// holds anything but a whole number from 1 to maxTokensCeiling.
 func (p *Proxy) maxTokens(ctx context.Context) (int, error) {
-	p.capMu.Lock()
-	defer p.capMu.Unlock()
+	lim, err := p.chatLimits(ctx)
+	return lim.Answer, err
+}
+
+// chatLimits is the answer cap and the limit for a call that thinks (admin thinking-tokens), with
+// no engine named. It reads the database at most once in capTTL, so a chat completion adds no read
+// of its own, and a change applies within capTTL.
+func (p *Proxy) chatLimits(ctx context.Context) (ChatLimits, error) {
+	p.limMu.Lock()
+	defer p.limMu.Unlock()
 	now := p.now()
-	if age := now.Sub(p.capAt); !p.capAt.IsZero() && age >= 0 && age < capTTL {
-		return p.capN, nil
+	if age := now.Sub(p.limAt); !p.limAt.IsZero() && age >= 0 && age < capTTL {
+		return p.lim, nil
 	}
-	v, err := p.st.Setting(ctx, settingMaxTokens)
+	answer, err := p.st.Setting(ctx, settingMaxTokens)
 	if err != nil {
-		return 0, err
+		return ChatLimits{}, err
 	}
-	p.capN, p.capAt = maxTokensOf(v), now
-	return p.capN, nil
+	thinking, err := p.st.Setting(ctx, settingThinkingTokens)
+	if err != nil {
+		return ChatLimits{}, err
+	}
+	n := maxTokensOf(answer)
+	p.lim, p.limAt = ChatLimits{Answer: n, Thinking: thinkingTokensOf(thinking, n)}, now
+	return p.lim, nil
 }
 
 // maxTokensOf reads a max_tokens setting: a whole number from 1 to maxTokensCeiling, or
@@ -403,12 +415,13 @@ func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, 
 	shared, engineName := p.hub.chatCard(box)
 	switch r.URL.Path {
 	case pathChatCompletions:
-		maxTokens, err := p.maxTokens(sctx)
+		lim, err := p.chatLimits(sctx)
 		if err != nil {
-			log.Printf("max_tokens setting: %v", err)
+			log.Printf("token limit settings: %v", err)
 			return proto.Frame{}, "", false, requestMedia{}, errInternal
 		}
-		shaped, model, err := ShapeRequest(body, shared, ChatLimits{Engine: engineName, Answer: maxTokens})
+		lim.Engine = engineName
+		shaped, model, err := ShapeRequest(body, shared, lim)
 		if err != nil {
 			return proto.Frame{}, "", false, requestMedia{}, err
 		}
@@ -977,8 +990,9 @@ var blockedIntegrationKeys = []string{"integrations", "mcp_servers"}
 // sets spelled otherwise, caps max_tokens (and max_completion_tokens) at the answer cap (a body
 // without max_tokens gets it), removes Ollama's num_predict (top level or in options) unless it is
 // from 1 to the answer cap, forces n to 1, asks a stream for its usage, and puts the caller's choice
-// on thinking in the serving engine's form, off when the caller makes none (shapeThinking). It
-// returns the new body and the model.
+// on thinking in the serving engine's form, off when the caller makes none (shapeThinking). A call
+// that thinks gets the thinking limit in place of the answer cap (giveRoom). It returns the new body
+// and the model.
 func ShapeRequest(body []byte, shared []proto.Model, lim ChatLimits) ([]byte, string, error) {
 	if len(body) > MaxBody {
 		return nil, "", ErrTooLarge
@@ -1050,7 +1064,9 @@ func ShapeRequest(body []byte, shared []proto.Model, lim ChatLimits) ([]byte, st
 		b, _ := json.Marshal(opts)
 		req["stream_options"] = b
 	}
-	shapeThinking(req, *found, lim.Engine)
+	if shapeThinking(req, *found, lim.Engine) && lim.Thinking > 0 {
+		giveRoom(req, *found, lim)
+	}
 	out, err := json.Marshal(req)
 	return out, model, err
 }

@@ -23,6 +23,8 @@ var thinkShared = []proto.Model{
 	{Name: "Qwen3-Next-80B-A3B-Instruct"},
 	{Name: "gemma4:e4b"},
 	{Name: "newer", ThinkSwitch: "a switch this gateway does not know"},
+	{Name: "deepseek-r1:7b"},
+	{Name: "small", ThinkSwitch: proto.SwitchEnableThinking, ContextLength: 8192},
 }
 
 // shapeOn shapes body under lim, checks that shaping again changes nothing, and returns the

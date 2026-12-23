@@ -16,9 +16,10 @@ import (
 
 var fuzzShared = []proto.Model{{Name: "m1"}, {Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)},
 	{Name: "enable", ThinkSwitch: proto.SwitchEnableThinking}, {Name: "variable", ThinkSwitch: proto.SwitchThinking},
-	{Name: "effort", ThinkSwitch: proto.SwitchEffort}, {Name: "plain", ThinkSwitch: proto.SwitchNone}, {Name: "qwen3-8b"}}
+	{Name: "effort", ThinkSwitch: proto.SwitchEffort}, {Name: "plain", ThinkSwitch: proto.SwitchNone}, {Name: "qwen3-8b"},
+	{Name: "deepseek-r1:7b"}, {Name: "small", ThinkSwitch: proto.SwitchEnableThinking, ContextLength: 8192}}
 
-var fuzzLimits = ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens}
+var fuzzLimits = ChatLimits{Engine: engine.NameLlama, Answer: DefaultMaxTokens, Thinking: 16384}
 
 // FuzzShapeRequest: whatever body a consumer sends, a body ShapeRequest passes holds to the box
 // limits as an engine that decodes as Go does reads it (Ollama: keys without regard to case,
@@ -39,6 +40,8 @@ func FuzzShapeRequest(f *testing.F) {
 		`{"model":"variable","reasoning":{"enabled":false,"effort":"low"}}`,
 		`{"model":"effort","chat_template_kwargs":{"thinking":false},"reasoning":{"effort":"none"}}`,
 		`{"model":"plain","reasoning_effort":"medium"}`, `{"model":"qwen3-8b","think":"off"}`,
+		`{"model":"deepseek-r1:7b","max_tokens":700}`, `{"model":"enable","think":true,"max_completion_tokens":900}`,
+		`{"model":"small","think":true,"max_tokens":700,"messages":[{"role":"user","content":"<b>hi</b>"}],"tools":[]}`,
 		`{"model":"m1","num_predict":-1,"options":{"num_predict":-2,"temperature":0.1}}`,
 		`{"model":"m1","Model":"llama3:70b"}`,
 		`{"model":"llama3:70b","model":"m1"}`,
@@ -97,10 +100,23 @@ func checkShaped(t *testing.T, in, out []byte, model string) {
 		!slices.ContainsFunc(fuzzShared, func(m proto.Model) bool { return m.Name == name }) {
 		t.Fatalf("the engine reads model %s, ShapeRequest said %q: %s", engine.Model, model, out)
 	}
-	if !withinCap(engine.MaxTokens, DefaultMaxTokens) {
+	var req map[string]json.RawMessage
+	_ = json.Unmarshal(in, &req)
+	quiet := true // the caller said nothing about thinking
+	for _, k := range []string{"think", "reasoning_effort", "reasoning", "chat_template_kwargs"} {
+		_, set := req[k]
+		quiet = quiet && !set
+	}
+	// The thinking limit is for a caller who speaks of thinking, on a model that has a switch, and
+	// for a model that always thinks.
+	limit := fuzzLimits.Answer
+	if model == "deepseek-r1:7b" || !quiet && model != "plain" {
+		limit = fuzzLimits.Thinking
+	}
+	if !withinCap(engine.MaxTokens, limit) {
 		t.Fatalf("the engine reads max_tokens %s: %s", engine.MaxTokens, out)
 	}
-	if engine.MaxCompletionTokens != nil && !withinCap(engine.MaxCompletionTokens, DefaultMaxTokens) {
+	if engine.MaxCompletionTokens != nil && !withinCap(engine.MaxCompletionTokens, limit) {
 		t.Fatalf("the engine reads max_completion_tokens %s: %s", engine.MaxCompletionTokens, out)
 	}
 	if engine.N != nil && string(engine.N) != "1" {
@@ -113,13 +129,6 @@ func checkShaped(t *testing.T, in, out []byte, model string) {
 		if json.Unmarshal(engine.StreamOptions, &so) != nil || string(so.IncludeUsage) != "true" {
 			t.Fatalf("a stream without its usage report: %s", out)
 		}
-	}
-	var req map[string]json.RawMessage
-	_ = json.Unmarshal(in, &req)
-	quiet := true // the caller said nothing about thinking
-	for _, k := range []string{"think", "reasoning_effort", "reasoning", "chat_template_kwargs"} {
-		_, set := req[k]
-		quiet = quiet && !set
 	}
 	if !quiet {
 		return

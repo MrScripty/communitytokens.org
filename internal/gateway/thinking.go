@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/past5/communitytokens.org/internal/engine"
@@ -11,12 +12,12 @@ import (
 
 // The gateway holds the rules for turning a model's thinking off and on. ct-agent reports which
 // switch a model has (proto.Model.ThinkSwitch, or ThinkOff on Ollama); shapeThinking turns the
-// caller's choice into that switch's form.
+// caller's choice into that switch's form, and giveRoom raises the limit of a call that thinks.
 
 // ChatLimits is what ShapeRequest holds a chat call to.
 type ChatLimits struct {
 	Engine   string // the serving engine's name, from the box's card
-	Answer   int    // the answer cap: the most tokens a call gets
+	Answer   int    // the answer cap: the most tokens a call that does not think gets
 	Thinking int    // the limit for a call that thinks; 0 raises nothing
 }
 
@@ -165,4 +166,68 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 		}
 	}
 	return thinks
+}
+
+// contextSpare is the context left free beside the prompt and the answer, for the chat template's
+// own tokens.
+const contextSpare = 512
+
+// giveRoom raises the limit of a call that thinks to lim.Thinking, so the reasoning leaves room for
+// the answer. A model whose context is known gets what the prompt leaves of it, counting a token for
+// every two bytes. A call whose own limit is higher keeps it. llama-server also takes a limit on the
+// reasoning alone, which keeps the answer at the length the caller asked for.
+func giveRoom(req map[string]json.RawMessage, m proto.Model, lim ChatLimits) {
+	own := tokenCount(req["max_tokens"])
+	if n := tokenCount(req["max_completion_tokens"]); n > 0 {
+		own = min(own, n)
+	}
+	room := lim.Thinking
+	if m.ContextLength > 0 {
+		room = min(room, m.ContextLength-(encodedLen(req["messages"])+encodedLen(req["tools"]))/2-contextSpare)
+	}
+	if room <= own {
+		return
+	}
+	req["max_tokens"] = json.RawMessage(strconv.Itoa(room))
+	if _, sent := req["max_completion_tokens"]; sent {
+		req["max_completion_tokens"] = req["max_tokens"]
+	}
+	if lim.Engine != engine.NameLlama {
+		return
+	}
+	_, reasoning := req["reasoning_budget_tokens"]
+	_, thinking := req["thinking_budget_tokens"]
+	if !reasoning && !thinking {
+		req["reasoning_budget_tokens"] = json.RawMessage(strconv.Itoa(room - own))
+	}
+}
+
+// tokenCount is a limit capTokens has passed, or 0 when raw is none.
+func tokenCount(raw json.RawMessage) int {
+	var n float64
+	_ = json.Unmarshal(raw, &n)
+	return int(n)
+}
+
+// encodedLen is raw's length as ShapeRequest writes it out, so shaping a body twice counts the
+// same prompt.
+func encodedLen(raw json.RawMessage) int {
+	if raw == nil {
+		return 0
+	}
+	b, _ := json.Marshal(raw)
+	return len(b)
+}
+
+// thinkingTokensOf reads a thinking_tokens setting under an answer cap: "off" is 0, which raises
+// no limit, a whole number from 1 to maxTokensCeiling is itself, and anything else, unset
+// included, is four times the answer cap, at most maxTokensCeiling.
+func thinkingTokensOf(v string, answer int) int {
+	if v == "off" {
+		return 0
+	}
+	if n := boundedSetting(v, 1, maxTokensCeiling); n > 0 {
+		return n
+	}
+	return min(4*answer, maxTokensCeiling)
 }
