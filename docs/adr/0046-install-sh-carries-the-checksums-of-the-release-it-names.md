@@ -44,6 +44,9 @@ defends against the host by checking `install.sh` against a release before runni
   empty, and refuses a download whose SHA-256 differs. It fetches no `SHA256SUMS`. It prints the
   version and commit before the download and once installed, and writes the carried checksums to
   `~/.communitytokens/bin/SHA256SUMS`.
+- `install.sh --update` (ADR 0042) makes the same check before it runs the new agent's `version`
+  or replaces the installed one. ADR 0042 has it read `/dl/SHA256SUMS`; this decision replaces
+  that step. `ct-agent update` stays as ADR 0042 leaves it.
 - `deploy/deploy.sh` stamps `deploy/install.sh` again from `dist/`'s agents, this commit and the
   agent version, and refuses a `dist/install.sh` that differs.
 - The README and `docs/windows.md` give a second path: download `install.sh` (or the Windows
@@ -54,9 +57,13 @@ defends against the host by checking `install.sh` against a release before runni
 
 - An agent and `SHA256SUMS` changed together on the host are refused, as long as `install.sh` is
   the one the build stamped.
+- `ct-agent update` reads `/dl/SHA256SUMS` and the agent from the same server, so an agent and
+  `SHA256SUMS` changed together there still pass its check. A producer who wants the check above
+  updates with `install.sh --update`.
 - A release's `install.sh` downloads from GitHub, so it works after `/dl/` moves to a newer
   build. Its checksums decide, wherever the bytes come from.
-- `/dl/` stays unversioned. `/dl/SHA256SUMS` stays for the Windows steps and for operators.
+- `/dl/` stays unversioned. `/dl/SHA256SUMS` stays for `ct-agent update`, the Windows steps and
+  operators.
 - Producers need no new tool and the project holds no new key.
 - Without immutable releases, anyone with `contents: write` can replace a release asset after
   publishing. Turning them on is a repository setting for Sev (`docs/repo-settings.md`).

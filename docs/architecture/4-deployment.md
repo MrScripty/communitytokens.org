@@ -111,7 +111,7 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 
 | Step | What happens | Source |
 |---|---|---|
-| 1 | The installer puts ct-agent in `~/.communitytokens/bin` after checking it against the SHA-256 the build stamped into the script (ADR 0046); it needs no administrator rights | `deploy/install.sh:2-21`, `:115-155` |
+| 1 | The installer puts ct-agent in `~/.communitytokens/bin` after checking it against the SHA-256 the build stamped into the script (ADR 0046); it needs no administrator rights | `deploy/install.sh:2-25`, `:124-197` |
 | 2 | ct-agent finds the engine: Ollama at `127.0.0.1:11434`, then LM Studio at `:1234`, vLLM at `:8000` and llama-server at `:8080` | `internal/engine/engine.go:22-25` |
 | 3 | ct-agent accepts an engine address only as `http://` to a loopback IP address, any of `127.0.0.0/8` or `::1`; host names are refused, `localhost` included | `internal/agent/agent.go:301-313` |
 | 4 | ct-agent dials `wss://communitytokens.org/agent/connect` on TCP 443, with a 15 second dial timeout, sending the box token as `Authorization: Bearer` | `internal/agent/agent.go:66`, `:1425-1436` |
@@ -257,15 +257,15 @@ The TLS approval route, `GET /internal/tls-ask`, is served on the internal liste
 
 | What | Where | Source |
 |---|---|---|
-| Install command | `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, given by the enrollment page. When a `ct-agent run` already serves this computer's box, the run the installer starts says so and exits 0, and the open run takes the new enrollment | `deploy/install.sh:3-5`, `:14-16`; `internal/gateway/enroll.go:369-371` |
-| Downloads | the URL paths `/install.sh` and `/dl/ct-agent-OS-ARCH` on the gateway, or the agent from the GitHub release a release's `install.sh` names, over HTTPS with TLS 1.2 or later | `deploy/install.sh:85-95`, `:132-136`; `internal/gateway/api.go:162-163` |
+| Install command | `curl -fsSL https://communitytokens.org/install.sh \| sh -s -- CODE`, given by the enrollment page. When a `ct-agent run` already serves this computer's box, the run the installer starts says so and exits 0, and the open run takes the new enrollment | `deploy/install.sh:3-5`, `:18-20`; `internal/gateway/enroll.go:369-371` |
+| Downloads | the URL paths `/install.sh` and `/dl/ct-agent-OS-ARCH` on the gateway, or the agent from the GitHub release a release's `install.sh` names, over HTTPS with TLS 1.2 or later | `deploy/install.sh:94-104`, `:141-145`; `internal/gateway/api.go:162-163` |
 | Versioned releases | a pushed tag `vX.Y.Z-PRE` publishes a GitHub pre-release, and `vX.Y.Z` a draft, with the same file names as `/dl/` and build provenance; the tag's commit must be on main with a green `ci-status` (ADR 0037) | `.github/workflows/release.yml`; `deploy/release-gate.sh` |
-| Platforms | `install.sh` takes macOS or Linux, arm64 or amd64, and under Rosetta picks arm64; a Windows computer takes `ct-agent-windows-amd64.exe` or `-arm64.exe` from `/dl/` by the steps in [docs/windows.md](../windows.md) (ADR 0031) | `deploy/install.sh:97-114`, `scripts/build.sh:82-83` |
-| Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with the checksums `install.sh` carries in `SHA256SUMS` beside it | `deploy/install.sh:126`, `:150-152` |
+| Platforms | `install.sh` takes macOS or Linux, arm64 or amd64, and under Rosetta picks arm64; a Windows computer takes `ct-agent-windows-amd64.exe` or `-arm64.exe` from `/dl/` by the steps in [docs/windows.md](../windows.md) (ADR 0031) | `deploy/install.sh:106-123`, `scripts/build.sh:82-83` |
+| Agent binary | `~/.communitytokens/bin/ct-agent`, mode 0755, with the checksums `install.sh` carries in `SHA256SUMS` beside it | `deploy/install.sh:135`, `:159-194` |
 | Configuration | `~/.communitytokens/config.json`, mode 0600, holds the box token | `internal/agent/agent.go:84-94`, `:104-110`, `:130` |
 | Engine | Ollama on `127.0.0.1:11434`, else LM Studio on `:1234`, vLLM on `:8000` or llama-server on `:8080` (the first that answers) | `internal/engine/engine.go:22-25` |
 | Outbound connection | one WebSocket to `wss://communitytokens.org/agent/connect` | `internal/agent/agent.go:1425-1436` |
-| Serve again later | `~/.communitytokens/bin/ct-agent run` | `deploy/install.sh:160-161`; `cmd/ct-agent/main.go:37` |
+| Serve again later | `~/.communitytokens/bin/ct-agent run` | `deploy/install.sh:202-203`; `cmd/ct-agent/main.go:37` |
 
 ## Shipping a new version
 

@@ -6,8 +6,8 @@
 # download, alone or with SHA256SUMS changed to match (checksum mismatch: exit non-zero, nothing
 # run, nothing installed); the version and commit it prints; a download from the release URL it
 # names; an unstamped copy refused; unsupported platforms; a missing or malformed code; no checksum
-# tool; a script cut short; refused CT_SERVER values; the values stamp-install.sh refuses. The code
-# never appears in the script's output.
+# tool; a script cut short; refused CT_SERVER values; the values stamp-install.sh refuses; --update,
+# held to the same checks. The code never appears in the script's output.
 #
 # Usage: scripts/test/test_install.sh
 # bash 3.2 (macOS) or later; needs go, curl, shasum, and dash when it is installed.
@@ -383,6 +383,45 @@ for cut in $((size / 4)) $((size / 2)) $((size * 3 / 4)) $((size - last)); do
 	set -e
 	expect "install.sh cut to ${cut} of ${size} bytes downloads and runs nothing" untouched
 done
+
+# One-command update mode: --update refreshes the binary without running enroll or run, and keeps
+# the installed binary untouched if the download is tampered.
+newhome
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+expect "--update installs the agent without enrolling" installed linux-amd64
+expect "--update runs version check and skips enroll/run" ran "linux-amd64 version"
+printf '#!/bin/sh\nexit 0\n' >"${dl}/ct-agent-linux-amd64"
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+stage
+expect "--update refuses a tampered download" failed_with "does not match"
+expect "--update keeps the installed agent after a tampered download" installed linux-amd64
+
+# --update checks the download against the checksum install.sh carries: an agent and SHA256SUMS
+# changed together on the host are refused before the version check runs the agent.
+# shellcheck disable=SC2016 # $* and $CT_TEST_LOG belong to the substitute script
+printf '#!/bin/sh\nprintf "SUBSTITUTE %%s\\n" "$*" >>"$CT_TEST_LOG"\n' >"${dl}/ct-agent-linux-amd64"
+(cd "${dl}" && shasum -a 256 ct-agent-* install.sh >SHA256SUMS)
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+ran_nothing() { [[ ! -s "${agentlog}" ]]; }
+expect "--update refuses an agent and SHA256SUMS swapped together on the host" failed_with "does not match"
+expect "--update never runs the swapped agent" ran_nothing
+stage
+expect "--update keeps the installed agent after a swapped download" installed linux-amd64
+expect "--update leaves no download folder" no_leftovers
+rm "${dl}/SHA256SUMS"
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+expect "--update reads no SHA256SUMS from the host" said "checked against the checksum this install.sh carries"
+stage "${base}/dl"
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 \
+	CT_SERVER=http://127.0.0.1:9 -- --update
+expect "a release's install.sh --update downloads from its release URL" ran "linux-amd64 version"
+stage
+cp "${root}/deploy/install.sh" "${dl}/install.sh"
+newhome
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+expect "deploy/install.sh as committed refuses --update" failed_with "names no release"
+expect "deploy/install.sh as committed, --update: nothing downloaded or run" untouched
+stage
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

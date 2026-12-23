@@ -4,12 +4,16 @@
 #
 #   curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE
 #
+# To update an already-installed ct-agent binary in one command without re-enrolling:
+#
+#   curl -fsSL https://communitytokens.org/install.sh | sh -s -- --update
+#
 # It names one release: scripts/build.sh fills in the version, the commit, the release's download
 # URL and the SHA-256 of each agent below (scripts/stamp-install.sh, ADR 0046). It downloads
 # ct-agent for this system from that release, or from the server's /dl/ when the build names no
 # release URL, into ~/.communitytokens/bin and checks it against the checksum it carries, so an
-# agent and SHA256SUMS changed together on the server are refused. Then it runs
-# `ct-agent enroll CODE` and `ct-agent run`. It needs no administrator rights and writes only
+# agent and SHA256SUMS changed together on the server are refused, with --update as well. Then it
+# runs `ct-agent enroll CODE` and `ct-agent run`. It needs no administrator rights and writes only
 # inside ~/.communitytokens. To serve again later, run ~/.communitytokens/bin/ct-agent run. When a
 # ct-agent run is already serving this computer's box, it takes the new enrollment from the
 # configuration, and the run here says so and exits 0.
@@ -72,11 +76,16 @@ main() {
 	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
 		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from https://communitytokens.org: it ends with the code."
 	fi
+	mode=enroll
 	code=$1
-	case ${code} in
-	-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from https://communitytokens.org again." ;;
-	*) ;;
-	esac
+	if [ "${code}" = "--update" ]; then
+		mode=update
+	else
+		case ${code} in
+		-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from https://communitytokens.org again." ;;
+		*) ;;
+		esac
+	fi
 
 	if [ -z "${release_version}" ] || [ -z "${release_commit}" ] || [ -z "${release_sums}" ]; then
 		fail "this copy of install.sh names no release, so nothing was installed. scripts/build.sh fills one in; use the command from https://communitytokens.org."
@@ -148,6 +157,39 @@ main() {
 	fi
 
 	chmod 0755 "${tmp}/${file}"
+	if [ "${mode}" = update ]; then
+		if ! ver=$("${tmp}/${file}" version 2>&1); then
+			fail "the downloaded ${file} failed its version check, so nothing was installed."
+		fi
+		mv -f "${tmp}/${file}" "${dir}/ct-agent"
+		printf '%s\n' "${release_sums}" >"${dir}/SHA256SUMS"
+		rm -rf "${tmp}"
+		trap - EXIT INT TERM
+		printf 'Updated %s in ~/.communitytokens/bin, checked against the checksum this install.sh carries.\n' "${ver:-ct-agent}"
+		restarted=0
+		if [ "${os}" = darwin ] && [ -f "${HOME}/Library/LaunchAgents/org.communitytokens.agent.plist" ] && command -v launchctl >/dev/null 2>&1; then
+			uid=$(id -u)
+			if launchctl print "gui/${uid}/org.communitytokens.agent" >/dev/null 2>&1; then
+				if launchctl kickstart -k "gui/${uid}/org.communitytokens.agent" >/dev/null 2>&1; then
+					printf 'Restarted launchd service org.communitytokens.agent.\n'
+					restarted=1
+				fi
+			fi
+		elif [ "${os}" = linux ] && [ -f "${HOME}/.config/systemd/user/ct-agent.service" ] && command -v systemctl >/dev/null 2>&1; then
+			if systemctl --user is-active --quiet ct-agent.service >/dev/null 2>&1; then
+				if systemctl --user restart ct-agent.service >/dev/null 2>&1; then
+					printf 'Restarted systemd user service ct-agent.service.\n'
+					restarted=1
+				fi
+			fi
+		fi
+		if [ "${restarted}" -eq 0 ] && [ -f "${HOME}/.communitytokens/config.json.lock" ]; then
+			"${dir}/ct-agent" stop </dev/null || true
+			printf 'Start serving again with: ~/.communitytokens/bin/ct-agent run\n'
+		fi
+		printf 'Future updates: ~/.communitytokens/bin/ct-agent update\n'
+		return 0
+	fi
 	mv -f "${tmp}/${file}" "${dir}/ct-agent"
 	printf '%s\n' "${release_sums}" >"${dir}/SHA256SUMS"
 	rm -rf "${tmp}"
