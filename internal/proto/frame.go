@@ -131,12 +131,17 @@ type Card struct {
 }
 
 type Hardware struct {
-	Chip     string
-	MemoryGB int
-	GPU      string
-	GPUCores int
-	OS       string
-	Arch     string
+	Chip               string
+	MemoryGB           int
+	GPU                string
+	GPUCores           int
+	OS                 string
+	Arch               string
+	MemoryArchitecture string `json:"memory_architecture,omitempty"` // "unified" or "discrete"
+	GPUVendor          string `json:"gpu_vendor,omitempty"`          // "apple", "nvidia", "amd", "intel"
+	GPUCount           int    `json:"gpu_count,omitempty"`           // number of detected GPUs
+	GPUVRAMGB          int    `json:"gpu_vram_gb,omitempty"`         // total discrete GPU VRAM in GB
+	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // usable GPU memory budget in GB
 }
 
 type EngineInfo struct {
