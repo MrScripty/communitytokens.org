@@ -944,6 +944,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
 			env.printf("Could not read %s's details; thinking stays on.\n", chosen[i].Name)
 		}
+		chosen[i].ThinkSwitch = thinkSwitch(ctx, client, info, chosen[i].Name, env.ShowWait)
 		// The card keeps the context detection read, as run's first hello does: what the engine serves
 		// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
 		// chat asks for no other context, so the two agree whenever the model's load state is the same.
@@ -1417,6 +1418,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		if m.ThinkOff, numCtx[m.Name], read = thinkOff(ctx, client, info, m.Name, env.ShowWait); !read {
 			r.say("could not read %s's details; thinking stays on", m.Name) // so a slow or failing engine shows
 		}
+		m.ThinkSwitch = thinkSwitch(ctx, client, info, m.Name, env.ShowWait)
 		shared = append(shared, m)
 	}
 	if cfg.ShareAll && len(shared) == 0 {
@@ -1491,6 +1493,9 @@ func (r *runner) prepare(ctx context.Context) error {
 		default:
 			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
 			delete(r.relay.native, m.Name)
+		}
+		if m.ThinkSwitch != "" && m.ThinkSwitch != proto.SwitchNone {
+			r.say("%s: thinking off unless a caller asks for it", m.Name)
 		}
 		r.say("%s: %s", m.Name, loadedFor(info.Name, env.KeepAlive))
 	}
