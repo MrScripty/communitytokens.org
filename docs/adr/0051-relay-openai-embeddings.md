@@ -70,7 +70,7 @@ Two facts shape the design:
 - **Keep-alive.** The agent sends Ollama no keep-alive refresh after an
   embeddings call: the refresh, `POST /api/generate`, refuses an embedding
   model.
-- `ct-agent` 0.1.17 relays the route and reports the capability.
+- `ct-agent` 0.1.18 relays the route and reports the capability.
 
 ## Consequences
 
@@ -84,7 +84,7 @@ Two facts shape the design:
   is not in its last 4 KiB gets no token count, and its row stays empty.
 - On Ollama an embedding model unloads after Ollama's own 5-minute default
   once calls stop, since the OpenAI route takes no keep-alive.
-- `ct-agent` 0.1.16 and older agents never report `embeddings`, so a card from
+- `ct-agent` 0.1.17 and older agents never report `embeddings`, so a card from
   them keeps its capabilities as before.
 
 ## Options turned down
