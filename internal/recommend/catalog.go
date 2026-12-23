@@ -40,6 +40,8 @@ type Catalog struct {
 // ModelEntry describes one open-weights candidate model and its local hardware requirements.
 type ModelEntry struct {
 	ID                  string            `json:"id"`
+	AAID                string            `json:"aa_id,omitempty"`
+	AAMatchNames        []string          `json:"aa_match_names,omitempty"`
 	Name                string            `json:"name"`
 	Creator             string            `json:"creator"`
 	Licence             string            `json:"licence"`
@@ -53,6 +55,7 @@ type ModelEntry struct {
 	RecommendedMemoryGB int               `json:"recommended_memory_gb"`
 	SupportedVendors    []string          `json:"supported_vendors"`
 	QualityTier         int               `json:"quality_tier"`
+	Score               *float64          `json:"score,omitempty"` // verified Artificial Analysis score when fetched from API v2
 	ScoreboardMetric    string            `json:"scoreboard_metric"`
 	ScoreboardURL       string            `json:"scoreboard_url"`
 	RunnerCommands      map[string]string `json:"runner_commands"`
