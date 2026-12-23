@@ -131,6 +131,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/keys", g.issueKey)
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
+	m.HandleFunc("GET /api/boxes/{name}/recommendations", g.boxRecommendations)
+	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
@@ -728,6 +730,9 @@ func plausibleHardware(h proto.Hardware) proto.Hardware {
 // dashboard totals.
 func countHardwareGPUs(h proto.Hardware) (gpus, vramGB int) {
 	h = plausibleHardware(h)
+	if h.GPUCount > 0 && h.GPUCount <= maxGPUsPerBox && h.GPUVRAMGB >= 0 && h.GPUVRAMGB <= h.GPUCount*maxVRAMGBPerGPU {
+		return h.GPUCount, h.GPUVRAMGB
+	}
 	raw := strings.TrimSpace(h.GPU)
 	if raw == "" {
 		if h.GPUCores > 0 {
@@ -801,7 +806,7 @@ func capabilitiesOf(caps []string) []string {
 // capabilitiesForCard normalizes a box's reported capabilities and strips false media endpoints
 // emitted by pre-fix agents probing engines whose global JSON body parser answers 415 on every
 // POST path (such as LM Studio, which serves chat, embeddings and models only). Embeddings stay:
-// only agents from 0.1.14 report them, and they probe LM Studio correctly.
+// only agents from 0.1.17 report them, and they probe LM Studio correctly.
 func capabilitiesForCard(c proto.Card) []string {
 	caps := capabilitiesOf(c.Capabilities)
 	if strings.EqualFold(strings.TrimSpace(c.Engine.Name), "LM Studio") {
@@ -1215,6 +1220,11 @@ func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string)
 		ct = "text/plain; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", ct)
+	if g.hub != nil {
+		if rel := g.hub.agentReleaseLabel(); rel != "" {
+			w.Header().Set("X-CT-Agent-Version", rel)
+		}
+	}
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 
