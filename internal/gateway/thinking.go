@@ -39,32 +39,36 @@ var (
 	unswitchedNameRE = regexp.MustCompile(`coder|instruct|thinking|embed|rerank`)
 	// alwaysThinksRE matches the lower-cased names of models that think on every call. On Ollama
 	// gpt-oss and DeepSeek-R1 do so with "think": false too.
-	alwaysThinksRE = regexp.MustCompile(`deepseek-?r1|qwq|gpt-?oss|glm-?5\.3|minimax-?m2|qwen3.*thinking`)
+	alwaysThinksRE = regexp.MustCompile(`deepseek-?r1|qwq|gpt-?oss|glm-?5\.3|minimax-?m2|thinking|reasoning`)
 )
 
-// thinkSwitch is how one model's thinking is set. At most one of its fields is set; the zero
+// thinkSwitch is how one model's thinking is set. At most one of off, variable and none is set; the zero
 // value is a model whose switch nobody knows.
 type thinkSwitch struct {
 	off      map[string]json.RawMessage // the fields that turn thinking off
 	variable string                     // or the chat template variable that sets it
 	none     bool                       // or the model has no switch
+	proven   bool                       // ct-agent saw the engine's switch change something
 }
 
 // switchOf is m's switch: what its card reports, else a guess from the engine and the model's
-// name. Agents on Ollama have always reported ThinkOff for a model that thinks, so there is
-// nothing to guess there.
+// name. Agents on Ollama have always reported ThinkOff for a model that thinks, so its absence
+// there says the model does not.
 func switchOf(m proto.Model, engineName string) thinkSwitch {
 	var off map[string]json.RawMessage
 	if json.Unmarshal(m.ThinkOff, &off) == nil && len(off) > 0 {
 		return thinkSwitch{off: off}
 	}
-	kind := m.ThinkSwitch
+	if engineName == engineOllama {
+		return thinkSwitch{none: true}
+	}
+	kind, proven := m.ThinkSwitch, true
 	switch kind {
 	case proto.SwitchEnableThinking, proto.SwitchThinking, proto.SwitchEffort, proto.SwitchNone:
 	default:
-		kind = ""
+		kind, proven = "", false
 		name := strings.ToLower(m.Name)
-		if engineName != engineOllama && switchedNameRE.MatchString(name) && !unswitchedNameRE.MatchString(name) {
+		if switchedNameRE.MatchString(name) && !unswitchedNameRE.MatchString(name) {
 			kind = proto.SwitchEnableThinking
 			if engineName == engine.NameLMStudio {
 				kind = proto.SwitchEffort
@@ -73,9 +77,9 @@ func switchOf(m proto.Model, engineName string) thinkSwitch {
 	}
 	switch kind {
 	case proto.SwitchEnableThinking, proto.SwitchThinking:
-		return thinkSwitch{variable: kind}
+		return thinkSwitch{variable: kind, proven: proven}
 	case proto.SwitchEffort:
-		return thinkSwitch{off: map[string]json.RawMessage{keyEffort: json.RawMessage(`"none"`)}}
+		return thinkSwitch{off: map[string]json.RawMessage{keyEffort: json.RawMessage(`"none"`)}, proven: proven}
 	}
 	return thinkSwitch{none: kind == proto.SwitchNone}
 }
@@ -105,13 +109,17 @@ func choiceOf(raw json.RawMessage) choice {
 	return choiceOn
 }
 
-// reasonChoice reads the reasoning field, which holds enabled, effort or both.
+// reasonChoice reads the reasoning field, which holds enabled, effort or a budget in max_tokens.
 func reasonChoice(raw json.RawMessage) choice {
 	var r map[string]json.RawMessage
 	if json.Unmarshal(raw, &r) != nil {
 		return choiceOf(raw)
 	}
-	return max(choiceOf(r["enabled"]), choiceOf(r["effort"]))
+	c := max(choiceOf(r["enabled"]), choiceOf(r["effort"]))
+	if tokenCount(r["max_tokens"]) > 0 {
+		c = choiceOn
+	}
+	return c
 }
 
 // field is raw's value under name, or nil when raw is no object or lacks it.
@@ -146,9 +154,8 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 		asked = asked || c == choiceOn
 	}
 	known := sw.off != nil || sw.variable != ""
-	// ThinkOff says that Ollama takes think, and some of its models think through it.
-	proven := known && len(m.ThinkOff) == 0
-	thinks = asked && !sw.none || !proven && alwaysThinksRE.MatchString(strings.ToLower(m.Name))
+	// ThinkOff proves nothing: it says that Ollama takes think, and some of its models think through it.
+	thinks = asked && !sw.none || !sw.proven && alwaysThinksRE.MatchString(strings.ToLower(m.Name))
 	if !known || !object {
 		return thinks
 	}
@@ -198,8 +205,12 @@ const contextSpare = 512
 // 16384 tokens.
 const pictureTokens = 16384
 
-// pictureRE matches a picture written into a message as a data URI. JSON may escape its slashes.
-var pictureRE = regexp.MustCompile(`data:image\\?/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\\]+`)
+var (
+	// pictureRE matches a picture written into a message as a data URI. JSON may escape its slashes.
+	pictureRE = regexp.MustCompile(`data:image\\?/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\\]+`)
+	// pictureLinkRE matches the address of a picture the engine fetches.
+	pictureLinkRE = regexp.MustCompile(`"(?:image_)?url":"https?:`)
+)
 
 // giveRoom raises the limit of a call that thinks to lim.Thinking, so the reasoning leaves room for
 // the answer. A model whose context is known gets what the prompt leaves of it (promptTokens). A
@@ -238,22 +249,37 @@ func tokenCount(raw json.RawMessage) int {
 	return int(n)
 }
 
-// promptTokens is a high guess at the tokens of req's messages and tools: one for every two bytes,
-// and pictureTokens at most for a picture. It measures them as ShapeRequest writes them out, so
-// shaping a body twice counts the same prompt.
+// promptTokens is a high guess at the tokens of req's messages and tools, since an engine refuses a
+// call whose prompt and limit together pass the context: one for every two ASCII letters, one for
+// every other byte, as some tokenizers split each digit, and pictureTokens at most for a picture.
+// It measures them as ShapeRequest writes them out, so shaping a body twice counts the same prompt.
 func promptTokens(req map[string]json.RawMessage) int {
-	size := 0
+	halves := 0
 	for _, k := range []string{"messages", "tools"} {
 		if req[k] == nil {
 			continue
 		}
 		b, _ := json.Marshal(req[k])
-		size += len(b)
+		halves += 2 * pictureTokens * len(pictureLinkRE.FindAllIndex(b, -1))
+		text := 0
 		for _, at := range pictureRE.FindAllIndex(b, -1) {
-			size -= max(0, at[1]-at[0]-2*pictureTokens)
+			halves += halfTokens(b[text:at[0]]) + min(at[1]-at[0], 2*pictureTokens)
+			text = at[1]
+		}
+		halves += halfTokens(b[text:])
+	}
+	return halves / 2
+}
+
+// halfTokens counts text in half tokens: one for an ASCII letter, two for any other byte.
+func halfTokens(text []byte) int {
+	n := 2 * len(text)
+	for _, c := range text {
+		if c|0x20 >= 'a' && c|0x20 <= 'z' {
+			n--
 		}
 	}
-	return size / 2
+	return n
 }
 
 // thinkingTokensOf reads a thinking_tokens setting under an answer cap: "off" is 0, which raises

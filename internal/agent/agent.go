@@ -542,7 +542,7 @@ func apiError(status int, body []byte) error {
 }
 
 // thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, which the
-// gateway merges into calls that set neither think nor reasoning_effort. Otherwise nil. Ollama
+// gateway puts into calls that do not ask for thinking. Otherwise nil. Ollama
 // 0.40.21's /v1/chat/completions ignores think (probed 2026-12-11: Qwen4 still reasons), so the
 // relay serves a model with ThinkOff through Ollama's native /api/chat with "think": false
 // (ollama_native.go). numCtx is the model's own num_ctx parameter from the same reply, 0 when it

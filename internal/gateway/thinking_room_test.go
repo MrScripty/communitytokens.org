@@ -35,10 +35,12 @@ func TestThinkingOnGetsRoom(t *testing.T) {
 		{"a model that thinks through Ollama's off", "gpt-oss:20b", `,"max_tokens":700`, room, "max_tokens", 16384.0},
 		{"a model that thinks through Ollama's off, asked not to", "gpt-oss:20b", `,"think":false,"max_tokens":700`, room, "max_tokens", 16384.0},
 		{"a switch the engine showed outweighs the name", "openai/gpt-oss-20b", `,"max_tokens":700`, room, "max_tokens", 700.0},
+		{"a name that says thinking", "moonshotai/Kimi-K2-Thinking", `,"reasoning_effort":"high","max_tokens":700`, room, "max_tokens", 16384.0},
+		{"a reasoning budget", "enable", `,"reasoning":{"max_tokens":2000},"max_tokens":700`, room, "max_tokens", 16384.0},
 		{"max_completion_tokens", "enable", `,"think":true,"max_completion_tokens":900`, room, "max_completion_tokens", 16384.0},
 		{"max_tokens beside max_completion_tokens", "enable", `,"think":true,"max_completion_tokens":900`, room, "max_tokens", 16384.0},
 		{"max_completion_tokens the caller left out", "enable", `,"think":true,"max_tokens":700`, room, "max_completion_tokens", nil},
-		{"a small context bounds it", "small", `,"think":true,"messages":[]`, room, "max_tokens", 8192.0 - 1 - 512},
+		{"a small context bounds it", "small", `,"think":true,"messages":[]`, room, "max_tokens", 8192.0 - 2 - 512},
 		{"a prompt that fills the context", "small", `,"think":true,"max_tokens":700,"messages":["` + long + `"]`, room, "max_tokens", 700.0},
 		{"tools count against the context", "small", `,"think":true,"max_tokens":700,"messages":[],"tools":["` + long + `"]`, room, "max_tokens", 700.0},
 		{"a room below the caller's limit", "enable", `,"think":true,"max_tokens":3000`, 2000, "max_tokens", 3000.0},
@@ -51,6 +53,50 @@ func TestThinkingOnGetsRoom(t *testing.T) {
 		if got := m[tc.key]; got != tc.want {
 			t.Errorf("%s: %s %v, want %v", tc.name, tc.key, got, tc.want)
 		}
+	}
+}
+
+// TestRoomByEngine: a switch guessed from the name is no proof that it works, so a model that always
+// thinks gets room beside it. On Ollama a card without ThinkOff is a model that cannot think, so
+// an effort its client sends unasked leaves the caller's limit alone.
+func TestRoomByEngine(t *testing.T) {
+	for _, tc := range []struct {
+		engine, model, extra string
+		want                 float64
+	}{
+		{engine.NameVLLM, "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B", ``, 16384},
+		{engine.NameLMStudio, "deepseek/deepseek-r1-0528-qwen3-8b", ``, 16384},
+		{engine.NameVLLM, "Qwen/Qwen4-35B-A3B", ``, 300},
+		{engineOllama, "llama3.1:8b", `,"reasoning_effort":"medium"`, 300},
+		{engineOllama, "llama3.1:8b", `,"think":true`, 300},
+		{engineOllama, "deepseek-r1:7b", ``, 16384},
+		{engine.NameVLLM, "llama3.1:8b", `,"reasoning_effort":"medium"`, 16384},
+	} {
+		m := shapeOn(t, `{"model":"`+tc.model+`","max_tokens":300`+tc.extra+`}`, ChatLimits{Engine: tc.engine, Answer: DefaultMaxTokens, Thinking: 16384})
+		if m["max_tokens"] != tc.want {
+			t.Errorf("%s on %s with %q: max_tokens %v, want %v", tc.model, tc.engine, tc.extra, m["max_tokens"], tc.want)
+		}
+	}
+}
+
+// TestRoomFitsTheContext: an engine refuses a call whose prompt and limit together pass the
+// context, and Qwen's tokenizer reads each digit as a token of its own.
+func TestRoomFitsTheContext(t *testing.T) {
+	const context, digits = 32768, 20000
+	shared := []proto.Model{{Name: "m", ContextLength: context, ThinkSwitch: proto.SwitchEnableThinking}}
+	body := `{"model":"m","think":true,"messages":[{"role":"user","content":"` + strings.Repeat("3,", digits/2) + `"}]}`
+	out, _, err := ShapeRequest([]byte(body), shared, ChatLimits{Engine: engine.NameVLLM, Answer: DefaultMaxTokens, Thinking: 16384})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		MaxTokens int `json:"max_tokens"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxTokens <= DefaultMaxTokens || digits+got.MaxTokens > context {
+		t.Errorf("max_tokens %d beside a prompt of %d tokens in a context of %d", got.MaxTokens, digits, context)
 	}
 }
 
@@ -70,6 +116,7 @@ func TestPictureLeavesRoom(t *testing.T) {
 		{"slashes escaped", strings.ReplaceAll(picture("image/jpeg", 400_000), "/", `\/`), 131072, 16384},
 		{"more photos than the context holds", strings.Repeat(picture("image/jpeg", 40_000)+",", 8) + picture("image/jpeg", 40_000), 131072, 300},
 		{"a context one photo can fill", picture("image/jpeg", 400_000), 16384, 300},
+		{"a picture the engine fetches", `{"type":"image_url","image_url":{"url":"https://example.org/a.png"}}`, 20000, 20000 - 16384 - 512},
 		{"text as long as a photo", `{"type":"text","text":"` + strings.Repeat("A", 400_000) + `"}`, 131072, 300},
 	} {
 		shared := []proto.Model{{Name: "seer", ContextLength: tc.context, ThinkSwitch: proto.SwitchEnableThinking}}
@@ -83,8 +130,10 @@ func TestPictureLeavesRoom(t *testing.T) {
 		if err := json.Unmarshal(out, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got["max_tokens"] != tc.want {
-			t.Errorf("%s: max_tokens %v, want %v", tc.name, got["max_tokens"], tc.want)
+		// The rest of the message counts for a few tokens.
+		const slack = 200
+		if n := got["max_tokens"].(float64); n > tc.want || n < tc.want-slack {
+			t.Errorf("%s: max_tokens %v, want %v or up to %d less", tc.name, n, tc.want, slack)
 		}
 	}
 }

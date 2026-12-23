@@ -114,8 +114,8 @@ before 0.1.16 passes the body on as it came.
   the effort level is dropped, since templates refuse each other's levels.
   Other models get the caller's fields as sent.
 - Thinking on, or a model that always thinks (DeepSeek-R1, QwQ, gpt-oss,
-  GLM-5.3, MiniMax M2 and Qwen3 Thinking, by name, unless ct-agent found a
-  switch that works; on Ollama, gpt-oss and DeepSeek-R1 think with
+  GLM-5.3, MiniMax M2 and names that say thinking or reasoning, unless
+  ct-agent found a switch that works; on Ollama, gpt-oss and DeepSeek-R1 think with
   `think: false` too): `max_tokens` and
   `max_completion_tokens` both become four times the answer cap. That is
   16,384 today and at most 32,768, within the model's context, and never

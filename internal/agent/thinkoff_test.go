@@ -112,6 +112,28 @@ func TestThinkSwitchPerEngine(t *testing.T) {
 	})
 }
 
+// TestThinkSwitchLoadsNoModel: llama-server can route to several models, and loads the one a render
+// names unless the request says autoload=false (llama.cpp b13642). A model that is not loaded
+// reports no switch.
+func TestThinkSwitchLoadsNoModel(t *testing.T) {
+	render := renderer("enable_thinking", "prompt")
+	m := http.NewServeMux()
+	m.HandleFunc("POST /apply-template", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("autoload") != "false" {
+			t.Errorf("%s would load the model", r.URL)
+		}
+		http.Error(w, `{"error":{"code":400,"message":"model is not loaded","type":"invalid_request_error"}}`, http.StatusBadRequest)
+	})
+	m.HandleFunc("POST /loaded/apply-template", render)
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	for base, want := range map[string]string{srv.URL: "", srv.URL + "/loaded": proto.SwitchEnableThinking} {
+		if got := thinkSwitch(t.Context(), srv.Client(), proto.EngineInfo{Name: engine.NameLlama, BaseURL: base}, "m", 5*time.Second); got != want {
+			t.Errorf("%s: switch %q, want %q", base, got, want)
+		}
+	}
+}
+
 // TestThinkSwitchGivesUp: an engine that never answers holds the agent's start up for the wait it
 // was given, in all.
 func TestThinkSwitchGivesUp(t *testing.T) {

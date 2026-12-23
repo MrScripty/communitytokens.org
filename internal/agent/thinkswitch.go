@@ -27,7 +27,8 @@ func thinkSwitch(ctx context.Context, client *http.Client, info proto.EngineInfo
 	case engine.NameLMStudio:
 		return listedSwitch(ctx, client, info.BaseURL+"/api/v1/models", model)
 	case engine.NameLlama:
-		return renderedSwitch(ctx, client, info.BaseURL+"/apply-template", "prompt", model)
+		// A llama-server that routes to several models would load each one to render it.
+		return renderedSwitch(ctx, client, info.BaseURL+"/apply-template?autoload=false", "prompt", model)
 	case engine.NameVLLM:
 		return renderedSwitch(ctx, client, info.BaseURL+"/tokenize", "tokens", model)
 	}
