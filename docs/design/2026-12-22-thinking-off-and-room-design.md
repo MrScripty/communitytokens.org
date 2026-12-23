@@ -104,7 +104,7 @@ rule kept at the gateway reaches every box with one deploy.
 An Ollama call the native chat cannot carry, such as one with
 `response_format`, goes to `/v1` with `reasoning_effort: "none"` on 0.12.4
 and later. A caller's own "none" stays beside `think: false`, since an agent
-before 0.1.16 passes the body on as it came.
+before 0.1.17 passes the body on as it came.
 
 **The gateway shapes the call:**
 
@@ -159,7 +159,7 @@ LM Studio, an ADR, the architecture pages, a version bump and `./check.sh`.
 
 ## Trials, 22 December 2026
 
-Each call went through a local gateway and ct-agent 0.1.16 to Qwen 3 0.6B with
+Each call went through a local gateway and a build of this branch's ct-agent to Qwen 3 0.6B with
 `max_tokens: 300`, on an M6 Mac mini. The question needs about 500 tokens of
 reasoning.
 

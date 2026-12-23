@@ -132,7 +132,7 @@
 ### Task 4: Ollama calls the native chat cannot carry
 
 **Files:**
-- Modify: `internal/agent/agent.go` (`relay` struct, `prepare`, `chat`, `Version` to the next free number, 0.1.16 today), `cmd/ct-agent/main_test.go:248`
+- Modify: `internal/agent/agent.go` (`relay` struct, `prepare`, `chat`, `Version` to the next free number, 0.1.17 today), `cmd/ct-agent/main_test.go:248`
 - Test: `internal/agent/thinkoff_test.go`
 
 **Interfaces:**

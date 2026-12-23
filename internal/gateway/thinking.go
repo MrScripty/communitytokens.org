@@ -196,7 +196,7 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 			}
 		}
 		// Ollama's /v1 ignores think and reads the effort. ct-agent sends a call there when the native
-		// chat cannot carry it, and before 0.1.16 leaves the body as it comes.
+		// chat cannot carry it, and before 0.1.17 leaves the body as it comes.
 		if none && len(m.ThinkOff) > 0 {
 			req[keyEffort] = json.RawMessage(`"none"`)
 		}

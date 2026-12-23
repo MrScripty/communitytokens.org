@@ -132,7 +132,7 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 }
 
 // TestOllamaKeepsTheCallersNone: ct-agent sends a call its native chat cannot carry through
-// Ollama's /v1, which ignores think and reads the effort. An agent before 0.1.16 leaves the body
+// Ollama's /v1, which ignores think and reads the effort. An agent before 0.1.17 leaves the body
 // as it comes, so the caller's "none" stays beside think.
 func TestOllamaKeepsTheCallersNone(t *testing.T) {
 	engineName, lim := proto.EngineOllama, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384}

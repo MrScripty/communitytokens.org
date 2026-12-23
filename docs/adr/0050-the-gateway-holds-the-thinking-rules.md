@@ -20,7 +20,7 @@ Owners update ct-agent by hand. A rule kept at the gateway reaches every box wit
 - ct-agent finds each model's switch when it starts, without generating a token. On llama-server, vLLM and SGLang it renders one line through the model's template with the variable on and off, and compares. On LM Studio it reads the reasoning options in `/api/v1/models`. The card carries the result as `think_switch`: `enable_thinking`, `thinking`, `effort`, `none`, or absent when the engine could not say.
 - The gateway writes "off" in the form the serving model takes, for a call that names no choice and for one that asks for off in any form. For a card without `think_switch`, it goes by the model's name (Qwen 3 and 4, Gemma 4) and the engine's.
 - For a call that asks for thinking on a model with a template variable, the gateway sets the variable and drops the effort level, since templates refuse each other's levels.
-- An Ollama call whose caller sent "none" keeps it beside `think: false`: an agent before 0.1.16 passes such a call to `/v1` as it came, and `/v1` reads only the effort.
+- An Ollama call whose caller sent "none" keeps it beside `think: false`: an agent before 0.1.17 passes such a call to `/v1` as it came, and `/v1` reads only the effort.
 - A call that thinks gets a higher limit: four times the answer cap, at most 32,768, within the model's context, and never less than it would get otherwise. On llama-server it also gets `reasoning_budget_tokens`, the raised limit less the caller's own, so the answer keeps the length asked for. A call thinks when its caller asks, unless the card says `none`, and when its model is known by name to think on every call (DeepSeek-R1, QwQ, gpt-oss, GLM 5.3, MiniMax M2, and names that say thinking or reasoning), unless ct-agent found a switch that works. Ollama's `think_off` is no such proof: on 0.40.22, gpt-oss 20B and DeepSeek-R1 1.5B reason with `think: false`.
 - `ct-gateway admin thinking-tokens N` sets that limit, from 1 to 32,768, and `off` turns the room off.
 - ct-agent writes `think: false` as `reasoning_effort: "none"` when a call goes through Ollama's `/v1`, on 0.12.4 and later.
@@ -35,12 +35,12 @@ Owners update ct-agent by hand. A rule kept at the gateway reaches every box wit
 - The gateway deploys before anyone runs the new example scripts. They send `chat_template_kwargs` on the first try, and today's gateway leaves it in, which sends a call on an Ollama box to `/v1` with thinking on.
 - ct-agent asks llama-server with `autoload=false`, since a server that routes to several models would load each one to render it. A model that is not loaded gets the rule by name.
 - A renamed model on an older agent can be guessed wrongly. An updated agent replaces the guess with what it found.
-- `ct-agent` becomes 0.1.16.
+- `ct-agent` becomes 0.1.17.
 
 ## Options turned down
 
 - **Keep the rules in ct-agent.** Each rule would wait for every owner to update.
-- **Fold `think_off` into `think_switch`.** Agents up to 0.1.15 send `think_off` alone, and ct-agent reads it to choose Ollama's native chat, so both fields stay.
+- **Fold `think_off` into `think_switch`.** Agents up to 0.1.16 send `think_off` alone, and ct-agent reads it to choose Ollama's native chat, so both fields stay.
 - **Raise the ceiling alone.** A caller's small limit still returns an empty answer.
 - **Treat `max_completion_tokens` as a strict total.** OpenCode, LangChain and Zed send a user's answer limit under that name, so their users would keep getting empty answers.
 - **Limit the thinking on every engine.** Of the engines read, llama-server alone takes a budget per request without a start flag.
