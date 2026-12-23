@@ -296,6 +296,49 @@ func TestUpdateFlows(t *testing.T) {
 		if !strings.Contains(out.String(), "Updated ") {
 			t.Fatalf("output missing Updated: %q", out.String())
 		}
+		if !strings.Contains(out.String(), "previous version:") {
+			t.Fatalf("fallback output without X-CT-Agent-Version should label previous version: %q", out.String())
+		}
+	})
+
+	t.Run("server X-CT-Agent-Version header prints previous to new version", func(t *testing.T) {
+		dir := t.TempDir()
+		exe := filepath.Join(dir, "ct-agent")
+		_ = writeFakeBinary(t, exe, "v0.1.15")
+		next := fakeExecutableBytes(runtime.GOOS, "v0.1.16")
+		sum := sha256Hex(next)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-CT-Agent-Version", "ct-agent 0.1.16 (abc1234)")
+			switch r.URL.Path {
+			case "/dl/SHA256SUMS":
+				_, _ = fmt.Fprintf(w, "%s  %s\n", sum, asset)
+			case "/dl/" + asset:
+				_, _ = w.Write(next)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		var out bytes.Buffer
+		if err := Update(t.Context(), Env{
+			ConfigPath: filepath.Join(dir, "config.json"),
+			Out:        &out,
+		}, UpdateOptions{
+			Server:         srv.URL,
+			ExecutablePath: exe,
+			NoRestart:      true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		resolvedExe, err := filepath.EvalSymlinks(exe)
+		if err != nil {
+			resolvedExe = exe
+		}
+		want := fmt.Sprintf("Updated ct-agent %s (%s) -> ct-agent 0.1.16 (abc1234) at %s.", Version, Revision, resolvedExe)
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("stdout = %q, want %q", out.String(), want)
+		}
 	})
 
 	t.Run("non-https remote server refused", func(t *testing.T) {

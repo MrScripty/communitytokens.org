@@ -330,7 +330,8 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 |---|---|---|---|
 | `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version | `internal/agent/agent.go:1169`, `:1347` |
 | `hello` (later) | agent to gateway | `card` with the shared models a rescan found; sent after a rescan (a `--rescan-every` tick, every 30 s by default) when the set changed, at least 10 s after the last card | `internal/agent/agent.go` (`serve`, `rescan`) |
-| `welcome` | gateway to agent | `h: {"box": <name>}`; the agent reads only `t` | `internal/agent/agent.go:1350-1358` |
+| `welcome` | gateway to agent | `h: {"box": <name>}` and optional `notice` for an advisory update message | `internal/agent/agent.go` |
+| `notice` | gateway to agent | `notice`: advisory or required update notice (`level`, `code`, `current_version`, `min_version`, `latest_version`, `message`, `update_command`, `docs_url`), delivered live or before closing an unsupported agent | `internal/agent/agent.go`; `internal/gateway/notice.go` |
 | `req` | gateway to agent | `id`, `m` (method), `p` (path), `h`, `b` (body, base64 in JSON); the gateway sends `m` `POST`, `p` `/v1/chat/completions` and `h: {"Content-Type": "application/json"}` | `internal/agent/agent.go:1437-1453`; `internal/gateway/proxy.go:404-405` |
 | `head` | agent to gateway | `id`, `s` (status), `h: {"Content-Type": ...}` | `internal/agent/agent.go:1802-1806`; `internal/agent/ollama_native.go:904`, `:973` |
 | `body` | agent to gateway | `id`, `b` | `internal/agent/agent.go:1816`; `internal/agent/ollama_native.go:976` |
@@ -428,6 +429,7 @@ A list is written as `[]` when empty. An optional field is left out when it has 
 | `engine_detected` | `run` read the engine at start or after a new enrollment, or a call reached the engine again after `engine_lost` | `engine` (`name`, optional `version`, `url`), `models` (the shared models the engine has), `capabilities` (the endpoints on the card) |
 | `engine_lost` | a call could not reach the engine; written once until a call reaches it again | `engine_url`, `reason` |
 | `connected` | the gateway welcomed the agent: the box is online | `box`, `api`, `models` |
+| `update_notice` | the gateway sent an advisory or required update message, or an operator notice | `level` (`info`, `advisory`, or `required`), optional `code` (`update_available`, `unsupported_version`), optional `current_version`, optional `min_version`, optional `latest_version`, `message`, optional `update_command`, optional `docs_url` |
 | `disconnected` | the connection ended, or could not open | `reason`, `was_connected`, `token_refused` (`run` reads `config.json` again first), `retry_in_ms` |
 | `call` | one relayed call ended | `endpoint` (such as `/v1/chat/completions`), optional `model`, optional `status` (the HTTP status sent back), `outcome` (`completed`: the engine's answer went back; `refused`: the agent answered itself, as for a model not shared or a call during a drain; `failed`: an error frame, with optional `error`, such as `engine unavailable`; `cancelled`: the gateway or a stop ended it first), optional `tokens_in` and `tokens_out` (the engine's counts, left out when it reported none), `duration_ms` |
 | `shutting_down` | `run` began to stop | `mode` (`drain` after SIGTERM or Ctrl-Break, `abort` otherwise), `in_flight` |
@@ -447,6 +449,7 @@ A list is written as `[]` when empty. An optional field is left out when it has 
 | `gateway_refused` | the gateway answered with an error, such as an unknown enrollment code |
 | `token_refused` | the gateway no longer accepts the box token |
 | `box_disabled` | the operator disabled the box |
+| `unsupported_version` | the gateway requires a newer `ct-agent` version and sent the reason and update command |
 | `confirm_timeout` | nobody pressed Confirm within 10 minutes |
 | `locked` | another run serves another box from this configuration |
 | `stopped` | a signal stopped the command before it finished |

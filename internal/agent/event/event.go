@@ -181,6 +181,19 @@ type Updated struct {
 	Service        string `json:"service,omitempty"`
 }
 
+// UpdateNotice: the gateway sent an advisory or required update message, or an operator notice.
+// When Level is "required", run stops with CodeUnsupportedVersion instead of reconnecting in a loop.
+type UpdateNotice struct {
+	Level          string `json:"level"`
+	Code           string `json:"code,omitempty"`
+	CurrentVersion string `json:"current_version,omitempty"`
+	MinVersion     string `json:"min_version,omitempty"`
+	LatestVersion  string `json:"latest_version,omitempty"`
+	Message        string `json:"message"`
+	UpdateCommand  string `json:"update_command,omitempty"`
+	DocsURL        string `json:"docs_url,omitempty"`
+}
+
 // Failure is the last line of a command that failed: Code is a stable code (Code*), Message the
 // text a person reads.
 type Failure struct {
@@ -200,6 +213,7 @@ func (*Confirm) Type() string        { return "confirm" }
 func (*Enrolled) Type() string       { return "enrolled" }
 func (*Configured) Type() string     { return "configured" }
 func (*Updated) Type() string        { return "updated" }
+func (*UpdateNotice) Type() string   { return "update_notice" }
 func (*Failure) Type() string        { return "error" }
 
 func (*Starting) Text() string       { return "" }
@@ -267,13 +281,16 @@ func (e *Updated) Text() string {
 		}
 		return "ct-agent is already up to date."
 	case e.CheckOnly:
+		if e.NewVersion != "" {
+			return fmt.Sprintf("Update available: %s -> %s (SHA-256 %s). Run ct-agent update to install.", e.CurrentVersion, e.NewVersion, e.SHA256)
+		}
 		return fmt.Sprintf("Update available for %s (SHA-256 %s). Run ct-agent update to install.", e.CurrentVersion, e.SHA256)
 	case e.Updated:
 		var s string
 		if e.NewVersion != "" {
 			s = fmt.Sprintf("Updated %s -> %s at %s.", e.CurrentVersion, e.NewVersion, e.BinaryPath)
 		} else {
-			s = fmt.Sprintf("Updated %s at %s (SHA-256 %s).", e.CurrentVersion, e.BinaryPath, e.SHA256)
+			s = fmt.Sprintf("Updated ct-agent at %s (previous version: %s, SHA-256 %s).", e.BinaryPath, e.CurrentVersion, e.SHA256)
 		}
 		if e.Restarted && e.Service != "" {
 			s += fmt.Sprintf("\nRestarted %s service.", e.Service)
@@ -282,6 +299,21 @@ func (e *Updated) Text() string {
 	default:
 		return "ct-agent update finished."
 	}
+}
+
+func (e *UpdateNotice) Text() string {
+	prefix := "gateway notice"
+	switch e.Level {
+	case "required":
+		prefix = "update required"
+	case "advisory":
+		prefix = "update available"
+	}
+	s := prefix + ": " + e.Message
+	if e.UpdateCommand != "" && !strings.Contains(e.Message, e.UpdateCommand) {
+		s += "\nupdate with: " + e.UpdateCommand
+	}
+	return s
 }
 
 func (e *Failure) Text() string { return "ct-agent: " + e.Message }
@@ -298,6 +330,7 @@ const (
 	CodeGatewayRefused     = "gateway_refused"     // the gateway answered with an error
 	CodeTokenRefused       = "token_refused"       // the gateway no longer accepts the box token
 	CodeBoxDisabled        = "box_disabled"        // the operator disabled the box
+	CodeUnsupportedVersion = "unsupported_version" // the gateway requires a newer ct-agent version
 	CodeConfirmTimeout     = "confirm_timeout"     // nobody pressed Confirm within 10 minutes
 	CodeLocked             = "locked"              // another run serves another box from this configuration
 	CodeStopped            = "stopped"             // a signal stopped the command before it finished

@@ -1219,6 +1219,11 @@ func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string)
 		ct = "text/plain; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", ct)
+	if g.hub != nil {
+		if rel := g.hub.agentReleaseLabel(); rel != "" {
+			w.Header().Set("X-CT-Agent-Version", rel)
+		}
+	}
 	http.ServeContent(w, r, name, fi.ModTime(), f)
 }
 

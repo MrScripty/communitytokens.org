@@ -172,28 +172,28 @@ func updateHTTPClient() *http.Client {
 	}
 }
 
-func fetchUpdateBytes(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
+func fetchUpdateBytes(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", "ct-agent/"+Version)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s answered HTTP %d", rawURL, resp.StatusCode)
+		return nil, nil, fmt.Errorf("GET %s answered HTTP %d", rawURL, resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("GET %s exceeded %d byte limit", rawURL, limit)
+		return nil, nil, fmt.Errorf("GET %s exceeded %d byte limit", rawURL, limit)
 	}
-	return b, nil
+	return b, resp.Header.Clone(), nil
 }
 
 func downloadVerifiedBinary(ctx context.Context, client *http.Client, rawURL, dir, wantSHA string) (string, error) {
@@ -350,7 +350,7 @@ func Update(ctx context.Context, env Env, opts UpdateOptions) error {
 	}
 
 	client := updateHTTPClient()
-	sumsBytes, err := fetchUpdateBytes(ctx, client, server+"/dl/SHA256SUMS", maxUpdateSumsBytes)
+	sumsBytes, sumsHdr, err := fetchUpdateBytes(ctx, client, server+"/dl/SHA256SUMS", maxUpdateSumsBytes)
 	if err != nil {
 		return event.WithCode(event.CodeGatewayUnreachable, fmt.Errorf("reading %s/dl/SHA256SUMS: %w", server, err))
 	}
@@ -360,6 +360,7 @@ func Update(ctx context.Context, env Env, opts UpdateOptions) error {
 	}
 
 	curVersion := fmt.Sprintf("ct-agent %s (%s)", Version, Revision)
+	newVersion := strings.TrimSpace(sumsHdr.Get("X-CT-Agent-Version"))
 	curSHA, err := fileSHA256(exePath)
 	if err == nil && curSHA == wantSHA {
 		ev := &event.Updated{
@@ -376,6 +377,7 @@ func Update(ctx context.Context, env Env, opts UpdateOptions) error {
 	if opts.CheckOnly {
 		ev := &event.Updated{
 			CurrentVersion: curVersion,
+			NewVersion:     newVersion,
 			BinaryPath:     exePath,
 			SHA256:         wantSHA,
 			Updated:        false,
@@ -403,6 +405,7 @@ func Update(ctx context.Context, env Env, opts UpdateOptions) error {
 
 	ev := &event.Updated{
 		CurrentVersion: curVersion,
+		NewVersion:     newVersion,
 		BinaryPath:     exePath,
 		SHA256:         wantSHA,
 		Updated:        true,
