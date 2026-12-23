@@ -72,6 +72,36 @@
           <label class="options-check"><input id="voice-auto-send" type="checkbox"> Auto-send voice after transcription</label>
           <p class="options-tip">Tip: switch between Text and Voice below, or open Advanced for photo, image, video, and audio file tools.</p>
         </div>
+        <div id="identity-panel" class="identity-panel">
+          <div class="identity-head">
+            <strong>Assistant Personalization &amp; Identity Anchor</strong>
+            <span class="identity-hint">Decouples the assistant display name from the speech voice and model.</span>
+          </div>
+          <div class="persona-grid">
+            <label class="persona-field"><span>Assistant display name</span><input id="assistant-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Harrison"></label>
+            <label class="persona-field"><span>Your name (optional)</span><input id="user-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. April"></label>
+          </div>
+          <div class="identity-template-row">
+            <label class="options-voice" for="identity-template"><span>Identity Anchor example:</span>
+              <select id="identity-template">
+                <option value="">Custom (none)</option>
+                <option value="harrison">Harrison v1.0 (Identity Anchor)</option>
+                <option value="welcome">Welcoming Companion (Accessible Voice Intro)</option>
+              </select>
+            </label>
+            <button id="identity-load-example" class="btn btn-sm" type="button">Load example</button>
+          </div>
+          <label class="persona-field"><span>Identity Anchor prompt (optional)</span><textarea id="identity-anchor" rows="4" maxlength="4000" placeholder="Define conversational persona, human collaborator, and transparency boundaries."></textarea></label>
+          <div class="identity-checks">
+            <label class="options-check"><input id="identity-use-prompt" type="checkbox" checked> Use display name in identity prompt</label>
+            <label class="options-check"><input id="identity-remember" type="checkbox"> Remember my preferences on this device</label>
+          </div>
+          <div class="identity-actions">
+            <button id="identity-apply" class="btn btn-sm btn-go" type="button">Apply</button>
+            <button id="identity-reset" class="btn btn-sm" type="button">Reset</button>
+            <span id="identity-status" class="persona-status" role="status"></span>
+          </div>
+        </div>
         <div class="options-files">
           <span class="options-files-label">Portable files:</span>
           <button id="save-chat" class="btn btn-sm" type="button" title="Save this conversation as a resumable JSON file (API key omitted)">Save chat (.json)</button>
@@ -124,7 +154,7 @@
             <span class="contact-runs" data-f="runs"></span>
           </button></li>
           <li><button class="contact" type="button" data-preset="research" aria-pressed="false">
-            <img src="/_/img/logo-128.png" alt="" width="64" height="64">
+            <img src="/_/img/wizard-128.png" alt="" width="64" height="64">
             <span class="contact-name">Research Assistant</span>
             <span class="contact-runs" data-f="runs"></span>
           </button></li>
@@ -196,6 +226,7 @@
             </div>
             <div id="voice-stage" class="voice-stage" role="region" aria-label="Hands-free voice chat" hidden>
               <p id="voice-stage-status" class="voice-stage-status" role="status">Tap to start hands-free voice chat</p>
+              <p id="voice-stage-engine" class="voice-stage-engine">Underlying voice: George · Kokoro</p>
               <div class="voice-stage-controls">
                 <button id="voice-talk-btn" class="btn btn-go voice-talk-btn" type="button">Start talking</button>
                 <button id="voice-pause-btn" class="btn btn-sm" type="button" hidden>Pause</button>
