@@ -780,6 +780,10 @@ func TestPageCopy(t *testing.T) {
 			`A public ledger counts the calls a box answered.">`,
 		`<li><a href="/showcase">Showcase</a></li>`,
 		`<li><a href="/badges">Badges</a></li>`,
+		`id="update-agent"`,
+		`id="update-command"`,
+		`id="update-cli"`,
+		`~/.communitytokens/bin/ct-agent update`,
 	}, shared...) {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)

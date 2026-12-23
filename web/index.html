@@ -285,6 +285,21 @@
         <button type="button" id="share-another">Share another computer</button>
       </div>
     </div>
+
+    <div class="panel" id="update-agent">
+      <h3>Already running a box? Update in one command</h3>
+      <p class="hint">Downloads the latest <code>ct-agent</code>, checks <code>SHA256SUMS</code>, runs a version check, swaps the binary atomically, and restarts any active user service.</p>
+      <p class="label">macOS and Linux (works on any existing box)</p>
+      <div class="copyable">
+        <code id="update-command" class="code"></code>
+        <button type="button" class="copy" data-copy="update-command" aria-label="Copy the one-command update">Copy</button>
+      </div>
+      <p class="label">Built-in self-update (ct-agent 0.1.14+)</p>
+      <div class="copyable">
+        <code id="update-cli" class="code">~/.communitytokens/bin/ct-agent update</code>
+        <button type="button" class="copy" data-copy="update-cli" aria-label="Copy the ct-agent update command">Copy</button>
+      </div>
+    </div>
   </div>
 </section>
 

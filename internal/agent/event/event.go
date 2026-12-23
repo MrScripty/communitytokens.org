@@ -168,6 +168,19 @@ type Configured struct {
 	Config string `json:"config"`
 }
 
+// Updated is update's result.
+type Updated struct {
+	CurrentVersion string `json:"current_version,omitempty"`
+	NewVersion     string `json:"new_version,omitempty"`
+	BinaryPath     string `json:"binary_path,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	Updated        bool   `json:"updated"`
+	UpToDate       bool   `json:"up_to_date"`
+	CheckOnly      bool   `json:"check_only,omitempty"`
+	Restarted      bool   `json:"restarted,omitempty"`
+	Service        string `json:"service,omitempty"`
+}
+
 // Failure is the last line of a command that failed: Code is a stable code (Code*), Message the
 // text a person reads.
 type Failure struct {
@@ -186,6 +199,7 @@ func (*Stopped) Type() string        { return "stopped" }
 func (*Confirm) Type() string        { return "confirm" }
 func (*Enrolled) Type() string       { return "enrolled" }
 func (*Configured) Type() string     { return "configured" }
+func (*Updated) Type() string        { return "updated" }
 func (*Failure) Type() string        { return "error" }
 
 func (*Starting) Text() string       { return "" }
@@ -243,6 +257,31 @@ func (e *Enrolled) Text() string {
 
 func (e *Configured) Text() string {
 	return "Updated " + e.Config + ".\nStart or restart ct-agent run to publish the updated card."
+}
+
+func (e *Updated) Text() string {
+	switch {
+	case e.UpToDate:
+		if e.CurrentVersion != "" {
+			return e.CurrentVersion + " is already up to date."
+		}
+		return "ct-agent is already up to date."
+	case e.CheckOnly:
+		return fmt.Sprintf("Update available for %s (SHA-256 %s). Run ct-agent update to install.", e.CurrentVersion, e.SHA256)
+	case e.Updated:
+		var s string
+		if e.NewVersion != "" {
+			s = fmt.Sprintf("Updated %s -> %s at %s.", e.CurrentVersion, e.NewVersion, e.BinaryPath)
+		} else {
+			s = fmt.Sprintf("Updated %s at %s (SHA-256 %s).", e.CurrentVersion, e.BinaryPath, e.SHA256)
+		}
+		if e.Restarted && e.Service != "" {
+			s += fmt.Sprintf("\nRestarted %s service.", e.Service)
+		}
+		return s
+	default:
+		return "ct-agent update finished."
+	}
 }
 
 func (e *Failure) Text() string { return "ct-agent: " + e.Message }
