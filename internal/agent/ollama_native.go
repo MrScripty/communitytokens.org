@@ -111,8 +111,8 @@ var knownMessageFields = map[string]bool{
 // message its tool_call_id and name. A null counts as left out. Any other field, response_format,
 // a tool_choice that asks for a call, the legacy functions and function_call, the caller's think
 // or reasoning_effort and logprobs among them, or a remote image URL or non-auto detail, is one the
-// translation would drop, so relay.chat sends such a request through the /v1 passthrough
-// unchanged. A body toNative refuses as malformed counts as carried, so the caller gets toNative's
+// translation would drop, so relay.chat sends such a request through the /v1 passthrough,
+// with "think": false written as /v1 reads it (effortOff). A body toNative refuses as malformed counts as carried, so the caller gets toNative's
 // 400. The answer names a field the two APIs define, quoted, and calls any other unknown.
 func uncarried(body map[string]json.RawMessage) string {
 	for _, k := range slices.Sorted(maps.Keys(body)) {

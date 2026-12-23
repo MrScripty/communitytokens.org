@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -1453,7 +1454,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		keep = shared[0].Name
 	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", warm: keep, now: env.Now, allowTools: allowTools,
+		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", v1Off: info.Name == "Ollama" && atLeast(info.Version, 0, 12, 4), warm: keep, now: env.Now, allowTools: allowTools,
 		endpoints: epSet, say: r.say, keptAt: map[string]time.Time{}}
 	r.preload = keep
 	if old != nil {
@@ -2171,6 +2172,7 @@ type relay struct {
 	native     map[string]int   // model: the num_ctx its calls ask for
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
+	v1Off      bool             // Ollama's /v1 reads reasoning_effort "none", as it does from 0.12.4
 	warm       string           // the preloaded model, refreshed while idle and loaded (warm.go); "" for none
 	now        func() time.Time // the agent's clock, which times the refreshes
 	allowTools bool             // producer opt-in for client-side OpenAI tool-calling fields
@@ -2453,11 +2455,51 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 			rl.serveNative(ctx, send, req, body, model)
 			return
 		}
-		// A field the native chat would drop: the body goes to /v1 as it came, with the model's
-		// thinking left on, so the field works as it does for every other model. The line names it.
+		// A field the native chat would drop: the body goes to /v1, so the field works as it does for
+		// every other model. The line names it. /v1 ignores think, so "off" goes as an effort.
+		if rl.v1Off {
+			req.Body = effortOff(req.Body, body)
+		}
 		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry " + gap
 	}
 	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via, model)
+}
+
+// effortOff is raw with "think": false written as reasoning_effort "none", or raw itself when the
+// caller left think out, asked for thinking, or named an effort. body is raw decoded.
+func effortOff(raw []byte, body map[string]json.RawMessage) []byte {
+	on := true
+	effort := body["reasoning_effort"]
+	if json.Unmarshal(body["think"], &on) != nil || on || effort != nil && !isNull(effort) {
+		return raw
+	}
+	out := maps.Clone(body)
+	delete(out, "think")
+	out["reasoning_effort"] = json.RawMessage(`"none"`)
+	b, err := json.Marshal(out)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
+// atLeast reports whether version, as an engine names its release, is major.minor.patch or later.
+// It is false for a version it cannot read.
+func atLeast(version string, major, minor, patch int) bool {
+	version, _, _ = strings.Cut(version, "-") // a release candidate counts as its release
+	var got [3]int
+	parts := strings.Split(version, ".")
+	if len(parts) != len(got) {
+		return false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return false
+		}
+		got[i] = n
+	}
+	return slices.Compare(got[:], []int{major, minor, patch}) >= 0
 }
 
 // jsonPost relays POST /v1/images/generations and POST /v1/audio/speech for a shared model.

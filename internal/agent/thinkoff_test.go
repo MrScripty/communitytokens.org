@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,5 +155,64 @@ func TestThinkSwitchOnTheCard(t *testing.T) {
 			t.Errorf("template variable %q: run says %q: %v\n%s", variable, line, got, out)
 		}
 		_ = stop()
+	}
+}
+
+// TestV1KeepsThinkingOff: a call the native chat cannot carry, such as one with a response format,
+// goes through Ollama's /v1, which ignores think and, from 0.12.4, reads reasoning_effort "none".
+// The agent writes the second for the first, so a JSON answer does not spend its tokens on
+// reasoning. An older Ollama and a caller who asked for thinking get the body as it came.
+func TestV1KeepsThinkingOff(t *testing.T) {
+	const format = `"response_format":{"type":"json_object"}`
+	for _, tc := range []struct {
+		name, version, thinking string
+		think, effort           any // what the engine gets; nil: absent
+	}{
+		{"off", "0.40.21", `"think":false`, nil, "none"},
+		{"off, the first release that reads it", "0.12.4", `"think":false`, nil, "none"},
+		{"off, an older release", "0.12.3", `"think":false`, false, nil},
+		{"on", "0.40.21", `"think":true`, true, nil},
+		{"an effort", "0.40.21", `"reasoning_effort":"high"`, nil, "high"},
+		{"an effort beside off", "0.40.21", `"think":false,"reasoning_effort":"high"`, false, "high"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			eng.version.Store(tc.version)
+			env, _ := newTestEnv(t, "")
+			saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b")
+			startRun(t, env)
+			c := gw.next(t)
+			sent := `{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],` + format + `,` + tc.thinking + `}`
+			if a := c.do(1, "POST", "/v1/chat/completions", sent); a.head.Status != 200 {
+				t.Fatalf("head %+v", a.head)
+			}
+			if !slices.Contains(eng.hitList(), "POST /v1/chat/completions") {
+				t.Fatalf("the call did not go through /v1")
+			}
+			var want map[string]any
+			if err := json.Unmarshal([]byte(sent), &want); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range map[string]any{"think": tc.think, "reasoning_effort": tc.effort} {
+				delete(want, k)
+				if v != nil {
+					want[k] = v
+				}
+			}
+			if got := eng.lastBody(t); !reflect.DeepEqual(got, want) {
+				t.Fatalf("the engine got %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestAtLeast(t *testing.T) {
+	for v, want := range map[string]bool{
+		"0.12.4": true, "0.12.10": true, "0.13.0": true, "0.40.21": true, "1.0.0": true, "0.13.0-rc1": true,
+		"0.12.3": false, "0.9.0": false, "0.9.99": false, "": false, "dev": false, "0.12": false, "0.12.x": false,
+	} {
+		if got := atLeast(v, 0, 12, 4); got != want {
+			t.Errorf("atLeast(%q, 0, 12, 4) = %v", v, got)
+		}
 	}
 }
