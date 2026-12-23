@@ -18,11 +18,11 @@ Owners update ct-agent by hand. A rule kept at the gateway reaches every box wit
 
 - Callers choose, the gateway holds the rules and the limits, and ct-agent reports facts.
 - ct-agent finds each model's switch when it starts, without generating a token. On llama-server, vLLM and SGLang it renders one line through the model's template with the variable on and off, and compares. On LM Studio it reads the reasoning options in `/api/v1/models`. The card carries the result as `think_switch`: `enable_thinking`, `thinking`, `effort`, `none`, or absent when the engine could not say.
-- The gateway writes "off" in the form the serving model takes, for a call that names no choice and for one that asks for off in any form. For a card without `think_switch`, it goes by the model's name (Qwen 3 and 4, Gemma 4) and the engine's.
+- The gateway writes "off" in the form the serving model takes, for a call that names no choice and for one that asks for off in any form: `false`, `0`, `"none"` or `"off"`. For a card without `think_switch`, it goes by the model's name (Qwen 3 and 4, Gemma 4) and the engine's.
 - For a call that asks for thinking on a model with a template variable, the gateway sets the variable and drops the effort level, since templates refuse each other's levels.
 - An Ollama call whose caller sent "none" keeps it beside `think: false`: an agent before 0.1.17 passes such a call to `/v1` as it came, and `/v1` reads only the effort.
 - A call that thinks gets a higher limit: four times the answer cap, at most 32,768, within the model's context, and never less than it would get otherwise. On llama-server it also gets `reasoning_budget_tokens`, the raised limit less the caller's own, so the answer keeps the length asked for. A call thinks when its caller asks, unless the card says `none`, and when its model is known by name to think on every call (DeepSeek-R1, QwQ, gpt-oss, GLM 5.3, MiniMax M2, and names that say thinking or reasoning), unless ct-agent found a switch that works. Ollama's `think_off` is no such proof: on 0.40.22, gpt-oss 20B and DeepSeek-R1 1.5B reason with `think: false`.
-- `ct-gateway admin thinking-tokens N` sets that limit, from 1 to 32,768, and `off` turns the room off.
+- `ct-gateway admin thinking-tokens N` sets that limit, from 1 to 32,768, and `off` turns the room off. For an N at or below the answer cap, the command says that only a call that asks for fewer than N tokens gets more room.
 - ct-agent writes `think: false` as `reasoning_effort: "none"` when a call goes through Ollama's `/v1`, on 0.12.4 and later.
 
 ## Consequences

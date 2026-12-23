@@ -88,7 +88,7 @@ const (
 	choiceOn
 )
 
-// choiceOf reads one field: false, "none" and "off" turn thinking off, null and "" say nothing,
+// choiceOf reads one field: false, 0, "none" and "off" turn thinking off, null and "" say nothing,
 // and any other value asks for it.
 func choiceOf(raw json.RawMessage) choice {
 	var v any
@@ -98,7 +98,7 @@ func choiceOf(raw json.RawMessage) choice {
 	switch v {
 	case nil, "":
 		return choiceUnset
-	case false, "none", "off":
+	case false, 0.0, "none", "off":
 		return choiceOff
 	}
 	return choiceOn

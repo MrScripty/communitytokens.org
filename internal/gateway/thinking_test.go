@@ -73,15 +73,19 @@ var offForms = []string{
 	`,"think":false`,
 	`,"think":null`,
 	`,"think":"off"`,
+	`,"think":0`,
 	`,"reasoning_effort":"none"`,
 	`,"reasoning_effort":"off"`,
 	`,"reasoning_effort":""`,
 	`,"reasoning":{"enabled":false}`,
+	`,"reasoning":{"enabled":0}`,
 	`,"reasoning":{"effort":"none"}`,
 	`,"reasoning":null`,
 	`,"chat_template_kwargs":null`,
 	`,"chat_template_kwargs":{"enable_thinking":false}`,
 	`,"chat_template_kwargs":{"thinking":false}`,
+	`,"chat_template_kwargs":{"enable_thinking":0}`,
+	`,"chat_template_kwargs":{"thinking":0.0}`,
 	`,"chat_template_kwargs":{"enable_thinking":false},"reasoning_effort":"none"`,
 }
 
@@ -192,6 +196,7 @@ func TestThinkingOnInTheEnginesOwnForm(t *testing.T) {
 	}{
 		{"enable", `,"reasoning_effort":"medium"`, kwargs("enable_thinking", true)},
 		{"enable", `,"think":true`, kwargs("enable_thinking", true)},
+		{"enable", `,"chat_template_kwargs":{"enable_thinking":1}`, kwargs("enable_thinking", true)},
 		{"enable", `,"reasoning":{"enabled":true}`, kwargs("enable_thinking", true)},
 		{"enable", `,"reasoning":{"effort":"low"}`, kwargs("enable_thinking", true)},
 		{"enable", `,"reasoning":{"max_tokens":2000}`, kwargs("enable_thinking", true)},

@@ -224,8 +224,12 @@ func TestAdminThinkingTokens(t *testing.T) {
 	if line := "\n  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default 4 times max-tokens); off raises no limit\n"; !strings.Contains(AdminUsage, line) {
 		t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)
 	}
+	// A limit no higher than the answer cap leaves a call that asks for the whole cap as it was.
+	const belowCap = "the answer cap is 4096 tokens, so only a call that asks for fewer than this limit gets more room\n"
 	for arg, want := range map[string]string{
-		"1":     "1 token for a call that thinks\n",
+		"1":     "1 token for a call that thinks\n" + belowCap,
+		"4096":  "4096 tokens for a call that thinks\n" + belowCap,
+		"4097":  "4097 tokens for a call that thinks\n",
 		"8192":  "8192 tokens for a call that thinks\n",
 		"32768": "32768 tokens for a call that thinks\n",
 		"off":   "calls that think keep the answer cap\n",
@@ -237,7 +241,10 @@ func TestAdminThinkingTokens(t *testing.T) {
 			t.Errorf("thinking-tokens %s stored %q", arg, v)
 		}
 	}
-	e.mustAdmin("thinking-tokens", "2048")
+	e.mustAdmin("max-tokens", "1000")
+	if out, want := e.mustAdmin("thinking-tokens", "2048"), "2048 tokens for a call that thinks\n"; out != want {
+		t.Errorf("thinking-tokens 2048 under a cap of 1000 printed %q, want %q", out, want)
+	}
 	for _, bad := range []string{"0", "32769", "-1", "1.5", "lots"} {
 		out, err := e.admin("thinking-tokens", bad)
 		if err == nil || !strings.Contains(err.Error(), "1 to 32768, or off") || out != "" {

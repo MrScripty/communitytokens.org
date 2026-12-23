@@ -166,10 +166,18 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		case err != nil || n < 1 || n > maxTokensCeiling:
 			return fmt.Errorf("thinking-tokens takes a whole number of tokens from 1 to %d, or off\n%s", maxTokensCeiling, AdminUsage)
 		}
+		answer, err := st.Setting(ctx, settingMaxTokens)
+		if err != nil {
+			return err
+		}
 		if err := st.SetSetting(ctx, settingThinkingTokens, strconv.Itoa(n)); err != nil {
 			return err
 		}
-		return done("%s for a call that thinks\n", tokens(n))
+		note := ""
+		if limit := maxTokensOf(answer); n <= limit {
+			note = fmt.Sprintf("the answer cap is %s, so only a call that asks for fewer than this limit gets more room\n", tokens(limit))
+		}
+		return done("%s for a call that thinks\n%s", tokens(n), note)
 	case "rate-limit":
 		if len(rest) == 1 && strings.TrimSpace(rest[0]) == "--clear" {
 			if err := st.SetSetting(ctx, settingPerMinute, ""); err != nil {
