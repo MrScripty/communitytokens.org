@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ type listEngine struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	models  []string
+	lm      string        // the reply to LM Studio's GET /api/v1/models; "": 404
 	held    chan struct{} // a "hold" chat has started
 	release chan struct{}
 	lists   atomic.Int32 // model list reads so far
@@ -49,6 +51,14 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 			e.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/models":
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.lm == "" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = io.WriteString(w, e.lm)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
 			b, _ := io.ReadAll(r.Body)
 			if strings.Contains(string(b), `"hold"`) {
@@ -68,6 +78,20 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 func (e *listEngine) set(models ...string) {
 	e.mu.Lock()
 	e.models = models
+	e.mu.Unlock()
+}
+
+// setLM makes the engine answer as LM Studio does for one model that always reasons, loaded with
+// each of contexts.
+func (e *listEngine) setLM(model string, contexts ...int) {
+	loaded := []map[string]any{}
+	for i, n := range contexts {
+		loaded = append(loaded, map[string]any{"id": fmt.Sprintf("%s:%d", model, i+1), "config": map[string]int{"context_length": n}})
+	}
+	b, _ := json.Marshal(map[string]any{"models": []any{map[string]any{"type": "llm", "key": model, "max_context_length": 262144,
+		"loaded_instances": loaded, "capabilities": map[string]any{"reasoning": map[string]any{"allowed_options": []string{"on"}}}}}})
+	e.mu.Lock()
+	e.lm = string(b)
 	e.mu.Unlock()
 }
 
@@ -123,12 +147,18 @@ func noHello(t *testing.T, c *gwConn) {
 // nextHello waits for a later hello on c and returns its models' names.
 func nextHello(t *testing.T, c *gwConn) []string {
 	t.Helper()
+	return modelNames(nextCard(t, c))
+}
+
+// nextCard waits for a later hello on c and returns its models.
+func nextCard(t *testing.T, c *gwConn) []proto.Model {
+	t.Helper()
 	timeout := time.After(5 * time.Second)
 	for {
 		select {
 		case f := <-c.frames:
 			if f.T == "hello" {
-				return modelNames(f.Card.Models)
+				return f.Card.Models
 			}
 		case <-timeout:
 			t.Fatal("no later hello")
@@ -286,5 +316,74 @@ func TestRescanSendsEngineKey(t *testing.T) {
 		if !strings.HasSuffix(a, ": Bearer "+testEngineKey) {
 			t.Errorf("engine request without the key: %s", a)
 		}
+	}
+}
+
+// TestRescanFollowsLMStudio: LM Studio lists a model whether it is loaded or not, so the names stay
+// while the context changes. A rescan sends the new figure, once, and a model that comes back has
+// its switch and its context.
+func TestRescanFollowsLMStudio(t *testing.T) {
+	eng, gw := newListEngine(t, "muse"), newFakeGateway(t)
+	eng.setLM("muse")
+	env, out, rescan, _ := rescanEnv(t, gw, eng, "muse")
+	startRun(t, env)
+	c := gw.next(t)
+	check := func(when string, ms []proto.Model, length int, label string) {
+		t.Helper()
+		if len(ms) != 1 || ms[0].ContextLength != length || ms[0].ContextLabel != label || ms[0].ThinkSwitch != proto.SwitchAlways {
+			t.Fatalf("%s: card %+v, want context %d %q and switch always", when, ms, length, label)
+		}
+	}
+	check("not loaded", c.hello.Card.Models, 262144, "model maximum")
+	waitOut(t, out, "muse: reasons on every call")
+	if strings.Contains(out.String(), "thinking off unless") {
+		t.Errorf("run says that thinking is off:\n%s", out)
+	}
+
+	eng.setLM("muse", 65536, 8192)
+	rescan <- time.Now()
+	check("loaded twice", nextCard(t, c), 8192, "served")
+	waitOut(t, out, "rescan: muse: context 8192 (served)")
+	ticks(t, eng, rescan, 2)
+	noHello(t, c)
+
+	eng.mu.Lock()
+	eng.lm = ""
+	eng.mu.Unlock()
+	ticks(t, eng, rescan, 2) // no answer: the card keeps what it had
+	noHello(t, c)
+
+	eng.set()
+	rescan <- time.Now()
+	if got := nextCard(t, c); len(got) != 0 {
+		t.Fatalf("card %+v", got)
+	}
+	eng.setLM("muse", 131072)
+	eng.set("muse")
+	rescan <- time.Now()
+	check("back", nextCard(t, c), 131072, "served")
+}
+
+// TestRescanAsksForContextsOnlyWhereListed: a server that has no such list at start is not asked
+// for it on each tick.
+func TestRescanAsksForContextsOnlyWhereListed(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	startRun(t, env)
+	gw.next(t)
+	asked := func() (n int) {
+		eng.mu.Lock()
+		defer eng.mu.Unlock()
+		for _, a := range eng.auths {
+			if strings.HasPrefix(a, "GET /api/v1/models:") {
+				n++
+			}
+		}
+		return n
+	}
+	before := asked()
+	ticks(t, eng, rescan, 3)
+	if after := asked(); after != before {
+		t.Fatalf("%d reads of /api/v1/models on 3 ticks", after-before)
 	}
 }

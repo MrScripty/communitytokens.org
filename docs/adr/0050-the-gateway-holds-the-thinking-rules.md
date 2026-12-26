@@ -78,6 +78,15 @@ The speed is the answer tokens of the box's served chats over the seconds from s
 
 A number set with `thinking-tokens` is a fixed limit, as before, and `off` stays off.
 
+### What the agent reports
+
+`ct-agent` 0.1.27 gives the gateway both missing facts from LM Studio's own list, `GET /api/v1/models`. The read loads no model and generates no token.
+
+- `think_switch` is `always` for a model whose reasoning options hold neither `off` nor `none`: `on` alone, or levels. A model with no reasoning options stays `none`.
+- The context is what a loaded instance runs with, labelled `served`, and the smallest when several instances of the model are loaded. A model that is not loaded has its maximum, labelled `model maximum`. A server without a name is asked too, since it can be LM Studio on another port.
+- LM Studio can list a model whether it is loaded or not, and load it when a call comes. So each rescan (ADR 0030) reads the contexts again, and sends a card when one changed. A model that comes back on a rescan now gets its switch as well.
+- On llama-server, vLLM and SGLang, a template that renders the same either way still gives `none`. The render alone does not say whether the model reasons, so the gateway goes by what it sees.
+
 ### What follows
 
 - A box at 79 tokens a second with a long served context gets 32,768 tokens for a call that thinks, twice what it had.
@@ -86,4 +95,4 @@ A number set with `thinking-tokens` is a fixed limit, as before, and `off` stays
 - With `max-tokens` set low, a fast box still gets up to 32,768 tokens for a call that thinks. `thinking-tokens N` holds it lower.
 - `admin thinking-tokens` takes a number or `off`, and has no form that returns to the worked-out limit.
 - `reasoning_budget_tokens` on llama-server is the worked-out limit less the caller's own.
-- An agent that still sends `none` for a model that always reasons costs one cut answer after each gateway restart or change of card. An agent that sends `always` costs none. A gateway from before this change reads `always` as an unknown switch and goes by the name.
+- An agent that still sends `none` for a model that always reasons costs one cut answer after each gateway restart or change of card. An agent that sends `always` costs none. A gateway from before this change reads `always` as an unknown switch and goes by the name. For a Qwen 3, Qwen 4 or Gemma 4 name on LM Studio it then writes `reasoning_effort: "none"`, a level such a model does not list, so the gateway deploys before this agent is released.
