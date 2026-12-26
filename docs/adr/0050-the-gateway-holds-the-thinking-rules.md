@@ -61,7 +61,7 @@ The rules above stay, with two additions.
 - `think_switch` `always` says that the model reasons on every call and has no switch. Its calls think, asked or not, and go to the engine as sent.
 - The gateway goes by what it has seen. When a call judged not to think comes back with reasoning, later calls to that model on that box think, asked or not. This holds for a card that says `none` and for a switch that did not work. The first such call still stops at the lower limit.
   - Reasoning counts as seen when a stream or a JSON answer carries reasoning text that is more than white space, or when the usage report counts reasoning tokens. A JSON answer over 1 MiB goes unread.
-  - What was seen ends when the card says something else about the model or its engine: name, size, context, switch, engine or engine version. A reconnection with the same facts keeps it.
+  - What was seen ends when the card says something else about the model or its engine: name, size, switch, engine or engine version. A reconnection with the same facts keeps it, and so does another context, which LM Studio can change each time it loads the model.
   - Three plain answers in a row to calls that did not ask for thinking end the room of such calls, since a caller's own setting, or a changed one in the engine, can make a model reason for a while. A caller who asks keeps the room. New reasoning on a call that did not ask starts it again.
   - The gateway keeps the fact alone, in memory, for at most 1,024 models. It stores and logs none of the reasoning (ADR 0029). A restart clears it.
 
@@ -74,7 +74,15 @@ While `admin thinking-tokens` is unset, the limit is worked out for each call. I
 
 It is at most 32,768. The speed never takes it below the answer cap, and the caller never gets less than without thinking. It passes four times the answer cap only when the engine serves that context (`context_label` `served`). A model's maximum can be more than the engine holds, so there four times the cap stays the most. With an unknown context or an unmeasured speed the limit is four times the cap, as before.
 
-The speed is the answer tokens of the box's served chats over the seconds from slot to last byte, with the fade of the performance score (ADR 0058). It counts from 6 timed calls. The gateway takes it from the scores it holds in memory, so a chat call reads the database no more than before. Time spent on the prompt counts too, so a box that gives short answers measures slower than it writes and gets a lower limit.
+Above four times the answer cap, the limit leaves a third of the prompt's count free as well. The count is high for prose and code, and low for random letters such as base64: Qwen 3's tokenizer read 7,500 random bytes in base64 as 7,417 tokens, where the count gives about 5,900. An engine refuses a call whose prompt and limit together pass its context.
+
+The speed is that of the writing alone: the answer tokens of the box's served chats over the seconds from the first reasoning or answer word to the last byte, with the fade of the performance score (ADR 0058). Time spent on the prompt stays out, since it would make a fast box that gives short answers look slow.
+
+- A stream counts when its writing took a second or more. A shorter one says too little.
+- A chat in one body, or a stream of tool calls alone, shows no first word. It counts from 2,000 answer tokens, over its whole time from the slot. The prompt's part of that makes the box look somewhat slower.
+- The speed is known once 6 chats have counted. A box that gives short answers alone stays unmeasured and keeps four times the cap.
+
+The gateway takes the speed from the scores it holds in memory, so a chat call reads the database no more than before.
 
 A number set with `thinking-tokens` is a fixed limit, as before, and `off` stays off.
 

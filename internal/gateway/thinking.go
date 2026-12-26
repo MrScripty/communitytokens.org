@@ -243,10 +243,12 @@ type sight struct {
 	quiet int       // plain answers since, in a row, to calls that did not ask to think
 }
 
-// cardStamp is a hash of what a card says of a model and the engine that serves it.
+// cardStamp is a hash of what a card says of a model and the engine that serves it. It leaves out the
+// context, which can change each time the engine loads the model.
 type cardStamp [sha256.Size]byte
 
 func stampOf(m proto.Model, e proto.EngineInfo) cardStamp {
+	m.ContextLength, m.ContextLabel = 0, ""
 	b, _ := json.Marshal([]any{m, e.Name, e.Version})
 	return sha256.Sum256(b)
 }
@@ -331,17 +333,21 @@ var (
 )
 
 // giveRoom raises the limit of a call that thinks to limit, so the reasoning leaves room for the
-// answer. A model whose context is known gets what the prompt leaves of it (promptTokens). A call
-// whose own limit is higher keeps it. llama-server also takes a limit on the reasoning alone, which
-// keeps the answer at the length the caller asked for.
-func giveRoom(req map[string]json.RawMessage, m proto.Model, engineName string, limit int) {
+// answer. A model whose context is known gets what the prompt leaves of it (promptTokens). Above
+// usual, the limit of a box nobody measured, the prompt counts for a third more, since some
+// tokenizers read random letters, as in base64, as up to a quarter more tokens than promptTokens
+// does. A call whose own limit is higher keeps it. llama-server also takes a limit on the reasoning
+// alone, which keeps the answer at the length the caller asked for.
+func giveRoom(req map[string]json.RawMessage, m proto.Model, engineName string, limit, usual int) {
 	own := tokenCount(req["max_tokens"])
 	if n := tokenCount(req["max_completion_tokens"]); n > 0 {
 		own = min(own, n)
 	}
 	room := limit
 	if m.ContextLength > 0 {
-		room = min(room, m.ContextLength-promptTokens(req)-contextSpare)
+		prompt := promptTokens(req)
+		left := m.ContextLength - prompt - contextSpare
+		room = min(room, max(min(left, usual), left-prompt/3))
 	}
 	if room <= own {
 		return

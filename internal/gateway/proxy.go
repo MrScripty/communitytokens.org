@@ -1182,7 +1182,7 @@ func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim Chat
 	how := shapeThinking(req, *found, engineName)
 	how.thinks = how.thinks || facts.reasons && (how.asked || !facts.quiet)
 	if how.thinks && lim.Thinking > 0 {
-		giveRoom(req, *found, engineName, lim.room(*found, facts.speed))
+		giveRoom(req, *found, engineName, lim.room(*found, facts.speed), lim.Thinking)
 	}
 	out, err := json.Marshal(req)
 	return out, model, how, err

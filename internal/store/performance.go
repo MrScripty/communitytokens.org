@@ -21,6 +21,7 @@ type PerfCall struct {
 	Judged      bool   // false on a row from before the gateway recorded faults and abandoned chats
 	Outcome     string // OutcomeServed, OutcomeFault, OutcomeAbandoned, or OutcomeCancel on an older row
 	WordMS      *int   // a served, streamed chat's ms from its slot on the box to the first answer word
+	WriteMS     int    // such a chat's ms from its first reasoning or answer word to the last byte; 0 when it has neither
 	SpentMS     int    // from the slot to a served call's last byte, or to the end of any other
 	Tokens      *int   // the answer's tokens, as the engine reported them
 	MediaKind   string // MediaKindImage and so on; "" for a chat, and for a call that was not served
@@ -47,6 +48,8 @@ const longWaitMS = 60_000
 // would read every call and sort them.
 const sqlPerfCalls = `SELECT e.id, u.ts, e.ts, u.box, b.created_at, b.health_since, u.model, COALESCE(u.work,''), u.key_id, u.box_fault IS NOT NULL, ` +
 	sqlOutcome + `, ` + sqlWordMS + `,
+CASE WHEN u.status BETWEEN 200 AND 299 AND u.streamed=1 AND u.media_kind='' THEN
+  COALESCE(u.last_byte_ms-MIN(COALESCE(u.first_reasoning_ms,u.first_content_ms),COALESCE(u.first_content_ms,u.first_reasoning_ms)),0) ELSE 0 END,
 CASE WHEN u.status BETWEEN 200 AND 299 AND u.last_byte_ms>=u.queue_ms THEN u.last_byte_ms-u.queue_ms
   WHEN u.status NOT BETWEEN 200 AND 299 AND u.duration_ms>=u.queue_ms THEN u.duration_ms-u.queue_ms ELSE u.duration_ms END,
 u.completion_tokens, u.media_kind, u.media_unit, u.media_qty
@@ -113,7 +116,7 @@ func (s *Store) PerformanceBatch(ctx context.Context, at PerfCursor) (calls []Pe
 		var word, tokens sql.NullInt64
 		var qty sql.NullFloat64
 		if err := rows.Scan(&id, &c.TS, &c.EndMS, &c.Box, &c.BoxCreated, &c.HealthSince, &c.Model, &c.Work, &c.Key, &c.Judged, &c.Outcome, &word,
-			&c.SpentMS, &tokens, &c.MediaKind, &c.MediaUnit, &qty); err != nil {
+			&c.WriteMS, &c.SpentMS, &tokens, &c.MediaKind, &c.MediaUnit, &qty); err != nil {
 			return err
 		}
 		place(id)
