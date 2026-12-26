@@ -78,9 +78,10 @@ Above four times the answer cap, the limit leaves a third of the prompt's count 
 
 The speed is that of the writing alone: the answer tokens of the box's served chats over the seconds from the first reasoning or answer word to the last byte, with the fade of the performance score (ADR 0058). Time spent on the prompt stays out, since it would make a fast box that gives short answers look slow.
 
-- A stream counts when its writing took a second or more. A shorter one says too little.
-- A chat in one body, or a stream of tool calls alone, shows no first word. It counts from 2,000 answer tokens, over its whole time from the slot. The prompt's part of that makes the box look somewhat slower.
-- The speed is known once 6 chats have counted. A box that gives short answers alone stays unmeasured and keeps four times the cap.
+- A stream counts when it holds 128 answer tokens or more and its writing took a second or more. A shorter one says too little, and a fast box's short answers pass a second only when they stall.
+- A chat in one body, or a stream of tool calls alone, shows no first word. It counts from 2,000 answer tokens, over its whole time from the slot. The prompt's part of that makes the box look slower: a box at 79 tokens a second, with 45 seconds of loading and prompt before 2,000 tokens, gets 13,521.
+- The speed is known once 6 chats have counted. A box that gives short answers alone stays unmeasured and keeps four times the cap. Calls that do not count fade the speed with time alone.
+- An engine that counts reasoning tokens and never streams them would look faster than it is. The ledger of 24 to 26 December 2026 shows no box like that: for each model with both, the speed of its streams is within 15 percent of the speed of its long answers in one body.
 
 The gateway takes the speed from the scores it holds in memory, so a chat call reads the database no more than before.
 

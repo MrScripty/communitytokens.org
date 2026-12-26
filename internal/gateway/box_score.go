@@ -144,11 +144,16 @@ func (r *scoreRecord) add(c store.PerfCall) {
 	}
 	r.work = r.work*keep + part.work*count
 	r.took = r.took*keep + part.took*count
-	r.wrote = r.wrote*keep + part.wrote*count
-	r.writing = r.writing*keep + part.writing*count
 	r.lost = r.lost*keep + part.lost*count
 	r.good = r.good*keep + part.good*count
 	r.bad = r.bad*keep + part.bad*count
+	// Calls that tell no speed leave the evidence on it as it is, so one odd answer after many short
+	// ones weighs what one answer should.
+	if part.writing == 0 {
+		keep /= scoreFade
+	}
+	r.wrote = r.wrote*keep + part.wrote*count
+	r.writing = r.writing*keep + part.writing*count
 }
 
 // measured is the seconds the box took for a standard job, by its own calls alone. ok is false for
@@ -159,6 +164,7 @@ func (r *scoreRecord) measured() (seconds float64, ok bool) {
 
 const (
 	leastWritingMS = 1000 // the least time of writing that tells a speed
+	leastWritten   = 128  // and the least answer tokens: of shorter answers, a fast box passes that time with its stalled ones alone
 	longAnswer     = 2000 // the answer tokens from which the whole call's time stands in for the writing
 )
 
@@ -167,7 +173,7 @@ const (
 // too: it counts when its answer is long enough to outweigh that.
 func writingMS(c store.PerfCall) int {
 	switch {
-	case c.WriteMS >= leastWritingMS:
+	case c.WriteMS >= leastWritingMS && *c.Tokens >= leastWritten:
 		return c.WriteMS
 	case *c.Tokens >= longAnswer:
 		return c.SpentMS
@@ -176,8 +182,8 @@ func writingMS(c store.PerfCall) int {
 }
 
 // speed is the answer tokens a second the box writes, once a chat's first word is out. It is 0
-// before perfMinShare chats have shown it, and again when so many other calls came since that the
-// fade has worn both sums down to rounding errors.
+// before perfMinShare chats have shown it, and again when they are so old that the fade has worn both
+// sums down to rounding errors.
 func (r *scoreRecord) speed() float64 {
 	if r.written < perfMinShare || r.writing < 1e-100 {
 		return 0
