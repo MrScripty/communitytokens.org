@@ -544,10 +544,10 @@ case_test_package_time_limit() {
   case_name=test_package_time_limit
   reset_copy
   : >"${out}"
-  # internal/gateway passed 120 s on a slow CI runner with its tests still passing. Both modules' runs
+  # internal/gateway passed 180 s on a slow CI runner with its tests still passing. Both modules' runs
   # carry the limit.
-  runs=$(grep -c -E 'go (-C tools )?test -race -shuffle=on -count=1 -timeout=180s ' "${repo}/check.sh" || true)
-  [[ "${runs}" -eq 2 ]] || fail_case "check.sh test does not give each package 180 s in both modules"
+  runs=$(grep -c -E 'go (-C tools )?test -race -shuffle=on -count=1 -timeout=300s ' "${repo}/check.sh" || true)
+  [[ "${runs}" -eq 2 ]] || fail_case "check.sh test does not give each package 300 s in both modules"
   ok
 }
 
