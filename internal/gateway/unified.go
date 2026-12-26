@@ -791,11 +791,13 @@ type failedUnifiedAttempt struct {
 	body        []byte
 }
 
+// normalizedStreamStatus is the status a box's answer goes out with: 200 when the box names none, and
+// 502 for one outside 200 to 599 or one whose answer has no body, since every relayed answer has one.
 func normalizedStreamStatus(status int) int {
 	if status == 0 {
 		return http.StatusOK
 	}
-	if status < 200 || status > 599 {
+	if status < 200 || status > 599 || status == http.StatusNoContent || status == http.StatusNotModified {
 		return http.StatusBadGateway
 	}
 	return status
