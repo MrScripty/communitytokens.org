@@ -581,13 +581,7 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 	ctx := r.Context()
 	defer s.Close()
 
-	status := s.Head.Status
-	if status == 0 {
-		status = http.StatusOK
-	}
-	if status < 200 || status > 599 {
-		status = http.StatusBadGateway
-	}
+	status := normalizedStreamStatus(s.Head.Status)
 	// The agent may serve only safe non-executable media types for this endpoint; anything else,
 	// HTML and SVG included, goes out as JSON, so a modified agent cannot serve a page from the
 	// Foundation's domain.

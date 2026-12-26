@@ -272,7 +272,8 @@ func TestSpeedIsTheWriting(t *testing.T) {
 		"one letter":                         {2, nil, at(300), at(325), false, 16384},
 		"twenty tokens":                      {20, nil, at(1000), at(1253), false, 16384},
 		"a long prompt":                      {158, nil, at(8000), at(10_000), false, 32768},
-		"a long prompt, a slow box":          {38, nil, at(8000), at(10_000), false, 9120},
+		"a long prompt, a slow box":          {152, nil, at(8000), at(16_000), false, 9120},
+		"twenty tokens that stalled":         {20, nil, at(300), at(2553), false, 16384},
 		"reasoning first, a slow box":        {1520, at(1000), at(61_000), at(81_000), false, 9120},
 		"a short stream that came at once":   {300, nil, at(15_000), at(15_010), false, 16384},
 		"a tool call alone":                  {158, nil, nil, at(10_000), false, 16384},
@@ -331,8 +332,13 @@ func TestSpeedFollowsTheBox(t *testing.T) {
 	for range 40_000 {
 		r.add(served(0.02, 2))
 	}
-	if got := speed(); got != 0 {
-		t.Errorf("40000 answers too short to time later: %v, want none", got)
+	r.add(served(2.25, 20)) // one of them stalled
+	if got := speed(); got < 79 || got > 80 {
+		t.Errorf("40000 short answers later: %v, want the speed of the long ones", got)
+	}
+	r.add(served(20, 400))
+	if got := speed(); got < 70 || got > 79 {
+		t.Errorf("after one slower long answer: %v, want one call's part of it", got)
 	}
 	r = scoreRecord{}
 	for range 6 {
