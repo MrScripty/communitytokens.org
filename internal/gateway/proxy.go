@@ -73,6 +73,9 @@ type Proxy struct {
 
 	window *rateWindow // admitted requests per key id within a day
 
+	sights sights                          // the models seen reasoning on calls judged not to think
+	speed  func(box, model string) float64 // the answer tokens a second a box writes, 0 while unmeasured; NewGateway sets it
+
 	limMu sync.Mutex // held while the token limits are read, so one read serves every request in capTTL
 	limAt time.Time  // when lim was read; zero before the first read
 	lim   ChatLimits // the token limits as the settings table gave them at limAt
@@ -120,7 +123,8 @@ func (p *Proxy) chatLimits(ctx context.Context) (ChatLimits, error) {
 		return ChatLimits{}, err
 	}
 	n := maxTokensOf(answer)
-	p.lim, p.limAt = ChatLimits{Answer: n, Thinking: thinkingTokensOf(thinking, n)}, now
+	limit, set := thinkingTokensOf(thinking, n)
+	p.lim, p.limAt = ChatLimits{Answer: n, Thinking: limit, Worked: !set}, now
 	return p.lim, nil
 }
 
@@ -173,7 +177,8 @@ func boundedSetting(v string, lo, hi int) int {
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
-		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour)}
+		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour),
+		speed: func(string, string) float64 { return 0 }}
 }
 
 // boxName reads the box from Host (<box>.<Domain> or <box>.gateway.<Domain>). X-CT-Box is
@@ -412,7 +417,7 @@ func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (b
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
-	shared, engineName := p.hub.modelsAndEngine(box)
+	shared, eng := p.hub.modelsAndEngine(box)
 	switch r.URL.Path {
 	case pathChatCompletions:
 		lim, err := p.chatLimits(sctx)
@@ -420,12 +425,20 @@ func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, 
 			log.Printf("token limit settings: %v", err)
 			return proto.Frame{}, "", false, requestMedia{}, errInternal
 		}
-		shaped, model, err := ShapeRequest(body, shared, engineName, lim)
+		rm := requestMedia{path: r.URL.Path}
+		lim.facts = func(m proto.Model) modelFacts {
+			rm.stamp = stampOf(m, eng)
+			f := p.sights.look(boxModel{box, m.Name}, rm.stamp)
+			f.speed = p.speed(box, m.Name)
+			return f
+		}
+		shaped, model, how, err := ShapeRequest(body, shared, eng.Name, lim)
 		if err != nil {
 			return proto.Frame{}, "", false, requestMedia{}, err
 		}
+		rm.judged = how
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
-			Header: map[string]string{"Content-Type": "application/json"}}, model, streamed(shaped), requestMedia{path: r.URL.Path}, nil
+			Header: map[string]string{"Content-Type": "application/json"}}, model, streamed(shaped), rm, nil
 	case pathImagesGenerations:
 		shaped, model, err := ShapeImageRequest(body, shared)
 		if err != nil {
@@ -602,7 +615,12 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		respType: mt,
 		req:      rm,
 	}
-	defer func() { m.marks = s.marks() }() // runs before the deferred s.Close
+	defer func() { // runs before the deferred s.Close
+		m.marks = s.marks()
+		if req.Path == pathChatCompletions {
+			p.sights.note(boxModel{box, model}, m)
+		}
+	}()
 	if m.sse {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
@@ -734,6 +752,7 @@ type meter struct {
 	firstReasoning time.Time // the first reasoning delta
 	firstContent   time.Time // the first content delta: the first answer word
 	answered       bool      // a content or tool-call delta came: the stream began to answer
+	reasoned       bool      // a reasoning delta held more than white space
 	marks          hopMarks  // the hub's marks for the call, taken when the relay ends
 	line           []byte    // a partial SSE line
 	skip           bool      // the current line or JSON body is too long and is being skipped
@@ -761,6 +780,8 @@ type usageReport struct {
 	InputTokens      *int     `json:"input_tokens"`
 	OutputTokens     *int     `json:"output_tokens"`
 	Seconds          *float64 `json:"seconds"`
+
+	Details json.RawMessage `json:"completion_tokens_details"` // raw, so another shape costs the counts nothing
 }
 
 type sseChunk struct {
@@ -837,6 +858,7 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 		if m.first.IsZero() && (d.Content != "" || reasoning) {
 			m.first = at
 		}
+		m.reasoned = m.reasoned || strings.TrimSpace(d.ReasoningContent+d.Reasoning) != ""
 		if m.firstReasoning.IsZero() && reasoning {
 			m.firstReasoning = at
 		}
@@ -849,6 +871,37 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 	if c.Usage != nil {
 		m.usage = c.Usage
 	}
+}
+
+// sawReasoning reports whether a chat's answer carried reasoning, as text or as a count in the
+// engine's usage report. known is false when too little of the answer came to say.
+func (m *meter) sawReasoning() (reasoned, known bool) {
+	var usage json.RawMessage
+	switch {
+	case m.sse:
+		reasoned, known = m.reasoned, m.answered
+		if m.usage != nil {
+			usage = m.usage.Details
+		}
+	case m.jsonBody && m.body != nil:
+		var v struct {
+			Choices []struct {
+				Message map[string]json.RawMessage `json:"message"`
+			} `json:"choices"`
+			Usage json.RawMessage `json:"usage"`
+		}
+		known = json.Unmarshal(m.body, &v) == nil && len(v.Choices) > 0
+		for _, c := range v.Choices {
+			for _, k := range []string{"reasoning_content", keyReason} {
+				var text string
+				_ = json.Unmarshal(c.Message[k], &text)
+				reasoned = reasoned || strings.TrimSpace(text) != ""
+			}
+		}
+		usage = field(v.Usage, "completion_tokens_details")
+	}
+	reasoned = reasoned || tokenCount(field(usage, "reasoning_tokens")) > 0
+	return reasoned, known || reasoned
 }
 
 // msSince is t's time after start in whole milliseconds, or nil when t is zero.
@@ -1049,19 +1102,19 @@ var blockedIntegrationKeys = []string{"integrations", "mcp_servers"}
 // without max_tokens gets it), removes Ollama's num_predict (top level or in options) unless it is
 // from 1 to the answer cap, forces n to 1, asks a stream for its usage, and puts the caller's choice
 // on thinking in the serving engine's form, off when the caller makes none (shapeThinking). A call
-// that thinks gets the thinking limit in place of the answer cap (giveRoom). It returns the new body
-// and the model.
-func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim ChatLimits) ([]byte, string, error) {
+// that thinks gets the thinking limit in place of the answer cap (giveRoom). It returns the new body,
+// the model and whether the call was judged to think.
+func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim ChatLimits) ([]byte, string, judged, error) {
 	if len(body) > MaxBody {
-		return nil, "", ErrTooLarge
+		return nil, "", judged{}, ErrTooLarge
 	}
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(body, &req); err != nil || req == nil {
-		return nil, "", errors.New("request body must be a JSON object")
+		return nil, "", judged{}, errors.New("request body must be a JSON object")
 	}
 	// The map keeps one "model" and carries a case variant along, which Ollama would read.
 	if !proto.ModelKeyOnce(body) {
-		return nil, "", errors.New(`request must name the model once, as "model"`)
+		return nil, "", judged{}, errors.New(`request must name the model once, as "model"`)
 	}
 	// Ollama decodes keys as Go does: without regard to case, with Unicode folding (the Kelvin sign
 	// reads as k, the long s as s), the last one winning. The map is encoded with its keys sorted,
@@ -1069,18 +1122,18 @@ func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim Chat
 	for _, k := range slices.Sorted(maps.Keys(req)) {
 		for _, b := range blockedIntegrationKeys {
 			if strings.EqualFold(k, b) {
-				return nil, "", fmt.Errorf("key %q is not permitted: server-side tool integrations are disabled", k)
+				return nil, "", judged{}, fmt.Errorf("key %q is not permitted: server-side tool integrations are disabled", k)
 			}
 		}
 		for _, s := range shapedKeys {
 			if k != s && strings.EqualFold(k, s) {
-				return nil, "", fmt.Errorf("key %q must be spelled %q", k, s)
+				return nil, "", judged{}, fmt.Errorf("key %q must be spelled %q", k, s)
 			}
 		}
 	}
 	var model string
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
-		return nil, "", errors.New("model is required")
+		return nil, "", judged{}, errors.New("model is required")
 	}
 	var found *proto.Model
 	for i := range shared {
@@ -1090,7 +1143,7 @@ func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim Chat
 		}
 	}
 	if found == nil {
-		return nil, "", fmt.Errorf("model not shared: %s", model)
+		return nil, "", judged{}, fmt.Errorf("model not shared: %s", model)
 	}
 	req["max_tokens"] = capTokens(req["max_tokens"], lim.Answer)
 	if raw, ok := req["max_completion_tokens"]; ok {
@@ -1122,11 +1175,17 @@ func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim Chat
 		b, _ := json.Marshal(opts)
 		req["stream_options"] = b
 	}
-	if shapeThinking(req, *found, engineName) && lim.Thinking > 0 {
-		giveRoom(req, *found, engineName, lim.Thinking)
+	var facts modelFacts
+	if lim.facts != nil {
+		facts = lim.facts(*found)
+	}
+	how := shapeThinking(req, *found, engineName)
+	how.thinks = how.thinks || facts.reasons && (how.asked || !facts.quiet)
+	if how.thinks && lim.Thinking > 0 {
+		giveRoom(req, *found, engineName, lim.room(*found, facts.speed))
 	}
 	out, err := json.Marshal(req)
-	return out, model, err
+	return out, model, how, err
 }
 
 // withinCap reports whether raw is a whole number from 1 to maxTokens. Ollama reads -1 and -2 as

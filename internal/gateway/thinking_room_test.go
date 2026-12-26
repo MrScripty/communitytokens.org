@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"encoding/json"
+	"math"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -84,7 +86,7 @@ func TestRoomFitsTheContext(t *testing.T) {
 	const context, digits = 32768, 20000
 	shared := []proto.Model{{Name: "m", ContextLength: context, ThinkSwitch: proto.SwitchEnableThinking}}
 	body := `{"model":"m","think":true,"messages":[{"role":"user","content":"` + strings.Repeat("3,", digits/2) + `"}]}`
-	out, _, err := ShapeRequest([]byte(body), shared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
+	out, _, _, err := ShapeRequest([]byte(body), shared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +122,7 @@ func TestPictureLeavesRoom(t *testing.T) {
 	} {
 		shared := []proto.Model{{Name: "seer", ContextLength: tc.context, ThinkSwitch: proto.SwitchEnableThinking}}
 		body := `{"model":"seer","think":true,"max_tokens":300,"messages":[{"role":"user","content":[` + tc.parts + `]}]}`
-		out, _, err := ShapeRequest([]byte(body), shared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
+		out, _, _, err := ShapeRequest([]byte(body), shared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -134,6 +136,119 @@ func TestPictureLeavesRoom(t *testing.T) {
 		if n, ok := got["max_tokens"].(float64); !ok || n > tc.want || n < tc.want-slack {
 			t.Errorf("%s: max_tokens %v, want %v or up to %d less", tc.name, n, tc.want, slack)
 		}
+	}
+}
+
+// TestAlwaysThinks: a model whose card says it reasons on every call gets room, asked to think or
+// not, and its engine gets the body as sent, since there is no switch to set.
+func TestAlwaysThinks(t *testing.T) {
+	shared := []proto.Model{{Name: "muse", ThinkSwitch: proto.SwitchAlways}}
+	for _, name := range []string{proto.EngineLMStudio, proto.EngineVLLM, proto.EngineOllama} {
+		for _, extra := range offForms {
+			body := `{"max_tokens":300,"model":"muse"` + extra + `}`
+			var sent, want map[string]any
+			out, _, _, err := ShapeRequest([]byte(body), shared, name, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384})
+			if err != nil || json.Unmarshal(out, &sent) != nil || json.Unmarshal([]byte(body), &want) != nil {
+				t.Fatalf("%s: %v %s", body, err, out)
+			}
+			if want["max_tokens"] = 16384.0; !reflect.DeepEqual(sent, want) {
+				t.Errorf("%s on %s: sent %v, want %v", body, name, sent, want)
+			}
+		}
+	}
+}
+
+// TestRoomFollowsTheBox: while admin thinking-tokens is unset, the limit of a call that thinks is
+// the smaller of what the prompt leaves of the context and what the box writes in 8 minutes, by its
+// calls in the ledger. It passes four times the answer cap only on a context the engine serves.
+func TestRoomFollowsTheBox(t *testing.T) {
+	const asked = `,"think":true`
+	for name, tc := range map[string]struct {
+		context int
+		label   string
+		speed   int // answer tokens a second
+		calls   int
+		setting string
+		want    float64
+	}{
+		"a fast box with a long context":       {131072, "served", 79, 6, "", 32768},
+		"a box in between":                     {131072, "served", 43, 6, "", 20640},
+		"a slow box":                           {65536, "served", 19, 6, "", 9120},
+		"a box too slow for the answer cap":    {65536, "served", 5, 6, "", 4096},
+		"a context smaller than its speed":     {16384, "served", 43, 6, "", 16384 - 2 - 512},
+		"a context smaller than the ceiling":   {32768, "served", 98, 6, "", 32768 - 2 - 512},
+		"the model's maximum, a fast box":      {1048576, "model maximum", 79, 6, "", 16384},
+		"the model's maximum, a slower box":    {1048576, "model maximum", 33, 6, "", 15840},
+		"a context with no label":              {131072, "", 79, 6, "", 16384},
+		"an unknown context, a fast box":       {0, "", 79, 6, "", 16384},
+		"an unknown context, a slow box":       {0, "", 19, 6, "", 16384},
+		"too few calls to measure":             {131072, "served", 79, 5, "", 16384},
+		"too few calls to measure, a slow box": {131072, "served", 19, 5, "", 16384},
+		"a number set, a slow box":             {131072, "served", 19, 6, "20000", 20000},
+		"a number set, a fast box":             {131072, "served", 79, 6, "8192", 8192},
+		"off":                                  {131072, "served", 79, 6, "off", 700},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPerfEnv(t)
+			card := seenCard(proto.Model{Name: "muse", ContextLength: tc.context, ContextLabel: tc.label, ThinkSwitch: proto.SwitchEnableThinking})
+			card.Capabilities = []string{proto.CapChat}
+			en := e.enroll(seenBox, *card, "")
+			e.addKey("k1", "ctk_one", "", false)
+			a := e.connectCard(seenBox, en.token, true, card)
+			if tc.setting != "" {
+				e.mustAdmin("thinking-tokens", tc.setting)
+			}
+			call, tokens, ms := chat(0), 100*tc.speed, 100_000
+			call.Model, call.CompletionTokens, call.Hops.LastByteMS = "muse", &tokens, &ms
+			e.rows(seenBox, tc.calls, call)
+			e.readScores()
+			if got := e.limitSent(a, "muse", asked, reasonJSON); got != tc.want {
+				t.Errorf("max_tokens %v, want %v", got, tc.want)
+			}
+			if got := e.limitSent(a, "muse", "", plainJSON); got != 700 {
+				t.Errorf("a call that does not think: max_tokens %v, want the caller's 700", got)
+			}
+		})
+	}
+}
+
+// TestRoomFitsTheCutoff: a call that writes to its limit at the measured speed ends before the hub
+// cuts it off.
+func TestRoomFitsTheCutoff(t *testing.T) {
+	e := newEnv(t, nil)
+	if writeTime >= e.hub.Total {
+		t.Errorf("a call that thinks may write for %v, and the hub cuts it off at %v", writeTime, e.hub.Total)
+	}
+}
+
+// TestSpeedFollowsTheBox: the speed is tokens over seconds in the calls the score weighs, so it
+// moves with the box, and a served call with no token count leaves it alone.
+func TestSpeedFollowsTheBox(t *testing.T) {
+	var r scoreRecord
+	speed := func() float64 { return r.scoreOf(proto.CapChat, time.UnixMilli(scoreT0)).speed }
+	for range 5 {
+		r.add(served(10, 200))
+	}
+	if got := speed(); got != 0 {
+		t.Errorf("after 5 calls: %v, want none", got)
+	}
+	r.add(served(10, 200))
+	r.add(served(500, -1))
+	if got := speed(); math.Abs(got-20) > 1e-9 {
+		t.Errorf("at 20 tokens a second: %v", got)
+	}
+	for range 300 {
+		r.add(served(10, 800))
+	}
+	if got := speed(); got < 79 || got > 80 {
+		t.Errorf("after 300 calls at 80 tokens a second: %v", got)
+	}
+	r = scoreRecord{}
+	for range 6 {
+		r.add(served(0, 200))
+	}
+	if got := speed(); got != 0 {
+		t.Errorf("calls that took no time: %v, want none", got)
 	}
 }
 
@@ -155,6 +270,13 @@ func TestThinkingBudgetOnLlamaServer(t *testing.T) {
 			t.Errorf("%s with %s: reasoning_budget_tokens %v, want %v", tc.engine, tc.extra, got, tc.want)
 		}
 	}
+	// A limit worked out for the call splits the same way: 40 tokens a second for 8 minutes is 19200.
+	shared := []proto.Model{{Name: "m", ContextLength: 131072, ContextLabel: "served", ThinkSwitch: proto.SwitchEnableThinking}}
+	lim := ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384, Worked: true, facts: func(proto.Model) modelFacts { return modelFacts{speed: 40} }}
+	out, _, _, err := ShapeRequest([]byte(`{"model":"m","think":true,"max_tokens":700}`), shared, proto.EngineLlama, lim)
+	if err != nil || !strings.Contains(string(out), `"max_tokens":19200,`) || !strings.Contains(string(out), `"reasoning_budget_tokens":18500`) {
+		t.Errorf("a limit worked out: %v %s", err, out)
+	}
 }
 
 // TestThinkingTokensOf: unset, or a value admin thinking-tokens would refuse, is four times the
@@ -163,13 +285,14 @@ func TestThinkingTokensOf(t *testing.T) {
 	for _, tc := range []struct {
 		setting      string
 		answer, want int
+		set          bool
 	}{
-		{"", 4096, 16384}, {"", 100, 400}, {"", 8192, 32768}, {"", 20000, 32768},
-		{"off", 4096, 0}, {"1", 4096, 1}, {"32768", 4096, 32768},
-		{"0", 4096, 16384}, {"32769", 4096, 16384}, {"-1", 4096, 16384}, {"lots", 4096, 16384},
+		{"", 4096, 16384, false}, {"", 100, 400, false}, {"", 8192, 32768, false}, {"", 20000, 32768, false},
+		{"off", 4096, 0, true}, {"1", 4096, 1, true}, {"32768", 4096, 32768, true},
+		{"0", 4096, 16384, false}, {"32769", 4096, 16384, false}, {"-1", 4096, 16384, false}, {"lots", 4096, 16384, false},
 	} {
-		if got := thinkingTokensOf(tc.setting, tc.answer); got != tc.want {
-			t.Errorf("setting %q under a cap of %d: %d, want %d", tc.setting, tc.answer, got, tc.want)
+		if got, set := thinkingTokensOf(tc.setting, tc.answer); got != tc.want || set != tc.set {
+			t.Errorf("setting %q under a cap of %d: %d, set %v; want %d, %v", tc.setting, tc.answer, got, set, tc.want, tc.set)
 		}
 	}
 }
@@ -221,7 +344,7 @@ func TestThinkingTokensSetting(t *testing.T) {
 
 func TestAdminThinkingTokens(t *testing.T) {
 	e := newGatewayEnv(t, nil)
-	if line := "\n  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default 4 times max-tokens); off raises no limit\n"; !strings.Contains(AdminUsage, line) {
+	if line := "\n  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default: by each box's speed and context); off raises no limit\n"; !strings.Contains(AdminUsage, line) {
 		t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)
 	}
 	// A limit no higher than the answer cap leaves a call that asks for the whole cap as it was.

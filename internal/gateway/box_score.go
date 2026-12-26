@@ -84,6 +84,7 @@ type scoreRecord struct {
 	at        int64   // Unix ms
 	work      float64 // standard jobs served
 	took      float64 // seconds they took
+	wrote     float64 // answer tokens in the chats among them
 	lost      float64 // seconds callers waited on chats they abandoned
 	good, bad float64 // calls served, and calls failed
 
@@ -114,6 +115,7 @@ func (r *scoreRecord) add(c store.PerfCall) {
 			r.timed++
 		}
 		if c.Tokens != nil && c.MediaKind == "" {
+			part.wrote = float64(*c.Tokens)
 			r.tokens += int64(*c.Tokens)
 			r.tokenSeconds += secs
 		}
@@ -137,6 +139,7 @@ func (r *scoreRecord) add(c store.PerfCall) {
 	}
 	r.work = r.work*keep + part.work*count
 	r.took = r.took*keep + part.took*count
+	r.wrote = r.wrote*keep + part.wrote*count
 	r.lost = r.lost*keep + part.lost*count
 	r.good = r.good*keep + part.good*count
 	r.bad = r.bad*keep + part.bad*count
@@ -146,6 +149,16 @@ func (r *scoreRecord) add(c store.PerfCall) {
 // fewer than perfMinShare timed ones. The fade weighs both sums alike, so a quiet box's time stays.
 func (r *scoreRecord) measured() (seconds float64, ok bool) {
 	return r.took / r.work, r.timed >= perfMinShare
+}
+
+// speed is the answer tokens a second the box writes: those of its served chats over the seconds
+// from the slot to the last byte, so a box whose answers are short comes out slower than it writes.
+// It is 0 for fewer than perfMinShare timed calls.
+func (r *scoreRecord) speed() float64 {
+	if r.timed < perfMinShare || r.took <= 0 {
+		return 0
+	}
+	return r.wrote / r.took
 }
 
 // workOf is a served call's work in standard jobs. ok is false when the ledger holds no size for it.
@@ -173,6 +186,7 @@ type boxScore struct {
 	standard    float64 // seconds for a standard job, with the prior's
 	served      bool    // it has served a call since its record began
 	counted     int     // calls the record rests on
+	speed       float64 // answer tokens a second (scoreRecord.speed)
 }
 
 // scoreOf is r's score at now, as kind work.
@@ -181,7 +195,7 @@ func (r *scoreRecord) scoreOf(kind string, now time.Time) boxScore {
 	if ms := now.UnixMilli(); ms > r.at {
 		f = fadeOver(ms - r.at)
 	}
-	return boxScore{kind: kind, served: r.served > 0, counted: r.served + r.failed + r.abandoned,
+	return boxScore{kind: kind, served: r.served > 0, counted: r.served + r.failed + r.abandoned, speed: r.speed(),
 		reliability: (scorePriorGood + r.good*f) / (scorePrior + (r.good+r.bad)*f),
 		standard:    (scorePrior*jobs[kind].half + (r.took+r.lost)*f) / (scorePrior + r.work*f)}
 }

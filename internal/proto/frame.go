@@ -215,7 +215,8 @@ const (
 	SwitchEnableThinking = "enable_thinking" // the chat template reads the variable enable_thinking
 	SwitchThinking       = "thinking"        // the chat template reads the variable thinking
 	SwitchEffort         = "effort"          // the engine reads reasoning_effort "none"
-	SwitchNone           = "none"            // the model has no switch
+	SwitchNone           = "none"            // the model has no switch: it never reasons, or the agent cannot tell that it always does
+	SwitchAlways         = "always"          // the model reasons on every call and has no switch
 )
 
 // ModelKeyOnce reports whether a chat request body is a JSON object with at most one top-level key

@@ -244,15 +244,15 @@ func (h *Hub) models(box string) []proto.Model {
 	return nil
 }
 
-// modelsAndEngine returns the models box's agent shares and the name of the engine that serves them, both
+// modelsAndEngine returns the models box's agent shares and the engine that serves them, both
 // from the card in its latest hello.
-func (h *Hub) modelsAndEngine(box string) (models []proto.Model, engineName string) {
+func (h *Hub) modelsAndEngine(box string) ([]proto.Model, proto.EngineInfo) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if b := h.boxes[box]; b != nil && b.card != nil {
-		return slices.Clone(b.card.Models), b.card.Engine.Name
+		return slices.Clone(b.card.Models), b.card.Engine
 	}
-	return nil, ""
+	return nil, proto.EngineInfo{}
 }
 
 // capabilities returns the normalized endpoint capabilities from box's latest hello card.

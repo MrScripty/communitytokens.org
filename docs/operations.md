@@ -295,7 +295,10 @@ box was created. The figures are the operator's, as the timings are (ADR
   half as much after 2 days.
 - `TOK/S` is the engine's own token count over the time its answers took. The
   score trusts that count, so a figure far above the hardware's reach is worth
-  a look.
+  a look. While `thinking-tokens` is unset, a call that thinks may write for 8
+  minutes at the box's recent speed, within its context and at most 32,768
+  tokens (ADR 0050). `deploy/admin.sh thinking-tokens N` sets one limit for
+  every box.
 - `AUTO` is the share of first tries for `auto` a connected box gets while every
   box is idle. A box far below the best shows 0.0%: it gets the calls the others
   have no room for.
