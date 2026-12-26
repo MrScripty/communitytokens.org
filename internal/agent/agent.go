@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.25"
+	Version  = "0.1.27"
 	Revision = "dev"
 )
 
@@ -1516,7 +1516,11 @@ func (r *runner) prepare(ctx context.Context) error {
 			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
 			delete(r.relay.native, m.Name)
 		}
-		if m.ThinkSwitch != "" && m.ThinkSwitch != proto.SwitchNone {
+		switch m.ThinkSwitch {
+		case "", proto.SwitchNone:
+		case proto.SwitchAlways:
+			r.say("%s: reasons on every call, since %s lists no way to turn that off", m.Name, info.Name)
+		default:
 			r.say("%s: thinking off unless a caller asks for it", m.Name)
 		}
 		r.say("%s: %s", m.Name, loadedFor(info.Name, env.KeepAlive))
@@ -1525,6 +1529,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		r.say("%s: loads once connected and stays loaded while idle (--no-preload turns this off)", keep)
 	}
 	r.probed = engine.ProbeCapabilities(ctx, client, info)
+	r.contexts = engine.ListedContexts(engine.WithKey(ctx, env.EngineKey), info) != nil
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: filterCapabilities(r.probed, c.endpoints), AllowTools: c.allowTools, VouchedOnly: c.vouchedOnly}
 	r.engineDown.Store(false)
@@ -1622,7 +1627,10 @@ type runner struct {
 	card   proto.Card
 	probed []string // the endpoints the engine serves, before the producer's allowlist
 	relay  *relay
-	mu     sync.Mutex // card's models, while a session reads the card and rescan replaces them
+	// contexts records that the engine lists its models' contexts (engine.ListedContexts), so each
+	// rescan reads them again.
+	contexts bool
+	mu       sync.Mutex // card's models, while a session reads the card and rescan replaces them
 	// listDown records that the last rescan could not read the engine's models; only the rescan
 	// loop of the one session at a time touches it.
 	listDown bool
@@ -1821,10 +1829,12 @@ func sharedText(ms []proto.Model) string {
 
 // rescan reads the engine's model list once and shares the configured models it lists now. A
 // model the engine stopped serving is withdrawn, and one it serves again returns, with the card
-// details detection reads. Models the configuration does not name stay unshared. With none left
-// the box stays online with no models, so the gateway refuses their calls with its reason and the
-// next rescan can bring them back. It reports whether the shared set changed; when the engine
-// does not answer, it keeps the set and says why, once until it answers again.
+// details detection reads and its thinking switch. On LM Studio, which lists a model whether it is
+// loaded or not, a model that stays gets the context it has now. Models the configuration does not
+// name stay unshared. With none left the box stays online with no models, so the gateway refuses
+// their calls with its reason and the next rescan can bring them back. It reports whether the
+// card's models changed; when the engine does not answer, it keeps the set and says why, once
+// until it answers again.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
 	listed, err := r.listed(ctx, base)
@@ -1839,7 +1849,12 @@ func (r *runner) rescan(ctx context.Context) bool {
 		r.say("rescan: the engine's models can be read again")
 		r.listDown = false
 	}
-	old := r.currentCard().Models
+	card := r.currentCard()
+	old := card.Models
+	var contexts map[string]engine.Context
+	if r.contexts {
+		contexts = engine.ListedContexts(engine.WithKey(ctx, r.env.EngineKey), card.Engine)
+	}
 	var shared []proto.Model
 	var detected []proto.Model // read once, for a model that returns
 	for _, name := range sharedNames(r.cfg, listed) {
@@ -1856,10 +1871,16 @@ func (r *runner) rescan(ctx context.Context) bool {
 			if i := slices.IndexFunc(detected, func(d proto.Model) bool { return d.Name == name }); i >= 0 {
 				m = detected[i]
 			}
+			m.ThinkSwitch = thinkSwitch(ctx, r.relay.client, card.Engine, name, r.env.ShowWait)
+		}
+		if c, ok := contexts[name]; ok {
+			m.ContextLength, m.ContextLabel = c.Length, c.Label
 		}
 		shared = append(shared, m)
 	}
-	if slices.Equal(modelNames(shared), modelNames(old)) { // quiet: run polls every 30 s by default
+	if slices.EqualFunc(shared, old, func(a, b proto.Model) bool {
+		return a.Name == b.Name && contextText(a) == contextText(b)
+	}) { // quiet: run polls every 30 s by default
 		return false
 	}
 	r.relay.setShared(shared)
@@ -1872,8 +1893,10 @@ func (r *runner) rescan(ctx context.Context) bool {
 		}
 	}
 	for _, m := range shared {
-		if !slices.Contains(modelNames(old), m.Name) {
+		if i := slices.IndexFunc(old, func(o proto.Model) bool { return o.Name == m.Name }); i < 0 {
 			r.say("rescan: %s is served again; shared", m.Name)
+		} else if c := contextText(m); c != contextText(old[i]) {
+			r.say("rescan: %s: %s", m.Name, c)
 		}
 	}
 	return true
