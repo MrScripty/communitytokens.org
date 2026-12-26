@@ -116,7 +116,8 @@ func TestSwitchThatWorksIsNoSight(t *testing.T) {
 }
 
 // TestSightEndsWithTheCard: a new card with the same model and engine keeps what the gateway saw,
-// and one that says anything else of them starts it afresh.
+// and so does one with another context, which LM Studio changes at each load. One that says anything
+// else of them starts it afresh.
 func TestSightEndsWithTheCard(t *testing.T) {
 	muse := proto.Model{Name: "muse", ThinkSwitch: proto.SwitchNone}
 	loaded, unsaid := muse, muse
@@ -131,7 +132,7 @@ func TestSightEndsWithTheCard(t *testing.T) {
 		"the same card":     {seenCard(muse), 16384},
 		"one more model":    {seenCard(proto.Model{Name: "other"}, muse), 16384},
 		"another switch":    {seenCard(unsaid), 700},
-		"another context":   {seenCard(loaded), 700},
+		"another context":   {seenCard(loaded), 16384},
 		"an updated engine": {newer, 700},
 	} {
 		t.Run(name, func(t *testing.T) {

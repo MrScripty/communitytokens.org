@@ -84,7 +84,8 @@ type scoreRecord struct {
 	at        int64   // Unix ms
 	work      float64 // standard jobs served
 	took      float64 // seconds they took
-	wrote     float64 // answer tokens in the chats among them
+	wrote     float64 // answer tokens of the chats whose writing was timed
+	writing   float64 // seconds they were written in
 	lost      float64 // seconds callers waited on chats they abandoned
 	good, bad float64 // calls served, and calls failed
 
@@ -95,6 +96,7 @@ type scoreRecord struct {
 	tokens       int64   // answer tokens, and the seconds they took, for tokens a second
 	tokenSeconds float64
 	timed        int // served calls whose size the ledger holds
+	written      int // chats whose writing was timed
 }
 
 func fadeOver(ms int64) float64 {
@@ -115,9 +117,12 @@ func (r *scoreRecord) add(c store.PerfCall) {
 			r.timed++
 		}
 		if c.Tokens != nil && c.MediaKind == "" {
-			part.wrote = float64(*c.Tokens)
 			r.tokens += int64(*c.Tokens)
 			r.tokenSeconds += secs
+			if ms := writingMS(c); ms > 0 {
+				part.wrote, part.writing = float64(*c.Tokens), float64(ms)/1000
+				r.written++
+			}
 		}
 	case store.OutcomeFault:
 		part.bad = 1
@@ -140,6 +145,7 @@ func (r *scoreRecord) add(c store.PerfCall) {
 	r.work = r.work*keep + part.work*count
 	r.took = r.took*keep + part.took*count
 	r.wrote = r.wrote*keep + part.wrote*count
+	r.writing = r.writing*keep + part.writing*count
 	r.lost = r.lost*keep + part.lost*count
 	r.good = r.good*keep + part.good*count
 	r.bad = r.bad*keep + part.bad*count
@@ -151,14 +157,32 @@ func (r *scoreRecord) measured() (seconds float64, ok bool) {
 	return r.took / r.work, r.timed >= perfMinShare
 }
 
-// speed is the answer tokens a second the box writes: those of its served chats over the seconds
-// from the slot to the last byte, so a box whose answers are short comes out slower than it writes.
-// It is 0 for fewer than perfMinShare timed calls.
+const (
+	leastWritingMS = 1000 // the least time of writing that tells a speed
+	longAnswer     = 2000 // the answer tokens from which the whole call's time stands in for the writing
+)
+
+// writingMS is the time the box took to write served chat c's answer, 0 when the ledger cannot say. A
+// chat in one body, or one of tool calls alone, shows no first word, so its time holds the prompt
+// too: it counts when its answer is long enough to outweigh that.
+func writingMS(c store.PerfCall) int {
+	switch {
+	case c.WriteMS >= leastWritingMS:
+		return c.WriteMS
+	case *c.Tokens >= longAnswer:
+		return c.SpentMS
+	}
+	return 0
+}
+
+// speed is the answer tokens a second the box writes, once a chat's first word is out. It is 0
+// before perfMinShare chats have shown it, and again when so many other calls came since that the
+// fade has worn both sums down to rounding errors.
 func (r *scoreRecord) speed() float64 {
-	if r.timed < perfMinShare || r.took <= 0 {
+	if r.written < perfMinShare || r.writing < 1e-100 {
 		return 0
 	}
-	return r.wrote / r.took
+	return r.wrote / r.writing
 }
 
 // workOf is a served call's work in standard jobs. ok is false when the ledger holds no size for it.

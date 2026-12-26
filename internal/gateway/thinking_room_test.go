@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"math"
+	"math/rand/v2"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
+	"github.com/past5/communitytokens.org/internal/store"
 )
 
 // TestThinkingOnGetsRoom: a call that thinks, by the caller's choice or because its model always
@@ -98,6 +101,40 @@ func TestRoomFitsTheContext(t *testing.T) {
 	}
 	if got.MaxTokens <= DefaultMaxTokens || digits+got.MaxTokens > context {
 		t.Errorf("max_tokens %d beside a prompt of %d tokens in a context of %d", got.MaxTokens, digits, context)
+	}
+}
+
+// TestWorkedOutRoomFitsTheContext: a tokenizer can read random letters as more tokens than
+// promptTokens counts. The part of a limit above the usual one leaves room for that, and the limit
+// is never under the usual one for it.
+func TestWorkedOutRoomFitsTheContext(t *testing.T) {
+	random := make([]byte, 7500)
+	src := rand.New(rand.NewPCG(1, 2))
+	for i := range random {
+		random[i] = byte(src.Uint32())
+	}
+	text := base64.StdEncoding.EncodeToString(random)
+	const tokens = 7417 // what Qwen3-8B's tokenizer gave for 7,500 random bytes in base64
+	lim := ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384, Worked: true, facts: func(proto.Model) modelFacts { return modelFacts{speed: 77} }}
+	for _, tc := range []struct{ context, least, most int }{
+		{32768, 16385, 32768 - tokens - contextSpare},
+		{131072, 32768, 32768},
+		{24000, 16384, 16384},
+	} {
+		shared := []proto.Model{{Name: "m", ContextLength: tc.context, ContextLabel: "served", ThinkSwitch: proto.SwitchEnableThinking}}
+		out, _, _, err := ShapeRequest([]byte(`{"model":"m","think":true,"messages":["`+text+`"]}`), shared, proto.EngineVLLM, lim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.MaxTokens < tc.least || got.MaxTokens > tc.most {
+			t.Errorf("context %d: max_tokens %d, want %d to %d", tc.context, got.MaxTokens, tc.least, tc.most)
+		}
 	}
 }
 
@@ -221,11 +258,59 @@ func TestRoomFitsTheCutoff(t *testing.T) {
 	}
 }
 
-// TestSpeedFollowsTheBox: the speed is tokens over seconds in the calls the score weighs, so it
-// moves with the box, and a served call with no token count leaves it alone.
+// TestSpeedIsTheWriting: the speed leaves out the time before the first word, so a fast box keeps
+// its room when its answers are short or come after a long prompt. Answers too short to time, and
+// short ones whose writing nobody saw, leave it unmeasured.
+func TestSpeedIsTheWriting(t *testing.T) {
+	at := func(ms int) *int { return &ms }
+	for name, tc := range map[string]struct {
+		tokens               int
+		reason, content, end *int // ms from the slot
+		oneBody              bool
+		want                 float64
+	}{
+		"one letter":                         {2, nil, at(300), at(325), false, 16384},
+		"twenty tokens":                      {20, nil, at(1000), at(1253), false, 16384},
+		"a long prompt":                      {158, nil, at(8000), at(10_000), false, 32768},
+		"a long prompt, a slow box":          {38, nil, at(8000), at(10_000), false, 9120},
+		"reasoning first, a slow box":        {1520, at(1000), at(61_000), at(81_000), false, 9120},
+		"a short stream that came at once":   {300, nil, at(15_000), at(15_010), false, 16384},
+		"a tool call alone":                  {158, nil, nil, at(10_000), false, 16384},
+		"a short answer in one body":         {158, at(10_000), at(10_000), at(10_000), true, 16384},
+		"a long answer in one body":          {4740, at(60_000), at(60_000), at(60_000), true, 32768},
+		"a long answer in one body, slowly":  {2280, at(120_000), at(120_000), at(120_000), true, 9120},
+		"a long tool call alone, a slow box": {2280, nil, nil, at(120_000), false, 9120},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newPerfEnv(t)
+			card := seenCard(proto.Model{Name: "muse", ContextLength: 131072, ContextLabel: "served", ThinkSwitch: proto.SwitchEnableThinking})
+			card.Capabilities = []string{proto.CapChat}
+			en := e.enroll(seenBox, *card, "")
+			e.addKey("k1", "ctk_one", "", false)
+			a := e.connectCard(seenBox, en.token, true, card)
+			call, streamed := chat(0), !tc.oneBody
+			call.Model, call.CompletionTokens, call.Hops.Streamed = "muse", &tc.tokens, &streamed
+			call.Hops.FirstReasoningMS, call.Hops.FirstContentMS, call.Hops.LastByteMS = tc.reason, tc.content, tc.end
+			e.rows(seenBox, 50, call)
+			e.readScores()
+			// The fade's arithmetic can take the limit one under.
+			if got := e.limitSent(a, "muse", `,"think":true`, reasonJSON); got != tc.want && got != tc.want-1 {
+				t.Errorf("max_tokens %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSpeedFollowsTheBox: the speed is tokens over the seconds of writing in the calls the score
+// weighs, so it moves with the box, and a served call with no token count leaves it alone.
 func TestSpeedFollowsTheBox(t *testing.T) {
 	var r scoreRecord
 	speed := func() float64 { return r.scoreOf(proto.CapChat, time.UnixMilli(scoreT0)).speed }
+	served := func(secs float64, tokens int) store.PerfCall {
+		c := served(secs+5, tokens)
+		c.WriteMS = int(secs * 1000)
+		return c
+	}
 	for range 5 {
 		r.add(served(10, 200))
 	}
@@ -242,6 +327,12 @@ func TestSpeedFollowsTheBox(t *testing.T) {
 	}
 	if got := speed(); got < 79 || got > 80 {
 		t.Errorf("after 300 calls at 80 tokens a second: %v", got)
+	}
+	for range 40_000 {
+		r.add(served(0.02, 2))
+	}
+	if got := speed(); got != 0 {
+		t.Errorf("40000 answers too short to time later: %v, want none", got)
 	}
 	r = scoreRecord{}
 	for range 6 {

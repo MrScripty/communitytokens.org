@@ -39,9 +39,11 @@ func TestPerformanceBatch(t *testing.T) {
 	yes, no := true, false
 	queue, content, last, tokens := 100, 900, 2100, 300
 	word := Hops{QueueMS: &queue, FirstContentMS: &content, LastByteMS: &last, Streamed: &yes}
+	thought, reason := word, 600
+	thought.FirstReasoningMS = &reason
 	left := Hops{QueueMS: &queue}
 	for i, u := range []Usage{
-		{Status: 200, BoxFault: &no, Hops: word, CompletionTokens: &tokens, DurationMS: 9000}, // a caller slow to read
+		{Status: 200, BoxFault: &no, Hops: thought, CompletionTokens: &tokens, DurationMS: 9000}, // a caller slow to read
 		{Status: 502, BoxFault: &yes, Work: "speech"},
 		{Status: 499, BoxFault: &no, Abandoned: true, Hops: left, DurationMS: 60_100},
 		{Status: 499, BoxFault: &no},
@@ -84,12 +86,14 @@ func TestPerformanceBatch(t *testing.T) {
 	ms := 800
 	covered := PerfCall{TS: now.Unix(), EndMS: now.UnixMilli(), Box: "sev", BoxCreated: created.Unix(), HealthSince: now.Unix(), Model: "m2", Covered: true, Judged: true, Outcome: OutcomeFault}
 	first := row(OutcomeServed, true, &ms, 2000, 9000)
-	first.Tokens = &tokens
+	first.Tokens, first.WriteMS = &tokens, 1500 // it reasoned first
 	asked := row(OutcomeFault, true, nil, 0, 0)
 	asked.Work = "speech"
 	covered.Work = "images"
+	older := row(OutcomeServed, false, &ms, 2000, 0)
+	older.WriteMS = 1200
 	want := []PerfCall{first, asked, row(OutcomeAbandoned, true, nil, 60_000, 60_100),
-		row(OutcomeServed, false, &ms, 2000, 0), row(OutcomeServed, false, nil, 0, 0), row(OutcomeFault, false, nil, 0, 0),
+		older, row(OutcomeServed, false, nil, 0, 0), row(OutcomeFault, false, nil, 0, 0),
 		row(OutcomeCancel, false, nil, 180_000, 180_000), covered}
 	got, at, _ := readPerformance(t, s, PerfCursor{})
 	if !reflect.DeepEqual(got, want) {
