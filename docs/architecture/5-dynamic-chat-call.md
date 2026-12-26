@@ -358,7 +358,7 @@ Other limits on this path:
 | Body held for a slow reader | 8 MiB per call, then 502 `consumer too slow` | `internal/gateway/hub.go:51`, `internal/gateway/hub.go:867-868` |
 | Rate limit | 120 chat calls a minute and 2000 a day per key by default, changed live by `ct-gateway admin rate-limit`, counted in memory | `internal/gateway/proxy.go:163`, `internal/gateway/proxy.go:226-235`, `internal/gateway/ratewindow.go:22-44` |
 | Request body and `max_tokens` | 1 MiB, and the answer cap: 4096 until `admin max-tokens` sets another, from 1 to 32768, read at most once in 2 s; four times the cap, at most 32768, for a call that thinks, until `admin thinking-tokens` sets another | `internal/gateway/proxy.go:29-36`, `internal/gateway/proxy.go:97-121` |
-| Write to the consumer | 30 s for each write and flush of a relayed answer | `internal/gateway/proxy.go:66-68`, `internal/gateway/proxy.go:164`, `internal/gateway/proxy.go:565-587` |
+| Write to the consumer | 30 s for each write and flush of a relayed answer, and of a Co-Create room's stream (`internal/gateway/rooms.go`) | `internal/gateway/proxy.go:66-68`, `internal/gateway/proxy.go:164`, `internal/gateway/proxy.go:565-587` |
 | Gateway HTTP server | write timeout left at zero, so an answer can stream for its 10 minutes; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go:209-212` |
 
 ## Source of truth
