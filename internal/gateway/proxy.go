@@ -660,7 +660,9 @@ func (p *Proxy) consumerWriter(w http.ResponseWriter) func(b []byte) error {
 			}
 		}
 		if len(b) > 0 {
-			if _, err := w.Write(b); err != nil { //nolint:gosec // G705: Content-Type is restricted by allowedResponseType to non-executable types with X-Content-Type-Options: nosniff
+			// gosec follows at most 32 callers, in an order that changes from run to run, so it reports
+			// this write on some runs alone. On the others nolintlint reads the directive as unused.
+			if _, err := w.Write(b); err != nil { //nolint:gosec,nolintlint // G705: Content-Type is restricted by allowedResponseType to non-executable types with X-Content-Type-Options: nosniff
 				return err
 			}
 		}
