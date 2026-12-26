@@ -4,6 +4,8 @@
 
 Proposed
 
+Amended 2026-12-26: the gateway learns which models reason, and works out the limit of a call that thinks (the last section).
+
 ## Context
 
 Many reasoning models think unless a call says otherwise. ct-agent reports `think_off` for an Ollama model that thinks, and the gateway merges it into a call that names no choice. On every other engine a call could spend its whole token limit on reasoning and return an empty answer (issue #356).
@@ -45,3 +47,52 @@ Owners update ct-agent by hand. A rule kept at the gateway reaches every box wit
 - **Treat `max_completion_tokens` as a strict total.** OpenCode, LangChain and Zed send a user's answer limit under that name, so their users would keep getting empty answers.
 - **Limit the thinking on every engine.** Of the engines read, llama-server alone takes a budget per request without a start flag.
 - **Have the gateway read prompts to judge how much room a call needs.** The gateway stays content-blind (ADR 0029).
+
+## Amendment, 26 December 2026: who gets the room, and how much
+
+Calls to an LM Studio box stopped at the 4,096-token answer cap although its model reasons before it answers. Two facts were missing. Its card said `think_switch` `none`, which agents send for a model that never reasons and for one that always does, and the gateway read it as the first, even when the caller asked for thinking. The limit itself was one number for every box, whatever its context and speed.
+
+Sev, 26 December 2026: "raise that from thinking and reasoning, and depending on the context available. So it should be more dynamic also."
+
+### Whether a call thinks
+
+The rules above stay, with two additions.
+
+- `think_switch` `always` says that the model reasons on every call and has no switch. Its calls think, asked or not, and go to the engine as sent.
+- The gateway goes by what it has seen. When a call judged not to think comes back with reasoning, later calls to that model on that box think, asked or not. This holds for a card that says `none` and for a switch that did not work. The first such call still stops at the lower limit.
+  - Reasoning counts as seen when a stream or a JSON answer carries reasoning text that is more than white space, or when the usage report counts reasoning tokens. A JSON answer over 1 MiB goes unread.
+  - What was seen ends when the card says something else about the model or its engine: name, size, switch, engine or engine version. A reconnection with the same facts keeps it, and so does another context, which LM Studio can change each time it loads the model.
+  - Three plain answers in a row to calls that did not ask for thinking end the room of such calls, since a caller's own setting, or a changed one in the engine, can make a model reason for a while. A caller who asks keeps the room. New reasoning on a call that did not ask starts it again.
+  - The gateway keeps the fact alone, in memory, for at most 1,024 models. It stores and logs none of the reasoning (ADR 0029). A restart clears it.
+
+### How much room
+
+While `admin thinking-tokens` is unset, the limit is worked out for each call. It is the smaller of:
+
+- what the prompt leaves of the model's context, counted as before, and
+- what this box and model write in 8 minutes. The hub cuts a call off at 10 minutes and its answer is lost, so 2 minutes are left for reading the prompt and for a slower stretch.
+
+It is at most 32,768. The speed never takes it below the answer cap, and the caller never gets less than without thinking. It passes four times the answer cap only when the engine serves that context (`context_label` `served`). A model's maximum can be more than the engine holds, so there four times the cap stays the most. With an unknown context or an unmeasured speed the limit is four times the cap, as before.
+
+Above four times the answer cap, the limit leaves a third of the prompt's count free as well. The count is high for prose and code, and low for random letters such as base64: Qwen 3's tokenizer read 7,500 random bytes in base64 as 7,417 tokens, where the count gives about 5,900. An engine refuses a call whose prompt and limit together pass its context.
+
+The speed is that of the writing alone: the answer tokens of the box's served chats over the seconds from the first reasoning or answer word to the last byte, with the fade of the performance score (ADR 0058). Time spent on the prompt stays out, since it would make a fast box that gives short answers look slow.
+
+- A stream counts when it holds 128 answer tokens or more and its writing took a second or more. A shorter one says too little, and a fast box's short answers pass a second only when they stall.
+- A chat in one body, or a stream of tool calls alone, shows no first word. It counts from 2,000 answer tokens, over its whole time from the slot. The prompt's part of that makes the box look slower: a box at 79 tokens a second, with 45 seconds of loading and prompt before 2,000 tokens, gets 13,521.
+- The speed is known once 6 chats have counted. A box that gives short answers alone stays unmeasured and keeps four times the cap. Calls that do not count fade the speed with time alone.
+- An engine that counts reasoning tokens and never streams them would look faster than it is. The ledger of 24 to 26 December 2026 shows no box like that: for each model with both, the speed of its streams is within 15 percent of the speed of its long answers in one body.
+
+The gateway takes the speed from the scores it holds in memory, so a chat call reads the database no more than before.
+
+A number set with `thinking-tokens` is a fixed limit, as before, and `off` stays off.
+
+### What follows
+
+- A box at 79 tokens a second with a long served context gets 32,768 tokens for a call that thinks, twice what it had.
+- A slow box can get less than 16,384. At 19 tokens a second it gets 9,120. The old limit would have taken that box over 14 minutes, so a call that used it was cut off at 10 and its caller got no whole answer. A shorter answer that arrives is worth more. A box under 9 tokens a second gets the answer cap, which it too can fail to finish in time, as today.
+- A slow box whose card gives no context keeps the old limit and its risk until its agent reports one.
+- With `max-tokens` set low, a fast box still gets up to 32,768 tokens for a call that thinks. `thinking-tokens N` holds it lower.
+- `admin thinking-tokens` takes a number or `off`, and has no form that returns to the worked-out limit.
+- `reasoning_budget_tokens` on llama-server is the worked-out limit less the caller's own.
+- An agent that still sends `none` for a model that always reasons costs one cut answer after each gateway restart or change of card. An agent that sends `always` costs none. A gateway from before this change reads `always` as an unknown switch and goes by the name.

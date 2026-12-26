@@ -27,7 +27,7 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-keys on|off        pause or resume consumer key issuance
   key-rate N               allow N consumer keys an hour from one address (default 5)
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
-  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default 4 times max-tokens); off raises no limit
+  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default: by each box's speed and context); off raises no limit
   rate-limit PER_MIN PER_DAY  allow PER_MIN calls/min (1 to 10000) and PER_DAY calls/day (PER_MIN to 1000000) per key (default 120/2000)
   rate-limit --clear       return to the default per-key rate limits (120/min and 2000/day)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...

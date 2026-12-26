@@ -306,6 +306,7 @@ These live inside the process and start empty after a restart.
 | Stats cache | the marshalled `/api/stats` answer | computed again on the next request | `internal/gateway/api.go:106-113`, `internal/gateway/api.go:1405-1424` |
 | Rate counters | admitted chat request times per key id, within 24 hours | every key's count starts at zero | `internal/gateway/proxy.go:74`, `internal/gateway/ratewindow.go:11-16`, `internal/gateway/proxy.go:226-235`, `internal/gateway/ratewindow.go:22-44` |
 | Answer cap and thinking limit | the `max_tokens` and `thinking_tokens` settings as the proxy last read them, and when | read again from the database on the next request | `chatLimits`, `internal/gateway/proxy.go` |
+| Models seen reasoning | the box and model of up to 1,024 that reasoned on a call judged not to think, a hash of what the card said of them, and a count of plain answers since; none of the text | empty; the next answer with reasoning fills it again | `sights`, `internal/gateway/thinking.go` |
 | Leaderboard cache | the marshalled `/api/leaderboard` answer | computed again on the next request | `internal/gateway/leaderboard.go:79-93` |
 | Co-Create rooms | up to 32 open rooms, 3 per key: each room's members and its last 80 messages, dropped once idle for 45 minutes | every room is gone; a room's messages are in no table | `internal/gateway/rooms.go:20-40` |
 | Banter line | the mascot's latest line, kept 5 minutes | the line is gone | `internal/gateway/banter.go:10-16` |

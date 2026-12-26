@@ -37,11 +37,11 @@ var thinkShared = []proto.Model{
 // shaped body.
 func shapeOn(t *testing.T, body, engineName string, lim ChatLimits) map[string]any {
 	t.Helper()
-	out, _, err := ShapeRequest([]byte(body), thinkShared, engineName, lim)
+	out, _, _, err := ShapeRequest([]byte(body), thinkShared, engineName, lim)
 	if err != nil {
 		t.Fatalf("%s: %v", body, err)
 	}
-	again, _, err := ShapeRequest(out, thinkShared, engineName, lim)
+	again, _, _, err := ShapeRequest(out, thinkShared, engineName, lim)
 	if err != nil || !bytes.Equal(again, out) {
 		t.Fatalf("shaping again changed it:\n%s\n%s\n%v", out, again, err)
 	}
@@ -235,7 +235,7 @@ func TestTemplateKwargsSpelledExactly(t *testing.T) {
 		`{"model":"enable","Chat_Template_Kwargs":{"enable_thinking":true}}`: `key "Chat_Template_Kwargs" must be spelled "chat_template_kwargs"`,
 		`{"model":"enable","Reasoning":{"enabled":true}}`:                    `key "Reasoning" must be spelled "reasoning"`,
 	} {
-		_, _, err := ShapeRequest([]byte(body), thinkShared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
+		_, _, _, err := ShapeRequest([]byte(body), thinkShared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
 		if err == nil || err.Error() != want {
 			t.Errorf("%s: err %v, want %s", body, err, want)
 		}

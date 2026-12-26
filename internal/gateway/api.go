@@ -138,6 +138,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		enrollUninvitedIP: newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
+	p.speed = func(box, model string) float64 { return g.performance.book.Load().of(box, model, proto.CapChat).speed }
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
 	m.HandleFunc("POST /api/enroll/redeem", g.enrollRedeem)

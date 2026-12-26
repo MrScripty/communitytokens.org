@@ -8,7 +8,7 @@
 #   deploy/admin.sh invite "Sev's laptop"
 #   deploy/admin.sh key-rate 40
 #   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 32768; 4096 until set)
-#   deploy/admin.sh thinking-tokens 8192   (the limit for a call that thinks, 1 to 32768; 4 times the answer cap until set)
+#   deploy/admin.sh thinking-tokens 8192   (the limit for a call that thinks, 1 to 32768; by each box's speed and context until set)
 #   deploy/admin.sh thinking-tokens off    (a call that thinks keeps the answer cap)
 #   deploy/admin.sh rate-limit 600 10000   (calls per key a minute and in 24 hours; 120 and 2000 until set)
 #   deploy/admin.sh rate-limit --clear     (back to 120 and 2000)
