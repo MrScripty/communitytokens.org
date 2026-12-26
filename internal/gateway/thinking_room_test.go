@@ -1,10 +1,10 @@
 package gateway
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"math"
-	"math/rand/v2"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -108,12 +108,12 @@ func TestRoomFitsTheContext(t *testing.T) {
 // promptTokens counts. The part of a limit above the usual one leaves room for that, and the limit
 // is never under the usual one for it.
 func TestWorkedOutRoomFitsTheContext(t *testing.T) {
-	random := make([]byte, 7500)
-	src := rand.New(rand.NewPCG(1, 2))
-	for i := range random {
-		random[i] = byte(src.Uint32())
+	var random []byte // the same on every run
+	for len(random) < 7500 {
+		sum := sha256.Sum256(random)
+		random = append(random, sum[:]...)
 	}
-	text := base64.StdEncoding.EncodeToString(random)
+	text := base64.StdEncoding.EncodeToString(random[:7500])
 	const tokens = 7417 // what Qwen3-8B's tokenizer gave for 7,500 random bytes in base64
 	lim := ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384, Worked: true, facts: func(proto.Model) modelFacts { return modelFacts{speed: 77} }}
 	for _, tc := range []struct{ context, least, most int }{
