@@ -35,20 +35,26 @@ const (
 	pageTwo = "bbbbbbbbbbbbbbbb"
 )
 
-// share turns sharing on for box in a browser of its own and returns the pass that browser holds.
-func (e *presenceEnv) share(box, key, page, status string) string {
+// passFor turns sharing on for box in a browser of its own and returns the pass that browser holds.
+func (e *presenceEnv) passFor(box, key string) string {
 	e.t.Helper()
 	var v struct {
-		Pass        string    `json:"pass"`
-		EndsAt      time.Time `json:"ends_at"`
-		OwnerStatus string    `json:"owner_status"`
+		Pass   string    `json:"pass"`
+		EndsAt time.Time `json:"ends_at"`
 	}
-	e.do("POST", "/api/presence", map[string]string{"box": box, "page": page, "status": status}, "Authorization", "Bearer "+key).
-		want(e.t, http.StatusOK).decode(e.t, &v)
-	if !strings.HasPrefix(v.Pass, prefixSecret) || v.OwnerStatus == "" || !v.EndsAt.Equal(e.fc.Now().Add(presencePassTTL)) {
+	e.do("POST", "/api/presence", map[string]string{"box": box}, "Authorization", "Bearer "+key).want(e.t, http.StatusOK).decode(e.t, &v)
+	if !strings.HasPrefix(v.Pass, prefixSecret) || !v.EndsAt.Equal(e.fc.Now().Add(presencePassTTL)) {
 		e.t.Fatalf("sharing for %s: %+v", box, v)
 	}
 	return v.Pass
+}
+
+// share is passFor and the first word of that browser's page.
+func (e *presenceEnv) share(box, key, page, status string) string {
+	e.t.Helper()
+	pass := e.passFor(box, key)
+	e.renew(pass, page, status).want(e.t, http.StatusOK)
+	return pass
 }
 
 func (e *presenceEnv) renew(pass, page, status string) apiResp {
@@ -100,7 +106,9 @@ func TestPresenceOnAndOff(t *testing.T) {
 	t.Parallel()
 	e := newPresenceEnv(t)
 	e.wantOwner("before anyone shares", "alice", "")
-	pass := e.share("alice", e.alice, pageOne, "online")
+	pass := e.passFor("alice", e.alice)
+	e.wantOwner("a pass alone, whose answer the browser may never get", "alice", "")
+	e.renew(pass, pageOne, "online").want(t, http.StatusOK)
 	e.wantOwner("sharing", "alice", "online")
 	e.wantOwner("sharing", "bob", "")
 	e.renew(pass, pageOne, "away").want(t, http.StatusOK)
@@ -130,32 +138,30 @@ func TestPresenceRefusals(t *testing.T) {
 		}
 		return e.do("POST", "/api/presence", body, "Authorization", "Bearer "+key)
 	}
-	ask := func(box, page, status string) map[string]string {
-		return map[string]string{"box": box, "page": page, "status": status}
-	}
-	good := ask("alice", pageOne, "online")
+	good, unknown := map[string]string{"box": "alice"}, map[string]string{"box": "nosuchbox"}
 	on("", good).wantError(t, http.StatusUnauthorized, "invalid key")
 	on("ctk_nobody", good).wantError(t, http.StatusUnauthorized, "invalid key")
 	on("ctk_consumer", good).wantError(t, http.StatusForbidden, "owner key")
 	on(e.bob, good).wantError(t, http.StatusForbidden, "owner key")
-	on(e.alice, ask("nosuchbox", pageOne, "online")).wantError(t, http.StatusForbidden, "owner key")
+	on(e.alice, unknown).wantError(t, http.StatusForbidden, "owner key")
 	e.addKey("key_earlier", "ctk_earlier", "alice", false) // names the box, and is not the one the box names
 	on("ctk_earlier", good).wantError(t, http.StatusForbidden, "owner key")
-	if a, b := errMessage(t, string(on(e.bob, good).body)), errMessage(t, string(on(e.alice, ask("nosuchbox", pageOne, "online")).body)); a != b {
+	if a, b := errMessage(t, string(on(e.bob, good).body)), errMessage(t, string(on(e.alice, unknown).body)); a != b {
 		t.Errorf("another box's key reads %q and an unknown box %q", a, b)
 	}
+	e.do("POST", "/api/presence", good, "Authorization", "Bearer "+e.alice, "Content-Type", "text/plain").want(t, http.StatusUnsupportedMediaType)
+	pass := e.passFor("alice", e.alice)
 	for _, status := range []string{"", "offline", "busy", "Online"} {
-		on(e.alice, ask("alice", pageOne, status)).wantError(t, http.StatusBadRequest, "status must be")
+		e.renew(pass, pageOne, status).wantError(t, http.StatusBadRequest, "status must be")
 	}
 	for _, page := range []string{"", "short", strings.Repeat("a", 33), "AAAAAAAAAAAAAAAA", "aaaaaaaa/aaaaaaa"} {
-		on(e.alice, ask("alice", page, "online")).wantError(t, http.StatusBadRequest, "page must be")
+		e.renew(pass, page, "online").wantError(t, http.StatusBadRequest, "page must be")
 	}
-	e.do("POST", "/api/presence", good, "Authorization", "Bearer "+e.alice, "Content-Type", "text/plain").want(t, http.StatusUnsupportedMediaType)
 	if n := e.heldInMemory(); n != 0 {
 		t.Fatalf("refused requests left %d statuses", n)
 	}
 
-	pass := e.share("alice", e.alice, pageOne, "online")
+	e.renew(pass, pageOne, "online").want(t, http.StatusOK)
 	const ended = "sharing has ended"
 	// other is pass with one character changed: in the MAC, in its end, and in the browser's name.
 	other := func(at int) string {
@@ -168,7 +174,7 @@ func TestPresenceRefusals(t *testing.T) {
 	const macChars = presenceMACLen * 8 / 5
 	for _, bad := range []string{"", "cts_", e.alice, e.bob, other(len(prefixSecret)), other(len(prefixSecret) + macChars + 11), other(len(prefixSecret) + macChars + 20), pass[:len(pass)-8], pass + "aaaaaaaa", strings.Replace(pass, "cts_", "ctk_", 1)} {
 		if bad == "" {
-			e.do("PUT", "/api/presence", ask("", pageTwo, "away")).wantError(t, http.StatusUnauthorized, ended)
+			e.do("PUT", "/api/presence", map[string]string{"page": pageTwo, "status": "away"}).wantError(t, http.StatusUnauthorized, ended)
 			e.do("DELETE", "/api/presence", nil).wantError(t, http.StatusUnauthorized, ended)
 			continue
 		}
@@ -177,8 +183,6 @@ func TestPresenceRefusals(t *testing.T) {
 	}
 	// A name with no box has no key either, so anyone can work out a MAC for it.
 	e.renew(newPresencePass("ghost", "aaaaaaaaaa", "", e.fc.Now().Add(time.Hour)), pageTwo, "online").wantError(t, http.StatusUnauthorized, ended)
-	e.renew(pass, pageOne, "offline").wantError(t, http.StatusBadRequest, "status must be")
-	e.renew(pass, "", "away").wantError(t, http.StatusBadRequest, "page must be")
 	e.stop(pass, "no").wantError(t, http.StatusBadRequest, "page must be")
 	e.wantOwner("after the refusals", "alice", "online")
 }
@@ -235,6 +239,17 @@ func TestPresencePages(t *testing.T) {
 	e.renew(pass, "cccccccccccccccc", "online").want(t, http.StatusOK) // the page the link opened
 	e.fc.Advance(presenceCloseGrace)
 	e.wantOwner("from one page to the next", "alice", "online")
+	e.stop(pass, "cccccccccccccccc").want(t, http.StatusOK)
+	e.fc.Advance(presenceCloseGrace)
+	e.wantOwner("left again", "alice", "")
+
+	// A page opened and left at once: its goodbye arrives before its first word.
+	e.stop(pass, pageOne).want(t, http.StatusOK)
+	e.wantOwner("the goodbye of a page that said nothing", "alice", "")
+	e.renew(pass, pageOne, "online").want(t, http.StatusOK)
+	e.wantOwner("its first word, late", "alice", "")
+	e.renew(pass, pageTwo, "online").want(t, http.StatusOK)
+	e.wantOwner("a page that is open", "alice", "online")
 }
 
 // TestPresenceBrowsers: the pages of one browser share its latest word, and with two browsers
@@ -274,6 +289,15 @@ func TestPresenceGoesWithTheBox(t *testing.T) {
 		e.wantOwner("a new owner key", "alice", "")
 		e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, ended)
 		e.wantOwner("the old pass", "alice", "")
+	})
+	t.Run("the old key's last renewal lands after the new key turned sharing on", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		old := e.ownerKeyID("alice")
+		pass := e.passFor("alice", strings.TrimSpace(e.mustAdmin("rotate-owner-key", "alice")))
+		e.gw.presence.renew("alice", old, "oldbrowser", pageOne, personAway, e.fc.Now()) // its pass was checked before the rotation
+		e.renew(pass, pageTwo, "online").want(t, http.StatusOK)
+		e.wantOwner("the new key", "alice", "online")
 	})
 	t.Run("released name", func(t *testing.T) {
 		t.Parallel()
@@ -386,7 +410,7 @@ func TestPresenceBounds(t *testing.T) {
 	if limited == 0 {
 		t.Error("no renewal was refused")
 	}
-	e.do("POST", "/api/presence", map[string]string{"box": "bob", "page": pageOne, "status": "online"}, "Authorization", "Bearer "+e.bob).
+	e.do("POST", "/api/presence", map[string]string{"box": "bob"}, "Authorization", "Bearer "+e.bob).
 		want(t, http.StatusTooManyRequests)
 	e.stop(pass, "").want(t, http.StatusOK)
 	e.wantOwner("stopped past the limit", "bob", "")

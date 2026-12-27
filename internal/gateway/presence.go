@@ -67,6 +67,24 @@ type browserPresence struct {
 type presencePage struct {
 	until  time.Time
 	closed bool // it said goodbye, so a renewal it sent before that changes nothing
+	silent bool // the goodbye came before any renewal, so the page stands for no status
+}
+
+// speaks reports whether a page of b still holds a status.
+func (b *browserPresence) speaks() bool {
+	for _, p := range b.pages {
+		if !p.silent {
+			return true
+		}
+	}
+	return false
+}
+
+// room makes b able to take page, if it does not hold it yet.
+func (b *browserPresence) room(page string) {
+	if _, held := b.pages[page]; !held {
+		makeRoom(b.pages, maxPresencePages, func(v presencePage) time.Time { return v.until })
+	}
 }
 
 // live is when the last of what b holds ends.
@@ -148,14 +166,13 @@ func (p *presenceState) renew(box, ownerKeyID, browser, page, status string, now
 	if b.pages[page].closed {
 		return true
 	}
-	if _, held := b.pages[page]; !held {
-		makeRoom(b.pages, maxPresencePages, func(v presencePage) time.Time { return v.until })
-	}
+	b.room(page)
 	b.status, b.pages[page] = status, presencePage{until: now.Add(presenceTTL)}
 	return true
 }
 
-// closePage ends one page's word after presenceCloseGrace.
+// closePage ends one page's word after presenceCloseGrace. The goodbye of a page not heard before is
+// held as long: its first renewal can still be on its way.
 func (p *presenceState) closePage(box, ownerKeyID, browser, page string, now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -164,11 +181,9 @@ func (p *presenceState) closePage(box, ownerKeyID, browser, page string, now tim
 	if end := now.Add(presenceCloseGrace); !held || end.Before(v.until) {
 		v.until = end
 	}
-	v.closed = true
-	if held {
-		b.pages[page] = v
-	}
-	p.prune(box, now)
+	v.closed, v.silent = true, v.silent || !held
+	b.room(page)
+	b.pages[page] = v
 }
 
 // stop turns sharing off in a browser: every page of it ends at once. The browser is remembered for
@@ -197,7 +212,7 @@ func (p *presenceState) status(box, ownerKeyID string, now time.Time) string {
 	}
 	got := ""
 	for _, b := range o.browsers {
-		if len(b.pages) > 0 && (got == "" || b.status == personOnline) {
+		if b.speaks() && (got == "" || b.status == personOnline) {
 			got = b.status
 		}
 	}
@@ -296,10 +311,8 @@ func (g *Gateway) authPresence(ctx context.Context, w http.ResponseWriter, r *ht
 	return h, ok
 }
 
-// presenceRequest is the body of the two routes that say a page is open. Page is a name the page
-// makes up for itself.
+// presenceRequest is the word of an open page. Page is a name the page makes up for itself.
 type presenceRequest struct {
-	Box    string `json:"box"` // when sharing is turned on
 	Page   string `json:"page"`
 	Status string `json:"status"`
 }
@@ -343,12 +356,15 @@ func (g *Gateway) roomForPresence(w http.ResponseWriter, box string) bool {
 	return false
 }
 
-// startPresence serves POST /api/presence: a box's owner key turns sharing on in one browser, which
-// gets a pass to renew it with.
+// startPresence serves POST /api/presence: a box's owner key gets one browser a pass to share its
+// owner's status with. The status itself starts with that browser's first renewal. If this answer is
+// lost, everyone still sees a blank, since nobody would hold the pass that ends it.
 func (g *Gateway) startPresence(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
-	req, ok := readPresence(w, r)
-	if !ok {
+	var req struct {
+		Box string `json:"box"`
+	}
+	if !decodeJSON(w, r, maxPresenceBody, &req) {
 		return
 	}
 	const notOwner = "this takes the owner key of the box it names"
@@ -365,7 +381,6 @@ func (g *Gateway) startPresence(w http.ResponseWriter, r *http.Request) {
 	}
 	now := g.now()
 	browser, ends := randomB32(presenceBrowserLen)[:presenceBrowserLen], now.Add(presencePassTTL).UTC().Truncate(time.Second)
-	g.presence.renew(b.Name, b.OwnerKeyID, browser, req.Page, req.Status, now)
 	writeJSON(w, http.StatusOK, presenceView{Pass: newPresencePass(b.Name, browser, k.Hash, ends), EndsAt: &ends,
 		OwnerStatus: g.presence.status(b.Name, b.OwnerKeyID, now)})
 }
