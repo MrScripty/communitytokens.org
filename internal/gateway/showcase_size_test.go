@@ -10,6 +10,7 @@ import (
 // TestShowcaseTakesALargePage (ADR 0064): a page with a long narrated video in it is stored and served
 // whole, and one past 25 MiB is refused with the limit in the answer.
 func TestShowcaseTakesALargePage(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	sev := e.enroll("sev", testCard("sev"), "")

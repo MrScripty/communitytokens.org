@@ -207,6 +207,7 @@ func sameCount(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil ||
 // of a few sizes, give the counts the engine reported; Qwen4's first token is its first
 // reasoning chunk.
 func TestMeterCapturedStreams(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string][2]int{"sse-qwen2.5-0.5b.txt": {33, 6}, "sse-qwen4-35b-a3b.txt": {26, 28}} {
 		b, err := fs.ReadFile(os.DirFS("testdata"), name)
 		if err != nil {

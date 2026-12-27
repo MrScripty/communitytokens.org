@@ -189,6 +189,7 @@ func relayEnv(t *testing.T) (*gwEnv, *relayTab, string) {
 // TestBrowserNodeSlowCallerGetsWholeAnswer: a caller who reads slower than the tab writes gets
 // every word of the answer and its end.
 func TestBrowserNodeSlowCallerGetsWholeAnswer(t *testing.T) {
+	t.Parallel()
 	e, tab, key := relayEnv(t)
 	w := newPausedWriter()
 	call := callTab(e, tab, key, w, tabBody(true))
@@ -220,6 +221,7 @@ func TestBrowserNodeSlowCallerGetsWholeAnswer(t *testing.T) {
 // TestBrowserNodeAnswerPastTheBufferFails: an answer that outgrows what the gateway holds for a
 // slow caller ends the call with an error, and the ledger says so.
 func TestBrowserNodeAnswerPastTheBufferFails(t *testing.T) {
+	t.Parallel()
 	e, tab, key := relayEnv(t)
 	w := newPausedWriter()
 	call := callTab(e, tab, key, w, tabBody(true))
@@ -258,6 +260,7 @@ func (s *slowWriter) Write(b []byte) (int, error) {
 // answer still waiting for its caller, so a slow caller keeps the tab's slot no longer than that and
 // one write, whether or not the tab has finished.
 func TestBrowserNodeTimeLimitHoldsForASlowCaller(t *testing.T) {
+	t.Parallel()
 	for _, finished := range []bool{true, false} {
 		t.Run("finished="+strconv.FormatBool(finished), func(t *testing.T) {
 			e, tab, key := relayEnv(t)
@@ -290,6 +293,7 @@ func TestBrowserNodeTimeLimitHoldsForASlowCaller(t *testing.T) {
 // answer begins the caller gets the error's status; after, the stream's last event is the error.
 // The ledger has one row with the status, and no count.
 func TestBrowserNodeFailedCallsSayWhy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		end    func(e *gwEnv, tab *relayTab, call *tabCall, id string)
@@ -356,6 +360,7 @@ func TestBrowserNodeFailedCallsSayWhy(t *testing.T) {
 // cancel sends when its answer ends. A tab that says nothing gets its slot back after
 // browserCancelWait.
 func TestBrowserNodeSlotWaitsForTheTab(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		free func(e *gwEnv, tab *relayTab, id string)
@@ -405,6 +410,7 @@ func TestBrowserNodeSlotWaitsForTheTab(t *testing.T) {
 // TestBrowserNodeSilentTabIsDropped: a tab with nothing heard from it for the hub's OfflineAfter is
 // disconnected, as a box is, and one that answers the pings stays.
 func TestBrowserNodeSilentTabIsDropped(t *testing.T) {
+	t.Parallel()
 	for _, pongs := range []bool{false, true} {
 		t.Run("pongs="+strconv.FormatBool(pongs), func(t *testing.T) {
 			fc := newFakeClock()
@@ -435,6 +441,7 @@ func TestBrowserNodeSilentTabIsDropped(t *testing.T) {
 // TestBrowserNodeStaysThroughAFailedVouchRead: a database error while a call checks the tab's vouch
 // is the gateway's 500. The tab stays and serves the next call.
 func TestBrowserNodeStaysThroughAFailedVouchRead(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"direct", "pool"} {
 		t.Run(route, func(t *testing.T) {
 			e := newGatewayEnv(t, nil, quietHub)
@@ -480,6 +487,7 @@ func TestBrowserNodeStaysThroughAFailedVouchRead(t *testing.T) {
 // TestBrowserNodeMaxTokens: a call's max_tokens reaches the tab, no higher than
 // browserMaxTokensCap, and a call that names none gets 256.
 func TestBrowserNodeMaxTokens(t *testing.T) {
+	t.Parallel()
 	e, tab, key := relayEnv(t)
 	var got []int
 	for _, field := range []string{``, `"max_tokens":0,`, `"max_tokens":10,`, `"max_tokens":1024,`, `"max_tokens":1025,`, `"max_tokens":4096,`} {
@@ -497,6 +505,7 @@ func TestBrowserNodeMaxTokens(t *testing.T) {
 // TestBrowserNodeBatchFirstToken: the ledger's first-token time for an answer in one body is when
 // the tab's first words came, and stays empty when they all came at the end.
 func TestBrowserNodeBatchFirstToken(t *testing.T) {
+	t.Parallel()
 	e, tab, key := relayEnv(t)
 	for _, chunked := range []bool{true, false} {
 		w := httptest.NewRecorder()
@@ -528,6 +537,7 @@ func TestBrowserNodeBatchFirstToken(t *testing.T) {
 // TestBrowserNodeGoneTabTakesNoCall: a call that picked a tab before it went away, and reaches it
 // after, gets its 503 at once.
 func TestBrowserNodeGoneTabTakesNoCall(t *testing.T) {
+	t.Parallel()
 	e, tab, key := relayEnv(t)
 	e.gw.browserNodes.mu.Lock()
 	node := e.gw.browserNodes.nodes[tab.id]

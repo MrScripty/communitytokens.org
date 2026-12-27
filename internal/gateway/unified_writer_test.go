@@ -39,6 +39,7 @@ func writeIn(t *testing.T, u *unifiedResponseWriter, rec *httptest.ResponseRecor
 // or a run of white space past that reaches the consumer whole, in order and without attribution,
 // and the stream's next line has attribution again.
 func TestUnifiedWriterHoldIsBounded(t *testing.T) {
+	t.Parallel()
 	const size = smallHold / 8
 	long := `data: {"b64_json":"` + strings.Repeat("abcdefg", 3*smallHold/7) + `"}`
 	spaces := strings.Repeat(" ", 3*smallHold)
@@ -66,6 +67,7 @@ func TestUnifiedWriterHoldIsBounded(t *testing.T) {
 // TestUnifiedWriterLongLineKeepsAttribution: a line of exactly maxAttrHold bytes, such as one
 // with a picture in it, has attribution.
 func TestUnifiedWriterLongLineKeepsAttribution(t *testing.T) {
+	t.Parallel()
 	head, tail := `data: {`, `"b64_json":"`
 	fill := strings.Repeat("a", maxAttrHold-len(head)-len(tail)-len(`"}`)) + `"}`
 	u, rec := attrWriter("text/event-stream")
@@ -79,6 +81,7 @@ func TestUnifiedWriterLongLineKeepsAttribution(t *testing.T) {
 
 // TestUnifiedWriterPieces: a stream reads the same whatever pieces it arrives in.
 func TestUnifiedWriterPieces(t *testing.T) {
+	t.Parallel()
 	const in = "event: x\r\ndata: {\"n\":1}\r\n\r\n: note\ndata:{ }\n\ndata: {\"n\":2}\n\ndata: [DONE]\n\ndata: {\"n\":3}"
 	const want = "event: x\r\ndata: {" + attrOfSev + ",\"n\":1}\r\n\r\n: note\ndata: {" + attrOfSev + "}\n\ndata: {" +
 		attrOfSev + ",\"n\":2}\n\ndata: [DONE]\n\ndata: {" + attrOfSev + ",\"n\":3}"
@@ -95,6 +98,7 @@ func TestUnifiedWriterPieces(t *testing.T) {
 // TestUnifiedWriterJSONPieces: a JSON answer whose start is longer than hold goes out
 // unchanged, and one whose start is as long as that has attribution, whatever pieces it arrives in.
 func TestUnifiedWriterJSONPieces(t *testing.T) {
+	t.Parallel()
 	for _, start := range []int{smallHold, smallHold + 1} {
 		spaces := strings.Repeat(" ", start-1)
 		for _, tc := range []struct{ name, head, rest string }{

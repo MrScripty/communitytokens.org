@@ -77,6 +77,7 @@ func classes(rows []foundingRow) []string {
 // out. A row's class is its box's highest badge in the design's order, and a title the admin set
 // takes its place until it is cleared. Each row lists the badges the box holds with their icons.
 func TestLeaderboardFounding(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	fc.set(beforeDeadline.Add(time.Hour))
 	e := newGatewayEnv(t, fc, quietHub)
@@ -151,6 +152,7 @@ func TestLeaderboardFounding(t *testing.T) {
 // shield on that badge, 40 px tall, with the words it shows as alt text; the badges that have no
 // supplied art carry none, and the payload holds no shield for a box without EoW Founder.
 func TestLeaderboardShield(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(beforeDeadline)
 	e := newGatewayEnv(t, fc, quietHub)
 	t0 := beforeDeadline
@@ -191,6 +193,7 @@ func TestLeaderboardShield(t *testing.T) {
 
 // TestLeaderboardSlots: seven rows show at least; with more founding boxes there is a slot for each.
 func TestLeaderboardSlots(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	fc.set(beforeDeadline.Add(time.Hour))
 	e := newGatewayEnv(t, fc, quietHub)
@@ -209,6 +212,7 @@ func TestLeaderboardSlots(t *testing.T) {
 // TestLeaderboardRecruitment: recruitment is open until the Genesis deadline and closed after it,
 // by the same deadline the badge uses and the gateway's embedded Vancouver zone.
 func TestLeaderboardRecruitment(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	for _, tc := range []struct {
@@ -234,6 +238,7 @@ func TestLeaderboardRecruitment(t *testing.T) {
 // refused calls, test boxes and disabled boxes count for nothing; the board holds the top ten, with
 // each box's hours online.
 func TestLeaderboardContributors(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	fc.set(beforeDeadline.Add(2 * time.Hour))
 	e := newGatewayEnv(t, fc, quietHub)
@@ -307,6 +312,7 @@ func TestLeaderboardContributors(t *testing.T) {
 // TestLeaderboardCache: like /api/stats, the board is computed at most once in 2 seconds however
 // many pages ask, and a response is not stored by the browser.
 func TestLeaderboardCache(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	fc.set(beforeDeadline)
 	e := newGatewayEnv(t, fc, quietHub)
@@ -334,6 +340,7 @@ func TestLeaderboardCache(t *testing.T) {
 // TestLeaderboardRouteAndCSP: the apex serves the board with the site's Content-Security-Policy
 // (script-src 'self', no inline script), and the page's path reaches the site handler.
 func TestLeaderboardRouteAndCSP(t *testing.T) {
+	t.Parallel()
 	e := localEnv(t)
 	for _, path := range []string{"/leaderboard", "/api/leaderboard"} {
 		r := httptest.NewRequestWithContext(t.Context(), "GET", path, nil)
@@ -352,6 +359,7 @@ func TestLeaderboardRouteAndCSP(t *testing.T) {
 // TestAdminTitle: title BOX "TEXT" sets the text shown as the box's class, at most 24 characters;
 // title BOX --clear removes it. The usage lists the command.
 func TestAdminTitle(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.seedBox("alpha", "Alpha", beforeDeadline)

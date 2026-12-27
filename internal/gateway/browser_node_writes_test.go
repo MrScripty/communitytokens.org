@@ -54,6 +54,7 @@ func (c *gatedConn) Write(b []byte) (int, error) {
 // TestBrowserNodeOutlastsACallersRequest: the frame that hands a call to a tab goes out whole,
 // whenever the caller leaves, and the tab serves the next call.
 func TestBrowserNodeOutlastsACallersRequest(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, quietHub)
 	key := e.enroll("sev", testCard("sev-mac"), "").ownerKey
 	open := make(chan struct{})
@@ -98,6 +99,7 @@ func TestBrowserNodeOutlastsACallersRequest(t *testing.T) {
 // WriteTimeout. Past it the call ends as a caller who left, on the tab's own route and through the
 // pool, and the slot is free once the tab stops.
 func TestBrowserNodeWriteDeadline(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"direct", "pool"} {
 		for _, stream := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/stream=%v", route, stream), func(t *testing.T) {

@@ -33,6 +33,7 @@ var baseRules = []struct {
 
 // TestBaseToolChecks: each base rule at its edge, and which rule refuses first.
 func TestBaseToolChecks(t *testing.T) {
+	t.Parallel()
 	checks := baseToolChecks()
 	if len(checks) != len(baseRules) {
 		t.Fatalf("baseToolChecks holds %d rules, the test names %d", len(checks), len(baseRules))
@@ -156,6 +157,7 @@ func TestBaseToolChecks(t *testing.T) {
 // TestToolChecksStopAtFirst: with two checks that both refuse, the second never runs, a passing
 // first check leaves the second to decide, and a check that fails stops the run with its error.
 func TestToolChecksStopAtFirst(t *testing.T) {
+	t.Parallel()
 	var ran []string
 	boom := errors.New("classifier unreachable")
 	mk := func(name string, refuse bool, err error) ToolCheck {

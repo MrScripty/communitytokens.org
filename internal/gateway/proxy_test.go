@@ -18,6 +18,7 @@ import (
 )
 
 func TestShapeRequest(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "m1"}, {Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}}
 	// shapeCap shapes body under an answer cap of maxTokens; shape under the default cap.
 	shapeCap := func(t *testing.T, body string, maxTokens int) map[string]any {
@@ -313,6 +314,7 @@ func ptr(p *int) any {
 }
 
 func TestUsageFromStream(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"content", "reasoning_content", "reasoning"} {
 		t.Run(field, func(t *testing.T) {
 			u := streamUsage(t, "demo", field, true)
@@ -324,6 +326,7 @@ func TestUsageFromStream(t *testing.T) {
 }
 
 func TestLedgerNullUsage(t *testing.T) {
+	t.Parallel()
 	u := streamUsage(t, "test-nullusage", "content", false)
 	if u.PromptTokens != nil || u.CompletionTokens != nil || !u.Test {
 		t.Fatalf("row %+v prompt %v completion %v", u, ptr(u.PromptTokens), ptr(u.CompletionTokens))
@@ -331,6 +334,7 @@ func TestLedgerNullUsage(t *testing.T) {
 }
 
 func TestUsageFromJSON(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-json"
 	e.addBox(box, "tok")
@@ -356,6 +360,7 @@ func TestUsageFromJSON(t *testing.T) {
 // TestUsageCountsInRange: a count the engine reports goes into the ledger only from 0 to
 // 10,000,000; outside that range the row stores none, as for a missing report.
 func TestUsageCountsInRange(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-range"
 	e.addBox(box, "tok")
@@ -397,6 +402,7 @@ func TestUsageCountsInRange(t *testing.T) {
 }
 
 func TestKeyLimits(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newEnv(t, fc)
 	if e.proxy.PerMinute != DefaultPerMinute || e.proxy.PerDay != DefaultPerDay {
@@ -438,6 +444,7 @@ func TestKeyLimits(t *testing.T) {
 // TestKeyLimitsZeroRefuses: a proxy built with a per-minute or per-day limit of 0 refuses every
 // counted request.
 func TestKeyLimitsZeroRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		perMin, perDay int
@@ -460,6 +467,7 @@ func TestKeyLimitsZeroRefuses(t *testing.T) {
 // capTTL (2 s) without restarting, works on both per-box and unified /v1 paths, and --clear
 // restores the defaults (120/min and 2000/day).
 func TestRateLimitSetting(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
@@ -502,6 +510,7 @@ func TestRateLimitSetting(t *testing.T) {
 // twice before the request takes a slot or a place in the queue, so with both slots busy it still
 // answers at once, and the agent never sees it.
 func TestModelKeyBeforeQueue(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-model-key"
 	e.addBox(box, "tok")
@@ -547,6 +556,7 @@ func TestModelKeyBeforeQueue(t *testing.T) {
 // A consumer who leaves mid-stream still gets a row, with 499; one who closes the connection right
 // after [DONE] keeps a 200 row.
 func TestLedgerWhenTheConsumerLeaves(t *testing.T) {
+	t.Parallel()
 	const box = "sevslaptop"
 	for _, tc := range []struct {
 		name      string
@@ -614,6 +624,7 @@ func TestLedgerWhenTheConsumerLeaves(t *testing.T) {
 }
 
 func TestProxyErrors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.addBox("test-errs", "tok")
 	e.addKey("k1", "ctk_one", "", false)
@@ -655,6 +666,7 @@ func TestProxyErrors(t *testing.T) {
 }
 
 func TestBoxFromHost(t *testing.T) {
+	t.Parallel()
 	p := &Proxy{Domain: "communitytokens.org"}
 	for host, want := range map[string]string{
 		"sevslaptop.communitytokens.org":     "sevslaptop",
@@ -699,6 +711,7 @@ func (e *env) getResp(box, path, key string) (result, http.Header) {
 // TestRelayedContentTypes pins which content types the agent may choose: only JSON and SSE are
 // served on a box name, so an agent cannot serve a page from the Foundation's domain.
 func TestRelayedContentTypes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.addBox("test-types", "tok")
 	e.addKey("k1", "ctk_one", "", false)
@@ -756,6 +769,7 @@ func TestRelayedContentTypes(t *testing.T) {
 // shared models in OpenAI's shape. It needs a valid key, sends nothing to the agent, takes no slot
 // and writes no ledger row (ruling 6).
 func TestModelsFromCard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-list"
 	e.addBox(box, "tok")
@@ -805,6 +819,7 @@ func TestModelsFromCard(t *testing.T) {
 // database read of its own, and a change applies to the calls and the pages within those 2 seconds.
 // A value outside 1 to 32768 in the database counts as unset: the default, 4096.
 func TestMaxTokensSetting(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {
 		g.Chat = chat404
@@ -891,6 +906,7 @@ func TestMaxTokensSetting(t *testing.T) {
 // server-side MCP/integration keys (including case variants) while allowing standard client-side
 // OpenAI "tools" definitions to pass through.
 func TestShapeRequestBlocksServerSideIntegrations(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "qwen4:35b-a3b"}}
 	for _, key := range []string{"integrations", "Integrations", "integration\u017f", "mcp_servers", "MCP_SERVERS", "mcp_\u017ferver\u017f"} {
 		body := fmt.Sprintf(`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],%q:[{"type":"ephemeral_mcp"}]}`, key)

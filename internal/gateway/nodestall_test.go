@@ -136,6 +136,7 @@ func (e *toolEnv) hubConn(node string) *nodeConn {
 // TestPartialCallFrameEndsTheCall: a node that has read part of a call frame has seen the
 // arguments near its front, so a send that fails after the write began ends the call there.
 func TestPartialCallFrameEndsTheCall(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		sendTimeout time.Duration
@@ -194,6 +195,7 @@ func TestPartialCallFrameEndsTheCall(t *testing.T) {
 // call passed add and before it reads ended. The reader has finished, and the socket may still be
 // open, so a send that fails then may have reached the node, and the call ends there.
 func TestDecodeErrorDuringCallEndsTheCall(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	var hook atomic.Pointer[func()]
 	fc := e.nodes.clock
@@ -259,6 +261,7 @@ func TestDecodeErrorDuringCallEndsTheCall(t *testing.T) {
 // TestCallAfterCloseWithFailsOver pins ended's one branch: once closeWith has returned, a call
 // frame sends no byte, though the reader has not yet finished, and the call answers ErrNodeOffline.
 func TestCallAfterCloseWithFailsOver(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	// The reader stamps each frame it decodes with the hub's clock; the test holds it there, after
 	// its websocket read has returned, so closing the socket does not wait on it.
@@ -320,6 +323,7 @@ func TestCallAfterCloseWithFailsOver(t *testing.T) {
 // TestCallOnClosedConnectionIsOffline: a call frame that starts after the hub has closed the
 // connection sends no byte, so the call answers ErrNodeOffline and can fail over.
 func TestCallOnClosedConnectionIsOffline(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	e.connect("node-a", e.addNode("node-a"), true, card(weather))
 	e.hub.mu.Lock()

@@ -19,6 +19,7 @@ import (
 // does, gets the thinking limit, so the reasoning leaves room for the answer. Every other call
 // keeps its own limit.
 func TestThinkingOnGetsRoom(t *testing.T) {
+	t.Parallel()
 	const room = 16384
 	long := strings.Repeat("a", 24000)
 	for _, tc := range []struct {
@@ -64,6 +65,7 @@ func TestThinkingOnGetsRoom(t *testing.T) {
 // thinks gets room beside it. On Ollama a card without ThinkOff is a model that cannot think, so
 // an effort its client sends unasked leaves the caller's limit alone.
 func TestRoomByEngine(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		engine, model, extra string
 		want                 float64
@@ -86,6 +88,7 @@ func TestRoomByEngine(t *testing.T) {
 // TestRoomFitsTheContext: an engine refuses a call whose prompt and limit together pass the
 // context, and Qwen's tokenizer reads each digit as a token of its own.
 func TestRoomFitsTheContext(t *testing.T) {
+	t.Parallel()
 	const context, digits = 32768, 20000
 	shared := []proto.Model{{Name: "m", ContextLength: context, ThinkSwitch: proto.SwitchEnableThinking}}
 	body := `{"model":"m","think":true,"messages":[{"role":"user","content":"` + strings.Repeat("3,", digits/2) + `"}]}`
@@ -108,6 +111,7 @@ func TestRoomFitsTheContext(t *testing.T) {
 // promptTokens counts. The part of a limit above the usual one leaves room for that, and the limit
 // is never under the usual one for it.
 func TestWorkedOutRoomFitsTheContext(t *testing.T) {
+	t.Parallel()
 	var random []byte // the same on every run
 	for len(random) < 7500 {
 		sum := sha256.Sum256(random)
@@ -141,6 +145,7 @@ func TestWorkedOutRoomFitsTheContext(t *testing.T) {
 // TestPictureLeavesRoom: a picture in a message is base64 text many times longer than the tokens
 // the model reads it as, so it counts as pictureTokens at most.
 func TestPictureLeavesRoom(t *testing.T) {
+	t.Parallel()
 	picture := func(kind string, n int) string {
 		return `{"type":"image_url","image_url":{"url":"data:` + kind + `;base64,` + strings.Repeat("A", n) + `"}}`
 	}
@@ -179,6 +184,7 @@ func TestPictureLeavesRoom(t *testing.T) {
 // TestAlwaysThinks: a model whose card says it reasons on every call gets room, asked to think or
 // not, and its engine gets the body as sent, since there is no switch to set.
 func TestAlwaysThinks(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "muse", ThinkSwitch: proto.SwitchAlways}}
 	for _, name := range []string{proto.EngineLMStudio, proto.EngineVLLM, proto.EngineOllama} {
 		for _, extra := range offForms {
@@ -199,6 +205,7 @@ func TestAlwaysThinks(t *testing.T) {
 // the smaller of what the prompt leaves of the context and what the box writes in 8 minutes, by its
 // calls in the ledger. It passes four times the answer cap only on a context the engine serves.
 func TestRoomFollowsTheBox(t *testing.T) {
+	t.Parallel()
 	const asked = `,"think":true`
 	for name, tc := range map[string]struct {
 		context int
@@ -252,6 +259,7 @@ func TestRoomFollowsTheBox(t *testing.T) {
 // TestRoomFitsTheCutoff: a call that writes to its limit at the measured speed ends before the hub
 // cuts it off.
 func TestRoomFitsTheCutoff(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	if writeTime >= e.hub.Total {
 		t.Errorf("a call that thinks may write for %v, and the hub cuts it off at %v", writeTime, e.hub.Total)
@@ -262,6 +270,7 @@ func TestRoomFitsTheCutoff(t *testing.T) {
 // its room when its answers are short or come after a long prompt. Answers too short to time, and
 // short ones whose writing nobody saw, leave it unmeasured.
 func TestSpeedIsTheWriting(t *testing.T) {
+	t.Parallel()
 	at := func(ms int) *int { return &ms }
 	for name, tc := range map[string]struct {
 		tokens               int
@@ -305,6 +314,7 @@ func TestSpeedIsTheWriting(t *testing.T) {
 // TestSpeedFollowsTheBox: the speed is tokens over the seconds of writing in the calls the score
 // weighs, so it moves with the box, and a served call with no token count leaves it alone.
 func TestSpeedFollowsTheBox(t *testing.T) {
+	t.Parallel()
 	var r scoreRecord
 	speed := func() float64 { return r.scoreOf(proto.CapChat, time.UnixMilli(scoreT0)).speed }
 	served := func(secs float64, tokens int) store.PerfCall {
@@ -352,6 +362,7 @@ func TestSpeedFollowsTheBox(t *testing.T) {
 // TestThinkingBudgetOnLlamaServer: llama-server takes a limit on the reasoning alone, so the
 // answer keeps the length the caller asked for.
 func TestThinkingBudgetOnLlamaServer(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		engine, extra string
 		want          any // nil: absent
@@ -379,6 +390,7 @@ func TestThinkingBudgetOnLlamaServer(t *testing.T) {
 // TestThinkingTokensOf: unset, or a value admin thinking-tokens would refuse, is four times the
 // answer cap, up to the ceiling.
 func TestThinkingTokensOf(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		setting      string
 		answer, want int
@@ -397,6 +409,7 @@ func TestThinkingTokensOf(t *testing.T) {
 // TestThinkingTokensSetting: admin thinking-tokens changes the limit of a relayed call that
 // thinks within 2 s, and leaves the answer cap the pages show alone.
 func TestThinkingTokensSetting(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) { g.Chat = chat404 })
 	card := testCard("sevs-mbp")
@@ -440,6 +453,7 @@ func TestThinkingTokensSetting(t *testing.T) {
 }
 
 func TestAdminThinkingTokens(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if line := "\n  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default: by each box's speed and context); off raises no limit\n"; !strings.Contains(AdminUsage, line) {
 		t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)

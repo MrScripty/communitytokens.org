@@ -155,6 +155,7 @@ func sseData(delta string) []byte {
 // delta, then the first answer word records the first reasoning and the first content apart, on
 // sev's own host and on the pool. ttft_ms keeps its meaning: the first delta of any kind.
 func TestLedgerFirstAnswerAfterReasoning(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"box", "pool"} {
 		t.Run(route, func(t *testing.T) {
 			e, fc, a := hopEnv(t, 0)
@@ -207,6 +208,7 @@ func TestLedgerFirstAnswerAfterReasoning(t *testing.T) {
 // which stands in for the first reasoning and the first content, and says it was not streamed.
 // ttft_ms stays empty, as before.
 func TestLedgerFirstByteWhenNotStreamed(t *testing.T) {
+	t.Parallel()
 	e, fc, a := hopEnv(t, 0)
 	ch := hopStart(t, e, "box", "ctk_one", false)
 	f := a.nextReq()
@@ -229,6 +231,7 @@ func TestLedgerFirstByteWhenNotStreamed(t *testing.T) {
 // TestLedgerQueueWait: on a box with one slot, a call that waits 3 s behind another records the
 // wait as its queue mark, and its frame goes out when the slot comes.
 func TestLedgerQueueWait(t *testing.T) {
+	t.Parallel()
 	e, fc, a := hopEnv(t, 1)
 	chA := hopStart(t, e, "box", "ctk_one", true)
 	fa := a.nextReq()
@@ -264,6 +267,7 @@ func TestLedgerQueueWait(t *testing.T) {
 // agent, apart from the slot mark. The hub starts the call's Total timer between the two, and the
 // clock moves on 40 ms there, so the row holds the slot at 0 and the frame at 40.
 func TestLedgerFrameSentAfterSlot(t *testing.T) {
+	t.Parallel()
 	var moved atomic.Bool
 	e, fc, a := hopEnv(t, 0, func(g *Gateway, fc *fakeClock) {
 		total, after := g.hub.Total, g.hub.AfterFunc
@@ -296,6 +300,7 @@ func TestLedgerFrameSentAfterSlot(t *testing.T) {
 // TestLedgerErrorBodyHasNoFirstContent: an error the engine answers in one body records its first
 // byte, and it holds no answer word, so the first reasoning and the first content stay empty.
 func TestLedgerErrorBodyHasNoFirstContent(t *testing.T) {
+	t.Parallel()
 	e, fc, a := hopEnv(t, 0)
 	ch := hopStart(t, e, "box", "ctk_one", false)
 	f := a.nextReq()
@@ -331,6 +336,7 @@ func sendRaw(t *testing.T, a *fakeAgent, msg string) {
 // measured them; an older agent sends none and the columns stay empty (NULL). A mark below
 // 0 or longer than the whole call is no agent's measure, and the row leaves it empty.
 func TestLedgerAgentTiming(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, timing, want string
 	}{
@@ -379,6 +385,7 @@ func nestedKeys(v any, into map[string]bool) {
 // TestLedgerTimingsStayOffPublicRoutes: a row that holds every timing mark shows on /api/ledger
 // and /api/activity with today's fields alone, and /api/boxes carries none of the marks.
 func TestLedgerTimingsStayOffPublicRoutes(t *testing.T) {
+	t.Parallel()
 	e, fc, a := hopEnv(t, 0)
 	ch := hopStart(t, e, "box", "ctk_one", true)
 	f := a.nextReq()
@@ -440,6 +447,7 @@ func TestLedgerTimingsStayOffPublicRoutes(t *testing.T) {
 // rank over the 2xx calls of the last HOURS hours (24 by default), test rows left out, and the
 // share of calls whose first content came within 3 s.
 func TestAdminTimings(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	now := fc.Now()
@@ -518,6 +526,7 @@ VALUES(?,?,?,'k1',?,?,?,1,?,?,?,?,?,?,?,?,?)`, args...)
 // TestAdminTimingsHoldNoText: the timings command reads counts alone; its output names boxes and
 // models and holds no key.
 func TestAdminTimingsHoldNoText(t *testing.T) {
+	t.Parallel()
 	e, _, a := hopEnv(t, 0)
 	ch := hopStart(t, e, "box", "ctk_one", false)
 	f := a.nextReq()

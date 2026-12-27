@@ -52,6 +52,7 @@ func onHost(t *testing.T, e *gwEnv, method, host, target string) apiResp {
 // TestAliasPages: on the alias a page load goes to the same path and query on the site's own
 // address, so a browser's saved keys stay on one origin. The place it goes to is always the site's.
 func TestAliasPages(t *testing.T) {
+	t.Parallel()
 	e := aliasEnv(t)
 	for _, c := range []struct{ method, host, target, want string }{
 		{"GET", hubAlias, "/", "https://communitytokens.org/"},
@@ -75,6 +76,7 @@ func TestAliasPages(t *testing.T) {
 // TestAliasDirect: the API, the install script, the downloads and the agents' connections answer on
 // the alias as they do on the site's address, since ct-agent and curl's plain calls follow no redirect.
 func TestAliasDirect(t *testing.T) {
+	t.Parallel()
 	e := aliasEnv(t)
 	for _, c := range []struct {
 		method, target string
@@ -114,6 +116,7 @@ func TestAliasDirect(t *testing.T) {
 // TestAliasElsewhere: with an alias the site, www and the boxes answer as before; without one the
 // name is a box host like any other.
 func TestAliasElsewhere(t *testing.T) {
+	t.Parallel()
 	e := aliasEnv(t)
 	for _, host := range []string{"communitytokens.org", "www.communitytokens.org"} {
 		if got := onHost(t, e, "GET", host, "/dashboard"); got.status != 200 || string(got.body) != "a page" {
@@ -134,6 +137,7 @@ func TestAliasElsewhere(t *testing.T) {
 
 // TestAliasCertificate: Caddy may get a certificate for the alias, and for no name under it.
 func TestAliasCertificate(t *testing.T) {
+	t.Parallel()
 	ask := func(e *gwEnv, domain string) int {
 		r := httptest.NewRequestWithContext(t.Context(), "GET", "/internal/tls-ask?domain="+domain, nil)
 		rec := httptest.NewRecorder()
@@ -155,6 +159,7 @@ func TestAliasCertificate(t *testing.T) {
 // TestSetAlias: an alias is a bare host name that is neither the site's own address nor a name a box
 // may take.
 func TestSetAlias(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	for _, bad := range []string{"https://vancouver.communitytokens.org", "vancouver.communitytokens.org/", "vancouver.communitytokens.org:443",
 		"*.communitytokens.org", "communitytokens.org", "www.communitytokens.org", "gateway.communitytokens.org", "sevslaptop.communitytokens.org",
@@ -174,6 +179,7 @@ func TestSetAlias(t *testing.T) {
 // unit, is a name no box can take, since the gateway's address would take the box's, and an id held
 // for an invite tied to it.
 func TestRegionNamesReserved(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("../../deploy/aws/*.env")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no target files: %v", err)
