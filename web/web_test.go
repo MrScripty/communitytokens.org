@@ -35,6 +35,7 @@ func TestHandler(t *testing.T) {
 		"/hero":                                "text/html; charset=utf-8",
 		"/hero.js":                             "text/javascript; charset=utf-8",
 		"/own-box.js":                          "text/javascript; charset=utf-8",
+		"/presence.js":                         "text/javascript; charset=utf-8",
 		"/security":                            "text/html; charset=utf-8",
 		"/security.js":                         "text/javascript; charset=utf-8",
 		"/window-buttons.js":                   "text/javascript; charset=utf-8",
@@ -131,14 +132,14 @@ var links = map[string]bool{
 // the address before the first paint.
 func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
-		"index.html":       {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"dashboard.html":   {`<script src="/common.js">`, `<script src="/network-map.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
-		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/own-box.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"security.html":    {`<script src="/common.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"index.html":       {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"dashboard.html":   {`<script src="/common.js">`, `<script src="/network-map.js">`, `<script src="/dashboard.js">`, `<script src="/presence.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/own-box.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"security.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)

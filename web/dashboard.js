@@ -261,6 +261,7 @@ function main(handed, takeKey) {
     health("boxes", r.ok && Array.isArray(r.data));
     if (!r.ok || !Array.isArray(r.data)) {
       say(err, r.status === 0 ? "Cannot reach the server. These cards may be out of date." : r.message || "The cards did not load.", true);
+      renderPeople(null);
       return;
     }
     setText(err, "");
@@ -275,6 +276,7 @@ function main(handed, takeKey) {
     }
     map.setBoxes(cards);
     renderLoad();
+    renderPeople(cards);
     renderCards(cards);
     if (firstCards) {
       firstCards = false;
@@ -291,6 +293,48 @@ function main(handed, takeKey) {
     const n = r.ok && r.data && typeof r.data.gateway_name === "string" ? r.data.gateway_name : "";
     if (r.ok) {
       map.setName(n.length <= 40 ? n : "");
+    }
+  }
+
+  // renderPeople lists the owners who share that they are here, online first and then by name, each
+  // linked to their Hero Profile. The gateway leaves owner_status off every other card. The rows are
+  // made again only when one changes, and the focus stays on the person it was on. list is null while
+  // the cards do not load: an old list would say people are here who may have left.
+  let peopleKey = "";
+  function renderPeople(list) {
+    const here = (list || []).map((c) => ({ box: c.name, name: c.display_name || c.name, status: CTPresence.statusOf(c.owner_status) }))
+      .filter((p) => p.status !== "")
+      .sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name, "en-CA") : a.status === "online" ? -1 : 1));
+    setText($("people-empty"), !list ? "The list is waiting for the server." : here.length === 0 ? "Every owner keeps their status to themselves right now." : "");
+    show("people-empty", here.length === 0);
+    show("people", here.length > 0);
+    const key = JSON.stringify(here);
+    if (key === peopleKey) {
+      return;
+    }
+    peopleKey = key;
+    const held = $("people").contains(document.activeElement) ? document.activeElement.getAttribute("href") : "";
+    $("people").replaceChildren(...here.map((p) => {
+      const li = document.createElement("li");
+      li.dataset.owner = p.status;
+      const dot = span("dot", "");
+      dot.setAttribute("aria-hidden", "true");
+      const a = document.createElement("a");
+      a.href = "/hero/" + encodeURIComponent(p.box);
+      const name = document.createElement("bdi");
+      name.textContent = p.name;
+      a.append(name);
+      const who = span("", "Owner of ");
+      who.append(a);
+      li.append(dot, who, span("people-status", p.status === "online" ? "Online" : "Away"));
+      return li;
+    }));
+    if (held) {
+      for (const a of $("people").querySelectorAll("a")) {
+        if (a.getAttribute("href") === held) {
+          a.focus({ preventScroll: true });
+        }
+      }
     }
   }
 
@@ -739,7 +783,11 @@ function main(handed, takeKey) {
     setText(f.title, c.display_name || c.name);
     f.profile.href = "/hero/" + encodeURIComponent(c.name);
     setText(f.box, c.name);
-    setText(f.status, c.status === "online" ? "Online" : "Offline");
+    setText(f.status, c.status === "online" ? "Box: online" : "Box: offline");
+    const owner = CTPresence.statusOf(c.owner_status);
+    show(f.owner, owner !== "");
+    f.owner.dataset.owner = owner;
+    setText(f["owner-status"], owner ? "Owner: " + owner : "");
     setText(f.description, c.description || "");
     if (c.status === "online") {
       setText(f.seen, "");
@@ -1256,6 +1304,9 @@ function main(handed, takeKey) {
       const rawBoxes = boxesR.ok && Array.isArray(boxesR.data)
         ? boxesR.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test)
         : null;
+      for (const box of rawBoxes || []) {
+        delete box.owner_status; // a person's status is for now alone, so no saved file holds it
+      }
       const rawRows = ledgerR.ok && ledgerR.data && Array.isArray(ledgerR.data.rows)
         ? ledgerR.data.rows.filter((r) => r && !r.test)
         : [];

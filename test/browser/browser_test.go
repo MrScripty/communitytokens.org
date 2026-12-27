@@ -953,7 +953,7 @@ func walk(t *testing.T, vp viewport) {
 	}
 	d.wait("the badges on the card", `[...document.querySelectorAll("`+card+` .badge-row a")].map((a) => a.hash).join(" ") === `+jsString(badgeRow()), 3*live)
 	cardText := d.text(card)
-	for _, want := range []string{"Studio laptop", "Online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
+	for _, want := range []string{"Studio laptop", "Box: online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
 		"Ollama", model + " (56.8B, nvfp4, context 1,048,576, model maximum)", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
 		"Get an API key on the home page to try this box."} {
 		if !strings.Contains(cardText, want) {
@@ -1272,7 +1272,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("offline screen fill %q, want grey rgb(64, 64, 64)", got)
 	}
 	d.wait("the card offline", `document.querySelector("`+card+`")?.dataset.status === "offline"`, 3*live)
-	if got := d.text(card + " .status"); got != "Offline" {
+	if got := d.text(card + " .status"); got != "Box: offline" {
 		t.Errorf("status label %q", got)
 	}
 	d.wait("the offline line", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.endsWith(`+jsString(box+" · "+place+" offline")+`)) &&

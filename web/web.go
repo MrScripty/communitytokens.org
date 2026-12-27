@@ -3,7 +3,8 @@
 // stylesheet, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
 // badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0027),
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
-// title-bar buttons, is served here and by the messenger (Chat).
+// title-bar buttons, and presence.js, which says that a box's owner is here, are served here and by
+// the messenger (Chat).
 package web
 
 import (
@@ -19,7 +20,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html leaderboard.html showcase.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase.js hero.js network-map.js own-box.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html showcase.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase.js hero.js network-map.js own-box.js presence.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js style.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp
 var files embed.FS
 
 var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)
