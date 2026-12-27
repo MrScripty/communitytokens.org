@@ -45,7 +45,7 @@ const misses = `(() => {
 func (p *tab) touch(kind input.DispatchTouchEventType, points ...float64) {
 	p.t.Helper()
 	at := []*input.TouchPoint{}
-	for i := 0; i < len(points); i += 2 {
+	for i := 0; i+1 < len(points); i += 2 {
 		id := float64(i)
 		at = append(at, &input.TouchPoint{X: points[i], Y: points[i+1], ID: &id})
 	}
