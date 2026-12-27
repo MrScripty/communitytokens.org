@@ -241,32 +241,39 @@ type presenceHolder struct {
 
 const errMsgPresenceEnded = "sharing has ended: turn it on again with the box's owner key"
 
+// readPresencePass is the bytes of a pass: its MAC and what the MAC covers.
+func readPresencePass(pass string) (mac, body []byte, ok bool) {
+	text, ok := strings.CutPrefix(pass, prefixSecret)
+	raw, err := b32.DecodeString(strings.ToUpper(text))
+	if !ok || err != nil || len(raw) <= presenceHeadLen {
+		return nil, nil, false
+	}
+	return raw[:presenceMACLen], raw[presenceMACLen:], true
+}
+
 // presencePass checks a pass against the box it names as that box stands now: enabled, with the
 // owner key the pass was made for, itself enabled. With ended, a pass past its 30 days passes too.
 // It costs two reads by primary key and no write. The error is a read that failed.
 func (g *Gateway) presencePass(ctx context.Context, pass string, ended bool) (presenceHolder, bool, error) {
-	text, ok := strings.CutPrefix(pass, prefixSecret)
-	raw, err := b32.DecodeString(strings.ToUpper(text))
-	if !ok || err != nil || len(raw) <= presenceHeadLen {
+	mac, body, ok := readPresencePass(pass)
+	if !ok {
 		return presenceHolder{}, false, nil
 	}
-	mac, body, name := raw[:presenceMACLen], raw[presenceMACLen:], string(raw[presenceHeadLen:])
+	name := string(body[presenceHeadLen-presenceMACLen:])
 	ends := time.Unix(int64(binary.BigEndian.Uint64(body)), 0) //nolint:gosec // G115: a number past an int64 turns negative, which reads as ended
 	if !validBoxName(name) || !ended && !g.now().Before(ends) {
 		return presenceHolder{}, false, nil
 	}
 	b, err := g.st.GetBox(ctx, name)
-	if err != nil && !errors.Is(err, store.ErrNoRows) {
-		return presenceHolder{}, false, err
-	}
 	var k store.Key
 	if err == nil && !b.Disabled {
 		k, err = g.st.GetKey(ctx, b.OwnerKeyID)
-		if err != nil && !errors.Is(err, store.ErrNoRows) {
-			return presenceHolder{}, false, err
-		}
 	}
-	if err != nil || b.Disabled || k.Disabled {
+	gone := errors.Is(err, store.ErrNoRows)
+	if err != nil && !gone {
+		return presenceHolder{}, false, err
+	}
+	if gone || b.Disabled || k.Disabled {
 		g.presence.forget(name)
 		return presenceHolder{}, false, nil
 	}

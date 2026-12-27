@@ -175,6 +175,8 @@ func TestPresenceRefusals(t *testing.T) {
 		e.renew(bad, pageTwo, "away").wantError(t, http.StatusUnauthorized, ended)
 		e.stop(bad, "").wantError(t, http.StatusUnauthorized, ended)
 	}
+	// A name with no box has no key either, so anyone can work out a MAC for it.
+	e.renew(newPresencePass("ghost", "aaaaaaaaaa", "", e.fc.Now().Add(time.Hour)), pageTwo, "online").wantError(t, http.StatusUnauthorized, ended)
 	e.renew(pass, pageOne, "offline").wantError(t, http.StatusBadRequest, "status must be")
 	e.renew(pass, "", "away").wantError(t, http.StatusBadRequest, "page must be")
 	e.stop(pass, "no").wantError(t, http.StatusBadRequest, "page must be")
