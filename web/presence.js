@@ -187,8 +187,8 @@ window.CTPresence = (function () {
       if (status !== "paused") {
         status = "paused";
         goodbye();
-        draw();
       }
+      draw(); // each time: a page back from the browser's cache still shows the words it left with
       return turn;
     }
     status = s.away || q >= AWAY_AFTER ? "away" : "online";
@@ -201,9 +201,12 @@ window.CTPresence = (function () {
   // touched notes input. A person who comes back after a quiet stretch shows as here at once.
   let notedAt = 0;
   function touched() {
+    if (status === "off") {
+      return; // most visitors share nothing, so their input costs no read of the store
+    }
     const now = Date.now();
     const was = quiet();
-    if (status === "off" || (Math.abs(now - notedAt) < NOTE_EVERY && was < AWAY_AFTER)) {
+    if (Math.abs(now - notedAt) < NOTE_EVERY && was < AWAY_AFTER) {
       return;
     }
     notedAt = now;
@@ -346,7 +349,8 @@ window.CTPresence = (function () {
     window.addEventListener(type, touched, { passive: true, capture: true });
   }
   window.addEventListener("storage", (ev) => {
-    if (ev.key !== INPUT || idle || quiet() >= AWAY_AFTER) { // someone came back in another page, or this one has news
+    // Sharing changed in another page (a null key is a cleared store), or someone came back in one.
+    if (ev.key === PASSES || ev.key === null || (ev.key === INPUT && (idle || quiet() >= AWAY_AFTER))) {
       look();
     }
   });

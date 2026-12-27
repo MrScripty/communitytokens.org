@@ -34,9 +34,9 @@ review.
   its own clock. A page that closes says so. Its word then holds for ten more
   seconds, so a step from one page to the next leaves the owner on the list.
 - **Quiet.** After ten minutes without input in any page of the browser the pages
-  say away. After an hour they say goodbye and wait. A laptop that wakes finds the
-  quiet hours on its clock and stays silent until someone touches a page. Opening
-  or restoring a page is no input.
+  say away. After an hour they say goodbye and wait. A laptop that wakes counts the
+  sleep as quiet: within the hour its pages say away, and later they stay silent
+  until someone touches one. Opening or restoring a page is no input.
 - **Several pages and browsers.** The pages of one browser share the last input
   and the choice of away, so the latest one to speak speaks for all. Between
   browsers, online stands over away. Stop sharing ends one browser, at once: the

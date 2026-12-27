@@ -5,6 +5,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
@@ -112,6 +113,37 @@ func TestOwnerStatus(t *testing.T) {
 			// Away by hand, from the bar.
 			owner.click(".presence-actions button:first-child")
 			everywhere("away by hand", "away")
+
+			// Bob comes online: he stands before alice, who is away. The focus stays on her link.
+			visitor.do("focus alice", chromedp.Focus(chromedp.CSS(`#people a[href="/hero/alice"]`)))
+			say := func(method, secret, body string) string {
+				t.Helper()
+				req, err := http.NewRequestWithContext(t.Context(), method, s.server+"/api/presence", strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Host = strings.TrimPrefix(s.origin, "http://")
+				req.Header.Set("Authorization", "Bearer "+secret)
+				req.Header.Set("Content-Type", "application/json")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				var v struct {
+					Pass string `json:"pass"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&v); err != nil || resp.StatusCode != http.StatusOK {
+					t.Fatalf("%s /api/presence: %d, %v", method, resp.StatusCode, err)
+				}
+				return v.Pass
+			}
+			const rows = `[...document.querySelectorAll("#people a")].map((a) => a.pathname).join(" ")`
+			pass := say("POST", bob, `{"box":"bob","page":"bbbbbbbbbbbbbbbb","status":"online"}`)
+			visitor.wait("online before away", rows+` === "/hero/bob /hero/alice" && document.activeElement.pathname === "/hero/alice"`, 10*time.Second)
+			visitor.snap("people-two", "#people-window")
+			say("DELETE", pass, "")
+			visitor.wait("bob gone at once", rows+` === "/hero/alice"`, 10*time.Second)
 			visitor.snap("card-away", "#box-alice")
 			visitor.snap("people-away", "#people-window")
 			profile.snap("profile-away", "#hero-window")
@@ -141,6 +173,14 @@ func TestOwnerStatus(t *testing.T) {
 				everywhere("an hour of quiet", "")
 				owner.click("#own-title")
 				everywhere("back after the hour", "online")
+
+				// A page kept in the browser's cache and shown again after an hour says what holds now.
+				eval[string](owner, "into the cache and out again", `(window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+					localStorage.setItem("ct.presence.input.v1", String(Date.now() - 61 * 60000)),
+					window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })), "")`)
+				owner.wait("the bar after the cache", bar+`.dataset.status === "paused" && `+bar+`.querySelector(".presence-text").textContent.startsWith("Your status is blank")`, 5*time.Second)
+				owner.click("#own-title")
+				everywhere("back from the cache", "online")
 
 				// The first page leaves the site; the second still renews. Then the messenger, alone.
 				second.wait("the second page online", bar+`?.dataset.status === "online"`, 10*time.Second)
