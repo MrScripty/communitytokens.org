@@ -952,6 +952,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       }
       layoutNetwork(cl, shown, W, H);
     }
+    if (alone) {
+      show("net-key", shown.some((c) => c.status !== "online"));
+    }
     for (const c of shown) {
       const node = cl.nodes.get(c.name);
       if (!node) {
@@ -977,6 +980,10 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     const peers = gateways.filter((gw) => !gw.self);
     const gw = aimed();
     const there = !gw.self && inView(gw) ? boxesOf(gw) : [];
+    if (alone && !given) {
+      setText($("net-summary"), "Waiting for the first figures.");
+      return;
+    }
     setText($("net-summary"),
       plural(online.length, "box", "boxes") + " online" +
       (browserNodes.length ? " and " + plural(browserNodes.length, "vouched browser tab", "vouched browser tabs") + " online." : ".") +
@@ -1551,6 +1558,11 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       given = true;
       self.boxesOnline = list.filter((c) => c.status === "online").length;
       self.boxesTotal = list.length;
+      refresh();
+    },
+    // still ends the look of calls under way, once nobody can say that they are.
+    still() {
+      cards = cards.map((c) => ({ ...c, in_flight: 0 }));
       refresh();
     },
     // setTabs takes its vouched browser tabs.

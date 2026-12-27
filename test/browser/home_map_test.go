@@ -25,10 +25,11 @@ func startHomeAPI(t *testing.T) *fakeAPI {
 	return f
 }
 
-func (f *fakeAPI) setDown(down bool) {
+// setDown makes the paths given, and no others, answer 500.
+func (f *fakeAPI) setDown(paths ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.down = down
+	f.down = paths
 }
 
 const homeReady = `document.fonts.status === "loaded" && document.querySelectorAll("#net-svg .node").length >= 8 && document.querySelector("#net-status").textContent === ""`
@@ -52,6 +53,8 @@ func TestHomeMap(t *testing.T) {
 		{name: "home-1440x900", width: 1440, height: 900, scale: 1},
 		{name: "home-1440x780", width: 1440, height: 780, scale: 1}, // a laptop's window, less its toolbars
 		{name: "home-1024x768", width: 1024, height: 768, scale: 1},
+		{name: "home-820x1180", width: 820, height: 1180, scale: 1},
+		{name: "home-768x1024", width: 768, height: 1024, scale: 1},
 		{name: "home-390x844", width: 390, height: 844, scale: 2, mobile: true},
 		{name: "home-360x740", width: 360, height: 740, scale: 2, mobile: true},
 	} {
@@ -74,8 +77,11 @@ func TestHomeMap(t *testing.T) {
 			checkMap(t, p, "the home page")
 			got := eval[map[string]string](p, "the boxes", `Object.fromEntries([...document.querySelectorAll("#net-svg .node")].map((g) => [g.dataset.box, g.getAttribute("data-status")]))`)
 			narrow := eval[bool](p, "a narrow drawing", `document.querySelector("#net-svg").clientWidth < 600`)
-			if narrow != (vp.width <= 1024) {
-				t.Errorf("the drawing is narrow: %v", narrow)
+			if want := vp.width < 600 || vp.width == 1024; narrow != want { // two columns begin at 1000
+				t.Errorf("the drawing is narrow: %v, want %v", narrow, want)
+			}
+			if key := eval[bool](p, "the key", `document.querySelector("#net-key").getClientRects().length > 0`); key == narrow {
+				t.Errorf("the key to online and offline shows: %v, with offline boxes drawn: %v", key, !narrow)
 			}
 			labels := eval[map[string]string](p, "the names", `Object.fromEntries([...document.querySelectorAll("#net-svg .node")].map((g) => [g.dataset.box, g.querySelector("text").textContent]))`)
 			for i, b := range homeBoxes {
@@ -112,18 +118,26 @@ func TestHomeMap(t *testing.T) {
 	}
 }
 
-// TestHomeMapWithoutServer: before the first answer the page claims nothing about the boxes. When the
-// server stops answering, the map and the figures stay and the page says when they are from; the line
-// goes when it answers again. A figure the API leaves out is a dash.
+// TestHomeMapWithoutServer: before the first answer the page claims nothing about the boxes, to the eye
+// or to a screen reader. When reads fail, what came before stays, no call looks under way, and a line
+// says which part is old and when it is from. The gateway's name comes once the settings do. A figure
+// the API leaves out is a dash.
 func TestHomeMapWithoutServer(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
-	f.setDown(true)
-	p := newTab(t, viewport{name: "home-down", width: 1440, height: 900, scale: 1})
-	p.expect("/api/boxes", 500)
-	p.expect("/api/stats", 500)
 	const line = `document.querySelector("#net-status").textContent`
-	p.do("open the home page", chromedp.Navigate(f.origin()+"/"))
+	const boxes, stats, settings = "/api/boxes", "/api/stats", "/api/site"
+	open := func(name string) *tab {
+		p := newTab(t, viewport{name: name, width: 1440, height: 900, scale: 1})
+		for _, path := range []string{boxes, stats, settings} {
+			p.expect(path, 500)
+		}
+		p.do("open the home page", chromedp.Navigate(f.origin()+"/"))
+		return p
+	}
+
+	f.setDown(boxes, stats, settings)
+	p := open("home-down")
 	p.wait("the first failure", line+` === "Cannot reach the server. Trying again."`, 10*time.Second)
 	if got := p.text(".net-figures"); strings.Join(strings.Fields(got), " ") != "– boxes online – calls today – Community Tokens served" {
 		t.Errorf("figures before any answer: %q", got)
@@ -131,18 +145,48 @@ func TestHomeMapWithoutServer(t *testing.T) {
 	if eval[bool](p, "the empty line", `!document.querySelector("#net-empty").hidden`) {
 		t.Error("the page says every box is offline before it knows")
 	}
-	f.setDown(false)
+	if got := eval[string](p, "the summary", `document.querySelector("#net-summary").textContent`); got != "Waiting for the first figures." {
+		t.Errorf("before any answer a screen reader hears %q", got)
+	}
+	f.setDown()
 	p.wait("the first answer", homeReady, 15*time.Second)
-	f.mu.Lock()
-	f.statsSet["calls_today"] = nil
-	f.mu.Unlock()
-	p.wait("a dash for a figure left out", `document.querySelector('[data-net-figure="calls_today"]').textContent === "–"`, 15*time.Second)
-	f.setDown(true)
+	p.wait("the gateway's name", `document.querySelector("#net-svg .gateway text").textContent.startsWith("Vancouver")`, 5*time.Second)
+	if n := eval[int](p, "calls under way", `document.querySelectorAll("#net-svg .serving").length`); n == 0 {
+		t.Error("no call shows under way while the API gives some")
+	}
+	f.setDown(boxes, stats)
 	p.wait("the time of the last answer", `/^Cannot reach the server\. The map and the figures are from \d\d:\d\d:\d\d\.$/.test(`+line+`)`, 15*time.Second)
-	if n := eval[int](p, "the boxes", `document.querySelectorAll("#net-svg .node").length`); n != 14 {
-		t.Errorf("%d boxes stay on the map, want 14", n)
+	if got := eval[[]int](p, "the boxes, and the calls under way", `[".node", ".serving"].map((s) => document.querySelectorAll("#net-svg " + s).length)`); !slices.Equal(got, []int{14, 0}) {
+		t.Errorf("boxes on the map and calls under way: %v, want 14 and none", got)
 	}
 	p.snap("lost", "#network-window")
+	p.finish(&site{port: f.port})
+}
+
+// TestHomeMapHalfRead: when one of the two reads fails, the line names that part alone.
+func TestHomeMapHalfRead(t *testing.T) {
+	skipWithoutBrowser(t)
+	for _, c := range []struct{ name, path, line string }{
+		{"boxes", "/api/boxes", "The map"}, {"stats", "/api/stats", "The figures"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := startHomeAPI(t)
+			f.setDown(c.path)
+			p := newTab(t, viewport{name: "home-half-" + c.name, width: 1440, height: 900, scale: 1})
+			p.expect(c.path, 500)
+			const line = `document.querySelector("#net-status").textContent`
+			p.do("open the home page", chromedp.Navigate(f.origin()+"/"))
+			p.wait("the part that failed", line+` === "`+c.line+` did not load. Trying again."`, 10*time.Second)
+			f.setDown()
+			f.mu.Lock()
+			f.statsSet["calls_today"] = nil
+			f.mu.Unlock()
+			p.wait("both", homeReady+` && document.querySelector('[data-net-figure="calls_today"]').textContent === "–"`, 15*time.Second)
+			f.setDown(c.path)
+			p.wait("its time", `/^`+c.line+` did not load\. What you see is from \d\d:\d\d:\d\d\.$/.test(`+line+`)`, 15*time.Second)
+			p.finish(&site{port: f.port})
+		})
+	}
 }
 
 // TestHomeMapStaysPut: the page keeps the wheel and the keys over the map, which does not move, and
@@ -161,6 +205,9 @@ func TestHomeMapStaysPut(t *testing.T) {
 			.map((e) => net.dispatchEvent(e));
 	})()`); slices.Contains(got, false) {
 		t.Errorf("the map takes the wheel or the keys from the page: %v", got)
+	}
+	if got := eval[string](p, "the fingers the page keeps", `getComputedStyle(document.querySelector("#net")).touchAction`); got != "auto" {
+		t.Errorf("the map's touch-action is %q, want auto: a pinch on it zooms the page", got)
 	}
 	boxes, stats := f.hit("/api/boxes"), f.hit("/api/stats")
 	pause(t.Context(), 11*time.Second)
@@ -200,5 +247,23 @@ func TestHomeMenuFolds(t *testing.T) {
 	openHome(w, f)
 	if got := eval[string](w, "the head", look); !strings.HasPrefix(got, "no button, menu") {
 		t.Errorf("a wide screen shows %s", got)
+	}
+	p.finish(&site{port: f.port})
+	w.finish(&site{port: f.port})
+}
+
+// TestPhoneTitles: on a phone every page under the shared head shows its one main heading. The home
+// page's is its headline, and its head leaves the site's name to the title bar.
+func TestPhoneTitles(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startHomeAPI(t)
+	p := newTab(t, viewport{name: "phone-titles", width: 390, height: 844, scale: 2, mobile: true})
+	for path, want := range map[string]string{"/": "1999: The People Shared Music.", "/badges": "", "/leaderboard": "", "/security": "", "/showcase": "", "/hero": "", "/donate": "", "/browser-node": ""} {
+		p.do("open "+path, chromedp.Navigate(f.origin()+path))
+		p.wait("the page", `document.readyState === "complete"`, 10*time.Second)
+		got := eval[[]string](p, "headings", `[...document.querySelectorAll("h1")].filter((h) => h.getBoundingClientRect().height > 0).map((h) => h.textContent)`)
+		if len(got) != 1 || !strings.Contains(got[0], want) || strings.TrimSpace(got[0]) == "" {
+			t.Errorf("%s shows the headings %q at 390 px", path, got)
+		}
 	}
 }

@@ -58,38 +58,40 @@
     updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
 
-  // On a phone the menu folds behind a button, so the live map is on the first screen (style.css).
-  // Without scripts the button stays hidden and the menu open.
+  // On a phone the menu stands folded behind a button, so the live map is on the first screen
+  // (style.css). Without scripts the button stays hidden and the menu open.
   const menu = $("menubar");
-  function foldMenu(folded) {
-    menu.classList.toggle("folded", folded);
-    $("menu-toggle").setAttribute("aria-expanded", String(!folded));
+  function openMenu(open) {
+    menu.classList.toggle("open", open);
+    $("menu-toggle").setAttribute("aria-expanded", String(open));
   }
   show("menu-toggle", true);
-  foldMenu(true);
-  $("menu-toggle").addEventListener("click", () => foldMenu(!menu.classList.contains("folded")));
+  $("menu-toggle").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
   menu.addEventListener("click", (ev) => {
     if (ev.target.closest("a")) {
-      foldMenu(true);
+      openMenu(false);
     }
   });
 
   // ---- The live network ----
 
   // The dashboard's map, standing alone, and three figures of /api/stats. A figure the API did not
-  // give shows as a dash. When a read fails the map and the figures stay, and the line under them
-  // says when they are from.
+  // give shows as a dash. When a read fails, what it gave before stays, and a line says which part is
+  // old and when it is from.
   let cards = [];
-  let readAt = null; // when both last answered
+  let named = false; // whether the gateway's name came
+  const readAt = { boxes: null, figures: null }; // when each last came
   const map = createNetworkMap({ alone: true });
   const networkPoller = poller(pollNetwork, NETWORK_EVERY);
 
   async function pollBoxes() {
     const r = await call("GET", "/api/boxes");
     if (!r.ok || !Array.isArray(r.data)) {
+      map.still();
       return false;
     }
     cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
+    readAt.boxes = new Date();
     map.setBoxes(cards);
     renderExamples();
     return true;
@@ -100,6 +102,7 @@
     if (!r.ok || !r.data) {
       return false;
     }
+    readAt.figures = new Date();
     for (const el of document.querySelectorAll("[data-net-figure]")) {
       const v = r.data[el.dataset.netFigure];
       setText(el, typeof v === "number" && Number.isFinite(v) ? num(v) : "–");
@@ -107,13 +110,29 @@
     return true;
   }
 
-  async function pollNetwork() {
-    const [boxes, figures] = await Promise.all([pollBoxes(), pollFigures()]);
-    if (boxes && figures) {
-      readAt = new Date();
+  // readName reads the site's settings, the gateway's name among them, until they come once.
+  async function readName() {
+    const site = await CT.siteInfo();
+    if (site) {
+      named = true;
+      const name = typeof site.gateway_name === "string" ? site.gateway_name : "";
+      map.setName(name.length <= 40 ? name : "");
     }
-    say($("net-status"), boxes && figures ? "" : "Cannot reach the server." +
-      (readAt ? " The map and the figures are from " + clock(readAt) + "." : " Trying again."), true);
+  }
+
+  async function pollNetwork() {
+    const [boxes, figures] = await Promise.all([pollBoxes(), pollFigures(), named ? null : readName()]);
+    const old = (what, at) => what + " did not load." + (at ? " What you see is from " + clock(at) + "." : " Trying again.");
+    let line = "";
+    if (!boxes && !figures) {
+      const at = readAt.boxes && readAt.figures ? new Date(Math.min(readAt.boxes, readAt.figures)) : null;
+      line = "Cannot reach the server." + (at ? " The map and the figures are from " + clock(at) + "." : " Trying again.");
+    } else if (!boxes) {
+      line = old("The map", readAt.boxes);
+    } else if (!figures) {
+      line = old("The figures", readAt.figures);
+    }
+    say($("net-status"), line, line !== "");
   }
 
   // The map is laid out for the drawing's size and the page's font.
@@ -909,8 +928,4 @@
   networkPoller.start();
   loadHomeShowcase();
   CT.playLive();
-  CT.siteInfo().then((site) => {
-    const name = site && typeof site.gateway_name === "string" ? site.gateway_name : "";
-    map.setName(name.length <= 40 ? name : "");
-  });
 })();

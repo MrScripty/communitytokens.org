@@ -69,7 +69,7 @@ type fakeAPI struct {
 	gatewayName string           // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
 	boxesDelay  time.Duration    // how long /api/boxes takes to answer
 	offline     int              // how many of the boxes, from the last one back, are offline
-	down        bool             // whether /api/boxes and /api/stats answer 500
+	down        []string         // the paths that answer 500
 	activityAt  []time.Time      // when each /api/activity request arrived
 	leaderboard map[string]any   // the /api/leaderboard a test sets; nil gives an empty board
 	banter      map[string]any   // the /api/banter a test sets; nil gives idle bunny
@@ -105,7 +105,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		f.hits[r.URL.Path]++
 		down, offline := f.down, f.offline
 		f.mu.Unlock()
-		if down && (r.URL.Path == "/api/boxes" || r.URL.Path == "/api/stats") {
+		if slices.Contains(down, r.URL.Path) {
 			http.Error(w, "{}", http.StatusInternalServerError)
 			return
 		}

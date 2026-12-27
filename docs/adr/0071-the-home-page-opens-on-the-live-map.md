@@ -26,20 +26,23 @@ names people know, on the first screen of a phone.
   name at a hyphen before it shortens one, and draws at most 14 boxes, online
   ones first. A drawing under 600 px wide holds at most 8, and leaves out the
   offline ones while any box is online. The line under it counts the boxes left
-  out, and the summary for screen readers names every box.
+  out, and the summary for screen readers names every box. A key to online and
+  offline shows while an offline box is drawn.
 - **Three figures from `/api/stats`:** boxes online, calls today and Community
   Tokens served in all. A figure the API leaves out is a dash.
 - **One read every ten seconds** of `/api/boxes` and `/api/stats`, while the tab
   is visible. The dashboard reads every two. The box list is about 50 KB for 14
   boxes and goes out uncompressed (#288), and this page has more visitors. The
   same read feeds the key form's examples, which had a reader of their own.
-- **Old figures say so.** When a read fails, the map and the figures stay, and a
-  line gives the time they are from. Before the first answer the page says it is
-  waiting.
+- **Old figures say so.** When a read fails, what it gave before stays, and a
+  line names the part that is old and gives the time it is from. With the boxes
+  unread, no call looks under way on the map. Before the first answer the page
+  says it is waiting, to a screen reader too.
 - **The first screen** holds the map, the figures, Try Public AI, Join the
   Community and Share Compute, from 1920x1080 to 360x740. On a phone the menu
   folds behind a button, the title bar alone carries the site's name, and the
-  three paths share a row. On a laptop's low window the head is smaller.
+  three paths share a row. On a laptop's low window the head is smaller. Other
+  pages keep their head, whose wordmark is their title.
 - **The drawing** moves to How it works.
 
 ## Consequences
