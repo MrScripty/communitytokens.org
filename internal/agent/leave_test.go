@@ -104,7 +104,7 @@ func TestLeaveRemovesTheBoxThenTheFiles(t *testing.T) {
 	env.ReadSecret = func(context.Context) (string, error) {
 		said := strings.Join(strings.Fields(out.String()), " ")
 		for _, want := range []string{"sevslaptop", g.srv.URL, "cannot be undone", "Ledger rows stay public under the name sevslaptop",
-			"Showcase pages stay published", "owner key keeps working as an ordinary key", "anyone with an invite can enroll it"} {
+			"Showcase pages stay published", "from then on that key needs a vouch to change them", "owner key keeps working as an ordinary key", "anyone with an invite can enroll it"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("before it asks for the key, leave has not said %q:\n%s", want, said)
 			}
@@ -316,6 +316,62 @@ func TestLeaveSparesOtherBoxes(t *testing.T) {
 				t.Error("the other box's service went")
 			}
 		})
+	}
+}
+
+// TestLeaveSparesAServiceThatRunsFromTheFolder: another box's configuration can sit elsewhere while its
+// service runs the ct-agent in ~/.communitytokens. That program and the service stay.
+func TestLeaveSparesAServiceThatRunsFromTheFolder(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("ct-agent service supports macOS and Linux")
+	}
+	for _, how := range []string{"leave", "uninstall"} {
+		t.Run(how, func(t *testing.T) {
+			g := newLeaveGateway(t, answerJSON(200, leftBody))
+			env, out, unit := leaveHome(t, g.srv.URL, "sevslaptop\ny\n")
+			exe := filepath.Join(filepath.Dir(env.ConfigPath), "bin", "ct-agent")
+			if err := os.MkdirAll(filepath.Dir(exe), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(exe, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			other := env
+			other.ConfigPath = filepath.Join(t.TempDir(), "frankfurt.json")
+			saveTestConfig(t, other, "https://frankfurt.communitytokens.org", "http://127.0.0.1:9", "qwen4:35b-a3b")
+			if err := ServiceInstall(Env{Out: &syncBuf{}, ConfigPath: other.ConfigPath}, exe); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if how == "leave" {
+				err = Leave(t.Context(), env)
+			} else {
+				err = Uninstall(t.Context(), env, true)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if exists(t, env.ConfigPath) || !exists(t, exe) || !exists(t, unit) || !exists(t, other.ConfigPath) {
+				t.Errorf("config.json there: %v; the other box's program %v, service %v, configuration %v\n%s", exists(t, env.ConfigPath),
+					exists(t, exe), exists(t, unit), exists(t, other.ConfigPath), out)
+			}
+		})
+	}
+}
+
+// TestUninstallDeletesCopiesOfItsOwnEnrollment: a copy of this box's configuration holds its token and
+// no other box, so the folder goes with it.
+func TestUninstallDeletesCopiesOfItsOwnEnrollment(t *testing.T) {
+	env, out, _ := leaveHome(t, "https://communitytokens.org", "")
+	b, err := os.ReadFile(env.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.ConfigPath+".bak", b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(t.Context(), env, true); err != nil || exists(t, filepath.Dir(env.ConfigPath)) {
+		t.Errorf("uninstall with a copy beside it: %v\n%s", err, out)
 	}
 }
 

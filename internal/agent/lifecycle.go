@@ -418,8 +418,8 @@ func removeServiceUnit(env Env) (removed bool, unitPath string, err error) {
 }
 
 // Uninstall stops a running ct-agent for this configuration, removes its user service unit, deletes
-// the local ~/.communitytokens directory (or the configured config files, when that folder holds
-// another box's), and prints what remains public on the network. When yes is false, Uninstall asks on
+// the local ~/.communitytokens directory (or the configured config files, when another box needs that
+// folder), and prints what remains public on the network. When yes is false, Uninstall asks on
 // env.In first.
 func Uninstall(ctx context.Context, env Env, yes bool) error {
 	env, err := env.withDefaults()
@@ -452,18 +452,15 @@ func Uninstall(ctx context.Context, env Env, yes bool) error {
 }
 
 // removeLocal stops a running ct-agent for this configuration, removes the user service unit that
-// runs it or the binary being deleted, and deletes the local files.
+// runs it, and deletes the local files.
 func removeLocal(ctx context.Context, env Env) error {
 	if _, err := stopRunning(ctx, env); err != nil {
 		return err
 	}
 	dir, wholeFolder := localFiles(env)
-	if unit := installedUnit(); unit != "" {
-		inFolder := wholeFolder && (strings.Contains(unit, dir) || strings.Contains(unit, xmlEscape(dir)))
-		if inFolder || unitServesConfig(env, unit) {
-			if _, _, err := removeServiceUnit(env); err != nil {
-				return err
-			}
+	if unitServesConfig(env, installedUnit()) {
+		if _, _, err := removeServiceUnit(env); err != nil {
+			return err
 		}
 	}
 	if wholeFolder {

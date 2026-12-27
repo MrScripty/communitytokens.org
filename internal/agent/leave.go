@@ -32,7 +32,8 @@ What goes:
   Its name becomes free: anyone with an invite can enroll it. Coming back takes a new invite.
 What stays public:
   Ledger rows stay public under the name %s.
-  Showcase pages stay published, and belong to your owner key.
+  Showcase pages stay published, and belong to your owner key: from then on that key needs a vouch to
+  change them.
 Your owner key keeps working as an ordinary key. Boxes on other gateways stay as they are.
 This cannot be undone.
 
@@ -222,13 +223,14 @@ func readYes(ctx context.Context, in *bufio.Reader) (bool, error) {
 }
 
 // otherBoxes lists the files beside this configuration that hold another box's, as a computer with a
-// box on each of several gateways has.
+// box on each of several gateways has. A copy of this box's own configuration is none of them.
 func otherBoxes(env Env) []string {
 	dir := filepath.Dir(env.ConfigPath)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
+	own, ownErr := LoadConfig(env.ConfigPath)
 	var others []string
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
@@ -236,6 +238,9 @@ func otherBoxes(env Env) []string {
 			continue
 		}
 		cfg, err := LoadConfig(path)
+		if err == nil && ownErr == nil && cfg.Box == own.Box && cfg.Server == own.Server {
+			continue
+		}
 		var mode *privfile.ModeError // unread, so it may hold one
 		if err == nil && cfg.Box != "" || errors.As(err, &mode) && strings.HasSuffix(path, ".json") {
 			others = append(others, path)
@@ -245,10 +250,13 @@ func otherBoxes(env Env) []string {
 }
 
 // localFiles names what uninstall deletes: the whole ~/.communitytokens folder, or the configuration
-// file alone when it is elsewhere or its folder holds another box's.
+// file alone when it is elsewhere, or when another box needs the folder: its configuration is there,
+// or its service runs from there.
 func localFiles(env Env) (target string, wholeFolder bool) {
 	dir := filepath.Dir(env.ConfigPath)
-	if filepath.Base(dir) == ".communitytokens" && len(otherBoxes(env)) == 0 {
+	unit := installedUnit()
+	otherService := !unitServesConfig(env, unit) && (strings.Contains(unit, dir) || strings.Contains(unit, xmlEscape(dir)))
+	if filepath.Base(dir) == ".communitytokens" && !otherService && len(otherBoxes(env)) == 0 {
 		return dir, true
 	}
 	return env.ConfigPath, false

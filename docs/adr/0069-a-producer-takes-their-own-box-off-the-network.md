@@ -31,7 +31,8 @@ must prove that it runs on the box's own computer.
       vouches for and by it. Its name is free.
     - The ledger rows stay public under the box's name.
     - The showcase pages stay published and move to the old owner key (ADR
-      0068), which goes on working as an ordinary key.
+      0068), which goes on working as an ordinary key. It changes those pages
+      once a box or the steward vouches for it, as every consumer key does.
 - The hub drops the box's agent at once. A call in flight ends as it does for
   any box that goes offline, and its ledger row stays.
 - An unknown box and every wrong secret get the same 403. Failed tries count in
@@ -56,7 +57,9 @@ must prove that it runs on the box's own computer.
   service unit goes, and the command offers to delete the local files the way
   `ct-agent uninstall` does.
 - Both commands keep the files and the service of another box on the same
-  computer, such as one on a second gateway with its own `--config`.
+  computer, such as one on a second gateway with its own `--config`. When that
+  box's configuration is in `~/.communitytokens`, or its service runs from
+  there, the folder stays and the leaving box's configuration alone goes.
 
 ## Consequences
 
@@ -69,6 +72,8 @@ must prove that it runs on the box's own computer.
   gateway is a box of its own.
 - Coming back takes a new invite, so leaving is no way around `box-off`.
 - The old owner key works for calls until the operator disables it.
+- A browser tab that shares a model with the owner key takes no call after the
+  leave, unless that key has a vouch of its own.
 - The box's name stays in the public certificate logs, as after `release-name`
   (ADR 0004).
 - A wrong owner key leaves the agent stopped. The message gives the command
