@@ -369,11 +369,11 @@ func TestLeaveSparesAServiceThatRunsFromTheFolder(t *testing.T) {
 // no other box, so the folder goes with it.
 func TestUninstallDeletesCopiesOfItsOwnEnrollment(t *testing.T) {
 	env, out, _ := leaveHome(t, "https://communitytokens.org", "")
-	b, err := os.ReadFile(env.ConfigPath)
+	copied, err := LoadConfig(env.ConfigPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(env.ConfigPath+".bak", b, 0o600); err != nil {
+	if err := SaveConfig(env.ConfigPath+".bak", copied); err != nil {
 		t.Fatal(err)
 	}
 	if err := Uninstall(t.Context(), env, true); err != nil || exists(t, filepath.Dir(env.ConfigPath)) {

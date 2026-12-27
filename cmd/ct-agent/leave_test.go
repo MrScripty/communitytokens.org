@@ -300,7 +300,9 @@ func TestLeaveRefusedSaysHowToServeAgain(t *testing.T) {
 	if c := <-code; c != 1 {
 		t.Fatalf("exit %d, want 1\n%s", c, out)
 	}
-	<-ended
+	if err := <-ended; err != nil {
+		t.Errorf("the run ended with %v, want exit 0", err)
+	}
 	for _, want := range []string{"files are as they were", "ct-agent run was stopped. To share this computer again:", " run\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("leave does not say %q:\n%s", want, out)
