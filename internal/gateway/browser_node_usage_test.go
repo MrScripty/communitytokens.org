@@ -18,6 +18,7 @@ import (
 // or none. The ledger row, the tab's total and the reply's usage hold the counts it reported, a
 // reported 0 included, and leave a missing or implausible one out.
 func TestBrowserNodeUsageHoldsReportedCountsOnly(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")

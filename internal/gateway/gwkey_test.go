@@ -14,6 +14,7 @@ import (
 // load returns the same key; a file group or others can read is refused, and so is a file that
 // holds no seed.
 func TestReceiptKeyFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "receipt-ed25519.key")
 	key, err := LoadOrCreateReceiptKey(path)

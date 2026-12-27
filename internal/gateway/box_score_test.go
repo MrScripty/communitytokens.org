@@ -46,6 +46,7 @@ func scored(kind string, n int, cs ...store.PerfCall) float64 {
 // for a standard answer keeps that time whatever its answers' length. A long wait costs far more than
 // a failure's flat cost, and a served call with no token count adds no time.
 func TestScore(t *testing.T) {
+	t.Parallel()
 	left := func(secs float64) store.PerfCall {
 		return store.PerfCall{Model: healthModel, Outcome: store.OutcomeAbandoned, SpentMS: int(secs * 1000), EndMS: scoreT0}
 	}
@@ -110,6 +111,7 @@ func TestScore(t *testing.T) {
 // TestSizePart (#408): a chat model's size counts in "auto", read from the card, then from the name,
 // then from the model catalog under the exact name it lists.
 func TestSizePart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		parameters, name string
 		want             float64
@@ -149,6 +151,7 @@ func (e *gwEnv) firsts(n int, cands []unifiedCandidate, model string) map[string
 // TestDrawShares (#408): over many calls each free box comes first as often as its score cubed says.
 // One whose weight is under 1% of the best takes no part, and naming a model leaves its size out.
 func TestDrawShares(t *testing.T) {
+	t.Parallel()
 	seeded := mathrand.New(mathrand.NewPCG(1, 2)) //nolint:gosec // G404: a test's draw
 	e := newGatewayEnv(t, newFakeClock(), quietHub, func(g *Gateway) { g.random = seeded.Float64 })
 	book := &scoreBook{scores: map[workKey]boxScore{}}
@@ -181,6 +184,7 @@ func TestDrawShares(t *testing.T) {
 // model's size. A new box with a very small model beside a fast one with a large model still comes
 // first now and then, so it can earn its place; one that did badly does not.
 func TestSmallModelStaysInTheDraw(t *testing.T) {
+	t.Parallel()
 	seeded := mathrand.New(mathrand.NewPCG(3, 4)) //nolint:gosec // G404: a test's draw
 	e := newGatewayEnv(t, newFakeClock(), quietHub, func(g *Gateway) { g.random = seeded.Float64 })
 	book := &scoreBook{scores: map[workKey]boxScore{}}
@@ -203,6 +207,7 @@ func TestSmallModelStaysInTheDraw(t *testing.T) {
 // the store closed, and before the first read, when every box holds the starting score. A free
 // one-slot box with a better score leads an idle two-slot one, and a full box follows the free ones.
 func TestPoolOrderNeedsNoStore(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	book := &scoreBook{scores: map[workKey]boxScore{}}
 	cands := poolOf(book, "m", 0.5, 0.9, 1)
@@ -232,6 +237,7 @@ func TestPoolOrderNeedsNoStore(t *testing.T) {
 // read call by call or all at once, with covered failures, a reset by a second process and a name's
 // next holder among its rows.
 func TestLedgerReadOnceOrOften(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	second, err := store.Open(t.Context(), p.dbPath)
 	if err != nil {
@@ -284,6 +290,7 @@ func TestLedgerReadOnceOrOften(t *testing.T) {
 // TestShortCancelsLeaveTheScore (#408, ADR 0055): a quorum ends its slower boxes' calls about 10 s
 // in. Those say nothing about a box, and its score stays.
 func TestShortCancelsLeaveTheScore(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	p.seed(5, answered(12, 300))
 	p.readScores()
@@ -300,6 +307,7 @@ func TestShortCancelsLeaveTheScore(t *testing.T) {
 // TestAbandonedWaitRunsFromTheSlot (#408): the row of an abandoned chat holds when its slot came, so
 // its time in the queue is not charged to the box.
 func TestAbandonedWaitRunsFromTheSlot(t *testing.T) {
+	t.Parallel()
 	p, a := oneBox(t)
 	p.call(pathChatCompletions, chatBody(healthModel, "q", true))
 	held := a.nextReq()
@@ -334,6 +342,7 @@ func refusing(box string, status int) healthAnswer {
 // refuses the caller gets a 400 of its own request, also when the last box fails in another way, and
 // it blames no box. A box that has served answers its 400 itself.
 func TestRefusalOfABoxThatNeverServed(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	p.gw.random = func() float64 { return 0.5 } // equal boxes by name: box-bad first
 	ok := healthAnswer(func(*fakeAgent, proto.Frame) int { return http.StatusOK })
@@ -376,6 +385,7 @@ func TestRefusalOfABoxThatNeverServed(t *testing.T) {
 // TestImageCallMovesOnFromABusyBox (#408): with the better image box busy, an image call goes to the
 // free one at once and joins no queue.
 func TestImageCallMovesOnFromABusyBox(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
 	bad := fault(502, true)
 	bad.Model = "flux"
@@ -396,6 +406,7 @@ func TestImageCallMovesOnFromABusyBox(t *testing.T) {
 // TestQueueTimeoutIsNoFailure (#408): a call that waits out a busy box's queue leaves the box in the
 // pool, with no rest.
 func TestQueueTimeoutIsNoFailure(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
 	p.mustAdmin("box-off", "box-good")
 	entered, gate := make(chan struct{}, 1), make(chan struct{})
@@ -421,6 +432,7 @@ func TestQueueTimeoutIsNoFailure(t *testing.T) {
 // model's name. An image model on such a card leaves the pool's chat, by name too, and its box's own
 // address still takes the call.
 func TestBlankCard(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	for name, model := range map[string]string{"kk-macbook": "z-image-turbo", "athena": "qwen3.5:9b"} {
 		card := unifiedCard("host-"+name, []string{model}, nil)
@@ -453,6 +465,7 @@ func TestBlankCard(t *testing.T) {
 // in the pool's order, drawn as a call's is, with the pool's filters and with nothing of the scores
 // behind it. It counts against the key's limits as a call does.
 func TestPoolOrderRoute(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	for _, name := range []string{"good", "bad", "resting", "off", "blank", "pic", "closed"} {
 		card := unifiedCard("host-"+name, []string{"m:7b"}, []string{"chat"})

@@ -79,6 +79,7 @@ type testToolResult struct {
 }
 
 func TestMCPProtocolAndReadOnlyTools(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 
 	callMCP := func(body string) apiResp {
@@ -214,6 +215,7 @@ func checkMCPGolden(t *testing.T, name string, got any) {
 // TestMCPDirectoryToolsGolden pins the seven directory tools: the tool list and one result per
 // tool, plus two error results, so a change of handler keeps names, schemas, annotations and answers.
 func TestMCPDirectoryToolsGolden(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 
 	var list struct {
@@ -283,6 +285,7 @@ func mcpRaw(t *testing.T, e *gwEnv, body string, hdr ...string) apiResp {
 }
 
 func TestMCPViaSDKClient(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
 	sess, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: e.srv.URL + "/mcp", DisableStandaloneSSE: true}, nil)
@@ -308,6 +311,7 @@ func TestMCPViaSDKClient(t *testing.T) {
 }
 
 func TestMCPLegacyAccept(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	for name, hdr := range map[string][]string{
@@ -324,6 +328,7 @@ func TestMCPLegacyAccept(t *testing.T) {
 }
 
 func TestMCPBehindProxyHost(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	res := mcpRaw(t, e, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, "Host", "communitytokens.org").want(t, http.StatusOK)
 	if !strings.Contains(string(res.body), `"result"`) {
@@ -332,6 +337,7 @@ func TestMCPBehindProxyHost(t *testing.T) {
 }
 
 func TestMCPProtocolVersions(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	for _, ver := range []string{"2024-11-05", "2025-03-26"} {
 		body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + ver + `","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
@@ -362,6 +368,7 @@ func TestMCPProtocolVersions(t *testing.T) {
 }
 
 func TestMCPListIsPublicWithoutKey(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	res := mcpRaw(t, e, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Accept", "application/json").want(t, http.StatusOK)
 	if !strings.Contains(string(res.body), `"cacheScope":"public"`) {
@@ -370,6 +377,7 @@ func TestMCPListIsPublicWithoutKey(t *testing.T) {
 }
 
 func TestMCPDirectoryRedactsVersions(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("ubuntu-rig")

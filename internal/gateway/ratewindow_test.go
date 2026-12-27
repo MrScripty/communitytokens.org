@@ -7,6 +7,7 @@ import (
 )
 
 func TestRateWindow(t *testing.T) {
+	t.Parallel()
 	t0 := time.Unix(1_800_000_000, 0).UTC()
 	type hit struct {
 		id   string

@@ -14,6 +14,7 @@ import (
 )
 
 func TestBrowserNodeAdmissionRelayAndRevocation(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
@@ -225,6 +226,7 @@ func TestBrowserNodeAdmissionRelayAndRevocation(t *testing.T) {
 }
 
 func TestBrowserNodeCSPIsolation(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	r1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/browser-node", nil)

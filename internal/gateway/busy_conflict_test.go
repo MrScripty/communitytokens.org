@@ -14,6 +14,7 @@ import (
 // next one. The pool gives that call to another box and rests the busy one as it does for a 429, and
 // the 409 counts as no failure of the box. When every box is busy, the caller gets the 409.
 func TestUnifiedConflictIsABusyBox(t *testing.T) {
+	t.Parallel()
 	const busyBody = `{"error":{"message":"a visual job is already running"}}`
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	cBusy := unifiedCard("host-busy", []string{"flux-busy"}, []string{"images"})

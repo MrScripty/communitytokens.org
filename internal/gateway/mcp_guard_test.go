@@ -47,6 +47,7 @@ func mcpCounts(t *testing.T, e *gwEnv) []store.MCPCount {
 }
 
 func TestMCPGuardContentType(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	mcpFrom(t, e, "203.0.113.1", mcpCallBody("ct_get_box"), "Content-Type", "text/plain").
 		wantError(t, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
@@ -57,6 +58,7 @@ func TestMCPGuardContentType(t *testing.T) {
 }
 
 func TestMCPGuardOrigin(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Origin", "https://evil.example").
 		wantError(t, http.StatusForbidden, "cross-site requests are refused")
@@ -65,6 +67,7 @@ func TestMCPGuardOrigin(t *testing.T) {
 }
 
 func TestMCPGuardKey(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Authorization", "Bearer ctk_nobody").wantError(t, http.StatusUnauthorized, "invalid key")
 	if err := e.st.InsertKey(t.Context(), store.Key{ID: "key_off", Hash: hashSecret("ctk_off"), Label: "off", Disabled: true, CreatedAt: e.clock.Now()}); err != nil {
@@ -75,6 +78,7 @@ func TestMCPGuardKey(t *testing.T) {
 }
 
 func TestMCPServesNoOAuthMetadata(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/.well-known/oauth-protected-resource", nil)
 	r.Host = "communitytokens.org"
@@ -86,6 +90,7 @@ func TestMCPServesNoOAuthMetadata(t *testing.T) {
 }
 
 func TestMCPGuardAnonLimit(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	for i := 1; i <= mcpAnonPerMinute; i++ {
 		mcpFrom(t, e, "203.0.113.1", mcpPingBody).want(t, http.StatusOK)
@@ -101,6 +106,7 @@ func TestMCPGuardAnonLimit(t *testing.T) {
 }
 
 func TestMCPGuardKeyLimit(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	if err := e.st.InsertKey(t.Context(), store.Key{ID: "key_bob", Hash: hashSecret("ctk_bob"), Label: "bob1", CreatedAt: e.clock.Now()}); err != nil {
 		t.Fatal(err)
@@ -113,6 +119,7 @@ func TestMCPGuardKeyLimit(t *testing.T) {
 }
 
 func TestMCPCounts(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	mcpFrom(t, e, "203.0.113.1", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`).want(t, http.StatusOK)
 	mcpFrom(t, e, "203.0.113.1", mcpListBody).want(t, http.StatusOK)
@@ -132,6 +139,7 @@ func TestMCPCounts(t *testing.T) {
 }
 
 func TestMCPCountsAdmin(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	mcpFrom(t, e, "203.0.113.1", mcpCallBody("ct_get_box")).want(t, http.StatusOK)
 	mcpFrom(t, e, "203.0.113.1", mcpCallBody("ct_get_box"), "Authorization", "Bearer ctk_alice").want(t, http.StatusOK)
@@ -153,6 +161,7 @@ func TestMCPCountsAdmin(t *testing.T) {
 }
 
 func TestMCPGuardRefusesBatch(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	batch := "\n [" + mcpCallBody("ct_get_box") + "," + mcpCallBody("ct_get_box") + "]"
 	mcpFrom(t, e, "203.0.113.1", batch).wantError(t, http.StatusBadRequest, "batch requests are refused")
@@ -165,6 +174,7 @@ func TestMCPGuardRefusesBatch(t *testing.T) {
 }
 
 func TestMCPGuardBadKeyCountsAgainstAddress(t *testing.T) {
+	t.Parallel()
 	e := seedMCPEnv(t)
 	for i := 1; i <= mcpAnonPerMinute; i++ {
 		mcpFrom(t, e, "203.0.113.1", mcpPingBody, "Authorization", "Bearer ctk_nobody").wantError(t, http.StatusUnauthorized, "invalid key")
@@ -176,6 +186,7 @@ func TestMCPGuardBadKeyCountsAgainstAddress(t *testing.T) {
 	}
 }
 
+// Serial: it reads the log, which the whole process shares.
 func TestMCPGuardKeyLookupFailure(t *testing.T) {
 	e := seedMCPEnv(t)
 	var logged bytes.Buffer
@@ -192,6 +203,7 @@ func TestMCPGuardKeyLookupFailure(t *testing.T) {
 
 // TestDirectoryToolNames: the names countMCP counts under are the directory tools' names.
 func TestDirectoryToolNames(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	names := map[string]bool{}
 	for _, d := range e.gw.directoryTools() {
