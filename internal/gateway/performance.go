@@ -516,28 +516,35 @@ func earliest(ts ...int64) *time.Time {
 	return &t
 }
 
-// authThisBox passes the owner key of the enabled box in the address, and returns the box. Every
-// other enabled key gets one 403, whether or not that box exists; a missing, unknown, disabled or
-// expired key gets authKey's 401.
+// authThisBox passes the owner key of the enabled box in the address, and returns the box
+// (authOwnerOf).
 func (g *Gateway) authThisBox(ctx context.Context, w http.ResponseWriter, r *http.Request, what string) (store.Box, bool) {
+	b, _, ok := g.authOwnerOf(ctx, w, r, r.PathValue("name"), "this takes the owner key of the box in the address", what)
+	return b, ok
+}
+
+// authOwnerOf passes the owner key of box, an enabled one, and returns the box and the key. Every
+// other enabled key gets one 403, notOwner, whether or not that box exists; a missing, unknown,
+// disabled or expired key gets authKey's 401.
+func (g *Gateway) authOwnerOf(ctx context.Context, w http.ResponseWriter, r *http.Request, box, notOwner, what string) (store.Box, store.Key, bool) {
 	k, ok := g.authKey(ctx, w, r, what+" auth")
 	if !ok {
-		return store.Box{}, false
+		return store.Box{}, store.Key{}, false
 	}
-	if k.OwnerBox == "" || k.OwnerBox != r.PathValue("name") {
-		writeError(w, http.StatusForbidden, "this takes the owner key of the box in the address")
-		return store.Box{}, false
+	if k.OwnerBox == "" || k.OwnerBox != box {
+		writeError(w, http.StatusForbidden, notOwner)
+		return store.Box{}, store.Key{}, false
 	}
 	b, err := g.st.GetBox(ctx, k.OwnerBox)
 	if errors.Is(err, store.ErrNoRows) || (err == nil && b.Disabled) {
 		writeError(w, http.StatusForbidden, "box is disabled")
-		return store.Box{}, false
+		return store.Box{}, store.Key{}, false
 	}
 	if err != nil {
 		internalError(w, what, err)
-		return store.Box{}, false
+		return store.Box{}, store.Key{}, false
 	}
-	return b, true
+	return b, k, true
 }
 
 // boxPerformance serves GET /api/boxes/{name}/performance to the box's own owner key.

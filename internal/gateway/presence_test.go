@@ -1,0 +1,433 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// presenceEnv is a gateway on a fake clock with two boxes, alice and bob.
+type presenceEnv struct {
+	*gwEnv
+	fc    *fakeClock
+	alice string // the owner key of alice
+	bob   string
+}
+
+func newPresenceEnv(t *testing.T) *presenceEnv {
+	t.Helper()
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	return &presenceEnv{gwEnv: e, fc: fc, alice: e.enroll("alice", testCard("h-alice"), "Alice's Mac").ownerKey,
+		bob: e.enroll("bob", testCard("h-bob"), "").ownerKey}
+}
+
+const (
+	pageOne = "aaaaaaaaaaaaaaaa"
+	pageTwo = "bbbbbbbbbbbbbbbb"
+)
+
+// share turns sharing on for box in a browser of its own and returns the pass that browser holds.
+func (e *presenceEnv) share(box, key, page, status string) string {
+	e.t.Helper()
+	var v struct {
+		Pass        string    `json:"pass"`
+		EndsAt      time.Time `json:"ends_at"`
+		OwnerStatus string    `json:"owner_status"`
+	}
+	e.do("POST", "/api/presence", map[string]string{"box": box, "page": page, "status": status}, "Authorization", "Bearer "+key).
+		want(e.t, http.StatusOK).decode(e.t, &v)
+	if !strings.HasPrefix(v.Pass, prefixSecret) || v.OwnerStatus == "" || !v.EndsAt.Equal(e.fc.Now().Add(presencePassTTL)) {
+		e.t.Fatalf("sharing for %s: %+v", box, v)
+	}
+	return v.Pass
+}
+
+func (e *presenceEnv) renew(pass, page, status string) apiResp {
+	e.t.Helper()
+	return e.do("PUT", "/api/presence", map[string]string{"page": page, "status": status}, "Authorization", "Bearer "+pass)
+}
+
+// stop ends the sharing of the browser that holds pass; with a page, that page alone.
+func (e *presenceEnv) stop(pass, page string) apiResp {
+	e.t.Helper()
+	path := "/api/presence"
+	if page != "" {
+		path += "?page=" + page
+	}
+	return e.do("DELETE", path, nil, "Authorization", "Bearer "+pass)
+}
+
+// wantOwner checks the owner's status on the box's card and in the list, where "" is no field.
+func (e *presenceEnv) wantOwner(what, box, want string) {
+	e.t.Helper()
+	var one map[string]any
+	e.do("GET", "/api/boxes/"+box, nil).want(e.t, http.StatusOK).decode(e.t, &one)
+	var all []map[string]any
+	e.do("GET", "/api/boxes", nil).want(e.t, http.StatusOK).decode(e.t, &all)
+	i := slices.IndexFunc(all, func(c map[string]any) bool { return c["name"] == box })
+	if i < 0 {
+		e.t.Fatalf("%s: the list has no %s", what, box)
+	}
+	for where, c := range map[string]map[string]any{"card": one, "list": all[i]} {
+		got, ok := c["owner_status"]
+		if want == "" && ok || want != "" && got != want {
+			e.t.Errorf("%s: the %s of %s has owner_status %v (there %v), want %q", what, where, box, got, ok, want)
+		}
+	}
+}
+
+// heldInMemory is how many boxes' owners the gateway holds a status of.
+func (e *presenceEnv) heldInMemory() int {
+	p := &e.gw.presence
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.boxes)
+}
+
+// TestPresenceOnAndOff (#436, ADR 0070): an owner shows no status until they share one. Then the
+// card and the list say online or away beside the box's own status, and a stop shows at once,
+// with no wait for the cards' two-second cache.
+func TestPresenceOnAndOff(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	e.wantOwner("before anyone shares", "alice", "")
+	pass := e.share("alice", e.alice, pageOne, "online")
+	e.wantOwner("sharing", "alice", "online")
+	e.wantOwner("sharing", "bob", "")
+	e.renew(pass, pageOne, "away").want(t, http.StatusOK)
+	e.wantOwner("away", "alice", "away")
+	var c cardView
+	e.do("GET", "/api/boxes/alice", nil).want(t, http.StatusOK).decode(t, &c)
+	if c.Status != "offline" {
+		t.Errorf("the owner's status changed the box's to %q", c.Status)
+	}
+	e.renew(pass, pageOne, "online").want(t, http.StatusOK)
+	e.wantOwner("back", "alice", "online")
+	if r := e.stop(pass, "").want(t, http.StatusOK); strings.Contains(string(r.body), "owner_status") {
+		t.Errorf("after the stop: %s", r.body)
+	}
+	e.wantOwner("stopped", "alice", "")
+}
+
+// TestPresenceRefusals: only the box's own owner key turns sharing on, only the pass it gave
+// renews it, and a refused request leaves no status behind.
+func TestPresenceRefusals(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	e.addKey("key_consumer", "ctk_consumer", "", false)
+	on := func(key string, body map[string]string) apiResp {
+		if key == "" {
+			return e.do("POST", "/api/presence", body)
+		}
+		return e.do("POST", "/api/presence", body, "Authorization", "Bearer "+key)
+	}
+	ask := func(box, page, status string) map[string]string {
+		return map[string]string{"box": box, "page": page, "status": status}
+	}
+	good := ask("alice", pageOne, "online")
+	on("", good).wantError(t, http.StatusUnauthorized, "invalid key")
+	on("ctk_nobody", good).wantError(t, http.StatusUnauthorized, "invalid key")
+	on("ctk_consumer", good).wantError(t, http.StatusForbidden, "owner key")
+	on(e.bob, good).wantError(t, http.StatusForbidden, "owner key")
+	on(e.alice, ask("nosuchbox", pageOne, "online")).wantError(t, http.StatusForbidden, "owner key")
+	if a, b := errMessage(t, string(on(e.bob, good).body)), errMessage(t, string(on(e.alice, ask("nosuchbox", pageOne, "online")).body)); a != b {
+		t.Errorf("another box's key reads %q and an unknown box %q", a, b)
+	}
+	for _, status := range []string{"", "offline", "busy", "Online"} {
+		on(e.alice, ask("alice", pageOne, status)).wantError(t, http.StatusBadRequest, "status must be")
+	}
+	for _, page := range []string{"", "short", strings.Repeat("a", 33), "AAAAAAAAAAAAAAAA", "aaaaaaaa/aaaaaaa"} {
+		on(e.alice, ask("alice", page, "online")).wantError(t, http.StatusBadRequest, "page must be")
+	}
+	e.do("POST", "/api/presence", good, "Authorization", "Bearer "+e.alice, "Content-Type", "text/plain").want(t, http.StatusUnsupportedMediaType)
+	if n := e.heldInMemory(); n != 0 {
+		t.Fatalf("refused requests left %d statuses", n)
+	}
+
+	pass := e.share("alice", e.alice, pageOne, "online")
+	const ended = "sharing has ended"
+	flipped := []byte(pass)
+	flipped[len(flipped)-1] ^= 1 // still base32, or refused as badly written: refused either way
+	for _, bad := range []string{"", "cts_", e.alice, e.bob, string(flipped), pass[:len(pass)-8], pass + "aaaaaaaa", strings.Replace(pass, "cts_", "ctk_", 1)} {
+		if bad == "" {
+			e.do("PUT", "/api/presence", ask("", pageTwo, "away")).wantError(t, http.StatusUnauthorized, ended)
+			e.do("DELETE", "/api/presence", nil).wantError(t, http.StatusUnauthorized, ended)
+			continue
+		}
+		e.renew(bad, pageTwo, "away").wantError(t, http.StatusUnauthorized, ended)
+		e.stop(bad, "").wantError(t, http.StatusUnauthorized, ended)
+	}
+	e.renew(pass, pageOne, "offline").wantError(t, http.StatusBadRequest, "status must be")
+	e.renew(pass, "", "away").wantError(t, http.StatusBadRequest, "page must be")
+	e.stop(pass, "no").wantError(t, http.StatusBadRequest, "page must be")
+	e.wantOwner("after the refusals", "alice", "online")
+}
+
+// TestPresenceExpires: a status lasts while a page renews it and the gateway forgets it three
+// minutes after the last renewal, by its own clock. What it forgets leaves its memory too.
+func TestPresenceExpires(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	pass := e.share("alice", e.alice, pageOne, "online")
+	for range 10 {
+		e.fc.Advance(time.Minute)
+		e.renew(pass, pageOne, "online").want(t, http.StatusOK)
+	}
+	e.fc.Advance(presenceTTL - time.Second)
+	e.wantOwner("just before the end", "alice", "online")
+	e.fc.Advance(time.Second)
+	e.wantOwner("three minutes without a renewal", "alice", "")
+	if n := e.heldInMemory(); n != 0 {
+		t.Errorf("the gateway still holds %d statuses", n)
+	}
+	// A laptop that slept for hours renews: the owner is here now, and the hours leave no mark.
+	e.fc.Advance(5 * time.Hour)
+	e.renew(pass, pageOne, "away").want(t, http.StatusOK)
+	e.wantOwner("back from sleep", "alice", "away")
+}
+
+// TestPresencePages: closing one page keeps the status while another renews it. Closing the last
+// ends it after a few seconds, which a step from one page of the site to the next fits in.
+func TestPresencePages(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	pass := e.share("alice", e.alice, pageOne, "online")
+	e.renew(pass, pageTwo, "online").want(t, http.StatusOK)
+	e.stop(pass, pageOne).want(t, http.StatusOK)
+	e.fc.Advance(presenceCloseGrace)
+	e.wantOwner("one of two pages closed", "alice", "online")
+
+	e.stop(pass, pageTwo).want(t, http.StatusOK)
+	e.renew(pass, pageTwo, "online").want(t, http.StatusOK) // sent before the close, and late
+	e.wantOwner("the last page closed a moment ago", "alice", "online")
+	e.fc.Advance(presenceCloseGrace)
+	e.wantOwner("the last page closed", "alice", "")
+
+	e.renew(pass, pageOne, "online").want(t, http.StatusOK)
+	e.stop(pass, pageOne).want(t, http.StatusOK)
+	e.renew(pass, "cccccccccccccccc", "online").want(t, http.StatusOK) // the page the link opened
+	e.fc.Advance(presenceCloseGrace)
+	e.wantOwner("from one page to the next", "alice", "online")
+}
+
+// TestPresenceBrowsers: the pages of one browser share its latest word, and with two browsers
+// online stands over away. Turning one off ends that one at once, a renewal it sent before
+// included, and leaves the other.
+func TestPresenceBrowsers(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	laptop := e.share("alice", e.alice, pageOne, "online")
+	e.renew(laptop, pageTwo, "away").want(t, http.StatusOK)
+	e.wantOwner("one browser, two pages", "alice", "away")
+	phone := e.share("alice", e.alice, pageOne, "online") // the same page id in another browser
+	e.wantOwner("the phone online, the laptop away", "alice", "online")
+
+	if r := e.stop(phone, "").want(t, http.StatusOK); !strings.Contains(string(r.body), `"owner_status":"away"`) {
+		t.Errorf("the stop on the phone says nothing of the laptop: %s", r.body)
+	}
+	e.wantOwner("the phone turned off", "alice", "away")
+	e.renew(phone, pageOne, "online").wantError(t, http.StatusUnauthorized, "sharing has ended")
+	e.wantOwner("a late renewal from the phone", "alice", "away")
+	e.stop(laptop, "").want(t, http.StatusOK)
+	e.wantOwner("both turned off", "alice", "")
+	e.share("alice", e.alice, pageOne, "online")
+	e.wantOwner("on again", "alice", "online")
+}
+
+// TestPresenceGoesWithTheBox: a status belongs to the owner key that turned it on. A new owner
+// key, a released and re-enrolled name, a disabled box and a disabled key each end it.
+func TestPresenceGoesWithTheBox(t *testing.T) {
+	t.Parallel()
+	const ended = "sharing has ended"
+	t.Run("rotated key", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		pass := e.share("alice", e.alice, pageOne, "online")
+		e.mustAdmin("rotate-owner-key", "alice")
+		e.wantOwner("a new owner key", "alice", "")
+		e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, ended)
+		e.wantOwner("the old pass", "alice", "")
+	})
+	t.Run("released name", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		pass := e.share("alice", e.alice, pageOne, "online")
+		e.mustAdmin("release-name", "alice")
+		e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, ended)
+		next := e.enroll("alice", testCard("h-next"), "").ownerKey
+		e.wantOwner("the next holder of the name", "alice", "")
+		e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, ended)
+		e.share("alice", next, pageTwo, "away")
+		e.wantOwner("the next holder shares", "alice", "away")
+	})
+	t.Run("released and enrolled between two renewals", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		e.share("alice", e.alice, pageOne, "online")
+		e.mustAdmin("release-name", "alice")
+		e.enroll("alice", testCard("h-next"), "")
+		e.wantOwner("the next holder of the name", "alice", "")
+	})
+	t.Run("disabled box", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		pass := e.share("alice", e.alice, pageOne, "online")
+		e.mustAdmin("disable-box", "alice")
+		e.do("GET", "/api/boxes/alice", nil).want(t, http.StatusNotFound)
+		if r := e.do("GET", "/api/boxes", nil).want(t, http.StatusOK); strings.Contains(string(r.body), "owner_status") {
+			t.Errorf("the list shows the owner of a disabled box: %s", r.body)
+		}
+		e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, ended)
+		if n := e.heldInMemory(); n != 0 {
+			t.Errorf("the gateway still holds %d statuses", n)
+		}
+	})
+	t.Run("disabled key", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		pass := e.share("alice", e.alice, pageOne, "online")
+		e.mustAdmin("disable-key", e.ownerKeyID("alice"))
+		e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, ended)
+		e.wantOwner("the key is off", "alice", "")
+	})
+	t.Run("switched-off box", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		e.share("alice", e.alice, pageOne, "online")
+		e.mustAdmin("box-off", "alice")
+		e.wantOwner("the box rests and its owner is here", "alice", "online")
+	})
+	t.Run("test box", func(t *testing.T) {
+		t.Parallel()
+		e := newPresenceEnv(t)
+		e.share("test-rig", e.enroll("test-rig", testCard("h-test"), "").ownerKey, pageOne, "online")
+		if r := e.do("GET", "/api/boxes", nil).want(t, http.StatusOK); strings.Contains(string(r.body), "owner_status") {
+			t.Errorf("the public list shows a test box's owner: %s", r.body)
+		}
+	})
+}
+
+// TestPresencePassEnds: a browser's pass renews for 30 days. After that its owner turns sharing on
+// again with the key, and Stop still works for a page that stayed open.
+func TestPresencePassEnds(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	pass := e.share("alice", e.alice, pageOne, "online")
+	e.fc.Advance(presencePassTTL - time.Second)
+	e.renew(pass, pageOne, "online").want(t, http.StatusOK)
+	e.fc.Advance(time.Second)
+	e.renew(pass, pageOne, "online").wantError(t, http.StatusUnauthorized, "sharing has ended")
+	e.wantOwner("still held from the last renewal", "alice", "online")
+	e.stop(pass, "").want(t, http.StatusOK)
+	e.wantOwner("stopped with an old pass", "alice", "")
+}
+
+// TestPresenceBounds: many tabs and many browsers of one owner hold a bounded number of entries,
+// the newest ones, and too many requests in a minute get 429 while Stop still works.
+func TestPresenceBounds(t *testing.T) {
+	t.Parallel()
+	e := newPresenceEnv(t)
+	at := e.fc.Now()
+	p := &e.gw.presence
+	var last string
+	for i := range 3 * maxPresenceBrowsers {
+		last = "browser" + string(rune('a'+i))
+		for j := range 3 * maxPresencePages {
+			p.renew("alice", "k1", last, pageOne+string(rune('a'+j%26))+string(rune('a'+j/26)), personOnline, at)
+			at = at.Add(time.Millisecond)
+		}
+	}
+	o := p.boxes["alice"]
+	if len(o.browsers) != maxPresenceBrowsers || o.browsers[last] == nil || len(o.browsers[last].pages) != maxPresencePages {
+		t.Errorf("held %d browsers, the last one there: %v", len(o.browsers), o.browsers[last] != nil)
+	}
+
+	pass := e.share("bob", e.bob, pageOne, "online")
+	limited := 0
+	for range presencePerMinute + 5 {
+		if r := e.renew(pass, pageOne, "online"); r.status == http.StatusTooManyRequests {
+			limited++
+			if r.hdr.Get("Retry-After") != "60" {
+				t.Errorf("Retry-After %q", r.hdr.Get("Retry-After"))
+			}
+		}
+	}
+	if limited == 0 {
+		t.Error("no renewal was refused")
+	}
+	e.do("POST", "/api/presence", map[string]string{"box": "bob", "page": pageOne, "status": "online"}, "Authorization", "Bearer "+e.bob).
+		want(t, http.StatusTooManyRequests)
+	e.stop(pass, "").want(t, http.StatusOK)
+	e.wantOwner("stopped past the limit", "bob", "")
+	e.fc.Advance(time.Minute)
+	e.share("bob", e.bob, pageOne, "online")
+}
+
+// TestPresenceLeavesNoTrace: a status reaches neither the database, the activity, the other public
+// answers, the MCP tools nor the log, and no answer says when someone was here. A restarted gateway
+// shows nobody until their page renews.
+//
+// Serial: it replaces the process's log output.
+func TestPresenceLeavesNoTrace(t *testing.T) {
+	e := newPresenceEnv(t)
+	var logged lockedLog
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	before := e.dump()
+	pass := e.share("alice", e.alice, pageOne, "online")
+	e.renew(pass, pageOne, "away").want(t, http.StatusOK)
+	e.stop(pass, pageOne).want(t, http.StatusOK)
+	e.renew(pass, pageTwo, "away").want(t, http.StatusOK)
+	if after := e.dump(); after != before {
+		t.Errorf("sharing changed the database:\n%s\nto\n%s", before, after)
+	}
+	if b := logged.bytes(); len(b) != 0 {
+		t.Errorf("sharing logged %s", b)
+	}
+	e.wantOwner("sharing", "alice", "away")
+	for _, path := range []string{"/api/leaderboard", "/api/stats", "/api/ledger", "/api/activity", "/api/site", "/api/constellation",
+		"/api/vouches?subject_type=box&subject_id=alice"} {
+		if r := e.do("GET", path, nil).want(t, http.StatusOK); bytes.Contains(r.body, []byte("owner_status")) || bytes.Contains(r.body, []byte(`"away"`)) {
+			t.Errorf("%s carries the status: %s", path, r.body)
+		}
+	}
+	for tool, args := range map[string]string{"ct_list_boxes": `{}`, "ct_get_box": `{"name":"alice"}`} {
+		r := mcpRaw(t, e.gwEnv, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`).want(t, 200)
+		if !bytes.Contains(r.body, []byte("alice")) || bytes.Contains(r.body, []byte("owner_status")) {
+			t.Errorf("%s: %s", tool, r.body)
+		}
+	}
+	var renewed map[string]any
+	e.renew(pass, pageTwo, "away").want(t, http.StatusOK).decode(t, &renewed)
+	if b, _ := json.Marshal(renewed); string(b) != `{"owner_status":"away"}` {
+		t.Errorf("a renewal answers %s", b)
+	}
+
+	// The next process, on the same database.
+	h := NewHub(t.Context(), e.st, e.fc.Now)
+	h.After = e.fc.After
+	t.Cleanup(h.Close)
+	next := NewGateway(h, NewProxy(h))
+	if got := next.presence.status("alice", e.ownerKeyID("alice"), e.fc.Now()); got != "" {
+		t.Errorf("a restarted gateway says %q", got)
+	}
+	if _, ok, err := next.presencePass(t.Context(), pass, false); !ok || err != nil {
+		t.Error("a restarted gateway refuses the pass, so an open page could not renew")
+	}
+}
+
+// TestPresenceStatusesOnce: the statuses a person can share are these two; a room's presence (#46)
+// takes the same ones.
+func TestPresenceStatusesOnce(t *testing.T) {
+	t.Parallel()
+	if !slices.Equal(personStatuses, []string{"online", "away"}) {
+		t.Errorf("statuses %q", personStatuses)
+	}
+}
