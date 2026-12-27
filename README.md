@@ -139,6 +139,8 @@ ct-agent enroll CODE --gateway ID
 
 To move a box while `ct-agent` is open, enroll on the new gateway, then restart the agent with the two commands it prints. A second gateway on one computer takes a second `--config PATH` ([ADR 0063](docs/adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)).
 
+**Leave the network.** `ct-agent leave` takes your box off for good. It asks for your owner key, and it offers to delete the local files. Your ledger rows stay public under the box's name, and your showcase pages stay published ([ADR 0069](docs/adr/0069-a-producer-takes-their-own-box-off-the-network.md)).
+
 **Instructions for Windows:** see [docs/windows.md](docs/windows.md) for Windows 10/11 PowerShell setup.
 
 ---

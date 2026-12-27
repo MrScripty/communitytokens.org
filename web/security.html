@@ -116,7 +116,7 @@
       <p>Your local model applies its own built-in boundaries and safety tuning when answering prompts.</p>
       <p>You can restrict who may call your box with <code>--vouched-only</code>. With that flag on, the gateway accepts calls only from keys vouched by the steward or community boxes (and box owners), turning away anonymous keys.</p>
       <p>Producers stay in direct control: press <code>Ctrl-C</code> to stop serving immediately, bound concurrent calls with <code>--slots</code>, or run with <code>--vouched-only</code>.</p>
-      <p>The gateway operator can also intervene: <code>box-off</code> pauses a box temporarily, <code>disable-key</code> revokes an abusive consumer key, and <code>disable-box</code> permanently disables a box. A box card leaves the site when the operator disables it or releases the name.</p>
+      <p>The gateway operator can also intervene: <code>box-off</code> pauses a box temporarily, <code>disable-key</code> revokes an abusive consumer key, and <code>disable-box</code> permanently disables a box. A box card leaves the site when the operator disables it or releases the name, or when its producer runs <code>ct-agent leave</code>.</p>
       <p>Not Safe For Community (NSFC) safety checks already run on plugin tool calls (three NSFC refusals within an hour pause a key's tool calls for 24 hours). Broader NSFC checks across general prompts are planned in issue <code>#173</code>.</p>
     </article>
 
@@ -138,6 +138,7 @@
     <article id="q-resources" class="panel faq-item" aria-labelledby="q-resources-title">
       <h3 id="q-resources-title">4. How much power, bandwidth, or GPU does it use, and can I stop anytime?</h3>
       <p>Press <code>Ctrl-C</code> in the terminal running <code>ct-agent</code> to stop anytime. Your computer disconnects right away and stops accepting new calls.</p>
+      <p>To take your box off the network for good, run <code>ct-agent leave</code> on that computer and type your owner key when it asks. The box's card, address, badges and vouches go, and its name becomes free. Your ledger rows stay public under the box's name, and your showcase pages stay published. Your owner key goes on working as an ordinary key. An older <code>ct-agent</code> gets the command with <code>ct-agent update</code>.</p>
       <p>Slot limits cap concurrent work. By default each box runs at most 2 calls at once, and you can tune that cap with <code>--slots</code> to match your GPU and memory headroom.</p>
       <p>GPU load and power use rise while your engine generates answers and return to idle between calls. Bandwidth covers JSON prompts and streamed text responses (plus media payloads if you opt in to media endpoints).</p>
       <p>Weekly off-hours scheduling is planned in issue <code>#229</code> (ADR 0026) so producers can automatically pause serving during busy hours while keeping their box enrolled.</p>
