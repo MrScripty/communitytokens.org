@@ -19,7 +19,7 @@ window.CTPresence = (function () {
   const PAUSE_AFTER = 60 * 60 * 1000;
   const NOTE_EVERY = 5 * 1000; // how often input is written down
   const GONE_AFTER = 12 * 1000; // the gateway lets a closed page's word stand for ten seconds
-  const AIMED = 2 * 1000; // from the move that brings a person back to the press they were on their way to
+  const PRESS = 1000; // a press on the bar's buttons is over by then
   const PASS_RE = /^cts_[a-z2-7]{80,200}$/;
   const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
@@ -106,7 +106,7 @@ window.CTPresence = (function () {
   let status = "off"; // off, online, away or paused
   let reached = true; // the gateway took this page's last word
   const seen = new Map(); // box name -> what everyone sees of its owner, "" for blank, while that is known
-  let note = ""; // what the bar says after sharing ended
+  let note = ""; // what the bar says of sharing that ends or has ended
   let idle = false; // the last look found no input for ten minutes
   let timer = 0;
   let turn = Promise.resolve(); // one renewal at a time, so an older word never lands last
@@ -114,10 +114,11 @@ window.CTPresence = (function () {
 
   const inTime = () => (typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(10 * 1000) : undefined);
 
-  // send makes one request and returns {ok, status, data, message}; status 0 is no answer.
+  // send makes one request and returns {ok, status, data, message}; status 0 is no answer. With
+  // keepalive the request goes on when its page closes.
   async function send(method, query, secret, body, keepalive) {
     const init = { method: method, headers: { Authorization: "Bearer " + secret }, cache: "no-store", keepalive: !!keepalive,
-      signal: keepalive ? undefined : inTime() };
+      signal: inTime() };
     if (body) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
@@ -232,13 +233,12 @@ window.CTPresence = (function () {
     return turn;
   }
 
-  // touched notes input. A person who comes back after a quiet stretch shows as here at once. Input on
-  // the bar's "I'm online" or "I'm away" is left to its click: a look between the press and the click
-  // would swap the button's words, and the click would then do the opposite of what the person read.
+  // touched notes input. A person who comes back after a quiet stretch shows as here at once, unless
+  // they had chosen away. When that input is a press on one of the bar's buttons, the look waits for its
+  // click: other words above the button can wrap to fewer lines and move it from under a finger.
   let notedAt = 0;
-  let backAt = -AIMED; // when input last turned away into online, by the page's own clock
   function touched(ev) {
-    if (status === "off" || (bar && ev.target === bar.mode)) {
+    if (status === "off") {
       return; // most visitors share nothing, so their input costs no read of the store
     }
     const now = Date.now();
@@ -251,12 +251,11 @@ window.CTPresence = (function () {
     }
     notedAt = now;
     write(INPUT, String(now));
-    if (was >= AWAY_AFTER) {
-      const before = status;
+    if (was >= AWAY_AFTER && bar && ev.target instanceof Node && bar.actions.contains(ev.target)) {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(look, PRESS); // the click looks sooner
+    } else if (was >= AWAY_AFTER) {
       look();
-      if (before === "away" && status === "online") {
-        backAt = performance.now();
-      }
     }
   }
 
@@ -292,8 +291,10 @@ window.CTPresence = (function () {
     save(s);
     if (s.boxes.size === 0) {
       status = "off"; // at once: input while the answers are on their way is no longer written down
+      note = "Turning sharing off."; // and the bar stays, with no button to press twice
+      draw();
     }
-    const answers = await Promise.all(gone.map(([, v]) => send("DELETE", "", v.pass)));
+    const answers = await Promise.all(gone.map(([, v]) => send("DELETE", "", v.pass, null, true)));
     let how = "Sharing is off. Your status shows as blank.";
     if (answers.some((r) => r.status === 0 || r.status >= 500)) {
       how = "Sharing is off in this browser. The server did not answer, so your status can show for up to 3 more minutes.";
@@ -319,6 +320,11 @@ window.CTPresence = (function () {
   // speaks only after a press of one of its own buttons.
   let bar = null;
 
+  // The bar's first button offers the other choice than the one kept. A quiet stretch and the input
+  // that ends it change the status and leave the choice, so the words hold still under a press.
+  const IM_AWAY = "I'm away";
+  const IM_ONLINE = "I'm online";
+
   function button(text, onClick) {
     const b = document.createElement("button");
     b.type = "button";
@@ -340,9 +346,7 @@ window.CTPresence = (function () {
     said.className = "visually-hidden";
     said.setAttribute("role", "status");
     const mode = button("", async () => {
-      // The button said "I'm online" when this person set out for it: the move brought them back.
-      const aimed = performance.now() - backAt < AIMED;
-      await setAway(status !== "away" && !aimed);
+      await setAway(mode.textContent === IM_AWAY); // the press does what the button says
       said.textContent = text.textContent;
     });
     const off = button("Stop sharing", async () => {
@@ -384,14 +388,15 @@ window.CTPresence = (function () {
   }
 
   function draw() {
-    const boxes = [...load().boxes.keys()];
+    const s = load();
+    const boxes = [...s.boxes.keys()];
     if (boxes.length > 0 || note) {
       bar = bar || makeBar();
-      const text = boxes.length > 0 ? words(boxes) : note;
+      const text = [boxes.length > 0 ? words(boxes) : "", note].filter(Boolean).join(" ");
       if (bar.text.textContent !== text) {
         bar.text.textContent = text;
       }
-      bar.mode.textContent = status === "away" ? "I'm online" : "I'm away";
+      bar.mode.textContent = s.away ? IM_ONLINE : IM_AWAY;
       bar.actions.hidden = boxes.length === 0;
       bar.el.dataset.status = status;
     }

@@ -37,7 +37,9 @@ review.
 - **Quiet.** After ten minutes without input in any page of the browser the pages
   say away. After an hour they say goodbye and wait. A laptop that wakes counts the
   sleep as quiet: within the hour its pages say away, and later they stay silent
-  until someone touches one. Opening or restoring a page is no input.
+  until someone touches one. Opening or restoring a page is no input. An owner who
+  pressed I'm away stays away when they come back, until they press I'm online: the
+  button follows the choice they made, so its words hold still under a press.
 - **Several pages and browsers.** The pages of one browser share the last input
   and the choice of away, so the latest one to speak speaks for all. Between
   browsers, online stands over away. Stop sharing ends one browser, at once: the
