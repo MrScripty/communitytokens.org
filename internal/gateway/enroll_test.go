@@ -181,6 +181,7 @@ func (e *gwEnv) enrollWith(box string, card proto.Card, display string, p proof)
 }
 
 func TestEnrollHappyPath(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	inv := e.invite()
 	before := time.Now()
@@ -275,6 +276,7 @@ func TestEnrollHappyPath(t *testing.T) {
 }
 
 func TestEnrollNeedsBrowserSecret(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	en := e.begin("sevslaptop", testCard("sevs-mbp"), "")
 	e.do("POST", "/api/enroll/confirm", map[string]string{"code": en.code}).wantError(t, 403, "browser secret")
@@ -304,6 +306,7 @@ func otherCode(c string) string {
 // card holds that code; the producer does not, so the producer's Confirm cannot go live for the
 // stranger's agent.
 func TestConfirmNeedsCode(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	var st startJSON
@@ -368,6 +371,7 @@ func TestConfirmNeedsCode(t *testing.T) {
 
 // TestConfirmCodeForm: codes use the Crockford alphabet, and Confirm reads them as Crockford does.
 func TestConfirmCodeForm(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for i := 0; i < 2000; i++ {
 		c := newConfirmCode()
@@ -389,6 +393,7 @@ func TestConfirmCodeForm(t *testing.T) {
 }
 
 func TestEnrollExpires(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("sevs-mbp")
@@ -427,6 +432,7 @@ func TestEnrollExpires(t *testing.T) {
 }
 
 func TestEnrollStates(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	inv := e.invite()
@@ -481,6 +487,7 @@ func TestEnrollStates(t *testing.T) {
 }
 
 func TestBoxNameRules(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	inv := e.invite()
 	for name, rule := range map[string]string{
@@ -539,6 +546,7 @@ func TestBoxNameRules(t *testing.T) {
 // TestMachineID: the machine id is informational (possession decides re-enrollment). It hashes
 // chip, memory and OS family, so a hostname change or an OS update keeps it.
 func TestMachineID(t *testing.T) {
+	t.Parallel()
 	base := testCard("sevs-mbp")
 	id := machineID(base)
 	if len(id) != 64 {
@@ -591,6 +599,7 @@ func (e *gwEnv) chat(box, key string, a *fakeAgent) int {
 // TestReenrollWithBoxToken: the agent's current box token, presented at redeem, re-enrolls the
 // name. The box keeps its owner key unchanged and its totals, even after an OS update.
 func TestReenrollWithBoxToken(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	first := e.enroll("sevslaptop", card, "Sev's laptop")
@@ -647,6 +656,7 @@ func TestReenrollWithBoxToken(t *testing.T) {
 // TestReenrollWithOwnerKey: the box's owner key, presented by the browser at start, re-enrolls
 // the name; the agent needs no token (a new machine, or a lost config).
 func TestReenrollWithOwnerKey(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	first := e.enroll("sevslaptop", card, "Sev's laptop")
@@ -674,6 +684,7 @@ func TestReenrollWithOwnerKey(t *testing.T) {
 // TestReenrollNeedsPossession: the same reported hostname, chip, memory and OS prove nothing; a
 // wrong box token or owner key proves nothing either. Sev's agent stays connected and served.
 func TestReenrollNeedsPossession(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	sev := e.enroll("sevslaptop", card, "Sev's laptop")
@@ -740,6 +751,7 @@ func (en enrolled) confirmedKeyID(e *gwEnv) string {
 // enrolled by someone else before Confirm, the old proof confirms nothing: release-name expired
 // the enrollment, and even an enrollment left open (as release-name left them before) gets 409.
 func TestProofBoundToBox(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	sev := e.enroll("sevslaptop", card, "")
@@ -756,6 +768,7 @@ func TestProofBoundToBox(t *testing.T) {
 
 // TestReleaseName: release-name deletes the box and its token and keeps its usage rows (ruling 10).
 func TestReleaseName(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("sevs-mbp")
@@ -814,6 +827,7 @@ func TestReleaseName(t *testing.T) {
 // TestHeartbeatDropsRevokedToken: a connection on a token that re-enrollment replaced ends at the
 // next heartbeat, even when Confirm's own drop missed it.
 func TestHeartbeatDropsRevokedToken(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("sevs-mbp")
@@ -844,6 +858,7 @@ func TestHeartbeatDropsRevokedToken(t *testing.T) {
 // X-Enroll-Code header, which Caddy deletes from its logs; a URL lands in access logs whole. The
 // old ?code= form is refused before the code is looked up, even with the header beside it.
 func TestEnrollCodeInHeader(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	en := e.begin("sevslaptop", testCard("sevs-mbp"), "")
 	var s statusJSON
@@ -888,6 +903,7 @@ func TestEnrollCodeInHeader(t *testing.T) {
 // stands on. After release-name, or a later re-enrollment of the box, an earlier Confirm's agent
 // collects nothing, and the box token of the machine serving the name keeps working.
 func TestTokenBoundToEnrollment(t *testing.T) {
+	t.Parallel()
 	t.Run("released and enrolled by another machine", func(t *testing.T) {
 		e := newGatewayEnv(t, nil)
 		a := e.begin("sevslaptop", testCard("machine-a"), "")
@@ -961,6 +977,7 @@ func TestTokenBoundToEnrollment(t *testing.T) {
 // TestEnrollWithoutModels: a card that lists no model redeems and confirms. The box enrolls with
 // no models served yet, and its agent shares them once the engine loads them (ADR 0024).
 func TestEnrollWithoutModels(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	card.Models = nil
@@ -982,6 +999,7 @@ func TestEnrollWithoutModels(t *testing.T) {
 // and no invite code (e.g. after losing config.json on a container rebuild). All box history,
 // owner key, display name, location, vouches and badges stay intact, and no invite row is used.
 func TestReenrollWithOwnerKeyAlone(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	inv1 := e.invite()
@@ -1085,6 +1103,7 @@ func TestReenrollWithOwnerKeyAlone(t *testing.T) {
 // TestReenrollOwnerKeyAloneRejections: skipping an invite is refused for new boxes, disabled
 // boxes, invalid or disabled owner keys, and boxes disabled or released before Confirm.
 func TestReenrollOwnerKeyAloneRejections(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	sev := e.enroll("sevslaptop", card, "Sev's laptop")
@@ -1150,6 +1169,7 @@ func TestReenrollOwnerKeyAloneRejections(t *testing.T) {
 // per owner key (per minute and per 24 hours) so a leaked key cannot flood enrollments, and failed
 // uninvited starts are rate-limited per client address.
 func TestReenrollOwnerKeyRateLimit(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("sevs-mbp")

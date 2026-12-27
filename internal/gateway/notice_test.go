@@ -12,6 +12,7 @@ import (
 )
 
 func TestUnsupportedLegacyAgentGetsClearCloseReason(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil, func(h *Hub) {
 		h.MinAgentVersion = "0.1.14"
 		h.LatestAgentVersion = "0.1.16"
@@ -58,6 +59,7 @@ func TestUnsupportedLegacyAgentGetsClearCloseReason(t *testing.T) {
 }
 
 func TestUnsupportedModernAgentReceivesStructuredNotice(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil, func(h *Hub) {
 		h.MinAgentVersion = "0.2.0"
 		h.LatestAgentVersion = "0.2.1"
@@ -109,6 +111,7 @@ func TestUnsupportedModernAgentReceivesStructuredNotice(t *testing.T) {
 }
 
 func TestSupportedOutdatedAgentGetsAdvisoryWelcomeNotice(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil, func(h *Hub) {
 		h.LatestAgentVersion = "0.1.18"
 	})
@@ -162,6 +165,7 @@ func waitOnline(t *testing.T, h *Hub, box string) {
 }
 
 func TestNotifyBoxLivePushAndRequiredDisconnect(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.addBox("live-modern", "tok-live-modern")
 	e.addBox("live-legacy", "tok-live-legacy")
@@ -235,6 +239,7 @@ func TestNotifyBoxLivePushAndRequiredDisconnect(t *testing.T) {
 }
 
 func TestDownloadSetsAgentVersionHeader(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil, func(h *Hub) {
 		h.LatestAgentVersion = "0.1.16"
 		h.LatestAgentRevision = "abc1234"

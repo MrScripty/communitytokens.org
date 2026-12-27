@@ -14,6 +14,7 @@ import (
 // TestBoxRelaysRetryAfter (#298): a box host's caller gets the engine's Retry-After with its 503 or
 // 429 when it is whole seconds. A date, or a Retry-After on another status, stays out.
 func TestBoxRelaysRetryAfter(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := unifiedCard("host-busy", []string{"qwen3:8b"}, []string{"chat"})
 	en := e.enroll("box-busy", card, "")
@@ -112,6 +113,7 @@ func (p *restPool) twoCalls(t *testing.T, when string) {
 // that long in the pool, held between replicaFailCooldown and retryAfterMax, while the call fails
 // over at once. A Retry-After the gateway cannot read leaves the usual replicaFailCooldown.
 func TestUnifiedHonoursRetryAfter(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, value   string
 		cool, retried time.Duration // still resting at cool; tried again at retried
@@ -148,6 +150,7 @@ func TestUnifiedHonoursRetryAfter(t *testing.T) {
 // healthy peer blips, leaves the longer rest in place, whether it carries no Retry-After or a
 // shorter one.
 func TestUnifiedKeepsTheLongerRest(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, second string }{
 		{"no Retry-After", ""},
 		{"a shorter Retry-After", "60"},

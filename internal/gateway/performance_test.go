@@ -126,6 +126,7 @@ func asJSON(t *testing.T, v any) string {
 // box's own calls count for nothing. A health reset starts the score afresh and leaves the figures.
 // Another box's name is in the answer's top list alone (TestTopBoxes).
 func TestPerformanceForTheOwner(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	start := e.clock.Now()
 	e.add([]string{"chat", "images"}, []string{"m1", "flux"}, "sev")
@@ -188,6 +189,7 @@ func TestPerformanceForTheOwner(t *testing.T) {
 // fifth place is named. A list of fewer than 5 ranked boxes names nobody, nor does one for work the
 // owner's box does not do. A box in two places is named once, at its better one.
 func TestTopBoxes(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"chat"}, []string{"m:7b", "m:9b"}, "both")
 	e.add([]string{"chat"}, []string{"m:7b"}, "ann", "ben", "cid", "deb", "eve", "new")
@@ -273,6 +275,7 @@ func refusesAllButTheOwner(t *testing.T, e *perfEnv, route string) {
 
 // TestPerformanceRefusals (#404): a box's figures open to its own owner key alone.
 func TestPerformanceRefusals(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"chat"}, nil, "sev", "apr", "quiet")
 	e.rows("sev", 30, chat(500))
@@ -284,6 +287,7 @@ func TestPerformanceRefusals(t *testing.T) {
 // model off its card and one the pool does not send that work do not rank, and equal scores share a
 // rank. Under 5 ranked boxes an owner sees no position. The list's order is the pool's.
 func TestPerformanceRank(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"chat"}, []string{"m:7b"}, "fast", "slow", "twin", "few", "off")
 	e.add([]string{"chat"}, []string{"m:1b"}, "small")
@@ -335,6 +339,7 @@ func TestPerformanceRank(t *testing.T) {
 // answer says how many such calls were answered, and from when each record runs. A box with no calls,
 // and a model with no record, show null and never 0.
 func TestPerformanceOlderRows(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"chat"}, nil, "sev", "quiet")
 	first := e.clock.Now()
@@ -374,6 +379,7 @@ func TestPerformanceOlderRows(t *testing.T) {
 // after the clock was set back finds the calls an earlier one dropped. The next holder of a released
 // name starts afresh.
 func TestPerformanceReads(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"chat"}, nil, "sev", "apr")
 	e.rows("sev", 7, store.Usage{Status: 200}) // before the record: the next rows set its dates
@@ -431,6 +437,7 @@ func TestPerformanceReads(t *testing.T) {
 // TestAdminPerformance (#404, #408): the operator's command lists every shared model by kind of work
 // and in rank order, with the places and figures the owners see. It prints no key.
 func TestAdminPerformance(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"chat"}, []string{"m:7b"}, "sev", "apr", "bob", "cat", "dan", "new")
 	e.add([]string{"images"}, []string{"flux"}, "pic")
@@ -482,6 +489,8 @@ func TestAdminPerformance(t *testing.T) {
 
 // TestPerformanceStaysPrivate (#404, ADR 0056): no public route, MCP tool or log line carries a
 // box's score, rank, reliability, faults or times, after its owner has read them.
+//
+// Serial: it reads the log, which the whole process shares.
 func TestPerformanceStaysPrivate(t *testing.T) {
 	var logged lockedLog
 	log.SetOutput(&logged)

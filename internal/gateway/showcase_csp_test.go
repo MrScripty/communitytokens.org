@@ -10,6 +10,7 @@ import (
 // pictures, video and sound load from data: URLs inside the page alone. Scripts, connections, fonts,
 // forms and every other source stay off, and the sandbox grants nothing back.
 func TestShowcasePolicyAllowsOnlyEmbeddedMedia(t *testing.T) {
+	t.Parallel()
 	got := map[string]string{}
 	for d := range strings.SplitSeq(showcasePreviewCSP, ";") {
 		name, value, _ := strings.Cut(strings.TrimSpace(d), " ")

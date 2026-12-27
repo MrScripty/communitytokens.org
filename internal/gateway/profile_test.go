@@ -9,6 +9,7 @@ import (
 )
 
 func TestUpdateBoxProfileSelfServiceAndAdmin(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	kk := e.enroll("kk-macbook", testCard("kk-host"), "Old Name")

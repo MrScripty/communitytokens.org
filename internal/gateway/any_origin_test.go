@@ -12,6 +12,7 @@ import (
 // of the browser is let through. A box's own address, and the /api/* routes that write, keep to the
 // gateway's own site.
 func TestSharedAPIAnswersAnyOrigin(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.enroll("sevslaptop", unifiedCard("host", []string{"qwen3:8b"}, []string{"chat"}), "")
 	from := func(method, host, path string) apiResp {

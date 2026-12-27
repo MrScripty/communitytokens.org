@@ -178,6 +178,7 @@ type keyResp struct {
 }
 
 func TestKeyIssueLimits(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	const addr = "203.0.113.5"
@@ -246,6 +247,7 @@ func TestKeyIssueLimits(t *testing.T) {
 // carries Retry-After in seconds and retry_at in RFC3339 UTC computed from the oldest key in the
 // current 1-hour window, alongside the existing error message.
 func TestKeyRefusalSaysWhenToRetry(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
 	e := newGatewayEnv(t, fc)
@@ -296,6 +298,7 @@ func TestKeyRefusalSaysWhenToRetry(t *testing.T) {
 // TestClientIP: the last X-Forwarded-For entry counts, and only on requests from loopback, which is
 // Caddy (ruling 8 as corrected).
 func TestClientIP(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ remote, xff, want string }{
 		{"127.0.0.1:5555", "203.0.113.5", "203.0.113.5"},
 		{"127.0.0.1:5555", "198.18.0.1, 203.0.113.5", "203.0.113.5"},
@@ -364,6 +367,7 @@ func (e *gwEnv) exec(query string, args ...any) {
 // first, so without this a visitor's browser could be made to get a key the visitor never ticked
 // for; a JSON body needs the CORS preflight, which the apex never grants.
 func TestPostsNeedJSON(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	bodies := map[string]string{
 		"/api/keys":           `{"accept":true,"label":"x"}`,
@@ -405,6 +409,7 @@ func TestPostsNeedJSON(t *testing.T) {
 // Caddy appends the address it saw last. A forged first entry neither evades the per-address
 // limit nor spends another address's keys.
 func TestClientAddrBehindCaddy(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	const client = "203.0.113.77"
 	for i := 0; i < 6; i++ {
@@ -470,6 +475,7 @@ type cardJSON struct {
 }
 
 func TestCardsHideTestBoxes(t *testing.T) {
+	t.Parallel()
 	// The clock reads second 26 with a fraction that starts with 1, so last_seen holds "26.1": the
 	// leak checks below must look for the OS version and still pass on a timestamp like it.
 	fc := newFakeClock()
@@ -559,6 +565,7 @@ func TestCardsHideTestBoxes(t *testing.T) {
 }
 
 func TestOSFamilyRedaction(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"":                   "",
 		"macOS 26.5.2":       "macOS",
@@ -575,6 +582,7 @@ func TestOSFamilyRedaction(t *testing.T) {
 }
 
 func TestCardHoursAndLastSeen(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) { g.hub.PingEvery = 0 })
 	card := testCard("sevs-mbp")
@@ -619,6 +627,7 @@ type totalsJSON struct {
 }
 
 func TestLedgerTotalsExcludeTest(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.addKey("k1", "ctk_abcdefsecret", "", false)
@@ -697,6 +706,7 @@ func TestLedgerTotalsExcludeTest(t *testing.T) {
 // the activity feed, its rows and totals leave /api/ledger too, so the ledger's "All boxes" total
 // matches the stats' tokens_all. A released name's rows stay, as on the activity feed.
 func TestLedgerHidesDisabledBoxes(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.addKey("k1", "ctk_abcdefsecret", "", false)
@@ -744,6 +754,7 @@ func TestLedgerHidesDisabledBoxes(t *testing.T) {
 // TestTLSAsk: Caddy asks before it gets a certificate on demand; only the apex and enrolled boxes
 // get one. The route is on the internal listener only (ruling 7).
 func TestTLSAsk(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
 	ask := func(domain string) int {
@@ -779,6 +790,7 @@ func TestTLSAsk(t *testing.T) {
 
 // TestRouting: the apex (and www) gets the site's routes; every other host is a box (ruling 2).
 func TestRouting(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	for _, tc := range []struct {
 		host, path, xbox string
@@ -822,6 +834,7 @@ func TestRouting(t *testing.T) {
 // TestDownloads: /install.sh and /dl/{file} come from the --dl directory and nothing outside it
 // (ruling 3).
 func TestDownloads(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dl := filepath.Join(root, "dl")
 	write := func(path, body string) {
@@ -880,6 +893,7 @@ func TestDownloads(t *testing.T) {
 // TestAdminTakesEffect: the admin CLI is a second process on the same database; the serving
 // process reads pause, disabled keys and disabled boxes from it per request (rulings 1 and 9).
 func TestAdminTakesEffect(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("sevs-mbp")
 	en := e.enroll("sevslaptop", card, "")
@@ -945,6 +959,7 @@ func (failingWriter) Write([]byte) (int, error) {
 // write that fails ends the command with an error that says so; every other command's
 // confirmation line fails the command the same way.
 func TestAdminOutputFails(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -965,6 +980,7 @@ func TestAdminOutputFails(t *testing.T) {
 // prints "N tokens per answer"; anything else is refused with a message that names the range and
 // leaves the setting as it was. The usage lists the command.
 func TestAdminMaxTokens(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if line := "\n  max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)\n"; !strings.Contains(AdminUsage, line) {
 		t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)
@@ -993,6 +1009,7 @@ func TestAdminMaxTokens(t *testing.T) {
 // TestAdminRateLimit verifies admin rate-limit validates bounds, persists both settings, supports
 // --clear, and refuses invalid arguments without modifying stored values.
 func TestAdminRateLimit(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if !strings.Contains(AdminUsage, "rate-limit PER_MIN PER_DAY") {
 		t.Errorf("AdminUsage lacks rate-limit:\n%s", AdminUsage)
@@ -1032,6 +1049,7 @@ func TestAdminRateLimit(t *testing.T) {
 // TestInternalRoutesNotProxied: the public handler answers 404 for internal routes on every host,
 // even with a landing page that would answer any path (ruling 7).
 func TestInternalRoutesNotProxied(t *testing.T) {
+	t.Parallel()
 	catchAll := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("landing page")) })
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Site = catchAll })
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
@@ -1057,6 +1075,7 @@ func TestInternalRoutesNotProxied(t *testing.T) {
 
 // TestSecretPrefixes: each kind of secret carries its own prefix, so secret scanners recognise it.
 func TestSecretPrefixes(t *testing.T) {
+	t.Parallel()
 	b32 := `[a-z2-7]`
 	keyPat := regexp.MustCompile(`^ctk_` + b32 + `{32}$`)
 	secretPat := func(prefix string) *regexp.Regexp { return regexp.MustCompile(`^` + prefix + b32 + `{52}$`) }
@@ -1099,6 +1118,7 @@ func TestSecretPrefixes(t *testing.T) {
 // TestContextLabels: a card's context label reaches the page only as one of the two the agent
 // writes, so a modified agent cannot put its own words on the projected dashboard.
 func TestContextLabels(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{"served": "served", "model maximum": "model maximum", "": "",
 		"Served": "", "served by a friend": "", "model maximum\u202e": ""} {
 		if got := modelsOf([]proto.Model{{Name: "m", ContextLength: 4096, ContextLabel: in}}); got[0].ContextLabel != want {
@@ -1157,6 +1177,7 @@ func badgesOf(t *testing.T, card map[string]any) []map[string]any {
 // longer lists. A box with none has an empty list, and a test box's card carries none, though the
 // rules award it. A new award shows once the card's cached figures are read again.
 func TestCardBadges(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock() // 2027: after the Genesis deadline
 	e := newGatewayEnv(t, fc, quietHub)
 	enrolled := fc.Now()
@@ -1241,6 +1262,7 @@ func TestCardBadges(t *testing.T) {
 // its id, label, kind, how it is earned and its 1x, 2x and 4x images, which web/ holds. It
 // carries nothing about any box, a test box's awards included, and is never cached.
 func TestBadgesAPI(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.enroll("test-e2e", testCard("ci-runner"), "")
@@ -1326,6 +1348,7 @@ func TestBadgesAPI(t *testing.T) {
 // A test box's awards and a disabled box's are hidden, as their other events are, and so is an
 // award of a badge the manifest no longer lists; the cursor moves past them all.
 func TestActivityBadgeLine(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow) // before the Genesis deadline
 	e := newGatewayEnv(t, fc, quietHub)
 	e.enrollLoc("sevslaptop", cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b"), strp("Vancouver"), "") // Genesis Member, GPU Contributor
@@ -1398,6 +1421,7 @@ func TestActivityBadgeLine(t *testing.T) {
 // older is not. The cards list every award, whatever its age, and calls stay in the activity
 // however old they are.
 func TestActivityHidesOldAwards(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
 	fc := clockAt(now)
 	e := newGatewayEnv(t, fc, quietHub)

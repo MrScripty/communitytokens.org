@@ -49,6 +49,7 @@ func signedHeartbeat(priv ed25519.PrivateKey, hb ConstellationHeartbeat) Constel
 // port or scheme is refused and leaves the invite unused; the approved origin, however it is
 // spelled, enrolls. An invite made with --untied takes the address it is used with.
 func TestGatewayInviteURL(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	_, _, pub := genConstellationKey(t)
 	invite := adminOut(t, e, "gateway-invite", "Frankfurt steward", "--id", "frankfurt", "--url", "https://Frankfurt.example.org:443/")
@@ -78,6 +79,7 @@ func TestGatewayInviteURL(t *testing.T) {
 
 // TestGatewayInviteURLRefused: --url takes one bare https origin, and the note is still needed.
 func TestGatewayInviteURLRefused(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	for _, args := range [][]string{
 		{"gateway-invite", "--id", "frankfurt", "--url", "https://frankfurt.example.org"},
@@ -104,6 +106,7 @@ func TestGatewayInviteURLRefused(t *testing.T) {
 // nothing, whichever invite the gateway came in with. A steward moves the gateway with gateway-url,
 // and from then on the old address is the refused one.
 func TestHeartbeatKeepsTheAddress(t *testing.T) {
+	t.Parallel()
 	for _, tied := range []bool{true, false} {
 		fc := newFakeClock()
 		e := newGatewayEnv(t, fc)
@@ -150,6 +153,7 @@ func TestHeartbeatKeepsTheAddress(t *testing.T) {
 
 // TestGatewayURLRefused: gateway-url takes an enrolled id and one bare https origin.
 func TestGatewayURLRefused(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	_, _, pub := genConstellationKey(t)
 	enrollGateway(t, e, adminOut(t, e, "gateway-invite", "F", "--id", "frankfurt", "--url", "https://frankfurt.example.org"), "frankfurt", "https://frankfurt.example.org", pub).want(t, http.StatusCreated)
@@ -167,6 +171,7 @@ func TestGatewayURLRefused(t *testing.T) {
 // TestAdminHTTPAddressOnALocalHub: a hub served over http, as local runs are, takes http addresses
 // from its steward. The admin command knows it from the origin serve recorded.
 func TestAdminHTTPAddressOnALocalHub(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		if err := g.SetOrigin("http://communitytokens.org:8080"); err != nil {
 			t.Fatal(err)
@@ -181,6 +186,7 @@ func TestAdminHTTPAddressOnALocalHub(t *testing.T) {
 // TestInviteNamesItsGateway: the note printed beside a new invite names the gateway and its address,
 // which serve records. Before serve recorded one, it says so and guesses none.
 func TestInviteNamesItsGateway(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if err := e.st.SetSetting(t.Context(), settingGatewayName, "Frankfurt Community Gateway"); err != nil {
 		t.Fatal(err)
@@ -202,6 +208,7 @@ func TestInviteNamesItsGateway(t *testing.T) {
 // other gateway names itself and says to check who sent the invite, in the same words it has for a
 // mistyped one, and its refusal leaves the invite good at home.
 func TestInviteWorksOnOneGateway(t *testing.T) {
+	t.Parallel()
 	home, other := newGatewayEnv(t, nil), newGatewayEnv(t, nil)
 	if err := other.st.SetSetting(t.Context(), settingGatewayName, "Frankfurt Community Gateway"); err != nil {
 		t.Fatal(err)
