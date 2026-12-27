@@ -11,6 +11,7 @@
 //	ct-agent service <install|remove> [--config PATH]
 //	ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]
 //	ct-agent recommend [--modality NAME] [--json] [--config PATH]
+//	ct-agent leave [--token-stdin | --token-fd N] [--config PATH]
 //	ct-agent uninstall [--yes] [--config PATH]
 package main
 
@@ -57,13 +58,18 @@ Usage:
   ct-agent update [--server URL] [--check] [--no-restart] [--json]
                                                        download, verify and install the latest ct-agent binary
   ct-agent recommend [--modality NAME] [--json]        classify this compute provider's hardware and recommend backends and models
+  ct-agent leave [--token-stdin | --token-fd N]        take the box off the network for good: it asks for the owner key
+                                                       and the box's name, then offers to remove the local files
   ct-agent uninstall [--yes]                           stop the agent and remove local files under ~/.communitytokens
   ct-agent version
 
 Each command takes --config PATH (default ~/.communitytokens/config.json). One configuration holds one
 box on one gateway: a second gateway on this computer takes a second --config.
 
-After uninstall, local files and the box token on this computer are gone.
+Leave removes the box from its gateway: ledger rows stay public under its name, and showcase pages
+stay published. It needs the owner key and the box token on this computer, so run it before uninstall.
+
+Uninstall deletes the local files alone, the box token with them.
 Public ledger rows stay public, and the box card stays listed offline until an operator releases the name.
 
 A program that supervises ct-agent can keep the box token out of config.json: enroll
@@ -103,6 +109,9 @@ var listGateways = agent.Gateways
 // stdin is where --token-stdin reads; nil is os.Stdin. Tests stand in for it.
 var stdin io.Reader
 
+// terminal opens the terminal the prompts read; tests stand in for it.
+var terminal = openTerminal
+
 // drainRequest closes when the supervisor asks run to drain (drainSignal). main makes it, and nil
 // never closes. Tests stand in for it.
 var drainRequest <-chan struct{}
@@ -125,6 +134,7 @@ var synopsis = map[string]string{
 	"service":   "ct-agent service <install|remove> [--config PATH]",
 	"update":    "ct-agent update [--server URL] [--check] [--no-restart] [--json] [--config PATH]",
 	"recommend": "ct-agent recommend [--modality NAME] [--json] [--config PATH]",
+	"leave":     "ct-agent leave [--token-stdin | --token-fd N] [--config PATH]",
 	"uninstall": "ct-agent uninstall [--yes] [--config PATH]",
 }
 
@@ -164,7 +174,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "ct-agent %s (%s)\n", agent.Version, agent.Revision)
 		return 0
-	case "gateways", "enroll", "configure", "run", "status", "stop", "service", "update", "recommend", "uninstall":
+	case "gateways", "enroll", "configure", "run", "status", "stop", "service", "update", "recommend", "leave", "uninstall":
 	default:
 		_, _ = fmt.Fprintf(stderr, "ct-agent: unknown command %q\n\n%s", cmd, usage)
 		return 2
@@ -207,7 +217,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fs.BoolVar(vouchedOnly, "vouched-only", false, "accept calls only from community-vouched consumer keys or enrolled box owners")
 	}
 	tokenStdin, tokenFD, noSaveToken := new(bool), new(int), new(bool)
-	if cmd == "enroll" || cmd == "run" {
+	if cmd == "enroll" || cmd == "run" || cmd == "leave" {
 		fs.BoolVar(tokenStdin, "token-stdin", false, "read the box token from the first line of standard input; "+
 			"for a supervisor that keeps the token out of config.json")
 		fs.IntVar(tokenFD, "token-fd", -1, "read the box token from the first line of inherited file `descriptor` N "+
@@ -348,7 +358,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if msg != "" {
 		return usageError(msg)
 	}
-	want := map[string]int{"gateways": 0, "enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "update": 0, "recommend": 0, "uninstall": 0}[cmd]
+	want := map[string]int{"gateways": 0, "enroll": 1, "configure": 0, "run": 0, "status": 0, "stop": 0, "service": 1, "update": 0, "recommend": 0, "leave": 0, "uninstall": 0}[cmd]
 	if len(pos) != want {
 		return failed(2, &event.Failure{Code: event.CodeUsage, Message: "Usage: " + synopsis[cmd]},
 			func() { _, _ = fmt.Fprintf(stderr, "Usage: %s\n", synopsis[cmd]) })
@@ -402,7 +412,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if events != nil {
 			return nil, func() {}
 		}
-		return promptInput(os.Stdin, openTerminal)
+		return promptInput(os.Stdin, terminal)
 	}
 	if events != nil { // standard output holds the JSON lines alone
 		env.Out = stderr
@@ -453,12 +463,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			Modality: *modality,
 			JSON:     *jsonOut,
 		})
+	case "leave":
+		in, done := promptInput(os.Stdin, terminal)
+		defer done()
+		env.In, env.ReadSecret = in, hiddenLine(in)
+		err = agent.Leave(ctx, env)
 	case "uninstall":
 		if !*yes {
 			if stdin != nil {
 				env.In = stdin
 			} else {
-				in, done := promptInput(os.Stdin, openTerminal)
+				in, done := promptInput(os.Stdin, terminal)
 				env.In = in
 				defer done()
 			}

@@ -1187,6 +1187,48 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := releaseBox(ctx, tx, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LeaveBox is ReleaseBox for a producer who proved the box's owner key and box token. In the
+// transaction that deletes the box it checks that the box still has the key ownerKeyID and the token
+// that hashes to tokenHash, and that neither the box nor the key is disabled, so a re-enrollment that
+// lands after the proof keeps its box. sql.ErrNoRows when any of that no longer holds.
+func (s *Store) LeaveBox(ctx context.Context, name, ownerKeyID, tokenHash string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM boxes b JOIN keys k ON k.id=b.owner_key_id
+WHERE b.name=? AND b.owner_key_id=? AND b.token_hash=? AND b.token_hash<>'' AND b.disabled=0 AND k.disabled=0)`,
+		name, ownerKeyID, tokenHash).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return sql.ErrNoRows
+	}
+	if err := releaseBox(ctx, tx, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// BoxLeft reports whether no box is called name now and tokenHash is the hash of a token that a box
+// of that name once had: a box that left, or that the operator released.
+func (s *Store) BoxLeft(ctx context.Context, name, tokenHash string) (bool, error) {
+	var left bool
+	err := s.db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM boxes WHERE name=?)
+AND EXISTS(SELECT 1 FROM enrollments WHERE box=? AND box_token_hash=? AND box_token_hash<>'')`, name, name, tokenHash).Scan(&left)
+	return left, err
+}
+
+// releaseBox does ReleaseBox's work in tx.
+func releaseBox(ctx context.Context, tx *sql.Tx, name string) error {
 	// Ahead of the box's row, which holds the owner key.
 	if _, err := tx.ExecContext(ctx, `UPDATE showcases SET owner_box='',
 owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_key_id<>''), ?) WHERE owner_id=?`,
@@ -1216,12 +1258,10 @@ owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_ke
 OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		`UPDATE vouches SET revoked_at=? WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
-		time.Now().UTC().Unix(), VouchSubjectBox, name, name); err != nil {
-		return err
-	}
-	return tx.Commit()
+		time.Now().UTC().Unix(), VouchSubjectBox, name, name)
+	return err
 }
 
 func (s *Store) SetSetting(ctx context.Context, name, value string) error {

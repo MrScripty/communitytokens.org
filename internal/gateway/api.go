@@ -118,7 +118,7 @@ type Gateway struct {
 	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
-	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts per client address
+	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -155,6 +155,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/boxes/{name}/performance", g.boxPerformance)
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
+	m.HandleFunc("POST /api/boxes/{name}/leave", g.leaveNetwork)
 	m.HandleFunc("POST /api/presence", g.startPresence)
 	m.HandleFunc("PUT /api/presence", g.renewPresence)
 	m.HandleFunc("DELETE /api/presence", g.stopPresence)

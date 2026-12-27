@@ -603,7 +603,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	// The box's old token is void: an agent still connected with it, or a released name's previous
 	// agent, goes now.
-	g.hub.drop(e.Box)
+	g.hub.drop(e.Box, "Confirm enrolled the box again, which voids the token it connected with")
 	log.Printf("box %s: enrollment confirmed (owner key %s)", e.Box, ownerID)
 	// Genesis Member, and GPU Contributor from the enrollment's card.
 	g.checkBadges(sctx, e.Box, false)
@@ -661,8 +661,8 @@ func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"box": box, "token": token})
 }
 
-// drop closes box's agent connection, if one is up: Confirm has voided its token.
-func (h *Hub) drop(box string) {
+// drop closes box's agent connection, if one is up, for the reason why: the box's token is void.
+func (h *Hub) drop(box, why string) {
 	h.mu.Lock()
 	var ac *agentConn
 	if b := h.boxes[box]; b != nil {
@@ -670,6 +670,6 @@ func (h *Hub) drop(box string) {
 	}
 	h.mu.Unlock()
 	if ac != nil {
-		ac.closeWith("Confirm enrolled the box again, which voids the token it connected with")
+		ac.closeWith(why)
 	}
 }

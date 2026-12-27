@@ -77,12 +77,12 @@ func TestRestartCommands(t *testing.T) {
 // TestUnitServes: a unit counts for the configuration it runs alone.
 func TestUnitServes(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux"} {
-		for _, installed := range []string{"", "/a/c.json", "/a b/c&d.json"} {
+		for _, installed := range []string{"", "/a/c.json", "/a b/c&d.json", `/a "b" \c/<d>'s.json`} {
 			unit, err := renderServiceUnit(goos, "/bin/ct-agent", installed, "/a/ct-agent.log")
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, config := range []string{"/a/c.json", "/a b/c&d.json", "/a"} {
+			for _, config := range []string{"/a/c.json", "/a b/c&d.json", `/a "b" \c/<d>'s.json`, "/a"} {
 				if got := unitServes(goos, unit, config, false); got != (config == installed) {
 					t.Errorf("%s: a unit for %q serves %q: %v", goos, installed, config, got)
 				}

@@ -151,7 +151,7 @@ flowchart TD
     A["Voucher revoked (POST /api/vouches/revoke or admin revoke-vouch)"] --> B["revoked_at = now"]
     C["Voucher box disabled (admin disable-box)"] --> D["Vouch queries skip vouchers whose box or owner key is disabled"]
     H["Voucher's owner key disabled (admin disable-key)"] --> D
-    E["Box name released (admin release-name)"] --> F["ReleaseBox transaction revokes vouches for and by that box"]
+    E["Box name released (admin release-name or ct-agent leave)"] --> F["ReleaseBox transaction revokes vouches for and by that box"]
     B --> G["Vouched-only boxes refuse newly unvouched keys on their next call; cards show the new count within 2 s"]
     D --> G
     F --> G
