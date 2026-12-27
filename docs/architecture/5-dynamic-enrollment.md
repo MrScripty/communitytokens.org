@@ -143,7 +143,7 @@ Seven secrets appear during enrollment. The gateway stores each one as a SHA-256
 | Browser secret | `cts_` and 52 characters | 2 | Page script memory only. Gateway: `enrollments.browser_secret_hash` | Until Confirm or expiry, when the page clears it | `internal/gateway/enroll.go:361-363`, `web/app.js:184`, `web/app.js:356`, `web/app.js:356` |
 | Redeem secret | `cts_` and 52 characters | 14 | Memory of the `ct-agent enroll` process only. Gateway: `enrollments.redeem_secret_hash` | Until the token is collected, the enrollment expires or the agent's 10-minute wait ends; it goes when the enroll process exits | `internal/gateway/enroll.go:452`, `internal/store/store.go:722-726`, `internal/agent/agent.go:826-837` |
 | Confirmation code | 6 characters from `0-9` and `A-Z` without I, L, O, U, printed as `XXX-XXX` | 14 | The producer's terminal screen, then the page's Confirm field. Gateway: `enrollments.confirm_hash`, wrong tries in `confirm_tries` | Until Confirm, the fifth wrong code, or the end of the 10 minutes from start; redeem leaves the deadline where it was | `internal/gateway/enroll.go:49-71`, `internal/gateway/enroll.go:553-565`, `internal/store/store.go:722-740` |
-| Owner key | `ctk_` and 32 characters | 20 | The producer, who saves it; the page shows it once, masked. Gateway: a `keys` row with its hash and `owner_box` set to the box | We haven't found an expiry time for it. The operator's `disable-key` turns it off; `release-name` turns it into a consumer key; re-enrollment keeps it. It lets the producer's own calls go first and proves possession of the box | `internal/gateway/enroll.go:572-573`, `internal/store/store.go:795-804`, `internal/gateway/admin.go:33-38`, `internal/store/store.go:853-855`, `internal/store/store.go:1108`, `internal/gateway/proxy.go:353` |
+| Owner key | `ctk_` and 32 characters | 20 | The producer, who saves it; the page shows it once, masked. Gateway: a `keys` row with its hash and `owner_box` set to the box | We haven't found an expiry time for it. The operator's `disable-key` turns it off; `release-name` and `ct-agent leave` turn it into a consumer key; re-enrollment keeps it. It lets the producer's own calls go first and proves possession of the box | `internal/gateway/enroll.go:572-573`, `internal/store/store.go:795-804`, `internal/gateway/admin.go:33-38`, `internal/store/store.go:853-855`, `internal/store/store.go:1108`, `internal/gateway/proxy.go:353` |
 | Box token | `ctt_` and 52 characters | 22 | `~/.communitytokens/config.json`, mode 0600; the agent never prints it. Gateway: `boxes.token_hash` and `enrollments.box_token_hash` | Handed out once. It works until the name is enrolled again (Confirm clears the hash) or released (the box row is deleted). A disabled box keeps its token and gets 403 | `internal/gateway/enroll.go:625-638`, `internal/agent/agent.go:121-127`, `internal/store/store.go:889-892`, `internal/store/store.go:853-855`, `internal/gateway/hub.go:492-495` |
 
 Where each secret sits, and who hands it to whom. Solid arrows are network calls; dotted arrows are the two hand-offs the producer makes, pasting the command and typing the code.
@@ -224,8 +224,8 @@ flowchart LR
     confirmed -->|first token poll inside the window| collected["confirmed, box token collected"]
     waiting -->|10 minutes from start| expired["expired"]
     redeemed -->|10 minutes from start, or the fifth wrong code| expired
-    waiting -->|release-name, when the name has a box row| expired
-    redeemed -->|release-name, when the name has a box row| expired
+    waiting -->|release-name or leave, when the name has a box row| expired
+    redeemed -->|release-name or leave, when the name has a box row| expired
     confirmed -->|release-name before the pickup| expired
 ```
 
@@ -237,7 +237,7 @@ flowchart LR
 | the token pickup sets `box_token_hash`; the state stays `confirmed` | `internal/store/store.go:874-899` |
 | a request that reads a `waiting` or `redeemed` row at or past `expires_at` marks it `expired` | `internal/gateway/enroll.go:376-395`, `internal/store/store.go:743-747` |
 | the fifth wrong confirmation code | `internal/gateway/enroll.go:54`, `internal/store/store.go:731-740` |
-| the operator's `release-name` deletes the box row, then expires the name's open enrollments: `waiting`, `redeemed`, and `confirmed` with the token uncollected. A name with no box row, such as a first enrollment before Confirm, stops at `no box <name>` and its enrollment stays as it is. A `confirmed` enrollment's name always has a box row, since Confirm inserts or updates it | `internal/store/store.go:1102-1106`, `internal/store/store.go:1121-1122`, `internal/gateway/admin.go:262-263`, `internal/store/store.go:770-862` |
+| the operator's `release-name`, or the producer's `ct-agent leave` (ADR 0069), deletes the box row, then expires the name's open enrollments: `waiting`, `redeemed`, and `confirmed` with the token uncollected. A name with no box row, such as a first enrollment before Confirm, stops at `no box <name>` and its enrollment stays as it is. A `confirmed` enrollment's name always has a box row, since Confirm inserts or updates it | `internal/store/store.go:1102-1106`, `internal/store/store.go:1121-1122`, `internal/gateway/admin.go:262-263`, `internal/store/store.go:770-862` |
 
 The schema allows only these four states (`internal/store/store.go:26`). Expiry happens when a request reads the row; we haven't found a background job that expires enrollments.
 

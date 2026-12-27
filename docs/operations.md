@@ -165,6 +165,23 @@ the ledger rows, ct-agent stops at its next connect with "the operator has
 disabled NAME", and no command undoes it. `box-off` and `box-on` refuse a
 disabled box. The decision is ADR 0036.
 
+## Take a box off for its producer
+
+A producer takes their own box off with `ct-agent leave`, which needs the
+owner key and the box token on the box's computer (ADR 0069). One who lost
+either asks the operator. Check that the box is theirs, then run:
+
+```
+deploy/admin.sh release-name NAME
+```
+
+Both do the same: the box, its badges, its vouches and its connection history
+go, and the name is free. The ledger rows stay public under the name, and the
+showcase pages stay published. The gateway drops the agent at once after a
+leave and within 15 s after `release-name`. It refuses a leave from a box that
+`disable-box` disabled. Its log says `left the network` for each box that
+leaves.
+
 ## Per-key call limits
 
 Each consumer key gets 120 calls in any minute and 2,000 in any 24 hours by
