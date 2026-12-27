@@ -54,6 +54,32 @@ window.CT = (function () {
     return num(n) + " " + (n === 1 ? one : many);
   }
 
+  // place returns a <bdi> holding a declared location, so right-to-left letters in it cannot
+  // reorder the rest of the line.
+  function place(text) {
+    const b = document.createElement("bdi");
+    b.textContent = text;
+    return b;
+  }
+
+  // isolated wraps a declared location in first-strong isolate characters, for SVG text, which
+  // has no <bdi>.
+  function isolated(text) {
+    return "\u2068" + text + "\u2069";
+  }
+
+  // svgEl makes an element of a drawing. Each page that draws has an <svg> to take the namespace from.
+  function svgEl(tag, attrs, cls) {
+    const el = document.createElementNS(document.querySelector("svg").namespaceURI, tag);
+    for (const k of Object.keys(attrs || {})) {
+      el.setAttribute(k, String(attrs[k]));
+    }
+    if (cls) {
+      el.setAttribute("class", cls);
+    }
+    return el;
+  }
+
   function errorOf(data) {
     return data && data.error && typeof data.error.message === "string" ? data.error.message : "";
   }
@@ -294,7 +320,7 @@ window.CT = (function () {
   // siteInfo asks once for the site's settings and shows the Stripe links only when a payment link
   // is set. Without one, or when the settings do not load, the donation page shows its email line.
   // It also fills the key form's rate line with the limits the gateway enforces, and leaves the line
-  // hidden when the settings do not load or lack them.
+  // hidden when the settings do not load or lack them. It returns the settings, or null.
   async function siteInfo() {
     const r = await call("GET", "/api/site");
     rateLine(r.ok && r.data ? r.data.rate_per_minute : undefined, r.ok && r.data ? r.data.rate_per_day : undefined);
@@ -303,7 +329,7 @@ window.CT = (function () {
       for (const p of document.querySelectorAll("[data-donate-fallback]")) {
         p.hidden = false;
       }
-      return;
+      return r.ok ? r.data : null;
     }
     for (const a of document.querySelectorAll("a[data-donate]")) {
       a.href = link;
@@ -319,6 +345,7 @@ window.CT = (function () {
     for (const p of document.querySelectorAll("[data-donate-line]")) {
       p.hidden = false;
     }
+    return r.data;
   }
 
   // rateLine shows each [data-rate-line] with the per-key limits /api/site gave, when both are whole
@@ -486,7 +513,7 @@ window.CT = (function () {
   }
 
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, playLive,
   };
 })();

@@ -68,6 +68,8 @@ type fakeAPI struct {
 	gateways    []map[string]any // the gateways /api/constellation lists; nil lists none
 	gatewayName string           // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
 	boxesDelay  time.Duration    // how long /api/boxes takes to answer
+	offline     int              // how many of the boxes, from the last one back, are offline
+	down        bool             // whether /api/boxes and /api/stats answer 500
 	activityAt  []time.Time      // when each /api/activity request arrived
 	leaderboard map[string]any   // the /api/leaderboard a test sets; nil gives an empty board
 	banter      map[string]any   // the /api/banter a test sets; nil gives idle bunny
@@ -101,7 +103,12 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			f.activityAt = append(f.activityAt, time.Now())
 		}
 		f.hits[r.URL.Path]++
+		down, offline := f.down, f.offline
 		f.mu.Unlock()
+		if down && (r.URL.Path == "/api/boxes" || r.URL.Path == "/api/stats") {
+			http.Error(w, "{}", http.StatusInternalServerError)
+			return
+		}
 		var body any
 		switch r.URL.Path {
 		case "/api/boxes":
@@ -110,7 +117,11 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 				return
 			case <-time.After(delay):
 			}
-			body = f.cards(boxes)
+			cards := f.cards(boxes)
+			for i := max(0, len(cards)-offline); i < len(cards); i++ {
+				cards[i]["status"], cards[i]["in_flight"], cards[i]["queue"] = "offline", 0, 0
+			}
+			body = cards
 		case "/api/stats":
 			s := f.stats(boxes)
 			for k, v := range statsSet {

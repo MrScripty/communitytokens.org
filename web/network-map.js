@@ -3,11 +3,13 @@
 // zooms in on any of them. A peer's boxes come from the peer's own public list, read while the peer
 // is in view. A peer is untrusted: its texts are cleaned, cut to length and written through
 // textContent, and a read of it carries no key and no cookie. dashboard.js hands over what the
-// site's own API gives.
+// site's own API gives. The home page shows the same map standing alone (ADR 0071): this gateway and
+// its boxes, with no controls, no other gateway and no way to move it.
 "use strict";
 
-// createNetworkMap draws the map in #net-svg. The first argument holds what dashboard.js shares.
-function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
+// createNetworkMap draws the map in #net-svg. safeGatewayURL checks a peer's address. A map that
+// stands alone takes none: it draws this gateway where it opens and reads nothing.
+function createNetworkMap({ safeGatewayURL, alone }) {
   // The land, one character a cell: 120 cells round the world, in Web Mercator, from 80 degrees
   // north to 60 south. Drawn for this page from coarse points placed by hand.
   const LAND = [
@@ -84,7 +86,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   const NORTH = 80;
   const SOUTH = -60;
 
-  const { $, num, BOX_RE, show, setText, announce, plural, poller } = CT;
+  const { $, num, BOX_RE, show, setText, announce, plural, poller, svgEl, place, isolated } = CT;
   const EVERY = 2000; // a peer's boxes, as often as the gateway's own
   const AFTER_FAILURE = 10000; // and after a read that failed
   const READ_TIMEOUT = 5000;
@@ -129,6 +131,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   let gateways = [self]; // this one, then the peers in the constellation's order
   let unlisted = 0; // peers past PEER_MAX
   let cards = []; // this gateway's boxes, as /api/boxes gives them
+  let given = false; // whether they came yet
   let browserNodes = []; // its vouched browser tabs
 
   // newGateway is a gateway on the map: what it declares, its cluster (its picture and its boxes, for
@@ -548,6 +551,9 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
 
   // controls sets the buttons, the list and the link to where the map is.
   function controls(near, gw) {
+    if (alone) {
+      return;
+    }
     const visit = $("net-visit");
     const linked = near && !gw.self && gw.origin !== "" && inView(gw);
     if (linked) {
@@ -567,6 +573,9 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   // fillList lists the gateways to go to. The list changes only with their names, so it stays open
   // under a refresh.
   function fillList() {
+    if (alone) {
+      return;
+    }
     const list = $("net-go");
     const want = [["", "Go to"], ["world", "World"]].concat(gateways.map((gw) => [gw.id, isolated(gw.name)]));
     const key = JSON.stringify(want);
@@ -907,6 +916,16 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     return [countText(gw), "Reading its boxes."];
   }
 
+  // familiar picks the boxes of a map that stands alone, which is there for the names people know: as
+  // many as keep their whole names. A narrow drawing has room for a few, so it leaves the offline ones out.
+  function familiar(all, W) {
+    const online = all.filter((c) => c.status === "online");
+    if (W < 600) {
+      return (online.length ? online : all).slice(0, 8);
+    }
+    return online.concat(all.filter((c) => c.status !== "online")).slice(0, 14);
+  }
+
   function drawCluster(gw, W, H) {
     const cl = gw.cluster || (gw.cluster = makeCluster(gw));
     cl.g.setAttribute("display", "inline"); // first: a drawing that is hidden cannot be measured
@@ -914,7 +933,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
       (view.y + view.k * gw.y - (view.k * H) / 2).toFixed(2) + ") scale(" + view.k.toFixed(4) + ")");
     cl.g.dataset.status = gw.online ? "online" : "offline";
     const all = boxesOf(gw);
-    const shown = all.slice(0, NET_MAX).sort(byName);
+    const shown = (alone ? familiar(all, W) : all.slice(0, NET_MAX)).sort(byName);
     const hidden = (gw.self ? cards.length : all.length) - shown.length;
     const note = noteOf(gw, W < 600 ? 28 : 50);
     const key = JSON.stringify([W, H, gw.name, note, hidden,
@@ -923,10 +942,14 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
       cl.key = key;
       if (cl.title !== gw.name) {
         cl.title = gw.name;
-        writeLines(cl.gateway.label, gatewayLines(gw.name, GATEWAY_LINE));
+        writeLines(cl.gateway.label, gatewayLines(gw.name, alone ? 12 : GATEWAY_LINE)); // narrow, where the boxes' names need the room
       }
       writeLines(cl.gateway.note, note);
-      cl.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + (gw.self ? " on the cards below" : " on its dashboard") : "";
+      if (alone) { // the count goes under the drawing: the names need its room
+        setText($("net-places"), hidden > 0 ? "And " + plural(hidden, "more box.", "more boxes.") : "");
+      } else {
+        cl.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + (gw.self ? " on the cards below" : " on its dashboard") : "";
+      }
       layoutNetwork(cl, shown, W, H);
     }
     for (const c of shown) {
@@ -948,7 +971,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   // summarize puts the map into words for a screen reader, and says when no box is online.
   function summarize() {
     const online = cards.filter((c) => c.status === "online");
-    show("net-empty", online.length === 0 && browserNodes.length === 0);
+    show("net-empty", online.length === 0 && browserNodes.length === 0 && (given || !alone));
     const sentence = (list) => list.map((c) => c.name + (c.location ? " (" + isolated(c.location) + ")" : "")).join(", ");
     const offline = cards.filter((c) => c.status !== "online");
     const peers = gateways.filter((gw) => !gw.self);
@@ -1038,7 +1061,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
         cl.nodes.set(c.name, node);
       }
       node.name = c.name;
-      node.loc = typeof c.location === "string" ? c.location : ""; // bidi: shown through isolated() and place()
+      node.loc = typeof c.location === "string" && !alone ? c.location : ""; // bidi: shown through isolated() and place()
       node.tip.textContent = c.isBrowserNode
         ? isolated(c.displayName || c.name) + " (Vouched browser tab · " + (c.model || "wasm") + ")"
         : c.name + (node.loc ? " · " + isolated(node.loc) : "");
@@ -1194,6 +1217,10 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
       forms.push({ kind: "one", name: name, place: " · " + isolated(loc), lines: 1, cost: 1 });
     }
     forms.push({ kind: "name", name: name, place: "", lines: 1, cost: loc ? 10 : 0, moved: !!loc });
+    const cut = alone && name.length > 12 ? name.lastIndexOf("-", Math.ceil(name.length * 0.65)) + 1 : 0;
+    if (cut) { // a long name goes on at its hyphen, on a second line
+      forms.push({ kind: "split", name: name.slice(0, cut), place: name.slice(cut), lines: 2, cost: 2 });
+    }
     for (const k of [24, 16, 10]) {
       if (name.length > k + 1) {
         forms.push({ kind: "cut", name: name.slice(0, k) + "…", place: "", lines: 1, cost: 20 + name.length - k, moved: !!loc });
@@ -1217,6 +1244,7 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     node.label.setAttribute("y", String(ly));
     node.nameT.textContent = f.name;
     node.placeT.textContent = f.place;
+    node.placeT.classList.toggle("place", f.kind !== "split");
     if (f.lines === 2) {
       node.placeT.setAttribute("x", String(lx));
       node.placeT.setAttribute("dy", "1.2em");
@@ -1352,6 +1380,9 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
   // left off the labels. A move on its way to a gateway shows others first, and may pass where there is
   // none: the line is about the one in view, and stays as it was while there is none.
   function underLine(near, aimedAt) {
+    if (alone) {
+      return; // its labels hold no places, and drawCluster counts the boxes it leaves out
+    }
     const gw = !near ? null : inView(aimedAt) ? aimedAt : gateways.find(inView);
     if (near && !gw && flight) {
       return;
@@ -1509,6 +1540,64 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
       boxes.push({ name: c.name, location: clean(c.location, TEXT_MAX), status: c.status === "online" ? "online" : "offline", in_flight: c.in_flight }); // bidi: shown through isolated() and place()
     }
     return boxes;
+  }
+
+  // ---- What the page hands over ----
+
+  const map = {
+    // setBoxes takes this gateway's boxes, as /api/boxes gives them.
+    setBoxes(list) {
+      cards = list;
+      given = true;
+      self.boxesOnline = list.filter((c) => c.status === "online").length;
+      self.boxesTotal = list.length;
+      refresh();
+    },
+    // setTabs takes its vouched browser tabs.
+    setTabs(list) {
+      browserNodes = list;
+      refresh();
+    },
+    // setName takes its name, "" for the default.
+    setName(name) {
+      const next = name || DEFAULT_NAME;
+      if (next !== self.name) {
+        self.name = next;
+        fillList();
+        refresh();
+      }
+    },
+    // name is the name in use.
+    name: () => self.name,
+    // setGateways takes the constellation's list, this gateway in it.
+    setGateways: setGateways,
+    // resize lays everything out again.
+    resize() {
+      for (const gw of gateways) {
+        if (gw.cluster) {
+          gw.cluster.key = "";
+        }
+        if (gw.mark) {
+          gw.mark.key = "";
+        }
+      }
+      underKey = "";
+      refresh();
+    },
+    // flash marks a box of this gateway that finished a call, for a moment.
+    flash(box) {
+      const node = self.cluster && self.cluster.nodes.get(box);
+      if (!node) {
+        return;
+      }
+      node.g.classList.add("flash");
+      window.clearTimeout(node.flashTimer);
+      node.flashTimer = window.setTimeout(() => node.g.classList.remove("flash"), 1600);
+    },
+  };
+  fillList();
+  if (alone) {
+    return map; // it stays where it opened, so the page keeps every key, wheel and finger
   }
 
   // ---- Hands on the map ----
@@ -1687,56 +1776,5 @@ function createNetworkMap({ svgEl, place, isolated, safeGatewayURL }) {
     }
   }
 
-  fillList();
-
-  return {
-    // setBoxes takes this gateway's boxes, as /api/boxes gives them.
-    setBoxes(list) {
-      cards = list;
-      self.boxesOnline = list.filter((c) => c.status === "online").length;
-      self.boxesTotal = list.length;
-      refresh();
-    },
-    // setTabs takes its vouched browser tabs.
-    setTabs(list) {
-      browserNodes = list;
-      refresh();
-    },
-    // setName takes its name, "" for the default.
-    setName(name) {
-      const next = name || DEFAULT_NAME;
-      if (next !== self.name) {
-        self.name = next;
-        fillList();
-        refresh();
-      }
-    },
-    // name is the name in use.
-    name: () => self.name,
-    // setGateways takes the constellation's list, this gateway in it.
-    setGateways: setGateways,
-    // resize lays everything out again.
-    resize() {
-      for (const gw of gateways) {
-        if (gw.cluster) {
-          gw.cluster.key = "";
-        }
-        if (gw.mark) {
-          gw.mark.key = "";
-        }
-      }
-      underKey = "";
-      refresh();
-    },
-    // flash marks a box of this gateway that finished a call, for a moment.
-    flash(box) {
-      const node = self.cluster && self.cluster.nodes.get(box);
-      if (!node) {
-        return;
-      }
-      node.g.classList.add("flash");
-      window.clearTimeout(node.flashTimer);
-      node.flashTimer = window.setTimeout(() => node.g.classList.remove("flash"), 1600);
-    },
-  };
+  return map;
 }

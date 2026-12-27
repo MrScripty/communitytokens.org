@@ -35,7 +35,7 @@ func TestLandingHowItWorks(t *testing.T) {
 			p.wait("images", `[...document.images].every(i => i.complete)`, 10*time.Second)
 
 			if got := eval[string](p, "order", `(() => {
-				const sel = ["h1.ticker", ".hero-art", "#how-it-works", ".roles", "#share-your-computer", "#get-an-api-key", "#compute-community-centre"];
+				const sel = ["h1.ticker", ".hero-map", "#how-it-works", ".roles", "#share-your-computer", "#get-an-api-key", "#compute-community-centre"];
 				const els = sel.map(s => document.querySelector(s));
 				const missing = sel.filter((s, i) => !els[i]);
 				if (missing.length) return "missing " + missing.join(",");
@@ -53,7 +53,7 @@ func TestLandingHowItWorks(t *testing.T) {
 			if got := eval[string](p, "how it works", `(() => {
 				const w = document.querySelector("#how-it-works");
 				if (!w) return "missing";
-				const imgs = [...w.querySelectorAll("img")].map(i => i.getAttribute("src").split("/").pop() + (i.complete && i.naturalWidth > 0 ? "" : "!"));
+				const imgs = [...w.querySelectorAll("ol img")].map(i => i.getAttribute("src").split("/").pop() + (i.complete && i.naturalWidth > 0 ? "" : "!"));
 				return [w.querySelector("h2").textContent, w.querySelectorAll("ol > li").length, imgs.join(",")].join("|");
 			})()`); got != "How it works|4|step-share.png,step-key.png,step-relay.png,step-ledger.png" {
 				t.Errorf("how it works at %s: %s", vp.name, got)
@@ -91,7 +91,7 @@ func TestLandingHowItWorks(t *testing.T) {
 }
 
 // TestHeadFitsAtEveryWidth: from 320 to 1920 px the head never overflows, its tagline never meets
-// the Donate button, and the wordmark is one line that never breaks inside the word. TestNothingPastTheRightEdge checks
+// the Donate button, and the site's name is one line: the wordmark's, or a phone's title bar's. TestNothingPastTheRightEdge checks
 // the sideways fit element by element.
 func TestHeadFitsAtEveryWidth(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
@@ -110,7 +110,10 @@ func TestHeadFitsAtEveryWidth(t *testing.T) {
 				const out = [];
 				if (t.left < d.right && t.right > d.left && t.top < d.bottom && t.bottom > d.top) out.push("tagline overlaps Donate");
 				const w = document.querySelector("header .wordmark"), lh = parseFloat(getComputedStyle(w).lineHeight);
-				if (Math.round(w.getBoundingClientRect().height / lh) !== 1) out.push("wordmark takes more than one line");
+				const phone = innerWidth < 600; // its title bar holds the name, and the live map takes the room
+				if (Math.round(w.getBoundingClientRect().height / lh) !== (phone ? 0 : 1)) out.push(phone ? "wordmark shows on a phone" : "wordmark takes more than one line");
+				const n = document.querySelector("header .titlebar .title"), r = n.getBoundingClientRect();
+				if (n.textContent !== "CommunityTokens.org" || r.width === 0 || r.height > 1.8 * parseFloat(getComputedStyle(n).fontSize)) out.push("the title bar's name takes more than one line");
 				return out.join("|");
 			})()`); got != "" {
 				t.Errorf("head at %d: %s", w, got)
@@ -194,6 +197,9 @@ func TestNothingPastTheRightEdge(t *testing.T) {
 				p.do("open the page", chromedp.Navigate(s.origin+path))
 				p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
 				p.wait("images", `[...document.images].every(i => i.complete)`, 10*time.Second)
+				if path == "/" && w < 600 {
+					p.click("#menu-toggle") // a phone's menu opens at its button
+				}
 				if got := eval[string](p, "edge", js); got != "" {
 					t.Errorf("%s at %d: %s", path, w, got)
 				}

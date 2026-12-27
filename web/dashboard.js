@@ -33,7 +33,7 @@
 
 function main(handed, takeKey) {
   let consumerKey = handed;
-  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, copyText, keyOnClick } = CT;
+  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, copyText, keyOnClick, svgEl, place, isolated } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
   const TOP_EVERY = 5000; // Top boxes, as often as the leaderboard page reads /api/leaderboard
@@ -44,26 +44,11 @@ function main(handed, takeKey) {
   const PAGE = 50; // activity events per request
   const SAFE_ADDR = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const SVG_NS = $("net-svg").namespaceURI;
 
   const finite = (v) => typeof v === "number" && Number.isFinite(v);
   // A figure the API did not give shows as a dash, never as 0 or a guess.
   const DASH = "–";
   const n = (v) => (finite(v) ? num(v) : DASH);
-
-  // place returns a <bdi> holding a declared location, so right-to-left letters in it cannot
-  // reorder the rest of the line.
-  function place(text) {
-    const b = document.createElement("bdi");
-    b.textContent = text;
-    return b;
-  }
-
-  // isolated wraps a declared location in first-strong isolate characters, for SVG text, which
-  // has no <bdi>.
-  function isolated(text) {
-    return "\u2068" + text + "\u2069";
-  }
 
   function span(cls, text) {
     const s = document.createElement("span");
@@ -205,17 +190,6 @@ function main(handed, takeKey) {
     renderThroughput();
   }
 
-  function svgEl(tag, attrs, cls) {
-    const el = document.createElementNS(SVG_NS, tag);
-    for (const k of Object.keys(attrs || {})) {
-      el.setAttribute(k, String(attrs[k]));
-    }
-    if (cls) {
-      el.setAttribute("class", cls);
-    }
-    return el;
-  }
-
   // renderThroughput draws one bar per minute, oldest first; the last is the current minute,
   // still filling. Heights are relative to the hour's peak.
   function renderThroughput() {
@@ -289,7 +263,7 @@ function main(handed, takeKey) {
   }
 
   // The map of gateways, this one and its boxes first: network-map.js.
-  const map = createNetworkMap({ svgEl, place, isolated, safeGatewayURL });
+  const map = createNetworkMap({ safeGatewayURL });
 
   // pollGatewayName reads the gateway's name from /api/site. A failed read leaves the name as it was.
   async function pollGatewayName() {

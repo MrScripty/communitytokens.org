@@ -9,7 +9,7 @@
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
   const STATUS_EVERY = 2000;
-  const CARDS_EVERY = 5000;
+  const NETWORK_EVERY = 10000; // the map, its figures and the key's examples: the home page has more visitors than the dashboard
 
   // The agent prints the site's address with #<box>. Cards live on the dashboard, so a box name
   // in the fragment that names nothing on this page goes there.
@@ -57,6 +57,68 @@
     const server = location.host === "communitytokens.org" ? "" : "CT_SERVER=" + location.origin + " ";
     updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
+
+  // On a phone the menu folds behind a button, so the live map is on the first screen (style.css).
+  // Without scripts the button stays hidden and the menu open.
+  const menu = $("menubar");
+  function foldMenu(folded) {
+    menu.classList.toggle("folded", folded);
+    $("menu-toggle").setAttribute("aria-expanded", String(!folded));
+  }
+  show("menu-toggle", true);
+  foldMenu(true);
+  $("menu-toggle").addEventListener("click", () => foldMenu(!menu.classList.contains("folded")));
+  menu.addEventListener("click", (ev) => {
+    if (ev.target.closest("a")) {
+      foldMenu(true);
+    }
+  });
+
+  // ---- The live network ----
+
+  // The dashboard's map, standing alone, and three figures of /api/stats. A figure the API did not
+  // give shows as a dash. When a read fails the map and the figures stay, and the line under them
+  // says when they are from.
+  let cards = [];
+  let readAt = null; // when both last answered
+  const map = createNetworkMap({ alone: true });
+  const networkPoller = poller(pollNetwork, NETWORK_EVERY);
+
+  async function pollBoxes() {
+    const r = await call("GET", "/api/boxes");
+    if (!r.ok || !Array.isArray(r.data)) {
+      return false;
+    }
+    cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
+    map.setBoxes(cards);
+    renderExamples();
+    return true;
+  }
+
+  async function pollFigures() {
+    const r = await call("GET", "/api/stats");
+    if (!r.ok || !r.data) {
+      return false;
+    }
+    for (const el of document.querySelectorAll("[data-net-figure]")) {
+      const v = r.data[el.dataset.netFigure];
+      setText(el, typeof v === "number" && Number.isFinite(v) ? num(v) : "–");
+    }
+    return true;
+  }
+
+  async function pollNetwork() {
+    const [boxes, figures] = await Promise.all([pollBoxes(), pollFigures()]);
+    if (boxes && figures) {
+      readAt = new Date();
+    }
+    say($("net-status"), boxes && figures ? "" : "Cannot reach the server." +
+      (readAt ? " The map and the figures are from " + clock(readAt) + "." : " Trying again."), true);
+  }
+
+  // The map is laid out for the drawing's size and the page's font.
+  window.addEventListener("resize", () => map.resize());
+  document.fonts.ready.then(() => map.resize());
 
   // ---- Share your computer ----
 
@@ -503,8 +565,6 @@
   // ---- Get an API key ----
 
   let consumerKey = "";
-  let cards = [];
-  const cardsPoller = poller(pollCards, CARDS_EVERY);
 
   $("accept").addEventListener("change", () => {
     if ($("accept").checked) {
@@ -576,11 +636,10 @@
     setSecret("key-value", consumerKey);
     showVouch(typeof r.data.label === "string" && /^[a-z2-7]{6}$/.test(r.data.label) ? r.data.label : "");
     btn.textContent = "Get another key";
-    await pollCards(); // the examples name the first online box
+    await pollBoxes(); // the examples name the first online box
     renderExamples();
     show("key-result", true);
     reveal($("key-result"), $("key-result-title"));
-    cardsPoller.start();
   });
 
   // The vouch part names the key by its public label, which the ledger shows too, and links to the
@@ -625,15 +684,7 @@
   }
   $("key-vouch-refresh").addEventListener("click", checkVouches);
 
-  // The examples call the first online box; its card is read only while a key is shown.
-  async function pollCards() {
-    const r = await call("GET", "/api/boxes");
-    if (r.ok && Array.isArray(r.data)) {
-      cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
-      renderExamples();
-    }
-  }
-
+  // The examples call the first online box.
   function renderExamples() {
     if (!consumerKey) {
       return;
@@ -855,7 +906,11 @@
     }
   }
 
+  networkPoller.start();
   loadHomeShowcase();
   CT.playLive();
-  CT.siteInfo();
+  CT.siteInfo().then((site) => {
+    const name = site && typeof site.gateway_name === "string" ? site.gateway_name : "";
+    map.setName(name.length <= 40 ? name : "");
+  });
 })();

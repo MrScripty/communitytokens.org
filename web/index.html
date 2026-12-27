@@ -12,6 +12,7 @@
 <link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
 <link rel="stylesheet" href="/style.css">
 <script src="/common.js" defer></script>
+<script src="/network-map.js" defer></script>
 <script src="/presence.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/window-buttons.js" defer></script>
@@ -48,8 +49,9 @@
         <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
       </picture>
     </a>
+    <button type="button" id="menu-toggle" class="menu-toggle" aria-expanded="false" aria-controls="menubar" hidden>Menu</button>
     <nav class="menubar-wrap" aria-label="Sections">
-      <ul class="menubar">
+      <ul id="menubar" class="menubar">
         <li><a href="#how-it-works">How it works</a></li>
         <li><a href="#share-your-computer">Compute provider</a></li>
         <li><a href="#get-an-api-key">AI user</a></li>
@@ -70,6 +72,35 @@
 
 <section class="hero" aria-labelledby="hero-title">
   <h1 id="hero-title" class="ticker" tabindex="0"><span class="ticker-track"><span class="ticker-run"><span class="line"><span class="year">1999:</span> The People Shared Music.</span> <span class="line"><span class="year">2026:</span> The People Share Compute.</span> <span class="line"><span class="year">The Next Frontier:</span> Community-Powered Intelligence.</span></span> <span class="ticker-run" aria-hidden="true"><span class="tick"><span class="year">1999:</span> The People Shared Music.</span> <span class="tick"><span class="year">2026:</span> The People Share Compute.</span> <span class="tick"><span class="year">The Next Frontier:</span> Community-Powered Intelligence.</span></span></span></h1>
+  <section id="network-window" class="window hero-map" aria-labelledby="network-title">
+    <div class="titlebar">
+      <h2 id="network-title">Global Compute Network</h2>
+      <span class="title-buttons">
+        <button type="button" class="tb-min" aria-label="Minimize Global Compute Network"><span></span></button>
+        <button type="button" class="tb-max" aria-label="Maximize Global Compute Network"><span></span></button>
+        <button type="button" class="tb-close" aria-label="Close Global Compute Network"><span></span></button>
+      </span>
+    </div>
+    <div class="window-body">
+      <div id="net" class="net screen-body">
+        <svg id="net-svg" role="img" aria-labelledby="network-title net-summary"></svg>
+      </div>
+      <div class="net-foot">
+        <ul class="net-figures" aria-label="The network now">
+          <li><strong data-net-figure="boxes_online">–</strong> boxes online</li>
+          <li><strong data-net-figure="calls_today">–</strong> calls today</li>
+          <li><strong data-net-figure="tokens_all">–</strong> Community Tokens served</li>
+        </ul>
+      </div>
+      <p id="net-status" class="net-status" role="status">Waiting for the first figures.</p>
+      <p id="net-empty" class="net-status" hidden>Waiting for a box to come online.</p>
+      <div class="net-foot">
+        <p id="net-places" class="hint"></p>
+        <a href="/dashboard">Open the dashboard</a>
+      </div>
+      <p id="net-summary" class="visually-hidden"></p>
+    </div>
+  </section>
   <div class="hero-side">
     <div class="buttons hero-paths">
       <a class="button go" id="try-public-ai" href="/messenger">Try Public AI</a>
@@ -78,7 +109,6 @@
     </div>
     <div class="buttons hero-secondary">
       <a class="button" href="#get-an-api-key">Get an API key</a>
-      <a class="button" href="/dashboard">Open the dashboard</a>
       <a class="button" href="/showcase">Community showcase</a>
     </div>
     <div class="mascots">
@@ -86,22 +116,6 @@
       <picture><source type="image/webp" srcset="/img/bear.webp"><img src="/img/bear.png" width="280" height="280" alt="Pixel bear mascot"></picture>
       <picture><source type="image/webp" srcset="/img/critter.webp"><img src="/img/critter.png" width="280" height="280" alt="Pixel critter mascot: a green seed with a blue leaf"></picture>
       <picture><source type="image/webp" srcset="/img/wizard.webp"><img src="/img/wizard.png" width="280" height="280" alt="Pixel wizard lizard mascot"></picture>
-    </div>
-  </div>
-  <div class="window hero-art">
-    <div class="titlebar">
-      <p class="title">Community Compute</p>
-      <span class="title-buttons">
-        <button type="button" class="tb-min" aria-label="Minimize Community Compute"><span></span></button>
-        <button type="button" class="tb-max" aria-label="Maximize Community Compute"><span></span></button>
-        <button type="button" class="tb-close" aria-label="Close Community Compute"><span></span></button>
-      </span>
-    </div>
-    <div class="window-body">
-      <picture>
-        <source type="image/webp" srcset="/img/hero.webp">
-        <img src="/img/hero.png" width="1536" height="1024" alt="Pixel art: five home computers linked by green lines to a glowing globe, under a starry sky beside a city skyline on the water">
-      </picture>
     </div>
   </div>
 </section>
@@ -115,7 +129,11 @@
       <button type="button" class="tb-close" aria-label="Close How it works"><span></span></button>
     </span>
   </div>
-  <div class="window-body">
+  <div class="window-body how-body">
+    <picture>
+      <source type="image/webp" srcset="/img/hero.webp">
+      <img class="how-art" src="/img/hero.png" width="1536" height="1024" loading="lazy" alt="Pixel art: five home computers linked by green lines to a glowing globe, under a starry sky beside a city skyline on the water">
+    </picture>
     <ol class="steps">
       <li>
         <picture><source type="image/webp" srcset="/img/step-share.webp"><img src="/img/step-share.png" width="256" height="256" alt="Pixel computer with a heart above it, holding its power plug"></picture>
