@@ -804,6 +804,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     "   OOOOOOOOO  ",
   ];
   const PC_CELLS = 14;
+  const HIT = 24.5; // px: the least space to press a box in, as the windows' buttons have (--hit)
   const NET_PAD = 4; // computers and labels keep this far inside the drawing
   const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
   const GATEWAY_LINE = 24; // characters a line of the gateway's label holds before it wraps at a space
@@ -844,7 +845,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
 
   function makeNode(cl, name) {
     const link = svgEl("line", {}, "link");
-    const g = svgEl("g", { "data-box": name }, "node");
+    // A link for the mouse and the finger (ADR 0072). The keyboard has the list, so Tab passes the map.
+    const g = svgEl("a", { "data-box": name, tabindex: "-1" }, "node");
+    const hit = svgEl("rect", {}, "hit");
     const tip = svgEl("title", {}, ""); // the label in full, on hover
     const icon = pixelComputer();
     const label = svgEl("text", { "text-anchor": "middle" }, "net-label");
@@ -852,10 +855,32 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     nameT.textContent = name;
     const placeT = svgEl("tspan", {}, "net-label place");
     label.append(nameT, placeT);
-    g.append(tip, icon, label);
+    g.append(tip, hit, icon, label);
     cl.links.append(link);
     cl.boxes.append(g);
-    return { g: g, link: link, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
+    return { g: g, link: link, hit: hit, at: [0, 0], size: 0, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
+  }
+
+  // heroOf is the address of a box's Hero Profile, on the gateway it belongs to; "" for a browser tab,
+  // which has none, and for a peer with no address.
+  function heroOf(gw, c) {
+    return c.isBrowserNode || (!gw.self && !gw.origin) ? "" : (gw.self ? "" : gw.origin) + "/hero/" + encodeURIComponent(c.name);
+  }
+
+  // linkNode points a box at its profile, and keeps the space to press at 24 px or more at any zoom.
+  function linkNode(gw, c, node) {
+    const to = heroOf(gw, c);
+    if (to && node.g.getAttribute("href") !== to) {
+      node.g.setAttribute("href", to);
+      if (!gw.self) { // another site: it opens beside this one, and hears nothing of it
+        node.g.setAttribute("target", "_blank");
+        node.g.setAttribute("rel", "noopener noreferrer");
+      }
+    }
+    const side = Math.max(node.size, HIT / view.k);
+    for (const [k, v] of [["x", node.at[0] - side / 2], ["y", node.at[1] - side / 2], ["width", side], ["height", side]]) {
+      node.hit.setAttribute(k, v.toFixed(1));
+    }
   }
 
   function makeCluster(gw) {
@@ -945,9 +970,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         writeLines(cl.gateway.label, gatewayLines(gw.name, alone ? 12 : GATEWAY_LINE)); // narrow, where the boxes' names need the room
       }
       writeLines(cl.gateway.note, note);
-      if (alone) { // the count goes under the drawing: the names need its room
-        setText($("net-places"), hidden > 0 ? "And " + plural(hidden, "more box.", "more boxes.") : "");
-      } else {
+      if (!alone) { // the home page has a list of every box under its drawing
         cl.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + (gw.self ? " on the cards below" : " on its dashboard") : "";
       }
       layoutNetwork(cl, shown, W, H);
@@ -960,6 +983,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       if (!node) {
         continue;
       }
+      linkNode(gw, c, node);
       const online = c.status === "online";
       const serving = online && finite(c.in_flight) && c.in_flight > 0;
       const kind = c.isBrowserNode ? "wasm-tab" : "dedicated";
@@ -968,6 +992,35 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         el.setAttribute("data-kind", kind);
         el.classList.toggle("serving", serving);
       }
+    }
+  }
+
+  // listBoxes fills the home page's list of every box, online ones first, each a link to its Hero
+  // Profile. It is made again only when a box or a status changes, and the focus stays on its box.
+  let listKey = "";
+  function listBoxes() {
+    const all = cards.map((c) => ({ name: c.name, online: c.status === "online" }))
+      .sort((a, b) => Number(b.online) - Number(a.online) || byName(a, b));
+    show("net-list", all.length > 0);
+    const key = JSON.stringify(all);
+    if (key === listKey) {
+      return;
+    }
+    listKey = key;
+    setText($("net-list-title"), all.length === 1 ? "List the box" : "List all " + num(all.length) + " boxes");
+    const list = $("net-boxes");
+    const held = list.contains(document.activeElement) ? document.activeElement.getAttribute("href") : "";
+    list.replaceChildren(...all.map((b) => {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = heroOf(self, b);
+      a.textContent = b.name;
+      li.append(a, b.online ? " online" : " offline");
+      return li;
+    }));
+    const again = held && [...list.querySelectorAll("a")].find((a) => a.getAttribute("href") === held);
+    if (again) {
+      again.focus({ preventScroll: true });
     }
   }
 
@@ -983,6 +1036,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     if (alone && !given) {
       setText($("net-summary"), "Waiting for the first figures.");
       return;
+    }
+    if (alone) {
+      listBoxes();
     }
     setText($("net-summary"),
       plural(online.length, "box", "boxes") + " online" +
@@ -1134,6 +1190,8 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       const [x, y] = best.plan.at[i];
       const half = best.plan.s / 2;
       node.icon.setAttribute("transform", "translate(" + (x - half).toFixed(1) + " " + (y - half).toFixed(1) + ") scale(" + best.plan.px + ")");
+      node.at = [x, y];
+      node.size = best.plan.s;
       node.link.setAttribute("x1", String(cx));
       node.link.setAttribute("y1", String(cy));
       node.link.setAttribute("x2", x.toFixed(1));
@@ -1388,7 +1446,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   // none: the line is about the one in view, and stays as it was while there is none.
   function underLine(near, aimedAt) {
     if (alone) {
-      return; // its labels hold no places, and drawCluster counts the boxes it leaves out
+      return; // its labels hold no places, and its list has the boxes it leaves out
     }
     const gw = !near ? null : inView(aimedAt) ? aimedAt : gateways.find(inView);
     if (near && !gw && flight) {
@@ -1706,6 +1764,15 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   // On the window: until a drag has the pointer, its button can go up outside the drawing.
   window.addEventListener("pointerup", release);
   window.addEventListener("pointercancel", release);
+
+  // A box is a link. The browser would drag it off as one, and a drag of the map that starts on it
+  // must open nothing.
+  svg.addEventListener("dragstart", (ev) => ev.preventDefault());
+  svg.addEventListener("click", (ev) => {
+    if (dragged) {
+      ev.preventDefault();
+    }
+  }, true);
 
   // A click on a gateway in the world goes to it; a double-click zooms in where it lands. The second
   // click of one that went to a gateway zooms no further.

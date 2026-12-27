@@ -218,7 +218,7 @@ func checkMap(t *testing.T, p *tab, what string) {
 			const of = g.dataset.gateway || g.dataset.box || g.closest(".cluster").dataset.gateway;
 			for (const el of g.querySelectorAll("image, .pc, text")) if (shown(el) && (el.tagName !== "text" || el.textContent)) items.push([of + "'s " + (el.tagName === "text" ? "label" : "picture"), R(el)]);
 		}
-		for (const el of document.querySelectorAll("#net button, #net select, #net a")) if (shown(el)) items.push(["the control " + (el.id || el.textContent), R(el)]);
+		for (const el of document.querySelectorAll("#net button, #net select, #net a:not(.node)")) if (shown(el)) items.push(["the control " + (el.id || el.textContent), R(el)]);
 		const out = [];
 		items.forEach(([w, a], i) => {
 			if (a.left < d.left - 0.5 || a.right > d.right + 0.5 || a.top < d.top - 0.5 || a.bottom > d.bottom + 0.5) out.push(w + " is outside the drawing");

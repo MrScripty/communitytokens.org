@@ -213,6 +213,27 @@ a {
   top: 1rem;
 }
 
+/* The way past the dashboard's map stands on it while it has the focus. */
+#network-window .window-body {
+  position: relative;
+}
+
+.net-skip {
+  left: 1.6rem;
+  right: 1.6rem;
+  clip-path: inset(50%);
+}
+
+.window .net-skip {
+  color: var(--black);
+  /* on: --green */
+}
+
+.net-skip:focus {
+  top: 1.6rem;
+  clip-path: none;
+}
+
 .page {
   max-width: 1400px;
   margin: 0 auto;
@@ -824,6 +845,30 @@ html.has-taskbar .window.is-max {
 
 .net-foot a {
   margin-left: auto;
+}
+
+/* Every box as a link with its status. Open, the list has the row to itself. */
+.net-list summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+
+.net-list[open] {
+  flex-basis: 100%;
+}
+
+.net-list ul {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+  gap: 0 1rem;
+}
+
+.net-list li a {
+  display: inline-block;
+  padding-block: 0.2rem;
 }
 
 /* While it is empty the status takes no place in the row, and stays there for screen readers. */
@@ -1633,6 +1678,25 @@ pre.code code {
 .link.serving {
   stroke-width: 6;
   stroke-dasharray: 10 6;
+}
+
+/* A box is a link to its Hero Profile, drawn as before. */
+.node {
+  text-decoration: none;
+}
+
+.node[href] {
+  cursor: pointer;
+}
+
+.node .hit {
+  fill: transparent;
+}
+
+@media (hover: hover) {
+  .node[href]:hover .net-label {
+    text-decoration: underline;
+  }
 }
 
 .node .px-o {
