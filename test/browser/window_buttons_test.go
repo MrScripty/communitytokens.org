@@ -1195,11 +1195,12 @@ var lookPages = []lookPage{
 // port, the two 1536 px pictures, which Chrome scales down a little differently from one load
 // of the same page to the next, and the throughput chart, whose bars end between two pixels and
 // now and then get another shade there), takes the focus off the page, waits until every picture is
-// decoded, and gives the page two frames to draw. Hidden things keep their place, so the frames
+// decoded, the ones inside a drawing too, and gives the page two frames to draw. Hidden things keep their place, so the frames
 // around them are still compared.
 const jsSteady = `(async () => {
 	if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
-	await Promise.all([...document.images].map((i) => i.decode().catch(() => null)));
+	const drawn = [...document.querySelectorAll("svg image")].map((i) => { const pic = new Image(); pic.src = i.href.baseVal; return pic; });
+	await Promise.all([...document.images, ...drawn].map((i) => i.decode().catch(() => null)));
 	const hide = new Set(document.querySelectorAll("#console-lines, #activity, #ledger-updated, #thr-svg, [data-f=seen], [data-f=hours]"));
 	for (const img of document.images) if (img.naturalWidth >= 1000) hide.add(img);
 	const port = ":" + location.port;
