@@ -30,6 +30,7 @@ func TestChatHandler(t *testing.T) {
 		"/messenger":                    "text/html; charset=utf-8",
 		"/_/messenger.js":               "text/javascript; charset=utf-8",
 		"/_/window-buttons.js":          "text/javascript; charset=utf-8",
+		"/_/presence.js":                "text/javascript; charset=utf-8",
 		"/_/messenger.css":              "text/css; charset=utf-8",
 		"/_/img/bunny-128.png":          "image/png",
 		"/_/img/bear-128.png":           "image/png",
@@ -105,8 +106,8 @@ func TestChatFilesUsed(t *testing.T) {
 		if m == "/_/status" || m == "/_/site" { // the gateway's answers on a box host
 			continue
 		}
-		if m == "/_/window-buttons.js" { // the site's own window script, served here too
-			if _, err := fs.Stat(files, "window-buttons.js"); err != nil {
+		if m == "/_/window-buttons.js" || m == "/_/presence.js" { // the site's own scripts, served here too
+			if _, err := fs.Stat(files, strings.TrimPrefix(m, "/_/")); err != nil {
 				t.Errorf("%s is named and not embedded", m)
 			}
 			continue
@@ -147,8 +148,9 @@ func TestChatKeepsToCSP(t *testing.T) {
 		}
 	}
 	scripts := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
-	if len(scripts) != 2 || scripts[0] != `<script src="/_/messenger.js">` || scripts[1] != `<script src="/_/window-buttons.js" defer>` {
-		t.Errorf("scripts %q, want /_/messenger.js, neither deferred nor async, then /_/window-buttons.js deferred", scripts)
+	if len(scripts) != 3 || scripts[0] != `<script src="/_/messenger.js">` || scripts[1] != `<script src="/_/presence.js" defer>` ||
+		scripts[2] != `<script src="/_/window-buttons.js" defer>` {
+		t.Errorf("scripts %q, want /_/messenger.js, neither deferred nor async, then /_/presence.js and /_/window-buttons.js deferred", scripts)
 	}
 	js += read(t, "window-buttons.js") // it runs on the box host too
 	head, _, ok := strings.Cut(html, "</head>")

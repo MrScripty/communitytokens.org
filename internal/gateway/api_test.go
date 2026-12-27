@@ -349,6 +349,48 @@ func (e *gwEnv) rows(table string) int {
 	return n
 }
 
+// dump is every row of every table, read through a connection of its own.
+func (e *gwEnv) dump() string {
+	e.t.Helper()
+	db, err := sql.Open("sqlite", e.dbPath)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	read := func(query string) [][]any {
+		rows, err := db.QueryContext(e.t.Context(), query)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		cols, err := rows.Columns()
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		var out [][]any
+		for rows.Next() {
+			vals, to := make([]any, len(cols)), make([]any, len(cols))
+			for i := range vals {
+				to[i] = &vals[i]
+			}
+			if err := rows.Scan(to...); err != nil {
+				e.t.Fatal(err)
+			}
+			out = append(out, vals)
+		}
+		if err := rows.Err(); err != nil {
+			e.t.Fatal(err)
+		}
+		return out
+	}
+	var b strings.Builder
+	for _, table := range read(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`) {
+		name := fmt.Sprint(table[0])
+		fmt.Fprintf(&b, "%s: %v\n", name, read(`SELECT * FROM "`+name+`"`))
+	}
+	return b.String()
+}
+
 // exec runs one statement through a connection of its own, to set up a state no route reaches.
 func (e *gwEnv) exec(query string, args ...any) {
 	e.t.Helper()

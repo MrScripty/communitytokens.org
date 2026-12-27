@@ -254,6 +254,38 @@ document.addEventListener("DOMContentLoaded", () => {
     $("hero-dir-list").replaceChildren(...items);
   }
 
+  // drawStatuses shows the box's status and, beside it, what its owner shares of their own.
+  function drawStatuses(card) {
+    const online = card.status === "online";
+    setText($("hero-status"), online ? "Box: online" : "Box: offline");
+    $("hero-status").className = online ? "hero-status online" : "hero-status";
+    const owner = CTPresence.statusOf(card.owner_status);
+    setText($("hero-owner"), owner ? "Owner: " + owner : "");
+    $("hero-owner").className = owner === "online" ? "hero-status online" : "hero-status";
+    $("hero-owner").hidden = owner === "";
+  }
+
+  // The two statuses stay current while the profile is open. When the card does not load, the owner's
+  // goes blank: they may have left since.
+  let shown = "";
+  const statuses = CT.poller(async () => {
+    const name = shown;
+    const r = await call("GET", "/api/boxes/" + encodeURIComponent(name));
+    if (name !== shown) {
+      return;
+    }
+    if (r.ok && r.data) {
+      drawStatuses(r.data);
+    } else {
+      $("hero-owner").hidden = true;
+    }
+  }, 5000);
+  CTPresence.onChange(() => {
+    if (shown) {
+      statuses.now();
+    }
+  });
+
   async function loadHero(boxName) {
     const [cardRes, lbRes, badgeRes, vouchRes] = await Promise.all([
       call("GET", "/api/boxes/" + encodeURIComponent(boxName)),
@@ -279,9 +311,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("hero-profile").hidden = false;
 
     setText($("hero-name"), label);
-    const statusEl = $("hero-status");
-    statusEl.textContent = card.status === "online" ? "ONLINE" : "OFFLINE";
-    statusEl.className = card.status === "online" ? "hero-status online" : "hero-status";
+    drawStatuses(card);
 
     // Look up founding rank, class, and shields from /api/leaderboard.
     const shields = [];
@@ -488,6 +518,10 @@ document.addEventListener("DOMContentLoaded", () => {
       $("hero-badges-list").replaceChildren(el("p", "empty", "Badges appear automatically once the gateway records qualifying compute or Foundation awards."));
     }
 
+    if (!shown) {
+      shown = card.name;
+      window.setTimeout(() => statuses.start(), 5000);
+    }
     wireEmbedGenerator(card.name, card.display_name, held);
     CT.ownBox(card.name);
     // A link to the badges finds their window hidden until now. The fonts set the heights above it.

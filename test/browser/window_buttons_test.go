@@ -775,7 +775,7 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 	online := `document.querySelectorAll('#net-svg .node[data-status="online"]').length === ` + strconv.Itoa(n)
 	w.open(f.origin()+"/dashboard", `document.querySelector("#dash-status").textContent.startsWith("Live") && `+online)
 	pause(t.Context(), 300*time.Millisecond)
-	w.checkChrome(13, siteFace)
+	w.checkChrome(14, siteFace)
 	head, stats, net, consoleW, thr, top := "CommunityTokens.org", "Community Stats", "Global Compute Network", "Live Console", "Network Throughput", "Top boxes"
 	cards, ledger := "Compute you can use", "Ledger"
 
@@ -1186,14 +1186,15 @@ var lookPages = []lookPage{
 }
 
 // jsSteady hides what changes from one load to the next (clock times, ages, the test server's
-// port, and the two 1536 px pictures, which Chrome scales down a little differently from one load
-// of the same page to the next), takes the focus off the page, waits until every picture is
+// port, the two 1536 px pictures, which Chrome scales down a little differently from one load
+// of the same page to the next, and the throughput chart, whose bars end between two pixels and
+// now and then get another shade there), takes the focus off the page, waits until every picture is
 // decoded, and gives the page two frames to draw. Hidden things keep their place, so the frames
 // around them are still compared.
 const jsSteady = `(async () => {
 	if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
 	await Promise.all([...document.images].map((i) => i.decode().catch(() => null)));
-	const hide = new Set(document.querySelectorAll("#console-lines, #activity, #ledger-updated, [data-f=seen], [data-f=hours]"));
+	const hide = new Set(document.querySelectorAll("#console-lines, #activity, #ledger-updated, #thr-svg, [data-f=seen], [data-f=hours]"));
 	for (const img of document.images) if (img.naturalWidth >= 1000) hide.add(img);
 	const port = ":" + location.port;
 	const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);

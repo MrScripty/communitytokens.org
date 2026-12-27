@@ -113,6 +113,54 @@ h2 {
   padding: 0.2rem 0.3rem 0.2rem 0.45rem;
 }
 
+/* The bar of a box's owner who shares that they are here (presence.js), under the title bar */
+.presence-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.7rem;
+  padding: 0.3rem 0.45rem;
+  background: var(--paper);
+  color: var(--ink);
+  border-bottom: 2px solid var(--dark);
+}
+
+.presence-text {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.presence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* On a phone the buttons stand beside the words, since the chat needs the height. */
+@media (max-width: 480px) {
+  .presence-bar {
+    flex-wrap: nowrap;
+    padding: 0.2rem 0.45rem;
+  }
+  .presence-text {
+    flex: 1 1 auto;
+    font-size: 0.85rem;
+    line-height: 1.3;
+  }
+  .presence-actions {
+    flex: none;
+    flex-direction: column;
+    gap: 0.2rem;
+  }
+  .presence-actions button {
+    min-height: 1.6rem;
+    padding: 0 0.5rem;
+    font-size: 0.85rem;
+  }
+}
+
 .titlebar-icon {
   width: 1.6rem;
   height: 1.6rem;

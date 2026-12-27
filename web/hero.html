@@ -12,6 +12,7 @@
 <link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
 <link rel="stylesheet" href="/style.css">
 <script src="/common.js" defer></script>
+<script src="/presence.js" defer></script>
 <script src="/hero.js" defer></script>
 <script src="/own-box.js" defer></script>
 <script src="/window-buttons.js" defer></script>
@@ -91,6 +92,7 @@
             <h3 id="hero-name" class="hero-name"></h3>
             <span id="hero-shields" class="hero-shields"></span>
             <span id="hero-status" class="hero-status"></span>
+            <span id="hero-owner" class="hero-status" hidden></span>
           </div>
           <p id="hero-meta" class="hero-meta"></p>
           <p id="hero-desc" class="hero-desc" hidden></p>
@@ -161,6 +163,21 @@
       </div>
       <p id="own-result" class="message" role="status"></p>
     </form>
+    <div class="panel own-share">
+      <h3>Show when you are online</h3>
+      <p id="own-share-who">Off until you turn it on. It says whether you, the box's owner, are online or away, beside your box's own status. <strong>Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.</strong></p>
+      <ul class="own-notes">
+        <li>It works while a page of this site is open in this browser, and ends within about 3 minutes once you close the last one or lose the connection.</li>
+        <li>After 10 minutes without input you show as away. After an hour your status goes blank until you are back.</li>
+        <li>The gateway holds your status in memory alone and keeps no history of it.</li>
+        <li>This browser keeps a pass for 30 days that sets your status and opens nothing else. On a shared computer, press Stop sharing when you leave.</li>
+      </ul>
+      <div class="actions">
+        <button type="button" id="own-share" aria-describedby="own-share-who">Show when I am online</button>
+        <p id="own-share-until" class="hint"></p>
+      </div>
+      <p id="own-share-result" class="message" role="status"></p>
+    </div>
   </div>
 </section>
 

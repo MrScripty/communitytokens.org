@@ -113,6 +113,8 @@ type Gateway struct {
 	rooms             roomState          // ephemeral co-creative group chat rooms, in memory only
 	browserNodes      browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
 	replicaHealth     replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
+	presence          presenceState      // which boxes' owners share that they are here, in memory only (presence.go)
+	presenceRate      *rateWindow        // bounds turning that on and renewing it per box
 	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
@@ -136,6 +138,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		ownerReenroll:     newRateWindow(24 * time.Hour),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
+		presenceRate:      newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
 	p.speed = func(box, model string) float64 { return g.performance.book.Load().of(box, model, proto.CapChat).speed }
@@ -153,6 +156,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
 	m.HandleFunc("POST /api/boxes/{name}/leave", g.leaveNetwork)
+	m.HandleFunc("POST /api/presence", g.startPresence)
+	m.HandleFunc("PUT /api/presence", g.renewPresence)
+	m.HandleFunc("DELETE /api/presence", g.stopPresence)
 	m.HandleFunc("GET /api/pool/order", g.poolOrder)
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
@@ -604,13 +610,16 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 
 // Card JSON. The hostname (a machine id input), the engine's URL, ThinkOff and ThinkSwitch stay private.
 type cardView struct {
-	Name         string       `json:"name"`
-	NodeKind     string       `json:"node_kind"` // "dedicated" for enrolled ct-agent boxes
-	Address      string       `json:"address"`
-	APIBase      string       `json:"api_base"`
-	DisplayName  string       `json:"display_name"` // declared by the producer
-	Description  string       `json:"description"`  // declared by the producer
-	Status       string       `json:"status"`       // online or offline
+	Name        string `json:"name"`
+	NodeKind    string `json:"node_kind"` // "dedicated" for enrolled ct-agent boxes
+	Address     string `json:"address"`
+	APIBase     string `json:"api_base"`
+	DisplayName string `json:"display_name"` // declared by the producer
+	Description string `json:"description"`  // declared by the producer
+	Status      string `json:"status"`       // the box's: online or offline
+	// OwnerStatus is what the box's owner shares of themselves now, online or away, and left out when
+	// they share nothing (ADR 0070). The MCP tools leave it out always.
+	OwnerStatus  string       `json:"owner_status,omitempty"`
 	LastSeen     *time.Time   `json:"last_seen"`
 	HoursOnline  float64      `json:"hours_online"`
 	Queue        int          `json:"queue"`
@@ -1027,6 +1036,7 @@ func (g *Gateway) card(b store.Box, agg cardAgg) cardView {
 	}
 	v := g.cardOf(b, agg.totals, cs, agg.awards)
 	v.Vouches = agg.vouches
+	v.OwnerStatus = g.presence.status(b.Name, b.OwnerKeyID, g.now()) // read each time, so a stop shows at once
 	if g.hub.Online(b.Name) {
 		v.VouchedOnly = g.hub.vouchedOnly(b.Name)
 	}

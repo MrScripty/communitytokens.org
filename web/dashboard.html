@@ -14,6 +14,7 @@
 <script src="/common.js"></script>
 <script src="/network-map.js"></script>
 <script src="/dashboard.js"></script>
+<script src="/presence.js" defer></script>
 <script src="/window-buttons.js" defer></script>
 </head>
 <body>
@@ -227,6 +228,23 @@
 
 </div>
 
+<section id="people-window" class="window" aria-labelledby="people-title">
+  <div class="titlebar">
+    <h2 id="people-title">People online</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize People online"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize People online"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close People online"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <p class="lede">The people behind the boxes, while they choose to show that they are here. Their boxes can work without them.</p>
+    <p id="people-empty" class="empty">Waiting for the list.</p>
+    <ul id="people" class="people-list" aria-labelledby="people-title"></ul>
+    <p class="hint">Do you share a box? Its <a href="/hero">Hero Profile</a> has the switch, under YourBox.exe.</p>
+  </div>
+</section>
+
 <section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
   <div class="titlebar">
     <h2 id="compute-title">Compute you can use</h2>
@@ -385,7 +403,10 @@
         <h3 class="card-title"><a data-f="profile"><bdi data-f="title"></bdi></a> <span class="src">declared</span></h3>
         <p class="card-box" data-f="box"></p>
       </div>
-      <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
+      <div class="card-statuses">
+        <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
+        <p class="status owner" data-f="owner" hidden><span class="dot" aria-hidden="true"></span><span data-f="owner-status"></span></p>
+      </div>
     </header>
     <p class="card-desc" data-f="description" dir="auto"></p>
     <p class="card-seen" data-f="seen"></p>
