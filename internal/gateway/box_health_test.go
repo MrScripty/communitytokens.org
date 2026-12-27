@@ -158,6 +158,7 @@ const (
 // first. Failures, slow answers and long waits cost a box its turns, on that model alone. What says
 // nothing about the box leaves them: the caller's own errors, 429 and short cancels.
 func TestPoolOrderFollowsTheScore(t *testing.T) {
+	t.Parallel()
 	image := func(secs int) store.Usage {
 		one := 1.0
 		u := fault(200, false)
@@ -208,6 +209,7 @@ func TestPoolOrderFollowsTheScore(t *testing.T) {
 
 // TestHealthRecord (#391) runs the cases that leave both boxes online and switched on, on one pool.
 func TestHealthRecord(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	for _, tc := range []struct {
 		name string
@@ -229,6 +231,7 @@ func TestHealthRecord(t *testing.T) {
 // TestUnhealthyBoxStillServes (#391): a box that goes last serves when it is the only one able to,
 // and a call to its own host reaches it as before.
 func TestUnhealthyBoxStillServes(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	p.seed(6, fault(502, true))
 	if got := p.turns(healthModel, pathChatCompletions); got != goesLast {
@@ -244,6 +247,7 @@ func TestUnhealthyBoxStillServes(t *testing.T) {
 // TestIdleUnhealthyBoxTakesOverflow (#391): with every healthy box busy, a call goes to the idle
 // box that goes last at once, and joins no queue.
 func TestIdleUnhealthyBoxTakesOverflow(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
 	p.seed(6, fault(502, true))
 	p.readScores()
@@ -316,6 +320,7 @@ func healthOrderSwitch(t *testing.T, p *healthPool) {
 // TestScoreReadFails (#408): when the ledger cannot be read, the pool keeps the scores it has, and
 // the background read logs one line until a read succeeds.
 func TestScoreReadFails(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	p.seed(6, fault(502, true))
 	if got := p.turns(healthModel, pathChatCompletions); got != goesLast {
@@ -387,6 +392,7 @@ func (e *gwEnv) faultRows() []string {
 // box covers it, the ledger keeps one row, the covering box's, and the failure counts on the
 // failing box's record. When the last box fails too, the row that ends the call is its record.
 func TestCoveredRelayFailureCounts(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	refuse := healthAnswer(func(a *fakeAgent, f proto.Frame) int {
 		a.send(proto.Frame{T: "error", ID: f.ID, Err: "engine unavailable"})
@@ -419,6 +425,7 @@ func TestCoveredRelayFailureCounts(t *testing.T) {
 // on the box's host and in the pool. An engine's 503 with Retry-After is a planned rest (#298), and
 // a 404 or 405 counts for a model and an endpoint the box advertised together. A 415 never counts.
 func TestLedgerNamesTheFault(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	card := unifiedCard("host", []string{healthModel, "flux"}, []string{"chat"})
 	en := e.enroll("box-one", card, "")
@@ -479,6 +486,7 @@ func TestLedgerNamesTheFault(t *testing.T) {
 // TestUndecodableAudioIsNoFault (#391): a Whisper server answers 415 for an audio file it cannot
 // decode, which is the caller's file. A 404 for the endpoint its box advertised still counts.
 func TestUndecodableAudioIsNoFault(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	card := unifiedCard("host", []string{"whisper-1"}, []string{"transcriptions"})
 	en := e.enroll("box-one", card, "")
@@ -510,6 +518,7 @@ func TestUndecodableAudioIsNoFault(t *testing.T) {
 // ahead of one whose model does not, even when it goes last among the boxes that fit. The other
 // box's 400 would reach the caller.
 func TestAutoFitComesBeforeHealth(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	connect := func(name, model string, status int) {
 		card := unifiedCard("host-"+name, []string{model}, []string{"chat", "images"})
@@ -542,6 +551,7 @@ func TestAutoFitComesBeforeHealth(t *testing.T) {
 // the calls already there counted in, is best: the shorter queue of two equal boxes, and the longer
 // one of a good box over a bad one's.
 func TestQueuedCallJoinsTheBestQueue(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		bad  int // failures on box-bad's record
@@ -593,6 +603,7 @@ func (s *stalledWriter) Write([]byte) (int, error) {
 // TestStalledReaderIsNoAbandonment (#391): a caller who stops reading a stream ends the call
 // themselves, however long the write waited, so the row says nothing against the box.
 func TestStalledReaderIsNoAbandonment(t *testing.T) {
+	t.Parallel()
 	p, a := oneBox(t)
 	serveFakeAgent(t, a, func(f proto.Frame) (int, map[string]string, [][]byte) {
 		return 200, map[string]string{"Content-Type": "text/event-stream"}, [][]byte{sseData(`{"reasoning":"Hmm"}`)}
@@ -612,6 +623,7 @@ func TestStalledReaderIsNoAbandonment(t *testing.T) {
 // box, unless the steward switched the box off or the gateway is shutting down, whether the drop
 // comes before the answer or inside it.
 func TestDroppedCallFault(t *testing.T) {
+	t.Parallel()
 	drop := func(_ *gwEnv, a *fakeAgent) { _ = a.ws.CloseNow() }
 	for _, tc := range []struct {
 		name string
@@ -691,6 +703,7 @@ func (e *gwEnv) abandonedRows() int {
 // they had waited, from the slot on, healthWordLine for a stream or healthWaitLine for an answer in
 // one body. Leaving sooner, after a word or a tool call, or a media call, is another cancel.
 func TestLedgerNamesTheAbandoned(t *testing.T) {
+	t.Parallel()
 	stream, one := chatBody(healthModel, "q", true), chatBody(healthModel, "q", false)
 	p, a := oneBox(t)
 	for _, tc := range []struct {
@@ -735,6 +748,7 @@ func TestLedgerNamesTheAbandoned(t *testing.T) {
 // TestMeterAnswered (#391): a word or a tool call begins an answer; reasoning and an empty tool_calls
 // do not. A chunk whose tool_calls has another shape still gives its usage report.
 func TestMeterAnswered(t *testing.T) {
+	t.Parallel()
 	for delta, want := range map[string]bool{
 		`{"content":"Hi"}`: true, `{"tool_calls":[{"index":0}]}`: true, `{"tool_calls":{"index":0}}`: true,
 		`{"role":"assistant","content":""}`: false, `{"reasoning":"Hmm"}`: false, `{"tool_calls":[]}`: false, `{"tool_calls":null}`: false,
@@ -750,6 +764,7 @@ func TestMeterAnswered(t *testing.T) {
 // TestQueueWaitIsNotAbandonment (#391): time in the box's queue counts for nothing, whether the
 // caller leaves from the queue or soon after the slot came.
 func TestQueueWaitIsNotAbandonment(t *testing.T) {
+	t.Parallel()
 	for _, granted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("slot granted %v", granted), func(t *testing.T) {
 			p, a := oneBox(t)
@@ -777,6 +792,7 @@ func TestQueueWaitIsNotAbandonment(t *testing.T) {
 // TestPoolCallAbandoned (#391): when one box fails a pool call and the next leaves the caller
 // waiting, each box's record holds its own part.
 func TestPoolCallAbandoned(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	hung := make(chan struct{}, 2)
 	p.bad.Store(healthAnswer(func(*fakeAgent, proto.Frame) int { hung <- struct{}{}; return 0 }))
@@ -805,6 +821,7 @@ func TestPoolCallAbandoned(t *testing.T) {
 // box and model, asked for in one body by one key, ended 499 at 180 s, the client's own limit, with
 // no word.
 func TestCallersLeavingAtTheirTimeout(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	for range 2 {
 		p.post(t.Context(), "box-bad", pathChatCompletions, healthModel).want(t, 200)
@@ -878,6 +895,7 @@ func boxHealthReset(t *testing.T, p *healthPool) {
 // TestRelayFault (#391) names whose failure each relay error is. A caller who reads too slowly gets
 // a 502 row, and a full or an offline box took no call.
 func TestRelayFault(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	e.addBox("sev", "tok")
 	for _, tc := range []struct {
@@ -896,6 +914,7 @@ func TestRelayFault(t *testing.T) {
 // TestAdvertises (#391): a box advertises an endpoint for a model when its card lists the endpoint
 // and the model is of that kind, by its name or because the endpoint is the card's only one.
 func TestAdvertises(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		caps, model, reqCap string
 		want                bool

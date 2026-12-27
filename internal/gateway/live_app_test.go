@@ -9,6 +9,7 @@ import (
 // TestLiveAppFrame: the two pages with the Box Fighters card may show that one address in a frame,
 // and every other page keeps the site's own policy (ADR 0066).
 func TestLiveAppFrame(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.Site = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("page")) })
 	})

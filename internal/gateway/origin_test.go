@@ -37,6 +37,7 @@ func localEnv(t *testing.T) *gwEnv {
 // TestOrigin: the origin sets the scheme and port of every box address (cards and Confirm), the
 // install command, the origin boxes allow, and the page's connect-src (ruling T6-3).
 func TestOrigin(t *testing.T) {
+	t.Parallel()
 	e := localEnv(t)
 	en := e.enroll("sevslaptop", testCard("sevs-mbp"), "")
 	if want := "http://sevslaptop.communitytokens.localhost:8080"; en.confirmed.Address != want {
@@ -85,6 +86,7 @@ func TestOrigin(t *testing.T) {
 
 // TestOriginDefault: without an origin the site is https://<domain>, with no port.
 func TestOriginDefault(t *testing.T) {
+	t.Parallel()
 	site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("landing page")) })
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Site = site })
 	en := e.enroll("sevslaptop", testCard("sevs-mbp"), "")
@@ -109,6 +111,7 @@ func TestOriginDefault(t *testing.T) {
 // gateway, so every other gateway's commands name it, for a new box and for an update. The hub's
 // commands stay as they were.
 func TestInstallCommandNamesItsGateway(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ domain, pipe string }{
 		{"communitytokens.org", "curl -fsSL https://communitytokens.org/install.sh | sh -s -- "},
 		{"frankfurt.communitytokens.org", "curl -fsSL https://frankfurt.communitytokens.org/install.sh | CT_SERVER=https://frankfurt.communitytokens.org sh -s -- "},
@@ -136,6 +139,7 @@ func TestInstallCommandNamesItsGateway(t *testing.T) {
 // TestSetOrigin: an origin is http or https on the gateway's own domain, with at most a port. A
 // default port is dropped, since a browser's Origin header never carries one.
 func TestSetOrigin(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	for _, bad := range []string{
 		"", "communitytokens.org", "ftp://communitytokens.org", "https://evil.example",
@@ -172,6 +176,7 @@ func TestSetOrigin(t *testing.T) {
 // TestLocalhostRouting: with the .localhost domain, its host (any port, any case) and www are the
 // site, and <box>.<domain>:<port> is a box (ruling T6-3).
 func TestLocalhostRouting(t *testing.T) {
+	t.Parallel()
 	e := localEnv(t)
 	for _, tc := range []struct {
 		host, path string
@@ -212,6 +217,7 @@ func TestLocalhostRouting(t *testing.T) {
 // Strict-Transport-Security: max-age=300 (apex pages, /api/*, box hosts and gateway.<domain>).
 // Under an http:// origin (local runs and browser tests), the header is omitted.
 func TestStrictTransportSecurity(t *testing.T) {
+	t.Parallel()
 	newEnv := func(domain, origin string) *gwEnv {
 		t.Helper()
 		site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("site")) })
@@ -282,6 +288,7 @@ func TestStrictTransportSecurity(t *testing.T) {
 // TestSecurityPageHeaders verifies GET /security through the gateway serves 200 text/html with
 // standard security headers and HSTS under an https:// origin.
 func TestSecurityPageHeaders(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.Site = web.Handler()
 	})

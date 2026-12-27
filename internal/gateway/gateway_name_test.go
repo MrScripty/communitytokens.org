@@ -10,6 +10,7 @@ import (
 // hyphens and apostrophes and prints it; anything else is refused with a message and leaves the
 // setting as it was; --clear returns to the default. The usage lists the command.
 func TestAdminGatewayName(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if !strings.Contains(AdminUsage, "\n  gateway-name \"TEXT\" ") || !strings.Contains(AdminUsage, "gateway-name --clear") {
 		t.Errorf("the usage lacks gateway-name:\n%s", AdminUsage)
@@ -45,6 +46,7 @@ func TestAdminGatewayName(t *testing.T) {
 // admin gateway-name sets one, read at most once in 2 seconds, the default again once cleared or
 // when the table holds a name the checks refuse.
 func TestSiteGatewayName(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	site := func() string {
@@ -83,6 +85,7 @@ func TestSiteGatewayName(t *testing.T) {
 // TestDefaultName: serve --gateway-name names the gateway until admin gateway-name does, and again
 // once the setting is cleared. A name the setting's rules refuse is refused here too.
 func TestDefaultName(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {
 		if err := g.SetDefaultName("Frankfurt Community Gateway"); err != nil {

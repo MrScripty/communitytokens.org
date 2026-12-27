@@ -45,6 +45,7 @@ func (e *gwEnv) wantAdminError(want string, args ...string) {
 }
 
 func TestAddNodeToken(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	out := e.mustAdmin("add-node", "node-one")
 	tok := strings.TrimSuffix(out, "\n")
@@ -70,6 +71,7 @@ func TestAddNodeToken(t *testing.T) {
 }
 
 func TestAdminNodeSwitches(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.mustAdmin("add-node", "node-one")
 	e.mustAdmin("add-node", "node-two")
@@ -95,6 +97,7 @@ func TestAdminNodeSwitches(t *testing.T) {
 }
 
 func TestAdminPlugins(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	file := e.manifestFile(adminManifest)
 	out := e.mustAdmin("approve-plugin", file)
@@ -152,6 +155,7 @@ func TestAdminPlugins(t *testing.T) {
 }
 
 func TestAdminApprovePluginRefusals(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.wantAdminError("sha256", "approve-plugin", e.manifestFile(strings.Replace(adminManifest, strings.Repeat("0", 64), "abc", 1)))
 	e.wantAdminError("manifest", "approve-plugin", e.manifestFile(`{"name":`))
@@ -169,6 +173,7 @@ func TestAdminApprovePluginRefusals(t *testing.T) {
 // self-referencing $ref, a chain of anyOf refs and 1001 levels under x-note, are refused at
 // approve-plugin and leave no plugin behind (ADR 0025).
 func TestApprovePluginRefusesUnboundedSchema(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	const schemaLine = `"input_schema": {"type":"object","properties":{"city":{"type":"string"}},"additionalProperties":false},`
 	if !strings.Contains(adminManifest, schemaLine) {
@@ -193,6 +198,7 @@ func TestApprovePluginRefusesUnboundedSchema(t *testing.T) {
 }
 
 func TestAdminPauseTools(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.mustAdmin("pause-tools", "on")
 	if v, _ := e.st.Setting(t.Context(), settingToolsPaused); v != "1" {
@@ -207,6 +213,7 @@ func TestAdminPauseTools(t *testing.T) {
 }
 
 func TestAdminToolCalls(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	now := time.Now().UTC()
 	for i, c := range []store.ToolCall{
@@ -235,6 +242,7 @@ func TestAdminToolCalls(t *testing.T) {
 // TestAdminDaysAreCalendarDays: DAYS counts UTC calendar days including today, for tool-calls and
 // mcp-counts alike, so DAYS 1 holds today's rows alone.
 func TestAdminDaysAreCalendarDays(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, clockAt(demoNow))
 	midnight := time.Date(demoNow.Year(), demoNow.Month(), demoNow.Day(), 0, 0, 0, 0, time.UTC)
 	for i, c := range []store.ToolCall{
@@ -265,6 +273,7 @@ func TestAdminDaysAreCalendarDays(t *testing.T) {
 }
 
 func TestVouchNode(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.mustAdmin("add-node", "node-one")
 	aliceCard := testCard("alice-host")
@@ -289,6 +298,7 @@ func TestVouchNode(t *testing.T) {
 }
 
 func TestToolRefusalsOutput(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	ctx := t.Context()
@@ -314,6 +324,7 @@ func TestToolRefusalsOutput(t *testing.T) {
 // TestToolRefusalsKeepRevokedVouchers: a box that vouched for a key stays on the key's refusal
 // line after it revokes, marked revoked, and a box that no longer counts is marked so.
 func TestToolRefusalsKeepRevokedVouchers(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	e.enroll("bob", testCard("bob-host"), "Bob Rig")
@@ -337,6 +348,7 @@ func TestToolRefusalsKeepRevokedVouchers(t *testing.T) {
 // TestDirectoryToolNamesStartCt: every directory tool's name starts with ct_, which the manifest
 // rules refuse, so no plugin can take a directory tool's name.
 func TestDirectoryToolNamesStartCt(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	for _, d := range e.gw.directoryTools() {
 		if !strings.HasPrefix(d.def.Name, "ct_") || plugin.ValidName(d.def.Name) {
@@ -348,6 +360,7 @@ func TestDirectoryToolNamesStartCt(t *testing.T) {
 // TestApprovePluginHostChange: approving a manifest whose hosts differ from the approved one drops
 // the plugin's bindings and says which; the same hosts keep them.
 func TestApprovePluginHostChange(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.mustAdmin("approve-plugin", e.manifestFile(adminManifest))
 	e.mustAdmin("add-node", "node-one")

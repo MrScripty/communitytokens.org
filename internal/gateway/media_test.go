@@ -15,6 +15,7 @@ import (
 )
 
 func TestShapeImageRequest(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "z-image-turbo"}}
 
 	t.Run("valid request kept intact", func(t *testing.T) {
@@ -69,6 +70,7 @@ func TestShapeImageRequest(t *testing.T) {
 }
 
 func TestShapeSpeechRequest(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "kokoro-82m"}}
 
 	body := `{"model":"kokoro-82m","input":"Hello Vancouver","voice":"af_heart","response_format":"mp3","speed":1.0}`
@@ -98,6 +100,7 @@ func TestShapeSpeechRequest(t *testing.T) {
 }
 
 func TestCheckTranscriptionRequest(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "whisper-large-v3"}}
 	ct, body := makeTranscriptionForm(t, "whisper-large-v3", []byte("RIFF\x00\x01\x02audio"))
 
@@ -164,6 +167,7 @@ func (e *env) postPath(box, path, key, contentType string, body []byte) (result,
 // text-to-speech, and audio transcription: validation, per-endpoint safe response content types,
 // binary payload preservation, size limits, and ledger recording.
 func TestMediaRelayAndContentTypes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-media"
 	e.addBox(box, "tok")

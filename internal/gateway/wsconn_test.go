@@ -53,6 +53,7 @@ func wsPair(t *testing.T) (*wsConn, *websocket.Conn) {
 const peerText = "peer-secret-text"
 
 func TestWSConnCloseOnce(t *testing.T) {
+	t.Parallel()
 	c, peer := wsPair(t)
 	if c.ended() {
 		t.Fatal("ended before any close")
@@ -73,6 +74,7 @@ func TestWSConnCloseOnce(t *testing.T) {
 }
 
 func TestWSConnCloseReason(t *testing.T) {
+	t.Parallel()
 	c := &wsConn{peer: "agent", limit: 4 << 20}
 	for _, tc := range []struct {
 		name string
@@ -104,6 +106,7 @@ func TestWSConnCloseReason(t *testing.T) {
 }
 
 func TestWSConnSendAfterClose(t *testing.T) {
+	t.Parallel()
 	c, _ := wsPair(t)
 	c.closeWith("closed by the test")
 	wrote := false
@@ -120,6 +123,7 @@ func TestWSConnSendAfterClose(t *testing.T) {
 }
 
 func TestWSConnSendFailureCloses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -152,6 +156,7 @@ func TestWSConnSendFailureCloses(t *testing.T) {
 // line straight away, so a reason recorded after the close loses to "reading from the peer
 // failed".
 func TestWSConnSendTimeoutReasonBeforeClose(t *testing.T) {
+	t.Parallel()
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +228,7 @@ func beatRun(c *wsConn, fc *fakeClock, recheck func() string) (stopped <-chan st
 }
 
 func TestWSConnHeartbeatDropsSilentPeer(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	c, _ := wsPair(t)
 	c.touch(fc.Now())
@@ -249,6 +255,7 @@ func TestWSConnHeartbeatDropsSilentPeer(t *testing.T) {
 }
 
 func TestWSConnHeartbeatKeepsLivePeer(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	c, _ := wsPair(t)
 	c.touch(fc.Now())
@@ -275,6 +282,7 @@ func TestWSConnHeartbeatKeepsLivePeer(t *testing.T) {
 }
 
 func TestWSConnHeartbeatRecheck(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	c, _ := wsPair(t)
 	c.touch(fc.Now())

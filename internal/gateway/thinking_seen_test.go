@@ -62,6 +62,7 @@ func (e *env) limitSent(a *fakeAgent, model, extra, answer string) float64 {
 // answer that carries reasoning, in any form an engine sends it, gives the calls after it room,
 // asked for thinking or not. Another model on the box keeps its limit.
 func TestSeenReasoningGivesRoom(t *testing.T) {
+	t.Parallel()
 	const asked = `,"reasoning_effort":"high"`
 	for name, tc := range map[string]struct {
 		extra, answer string
@@ -103,6 +104,7 @@ func TestSeenReasoningGivesRoom(t *testing.T) {
 // TestSwitchThatWorksIsNoSight: reasoning a caller asked for, from a model with a switch, says
 // nothing of the calls that leave thinking off. Reasoning on a call sent with it off does.
 func TestSwitchThatWorksIsNoSight(t *testing.T) {
+	t.Parallel()
 	e, a := seenEnv(t, proto.Model{Name: "muse", ThinkSwitch: proto.SwitchEffort})
 	if got := e.limitSent(a, "muse", `,"reasoning_effort":"high"`, reasonJSON); got != 16384 {
 		t.Errorf("asked: max_tokens %v, want 16384", got)
@@ -119,6 +121,7 @@ func TestSwitchThatWorksIsNoSight(t *testing.T) {
 // and so does one with another context, which LM Studio changes at each load. One that says anything
 // else of them starts it afresh.
 func TestSightEndsWithTheCard(t *testing.T) {
+	t.Parallel()
 	muse := proto.Model{Name: "muse", ThinkSwitch: proto.SwitchNone}
 	loaded, unsaid := muse, muse
 	loaded.ContextLength, loaded.ContextLabel = 131072, "served"
@@ -155,6 +158,7 @@ func TestSightEndsWithTheCard(t *testing.T) {
 // their own limit again. A caller who asks still gets room, and plain answers to those who asked
 // count for nothing. New reasoning brings the room back.
 func TestSightFades(t *testing.T) {
+	t.Parallel()
 	const asked = `,"think":true`
 	e, a := seenEnv(t, proto.Model{Name: "muse", ThinkSwitch: proto.SwitchNone})
 	for i, step := range []struct {
@@ -176,6 +180,7 @@ func TestSightFades(t *testing.T) {
 // TestPoolSharesTheSight: what a call to the box's own host showed counts for the pool's calls, and
 // the other way round.
 func TestPoolSharesTheSight(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.addBox(seenBox, "tok")
 	e.addKey("k1", "ctk_one", "", false)
@@ -215,6 +220,7 @@ func TestPoolSharesTheSight(t *testing.T) {
 
 // TestSightsAreBounded: an agent can name any number of models, and the gateway keeps maxSights.
 func TestSightsAreBounded(t *testing.T) {
+	t.Parallel()
 	var s sights
 	key := func(i int) boxModel { return boxModel{seenBox, strconv.Itoa(i)} }
 	for i := range maxSights + 50 {

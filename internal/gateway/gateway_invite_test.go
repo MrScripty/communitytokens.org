@@ -13,6 +13,7 @@ import (
 // TestGatewayInviteHoldsItsID: an invite made for one id and one address enrolls that pair alone. A
 // gateway invited under its own id cannot take another's, and the refusal leaves both invites good.
 func TestGatewayInviteHoldsItsID(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	_, _, pub := genConstellationKey(t)
 	const rogueURL, trueURL = "https://rogue.example.org", "https://frankfurt.example.org"
@@ -28,6 +29,7 @@ func TestGatewayInviteHoldsItsID(t *testing.T) {
 // TestCityIDsAreHeld: the ids of the cities' gateways enroll on an invite tied to that id alone. An
 // untied invite is refused for them and stays good for another id.
 func TestCityIDsAreHeld(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	_, _, pub := genConstellationKey(t)
 	untied := adminOut(t, e, "gateway-invite", "Any steward", "--untied")
@@ -43,6 +45,7 @@ func TestCityIDsAreHeld(t *testing.T) {
 // An invite tied to nothing takes --untied. Every other form is refused before an invite is made, so
 // a mistyped flag or a bare address never ends up in the note of an untied invite.
 func TestGatewayInviteForms(t *testing.T) {
+	t.Parallel()
 	const u = "https://fraser.example.org"
 	for _, args := range [][]string{
 		{"Fraser", "--id", "fraser", "--url", u},
@@ -91,6 +94,7 @@ func TestGatewayInviteForms(t *testing.T) {
 // tied to and a REF, and never an invite. withdraw-gateway-invite takes one REF back: that invite is
 // then unknown, and the others stay good.
 func TestGatewayInvitesListedAndWithdrawn(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	_, _, pub := genConstellationKey(t)
@@ -155,6 +159,7 @@ func TestGatewayInvitesListedAndWithdrawn(t *testing.T) {
 // a steward approves no gateway a person cannot join. A name in another script gets a message that
 // asks for its ASCII form, and that form passes.
 func TestHubTakesTheAddressesAgentsTake(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	_, _, pub := genConstellationKey(t)
 	untied := adminOut(t, e, "gateway-invite", "Fraser", "--untied")

@@ -15,6 +15,7 @@ import (
 )
 
 func TestVideoRelaySyncAsyncAndMetering(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-video"
 	e.addBox(box, "tok")
@@ -182,6 +183,7 @@ func TestVideoRelaySyncAsyncAndMetering(t *testing.T) {
 }
 
 func TestMCPListVideoBoxes(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("krugpalace")
@@ -201,6 +203,7 @@ func TestMCPListVideoBoxes(t *testing.T) {
 }
 
 func TestVideoStatsAggregate(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("krugpalace")

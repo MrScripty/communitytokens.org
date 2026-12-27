@@ -17,6 +17,7 @@ import (
 
 // TestRoomStreamHead: a HEAD of a room's stream gets the head of the answer and opens no stream.
 func TestRoomStreamHead(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	_, k := newRoomKey(t, e, false)
 	var rm roomSnapshot
@@ -89,6 +90,7 @@ func (w *goneReader) Write(b []byte) (int, error) {
 // TestRoomStreamEndsWhenAWriteFails: a stream whose reader takes no more ends at the write that
 // fails, the snapshot or a message, and leaves the room. Each write has a deadline.
 func TestRoomStreamEndsWhenAWriteFails(t *testing.T) {
+	t.Parallel()
 	for name, takes := range map[string]int{"the snapshot": 0, "a message": 1} {
 		t.Run(name, func(t *testing.T) {
 			e := newGatewayEnv(t, newFakeClock())
@@ -130,6 +132,7 @@ func TestRoomStreamEndsWhenAWriteFails(t *testing.T) {
 // TestRoomStreamSendsALargeRoomInPieces: a snapshot goes out in pieces, each with a deadline of its
 // own, so a slow reader of a full room gets all of it.
 func TestRoomStreamSendsALargeRoomInPieces(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	_, k := newRoomKey(t, e, false)
 	var rm roomSnapshot
@@ -153,6 +156,7 @@ func TestRoomStreamSendsALargeRoomInPieces(t *testing.T) {
 // TestABoxsAnswerHasABody: a chat answer has a body, so a box's status for an answer without one goes
 // out as 502, on the box's host and through the pool.
 func TestABoxsAnswerHasABody(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusNoContent, http.StatusNotModified} {
 		for _, host := range []string{"studio.communitytokens.org", "gateway.communitytokens.org"} {
 			t.Run(strconv.Itoa(status)+" "+host, func(t *testing.T) {

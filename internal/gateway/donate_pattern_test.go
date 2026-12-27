@@ -11,6 +11,7 @@ import (
 // TestDonatePatternCopiesAgree: the Stripe payment-link pattern lives in the gateway (donateLink)
 // and in two scripts (DONATE_RE). A copy that differs shows or refuses links the others do not.
 func TestDonatePatternCopiesAgree(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile(`const DONATE_RE = /(.*)/;`)
 	for _, rel := range []string{"web/common.js", "web/chat/messenger.js"} {
 		js, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))

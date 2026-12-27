@@ -13,6 +13,7 @@ import (
 // (for single-GPU image or audio servers), cannot raise it above Hub.Slots, and that both
 // /api/boxes and /_/status report the box's active slot cap.
 func TestPerBoxSlots(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.Chat = echoChat
 		g.hub.PingEvery = 0

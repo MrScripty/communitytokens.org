@@ -57,6 +57,11 @@ that cannot happen the same day, quarantine it:
 
 Retry loops in tests, and reruns until a run passes, are out.
 
+The gateway's tests run side by side: each starts with `t.Parallel()`. A test
+that needs the process to itself, such as one that reads the shared log, says
+why in its comment on a line that starts `Serial: `. `TestEveryTestRunsInParallel`
+fails for a test that does neither.
+
 ## The change freeze and demo day
 
 The demo is on Wednesday 16 December 2026 at the Vancouver AI Meetup.

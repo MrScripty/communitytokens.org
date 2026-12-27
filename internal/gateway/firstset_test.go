@@ -26,6 +26,7 @@ func (e *gwEnv) mediaRow(id, box, keyID, kind string, ts time.Time, status int, 
 // TestAIWorker: AI Worker comes with the 1,000th counted call, at the moment it finished. At 999 it
 // is not held, whatever the owner, test rows and refused calls add.
 func TestAIWorker(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	t0 := fc.Now()
@@ -50,6 +51,7 @@ func TestAIWorker(t *testing.T) {
 // that call finished. A chat, the owner's call, a test row, a refused call and a call of another
 // kind bring none of them.
 func TestMediaBadges(t *testing.T) {
+	t.Parallel()
 	media := []struct{ badge, kind string }{{"image-generator", store.MediaKindImage}, {"video-generator", store.MediaKindVideo},
 		{"voice-generator", store.MediaKindSpeech}, {"transcribe-bot", store.MediaKindTranscription}}
 	fc := newFakeClock()
@@ -87,6 +89,7 @@ func hardwareCard(h proto.Hardware) proto.Card {
 // AMD card earn no CUDA Runner, and an nvidia-smi error in place of a name is no GPU. Linux keeps
 // some memory back, so a Linux box counts as 64 GB from 62 on its card.
 func TestHardwareBadges(t *testing.T) {
+	t.Parallel()
 	const cuda, multi, memory = "cuda-runner", "multi-gpu-operator", "memory-contributor"
 	for name, tc := range map[string]struct {
 		h    proto.Hardware
@@ -149,6 +152,7 @@ func TestHardwareBadges(t *testing.T) {
 // the hardware and a counted call. A box that enrolled again with a new card dates from that
 // Confirm; one whose agent reported new hardware later dates from the check that found it.
 func TestHardwareBadgeDates(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	t0 := fc.Now()
@@ -171,6 +175,7 @@ func TestHardwareBadgeDates(t *testing.T) {
 // moment that friend's first counted call finished. A friend who joined and answered nobody, or
 // answered its own owner alone, does not count.
 func TestRecruiterBadges(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	ctx := t.Context()
@@ -207,6 +212,7 @@ func TestRecruiterBadges(t *testing.T) {
 // keeps each one with its date and note when the first sweep adds the new ones, and an admin
 // cannot grant a badge of the set by hand.
 func TestFirstSetLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	ctx := t.Context()
@@ -249,6 +255,7 @@ func TestFirstSetLeavesOthersAlone(t *testing.T) {
 // written since, so a box short of a mark costs little however long its history is. Here the
 // history leaves the journal after the first check, and the 1,000th call still lands AI Worker.
 func TestCallHistoryIsReadOnce(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	t0 := fc.Now()
@@ -270,6 +277,7 @@ func TestCallHistoryIsReadOnce(t *testing.T) {
 // never holds the store for a long one; the sweep reads on to the end. A referrer's badges wait
 // until every friend's history is read, so their dates are right.
 func TestLongHistoryWaitsForTheSweep(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.tallies.page = 40 })
 	ctx := t.Context()
@@ -296,6 +304,7 @@ func TestLongHistoryWaitsForTheSweep(t *testing.T) {
 // TestTallyStartsAgainForANewBox: a name released and taken again starts with no calls, whatever the
 // gateway had counted for the box before it.
 func TestTallyStartsAgainForANewBox(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.enroll("studio", noGPU("host"), "")
@@ -319,6 +328,7 @@ func TestTallyStartsAgainForANewBox(t *testing.T) {
 // length the gateway can read, answered with text alone, is a transcription on the ledger. Its row
 // carries the kind and no quantity, the totals gain no seconds, and the box gets Transcribe Bot.
 func TestTranscribeBotFromTheMessenger(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	card := noGPU("host")

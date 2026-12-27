@@ -16,6 +16,7 @@ import (
 // its own, and the former owner updates the old ones once their key, now an ordinary one, is
 // vouched for.
 func TestShowcaseStaysWithItsPublisherAfterRelease(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	first := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
@@ -78,6 +79,7 @@ func TestShowcaseStaysWithItsPublisherAfterRelease(t *testing.T) {
 // TestShowcaseChecksTheKeyOnceThePageArrived: a page that is still arriving when the box's name is
 // released, and taken by someone else, is not saved as a page of that name.
 func TestShowcaseChecksTheKeyOnceThePageArrived(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	first := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
