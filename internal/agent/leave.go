@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,6 +20,9 @@ import (
 	"github.com/past5/communitytokens.org/internal/agent/event"
 	"github.com/past5/communitytokens.org/internal/privfile"
 )
+
+// askOperator is the way out for a producer without the owner key.
+const askOperator = "If you have lost the owner key, ask the gateway's operator to release the name"
 
 // ownerKeyRE is an owner key's shape: ctk_ and then letters and digits (ADR 0005).
 var ownerKeyRE = regexp.MustCompile(`^ctk_[0-9A-Za-z]{1,128}$`)
@@ -84,7 +88,7 @@ func Leave(ctx context.Context, env Env) error {
 	}
 	if key = strings.TrimSpace(key); !ownerKeyRE.MatchString(key) {
 		return event.WithCode(event.CodeUsage, fmt.Errorf("that is no owner key: one starts with ctk_, and your gateway's page showed it "+
-			"once when you shared this computer. %s is still on %s", cfg.Box, server))
+			"once when you shared this computer. Leave ended before it asked %s for anything. %s", server, askOperator))
 	}
 	in := bufio.NewReader(env.In)
 	env.printf("Type the box's name, %s, to take it off the network: ", cfg.Box)
@@ -93,13 +97,13 @@ func Leave(ctx context.Context, env Env) error {
 		return err
 	}
 	if typed != cfg.Box {
-		env.printf("\nLeave cancelled: %s stays on %s.\n", cfg.Box, server)
+		env.printf("\nLeave cancelled before it asked %s for anything.\n", server)
 		return nil
 	}
 
 	stopped, err := stopRunning(ctx, env)
 	if err != nil {
-		return fmt.Errorf("%w: %s is still on %s; run ct-agent leave again once that agent has ended", err, cfg.Box, server)
+		return fmt.Errorf("%w, so leave ended before it asked %s for anything. Run ct-agent leave again once that agent has ended", err, server)
 	}
 	already, err := env.leaveGateway(ctx, server, cfg.Box, key, token)
 	if err != nil {
@@ -141,14 +145,15 @@ func Leave(ctx context.Context, env Env) error {
 
 // leaveGateway asks the gateway at server to remove box, and reports whether the box had left before.
 // Only an answer that says this box left is success, so a sign-in page's 200 deletes nothing. Its
-// errors say whether the box is still there and what to do next.
+// errors say what this request did and what to do next. They leave open whether the box is still
+// there, since an earlier leave whose answer was lost may have taken it off.
 func (e Env) leaveGateway(ctx context.Context, server, box, ownerKey, token string) (already bool, err error) {
 	status, body, err := e.call(ctx, http.MethodPost, server+"/api/boxes/"+url.PathEscape(box)+"/leave",
 		map[string]string{"box_token": token}, map[string]string{"Authorization": "Bearer " + ownerKey})
 	var dial *net.OpError
 	if errors.As(err, &dial) && dial.Op == "dial" {
 		return false, event.WithCode(event.CodeGatewayUnreachable,
-			fmt.Errorf("could not reach %s (%w): %s is still on it. Run ct-agent leave again later", server, err, box))
+			fmt.Errorf("could not reach %s (%w), so this request changed nothing there. Run ct-agent leave again later", server, err))
 	}
 	refused := func(format string, args ...any) error {
 		return event.WithCode(event.CodeGatewayRefused, fmt.Errorf(format, args...))
@@ -166,11 +171,11 @@ func (e Env) leaveGateway(ctx context.Context, server, box, ownerKey, token stri
 			}
 		case http.StatusForbidden:
 			return false, refused("%s refused: %w. This computer's files are as they were. If %s left some time ago, ct-agent uninstall "+
-				"deletes them. If you have lost the owner key, ask the gateway's operator to release the name", server, apiError(status, body), box)
+				"deletes them. %s", server, apiError(status, body), box, askOperator)
 		case http.StatusTooManyRequests:
-			return false, refused("%s refused: %w. %s is still on it. Run ct-agent leave again in a minute", server, apiError(status, body), box)
+			return false, refused("%s refused: %w. This request changed nothing there. Run ct-agent leave again in a minute", server, apiError(status, body))
 		case http.StatusNotFound:
-			return false, refused("%s does not take ct-agent leave yet: %s is still on it. Ask its operator to release the name", server, box)
+			return false, refused("%s does not take ct-agent leave yet, so this request changed nothing there. Ask its operator to release the name", server)
 		}
 		err = apiError(status, body)
 	}
@@ -222,41 +227,49 @@ func readYes(ctx context.Context, in *bufio.Reader) (bool, error) {
 	return ans == "y" || ans == "yes", err
 }
 
-// otherBoxes lists the files beside this configuration that hold another box's, as a computer with a
-// box on each of several gateways has. A copy of this box's own configuration is none of them.
-func otherBoxes(env Env) []string {
+// otherEnrollments lists the files in this configuration's folder, at any depth, that hold another
+// enrollment: another box's configuration, as a computer with a box on each of several gateways has,
+// or a ct-exec node's token or secrets, which it keeps in exec by default (internal/execnode). A copy
+// of this box's own configuration is none of them. A folder that cannot be read may hold one, and so
+// may a .json file that others can read, so both count.
+func otherEnrollments(env Env) []string {
 	dir := filepath.Dir(env.ConfigPath)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
 	own, ownErr := LoadConfig(env.ConfigPath)
 	var others []string
-	for _, e := range entries {
-		path := filepath.Join(dir, e.Name())
-		if !e.Type().IsRegular() || path == filepath.Clean(env.ConfigPath) {
-			continue
+	// os.DirFS follows a link at the folder itself, where filepath.WalkDir stops.
+	_ = fs.WalkDir(os.DirFS(dir), ".", func(name string, e fs.DirEntry, err error) error {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				others = append(others, path)
+			}
+			return nil
+		}
+		if !e.Type().IsRegular() || path == env.ConfigPath {
+			return nil
 		}
 		cfg, err := LoadConfig(path)
 		if err == nil && ownErr == nil && cfg.Box == own.Box && cfg.Server == own.Server {
-			continue
+			return nil
 		}
-		var mode *privfile.ModeError // unread, so it may hold one
-		if err == nil && cfg.Box != "" || errors.As(err, &mode) && strings.HasSuffix(path, ".json") {
+		var mode *privfile.ModeError
+		if err == nil && (cfg.Box != "" || cfg.Token != "") || errors.As(err, &mode) && strings.HasSuffix(path, ".json") ||
+			e.Name() == "secrets.json" {
 			others = append(others, path)
 		}
-	}
+		return nil
+	})
 	return others
 }
 
 // localFiles names what uninstall deletes: the whole ~/.communitytokens folder, or the configuration
-// file alone when it is elsewhere, or when another box needs the folder: its configuration is there,
-// or its service runs from there.
+// file alone when it is elsewhere, when the folder holds another enrollment, or when another box's
+// service runs from there.
 func localFiles(env Env) (target string, wholeFolder bool) {
 	dir := filepath.Dir(env.ConfigPath)
 	unit := installedUnit()
 	otherService := !unitServesConfig(env, unit) && (strings.Contains(unit, dir) || strings.Contains(unit, xmlEscape(dir)))
-	if filepath.Base(dir) == ".communitytokens" && !otherService && len(otherBoxes(env)) == 0 {
+	if filepath.Base(dir) == ".communitytokens" && !otherService && len(otherEnrollments(env)) == 0 {
 		return dir, true
 	}
 	return env.ConfigPath, false

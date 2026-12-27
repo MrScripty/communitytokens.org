@@ -1490,7 +1490,7 @@ func TestLivePanelSaysHowToStop(t *testing.T) {
 	}
 	faq := squash(read(t, "security.html"))
 	for _, want := range []string{"<code>ct-agent leave</code>", "Your ledger rows stay public under the box's name",
-		"your showcase pages stay published", "releases the name, or when its producer runs <code>ct-agent leave</code>"} {
+		"your showcase pages stay published", "If you have lost the owner key, ask the gateway's operator to release the name.", "releases the name, or when its producer runs <code>ct-agent leave</code>"} {
 		if !strings.Contains(faq, want) {
 			t.Errorf("security.html lacks %q", want)
 		}

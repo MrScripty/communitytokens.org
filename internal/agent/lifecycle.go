@@ -337,10 +337,14 @@ func renderServiceUnit(goos, binPath, configPath, logPath string) (string, error
 // ServiceInstall writes an opt-in user launchd agent (macOS) or systemd user unit (Linux) for
 // ct-agent run and prints the command to enable or load it.
 func ServiceInstall(env Env, binPath string) error {
-	explicitConfig := env.ConfigPath
+	explicit := env.ConfigPath != ""
 	env, err := env.withDefaults()
 	if err != nil {
 		return err
+	}
+	unitConfig := "" // the default one
+	if explicit {
+		unitConfig = env.ConfigPath
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -354,7 +358,7 @@ func ServiceInstall(env Env, binPath string) error {
 		binPath = "ct-agent"
 	}
 	logPath := filepath.Join(filepath.Dir(env.ConfigPath), "ct-agent.log")
-	content, err := renderServiceUnit(runtime.GOOS, binPath, explicitConfig, logPath)
+	content, err := renderServiceUnit(runtime.GOOS, binPath, unitConfig, logPath)
 	if err != nil {
 		return err
 	}
@@ -376,7 +380,7 @@ func ServiceInstall(env Env, binPath string) error {
 }
 
 // ServiceRemove deletes the user launchd agent (macOS) or systemd user unit (Linux) and prints the
-// unload or disable command. Removing an absent unit succeeds cleanly.
+// command that ends the service. Removing an absent unit succeeds cleanly.
 func ServiceRemove(env Env) error {
 	env, err := env.withDefaults()
 	if err != nil {
@@ -392,6 +396,8 @@ func ServiceRemove(env Env) error {
 	return nil
 }
 
+// removeServiceUnit deletes the unit file and prints the command that ends a service still loaded
+// from it. That command names the service, since launchctl unload and systemctl disable read the file.
 func removeServiceUnit(env Env) (removed bool, unitPath string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -409,17 +415,17 @@ func removeServiceUnit(env Env) (removed bool, unitPath string, err error) {
 	switch runtime.GOOS {
 	case "darwin":
 		env.printf("Removed launchd agent: %s\n", unitPath)
-		env.printf("Unload it if loaded: launchctl unload -w %s\n", unitPath)
+		env.printf("Unload it if loaded: launchctl bootout gui/%d/%s\n", os.Getuid(), darwinServiceLabel)
 	case "linux":
 		env.printf("Removed systemd user unit: %s\n", unitPath)
-		env.printf("Disable it if running: systemctl --user disable --now %s && systemctl --user daemon-reload\n", linuxServiceName)
+		env.printf("Stop it if running: systemctl --user stop %s && systemctl --user daemon-reload\n", linuxServiceName)
 	}
 	return true, unitPath, nil
 }
 
 // Uninstall stops a running ct-agent for this configuration, removes its user service unit, deletes
-// the local ~/.communitytokens directory (or the configured config files, when another box needs that
-// folder), and prints what remains public on the network. When yes is false, Uninstall asks on
+// the local ~/.communitytokens directory (or the configured config files, when another enrollment
+// needs that folder), and prints what remains public on the network. When yes is false, Uninstall asks on
 // env.In first.
 func Uninstall(ctx context.Context, env Env, yes bool) error {
 	env, err := env.withDefaults()
@@ -430,7 +436,8 @@ func Uninstall(ctx context.Context, env Env, yes bool) error {
 		if env.In == nil {
 			return errors.New("refusing to uninstall without a terminal: pass --yes to confirm")
 		}
-		env.printf("Uninstall deletes the box token and leaves the box on the network. To take the box off, run ct-agent leave first.\n")
+		env.printf("Uninstall deletes the box token. Unless you ran ct-agent leave, the box stays on the network, and leaving needs " +
+			"that token: to take the box off, run ct-agent leave first.\n")
 		target, _ := localFiles(env)
 		env.printf("Remove local ct-agent files at %s and any user service unit? [y/N] ", target)
 		ok, err := readYes(ctx, bufio.NewReader(env.In))

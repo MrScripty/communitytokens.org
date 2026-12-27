@@ -58,8 +58,10 @@ must prove that it runs on the box's own computer.
   `ct-agent uninstall` does.
 - Both commands keep the files and the service of another box on the same
   computer, such as one on a second gateway with its own `--config`. When that
-  box's configuration is in `~/.communitytokens`, or its service runs from
-  there, the folder stays and the leaving box's configuration alone goes.
+  box's configuration is in `~/.communitytokens` or a folder below it, or its
+  service runs from there, the folder stays and the leaving box's configuration
+  alone goes. The same holds for the token and secrets of a `ct-exec` node,
+  which `~/.communitytokens/exec` holds by default.
 
 ## Consequences
 
@@ -83,9 +85,10 @@ must prove that it runs on the box's own computer.
 - If the name has been enrolled by someone else before a lost answer is asked
   for again, the old secrets get the plain 403. The message names
   `ct-agent uninstall` for the files.
-- `ct-agent` prints the command that unloads a service, as `uninstall` does,
-  and runs none. A service that was already failing goes on trying until the
-  producer unloads it or logs out.
+- `ct-agent` prints the command that ends a loaded service, as `uninstall`
+  does, and runs none. The command names the service, since the unit file has
+  gone by then. A service that was already failing goes on trying until the
+  producer runs that command or logs out.
 
 ## Options turned down
 

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/past5/communitytokens.org/internal/privfile"
 )
 
 const testOwnerKey = "ctk_abcdefghijklmnopqrstuvwxyz234567"
@@ -162,9 +164,10 @@ func TestLeaveFailuresKeepEverything(t *testing.T) {
 		says    []string
 		mayHave bool // the box may have left
 	}{
-		{"cancelled", nil, testOwnerKey, "no\n", 0, "", []string{"cancelled", "sevslaptop stays on"}, false},
+		{"cancelled", nil, testOwnerKey, "no\n", 0, "", []string{"cancelled before it asked"}, false},
 		{"end of input", nil, testOwnerKey, "", 0, "", []string{"cancelled"}, false},
-		{"no key", nil, "", "sevslaptop\n", 0, "starts with ctk_", nil, false},
+		{"no key", nil, "", "sevslaptop\n", 0, "starts with ctk_",
+			[]string{"If you have lost the owner key, ask the gateway's operator to release the name"}, false},
 		{"a box token for the key", nil, "ctt_test", "sevslaptop\n", 0, "starts with ctk_", nil, false},
 		{"refused", answerJSON(403, refusal("wrong secrets")), testOwnerKey, "sevslaptop\n", 1, "wrong secrets",
 			[]string{"ct-agent uninstall", "operator"}, false},
@@ -215,19 +218,46 @@ func TestLeaveFailuresKeepEverything(t *testing.T) {
 			if strings.Contains(said, testOwnerKey) {
 				t.Errorf("the owner key is in the output:\n%s", said)
 			}
+			if strings.Contains(said, "still on") || strings.Contains(said, "stays on") {
+				t.Errorf("leave says the box is on the gateway, and an earlier leave may have taken it off:\n%s", said)
+			}
 		})
 	}
 }
 
-// TestLeaveCannotReachTheGateway: with no gateway to answer, the request never went out, so leave
-// says the box is still on it.
+// TestLeaveCannotReachTheGateway: with no gateway to answer, the request never went out. Leave says
+// that alone, since an earlier leave whose answer was lost may have taken the box off.
 func TestLeaveCannotReachTheGateway(t *testing.T) {
 	g := newLeaveGateway(t, nil)
 	g.srv.Close()
 	env, _, _ := leaveHome(t, g.srv.URL, "sevslaptop\n")
 	err := Leave(t.Context(), env)
-	if err == nil || !strings.Contains(err.Error(), "could not reach") || !strings.Contains(err.Error(), "still on") || !exists(t, env.ConfigPath) {
+	if err == nil || !strings.Contains(err.Error(), "could not reach") || !strings.Contains(err.Error(), "this request changed nothing there") ||
+		strings.Contains(err.Error(), "still on") || !exists(t, env.ConfigPath) {
 		t.Errorf("Leave: %v", err)
+	}
+}
+
+// TestLeaveCannotStopTheAgent: leave stops the running agent before it asks the gateway. When it
+// cannot, it says that it asked for nothing, and the files stay.
+func TestLeaveCannotStopTheAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses a write to a locked file")
+	}
+	g := newLeaveGateway(t, answerJSON(200, leftBody))
+	env, _, _ := leaveHome(t, g.srv.URL, "sevslaptop\n")
+	release, _, err := lockRun(env.ConfigPath+".lock", "sevslaptop", g.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := os.WriteFile(env.ConfigPath+".lock", []byte("no process id\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = Leave(t.Context(), env)
+	if err == nil || !strings.Contains(err.Error(), "leave ended before it asked "+g.srv.URL) || strings.Contains(err.Error(), "still on") ||
+		len(g.asked()) != 0 || !exists(t, env.ConfigPath) {
+		t.Errorf("Leave: %v; the gateway was asked %d times", err, len(g.asked()))
 	}
 }
 
@@ -325,6 +355,72 @@ func TestLeaveSparesOtherBoxes(t *testing.T) {
 	}
 }
 
+// TestLeaveSparesEnrollmentsInSubFolders: another box's configuration, or a ct-exec node's token or
+// secrets, can sit in a folder under ~/.communitytokens. Leave and uninstall then name and delete
+// this box's configuration alone.
+func TestLeaveSparesEnrollmentsInSubFolders(t *testing.T) {
+	const box = `{"server":"https://frankfurt.communitytokens.org","box":"second","token":"ctt_second"}`
+	for _, other := range []struct{ file, body string }{
+		{"frankfurt/config.json", box},
+		{"gateways/frankfurt/box.json", box},
+		{"exec/config.json", `{"server":"https://communitytokens.org","token":"placeholder","gateway_key":"","max_calls":0,"enabled":null}`},
+		{"exec/secrets.json", `{"name":"placeholder"}`},
+	} {
+		for _, how := range []string{"leave", "uninstall"} {
+			t.Run(how+" "+other.file, func(t *testing.T) {
+				g := newLeaveGateway(t, answerJSON(200, leftBody))
+				env, out, unit := leaveHome(t, g.srv.URL, "sevslaptop\ny\n")
+				path := filepath.Join(filepath.Dir(env.ConfigPath), filepath.FromSlash(other.file))
+				if err := privfile.Write(path, []byte(other.body)); err != nil {
+					t.Fatal(err)
+				}
+				command := Leave
+				if how == "uninstall" {
+					env.In = strings.NewReader("y\n")
+					command = func(ctx context.Context, env Env) error { return Uninstall(ctx, env, false) }
+				}
+				if err := command(t.Context(), env); err != nil {
+					t.Fatal(err)
+				}
+				if exists(t, env.ConfigPath) || !exists(t, path) || !strings.Contains(out.String(), env.ConfigPath) {
+					t.Errorf("config.json there: %v, %s there: %v\n%s", exists(t, env.ConfigPath), other.file, exists(t, path), out)
+				}
+				if unit != "" && exists(t, unit) {
+					t.Error("this box's service stayed")
+				}
+			})
+		}
+	}
+}
+
+// TestLeaveWithARelativeConfig: --config takes a path from the folder the producer is in. Leave and
+// uninstall match it to the service that names the same file in full, and take that service off.
+func TestLeaveWithARelativeConfig(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("ct-agent service supports macOS and Linux")
+	}
+	for _, how := range []string{"leave y", "leave n", "uninstall"} {
+		t.Run(how, func(t *testing.T) {
+			g := newLeaveGateway(t, answerJSON(200, leftBody))
+			env, out, unit := leaveHome(t, g.srv.URL, "sevslaptop\n"+strings.TrimPrefix(how, "leave ")+"\n")
+			t.Chdir(filepath.Dir(env.ConfigPath))
+			env.ConfigPath = "config.json"
+			var err error
+			if how == "uninstall" {
+				err = Uninstall(t.Context(), env, true)
+			} else {
+				err = Leave(t.Context(), env)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if exists(t, unit) || !strings.Contains(out.String(), "Removed ") {
+				t.Errorf("the service there: %v\n%s", exists(t, unit), out)
+			}
+		})
+	}
+}
+
 // TestLeaveSparesAServiceThatRunsFromTheFolder: another box's configuration can sit elsewhere while its
 // service runs the ct-agent in ~/.communitytokens. That program and the service stay.
 func TestLeaveSparesAServiceThatRunsFromTheFolder(t *testing.T) {
@@ -405,14 +501,16 @@ func TestLeaveKeepsANewEnrollment(t *testing.T) {
 }
 
 // TestUninstallNamesLeaveFirst: uninstall deletes the box token that leave needs, so it names leave
-// before it asks.
+// before it asks. A producer whom leave sent there has a box that is off the network already, so what
+// uninstall says of the network holds for both.
 func TestUninstallNamesLeaveFirst(t *testing.T) {
 	env, out, _ := leaveHome(t, "https://communitytokens.org", "n\n")
 	if err := Uninstall(t.Context(), env, false); err != nil {
 		t.Fatal(err)
 	}
-	s := out.String()
-	if leave, ask := strings.Index(s, "ct-agent leave"), strings.Index(s, "[y/N]"); leave < 0 || leave > ask || !exists(t, env.ConfigPath) {
-		t.Errorf("uninstall's words:\n%s", s)
+	before, _, asked := strings.Cut(out.String(), "[y/N]")
+	if !asked || !strings.Contains(before, "Unless you ran ct-agent leave, the box stays on the network") ||
+		!strings.Contains(before, "run ct-agent leave first") || !exists(t, env.ConfigPath) {
+		t.Errorf("uninstall's words:\n%s", out)
 	}
 }

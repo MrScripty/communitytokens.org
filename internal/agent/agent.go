@@ -350,6 +350,12 @@ func (e Env) withDefaults() (Env, error) {
 		}
 		e.ConfigPath = p
 	}
+	// In full, so it matches the path a service unit holds.
+	path, err := filepath.Abs(e.ConfigPath)
+	if err != nil {
+		return e, err
+	}
+	e.ConfigPath = path
 	if e.Out == nil {
 		e.Out = os.Stdout
 	}
