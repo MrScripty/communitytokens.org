@@ -858,7 +858,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     g.append(tip, hit, icon, label);
     cl.links.append(link);
     cl.boxes.append(g);
-    return { g: g, link: link, hit: hit, at: [0, 0], size: 0, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
+    return { g: g, link: link, hit: hit, at: [0, 0], size: 0, free: 0, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
   }
 
   // heroOf is the address of a box's Hero Profile, on the gateway it belongs to; "" for a browser tab,
@@ -867,7 +867,8 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     return c.isBrowserNode || (!gw.self && !gw.origin) ? "" : (gw.self ? "" : gw.origin) + "/hero/" + encodeURIComponent(c.name);
   }
 
-  // linkNode points a box at its profile, and keeps the space to press at 24 px or more at any zoom.
+  // linkNode points a box at its profile, and keeps the space to press at 24 px or more at any zoom,
+  // up to where the next box's begins.
   function linkNode(gw, c, node) {
     const to = heroOf(gw, c);
     if (to && node.g.getAttribute("href") !== to) {
@@ -877,7 +878,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         node.g.setAttribute("rel", "noopener noreferrer");
       }
     }
-    const side = Math.max(node.size, HIT / view.k);
+    const side = Math.max(node.size, Math.min(HIT / view.k, node.free));
     for (const [k, v] of [["x", node.at[0] - side / 2], ["y", node.at[1] - side / 2], ["width", side], ["height", side]]) {
       node.hit.setAttribute(k, v.toFixed(1));
     }
@@ -995,32 +996,41 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     }
   }
 
-  // listBoxes fills the home page's list of every box, online ones first, each a link to its Hero
-  // Profile. It is made again only when a box or a status changes, and the focus stays on its box.
-  let listKey = "";
+  // listBoxes fills the home page's list of every box, each a link to its Hero Profile with its status.
+  // A box keeps its row, so the place of someone who reads the list holds through a refresh. Online
+  // boxes come first; while the list is open the rows stay where they are, and a new box goes last.
+  const rows = new Map(); // box name -> { li, status }
   function listBoxes() {
+    const list = $("net-boxes");
     const all = cards.map((c) => ({ name: c.name, online: c.status === "online" }))
       .sort((a, b) => Number(b.online) - Number(a.online) || byName(a, b));
     show("net-list", all.length > 0);
-    const key = JSON.stringify(all);
-    if (key === listKey) {
-      return;
-    }
-    listKey = key;
     setText($("net-list-title"), all.length === 1 ? "List the box" : "List all " + num(all.length) + " boxes");
-    const list = $("net-boxes");
-    const held = list.contains(document.activeElement) ? document.activeElement.getAttribute("href") : "";
-    list.replaceChildren(...all.map((b) => {
-      const li = document.createElement("li");
-      const a = document.createElement("a");
-      a.href = heroOf(self, b);
-      a.textContent = b.name;
-      li.append(a, b.online ? " online" : " offline");
-      return li;
-    }));
-    const again = held && [...list.querySelectorAll("a")].find((a) => a.getAttribute("href") === held);
-    if (again) {
-      again.focus({ preventScroll: true });
+    const names = new Set(all.map((b) => b.name));
+    for (const [name, row] of rows) {
+      if (!names.has(name)) {
+        if (row.li.contains(document.activeElement)) {
+          $("net-list-title").focus({ preventScroll: true });
+        }
+        row.li.remove();
+        rows.delete(name);
+      }
+    }
+    for (const b of all) {
+      let row = rows.get(b.name);
+      if (!row) {
+        const a = document.createElement("a");
+        a.href = heroOf(self, b);
+        a.textContent = b.name;
+        row = { li: document.createElement("li"), status: document.createElement("span") };
+        row.li.append(a, " ", row.status);
+        rows.set(b.name, row);
+        list.append(row.li);
+      }
+      setText(row.status, b.online ? "online" : "offline");
+    }
+    if (!$("net-list").open && all.some((b, i) => list.children[i] !== rows.get(b.name).li)) {
+      list.append(...all.map((b) => rows.get(b.name).li));
     }
   }
 
@@ -1192,6 +1202,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       node.icon.setAttribute("transform", "translate(" + (x - half).toFixed(1) + " " + (y - half).toFixed(1) + ") scale(" + best.plan.px + ")");
       node.at = [x, y];
       node.size = best.plan.s;
+      node.free = Math.min(...best.plan.at.map(([ox, oy], j) => (j === i ? Infinity : Math.max(Math.abs(ox - x), Math.abs(oy - y)))));
       node.link.setAttribute("x1", String(cx));
       node.link.setAttribute("y1", String(cy));
       node.link.setAttribute("x2", x.toFixed(1));
@@ -1765,18 +1776,25 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   window.addEventListener("pointerup", release);
   window.addEventListener("pointercancel", release);
 
+  // A click on a gateway in the world goes to it; a double-click zooms in where it lands. The second
+  // click of one that went to a gateway zooms no further, and opens no box that came under it.
+  let wentAt = -1000;
+
   // A box is a link. The browser would drag it off as one, and a drag of the map that starts on it
-  // must open nothing.
+  // must open nothing. A press leaves the focus on the map, which has the keys.
   svg.addEventListener("dragstart", (ev) => ev.preventDefault());
+  svg.addEventListener("mousedown", (ev) => {
+    if (ev.button === 0 && ev.target instanceof Element && ev.target.closest(".node")) {
+      ev.preventDefault();
+      net.focus({ preventScroll: true });
+    }
+  });
   svg.addEventListener("click", (ev) => {
-    if (dragged) {
+    if ((dragged && ev.detail > 0) || ev.timeStamp - wentAt < 500) { // a click with no press before it has detail 0
       ev.preventDefault();
     }
   }, true);
 
-  // A click on a gateway in the world goes to it; a double-click zooms in where it lands. The second
-  // click of one that went to a gateway zooms no further.
-  let wentAt = -1000;
   svg.addEventListener("click", (ev) => {
     const gw = view.k < NEAR && !dragged ? markAt(ev.target) : null;
     if (gw) {
