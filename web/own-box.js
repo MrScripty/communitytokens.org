@@ -449,9 +449,17 @@
 
   const PLAN = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "long", day: "numeric" });
 
-  // drawShare sets the switch to what this browser shares for the box on the page.
+  // drawShare sets the switch to what this browser shares for the box on the page. The line under it
+  // answers a press, and goes once sharing starts or stops from somewhere else: the bar, another page
+  // or a pass that ended. A press here writes its answer after this has run.
+  let drawn = "";
   function drawShare() {
     const mine = CTPresence.boxes().get(current);
+    const now = current + (mine ? " " + mine.pass : "");
+    if (now !== drawn) {
+      drawn = now;
+      say($("own-share-result"), "");
+    }
     setText($("own-share"), mine ? "Stop sharing" : "Show when I am online");
     const ends = mine ? new Date(mine.ends_at) : null;
     setText($("own-share-until"), !mine ? "" : isNaN(ends) ? "On in this browser." : "On in this browser until " + PLAN.format(ends) + ". The bar at the top of each page changes it.");
@@ -476,7 +484,7 @@
     const r = await CTPresence.start(box, key);
     $("own-share").disabled = false;
     if (r.ok) {
-      say(result, "You show as online now.");
+      say(result, "Sharing is on.");
     } else {
       say(result, r.status === 0 ? "Cannot reach the server. Check the connection and try again." :
         r.status === 403 && !REFUSALS[r.message] ? "That key does not own this box. Enter the owner key of " + box + "." :

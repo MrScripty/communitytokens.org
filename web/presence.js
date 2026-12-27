@@ -18,6 +18,8 @@ window.CTPresence = (function () {
   const AWAY_AFTER = 10 * 60 * 1000;
   const PAUSE_AFTER = 60 * 60 * 1000;
   const NOTE_EVERY = 5 * 1000; // how often input is written down
+  const GONE_AFTER = 12 * 1000; // the gateway lets a closed page's word stand for ten seconds
+  const AIMED = 2 * 1000; // from the move that brings a person back to the press they were on their way to
   const PASS_RE = /^cts_[a-z2-7]{80,200}$/;
   const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 
@@ -103,21 +105,22 @@ window.CTPresence = (function () {
   let page = newPage(); // this page's name for itself; a new one each time it says goodbye
   let status = "off"; // off, online, away or paused
   let reached = true; // the gateway took this page's last word
+  const seen = new Map(); // box name -> what everyone sees of its owner, "" for blank, while that is known
   let note = ""; // what the bar says after sharing ended
   let idle = false; // the last look found no input for ten minutes
   let timer = 0;
   let turn = Promise.resolve(); // one renewal at a time, so an older word never lands last
   const watchers = [];
 
+  const inTime = () => (typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(10 * 1000) : undefined);
+
   // send makes one request and returns {ok, status, data, message}; status 0 is no answer.
   async function send(method, query, secret, body, keepalive) {
-    const init = { method: method, headers: { Authorization: "Bearer " + secret }, cache: "no-store", keepalive: !!keepalive };
+    const init = { method: method, headers: { Authorization: "Bearer " + secret }, cache: "no-store", keepalive: !!keepalive,
+      signal: keepalive ? undefined : inTime() };
     if (body) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
-    }
-    if (!keepalive && typeof AbortSignal.timeout === "function") {
-      init.signal = AbortSignal.timeout(10 * 1000);
     }
     try {
       const res = await fetch("/api/presence" + query, init);
@@ -139,6 +142,29 @@ window.CTPresence = (function () {
     }
   }
 
+  // ask reads what everyone sees of this owner, for a page that has gone quiet and sends no word:
+  // another browser of theirs can still share.
+  async function ask() {
+    for (const name of load().boxes.keys()) {
+      let card = null;
+      try {
+        const res = await fetch("/api/boxes/" + name, { cache: "no-store", signal: inTime() });
+        card = res.ok ? await res.json() : null;
+      } catch (e) {
+        card = null;
+      }
+      if (status !== "paused") {
+        return;
+      }
+      if (card) {
+        seen.set(name, statusOf(card.owner_status));
+      } else {
+        seen.delete(name);
+      }
+    }
+    draw();
+  }
+
   // tell renews every box's status once. A pass the gateway no longer takes leaves the store, unless
   // another page has put a newer one in its place.
   async function tell(word) {
@@ -157,6 +183,8 @@ window.CTPresence = (function () {
         }
       } else if (!r.ok) {
         all = false;
+      } else if (status === word) {
+        seen.set(name, statusOf(r.data && r.data.owner_status));
       }
     }
     reached = all;
@@ -181,27 +209,36 @@ window.CTPresence = (function () {
     note = "";
     const q = quiet();
     idle = q >= AWAY_AFTER;
-    const next = q < AWAY_AFTER ? AWAY_AFTER - q : q < PAUSE_AFTER ? PAUSE_AFTER - q : RENEW;
+    const next = q < AWAY_AFTER ? AWAY_AFTER - q : q < PAUSE_AFTER ? PAUSE_AFTER - q : status === "paused" ? RENEW : GONE_AFTER;
     timer = window.setTimeout(look, Math.min(RENEW, next));
     if (q >= PAUSE_AFTER) {
       if (status !== "paused") {
         status = "paused";
+        seen.clear();
         goodbye();
+      } else if (!document.hidden) {
+        ask();
       }
       draw(); // each time: a page back from the browser's cache still shows the words it left with
       return turn;
     }
-    status = s.away || q >= AWAY_AFTER ? "away" : "online";
-    const word = status;
+    const word = s.away || q >= AWAY_AFTER ? "away" : "online";
+    if (status !== word) {
+      status = word;
+      seen.clear(); // until the gateway answers this word
+    }
     draw();
     turn = turn.then(() => (status === word ? tell(word) : undefined));
     return turn;
   }
 
-  // touched notes input. A person who comes back after a quiet stretch shows as here at once.
+  // touched notes input. A person who comes back after a quiet stretch shows as here at once. Input on
+  // the bar's "I'm online" or "I'm away" is left to its click: a look between the press and the click
+  // would swap the button's words, and the click would then do the opposite of what the person read.
   let notedAt = 0;
-  function touched() {
-    if (status === "off") {
+  let backAt = -AIMED; // when input last turned away into online, by the page's own clock
+  function touched(ev) {
+    if (status === "off" || (bar && ev.target === bar.mode)) {
       return; // most visitors share nothing, so their input costs no read of the store
     }
     const now = Date.now();
@@ -209,18 +246,26 @@ window.CTPresence = (function () {
     if (Math.abs(now - notedAt) < NOTE_EVERY && was < AWAY_AFTER) {
       return;
     }
+    if (load().boxes.size === 0) {
+      return; // sharing stopped in another page, whose word of it is on its way here
+    }
     notedAt = now;
     write(INPUT, String(now));
     if (was >= AWAY_AFTER) {
+      const before = status;
       look();
+      if (before === "away" && status === "online") {
+        backAt = performance.now();
+      }
     }
   }
 
   // ---- What its owner does ----
 
-  // start turns sharing on for box with its owner key and returns send's answer.
+  // start turns sharing on for box with its owner key and returns send's answer. That answer is the
+  // pass alone: the status starts with the first renewal, in a browser that can also end it.
   async function start(box, ownerKey) {
-    const r = await send("POST", "", ownerKey, { box: box, page: page, status: "online" });
+    const r = await send("POST", "", ownerKey, { box: box });
     if (r.ok && r.data && PASS_RE.test(r.data.pass)) {
       const s = load();
       const old = s.boxes.get(box);
@@ -245,6 +290,9 @@ window.CTPresence = (function () {
       s.boxes.delete(name);
     }
     save(s);
+    if (s.boxes.size === 0) {
+      status = "off"; // at once: input while the answers are on their way is no longer written down
+    }
     const answers = await Promise.all(gone.map(([, v]) => send("DELETE", "", v.pass)));
     let how = "Sharing is off. Your status shows as blank.";
     if (answers.some((r) => r.status === 0 || r.status >= 500)) {
@@ -292,7 +340,9 @@ window.CTPresence = (function () {
     said.className = "visually-hidden";
     said.setAttribute("role", "status");
     const mode = button("", async () => {
-      await setAway(status !== "away");
+      // The button said "I'm online" when this person set out for it: the move brought them back.
+      const aimed = performance.now() - backAt < AIMED;
+      await setAway(status !== "away" && !aimed);
       said.textContent = text.textContent;
     });
     const off = button("Stop sharing", async () => {
@@ -312,15 +362,25 @@ window.CTPresence = (function () {
     return { el: el, text: text, actions: actions, mode: mode };
   }
 
+  const asOwner = (names) => "as the owner of " + (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
+
+  // words says what everyone sees. Between browsers online stands over away, and away over a quiet
+  // one, so another browser's word can stand where this one's does not.
   function words(boxes) {
-    const who = boxes.length < 2 ? boxes.join("") : boxes.slice(0, -1).join(", ") + " and " + boxes[boxes.length - 1];
+    const said = status === "paused" ? "" : status;
+    const stands = (v) => boxes.filter((name) => v !== said && seen.get(name) === v);
+    const others = ["online", "away"].filter((v) => stands(v).length > 0)
+      .map((v) => "Everyone still sees you as " + v + ", " + asOwner(stands(v)) + ", from another page or browser of yours.");
     if (status === "paused") {
-      return "Your status is blank after an hour without input. It comes back when you do.";
+      return ["This browser shares nothing after an hour without input. It shares again when you are back."].concat(
+        others, boxes.every((name) => seen.get(name) === "") ? "Your status shows as blank." : []).join(" ");
     }
     if (!reached) {
       return "The server did not take your status, so it may show as blank. This page keeps trying.";
     }
-    return "Everyone can see that you are " + status + ", as the owner of " + who + ".";
+    const mine = boxes.filter((name) => !seen.get(name) || seen.get(name) === said);
+    return (others.length > 0 ? ["You are " + status + " in this browser."] : []).concat(
+      others, mine.length > 0 ? "Everyone can see that you are " + status + ", " + asOwner(mine) + "." : []).join(" ");
   }
 
   function draw() {

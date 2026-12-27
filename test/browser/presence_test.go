@@ -139,7 +139,8 @@ func TestOwnerStatus(t *testing.T) {
 				return v.Pass
 			}
 			const rows = `[...document.querySelectorAll("#people a")].map((a) => a.pathname).join(" ")`
-			pass := say("POST", bob, `{"box":"bob","page":"bbbbbbbbbbbbbbbb","status":"online"}`)
+			pass := say("POST", bob, `{"box":"bob"}`)
+			say("PUT", pass, `{"page":"bbbbbbbbbbbbbbbb","status":"online"}`)
 			visitor.wait("online before away", rows+` === "/hero/bob /hero/alice" && document.activeElement.pathname === "/hero/alice"`, 10*time.Second)
 			visitor.snap("people-two", "#people-window")
 			say("DELETE", pass, "")
@@ -166,7 +167,7 @@ func TestOwnerStatus(t *testing.T) {
 				owner.click("#own-title")
 				everywhere("input in the first page", "online")
 				ago(second, "61")
-				owner.wait("the bar says why", bar+`.querySelector(".presence-text").textContent.startsWith("Your status is blank after an hour without input.")`, 5*time.Second)
+				owner.wait("the bar says why", bar+`.querySelector(".presence-text").textContent.startsWith("This browser shares nothing after an hour without input.")`, 5*time.Second)
 				// The second page reloads, as a browser that restores its tabs does: that is no input.
 				second.do("reload", chromedp.Reload())
 				second.wait("still paused", bar+`?.dataset.status === "paused"`, 10*time.Second)
@@ -178,7 +179,7 @@ func TestOwnerStatus(t *testing.T) {
 				eval[string](owner, "into the cache and out again", `(window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
 					localStorage.setItem("ct.presence.input.v1", String(Date.now() - 61 * 60000)),
 					window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })), "")`)
-				owner.wait("the bar after the cache", bar+`.dataset.status === "paused" && `+bar+`.querySelector(".presence-text").textContent.startsWith("Your status is blank")`, 5*time.Second)
+				owner.wait("the bar after the cache", bar+`.dataset.status === "paused" && `+bar+`.querySelector(".presence-text").textContent.startsWith("This browser shares nothing")`, 5*time.Second)
 				owner.click("#own-title")
 				everywhere("back from the cache", "online")
 
@@ -214,5 +215,114 @@ func TestOwnerStatus(t *testing.T) {
 				p.finish(s)
 			}
 		})
+	}
+}
+
+// TestOwnerStatusTwoBrowsers (#436, ADR 0070): an owner shares from a laptop and from a phone. The bar
+// of each says what everyone sees, also when that is the other browser's word. After a quiet stretch
+// a press on "I'm online" does what the button says. Stop sharing leaves the browser's store empty and
+// no old words on the page, and a dashboard that loses the server shows no owner as here.
+func TestOwnerStatusTwoBrowsers(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startSite(t)
+	s.gw.Chat = web.Chat()
+	alice := enrollOverHTTPAt(t, s, "alice", "Vancouver")
+	laptop := newTab(t, viewport{name: "presence-laptop", width: 1440, height: 900, scale: 1})
+	phone := newTab(t, viewport{name: "presence-phone", width: 360, height: 740, scale: 2, mobile: true})
+	visitor := newTab(t, viewport{name: "presence-watcher", width: 1440, height: 900, scale: 1})
+	visitor.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
+
+	const (
+		mode    = ".presence-actions button:first-child"
+		off     = ".presence-actions button:last-child"
+		barText = `document.querySelector(".presence-text").textContent`
+		result  = `document.querySelector("#own-share-result").textContent`
+		card    = `document.querySelector("#box-alice .status.owner")`
+	)
+	// quiet puts the last input back in time and has the page look, as its own timer would.
+	quiet := func(p *tab, minutes string) {
+		t.Helper()
+		eval[string](p, "quiet for "+minutes+" minutes", `(localStorage.setItem("ct.presence.input.v1", String(Date.now() - `+minutes+` * 60000)),
+			document.dispatchEvent(new Event("visibilitychange")), "")`)
+	}
+	// barState is what the press left: the page's status, the button's next offer and the kept choice.
+	const barState = `document.querySelector(".presence-bar").dataset.status + ", " + document.querySelector("` + mode + `").textContent + ", " +
+		JSON.parse(localStorage.getItem("ct.presence.v1")).away`
+
+	for name, p := range map[string]*tab{"laptop": laptop, "phone": phone} {
+		p.do("open the hero profile", chromedp.Navigate(s.origin+"/hero/alice"))
+		p.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
+		p.typeInto("#own-key", alice)
+		p.click("#own-share")
+		p.wait("sharing", result+` === "Sharing is on."`, 10*time.Second)
+		for press, how := range map[string]func(){
+			"a click": func() { p.click(mode) },
+			"Enter": func() {
+				p.do("focus the button", chromedp.Focus(chromedp.CSS(mode)))
+				p.do("press Enter", chromedp.KeyEvent(kb.Enter))
+			},
+		} {
+			quiet(p, "11")
+			if got := eval[string](p, "the bar after ten quiet minutes", barState); got != "away, I'm online, false" {
+				t.Fatalf("%s after ten quiet minutes: %s", name, got)
+			}
+			how()
+			if got := eval[string](p, "the bar after the press", barState); got != "online, I'm away, false" {
+				t.Errorf("%s, %s on I'm online: %s", name, press, got)
+				p.do("load the page again", chromedp.Reload())
+				p.wait("YourBox.exe", `!document.querySelector("#own-window").hidden`, 10*time.Second)
+			}
+		}
+	}
+
+	// The way to the button moves the pointer over the page, which brings the owner back by itself.
+	quiet(laptop, "11")
+	eval[string](laptop, "move the pointer", `(document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true })), "")`)
+	laptop.click(mode)
+	if got := eval[string](laptop, "the bar after the move and the press", barState); got != "online, I'm away, false" {
+		t.Errorf("a move and a press on I'm online: %s", got)
+	}
+
+	// Away on the phone: everyone still sees the laptop's word.
+	phone.click(mode)
+	phone.wait("away here, online there", barText+` === "You are away in this browser. Everyone still sees you as online, as the owner of alice, from another page or browser of yours."`, 10*time.Second)
+	phone.wait("the profile on the same screen", `document.querySelector("#hero-owner").textContent === "Owner: online"`, 10*time.Second)
+	phone.snap("bar-away-here", "header.window")
+	// An hour of quiet on the phone.
+	quiet(phone, "61")
+	const paused = "This browser shares nothing after an hour without input. It shares again when you are back."
+	phone.wait("paused", barText+`.startsWith(`+jsString(paused)+`)`, 5*time.Second)
+	phone.wait("paused here, online there", barText+` === `+jsString(paused+" Everyone still sees you as online, as the owner of alice, from another page or browser of yours."), 20*time.Second)
+	phone.snap("bar-paused-here", "header.window")
+
+	// The dashboard loses the server: neither the card nor the list says that anyone is here.
+	visitor.wait("the card", card+`?.textContent.trim() === "Owner: online" && !`+card+`.hidden`, 10*time.Second)
+	eval[string](visitor, "lose the server", `(window.kept = window.fetch, window.fetch = () => Promise.reject(new TypeError("offline")), "")`)
+	visitor.wait("the list is waiting", `document.querySelector("#people-empty").textContent === "The list is waiting for the server."`, 10*time.Second)
+	if !eval[bool](visitor, "the card without the server", card+`.hidden`) {
+		t.Error("a card says that its owner is online while the cards do not load")
+	}
+	eval[string](visitor, "the server is back", `(window.fetch = window.kept, "")`)
+	visitor.wait("the card again", card+`.hidden === false`, 20*time.Second)
+
+	// Stop on the laptop, with a slow answer and the pointer still moving.
+	eval[string](laptop, "slow the goodbye", `(window.kept = window.fetch, window.fetch = (url, init) => init && init.method === "DELETE" ?
+		new Promise((go) => setTimeout(go, 1000)).then(() => window.kept(url, init)) : window.kept(url, init), "")`)
+	laptop.click(off)
+	eval[string](laptop, "move the pointer", `(window.dispatchEvent(new PointerEvent("pointermove")), "")`)
+	laptop.wait("stopped", barText+` === "Sharing is off. Your status shows as blank."`, 10*time.Second)
+	if got := eval[string](laptop, "the store after Stop", `JSON.stringify(Object.keys(localStorage))`); got != "[]" {
+		t.Errorf("Stop sharing leaves %s in the store", got)
+	}
+	if got := eval[string](laptop, "the words by the switch", result); got != "" {
+		t.Errorf("after a stop from the bar the switch still says %q", got)
+	}
+	quiet(phone, "61")
+	phone.wait("paused, and blank for everyone", barText+` === `+jsString(paused+" Your status shows as blank."), 10*time.Second)
+	visitor.wait("blank on the card", card+`.hidden`, 10*time.Second)
+	for _, p := range []*tab{laptop, phone, visitor} {
+		p.finish(s)
 	}
 }

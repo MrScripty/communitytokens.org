@@ -262,6 +262,10 @@ function main(handed, takeKey) {
     if (!r.ok || !Array.isArray(r.data)) {
       say(err, r.status === 0 ? "Cannot reach the server. These cards may be out of date." : r.message || "The cards did not load.", true);
       renderPeople(null);
+      for (const entry of cardEls.values()) { // the cards stay, without the people: they may have left
+        delete entry.card.owner_status;
+        show(entry.f.owner, false);
+      }
       return;
     }
     setText(err, "");

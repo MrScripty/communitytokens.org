@@ -32,7 +32,8 @@ review.
 - **It ends by itself.** Each open page of the site renews the status once a
   minute, and the gateway forgets a page it has not heard for three minutes, by
   its own clock. A page that closes says so. Its word then holds for ten more
-  seconds, so a step from one page to the next leaves the owner on the list.
+  seconds, so a step from one page to the next leaves the owner on the list. A
+  goodbye that overtakes the page's first renewal holds that renewal back.
 - **Quiet.** After ten minutes without input in any page of the browser the pages
   say away. After an hour they say goodbye and wait. A laptop that wakes counts the
   sleep as quiet: within the hour its pages say away, and later they stay silent
@@ -41,13 +42,17 @@ review.
   and the choice of away, so the latest one to speak speaks for all. Between
   browsers, online stands over away. Stop sharing ends one browser, at once: the
   gateway refuses a renewal that browser sent before the stop. When another browser
-  still shares, the page says so.
+  still shares, the page says so. So does the bar of a browser that is away or
+  quiet while another shows the owner as online: it says what everyone sees. A
+  renewal's answer carries that, and a quiet page reads it from the box's card
+  once a minute while someone can see the page.
 - **A pass in place of the owner key.** `POST /api/presence` takes the owner key
-  once and gives the browser a pass. `PUT` renews with it and `DELETE` stops. The
-  pass sets this one status, opens nothing else and lasts 30 days. It is `cts_`, a
-  MAC, its end, a random name for the browser and the box's name. The MAC's key is
-  the stored hash of the box's owner key, so the gateway stores no pass and checks
-  one with two reads by primary key and no write.
+  once and gives the browser a pass. The status starts with the first `PUT`, so
+  when the pass is lost on its way the owner stays blank. `PUT` renews with it and
+  `DELETE` stops. The pass sets this one status, opens nothing else and lasts 30
+  days. It is `cts_`, a MAC, its end, a random name for the browser and the box's
+  name. The MAC's key is the stored hash of the box's owner key, so the gateway
+  stores no pass and checks one with two reads by primary key and no write.
 - **It goes with the box.** A status belongs to the owner key that turned it on. A
   new owner key, a released name, a disabled box and a disabled key end the
   status and the pass. The status of a disabled key can show until the next
