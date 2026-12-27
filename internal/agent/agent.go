@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.27"
+	Version  = "0.1.29"
 	Revision = "dev"
 )
 
@@ -270,6 +270,7 @@ type Env struct {
 	ConfigPath string                                        // "" is ~/.communitytokens/config.json
 	Out        io.Writer                                     // status lines; nil is standard output
 	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
+	ReadSecret func(context.Context) (string, error)         // reads one line from the terminal without showing it; leave asks for the owner key with it
 	HTTP       *http.Client                                  // calls to the gateway's API
 	Hub        string                                        // whose list of gateways the agent reads; "" is DefaultServer, and tests alone set another
 	Gateway    string                                        // the id on the hub's list that enroll joins, in place of a server's address
@@ -349,6 +350,12 @@ func (e Env) withDefaults() (Env, error) {
 		}
 		e.ConfigPath = p
 	}
+	// In full, so it matches the path a service unit holds.
+	path, err := filepath.Abs(e.ConfigPath)
+	if err != nil {
+		return e, err
+	}
+	e.ConfigPath = path
 	if e.Out == nil {
 		e.Out = os.Stdout
 	}

@@ -1473,7 +1473,8 @@ func TestMobileFirstLandingPaths(t *testing.T) {
 }
 
 // TestLivePanelSaysHowToStop verifies the live box panel inside #share-your-computer tells
-// producers how to stop sharing and how to remove local files.
+// producers how to stop sharing, how to take the box off the network and what stays public then, and
+// how to remove local files. The Security and Privacy page answers the same.
 func TestLivePanelSaysHowToStop(t *testing.T) {
 	index := read(t, "index.html")
 	m := regexp.MustCompile(`(?s)<div id="enroll-live"[^>]*>(.*?)</div>\s*</div>\s*</div>\s*</section>`).FindStringSubmatch(index)
@@ -1481,9 +1482,17 @@ func TestLivePanelSaysHowToStop(t *testing.T) {
 		t.Fatal("index.html lacks #enroll-live panel")
 	}
 	live := squash(m[1])
-	for _, want := range []string{"Ctrl-C", "ct-agent stop", "ct-agent uninstall"} {
+	for _, want := range []string{"Ctrl-C", "ct-agent stop", "ct-agent leave", "ledger rows and showcase pages stay public",
+		"ct-agent uninstall"} {
 		if !strings.Contains(live, want) {
 			t.Errorf("#enroll-live panel lacks %q:\n%s", want, live)
+		}
+	}
+	faq := squash(read(t, "security.html"))
+	for _, want := range []string{"<code>ct-agent leave</code>", "Your ledger rows stay public under the box's name",
+		"your showcase pages stay published", "If you have lost the owner key, ask the gateway's operator to release the name.", "releases the name, or when its producer runs <code>ct-agent leave</code>"} {
+		if !strings.Contains(faq, want) {
+			t.Errorf("security.html lacks %q", want)
 		}
 	}
 }
