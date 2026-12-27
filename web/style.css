@@ -810,7 +810,6 @@ html.has-taskbar .window.is-max {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 0.4rem 1rem;
 }
 
@@ -825,6 +824,11 @@ html.has-taskbar .window.is-max {
 
 .net-foot a {
   margin-left: auto;
+}
+
+/* While it is empty the status takes no place in the row, and stays there for screen readers. */
+#net-status:empty {
+  position: absolute;
 }
 
 /* Buttons */
@@ -4668,6 +4672,7 @@ td.none {
     gap: 0.4rem;
   }
   .hero-side .hero-paths .button {
+    justify-self: stretch;
     padding-inline: 0.3rem;
   }
 }
@@ -4697,8 +4702,12 @@ td.none {
   }
   .site-head.home-head .window-body {
     grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0.3rem 0.7rem;
-    padding: 0.4rem 0.6rem;
+    gap: 0.2rem 0.7rem;
+    padding: 0.3rem 0.6rem;
+  }
+  .home-head .window-body > picture {
+    align-self: center;
+    line-height: 0; /* the logo sits level with the button and Donate */
   }
   .home-head .logo {
     width: 2.75rem;
@@ -4722,7 +4731,7 @@ td.none {
     margin-top: 0;
   }
   .hero {
-    gap: 0.6rem;
+    gap: 0.5rem;
   }
   .hero-map .titlebar h2 {
     font-size: 1.1rem;
