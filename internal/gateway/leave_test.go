@@ -161,6 +161,7 @@ func TestLeaveNeedsBothSecrets(t *testing.T) {
 func TestLeaveAgainAfterALostReply(t *testing.T) {
 	t.Parallel()
 	e := newGatewayEnv(t, nil)
+	other := e.enroll("other", testCard("other-host"), "")
 	for _, how := range []string{"leave", "release-name"} {
 		en := e.enroll("studio", testCard("studio-host"), "")
 		if how == "leave" {
@@ -172,8 +173,47 @@ func TestLeaveAgainAfterALostReply(t *testing.T) {
 		e.wantLeft(e.leave("studio", en.ownerKey, en.token), "studio", true)
 		e.leave("studio", "", en.token).wantError(t, http.StatusForbidden, leaveRefused)
 		e.leave("studio", newKey(), en.token).wantError(t, http.StatusForbidden, leaveRefused)
+		e.leave("studio", other.ownerKey, en.token).wantError(t, http.StatusForbidden, leaveRefused)
 		e.leave("studio", en.ownerKey, "ctt_wrong").wantError(t, http.StatusForbidden, leaveRefused)
 		e.leave("elsewhere", en.ownerKey, en.token).wantError(t, http.StatusForbidden, leaveRefused)
+	}
+}
+
+// TestLeaveClearsWhatTheSiteRemembers: the leaderboard and the card totals are kept for a few
+// seconds. A box that left is off the board at once, and the next holder of its name starts with no
+// vouch of the old box's.
+func TestLeaveClearsWhatTheSiteRemembers(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock() // it stands still, so what the site remembers stays fresh
+	e := newGatewayEnv(t, fc)
+	en := e.enroll("studio", testCard("studio-host"), "")
+	e.enroll("apr", testCard("apr-rig"), "")
+	if err := e.st.AddVouch(t.Context(), store.VouchSubjectBox, "studio", "apr", fc.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.insertUsage("studio", "k-consumer", 200, intp(10), intp(20)) // the board lists a box that answered a call
+	vouches := func() int {
+		t.Helper()
+		var card struct {
+			Vouches int `json:"vouches"`
+		}
+		e.do("GET", "/api/boxes/studio", nil).want(t, http.StatusOK).decode(t, &card)
+		return card.Vouches
+	}
+	onBoard := func() bool {
+		t.Helper()
+		return strings.Contains(string(e.do("GET", "/api/leaderboard", nil).want(t, http.StatusOK).body), `"studio"`)
+	}
+	if vouches() != 1 || !onBoard() {
+		t.Fatalf("before the leave: %d vouches, on the board %v", vouches(), onBoard())
+	}
+	e.wantLeft(e.leave("studio", en.ownerKey, en.token), "studio", false)
+	if onBoard() {
+		t.Error("the box that left is still on the leaderboard")
+	}
+	e.enroll("studio", testCard("someone-else"), "")
+	if n := vouches(); n != 0 {
+		t.Errorf("the next holder of the name shows %d vouches of the box that left", n)
 	}
 }
 

@@ -62,3 +62,24 @@ func TestLeaveBoxChecksAndReleasesInOneStep(t *testing.T) {
 		})
 	}
 }
+
+// TestBoxLeft: a box has left once no box has its name and an enrollment of that name issued the
+// token. While someone holds the name, an old token of it proves no leave.
+func TestBoxLeft(t *testing.T) {
+	at := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	s, _ := openTest(t)
+	must(t, s.InsertEnrollment(t.Context(), Enrollment{Code: "c1", Box: "sev", State: "confirmed", ExpiresAt: at, BoxTokenHash: "t1"}))
+	must(t, s.InsertEnrollment(t.Context(), Enrollment{Code: "c2", Box: "apr", State: "waiting", ExpiresAt: at}))
+	want := func(name, token string, left bool) {
+		t.Helper()
+		if got, err := s.BoxLeft(t.Context(), name, token); err != nil || got != left {
+			t.Errorf("BoxLeft(%q, %q) = %v %v, want %v", name, token, got, err, left)
+		}
+	}
+	want("sev", "t1", true)
+	want("sev", "t2", false)
+	want("apr", "t1", false)
+	want("apr", "", false) // its token was never issued
+	must(t, s.InsertBox(t.Context(), Box{Name: "sev", TokenHash: "t2", CreatedAt: at}))
+	want("sev", "t1", false)
+}

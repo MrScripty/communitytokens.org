@@ -198,7 +198,39 @@ func gone(t *testing.T, path string) {
 	}
 }
 
+// stubModels is an engine that lists one model, and returns its address.
+func stubModels(t *testing.T) string {
+	t.Helper()
+	eng := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen2.5:0.5b","object":"model"}]}`)
+	}))
+	t.Cleanup(eng.Close)
+	return eng.URL
+}
+
 const leaveRunEnv = "CT_AGENT_LEAVE_RUN"
+
+// serveBox starts ct-agent run in a process of its own for the box in home, and returns once the box
+// is online. said is its output, and ended gets how it ended.
+func serveBox(t *testing.T, home string) (said *screen, ended chan error) {
+	t.Helper()
+	serving := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLeaveAndUninstallEmptyTheHome$") //nolint:gosec // G204: the test binary runs itself
+	serving.Env = append(os.Environ(), leaveRunEnv+"=1", "HOME="+home)
+	said = &screen{}
+	serving.Stdout, serving.Stderr = said, said
+	if err := serving.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended = make(chan error, 1)
+	go func() { ended <- serving.Wait() }()
+	t.Cleanup(func() { _ = serving.Process.Kill() })
+	eventually(t, "the agent online", func() bool { return strings.Contains(said.String(), "sevslaptop is online") })
+	return said, ended
+}
 
 // TestLeaveAndUninstallEmptyTheHome: ct-agent leave, typed at a terminal under a temporary HOME, and
 // ct-agent uninstall each end with ~/.communitytokens gone. The terminal hides the owner key and
@@ -211,28 +243,9 @@ func TestLeaveAndUninstallEmptyTheHome(t *testing.T) {
 		return
 	}
 	t.Run("leave", func(t *testing.T) {
-		eng := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/v1/models" {
-				http.NotFound(w, r)
-				return
-			}
-			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"qwen2.5:0.5b","object":"model"}]}`)
-		}))
-		t.Cleanup(eng.Close)
 		server, connectedAtLeave := leaveSite(t)
-		home, folder := homeWithBox(t, server, eng.URL)
-
-		serving := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLeaveAndUninstallEmptyTheHome$") //nolint:gosec // G204: the test binary runs itself
-		serving.Env = append(os.Environ(), leaveRunEnv+"=1", "HOME="+home)
-		said := &screen{}
-		serving.Stdout, serving.Stderr = said, said
-		if err := serving.Start(); err != nil {
-			t.Fatal(err)
-		}
-		ended := make(chan error, 1)
-		go func() { ended <- serving.Wait() }()
-		t.Cleanup(func() { _ = serving.Process.Kill() })
-		eventually(t, "the agent online", func() bool { return strings.Contains(said.String(), "sevslaptop is online") })
+		home, folder := homeWithBox(t, server, stubModels(t))
+		said, ended := serveBox(t, home)
 
 		p := newPerson(t)
 		out := &screen{}
@@ -269,6 +282,33 @@ func TestLeaveAndUninstallEmptyTheHome(t *testing.T) {
 		}
 		gone(t, folder)
 	})
+}
+
+// TestLeaveRefusedSaysHowToServeAgain: leave stops the agent before it asks the gateway, so when the
+// gateway refuses the owner key, it says that the agent was stopped and gives the command that starts
+// it again. The files stay.
+func TestLeaveRefusedSaysHowToServeAgain(t *testing.T) {
+	server, _ := leaveSite(t)
+	home, folder := homeWithBox(t, server, stubModels(t))
+	_, ended := serveBox(t, home)
+	p := newPerson(t)
+	out := &screen{}
+	code := make(chan int, 1)
+	go func() { code <- run(t.Context(), []string{"leave"}, out, out) }()
+	p.answer(out, "Owner key of sevslaptop", "ctk_wrong", true)
+	p.answer(out, "Type the box's name", "sevslaptop", false)
+	if c := <-code; c != 1 {
+		t.Fatalf("exit %d, want 1\n%s", c, out)
+	}
+	<-ended
+	for _, want := range []string{"files are as they were", "ct-agent run was stopped. To share this computer again:", " run\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("leave does not say %q:\n%s", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(folder, "config.json")); err != nil {
+		t.Error(err)
+	}
 }
 
 // TestLeaveStoppedAtTheKeyPrompt: Ctrl-C at the hidden prompt ends leave, puts the terminal's echo

@@ -293,15 +293,21 @@ func TestLeaveNeedsATerminalAndAToken(t *testing.T) {
 // TestLeaveSparesOtherBoxes: one computer can hold a box on each of several gateways, each with its
 // own configuration. Leaving one, or uninstalling it, keeps the others' files and service.
 func TestLeaveSparesOtherBoxes(t *testing.T) {
-	for _, how := range []string{"leave", "uninstall"} {
+	for _, how := range []string{"leave", "uninstall", "leave with no service", "uninstall with no service"} {
 		t.Run(how, func(t *testing.T) {
 			g := newLeaveGateway(t, answerJSON(200, leftBody))
 			env, out, unit := leaveHome(t, "https://communitytokens.org", "sevslaptop\ny\n")
 			home := env.ConfigPath
 			env.ConfigPath = filepath.Join(filepath.Dir(home), "frankfurt.json")
 			saveTestConfig(t, env, g.srv.URL, "http://127.0.0.1:9", "qwen4:35b-a3b")
+			if unit != "" && strings.HasSuffix(how, "no service") {
+				if err := os.Remove(unit); err != nil {
+					t.Fatal(err)
+				}
+				unit = ""
+			}
 			var err error
-			if how == "leave" {
+			if strings.HasPrefix(how, "leave") {
 				err = Leave(t.Context(), env)
 			} else {
 				err = Uninstall(t.Context(), env, true)
