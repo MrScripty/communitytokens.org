@@ -421,6 +421,43 @@ func TestLeaveWithARelativeConfig(t *testing.T) {
 	}
 }
 
+// TestLeaveKnowsAnOlderUnitsSpelling: ct-agent before 0.1.29 wrote --config into the unit as it was
+// typed. Leave and uninstall know this box's service by the file the unit names, however it is spelled.
+func TestLeaveKnowsAnOlderUnitsSpelling(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("ct-agent service supports macOS and Linux")
+	}
+	for _, how := range []string{"leave", "uninstall"} {
+		for _, spelled := range []string{".communitytokens/config.json", "./.communitytokens/config.json", "HOME//.communitytokens/config.json"} {
+			t.Run(how+" "+spelled, func(t *testing.T) {
+				g := newLeaveGateway(t, answerJSON(200, leftBody))
+				env, out, unit := leaveHome(t, g.srv.URL, "sevslaptop\ny\n")
+				dir := filepath.Dir(env.ConfigPath)
+				t.Chdir(filepath.Dir(dir))
+				env.ConfigPath = strings.Replace(spelled, "HOME", filepath.Dir(dir), 1)
+				old, err := renderServiceUnit(runtime.GOOS, filepath.Join(dir, "bin", "ct-agent"), env.ConfigPath, filepath.Join(dir, "ct-agent.log"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(unit, []byte(old), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if how == "leave" {
+					err = Leave(t.Context(), env)
+				} else {
+					err = Uninstall(t.Context(), env, true)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if exists(t, unit) || exists(t, dir) {
+					t.Errorf("the service there: %v, the folder there: %v\n%s", exists(t, unit), exists(t, dir), out)
+				}
+			})
+		}
+	}
+}
+
 // TestLeaveSparesAServiceThatRunsFromTheFolder: another box's configuration can sit elsewhere while its
 // service runs the ct-agent in ~/.communitytokens. That program and the service stay.
 func TestLeaveSparesAServiceThatRunsFromTheFolder(t *testing.T) {

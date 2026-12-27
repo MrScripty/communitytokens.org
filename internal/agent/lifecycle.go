@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -139,16 +140,35 @@ func unitServesConfig(env Env, unit string) bool {
 	return unit != "" && unitServes(runtime.GOOS, unit, env.ConfigPath, configArg(env) == "")
 }
 
-// unitServes reports whether a service unit that ServiceInstall wrote runs config. A unit that names
-// no configuration runs the default one, which isDefault says config is.
+// unitServes reports whether a service unit that ServiceInstall wrote runs config, a full path. A
+// unit that names no configuration runs the default one. ct-agent before 0.1.29 wrote the path as it
+// was typed, so the two are compared as files: a relative one starts at the home folder, where
+// systemd starts a user's service.
 func unitServes(goos, unit, config string, isDefault bool) bool {
-	switch {
-	case !strings.Contains(unit, "--config"):
+	named, ok := unitConfig(goos, unit)
+	if !ok {
 		return isDefault
-	case goos == "darwin":
-		return strings.Contains(unit, "<string>"+xmlEscape(config)+"</string>")
 	}
-	return strings.Contains(unit, " --config "+systemdQuote(config)+"\n")
+	if home, err := os.UserHomeDir(); err == nil && !filepath.IsAbs(named) {
+		named = filepath.Join(home, named)
+	}
+	return filepath.Clean(named) == filepath.Clean(config)
+}
+
+// unitConfig is what a unit that renderServiceUnit wrote passes with --config, and whether it passes any.
+func unitConfig(goos, unit string) (string, bool) {
+	if goos == "darwin" {
+		_, rest, ok := strings.Cut(unit, "<string>--config</string>")
+		_, rest, _ = strings.Cut(rest, "<string>")
+		text, _, _ := strings.Cut(rest, "</string>")
+		return html.UnescapeString(text), ok // it reads what xmlEscape writes
+	}
+	_, rest, ok := strings.Cut(unit, " --config ")
+	text, _, _ := strings.Cut(rest, "\n")
+	if quoted, isQuoted := strings.CutPrefix(text, `"`); isQuoted { // as systemdQuote writes it
+		text = strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(strings.TrimSuffix(quoted, `"`))
+	}
+	return text, ok
 }
 
 // restartCommands writes the steps as goos's shell takes them. service is the command that restarts

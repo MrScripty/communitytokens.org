@@ -62,6 +62,8 @@ must prove that it runs on the box's own computer.
   service runs from there, the folder stays and the leaving box's configuration
   alone goes. The same holds for the token and secrets of a `ct-exec` node,
   which `~/.communitytokens/exec` holds by default.
+  A folder that `ct-agent` cannot read, or a `.json` file there that other
+  accounts on the computer can read, may hold an enrollment and counts as one.
 
 ## Consequences
 
