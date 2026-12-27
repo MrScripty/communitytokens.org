@@ -3,7 +3,9 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -137,6 +139,8 @@ func TestPresenceRefusals(t *testing.T) {
 	on("ctk_consumer", good).wantError(t, http.StatusForbidden, "owner key")
 	on(e.bob, good).wantError(t, http.StatusForbidden, "owner key")
 	on(e.alice, ask("nosuchbox", pageOne, "online")).wantError(t, http.StatusForbidden, "owner key")
+	e.addKey("key_earlier", "ctk_earlier", "alice", false) // names the box, and is not the one the box names
+	on("ctk_earlier", good).wantError(t, http.StatusForbidden, "owner key")
 	if a, b := errMessage(t, string(on(e.bob, good).body)), errMessage(t, string(on(e.alice, ask("nosuchbox", pageOne, "online")).body)); a != b {
 		t.Errorf("another box's key reads %q and an unknown box %q", a, b)
 	}
@@ -153,9 +157,16 @@ func TestPresenceRefusals(t *testing.T) {
 
 	pass := e.share("alice", e.alice, pageOne, "online")
 	const ended = "sharing has ended"
-	flipped := []byte(pass)
-	flipped[len(flipped)-1] ^= 1 // still base32, or refused as badly written: refused either way
-	for _, bad := range []string{"", "cts_", e.alice, e.bob, string(flipped), pass[:len(pass)-8], pass + "aaaaaaaa", strings.Replace(pass, "cts_", "ctk_", 1)} {
+	// other is pass with one character changed: in the MAC, in its end, and in the browser's name.
+	other := func(at int) string {
+		c := "a"
+		if pass[at] == 'a' {
+			c = "b"
+		}
+		return pass[:at] + c + pass[at+1:]
+	}
+	const macChars = presenceMACLen * 8 / 5
+	for _, bad := range []string{"", "cts_", e.alice, e.bob, other(len(prefixSecret)), other(len(prefixSecret) + macChars + 11), other(len(prefixSecret) + macChars + 20), pass[:len(pass)-8], pass + "aaaaaaaa", strings.Replace(pass, "cts_", "ctk_", 1)} {
 		if bad == "" {
 			e.do("PUT", "/api/presence", ask("", pageTwo, "away")).wantError(t, http.StatusUnauthorized, ended)
 			e.do("DELETE", "/api/presence", nil).wantError(t, http.StatusUnauthorized, ended)
@@ -180,7 +191,7 @@ func TestPresenceExpires(t *testing.T) {
 		e.fc.Advance(time.Minute)
 		e.renew(pass, pageOne, "online").want(t, http.StatusOK)
 	}
-	e.fc.Advance(presenceTTL - time.Second)
+	e.fc.Advance(3*time.Minute - time.Second)
 	e.wantOwner("just before the end", "alice", "online")
 	e.fc.Advance(time.Second)
 	e.wantOwner("three minutes without a renewal", "alice", "")
@@ -191,6 +202,13 @@ func TestPresenceExpires(t *testing.T) {
 	e.fc.Advance(5 * time.Hour)
 	e.renew(pass, pageOne, "away").want(t, http.StatusOK)
 	e.wantOwner("back from sleep", "alice", "away")
+
+	// Nobody asks for alice's card again. Another owner's word clears what has ended.
+	e.fc.Advance(3 * time.Minute)
+	e.share("bob", e.bob, pageOne, "online")
+	if n := e.heldInMemory(); n != 1 {
+		t.Errorf("the gateway holds %d statuses, want bob's alone", n)
+	}
 }
 
 // TestPresencePages: closing one page keeps the status while another renews it. Closing the last
@@ -336,17 +354,21 @@ func TestPresenceBounds(t *testing.T) {
 	e := newPresenceEnv(t)
 	at := e.fc.Now()
 	p := &e.gw.presence
-	var last string
+	var browsers, pages []string
 	for i := range 3 * maxPresenceBrowsers {
-		last = "browser" + string(rune('a'+i))
+		browsers, pages = append(browsers, fmt.Sprintf("browser%03d", i)), nil
 		for j := range 3 * maxPresencePages {
-			p.renew("alice", "k1", last, pageOne+string(rune('a'+j%26))+string(rune('a'+j/26)), personOnline, at)
+			pages = append(pages, fmt.Sprintf("page%012d", j))
+			p.renew("alice", "k1", browsers[i], pages[j], personOnline, at)
 			at = at.Add(time.Millisecond)
 		}
 	}
-	o := p.boxes["alice"]
-	if len(o.browsers) != maxPresenceBrowsers || o.browsers[last] == nil || len(o.browsers[last].pages) != maxPresencePages {
-		t.Errorf("held %d browsers, the last one there: %v", len(o.browsers), o.browsers[last] != nil)
+	held := p.boxes["alice"].browsers
+	if got, want := slices.Sorted(maps.Keys(held)), browsers[len(browsers)-maxPresenceBrowsers:]; !slices.Equal(got, want) {
+		t.Fatalf("held browsers %q, want the newest %q", got, want)
+	}
+	if got, want := slices.Sorted(maps.Keys(held[browsers[len(browsers)-1]].pages)), pages[len(pages)-maxPresencePages:]; !slices.Equal(got, want) {
+		t.Errorf("held pages %q, want the newest %q", got, want)
 	}
 
 	pass := e.share("bob", e.bob, pageOne, "online")

@@ -383,7 +383,7 @@ func (g *Gateway) renewPresence(w http.ResponseWriter, r *http.Request) {
 }
 
 // stopPresence serves DELETE /api/presence: sharing is off in this browser at once, or, with
-// ?page=, that page has closed. No limit applies, so a stop always lands.
+// ?page=, that page has closed. It is free of the limit, so a stop always lands.
 func (g *Gateway) stopPresence(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
 	h, ok := g.authPresence(sctx, w, r, true)
