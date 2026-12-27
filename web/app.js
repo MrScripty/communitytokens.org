@@ -9,7 +9,7 @@
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
   const STATUS_EVERY = 2000;
-  const CARDS_EVERY = 5000;
+  const NETWORK_EVERY = 10000; // the map, its figures and the key's examples: the home page has more visitors than the dashboard
 
   // The agent prints the site's address with #<box>. Cards live on the dashboard, so a box name
   // in the fragment that names nothing on this page goes there.
@@ -57,6 +57,87 @@
     const server = location.host === "communitytokens.org" ? "" : "CT_SERVER=" + location.origin + " ";
     updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
+
+  // On a phone the menu stands folded behind a button, so the live map is on the first screen
+  // (style.css). Without scripts the button stays hidden and the menu open.
+  const menu = $("menubar");
+  function openMenu(open) {
+    menu.classList.toggle("open", open);
+    $("menu-toggle").setAttribute("aria-expanded", String(open));
+  }
+  show("menu-toggle", true);
+  $("menu-toggle").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
+  menu.addEventListener("click", (ev) => {
+    if (ev.target.closest("a")) {
+      openMenu(false);
+    }
+  });
+
+  // ---- The live network ----
+
+  // The dashboard's map, standing alone, and three figures of /api/stats. A figure the API did not
+  // give shows as a dash. When a read fails, what it gave before stays, and a line says which part is
+  // old and when it is from.
+  let cards = [];
+  let named = false; // whether the gateway's name came
+  const readAt = { boxes: null, figures: null }; // when each last came
+  const map = createNetworkMap({ alone: true });
+  const networkPoller = poller(pollNetwork, NETWORK_EVERY);
+
+  async function pollBoxes() {
+    const r = await call("GET", "/api/boxes");
+    if (!r.ok || !Array.isArray(r.data)) {
+      map.still();
+      return false;
+    }
+    cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
+    readAt.boxes = new Date();
+    map.setBoxes(cards);
+    renderExamples();
+    return true;
+  }
+
+  async function pollFigures() {
+    const r = await call("GET", "/api/stats");
+    if (!r.ok || !r.data) {
+      return false;
+    }
+    readAt.figures = new Date();
+    for (const el of document.querySelectorAll("[data-net-figure]")) {
+      const v = r.data[el.dataset.netFigure];
+      setText(el, typeof v === "number" && Number.isFinite(v) ? num(v) : "–");
+    }
+    return true;
+  }
+
+  // readName reads the site's settings, the gateway's name among them, until they come once.
+  async function readName() {
+    const site = await CT.siteInfo();
+    if (site) {
+      named = true;
+      const name = typeof site.gateway_name === "string" ? site.gateway_name : "";
+      map.setName(name.length <= 40 ? name : "");
+    }
+  }
+
+  async function pollNetwork() {
+    const [boxes, figures] = await Promise.all([pollBoxes(), pollFigures(), named ? null : readName()]);
+    const old = (what, at) => what + " did not load." + (at ? " What you see is from " + clock(at) + "." : " Trying again.");
+    let line = "";
+    if (!boxes && !figures) {
+      const at = readAt.boxes && readAt.figures ? new Date(Math.min(readAt.boxes, readAt.figures)) : null;
+      line = "Cannot reach the server." + (at ? " The map and the figures are from " + clock(at) + "." : " Trying again.");
+    } else if (!boxes) {
+      line = old("The map", readAt.boxes);
+    } else if (!figures) {
+      line = old("The figures", readAt.figures);
+    }
+    say($("net-status"), line, line !== "");
+  }
+
+  // The map is laid out for the drawing's size and the page's font.
+  window.addEventListener("resize", () => map.resize());
+  document.fonts.ready.then(() => map.resize());
 
   // ---- Share your computer ----
 
@@ -503,8 +584,6 @@
   // ---- Get an API key ----
 
   let consumerKey = "";
-  let cards = [];
-  const cardsPoller = poller(pollCards, CARDS_EVERY);
 
   $("accept").addEventListener("change", () => {
     if ($("accept").checked) {
@@ -576,11 +655,10 @@
     setSecret("key-value", consumerKey);
     showVouch(typeof r.data.label === "string" && /^[a-z2-7]{6}$/.test(r.data.label) ? r.data.label : "");
     btn.textContent = "Get another key";
-    await pollCards(); // the examples name the first online box
+    await pollBoxes(); // the examples name the first online box
     renderExamples();
     show("key-result", true);
     reveal($("key-result"), $("key-result-title"));
-    cardsPoller.start();
   });
 
   // The vouch part names the key by its public label, which the ledger shows too, and links to the
@@ -625,15 +703,7 @@
   }
   $("key-vouch-refresh").addEventListener("click", checkVouches);
 
-  // The examples call the first online box; its card is read only while a key is shown.
-  async function pollCards() {
-    const r = await call("GET", "/api/boxes");
-    if (r.ok && Array.isArray(r.data)) {
-      cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
-      renderExamples();
-    }
-  }
-
+  // The examples call the first online box.
   function renderExamples() {
     if (!consumerKey) {
       return;
@@ -855,7 +925,7 @@
     }
   }
 
+  networkPoller.start();
   loadHomeShowcase();
   CT.playLive();
-  CT.siteInfo();
 })();

@@ -639,7 +639,7 @@ html.has-taskbar .window.is-max {
   .hero h1 {
     grid-area: head;
   }
-  .hero-art {
+  #network-window.hero-map {
     grid-area: art;
   }
   .hero-side {
@@ -785,8 +785,50 @@ html.has-taskbar .window.is-max {
   width: clamp(3.6rem, 6.2vw, 6.2rem);
 }
 
-.hero-art .window-body {
+/* The dashboard's map on the home page (ADR 0071). The drawing takes a share of the screen's height,
+   so the map and the three paths are on the first screen. */
+#network-window.hero-map .window-body {
+  grid-template-rows: auto;
+  gap: 0.5rem;
+  padding: 0.6rem;
+}
+
+.hero-map .net {
+  height: clamp(15rem, 35vh, 34rem);
+  min-height: 0;
+  /* This map stays put, so every finger is the page's. */
+  touch-action: auto;
+  cursor: auto;
+}
+
+.hero-map.is-max .net {
+  height: auto;
+  min-height: 60vh;
+}
+
+.net-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+}
+
+.net-figures {
+  list-style: none;
+  margin: 0;
   padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1.1rem;
+}
+
+.net-foot a {
+  margin-left: auto;
+}
+
+/* While it is empty the status takes no place in the row, and stays there for screen readers. */
+#net-status:empty {
+  position: absolute;
 }
 
 /* Buttons */
@@ -3298,6 +3340,23 @@ td.none {
   }
 }
 
+/* The drawing stands beside the four steps on a wide screen, and over them on a narrow one. */
+.how-art {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+@media (min-width: 1100px) {
+  .how-body {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    align-items: center;
+  }
+  .how-body .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .steps li {
   display: grid;
   gap: 0.6rem;
@@ -4578,4 +4637,117 @@ td.none {
 .own-place {
   display: inline-block;
   min-width: 2.6rem;
+}
+
+/* The home page's head makes room for the live map (ADR 0071). Other pages keep theirs: their wordmark
+   is the page's title. */
+
+/* A laptop's window is often under 820 px high: the head and the headline give the map some of theirs. */
+@media (min-width: 1024px) and (max-height: 820px) {
+  .home-head .logo {
+    width: 4rem;
+  }
+  .home-head .wordmark {
+    font-size: 2.2rem;
+  }
+  .home-head .operator {
+    display: none;
+  }
+  .home-head .donate-head img {
+    width: 180px;
+  }
+  .home-head .window-body {
+    padding-block: 0.5rem;
+  }
+  .hero {
+    gap: 0.9rem 1.4rem;
+  }
+}
+
+/* Under the two columns the three paths share a row. */
+@media (max-width: 999px) {
+  .hero-side .hero-paths {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  .hero-side .hero-paths .button {
+    justify-self: stretch;
+    padding-inline: 0.3rem;
+  }
+}
+
+/* The menu's button is for phones alone. The menu folds before the first paint where scripts run, and
+   app.js opens it. Without scripts it stands open. */
+.menu-toggle {
+  display: none;
+}
+
+@media (max-width: 599px) and (scripting: enabled) {
+  .home-head .menubar:not(.open) {
+    display: none;
+  }
+}
+
+@media (max-width: 599px) {
+  /* The site's name stands in the title bar and the operator in the foot of the page. */
+  .home-head .wordmark,
+  .home-head .people,
+  .home-head .operator {
+    display: none;
+  }
+  .home-head .title {
+    font-size: min(1.25rem, 5.4vw); /* one line from 320 px up */
+    white-space: nowrap;
+  }
+  .site-head.home-head .window-body {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.2rem 0.7rem;
+    padding: 0.3rem 0.6rem;
+  }
+  .home-head .window-body > picture {
+    align-self: center;
+    line-height: 0; /* the logo sits level with the button and Donate */
+  }
+  .home-head .logo {
+    width: 2.75rem;
+  }
+  .menu-toggle:not([hidden]) {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: start;
+    align-self: center;
+  }
+  .site-head.home-head .window-body > .donate-head {
+    grid-column: 3;
+  }
+  .home-head .donate-head img {
+    width: clamp(130px, 41.1vw, 160px);
+  }
+  .home-head .tagline {
+    font-size: 1rem;
+    line-height: 1.15;
+    margin-top: 0;
+  }
+  .hero {
+    gap: 0.5rem;
+  }
+  .hero-map .titlebar h2 {
+    font-size: 1.1rem;
+  }
+  .hero-map .net {
+    height: 16.5rem;
+  }
+  .hero-map .net-label {
+    font-size: 0.9rem;
+  }
+  #network-window.hero-map .window-body {
+    gap: 0.3rem;
+    padding: 0.4rem;
+  }
+  .hero-side .hero-paths .button {
+    font-size: 1rem;
+    padding: 0.3rem;
+  }
 }

@@ -132,7 +132,7 @@ var links = map[string]bool{
 // the address before the first paint.
 func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
-		"index.html":       {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"index.html":       {`<script src="/common.js" defer>`, `<script src="/network-map.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"dashboard.html":   {`<script src="/common.js">`, `<script src="/network-map.js">`, `<script src="/dashboard.js">`, `<script src="/presence.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
@@ -518,10 +518,10 @@ func TestNoMadeUpFigures(t *testing.T) {
 // TestBidiIsolation: a declared location can hold right-to-left letters, so every place that
 // shows one isolates it: a <bdi> in the page, first-strong isolate characters in SVG text.
 func TestBidiIsolation(t *testing.T) {
-	dash := read(t, "dashboard.js")
+	dash, common := read(t, "dashboard.js"), read(t, "common.js")
 	for _, want := range []string{`function place(`, `document.createElement("bdi")`, `"\u2068" + `, ` + "\u2069"`} {
-		if !strings.Contains(dash, want) {
-			t.Errorf("dashboard.js lacks %q", want)
+		if !strings.Contains(common, want) {
+			t.Errorf("common.js lacks %q", want)
 		}
 	}
 	// Every use of a location goes through place() or isolated().
@@ -824,10 +824,10 @@ func TestPageCopy(t *testing.T) {
 			t.Errorf("index.html lacks %q", want)
 		}
 	}
-	// The hero follows the ticker, then How it works, the two role buttons, the two forms,
+	// The live map follows the ticker, then How it works, the two role buttons, the two forms,
 	// CommunityShowcase.exe, and The Compute Community Centre for the People.
 	var at []int
-	for _, m := range []string{"</h1>", `<div class="window hero-art">`, `<section id="how-it-works"`, `<div class="roles"`, `<section id="share-your-computer"`, `<section id="get-an-api-key"`, `<section id="community-showcase"`, `<section id="compute-community-centre"`} {
+	for _, m := range []string{"</h1>", `<section id="network-window" class="window hero-map"`, `<section id="how-it-works"`, `<div class="roles"`, `<section id="share-your-computer"`, `<section id="get-an-api-key"`, `<section id="community-showcase"`, `<section id="compute-community-centre"`} {
 		at = append(at, strings.Index(html, m))
 	}
 	if !sort.IntsAreSorted(at) || at[0] < 0 {
@@ -1551,6 +1551,33 @@ func TestShowcaseGalleryLayout(t *testing.T) {
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("style.css lacks %q", want)
+		}
+	}
+}
+
+// TestHomeMapStandsAlone: the home page draws the dashboard's map with no way to move it, reads the
+// boxes and the figures every ten seconds, and starts each figure as a dash (ADR 0071).
+func TestHomeMapStandsAlone(t *testing.T) {
+	html, app, dash := squash(read(t, "index.html")), read(t, "app.js"), read(t, "dashboard.js")
+	for _, want := range []string{`createNetworkMap({ alone: true })`, `const NETWORK_EVERY = 10000;`, `poller(pollNetwork, NETWORK_EVERY)`} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	if n := strings.Count(app, `poller(`); n != 3 {
+		t.Errorf("app.js has %d pollers, want the gateways', the enrollment's and the network's", n)
+	}
+	if strings.Contains(dash, "alone:") {
+		t.Error("the dashboard's map stands alone")
+	}
+	for _, id := range []string{"boxes_online", "calls_today", "tokens_all"} {
+		if !strings.Contains(html, `<strong data-net-figure="`+id+`">–</strong>`) {
+			t.Errorf("index.html does not start %s as a dash", id)
+		}
+	}
+	for _, bad := range []string{`id="net-in"`, `id="net-go"`, `id="net-visit"`} {
+		if strings.Contains(html, bad) {
+			t.Errorf("index.html has the control %s", bad)
 		}
 	}
 }
