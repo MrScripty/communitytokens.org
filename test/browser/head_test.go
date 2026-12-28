@@ -17,8 +17,8 @@ var headWidths = []int64{390, 768, 1024, 1280, 1440, 1512, 1700, 1800, 1920}
 // page's head, and the page's horizontal overflow.
 const headCentres = `(() => {
 	const box = (sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, mid: (r.top + r.bottom) / 2, w: r.width}; };
-	const op = document.querySelector("header .operator");
-	return {lines: Math.round(op.getBoundingClientRect().height / parseFloat(getComputedStyle(op).lineHeight)), logo: box("header .logo"), donate: box("header .donate-head img"),
+	const op = document.querySelector("header .operator"); // the landing page has it in the foot
+	return {lines: op ? Math.round(op.getBoundingClientRect().height / parseFloat(getComputedStyle(op).lineHeight)) : 0, logo: box("header .logo"), donate: box("header .donate-head img"),
 		over: document.documentElement.scrollWidth - document.documentElement.clientWidth};
 })()`
 

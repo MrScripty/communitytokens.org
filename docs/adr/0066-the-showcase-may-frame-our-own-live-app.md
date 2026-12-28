@@ -4,6 +4,7 @@
 
 Proposed. Amended by ADR 0077: on the showcase the game plays on its own page,
 `/showcase/box-fighters`, and the policy covers every page under `/showcase/`.
+Amended by ADR 0079: the home page has neither the card nor the frame.
 
 ## Context
 

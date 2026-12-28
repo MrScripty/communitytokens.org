@@ -4,15 +4,18 @@
 "use strict";
 
 (function () {
-  const { $, num, plural, BOX_RE, show, setText, say, reveal, clock, call, poller, served, eventText, callsText, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
+  const { $, num, plural, BOX_RE, show, setText, say, announce, clock, call, poller, served, eventText, callsText, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
   // Card values are the producer's to set. Only these shapes go into a shell or Python example.
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
   const STATUS_EVERY = 2000;
   const NETWORK_EVERY = 10000; // the map, its figures and the key's examples: the home page has more visitors than the dashboard
 
-  // The agent prints the site's address with #<box>. Cards live on the dashboard, so a box name
-  // in the fragment that names nothing on this page goes there.
+  // The agent prints the site's address with #<box>. Cards live on the dashboard, so a fragment that could
+  // be a box's name goes there, but for the parts of this page that links lead to. Any other id on the page
+  // is one that a box may have for a name.
+  const PARTS = ["main", "network-window", "games-title", "community-showcase", "heroes", "how-it-works", "share-your-computer", "get-an-api-key",
+    "update-agent", "join-the-community", "compute-community-centre"];
   function followBox() {
     let name = "";
     try {
@@ -20,7 +23,7 @@
     } catch (e) {
       return;
     }
-    if (BOX_RE.test(name) && !document.getElementById(name)) {
+    if (BOX_RE.test(name) && !PARTS.includes(name)) {
       location.replace("/dashboard#" + name);
     }
   }
@@ -58,8 +61,8 @@
     updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
 
-  // On a phone the menu stands folded behind a button, so the live map is on the first screen
-  // (style.css). Without scripts the button stays hidden and the menu open.
+  // Where its words lack the room for one row the menu stands folded behind a button, so the live map is on
+  // the first screen (home.css). Without scripts the button stays hidden and the menu open.
   const menu = $("menubar");
   function openMenu(open) {
     menu.classList.toggle("open", open);
@@ -88,11 +91,14 @@
     const r = await call("GET", "/api/boxes");
     if (!r.ok || !Array.isArray(r.data)) {
       map.still();
+      window.dispatchEvent(new CustomEvent("ct-boxes", { detail: null })); // for home-heroes.js, as below
       return false;
     }
     cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
     readAt.boxes = new Date();
     map.setBoxes(cards);
+    window.dispatchEvent(new CustomEvent("ct-boxes", { detail: cards }));
+    window.dispatchEvent(new Event("ct-map"));
     renderExamples();
     return true;
   }
@@ -107,6 +113,7 @@
       const v = r.data[el.dataset.netFigure];
       setText(el, typeof v === "number" && Number.isFinite(v) ? num(v) : "–");
     }
+    CTShowcase.awake(r.data.boxes_online);
     return true;
   }
 
@@ -117,6 +124,7 @@
       named = true;
       const name = typeof site.gateway_name === "string" ? site.gateway_name : "";
       map.setName(name.length <= 40 ? name : "");
+      window.dispatchEvent(new Event("ct-map"));
     }
   }
 
@@ -248,7 +256,7 @@
         lines.set(key, { key: key, events: events, at: k.at });
       }
     }
-    const shown = [...lines.values()].reverse().slice(0, EVENT_LINES).map((l) => ({ key: l.key, words: words(l.events), at: l.at, ago: ago(now - l.at) }));
+    const shown = [...lines.values()].reverse().slice(0, EVENT_LINES).map((l) => ({ key: l.key, did: did(l.events), at: l.at, ago: ago(now - l.at) }));
     writeLines(shown);
     const period = "In the last " + (minutes === COVERS ? "hour" : minutes > 0 ? minutes + " min" : Math.max(1, Math.ceil((now - since) / 1000)) + " s");
     setText($("home-events-span"), period);
@@ -263,6 +271,37 @@
         $("home-quiet").replaceChildren(text);
       }
     }
+  }
+
+  // did is what a box did, in a line. Its calls stand in columns: who, how many, how much. The words
+  // between them are for a screen reader.
+  function did(events) {
+    const line = document.createElement("span");
+    line.className = "did";
+    if (events[0].kind !== "call") {
+      line.append(...eventText(events[events.length - 1]));
+      return line;
+    }
+    line.classList.add("calls");
+    callsText(events).forEach((text, i) => {
+      const part = document.createElement(i === 0 ? "b" : "span");
+      part.className = i === 0 ? "" : i % 2 === 0 ? "n" : "visually-hidden";
+      part.textContent = text;
+      if (i === 4 && /reported/.test(text)) { // words that take more room than a figure, and a short form for a narrow column
+        const whole = document.createElement("span");
+        const brief = document.createElement("i");
+        whole.className = "whole";
+        whole.textContent = text;
+        brief.className = "brief";
+        brief.setAttribute("aria-hidden", "true"); // the words are read out
+        brief.title = text;
+        brief.dataset.brief = /^\d/.test(text) ? text.replace(/ tokens? .*/, "+ tokens") : "– tokens";
+        part.classList.add("some");
+        part.replaceChildren(whole, brief);
+      }
+      line.append(part);
+    });
+    return line;
   }
 
   // writeLines puts the lines in the list. A line that is there already keeps its row, and a text that
@@ -284,10 +323,8 @@
         li.append(document.createElement("span"), " ", document.createElement("time"));
         rows.set(l.key, li);
       }
-      const text = document.createElement("span");
-      text.append(...l.words);
-      if (li.firstElementChild.textContent !== text.textContent) {
-        li.firstElementChild.replaceWith(text);
+      if (li.firstElementChild.textContent !== l.did.textContent) {
+        li.firstElementChild.replaceWith(l.did);
       }
       li.lastElementChild.dateTime = new Date(l.at).toISOString();
       setText(li.lastElementChild, l.ago);
@@ -298,9 +335,170 @@
     show(list, lines.length > 0);
   }
 
-  // The map is laid out for the drawing's size and the page's font.
-  window.addEventListener("resize", () => map.resize());
-  document.fonts.ready.then(() => map.resize());
+  // The map is laid out for the drawing's size and the page's font. Beside it the activity grows and
+  // under it the list opens, so its size also changes while the screen's stays. A phone also tells of a
+  // resize when its address bar comes or goes, and then the drawing keeps its size and its layout.
+  let laidOut = "";
+  function layOut() {
+    const size = [$("net").clientWidth, $("net").clientHeight, window.devicePixelRatio].join(" ");
+    if (size !== laidOut) {
+      laidOut = size;
+      map.resize();
+      window.dispatchEvent(new Event("ct-map"));
+    }
+  }
+  window.addEventListener("resize", layOut);
+  new ResizeObserver(layOut).observe($("net"));
+  document.fonts.ready.then(() => {
+    laidOut = "";
+    layOut();
+  });
+
+  // ---- The two doors ----
+
+  // Each form stands behind a door and shows one step at a time, and one door is open at a time. A door that
+  // closes keeps its step and what was typed. The steps stay out of the browser's history, so its Back
+  // button goes where it goes on any page.
+  const doors = [...document.querySelectorAll("[data-door]")];
+  const share = $("share-your-computer");
+  const user = $("get-an-api-key");
+  const begin = new Map(doors.map((d) => [d, d.querySelector("[data-open]")]));
+  const begins = new Map(doors.map((d) => [d, begin.get(d).textContent]));
+  const stepOf = (d) => Number(d.dataset.now);
+
+  // mask hides again what Show made readable, since a step that was left may come back on a projector.
+  function mask() {
+    showInvite(false);
+    showStartOwnerKey(false);
+    revealSecret("owner-key-value", false);
+    revealSecret("key-value", false);
+    renderExamples();
+  }
+
+  // turn shows step n of a door. The last one stands outside the form, and pollStatus and the answers of the
+  // server decide what it holds.
+  function turn(d, n) {
+    const last = d.querySelectorAll("[data-step]").length;
+    mask();
+    d.dataset.now = n;
+    setText(d.querySelector("[data-at]"), String(n));
+    show(d.querySelector(".steps > form"), n < last);
+    d.querySelector("form [data-back]").disabled = n === 1;
+    show(d.querySelector("[data-next]"), d === share ? n < last - 1 : consumerKey !== "");
+    show(d.querySelector(".steps > form .walk [type=submit]"), n === last - 1);
+    setText(begin.get(d), n === 1 ? begins.get(d) : "Continue, step " + n + " of " + last);
+  }
+
+  // seen tells whether an element is laid out. Safari has checkVisibility from 17.4 on alone.
+  const seen = (el) => el.getClientRects().length > 0;
+
+  // head is what a step begins with: its question, the latest of its panels, or Start again under neither.
+  const head = (d) => [...d.querySelectorAll('.steps [tabindex="-1"]')].filter(seen).pop() || $("start-again");
+
+  // bring scrolls to the start of a part that is not whole on the screen above the taskbar.
+  function bring(part) {
+    const r = part.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > document.querySelector("nav.task").getBoundingClientRect().top) {
+      part.scrollIntoView({ block: "start" });
+    }
+  }
+
+  // land brings a part into sight and takes the focus into it. Behind a closed door it does neither.
+  function land(part, el) {
+    if (seen(el)) {
+      bring(part);
+      el.scrollIntoView({ block: "nearest" }); // a part may be taller than the screen
+      el.focus({ preventScroll: true });
+    }
+  }
+
+  function goTo(d, n) {
+    turn(d, n);
+    land(d, head(d));
+  }
+
+  function openDoor(name) {
+    if (doors.some((d) => d.classList.contains("open") && d.dataset.door !== name)) {
+      mask();
+    }
+    for (const d of doors) {
+      d.classList.toggle("open", d.dataset.door === name);
+    }
+    $("doors").classList.toggle("has-open", name !== "");
+    // The open door stands first, on the screen and for the Tab key alike.
+    const order = [...doors].sort((a, b) => Number(b.dataset.door === name) - Number(a.dataset.door === name));
+    if ($("doors").firstElementChild !== order[0]) {
+      $("doors").prepend(order[0]);
+    }
+    if (name === "share") {
+      news("");
+    }
+    CTShowcase.mark(); // one door may take the other's place on the screen without a scroll
+  }
+
+  // news tells what happened to an enrollment while its door was closed: on the door, on its button in the
+  // taskbar, which lights up, and to a screen reader. Opening the door takes it away.
+  const sharePart = document.querySelector('nav.task a[href="#share-your-computer"]');
+  function news(text) {
+    if (text && share.classList.contains("open")) {
+      return;
+    }
+    setText($("share-news"), text);
+    show("share-news", text !== "");
+    sharePart.classList.toggle("calls", text !== "");
+    if (text) {
+      sharePart.title = text;
+      announce(text);
+    } else {
+      sharePart.removeAttribute("title");
+    }
+  }
+
+  // openAt opens the door that a fragment names, or that holds what it names, and returns the first kind.
+  function openAt(hash) {
+    const el = document.getElementById(hash.slice(1));
+    const d = el && el.closest("[data-door]");
+    if (d) {
+      openDoor(d.dataset.door);
+    }
+    return el === d ? d : null;
+  }
+
+  document.addEventListener("click", (ev) => {
+    const el = ev.target instanceof Element ? ev.target.closest('a[href^="#"], [data-open], [data-shut], [data-back], [data-next]') : null;
+    if (!el) {
+      return;
+    }
+    const d = el.closest("[data-door]");
+    if (el.matches("a")) {
+      const to = openAt(el.hash);
+      if (to) {
+        window.setTimeout(() => land(to, head(to))); // the browser goes there first, and drops the focus
+      }
+    } else if (el.matches("[data-open]")) {
+      openDoor(el.dataset.open);
+      land(d, head(d));
+    } else if (el.matches("[data-shut]")) {
+      openDoor("");
+      land(d, begin.get(d));
+    } else if (el.matches("[data-back]")) {
+      goTo(d, stepOf(d) - 1);
+    } else {
+      next(d);
+    }
+  });
+  window.addEventListener("hashchange", () => {
+    const to = openAt(location.hash);
+    if (takeInvite()) { // a link opened in this tab once more
+      land(to, head(to));
+    }
+  });
+
+  function next(d) {
+    if (d !== share || stepOf(d) !== 2 || invited()) {
+      goTo(d, stepOf(d) + 1);
+    }
+  }
 
   // ---- Share your computer ----
 
@@ -316,6 +514,42 @@
       document.createTextNode(": once your computer answers its first call for another key, they receive the Friend Bringer badge.")
     );
     show(note, true);
+    for (const a of share.querySelectorAll('a[href^="mailto:"]')) { // the body stands last in it
+      a.href += encodeURIComponent("\r\nInvited by: " + referredBy + "\r\n");
+    }
+  }
+
+  // An invite's link brings its code into the field (invite-link.js). While that is in place the first two
+  // steps leave out what is about getting one or choosing a gateway, since it works on this gateway alone.
+  const INVITE = /^cti_[a-z2-7]{52}$/;
+  setText($("invite-placed").firstElementChild, referredBy ? referredBy + " invited you: your invite is in place." : "Your invite is in place.");
+  setText($("invite-there"), "Open " + (referredBy ? referredBy + "'s" : "your") + " link on the computer you want to share: the last step is a command to paste there.");
+  const invitePlaced = (on) => share.classList.toggle("placed", on);
+
+  function takeInvite() {
+    const code = window.CTInvite.take();
+    if (code === null) {
+      return false;
+    }
+    if (INVITE.test(code)) {
+      $("invite").value = code;
+      forgive("invite");
+      invitePlaced(true);
+    } else {
+      say($("invite-lost"), "This link lacks a whole invite code. Ask " + (referredBy || "whoever sent it") + " to send it again.", true);
+    }
+    return true;
+  }
+
+  $("invite-change").addEventListener("click", () => {
+    invitePlaced(false);
+    $("invite").focus();
+  });
+
+  // A page loaded anew has no code any more, neither in the address nor in the field.
+  const [visit] = performance.getEntriesByType("navigation");
+  if (referredBy && !$("invite").value && visit && (visit.type === "reload" || visit.type === "back_forward")) {
+    say($("invite-lost"), "If " + referredBy + "'s link brought an invite code, open the link again: a reload clears the code.");
   }
 
   // Choose your gateway: the hub's list of community gateways. This page's own is chosen, and each
@@ -409,17 +643,96 @@
   const statusPoller = poller(pollStatus, STATUS_EVERY);
 
   const boxInput = $("box");
-  boxInput.addEventListener("input", () => {
-    const v = boxInput.value.trim().toLowerCase();
-    $("boxname-preview").textContent = v || "yourbox";
-    boxInput.removeAttribute("aria-invalid");
-  });
-  $("invite").addEventListener("input", () => $("invite").removeAttribute("aria-invalid"));
-  $("start-owner-key").addEventListener("input", () => $("start-owner-key").removeAttribute("aria-invalid"));
+
+  // The card beside the steps fills in as somebody types, as the box's own card will show it.
+  function fillCard() {
+    const name = boxInput.value.trim().toLowerCase();
+    const card = share.querySelector(".who");
+    setText($("boxname-preview"), name || "yourbox");
+    setText(card.querySelector("[data-name]"), $("display-name").value.trim() || name);
+    card.querySelector("[data-host]").replaceChildren(name + ".", document.createElement("wbr"), siteHost);
+    setText(card.querySelector("[data-place]"), $("location").value.trim());
+    show(card, name !== "");
+  }
+
+  // An answer about one of these fields shows beside it, until somebody types in it or sends the form again.
+  const FIELDS = ["invite", "start-owner-key", "box", "location"];
+
+  const answerOf = (field) => $(field.getAttribute("aria-describedby").split(" ")[0]); // the ids "box-..." belong to the cards
+
+  function forgive(id) {
+    $(id).removeAttribute("aria-invalid");
+    say(answerOf($(id)), "");
+    if (id === "invite") {
+      say($("invite-lost"), "");
+    }
+  }
+
+  for (const id of FIELDS) {
+    $(id).addEventListener("input", () => forgive(id));
+  }
+  for (const id of ["box", "display-name", "location"]) {
+    $(id).addEventListener("input", fillCard);
+  }
+
+  // refuse opens the step that holds a field and says beside it what is wrong.
+  function refuse(id, text) {
+    const field = $(id);
+    const step = Number(field.closest("[data-step]").dataset.step);
+    if (step === 2) {
+      invitePlaced(false); // the field shows with what is wrong
+    }
+    if (stepOf(share) !== step) {
+      turn(share, step);
+      bring(share);
+    }
+    const fold = field.closest("details");
+    if (fold) {
+      fold.open = true;
+    }
+    field.setAttribute("aria-invalid", "true");
+    say(answerOf(field), text, true);
+    field.closest(".field").scrollIntoView({ block: "nearest" });
+    field.focus({ preventScroll: true });
+  }
+
+  // fieldOf is the field that a refusal of /api/enroll is about, by how enroll.go and invites.go word it, or
+  // null.
+  function fieldOf(r) {
+    if (r.status === 429 && /^too many tries with this invite/.test(r.message)) {
+      return "invite";
+    }
+    const about = [[/^invalid invite|^invite already used|^this invite has ended|^invites from owners /, "invite"], [/^invalid owner key|^box name is taken/, "start-owner-key"],
+      [/^box name|^box is disabled/, "box"], [/^location/, "location"]];
+    const found = r.status === 400 || r.status === 403 || r.status === 409 ? about.find((a) => a[0].test(r.message)) : null;
+    return found ? found[1] : null;
+  }
+
+  // busy disables buttons while a request runs, and returns what ends that. A browser takes the focus from a
+  // button that is disabled, so the end gives it back.
+  function busy(...buttons) {
+    const at = document.activeElement;
+    buttons.forEach((b) => (b.disabled = true));
+    return () => {
+      buttons.forEach((b) => (b.disabled = false));
+      if (document.activeElement === document.body) {
+        at.focus({ preventScroll: true });
+      }
+    };
+  }
+
+  // invited tells whether the second step holds what an enrollment needs, and asks for it when it does not.
+  function invited() {
+    if ($("invite").value.trim() || $("start-owner-key").value.trim()) {
+      return true;
+    }
+    refuse("invite", "Enter an invite code, or enter your box's owner key to re-enroll it.");
+    return false;
+  }
 
   // The invite and recovery owner key are masked like passwords, since the form may be on a
-  // projector and anyone who reads them can start enrollment. Show reveals them while typed; Get
-  // the command, and starting again, mask them.
+  // projector and anyone who reads them can start enrollment. Show reveals them while typed, and
+  // each turn to another step masks them.
   function showInvite(on) {
     $("invite").type = on ? "text" : "password";
     $("invite-show").setAttribute("aria-pressed", on ? "true" : "false");
@@ -442,7 +755,7 @@
     en.secret = "";
     en.state = "";
     en.lastMessage = "";
-    for (const id of ["enroll-command", "enroll-machine", "enroll-expired", "enroll-live", "taken", "proved", "owner-key-once", "owner-key-kept"]) {
+    for (const id of ["enroll-command", "enroll-machine", "enroll-expired", "enroll-live", "taken", "owner-place", "proved", "owner-key-once", "owner-key-kept"]) {
       show(id, false);
     }
     for (const id of ["command", "waiting-status", "confirm-message", "owner-message", "expired-message", "owner-key-value", "live-address", "live-api"]) {
@@ -453,33 +766,27 @@
     $("confirm-code").value = "";
     $("owner-key").value = "";
     $("start-owner-key").value = "";
-    showStartOwnerKey(false);
     $("confirm-button").disabled = false;
+    show("start-again", true);
+    $("start-again").classList.remove("go");
   }
 
   $("enroll-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    showInvite(false);
-    showStartOwnerKey(false);
-    const msg = $("start-message");
-    const invite = $("invite").value.trim();
-    const startOwnerKey = $("start-owner-key").value.trim();
+    if (stepOf(share) < 3) { // Enter in a field of the second step
+      next(share);
+      return;
+    }
     const box = boxInput.value.trim().toLowerCase();
-    const display = $("display-name").value.trim();
-    if (!invite && !startOwnerKey) {
-      say(msg, "Enter an invite code, or enter your box's owner key to re-enroll it.", true);
-      $("invite").setAttribute("aria-invalid", "true");
-      $("invite").focus();
+    if (!invited()) {
       return;
     }
     if (box.length < 3 || box.length > 32 || !BOX_RE.test(box)) {
-      say(msg, "A box name has 3 to 32 lowercase letters, digits and hyphens, and starts and ends with a letter or digit.", true);
-      boxInput.setAttribute("aria-invalid", "true");
-      boxInput.focus();
+      refuse("box", "A box name has 3 to 32 lowercase letters, digits and hyphens, and starts and ends with a letter or digit.");
       return;
     }
     boxInput.value = box;
-    await start({ invite: invite, box: box, display: display }, startOwnerKey, false);
+    await start({ invite: $("invite").value.trim(), box: box, display: $("display-name").value.trim() }, $("start-owner-key").value.trim(), false);
   });
 
   $("owner-form").addEventListener("submit", async (ev) => {
@@ -493,18 +800,22 @@
     await start({ invite: en.invite, box: en.box, display: en.display }, key, true);
   });
 
-  // start begins an enrollment. A declared location goes with it when the field holds one. From
-  // the taken-name owner-key form, the field's value always goes: prefilled from the box it keeps
-  // the box's location, emptied it clears it. From the main form without a location, the gateway
-  // keeps a re-enrolled box's existing location.
+  $("owner-location").addEventListener("input", () => {
+    $("location").value = $("owner-location").value;
+    fillCard();
+  });
+
+  // start begins an enrollment. A declared location goes with it when the field holds one. From the
+  // taken-name form it always goes once that form shows the box's own: left alone it keeps the box's
+  // location, emptied it clears it. Without one the gateway keeps a re-enrolled box's existing location.
   async function start(f, ownerKey, fromTaken) {
     const msg = fromTaken ? $("owner-message") : $("start-message");
-    const buttons = [$("start-button"), $("owner-button")];
-    buttons.forEach((b) => (b.disabled = true));
+    const done = busy($("start-button"), $("owner-button"));
+    FIELDS.forEach(forgive);
     say(msg, "Starting.");
     const body = { invite: f.invite, box: f.box, display_name: f.display };
     const place = $("location").value.trim();
-    if (fromTaken || place) {
+    if (place || (fromTaken && !$("owner-place").hidden)) {
       body.location = place;
     }
     if (ownerKey) {
@@ -514,9 +825,21 @@
       body.referred_by = referredBy;
     }
     const r = await call("POST", "/api/enroll/start", { body: body });
-    buttons.forEach((b) => (b.disabled = false));
+    done();
     if (!r.ok || !r.data || !r.data.code || !r.data.browser_secret) {
+      const field = fieldOf(r);
+      if (field && (!fromTaken || field === "invite")) {
+        say(msg, "");
+        if (fromTaken) {
+          clearEnrollment(); // the command that waits is of that invite
+        }
+        refuse(field, r.message);
+        return;
+      }
       say(msg, r.message || "The server's answer lacks a code.", true);
+      if (field) {
+        $(field === "location" ? "owner-location" : "owner-key").focus();
+      }
       return;
     }
     clearEnrollment();
@@ -533,19 +856,29 @@
     show("proved", !!r.data.proved);
     $("waiting-status").textContent = "Checking every 2 seconds.";
     show("enroll-command", true);
-    reveal($("enroll-command"), $("command-title"));
-    statusPoller.start();
-    if (taken && !place) {
+    statusPoller.start(); // first, so that no fault in what the page shows can stop an enrollment
+    goTo(share, 4);
+    if (taken && place) {
+      showPlace(place);
+    } else if (taken) {
       prefillLocation(f.box);
     }
+  }
+
+  // showPlace puts a location in the taken-name form, where the third step's field is out of sight.
+  function showPlace(place) {
+    $("location").value = place;
+    $("owner-location").value = place;
+    show("owner-place", true);
+    fillCard();
   }
 
   // prefillLocation shows a taken box's declared location, so the owner key keeps it unless the
   // producer changes the field.
   async function prefillLocation(box) {
     const r = await call("GET", "/api/boxes/" + encodeURIComponent(box));
-    if (r.ok && r.data && typeof r.data.location === "string" && !$("location").value.trim() && en.box === box) {
-      $("location").value = r.data.location;
+    if (r.ok && r.data && typeof r.data.location === "string" && !$("location").value.trim() && en.box === box && en.state === "waiting") {
+      showPlace(r.data.location);
     }
   }
 
@@ -575,12 +908,13 @@
       const until = s.expires_at ? new Date(s.expires_at) : null;
       say(waiting, "Checking every 2 seconds." + (until ? " The code works until " + clock(until) + "." : ""));
     } else if (s.state === "redeemed") {
+      say(waiting, "Your computer ran the command.");
       if (en.state !== "redeemed") {
         en.state = "redeemed";
-        say(waiting, "Your computer ran the command.");
         renderMachine(s.machine || {});
         show("enroll-machine", true);
-        reveal($("enroll-machine"), $("confirm-code"));
+        land($("enroll-machine"), $("confirm-code"));
+        news("Your computer ran the command. Continue here to confirm it.");
       }
     } else if (s.state === "expired") {
       expire(en.lastMessage || "This code has expired.");
@@ -669,14 +1003,13 @@
     if (!code) {
       return;
     }
-    const btn = $("confirm-button");
-    btn.disabled = true;
+    const done = busy($("confirm-button"));
     say(msg, "Checking the code.");
     const r = await call("POST", "/api/enroll/confirm", {
       body: { code: code, confirm_code: typed },
       headers: { "X-Browser-Secret": en.secret },
     });
-    btn.disabled = false;
+    done();
     if (code !== en.code) {
       return; // the producer started again meanwhile; this answer is for the old code
     }
@@ -686,6 +1019,11 @@
     }
     if (r.status === 410) {
       expire(r.message);
+      return;
+    }
+    if (fieldOf(r) === "invite") { // it ended since the start, and the command with it
+      clearEnrollment();
+      refuse("invite", r.message);
       return;
     }
     say(msg, r.message, true);
@@ -699,6 +1037,11 @@
     en.code = "";
     en.secret = "";
     en.state = "confirmed";
+    if ($("invite").value.trim() === en.invite) { // used up; a link opened since the start has brought another
+      $("invite").value = "";
+      invitePlaced(false);
+    }
+    en.invite = "";
     show("enroll-command", false);
     show("enroll-machine", false);
     $("live-address").textContent = d.address || "";
@@ -716,7 +1059,9 @@
       $("live-card-link").setAttribute("href", "/dashboard#" + d.box);
     }
     show("enroll-live", true);
-    reveal($("enroll-live"), $("live-title"));
+    show("start-again", false);
+    land(share, $("live-title"));
+    news("Your box is live." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
   }
 
   function expire(message) {
@@ -728,20 +1073,19 @@
     show("enroll-machine", false);
     say($("expired-message"), message || "This code has expired.", true);
     show("enroll-expired", true);
-    reveal($("enroll-expired"), $("start-again"));
+    $("start-again").classList.add("go");
+    land(share, $("start-again"));
+    news($("expired-message").textContent);
   }
 
   $("start-again").addEventListener("click", () => {
     clearEnrollment();
-    showInvite(false);
-    $("invite").focus();
+    goTo(share, $("invite").value.trim() ? 3 : 2); // an owner key left the page with the command it began
   });
 
   $("share-another").addEventListener("click", () => {
     clearEnrollment();
-    showInvite(false);
-    $("invite").value = "";
-    $("invite").focus();
+    goTo(share, 1);
   });
 
   // ---- Get an API key ----
@@ -795,11 +1139,11 @@
       return;
     }
     const btn = $("key-button");
-    btn.disabled = true;
+    const done = busy(btn);
     say(msg, "Getting a key.");
     const r = await call("POST", "/api/keys", { body: { accept: true, label: $("key-label").value.trim() } });
-    btn.disabled = false;
     if (!r.ok || !r.data || !r.data.key) {
+      done();
       if (r.status === 429) {
         const at = retryDate(r);
         const text = at
@@ -813,15 +1157,16 @@
       }
       return;
     }
-    say(msg, "");
     consumerKey = r.data.key;
     setSecret("key-value", consumerKey);
     showVouch(typeof r.data.label === "string" && /^[a-z2-7]{6}$/.test(r.data.label) ? r.data.label : "");
     btn.textContent = "Get another key";
     await pollBoxes(); // the examples name the first online box
     renderExamples();
+    say(msg, "");
+    done();
     show("key-result", true);
-    reveal($("key-result"), $("key-result-title"));
+    goTo(user, 2);
   });
 
   // The vouch part names the key by its public label, which the ledger shows too, and links to the
@@ -920,175 +1265,24 @@
     setSecretText("example-python", pythonWith(consumerKey), pythonWith(displayedKey));
   }
 
-  // ---- Featured Community Showcase & Hero Boxes ----
-
-  function safeShowcasePath(path) {
-    return typeof path === "string" && path.startsWith("/api/showcase/") ? path : "";
-  }
-
-  function cleanHeroRole(role) {
-    const r = String(role || "").trim();
-    if (!r || r.length > 18 || (r.includes("(") && !r.includes(")"))) {
-      return "";
-    }
-    return r;
-  }
-
-  function makeHeroPill(boxName, model, role, boxInfo) {
-    const link = document.createElement("a");
-    link.className = "home-hero-pill";
-    link.href = "/hero/" + encodeURIComponent(boxName);
-    const dot = document.createElement("span");
-    dot.className = "hero-dot" + (boxInfo && boxInfo.status === "online" ? " online" : "");
-    dot.setAttribute("aria-hidden", "true");
-    link.append(dot);
-    const label = (boxInfo && boxInfo.display_name) ? boxInfo.display_name : boxName;
-    const nameEl = document.createElement("strong");
-    nameEl.textContent = label;
-    link.append(nameEl);
-    const shortRole = cleanHeroRole(role);
-    const parts = [];
-    if (model) parts.push(model);
-    if (shortRole && shortRole !== model) parts.push(shortRole);
-    if (parts.length > 0) {
-      const meta = document.createElement("span");
-      meta.className = "home-hero-pill-meta";
-      meta.textContent = parts.join(" · ");
-      link.append(meta);
-    }
-    link.title = label + (model ? " · " + model : "") + (role ? " · " + role : "");
-    return link;
-  }
-
-  function showcaseNodesOf(item) {
-    if (Array.isArray(item.nodes) && item.nodes.length > 0) {
-      return item.nodes.filter((n) => n && typeof n.box === "string" && BOX_RE.test(n.box));
-    }
-    const out = [];
-    if (typeof item.code_box === "string" && BOX_RE.test(item.code_box)) {
-      out.push({ box: item.code_box, model: item.code_model || "", role: "code" });
-    }
-    if (typeof item.image_box === "string" && BOX_RE.test(item.image_box)) {
-      out.push({ box: item.image_box, model: item.image_model || "", role: "images" });
-    }
-    return out;
-  }
-
-  function renderHomeShowcaseCard(item, boxMap, isLead) {
-    const card = document.createElement("article");
-    card.className = isLead ? "home-showcase-card home-showcase-card--lead" : "home-showcase-card";
-
-    const head = document.createElement("div");
-    head.className = "home-showcase-head";
-    const title = document.createElement("h3");
-    const titleLink = document.createElement("a");
-    titleLink.href = safeShowcasePath(item.preview_url) || "/showcase";
-    if (safeShowcasePath(item.preview_url)) {
-      titleLink.target = "_blank";
-      titleLink.rel = "noopener noreferrer";
-    }
-    titleLink.textContent = item.title || item.id;
-    title.append(titleLink);
-    head.append(title);
-    if (typeof item.item_count === "number" && item.item_count > 0) {
-      const count = document.createElement("span");
-      count.className = "home-showcase-count";
-      count.textContent = item.item_count === 1 ? "1 item" : num(item.item_count) + " items";
-      head.append(count);
-    }
-    card.append(head);
-
-    const blurb = String(item.summary || item.prompt || "").trim();
-    if (blurb) {
-      const sum = document.createElement("p");
-      sum.className = "home-showcase-summary";
-      sum.textContent = blurb.length > 180 ? blurb.slice(0, 177).trimEnd() + "..." : blurb;
-      card.append(sum);
-    }
-
-    const previewPath = safeShowcasePath(item.preview_url);
-    if (previewPath) {
-      const frame = document.createElement("iframe");
-      frame.className = "home-showcase-frame";
-      frame.setAttribute("sandbox", "");
-      frame.loading = "lazy";
-      frame.title = (item.title || item.id) + " sandboxed preview";
-      frame.src = previewPath + "?t=" + encodeURIComponent(item.updated_at || "");
-      card.append(frame);
-    }
-
-    const nodes = showcaseNodesOf(item);
-    if (nodes.length > 0) {
-      const heroWrap = document.createElement("div");
-      heroWrap.className = "home-showcase-heroes";
-      const lbl = document.createElement("span");
-      lbl.className = "home-heroes-label";
-      lbl.textContent = "Powered by Hero Boxes:";
-      heroWrap.append(lbl);
-      for (const n of nodes) {
-        heroWrap.append(makeHeroPill(n.box, n.model || "", n.role || "", boxMap[n.box]));
-      }
-      card.append(heroWrap);
-    }
-
-    const actions = document.createElement("div");
-    actions.className = "home-showcase-actions";
-    if (previewPath) {
-      const prev = document.createElement("a");
-      prev.className = "button";
-      prev.href = previewPath;
-      prev.target = "_blank";
-      prev.rel = "noopener noreferrer";
-      prev.textContent = "Open full preview";
-      actions.append(prev);
-    }
-    const all = document.createElement("a");
-    all.className = "button";
-    all.href = "/showcase";
-    all.textContent = "View on Showcase";
-    actions.append(all);
-    card.append(actions);
-
-    return card;
-  }
-
-  async function loadHomeShowcase() {
-    const listEl = $("home-showcase-list");
-    const statusEl = $("home-showcase-status");
-    if (!listEl || !statusEl) return;
-
-    const [scRes, boxRes] = await Promise.all([
-      call("GET", "/api/showcase"),
-      call("GET", "/api/boxes"),
-    ]);
-
-    const boxMap = {};
-    if (boxRes.ok && Array.isArray(boxRes.data)) {
-      for (const b of boxRes.data) {
-        if (b && typeof b.name === "string" && BOX_RE.test(b.name) && !b.test) {
-          boxMap[b.name] = b;
-        }
-      }
-    }
-
-    const items = scRes.ok && Array.isArray(scRes.data) ? scRes.data : [];
-    const featured = items.slice(0, 3);
-
-    if (featured.length === 0) {
-      setText(statusEl, "Community builds published via POST /api/showcase appear here.");
-      listEl.replaceChildren();
-    } else {
-      setText(
-        statusEl,
-        featured.length === 1
-          ? "Showing 1 featured community build."
-          : "Showing " + featured.length + " featured community builds."
-      );
-      listEl.replaceChildren(...featured.map((it, idx) => renderHomeShowcaseCard(it, boxMap, idx === 0)));
-    }
-  }
-
   networkPoller.start();
-  loadHomeShowcase();
-  CT.playLive();
+
+  for (const d of doors) {
+    for (const legend of d.querySelectorAll("legend")) { // it takes the focus, and is read with the count
+      legend.tabIndex = -1;
+      legend.setAttribute("aria-describedby", d.querySelector(".count").id);
+    }
+    turn(d, 1);
+  }
+  fillCard();
+  takeInvite();
+  const asked = openAt(location.hash);
+  if (asked) {
+    asked.scrollIntoView({ block: "start", behavior: "instant" });
+    window.addEventListener("load", () => window.setTimeout(() => { // the browser goes to the fragment once more, and drops the focus
+      if (document.activeElement === document.body) {
+        land(asked, head(asked));
+      }
+    }));
+  }
 })();

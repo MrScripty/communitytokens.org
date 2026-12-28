@@ -28,6 +28,8 @@
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #   deploy/admin.sh box-off BOX                   (drops the box's agent within 15 s and refuses it with 503; the card shows offline and the ledger keeps its rows)
 #   deploy/admin.sh box-on BOX                    (a running agent connects again at its next try, within 30 s)
+#   deploy/admin.sh feature-off BOX               (takes the box off the front page from the next request: the hero of the day, the windows and the lines; its card and its Hero Profile stay)
+#   deploy/admin.sh feature-on BOX                (shows it there again, with its place in the queue for hero of the day)
 #   deploy/admin.sh performance                   (every shared model by kind of work, in rank order: the score the pool draws its order from, and what it is made of)
 #   deploy/admin.sh box-health [HOURS]            (per box and model: calls, faults, abandoned chats, other cancels, time to the first answer word, score and share of auto; 24 hours by default)
 #   deploy/admin.sh box-health-reset BOX          (puts the box back on the starting score, for all its models, as after a repair; its ledger rows stay)

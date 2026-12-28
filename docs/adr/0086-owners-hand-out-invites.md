@@ -114,8 +114,9 @@ that answers calls.
   the dashboard, leads there. It takes the place of "Copy invite link" on both,
   which copied a link without a code. The links already sent credit their box as
   before.
-- The landing page comes in a later pull request. Until then the friend copies
-  the code from the link into the form.
-- A script on the page can read the code from the address. The landing page has
-  to take it out of the address before any script from elsewhere runs, such as
-  one that counts visits.
+- The landing page takes the code from the link into its form (ADR 0079).
+- A script on the page can read the code from the address. `web/invite-link.js`
+  stands first on the landing page and takes it out before another script runs.
+  The browser keeps the first address in its own history, and in the navigation
+  entry of `performance`, which a page cannot clear. A script from elsewhere,
+  such as one that counts visits, could read it there, so the page loads none.
