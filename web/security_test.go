@@ -176,6 +176,31 @@ func TestCommunityRules(t *testing.T) {
 	}
 }
 
+// TestSecurityPageOnVisits: the page says who counts the visits, what Google hears, what stays here and how
+// to be left out (ADR 0087).
+func TestSecurityPageOnVisits(t *testing.T) {
+	text := visible(read(t, "security.html"))
+	for _, want := range []string{
+		"Counting visits:", "Google Analytics", "the page's public address and title", "whether an invite link brought you",
+		"your network address, browser, system, language and screen size", "your country and city",
+		"Your keys, invites, questions, answers and whatever you type stay out of it",
+		"leaves no cookie", "cookies that it holds from Google's own sites", "2 or 14 months", "in the United States and elsewhere",
+		"Global Privacy Control or Do Not Track", "googletagmanager.com", "This gateway does so now.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
+	// Google's terms ask for this link, and the page says so of itself on a gateway that counts.
+	html := read(t, "security.html")
+	for _, want := range []string{`href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer"`,
+		`<span id="visits-now" hidden>This gateway does so now.</span>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("security.html lacks %s", want)
+		}
+	}
+}
+
 // TestNoPromiseOfPromptChecks: the pages promise only what is built. The gateway checks the
 // arguments of community tool calls and judges no prompt text, so the security page says that, and
 // no page or script promises checks on prompts (ADR 0074).

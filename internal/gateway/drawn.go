@@ -203,7 +203,8 @@ func (g *Gateway) heroPage(w http.ResponseWriter, r *http.Request) {
 		g.hub.logf("preview: a box cannot be read, so its page has the preview of every profile: %v", err)
 	}
 	if err != nil || !ok {
-		g.site(w, r)
+		general, _ := web.PreviewOf("/hero")
+		g.Site.ServeHTTP(w, web.As(r, g.baseURL(), general)) // a name that no box has stays out of the page
 		return
 	}
 	serveWritten(w, r, web.HeroPage(heroHead(h), g.baseURL()))

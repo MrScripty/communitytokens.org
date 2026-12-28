@@ -127,6 +127,12 @@ window.CT = (function () {
     return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter, date: date };
   }
 
+  // visit counts that something happened on the page, by a name from the list in visits.js. It goes nowhere
+  // on a gateway that counts no visits.
+  function visit(name) {
+    document.dispatchEvent(new CustomEvent("ct-visit", { detail: name }));
+  }
+
   // poller runs fn every `every` ms, one call at a time, and sleeps while the tab is hidden.
   const pollers = [];
   function poller(fn, every) {
@@ -585,6 +591,6 @@ window.CT = (function () {
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame, playLive,
+    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, visit, liveFrame, playLive,
   };
 })();

@@ -59,6 +59,10 @@ func TestOperationsRunbooks(t *testing.T) {
 			"/api/ledger", "deploy/admin.sh disable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
 			"deploy/admin.sh pause-keys off", "--vouched-only",
 		},
+		"Counting visits": {
+			"deploy/admin.sh analytics-id G-", "deploy/admin.sh analytics-id off", "--target frankfurt", "Measurement ID",
+			"Enhanced measurement", "What the figures mean", "CT_GTAG_JS",
+		},
 		"The showcase queue": {
 			"deploy/admin.sh showcase-queue", "deploy/admin.sh showcase-picture REVISION >", "deploy/admin.sh showcase-approve REVISION --pool",
 			"deploy/admin.sh showcase-ask REVISION", "deploy/admin.sh showcase-decline REVISION", "deploy/admin.sh showcase-decline-key LABEL",

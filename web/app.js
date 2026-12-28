@@ -457,6 +457,11 @@
     $("confirm-button").disabled = false;
   }
 
+  // The steps of the two forms are counted by name alone (ADR 0087): a form was begun, the command was shown,
+  // the computer ran it and was confirmed, a key was made.
+  $("enroll-form").addEventListener("focusin", () => CT.visit("share_opened"), { once: true });
+  $("key-form").addEventListener("focusin", () => CT.visit("key_opened"), { once: true });
+
   $("enroll-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     showInvite(false);
@@ -533,6 +538,7 @@
     show("proved", !!r.data.proved);
     $("waiting-status").textContent = "Checking every 2 seconds.";
     show("enroll-command", true);
+    CT.visit("share_command_shown");
     reveal($("enroll-command"), $("command-title"));
     statusPoller.start();
     if (taken && !place) {
@@ -580,6 +586,7 @@
         say(waiting, "Your computer ran the command.");
         renderMachine(s.machine || {});
         show("enroll-machine", true);
+        CT.visit("share_command_ran");
         reveal($("enroll-machine"), $("confirm-code"));
       }
     } else if (s.state === "expired") {
@@ -716,6 +723,7 @@
       $("live-card-link").setAttribute("href", "/dashboard#" + d.box);
     }
     show("enroll-live", true);
+    CT.visit("share_computer_confirmed");
     reveal($("enroll-live"), $("live-title"));
   }
 
@@ -821,6 +829,7 @@
     await pollBoxes(); // the examples name the first online box
     renderExamples();
     show("key-result", true);
+    CT.visit("key_made");
     reveal($("key-result"), $("key-result-title"));
   });
 

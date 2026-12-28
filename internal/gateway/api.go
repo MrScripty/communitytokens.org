@@ -60,6 +60,7 @@ const (
 	settingGatewayPlace   = "gateway_place"         // the gateway's declared place as JSON, set by admin gateway-place (Gateway.gatewayPlaceNow)
 	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordSite) for the admin command to name
 	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
+	settingAnalyticsID    = "analytics_id"          // the Google Analytics Measurement ID, set by admin analytics-id (Gateway.analyticsIDNow)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
@@ -92,6 +93,9 @@ type Gateway struct {
 	nameAt       time.Time  // when nameSet was read; zero before the first read
 	nameSet      string     // the gateway_name setting as the settings table gave it at nameAt
 	donateSet    string     // the donate_url setting as the settings table gave it at donateAt
+	visitsMu     sync.Mutex // held while the analytics_id setting is read, so one read serves every page in capTTL
+	visitsAt     time.Time  // when visitsID was read; zero before the first read
+	visitsID     string     // the Measurement ID that visits count under, "" for none (visits.go)
 	originsMu    sync.Mutex // held while the peers' addresses are read, so one read serves every dashboard in capTTL
 	originsAt    time.Time  // when origins was read; zero before the first read
 	origins      []string   // the peers the dashboard may read (peerOrigins)
@@ -217,6 +221,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /hero/{box}/preview.png", g.heroPreview)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
+	m.HandleFunc("GET /_/visit", g.visitFrame)
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
@@ -277,6 +282,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Referrer-Policy", "no-referrer")
 	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		w.Header().Set("Cache-Control", "no-store") // responses carry secrets shown once
+	} else {
+		r = g.counting(r)
 	}
 	g.mux.ServeHTTP(w, r)
 }

@@ -109,8 +109,10 @@ var gzips = sync.Pool{New: func() any { return gzip.NewWriter(nil) }}
 // serveWritten serves a page that the gateway wrote for this request, with an ETag as every other page of
 // the site has. A full shelf is 100 KB of much the same markup, so a browser that takes gzip gets a tenth
 // of that. A request for a part of the page gets plain bytes, since a piece of a packed page may not open:
-// Slack and Facebook read the tags of a preview from the first part alone.
+// Slack and Facebook read the tags of a preview from the first part alone. On a gateway that counts visits
+// the page counts its own (visits.go).
 func serveWritten(w http.ResponseWriter, r *http.Request, page []byte) {
+	page = web.WithVisits(r, page)
 	sum := sha256.Sum256(page)
 	h := w.Header()
 	h.Set("Vary", "Accept-Encoding")

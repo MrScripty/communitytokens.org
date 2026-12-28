@@ -26,7 +26,7 @@ var chatTypes = map[string]string{
 }
 
 // Chat serves the messenger: the page at / (a box host's address) and /messenger (on the site),
-// and each other file at /_/<name>, the site's window-buttons.js and presence.js among them. Every other path is
+// and each other file at /_/<name>, the site's window-buttons.js, presence.js and visits.js among them. Every other path is
 // 404. The gateway decides which hosts and paths reach it, and gives the page of a box that box's own
 // preview (As). Each file carries an ETag, so a reload revalidates without downloading again.
 func Chat() http.Handler {
@@ -55,9 +55,9 @@ func Chat() http.Handler {
 	if err != nil {
 		panic(err) // the files are compiled in; a failure here is a build error
 	}
-	// The window buttons' script and the owner's status script are one file each for every page. A box
-	// host's page loads only from its own host, so the messenger serves them beside its own script.
-	for _, name := range []string{"window-buttons.js", "presence.js"} {
+	// The scripts of the window buttons, of the owner's status and of the visits are one file each for
+	// every page. A box host's page loads only from its own host, so the messenger serves them beside its own script.
+	for _, name := range []string{"window-buttons.js", "presence.js", "visits.js"} {
 		shared, err := fs.ReadFile(files, name)
 		if err != nil {
 			panic(err) // compiled in, as above

@@ -136,6 +136,7 @@ var links = map[string]bool{
 	"https://open-meteo.com/":                                true,
 	"https://economyofwisdom.org/compute-community-centre/":  true,
 	"https://github.com/economyofwisdom/communitytokens.org": true,
+	"https://policies.google.com/technologies/partner-sites": true, // Google's terms ask for it where Analytics counts (ADR 0087)
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
 	"https://bc-ai.ca/":                                      true, // the partner the landing page's footer names (ADR 0027)
