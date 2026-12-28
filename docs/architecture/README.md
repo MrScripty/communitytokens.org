@@ -107,7 +107,7 @@ sequenceDiagram
 | 2 | Caddy's apex block proxies the upgrade to the gateway, whose route `/agent/connect` goes to the hub. The hub looks the token up by its hash and refuses a disabled box. | `deploy/Caddyfile:38-42`, `internal/gateway/api.go:164`, `internal/gateway/hub.go:472-495` |
 | 3 | The agent's first frame is `hello` with its card; the gateway waits up to 10 s for it and saves the card. | `internal/agent/agent.go:1347`, `internal/gateway/hub.go:45`, `:453-458` |
 | 4 | The gateway answers `welcome`, and the box shows online. | `internal/gateway/hub.go:461-477`, `internal/agent/agent.go:1356-1361` |
-| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js:509-532`, `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540` |
+| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js` (`renderExamples`), `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540` |
 | 6 | Caddy's box-host block, with a certificate issued on demand, proxies the call to the gateway. | `deploy/Caddyfile:49-57` |
 | 7 | The box proxy checks the key, the rate limit, the box and the body, reads the answer cap (the `max_tokens` setting, 4096 until `admin max-tokens` sets another, read at most once in 2 s), then the hub gives the call one of the box's slots (2 by default). | `internal/gateway/proxy.go:238-348`, `internal/gateway/hub.go:540-611` |
 | 8 | The hub sends a `req` frame carrying the method, the path, one `Content-Type` header and the shaped body; the consumer's key and other headers stay at the gateway. | `internal/gateway/proxy.go:404-405`, `internal/gateway/hub.go:660-690` |
@@ -177,7 +177,7 @@ For a first explanation, read this page, then [1-system-context.md](1-system-con
 | slot | Room for one call in progress on a box. Each box has 2 by default (a card's `slots` of 1 lowers it); up to 20 more calls wait up to 90 s, owner calls ahead of consumer calls. A call still waiting after 90 s gets 429 `box busy`, and so does a consumer call that finds the wait list full. An owner call that finds the list full takes the place of the consumer who arrived last, and that consumer gets 429; when all 20 waiting calls are owners', the owner call gets 429. | `internal/gateway/hub.go:108`, `:536-626`, `internal/gateway/proxy.go:211-212` |
 | wait list | The calls waiting for one of a box's slots, owner calls first, then in order of arrival. Also called the queue: the cards and `/_/status` report its length as `queue`. | `internal/gateway/hub.go:50`, `:54-55`, `:90`, `:166-171`, `internal/gateway/api.go:525`, `internal/gateway/messenger.go:119` |
 | owner key | A `ctk_` key shown once when a producer confirms a new box. Its calls to that box wait ahead of consumer calls, and it proves the producer holds the box when they enroll its name again. | `internal/gateway/enroll.go:489-490`, `:128-141`, `internal/gateway/proxy.go:351` |
-| consumer key | A `ctk_` key from `POST /api/keys`, shown once after the consumer accepts the notice. The landing page calls it an API key. Each key gets 120 chat calls a minute and 2000 a day by default. | `internal/gateway/api.go:478-518`, `internal/gateway/proxy.go:164`, `web/index.html:297-299` |
+| consumer key | A `ctk_` key from `POST /api/keys`, shown once after the consumer accepts the notice. The landing page calls it an API key. Each key gets 120 chat calls a minute and 2000 a day by default. | `internal/gateway/api.go:478-518`, `internal/gateway/proxy.go:164`, `web/index.html` (`#get-an-api-key`) |
 | box token | A `ctt_` secret the agent collects after Confirm and keeps in `~/.communitytokens/config.json` with mode 0600. The agent sends it each time it dials the gateway. | `internal/gateway/enroll.go:551-564`, `internal/agent/agent.go:79-87`, `:1328-1329` |
 | invite | A `cti_` code the operator makes with `ct-gateway admin invite NOTE`. A producer needs one to start an enrollment, and Confirm marks it used. | `internal/gateway/admin.go:92-103`, `internal/gateway/enroll.go:232-244`, `internal/store/store.go:780` |
 | enrollment code | A 52-character code, 32 random bytes in base32, that the landing page gets from `POST /api/enroll/start` and puts in the install command. It lasts 10 minutes. | `internal/gateway/enroll.go:284-295`, `internal/gateway/api.go:36`, `:393-394` |
@@ -210,7 +210,7 @@ The set rests on these files. A path ending in `/` means every file in that fold
 ## Source of truth
 
 - `CLAUDE.md:5-7`
-- `web/index.html:125-154`, `:297-299`
+- `web/index.html` (`#share-your-computer`, `#get-an-api-key`)
 - `cmd/ct-agent/main.go:26-46`, `:67-78`, `:89`
 - `cmd/ct-gateway/main.go:26`, `:87-88`, `:112-131`, `:155-172`
 - `internal/agent/agent.go:53`, `:62-68`, `:72`, `:79-87`, `:139-141`, `:183`, `:194-202`, `:281-325`, `:760-765`, `:779-781`, `:874-912`, `:962`, `:1010`, `:1208-1254`, `:1318-1362`, `:1390-1410`, `:1388`, `:1426`, `:1437-1453`, `:1577-1598`, `:1731-1740`, `:1803-1830`
@@ -224,5 +224,5 @@ The set rests on these files. A path ending in `/` means every file in that fold
 - `internal/gateway/messenger.go:119`
 - `internal/gateway/admin.go:21-154`
 - `internal/store/store.go:19-119`, `:170`, `:511-532`, `:780`, `:1361-1376`
-- `web/app.js:509-532`, `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540`
+- `web/app.js` (`renderExamples`), `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540`
 - `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/ct-gateway.service:15`, `deploy/install.sh:56-73`, `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:218-219`

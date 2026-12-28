@@ -41,8 +41,9 @@ func openHome(p *tab, f *fakeAPI) {
 	pause(p.t.Context(), 200*time.Millisecond)
 }
 
-// TestHomeMap: the live map of the gateway's boxes, its three figures and the three paths are on the
-// home page's first screen, on a laptop and a phone. The drawing is the dashboard's: each box by its
+// TestHomeMap: the live map of the gateway's boxes, its three figures and the ways on are on the
+// home page's first screen, above the taskbar, on a laptop and a phone. A phone has Try Public AI there and
+// the ways to the two forms in the taskbar. The drawing is the dashboard's: each box by its
 // whole name, online or offline, with nothing touching. A narrow drawing holds the online ones, and
 // the list under it has the rest. The figures are the API's.
 func TestHomeMap(t *testing.T) {
@@ -62,13 +63,18 @@ func TestHomeMap(t *testing.T) {
 			p := newTab(t, vp)
 			openHome(p, f)
 			p.snap("still-headline", "")
-			motion(p, "no-preference") // the headline scrolls on one line; without motion it stands on three
+			motion(p, "no-preference") // the ticker is one strip; without motion its lines stand under each other
 			pause(t.Context(), 300*time.Millisecond)
 			p.snap("first-screen", "")
-			for _, sel := range []string{"#net", ".net-figures", "#try-public-ai", "#join-community", "#share-compute"} {
+			first := []string{"#net", ".net-figures", "#try-public-ai", "#join-community", "#share-compute", `.begin a[href="#get-an-api-key"]`}
+			if vp.mobile {
+				first = append(first[:3], `.task a[href="#share-your-computer"]`, `.task a[href="#get-an-api-key"]`)
+			}
+			for _, sel := range first {
 				if got := eval[string](p, "first screen", `(() => {
-					const r = document.querySelector(`+jsString(sel)+`).getBoundingClientRect();
-					return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight ? "" : Math.round(r.top) + " to " + Math.round(r.bottom) + " of " + innerHeight;
+					const el = document.querySelector(`+jsString(sel)+`), r = el.getBoundingClientRect();
+					const end = el.closest(".task") ? innerHeight : document.querySelector("nav.task").getBoundingClientRect().top;
+					return r.width > 0 && r.top >= 0 && r.bottom <= end + 0.5 ? "" : Math.round(r.top) + " to " + Math.round(r.bottom) + " of " + Math.round(end);
 				})()`); got != "" {
 					t.Errorf("%s is off the first screen: %s", sel, got)
 				}
@@ -252,12 +258,12 @@ func TestHomeMenuFolds(t *testing.T) {
 }
 
 // TestPhoneTitles: on a phone every page under the shared head shows its one main heading. The home
-// page's is its headline, and its head leaves the site's name to the title bar.
+// page's is its headline, under the ticker.
 func TestPhoneTitles(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
 	p := newTab(t, viewport{name: "phone-titles", width: 390, height: 844, scale: 2, mobile: true})
-	for path, want := range map[string]string{"/": "1999: The People Shared Music.", "/badges": "", "/leaderboard": "", "/security": "", "/showcase": "", "/hero": "", "/donate": "", "/browser-node": ""} {
+	for path, want := range map[string]string{"/": "AI that runs on computers people share", "/badges": "", "/leaderboard": "", "/security": "", "/showcase": "", "/hero": "", "/donate": "", "/browser-node": ""} {
 		p.do("open "+path, chromedp.Navigate(f.origin()+path))
 		p.wait("the page", `document.readyState === "complete"`, 10*time.Second)
 		got := eval[[]string](p, "headings", `[...document.querySelectorAll("h1")].filter((h) => h.getBoundingClientRect().height > 0).map((h) => h.textContent)`)

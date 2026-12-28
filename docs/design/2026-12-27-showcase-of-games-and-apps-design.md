@@ -88,7 +88,7 @@ Game pages show kinds of computers, such as "Mac, Apple M5", read from the boxes
 that answered and dated. Another maker's page has no such list. The stories and
 guides credit the boxes that made them by name, as they do today.
 
-The home page keeps its Box Fighters card and its link to the showcase.
+The home page keeps its Box Fighters card and its link to the showcase. (ADR 0079 gave it the shelf in place of the card.)
 
 Shadows and gradients come into the showcase's own stylesheet. The site's style
 sheet keeps its rule against them, and its test covers the new sheet with the

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,18 +26,43 @@ func (g *Gateway) showcaseShelves(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s := web.Shelf{Add: g.showcaseAdd()}
+	s := g.shelf(g.entriesToShow(r))
 	s.Page, _ = strconv.Atoi(r.URL.Query().Get("page")) // whatever is no number is the first page
-	if g.ShowcaseEntries {
-		live, err := g.liveEntries(context.WithoutCancel(r.Context()))
-		if err != nil {
-			g.hub.logf("showcase: the entries of makers cannot be read, so the shelf shows ours alone: %v", err)
-		}
-		for _, e := range live {
-			s.Makers = append(s.Makers, makerEntry(e))
-		}
-	}
 	serveWritten(w, r, web.ShowcasePage(s))
+}
+
+// home serves the landing page, which has a shelf of its own: ours, and the newest boxes of makers. The
+// store gives those on community computers first, a place that this shelf does not give.
+func (g *Gateway) home(w http.ResponseWriter, r *http.Request) {
+	if g.Site == nil {
+		http.NotFound(w, r)
+		return
+	}
+	live := slices.Clone(g.entriesToShow(r)) // the store keeps its list for the next request
+	slices.SortStableFunc(live, func(a, b store.ShowcaseEntry) int { return b.DecidedAt.Compare(a.DecidedAt) })
+	serveWritten(w, r, web.HomePage(g.shelf(live)))
+}
+
+// entriesToShow are the live entries of makers for a page of the site, none where this gateway takes no
+// entries or cannot read them.
+func (g *Gateway) entriesToShow(r *http.Request) []store.ShowcaseEntry {
+	if !g.ShowcaseEntries {
+		return nil
+	}
+	live, err := g.liveEntries(context.WithoutCancel(r.Context()))
+	if err != nil {
+		g.hub.logf("showcase: the entries of makers cannot be read, so the shelf shows ours alone: %v", err)
+	}
+	return live
+}
+
+// shelf is what a page of the site is written from, with the entries of makers in live.
+func (g *Gateway) shelf(live []store.ShowcaseEntry) web.Shelf {
+	s := web.Shelf{Add: g.showcaseAdd()}
+	for _, e := range live {
+		s.Makers = append(s.Makers, makerEntry(e))
+	}
+	return s
 }
 
 // liveEntries reads the shelf of the makers' entries. The small covers of those that went away since go
@@ -113,7 +139,7 @@ func serveWritten(w http.ResponseWriter, r *http.Request, page []byte) {
 	h := w.Header()
 	h.Set("Vary", "Accept-Encoding")
 	h.Set("ETag", `W/"`+hex.EncodeToString(sum[:16])+`"`) // weak: the page is the same one, packed or not
-	if takesGzip(r) {
+	if web.TakesGzip(r) {
 		var b bytes.Buffer
 		z, _ := gzips.Get().(*gzip.Writer)
 		defer gzips.Put(z)
@@ -127,16 +153,4 @@ func serveWritten(w http.ResponseWriter, r *http.Request, page []byte) {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(page))
-}
-
-// takesGzip reports whether the request names gzip among the encodings it takes.
-func takesGzip(r *http.Request) bool {
-	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
-		name, q, _ := strings.Cut(strings.ReplaceAll(part, " ", ""), ";q=")
-		if strings.EqualFold(name, "gzip") {
-			n, err := strconv.ParseFloat(q, 64)
-			return q == "" || err == nil && n > 0
-		}
-	}
-	return false
 }

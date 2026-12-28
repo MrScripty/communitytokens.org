@@ -24,7 +24,7 @@ func TestPartnerLogo(t *testing.T) {
 	foot := html[start:end]
 	for _, want := range []string{
 		`<source type="image/webp" srcset="/img/partners/bcai-logo.webp">`,
-		`<img class="partner-logo" src="/img/partners/bcai-logo.png" width="180" height="180" alt="BC + AI Ecosystem Association logo">`,
+		`<img class="partner-logo" src="/img/partners/bcai-logo.png" width="180" height="180" alt="BC + AI Ecosystem Association logo" loading="lazy">`,
 		// The name keeps "BC + AI" on one line, so a narrow column breaks after it.
 		`In partnership with the <a href="https://bc-ai.ca/" target="_blank" rel="noopener noreferrer"><span class="nowrap">BC + AI</span> Ecosystem Association</a>`,
 		// The line after the licences says whose the logo is (BC + AI's terms ask for attribution).
@@ -98,16 +98,14 @@ func TestPartnerLogo(t *testing.T) {
 	}
 
 	// The logo is no pixel art: the browser scales it smoothly, at the Foundation logo's width.
-	rule := regexp.MustCompile(`(?s)\.site-foot \.partner-logo \{([^}]*)\}`).FindStringSubmatch(read(t, "style.css"))
-	if rule == nil {
-		t.Fatal("style.css has no .site-foot .partner-logo rule")
+	home := read(t, "home.css")
+	if !regexp.MustCompile(`(?m)^\.road \.partner-logo \{\s*image-rendering: auto;\s*\}`).MatchString(home) {
+		t.Error("home.css does not scale the partner's logo smoothly")
 	}
-	for _, want := range []string{"width: 4.5rem;", "image-rendering: auto;"} {
-		if !strings.Contains(rule[1], want) {
-			t.Errorf(".site-foot .partner-logo lacks %q", want)
-		}
+	if !regexp.MustCompile(`(?m)^\.road img \{\s*width: 64px;\s*height: 64px;`).MatchString(read(t, "showcase.css")) {
+		t.Error("showcase.css does not give the logos in the foot one size")
 	}
-	if !regexp.MustCompile(`(?m)^\.nowrap \{\s*white-space: nowrap;\s*\}`).MatchString(read(t, "style.css")) {
-		t.Error("style.css has no .nowrap rule")
+	if !regexp.MustCompile(`(?m)^\.nowrap \{\s*white-space: nowrap;\s*\}`).MatchString(home) {
+		t.Error("home.css has no .nowrap rule")
 	}
 }

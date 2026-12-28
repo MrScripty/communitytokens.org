@@ -4,7 +4,8 @@
 // is in view. A peer is untrusted: its texts are cleaned, cut to length and written through
 // textContent, and a read of it carries no key and no cookie. dashboard.js hands over what the
 // site's own API gives. The home page shows the same map standing alone (ADR 0071): this gateway and
-// its boxes, with no controls, no other gateway and no way to move it.
+// its boxes, each a computer with a face, with no controls, no other gateway and no way to move it.
+// Its look is in network-map.css.
 "use strict";
 
 // createNetworkMap draws the map in #net-svg. safeGatewayURL checks a peer's address. A map that
@@ -472,8 +473,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       return;
     }
     svg.setAttribute("shape-rendering", "crispEdges");
+    svg.classList.toggle("faces", alone === true);
     layer.world = svgEl("g", { display: "none" }, "world");
-    layer.land = svgEl("path", { d: landPath() }, "land");
+    layer.land = svgEl("path", { d: cells(LAND, "#") }, "land");
     layer.beside = svgEl("rect", {}, "beside");
     layer.under = svgEl("g", {}, "");
     layer.marks = svgEl("g", {}, "");
@@ -482,11 +484,11 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     svg.replaceChildren(layer.world, layer.clusters);
   }
 
-  // landPath is the land as one path, a rectangle to each run of cells in a row.
-  function landPath() {
+  // cells is one letter of a drawing in characters as a path, a rectangle to each run of it in a row.
+  function cells(rows, letter) {
     let d = "";
-    LAND.forEach((row, y) => {
-      for (const run of row.matchAll(/#+/g)) {
+    rows.forEach((row, y) => {
+      for (const run of row.matchAll(new RegExp(letter + "+", "g"))) {
         d += "M" + run.index + " " + y + "h" + run[0].length + "v1h-" + run[0].length + "z";
       }
     });
@@ -517,7 +519,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       gateways.forEach(stopReading);
       return;
     }
-    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    if (!alone) { // a drawing that is a fraction of a pixel wider than W would stretch the faces' cells
+      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    }
     arrange(W, H);
     hold();
     const near = view.k >= NEAR;
@@ -803,7 +807,52 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     "   OGGGGGGGO  ",
     "   OOOOOOOOO  ",
   ];
-  const PC_CELLS = 14;
+  // The computers of a map that stands alone: E the edge, L the lit side of the case, C the case, D its
+  // shaded side, H the light on the glass and S the screen, with a face on it.
+  const FACED = [
+    "EEEEEEEEEEEEEEEEEE",
+    "ELLLLLLLLLLLLLLLLE",
+    "ECEEEEEEEEEEEEEECE",
+    "ECEHHHHHHHHHHHHECE",
+    "ECESSSSSSSSSSSSECE",
+    "ECESSSSSSSSSSSSECE",
+    "ECESSSSSSSSSSSSECE",
+    "ECESSSSSSSSSSSSECE",
+    "ECESSSSSSSSSSSSECE",
+    "ECESSSSSSSSSSSSECE",
+    "ECEEEEEEEEEEEEEECE",
+    "EDDDDDDDDDDDDDDDDE",
+    "EEEEEEEEEEEEEEEEEE",
+    "     EDDDDDDE     ",
+    "   ECCCCCCCCCCE   ",
+    "   EEEEEEEEEEEE   ",
+  ];
+  const FACED_LOOK = { E: "edge", L: "lit", C: "case", D: "low", S: "screen", H: "light" };
+  // The faces, on the same cells: I is ink and T a tongue. A computer that smiles can blink: U is the upper
+  // half of its eyes, O the lower half and B the rest of its lids.
+  const FACES = {
+    smile: [
+      "", "", "", "",
+      "      U    U      ",
+      "     BOB  BOB     ",
+      "",
+      "      I    I      ",
+      "       IIII       ",
+    ],
+    open: [
+      "", "", "", "",
+      "      I    I      ",
+      "      I    I      ",
+      "",
+      "      IIIIII      ",
+      "       ITTI       ",
+    ],
+    asleep: [
+      "", "", "", "", "", "",
+      "     III  III     ",
+    ],
+  };
+  const SPRITE = alone ? { w: 18, h: 16 } : { w: 14, h: 14 }; // a computer, in cells
   const HIT = 24.5; // px: the least space to press a box in, as the windows' buttons have (--hit)
   const NET_PAD = 4; // computers and labels keep this far inside the drawing
   const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
@@ -826,6 +875,14 @@ function createNetworkMap({ safeGatewayURL, alone }) {
 
   function pixelComputer() {
     const g = svgEl("g", {}, "pc");
+    if (alone) {
+      g.append(svgEl("rect", { x: 3, y: 3, width: 12, height: 7 }, "glass")); // what a flickering screen shows
+      for (const letter of Object.keys(FACED_LOOK)) {
+        g.append(svgEl("path", { d: cells(FACED, letter) }, FACED_LOOK[letter]));
+      }
+      g.append(svgEl("g", { "aria-hidden": "true" }, "face"));
+      return g;
+    }
     PC.forEach((row, y) => {
       let x = 0;
       while (x < row.length) {
@@ -858,7 +915,28 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     g.append(tip, hit, icon, label);
     cl.links.append(link);
     cl.boxes.append(g);
-    return { g: g, link: link, hit: hit, at: [0, 0], size: 0, free: 0, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
+    return { g: g, link: link, hit: hit, at: [0, 0], w: 0, h: 0, free: 0, online: false, serving: false, icon: icon, label: label, nameT: nameT, placeT: placeT, tip: tip, flashTimer: 0 };
+  }
+
+  // setFace gives a computer the face for what the API says of its box: asleep offline, its mouth open
+  // while it answers a call and for the moment of one that a refresh found, else a smile. To blink, the
+  // eyes go, with the patch of screen that hides the lids.
+  function setFace(node) {
+    const face = !node.online ? "asleep" : node.serving || node.g.classList.contains("flash") ? "open" : "smile";
+    if (!alone || node.g.dataset.face === face) {
+      return;
+    }
+    node.g.dataset.face = face;
+    const rows = FACES[face];
+    const parts = [svgEl("path", { d: cells(rows, "I") }, "ink")];
+    if (face === "smile") {
+      const eyes = svgEl("g", {}, "eyes");
+      eyes.append(svgEl("path", { d: cells(rows, "[OB]") }, "glass"), svgEl("path", { d: cells(rows, "[OU]") }, "ink"));
+      parts.push(svgEl("path", { d: cells(rows, "[OB]") }, "ink"), eyes);
+    } else if (face === "open") {
+      parts.push(svgEl("path", { d: cells(rows, "T") }, "tongue"));
+    }
+    node.icon.querySelector(".face").replaceChildren(...parts);
   }
 
   // heroOf is the address of a box's Hero Profile, on the gateway it belongs to; "" for a browser tab,
@@ -878,8 +956,10 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         node.g.setAttribute("rel", "noopener noreferrer");
       }
     }
-    const side = Math.max(node.size, Math.min(HIT / view.k, node.free));
-    for (const [k, v] of [["x", node.at[0] - side / 2], ["y", node.at[1] - side / 2], ["width", side], ["height", side]]) {
+    const least = Math.min(HIT / view.k, node.free);
+    const w = Math.max(node.w, least);
+    const h = Math.max(node.h, least);
+    for (const [k, v] of [["x", node.at[0] - w / 2], ["y", node.at[1] - h / 2], ["width", w], ["height", h]]) {
       node.hit.setAttribute(k, v.toFixed(1));
     }
   }
@@ -993,6 +1073,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         el.setAttribute("data-kind", kind);
         el.classList.toggle("serving", serving);
       }
+      node.online = online;
+      node.serving = serving;
+      setFace(node);
     }
   }
 
@@ -1144,6 +1227,12 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     const inside = (b) => b.x1 >= NET_PAD && b.y1 >= NET_PAD && b.x2 <= W - NET_PAD && b.y2 <= H - NET_PAD;
     const widest = (kind) => nodes.reduce((w, node) => Math.max(w, ...node.forms.filter((f) => f.kind === kind).map((f) => f.w)), 0);
     const labelWidths = [widest("two"), widest("one"), widest("name")];
+    const nameWidths = nodes.map((node) => { // on one line, and on two where the name breaks
+      const width = (kind) => (node.forms.find((f) => f.kind === kind) || node.forms[0]).w;
+      return { one: width("name"), two: width("split") };
+    });
+    const byWidth = nodes.map((_, i) => i).sort((a, b) => nameWidths[b].one - nameWidths[a].one || a - b);
+    const apartBy = alone ? 0 : 4; // a computer with a face has a dark edge of its own
     let best = null;
     let fallback = null;
     // The gateway at its full size, then smaller where the labels need the room.
@@ -1154,7 +1243,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       if (cl.more.textContent) {
         fixed.push(bbox(cl.more));
       }
-      const room = { gateway: Math.max(gs, fixed[1].x2 - fixed[1].x1) / 2, labels: labelWidths };
+      const room = { gateway: Math.max(gs, fixed[1].x2 - fixed[1].x1) / 2, labels: labelWidths, names: nameWidths, byWidth: byWidth };
       for (const plan of netPlans(nodes.length, W, H, small, room)) {
         if (best && best.score === 0) {
           return;
@@ -1162,9 +1251,8 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         plan.gs = gs;
         plan.fixed = fixed;
         plan.cost += 3 * k;
-        const half = plan.s / 2;
-        plan.icons = plan.at.map(([x, y]) => ({ x1: x - half, y1: y - half, x2: x + half, y2: y + half }));
-        const bad = plan.icons.filter((b, i) => !inside(b) || fixed.some((f) => hits(b, f)) || plan.icons.some((o, j) => j !== i && hits(b, o, 4))).length;
+        plan.icons = plan.at.map(([x, y]) => ({ x1: x - plan.w / 2, y1: y - plan.h / 2, x2: x + plan.w / 2, y2: y + plan.h / 2 }));
+        const bad = plan.icons.filter((b, i) => !inside(b) || fixed.some((f) => hits(b, f)) || plan.icons.some((o, j) => j !== i && hits(b, o, apartBy))).length;
         if (bad) {
           if (!fallback || bad < fallback.bad) {
             fallback = { plan: plan, bad: bad };
@@ -1198,10 +1286,12 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     const moved = cl.moved;
     nodes.forEach((node, i) => {
       const [x, y] = best.plan.at[i];
-      const half = best.plan.s / 2;
-      node.icon.setAttribute("transform", "translate(" + (x - half).toFixed(1) + " " + (y - half).toFixed(1) + ") scale(" + best.plan.px + ")");
+      const { w, h, px } = best.plan;
+      const digits = alone ? 4 : 1; // the cells of a face stand on whole pixels of the screen
+      node.icon.setAttribute("transform", "translate(" + (x - w / 2).toFixed(digits) + " " + (y - h / 2).toFixed(digits) + ") scale(" + px + ")");
       node.at = [x, y];
-      node.size = best.plan.s;
+      node.w = w;
+      node.h = h;
       node.free = Math.min(...best.plan.at.map(([ox, oy], j) => (j === i ? Infinity : Math.max(Math.abs(ox - x), Math.abs(oy - y)))));
       node.link.setAttribute("x1", String(cx));
       node.link.setAttribute("y1", String(cy));
@@ -1215,6 +1305,27 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     });
   }
 
+
+  // computerSizes lists the sizes a computer can take, a cell's width in px, largest first, each with its
+  // cost. A cell with a face on it is a whole number of the screen's own pixels, so there are sizes in
+  // between where the screen has the pixels for them. Under 3 px a cell a face gets hard to read, so that
+  // costs more, and a phone goes on to 1.5 before it cuts a name.
+  function computerSizes(W, small) {
+    if (!alone) {
+      return (small ? [3, 2] : [4, 3, 2]).map((px, i) => ({ px: px, cost: [0, 4, 10][i] }));
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const sizes = (small ? [3, 2.5, 2, 1.5] : W < 900 ? [3, 2.5, 2] : [4, 3.5, 3, 2.5, 2]).map((px) => Math.max(1, Math.round(px * dpr)) / dpr);
+    return sizes.filter((px, i) => sizes.indexOf(px) === i)
+      .map((px) => ({ px: px, cost: 4 * Math.max(0, sizes[0] - Math.max(3, px)) + 20 * Math.max(0, 3 - px) }));
+  }
+
+  // onPixel moves the middle of a computer with a face, size wide, so that its side stands on a whole
+  // pixel of the screen.
+  function onPixel(middle, size) {
+    const dpr = window.devicePixelRatio || 1;
+    return alone ? Math.round((middle - size / 2) * dpr) / dpr + size / 2 : middle;
+  }
 
   // netPlans yields the layouts to try, most preferred first: for each size of computer, a ring
   // round the gateway (turned by a quarter step at a time), then arcs and columns on its two sides
@@ -1240,6 +1351,25 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       }
       return out;
     };
+    if (alone && n > 4) {
+      // Two bows round the gateway, their ends drawn in: large computers stand one above the other, and
+      // the longest names go to the ends, which have the most room beside them.
+      for (const inner of [0.44, 0.34, 0.6, 0.8, 1]) {
+        for (const left of splits) {
+          const seats = sides(left, (side, j, k) => {
+            const v = k > 1 ? -side * (1 - (2 * j) / (k - 1)) : 0;
+            const uy = Math.sign(v) * Math.pow(Math.abs(v), 0.85);
+            return [side * (inner + (1 - inner) * (1 - uy * uy)), uy];
+          }).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]) || a[1] - b[1] || a[0] - b[0]);
+          const shape = [];
+          room.byWidth.forEach((node, i) => {
+            shape[node] = seats[i];
+          });
+          shape.bow = true;
+          shapes.push(shape);
+        }
+      }
+    }
     for (const deg of [80, 60, 40]) {
       const t = (deg * Math.PI) / 180;
       for (const left of splits) {
@@ -1257,24 +1387,28 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         shapes.push(sides(left, (side, j, k) => [side * (j % 2 ? 0.55 : 1), k > 1 ? -side * (1 - (2 * j) / (k - 1)) : 0]));
       }
     }
-    const sizes = small ? [3, 2] : [4, 3, 2];
-    for (let size = 0; size < sizes.length; size++) {
-      const px = sizes[size];
-      const s = PC_CELLS * px;
-      const rxMax = Math.max(0, W / 2 - NET_PAD - s / 2);
-      const rxMin = Math.min(rxMax, room.gateway + s / 2 + NET_GAP);
-      const ryMax = Math.max(0, H / 2 - NET_PAD - s / 2);
+    for (const { px, cost } of computerSizes(W, small)) {
+      const w = SPRITE.w * px;
+      const h = SPRITE.h * px;
+      const rxMax = Math.max(0, W / 2 - NET_PAD - w / 2);
+      const rxMin = Math.min(rxMax, room.gateway + w / 2 + NET_GAP);
+      const ryMax = Math.max(0, H / 2 - NET_PAD - h / 2);
       const widths = [];
-      for (const w of room.labels.map((lw) => W / 2 - NET_PAD - s / 2 - 10 - lw - 1)
+      for (const rx of room.labels.map((lw) => W / 2 - NET_PAD - w / 2 - 10 - lw - 1)
         .concat([0, 1, 2, 3, 4, 5].map((k) => rxMax - ((rxMax - rxMin) * k) / 5))) {
-        if (w >= rxMin && w <= rxMax && !widths.some((o) => Math.abs(o - w) < 2)) {
-          widths.push(w);
+        if (rx >= rxMin && rx <= rxMax && !widths.some((o) => Math.abs(o - rx) < 2)) {
+          widths.push(rx);
         }
       }
       for (const shape of shapes) {
+        // A bow is as wide as leaves each name its room, on one line or on two.
+        const fits = !shape.bow ? [] : ["one", "two"].map((lines) =>
+          Math.min(...shape.map(([ux], i) => (W / 2 - NET_PAD - w / 2 - 11 - room.names[i][lines]) / Math.abs(ux)))).filter((rx) => rx > 0 && rx <= rxMax);
+        // Computers with faces spread over the drawing's height: a flat layout has its cost.
+        const flat = (fy) => (alone && n > 4 ? 10 * (1 - fy * Math.max(...shape.map(([, uy]) => Math.abs(uy)))) : 0);
         for (const fy of [1, 0.7, 0.45]) {
-          for (const rx of widths) {
-            yield { px: px, s: s, cost: [0, 4, 10][size], at: shape.map(([ux, uy]) => [W / 2 + rx * ux, H / 2 + ryMax * fy * uy]) };
+          for (const rx of fits.concat(widths)) {
+            yield { px: px, w: w, h: h, cost: cost + flat(fy), at: shape.map(([ux, uy]) => [onPixel(W / 2 + rx * ux, w), onPixel(H / 2 + ryMax * fy * uy, h)]) };
           }
         }
       }
@@ -1346,7 +1480,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         if (pick && form.cost >= pick.cost) {
           break;
         }
-        for (const spot of spots(x, y, plan.s, form, W, H, small)) {
+        for (const spot of spots(x, y, plan.w, plan.h, form, W, H, small)) {
           const b = spot.box;
           let c = form.cost + spot.cost;
           if ((pick && c >= pick.cost) || !inside(b) || taken.some((o) => hits(b, o))) {
@@ -1377,31 +1511,30 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     return { picks: picks, cost: cost };
   }
 
-  // spots lists the places a label of form f can take round a computer at (x, y), s wide, each
+  // spots lists the places a label of form f can take round a computer at (x, y), w by h, each
   // with its baseline, its box and its cost. On a wide drawing beside the computer comes first, on
   // the far side from the gateway, centred, then level with its top or bottom; then over or under
   // it, centred and moved sideways as far as the drawing needs, or level with its edge; then
   // beside it on the gateway's side. On a narrow drawing over and under come first.
-  function spots(x, y, s, f, W, H, small) {
-    const half = s / 2;
-    const h = f.bottom - f.top;
+  function spots(x, y, w, h, f, W, H, small) {
+    const tall = f.bottom - f.top;
     const out = [];
     const add = (anchor, lx, top, cost) => {
       const x1 = anchor === "start" ? lx : anchor === "end" ? lx - f.w : lx - f.w / 2;
-      out.push({ anchor: anchor, lx: lx, ly: top - f.top, cost: cost, box: { x1: x1, y1: top, x2: x1 + f.w, y2: top + h } });
+      out.push({ anchor: anchor, lx: lx, ly: top - f.top, cost: cost, box: { x1: x1, y1: top, x2: x1 + f.w, y2: top + tall } });
     };
     const beside = (dir, cost) => {
       const anchor = dir > 0 ? "start" : "end";
-      const lx = x + dir * (half + 10);
-      add(anchor, lx, y - h / 2, cost);
-      add(anchor, lx, y - half, cost + 0.25);
-      add(anchor, lx, y + half - h, cost + 0.25);
+      const lx = x + dir * (w / 2 + 10);
+      add(anchor, lx, y - tall / 2, cost);
+      add(anchor, lx, y - h / 2, cost + 0.25);
+      add(anchor, lx, y + h / 2 - tall, cost + 0.25);
     };
     const over = (dir, cost) => {
-      const top = dir < 0 ? y - half - NET_GAP - 2 - h : y + half + NET_GAP + 2;
+      const top = dir < 0 ? y - h / 2 - NET_GAP - 2 - tall : y + h / 2 + NET_GAP + 2;
       add("middle", Math.min(Math.max(x, NET_PAD + f.w / 2), W - NET_PAD - f.w / 2), top, cost);
       // Level with the computer's edge, reaching towards the gateway.
-      add(x < W / 2 ? "start" : "end", x < W / 2 ? x - half : x + half, top, cost + 0.1);
+      add(x < W / 2 ? "start" : "end", x < W / 2 ? x - w / 2 : x + w / 2, top, cost + 0.1);
     };
     const away = x >= W / 2 ? 1 : -1;
     const up = y < H / 2 ? -1 : 1;
@@ -1672,12 +1805,18 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         return;
       }
       node.g.classList.add("flash");
+      setFace(node);
       window.clearTimeout(node.flashTimer);
-      node.flashTimer = window.setTimeout(() => node.g.classList.remove("flash"), 1600);
+      node.flashTimer = window.setTimeout(() => {
+        node.g.classList.remove("flash");
+        setFace(node);
+      }, 1600);
     },
   };
   fillList();
   if (alone) {
+    // The faces blink while the map is on the screen.
+    new IntersectionObserver((seen) => svg.classList.toggle("in-sight", seen[seen.length - 1].isIntersecting)).observe($("net"));
     return map; // it stays where it opened, so the page keeps every key, wheel and finger
   }
 
@@ -1733,7 +1872,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     return g ? gateways.find((gw) => gw.id === g.dataset.gateway) : null;
   }
 
-  // A mouse or a pen drags the map. A finger scrolls the page (touch-action in style.css).
+  // A mouse or a pen drags the map. A finger scrolls the page (touch-action in network-map.css).
   let drag = null;
   let dragged = false;
   svg.addEventListener("pointerdown", (ev) => {

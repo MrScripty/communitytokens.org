@@ -104,7 +104,7 @@
                 </div>
                 <img class="critter" src="/img/critter.webp" width="224" height="224" alt="" loading="lazy">
               </li>
-              {{if .Add.Shown}}{{template "room"}}{{end}}
+              {{if .Add.Shown}}{{template "room" "#add"}}{{end}}
               {{range .Makers}}{{template "guest" (shelf .)}}{{end}}
             </ul>
             {{if or .Left (gt .Page 1)}}<nav class="turns" aria-label="More games and apps">
@@ -162,7 +162,7 @@
   </div>
 </dialog>
 
-{{template "street" true}}
+{{template "street" "/showcase"}}
 <nav class="task" aria-label="This page">
   {{template "start"}}
   <div class="parts">

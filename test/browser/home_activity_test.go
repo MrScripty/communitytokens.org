@@ -596,9 +596,9 @@ func busyEvents() []map[string]any {
 	return append(es, homeEvent(20, 7*time.Minute, "call", "kk-macbook", 200), homeEvent(21, 2*time.Minute+30*time.Second, "call", "dread-pirate-roberts", 200, 2100, 1300))
 }
 
-// TestHomeActivityLayout: with two columns the panel stands under the five buttons, beside the map, and
-// all of it is on the first screen at 1440x900. With one column it comes after the map and the buttons,
-// under the first screen. From 320 to 1920 px, and at twice the size, everything in it fits and is large
+// TestHomeActivityLayout: with two columns the panel stands under the four buttons, beside the map, and
+// all of it is on the first screen of a laptop, above the taskbar. With one column it comes after the map and
+// the buttons, under the first screen. A low screen shows the newest lines of the five. From 320 to 1920 px, and at twice the size, everything in it fits and is large
 // enough to press.
 func TestHomeActivityLayout(t *testing.T) {
 	skipWithoutBrowser(t)
@@ -646,24 +646,28 @@ func TestHomeActivityLayout(t *testing.T) {
 				for _, bad := range eval[[]string](p, "the layout", `(() => {
 					const out = [], box = (s) => document.querySelector(s).getBoundingClientRect();
 					const w = document.querySelector("#home-activity"), r = w.getBoundingClientRect(), map = box("#network-window");
-					const buttons = [...document.querySelectorAll(".hero-side .buttons a.button")].map((b) => b.getBoundingClientRect());
+					const buttons = [...document.querySelectorAll(".begin a.btn")].map((b) => b.getBoundingClientRect());
 					const under = Math.max(...buttons.map((b) => b.bottom));
-					if (buttons.length !== 5) out.push(buttons.length + " buttons, want five");
+					if (buttons.length !== 4) out.push(buttons.length + " buttons, want four");
+					const foot = box("nav.task").top; // where the first screen ends
+					const lines = [...w.querySelectorAll("#home-events > li")], shown = lines.filter((li) => li.checkVisibility()).length;
+					if (lines.length && (shown < 2 || !lines[0].checkVisibility() || (innerHeight >= 1000 && innerWidth > 480 && shown < 5))) out.push(shown + " of " + lines.length + " lines show");
 					if (r.top < under) out.push("the panel begins at " + Math.round(r.top) + ", over the buttons, which end at " + Math.round(under));
 					if (innerWidth >= 1000) {
 						if (r.left < map.right || r.top > map.bottom) out.push("the panel is not beside the map");
-						if (innerWidth === 1440) for (const [name, b] of [["the map", map.bottom], ["the buttons", under], ["the panel", r.bottom]])
-							if (b > innerHeight) out.push(name + " ends at " + Math.round(b) + " of " + innerHeight);
+						if (innerWidth === 1440 || innerWidth === 1024 && w.querySelector("#home-events-status").textContent === "") for (const [name, b] of [["the map", map.bottom], ["the buttons", under], ["the panel", r.bottom]])
+							if (b > foot) out.push(name + " ends at " + Math.round(b) + " of " + foot);
 					} else {
 						if (r.top < map.bottom) out.push("the panel comes before the map ends");
-						if (r.top < innerHeight) out.push("the panel begins at " + Math.round(r.top) + ", on the first screen of " + innerHeight);
-						if (innerHeight > 600) for (const b of buttons.slice(0, 3)) if (b.bottom > innerHeight) out.push("a main button ends at " + Math.round(b.bottom) + " of " + innerHeight);
+						if (r.top < foot) out.push("the panel begins at " + Math.round(r.top) + ", on the first screen of " + foot);
+						// On a phone the taskbar has the ways to the two forms.
+						if (innerHeight > 600) for (const b of innerWidth > 700 ? buttons : buttons.slice(0, 1)) if (b.bottom > foot) out.push("a main button ends at " + Math.round(b.bottom) + " of " + foot);
 					}
 					if (document.documentElement.scrollWidth > innerWidth) out.push("the page scrolls sideways");
 					for (const el of w.querySelectorAll("*")) {
 						const e = el.getBoundingClientRect();
 						if (e.width && (e.left < r.left - 0.5 || e.right > r.right + 0.5 || e.bottom > r.bottom + 0.5) && !el.closest(".titlebar")) out.push(el.tagName + " " + el.textContent.slice(0, 40) + " runs out of the panel");
-						if (e.width && innerWidth >= 1920 && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(el).fontSize) < 20) out.push("text under 20 px: " + el.textContent);
+						if (e.width && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(el).fontSize) < 16) out.push("text under 16 px: " + el.textContent);
 						if (e.width && el.matches(".window-body a") && (e.width < 24 || e.height < 24)) out.push(el.textContent + " is " + Math.round(e.width) + "x" + Math.round(e.height) + " to press");
 					}
 					const pics = [...document.querySelectorAll(".mascots img")].filter((i) => i.getBoundingClientRect().width >= 40).length;
@@ -696,7 +700,7 @@ func TestHomeActivityWidths(t *testing.T) {
 		p.do("width "+strconv.FormatInt(w, 10), chromedp.EmulateViewport(w, 900))
 		pause(t.Context(), 100*time.Millisecond)
 		if got := eval[string](p, "the fit", `(() => {
-			const wide = [...document.querySelectorAll("main *")].filter((e) => !e.closest(".ticker-track")).filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5 || e.getBoundingClientRect().left < 0);
+			const wide = [...document.querySelectorAll("main *")].filter((e) => !e.closest(".store, .night > :is(.sky, .lead), .mascots, .hall, .scene, .bulbs, .v, .h")).filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5 || e.getBoundingClientRect().left < 0);
 			return (document.documentElement.scrollWidth > innerWidth ? "sideways " : "") + wide.map((e) => e.tagName + "." + e.className).join(" ");
 		})()`); got != "" {
 			t.Errorf("at %d px: %s", w, got)

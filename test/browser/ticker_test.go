@@ -1,20 +1,23 @@
 package browser
 
-// The landing page's headline scrolls on one line from right to left, in headless Chrome at
-// 1920x1080 and 390x844. Only with CT_BROWSER=1:
+// The landing page's ticker: its three lines run from right to left on a wide screen and take turns on a
+// phone, in headless Chrome at 1920x1080 and 390x844. Only with CT_BROWSER=1:
 //
 //	CT_BROWSER=1 go test -v -count=1 -run TestTicker ./test/browser/
 //
-// With CT_HOVER_SHOTS=<dir> it also saves the headline, scrolling and static, into <dir>.
+// With CT_HOVER_SHOTS=<dir> it also saves the ticker, moving and at rest, into <dir>.
 
 import (
 	"context"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 func TestTicker(t *testing.T) {
@@ -35,12 +38,12 @@ func motion(p *tab, value string) {
 	pause(p.t.Context(), 100*time.Millisecond)
 }
 
-// tickerX is the left edge of the first sentence now.
+// tickerX is the left edge of the first line now.
 func tickerX(p *tab) float64 {
-	return eval[float64](p, "ticker position", `document.querySelector("h1 .line").getBoundingClientRect().left`)
+	return eval[float64](p, "ticker position", `document.querySelector(".ticker .line").getBoundingClientRect().left`)
 }
 
-// drift is how far the headline moves in 500 ms, in px; a seam in the loop gets a second try.
+// drift is how far the ticker moves in 500 ms, in px; a seam in the loop gets a second try.
 func drift(p *tab) float64 {
 	p.t.Helper()
 	for i := 0; i < 3; i++ {
@@ -53,94 +56,100 @@ func drift(p *tab) float64 {
 	return 1000
 }
 
+var tickerLines = []string{"1999: The People Shared Music.", "2026: The People Share Compute.", "The Next Frontier: Community-Powered Intelligence."}
+
+// linesInSight are the lines of the ticker that a visitor sees, whole, once each.
+const linesInSight = `[...document.querySelectorAll(".ticker .line")].filter((l) => l.checkVisibility({ opacityProperty: true })).filter((l) => {
+	const r = l.getBoundingClientRect(), t = document.querySelector(".ticker").getBoundingClientRect();
+	return r.left >= t.left - 1 && r.right <= t.right + 1 && r.top >= t.top - 1 && r.bottom <= t.bottom + 1 && l.scrollWidth <= l.clientWidth + 1;
+}).map((l) => l.textContent)`
+
 func tickerWalk(t *testing.T, vp viewport) {
 	s := startSite(t)
 	p := newTab(t, vp)
 	finePointer(p)
 	p.do("open the landing page", chromedp.Navigate(s.origin+"/"))
 	p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
-
-	sentences := []string{"1999: The People Shared Music.", "2026: The People Share Compute.", "The Next Frontier: Community-Powered Intelligence."}
-	overflow := `document.documentElement.scrollWidth - window.innerWidth`
-
-	// Motion allowed: one line high, animated, moving leftwards at a readable speed.
-	motion(p, "no-preference")
-	got := eval[map[string]any](p, "headline", `(() => { const h = document.querySelector("h1"), s = getComputedStyle(h);
-		const t = getComputedStyle(h.querySelector(".ticker-track")), r = h.getBoundingClientRect();
-		const l = h.querySelector(".line"), lh = l.getBoundingClientRect();
-		return { height: r.height, font: parseFloat(s.fontSize), anim: t.animationName, state: t.animationPlayState,
-			lineHeight: lh.height, copyShown: h.querySelector("[aria-hidden=true]").getClientRects().length > 0 }; })()`)
-	if h := num(got, "height"); h > 2*num(got, "font") {
-		t.Errorf("the headline is %.0f px high at a font size of %.0f px, want one line: %v", h, got["font"], got)
-	}
-	if got["anim"] == "none" || got["state"] != "running" || got["copyShown"] != true {
-		t.Errorf("the headline is not animated: %v", got)
-	}
-	if o := eval[float64](p, "overflow", overflow); o > 0 {
-		t.Errorf("the page scrolls sideways by %.0f px while the headline moves", o)
-	}
-	d := drift(p)
-	if d >= 0 {
-		t.Errorf("the headline moved %.1f px in 500 ms, want leftwards", d)
-	}
-	t.Logf("speed %.0f px a second", -d*2)
-	if speed := -d * 2; speed < 50 || speed > 90 {
-		t.Errorf("the headline moves at %.0f px a second, want 60 to 80", speed)
-	}
-	hoverShot(p, vp, "tagline", "animated", "h1")
-
-	// The three sentences read once to a screen reader: the copy is aria-hidden.
-	text := eval[string](p, "accessible text", `(() => { const c = document.querySelector("h1").cloneNode(true);
-		c.querySelectorAll("[aria-hidden=true]").forEach((e) => e.remove()); return c.textContent.replace(/\s+/g, " "); })()`)
-	for _, w := range sentences {
-		if n := strings.Count(text, w); n != 1 {
-			t.Errorf("%q is in the accessible headline %d times: %q", w, n, text)
+	overflow := func(when string) {
+		t.Helper()
+		if o := eval[float64](p, "overflow", `document.documentElement.scrollWidth - window.innerWidth`); o > 0 {
+			t.Errorf("%s the page scrolls sideways by %.0f px", when, o)
 		}
 	}
 
-	// Pauses on hover, and while it holds the keyboard focus.
-	pointer(p, "h1.ticker")
-	pause(p.t.Context(), 250*time.Millisecond)
-	if st := eval[string](p, "paused", `getComputedStyle(document.querySelector("h1 .ticker-track")).animationPlayState`); st != "paused" {
-		t.Errorf("hovered, the headline is %s, want paused", st)
+	motion(p, "no-preference")
+	if h := eval[float64](p, "its height", `document.querySelector(".zipper").getBoundingClientRect().height`); h > 50 {
+		t.Errorf("the moving ticker is %.0f px high, want one strip", h)
 	}
-	if d := drift(p); d != 0 {
-		t.Errorf("hovered, the headline moved %.1f px", d)
+	overflow("while the ticker moves")
+	hoverShot(p, vp, "ticker", "moving", ".zipper")
+	// The three lines read once to a screen reader: the copy is hidden from it.
+	text := eval[string](p, "accessible text", `(() => { const c = document.querySelector(".ticker").cloneNode(true);
+		c.querySelectorAll("[aria-hidden=true]").forEach((e) => e.remove()); return c.textContent.replace(/\s+/g, " "); })()`)
+	for _, w := range tickerLines {
+		if n := strings.Count(text, w); n != 1 {
+			t.Errorf("%q is in the accessible ticker %d times: %q", w, n, text)
+		}
 	}
-	pointerAway(p)
-	if st := eval[string](p, "running", `getComputedStyle(document.querySelector("h1 .ticker-track")).animationPlayState`); st != "running" {
-		t.Errorf("after the pointer left, the headline is %s, want running", st)
-	}
-	if !tabTo(p, "h1.ticker") {
-		t.Error("Tab never reached the headline")
-	}
-	if st := eval[string](p, "focus paused", `getComputedStyle(document.querySelector("h1 .ticker-track")).animationPlayState`); st != "paused" {
-		t.Errorf("with the focus, the headline is %s, want paused", st)
-	}
-	pause(p.t.Context(), 250*time.Millisecond)
-	if d := drift(p); d != 0 {
-		t.Errorf("with the focus, the headline moved %.1f px", d)
-	}
-	eval[bool](p, "blur", `(() => { document.activeElement.blur(); return true; })()`)
 
-	// Reduced motion: static text that wraps, shown once.
+	if vp.mobile {
+		// Every line has its turn, alone and whole.
+		var seen []string
+		for end := time.Now().Add(20 * time.Second); len(seen) < 3 && time.Now().Before(end); pause(t.Context(), 200*time.Millisecond) {
+			got := eval[[]string](p, "the line in sight", linesInSight)
+			if len(got) > 1 {
+				t.Fatalf("a phone shows %q at once", got)
+			}
+			if len(got) == 1 && !slices.Contains(seen, got[0]) {
+				seen = append(seen, got[0])
+			}
+		}
+		slices.SortFunc(seen, func(a, b string) int { return slices.Index(tickerLines, a) - slices.Index(tickerLines, b) })
+		if !slices.Equal(seen, tickerLines) {
+			t.Errorf("in twenty seconds a phone showed %q", seen)
+		}
+	} else {
+		const run = `getComputedStyle(document.querySelector(".ticker .run"))`
+		if got := eval[[]string](p, "the run", `[`+run+`.animationName, `+run+`.animationPlayState, String(document.querySelector(".ticker .copy").getClientRects().length > 0)]`); !slices.Equal(got, []string{"ticker", "running", "true"}) {
+			t.Errorf("the ticker does not run with its copy behind it: %q", got)
+		}
+		// It holds at 1999 for four seconds, then moves leftwards at a readable speed.
+		if got := eval[[]string](p, "the first lines", linesInSight); len(got) == 0 || got[0] != tickerLines[0] {
+			t.Errorf("the ticker opens with %q", got)
+		}
+		begin := tickerX(p)
+		p.wait("it to move", `document.querySelector(".ticker .line").getBoundingClientRect().left < `+strconv.FormatFloat(begin-5, 'f', 1, 64), 10*time.Second)
+		if speed := -drift(p) * 2; speed < 50 || speed > 90 {
+			t.Errorf("the ticker moves at %.0f px a second, want 60 to 80", speed)
+		}
+		pointer(p, ".ticker")
+		p.wait("the pause under the pointer", run+`.animationPlayState === "paused"`, 5*time.Second)
+		if d := drift(p); d != 0 {
+			t.Errorf("under the pointer the ticker moved %.1f px", d)
+		}
+		pointerAway(p)
+		p.wait("the ticker going on", run+`.animationPlayState === "running"`, 5*time.Second)
+	}
+
+	// Its own button stops it, by the keyboard too, and the three lines then stand whole.
+	if !tabTo(p, ".hush") {
+		t.Error("Tab never reached the button that pauses the ticker")
+	}
+	p.do("press it", chromedp.KeyEvent(kb.Enter))
+	atRest := func(when string) {
+		t.Helper()
+		settles(p, "the lines "+when, `JSON.stringify(`+linesInSight+`) === `+jsString(`["`+strings.Join(tickerLines, `","`)+`"]`))
+		if d := drift(p); d != 0 {
+			t.Errorf("%s the ticker moved %.1f px", when, d)
+		}
+		overflow(when)
+	}
+	atRest("after a press on Pause motion")
+	p.do("press it again", chromedp.KeyEvent(kb.Enter))
+	p.wait("motion again", `!document.documentElement.classList.contains("still")`, 5*time.Second)
 	motion(p, "reduce")
-	got = eval[map[string]any](p, "static headline", `(() => { const h = document.querySelector("h1"), r = h.getBoundingClientRect();
-		return { anim: getComputedStyle(h.querySelector(".ticker-track")).animationName, copyShown: h.querySelector("[aria-hidden=true]").getClientRects().length > 0,
-			wide: h.scrollWidth > h.clientWidth, height: r.height, font: parseFloat(getComputedStyle(h).fontSize) }; })()`)
-	if got["anim"] != "none" || got["copyShown"] != false || got["wide"] != false {
-		t.Errorf("under reduced motion the headline is not static text: %v", got)
-	}
-	if h := num(got, "height"); h < 2.5*num(got, "font") {
-		t.Errorf("under reduced motion the headline is %.0f px high, want the three sentences stacked or wrapped: %v", h, got)
-	}
-	if d := drift(p); d != 0 {
-		t.Errorf("under reduced motion the headline moved %.1f px", d)
-	}
-	if o := eval[float64](p, "overflow", overflow); o > 0 {
-		t.Errorf("under reduced motion the page scrolls sideways by %.0f px", o)
-	}
-	hoverShot(p, vp, "tagline", "static", "h1")
+	atRest("under reduced motion")
+	hoverShot(p, vp, "ticker", "at-rest", ".zipper")
 }
 
 // num reads a number out of a map that came back from the page.

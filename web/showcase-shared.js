@@ -1,6 +1,6 @@
-// What the shelves and the page of each entry share: the pause of all motion, which is remembered, the
-// rest of what nobody sees, the boxes that lean towards the pointer, and the taskbar with its Start
-// menu, its marks, its clock and the count of computers that are awake.
+// What the landing page, the shelves and the page of each entry share: the pause of all motion, which is
+// remembered, the rest of what nobody sees, the boxes that lean towards the pointer, and the taskbar with
+// its Start menu, its marks, its clock and the count of computers that are awake.
 "use strict";
 
 (function () {
@@ -157,17 +157,23 @@
     }
   }, 3500);
 
-  window.CT.poller(async () => {
-    const r = await window.CT.call("GET", "/api/stats");
-    const n = r.ok && r.data ? r.data.boxes_online : null;
-    const awake = document.getElementById("awake");
-    awake.hidden = !Number.isInteger(n) || n < 0;
-    if (!awake.hidden) {
-      window.CT.setText(awake, window.CT.plural(n, "computer", "computers") + " awake");
+  // awake shows the gateway's count of boxes online, and hides one that it did not give.
+  function awake(n) {
+    const el = document.getElementById("awake");
+    el.hidden = !Number.isInteger(n) || n < 0;
+    if (!el.hidden) {
+      window.CT.setText(el, window.CT.plural(n, "computer", "computers") + " awake");
     }
-  }, 60000).start();
+  }
 
-  window.CT.siteInfo();
+  // The landing page reads the count for its map, and the site's settings too, and hands the count on.
+  if (!document.querySelector("[data-net-figure]")) {
+    window.CT.poller(async () => {
+      const r = await window.CT.call("GET", "/api/stats");
+      awake(r.ok && r.data ? r.data.boxes_online : null);
+    }, 60000).start();
+    window.CT.siteInfo();
+  }
 
-  window.CTShowcase = { rests: rests, rest: rest, lean: lean };
+  window.CTShowcase = { rests: rests, rest: rest, lean: lean, awake: awake, mark: mark };
 })();

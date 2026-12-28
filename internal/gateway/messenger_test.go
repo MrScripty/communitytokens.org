@@ -124,13 +124,13 @@ func TestMessengerRouting(t *testing.T) {
 		{"GET", "evil.example", "/", "", 404, "unknown box", hdrNone},
 		{"GET", "-bad-.communitytokens.org", "/", "", 404, "unknown box", hdrNone},
 
-		// The apex: the page at /messenger, its files at /_/, the landing page at /.
+		// The apex: the page at /messenger, its files at /_/, the site's own elsewhere. TestHomeHosts has /.
 		{"GET", "communitytokens.org", "/messenger", "", 200, "messenger /messenger", hdrApex},
 		{"HEAD", "communitytokens.org", "/messenger", "", 200, "", hdrApex},
 		{"GET", "www.communitytokens.org", "/messenger", "", 200, "messenger /messenger", hdrApex},
 		{"GET", "communitytokens.org", "/_/messenger.css", "", 200, "messenger /_/messenger.css", hdrApex},
 		{"GET", "127.0.0.1:8080", "/messenger", "", 200, "messenger /messenger", hdrApex},
-		{"GET", "communitytokens.org", "/", "", 200, "landing page", hdrNone},
+		{"GET", "communitytokens.org", "/dashboard", "", 200, "landing page", hdrNone},
 		{"POST", "communitytokens.org", "/messenger", "", 200, "landing page", hdrNone}, // the site's, as for any other path
 	} {
 		what := tc.method + " " + tc.host + tc.path

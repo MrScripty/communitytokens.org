@@ -112,11 +112,11 @@ func TestSecurityPageCopy(t *testing.T) {
 	if !strings.Contains(index, `<li><a href="/security">Security</a></li>`) {
 		t.Error("index.html nav lacks a link to /security")
 	}
-	shareSec := regexp.MustCompile(`(?s)<section id="share-your-computer".*?</section>`).FindString(index)
+	shareSec := regexp.MustCompile(`(?s)<section class="door" id="share-your-computer".*?</section>`).FindString(index)
 	if !strings.Contains(shareSec, `href="/security"`) {
 		t.Error("index.html #share-your-computer lacks a link to /security")
 	}
-	keySec := regexp.MustCompile(`(?s)<section id="get-an-api-key".*?</section>`).FindString(index)
+	keySec := regexp.MustCompile(`(?s)<section class="door" id="get-an-api-key".*?</section>`).FindString(index)
 	if !strings.Contains(keySec, `href="/security#community-rules"`) {
 		t.Error("index.html #get-an-api-key lacks a link to /security#community-rules")
 	}

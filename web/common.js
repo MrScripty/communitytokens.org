@@ -28,12 +28,6 @@ window.CT = (function () {
     el.classList.toggle("error", !!isError);
   }
 
-  // reveal scrolls a step's panel to the top of the screen and moves the focus into it.
-  function reveal(panel, focusEl) {
-    panel.scrollIntoView({ block: "start" });
-    focusEl.focus({ preventScroll: true });
-  }
-
   function announce(msg) {
     const a = $("announce");
     a.textContent = "";
@@ -242,16 +236,17 @@ window.CT = (function () {
     return null;
   }
 
-  // callsText is the words for the calls one box answered, taken together. Their tokens are the sum of
-  // the engine's reports, and the words say when some calls had none.
+  // callsText is the words for the calls one box answered, taken together, in five parts of which the
+  // first, the third and the fifth are who, how many and how much. The tokens are the sum of the engine's
+  // reports, and the words say when some calls had none.
   function callsText(calls) {
     const reports = calls.map(tokensOf).filter((t) => t !== null);
-    let tokens = ", tokens not reported";
+    let tokens = "tokens not reported";
     if (reports.length > 0) {
-      tokens = ", " + plural(reports.reduce((a, b) => a + b), "token", "tokens") +
+      tokens = plural(reports.reduce((a, b) => a + b), "token", "tokens") +
         (reports.length < calls.length ? " reported for " + num(reports.length) + " of them" : "");
     }
-    return [calls[0].box + " answered " + plural(calls.length, "call", "calls") + tokens];
+    return [calls[0].box, " answered ", plural(calls.length, "call", "calls"), ", ", tokens];
   }
 
   // secrets holds values shown masked, by the id of the element that shows them. Copy reads
@@ -560,8 +555,8 @@ window.CT = (function () {
     return a;
   }
 
-  // liveFrame is Box Fighters at its address, in a frame. The gateway's policy lets the landing page and
-  // the showcase show that one address (ADR 0066).
+  // liveFrame is Box Fighters at its address, in a frame. The gateway's policy lets the showcase
+  // show that one address (ADR 0066).
   function liveFrame(address) {
     const frame = document.createElement("iframe");
     frame.title = "Box Fighters";
@@ -571,20 +566,9 @@ window.CT = (function () {
     return frame;
   }
 
-  // playLive makes each Play here button swap its picture for the game that the card links to.
-  function playLive() {
-    for (const button of document.querySelectorAll("[data-play-live]")) {
-      button.addEventListener("click", () => {
-        const frame = liveFrame(button.closest(".play-live").querySelector("a").href);
-        button.closest(".play-live-screen").replaceChildren(frame);
-        frame.focus();
-      });
-    }
-  }
-
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame, playLive,
+    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame,
   };
 })();
