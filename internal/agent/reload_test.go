@@ -224,6 +224,8 @@ func TestReenrollChangesControlsWhileRunning(t *testing.T) {
 			enroll(on)
 		}
 		waitFor(t, "the run connected on this enrollment", func() bool { return strings.Count(runOut.String(), "connected: sevslaptop") > i })
+		// The gateway welcomes the agent, which prints that line, and then marks the box online.
+		waitFor(t, "the box online at the gateway", func() bool { return boxStatus(t, gw, "sevslaptop") == "online" })
 		var card struct {
 			VouchedOnly bool  `json:"vouched_only"`
 			AllowTools  *bool `json:"allow_tools"`
