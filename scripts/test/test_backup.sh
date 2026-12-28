@@ -120,14 +120,16 @@ clean() { # clean NAME: the working copy is gone and the credentials leaked nowh
 }
 
 # A database in WAL mode with rows that a connection still holds in the write-ahead log, as the
-# gateway's is while it serves.
+# gateway's is while it serves. The holder and the count below open it at the same moment. The first
+# to open it locks it while it sets up the log's index, and a count that closes last locks it while
+# it clears the log, so both wait for a lock (#441).
 "${real_sqlite3}" "${db}" "PRAGMA journal_mode=WAL; CREATE TABLE usage(id INTEGER PRIMARY KEY, ts INTEGER); INSERT INTO usage(ts) VALUES (1),(2);" >/dev/null
 mkfifo "${work}/hold"
 "${real_sqlite3}" "${db}" <"${work}/hold" >/dev/null &
 exec 8>"${work}/hold"
-printf 'INSERT INTO usage(ts) VALUES (3);\n' >&8
+printf '.timeout 5000\nINSERT INTO usage(ts) VALUES (3);\n' >&8
 for _ in $(seq 50); do
-	rows=$("${real_sqlite3}" "${db}" 'SELECT COUNT(*) FROM usage;')
+	rows=$("${real_sqlite3}" "${db}" ".timeout 5000" 'SELECT COUNT(*) FROM usage;')
 	if [[ "${rows}" = 3 ]]; then break; fi
 	sleep 0.1
 done
