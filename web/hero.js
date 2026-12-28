@@ -8,6 +8,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@[24]x)?\.png$/;
   const KINDS = { rule: "Rule badge", admin: "Foundation badge" };
+  const DASH = "–"; // a figure the card lacks
+  const finite = (v) => typeof v === "number" && Number.isFinite(v);
+  const figure = (v) => (finite(v) ? num(v) : DASH);
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -62,8 +65,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function formatHours(h) {
-    if (typeof h !== "number" || !isFinite(h) || h < 0) {
-      return "0.0 h";
+    if (!finite(h) || h < 0) {
+      return DASH;
     }
     if (h > 0 && h < 1) {
       return Math.max(1, Math.round(h * 60)) + " min";
@@ -199,7 +202,8 @@ document.addEventListener("DOMContentLoaded", () => {
     updateEmbed();
   }
 
-  async function loadDirectory() {
+  // loadDirectory shows every box. problem is what the page has to say above it, if anything.
+  async function loadDirectory(problem) {
     $("hero-directory").hidden = false;
     $("hero-profile").hidden = true;
     $("hero-badges-window").hidden = true;
@@ -207,10 +211,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const r = await call("GET", "/api/boxes");
     if (!r.ok || !Array.isArray(r.data)) {
-      say($("hero-error"), r.message || "Could not load community heroes.", true);
+      say($("hero-error"), (problem ? problem + " " : "") + (r.message || "Could not load community heroes."), true);
       return;
     }
-    say($("hero-error"), "", false);
     const items = r.data.filter((c) => c && BOX_RE.test(c.name || "")).map((c) => {
       const li = el("li", "hero-dir-item");
       const a = el("a", "hero-dir-card");
@@ -254,7 +257,8 @@ document.addEventListener("DOMContentLoaded", () => {
     $("hero-dir-list").replaceChildren(...items);
   }
 
-  // drawStatuses shows the box's status and, beside it, what its owner shares of their own.
+  // drawStatuses shows the box's status and, beside it, what its owner shares of their own. Chat with
+  // this box is there while the box is online.
   function drawStatuses(card) {
     const online = card.status === "online";
     setText($("hero-status"), online ? "Box: online" : "Box: offline");
@@ -263,10 +267,21 @@ document.addEventListener("DOMContentLoaded", () => {
     setText($("hero-owner"), owner ? "Owner: " + owner : "");
     $("hero-owner").className = owner === "online" ? "hero-status online" : "hero-status";
     $("hero-owner").hidden = owner === "";
+    const chatLink = $("hero-chat-link");
+    const boxAddr = safeBoxAddress(card.name);
+    if (online && boxAddr) {
+      chatLink.href = boxAddr;
+      chatLink.hidden = false;
+    } else {
+      if (document.activeElement === chatLink) {
+        $("hero-dash-link").focus({ preventScroll: true });
+      }
+      chatLink.hidden = true;
+    }
   }
 
-  // The two statuses stay current while the profile is open. When the card does not load, the owner's
-  // goes blank: they may have left since.
+  // The two statuses, and Chat with them, stay current while the profile is open. When the card does
+  // not load, the owner's goes blank: they may have left since. A box that left the network is offline.
   let shown = "";
   const statuses = CT.poller(async () => {
     const name = shown;
@@ -276,6 +291,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (r.ok && r.data) {
       drawStatuses(r.data);
+    } else if (r.status === 404) {
+      drawStatuses({ name: name });
     } else {
       $("hero-owner").hidden = true;
     }
@@ -294,9 +311,14 @@ document.addEventListener("DOMContentLoaded", () => {
       call("GET", "/api/vouches?subject_type=box&subject_id=" + encodeURIComponent(boxName)),
     ]);
 
+    if (cardRes.status === 404) {
+      const problem = "Hero profile not found for " + boxName + ".";
+      say($("hero-error"), problem, true);
+      await loadDirectory(problem);
+      return;
+    }
     if (!cardRes.ok || !cardRes.data) {
-      say($("hero-error"), "Hero profile not found for " + boxName + ".", true);
-      await loadDirectory();
+      say($("hero-error"), cardRes.message || "The hero profile did not load.", true);
       return;
     }
     say($("hero-error"), "", false);
@@ -382,14 +404,6 @@ document.addEventListener("DOMContentLoaded", () => {
     // Action links.
     const dashLink = $("hero-dash-link");
     dashLink.href = "/dashboard#" + encodeURIComponent(card.name);
-    const chatLink = $("hero-chat-link");
-    const boxAddr = safeBoxAddress(card.name);
-    if (card.status === "online" && boxAddr) {
-      chatLink.href = boxAddr;
-      chatLink.hidden = false;
-    } else {
-      chatLink.hidden = true;
-    }
 
     const copyBtn = $("hero-copy-link");
     copyBtn.onclick = () => {
@@ -482,10 +496,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const statsEl = $("hero-stats");
     statsEl.replaceChildren();
     const u = card.usage || {};
-    const totalTokens = (u.prompt_tokens || 0) + (u.completion_tokens || 0);
-    const eqTokens = u.equivalent_tokens || 0;
-    addStatTile(statsEl, "Calls served", num(u.requests_served || u.requests || 0), "");
-    addStatTile(statsEl, "Tokens served", num(totalTokens), eqTokens > 0 ? "+ " + num(eqTokens) + " eq. media tokens" : "");
+    const eqTokens = u.equivalent_tokens;
+    addStatTile(statsEl, "Calls served", figure(u.requests_served), "");
+    addStatTile(statsEl, "Tokens served", figure(u.tokens_served), eqTokens > 0 ? "+ " + num(eqTokens) + " eq. media tokens" : "");
     addStatTile(statsEl, "Hours online", formatHours(card.hours_online), card.vouched_only ? "Vouched keys only" : "Open community box");
     const hw = hardwareSummary(card.hardware);
     addStatTile(statsEl, "Hardware", hw.main, hw.sub);
@@ -493,7 +506,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const caps = Array.isArray(card.capabilities) ? card.capabilities.slice() : [];
     if (card.allow_tools) caps.push("tools");
     addStatTile(statsEl, "Shared models", models.length ? models.join(", ") : "Configured on agent", caps.length ? "Capabilities: " + caps.join(", ") : "");
-    addStatTile(statsEl, "Peer vouches", num(vouchers.length || card.vouches || 0), vouchers.length ? vouchers.join(", ") : "Community trust");
+    addStatTile(statsEl, "Peer vouches", figure(vouchers.length || card.vouches), vouchers.length ? vouchers.join(", ") : "Community trust");
 
     // Awarded badges showcase.
     const libById = new Map();

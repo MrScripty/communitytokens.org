@@ -548,8 +548,10 @@ func TestActivityPoll(t *testing.T) {
 // TestNoMadeUpFigures: a figure the API did not give shows as a dash, never as a 0 the page made.
 func TestNoMadeUpFigures(t *testing.T) {
 	dash := read(t, "dashboard.js")
-	if m := regexp.MustCompile(`\|\| 0\b`).FindAllString(dash, -1); m != nil {
-		t.Errorf("dashboard.js turns a missing figure into 0 (%d places)", len(m))
+	for _, name := range []string{"dashboard.js", "hero.js"} {
+		if m := regexp.MustCompile(`\|\| 0\b`).FindAllString(read(t, name), -1); m != nil {
+			t.Errorf("%s turns a missing figure into 0 (%d places)", name, len(m))
+		}
 	}
 	if !strings.Contains(squash(read(t, "dashboard.html")), `<p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>`) {
 		t.Error("the throughput figures do not start as dashes")
