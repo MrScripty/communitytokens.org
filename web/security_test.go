@@ -1,8 +1,10 @@
 package web
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -62,13 +64,12 @@ func TestSecurityPageCopy(t *testing.T) {
 		"127.0.0.1",
 		"--allow-tools",
 		"ADR 0012",
-		// Q2: local model boundaries, --vouched-only, Ctrl-C, --slots, disable-box, NSFC + #173
+		// Q2: local model boundaries, --vouched-only, Ctrl-C, --slots, disable-box, the NSFC tool checks
 		"--vouched-only",
 		"Ctrl-C",
 		"--slots",
 		"disable-box",
 		"NSFC",
-		"#173",
 		// Q3: exact prompt-handling wording, ADR 0029 (Proposed), ledger fields, Showcase, Co-Create rooms, /browser-node CSP & Cache Storage
 		"The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The producer's computer can read your prompt.",
 		"ADR 0029",
@@ -124,5 +125,85 @@ func TestSecurityPageCopy(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("security.html Community Rules lacks %q", want)
 		}
+	}
+}
+
+// TestCommunityRules: the Community Rules stay five rules, name each subject issue #173 lists and
+// what they cover, and the README links to them.
+func TestCommunityRules(t *testing.T) {
+	rules := regexp.MustCompile(`(?s)<article id="community-rules".*?</article>`).FindString(read(t, "security.html"))
+	if rules == "" {
+		t.Fatal("security.html lacks the Community Rules")
+	}
+	if n := strings.Count(rules, "<li><strong>"); n != 5 || !strings.Contains(rules, "five plain rules") {
+		t.Errorf("the Community Rules hold %d rules, want five and the words that say so", n)
+	}
+	text := strings.ToLower(visible(rules))
+	for _, c := range []struct{ subject, want string }{
+		{"child sexual abuse material", "child sexual abuse material"},
+		{"other exploitation", "exploitation of people"},
+		{"scanning third parties", "scanning"},
+		{"attacking third parties", "breaking into other people's computers, sites or networks"},
+		{"denial of service", "denial of service"},
+		{"scraping abuse", "abusive scraping"},
+		{"collecting passwords", "other people's passwords"},
+		{"collecting keys", "keys or sign-in details"},
+		{"publishing private details", "publishing someone's private details"},
+		{"calls to models", "models"},
+		{"shared browser tabs", "browser tabs"},
+		{"community tools", "community tools"},
+		{"Execution Nodes", "execution nodes"},
+	} {
+		if !strings.Contains(text, c.want) {
+			t.Errorf("the Community Rules do not name %s: want %q", c.subject, c.want)
+		}
+	}
+
+	readme, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "https://communitytokens.org/security#community-rules") {
+		t.Error("README.md lacks a link to the Community Rules")
+	}
+}
+
+// TestNoPromiseOfPromptChecks: the pages promise only what is built. The gateway checks the
+// arguments of community tool calls and judges no prompt text, so the security page says that, and
+// no page or script promises checks on prompts (ADR 0074).
+func TestNoPromiseOfPromptChecks(t *testing.T) {
+	text := visible(read(t, "security.html"))
+	for _, want := range []string{
+		"The gateway does not judge the text of prompts",
+		"checks run on calls to community tools",
+		"they hold no list of subjects",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
+	promise := regexp.MustCompile(`(?i)#173\b|checks (across|on|of) (general |all |your )?prompts|(screens?|filters?|moderates?) (general |all |your )?prompts`)
+	seen := 0
+	for _, dir := range []fs.FS{files, chatFiles} {
+		err := fs.WalkDir(dir, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || strings.HasPrefix(p, "vendor/") || !strings.HasSuffix(p, ".html") && !strings.HasSuffix(p, ".js") {
+				return err
+			}
+			b, err := fs.ReadFile(dir, p)
+			if err != nil {
+				return err
+			}
+			seen++
+			if m := promise.Find(b); m != nil {
+				t.Errorf("%s promises checks on prompt text: %q", p, m)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seen < len(pages) {
+		t.Errorf("read %d pages and scripts, fewer than the %d pages", seen, len(pages))
 	}
 }
