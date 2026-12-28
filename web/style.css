@@ -4622,6 +4622,10 @@ td.none {
   gap: 0.5rem;
 }
 
+.faq-list .faq-list {
+  margin-top: 0.5rem;
+}
+
 /* YourBox.exe and the two windows its key opens, on the hero profile */
 
 .own-windows {

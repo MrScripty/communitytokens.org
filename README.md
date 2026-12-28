@@ -227,6 +227,7 @@ go run ./cmd/ct-gateway serve \
 </div>
 
 - **Contribute:** Read [CONTRIBUTING.md](CONTRIBUTING.md) (branch rules, local gates and PR review workflow).
+- **Community Rules:** Read the [Community Rules & Acceptable Use](https://communitytokens.org/security#community-rules) for everyone who uses the network or shares a computer on it.
 - **Community standards:** Read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
 - **PR gates:** Pull requests to `main` must pass `ci-status` and receive one maintainer approval (repository administrators may merge directly to keep maintenance and releases moving).

@@ -94,13 +94,21 @@
 
     <article id="community-rules" class="panel faq-item" aria-labelledby="community-rules-title">
       <h3 id="community-rules-title">Community Rules &amp; Acceptable Use</h3>
-      <p>CommunityTokens.org is a shared commons run on volunteers' computers. Using the site, API, or agent means following five plain rules:</p>
+      <p>CommunityTokens.org is a shared commons run on volunteers' computers. Using the site, API, agent, or an Execution Node (a computer that runs community tools) means following five plain rules. They cover calls to models, shared browser tabs, and community tools, and the people who run boxes and Execution Nodes:</p>
       <ul class="faq-list">
         <li><strong>Test locally, away from live volunteers:</strong> the stack is open source under AGPL-3.0, so run your own local <code>ct-gateway</code> for security testing, fuzzing, or exploit research. Running automated scanners, exploit frameworks, or stress tests against live Community Tokens gateways or volunteers' computers requires prior written authorization from the Economy of Wisdom Foundation.</li>
         <li><strong>Report vulnerabilities privately:</strong> disclose security findings privately through GitHub Security Advisories or <code>sev@economyofwisdom.com</code> rather than testing exploits in public.</li>
-        <li><strong>Your activity is your responsibility:</strong> every user and compute provider is responsible for what they send, run, and publish. Keep illegal activity, cyberattacks against third parties, malware, Not Safe For Community (NSFC) abuse, and rate-limit evasion off the network.</li>
+        <li><strong>Your activity is your responsibility:</strong> every user and compute provider is responsible for what they send, run, and publish. Keep illegal activity, malware, Not Safe For Community (NSFC) abuse, and rate-limit evasion off the network. NSFC abuse includes:
+          <ul class="faq-list">
+            <li>child sexual abuse material, and any other exploitation of people</li>
+            <li>scanning, attacking, or breaking into other people's computers, sites or networks</li>
+            <li>denial of service attacks and abusive scraping</li>
+            <li>collecting other people's passwords, keys or sign-in details</li>
+            <li>publishing someone's private details, such as a home address, without their consent</li>
+          </ul>
+        </li>
         <li><strong>Shared compute, provided as-is:</strong> volunteer hardware carries zero warranty and may disconnect at any time. Keep personal, medical, financial, or confidential data off the network.</li>
-        <li><strong>Community stewardship and moderation:</strong> stewards and active compute providers (through peer vouching today, plus planned community safety flags and voting in issue <code>#381</code>) may pause or remove keys and boxes that put volunteers or the network at risk.</li>
+        <li><strong>Community stewardship and moderation:</strong> stewards and active compute providers (through peer vouching today, plus planned community safety flags and voting in issue <code>#381</code>) may pause or remove keys and boxes that put volunteers or the network at risk. Stewards may do the same with Execution Nodes.</li>
       </ul>
     </article>
 
@@ -118,7 +126,8 @@
       <p>You can restrict who may call your box with <code>--vouched-only</code>. With that flag on, the gateway accepts calls only from keys vouched by the steward or community boxes (and box owners), turning away anonymous keys.</p>
       <p>Producers stay in direct control: press <code>Ctrl-C</code> to stop serving immediately, bound concurrent calls with <code>--slots</code>, or run with <code>--vouched-only</code>.</p>
       <p>The gateway operator can also intervene: <code>box-off</code> pauses a box temporarily, <code>disable-key</code> revokes an abusive consumer key, and <code>disable-box</code> permanently disables a box. A box card leaves the site when the operator disables it or releases the name, or when its producer runs <code>ct-agent leave</code>.</p>
-      <p>Not Safe For Community (NSFC) safety checks already run on plugin tool calls (three NSFC refusals within an hour pause a key's tool calls for 24 hours). Broader NSFC checks across general prompts are planned in issue <code>#173</code>.</p>
+      <p>Not Safe For Community (NSFC) checks run on calls to community tools, before a call reaches an Execution Node. They are fixed rules on the form of a call's arguments, such as hidden characters and deep nesting, and they hold no list of subjects. Three refusals by these checks within an hour pause a key's community tool calls for 24 hours.</p>
+      <p>The gateway does not judge the text of prompts to models or shared browser tabs. It reads a call to check limits and pass it on. The <a href="#community-rules">Community Rules</a> cover what people send, and the gateway operator can revoke a key that breaks them.</p>
     </article>
 
     <article id="q-prompts" class="panel faq-item" aria-labelledby="q-prompts-title">
