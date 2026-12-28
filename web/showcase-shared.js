@@ -115,22 +115,21 @@
     door.addEventListener("click", () => menu.classList.toggle("from-top", door.classList.contains("menu-door")));
   }
 
-  // The button of the part that is in front is pressed in.
+  // The button of the part that is in front is pressed in. After the end of the last part, none is.
   const parts = all('.task .parts a[href^="#"]').map((a) => ({ a: a, part: document.getElementById(a.hash.slice(1)) })).filter((p) => p.part);
 
   function mark() {
     const line = window.innerHeight * 0.45;
-    let best = parts[0];
-    let top = -Infinity;
-    for (const p of parts) {
-      const r = p.part.getBoundingClientRect();
-      if (r.height > 0 && r.top <= line && r.top > top) {
-        best = p;
-        top = r.top;
-      }
+    const there = parts.map((p) => ({ a: p.a, r: p.part.getBoundingClientRect() })).filter((p) => p.r.height > 0);
+    const begun = there.filter((p) => p.r.top <= line);
+    let best = begun.reduce((b, p) => (b && b.r.top >= p.r.top ? b : p), null);
+    if (best && begun.length === there.length && best.r.bottom <= line) {
+      best = null;
+    } else if (!best) {
+      best = parts[0];
     }
     for (const p of parts) {
-      p.a.setAttribute("aria-current", String(p === best));
+      p.a.setAttribute("aria-current", String(!!best && p.a === best.a));
     }
   }
 

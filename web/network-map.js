@@ -856,6 +856,8 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   const HIT = 24.5; // px: the least space to press a box in, as the windows' buttons have (--hit)
   const NET_PAD = 4; // computers and labels keep this far inside the drawing
   const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
+  const WIRE = 8; // px: half the wire on the home page with its dark edge, and a little night at its side
+  const NEAR_NAMES = 24; // px: two names on one line that stand closer than this read as one
   const GATEWAY_LINE = 24; // characters a line of the gateway's label holds before it wraps at a space
 
   // gatewayLines breaks a name into lines of at most max characters at spaces; a word longer than a
@@ -1169,13 +1171,14 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         t.setAttribute("lengthAdjust", "spacingAndGlyphs");
       }
     }
+    const under = alone ? 4 + parseFloat(getComputedStyle(gw.label).fontSize) : 20; // from the picture to the first line of the name
     const gateway = (gs) => {
       gw.img.setAttribute("x", String(cx - gs / 2));
       gw.img.setAttribute("y", String(cy - gs / 2));
       gw.img.setAttribute("width", String(gs));
       gw.img.setAttribute("height", String(gs));
       gw.label.setAttribute("x", String(cx));
-      gw.label.setAttribute("y", String(cy + gs / 2 + 20));
+      gw.label.setAttribute("y", String(cy + gs / 2 + under));
       for (const t of [...gw.label.children, ...gw.note.children]) {
         t.setAttribute("x", String(cx));
       }
@@ -1242,6 +1245,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       const fixed = [bbox(gw.img), bbox(gw.label)];
       if (cl.more.textContent) {
         fixed.push(bbox(cl.more));
+      }
+      if (alone) { // the way of the lime wire, which home.js draws from the gateway down to the sign
+        fixed.push({ x1: cx - WIRE, y1: fixed[1].y2, x2: cx + WIRE, y2: H });
       }
       const room = { gateway: Math.max(gs, fixed[1].x2 - fixed[1].x1) / 2, labels: labelWidths, names: nameWidths, byWidth: byWidth };
       for (const plan of netPlans(nodes.length, W, H, small, room)) {
@@ -1353,7 +1359,8 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     };
     if (alone && n > 4) {
       // Two bows round the gateway, their ends drawn in: large computers stand one above the other, and
-      // the longest names go to the ends, which have the most room beside them.
+      // the longest names go to the ends, which have the most room beside them. The two longest go to
+      // opposite corners, since two at the top would meet in the middle.
       for (const inner of [0.44, 0.34, 0.6, 0.8, 1]) {
         for (const left of splits) {
           const seats = sides(left, (side, j, k) => {
@@ -1363,7 +1370,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
           }).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]) || a[1] - b[1] || a[0] - b[0]);
           const shape = [];
           room.byWidth.forEach((node, i) => {
-            shape[node] = seats[i];
+            shape[node] = seats[[0, 3, 2, 1][i] ?? i];
           });
           shape.bow = true;
           shapes.push(shape);
@@ -1491,6 +1498,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
           const own = apart(b, plan.icons[i]);
           if (plan.icons.some((o, j) => j !== i && apart(b, o) < own + 4)) {
             c += 5;
+          }
+          if (alone && !small && picks.some((o) => hits({ ...b, x1: b.x1 - NEAR_NAMES, x2: b.x2 + NEAR_NAMES }, o.box, 0))) {
+            c += 3;
           }
           if (!pick || c < pick.cost) {
             pick = { form: form, anchor: spot.anchor, lx: spot.lx, ly: spot.ly, box: b, cost: c };

@@ -11,8 +11,11 @@
   const STATUS_EVERY = 2000;
   const NETWORK_EVERY = 10000; // the map, its figures and the key's examples: the home page has more visitors than the dashboard
 
-  // The agent prints the site's address with #<box>. Cards live on the dashboard, so a box name
-  // in the fragment that names nothing on this page goes there.
+  // The agent prints the site's address with #<box>. Cards live on the dashboard, so a fragment that could
+  // be a box's name goes there, but for the parts of this page that links lead to. Any other id on the page
+  // is one that a box may have for a name.
+  const PARTS = ["main", "network-window", "games-title", "community-showcase", "how-it-works", "share-your-computer", "get-an-api-key",
+    "update-agent", "join-the-community", "compute-community-centre"];
   function followBox() {
     let name = "";
     try {
@@ -20,7 +23,7 @@
     } catch (e) {
       return;
     }
-    if (BOX_RE.test(name) && !document.getElementById(name)) {
+    if (BOX_RE.test(name) && !PARTS.includes(name)) {
       location.replace("/dashboard#" + name);
     }
   }
@@ -58,8 +61,8 @@
     updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
 
-  // On a phone the menu stands folded behind a button, so the live map is on the first screen
-  // (home.css). Without scripts the button stays hidden and the menu open.
+  // Where its words lack the room for one row the menu stands folded behind a button, so the live map is on
+  // the first screen (home.css). Without scripts the button stays hidden and the menu open.
   const menu = $("menubar");
   function openMenu(open) {
     menu.classList.toggle("open", open);
@@ -281,8 +284,19 @@
     callsText(events).forEach((text, i) => {
       const part = document.createElement(i === 0 ? "b" : "span");
       part.className = i === 0 ? "" : i % 2 === 0 ? "n" : "visually-hidden";
-      part.classList.toggle("some", i === 4 && /reported/.test(text)); // words that take more room than a figure
       part.textContent = text;
+      if (i === 4 && /reported/.test(text)) { // words that take more room than a figure, and a short form for a narrow column
+        const whole = document.createElement("span");
+        const brief = document.createElement("i");
+        whole.className = "whole";
+        whole.textContent = text;
+        brief.className = "brief";
+        brief.setAttribute("aria-hidden", "true"); // the words are read out
+        brief.title = text;
+        brief.dataset.brief = /^\d/.test(text) ? text.replace(/ tokens? .*/, "+ tokens") : "– tokens";
+        part.classList.add("some");
+        part.replaceChildren(whole, brief);
+      }
       line.append(part);
     });
     return line;
@@ -320,14 +334,23 @@
   }
 
   // The map is laid out for the drawing's size and the page's font. Beside it the activity grows and
-  // under it the list opens, so its size also changes while the screen's stays.
+  // under it the list opens, so its size also changes while the screen's stays. A phone also tells of a
+  // resize when its address bar comes or goes, and then the drawing keeps its size and its layout.
+  let laidOut = "";
   function layOut() {
-    map.resize();
-    window.dispatchEvent(new Event("ct-map"));
+    const size = [$("net").clientWidth, $("net").clientHeight, window.devicePixelRatio].join(" ");
+    if (size !== laidOut) {
+      laidOut = size;
+      map.resize();
+      window.dispatchEvent(new Event("ct-map"));
+    }
   }
   window.addEventListener("resize", layOut);
   new ResizeObserver(layOut).observe($("net"));
-  document.fonts.ready.then(layOut);
+  document.fonts.ready.then(() => {
+    laidOut = "";
+    layOut();
+  });
 
   // ---- The two doors ----
 
@@ -364,8 +387,11 @@
     setText(begin.get(d), n === 1 ? begins.get(d) : "Continue, step " + n + " of " + last);
   }
 
+  // seen tells whether an element is laid out. Safari has checkVisibility from 17.4 on alone.
+  const seen = (el) => el.getClientRects().length > 0;
+
   // head is what a step begins with: its question, the latest of its panels, or Start again under neither.
-  const head = (d) => [...d.querySelectorAll('.steps [tabindex="-1"]')].findLast((el) => el.checkVisibility()) || $("start-again");
+  const head = (d) => [...d.querySelectorAll('.steps [tabindex="-1"]')].filter(seen).pop() || $("start-again");
 
   // bring scrolls to the start of a part that is not whole on the screen above the taskbar.
   function bring(part) {
@@ -377,7 +403,7 @@
 
   // land brings a part into sight and takes the focus into it. Behind a closed door it does neither.
   function land(part, el) {
-    if (el.checkVisibility()) {
+    if (seen(el)) {
       bring(part);
       el.scrollIntoView({ block: "nearest" }); // a part may be taller than the screen
       el.focus({ preventScroll: true });
@@ -397,7 +423,33 @@
       d.classList.toggle("open", d.dataset.door === name);
     }
     $("doors").classList.toggle("has-open", name !== "");
+    // The open door stands first, on the screen and for the Tab key alike.
+    const order = [...doors].sort((a, b) => Number(b.dataset.door === name) - Number(a.dataset.door === name));
+    if ($("doors").firstElementChild !== order[0]) {
+      $("doors").prepend(order[0]);
+    }
+    if (name === "share") {
+      news("");
+    }
     CTShowcase.mark(); // one door may take the other's place on the screen without a scroll
+  }
+
+  // news tells what happened to an enrollment while its door was closed: on the door, on its button in the
+  // taskbar, which lights up, and to a screen reader. Opening the door takes it away.
+  const sharePart = document.querySelector('nav.task a[href="#share-your-computer"]');
+  function news(text) {
+    if (text && share.classList.contains("open")) {
+      return;
+    }
+    setText($("share-news"), text);
+    show("share-news", text !== "");
+    sharePart.classList.toggle("calls", text !== "");
+    if (text) {
+      sharePart.title = text;
+      announce(text);
+    } else {
+      sharePart.removeAttribute("title");
+    }
   }
 
   // openAt opens the door that a fragment names, or that holds what it names, and returns the first kind.
@@ -751,8 +803,8 @@
     show("proved", !!r.data.proved);
     $("waiting-status").textContent = "Checking every 2 seconds.";
     show("enroll-command", true);
+    statusPoller.start(); // first, so that no fault in what the page shows can stop an enrollment
     goTo(share, 4);
-    statusPoller.start();
     if (taken && place) {
       showPlace(place);
     } else if (taken) {
@@ -809,9 +861,7 @@
         renderMachine(s.machine || {});
         show("enroll-machine", true);
         land($("enroll-machine"), $("confirm-code"));
-        if (!share.classList.contains("open")) {
-          announce("Your computer ran the command.");
-        }
+        news("Your computer ran the command. Continue here to confirm it.");
       }
     } else if (s.state === "expired") {
       expire(en.lastMessage || "This code has expired.");
@@ -948,6 +998,7 @@
     show("enroll-live", true);
     show("start-again", false);
     land(share, $("live-title"));
+    news("Your box is live." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
   }
 
   function expire(message) {
@@ -961,9 +1012,7 @@
     show("enroll-expired", true);
     $("start-again").classList.add("go");
     land(share, $("start-again"));
-    if (!share.classList.contains("open")) {
-      announce($("expired-message").textContent);
-    }
+    news($("expired-message").textContent);
   }
 
   $("start-again").addEventListener("click", () => {

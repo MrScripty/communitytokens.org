@@ -169,7 +169,7 @@ func TestHomeFaceSizes(t *testing.T) {
 		{viewport{name: "face-sizes-1440x900-125", width: 1440, height: 900, scale: 1.25}, map[int]float64{14: 43}},
 		{viewport{name: "face-sizes-1280x720", width: 1280, height: 720, scale: 2}, map[int]float64{5: 54, 14: 36}},
 		{viewport{name: "face-sizes-768x1024", width: 768, height: 1024, scale: 2}, map[int]float64{5: 54, 14: 54}},
-		{viewport{name: "face-sizes-390x844", width: 390, height: 844, scale: 3, mobile: true}, map[int]float64{1: 54, 5: 54, 14: 36, 30: 36}},
+		{viewport{name: "face-sizes-390x844", width: 390, height: 844, scale: 3, mobile: true}, map[int]float64{1: 54, 5: 54, 14: 30, 30: 30}},
 		{viewport{name: "face-sizes-320x640", width: 320, height: 640, scale: 2, mobile: true}, map[int]float64{5: 36, 14: 27}},
 	} {
 		t.Run(c.vp.name, func(t *testing.T) {
@@ -242,7 +242,11 @@ func TestHomeFacesLongNames(t *testing.T) {
 			if got := eval[int](p, "labels", `[...document.querySelectorAll("#net-svg .node text")].filter((e) => e.textContent.length > 5).length`); got != map[bool]int{true: 8, false: 14}[vp.mobile] {
 				t.Errorf("%d computers have a label", got)
 			}
-			took := eval[float64](p, "one layout", `(() => { const t = performance.now(); window.dispatchEvent(new Event("resize")); return performance.now() - t; })()`)
+			took := eval[float64](p, "one layout", `(() => { const boxes = [...document.querySelectorAll("#net-svg .node")].map((n) => ({ name: n.dataset.box, status: "online" }));
+				document.querySelector("#net-svg").replaceChildren();
+				const own = createNetworkMap({ alone: true }), t = performance.now();
+				own.setBoxes(boxes);
+				return performance.now() - t; })()`)
 			t.Logf("one layout took %.0f ms", took)
 			p.snap("labels", "#network-window")
 			p.finish(&site{port: f.port})

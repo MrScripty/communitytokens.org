@@ -250,7 +250,7 @@ func TestHomeSteps(t *testing.T) {
 				t.Errorf("the closed door's button says %q", got)
 			}
 			confirm := p.runs(s)
-			settles(p, "a word that the computer ran it", `document.querySelector("#announce").textContent === "Your computer ran the command."`)
+			settles(p, "a word that the computer ran it", `document.querySelector("#announce").textContent === "Your computer ran the command. Continue here to confirm it."`)
 			if got := eval[string](p, "the door", stepNow); got != "closed; share" {
 				t.Errorf("the answer moved the visitor to %q", got)
 			}

@@ -25,18 +25,27 @@ three mock-ups on 28 December 2026. The design is
   shadows and gradients, and `TestShowcaseSheets` holds it to the other rules. The
   taskbar and the Start menu are the showcase's. The parts in the taskbar are those of
   this page, and the two for the forms open them.
+- **One taskbar.** A closed window comes back from the page's own taskbar: the map and
+  How it works from their buttons there, and Recent Activity from a small button that is
+  there while it is closed. A phone lacks the room for that one, so there it comes back
+  with Network. A rolled-up window still stands on the page and gets no button.
+- **Large letters on a large screen.** From 1920 px on the page counts 20 px to the rem,
+  as the old page did, and its boxes, its hall and its width grow with it.
 - **What it is, first.** The first screen has the headline "AI that runs on computers
   people share", the live map, its three figures and Try Public AI, which needs no
   sign-up. On a laptop the other three ways in and Recent Activity stand there too. On
   a phone the taskbar has Share and Key, and Join the Community is further down.
 - **The games stand under the map.** The gateway writes the page for each request with
   `html/template`, as it writes `/showcase`: our entries in the order of `entries.json`,
-  the four newest live entries of makers, then the empty box where a form takes one. When
-  the store cannot be read, ours stay. The featured stories and the player of Box
+  the four newest live entries of makers, then the empty box where a form takes one. A
+  row holds four, so with one, two or three boxes of makers the last of ours make room
+  for them and eight boxes stand there, and with four there are twelve. When the store
+  cannot be read, all of ours stay. The featured stories and the player of Box
   Fighters left the page, since the showcase has both.
 - **The page holds no frame.** `/` has the site's own policy, without the `frame-src` of ADR 0066.
-- **Recent Activity has five lines, and three on a phone or a low screen.** The rest is
-  on the dashboard.
+- **Recent Activity has five lines, three on a phone or a low screen, and two on a small
+  laptop,** which is 1000 to 1359 px wide and at most 800 px high. The rest is on the
+  dashboard.
 - **The computers have faces.** `createNetworkMap({ alone: true })` draws a smile for a
   box that is online, an open mouth while the API says that a call is under way or has
   told of one it answered, and closed eyes for one that is offline. The key, the lines
@@ -46,13 +55,22 @@ three mock-ups on 28 December 2026. The design is
   open at most. Sharing a computer has four steps, and getting a key has two. The
   answer to a field opens the step that holds it. What was typed stays when somebody
   goes back, closes the door or opens the other one. A command that waits goes on
-  waiting behind a closed door. `/#share-your-computer` and `/#get-an-api-key` open
+  waiting behind a closed door, and what happens to it shows on that door and lights up
+  its button in the taskbar. The open door stands first in the document, so the Tab key
+  goes down the page. `/#share-your-computer` and `/#get-an-api-key` open
   their door, also from an invite link. The list of gateways (ADR 0063) stands in the
   second step, "Where will it join?". Every field kept its id and its rules, and the
   protocol of the enrolment is unchanged.
 - **One lime wire** runs from the gateway on the map through the sign, the shelf and the
   steps to the community hall. `home.js` draws the part above the sign, because its way
-  depends on where the map puts the gateway. The rest is in `home.css`.
+  depends on where the map puts the gateway. The rest is in `home.css`. On this page the
+  map keeps the column under the gateway free for it, so no name and no computer stands
+  in its way. The computers on a phone are smaller for that: 30 px across at 390, where
+  36 had fitted.
+- **A box's name in the address leads to the box.** `ct-agent` prints the site's address
+  with `#<box>`. The page keeps the fragments of its own parts, which `app.js` lists, and
+  sends every other name to the dashboard, whatever ids the page has.
+- **The menu folds below 1160 px,** where its eleven words lack the room for one row.
 - **Our own files go out packed.** `web.Handler` sends the site's style sheets, scripts
   and fonts with gzip to a browser that takes it, on every page. Each is packed once,
   when it is first asked for, and has a weak ETag. Pictures and the vendored engine go
@@ -64,8 +82,9 @@ three mock-ups on 28 December 2026. The design is
 
 ## Consequences
 
-- On 28 December 2026 the first screen weighed 581 KB at 1440x900 and 488 KB at 390x844,
-  and without gzip the page would have been over both limits.
+- On 28 December 2026 the first screen weighed 587 KB at 1440x900 and 494 KB at 390x844,
+  and without gzip the page would have been over both limits. `TestHomeWeight` counts the
+  page itself as it is, 56 KB, and the gateway packs that too, so a visitor fetches less.
 - `/api/boxes`, the page's main cost while it stays open, still goes out as it is (#288).
 - Two pages share the shelf's templates and `showcase.css`, so a change to a box shows on
   both.

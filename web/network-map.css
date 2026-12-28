@@ -264,6 +264,14 @@
   /* no text */
 }
 
+/* The drawing keeps its colours where the visitor's own replace the page's, and so does its key. */
+@media (forced-colors: active) {
+  .net,
+  .key-dot {
+    forced-color-adjust: none;
+  }
+}
+
 /* ---- Motion ---- */
 
 /* The page's pause, the class "still" on the root element, ends all of it. */

@@ -672,7 +672,7 @@ func walk(t *testing.T, vp viewport) {
 		behindDoor(p, "share")
 	}
 	p.snap("share-form", "#share-your-computer")
-	p.snap("join", "#join")
+	p.snap("join", "#join-the-community")
 	p.snap("footer", "footer")
 
 	// ---- The dashboard, empty ----
@@ -1528,10 +1528,13 @@ func checkIsolated(t *testing.T, p *tab, name, place string) {
 // scroll, and every control has a name.
 func checkPage(t *testing.T, p *tab) {
 	t.Helper()
-	// The landing page has the look of the showcase, with its font and its sizes.
+	// The landing page has the look of the showcase, with its font.
 	font, least := "Pixelify Sans normal", 20.0
 	if run(p, "the page's look", chromedp.Evaluate[bool](atNight)) {
-		font, least = "Pixelify CT normal", 16
+		font = "Pixelify CT normal"
+		if run(p, "the showcase", chromedp.Evaluate[bool](`location.pathname.startsWith("/showcase")`)) {
+			least = 16
+		}
 	}
 	fonts := run(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, "") + " " + f.style)`))
@@ -1570,8 +1573,8 @@ func checkPage(t *testing.T, p *tab) {
 // atNight tells whether a page has the look of the showcase, whose pages all have a taskbar of their own.
 const atNight = `document.querySelector("nav.task") !== null`
 
-// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px, or 16 px on a
-// page with the look of the showcase.
+// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px, or 16 px in the
+// showcase.
 func checkTextSizes(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.width < 1920 {
@@ -1581,7 +1584,7 @@ func checkTextSizes(t *testing.T, p *tab) {
 		.filter(el => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()))
 		.filter(el => el.getClientRects().length && !el.closest(".visually-hidden, [hidden], template, .skip"))
 		.map(el => [el, parseFloat(getComputedStyle(el).fontSize)])
-		.filter(([, size]) => size < (`+atNight+` ? 16 : 20))
+		.filter(([, size]) => size < (location.pathname.startsWith("/showcase") ? 16 : 20))
 		.map(([el, size]) => el.tagName.toLowerCase() + "." + (el.className.baseVal ?? el.className) + " " + JSON.stringify(el.textContent.trim().slice(0, 30)) + " " + size + "px")`))
 	if len(small) > 0 {
 		t.Errorf("text too small at %d wide: %q", p.vp.width, small)

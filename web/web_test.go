@@ -860,7 +860,7 @@ func TestPageCopy(t *testing.T) {
 		"By the People. For the People.",
 		"<h1>AI that runs on computers people share</h1>", "<p>Ask a question. A volunteer's computer answers.</p>",
 		`<b>Try Public AI</b> <small>Chat in your browser. Free, <span class="nowrap">no sign-up.</span></small>`,
-		`href="#share-your-computer">Share your <br>computer<`, `href="#get-an-api-key">Get an <br>API key<`, `href="#join">Join the <br>Community<`,
+		`href="#share-your-computer">Share your <br>computer<`, `href="#get-an-api-key">Get an <br>API key<`, `href="#join-the-community">Join the <br>Community<`,
 		`href="/dashboard">Open the dashboard<`,
 		`<h2 class="neon" id="games-title">Games and apps</h2>`,
 		"<h3>You ask</h3> <p>Chat in your browser, or call it from your own code with a key.</p>",
@@ -917,7 +917,7 @@ func TestPageCopy(t *testing.T) {
 	// the two doors, and the hall with the Compute Community Centre for the People.
 	var at []int
 	for _, m := range []string{`<div class="ticker">`, "<h1>", `<section id="network-window" class="window netwin"`, `id="try-public-ai"`, `<section id="home-activity"`, `id="games-title"`, `<section id="community-showcase"`,
-		`id="how-it-works"`, `<section class="door" id="share-your-computer"`, `<section class="door" id="get-an-api-key"`, `<section class="desk next" id="join"`, `id="compute-community-centre"`} {
+		`id="how-it-works"`, `<section class="door" id="share-your-computer"`, `<section class="door" id="get-an-api-key"`, `<section class="desk next" id="join-the-community"`, `id="compute-community-centre"`} {
 		at = append(at, strings.Index(html, m))
 	}
 	if !sort.IntsAreSorted(at) || at[0] < 0 {
@@ -1517,7 +1517,7 @@ func TestMobileFirstLandingPaths(t *testing.T) {
 	html, css := squash(read(t, "index.html")), read(t, "home.css")
 	for _, want := range []string{
 		`<div class="begin"> <a class="btn go big" id="try-public-ai" href="/messenger">`,
-		`<a class="btn" id="share-compute" href="#share-your-computer">Share your <br>computer</a> <a class="btn" href="#get-an-api-key">Get an <br>API key</a> <a class="btn" id="join-community" href="#join">Join the <br>Community</a>`,
+		`<a class="btn" id="share-compute" href="#share-your-computer">Share your <br>computer</a> <a class="btn" href="#get-an-api-key">Get an <br>API key</a> <a class="btn" id="join-community" href="#join-the-community">Join the <br>Community</a>`,
 		`href="/browser-node">BrowserNode.exe<`,
 	} {
 		if !strings.Contains(html, want) {

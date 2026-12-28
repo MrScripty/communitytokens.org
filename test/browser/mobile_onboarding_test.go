@@ -61,7 +61,7 @@ func TestMobileTwoTapOnboarding(t *testing.T) {
 	paths := p.eval("three paths", `["#try-public-ai", "#join-community", "#share-compute"]
 		.map(s => { const el = document.querySelector(s); return el ? (el.querySelector("b") || el).textContent.trim() + "@" + el.getAttribute("href") : "missing"; })
 		.join("|")`)
-	if want := "Try Public AI@/messenger|Join the Community@#join|Share your computer@#share-your-computer"; paths != want {
+	if want := "Try Public AI@/messenger|Join the Community@#join-the-community|Share your computer@#share-your-computer"; paths != want {
 		t.Errorf("landing paths = %q, want %q", paths, want)
 	}
 

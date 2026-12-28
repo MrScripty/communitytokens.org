@@ -35,7 +35,7 @@ func TestLandingHowItWorks(t *testing.T) {
 			p.wait("images", `[...document.images].every(i => i.complete || i.loading === "lazy")`, 10*time.Second)
 
 			if got := eval[string](p, "order", `(() => {
-				const sel = [".ticker", "h1", "#games-title", "#community-showcase", "#how-it-works", "#share-your-computer", "#get-an-api-key", "#join", "footer"];
+				const sel = [".ticker", "h1", "#games-title", "#community-showcase", "#how-it-works", "#share-your-computer", "#get-an-api-key", "#join-the-community", "footer"];
 				const els = sel.map(s => document.querySelector(s));
 				const missing = sel.filter((s, i) => !els[i]);
 				if (missing.length) return "missing " + missing.join(",");
@@ -162,8 +162,8 @@ func TestNothingPastTheRightEdge(t *testing.T) {
 				p.do("open the page", chromedp.Navigate(s.origin+path))
 				p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
 				p.wait("images", `[...document.images].every(i => i.complete || i.loading === "lazy")`, 10*time.Second)
-				if path == "/" && w < 600 {
-					p.click("#menu-toggle") // a phone's menu opens at its button
+				if path == "/" {
+					p.click("#menu-toggle") // the menu opens at its button here
 				}
 				if got := eval[string](p, "edge", js); got != "" {
 					t.Errorf("%s at %d: %s", path, w, got)

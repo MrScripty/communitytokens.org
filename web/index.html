@@ -112,7 +112,7 @@
         <a class="btn go big" id="try-public-ai" href="/messenger"><img src="/img/showcase/mac.svg" width="42" height="33" alt=""><span><b>Try Public AI</b> <small>Chat in your browser. Free, <span class="nowrap">no sign-up.</span></small></span></a>
         <a class="btn" id="share-compute" href="#share-your-computer">Share your <br>computer</a>
         <a class="btn" href="#get-an-api-key">Get an <br>API key</a>
-        <a class="btn" id="join-community" href="#join">Join the <br>Community</a>
+        <a class="btn" id="join-community" href="#join-the-community">Join the <br>Community</a>
       </div>
       <section id="home-activity" class="window home-activity" aria-labelledby="home-activity-title">
         <div class="titlebar">
@@ -242,6 +242,7 @@
               <li>An invite code, which we send you</li>
             </ul>
             <noscript><p class="heeds">The four steps need JavaScript.</p></noscript>
+            <p id="share-news" class="heeds" hidden></p>
             <div class="acts"><button type="button" class="btn go needs-js" data-open="share">Begin, 4 steps</button><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></div>
           </div>
           <div class="steps">
@@ -255,8 +256,8 @@
                 <p>Start one on the computer you want to share. Our command looks for it in any of these four:</p>
                 <ul class="engines"><li>Ollama</li><li>LM Studio</li><li>vLLM</li><li>llama.cpp<small>its llama-server</small></li></ul>
                 <div class="pair">
-                  <div class="choice good"><b>Yes, it is running</b><p>Then you need an invite code and a few minutes in Terminal. Press Next.</p></div>
-                  <div class="choice"><b>Not yet</b><p>Install one of the four and start a model in it. Come back to this page when it answers you.</p></div>
+                  <div class="note"><b>Yes, it is running</b><p>Then you need an invite code and a few minutes in Terminal. Press Next.</p></div>
+                  <div class="note"><b>Not yet</b><p>Install one of the four and start a model in it. Come back to this page when it answers you.</p></div>
                 </div>
                 <p class="ask-code"><span><b>No invite code yet?</b> Write to us, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
               </fieldset>
@@ -519,7 +520,7 @@
 
   <div class="desk"><div class="fork join" aria-hidden="true"><i class="v left"></i><i class="v right"></i><i class="h"></i><i class="v down"></i></div></div>
 
-  <section class="desk next" id="join" aria-labelledby="join-title"><div class="glowing">
+  <section class="desk next" id="join-the-community" aria-labelledby="join-title"><div class="glowing">
     <div class="pane"><div class="hall"><div class="view">
       <picture><source type="image/webp" srcset="/img/hall.webp"><img src="/img/hall.png" width="1536" height="1024" alt="Pixel art: people of all ages at shared computers in a community hall at night, the computers linked by green lines" loading="lazy"></picture>
       <svg preserveAspectRatio="none" viewBox="0 0 960 640" aria-hidden="true"><path d="M192 328 240 326 300 330 400 352 512 382"/><path d="M548 300 523 318 525 372"/><path d="M748 336 690 350 640 376 540 384"/><path d="M640 430 540 392"/><path d="M306 398 212 370 192 336"/><path d="M462 546 505 568 575 536 620 520"/><path d="M685 636 520 574"/></svg>
@@ -576,11 +577,12 @@
 <nav class="task" aria-label="This page">
   {{template "start"}}
   <div class="parts">
-    <a class="btn" href="#network-window"><img src="/img/showcase/mac-on.svg" width="20" height="16" alt=""><span>Network</span></a>
+    <a class="btn" href="#network-window" data-window="network-window"><img src="/img/showcase/mac-on.svg" width="20" height="16" alt=""><span>Network</span></a>
     <a class="btn" href="#games-title"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Games and apps</i><i class="brief">Games</i></span></a>
-    <a class="btn how-part" href="#how-it-works"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">How it works</i><i class="brief">How</i></span></a>
+    <a class="btn how-part" href="#how-it-works" data-window="how-it-works"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">How it works</i><i class="brief">How</i></span></a>
     <a class="btn" href="#share-your-computer"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><span><i class="long">Share your computer</i><i class="brief">Share</i></span></a>
     <a class="btn" href="#get-an-api-key"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Get an API key</i><i class="brief">Key</i></span></a>
+    <button type="button" class="btn tile" data-window="home-activity" data-beside="network-window" title="Recent Activity"><img src="/img/showcase/icon-activity.svg" width="20" height="20" alt=""><span class="visually-hidden">Recent Activity</span></button>
   </div>
   {{template "tray"}}
 </nav>

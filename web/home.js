@@ -10,6 +10,10 @@
 
   rest(document.querySelectorAll(".night, .strung, .how, .fork, .between"));
 
+  // The sign lights up as it comes into sight, clear of the taskbar.
+  new IntersectionObserver((list) => $("games-title").classList.toggle("away", !list[list.length - 1].isIntersecting), { rootMargin: "0px 0px -90px" })
+    .observe($("games-title"));
+
   // ---- The wire ----
 
   // Three drawings make one wire: behind the computers of the map, over the counts under it, and over the
@@ -24,6 +28,8 @@
   const [inMap, overCounts, toSign] = [net, base, night].map((part) => part.querySelector(":scope > .lead"));
   const UNDER = 12; // px that the wire goes on past the foot of the window, over the shadow there
   const DROP = 20; // and from the foot of the windows to its turn towards the sign
+  // What takes a whole row under the map, across the wire: the open list, and the line of a read that failed.
+  const ACROSS = ".net-list[open], #net-status.error";
 
   function put(svg, d) {
     for (const path of svg.querySelectorAll("path")) {
@@ -57,10 +63,17 @@
       const foot = Math.round(b.height);
       const at = Math.round(m.left + net.clientLeft + middle - b.left);
       put(inMap, "M" + middle + " " + Math.round((gateway ? g.bottom + 1 : g.top + g.height / 2) - m.top - net.clientTop) + "V" + Math.ceil(m.height));
-      put(overCounts, "M" + at + " -1V" + (foot + UNDER));
       const [upper, lower] = overCounts.querySelectorAll("rect");
+      const rows = [...base.querySelectorAll(ACROSS)].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0);
       clamp(upper, at, 14);
-      clamp(lower, at, foot - 34);
+      if (rows.length) { // the wire ends in a clamp over them and begins again under them
+        const over = Math.round(Math.min(...rows.map((r) => r.top)) - b.top) - 3;
+        put(overCounts, "M" + at + " -1V" + over + "M" + at + " " + Math.round(Math.max(...rows.map((r) => r.bottom)) - b.top) + "V" + (foot + UNDER));
+        clamp(lower, at, over - 4);
+      } else {
+        put(overCounts, "M" + at + " -1V" + (foot + UNDER));
+        clamp(lower, at, foot - 34);
+      }
       x = Math.round(m.left + net.clientLeft + middle - city.left);
     }
     const turn = Math.round(opening.getBoundingClientRect().bottom - city.top) + DROP;
@@ -81,15 +94,15 @@
 
   const shop = one(".store .shop");
   const slots = [...shop.querySelectorAll(".slot")];
-  const boxes = slots.filter((s) => !s.classList.contains("room-for")).length;
+  const boxes = slots.filter((s) => !s.classList.contains("room-for")).length; // the empty one is no box of the count
   const turns = [...document.querySelectorAll("[data-slide]")];
-  // first is the number of the box that is first in sight.
-  const first = () => Math.max(0, slots.findIndex((s) => s.offsetLeft + s.offsetWidth > shop.scrollLeft + 24));
+  // first is the number of the first box of which half or more is in sight.
+  const first = () => Math.max(0, slots.findIndex((s) => s.offsetLeft + s.offsetWidth / 2 >= shop.scrollLeft));
 
   function place() {
     const k = first();
     const last = shop.scrollLeft + shop.clientWidth > shop.scrollWidth - 8;
-    setText($("shelf-at"), k < boxes ? k + 1 + " of " + boxes : "Yours");
+    setText($("shelf-at"), k < boxes && !(last && boxes < slots.length) ? k + 1 + " of " + boxes : "Yours");
     for (const b of turns) {
       b.disabled = b.dataset.slide < 0 ? shop.scrollLeft < 8 : last;
     }

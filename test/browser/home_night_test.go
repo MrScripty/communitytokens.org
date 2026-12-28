@@ -56,7 +56,7 @@ func TestHomeTaskbar(t *testing.T) {
 			if got := eval[[]string](p, "the parts", `[...document.querySelectorAll(".task .parts a")].filter((a) => a.checkVisibility()).map((a) => a.innerText.trim())`); !slices.Equal(got, c.labels) {
 				t.Errorf("the taskbar names %q, want %q", got, c.labels)
 			}
-			if cut := eval[[]string](p, "labels cut short", `[...document.querySelectorAll(".task .parts span")].filter((s) => s.checkVisibility() && s.scrollWidth > s.clientWidth).map((s) => s.innerText)`); len(cut) > 0 {
+			if cut := eval[[]string](p, "labels cut short", taskCuts); len(cut) > 0 {
 				t.Errorf("the taskbar cuts %q short", cut)
 			}
 			tray := eval[string](p, "the tray", `(() => { const t = document.querySelector(".tray"); return t.checkVisibility() ? t.innerText.replace(/\s+/g, " ").trim() : ""; })()`)
@@ -95,6 +95,13 @@ func TestHomeTaskbar(t *testing.T) {
 			eval[bool](p, "to the end", `(window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }), true)`)
 			if why := eval[string](p, "the end of the page", overTask+`(document.querySelector("footer summary"))`); why != "" {
 				t.Errorf("at the end of the page its last line stands at %s", why)
+			}
+
+			// None of its buttons is pressed in once the last of its parts is over.
+			const marked = `[...document.querySelectorAll('.task [aria-current="true"]')].map((a) => a.getAttribute("href")).join()`
+			for _, sel := range []string{"#join-the-community", "footer"} {
+				p.do("go on to "+sel, chromedp.Evaluate[chromedp.Void](`void document.querySelector("`+sel+`").scrollIntoView({ block: "start", behavior: "instant" })`))
+				p.wait("no mark at "+sel, marked+` === ""`, 5*time.Second)
 			}
 
 			// The Start menu leads to parts of this same page, and closes.
@@ -145,6 +152,10 @@ const wireFaults = `(() => {
 		if (!body.hidden) {
 			const g = box(one("#net-svg .gateway")), map = ends(one("#net .core")), foot = ends(one(".net-base .core"));
 			near("under the gateway", map[0].x, g.x);
+			for (const n of document.querySelectorAll("#net-svg .node")) for (const el of n.querySelectorAll("text, .pc")) {
+				const r = el.getBoundingClientRect();
+				if (r.width > 0 && r.left < map[0].x + 9 && r.right > map[0].x - 9 && r.bottom > map[0].y) out.push("the wire runs through the " + (el.tagName === "text" ? "name" : "computer") + " of " + n.dataset.box);
+			}
 			near("under the gateway's name", map[0].y, g.bottom, 3);
 			over("through the map", map[1].y, box(one(".net-base")).top);
 			near("over the counts", foot[0].x, map[1].x);
@@ -153,7 +164,13 @@ const wireFaults = `(() => {
 			near("out of the window", last[0].x, foot[1].x);
 			if (shown(one(".net-list")) && one(".net-list").open) {
 				const l = one(".net-list"), r = l.getBoundingClientRect();
-				if (!l.contains(document.elementFromPoint(foot[0].x, r.top + r.height / 2)) && r.top + r.height / 2 < innerHeight - 60 && r.top > 0) out.push("the wire is not behind the list");
+				const path = one(".net-base .core"), pieces = path.getAttribute("d").match(/-?\d+/g).map(Number), y = path.getScreenCTM().f;
+				if (pieces.length !== 6) out.push("the wire does not stop for the open list");
+				else {
+					near("the wire over the list", pieces[2] + y, r.top, 6);
+					near("the wire under the list", pieces[4] + y, r.bottom, 2);
+					near("the clamp over the list", one(".net-base .lead rect:last-of-type").getBoundingClientRect().bottom, r.top, 4);
+				}
 			}
 		} else {
 			near("out of the rolled window", last[0].x, box(win).x);
@@ -219,12 +236,12 @@ func TestHomeTaskbarHasRoom(t *testing.T) {
 	f := startHomeAPI(t)
 	p := newTab(t, viewport{name: "taskbar-room", width: 1440, height: 900, scale: 1})
 	openHome(p, f)
-	for _, width := range []int64{1000, 1241, 1366, 1440, 1512, 1600, 1680, 1728, 1760, 1920} {
+	for _, width := range []int64{1000, 1241, 1366, 1440, 1512, 1600, 1680, 1728, 1760, 1919, 1920, 2199, 2200, 2560} {
 		p.do("the width", chromedp.EmulateViewport(width, 900))
 		if cut := eval[[]string](p, "labels cut short", `(() => {
 			CTShowcase.awake(1024);
 			document.querySelector("#clock").textContent = "12:09 p.m.";
-			return [...document.querySelectorAll(".task .parts span")].filter((s) => s.checkVisibility() && s.scrollWidth > s.clientWidth).map((s) => s.innerText);
+			return `+taskCuts+`;
 		})()`); len(cut) > 0 {
 			t.Errorf("at %d px the taskbar cuts %q short", width, cut)
 		}
@@ -272,7 +289,7 @@ func TestHomeWire(t *testing.T) {
 		check(at("with the map rolled up"))
 		act("close the map", `document.querySelector("#network-window .tb-close").click()`)
 		check(at("with the map closed"))
-		act("bring it back", `document.querySelector(".taskbar button").click()`)
+		act("bring it back", `document.querySelector('.task a[href="#network-window"]').click()`)
 		check(at("with the map back"))
 		act("maximize the map", `document.querySelector("#network-window .tb-max").click()`)
 		act("restore the map", `document.querySelector("#network-window .tb-max").click()`)
@@ -282,7 +299,7 @@ func TestHomeWire(t *testing.T) {
 		act("roll it down", `document.querySelector("#home-activity .tb-min").click()`)
 		act("close How it works", `document.querySelector(".how .tb-close").click()`)
 		check(at("without How it works"))
-		act("bring it back", `document.querySelector(".taskbar button").click()`)
+		act("bring it back", `document.querySelector('.task a[href="#how-it-works"]').click()`)
 		for _, door := range []string{"share", "key"} {
 			act("open a door", `document.querySelector('.task a[href="#`+map[string]string{"share": "share-your-computer", "key": "get-an-api-key"}[door]+`"]').click()`)
 			check(at("with the door " + door + " open"))
@@ -299,7 +316,7 @@ func TestHomeWire(t *testing.T) {
 }
 
 // TestHomeShelf: on a phone the shelf slides under two buttons and a finger, and a bar says which box is in
-// sight, up to the empty one. A laptop shows every box, and no bar.
+// sight, up to the empty one, which is yours. A laptop shows every box, and no bar.
 func TestHomeShelf(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startSite(t)
@@ -319,6 +336,9 @@ func TestHomeShelf(t *testing.T) {
 	p.snap("third", "")
 	p.do("slide to the end", chromedp.Evaluate[chromedp.Void](`void document.querySelector(".store .shop").scrollTo({ left: 1e5, behavior: "instant" })`))
 	p.wait("the end", `document.querySelector('[data-slide="1"]').disabled && document.querySelector(".store .room-for").getBoundingClientRect().right <= innerWidth + 1`, 5*time.Second)
+	p.wait("the empty box", `document.querySelector("#shelf-at").textContent === "Yours"`, 5*time.Second)
+	p.click(`[data-slide="-1"]`)
+	p.wait("a box before it", `/^[4-7] of `+strconv.Itoa(n)+`$/.test(document.querySelector("#shelf-at").textContent) && !document.querySelector('[data-slide="1"]').disabled`, 5*time.Second)
 	if got := eval[float64](p, "sideways scroll", `document.documentElement.scrollWidth - innerWidth`); got > 0 {
 		t.Errorf("the page itself scrolls sideways by %.0f px", got)
 	}
@@ -431,7 +451,8 @@ func TestHomeWidths(t *testing.T) {
 
 // TestHomeWeight: what a visitor's browser fetches before anybody scrolls stays under 900 KB on a laptop and
 // under 700 KB on a phone, each with the sharpest screen of its kind. The bytes are those on the wire from
-// the test's own server, which packs the files as the gateway does.
+// the test's own server, which packs the files as the gateway does, but for the page itself: that one counts
+// here as it is, and the gateway packs it too.
 func TestHomeWeight(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startActivityAPI(t, busyEvents()...)
@@ -515,7 +536,7 @@ func TestHomeWithoutScript(t *testing.T) {
 				t.Fatal("the scripts ran")
 			}
 			hrefs := eval[[]string](p, "the links on show", `[...document.querySelectorAll("a[href]")].filter((a) => a.checkVisibility()).map((a) => a.getAttribute("href"))`)
-			want := []string{"/messenger", "/dashboard", "#share-your-computer", "#get-an-api-key", "#join", "/dashboard#activity-window", "/dashboard#usage-ledger", "/showcase", "/showcase#add", "/leaderboard",
+			want := []string{"/messenger", "/dashboard", "#share-your-computer", "#get-an-api-key", "#join-the-community", "/dashboard#activity-window", "/dashboard#usage-ledger", "/showcase", "/showcase#add", "/leaderboard",
 				"/security", "/browser-node", "https://github.com/economyofwisdom/communitytokens.org", "https://economyofwisdom.org/compute-community-centre/", "https://bc-ai.ca/", "/hero", "/badges", "#how-it-works"}
 			for _, e := range web.Entries() {
 				want = append(want, "/showcase/"+e.Name, e.Address)

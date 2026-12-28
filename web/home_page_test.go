@@ -44,7 +44,8 @@ func roomLinks(section *node) []string {
 
 // TestHomePageShelf: our boxes stand on the landing page in the order of entries.json, then at most four
 // of other makers in the order they came in, then the empty box. It leads to the form of this gateway or
-// of the hub, and where neither takes entries it is absent.
+// of the hub, and where neither takes entries it is absent. Where a few boxes would begin a third row that
+// they do not fill, the last of ours make room for them.
 func TestHomePageShelf(t *testing.T) {
 	var ours []string
 	for _, e := range Entries() {
@@ -53,22 +54,28 @@ func TestHomePageShelf(t *testing.T) {
 	for name, c := range map[string]struct {
 		makers int
 		add    Add
+		ours   int
 		want   []string
 		link   []string
 	}{
-		"takes entries":    {0, Add{Takes: true}, []string{"room"}, []string{"/showcase#add"}},
-		"has three makers": {3, Add{Takes: true}, []string{"guest-001", "guest-002", "guest-003", "room"}, []string{"/showcase#add"}},
-		"has many makers":  {60, Add{Takes: true}, []string{"guest-001", "guest-002", "guest-003", "guest-004", "room"}, []string{"/showcase#add"}},
-		"names the hub":    {0, Add{Hub: hubShowcase}, []string{"room"}, []string{hubShowcase + "#add"}},
-		"has no form":      {2, Add{}, []string{"guest-001", "guest-002"}, nil},
+		"takes entries":    {0, Add{Takes: true}, 7, []string{"room"}, []string{"/showcase#add"}},
+		"has one maker":    {1, Add{Takes: true}, 6, []string{"guest-001", "room"}, []string{"/showcase#add"}},
+		"has two makers":   {2, Add{Takes: true}, 5, []string{"guest-001", "guest-002", "room"}, []string{"/showcase#add"}},
+		"has three makers": {3, Add{Takes: true}, 4, []string{"guest-001", "guest-002", "guest-003", "room"}, []string{"/showcase#add"}},
+		"has many makers":  {60, Add{Takes: true}, 7, []string{"guest-001", "guest-002", "guest-003", "guest-004", "room"}, []string{"/showcase#add"}},
+		"names the hub":    {0, Add{Hub: hubShowcase}, 7, []string{"room"}, []string{hubShowcase + "#add"}},
+		"has no form":      {2, Add{}, 6, []string{"guest-001", "guest-002"}, nil},
 	} {
 		makers := guests(c.makers)
 		if len(makers) > 1 {
 			makers[1].Pool = true // the strip gives a box no better place here
 		}
 		s := homeShelf(t, string(HomePage(Shelf{Makers: makers, Page: 2, Add: c.add})))
-		if got, want := slotsOf(s), append(slices.Clone(ours), c.want...); !slices.Equal(got, want) {
+		if got, want := slotsOf(s), append(slices.Clone(ours[:c.ours]), c.want...); !slices.Equal(got, want) {
 			t.Errorf("a gateway that %s: the shelf holds %q, want %q", name, got, want)
+		}
+		if n := len(slotsOf(s)); n%homeRow != 0 {
+			t.Errorf("a gateway that %s: the last row of %d boxes has a hole", name, n)
 		}
 		if got := roomLinks(s); !slices.Equal(got, c.link) {
 			t.Errorf("a gateway that %s: the empty box leads to %q, want %q", name, got, c.link)
@@ -150,7 +157,7 @@ func TestHomeCredits(t *testing.T) {
 
 	ada, bo, again, cy := guest("moss", false), guest("fern", false), guest("reed", false), guest("sedge", false)
 	bo.By, cy.By = "Bo", "Cy"
-	long, short = makersLine(t, Shelf{Makers: []Entry{ada, bo, again, cy}})
+	long, short = makersLine(t, Shelf{Makers: []Entry{ada, bo, again, cy}, Add: Add{Takes: true}})
 	if want := " with April Ai. The moss by Ada. The fern by Bo. The reed by Ada. The sedge by Cy."; !strings.HasSuffix(long, want) {
 		t.Errorf("with four boxes of other makers the line says %q, want %q at its end", long, want)
 	}

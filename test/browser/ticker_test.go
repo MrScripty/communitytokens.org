@@ -78,8 +78,8 @@ func tickerWalk(t *testing.T, vp viewport) {
 	}
 
 	motion(p, "no-preference")
-	if h := eval[float64](p, "its height", `document.querySelector(".zipper").getBoundingClientRect().height`); h > 50 {
-		t.Errorf("the moving ticker is %.0f px high, want one strip", h)
+	if h := eval[float64](p, "its height", `document.querySelector(".zipper").getBoundingClientRect().height / parseFloat(getComputedStyle(document.documentElement).fontSize)`); h > 3.1 {
+		t.Errorf("the moving ticker is %.1f rem high, want one strip", h)
 	}
 	overflow("while the ticker moves")
 	hoverShot(p, vp, "ticker", "moving", ".zipper")

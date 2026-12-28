@@ -102,6 +102,13 @@ func TestHomeMap(t *testing.T) {
 					t.Errorf("%s is labelled %q", b.name, labels[b.name])
 				}
 			}
+			// Two names on one line stand well apart, each beside its own computer.
+			for _, close := range eval[[]string](p, "names that meet", `(() => {
+				const at = [...document.querySelectorAll("#net-svg .node text")].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
+				return innerWidth < 1200 ? [] : at.flatMap(([n, a]) => at.filter(([o, b]) => o !== n && b.top < a.bottom && b.bottom > a.top && b.left > a.left && b.left - a.right < 20).map(([o, b]) => n + " and " + o + " are " + Math.round(b.left - a.right) + " px apart"));
+			})()`) {
+				t.Error(close)
+			}
 			if got := p.text("#net-list summary"); got != "List all 14 boxes" {
 				t.Errorf("under the drawing: %q", got)
 			}
@@ -226,7 +233,7 @@ func TestHomeMapStaysPut(t *testing.T) {
 }
 
 // TestHomeMenuFolds: on a phone the menu stands behind a button that says whether it is open, and a
-// link in it closes it. A wider screen shows the menu and no button.
+// link in it closes it. A laptop shows the menu and no button.
 func TestHomeMenuFolds(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
@@ -248,7 +255,7 @@ func TestHomeMenuFolds(t *testing.T) {
 	if got := eval[string](p, "the head", look); got != "button, no menu, false" {
 		t.Errorf("after a link: %s", got)
 	}
-	w := newTab(t, viewport{name: "home-menu-wide", width: 1024, height: 768, scale: 1})
+	w := newTab(t, viewport{name: "home-menu-wide", width: 1280, height: 800, scale: 1})
 	openHome(w, f)
 	if got := eval[string](w, "the head", look); !strings.HasPrefix(got, "no button, menu") {
 		t.Errorf("a wide screen shows %s", got)

@@ -128,3 +128,13 @@ step, from any page and from an invite link (`?ref=`). Other fragments work as t
 - Boxes that makers send show here too: the four newest, before the empty box.
 - Frankfurt and Singapore show our seven boxes, and their empty box leads to the
   Showcase on communitytokens.org, as it does on `/showcase`.
+
+## After the review of the built page, 28 December
+
+- From 1920 px on the letters are 20 px and more, as Sev asked, since the old page had
+  that. On a phone Donate may move into the menu.
+- The shelf keeps full rows of four. With one, two or three boxes of makers the last of
+  our seven make room, and "See the whole Showcase" has them all.
+- "Yes, it is running" and "Not yet" are two flat notes. The picture draws them as cards,
+  which look like things to press.
+- The menu folds below 1160 px, and closed windows come back from the one taskbar.

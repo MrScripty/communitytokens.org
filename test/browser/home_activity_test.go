@@ -664,6 +664,12 @@ func TestHomeActivityLayout(t *testing.T) {
 						if (innerHeight > 600) for (const b of innerWidth > 700 ? buttons : buttons.slice(0, 1)) if (b.bottom > foot) out.push("a main button ends at " + Math.round(b.bottom) + " of " + foot);
 					}
 					if (document.documentElement.scrollWidth > innerWidth) out.push("the page scrolls sideways");
+					// Every line has its rows whole: names of the length people give, and what the engine did not report.
+					const last = lines.filter((li) => li.checkVisibility()).at(-1), end = w.querySelector(".last-line");
+					if (last && end.getBoundingClientRect().top - Math.max(...[...last.querySelectorAll("b, span, time")].map((e) => e.getBoundingClientRect().bottom)) < 6) out.push("the last line stands on the rule");
+					const said = [...end.children].filter((e) => e.checkVisibility() && e.textContent), base = (e) => { const i = e.appendChild(document.createElement("i")); i.style.cssText = "display:inline-block"; const y = i.getBoundingClientRect().bottom; i.remove(); return y; };
+					if (said.length === 2 && Math.abs(said[0].getBoundingClientRect().top - said[1].getBoundingClientRect().top) < 12 && Math.abs(base(said[0]) - base(said[1])) > 0.6) out.push("the two texts of the foot stand at two heights");
+					if (innerWidth >= 1360) for (const li of lines.filter((li) => li.checkVisibility())) if (li.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(li).fontSize)) out.push(li.textContent + " takes two lines");
 					for (const el of w.querySelectorAll("*")) {
 						const e = el.getBoundingClientRect();
 						if (e.width && (e.left < r.left - 0.5 || e.right > r.right + 0.5 || e.bottom > r.bottom + 0.5) && !el.closest(".titlebar")) out.push(el.tagName + " " + el.textContent.slice(0, 40) + " runs out of the panel");

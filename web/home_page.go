@@ -9,13 +9,24 @@ import (
 // homeMakers is how many boxes of other makers stand on the landing page: the newest of them.
 const homeMakers = 4
 
+// homeRow is how many boxes stand in a row of that shelf on a laptop.
+const homeRow = 4
+
 // HomePage is the landing page at /: our own entries in shelf order, the newest of other makers behind
-// them, and the empty box where s knows of a form. It has one shelf, so s.Page counts for nothing.
+// them, and the empty box where s knows of a form. Where a few boxes would begin a row that they do not fill,
+// the last of ours make room for them. It has one shelf, so s.Page counts for nothing.
 func HomePage(s Shelf) []byte { return tagged(homePage(s), PreviewTags("/", s.Site)) }
 
 // homePage is HomePage without the tags of its preview, which Handler writes for each request.
 func homePage(s Shelf) []byte {
 	d := homeShelves{Entries: Entries(), Makers: s.Makers[:min(homeMakers, len(s.Makers))], Add: s.Add}
+	all := len(d.Entries) + len(d.Makers)
+	if d.Add.Form() != "" {
+		all++
+	}
+	if over := all % homeRow; all-over >= 2*homeRow {
+		d.Entries = d.Entries[:len(d.Entries)-over]
+	}
 	d.Credits = creditsOf(slices.Concat(d.Entries, d.Makers))
 	return fill("home", d)
 }
@@ -33,11 +44,11 @@ func homeStanding(i int, e Entry) standing {
 	e.On = ""
 	switch {
 	case e.Guest: // smaller on a phone, as guestSizes are
-		return standing{e, "(max-width: 700px) 120px, (max-width: 1239px) 160px, 240px", true}
+		return standing{e, "(max-width: 700px) 120px, (max-width: 1239px) 160px, (max-width: 1919px) 240px, 320px", true}
 	case i == 0:
 		return standing{e, "(max-width: 900px) 160px, (max-width: 1239px) 240px, 320px", true}
 	}
-	return standing{e, "(max-width: 1239px) 160px, 240px", true}
+	return standing{e, "(max-width: 1239px) 160px, (max-width: 1919px) 240px, 320px", true}
 }
 
 // credits say who made the boxes on the landing page, from the entries' own By fields. Maker made most of

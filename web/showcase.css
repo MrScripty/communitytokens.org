@@ -3724,6 +3724,17 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
 /* Where the visitor's own colours replace ours, what is chosen takes the highlight of the system. */
 @media (forced-colors: active) {
+  /* Their signs are pictures in black, so the buttons keep the faces that these stand on. */
+  .title-buttons button,
+  .calm {
+    forced-color-adjust: none;
+    color: #000;
+  }
+
+  .calm {
+    background: var(--grey);
+  }
+
   .tabs button[aria-pressed="true"],
   .tabs button[aria-pressed="true"] span,
   .task .btn[aria-current="true"],
