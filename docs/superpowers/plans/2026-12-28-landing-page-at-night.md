@@ -53,6 +53,7 @@
 **Files:** `web/index.html`, `web/home.css`, `web/showcase.css` (shared rules only), `web/style.css`; browser tests for the head, ticker, menu, map, activity, widths.
 
 - [ ] Port the mock-up to the real markup: head, ticker with a pause that is remembered as on the Showcase, opening, sign, shelf, How it works, doors, hall, street, footer. Phone, tablet and large screens.
+- [ ] The taskbar and the Start menu of the Showcase (templates `start`, `tray`, `street`'s menu, `showcase-shared.js`), with this page's parts marked as one scrolls. The mock-up was drawn before Sev asked for it, so its pictures lack it. The page ends above it, a focused field and the open forms are never under it, and a skip link or a fragment lands clear of it. The two parts for the forms open their doors. Test `TestHomeTaskbar`, at 1440 and at 390.
 - [ ] The wire joins the real places of the gateway, the sign and the sections at every width.
 - [ ] `TestHomeWeight`, `TestHomeWidths`, `TestHomeWire`, `TestHomeWithoutScript`.
 

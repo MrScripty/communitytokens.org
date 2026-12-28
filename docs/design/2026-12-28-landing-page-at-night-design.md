@@ -42,7 +42,8 @@ other pages' look, and the pictures of the Showcase.
 
 1. **Head.** Logo, name, the two taglines, the menu as today, Donate. On a phone
    the menu folds.
-2. **Ticker.** Its three lines, word for word, with a button that pauses all motion.
+2. **Ticker.** Its three lines, word for word. It stops with the taskbar's Pause motion
+   and with a button of its own.
 3. **The network now.** The window "Global Compute Network" holds the live map of
    ADR 0071, its three figures, its key, the list of every box and the link to the
    dashboard. Beside it: the headline **"AI that runs on computers people share"**
@@ -60,6 +61,12 @@ other pages' look, and the pictures of the Showcase.
 7. **Join the Community.** The hall, "There is room at the table", GitHub, the
    players, the Compute Community Centre and its proposal, Donate.
 8. **The street and the footer,** with the partners and the licences as today.
+9. **The taskbar,** as on the Showcase, fixed to the bottom of the screen: Start with its
+   menu, the parts of this page (Network, Games and apps, How it works, Share your
+   computer, Get an API key), Pause motion, the count of computers awake, and the clock.
+   On a phone: Start, Network, Games, Share, Key. Sev, 28 December, on the live
+   Showcase: "I love the new design thing when the start button for Windows at the
+   bottom. Can we revamp all the pages then in the same style?"
 
 One lime wire runs from the gateway on the map to the sign, through the shelf, How it
 works and the two doors, into the hall.
