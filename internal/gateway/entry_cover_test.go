@@ -578,7 +578,11 @@ func TestCoverPress(t *testing.T) {
 	if cap(coverDesk.slot) != 1 || coverDesk.wait != 5*time.Second {
 		t.Errorf("the gateway's press takes %d at a time and waits %v", cap(coverDesk.slot), coverDesk.wait)
 	}
+	// The tests that send entries use this press at the same time, so a turn may take longer than its wait.
 	out, ctype, err := normalCover(raw)
+	for errors.Is(err, errCoverBusy) {
+		out, ctype, err = normalCover(raw)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
