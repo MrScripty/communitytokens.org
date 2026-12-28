@@ -6,6 +6,11 @@
 # Usage: deploy/admin.sh [--target NAME] COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   --target NAME works on the gateway in deploy/aws/NAME.env, where the hub is the default (ADR 0062)
 #   deploy/admin.sh invite "Sev's laptop"
+#   deploy/admin.sh invite-tree [BOX]              (who invited whom, with the day each box joined and its first call for another key)
+#   deploy/admin.sh owner-invites [PLACES [DAYS [BOXES]]]   (the invites that box owners make: places a box has, 3 until set; days a new one works, 30 until set; boxes they all bring in 24 hours, 50 until set; 0 places turns them all off at once; alone it shows the numbers)
+#   deploy/admin.sh owner-invites --clear          (back to 3, 30 and 50)
+#   deploy/admin.sh invites-off BOX [--branch] | invites-on BOX [--branch]   (stops invites from one box, or from it and every box below it in the tree with their open ones ended; lets them again)
+#   deploy/admin.sh void-invites BOX               (ends one box's open invites)
 #   deploy/admin.sh key-rate 40
 #   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 32768; 4096 until set)
 #   deploy/admin.sh thinking-tokens 8192   (the limit for a call that thinks, 1 to 32768; by each box's speed and context until set)

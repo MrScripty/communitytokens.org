@@ -22,7 +22,8 @@ import (
 const (
 	// maxTitle is the longest title the admin can set, in characters.
 	maxTitle = 24
-	// minSlots is how many rows the Hall of Fame shows at least; rows with no box read "Awaiting player".
+	// minSlots is how many rows the Hall of Fame shows at least until the Genesis deadline; rows with no
+	// box read "Awaiting player".
 	minSlots = 7
 	// topContributors is how many boxes the contributor board holds.
 	topContributors = 10
@@ -33,14 +34,18 @@ const (
 var classOrder = []string{"public-ai-supporter", "network-node", "compute-provider", "gpu-contributor", genesisBadge}
 
 // leaderboardView is /api/leaderboard. Founding holds a row for each founding box, in enrollment
-// order; Slots is how many rows the Hall of Fame shows, at least seven. RecruitmentOpen is true until
-// the Genesis deadline, the end of the date Genesis Member's rule names, Vancouver time.
+// order. RecruitmentOpen is whether a box that joins now becomes a founding player: true until the
+// Genesis deadline, the end of FoundingUntil, Vancouver time, which is the date Genesis Member's rule
+// names. Boxes join all the same after it. Slots is how many rows the Hall of Fame shows: at least
+// seven until the deadline, and one for each founding box after it, when a free place can no longer
+// be won.
 type leaderboardView struct {
 	Founding        []foundingRow    `json:"founding"`
 	Contributors    []contributorRow `json:"contributors"`
 	FoundingCount   int              `json:"founding_count"`
 	Slots           int              `json:"slots"`
 	RecruitmentOpen bool             `json:"recruitment_open"`
+	FoundingUntil   string           `json:"founding_until"` // as 2026-12-31
 }
 
 // foundingRow is one founding player. DisplayName is what the producer entered at enrollment, ""
@@ -53,6 +58,22 @@ type foundingRow struct {
 	Class       string        `json:"class"`
 	Badges      []leaderBadge `json:"badges"`
 	EnrolledAt  time.Time     `json:"enrolled_at"`
+	boardComputer
+}
+
+// boardComputer is what a row says of its box's computer, for a page to draw it: the status and the
+// parts of the hardware that tell the kinds of computer apart, each as the box's public card has it
+// (cardOf) and under the same name.
+type boardComputer struct {
+	Status   string        `json:"status"` // the box's: online or offline
+	Hardware boardHardware `json:"hardware"`
+}
+
+// boardHardware is the system and the GPU on the box's latest card, each "" when the card names none
+// or the box has sent no card.
+type boardHardware struct {
+	OS  string `json:"os"`
+	GPU string `json:"gpu"`
 }
 
 type leaderBadge struct {
@@ -73,6 +94,7 @@ type contributorRow struct {
 	Calls       int     `json:"calls"`
 	Tokens      int64   `json:"tokens"`
 	HoursOnline float64 `json:"hours_online"` // connected time, an open connection counted to now, to a tenth of an hour
+	boardComputer
 }
 
 // iconImage is where web/ serves a badge icon: the 24×24 file.
@@ -131,13 +153,27 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 		return v, err
 	}
 	if gb, ok := badges.Get(genesisBadge); ok {
-		v.RecruitmentOpen = now.Before(dayAfter(gb.Params))
+		deadline := dayAfter(gb.Params)
+		v.RecruitmentOpen = now.Before(deadline)
+		v.FoundingUntil = deadline.AddDate(0, 0, -1).Format(time.DateOnly)
 	}
 	var shown []store.Box
+	byName := map[string]store.Box{}
 	for _, b := range boxes {
 		if !b.Disabled && !isTest(b.Name) {
 			shown = append(shown, b)
+			byName[b.Name] = b
 		}
+	}
+	// Only a box on a board has its card read, and once, so a box on both says the same on each.
+	computers := map[string]boardComputer{}
+	computer := func(box string) boardComputer {
+		c, ok := computers[box]
+		if !ok {
+			c = g.boardComputer(byName[box])
+			computers[box] = c
+		}
+		return c
 	}
 	slices.SortStableFunc(shown, func(a, b store.Box) int {
 		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
@@ -151,10 +187,14 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 			continue
 		}
 		v.Founding = append(v.Founding, foundingRow{Rank: len(v.Founding) + 1, Box: b.Name, DisplayName: b.DisplayName,
-			Class: playerClass(b.Title, held), Badges: held, EnrolledAt: b.CreatedAt.UTC()})
+			Class: playerClass(b.Title, held), Badges: held, EnrolledAt: b.CreatedAt.UTC(),
+			boardComputer: computer(b.Name)})
 	}
 	v.FoundingCount = len(v.Founding)
-	v.Slots = max(minSlots, v.FoundingCount)
+	v.Slots = v.FoundingCount
+	if v.RecruitmentOpen {
+		v.Slots = max(minSlots, v.FoundingCount)
+	}
 
 	for _, b := range shown {
 		t, ok := totals[b.Name]
@@ -182,8 +222,20 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 	}
 	for i := range v.Contributors {
 		v.Contributors[i].Rank = i + 1
+		v.Contributors[i].boardComputer = computer(v.Contributors[i].Box)
 	}
 	return v, nil
+}
+
+// boardComputer is b's status from the hub, offline when the hub has no word of the box, and the
+// system and GPU of the latest card it sent, which an offline box keeps.
+func (g *Gateway) boardComputer(b store.Box) boardComputer {
+	hw := hardwareOf(sentCard(b).Hardware)
+	c := boardComputer{Status: "offline", Hardware: boardHardware{OS: hw.OS, GPU: hw.GPU}}
+	if g.hub.Online(b.Name) {
+		c.Status = "online"
+	}
+	return c
 }
 
 // leaderBadges is the badges a box holds in award order, each the manifest still lists.
