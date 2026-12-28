@@ -640,19 +640,15 @@ features off anyway.
 ### Before switching it on
 
 The page on security and privacy says what Google hears and links to Google's own
-words, which its terms ask for. Four questions are for a lawyer:
+words, which its terms ask for. What a steward should know:
 
-- **European Union and United Kingdom:** a count without cookies still reads the
-  screen size and sends the network address to Google. Does that take consent
-  first, and on which ground does the Foundation rest it? Frankfurt asks this
-  most, and visitors from Europe open the Vancouver site as well.
-- **Quebec:** its Law 25 has technology that can locate or profile a person off
-  until that person turns it on. Does a count by city fall under it?
-- **Canada:** the figures leave the country. Does the page say enough of that, and
-  should it name a person to ask about privacy?
-- **Google's terms:** they take no name of a person, and the name of a box, which
-  its owner chose, is in the address of its pages. They forbid changing the
-  script, and ours hands it a notepad in place of the cookie.
+- The count sets no cookie. It reads the screen size and sends the visitor's
+  network address to Google, from which Google works out country and city.
+- The figures leave the country of the gateway.
+- Google's terms take no name of a person. The name of a box, which its owner
+  chose, is in the address of its pages.
+
+Sev decided on 28 December 2026 to count on all three gateways.
 
 In Google Analytics accept the data processing terms: Admin, Account settings,
 Account details.

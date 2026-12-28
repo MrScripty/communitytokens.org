@@ -45,7 +45,7 @@ Chrome 159 with a server on the same computer in Google's place:
   title that the gateway wrote into the page for shared links (ADR 0080), with "Hero Profile" in place of the name
   that an owner typed for a box, the origin of the referrer, three `utm_`
   words, a number for the visit, and names from a fixed list. It never reads the address of the page beyond
-  those words and whether the fragment starts with `#invite=`.
+  those words. Whether an invite link led here it hears from `web/invite-link.js`, as yes or no.
 - **A notepad in memory takes the place of the cookie.** The frame's script of ours defines
   `document.cookie` and `window.origin` for Google's script before it loads. What is written there goes away with the
   frame. The browser enforces the sandbox whatever these two say.
@@ -69,9 +69,9 @@ Chrome 159 with a server on the same computer in Google's place:
   `docs/operations.md`, "Counting visits", explains each figure to the steward.
 - The notepad rests on how Google's script works inside. When Google changes that, the count may stop, and nothing else
   breaks. `TestVisitsWithGooglesScript` runs a copy of the script that is fetched by hand; the repository holds none.
-- Google sees the network address of each visitor who is counted, and by default works out the city. Whether that
-  takes a consent banner in the European Union is a question for a lawyer, and it matters most for Frankfurt.
-  `docs/operations.md`, "Before switching it on", lists the questions.
+- Google sees the network address of each visitor who is counted, and by default works out the city. Sev decided on
+  28 December 2026 to count on all three gateways. `docs/operations.md`, "Before switching it on", says what a
+  steward should know.
 - Should Google's script turn hostile, it keeps what any such script in a sealed frame has: it knows what this record lets
   the page tell, it can send false figures to our property, and it can use the visitor's processor and connection
   while the page is open. It reaches no key, field, address, cookie or storage of ours
