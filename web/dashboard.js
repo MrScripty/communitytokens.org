@@ -460,6 +460,8 @@ function main(handed, takeKey) {
           const t = tokensOf(e);
           p.append(["call finished", e.box, model, t === null ? "tokens not reported" : plural(t, "token", "tokens"),
             finite(e.tokens_per_second) ? num(e.tokens_per_second) + " tok/s" : ""].filter(Boolean).join(" "));
+        } else if (e.status === CT.LEFT) {
+          p.append(["caller stopped waiting", e.box, model].filter(Boolean).join(" "));
         } else {
           p.append(span("bad", ["call ended", e.box, model, "status " + e.status].filter(Boolean).join(" ")));
         }
