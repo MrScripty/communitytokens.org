@@ -150,8 +150,9 @@ func TestAddKeepsToTheRules(t *testing.T) {
 		if m := regexp.MustCompile(`(?i)<style|\sstyle\s*=|\son[a-z]+\s*=|javascript:`).FindString(page); m != "" {
 			t.Errorf("%s: the page has %q", name, m)
 		}
+		tags := string(PreviewTags("/showcase", "")) // the page's own address and picture, which the browser never loads
 		for _, m := range regexp.MustCompile(`https?://[^"\s<]*`).FindAllString(page, -1) {
-			if !links[m] && m != "https://" && m != "https://example.org/play" && m != hubShowcase+"#add" { // how an address starts, and one as an example
+			if !links[m] && !strings.Contains(tags, `"`+m+`"`) && m != "https://" && m != "https://example.org/play" && m != hubShowcase+"#add" { // how an address starts, and one as an example
 				t.Errorf("%s: the page names %q", name, m)
 			}
 		}

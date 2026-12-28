@@ -152,3 +152,44 @@ scales to each size with the filter it uses for Member. `eow_logo.py` cuts the l
 from the Founder cut: the round logo on its dark ground, 192 px for the source and 96 px for the Marks
 tile (the master is drawn by hand, in prompts.json). Each takes `--check`, which compares the file on disk with what the script would
 write, byte for byte.
+
+## Previews of the pages
+
+`page_previews.py` draws the picture that a shared link to a page shows in WhatsApp, on LinkedIn and
+elsewhere (ADR 0080), and writes it to `web/img/preview/`. Give it names to draw only those:
+
+```sh
+python3 tools/art/page_previews.py               # draws all of them
+python3 tools/art/page_previews.py badges donate # draws two
+go test ./web/ -run Preview
+```
+
+A new page needs both of these, and `TestEveryPageHasAPreview` fails without them:
+
+1. An entry in the table in `web/preview.go`: the page's path, a title and a line of its own that say
+   what one finds there, the picture, and what the picture shows. The gateway writes the tags into the
+   page. A page that is a template of its own calls `web.PreviewTags(path, site)`, and a page that
+   stands for one thing among many, such as one computer, gives `web.As` a preview of its own.
+2. A scene in `page_previews.py`, a function under `@scene` named after the picture. It draws on 400 by
+   210 pixels, which the script enlarges three times to 1200 by 630.
+
+A scene follows these rules:
+
+- What matters stands in the middle 210 by 210, since WhatsApp may cut a square from the centre.
+- Its few words are two or three times the size of the font's own pixels, so they read when the picture
+  is 300 pixels wide. Look at it at that size.
+- It has a place of its own, built from the site's art, and holds no figure that changes.
+- The file stays under 300 KB, above which WhatsApp shows no picture.
+
+## Previews that the gateway draws
+
+A Hero Profile and a maker's game or app have a picture that the gateway draws while it runs
+(`internal/preview`, ADR 0081). `previews.py` makes the scenes behind them from the site's art: the
+roof with the smiling computer and the empty sign, and the shelf with and without the lime light. The
+places in them, such as the face of the sign, stand in the Go code too, so change both together, and
+raise `Look` in `internal/preview/preview.go`.
+
+```sh
+python3 tools/art/previews.py
+go test ./internal/preview/
+```

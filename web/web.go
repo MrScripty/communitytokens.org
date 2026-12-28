@@ -2,6 +2,7 @@
 // embedded in the gateway: index.html, dashboard.html, badges.html, leaderboard.html, donate.html, their scripts and
 // stylesheet, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
 // badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0027),
+// the pictures that a shared link shows in img/preview (preview.go, ADR 0080),
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
 // the shop that they stand in,
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
@@ -22,7 +23,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js network-map.js own-box.js presence.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js style.css showcase.css showcase-add.css entry.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js network-map.js own-box.js presence.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js style.css showcase.css showcase-add.css entry.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
 var files embed.FS
 
 var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)
@@ -62,12 +63,22 @@ func newFile(body []byte, ctype string) file {
 	return file{body: body, ctype: ctype, etag: `"` + hex.EncodeToString(sum[:16]) + `"`, cache: "no-cache"}
 }
 
+// pagePath is where the site serves the page in an embedded file: index.html at / and badges.html at
+// /badges.
+func pagePath(file string) string {
+	if file == "index.html" {
+		return "/"
+	}
+	return "/" + strings.TrimSuffix(file, ".html")
+}
+
 // Handler serves the landing page at /, the dashboard at /dashboard, the badges page at /badges, the leaderboard at /leaderboard,
 // the donation page at /donate, the showcase and the colours of its boxes, written from entries.json, at
 // /showcase and /entries.css, and each other embedded file at its own path; every other path is 404.
-// Each file carries an ETag, so a reload revalidates without downloading again.
+// Each page carries the tags of its preview, under the address that At or As gave the request. Each
+// file carries an ETag, so a reload revalidates without downloading again.
 func Handler() http.Handler {
-	byPath := map[string]file{}
+	byPath, pages := map[string]file{}, map[string]file{}
 	err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -85,23 +96,9 @@ func Handler() http.Handler {
 		case strings.HasPrefix(name, "img/badges/") && !strings.HasPrefix(name, "img/badges/art/"):
 			f.cache = badgeCache
 		}
-		switch name {
-		case "index.html":
-			name = ""
-		case "dashboard.html":
-			name = "dashboard"
-		case "badges.html":
-			name = "badges"
-		case "leaderboard.html":
-			name = "leaderboard"
-		case "donate.html":
-			name = "donate"
-		case "hero.html":
-			name = "hero"
-		case "browser-node.html":
-			name = "browser-node"
-		case "security.html":
-			name = "security"
+		if path.Ext(name) == ".html" {
+			pages[pagePath(name)] = f
+			return nil
 		}
 		byPath["/"+name] = f
 		return nil
@@ -109,14 +106,16 @@ func Handler() http.Handler {
 	if err != nil {
 		panic(err) // the files are compiled in; a failure here is a build error
 	}
-	byPath["/showcase"] = newFile(showcasePage(Entries(), Add{}), types[".html"])
+	pages["/showcase"] = newFile(showcasePage(Entries(), Add{}), types[".html"])
 	byPath["/entries.css"] = newFile(entrySheet(), types[".css"])
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f, ok := byPath[r.URL.Path]
-		if !ok && isHeroBoxPath(r.URL.Path) {
-			f, ok = byPath["/hero"]
+		name := r.URL.Path
+		if isHeroBoxPath(name) {
+			name = "/hero"
 		}
-		if !ok {
+		f, ok := byPath[name]
+		page, isPage := pages[name]
+		if !ok && !isPage {
 			http.NotFound(w, r)
 			return
 		}
@@ -124,6 +123,9 @@ func Handler() http.Handler {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
+		}
+		if isPage {
+			f = withPreview(r, page, name)
 		}
 		h := w.Header()
 		h.Set("Content-Type", f.ctype)

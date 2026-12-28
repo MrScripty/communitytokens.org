@@ -31,6 +31,7 @@ import (
 	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 const (
@@ -124,6 +125,7 @@ type Gateway struct {
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
 	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
+	drawn             drawnShelf         // the previews of shared links that stand for one box or one maker's entry (drawn.go)
 	entryTries        *rateWindow        // bounds the entries sent for the showcase, the refused ones included, per key and per client address
 	entrySends        openSends          // the entries being sent now
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
@@ -210,6 +212,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/constellation/leave", g.leaveConstellation)
 	m.HandleFunc("GET /showcase", g.showcaseShelves)
 	m.HandleFunc("GET /showcase/{name}", g.showcaseEntry)
+	m.HandleFunc("GET /showcase/{name}/preview.png", g.makerPreview)
+	m.HandleFunc("GET /hero/{box}", g.heroPage)
+	m.HandleFunc("GET /hero/{box}/preview.png", g.heroPreview)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
 	m.HandleFunc("GET /install.sh", g.installScript)
@@ -313,7 +318,7 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.Site.ServeHTTP(w, r)
+	g.Site.ServeHTTP(w, web.At(r, g.baseURL()))
 }
 
 // SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional

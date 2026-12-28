@@ -211,8 +211,14 @@ func TestNoThirdPartyRequests(t *testing.T) {
 				}
 			}
 		}
+		inPreview := map[string]bool{} // the page's own whole address and its picture's, which the browser never loads
+		for _, tag := range []string{"og:url", "og:image"} {
+			for _, u := range tagsOf(html)[tag] {
+				inPreview[u] = strings.HasPrefix(u, firstSite+"/")
+			}
+		}
 		for _, m := range regexp.MustCompile(`https?://[^"\s<]*`).FindAllString(html, -1) {
-			if !links[m] {
+			if !links[m] && !inPreview[m] {
 				t.Errorf("%s names %q", page, m)
 			}
 		}
@@ -266,6 +272,9 @@ func TestAssetsEmbedded(t *testing.T) {
 		for _, m := range regexp.MustCompile(`"(/(?:img|fonts)/[^"]+)"`).FindAllStringSubmatch(read(t, name), -1) {
 			refs = append(refs, m[1])
 		}
+	}
+	for _, p := range Previews() { // the sites that show a link to a page load these
+		refs = append(refs, p.Picture)
 	}
 	for _, e := range Entries() { // the showcase draws these from entries.json
 		refs = append(refs, e.pictures()...)

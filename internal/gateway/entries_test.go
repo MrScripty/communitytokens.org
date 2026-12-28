@@ -154,7 +154,7 @@ func TestEntriesWithoutTheFlag(t *testing.T) {
 // with the old version still up, and taken down.
 func TestEntryFromSentToTakenDown(t *testing.T) {
 	t.Parallel()
-	e := newCoverEnv(t, normalCover)
+	e := newCoverEnv(t, newCoverPress().normal) // a press of its own: on a busy computer a turn at the shared one may take too long
 	key := e.maker("ada")
 	if got := e.do("GET", entriesPath, nil).want(t, http.StatusOK); strings.TrimSpace(string(got.body)) != "[]" {
 		t.Errorf("an empty shelf reads %s", got.body)
