@@ -13,10 +13,12 @@
 <link rel="stylesheet" href="/showcase.css">
 <link rel="stylesheet" href="/entries.css">
 <link rel="stylesheet" href="/home.css">
+<link rel="stylesheet" href="/home-heroes.css">
 <script src="/common.js" defer></script>
 <script src="/network-map.js" defer></script>
 <script src="/presence.js" defer></script>
 <script src="/showcase-shared.js" defer></script>
+<script src="/home-heroes.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/home.js" defer></script>
 <script src="/window-buttons.js" defer></script>
@@ -177,6 +179,44 @@
   </div></section>
 
   <div class="strung" aria-hidden="true"><div class="bulbs"></div><i class="v"></i></div>
+
+  <section id="heroes" class="heroes waits" aria-label="Heroes">
+    <i class="v" aria-hidden="true"></i>
+    <div class="desk">
+      <div id="hero-day" class="win today" hidden>
+        <div class="bar"><img src="/img/icons/people-star-24.png" width="24" height="24" alt="" loading="lazy"><h2>Hero of the day</h2><time class="dated"></time></div>
+        <div class="today-in">
+          <div class="signal" role="img">
+            <picture><source media="(max-width: 1279px)" srcset="/img/figures/signal-phone.webp"><img class="city" src="/img/figures/signal.webp" width="380" height="180" alt="" loading="lazy"></picture>
+            <img class="caped" width="1152" height="84" alt="" loading="lazy">
+            <img class="pet beside-it" width="768" height="84" alt="" loading="lazy" hidden>
+          </div>
+          <div class="praise">
+            <h3><bdi></bdi></h3>
+            <p class="where"></p>
+            <p class="deed"></p>
+            <div class="acts"><a class="btn go share" href="#share-your-computer">Share yours too</a><a class="btn meet" href="/hero">Meet this hero</a></div>
+          </div>
+        </div>
+        <div class="turns"><p>The day goes to whoever has waited longest. Calls and speed play no part.</p><p>Next hero at midnight, Vancouver time</p></div>
+      </div>
+      <h2 class="sign" id="awake-title">Who is awake now?</h2>
+      <p id="awake-now" class="awake-now needs-js">Waiting for the computers.</p>
+      <noscript><p class="awake-now">The windows need JavaScript.</p></noscript>
+      <div class="wall">
+        <svg class="cables" aria-hidden="true"></svg>
+        <ul id="windows" class="flats" aria-labelledby="awake-title">
+          <li class="on free"><a href="#share-your-computer"><span class="flat"><img class="interior" src="/img/figures/room-free.webp" width="138" height="108" alt="" loading="lazy"><b class="paper">Free</b><img class="pet" src="/img/showcase/cast-cat.webp" width="768" height="84" alt="" loading="lazy"></span><span class="sill"></span><span class="nameplate"><b>A free window</b> <small>Yours?</small></span></a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="plinth">
+      <div class="desk">
+        <p id="founding" class="genesis" hidden><img src="/img/badges/genesis-member@2x.png" width="176" height="62" alt="" loading="lazy"><span>Computers that join by <span class="nowrap">31 December</span> 2026 are founding members, and wear the Genesis Member badge.</span></p>
+        <p id="room-key" class="room-key" hidden>Look in at the windows: an easel stands for pictures, a television for videos, a record player for sound, and a bookshelf for 1,000 calls.</p>
+      </div>
+    </div>
+  </section>
 
   <section class="desk" aria-labelledby="how-title"><div class="glowing">
     <div class="window how" id="how-it-works">
@@ -586,6 +626,7 @@
   <div class="parts">
     <a class="btn" href="#network-window" data-window="network-window"><img src="/img/showcase/mac-on.svg" width="20" height="16" alt=""><span>Network</span></a>
     <a class="btn" href="#games-title"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Games and apps</i><i class="brief">Games</i></span></a>
+    <a class="btn heroes-part" href="#heroes"><img src="/img/icons/people-star-24.png" width="24" height="24" alt=""><span>Heroes</span></a>
     <a class="btn how-part" href="#how-it-works" data-window="how-it-works"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">How it works</i><i class="brief">How</i></span></a>
     <a class="btn" href="#share-your-computer"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><span><i class="long">Share your computer</i><i class="brief">Share</i></span></a>
     <a class="btn" href="#get-an-api-key"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Get an API key</i><i class="brief">Key</i></span></a>

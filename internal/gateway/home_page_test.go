@@ -165,7 +165,7 @@ func TestHomeFoundingLine(t *testing.T) {
 	}
 	fc.Advance(time.Second)
 	after := e.do("GET", "/", nil).want(t, http.StatusOK)
-	if strings.Contains(string(after.body), "founding members") {
+	if strings.Contains(string(after.body), line) { // the heroes keep a longer one, hidden until their script reads the day
 		t.Error("the line stands in the new year")
 	}
 	if before.hdr.Get("ETag") == after.hdr.Get("ETag") {

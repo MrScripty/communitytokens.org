@@ -328,6 +328,39 @@ again tomorrow".
 A computer that never answers a call for another key holds its inviter's place.
 Once such a box is dead, `release-name` frees its name and the place.
 
+## Take a box off the front page
+
+`GET /api/heroes` tells the front page which computer is the hero of the day and
+gives every enrolled computer a line. Owners are not asked first (ADR 0083). When
+one minds, or a name does not belong there, take the box off:
+
+```
+deploy/admin.sh feature-off BOX
+deploy/admin.sh feature-on BOX
+```
+
+- `feature-off BOX` applies from the next request on. The box leaves the hero of
+  the day, the windows and the lines. When it was the day's hero, the next in the
+  queue has the rest of the day. Its card, its Hero Profile, its badges and its
+  row on the leaderboard stay, and it goes on answering calls.
+- `feature-on BOX` shows it again, with its place in the queue. On the day it was
+  hero it is the hero again.
+- Each command prints what it did, or that the box is already in that state.
+- Each gateway has its own computers: for another city's, add `--target NAME`
+  before the command.
+
+A line can hold the title of a showcase page, in the words of whoever published it.
+When a title does not belong on the front page, disable the publisher's key
+(`disable-key ID`) or take back its vouch (`revoke-vouch key ID`). Its titles leave
+the lines within a minute, and the boxes they named stay. The page itself stays on
+the showcase.
+
+To see what the front page is told, read `https://communitytokens.org/api/heroes`:
+the day, its hero, and each computer's kind and line. The hero changes at
+midnight in Vancouver. A box that nobody may see at all is a case for
+`disable-box`, and one that should stop answering for a while is a case for
+`box-off`, which keeps its window.
+
 ## Take a box off for its producer
 
 A producer takes their own box off with `ct-agent leave`, which needs the

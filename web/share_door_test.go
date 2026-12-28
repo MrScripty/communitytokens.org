@@ -48,8 +48,8 @@ func TestFoundingLine(t *testing.T) {
 	if !slices.Equal(got, []string{line, line}) {
 		t.Errorf("the door says %q", got)
 	}
-	if page := string(HomePage(Shelf{})); strings.Contains(page, "founding") {
-		t.Error("the page tells of founding members with no day to join by")
+	if got := shareDoor(t, string(HomePage(Shelf{}))).find(byClass("founding")); len(got) > 0 {
+		t.Error("the door tells of founding members with no day to join by")
 	}
 }
 

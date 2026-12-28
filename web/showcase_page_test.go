@@ -11,7 +11,7 @@ import (
 
 // showcaseSheets are the style sheets of the showcase's own look: what its pages and the landing page
 // share, the form for makers, the page of one entry, and the landing page.
-var showcaseSheets = []string{"showcase.css", "showcase-add.css", "entry.css", "home.css"}
+var showcaseSheets = []string{"showcase.css", "showcase-add.css", "entry.css", "home.css", "home-heroes.css"}
 
 // served is a file of the site as a visitor's browser gets it.
 func served(t *testing.T, path string) string {

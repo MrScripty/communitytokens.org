@@ -94,6 +94,9 @@ type Hub struct {
 	// sets it to Gateway.checkBadges before the gateway serves; sweep says the sweep is asking. Nil
 	// checks nothing.
 	checkBadges func(ctx context.Context, box string, sweep bool)
+	// pickHero has the day's hero picked at the end of each sweep; NewGateway sets it to Gateway.pickHero.
+	// Nil picks none.
+	pickHero func(ctx context.Context)
 
 	conns connSet       // agent connections, and ServeAgent handlers, heartbeats and the badge sweep
 	quit  chan struct{} // closed by Close, which ends the badge sweep
@@ -400,7 +403,7 @@ func (h *Hub) checkBox(ctx context.Context, box string) {
 	}
 }
 
-// sweepBadges checks every box's rule badges once.
+// sweepBadges checks every box's rule badges once, and has the day's hero picked.
 func (h *Hub) sweepBadges(ctx context.Context) {
 	boxes, err := h.st.ListBoxes(ctx)
 	if err != nil {
@@ -411,6 +414,9 @@ func (h *Hub) sweepBadges(ctx context.Context) {
 		if h.checkBadges != nil {
 			h.checkBadges(ctx, b.Name, true)
 		}
+	}
+	if h.pickHero != nil {
+		h.pickHero(ctx)
 	}
 }
 
