@@ -236,7 +236,8 @@ deploy_run
 check "a connection lost before the upload stops the deploy" "1 " "${rc} $(cat "${work}/scp")"
 says "it says what could not be read" "could not read /opt/ct on the host"
 
-# A host out of reach: the script stops there, and its message leads to the runbook.
+# A host out of reach: the script stops there, and its message leads to the runbook, whose heading
+# TestOperationsRunbooks checks.
 stub=(STUB_SSH=down)
 for name in "" frankfurt; do
 	deploy_run ${name:+--target "${name}"} --status
@@ -244,7 +245,6 @@ for name in "" frankfurt; do
 	says "it tells an agent to stop and leave the rule" "An agent or a helper stops here, reports this, and leaves the security group as it is."
 	says "it points the operator to the runbook" 'Sev follows docs/operations.md, "When SSH is out of reach".'
 done
-check "the runbook it names exists" 1 "$(grep -c '^## When SSH is out of reach$' "${root}/docs/operations.md" || true)"
 stub=(STUB_JOB=0)
 
 # Refusals: each stops before the first connection.
