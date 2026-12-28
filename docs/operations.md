@@ -1,8 +1,8 @@
 # Operations
 
-How merges, gate changes, flaky tests, the change freeze, CI outages,
-switching a box off, the nightly backups, adding a region, the receipt key and
-the catalog refresh work.
+How merges, gate changes, flaky tests, the change freeze, CI outages, a way
+back to SSH, switching a box off, a key that floods the boxes, the nightly
+backups, adding a region, the receipt key and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -116,6 +116,87 @@ minute (read on 11 December 2026, when December's use stood at 353
 minutes). Read the remaining minutes before the freeze on Tuesday 15
 December 2026.
 
+## When SSH is out of reach
+
+`deploy/deploy.sh`, with `--status` too, stops with "SSH to ubuntu@ADDRESS
+failed. This computer's public address is ...". `deploy/admin.sh` ends with
+ssh's own error after up to 10 s. The gateway goes on serving.
+
+**An agent or a helper stops here, reports it, and leaves the security group
+as it is**, whatever AWS access the computer has. Sev holds the AWS account and
+changes the rule by hand (ADR 0073).
+
+Read ssh's error first. A timeout fits a changed address. "Permission denied"
+or "Host key verification failed" means the rule let the connection through:
+leave the rule alone and look for another cause. When the site is down as well,
+look at the server.
+
+Each gateway has a security group of its own, in its own region. A changed
+address closes SSH to all three, so repeat the steps for each:
+
+| Gateway | Its file | Check |
+|---|---|---|
+| Vancouver, the hub | `deploy/aws/infra.env` | `deploy/deploy.sh --status` |
+| Frankfurt | `deploy/aws/frankfurt.env` | `deploy/deploy.sh --target frankfurt --status` |
+| Singapore | `deploy/aws/singapore.env` | `deploy/deploy.sh --target singapore --status` |
+
+With the AWS CLI, from the repository's folder, on a network you trust:
+
+1. Set the gateway's file, and read its values and this computer's address:
+
+   ```
+   export AWS_PROFILE=communitytokens AWS_PAGER=
+   TARGET_FILE=deploy/aws/infra.env
+   REGION=$(sed -n 's/^REGION=//p' "$TARGET_FILE")
+   SECURITY_GROUP_ID=$(sed -n 's/^SECURITY_GROUP_ID=//p' "$TARGET_FILE")
+   NEW_IP=$(curl -4 -fsS https://checkip.amazonaws.com)
+   echo "$REGION $SECURITY_GROUP_ID $NEW_IP"
+   ```
+
+   For Frankfurt or Singapore, change the second line to its file from the
+   table. The last line prints the region, the group and the address: check that
+   the region is that gateway's, and stop if one of the three is missing.
+2. List the rules, and note the `sgr-` id of the port 22 rule:
+
+   ```
+   aws --region "$REGION" ec2 describe-security-group-rules \
+     --filters "Name=group-id,Values=$SECURITY_GROUP_ID" \
+     --query 'SecurityGroupRules[?!IsEgress].[SecurityGroupRuleId,IpProtocol,FromPort,ToPort,CidrIpv4,CidrIpv6,Description]' \
+     --output table
+   ```
+
+   When that rule names the new address already, stop: the cause is elsewhere.
+3. Add the new address, beside the old one:
+
+   ```
+   aws --region "$REGION" ec2 authorize-security-group-ingress \
+     --group-id "$SECURITY_GROUP_ID" \
+     --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$NEW_IP/32,Description=operator}]"
+   ```
+
+4. Run the gateway's check from the table. It prints "connected; host key
+   matches deploy/aws/known_hosts". When it fails, repeat step 2 to
+   read the new rule's id, remove that rule with the command in step 5, and look
+   for another cause.
+5. Remove the old rule, by the id from step 2:
+
+   ```
+   aws --region "$REGION" ec2 revoke-security-group-ingress \
+     --group-id "$SECURITY_GROUP_ID" --security-group-rule-ids sgr-OLD
+   ```
+
+6. Repeat step 2. It lists five rules: 80 and 443, each for `0.0.0.0/0` and
+   `::/0`, and 22 once, for the new address. Run the check again.
+
+In the AWS console: open EC2 in the region the file names, then Security
+Groups, the group with that `SECURITY_GROUP_ID`, Inbound rules, Edit inbound
+rules. Add a rule of type SSH with source My IP and description `operator`,
+and save. Run the check. Edit the rules again, delete the old SSH rule, and
+save. One SSH rule stays. Run the check again.
+
+With AWS out of reach as well, deploys and admin commands wait: ADR 0073 says
+what that means.
+
 ## Raising the key limit before an event
 
 The gateway allows 5 new consumer keys per client address each hour by
@@ -213,6 +294,95 @@ deploy/admin.sh rate-limit --clear
   setting leaves it as it is.
 
 The decision is ADR 0039.
+
+## A key that floods the boxes
+
+Each gateway has its own keys, limits and ledger. These commands work on the
+hub. For another gateway, put its name first, as in
+`deploy/admin.sh --target frankfurt disable-key LABEL`, and read the ledger at
+that gateway's address.
+
+**Find the key.** The ledger shows a key's label, the six characters after
+`ctk_`. The dashboard lists the last 50 calls. This counts the newest 500, the
+most one request gives:
+
+```
+curl -fsS 'https://communitytokens.org/api/ledger?limit=500' |
+  jq -r '.rows[].key' | sort | uniq -c | sort -rn | head
+```
+
+Calls refused with 401, 403 or 429 "rate limit" leave no row. A call that a full
+box turns away, 429 "box busy", has one.
+
+**Stop that key.** Check the label first: this command has no undo.
+
+```
+deploy/admin.sh disable-key LABEL
+```
+
+- The key's next call gets 401. Calls already running or waiting in a box's
+  queue finish.
+- When two keys share a label, it disables neither and lists their ids. Give it
+  the id.
+- Someone disabled by mistake gets a new key on the site, once `pause-keys` is
+  off. Vouches stay with the old key.
+- A box whose owner key is disabled stays online, and the vouches it gave stop
+  counting. `deploy/admin.sh rotate-owner-key NAME` prints a new owner key once,
+  and those vouches count again.
+
+**Lower the limit for everyone**, when the flood comes from many keys. Write
+down the figures in force first:
+
+```
+curl -fsS https://communitytokens.org/api/site | jq '{rate_per_minute, rate_per_day}'
+deploy/admin.sh rate-limit PER_MIN PER_DAY
+```
+
+- It applies to every key, box owners' included, within 2 seconds. A key past
+  either figure gets 429.
+- Calls made earlier still count, so a lower daily figure can refuse a key at
+  once.
+- To undo it, set the figures you wrote down.
+  `deploy/admin.sh rate-limit --clear` returns to 120 and 2,000, which may
+  differ from them.
+
+**Stop new keys**, when the caller keeps asking for more:
+
+```
+deploy/admin.sh pause-keys on
+```
+
+While it is on, the site refuses every new consumer key with 503, the
+messenger's 24-hour keys included. Keys made before keep working, and boxes can
+still enroll. To undo it:
+
+```
+deploy/admin.sh pause-keys off
+```
+
+**What a producer can do.** With `--vouched-only`, a box refuses consumer keys
+without a vouch with 403, and the pool sends it none of their calls. Vouched
+keys and the owner keys of enabled boxes still pass. Stop the open run first,
+since a second one ends at once and leaves the first as it was:
+
+```
+ct-agent stop
+ct-agent run --vouched-only
+```
+
+The flag lasts for that run. To undo it, stop that run and start `ct-agent run`
+without the flag.
+
+To save the setting for later runs, a service's included, use
+`ct-agent configure --vouched-only --model all`, then start the run or the
+service again. `--model` names the models to share: put their names in place of
+`all` when the box shares some of them, because without `--model` the command
+asks, and Enter saves the first model alone.
+`ct-agent configure --vouched-only=false --model all` takes the setting back the
+same way.
+
+**Afterwards**, count the ledger again. When the flood is over, undo
+`pause-keys` and `rate-limit`.
 
 ## Tools and nodes
 
