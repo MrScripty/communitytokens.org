@@ -252,6 +252,82 @@ the ledger rows, ct-agent stops at its next connect with "the operator has
 disabled NAME", and no command undoes it. `box-off` and `box-on` refuse a
 disabled box. The decision is ADR 0036.
 
+## Owners' invites
+
+The owner of a box makes invites with their owner key, and the gateway keeps
+who invited whom (ADR 0086). A box that has answered a call for another key has
+three places. An open invite takes one, and so does the computer it brought
+until that one answers its first call for another key. An invite works once,
+for 30 days, and all of them together bring at most 50 boxes in 24 hours.
+
+Each gateway has its own boxes, invites and numbers. These commands work on the
+hub. For the other two, run them again with `--target frankfurt` and
+`--target singapore` after `deploy/admin.sh`.
+
+```
+deploy/admin.sh invite-tree
+deploy/admin.sh invite-tree BOX
+```
+
+Each box stands under the one that brought it, with the day it joined, "with an
+invite" or "with a link", the day of its first call for another key, and how
+many invites it has open. A box that left stays in the tree and says so. Look
+closer when many boxes come from one owner in a few days, and stay at "no call
+yet" or answer one call and go quiet: the badges count such boxes.
+
+**Stop one box.** The first command keeps that box from making more, and the
+second ends the ones that are open:
+
+```
+deploy/admin.sh invites-off BOX
+deploy/admin.sh void-invites BOX
+```
+
+The owner's other boxes go on, and so do the boxes this one brought. A box that
+leaves and joins again starts with its right given back.
+
+**Stop a farm.** Find its first box in the tree. This stops that box and every
+box below it, and ends their open invites, at once:
+
+```
+deploy/admin.sh invites-off BOX --branch
+```
+
+**Give the right back** to one box. Add `--branch` for all below it too:
+
+```
+deploy/admin.sh invites-on BOX
+```
+
+`disable-box`, `release-name` and `rotate-owner-key` end the box's open invites
+themselves. The open invites of a box whose owner key you disabled bring nobody.
+
+**Stop them all** on a gateway, at once. Write down the numbers that the first
+command shows. The open invites bring nobody while it is 0:
+
+```
+deploy/admin.sh owner-invites
+deploy/admin.sh owner-invites 0
+```
+
+**Let them go on** with the places you wrote down, here three. The open invites
+work again:
+
+```
+deploy/admin.sh owner-invites 3
+```
+
+`owner-invites 5 14 100` gives each box five places, new invites 14 days, and
+the gateway 100 boxes in 24 hours from all of them together. A number you leave
+out stays as it is, and the open invites keep their day.
+`deploy/admin.sh owner-invites --clear` sets all three back to 3, 30 and 50.
+Your own invites work whatever these say. Raise the third number ahead of an
+event where many people join: past it, an owner's invite answers "try this one
+again tomorrow".
+
+A computer that never answers a call for another key holds its inviter's place.
+Once such a box is dead, `release-name` frees its name and the place.
+
 ## Take a box off for its producer
 
 A producer takes their own box off with `ct-agent leave`, which needs the
@@ -262,9 +338,9 @@ either asks the operator. Check that the box is theirs, then run:
 deploy/admin.sh release-name NAME
 ```
 
-Both do the same: the box, its badges, its vouches and its connection history
-go, and the name is free. The ledger rows stay public under the name, and the
-showcase pages stay published. The gateway drops the agent at once after a
+Both do the same: the box, its badges, its vouches, its connection history and
+its open invites go, and the name is free. The ledger rows stay public under the
+name, and the showcase pages stay published. The gateway drops the agent at once after a
 leave and within 15 s after `release-name`. It refuses a leave from a box that
 `disable-box` disabled. Its log says `left the network` for each box that
 leaves.
@@ -328,8 +404,10 @@ deploy/admin.sh disable-key LABEL
 - Someone disabled by mistake gets a new key on the site, once `pause-keys` is
   off. Vouches stay with the old key.
 - A box whose owner key is disabled stays online, and the vouches it gave stop
-  counting. `deploy/admin.sh rotate-owner-key NAME` prints a new owner key once,
-  and those vouches count again.
+  counting. The invites its owner has out bring nobody.
+  `deploy/admin.sh rotate-owner-key NAME` prints a new owner key once, and those
+  vouches count again. It ends the open invites for good, since whoever had the
+  old key may have made some.
 
 **Lower the limit for everyone**, when the flood comes from many keys. Write
 down the figures in force first:
@@ -851,7 +929,9 @@ be newer than last night's.
      those boxes enroll again.
    - A key, box, node or plugin disabled since is enabled again, and a revoked
      vouch counts again. Repeat each with `deploy/admin.sh`.
-   - An invite used since can be used once more.
+   - An invite used since can be used once more, and an owner's invite that was
+     taken back or void since is open again. Repeat `invites-off` and
+     `void-invites` for a box you had stopped.
    - The receipt key is outside the copy. On a new server the gateway makes a
      new one, and each node's operator re-enrolls (see "The receipt key").
 7. Delete `ct-restore` on your computer, and `/var/lib/ct/replaced` once the

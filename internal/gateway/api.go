@@ -126,6 +126,8 @@ type Gateway struct {
 	presenceRate      *rateWindow        // bounds turning that on and renewing it per box
 	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
+	inviteRate        *rateWindow        // bounds the invites that owners ask for, per owner key id and per client address, and the enrollments one starts
+	inviteReads       *rateWindow        // bounds the other requests about a box's invites, per owner key id
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
 	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
@@ -151,6 +153,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	g := &Gateway{
 		hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks(),
 		ownerReenroll:     newRateWindow(24 * time.Hour),
+		inviteRate:        newRateWindow(24 * time.Hour),
+		inviteReads:       newRateWindow(time.Minute),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
 		entryTries:        newRateWindow(time.Minute),
@@ -174,6 +178,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
 	m.HandleFunc("POST /api/boxes/{name}/leave", g.leaveNetwork)
+	m.HandleFunc("GET /api/boxes/{name}/invites", g.listInvites)
+	m.HandleFunc("POST /api/boxes/{name}/invites", g.makeInvite)
+	m.HandleFunc("DELETE /api/boxes/{name}/invites/{id}", g.takeBackInvite)
 	m.HandleFunc("POST /api/presence", g.startPresence)
 	m.HandleFunc("PUT /api/presence", g.renewPresence)
 	m.HandleFunc("DELETE /api/presence", g.stopPresence)
@@ -658,6 +665,9 @@ type cardView struct {
 	DisplayName string `json:"display_name"` // declared by the producer
 	Description string `json:"description"`  // declared by the producer
 	Status      string `json:"status"`       // the box's: online or offline
+	// EnrolledAt is when the box joined, as its row among the founding players has it. A box that
+	// enrolls again keeps it.
+	EnrolledAt time.Time `json:"enrolled_at"`
 	// OwnerStatus is what the box's owner shares of themselves now, online or away, and left out when
 	// they share nothing (ADR 0070). The MCP tools leave it out always.
 	OwnerStatus  string       `json:"owner_status,omitempty"`
@@ -1031,6 +1041,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
+		EnrolledAt:  b.CreatedAt.UTC(),
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name}, Models: modelsOf(c.Models),

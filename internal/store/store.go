@@ -23,6 +23,11 @@ type Store struct {
 const schema = `
 CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', used_at INTEGER);
+CREATE TABLE IF NOT EXISTS owner_invites (
+  code TEXT PRIMARY KEY, inviter TEXT NOT NULL, inviter_since INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ended_at INTEGER, used_at INTEGER, box TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS owner_invites_inviter ON owner_invites(inviter);
+CREATE INDEX IF NOT EXISTS owner_invites_box ON owner_invites(box);
 CREATE TABLE IF NOT EXISTS enrollments (
   code TEXT PRIMARY KEY, box TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   browser_secret_hash TEXT NOT NULL DEFAULT '', redeem_secret_hash TEXT NOT NULL DEFAULT '',
@@ -38,7 +43,7 @@ CREATE TABLE IF NOT EXISTS boxes (
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
   referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0,
-  health_since INTEGER NOT NULL DEFAULT 0);
+  health_since INTEGER NOT NULL DEFAULT 0, invites_off INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
@@ -186,6 +191,7 @@ var addedColumns = [][3]string{
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
 	{"boxes", "switched_off", "INTEGER NOT NULL DEFAULT 0"},        // 1 while the steward has the box switched off (box-off); box-on sets 0
+	{"boxes", "invites_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has taken the box's right to make invites (invites-off)
 	// A relayed call's per-hop marks (Hops), for admin timings (HopTimings) and the boxes' health
 	// record (BoxHealth) alone; NULL when unknown.
 	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
@@ -317,7 +323,7 @@ func addColumn(ctx context.Context, tx *sql.Tx, table, column, def string) error
 func (s *Store) Close() error { return s.db.Close() }
 
 // Box is one enrolled computer. Location is the place its producer declared at enrollment, "" when none.
-// ReferredBy is the box whose invite link referred this box at its initial enrollment, "" when none.
+// ReferredBy is the box whose owner's invite or link brought this box at its first enrollment, "" when none.
 // SwitchedOff is true while the gateway steward has the box switched off (admin box-off).
 type Box struct {
 	Name, DisplayName, Description, OwnerKeyID, TokenHash, MachineID, CardJSON string
@@ -737,7 +743,7 @@ type Enrollment struct {
 	ConfirmHash                         string
 	ConfirmTries                        int
 	Location                            *string
-	ReferredBy                          string
+	ReferredBy                          string // the box in the link; "" with an owner's invite, which says itself who made it
 }
 
 func (s *Store) InsertEnrollment(ctx context.Context, e Enrollment) error {
@@ -845,12 +851,14 @@ type Confirm struct {
 // that same box (its Proof is the box's owner key id); the box keeps its created time, usage and
 // owner key unchanged, takes the new card, and its token is cleared until the agent collects a new
 // one. An uninvited re-enrollment (empty invite) requires an existing, enabled box whose owner key
-// is enabled and matches Proof. Either way the box records the enrollment, so only this
-// enrollment's agent collects the next token. An empty display name keeps the box's own, or on a
-// new box is the box name. The enrollment's location replaces the box's; a nil one keeps it (none
-// on a new box). It returns the owner key id and whether c.OwnerKey was issued.
-// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this
-// box), ErrBoxDisabled, ErrKeyDisabled.
+// is enabled and matches Proof. An owner's invite makes a new box, which it refers to the box that
+// made it whatever the enrollment says; for a taken name it counts as none and stays open. Either
+// way the box records the enrollment, so only this enrollment's agent collects the next token. An
+// empty display name keeps the box's own, or on a new box is the box name. The enrollment's location
+// replaces the box's; a nil one keeps it (none on a new box). It returns the owner key id and
+// whether c.OwnerKey was issued.
+// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrInviteEnded, ErrInvitesOff,
+// ErrInvitesToday, ErrNameTaken (no proof for this box), ErrBoxDisabled, ErrKeyDisabled.
 func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -868,7 +876,13 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 	if state != "redeemed" || exp <= c.Now.Unix() {
 		return "", false, ErrStale
 	}
+	var inviter string // the box whose owner made the invite; "" for the steward's
 	if invite != "" {
+		if inviter, err = inviterOf(ctx, tx, invite, c.Now); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", false, err
+		}
+	}
+	if invite != "" && inviter == "" {
 		if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
 			if errors.Is(err, ErrStale) {
 				return "", false, ErrInviteUsed
@@ -891,8 +905,12 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 		if display == "" {
 			display = box
 		}
-		ref := ""
-		if referredBy != "" && referredBy != box {
+		ref := inviter
+		if inviter != "" {
+			if err := useOwnerInvite(ctx, tx, invite, box, c.Now); err != nil {
+				return "", false, err
+			}
+		} else if referredBy != "" && referredBy != box {
 			var disabled bool
 			rerr := tx.QueryRowContext(ctx, `SELECT disabled FROM boxes WHERE name=?`, referredBy).Scan(&disabled)
 			if rerr == nil && !disabled {
@@ -913,7 +931,8 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	if err != nil {
 		return "", false, err
 	}
-	if invite == "" && boxDisabled {
+	invited := invite != "" && inviter == ""
+	if !invited && boxDisabled {
 		return "", false, ErrBoxDisabled
 	}
 	if proof == "" || proof != ownerID {
@@ -922,7 +941,7 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	issued := false
 	var keyDisabled bool
 	if err := tx.QueryRowContext(ctx, `SELECT disabled FROM keys WHERE id=?`, ownerID).Scan(&keyDisabled); errors.Is(err, sql.ErrNoRows) {
-		if invite == "" {
+		if !invited {
 			return "", false, ErrKeyDisabled
 		}
 		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
@@ -931,7 +950,7 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 		ownerID, issued = k.ID, true
 	} else if err != nil {
 		return "", false, err
-	} else if invite == "" && keyDisabled {
+	} else if !invited && keyDisabled {
 		return "", false, ErrKeyDisabled
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
@@ -1074,14 +1093,21 @@ func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
 	return k, nil
 }
 
-// DisableBox disables a box: its agent is turned away, and its card, ledger rows and activity are
-// hidden. sql.ErrNoRows if unknown.
+// DisableBox disables a box: its agent is turned away, its card, ledger rows and activity are
+// hidden, and its open invites end. sql.ErrNoRows if unknown.
 func (s *Store) DisableBox(ctx context.Context, name string) error {
-	err := changed(s.db.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name))
-	if errors.Is(err, ErrStale) {
-		return sql.ErrNoRows
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() { _ = tx.Rollback() }()
+	if err := noRows(tx.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name)); err != nil {
+		return err
+	}
+	if err := endInvites(ctx, tx, name, time.Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetBoxSwitchedOff records whether the gateway steward has the box switched off. Its row, card
@@ -1156,7 +1182,7 @@ func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, err
 // RotateOwnerKey replaces an active box's owner key in one transaction: inserts the new owner key,
 // disables every previous owner key of the box (keeping owner_box set so historical self-calls stay
 // excluded from consumer totals and consumer key counts), points boxes.owner_key_id at the new key,
-// and expires any unconfirmed enrollment proven with the old owner key. Badges, box token, ledger
+// ends the box's open invites, and expires any unconfirmed enrollment proven with the old owner key. Badges, box token, ledger
 // rows and vouches given stay intact. Returns sql.ErrNoRows if unknown or ErrBoxDisabled if disabled.
 func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1190,6 +1216,9 @@ func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string,
 			return "", err
 		}
 	}
+	if err := endInvites(ctx, tx, name, k.CreatedAt); err != nil { // whoever had the old key may have made some
+		return "", err
+	}
 	return oldKeyID, tx.Commit()
 }
 
@@ -1197,8 +1226,9 @@ func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string,
 // the ledger; its owner key loses owner priority and its connection history goes, with its online
 // and offline events; its badge awards go, revoked ones included, with their events. Every open
 // enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected. Its
-// published showcases stay as they are and move to its owner key, an ordinary key from here on, so
-// the next holder of the name cannot change them.
+// open invites end, and the name's next holder has none of them. Its published showcases stay as they
+// are and move to its owner key, an ordinary key from here on, so the next holder of the name cannot
+// change them.
 // sql.ErrNoRows if unknown.
 func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1275,6 +1305,9 @@ owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_ke
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE enrollments SET state='expired' WHERE box=? AND (state IN ('waiting','redeemed')
 OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
+		return err
+	}
+	if err := endInvites(ctx, tx, name, time.Now()); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx,

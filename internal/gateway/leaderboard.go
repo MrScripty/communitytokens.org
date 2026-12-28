@@ -22,7 +22,8 @@ import (
 const (
 	// maxTitle is the longest title the admin can set, in characters.
 	maxTitle = 24
-	// minSlots is how many rows the Hall of Fame shows at least; rows with no box read "Awaiting player".
+	// minSlots is how many rows the Hall of Fame shows at least until the Genesis deadline; rows with no
+	// box read "Awaiting player".
 	minSlots = 7
 	// topContributors is how many boxes the contributor board holds.
 	topContributors = 10
@@ -33,14 +34,18 @@ const (
 var classOrder = []string{"public-ai-supporter", "network-node", "compute-provider", "gpu-contributor", genesisBadge}
 
 // leaderboardView is /api/leaderboard. Founding holds a row for each founding box, in enrollment
-// order; Slots is how many rows the Hall of Fame shows, at least seven. RecruitmentOpen is true until
-// the Genesis deadline, the end of the date Genesis Member's rule names, Vancouver time.
+// order. RecruitmentOpen is whether a box that joins now becomes a founding player: true until the
+// Genesis deadline, the end of FoundingUntil, Vancouver time, which is the date Genesis Member's rule
+// names. Boxes join all the same after it. Slots is how many rows the Hall of Fame shows: at least
+// seven until the deadline, and one for each founding box after it, when a free place can no longer
+// be won.
 type leaderboardView struct {
 	Founding        []foundingRow    `json:"founding"`
 	Contributors    []contributorRow `json:"contributors"`
 	FoundingCount   int              `json:"founding_count"`
 	Slots           int              `json:"slots"`
 	RecruitmentOpen bool             `json:"recruitment_open"`
+	FoundingUntil   string           `json:"founding_until"` // as 2026-12-31
 }
 
 // foundingRow is one founding player. DisplayName is what the producer entered at enrollment, ""
@@ -148,7 +153,9 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 		return v, err
 	}
 	if gb, ok := badges.Get(genesisBadge); ok {
-		v.RecruitmentOpen = now.Before(dayAfter(gb.Params))
+		deadline := dayAfter(gb.Params)
+		v.RecruitmentOpen = now.Before(deadline)
+		v.FoundingUntil = deadline.AddDate(0, 0, -1).Format(time.DateOnly)
 	}
 	var shown []store.Box
 	byName := map[string]store.Box{}
@@ -184,7 +191,10 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 			boardComputer: computer(b.Name)})
 	}
 	v.FoundingCount = len(v.Founding)
-	v.Slots = max(minSlots, v.FoundingCount)
+	v.Slots = v.FoundingCount
+	if v.RecruitmentOpen {
+		v.Slots = max(minSlots, v.FoundingCount)
+	}
 
 	for _, b := range shown {
 		t, ok := totals[b.Name]

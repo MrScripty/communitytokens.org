@@ -486,6 +486,7 @@ type cardJSON struct {
 	APIBase     string     `json:"api_base"`
 	DisplayName string     `json:"display_name"`
 	Status      string     `json:"status"`
+	EnrolledAt  time.Time  `json:"enrolled_at"`
 	LastSeen    *time.Time `json:"last_seen"`
 	HoursOnline float64    `json:"hours_online"`
 	Queue       int        `json:"queue"`
@@ -604,6 +605,54 @@ func TestCardsHideTestBoxes(t *testing.T) {
 	}
 	e.do("GET", "/api/boxes/nobody", nil).wantError(t, 404, "unknown box")
 	e.do("GET", "/api/boxes/bad-box", nil).wantError(t, 404, "unknown box")
+}
+
+// TestCardEnrolledAt: every card says when its box joined, in the list and by name: a founding box's,
+// as its row on the leaderboard has it, a test box's, and one's that joined after the Genesis
+// deadline. A box that enrolls again keeps the time it first joined. A name enrolled anew after a
+// release is a new box, with a time of its own.
+func TestCardEnrolledAt(t *testing.T) {
+	t.Parallel()
+	fc := clockAt(beforeDeadline)
+	e := newGatewayEnv(t, fc, quietHub)
+	e.seedBox("founder", "Founder", beforeDeadline, "genesis-member")
+	fc.set(afterDeadline)
+	first := e.enroll("newcomer", testCard("new-host"), "Newcomer")
+	e.enroll("test-late", testCard("test-host"), "")
+
+	check := func(when string, want map[string]time.Time) {
+		t.Helper()
+		var list []cardJSON
+		e.do("GET", "/api/boxes?include_test=1", nil).want(t, 200).decode(t, &list)
+		if len(list) != len(want) {
+			t.Fatalf("%s: %d cards, want %d", when, len(list), len(want))
+		}
+		for _, c := range list {
+			var one cardJSON
+			e.do("GET", "/api/boxes/"+c.Name, nil).want(t, 200).decode(t, &one)
+			if w := want[c.Name]; !c.EnrolledAt.Equal(w) || !one.EnrolledAt.Equal(w) {
+				t.Errorf("%s: %s joined at %v in the list and %v by name, want %v", when, c.Name, c.EnrolledAt, one.EnrolledAt, w)
+			}
+		}
+	}
+	want := map[string]time.Time{"founder": beforeDeadline, "newcomer": afterDeadline, "test-late": afterDeadline}
+	check("after joining", want)
+
+	const at = `"enrolled_at":"2026-12-11T20:00:00Z"`
+	for _, path := range []string{"/api/boxes/founder", "/api/leaderboard"} {
+		if r := e.do("GET", path, nil).want(t, 200); !strings.Contains(string(r.body), at) {
+			t.Errorf("%s does not hold %s: %s", path, at, r.body)
+		}
+	}
+
+	fc.Advance(10 * 24 * time.Hour)
+	e.enrollWith("newcomer", testCard("new-host"), "", proof{boxToken: first.token})
+	check("after enrolling again", want)
+
+	e.mustAdmin("release-name", "newcomer")
+	e.enroll("newcomer", testCard("other-host"), "")
+	want["newcomer"] = afterDeadline.Add(10 * 24 * time.Hour)
+	check("after a release", want)
 }
 
 func TestOSFamilyRedaction(t *testing.T) {
