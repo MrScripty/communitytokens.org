@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // EntryHead is what a page of the showcase says about itself: its title and line, the address it is
@@ -16,6 +17,7 @@ import (
 type EntryHead struct {
 	Title, Line, URL, Image string
 	ImageW, ImageH          int
+	Guest                   bool // another maker sent the entry
 	Body                    template.HTML
 }
 
@@ -47,12 +49,30 @@ func (e Entry) Head(site string) EntryHead {
 type entryBody struct{ Entry }
 
 // Host is the name of the site that Play opens, in its parts, so that a narrow card breaks it between two.
-func (e entryBody) Host() []string {
+func (e Entry) Host() []string {
 	u, err := url.Parse(e.Address)
 	if err != nil || u.Host == "" {
 		return nil
 	}
 	return strings.Split(u.Hostname(), ".")
+}
+
+// siteLetters is how much of a site's name the card on the shelf has room for.
+const siteLetters = 40
+
+// Site is Host as the card shows it. A long name loses its beginning, since its end says whose site it is.
+func (e Entry) Site() []string {
+	parts := e.Host()
+	from := max(0, len(parts)-2)
+	for from > 0 && len(strings.Join(parts[from-1:], ".")) <= siteLetters {
+		from--
+	}
+	if from == 0 {
+		return parts
+	}
+	parts = slices.Clone(parts[from:])
+	parts[0] = "..." + parts[0]
+	return parts
 }
 
 // moreBoxes is how many other boxes stand at the foot of a page.
@@ -71,6 +91,9 @@ func (e entryBody) Others() []Entry {
 func (e entryBody) ByComputer() bool {
 	return slices.ContainsFunc(e.Cast, func(g Group) bool { return g.Chip != "" })
 }
+
+// LongTitle says that the title takes a few lines, so the page letters it smaller.
+func (e entryBody) LongTitle() bool { return utf8.RuneCountInString(e.Title) > 24 }
 
 // TallShot says whether the first picture on the back is taller than wide, so it stands in a column.
 func (e entryBody) TallShot() bool { return e.Pictures[0].H > e.Pictures[0].W }

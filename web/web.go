@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-//go:embed index.html dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js entry.js hero.js network-map.js own-box.js presence.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js style.css showcase.css entry.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
+//go:embed index.html dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js network-map.js own-box.js presence.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js style.css showcase.css showcase-add.css entry.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
 var files embed.FS
 
 var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)
@@ -109,7 +109,7 @@ func Handler() http.Handler {
 	if err != nil {
 		panic(err) // the files are compiled in; a failure here is a build error
 	}
-	byPath["/showcase"] = newFile(showcasePage(Entries()), types[".html"])
+	byPath["/showcase"] = newFile(showcasePage(Entries(), Add{}), types[".html"])
 	byPath["/entries.css"] = newFile(entrySheet(), types[".css"])
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, ok := byPath[r.URL.Path]

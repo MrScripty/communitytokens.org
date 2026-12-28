@@ -6,11 +6,14 @@ import (
 	"errors"
 	"image"
 	"image/color"
-	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"maps"
 	"runtime/debug"
+	"sync"
 	"time"
+
+	"github.com/past5/communitytokens.org/internal/store"
 )
 
 const (
@@ -31,9 +34,6 @@ var (
 	errCoverUnread = errors.New("the picture is cut short, damaged or saved in a way that the gateway cannot open: save it again as a plain PNG or JPEG")
 	errCoverBusy   = errors.New("the gateway is busy with other pictures: try again in a moment")
 )
-
-// coverNavy is --navy in web/style.css, where a small or clear picture leaves room.
-var coverNavy = color.RGBA{B: 128, A: 255}
 
 // coverPress makes covers one at a time, since a decoded picture can take a fifth of the server's
 // memory.
@@ -250,7 +250,7 @@ func exifTurn(tiff []byte) int {
 }
 
 // draw decodes the picture and draws the cover: scaled down to fill 720x960 and cut from the
-// middle. A side that is too short stays as it is, with navy around it.
+// middle. A picture with a side that is too short keeps its size, and coverGround fills the rest.
 func (pic coverPicture) draw(raw []byte) (*image.RGBA, error) {
 	decode := jpeg.Decode
 	if pic.png {
@@ -285,7 +285,6 @@ func (pic coverPicture) draw(raw []byte) (*image.RGBA, error) {
 	stored := shrink(m, image.Rectangle{Min: from, Max: from.Add(cut)}, small)
 
 	out := image.NewRGBA(image.Rect(0, 0, coverW, coverH))
-	draw.Draw(out, out.Rect, image.NewUniform(coverNavy), image.Point{}, draw.Src)
 	upright := small
 	if pic.turn >= 5 {
 		upright = image.Pt(small.Y, small.X)
@@ -297,7 +296,63 @@ func (pic coverPicture) draw(raw []byte) (*image.RGBA, error) {
 			out.SetRGBA(p.X, p.Y, stored.RGBAAt(x, y))
 		}
 	}
+	coverGround(out, image.Rectangle{Min: corner, Max: corner.Add(upright)})
 	return out, nil
+}
+
+const (
+	groundW, groundH = 9, 12 // the squares that the ground is softened from
+	groundLight      = 0.55
+)
+
+// coverGround fills what a small picture leaves of the cover with the picture itself: its middle, enlarged
+// over the whole cover, soft and darker, so the sharp one stands out from it. draw in web/showcase-add.js
+// shows the maker the same.
+func coverGround(out *image.RGBA, pic image.Rectangle) {
+	if pic == out.Rect {
+		return
+	}
+	size := pic.Size()
+	cut := image.Pt(min(size.X, max(1, size.Y*coverW/coverH)), min(size.Y, max(1, size.X*coverH/coverW)))
+	from := pic.Min.Add(size.Sub(cut).Div(2))
+	few := shrink(out, image.Rectangle{Min: from, Max: from.Add(cut)}, image.Pt(min(cut.X, groundW), min(cut.Y, groundH)))
+	across, down := softParts(coverW, few.Rect.Dx()), softParts(coverH, few.Rect.Dy())
+	for y := range coverH {
+		for x := range coverW {
+			if image.Pt(x, y).In(pic) {
+				continue
+			}
+			var r, g, b float64
+			for _, v := range down[y] {
+				for _, h := range across[x] {
+					c, part := few.RGBAAt(h.at, v.at), h.part*v.part*groundLight
+					r, g, b = r+float64(c.R)*part, g+float64(c.G)*part, b+float64(c.B)*part
+				}
+			}
+			out.SetRGBA(x, y, color.RGBA{R: uint8(r + 0.5), G: uint8(g + 0.5), B: uint8(b + 0.5), A: 255})
+		}
+	}
+}
+
+// softPart is a square and its share in a pixel.
+type softPart struct {
+	at   int
+	part float64
+}
+
+// softParts gives each of n pixels in a row its shares of the three squares nearest to it, out of few
+// squares over the same length. The shares follow a curve without a bend, so no edge of a square shows.
+func softParts(n, few int) [][3]softPart {
+	out := make([][3]softPart, n)
+	for i := range out {
+		at := (float64(i) + 0.5) * float64(few) / float64(n)
+		mid := int(at)
+		off := at - float64(mid) - 0.5 // from the middle of its square, -0.5 to 0.5
+		for j, part := range []float64{(0.5 - off) * (0.5 - off) / 2, 0.75 - off*off, (0.5 + off) * (0.5 + off) / 2} {
+			out[i][j] = softPart{min(max(mid+j-1, 0), few-1), part}
+		}
+	}
+	return out
 }
 
 // turned is where a stored pixel of a picture of this size belongs in the upright one, for an EXIF
@@ -332,7 +387,7 @@ func shrink(m image.RGBA64Image, cut image.Rectangle, size image.Point) *image.R
 	across, down := cut.Dx(), cut.Dy()
 	full := int64(across) * int64(down) * 0xffff
 	row, sum := make([][3]int64, size.X), make([][3]int64, size.X)
-	const navy = int64(128 * 0x101)
+	const navy = int64(128 * 0x101) // the blue of --navy in web/style.css, which shows through the clear parts of a picture
 
 	outY, roomY := 0, down
 	for y := range down {
@@ -416,4 +471,77 @@ func inDots(m *image.RGBA, dot int) *image.RGBA {
 		}
 	}
 	return out
+}
+
+const (
+	smallCoverW, smallCoverH = coverW / 2, coverH / 2
+	maxSmallCover            = 30_000
+)
+
+// coverShelf keeps the covers of live entries at half their size, each made when a browser first asks
+// for it. A phone shows a box 160 pixels wide, so the whole cover is several times what it needs. It has
+// room for one for every live entry, up to 15 MB in all.
+type coverShelf struct {
+	making sync.Mutex // held while one is made, so they are made one at a time
+	mu     sync.Mutex // guards what follows
+	of     map[string][]byte
+	made   int
+}
+
+// keep drops the small covers of the versions that are no longer live.
+func (s *coverShelf) keep(live []store.ShowcaseEntry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.of) == 0 {
+		return
+	}
+	stands := make(map[string]bool, len(live))
+	for _, e := range live {
+		stands[e.Revision] = true
+	}
+	maps.DeleteFunc(s.of, func(revision string, _ []byte) bool { return !stands[revision] })
+}
+
+func (s *coverShelf) held(revision string) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out, ok := s.of[revision]
+	return out, ok
+}
+
+// small returns the cover of a version at half its size, as a JPEG. The cover is one that normalCover
+// made.
+func (s *coverShelf) small(revision string, cover []byte) ([]byte, error) {
+	s.making.Lock()
+	defer s.making.Unlock()
+	if out, ok := s.held(revision); ok {
+		return out, nil
+	}
+	m, _, err := image.Decode(bytes.NewReader(cover))
+	if err != nil {
+		return nil, err
+	}
+	whole, ok := m.(image.RGBA64Image)
+	if !ok {
+		return nil, errCoverUnread
+	}
+	half := shrink(whole, whole.Bounds(), image.Pt(smallCoverW, smallCoverH))
+	var b bytes.Buffer
+	for _, q := range []int{85, 70, 55, 40, 25, 10} {
+		b.Reset()
+		if err := jpeg.Encode(&b, half, &jpeg.Options{Quality: q}); err != nil {
+			return nil, err
+		}
+		if b.Len() <= maxSmallCover {
+			break
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.of == nil || len(s.of) >= store.MaxLiveShowcaseEntries { // versions that went away since keep take room too
+		s.of = map[string][]byte{}
+	}
+	s.of[revision] = b.Bytes()
+	s.made++
+	return b.Bytes(), nil
 }

@@ -2,27 +2,141 @@ package gateway
 
 import (
 	"bytes"
+	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/store"
 	"github.com/past5/communitytokens.org/web"
 )
 
-// showcaseEntry serves the page of one of our games or apps. The gateway writes its head, so a link
-// to it shows the game's title and picture wherever it is shared, under this gateway's own address.
-func (g *Gateway) showcaseEntry(w http.ResponseWriter, r *http.Request) {
-	e, ok := web.EntryNamed(r.PathValue("name"))
-	if !ok || g.Site == nil {
+// showcaseShelves serves /showcase: our own games and apps, and behind them the live ones that makers
+// sent, as they stand at each request, so one that was taken down is gone at the next. When the store
+// cannot be read, ours stay on the shelf.
+func (g *Gateway) showcaseShelves(w http.ResponseWriter, r *http.Request) {
+	if g.Site == nil {
 		http.NotFound(w, r)
 		return
 	}
-	page := web.EntryPage(e.Head(g.baseURL()))
+	s := web.Shelf{Add: g.showcaseAdd()}
+	s.Page, _ = strconv.Atoi(r.URL.Query().Get("page")) // whatever is no number is the first page
+	if g.ShowcaseEntries {
+		live, err := g.liveEntries(context.WithoutCancel(r.Context()))
+		if err != nil {
+			g.hub.logf("showcase: the entries of makers cannot be read, so the shelf shows ours alone: %v", err)
+		}
+		for _, e := range live {
+			s.Makers = append(s.Makers, makerEntry(e))
+		}
+	}
+	serveWritten(w, r, web.ShowcasePage(s))
+}
+
+// liveEntries reads the shelf of the makers' entries. The small covers of those that went away since go
+// with them, also when an admin command in another process took them down.
+func (g *Gateway) liveEntries(ctx context.Context) ([]store.ShowcaseEntry, error) {
+	live, err := g.st.LiveShowcaseEntries(ctx)
+	if err == nil {
+		g.smallCovers.keep(live)
+	}
+	return live, err
+}
+
+// showcaseAdd is what the form for makers has to know. A gateway that takes no entries names the hub's
+// showcase, and the hub itself has no other to name.
+func (g *Gateway) showcaseAdd() web.Add {
+	if g.ShowcaseEntries || g.proxy.Domain == hubDomain {
+		return web.Add{Takes: g.ShowcaseEntries}
+	}
+	return web.Add{Hub: "https://" + hubDomain + "/showcase"}
+}
+
+// makerEntry is a maker's live entry as the pages show it.
+func makerEntry(e store.ShowcaseEntry) web.Entry {
+	out := web.Entry{Guest: true, Name: e.Name, Kind: e.Kind, Title: e.Title, Line: e.Line, Address: e.Address, By: e.By,
+		Verb: "Play", Pool: e.Pool, Paid: e.Paid, Cover: entryCoverPath(e)}
+	if e.Kind == "app" {
+		out.Verb = "Open"
+	}
+	if e.Made != "" {
+		out.Made = strings.Split(e.Made, "\n\n")
+	}
+	return out
+}
+
+// showcaseEntry serves the page of one of our games or apps, or of a live one that a maker sent. The
+// gateway writes its head, so a link to it shows the title and the picture wherever it is shared, under
+// this gateway's own address.
+func (g *Gateway) showcaseEntry(w http.ResponseWriter, r *http.Request) {
+	if g.Site == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if e, ok := web.EntryNamed(r.PathValue("name")); ok {
+		serveWritten(w, r, web.EntryPage(e.Head(g.baseURL())))
+		return
+	}
+	if !g.ShowcaseEntries {
+		http.NotFound(w, r)
+		return
+	}
+	live, err := g.st.LiveShowcaseEntry(context.WithoutCancel(r.Context()), r.PathValue("name"))
+	switch {
+	case errors.Is(err, store.ErrNoRows):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		g.hub.logf("showcase: an entry cannot be read: %v", err)
+		http.Error(w, "this page cannot be read now: try again in a moment", http.StatusInternalServerError)
+		return
+	}
+	e := makerEntry(live)
+	serveWritten(w, r, web.EntryPage(web.EntryHead{Guest: true, Title: e.Title, Line: e.Line, URL: g.baseURL() + "/showcase/" + e.Name,
+		Image: g.baseURL() + e.Cover, ImageW: coverW, ImageH: coverH, Body: web.EntryBody(e)}))
+}
+
+// gzips keeps gzip's writers from one page to the next, since each takes most of a megabyte.
+var gzips = sync.Pool{New: func() any { return gzip.NewWriter(nil) }}
+
+// serveWritten serves a page that the gateway wrote for this request, with an ETag as every other page of
+// the site has. A full shelf is 100 KB of much the same markup, so a browser that takes gzip gets a tenth
+// of that.
+func serveWritten(w http.ResponseWriter, r *http.Request, page []byte) {
 	sum := sha256.Sum256(page)
 	h := w.Header()
+	h.Set("Vary", "Accept-Encoding")
+	h.Set("ETag", `W/"`+hex.EncodeToString(sum[:16])+`"`) // weak: the page is the same one, packed or not
+	if takesGzip(r) {
+		var b bytes.Buffer
+		z, _ := gzips.Get().(*gzip.Writer)
+		defer gzips.Put(z)
+		z.Reset(&b)
+		_, err := z.Write(page)
+		if err = errors.Join(err, z.Close()); err == nil {
+			page = b.Bytes()
+			h.Set("Content-Encoding", "gzip")
+		}
+	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
 	h.Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(page))
+}
+
+// takesGzip reports whether the request names gzip among the encodings it takes.
+func takesGzip(r *http.Request) bool {
+	for part := range strings.SplitSeq(r.Header.Get("Accept-Encoding"), ",") {
+		name, q, _ := strings.Cut(strings.ReplaceAll(part, " ", ""), ";q=")
+		if strings.EqualFold(name, "gzip") {
+			n, err := strconv.ParseFloat(q, 64)
+			return q == "" || err == nil && n > 0
+		}
+	}
+	return false
 }

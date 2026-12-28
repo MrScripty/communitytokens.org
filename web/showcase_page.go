@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	"hash/fnv"
 	"html/template"
 	"slices"
 	"strings"
@@ -22,17 +23,23 @@ var entrySource string
 //go:embed showcase-parts.html
 var showcaseParts string
 
+// The form for makers, as the template "add".
+//
+//go:embed showcase-add.html
+var addSource string
+
 var showcasePages = parsePages()
 
 func parsePages() *template.Template {
 	t := template.New("parts").Funcs(template.FuncMap{
 		"day":    day,
 		"number": func(i int) int { return i + 1 },
-		"front":  func(e Entry) standing { return standing{e, shelfSizes, false} },
-		"shelf":  func(e Entry) standing { return standing{e, shelfSizes, true} },
+		"front":  func(e Entry) standing { return standing{e, sizesOf(e), false} },
+		"shelf":  func(e Entry) standing { return standing{e, sizesOf(e), true} },
 		"more":   func(e Entry) standing { return standing{e, "(max-width: 700px) 160px, 240px", true} },
 	})
 	template.Must(t.Parse(showcaseParts))
+	template.Must(t.Parse(addSource))
 	template.Must(t.New("showcase").Parse(showcaseSource))
 	template.Must(t.New("entry").Parse(entrySource))
 	return t
@@ -66,8 +73,92 @@ type standing struct {
 
 const shelfSizes = "(max-width: 700px) 160px, (max-width: 1290px) 240px, 320px"
 
-// showcasePage is /showcase with the boxes of list on its shelves, those on community computers first.
-func showcasePage(list []Entry) []byte {
+// Add is what the form for makers has to know. Takes says that this gateway takes entries. Hub is
+// otherwise the address of the showcase that does, such as https://communitytokens.org/showcase, and
+// the page has no form and no link when it is empty too.
+type Add struct {
+	Takes bool
+	Hub   string
+}
+
+// Shown says that the page has the window for makers and the ways to it.
+func (a Add) Shown() bool { return a.Takes || a.Hub != "" }
+
+// Shelf is what stands on /showcase beside our own entries: the live entries of other makers, all of
+// them with the newest first, and the Page of them to show, counted from 1.
+type Shelf struct {
+	Makers []Entry
+	Page   int
+	Add    Add
+}
+
+// shelfPage is how many boxes of other makers one page holds. Plain links lead to the rest.
+const shelfPage = 48
+
+// guestSizes are shelfSizes for the covers of other makers. A phone has three pixels to one, and 120 of
+// the 160 lead it to the half-size cover, which gives it 2.25 for each: a quarter of the bytes.
+const guestSizes = "(max-width: 700px) 120px, (max-width: 1290px) 240px, 320px"
+
+func sizesOf(e Entry) string {
+	if e.Guest {
+		return guestSizes
+	}
+	return shelfSizes
+}
+
+// ShowcasePage is /showcase with our own entries and those of other makers behind them, in each group the
+// ones on community computers first. Ours stand on the first page alone. A Page past the end is the last.
+func ShowcasePage(s Shelf) []byte {
+	all := poolFirst(slices.Clone(s.Makers))
+	last := max(1, (len(all)+shelfPage-1)/shelfPage)
+	page := min(max(1, s.Page), last)
+	d := shelves{Page: page, Makers: all[(page-1)*shelfPage : min(page*shelfPage, len(all))], Left: max(0, len(all)-page*shelfPage), Add: s.Add}
+	ours := poolFirst(Entries())
+	if page == 1 {
+		d.Entries = ours
+	}
+	d.count(ours, all)
+	return fill("showcase", d)
+}
+
+// showcasePage is the page with the boxes of list alone.
+func showcasePage(list []Entry, add Add) []byte {
+	d := shelves{Entries: poolFirst(list), Page: 1, Add: add}
+	d.count(list)
+	return fill("showcase", d)
+}
+
+// shelves is what the page of the shelves is written from. Games and Apps count the boxes of all its
+// pages, and Left those on the pages after this one.
+type shelves struct {
+	Entries, Makers []Entry
+	Games, Apps     int
+	Page, Left      int
+	Add             Add
+}
+
+func (d *shelves) count(lists ...[]Entry) {
+	for _, list := range lists {
+		for _, e := range list {
+			if e.Kind == "app" {
+				d.Apps++
+			} else {
+				d.Games++
+			}
+		}
+	}
+}
+
+// House is the evening in the opening.
+func (d shelves) House() house { return cityHouse() }
+
+// Next and Back are the numbers of the pages beside this one, and More is how many boxes the next one adds.
+func (d shelves) Next() int { return d.Page + 1 }
+func (d shelves) Back() int { return d.Page - 1 }
+func (d shelves) More() int { return min(d.Left, shelfPage) }
+
+// poolFirst sorts the entries on community computers to the front of list and keeps their order.
+func poolFirst(list []Entry) []Entry {
 	slices.SortStableFunc(list, func(a, b Entry) int {
 		switch {
 		case a.Pool == b.Pool:
@@ -77,17 +168,18 @@ func showcasePage(list []Entry) []byte {
 		}
 		return 1
 	})
-	apps := 0
-	for _, e := range list {
-		if e.Kind == "app" {
-			apps++
-		}
-	}
-	return fill("showcase", struct {
-		Entries     []Entry
-		Games, Apps int
-		House       house
-	}{list, len(list) - apps, apps, cityHouse()})
+	return list
+}
+
+// boxSides is how many colours the side of another maker's box may have. They stand in showcase.css.
+const boxSides = 12
+
+// BoxSide is the colour of the box's side, from 1 to boxSides. It comes from the entry's name, so a box
+// keeps its colour.
+func (e Entry) BoxSide() int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(e.Name)) // it returns no error
+	return int(h.Sum32()%boxSides) + 1
 }
 
 // house is the evening that the opening of /showcase replays: the city's house as it stood on the day

@@ -88,7 +88,7 @@ func entryCoverPath(e store.ShowcaseEntry) string {
 func (g *Gateway) listEntries(w http.ResponseWriter, r *http.Request) {
 	out := []entryView{}
 	if g.ShowcaseEntries {
-		es, err := g.st.LiveShowcaseEntries(context.WithoutCancel(r.Context()))
+		es, err := g.liveEntries(context.WithoutCancel(r.Context()))
 		if err != nil {
 			internalError(w, "list showcase entries", err)
 			return
@@ -102,7 +102,7 @@ func (g *Gateway) listEntries(w http.ResponseWriter, r *http.Request) {
 }
 
 // entryCover serves the cover of a live entry at the address that names its version, and 404 at any
-// other, a version that waits included.
+// other, a version that waits included. With w=360 it is the cover at half its size.
 func (g *Gateway) entryCover(w http.ResponseWriter, r *http.Request) {
 	if !g.ShowcaseEntries {
 		writeError(w, http.StatusNotFound, "unknown cover")
@@ -115,6 +115,18 @@ func (g *Gateway) entryCover(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || r.URL.Query().Get("v") != e.Revision {
 		writeError(w, http.StatusNotFound, "unknown cover")
+		return
+	}
+	switch size := r.URL.Query().Get("w"); size {
+	case "":
+	case strconv.Itoa(smallCoverW):
+		if e.Cover, err = g.smallCovers.small(e.Revision, e.Cover); err != nil {
+			internalError(w, "small showcase cover", err)
+			return
+		}
+		e.CoverType = "image/jpeg"
+	default:
+		writeError(w, http.StatusNotFound, "a cover has the whole size, or w="+strconv.Itoa(smallCoverW))
 		return
 	}
 	hd := w.Header()
@@ -416,6 +428,9 @@ func (g *Gateway) removeEntry(w http.ResponseWriter, r *http.Request) {
 	if err == nil { // otherwise another request removed it first
 		for _, e := range standing {
 			logEntry(e.Revision, store.EntryRemoved)
+		}
+		if _, err := g.liveEntries(sctx); err != nil { // its small cover goes now, before anybody asks for the shelf
+			g.hub.logf("showcase entries: %v; the small cover goes with the next look at the shelf", err)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

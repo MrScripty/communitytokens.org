@@ -41,7 +41,8 @@ The design is
   alone. A new address drops the strip.
 - **The gateway makes the picture it serves.** It opens the PNG or JPEG that was
   sent, one at a time and within limits, and writes a new file of 720x960. What
-  the original file held beside the picture is left behind.
+  the original file held beside the picture is left behind. A picture that is too
+  small for that keeps its size, and a soft, darker copy of it fills the rest.
 - **A name belongs to the first key that sent it**, for good, removed or not.
   The names of our own games and the words the routes use are reserved. A title,
   a name or a maker that claims to be Community Tokens or the Foundation is
@@ -56,16 +57,45 @@ The design is
   with the decision to decline, the removal or the replacement, and the text 30
   days later. The row stays with its name, key, state and times. The network
   address of an approved version or of one sent back goes with that decision too.
+  A version that is sent back keeps its text and its picture until the maker changes
+  it or takes it down, or the steward declines it. The small copy of a picture in the
+  gateway's memory goes when its maker takes the entry down, and after an admin
+  command with the next look at the shelf.
   The store runs SQLite with `secure_delete`, which writes zeros over what a row
   drops. SQLite otherwise leaves the old bytes in the file, and a backup copies
   them.
 - **One gateway takes entries.** `ct-gateway serve` does with
-  `--showcase-entries`, and it is off by default. The others refuse with the hub's
-  address and list none. The units leave the flag out until the page has a form.
+  `--showcase-entries`, and it is off by default. The hub's unit passes it, and
+  `deploy.sh` takes it out of the unit of every other gateway. Those refuse with
+  the hub's address and list none, and their page has a link to the hub's form.
+- **The form is a window on `/showcase`.** The opening, an empty box on the shelf
+  and the taskbar lead to it. It has three steps, shows the box as the maker
+  types, and leads each refusal back to its field. With the same key it lists what
+  became of the maker's entries, opens one filled in to change it, and takes one
+  down after a second press. The key stays in the page's memory and goes out in the
+  `Authorization` header alone. The form's own style and script load when somebody
+  comes near it, so the first screen keeps its size.
+- **The gateway writes makers' boxes into the page.** `/showcase` is written for
+  each request, from a list that the store reads again only after an entry changed: our own boxes, then the live entries, those with the strip first and
+  then the newest. A page holds 48 of them, and plain links (`?page=2`) lead to the
+  rest, so all of it works without a script. The pages go out packed with gzip.
+- **A maker's entry has a page too,** `/showcase/{name}`, with a head of its own for
+  shared links. It names the site that Play opens, says that it is another site, and
+  gives the address for reports. Play has `rel="noopener noreferrer nofollow"`.
+  What the maker typed is written as text everywhere, by `html/template` on the
+  server and by `textContent` in the scripts.
+- **Covers come in two sizes.** Beside the picture of 720x960 there is a JPEG of
+  360x480 and about 30 KB (`&w=360`), drawn when a browser first asks for it and
+  kept in memory.
 
 ## Consequences
 
 - Sev's time bounds how fast the shelf grows. A full queue tells makers so.
+- Each view of `/showcase` asks the database whether an entry changed. That is one
+  small question on the store's only connection, which the check of every key uses
+  too. The words of all live entries, up to 500 of them, are read once after a change.
+  SQLite's `data_version` tells of the changes that admin commands make.
+- The tabs filter the boxes of the page one is on, and count those of all pages.
 - A site can change after it was approved. `docs/operations.md`, "The showcase
   queue", has a monthly look at every live address.
 - Whoever loses the key writes to Sev, who can take the entry down. The name stays

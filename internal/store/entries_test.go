@@ -652,3 +652,45 @@ func TestReleaseKeepsShowcaseEntries(t *testing.T) {
 		t.Errorf("after the release and the leave:\n%v\nwant\n%v", after, before)
 	}
 }
+
+// TestLiveEntriesReadOnce: the shelf is read once, however many ask for it at once, and again only after
+// an entry changed, in this process or in the one of an admin command. A call that is written to the
+// ledger meanwhile costs no read. The list leaves out how an entry was made, which no list shows.
+func TestLiveEntriesReadOnce(t *testing.T) {
+	s, path := openTest(t)
+	other, err := Open(t.Context(), path) // the admin command's process
+	must(t, err)
+	t.Cleanup(func() { _ = other.Close() })
+	list := revisions(t)
+	want := func(when, shelf string, reads int) {
+		t.Helper()
+		if got := list(s.LiveShowcaseEntries(t.Context())); got != shelf || s.live.reads != reads {
+			t.Errorf("%s: the shelf holds %q after %d reads, want %q after %d", when, got, s.live.reads, shelf, reads)
+		}
+	}
+	sendEntry(t, s, testEntry("r1", "moss", "k1"))
+	sendEntry(t, s, testEntry("r2", "fern", "k2"))
+	decideEntry(t, s, "r1", EntryLive, false)
+	var wg sync.WaitGroup
+	for range 40 {
+		wg.Go(func() {
+			if es, err := s.LiveShowcaseEntries(t.Context()); err != nil || len(es) != 1 || es[0].Made != "" || es[0].Title != "Title moss" {
+				t.Errorf("the shelf holds %+v, %v", es, err)
+			}
+		})
+	}
+	wg.Wait()
+	want("forty at once", "r1", 1)
+	must(t, s.InsertUsage(t.Context(), Usage{Box: "b", KeyID: "k1", Model: "m", TS: entryDay}))
+	want("after a call", "r1", 1)
+
+	decideEntry(t, s, "r2", EntryLive, false)
+	want("approved here", "r2 r1", 2)
+	decideEntry(t, other, "r1", EntryLive, true)
+	want("given the strip by an admin command", "r1 r2", 3)
+	must(t, other.RemoveShowcaseEntry(t.Context(), "moss", "", entryDay))
+	want("removed by an admin command", "r2", 4)
+	must(t, s.RemoveShowcaseEntry(t.Context(), "fern", "k2", entryDay))
+	want("taken down by its maker", "", 5)
+	want("and nothing since", "", 5)
+}

@@ -11,7 +11,7 @@ import (
 
 // showcaseSheets are the style sheets of the showcase's own look: what both kinds of page share with
 // the shelves, and the page of one entry.
-var showcaseSheets = []string{"showcase.css", "entry.css"}
+var showcaseSheets = []string{"showcase.css", "showcase-add.css", "entry.css"}
 
 // served is a file of the site as a visitor's browser gets it.
 func served(t *testing.T, path string) string {
@@ -72,7 +72,7 @@ func TestShowcasePoolFirst(t *testing.T) {
 	entry := func(name string, pool bool) Entry {
 		return Entry{Name: name, Kind: "game", Title: name, Line: "A line.", Address: "https://" + name + ".example.org/", Verb: "Play", Pool: pool, Cover: "/img/showcase/" + name + "-320.webp"}
 	}
-	page := string(showcasePage([]Entry{entry("one", false), entry("two", true), entry("three", false), entry("four", true)}))
+	page := string(showcasePage([]Entry{entry("one", false), entry("two", true), entry("three", false), entry("four", true)}, Add{}))
 	var got []string
 	for _, b := range parsePage(t, "showcase.html", page).find(func(n *node) bool { return n.is("slot") && n.attr["data-entry"] != "" }) {
 		got = append(got, fmt.Sprint(b.attr["data-entry"], " ", len(b.find(byClass("cover"))[0].find(byClass("lime"))), " ", strings.Contains(b.textContent(), "Played by")))
@@ -129,16 +129,22 @@ func TestShowcaseTabs(t *testing.T) {
 	}
 }
 
-// TestShowcasePromises: the page shows what is built. It has no place for other makers, no sample and
-// no figure that nobody counted, and keeps the house rules on openers.
+// TestShowcasePromises: the page shows what is built, on a gateway that takes entries, on one that names the
+// hub, and on one with neither, which has no place for other makers. None has a sample or a figure that
+// nobody counted.
 func TestShowcasePromises(t *testing.T) {
 	page := served(t, "/showcase")
 	text := visible(page)
-	if m := regexp.MustCompile(`(?i)add yours|room for yours|your (game|app) here|\bsamples?\b|setup wizard|community tokens team|coming soon`).FindString(page); m != "" {
+	if m := regexp.MustCompile(`(?i)add yours|room for yours|your (game|app) here|setup wizard`).FindString(page); m != "" {
 		t.Errorf("the page says %q", m)
 	}
-	if m := regexp.MustCompile(`\d+ computers? awake`).FindString(text); m != "" {
-		t.Errorf("the page says %q before the gateway has counted them", m)
+	for name, page := range map[string]string{"neither": page, "the form": addPage(Add{Takes: true}), "the link": addPage(Add{Hub: hubShowcase})} {
+		if m := regexp.MustCompile(`(?i)\bsamples?\b|community tokens team|coming soon`).FindString(page); m != "" {
+			t.Errorf("%s: the page says %q", name, m)
+		}
+		if m := regexp.MustCompile(`\d+ computers? awake`).FindString(visible(page)); m != "" {
+			t.Errorf("%s: the page says %q before the gateway has counted them", name, m)
+		}
 	}
 	for _, want := range []string{"Featured game.", "From the city, 27 December 2026", "Played by community computers", "Stories and guides",
 		"OpenStreetMap contributors", "Open Government Licence – Vancouver", "Contribute on GitHub"} {

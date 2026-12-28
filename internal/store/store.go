@@ -15,7 +15,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db   *sql.DB
+	live liveShelf // the live showcase entries, as last read (entries.go)
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS invites (

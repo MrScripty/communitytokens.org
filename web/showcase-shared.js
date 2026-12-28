@@ -81,7 +81,7 @@
         continue;
       }
       const link = slot.querySelector("h3 a");
-      link.addEventListener("click", () => slot.querySelector(".cover").classList.add("is-picked"));
+      link.addEventListener("click", () => slot.querySelector(".cover").classList.toggle("is-picked", !link.hash)); // the empty box stays on this page
       if (!moves) {
         continue;
       }

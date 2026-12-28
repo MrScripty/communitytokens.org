@@ -76,7 +76,7 @@ the credits, and Add yours in them are left out of part one. The site's menu sta
 2. **The shelves.** All, Games, Apps, Stories and guides. Entries on community
    computers stand first and carry a lit strip, "Played by community computers".
    Then the others, the newest first.
-3. **Add yours.** Three steps and an empty box. It arrives with part three below,
+3. **Add yours.** Three steps and an empty box. It arrived with part three below,
    since the pages promise only what is built.
 
 Each game or app has its own page, `/showcase/NAME`, as the back of its box: Play,
@@ -147,7 +147,8 @@ the strip until Sev gives it again.
   gateway's code, as ADR 0066 has it. Box Fighters is on it today.
 - **Pictures.** PNG or JPEG, up to 2 MiB. The gateway reads the width and height
   first, decodes one picture at a time within a limit, turns it the right way up and
-  writes a new file of a fixed size. What it serves is its own picture and carries
+  writes a new file of a fixed size. A small picture stands on a soft copy of
+  itself. What it serves is its own picture and carries
   none of the original's hidden data. The page loads pictures from our site alone.
 - **Text** shows as it was typed, HTML included. Control and direction characters
   come out, and the queue marks a title that mixes alphabets or has letters that
@@ -214,6 +215,10 @@ Each part is a pull request that Sev merges, and the site works after each.
 2. **The queue.** The table, the checks, the routes and the commands. Visitors see no
    change.
 3. **Add yours.** The form, a maker's own list, and other makers' boxes on the shelf.
+   Built. The opening, the taskbar and the empty box "Room for yours" lead to the form,
+   which stands after "Next door". Makers' boxes follow ours, 48 to a page, and each has
+   a page of its own. The hub's unit passes `--showcase-entries`, and `deploy.sh` takes it
+   out for every other gateway, whose page links to the hub's form.
 4. **Alive.** The house shows what the city does now. This needs a small change in the
    city's own repository.
 5. **More games play in the page.** One small change for each game.

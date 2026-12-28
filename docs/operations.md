@@ -387,11 +387,16 @@ same way.
 
 ## The showcase queue
 
-Makers send games and apps for the Showcase page, and each version waits until
-the steward decides on it (ADR 0078). A gateway takes them once
-`ct-gateway serve` has the flag `--showcase-entries`, which the units leave out
-today. Without it the gateway refuses what makers send and lists none, whatever
-its database holds. These commands work on the hub.
+Makers send games and apps with the form at the foot of the Showcase page, and
+each version waits until the steward decides on it (ADR 0078). The hub alone
+takes them: `deploy/ct-gateway.service` has the flag `--showcase-entries`, and
+`deploy/deploy.sh --target` takes it out for every other gateway, whose page
+links to the hub's form. Without the flag a gateway refuses what makers send and
+lists none, whatever its database holds. These commands work on the hub.
+
+The gateway sends no message when an entry arrives, so somebody has to look at
+the queue. The form tells makers that a person looks at each entry, and names no
+time for the answer.
 
 **See what waits**, the oldest first:
 
@@ -429,7 +434,9 @@ deploy/admin.sh showcase-ask REVISION "REASON"
 deploy/admin.sh showcase-decline REVISION "REASON"
 ```
 
-- An approval shows at the next request, in place of the version that was live.
+- An approval shows at the next request, in place of the version that was live:
+  as a box on the shelf, and at `/showcase/NAME`, where a shared link shows its
+  title, line and picture. Boxes with the strip stand first, then the newest.
 - When the maker sends a new version while you look, the old REVISION is
   refused and the answer names the one that waits. Look at that one first.
 - `showcase-ask` leaves the entry's live version on the showcase, and so does
@@ -459,6 +466,12 @@ deploy/admin.sh showcase-remove NAME
 A maker who lost their key has to ask for this, since the key alone changes an
 entry or takes it down. Our own games and apps come with the site's code, and a
 pull request takes one off.
+
+**Before a game of ours is added,** check that no maker has its name. The gateway
+refuses our names to makers when they send, so one that a maker held before stays
+theirs: then both boxes stand on the shelf, and `/showcase/NAME` shows our page in
+place of the maker's. Look for the name in `showcase-queue` and in the live list
+that the monthly look below prints. When it is there, give our game another name.
 
 **A key that sends junk.** Disable it first, so that it sends no more, then
 decline what it has waiting. The queue shows the key's label and id:

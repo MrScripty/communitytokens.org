@@ -178,6 +178,12 @@ func openCover(t *testing.T, out []byte, ctype string) image.Image {
 	return m
 }
 
+// coverSoft is what the ground around a small picture makes of a colour in it.
+func coverSoft(c color.RGBA) color.RGBA {
+	dim := func(v uint8) uint8 { return uint8(int(v) * 55 / 100) } //nolint:gosec // it is smaller than v
+	return color.RGBA{dim(c.R), dim(c.G), dim(c.B), 255}
+}
+
 // wantPixel checks one pixel, each channel within off.
 func wantPixel(t *testing.T, m image.Image, x, y int, want color.RGBA, off int) {
 	t.Helper()
@@ -193,8 +199,8 @@ func wantPixel(t *testing.T, m image.Image, x, y int, want color.RGBA, off int) 
 	}
 }
 
-// TestCoverPixels: a cover keeps its pixels at its own size, shrinks by averaging, is cut from the
-// middle, and stands on the site's navy where it is small or clear.
+// TestCoverPixels: a cover keeps its pixels at its own size, shrinks by averaging and is cut from the
+// middle. A small one stands on a soft, darker copy of itself, and clear parts show the site's navy.
 func TestCoverPixels(t *testing.T) {
 	t.Parallel()
 
@@ -258,23 +264,44 @@ func TestCoverPixels(t *testing.T) {
 		wantPixel(t, m, 0, 0, coverGreen, 0)
 		wantPixel(t, m, 719, 959, coverGreen, 0)
 	})
-	t.Run("a small picture keeps its size on navy", func(t *testing.T) {
+	t.Run("a small picture keeps its size on its own colours", func(t *testing.T) {
 		t.Parallel()
 		m, _, _ := pressCover(t, coverPNG(t, coverPlain(100, 50, coverRed)))
 		for _, p := range []image.Point{{310, 455}, {409, 504}} {
 			wantPixel(t, m, p.X, p.Y, coverRed, 0)
 		}
 		for _, p := range []image.Point{{0, 0}, {309, 455}, {410, 504}, {310, 454}, {409, 505}, {719, 959}} {
-			wantPixel(t, m, p.X, p.Y, coverSea, 0)
+			wantPixel(t, m, p.X, p.Y, coverSoft(coverRed), 1)
 		}
 	})
-	t.Run("a wide and low picture is cut at the sides and padded above", func(t *testing.T) {
+	t.Run("the ground is the middle of the picture, enlarged and soft", func(t *testing.T) {
+		t.Parallel()
+		// Grey ends that the front has no room for, and two colours between them.
+		in := coverPlain(500, 200, coverGrey)
+		draw.Draw(in, image.Rect(150, 0, 350, 100), image.NewUniform(coverGreen), image.Point{}, draw.Src)
+		draw.Draw(in, image.Rect(150, 100, 350, 200), image.NewUniform(coverBlue), image.Point{}, draw.Src)
+		m, _, _ := pressCover(t, coverPNG(t, in))
+		for _, x := range []int{0, 360, 719} {
+			wantPixel(t, m, x, 0, coverSoft(coverGreen), 4)
+			wantPixel(t, m, x, 959, coverSoft(coverBlue), 4)
+		}
+		green := func(y int) int {
+			_, g, _, _ := m.At(20, y).RGBA()
+			return int(g >> 8)
+		}
+		for y := 381; y < 579; y++ {
+			if d := green(y-1) - green(y); d < -2 || d > 6 {
+				t.Fatalf("the ground has an edge at %d: green falls by %d", y, d)
+			}
+		}
+	})
+	t.Run("a wide and low picture is cut at the sides and has its colours above", func(t *testing.T) {
 		t.Parallel()
 		m, _, _ := pressCover(t, coverPNG(t, coverPlain(1000, 100, coverRed)))
 		wantPixel(t, m, 0, 430, coverRed, 0)
 		wantPixel(t, m, 719, 529, coverRed, 0)
-		wantPixel(t, m, 0, 429, coverSea, 0)
-		wantPixel(t, m, 719, 530, coverSea, 0)
+		wantPixel(t, m, 0, 429, coverSoft(coverRed), 1)
+		wantPixel(t, m, 719, 530, coverSoft(coverRed), 1)
 	})
 	t.Run("clear parts show the navy", func(t *testing.T) {
 		t.Parallel()
@@ -283,12 +310,16 @@ func TestCoverPixels(t *testing.T) {
 		m, _, _ := pressCover(t, coverPNG(t, in))
 		wantPixel(t, m, 0, 0, coverSea, 0)
 		wantPixel(t, m, 5, 5, color.RGBA{128, 128, 192, 255}, 0)
+
+		m, _, _ = pressCover(t, coverPNG(t, image.NewNRGBA(image.Rect(0, 0, 90, 90))))
+		wantPixel(t, m, 360, 480, coverSea, 0)
+		wantPixel(t, m, 0, 0, coverSoft(coverSea), 1)
 	})
 	t.Run("a single pixel", func(t *testing.T) {
 		t.Parallel()
 		m, _, _ := pressCover(t, coverPNG(t, coverPlain(1, 1, coverRed)))
 		wantPixel(t, m, 359, 479, coverRed, 0)
-		wantPixel(t, m, 360, 479, coverSea, 0)
+		wantPixel(t, m, 360, 479, coverSoft(coverRed), 1)
 	})
 	t.Run("grey, sixteen bits and a palette", func(t *testing.T) {
 		t.Parallel()
@@ -339,10 +370,9 @@ func TestCoverTurns(t *testing.T) {
 			corner := image.Pt((720-size.X)/2, (960-size.Y)/2)
 			box := image.Rectangle{corner, corner.Add(size)}
 			at(m, box)
-			wantPixel(t, m, box.Min.X-8, 480, coverSea, 12)
-			wantPixel(t, m, box.Max.X+8, 480, coverSea, 12)
-			wantPixel(t, m, 360, box.Min.Y-8, coverSea, 12)
-			wantPixel(t, m, 360, box.Max.Y+8, coverSea, 12)
+			for i, p := range []image.Point{{4, 4}, {715, 4}, {715, 955}, {4, 955}} { // the ground is turned with it
+				wantPixel(t, m, p.X, p.Y, coverSoft(paint[corners[i]]), 14)
+			}
 		})
 	}
 }

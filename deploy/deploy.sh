@@ -98,7 +98,8 @@ load_infra() {        # load_infra NAME: the gateway to work on, "" for the hub
 }
 
 # render_config: for a target, copy the files a host gets to a temporary folder with the target's
-# domain and name filled in, and upload those. The hub's are uploaded from the checkout.
+# domain and name filled in, and upload those. The hub alone takes entries for the showcase, so a
+# target's unit loses that flag (ADR 0078). The hub's files are uploaded from the checkout.
 render_config() {
 	local out=${ctl}/config f line
 	if [[ -z "${target_name}" ]]; then return 0; fi
@@ -109,13 +110,17 @@ render_config() {
 	if [[ -f "${target_backup}" ]]; then cp "${target_backup}" "${out}/aws/backup.env"; fi
 	sed "s/${HUB_DOMAIN//./\\.}/${DOMAIN}/g" "${here}/Caddyfile" >"${out}/Caddyfile"
 	sed "s/^readonly DOMAIN=${HUB_DOMAIN//./\\.}\$/readonly DOMAIN=${DOMAIN}/" "${here}/remote.sh" >"${out}/remote.sh"
-	sed "/^ExecStart=/s/ --alias ${HUB_ALIAS//./\\.}\$/ --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"/" \
+	sed -e '/^ExecStart=/s/ --showcase-entries / /' \
+		-e "/^ExecStart=/s/ --alias ${HUB_ALIAS//./\\.}\$/ --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"/" \
 		"${here}/ct-gateway.service" >"${out}/ct-gateway.service"
 	for line in "Caddyfile:${DOMAIN} {" "Caddyfile:www.${DOMAIN} {" "remote.sh:readonly DOMAIN=${DOMAIN}"; do
 		grep -qxF -- "${line#*:}" "${out}/${line%%:*}" || die "deploy/${line%%:*} has no place for the domain ${DOMAIN}"
 	done
 	grep -q -- "^ExecStart=.* --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"\$" "${out}/ct-gateway.service" ||
 		die "deploy/ct-gateway.service has no place for the domain ${DOMAIN}"
+	if grep -q -- '^ExecStart=.*--showcase-entries' "${out}/ct-gateway.service"; then
+		die "deploy/ct-gateway.service leaves --showcase-entries in: a gateway other than the hub takes entries for the showcase"
+	fi
 	config=${out}
 }
 

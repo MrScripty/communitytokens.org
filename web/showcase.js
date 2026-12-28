@@ -9,11 +9,25 @@
   // ---- The tabs ----
 
   const TABS = { all: "Everything", games: "Games", apps: "Apps", stories: "Stories and guides" };
-  // The kinds of boxes that each tab shows. The note about the lime strip fills the row beside the app.
-  const KINDS = { all: ["game", "app", "note"], games: ["game"], apps: ["app", "note"], stories: [] };
+  // The kinds of boxes that each tab shows. The note about the lime strip fills the row beside the app, and
+  // the empty box ("room") stands wherever a maker's box may.
+  const KINDS = { all: ["game", "app", "note", "room"], games: ["game", "room"], apps: ["app", "note", "room"], stories: [] };
   const tabs = [...document.querySelectorAll("[data-show]")];
   const boxes = [...$("play").children];
-  const entries = boxes.filter((b) => b.dataset.kind !== "note").length;
+  // The games and apps on all pages of the shelves, as the gateway counted them.
+  const entries = ["games", "apps"].reduce((n, tab) => n + Number(document.querySelector('[data-show="' + tab + '"] span').textContent), 0);
+  const turns = [...document.querySelectorAll(".turn")]; // the links to the pages before and after
+
+  // keep is an address of the shelves that opens on tab.
+  function keep(address, tab) {
+    const url = new URL(address);
+    if (tab === "all") {
+      url.searchParams.delete("show");
+    } else {
+      url.searchParams.set("show", tab);
+    }
+    return url.href;
+  }
 
   function show(tab) {
     for (const b of tabs) {
@@ -22,20 +36,20 @@
     for (const b of boxes) {
       b.hidden = !KINDS[tab].includes(b.dataset.kind);
     }
+    if ($("room-for")) {
+      setText($("room-for"), tab === "apps" ? "Your app here" : "Your game here");
+    }
     $("games").hidden = tab === "stories";
     $("stories").hidden = tab !== "all" && tab !== "stories";
+    for (const a of turns) {
+      a.href = keep(a.href, tab);
+    }
   }
 
   // The address keeps the tab, so a link leads to it: /showcase?show=games.
   function choose(tab) {
     show(tab);
-    const url = new URL(window.location.href);
-    if (tab === "all") {
-      url.searchParams.delete("show");
-    } else {
-      url.searchParams.set("show", tab);
-    }
-    window.history.replaceState(null, "", url);
+    window.history.replaceState(null, "", keep(window.location.href, tab));
   }
 
   for (const b of tabs) {
@@ -221,5 +235,57 @@
   }
 
   again.addEventListener("click", () => load(true));
-  load(false);
+  const stories = load(false);
+
+  // ---- The window for makers ----
+
+  // Its style and its script come once somebody is about a screen away, so the first screen stays light.
+  // Until both are there the window is empty and as high as it will be.
+  const add = $("add");
+
+  function fetched(tag, attrs) {
+    return new Promise((done, fail) => {
+      const el = document.createElement(tag);
+      el.addEventListener("load", done);
+      el.addEventListener("error", fail);
+      document.head.append(Object.assign(el, attrs));
+    });
+  }
+
+  async function open(body) {
+    try {
+      await Promise.all([
+        fetched("link", { rel: "stylesheet", href: "/showcase-add.css" }),
+        $("add-form") ? fetched("script", { src: "/showcase-add.js" }) : null,
+      ]);
+    } catch (e) {
+      const late = $("add-late");
+      if (late) {
+        late.hidden = false;
+      }
+    }
+    body.inert = false;
+    add.classList.remove("waits");
+    window.dispatchEvent(new Event("resize"));
+    if (window.location.hash === "#add") { // the books come after the page and push the window down
+      add.scrollIntoView({ block: "start" });
+      await stories;
+      if (!add.contains(document.activeElement)) { // else somebody types already
+        add.scrollIntoView({ block: "start" });
+      }
+    }
+  }
+
+  if (add) {
+    const body = add.querySelector(".window-body");
+    body.inert = true;
+    add.classList.add("waits");
+    const near = new IntersectionObserver((list) => {
+      if (list.some((e) => e.isIntersecting)) {
+        near.disconnect();
+        open(body);
+      }
+    }, { rootMargin: "100%" });
+    near.observe(add);
+  }
 })();
