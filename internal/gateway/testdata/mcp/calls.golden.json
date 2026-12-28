@@ -38,6 +38,7 @@
       "engine": {
         "name": "ollama"
       },
+      "enrolled_at": "2027-01-15T08:00:00Z",
       "hardware": {
         "arch": "arm64",
         "chip": "Apple M4 Max",
@@ -114,8 +115,9 @@
       ],
       "founding": [],
       "founding_count": 0,
+      "founding_until": "2026-12-31",
       "recruitment_open": false,
-      "slots": 7
+      "slots": 0
     },
     "isError": false
   },
@@ -145,6 +147,7 @@
           "engine": {
             "name": "ollama"
           },
+          "enrolled_at": "2027-01-15T08:00:00Z",
           "hardware": {
             "arch": "arm64",
             "chip": "Apple M4 Max",
@@ -227,6 +230,7 @@
           "engine": {
             "name": "ollama"
           },
+          "enrolled_at": "2027-01-15T08:00:00Z",
           "hardware": {
             "arch": "arm64",
             "chip": "Apple M4 Max",

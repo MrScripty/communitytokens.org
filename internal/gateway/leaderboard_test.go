@@ -212,26 +212,38 @@ func TestLeaderboardSlots(t *testing.T) {
 }
 
 // TestLeaderboardRecruitment: recruitment is open until the Genesis deadline and closed after it,
-// by the same deadline the badge uses and the gateway's embedded Vancouver zone.
+// by the same deadline the badge uses and the gateway's embedded Vancouver zone. The answer names the
+// last day to join as a founding player, before the deadline and after. Until the deadline the Hall
+// of Fame has seven places at least; after it, one for each founding player and none left to win.
 func TestLeaderboardRecruitment(t *testing.T) {
 	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
+	e.seedBox("alpha", "Alpha", beforeDeadline, "genesis-member")
+	e.seedBox("bravo", "Bravo", beforeDeadline.Add(time.Minute), "genesis-member")
 	for _, tc := range []struct {
-		at   time.Time
-		open bool
+		at    time.Time
+		open  bool
+		slots int
 	}{
-		{time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC), true},
-		{time.Date(2027, 1, 1, 6, 59, 59, 0, time.UTC), true}, // 23:59:59 on 31 December in Vancouver, UTC-7
-		{time.Date(2027, 1, 1, 7, 0, 0, 0, time.UTC), false},  // midnight
-		{time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC), false},
+		{time.Date(2026, 12, 11, 21, 0, 0, 0, time.UTC), true, 7},
+		{time.Date(2027, 1, 1, 6, 59, 59, 0, time.UTC), true, 7}, // 23:59:59 on 31 December in Vancouver, UTC-7
+		{time.Date(2027, 1, 1, 7, 0, 0, 0, time.UTC), false, 2},  // midnight
+		{time.Date(2027, 1, 15, 8, 0, 0, 0, time.UTC), false, 2},
 	} {
 		fc.set(tc.at)
 		e.gw.board.mu.Lock()
 		e.gw.board.body = nil // the instants here are a second apart, inside one cache window
 		e.gw.board.mu.Unlock()
-		if got := e.board().RecruitmentOpen; got != tc.open {
-			t.Errorf("at %v recruitment open %v, want %v", tc.at, got, tc.open)
+		var got struct {
+			Open     bool   `json:"recruitment_open"`
+			Until    string `json:"founding_until"`
+			Slots    int    `json:"slots"`
+			Founding int    `json:"founding_count"`
+		}
+		e.do("GET", "/api/leaderboard", nil).want(t, 200).decode(t, &got)
+		if got.Open != tc.open || got.Until != "2026-12-31" || got.Slots != tc.slots || got.Founding != 2 {
+			t.Errorf("at %v the board says %+v, want open %v until 2026-12-31, %d slots for 2 players", tc.at, got, tc.open, tc.slots)
 		}
 	}
 }
