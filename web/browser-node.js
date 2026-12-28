@@ -98,6 +98,12 @@ document.addEventListener("DOMContentLoaded", () => {
   let hasWebGPU = false;
   let detectedGPU = "Browser CPU";
   let builtInAvailable = false;
+  // What the page asks of the browser's own model. availability() answers for the same options that
+  // create() takes: https://developer.chrome.com/docs/ai/prompt-api
+  const BUILT_IN = {
+    expectedInputs: [{ type: "text", languages: ["en"] }],
+    expectedOutputs: [{ type: "text", languages: ["en"] }],
+  };
   // { kind, modelName, engineLabel, unload?, generate(messages, maxTokens, temp, onToken, signal) }.
   // generate returns { content, promptTokens?, completionTokens? }: a count its engine reported or
   // counted itself, undefined without one, never an estimate (ADR 0014). When signal aborts it ends
@@ -180,10 +186,10 @@ document.addEventListener("DOMContentLoaded", () => {
       setText($("cap-webgpu"), "Unavailable in this browser");
     }
 
-    if (typeof window.LanguageModel === "object" && typeof window.LanguageModel.availability === "function") {
+    if (window.LanguageModel && typeof window.LanguageModel.availability === "function") {
       try {
-        const avail = await window.LanguageModel.availability();
-        builtInAvailable = avail === "available" || avail === "readily" || avail === "downloadable";
+        const avail = await window.LanguageModel.availability(BUILT_IN);
+        builtInAvailable = avail !== "unavailable"; // available, downloadable or downloading
         setText($("cap-builtin"), "LanguageModel (" + avail + ")");
       } catch (e) {
         setText($("cap-builtin"), "Unavailable in this browser");
@@ -610,28 +616,38 @@ document.addEventListener("DOMContentLoaded", () => {
         say($("bn-load-status"), "Initializing WebGPU + WebAssembly for " + choice + "...", false);
         activeEngine = await createWebLLMEngine(choice);
       } else if (choice === "browser-ai") {
-        if (!builtInAvailable || typeof window.LanguageModel !== "object") {
+        if (!builtInAvailable) {
           throw new Error("Browser built-in AI (LanguageModel) is unavailable here. Pick a WebGPU or CPU WASM model instead.");
         }
         say($("bn-load-status"), "Starting browser built-in on-device AI session...", false);
-        const session = await window.LanguageModel.create();
+        const first = await window.LanguageModel.create({
+          ...BUILT_IN,
+          monitor(m) {
+            m.addEventListener("downloadprogress", (e) => { // also says 0 and 1 when there is no download
+              if (e.loaded > 0 && e.loaded < 1) {
+                say($("bn-load-status"), "Downloading the browser's own model: " + Math.round(e.loaded * 100) + "%", false);
+              }
+            });
+          },
+        });
         activeEngine = {
           kind: "browser-ai",
           modelName: "browser-ondevice-ai",
           engineLabel: "Browser Built-in On-Device AI",
+          unload() {
+            first.destroy();
+          },
           async generate(messages, _maxTokens, _temp, onToken, signal) {
             const prompt = promptFromMessages(messages);
+            const session = await first.clone({ signal }); // a session remembers its prompts, so each call has its own
             let full = "";
-            if (typeof session.promptStreaming === "function") {
-              const stream = session.promptStreaming(prompt, { signal });
-              for await (const chunk of stream) {
-                const delta = chunk.startsWith(full) ? chunk.slice(full.length) : chunk;
-                full = chunk.startsWith(full) ? chunk : full + chunk;
-                if (delta && onToken) onToken(delta);
+            try {
+              for await (const chunk of session.promptStreaming(prompt, { signal })) {
+                full += chunk;
+                if (chunk && onToken) onToken(chunk);
               }
-            } else {
-              full = await session.prompt(prompt, { signal });
-              if (onToken) onToken(full);
+            } finally {
+              session.destroy();
             }
             return { content: full }; // the API reports no token counts for a call
           },
