@@ -21,6 +21,12 @@ type EntryHead struct {
 	Body                    template.HTML
 }
 
+// Tags are the tags of the page's preview (preview.go).
+func (h EntryHead) Tags() template.HTML {
+	return Preview{Title: h.Title, Line: h.Line, Address: h.URL, Picture: h.Image, W: h.ImageW, H: h.ImageH,
+		Alt: "The box of " + h.Title + " on a lit shelf"}.Tags("")
+}
+
 // EntryPage is the whole page under that head. It stands complete without a script.
 func EntryPage(h EntryHead) []byte { return fill("entry", h) }
 
@@ -31,7 +37,7 @@ func EntryBody(e Entry) template.HTML {
 
 // Head is the entry's page as a gateway at site, such as https://communitytokens.org, serves it.
 func (e Entry) Head(site string) EntryHead {
-	h := EntryHead{Title: e.Title, Line: e.Line, URL: site + "/showcase/" + e.Name, Image: site + e.Wide, Body: EntryBody(e)}
+	h := EntryHead{Title: e.Title, Line: e.Line, URL: site + "/showcase/" + e.Name, Image: site + pictureAddress(e.Wide), Body: EntryBody(e)}
 	f, err := files.Open(strings.TrimPrefix(e.Wide, "/"))
 	if err != nil {
 		panic(err) // compiled in, and TestShowcaseEntryPages reads every entry's

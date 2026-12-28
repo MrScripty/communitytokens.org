@@ -15,6 +15,8 @@ original visual assets in this repository:
   - The showcase's covers, characters and scenes under
     web/img/showcase/, and the pictures of its design under
     docs/design/showcase/
+  - The pictures that shared links show, under web/img/preview/,
+    and the scenes under internal/preview/art/
 
 These assets may be displayed with attribution (for example, linking a
 verified Hero Profile badge from your personal website), and may not be

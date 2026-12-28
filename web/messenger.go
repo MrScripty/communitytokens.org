@@ -27,8 +27,8 @@ var chatTypes = map[string]string{
 
 // Chat serves the messenger: the page at / (a box host's address) and /messenger (on the site),
 // and each other file at /_/<name>, the site's window-buttons.js and presence.js among them. Every other path is
-// 404. The gateway decides which hosts and paths reach it. Each file carries an ETag, so a reload
-// revalidates without downloading again.
+// 404. The gateway decides which hosts and paths reach it, and gives the page of a box that box's own
+// preview (As). Each file carries an ETag, so a reload revalidates without downloading again.
 func Chat() http.Handler {
 	byPath := map[string]file{}
 	err := fs.WalkDir(chatFiles, "chat", func(name string, d fs.DirEntry, err error) error {
@@ -74,6 +74,9 @@ func Chat() http.Handler {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
+		}
+		if r.URL.Path == "/" || r.URL.Path == "/messenger" {
+			f = withPreview(r, f, "/messenger")
 		}
 		h := w.Header()
 		h.Set("Content-Type", f.ctype)

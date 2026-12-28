@@ -265,13 +265,13 @@ func TestBoxSides(t *testing.T) {
 func TestMakerEntryBody(t *testing.T) {
 	e := guest("moss", true)
 	e.Paid, e.Made = true, []string{"One evening.\nThen a night.", "Two mornings."}
-	page := squash(string(EntryPage(EntryHead{Guest: true, Title: e.Title, Line: e.Line, URL: "https://x/showcase/moss", Image: "https://x" + html.UnescapeString(e.Cover), ImageW: 720, ImageH: 960, Body: EntryBody(e)})))
+	page := squash(string(EntryPage(EntryHead{Guest: true, Title: e.Title, Line: e.Line, URL: "https://x/showcase/moss", Image: "https://x/showcase/moss/preview.png?v=1", ImageW: 1200, ImageH: 630, Body: EntryBody(e)})))
 	for _, want := range []string{
 		"Game by <bdi>Ada</bdi>", "<bdi>The moss</bdi>", "<bdi>A line about it.</bdi>", `target="_blank" rel="noopener noreferrer nofollow"`,
 		"play.<wbr>moss.<wbr>example.<wbr>org", "another site", "How it was made", "One evening. Then a night.</p>", "<p>Two mornings.</p>", "Costs money", "Played by <br>community computers",
 		"<h3>Where it opens</h3><p>It opens at play.", "It costs money, on its maker's own site.",
 		`href="mailto:sev@economyofwisdom.com?subject=Showcase%20entry%20moss"`, "belong to their maker",
-		`<meta name="twitter:card" content="summary">`, `<meta property="og:image" content="https://x/api/showcase/entries/moss/cover?v=rev_1">`,
+		`<meta name="twitter:card" content="summary_large_image">`, `<meta property="og:image" content="https://x/showcase/moss/preview.png?v=1">`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)

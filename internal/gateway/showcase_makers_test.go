@@ -26,7 +26,8 @@ import (
 func newShelfEnv(t *testing.T, tune ...func(*Gateway)) entryEnv {
 	t.Helper()
 	return entryEnv{newGatewayEnv(t, newFakeClock(), append([]func(*Gateway){func(g *Gateway) {
-		g.Site, g.ShowcaseEntries, g.cover = web.Handler(), true, newCoverPress().normal
+		press := newCoverPress()
+		g.Site, g.ShowcaseEntries, g.cover, g.drawn.press = web.Handler(), true, press.normal, press
 	}}, tune...)...)}
 }
 
@@ -104,7 +105,7 @@ func TestShowcaseMakersOnTheShelf(t *testing.T) {
 }
 
 // TestShowcaseMakerPage: the page of a maker's entry has a head of its own: the title, the line, the
-// address and the maker's cover as the shared picture, all under this gateway's address and as the
+// address and a wide picture of the maker's box, all under this gateway's address and as the
 // maker typed them. A new version shows once it is approved.
 func TestShowcaseMakerPage(t *testing.T) {
 	t.Parallel()
@@ -126,8 +127,7 @@ func TestShowcaseMakerPage(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"description": sent.Line, "og:title": odd, "og:description": sent.Line, "og:url": "https://communitytokens.org/showcase/moss-garden",
-		"og:image": "https://communitytokens.org/api/showcase/entries/moss-garden/cover?v=" + sent.Revision, "og:image:width": "720", "og:image:height": "960",
-		"twitter:card": "summary",
+		"og:image:width": "1200", "og:image:height": "630", "twitter:card": "summary_large_image",
 	} {
 		if meta := metaOf(t, page, name); meta != want {
 			t.Errorf("%s is %q, want %q", name, meta, want)
@@ -135,7 +135,7 @@ func TestShowcaseMakerPage(t *testing.T) {
 	}
 	path := strings.TrimPrefix(metaOf(t, page, "og:image"), "https://communitytokens.org")
 	pic := e.do("GET", path, nil).want(t, http.StatusOK)
-	if size, _, err := image.DecodeConfig(bytes.NewReader(pic.body)); err != nil || size.Width != 720 || size.Height != 960 {
+	if size, _, err := image.DecodeConfig(bytes.NewReader(pic.body)); err != nil || size.Width != 1200 || size.Height != 630 {
 		t.Errorf("the shared picture is %v, %v", size, err)
 	}
 	for _, want := range []string{"<p>One evening.</p>", "<p>Two mornings.</p>", " by <bdi>Ada</bdi>", `href="https://moss.example.org/play" target="_blank" rel="noopener noreferrer nofollow"`} {

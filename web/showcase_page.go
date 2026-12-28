@@ -87,6 +87,7 @@ func (a Add) Shown() bool { return a.Takes || a.Hub != "" }
 // Shelf is what stands on /showcase beside our own entries: the live entries of other makers, all of
 // them with the newest first, and the Page of them to show, counted from 1.
 type Shelf struct {
+	Site   string // the gateway's address, such as https://communitytokens.org, for the page's preview
 	Makers []Entry
 	Page   int
 	Add    Add
@@ -118,7 +119,7 @@ func ShowcasePage(s Shelf) []byte {
 		d.Entries = ours
 	}
 	d.count(ours, all)
-	return fill("showcase", d)
+	return tagged(fill("showcase", d), PreviewTags("/showcase", s.Site))
 }
 
 // showcasePage is the page with the boxes of list alone.
