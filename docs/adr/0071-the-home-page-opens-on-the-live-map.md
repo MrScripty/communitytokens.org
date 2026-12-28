@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0072: a list of every box takes the place of the count.
 
 ## Context
 

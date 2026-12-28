@@ -96,7 +96,10 @@
         <p id="net-status" role="status">Waiting for the first figures.</p>
         <p id="net-empty" hidden>Waiting for a box to come online.</p>
         <p id="net-key" class="legend-keys" hidden><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span></p>
-        <p id="net-places" class="hint"></p>
+        <details id="net-list" class="net-list" hidden>
+          <summary id="net-list-title">List the boxes</summary>
+          <ul id="net-boxes"></ul>
+        </details>
         <a href="/dashboard">Open the dashboard</a>
       </div>
       <p id="net-summary" class="visually-hidden"></p>

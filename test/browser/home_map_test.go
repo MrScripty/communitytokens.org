@@ -43,8 +43,8 @@ func openHome(p *tab, f *fakeAPI) {
 
 // TestHomeMap: the live map of the gateway's boxes, its three figures and the three paths are on the
 // home page's first screen, on a laptop and a phone. The drawing is the dashboard's: each box by its
-// whole name, online or offline, with nothing touching. A narrow drawing holds the online ones and
-// counts the rest. The figures are the API's.
+// whole name, online or offline, with nothing touching. A narrow drawing holds the online ones, and
+// the list under it has the rest. The figures are the API's.
 func TestHomeMap(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
@@ -87,7 +87,7 @@ func TestHomeMap(t *testing.T) {
 			for i, b := range homeBoxes {
 				want := map[bool]string{true: "online", false: "offline"}[i < 8]
 				if i >= 8 && narrow {
-					want = "" // counted under the drawing
+					want = "" // on the list under the drawing
 				}
 				if got[b.name] != want {
 					t.Errorf("%s shows as %q, want %q", b.name, got[b.name], want)
@@ -96,9 +96,8 @@ func TestHomeMap(t *testing.T) {
 					t.Errorf("%s is labelled %q", b.name, labels[b.name])
 				}
 			}
-			left := map[bool]string{true: "And 6 more boxes."}[narrow]
-			if got := eval[string](p, "the boxes left out", `document.querySelector("#net-places").textContent`); got != left {
-				t.Errorf("under the drawing: %q, want %q", got, left)
+			if got := p.text("#net-list summary"); got != "List all 14 boxes" {
+				t.Errorf("under the drawing: %q", got)
 			}
 			if got := p.text(".net-figures"); strings.Join(strings.Fields(got), " ") != "8 boxes online 2,361 calls today 144,742,554 Community Tokens served" {
 				t.Errorf("figures %q", got)
