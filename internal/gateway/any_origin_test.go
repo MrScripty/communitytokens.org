@@ -55,6 +55,8 @@ func TestSharedAPIAnswersAnyOrigin(t *testing.T) {
 		{http.MethodPost, "/api/keys"}, {http.MethodPost, "/api/recommend"}, {http.MethodPatch, "/api/boxes/sevslaptop"},
 		{http.MethodPost, "/api/banter"}, {http.MethodPost, "/api/showcase"}, {http.MethodPost, "/api/rooms"},
 		{http.MethodPost, "/api/rooms/BEAR-1/messages"}, {http.MethodPost, "/api/browser-nodes/session"},
+		{http.MethodPost, "/api/showcase/entries"}, {http.MethodPut, "/api/showcase/entries/moss-garden"},
+		{http.MethodDelete, "/api/showcase/entries/moss-garden"},
 		{http.MethodPost, "/api/vouches"}, {http.MethodPost, "/api/vouches/revoke"}, {http.MethodPost, "/api/constellation/enroll"},
 		{http.MethodPost, "/api/constellation/heartbeat"}, {http.MethodPost, "/api/constellation/leave"},
 	} {

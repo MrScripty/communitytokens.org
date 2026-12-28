@@ -59,6 +59,11 @@ func TestOperationsRunbooks(t *testing.T) {
 			"/api/ledger", "deploy/admin.sh disable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
 			"deploy/admin.sh pause-keys off", "--vouched-only",
 		},
+		"The showcase queue": {
+			"deploy/admin.sh showcase-queue", "deploy/admin.sh showcase-picture REVISION >", "deploy/admin.sh showcase-approve REVISION --pool",
+			"deploy/admin.sh showcase-ask REVISION", "deploy/admin.sh showcase-decline REVISION", "deploy/admin.sh showcase-decline-key LABEL",
+			"deploy/admin.sh showcase-remove NAME", "--showcase-entries", "/api/showcase/entries", "Once a month", "Community Rules",
+		},
 	} {
 		section := runbookSection(string(raw), heading)
 		if section == "" {

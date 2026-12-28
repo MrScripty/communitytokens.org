@@ -37,6 +37,12 @@
 #   deploy/admin.sh tool-calls [DAYS]             (plugin tool calls by tool, node and status; 7 days by default)
 #   deploy/admin.sh tool-refusals                 (refusals by key label and step, with the boxes that vouched for each key)
 #   deploy/admin.sh vouch node NODE [BY]          (vouch and revoke-vouch take box, key or node)
+#   deploy/admin.sh showcase-queue                (the games and apps that wait for a decision, each with its REVISION; docs/operations.md, "The showcase queue")
+#   deploy/admin.sh showcase-picture REVISION > cover.png   (a version's cover, a PNG or a JPEG; refused when it would go to the terminal)
+#   deploy/admin.sh showcase-approve REVISION [--pool]      (puts that version on the showcase; --pool gives the strip "Played by community computers")
+#   deploy/admin.sh showcase-ask REVISION "REASON" | showcase-decline REVISION "REASON"   (the maker reads the reason)
+#   deploy/admin.sh showcase-decline-key LABEL "REASON"     (declines every version of one key that waits or was sent back; live ones stay)
+#   deploy/admin.sh showcase-remove NAME          (takes an entry off the showcase from the next request on)
 #   deploy/admin.sh gateway-invite NOTE --id ID --url https://HOST   (one-time invite for another community gateway to enroll in the Constellation, tied to that id and that address together; the invite is alone on standard output, and what it is tied to is on standard error)
 #   deploy/admin.sh gateway-invite NOTE --untied  (one tied to neither: whoever holds it picks both, a city's id excepted)
 #   deploy/admin.sh gateway-invites | withdraw-gateway-invite REF   (lists the unused gateway invites by a REF, never the invite, and takes one back)
@@ -62,6 +68,10 @@ if [[ "${1:-}" = --target ]]; then # before the command alone: what follows the 
 	[[ -n "${2:-}" ]] || die "--target needs a name, as in deploy/aws/NAME.env"
 	name=$2
 	shift 2
+fi
+# The gateway refuses a terminal too, but over SSH it writes to a pipe.
+if [[ "${1:-}" = showcase-picture && -t 1 ]]; then
+	die "a picture goes to a file: deploy/admin.sh showcase-picture REVISION > cover.png"
 fi
 load_target "${name}" "${here}/aws"
 need_server
