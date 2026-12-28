@@ -91,18 +91,14 @@ that answers calls.
   the steward's invite stood in front of that. The pool's rules are as they
   were. Whether a box that an owner brought should wait before it answers `auto`
   is Sev's to decide.
-- **Badges can be farmed faster than before.** An owner's box, a consumer key
-  and a script can make boxes that answer one call each. The badges count them,
-  a call made with the inviter's own key included, and stay when those boxes
-  leave. The 50 boxes a day are the ceiling for a whole gateway, and a farm that
-  takes them all leaves none for others that day. The tree shows the pattern,
-  and `invites-off BOX --branch` ends it. The badge rules are as they were, and
-  a change to them is Sev's.
-- **A stop goes with the box's row.** A stopped box that leaves can come back
-  with an invite from a box outside the stopped branch, and has its right again.
-- **An outsider can still work out some pairs,** as with the link before. Friend
-  Bringer carries the moment of the friend's first call, and so does that
-  friend's Compute Provider, on the cards and in the activity feed.
+- **The referral badges have one gate fewer,** since the steward's code no
+  longer stands before each new box. The 50 boxes a day are the ceiling for a
+  whole gateway. The tree shows who brought whom, and `invites-off BOX --branch`
+  ends a branch. The badge rules are as they were, and a change to them is
+  Sev's.
+- **A stop goes with the box's row.** After a stop the steward looks at the tree
+  again.
+- **The dates on badges can hint at a pair,** as with the link before.
 - A friend whose computer never answers a call for another key holds a place
   until their box leaves or the steward releases its name.
 - The gateway reads a box's first call from the journal each time it is asked.
