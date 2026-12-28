@@ -254,7 +254,7 @@ func TestDashboardPolicy(t *testing.T) {
 		fc.Advance(2 * time.Second)
 		return e.do("GET", path, nil).hdr.Get("Content-Security-Policy")
 	}
-	base := policy("/badges") // the landing page and the showcase add one frame (TestLiveAppFrame)
+	base := policy("/badges") // the showcase adds one frame (TestLiveAppFrame)
 	const own = "connect-src 'self' https://*.communitytokens.org"
 	if !strings.Contains(base, own+";") {
 		t.Fatalf("the site's policy is %q", base)

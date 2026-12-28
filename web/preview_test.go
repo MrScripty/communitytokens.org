@@ -80,10 +80,10 @@ func TestEveryPageHasAPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) < 8 {
+	if len(paths) < 7 {
 		t.Fatalf("the site has %d pages: %v", len(paths), paths)
 	}
-	paths = append(paths, "/showcase", "/messenger")
+	paths = append(paths, "/", "/showcase", "/messenger") // templates, and the messenger's own handler
 	for _, path := range paths {
 		h := Handler()
 		if path == "/messenger" {

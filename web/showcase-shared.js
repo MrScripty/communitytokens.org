@@ -1,6 +1,6 @@
-// What the shelves and the page of each entry share: the pause of all motion, which is remembered, the
-// rest of what nobody sees, the boxes that lean towards the pointer, and the taskbar with its Start
-// menu, its marks, its clock and the count of computers that are awake.
+// What the landing page, the shelves and the page of each entry share: the pause of all motion, which is
+// remembered, the rest of what nobody sees, the boxes that lean towards the pointer, and the taskbar with
+// its Start menu, its marks, its clock and the count of computers that are awake.
 "use strict";
 
 (function () {
@@ -115,22 +115,21 @@
     door.addEventListener("click", () => menu.classList.toggle("from-top", door.classList.contains("menu-door")));
   }
 
-  // The button of the part that is in front is pressed in.
+  // The button of the part that is in front is pressed in. After the end of the last part, none is.
   const parts = all('.task .parts a[href^="#"]').map((a) => ({ a: a, part: document.getElementById(a.hash.slice(1)) })).filter((p) => p.part);
 
   function mark() {
     const line = window.innerHeight * 0.45;
-    let best = parts[0];
-    let top = -Infinity;
-    for (const p of parts) {
-      const r = p.part.getBoundingClientRect();
-      if (r.height > 0 && r.top <= line && r.top > top) {
-        best = p;
-        top = r.top;
-      }
+    const there = parts.map((p) => ({ a: p.a, r: p.part.getBoundingClientRect() })).filter((p) => p.r.height > 0);
+    const begun = there.filter((p) => p.r.top <= line);
+    let best = begun.reduce((b, p) => (b && b.r.top >= p.r.top ? b : p), null);
+    if (best && begun.length === there.length && best.r.bottom <= line) {
+      best = null;
+    } else if (!best) {
+      best = parts[0];
     }
     for (const p of parts) {
-      p.a.setAttribute("aria-current", String(p === best));
+      p.a.setAttribute("aria-current", String(!!best && p.a === best.a));
     }
   }
 
@@ -157,17 +156,23 @@
     }
   }, 3500);
 
-  window.CT.poller(async () => {
-    const r = await window.CT.call("GET", "/api/stats");
-    const n = r.ok && r.data ? r.data.boxes_online : null;
-    const awake = document.getElementById("awake");
-    awake.hidden = !Number.isInteger(n) || n < 0;
-    if (!awake.hidden) {
-      window.CT.setText(awake, window.CT.plural(n, "computer", "computers") + " awake");
+  // awake shows the gateway's count of boxes online, and hides one that it did not give.
+  function awake(n) {
+    const el = document.getElementById("awake");
+    el.hidden = !Number.isInteger(n) || n < 0;
+    if (!el.hidden) {
+      window.CT.setText(el, window.CT.plural(n, "computer", "computers") + " awake");
     }
-  }, 60000).start();
+  }
 
-  window.CT.siteInfo();
+  // The landing page reads the count for its map, and the site's settings too, and hands the count on.
+  if (!document.querySelector("[data-net-figure]")) {
+    window.CT.poller(async () => {
+      const r = await window.CT.call("GET", "/api/stats");
+      awake(r.ok && r.data ? r.data.boxes_online : null);
+    }, 60000).start();
+    window.CT.siteInfo();
+  }
 
-  window.CTShowcase = { rests: rests, rest: rest, lean: lean };
+  window.CTShowcase = { rests: rests, rest: rest, lean: lean, awake: awake, mark: mark };
 })();

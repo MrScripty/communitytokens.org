@@ -64,21 +64,23 @@ type fakeAPI struct {
 	boxes       []standIn
 	events      []map[string]any
 	ledgerRows  []map[string]any
-	ledgerTotal map[string]any   // the totals /api/ledger gives; nil gives no boxes and an empty all
-	statsSet    map[string]any   // fields of /api/stats a test sets over the defaults; a nil value leaves the field out
-	gateways    []map[string]any // the gateways /api/constellation lists; nil lists none
-	gatewayName string           // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
-	boxesDelay  time.Duration    // how long /api/boxes takes to answer
-	offline     int              // how many of the boxes, from the last one back, are offline
-	down        []string         // the paths that answer 500
-	away        []string         // the paths whose connection closes without an answer
-	cardSet     map[string]any   // fields of every card a test sets over the defaults; a nil value leaves the field out
-	activityAt  []time.Time      // when each /api/activity request arrived
-	activityAsk []string         // and its query
-	paged       bool             // /api/activity keeps to its limit and gives the journal's end, as the gateway does
-	ahead       time.Duration    // how far the Date of /api/activity runs ahead of the clock
-	leaderboard map[string]any   // the /api/leaderboard a test sets; nil gives an empty board
-	banter      map[string]any   // the /api/banter a test sets; nil gives idle bunny
+	ledgerTotal map[string]any            // the totals /api/ledger gives; nil gives no boxes and an empty all
+	statsSet    map[string]any            // fields of /api/stats a test sets over the defaults; a nil value leaves the field out
+	gateways    []map[string]any          // the gateways /api/constellation lists; nil lists none
+	gatewayName string                    // the gateway_name /api/site gives; "" leaves it out, as an older gateway does
+	boxesDelay  time.Duration             // how long /api/boxes takes to answer
+	offline     int                       // how many of the boxes, from the last one back, are offline
+	down        []string                  // the paths that answer 500
+	away        []string                  // the paths whose connection closes without an answer
+	cardSet     map[string]any            // fields of every card a test sets over the defaults; a nil value leaves the field out
+	activityAt  []time.Time               // when each /api/activity request arrived
+	activityAsk []string                  // and its query
+	paged       bool                      // /api/activity keeps to its limit and gives the journal's end, as the gateway does
+	ahead       time.Duration             // how far the Date of /api/activity runs ahead of the clock
+	leaderboard map[string]any            // the /api/leaderboard a test sets; nil gives an empty board
+	banter      map[string]any            // the /api/banter a test sets; nil gives idle bunny
+	heroesSet   map[string]any            // fields of /api/heroes a test sets over the defaults (heroesOf)
+	cardOf      map[string]map[string]any // by the name of a box, fields of its card a test sets over cardSet
 	hits        map[string]int
 }
 
@@ -182,6 +184,8 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			body = map[string]any{"total_gateways": 1, "online_gateways": 1, "total_online_boxes": 0, "gateways": gws}
 		case "/api/showcase":
 			body = []any{}
+		case "/api/heroes":
+			body = f.heroesOf(boxes)
 		case "/api/site":
 			body = map[string]any{"donate_url": ""}
 			if gwName != "" {
@@ -252,7 +256,7 @@ func (f *fakeAPI) set(boxes []standIn, events []map[string]any) {
 
 func (f *fakeAPI) cards(boxes []standIn, offline int) []map[string]any {
 	f.mu.Lock()
-	over := maps.Clone(f.cardSet)
+	over, of := maps.Clone(f.cardSet), maps.Clone(f.cardOf)
 	f.mu.Unlock()
 	out := []map[string]any{}
 	for i, b := range boxes {
@@ -276,6 +280,7 @@ func (f *fakeAPI) cards(boxes []standIn, offline int) []map[string]any {
 				out[i][k] = v
 			}
 		}
+		maps.Copy(out[i], of[b.name])
 	}
 	return out
 }

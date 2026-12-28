@@ -1155,7 +1155,7 @@ func TestInternalRoutesNotProxied(t *testing.T) {
 			}
 		}
 	}
-	if r := e.do("GET", "/", nil).want(t, 200); string(r.body) != "landing page" {
+	if r := e.do("GET", "/dashboard", nil).want(t, 200); string(r.body) != "landing page" {
 		t.Fatalf("site %q", r.body)
 	}
 	req, _ := http.NewRequestWithContext(t.Context(), "GET", e.internal.URL+"/internal/tls-ask?domain=sevslaptop.communitytokens.org", nil)
