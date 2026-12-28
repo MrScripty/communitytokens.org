@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS boxes (
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
   referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0,
-  health_since INTEGER NOT NULL DEFAULT 0);
+  health_since INTEGER NOT NULL DEFAULT 0, feature_off INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
@@ -70,6 +70,9 @@ CREATE TABLE IF NOT EXISTS badge_awards (
   box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
   source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
   PRIMARY KEY (box, badge));
+CREATE TABLE IF NOT EXISTS hero_days (
+  day TEXT NOT NULL, box TEXT NOT NULL, picked_at INTEGER NOT NULL, PRIMARY KEY (day, box));
+CREATE INDEX IF NOT EXISTS hero_days_box ON hero_days(box, picked_at);
 CREATE TABLE IF NOT EXISTS vouches (
   subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key','node')),
   subject_id TEXT NOT NULL,
@@ -186,6 +189,7 @@ var addedColumns = [][3]string{
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
 	{"boxes", "switched_off", "INTEGER NOT NULL DEFAULT 0"},        // 1 while the steward has the box switched off (box-off); box-on sets 0
+	{"boxes", "feature_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has the box off the front page (feature-off); feature-on sets 0
 	// A relayed call's per-hop marks (Hops), for admin timings (HopTimings) and the boxes' health
 	// record (BoxHealth) alone; NULL when unknown.
 	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
@@ -326,6 +330,7 @@ type Box struct {
 	Location, Title, ReferredBy                                                string
 	SwitchedOff                                                                bool
 	HealthSince                                                                int64 // Unix seconds of the last box-health-reset; 0 for never
+	FeatureOff                                                                 bool  // the steward took the box off the front page (admin feature-off)
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -397,18 +402,18 @@ func nullBool(p *bool) any {
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
-location,referred_by,switched_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
-		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy, b.SwitchedOff)
+location,referred_by,switched_off,feature_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
+		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy, b.SwitchedOff, b.FeatureOff)
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since,feature_off`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince, &b.FeatureOff)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -1195,7 +1200,8 @@ func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string,
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
 // the ledger; its owner key loses owner priority and its connection history goes, with its online
-// and offline events; its badge awards go, revoked ones included, with their events. Every open
+// and offline events; its badge awards go, revoked ones included, with their events, and so do its days
+// as hero. Every open
 // enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected. Its
 // published showcases stay as they are and move to its owner key, an ordinary key from here on, so
 // the next holder of the name cannot change them.
@@ -1267,6 +1273,9 @@ owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_ke
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM badge_awards WHERE box=?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM hero_days WHERE box=?`, name); err != nil { // the name's next holder has had no turn
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?,?)`, name, EventBoxOnline, EventBoxOffline,

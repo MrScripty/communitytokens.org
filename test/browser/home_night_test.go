@@ -47,7 +47,7 @@ func TestHomeTaskbar(t *testing.T) {
 		vp     viewport
 		labels []string
 	}{
-		{viewport{name: "taskbar-1440x900", width: 1440, height: 900, scale: 1}, []string{"Network", "Games and apps", "How it works", "Share your computer", "Get an API key"}},
+		{viewport{name: "taskbar-1440x900", width: 1440, height: 900, scale: 1}, []string{"Network", "Games", "Heroes", "How it works", "Share your computer", "Get an API key"}},
 		{viewport{name: "taskbar-390x844", width: 390, height: 844, scale: 2, mobile: true}, []string{"Network", "Games", "Share", "Key"}},
 	} {
 		t.Run(c.vp.name, func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestHomeTaskbar(t *testing.T) {
 				t.Errorf("beside the parts the taskbar says %q, want Pause motion, 8 computers awake and the time", tray)
 			}
 			for _, part := range []struct{ href, seen, door string }{
-				{"#games-title", "#games-title", ""}, {"#how-it-works", "#how-title", ""},
+				{"#games-title", "#games-title", ""}, {"#heroes", "#hero-day h2", ""}, {"#how-it-works", "#how-title", ""},
 				{"#share-your-computer", `[data-door="share"] .steps h2`, "share"}, {"#get-an-api-key", `[data-door="key"] .steps h2`, "key"},
 				{"#network-window", "#network-title", ""},
 			} {
@@ -163,9 +163,12 @@ const wireFaults = `(() => {
 	near("out of the sign", from.x, sign.x);
 	over("out of the sign", sign.bottom, from.top);
 	over("to the shelf", from.bottom, awning.top);
-	const strung = box(one(".strung .v")), store = box(one(".store .win")), how = one(".how");
-	near("down the wall", strung.x, sign.x);
-	over("down the wall", store.bottom, strung.top);
+	const bulbs = box(one(".strung .v")), store = box(one(".store .win")), how = one(".how");
+	near("down the wall", bulbs.x, sign.x);
+	over("down the wall", store.bottom, bulbs.top);
+	const strung = box(one(".heroes > .v")); // behind the heroes, and on to How it works
+	near("to the heroes", strung.x, bulbs.x);
+	over("to the heroes", bulbs.bottom, strung.top);
 	const [fork, join] = document.querySelectorAll(".fork"), trunk = box(fork.querySelector(".v:not(.left, .right)"));
 	if (shown(how)) {
 		over("to How it works", strung.bottom, box(how).top);

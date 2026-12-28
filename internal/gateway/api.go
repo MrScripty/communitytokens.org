@@ -112,6 +112,7 @@ type Gateway struct {
 	mux               *http.ServeMux
 	stats             statsCache
 	board             statsCache // the leaderboard, cached as the stats are
+	heroes            heroState  // what the lines of the front page's heroes rest on (heroes.go)
 	cardAggs          cardAggCache
 	banter            banterState        // ephemeral live mascot banter, in memory only
 	showcase          showcaseState      // ephemeral community-built portfolios, in memory only
@@ -155,6 +156,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		presenceRate:      newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
+	h.pickHero = g.pickHero
 	p.speed = func(box, model string) float64 { return g.performance.book.Load().of(box, model, proto.CapChat).speed }
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
@@ -201,6 +203,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/stickers", g.stickerLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
+	m.HandleFunc("GET /api/heroes", g.serveHeroes)
 	m.HandleFunc("GET /api/vouches", g.getVouches)
 	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
 	m.HandleFunc("POST /api/vouches", g.addVouch)

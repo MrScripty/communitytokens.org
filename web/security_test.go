@@ -90,6 +90,11 @@ func TestSecurityPageCopy(t *testing.T) {
 		"One that we send back to you stays, with its picture, until you change it or take it down, or we decline it.",
 		"The entry's name, its state and the times of sending and deciding stay with the id of your key",
 		"up to 407 days",
+		// Q3: what the front page shows of a shared computer (ADR 0083)
+		"The front page shows every shared computer:",
+		"its name and place as you typed them, the kind of computer, whether it is online, and what it did here",
+		"Those that have answered a call take turns as hero of the day.",
+		"To have yours left off, write to sev@economyofwisdom.com",
 		// Q4: scheduling #229
 		"#229",
 		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, federated gateways #55, #167

@@ -64,6 +64,9 @@ func TestOperationsRunbooks(t *testing.T) {
 			"deploy/admin.sh showcase-ask REVISION", "deploy/admin.sh showcase-decline REVISION", "deploy/admin.sh showcase-decline-key LABEL",
 			"deploy/admin.sh showcase-remove NAME", "--showcase-entries", "/api/showcase/entries", "Once a month", "Community Rules",
 		},
+		"Take a box off the front page": {
+			"deploy/admin.sh feature-off BOX", "deploy/admin.sh feature-on BOX", "/api/heroes", "hero of the day", "midnight in Vancouver", "ADR 0083",
+		},
 	} {
 		section := runbookSection(string(raw), heading)
 		if section == "" {

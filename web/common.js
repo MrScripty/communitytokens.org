@@ -566,9 +566,52 @@ window.CT = (function () {
     return frame;
   }
 
+  // ---- The figure of a computer (ADR 0083) ----
+
+  // Each strip is eight steps of 96 by 84 pixels side by side, of which a page shows one. In its cape a
+  // computer has steps of 144 by 84 and stands 48 pixels in.
+  const FIGURES = {
+    mac: { words: "Mac", awake: "/img/figures/computer-mac.webp", asleep: "/img/figures/computer-mac-asleep.webp",
+      caped: "/img/figures/hero-mac.webp", capedAsleep: "/img/figures/hero-mac-asleep.webp" },
+    pc: { words: "PC", awake: "/img/figures/computer-pc.webp", asleep: "/img/figures/computer-pc-asleep.webp",
+      caped: "/img/figures/hero-pc.webp", capedAsleep: "/img/figures/hero-pc-asleep.webp" },
+    station: { words: "workstation", awake: "/img/figures/computer-station.webp", asleep: "/img/figures/computer-station-asleep.webp",
+      caped: "/img/figures/hero-station.webp", capedAsleep: "/img/figures/hero-station-asleep.webp" },
+  };
+  // Who stands beside a computer, by the name of its box.
+  const CHARACTERS = new Map([["warden", { words: "a horned knight", strip: "/img/figures/character-warden.webp" }]]);
+  // What nvidia-smi printed in place of a GPU on cards of agents up to 0.1.21, as internal/proto has it.
+  const NVIDIA_ERRORS = ["no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version", "unable to determine the device handle"];
+
+  // kindOf is the gateway's own rule: a Mac, a station with more than one GPU that works, else a PC.
+  function kindOf(hardware) {
+    const h = hardware && typeof hardware === "object" ? hardware : {};
+    const text = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+    if (/^(macos|darwin)/.test(text(h.os))) {
+      return "mac";
+    }
+    let gpus = 0;
+    for (const entry of text(h.gpu).split(",")) {
+      const [, many, name] = /^(?:(\d+)\s*[\u00d7x]\s+)?(.*)$/.exec(entry.trim());
+      if (name && !NVIDIA_ERRORS.some((e) => name.startsWith(e))) {
+        gpus += many ? Number(many) : 1;
+      }
+    }
+    return gpus > 1 ? "station" : "pc";
+  }
+
+  // figure is how a page draws a box: its kind, the kind in words, its strips awake and asleep, plain and in
+  // the hero's cape, and the character beside it or null. It takes the box's card, or an entry of
+  // /api/heroes, which names the kind itself.
+  function figure(card) {
+    const c = card || {};
+    const kind = Object.hasOwn(FIGURES, c.kind) ? c.kind : kindOf(c.hardware);
+    return { kind: kind, ...FIGURES[kind], character: CHARACTERS.get(c.name) || null };
+  }
+
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame,
+    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame, figure,
   };
 })();

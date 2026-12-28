@@ -88,11 +88,13 @@
     const r = await call("GET", "/api/boxes");
     if (!r.ok || !Array.isArray(r.data)) {
       map.still();
+      window.dispatchEvent(new CustomEvent("ct-boxes", { detail: null })); // for home-heroes.js, as below
       return false;
     }
     cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
     readAt.boxes = new Date();
     map.setBoxes(cards);
+    window.dispatchEvent(new CustomEvent("ct-boxes", { detail: cards }));
     window.dispatchEvent(new Event("ct-map"));
     renderExamples();
     return true;
