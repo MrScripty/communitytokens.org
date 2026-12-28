@@ -13,6 +13,7 @@ import (
 	"github.com/past5/communitytokens.org/internal/plugin"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 const (
@@ -45,10 +46,6 @@ type entryInput struct {
 }
 
 var entryNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
-
-// ownEntryNames are the names of the project's own games and apps on the showcase.
-var ownEntryNames = []string{"vancouver-pixels", "box-fighters", "bear-bunny-lizard", "battlehorn", "solnechnogorsk-pixels",
-	"project-picket", "wisdom-orb"}
 
 // routeEntryNames are the words that the showcase's own addresses use.
 var routeEntryNames = []string{"entries", "mine", "new", "add"}
@@ -288,7 +285,7 @@ func ownEntry(s string) bool {
 		return unicode.IsSpace(r) || unicode.IsPunct(r) && lookAlikes[r] == ""
 	})
 	s = looksOf(strings.Join(slices.DeleteFunc(words, func(w string) bool { return looksOf(w) == looksOf("and") }), " "))
-	return slices.ContainsFunc(ownEntryNames, func(own string) bool { return looksOf(own) == s })
+	return slices.ContainsFunc(web.Entries(), func(own web.Entry) bool { return looksOf(own.Name) == s })
 }
 
 // looksOf folds s to how it reads at a glance: lower case, without accents, spaces and signs, with

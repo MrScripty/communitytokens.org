@@ -16,8 +16,8 @@ import (
 	"github.com/past5/communitytokens.org/web"
 )
 
-// entryEnv is a gateway that serves the site's own pages.
-func entryEnv(t *testing.T, tune ...func(*Gateway)) *gwEnv {
+// siteEnv is a gateway that serves the site's own pages.
+func siteEnv(t *testing.T, tune ...func(*Gateway)) *gwEnv {
 	t.Helper()
 	return newGatewayEnv(t, nil, append([]func(*Gateway){func(g *Gateway) { g.Site = web.Handler() }}, tune...)...)
 }
@@ -38,7 +38,7 @@ func metaOf(t *testing.T, page, name string) string {
 // The way into the game is in the HTML, so it needs no script.
 func TestShowcaseEntryPages(t *testing.T) {
 	t.Parallel()
-	e := entryEnv(t)
+	e := siteEnv(t)
 	entries := web.Entries()
 	if len(entries) == 0 {
 		t.Fatal("the showcase has no entries")
@@ -91,7 +91,7 @@ func TestShowcaseEntryPages(t *testing.T) {
 // are not found, as is every entry on a gateway that serves no site.
 func TestShowcaseEntryUnknown(t *testing.T) {
 	t.Parallel()
-	e := entryEnv(t)
+	e := siteEnv(t)
 	for _, path := range []string{"/showcase/", "/showcase/nope", "/showcase/Box-Fighters", "/showcase/box-fighters/", "/showcase/box-fighters/x",
 		"/showcase/%2e%2e%2fdashboard", "/showcase/box-fighters.html"} {
 		e.do("GET", path, nil).want(t, 404)
@@ -104,7 +104,7 @@ func TestShowcaseEntryUnknown(t *testing.T) {
 // play in it and any other address may not (ADR 0066).
 func TestShowcaseEntryPolicy(t *testing.T) {
 	t.Parallel()
-	e := entryEnv(t)
+	e := siteEnv(t)
 	want := wantCSP("https://*.communitytokens.org") + wantLiveAppFrame
 	for _, path := range []string{"/showcase", "/showcase/box-fighters"} {
 		got := e.do("GET", path, nil).want(t, 200)
@@ -126,7 +126,7 @@ func TestShowcaseEntryPolicy(t *testing.T) {
 // page checks it with its ETag, as with every other page of the site.
 func TestShowcaseEntryCaching(t *testing.T) {
 	t.Parallel()
-	e := entryEnv(t)
+	e := siteEnv(t)
 	got := e.do("GET", "/showcase/box-fighters", nil).want(t, 200)
 	head := e.do("HEAD", "/showcase/box-fighters", nil).want(t, 200)
 	if len(head.body) != 0 || head.hdr.Get("Content-Length") != strconv.Itoa(len(got.body)) || head.hdr.Get("Content-Type") != got.hdr.Get("Content-Type") {
@@ -151,7 +151,7 @@ func TestShowcaseEntryCaching(t *testing.T) {
 // the address of the one that wrote it, whichever of its names the visitor used.
 func TestShowcaseEntryOnAnotherGateway(t *testing.T) {
 	t.Parallel()
-	e := entryEnv(t, func(g *Gateway) {
+	e := siteEnv(t, func(g *Gateway) {
 		g.proxy.Domain = "communitytokens.localhost"
 		if err := g.SetOrigin(localOrigin); err != nil {
 			t.Fatal(err)
