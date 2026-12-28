@@ -92,11 +92,17 @@ type site struct {
 
 func startSite(t *testing.T) *site {
 	t.Helper()
+	return startSiteAt(t, time.Now)
+}
+
+// startSiteAt is startSite with a clock of the gateway's own.
+func startSiteAt(t *testing.T, now func() time.Time) *site {
+	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub(t.Context(), st, time.Now)
+	hub := gateway.NewHub(t.Context(), st, now)
 	hub.PingEvery, hub.OfflineAfter = 2*time.Second, offlineAfter
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain
@@ -617,28 +623,35 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Donate shows without a donate URL")
 		}
 	}
-	// The key form's rate line shows the limits /api/site gives, the proxy's defaults here.
-	p.wait("the rate line", `!document.querySelector("[data-rate-line]").hidden`, 5*time.Second)
-	if got, want := eval[string](p, "the rate line", `document.querySelector("[data-rate-line]").textContent`),
-		"Each key allows 120 calls a minute and 2,000 a day."; got != want {
-		t.Errorf("rate line %q, want %q", got, want)
+	// The door to the key and its form each show the limits /api/site gives, the proxy's defaults here.
+	p.wait("the rate lines", `[...document.querySelectorAll("[data-rate-line]")].every((l) => !l.hidden)`, 5*time.Second)
+	if got, want := eval[[]string](p, "the rate lines", `[...document.querySelectorAll("[data-rate-line]")].map((l) => l.textContent)`),
+		[]string{"120 calls a minute and 2,000 a day", "Each key allows 120 calls a minute and 2,000 a day."}; !slices.Equal(got, want) {
+		t.Errorf("rate lines %q, want %q", got, want)
 	}
 	checkPage(t, p)
 	checkTextSizes(t, p)
-	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1 .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
+	if got := eval[[]string](p, "ticker", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
 		"1999: The People Shared Music.|2026: The People Share Compute.|The Next Frontier: Community-Powered Intelligence." {
+		t.Errorf("ticker %q", got)
+	}
+	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1")].map(h => h.textContent)`); strings.Join(got, "|") != "AI that runs on computers people share" {
 		t.Errorf("headline %q", got)
 	}
-	if !vp.mobile { // the three lines read as three lines on the projector
-		if wrapped := eval[[]string](p, "headline lines", `[...document.querySelectorAll("h1 .line")]
-			.filter(l => l.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
-			t.Errorf("headline lines wrap at %s: %q", vp.name, wrapped)
+	if !vp.mobile { // at rest each of the three lines is whole on the projector
+		if wrapped := eval[[]string](p, "ticker lines", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")]
+			.filter(l => l.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
+			t.Errorf("ticker lines wrap at %s: %q", vp.name, wrapped)
 		}
 	}
-	// The invite request button sits inside the share window and fits its width.
+	// The invite request button sits inside the share window and fits its width. On a phone the closed door
+	// has room for one button, and the first step behind it asks.
+	if vp.mobile {
+		behindDoor(p, "share")
+	}
 	if got := eval[string](p, "invite request", `(() => {
 		const w = document.querySelector("#share-your-computer");
-		const a = w && w.querySelector('a.button[href^="mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request"]');
+		const a = w && [...w.querySelectorAll('a.btn[href^="mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request"]')].find((el) => el.checkVisibility());
 		if (!a) return "missing";
 		const r = a.getBoundingClientRect(), b = w.getBoundingClientRect();
 		if (r.width === 0 || r.height === 0) return "hidden";
@@ -649,20 +662,23 @@ func walk(t *testing.T, vp viewport) {
 	})()`); got != "Request an invite code" {
 		t.Errorf("invite request button at %s: %s", vp.name, got)
 	}
-	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Compute provider: share your computer|AI user: get an API key" {
-		t.Errorf("form window titles %q", got)
+	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Share your computer|Get an API key" {
+		t.Errorf("form titles %q", got)
 	}
 	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Compute provider=#share-your-computer|AI user=#get-an-api-key" {
 		t.Errorf("nav %q", got)
 	}
 	p.snap("page-top", "")
-	p.snap("header", "header.site-head")
-	p.snap("hero", "section.hero")
+	p.snap("header", "header.headbar")
+	p.snap("night", ".night")
+	p.snap("shelf", "#community-showcase")
 	p.snap("how-it-works", "#how-it-works")
-	p.snap("roles", ".roles")
-	p.snap("share-form", "#share-your-computer")
 	p.snap("get-an-api-key", "#get-an-api-key")
-	p.snap("centre", "#compute-community-centre")
+	if !vp.mobile {
+		behindDoor(p, "share")
+	}
+	p.snap("share-form", "#share-your-computer")
+	p.snap("join", "#join-the-community")
 	p.snap("footer", "footer")
 
 	// ---- The dashboard, empty ----
@@ -735,6 +751,7 @@ func walk(t *testing.T, vp viewport) {
 	// command masks it whatever Show said, since the form may be scrolled back into view.
 	const inviteState = `[document.querySelector("#invite").type, document.querySelector("#invite-show")?.getAttribute("aria-pressed"),
 		document.querySelector("#invite-show")?.textContent].join(" ")`
+	p.next()
 	p.typeInto("#invite", invite)
 	if got := eval[string](p, "the invite field", inviteState); got != "password false Show" {
 		t.Errorf("invite field %q, want password false Show", got)
@@ -748,6 +765,7 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Show changed the invite")
 		}
 	}
+	p.next()
 	p.typeInto("#box", box)
 	p.typeInto("#display-name", "Studio laptop")
 	p.do("type the location", chromedp.SetValue(chromedp.CSS("#location"), place))
@@ -984,6 +1002,7 @@ func walk(t *testing.T, vp viewport) {
 	if got := d.text(`[data-stat="keys_today"]`); got != "0" {
 		t.Errorf("keys issued today %q before the first key, want 0", got)
 	}
+	behindDoor(p, "key")
 	p.click("#key-button")
 	p.wait("the notice reminder", `document.querySelector("#key-message").textContent.includes("accept the notice")`, 5*time.Second)
 	p.click("#accept")
@@ -1283,9 +1302,12 @@ func walk(t *testing.T, vp viewport) {
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, second"}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	behindDoor(p, "share")
 	p.click("#share-another")
 	p.do("empty the location", chromedp.Evaluate[chromedp.Void](`document.querySelector("#location").value = ""`))
+	p.next()
 	p.typeInto("#invite", strings.TrimSpace(inv.String()))
+	p.next()
 	p.click("#start-button")
 	p.wait("the taken note", `!document.querySelector("#taken").hidden`, 10*time.Second)
 	if got := p.text("#taken .note"); got != "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." {
@@ -1512,14 +1534,22 @@ func checkIsolated(t *testing.T, p *tab, name, place string) {
 // scroll, and every control has a name.
 func checkPage(t *testing.T, p *tab) {
 	t.Helper()
+	// The landing page has the look of the showcase, with its font.
+	font, least := "Pixelify Sans normal", 20.0
+	if run(p, "the page's look", chromedp.Evaluate[bool](atNight)) {
+		font = "Pixelify CT normal"
+		if run(p, "the showcase", chromedp.Evaluate[bool](`location.pathname.startsWith("/showcase")`)) {
+			least = 16
+		}
+	}
 	fonts := run(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, "") + " " + f.style)`))
-	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans normal") {
-		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
+	if !strings.Contains(strings.Join(fonts, ","), font) {
+		t.Errorf("fonts loaded %q, want %s", fonts, font)
 	}
 	size := run(p, "body font size", chromedp.Evaluate[float64](`parseFloat(getComputedStyle(document.body).fontSize)`))
-	if p.vp.width >= 1920 && size < 20 {
-		t.Errorf("body text %.1f px at %d wide, want at least 20", size, p.vp.width)
+	if p.vp.width >= 1920 && size < least {
+		t.Errorf("body text %.1f px at %d wide, want at least %.0f", size, p.vp.width, least)
 	}
 	if p.vp.mobile {
 		if size < 16 {
@@ -1535,7 +1565,7 @@ func checkPage(t *testing.T, p *tab) {
 			t.Errorf("the page lays out %d px wide on a %d px phone: something is too wide", w, p.vp.width)
 		}
 		cols := run(p, "grid columns", chromedp.Evaluate[[]string](
-			`[".cards", ".steps", ".fields", ".hero", ".dash-grid", ".centre .window-body"].filter(s => document.querySelector(s))
+			`[".cards", ".dash-grid", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility())
 				.map(s => s + ": " + getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
 		for _, c := range cols {
 			if _, v, _ := strings.Cut(c, ": "); strings.Contains(strings.TrimSpace(v), " ") {
@@ -1546,7 +1576,11 @@ func checkPage(t *testing.T, p *tab) {
 	checkNames(t, p)
 }
 
-// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px.
+// atNight tells whether a page has the look of the showcase, whose pages all have a taskbar of their own.
+const atNight = `document.querySelector("nav.task") !== null`
+
+// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px, or 16 px in the
+// showcase.
 func checkTextSizes(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.width < 1920 {
@@ -1556,10 +1590,10 @@ func checkTextSizes(t *testing.T, p *tab) {
 		.filter(el => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()))
 		.filter(el => el.getClientRects().length && !el.closest(".visually-hidden, [hidden], template, .skip"))
 		.map(el => [el, parseFloat(getComputedStyle(el).fontSize)])
-		.filter(([, size]) => size < 20)
+		.filter(([, size]) => size < (location.pathname.startsWith("/showcase") ? 16 : 20))
 		.map(([el, size]) => el.tagName.toLowerCase() + "." + (el.className.baseVal ?? el.className) + " " + JSON.stringify(el.textContent.trim().slice(0, 30)) + " " + size + "px")`))
 	if len(small) > 0 {
-		t.Errorf("text under 20 px at %d wide: %q", p.vp.width, small)
+		t.Errorf("text too small at %d wide: %q", p.vp.width, small)
 	}
 }
 

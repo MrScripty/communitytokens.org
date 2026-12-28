@@ -11,9 +11,12 @@ import (
 	"time"
 )
 
-// The pages of the showcase are templates: the shelves, the page of one entry, and what the two share.
-// They stand apart from files, so the site serves the filled pages alone.
+// The landing page and the pages of the showcase are templates: the landing page, the shelves, the page of
+// one entry, and what they share. They stand apart from files, so the site serves the filled pages alone.
 //
+//go:embed index.html
+var homeSource string
+
 //go:embed showcase.html
 var showcaseSource string
 
@@ -37,9 +40,12 @@ func parsePages() *template.Template {
 		"front":  func(e Entry) standing { return standing{e, sizesOf(e), false} },
 		"shelf":  func(e Entry) standing { return standing{e, sizesOf(e), true} },
 		"more":   func(e Entry) standing { return standing{e, "(max-width: 700px) 160px, 240px", true} },
+		"home":   homeStanding,
+		"last":   func(i int, list []string) bool { return i == len(list)-1 },
 	})
 	template.Must(t.Parse(showcaseParts))
 	template.Must(t.Parse(addSource))
+	template.Must(t.New("home").Parse(homeSource))
 	template.Must(t.New("showcase").Parse(showcaseSource))
 	template.Must(t.New("entry").Parse(entrySource))
 	return t
@@ -81,16 +87,32 @@ type Add struct {
 	Hub   string
 }
 
+// Form is where the empty box leads from a page other than /showcase: to the window for makers there, or
+// to the hub's. It is empty where the gateway knows of no form.
+func (a Add) Form() string {
+	switch {
+	case a.Takes:
+		return "/showcase#add"
+	case a.Hub != "":
+		return a.Hub + "#add"
+	}
+	return ""
+}
+
 // Shown says that the page has the window for makers and the ways to it.
 func (a Add) Shown() bool { return a.Takes || a.Hub != "" }
 
-// Shelf is what stands on /showcase beside our own entries: the live entries of other makers, all of
-// them with the newest first, and the Page of them to show, counted from 1.
+// Shelf is what stands on /showcase and on the landing page beside our own entries: the live entries of
+// other makers, all of them with the newest first, and the Page of them that /showcase shows, counted from 1.
 type Shelf struct {
 	Site   string // the gateway's address, such as https://communitytokens.org, for the page's preview
 	Makers []Entry
 	Page   int
 	Add    Add
+
+	// Founding is the last day on which a computer that joins becomes a founding member, such as 31 December
+	// 2026. The landing page says so in its share door, and has no such line when this is empty.
+	Founding string
 }
 
 // shelfPage is how many boxes of other makers one page holds. Plain links lead to the rest.

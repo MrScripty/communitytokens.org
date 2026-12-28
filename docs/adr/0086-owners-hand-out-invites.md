@@ -107,9 +107,12 @@ that answers calls.
   is why reading has a limit.
 - After a rollback the open invites answer "does not know this code", and they
   work again once the gateway is back on this release.
-- The landing page and the dashboard come in a later pull request. Until then an
-  owner makes invites with a request of their own, and the friend copies the
-  code from the link into the form.
-- A script on the page can read the code from the address. The landing page has
-  to take it out of the address before any script from elsewhere runs, such as
-  one that counts visits.
+- The landing page takes the code from the link into its form (ADR 0079). The
+  dashboard comes in a later pull request, and until then an owner makes invites
+  with a request of their own.
+- A script on the page can read the code from the address. `web/invite-link.js`
+  stands first on the landing page and takes it out before another script runs.
+  The browser keeps the first address in its own history, and in the navigation
+  entry of `performance`, which a page cannot clear. A script from elsewhere
+  could read it there, so the page itself loads none. Google's, which counts
+  visits, runs in a frame with an origin of its own and reads neither (ADR 0087).

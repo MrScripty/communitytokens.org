@@ -208,7 +208,7 @@ func TestVisits(t *testing.T) {
 		campaign          map[string]string
 	}{
 		{open: s.origin + "/?utm_source=News.letter&utm_medium=e-mail&utm_campaign=" + key + "&q=" + typed + "#invite=" + invite, page: s.origin + "/",
-			title: "AI that runs on computers people share", events: []string{"came_by_invite"}, campaign: map[string]string{"source": "News.letter", "medium": "e-mail"}},
+			title: "AI that runs on computers people share", events: []string{"came_by_invite", "share_opened"}, campaign: map[string]string{"source": "News.letter", "medium": "e-mail"}},
 		{open: s.origin + "/dashboard#k=" + key, page: s.origin + "/dashboard", title: "Watch the community's computers at work"},
 		{open: s.origin + "/messenger#k=" + key, page: s.origin + "/messenger", title: "Ask public AI a question"},
 		{open: s.origin + "/messenger#room=" + typed, page: s.origin + "/messenger", title: "Ask public AI a question"},
@@ -408,15 +408,32 @@ func TestVisitEvents(t *testing.T) {
 	}
 	open("/")
 	eval[bool](p, "a name of nobody's", `CT.visit("something typed") || true`)
-	p.click("#invite")
+	p.click(`[data-open="share"]`)
 	want("share_opened")
-	p.click("#key-label")
-	want("share_opened", "key_opened")
+	door := &site{origin: s.origin, server: s.server, port: s.port, st: s.st}
+	p.toCommand(invited(t, door), "studio")
+	shared := []string{"share_opened", "share_step_2", "share_step_3", "share_command_shown", "share_step_4"}
+	want(shared...)
+	code := p.runs(door)
+	shared = append(shared, "share_command_ran")
+	want(shared...)
+	p.fill("#confirm-code", code)
+	p.click("#confirm-button")
+	shared = append(shared, "share_computer_confirmed")
+	want(shared...)
+	p.click(`.task a[href="#get-an-api-key"]`)
+	p.click(`.task a[href="#share-your-computer"]`) // a door that opens again counts once
+	p.click(`.task a[href="#get-an-api-key"]`)
+	want(append(shared, "key_opened")...)
+
+	open("/")
+	p.click(`.task a[href="#get-an-api-key"]`)
+	p.fill("#key-label", "a visitor")
 	p.click("#accept")
 	p.click("#key-button")
-	want("share_opened", "key_opened", "key_made")
+	want("key_opened", "key_made")
 	p.click("#try-public-ai")
-	want("share_opened", "key_opened", "key_made", "try_public_ai")
+	want("key_opened", "key_made", "try_public_ai")
 
 	for path, button := range map[string]string{"/showcase": `.slot[data-entry="battlehorn"] a[target]`, "/showcase/battlehorn": ".plate .acts a[target]", "/showcase/box-fighters": "[data-play-here]"} {
 		open(path)
@@ -496,6 +513,7 @@ func TestVisitsWithoutGoogle(t *testing.T) {
 	if first := eval[bool](p, "order", `performance.getEntriesByType("resource").find((e) => e.name.endsWith("/_/visit")).startTime >= window.__loaded`); !first {
 		t.Error("the frame was asked for before the page had loaded")
 	}
+	p.click(`[data-open="key"]`)
 	p.click("#accept")
 	p.click("#key-button")
 	p.wait("a key", `!document.getElementById("key-result").hidden`, 10*time.Second)
@@ -527,7 +545,7 @@ func TestVisitsWithGooglesScript(t *testing.T) {
 	p.do("open", chromedp.Navigate(s.origin+"/?utm_source=newsletter&utm_medium=email&utm_campaign=launch#invite=cti_"+strings.Repeat("i", 32)))
 	p.wait("the frame", `document.querySelector('iframe[src="/_/visit"]') !== null`, 10*time.Second)
 	pause(t.Context(), 3*time.Second)
-	p.click("#key-label")
+	p.click(`.task a[href="#get-an-api-key"]`)
 	p.click("#try-public-ai")
 	pause(t.Context(), 8*time.Second)
 	g.mu.Lock()

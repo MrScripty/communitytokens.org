@@ -5,8 +5,7 @@
 // the link, whether an invite link led here, and the names in EVENTS. It hears of no field, no fragment
 // and no other part of the query.
 //
-// The script runs in the head and before the page's other deferred ones, since some of those take the
-// fragment out of the address.
+// The script runs in the head and before the page's other deferred ones, so that it hears what they count.
 "use strict";
 
 (function () {
@@ -20,8 +19,8 @@
 
   // The presses that count by themselves. The pages' scripts tell of the rest, by CT.visit in common.js.
   const PRESSES = [
-    ["try_public_ai", '#try-public-ai, #get-an-api-key .note a[href="/messenger"]'],
-    ["game_opened", ".slot[data-entry] a[target], .plate .acts a[target], .play-live a[target], [data-play-live], [data-play-here]"],
+    ["try_public_ai", '#try-public-ai, #get-an-api-key a[href="/messenger"]:not(#key-messenger)'],
+    ["game_opened", ".slot[data-entry] a[target], .plate .acts a[target], [data-play-here]"],
   ];
 
   // A browser that asks sites to leave its owner alone gets no frame.
@@ -29,7 +28,7 @@
     return;
   }
 
-  const waiting = location.hash.startsWith("#invite=") ? ["came_by_invite"] : [];
+  const waiting = window.CTInvite && window.CTInvite.brought() ? ["came_by_invite"] : []; // invite-link.js
   let frame = null; // once it listens
 
   const tag = (name) => {

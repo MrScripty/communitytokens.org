@@ -178,7 +178,7 @@ func TestServeFlags(t *testing.T) {
 }
 
 // TestDashboardPage: /dashboard on the apex is the dashboard page, served with the landing page's
-// headers and Content-Security-Policy, less the one frame that the landing page may show (ADR 0066).
+// headers and Content-Security-Policy.
 func TestDashboardPage(t *testing.T) {
 	cfg, err := parseServe(nil)
 	if err != nil {
@@ -202,7 +202,7 @@ func TestDashboardPage(t *testing.T) {
 		t.Fatalf("dashboard: %d %.200s", dash.Code, dash.Body)
 	}
 	for _, h := range []string{"Content-Type", "Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Cache-Control"} {
-		want := strings.TrimSuffix(page.Header().Get(h), "; frame-src 'self' https://fighters.app.communitytokens.org")
+		want := page.Header().Get(h)
 		if got := dash.Header().Get(h); got != want || got == "" {
 			t.Errorf("%s: dashboard %q, landing page %q", h, got, want)
 		}

@@ -4,7 +4,8 @@
 
 Proposed. Amended by ADR 0072: a list of every box takes the place of the count.
 Amended by ADR 0075: recent activity stands beside the map, with a read of its own
-in the same poll.
+in the same poll. Amended by ADR 0079: the page around the map is new, the computers have faces,
+and on a phone Join the Community is below the first screen.
 
 ## Context
 

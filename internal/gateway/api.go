@@ -116,6 +116,7 @@ type Gateway struct {
 	mux               *http.ServeMux
 	stats             statsCache
 	board             statsCache // the leaderboard, cached as the stats are
+	heroes            heroState  // what the lines of the front page's heroes rest on (heroes.go)
 	cardAggs          cardAggCache
 	banter            banterState        // ephemeral live mascot banter, in memory only
 	showcase          showcaseState      // ephemeral community-built portfolios, in memory only
@@ -163,6 +164,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		presenceRate:      newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
+	h.pickHero = g.pickHero
 	p.speed = func(box, model string) float64 { return g.performance.book.Load().of(box, model, proto.CapChat).speed }
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
@@ -212,6 +214,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/stickers", g.stickerLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
+	m.HandleFunc("GET /api/heroes", g.serveHeroes)
 	m.HandleFunc("GET /api/vouches", g.getVouches)
 	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
 	m.HandleFunc("POST /api/vouches", g.addVouch)
@@ -221,6 +224,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/constellation/enroll", g.enrollConstellation)
 	m.HandleFunc("POST /api/constellation/heartbeat", g.heartbeatConstellation)
 	m.HandleFunc("POST /api/constellation/leave", g.leaveConstellation)
+	m.HandleFunc("GET /{$}", g.home)
 	m.HandleFunc("GET /showcase", g.showcaseShelves)
 	m.HandleFunc("GET /showcase/{name}", g.showcaseEntry)
 	m.HandleFunc("GET /showcase/{name}/preview.png", g.makerPreview)
@@ -281,7 +285,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		hd.Set("Content-Security-Policy", g.browserNodeCSP())
 	case path == "/dashboard":
 		hd.Set("Content-Security-Policy", g.dashboardCSP(context.WithoutCancel(r.Context())))
-	case path == "/", path == "/showcase", strings.HasPrefix(path, "/showcase/"):
+	case path == "/showcase", strings.HasPrefix(path, "/showcase/"):
 		hd.Set("Content-Security-Policy", g.csp()+"; frame-src 'self' "+liveAppURL)
 	default:
 		hd.Set("Content-Security-Policy", g.csp())
@@ -400,9 +404,8 @@ func (g *Gateway) baseURL() string { return g.hostURL(g.proxy.Domain) }
 // boxURL is a box's public URL; its API is at boxURL + "/v1".
 func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.proxy.Domain) }
 
-// liveAppURL is Box Fighters, the one app that the landing page, the showcase and the showcase's
-// page for each entry may show in a frame (ADR 0066). It is our own, runs on an address of its own,
-// and holds no key of a visitor.
+// liveAppURL is Box Fighters, the one app that the showcase and its page for each entry may show in a
+// frame (ADR 0066). It is our own, runs on an address of its own, and holds no key of a visitor.
 const liveAppURL = "https://fighters.app.communitytokens.org"
 
 // csp is the site's Content-Security-Policy: every resource from the site itself, and calls to

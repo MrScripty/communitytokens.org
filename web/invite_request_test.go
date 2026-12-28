@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestInviteRequestLink: the share window offers a button-styled mailto link to ask for an invite
-// code. The subject and the body are percent-encoded (spaces as %20, line breaks as %0D%0A), and
+// TestInviteRequestLink: the share window offers a mailto link to ask for an invite code, the same in three
+// places: a button on the closed door, a button in the first step, and a link beside the field. The subject and the body are percent-encoded (spaces as %20, line breaks as %0D%0A), and
 // the body is a template of four labels for the sender to fill in.
 func TestInviteRequestLink(t *testing.T) {
 	root := parsePage(t, "index.html", read(t, "index.html"))
@@ -18,8 +18,16 @@ func TestInviteRequestLink(t *testing.T) {
 	links := shares[0].find(func(n *node) bool {
 		return n.tag == "a" && strings.HasPrefix(n.attr["href"], "mailto:")
 	})
-	if len(links) != 1 {
-		t.Fatalf("the share window has %d mailto links, want 1", len(links))
+	if len(links) != 3 {
+		t.Fatalf("the share window has %d mailto links, want 3", len(links))
+	}
+	for _, l := range links[1:] {
+		if got := strings.TrimSpace(l.textContent()); got != "Request an invite code" || l.attr["href"] != links[0].attr["href"] {
+			t.Errorf("a further link reads %q and leads to %q", got, l.attr["href"])
+		}
+	}
+	if !links[1].is("btn") || links[2].parent.attr["id"] != "invite-hint" {
+		t.Error("the first step lacks its button, or the hint of the field its link")
 	}
 	a := links[0]
 	href := a.attr["href"]
@@ -27,8 +35,8 @@ func TestInviteRequestLink(t *testing.T) {
 	if !strings.HasPrefix(href, prefix) {
 		t.Errorf("href %q does not start with %q", href, prefix)
 	}
-	if !a.is("button") {
-		t.Errorf("the link has class %q, want the button class", a.attr["class"])
+	if !a.is("btn") {
+		t.Errorf("the link has class %q, want the button's", a.attr["class"])
 	}
 	if got := strings.Join(strings.Fields(a.textContent()), " "); got != "Request an invite code" {
 		t.Errorf("the link reads %q", got)

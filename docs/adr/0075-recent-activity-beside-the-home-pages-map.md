@@ -3,7 +3,9 @@
 ## Status
 
 Proposed. It amends ADR 0071: the home page makes one more read every ten
-seconds, and shows what the boxes did.
+seconds, and shows what the boxes did. Amended by ADR 0079: the window has a new
+place, and shows three lines on a phone and on a low screen, and two on a small
+laptop. What an engine did not report is a dash where a line has one row.
 
 ## Context
 

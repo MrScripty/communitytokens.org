@@ -1,4 +1,4 @@
-{{/* What the shelves and the page of each entry share. Both are written by the server (showcase_page.go). */}}
+{{/* What the landing page, the shelves and the page of each entry share. The server writes them (showcase_page.go). */}}
 
 {{define "icons"}}
 <link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
@@ -34,6 +34,7 @@
 </header>
 {{end}}
 
+{{/* The foot of a page of the showcase, whose address is the data as for the menu. */}}
 {{define "street"}}
 <div class="ground" aria-hidden="true">
   <i class="glow left"></i><i class="glow right"></i>
@@ -49,21 +50,29 @@
     <div>
       <p>An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
       <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p>Map data of the cities © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Contains information licensed under the <a href="https://opendata.vancouver.ca/pages/licence/">Open Government Licence – Vancouver</a>. Terrain: <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</p>
+      {{template "map-credits"}}
       <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
     </div>
   </div>
 </footer>
+{{template "menu" .}}
+{{end}}
+
+{{/* Where the pictures of the cities come from. */}}
+{{define "map-credits"}}<p>Map data of the cities © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Contains information licensed under the <a href="https://opendata.vancouver.ca/pages/licence/">Open Government Licence – Vancouver</a>. Terrain: <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</p>{{end}}
+
+{{/* The Start menu. The data is the address of the page that it stands on, where that is in the menu. */}}
+{{define "menu"}}
 <nav class="menu win" id="menu" aria-label="Start menu" popover>
   <p class="menu-side" aria-hidden="true"><span>Community Tokens</span></p>
   <div>
     <ul>
-      <li><a href="/" autofocus>Home</a></li>
+      <li><a href="/" autofocus{{if eq . "/"}} aria-current="page"{{end}}>Home</a></li>
       <li><a href="/#how-it-works">How it works</a></li>
       <li><a href="/#share-your-computer">Share your computer</a></li>
       <li><a href="/dashboard">Dashboard</a></li>
       <li><a href="/messenger">Messenger</a></li>
-      <li><a href="/showcase"{{if .}} aria-current="page"{{end}}>Showcase</a></li>
+      <li><a href="/showcase"{{if eq . "/showcase"}} aria-current="page"{{end}}>Showcase</a></li>
       <li><a href="/badges">Badges</a></li>
       <li><a href="/leaderboard">Leaderboard</a></li>
       <li><a href="/hero">Heroes</a></li>
@@ -112,13 +121,13 @@
 </li>
 {{end}}
 
-{{/* The empty box. The whole of it is one link to the window for makers. */}}
+{{/* The empty box. The whole of it is one link to the window for makers, whose address is the data. */}}
 {{define "room"}}
 <li class="slot room-for" data-kind="room">
   <span class="board"></span>
   <span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"></span><span class="face cover"><span class="blank"><i class="plus"></i><span id="room-for">Your game here</span></span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
   <div class="tag">
-    <h3><a href="#add">Room for yours<span class="visually-hidden">, add your game or app</span></a></h3>
+    <h3><a href="{{.}}">Room for yours<span class="visually-hidden">, add your game or app</span></a></h3>
     <span class="btn soft" aria-hidden="true">Add yours</span>
     <p><span class="wide">You host it, and send us the link. We check it and set up its box.</span><span class="slim">You host it and send us the link.</span></p>
   </div>
@@ -144,3 +153,8 @@
   </div>
 </li>
 {{end}}
+
+{{/* Who made the boxes on the landing page, in a long form and a short one. */}}
+{{define "credits"}}<p class="makers"><span class="wide">By {{.Maker}}.{{range .With}} {{template "names" .Titles}} with {{.Who}}.{{end}}{{range .Others}} <bdi>{{.Title}}</bdi> by <bdi>{{.By}}</bdi>.{{end}}</span> <span class="slim">By {{.Maker}}{{range .With}}, {{.Many}} of them with {{.Who}}{{end}}.{{with .Rest}} Others by {{template "names" .}}.{{end}}</span></p>{{end}}
+
+{{define "names"}}{{range $i, $name := .}}{{if $i}}{{if last $i $}} and {{else}}, {{end}}{{end}}<bdi>{{$name}}</bdi>{{end}}{{end}}

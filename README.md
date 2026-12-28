@@ -32,7 +32,7 @@
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-video@2x.png" width="88" height="31" alt="Video generation"></a>
 </p>
 
-<a href="https://communitytokens.org"><img src="web/img/hero.png" width="760" alt="Community Tokens Vancouver retro pixel banner"></a>
+<a href="https://communitytokens.org"><img src="docs/img/hero.png" width="760" alt="Community Tokens Vancouver retro pixel banner"></a>
 
 </div>
 
@@ -57,7 +57,7 @@ Community Tokens puts people in control of the intelligence they use. Members sh
       Get a free community key at <a href="https://communitytokens.org/#get-an-api-key">communitytokens.org</a>.
     </td>
     <td align="center" width="25%">
-      <img src="web/img/step-relay.png" width="64" alt="Relay over WSS"><br>
+      <img src="docs/img/step-relay.png" width="64" alt="Relay over WSS"><br>
       <strong>3. Talk to local AI</strong><br>
       Chat in Messenger, call OpenAI-compatible <code>/v1</code> endpoints, or connect via MCP.
     </td>
@@ -236,10 +236,10 @@ go run ./cmd/ct-gateway serve \
 ### Licences
 
 - **Source code (`LICENSE`):** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE). Copyright 2026 Economy of Wisdom Foundation.
-- **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/`, including April's mascots, pixel badges, stickers and banners.
+- **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/` and the banner and relay picture in `docs/img/`, including April's mascots, pixel badges, stickers and banners.
 - **Third-party components:** Go modules, web fonts (`web/fonts/OFL-*.txt`) and vendored `@mlc-ai/web-llm` (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) keep their own licences. Each release carries `LICENSE` and `THIRD_PARTY_NOTICES`, which holds the licence texts of everything its binaries contain; the site serves both under `/dl/` ([ADR 0067](docs/adr/0067-a-release-carries-its-licence-texts.md)).
 - **Partner logos:** the logos under `web/img/partners/` belong to their owners and sit outside both licences ([ADR 0027](docs/adr/0027-partner-logos-sit-outside-the-artwork-licence.md)).
-- **Map data of the two pixel cities:** the pictures of Vancouver Pixels and Solnechnogorsk Pixels under `web/img/showcase/` are drawn from data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), information licensed under the [Open Government Licence – Vancouver](https://opendata.vancouver.ca/pages/licence/) and [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/). The showcase's pages give these credits, and `LICENSE-ARTWORK` lists them.
+- **Map data of the two pixel cities:** the pictures of Vancouver Pixels and Solnechnogorsk Pixels under `web/img/showcase/` are drawn from data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), information licensed under the [Open Government Licence – Vancouver](https://opendata.vancouver.ca/pages/licence/) and [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/). The showcase's pages and the landing page give these credits, and `LICENSE-ARTWORK` lists them.
 - **Artificial Analysis data:** the scores, ranks, model names and model ids that `cmd/ct-catalog-refresh` reads from [Artificial Analysis](https://artificialanalysis.ai) into `internal/recommend/catalog.json` remain theirs and sit outside the AGPL-3.0 licence. Each output that shows them credits Artificial Analysis and says the tiers and picks are Community Tokens' own.
 - **City of Vancouver data:** the council voting records under `test/integration/testdata/civic-brief/` and public art records fetched by `examples/field-guide.py` are under the [Open Government Licence - Vancouver](https://opendata.vancouver.ca/pages/licence/) (see `test/integration/testdata/civic-brief/README.md`).
 

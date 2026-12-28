@@ -54,6 +54,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden and its open invites end
   box-off NAME             switch a box off: its agent is dropped within 15 s and refused with 503 until box-on; its card shows offline and its ledger rows stay
   box-on NAME              switch a box back on: a running agent connects again at its next try, within 30 s
+  feature-off BOX          take a box off the front page from the next request on: the hero of the day, the windows and the lines; its card and its Hero Profile stay
+  feature-on BOX           show it there again, with its place in the queue for hero of the day
   rotate-owner-key NAME    issue a new owner key for a box and disable the old one; badges, token and ledger stay, and its open invites end
   release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows and showcase pages stay, and its open invites end
   award NAME BADGE [NOTE]  grant an admin badge (eow-founder, eow-member or community-builder), or restore one revoked
@@ -498,6 +500,12 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return switchBox(ctx, st, a, cmd == "box-off", done)
+	case "feature-off", "feature-on":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		return featureBox(ctx, st, a, cmd == "feature-off", done)
 	case "rotate-owner-key":
 		a, err := arg()
 		if err != nil {

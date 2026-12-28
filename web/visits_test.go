@@ -102,13 +102,18 @@ func TestVisitNames(t *testing.T) {
 		}
 	}
 	use("visits.js", visitPresses.FindAllStringSubmatch(js, -1))
+	doors := regexp.MustCompile(`const COUNTS = \{(.*?)\};`).FindStringSubmatch(read(t, "app.js"))
+	if doors == nil {
+		t.Fatal("app.js has no list of the doors' steps")
+	}
+	use("app.js", regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(doors[1], -1))
 	use("messenger.js", visitCalls.FindAllStringSubmatch(readChat(t, "messenger.js"), -1))
 	for _, name := range ourScripts {
 		if !strings.HasPrefix(name, "chat/") && name != "visits-frame.js" {
 			use(name, visitCalls.FindAllStringSubmatch(read(t, name), -1))
 		}
 	}
-	for _, want := range []string{"share_opened", "share_command_shown", "share_command_ran", "share_computer_confirmed", "key_opened", "key_made", "chat_key_made", "try_public_ai", "game_opened"} {
+	for _, want := range []string{"share_opened", "share_step_2", "share_step_3", "share_step_4", "share_command_shown", "share_command_ran", "share_computer_confirmed", "key_opened", "key_made", "chat_key_made", "try_public_ai", "game_opened"} {
 		if !used[want] {
 			t.Errorf("no page counts %q", want)
 		}
@@ -125,8 +130,8 @@ func TestVisitsScript(t *testing.T) {
 			t.Errorf("visits.js uses %q", bad)
 		}
 	}
-	if got := strings.Count(js, "location.hash"); got != 1 || !strings.Contains(js, `location.hash.startsWith("#invite=")`) {
-		t.Errorf("visits.js reads the fragment %d times, want once and for the invite's beginning alone", got)
+	if strings.Contains(js, "location.hash") || strings.Count(js, "CTInvite") != 2 || !strings.Contains(js, "window.CTInvite && window.CTInvite.brought()") {
+		t.Error("visits.js reads the fragment or takes more from invite-link.js than whether an invite led here")
 	}
 	for _, want := range []string{`setAttribute("sandbox", "allow-scripts")`, "navigator.globalPrivacyControl", "navigator.doNotTrack"} {
 		if !strings.Contains(js, want) {

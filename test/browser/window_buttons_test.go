@@ -49,8 +49,12 @@ const jsWB = `const WB = {
 	face: (name, kind) => WB.btn(name, kind).firstElementChild,
 	bar: () => document.querySelector(".taskbar"),
 	shown: (el) => !!el && el.getClientRects().length > 0,
-	task: (name) => [...(WB.bar() ? WB.bar().querySelectorAll("button") : [])].find((b) => b.textContent.trim() === name),
-	tasks: () => WB.shown(WB.bar()) ? [...WB.bar().querySelectorAll("button")].map((b) => b.textContent.trim()) : [],
+	// The landing page keeps a place for each window in its own taskbar, and there the closed ones come back from.
+	own: () => !!document.querySelector("nav.task [data-window]"),
+	place: (id) => { const b = document.querySelector('nav.task [data-window="' + id + '"]');
+		return WB.shown(b) || !b.dataset.beside ? b : document.querySelector('nav.task a[href="#' + b.dataset.beside + '"]'); },
+	task: (name) => WB.own() ? WB.place(WB.win(name).id) : [...(WB.bar() ? WB.bar().querySelectorAll("button") : [])].find((b) => b.textContent.trim() === name),
+	tasks: () => WB.own() ? WB.all().filter((w) => !WB.shown(w) && WB.shown(WB.place(w.id))).map(WB.name) : WB.shown(WB.bar()) ? [...WB.bar().querySelectorAll("button")].map((b) => b.textContent.trim()) : [],
 	fixed: (el) => { for (let e = el; e; e = e.parentElement) if (getComputedStyle(e).position === "fixed") return true; return false; },
 	state: (name) => {
 		const w = WB.win(name);
@@ -80,6 +84,7 @@ type wbPage struct {
 	width  int64
 	height int64
 	mobile bool
+	night  bool // the page has the look of the showcase: drawn buttons, and a taskbar of its own at the foot
 }
 
 func wbOf(p *tab) *wbPage {
@@ -140,11 +145,11 @@ func (w *wbPage) wait(what, predicate string, d time.Duration) {
 	}
 }
 
-// open loads a page and waits until ready is true and the fonts and images are in.
+// open loads a page and waits until ready is true and the fonts and images are in, less those that wait for a scroll.
 func (w *wbPage) open(u, ready string) {
 	w.t.Helper()
 	w.do("open "+u, chromedp.Navigate(u))
-	w.wait("the page at "+u, `document.fonts.status === "loaded" && [...document.images].every((i) => i.complete) && (`+ready+`)`,
+	w.wait("the page at "+u, `document.fonts.status === "loaded" && [...document.images].every((i) => i.complete || i.loading === "lazy") && (`+ready+`)`,
 		15*time.Second)
 }
 
@@ -238,9 +243,21 @@ func (w *wbPage) expectTasks(want ...string) {
 	w.expect("the taskbar", "WB.tasks()", string(b))
 }
 
+// expectOnTask expects the focus on what brings the closed window name back.
+func (w *wbPage) expectOnTask(name string) {
+	w.t.Helper()
+	w.expect("the focus on the taskbar's "+name, `document.activeElement === WB.task(`+jsString(name)+`) ? "there" : WB.focus()`, "there")
+}
+
 func (w *wbPage) expectFocus(want string) {
 	w.t.Helper()
-	w.expect("the focus", "WB.focus()", want)
+	got := ""
+	for deadline := time.Now().Add(2 * time.Second); got != want && time.Now().Before(deadline); pause(w.t.Context(), 40*time.Millisecond) {
+		got = w.get("the focus", "WB.focus()") // after a link the browser drops the focus first
+	}
+	if got != want {
+		w.t.Errorf("%s: the focus is %q, want %q", w.name, got, want)
+	}
 }
 
 // face is the drawn button's size in rem and its bevel, as the page drew it before the buttons
@@ -252,6 +269,7 @@ type face struct {
 
 var (
 	siteFace      = face{1.45, 1.3, "rgb(255, 255, 255) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255)"}
+	nightFace     = face{1.875, 1.75, "rgb(255, 255, 255) rgb(32, 32, 32) rgb(32, 32, 32) rgb(255, 255, 255)"}
 	messengerFace = face{1.35, 1.2, "rgb(255, 255, 255) rgb(64, 64, 64) rgb(64, 64, 64) rgb(255, 255, 255)"}
 )
 
@@ -260,6 +278,10 @@ var (
 // shares, and the drawn face at its Win98 size and bevel; and that the taskbar is away.
 func (w *wbPage) checkChrome(windows int, f face) {
 	w.t.Helper()
+	drawn, area := `b.firstElementChild`, `[getComputedStyle(b), getComputedStyle(b, "::after")]`
+	if w.night { // the button itself is the face
+		drawn, area = `b`, `[]`
+	}
 	for _, p := range w.list("window buttons", `(() => {
 		const out = [];
 		if (WB.all().length !== `+strconv.Itoa(windows)+`) out.push(WB.all().length + " windows");
@@ -300,14 +322,14 @@ func (w *wbPage) checkChrome(windows int, f face) {
 			for (const [x, y] of [[cx - l + 0.1, cy - u + 0.1], [cx + r - 0.1, cy - u + 0.1], [cx - l + 0.1, cy + d - 0.1], [cx + r - 0.1, cy + d - 0.1]]) {
 				if (!mine(x, y)) out.push(name + ": the corner (" + x.toFixed(1) + ", " + y.toFixed(1) + ") of its hit area reaches something else");
 			}
-			const fc = b.firstElementChild, fr = fc ? fc.getBoundingClientRect() : null, cs = fc ? getComputedStyle(fc) : null;
+			const fc = `+drawn+`, fr = fc ? fc.getBoundingClientRect() : null, cs = fc ? getComputedStyle(fc) : null;
 			if (!fc || Math.abs(fr.width - `+fmt.Sprint(f.w)+` * rem) > 0.05 || Math.abs(fr.height - `+fmt.Sprint(f.h)+` * rem) > 0.05)
 				out.push(name + ": face " + (fr ? fr.width.toFixed(2) + "x" + fr.height.toFixed(2) : "missing") + " at rem " + rem);
 			else {
 				const bevel = [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor].join(" ");
 				if (bevel !== `+jsString(f.bevel)+`) out.push(name + ": bevel " + bevel);
 				if (cs.backgroundColor !== "rgb(192, 192, 192)") out.push(name + ": face " + cs.backgroundColor);
-				for (const cs of [getComputedStyle(b), getComputedStyle(b, "::after")])
+				for (const cs of `+area+`)
 					if (cs.backgroundColor !== "rgba(0, 0, 0, 0)" || parseFloat(cs.borderTopWidth) > 0) out.push(name + ": hit area drawn " + cs.backgroundColor);
 			}
 		}
@@ -332,12 +354,19 @@ func (w *wbPage) checkMotion() {
 }
 
 // checkFocusRing tabs to a button and checks its focus ring: dotted black, drawn on the grey face
-// inside its bevel, where the navy title bar cannot hide it.
+// inside its bevel, where the navy title bar cannot hide it. The showcase's ring has two tones, black and
+// lime round it, so it shows on navy.
 func (w *wbPage) checkFocusRing(name string) {
 	w.t.Helper()
 	w.focusTitle(name)
 	w.key("Tab to Minimize", kb.Tab)
 	w.expectFocus("button:Minimize " + name)
+	if w.night {
+		w.expect("the focus ring", `(() => { const b = document.activeElement, s = getComputedStyle(b);
+			return [b.matches(":focus-visible"), s.outlineStyle, s.outlineColor, parseFloat(s.outlineWidth) >= 3, s.boxShadow].join(" "); })()`,
+			"true solid rgb(0, 0, 0) true rgb(57, 255, 20) 0px 0px 0px 6px")
+		return
+	}
 	w.expect("the focus ring", `(() => { const b = document.activeElement, f = getComputedStyle(b.firstElementChild);
 		return [b.matches(":focus-visible"), getComputedStyle(b).outlineStyle, f.outlineStyle, f.outlineColor,
 			parseFloat(f.outlineWidth) >= 1, -parseFloat(f.outlineOffset) >= parseFloat(f.outlineWidth), f.backgroundColor].join(" "); })()`,
@@ -369,7 +398,11 @@ func (w *wbPage) minimizeWalk(name string) {
 		w.t.Errorf("%s: minimized, %s is %d px taller than its title bar", w.name, name, px)
 	}
 	w.expect("Minimize's aria-expanded", btn(name, "min")+`.getAttribute("aria-expanded")`, "false")
-	w.expectTasks(name)
+	if w.night { // it stands there with its title bar, so the page's own taskbar has nothing more for it
+		w.expectTasks()
+	} else {
+		w.expectTasks(name)
+	}
 	w.expectFocus("button:Minimize " + name)
 	w.click("minimize "+name+" again", btn(name, "min"))
 	w.waitState(name, "normal")
@@ -378,7 +411,11 @@ func (w *wbPage) minimizeWalk(name string) {
 	w.expectTasks()
 	w.expectFocus("button:Minimize " + name)
 
-	// The taskbar button restores it too, and the focus goes to its title.
+	// The taskbar button restores it too, and the focus goes to its title. Recent Activity has one while it
+	// is closed alone, and so has How it works on a phone.
+	if w.night && w.get("a link to it in the taskbar", `String(WB.shown(WB.task(`+n+`)) && WB.task(`+n+`).hash === "#" + WB.win(`+n+`).id)`) != "true" {
+		return
+	}
 	w.click("minimize "+name, btn(name, "min"))
 	w.waitState(name, "min")
 	w.click("the taskbar's "+name, `WB.task(`+n+`)`)
@@ -394,11 +431,11 @@ func (w *wbPage) closeWalk(a, b string) {
 	topA, topB := w.get("place", `WB.top(`+jsString(a)+`)`), w.get("place", `WB.top(`+jsString(b)+`)`)
 	w.click("close "+b, btn(b, "close"))
 	w.waitState(b, "closed")
-	w.expectFocus("button:" + b)
+	w.expectOnTask(b)
 	w.expectTasks(b)
 	w.click("close "+a, btn(a, "close"))
 	w.waitState(a, "closed")
-	w.expectFocus("button:" + a)
+	w.expectOnTask(a)
 	w.expectTasks(a, b)
 	w.key("Enter on the taskbar's "+a, kb.Enter)
 	w.waitState(a, "normal")
@@ -410,6 +447,18 @@ func (w *wbPage) closeWalk(a, b string) {
 	w.expectTasks()
 	w.expect("where "+a+" came back", `WB.top(`+jsString(a)+`)`, topA)
 	w.expect("where "+b+" came back", `WB.top(`+jsString(b)+`)`, topB)
+}
+
+// bringBack presses the taskbar's button of a window that was closed or rolled up, or Minimize once more where
+// the landing page's taskbar has a button for the closed window alone.
+func (w *wbPage) bringBack(name string) {
+	w.t.Helper()
+	n := jsString(name)
+	if w.get("its place in the taskbar", `String(WB.shown(WB.task(`+n+`)))`) == "true" {
+		w.click("the taskbar's "+name, `WB.task(`+n+`)`)
+		return
+	}
+	w.click("minimize "+name+" again", btn(name, "min"))
 }
 
 func (w *wbPage) titleOf(name string) string {
@@ -425,6 +474,9 @@ func (w *wbPage) maximizeWalk(name string, scrolls bool) {
 	w.t.Helper()
 	n := jsString(name)
 	glyph := `getComputedStyle(WB.face(` + n + `, "max"), "::before").content + getComputedStyle(WB.face(` + n + `, "max"), "::after").content`
+	if w.night { // it stays pressed in
+		glyph = `getComputedStyle(` + btn(name, "max") + `).borderTopColor`
+	}
 	normalGlyph := w.get("the Maximize glyph", glyph)
 	x, y := w.point("maximize "+name, btn(name, "max"))
 	sy := w.get("page scroll", `String(scrollY)`)
@@ -520,7 +572,7 @@ func (w *wbPage) maximizeAtEnd(name string) {
 		w.pressHere(kind+" "+name, btn(name, kind), false)
 		w.waitState(name, want)
 		direct := w.get("the page's scroll", scroll)
-		w.click("the taskbar's "+name, `WB.task(`+n+`)`)
+		w.bringBack(name)
 		w.waitState(name, "normal")
 		w.get("scroll to the end", toEnd)
 		w.pressHere("maximize "+name, btn(name, "max"), false)
@@ -528,7 +580,7 @@ func (w *wbPage) maximizeAtEnd(name string) {
 		w.pressHere(kind+" maximized "+name, btn(name, kind), false)
 		w.waitState(name, want)
 		w.expect("the page's scroll after "+kind+" on maximized "+name+" at the page's end", scroll, direct)
-		w.click("the taskbar's "+name, `WB.task(`+n+`)`)
+		w.bringBack(name)
 		w.waitState(name, "normal")
 	}
 }
@@ -545,7 +597,7 @@ func (w *wbPage) doubleClickWalk(a, b, head string) {
 	w.waitState(a, "closed")
 	w.expect("the state of "+b+" after a double-click on Close on "+a, `WB.state(`+jsString(b)+`)`, "normal")
 	w.expectTasks(a)
-	w.expectFocus("button:" + a)
+	w.expectOnTask(a)
 	w.click("close "+b, btn(b, "close"))
 	w.waitState(b, "closed")
 	w.expectTasks(a, b)
@@ -553,7 +605,9 @@ func (w *wbPage) doubleClickWalk(a, b, head string) {
 	w.waitState(a, "normal")
 	w.expect("the state of "+b+" after a double-click on the taskbar's "+a, `WB.state(`+jsString(b)+`)`, "closed")
 	w.expectTasks(b)
-	w.expectFocus(w.titleOf(a))
+	if !w.night || !w.mobile { // a phone's Network leads to the map, and brings Recent Activity back under it
+		w.expectFocus(w.titleOf(a))
+	}
 	w.click("the taskbar's "+b, `WB.task(`+jsString(b)+`)`)
 	w.waitState(b, "normal")
 	w.expectTasks()
@@ -602,8 +656,8 @@ func (w *wbPage) keyboardWalk(name string) {
 	w.expectFocus("button:Close " + name)
 	w.key("Enter", kb.Enter)
 	w.waitState(name, "closed")
-	w.expectFocus("button:" + name)
-	w.key("Space", " ")
+	w.expectOnTask(name)
+	w.key("the taskbar's "+name, map[bool]string{true: kb.Enter, false: " "}[w.night]) // the landing page's is a link
 	w.waitState(name, "normal")
 	w.expectFocus(w.titleOf(name))
 	w.expectTasks()
@@ -627,7 +681,8 @@ func (w *wbPage) oneAtATime(a, b string) {
 
 // taskbarWalk closes the windows named, then checks the taskbar: one button each in page order,
 // fixed to the bottom of the screen, scrolling sideways when they do not fit while the page does
-// not, and never over the page's last line; then reopens them all and checks it goes away.
+// not, and never over the page's last line; then reopens them all and checks it goes away. The landing
+// page has its own taskbar for all of that, and no second one.
 func (w *wbPage) taskbarWalk(names ...string) {
 	w.t.Helper()
 	for _, n := range names {
@@ -635,15 +690,21 @@ func (w *wbPage) taskbarWalk(names ...string) {
 		w.waitState(n, "closed")
 	}
 	w.expectTasks(names...)
-	w.expect("the taskbar's place", `(() => { const r = WB.bar().getBoundingClientRect(), cs = getComputedStyle(WB.bar());
+	bar := `WB.bar()`
+	if w.night {
+		bar = `document.querySelector("nav.task")`
+		w.expect("a second taskbar", `String(WB.bar())`, "null")
+	} else {
+		w.expect("the taskbar's place", `(() => { const r = WB.bar().getBoundingClientRect(), cs = getComputedStyle(WB.bar());
 		return [cs.position, Math.round(r.left), Math.round(r.right - innerWidth), Math.round(r.bottom - innerHeight), cs.overflowX].join(" "); })()`,
-		"fixed 0 0 0 auto")
-	if w.mobile {
+			"fixed 0 0 0 auto")
+	}
+	if w.mobile && !w.night {
 		w.expect("the taskbar scrolls sideways", `String(WB.bar().scrollWidth > WB.bar().clientWidth)`, "true")
 	}
 	w.expect("the page's sideways scroll", `String(document.documentElement.scrollWidth - innerWidth)`, "0")
 	if w.width >= 1920 {
-		w.expect("taskbar text under 20 px", `[...WB.bar().querySelectorAll("button")].filter((b) => parseFloat(getComputedStyle(b).fontSize) < 20).length`, "0")
+		w.expect("taskbar text under 20 px", `[...`+bar+`.querySelectorAll("button, a")].filter((b) => parseFloat(getComputedStyle(b).fontSize) < 20).length`, "0")
 	}
 	// At the bottom of the page the last line sits above the taskbar.
 	w.expect("the last line under the taskbar", `(() => {
@@ -652,11 +713,11 @@ func (w *wbPage) taskbarWalk(names ...string) {
 		const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 		while (walk.nextNode()) {
 			const n = walk.currentNode, el = n.parentElement;
-			if (n.data.trim() && el && !el.closest(".taskbar, .visually-hidden, template, .skip") && WB.shown(el)) last = n;
+			if (n.data.trim() && el && !el.closest(".taskbar, nav.task, .visually-hidden, template, .skip") && WB.shown(el) && el.checkVisibility()) last = n;
 		}
 		const range = document.createRange();
 		range.selectNodeContents(last);
-		const r = range.getBoundingClientRect(), bar = WB.bar().getBoundingClientRect();
+		const r = range.getBoundingClientRect(), bar = `+bar+`.getBoundingClientRect();
 		return r.bottom <= bar.top + 0.5 ? "above" : JSON.stringify(last.data.trim().slice(0, 30)) + " ends at " + r.bottom + ", the taskbar starts at " + bar.top;
 	})()`, "above")
 	for _, n := range names {
@@ -664,7 +725,11 @@ func (w *wbPage) taskbarWalk(names ...string) {
 		w.waitState(n, "normal")
 	}
 	w.expectTasks()
-	w.expect("the page's bottom padding", `getComputedStyle(document.body).paddingBottom`, "0px")
+	own := "0"
+	if w.night {
+		own = w.get("the page's own taskbar", `String(document.querySelector("nav.task").offsetHeight)`)
+	}
+	w.expect("the page's bottom padding", `String(Math.round(parseFloat(getComputedStyle(document.body).paddingBottom)))`, own)
 }
 
 // TestWindowButtons walks the buttons on the landing page and the dashboard at the projector's
@@ -691,57 +756,60 @@ func TestWindowButtons(t *testing.T) {
 }
 
 func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
+	w.night = true
+	defer func() { w.night = false }() // the dashboard is next
 	w.open(f.origin()+"/", "true")
-	w.checkChrome(8, siteFace)
+	w.checkChrome(3, nightFace)
 	w.checkMotion()
-	head, art, how, share, key := "CommunityTokens.org", "Global Compute Network", "How it works", "Compute provider: share your computer", "AI user: get an API key"
-	centre := "The Compute Community Centre for the People"
+	art, activity, how := "Global Compute Network", "Recent Activity", "How it works"
 	w.checkFocusRing(how)
-	w.minimizeWalk(head)
-	w.minimizeWalk(share)
-	w.closeWalk(how, key)
-	w.maximizeWalk(head, false)
-	w.maximizeWalk(share, w.mobile)
-	w.maximizeAtEnd(centre)
-	w.doubleClickWalk(how, share, head)
+	w.minimizeWalk(activity)
+	w.minimizeWalk(how)
+	w.closeWalk(art, how)
+	w.maximizeWalk(activity, false)
+	w.maximizeWalk(how, false)
+	w.maximizeAtEnd(how)
+	w.doubleClickWalk(activity, how, art)
+	w.keyboardWalk(how)
+	// A link to a closed window brings it back; a link out of a maximized window restores it.
+	w.click("close "+how, btn(how, "close"))
+	w.waitState(how, "closed")
+	if w.mobile {
+		w.click("the Menu button", `document.querySelector("#menu-toggle")`)
+	}
+	w.click("the menu's How it works", `document.querySelector('.menubar a[href="#how-it-works"]')`)
+	w.waitState(how, "normal")
+	w.expectTasks()
 	w.click("maximize "+art, btn(art, "max"))
 	w.waitState(art, "max")
+	// The map is laid out again for the size of the screen, and for its own once it is back.
+	const spread = `(() => { const m = document.querySelector("#net").getBoundingClientRect(), g = document.querySelector("#net-svg .gateway image").getBoundingClientRect();
+		const at = [...document.querySelectorAll("#net-svg .node .pc")].map((n) => n.getBoundingClientRect());
+		return at.length > 0 && Math.abs(g.left + g.width / 2 - m.left - m.width / 2) < 3 && at.every((r) => r.left >= m.left && r.right <= m.right && r.bottom <= m.bottom) &&
+			Math.max(...at.map((r) => r.right)) - Math.min(...at.map((r) => r.left)) > m.width / 2; })()`
+	w.wait("the map at the size of the screen", spread, 3*time.Second)
+	const onTop = `[4, innerHeight / 2, innerHeight - 4].every((y) => document.elementFromPoint(innerWidth / 2, y).closest(".window.is-max"))`
+	w.expect("the maximized map over the head and the taskbar", `String(`+onTop+`)`, "true")
 	p.snap("art-maximized", "")
-	w.key("Escape", kb.Escape)
+	w.do("a link to elsewhere on the page", chromedp.Evaluate[chromedp.Void](`void document.querySelector('.menubar a[href="#how-it-works"]').click()`))
 	w.waitState(art, "normal")
-	w.keyboardWalk(share)
-	w.oneAtATime(head, key)
-	// A link to a closed window brings it back; a link out of a maximized window restores it.
-	w.click("close "+share, btn(share, "close"))
-	w.waitState(share, "closed")
-	if w.mobile {
-		w.click("the Menu button", `document.querySelector("#menu-toggle")`)
-	}
-	w.click("the menu's Compute provider", `document.querySelector('.menubar a[href="#share-your-computer"]')`)
-	w.waitState(share, "normal")
-	w.expectTasks()
-	w.click("maximize "+head, btn(head, "max"))
-	w.waitState(head, "max")
-	if w.mobile {
-		w.click("the Menu button", `document.querySelector("#menu-toggle")`)
-	}
-	w.click("the menu's AI user", `document.querySelector('.menubar a[href="#get-an-api-key"]')`)
-	w.waitState(head, "normal")
+	w.wait("the map at its own size", spread, 3*time.Second)
+	w.click("maximize "+how, btn(how, "max"))
+	w.waitState(how, "max")
+	w.expect("How it works over the head and the taskbar", `String(`+onTop+`)`, "true")
+	w.key("Escape", kb.Escape)
+	w.waitState(how, "normal")
 	w.click("minimize "+how, btn(how, "min"))
-	w.click("close "+key, btn(key, "close"))
-	w.waitState(key, "closed")
+	w.click("close "+activity, btn(activity, "close"))
+	w.waitState(activity, "closed")
 	p.snap("taskbar", "")
-	w.click("the taskbar's "+how, `WB.task(`+jsString(how)+`)`)
-	w.click("the taskbar's "+key, `WB.task(`+jsString(key)+`)`)
-	w.waitState(key, "normal")
-	if w.mobile {
-		w.taskbarWalk(head, art, how, share, key)
-	} else {
-		w.taskbarWalk(art, share)
-	}
+	w.bringBack(how)
+	w.click("the taskbar's "+activity, `WB.task(`+jsString(activity)+`)`)
+	w.waitState(activity, "normal")
+	w.taskbarWalk(art, activity, how)
 	checkPage(t, p)
 	// A reload shows every window normal.
-	w.click("close "+share, btn(share, "close"))
+	w.click("close "+how, btn(how, "close"))
 	w.click("minimize "+art, btn(art, "min"))
 	w.waitState(art, "min")
 	w.open(f.origin()+"/", "true")
@@ -835,6 +903,7 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 
 	w.maximizeWalk(head, false)
 	w.maximizeWalk(net, false)
+	w.oneAtATime(net, ledger)
 	w.maximizeAtEnd(ledger)
 	w.minimizeWalk(stats)
 	w.closeWalk(cards, ledger)
@@ -1194,14 +1263,15 @@ var lookPages = []lookPage{
 // jsSteady hides what changes from one load to the next (clock times, ages, the test server's
 // port, the two 1536 px pictures, which Chrome scales down a little differently from one load
 // of the same page to the next, and the throughput chart, whose bars end between two pixels and
-// now and then get another shade there), takes the focus off the page, waits until every picture is
-// decoded, the ones inside a drawing too, and gives the page two frames to draw. Hidden things keep their place, so the frames
+// now and then get another shade there), takes the focus off the page, fetches the pictures that wait for a
+// scroll, waits until every picture is decoded, the ones inside a drawing too, and gives the page two frames to draw. Hidden things keep their place, so the frames
 // around them are still compared.
 const jsSteady = `(async () => {
 	if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+	for (const img of document.images) img.loading = "eager";
 	const drawn = [...document.querySelectorAll("svg image")].map((i) => { const pic = new Image(); pic.src = i.href.baseVal; return pic; });
 	await Promise.all([...document.images, ...drawn].map((i) => i.decode().catch(() => null)));
-	const hide = new Set(document.querySelectorAll("#console-lines, #activity, #ledger-updated, #thr-svg, [data-f=seen], [data-f=hours]"));
+	const hide = new Set(document.querySelectorAll("#console-lines, #activity, #ledger-updated, .tray .set, #clock, #thr-svg, [data-f=seen], [data-f=hours]"));
 	for (const img of document.images) if (img.naturalWidth >= 1000) hide.add(img);
 	const port = ":" + location.port;
 	const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);

@@ -200,12 +200,12 @@ type words struct {
 }
 
 // wordsOnScreen lists the lines of text that are whole on the screen. The letters on a box's side stand
-// at an angle; TestEntrySheet checks their colours.
+// at an angle; TestEntrySheet checks their colours, and TestNetworkMapSheet those of the names on the map.
 const wordsOnScreen = `(() => {
 	const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 	while (w.nextNode()) {
 		const n = w.currentNode, el = n.parentElement;
-		if (!n.data.trim() || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest(".visually-hidden, .skip, .spine, .big-spine")) continue;
+		if (!n.data.trim() || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest(".visually-hidden, .skip, .spine, .big-spine, svg")) continue;
 		const c = getComputedStyle(el).color.match(/[\d.]+/g).map(Number), range = document.createRange();
 		range.selectNodeContents(n);
 		for (const r of range.getClientRects()) {
@@ -248,8 +248,9 @@ func dim(w words, ground image.Image) float64 {
 	return float64(low) / float64(max(all, 1))
 }
 
-// TestShowcasePagesReadable: every line of text stands out at 4.5 to 1 from the pixels behind it. The
-// pages set words on pictures, so the test takes the letters away and looks at what is under them.
+// TestShowcasePagesReadable: every line of text stands out at 4.5 to 1 from the pixels behind it, on the
+// landing page too. The pages set words on pictures, so the test takes the letters away and looks at what is
+// under them.
 func TestShowcasePagesReadable(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startShelves(t)
@@ -259,12 +260,12 @@ func TestShowcasePagesReadable(t *testing.T) {
 	} {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
-			for _, path := range showcasePaths() {
+			for _, path := range append([]string{"/"}, showcasePaths()...) {
 				openShowcase(p, s.origin+path)
 				faults, lines := map[string]float64{}, 0
 				for y := int64(0); ; y += vp.height / 2 {
 					eval[bool](p, "scroll", fmt.Sprintf(`(document.adoptedStyleSheets = [], scrollTo({ top: %d, behavior: "instant" }), true)`, y))
-					p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || !r.width || i.complete; })`, 10*time.Second)
+					p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.left > innerWidth || !r.width || i.complete; })`, 10*time.Second)
 					list := eval[[]words](p, "the words", wordsOnScreen)
 					eval[bool](p, "take the letters away", `(() => { const s = new CSSStyleSheet(); s.replaceSync("* { color: transparent !important; text-shadow: none !important; }"); document.adoptedStyleSheets = [s]; return true; })()`)
 					ground, err := png.Decode(bytes.NewReader(run(p, "the ground", chromedp.CaptureScreenshot())))

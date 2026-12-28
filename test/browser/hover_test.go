@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -187,19 +188,31 @@ func hoverWalk(t *testing.T, vp viewport) {
 	p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
 	fine := eval[bool](p, "hover media", `matchMedia("(hover: hover)").matches`)
 
-	// No button on the page rests green.
-	green := eval[[]string](p, "resting faces", `[...document.querySelectorAll("button:not([class^=tb-]), a.button")]
+	// One button of the first screen rests lime, Try Public AI. The others are grey, but for the pressed one of
+	// the taskbar and the ticker's pause, which has no face.
+	if got := eval[[]string](p, "lime faces", `[...document.querySelectorAll(".night .btn, .headbar .btn")].filter((e) => getComputedStyle(e).backgroundColor === "`+hoverGreen+`").map((e) => e.id)`); !slices.Equal(got, []string{"try-public-ai"}) {
+		t.Errorf("on the first screen these rest lime: %q", got)
+	}
+	green := eval[[]string](p, "resting faces", `[...document.querySelectorAll(".btn:not(.go), .title-buttons button")].filter((e) => e.getAttribute("aria-current") !== "true")
 		.filter((e) => getComputedStyle(e).backgroundColor !== "`+hoverGrey+`")
 		.map((e) => e.tagName.toLowerCase() + "." + e.className + "#" + e.id + " " + getComputedStyle(e).backgroundColor)`)
 	if len(green) > 0 {
 		t.Errorf("landing page buttons that do not rest grey: %q", green)
 	}
 
-	hoverShot(p, vp, "landing", "rest", ".buttons")
-	checkButton(t, p, "Join the Community", `.buttons a.button[href="#share-your-computer"]`, fine)
+	hoverShot(p, vp, "landing", "rest", ".begin")
 	if fine {
-		pointer(p, `.buttons a.button[href="#share-your-computer"]`)
-		hoverShot(p, vp, "landing", "hover", ".buttons")
+		pointer(p, "#share-compute")
+		if got := lookOf(p, "#share-compute"); got.Bg == hoverGrey {
+			t.Errorf("Share your computer shows no cue on hover: %s", got)
+		}
+		hoverShot(p, vp, "landing", "hover", ".begin")
+		c := eval[[]float64](p, "centre", `(() => { const r = document.querySelector("#share-compute").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`)
+		p.do("mouse down", chromedp.MouseEvent(input.DispatchMouseEventTypeMousePressed, c[0], c[1], chromedp.ButtonType(input.MouseButtonLeft), chromedp.ClickCount(1)))
+		if !pressed(p, "#share-compute") {
+			t.Errorf("Share your computer on mousedown does not show the pressed bevel: %s", lookOf(p, "#share-compute"))
+		}
+		p.do("mouse up elsewhere", chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, 1, 1), chromedp.MouseEvent(input.DispatchMouseEventTypeMouseReleased, 1, 1, chromedp.ButtonType(input.MouseButtonLeft), chromedp.ClickCount(1)))
 		pointerAway(p)
 	}
 
