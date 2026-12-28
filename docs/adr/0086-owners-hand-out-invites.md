@@ -118,5 +118,6 @@ that answers calls.
 - A script on the page can read the code from the address. `web/invite-link.js`
   stands first on the landing page and takes it out before another script runs.
   The browser keeps the first address in its own history, and in the navigation
-  entry of `performance`, which a page cannot clear. A script from elsewhere,
-  such as one that counts visits, could read it there, so the page loads none.
+  entry of `performance`, which a page cannot clear. A script from elsewhere
+  could read it there, so the page itself loads none. Google's, which counts
+  visits, runs in a frame with an origin of its own and reads neither (ADR 0087).

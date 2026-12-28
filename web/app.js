@@ -375,9 +375,23 @@
     renderExamples();
   }
 
+  // reached counts a step of the two doors by its name alone (ADR 0087), once for each page view. The first
+  // name of a door is its opening.
+  const COUNTS = { share: ["share_opened", "share_step_2", "share_step_3", "share_step_4"], key: ["key_opened"] };
+  const steps = new Set();
+  function reached(step) {
+    if (!steps.has(step)) {
+      steps.add(step);
+      CT.visit(step);
+    }
+  }
+
   // turn shows step n of a door. The last one stands outside the form, and pollStatus and the answers of the
   // server decide what it holds.
   function turn(d, n) {
+    if (d === share && n > 1) {
+      reached(COUNTS.share[n - 1]);
+    }
     const last = d.querySelectorAll("[data-step]").length;
     mask();
     d.dataset.now = n;
@@ -418,6 +432,9 @@
   }
 
   function openDoor(name) {
+    if (name) {
+      reached(COUNTS[name][0]);
+    }
     if (doors.some((d) => d.classList.contains("open") && d.dataset.door !== name)) {
       mask();
     }
@@ -856,6 +873,7 @@
     show("proved", !!r.data.proved);
     $("waiting-status").textContent = "Checking every 2 seconds.";
     show("enroll-command", true);
+    CT.visit("share_command_shown");
     statusPoller.start(); // first, so that no fault in what the page shows can stop an enrollment
     goTo(share, 4);
     if (taken && place) {
@@ -913,6 +931,7 @@
         en.state = "redeemed";
         renderMachine(s.machine || {});
         show("enroll-machine", true);
+        CT.visit("share_command_ran");
         land($("enroll-machine"), $("confirm-code"));
         news("Your computer ran the command. Continue here to confirm it.");
       }
@@ -1059,6 +1078,7 @@
       $("live-card-link").setAttribute("href", "/dashboard#" + d.box);
     }
     show("enroll-live", true);
+    CT.visit("share_computer_confirmed");
     show("start-again", false);
     land(share, $("live-title"));
     news("Your box is live." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
@@ -1166,6 +1186,7 @@
     say(msg, "");
     done();
     show("key-result", true);
+    CT.visit("key_made");
     goTo(user, 2);
   });
 

@@ -6,7 +6,7 @@ This page is level 1 of the C4 model: the whole system as one box, the people wh
 
 ## The picture
 
-Dark blue boxes are people, the blue box inside the dashed boundary is Community Tokens, and grey boxes are software run by others. ct-agent runs on the producer's computer too; at this level it sits inside the Community Tokens box. The dotted arrow is a link that exists only when the operator sets it. The number on each arrow is its row in [Every relationship](#every-relationship).
+Dark blue boxes are people, the blue box inside the dashed boundary is Community Tokens, and grey boxes are software run by others. ct-agent runs on the producer's computer too; at this level it sits inside the Community Tokens box. The dotted arrows are links that exist only when the operator sets them. The number on each arrow is its row in [Every relationship](#every-relationship).
 
 ```mermaid
 flowchart LR
@@ -34,6 +34,7 @@ flowchart LR
     github["GitHub<br/>repository, CI, Caddy release"]
     apt["Ubuntu package mirror"]
     stripe["Stripe<br/>Donate link, unset today"]
+    ga["Google Analytics<br/>visit count, unset at first"]
   end
 
   producer -->|"(1) enrolls a computer, HTTPS"| ct
@@ -51,13 +52,14 @@ flowchart LR
   github -->|"(13) nightly smoke checks, HTTPS"| ct
   ct -->|"(14) sqlite3 when missing, apt"| apt
   ct -.->|"(15) link shown only when set"| stripe
+  ct -.->|"(16) visits counted only when set"| ga
 
   classDef person fill:#08427b,stroke:#052e56,color:#ffffff
   classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
   classDef ext fill:#8c8c8c,stroke:#6b6b6b,color:#ffffff
   class producer,consumer,operator person
   class ct system
-  class engine,client,aws,le,github,apt,stripe ext
+  class engine,client,aws,le,github,apt,stripe,ga ext
   style people fill:#ffffff,stroke:#08427b
   style ctb fill:#eef4fb,stroke:#1168bd,stroke-dasharray:5 5
   style producerpc fill:#f4f4f4,stroke:#8c8c8c
@@ -104,6 +106,7 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 | GitHub | Outside system | Holds the public repository `economyofwisdom/communitytokens.org`, runs CI on every push and the nightly checks, and hosts the Caddy release the server installs. | `deploy/deploy.sh:59`; `.github/workflows/ci.yml:23-26`; `.github/workflows/nightly.yml:18-22`; `deploy/remote.sh:297` |
 | Ubuntu package mirror | Outside system | The package source the server's Ubuntu image comes set up with; we haven't found apt settings in the repository. | `deploy/remote.sh:320-324` |
 | Stripe | Outside system, optional | Hosts a payment link for a Donate button. The gateway accepts only a `buy.stripe.com` or `donate.stripe.com` link, and production starts the gateway without one. | `cmd/ct-gateway/main.go:93-94`; `internal/gateway/api.go:1203-1220`; `deploy/ct-gateway.service:15` |
+| Google Analytics | Outside system, optional | Counts the visits to the pages of a gateway whose operator gave it a Measurement ID (ADR 0087). | `internal/gateway/visits.go`; `web/visits.go` |
 
 ## Every relationship
 
@@ -115,7 +118,7 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 | 4 | Consumer | Community Tokens | HTTPS, TCP 443, in a browser | `POST /api/keys` with `"accept": true` and a private label; the key comes back once. The landing page reads `/api/boxes` and `/api/stats` every ten seconds for its map and figures. The dashboard reads `/api/stats`, `/api/boxes`, `/api/activity` and `/api/ledger`. The messenger and the dashboard's Try it send chat calls with the key to `<box>.communitytokens.org/v1/chat/completions`. | `web/app.js` (`pollNetwork`, `key-form`); `internal/gateway/api.go:130-135`, `:151`, `:174-182`; `web/dashboard.js:915-921`; `web/chat/messenger.js:1537-1540` |
 | 5 | Consumer | OpenAI-compatible client | Outside the system | The key and a box's API address, which the landing page writes into its `curl` and Python examples. | `web/app.js` (`renderExamples`) |
 | 6 | OpenAI-compatible client | Community Tokens | HTTPS, TCP 443, to `<box>.communitytokens.org` | `GET /v1/models`, `POST /v1/chat/completions` and, for boxes that share them, `POST /v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/videos` with `GET` of a video job, each with `Authorization: Bearer ctk_your_key`. The answer comes back as JSON or as a server-sent event stream. Each key gets 120 chat calls in any minute and 2000 in any 24 hours by default. | `internal/gateway/proxy.go:35-36`, `:164`, `:225-236`, `internal/gateway/ratewindow.go:22-44`, `internal/gateway/proxy.go:238-358`, `:537-560` |
-| 7 | Operator | Community Tokens | SSH, TCP 22, as `ubuntu`, host key pinned in `deploy/aws/known_hosts`; HTTPS GETs | `deploy.sh` uploads a release and starts a deploy job. `admin.sh` runs `ct-gateway admin` with one of `invite`, `owner-invites`, `invites-off`, `invites-on`, `void-invites`, `invite-tree`, `pause-keys`, `key-rate`, `max-tokens`, `thinking-tokens`, `disable-key`, `disable-box`, `box-off`, `box-on`, `feature-off`, `feature-on`, `rotate-owner-key`, `release-name`, `donate-url`, `gateway-name`, `gateway-place`, `award`, `revoke`, `badges`, `title`, `profile`, `timings`, `box-health`, `box-health-reset`, `health-order`, `mcp-counts`, `vouch` and `revoke-vouch` (for a box, key or node), `add-node`, `disable-node`, `enable-node`, `nodes`, `approve-plugin`, `disable-plugin`, `enable-plugin`, `bind-plugin`, `unbind-plugin`, `plugins`, `pause-tools`, `tool-calls` or `tool-refusals`; an invite prints once on the operator's terminal. After a deploy, `deploy.sh` reads `/api/boxes`, `/install.sh` and `/dl/SHA256SUMS` over HTTPS. | `deploy/aws/create-infra.sh:100`; `deploy/deploy.sh:303-312`, `:347`, `:366-375`; `deploy/admin.sh:47-56`; `internal/gateway/admin.go:22-62` |
+| 7 | Operator | Community Tokens | SSH, TCP 22, as `ubuntu`, host key pinned in `deploy/aws/known_hosts`; HTTPS GETs | `deploy.sh` uploads a release and starts a deploy job. `admin.sh` runs `ct-gateway admin` with one of `invite`, `owner-invites`, `invites-off`, `invites-on`, `void-invites`, `invite-tree`, `pause-keys`, `key-rate`, `max-tokens`, `thinking-tokens`, `disable-key`, `disable-box`, `box-off`, `box-on`, `feature-off`, `feature-on`, `rotate-owner-key`, `release-name`, `donate-url`, `analytics-id`, `gateway-name`, `gateway-place`, `award`, `revoke`, `badges`, `title`, `profile`, `timings`, `box-health`, `box-health-reset`, `health-order`, `mcp-counts`, `vouch` and `revoke-vouch` (for a box, key or node), `add-node`, `disable-node`, `enable-node`, `nodes`, `approve-plugin`, `disable-plugin`, `enable-plugin`, `bind-plugin`, `unbind-plugin`, `plugins`, `pause-tools`, `tool-calls` or `tool-refusals`; an invite prints once on the operator's terminal. After a deploy, `deploy.sh` reads `/api/boxes`, `/install.sh` and `/dl/SHA256SUMS` over HTTPS. | `deploy/aws/create-infra.sh:100`; `deploy/deploy.sh:303-312`, `:347`, `:366-375`; `deploy/admin.sh:47-56`; `internal/gateway/admin.go:22-62` |
 | 8 | Operator | AWS | HTTPS through the `aws` CLI, profile `communitytokens` | `create-infra.sh` imports the SSH public key and creates the security group, the server, the Elastic IP and the two DNS records. A GET of `checkip.amazonaws.com` reads the operator's address for the SSH rule. | `deploy/aws/create-infra.sh:8-9`, `:196-267`; `deploy/deploy.sh:149-150` |
 | 9 | Operator | GitHub | git to the `origin` remote; HTTPS through `gh api` | Pushes; `git fetch` and `git ls-remote` to prove the commit is pushed; two kinds of read-only GET, every page of the commit's `ci-status` check runs and of its workflow runs, which make up the release gate. | `CLAUDE.md:50`; `deploy/deploy.sh:177-203`, `:206-255` |
 | 10 | Community Tokens | AWS | Hosting; DNS | The server runs on the EC2 instance, behind a security group with TCP 80 and 443 open to all and TCP 22 open to the operator's address. Route 53 answers `communitytokens.org` and `*.communitytokens.org` with the Elastic IP (TTL 300), so every box name reaches the same server. | `deploy/aws/create-infra.sh:202-237`, `:63-70` |
@@ -125,6 +128,7 @@ A laptop at home can answer calls from the internet because ct-agent calls out o
 | 14 | Community Tokens (deploy job on the server) | Ubuntu package mirror | apt | Only when `sqlite3` is missing: `apt-get update`, which downloads the package indexes, then `apt-get install sqlite3`, for database backups. | `deploy/remote.sh:320-324` |
 | 14a | Community Tokens (nightly copy on the server) | AWS S3 | HTTPS, signed with the server's instance role | Each night, one compressed copy of the database to the gateway's own bucket in its own region, once `deploy/aws/backup.env` names one (ADR 0061). | `deploy/ct-backup.sh:112-120`, `:160-193` |
 | 15 | Community Tokens (pages) | Stripe | A link in the page | Shown only when the gateway starts with `--donate-url`. The visitor's browser follows the link, and the gateway sends Stripe nothing. Production passes no link: `GET https://communitytokens.org/api/site` answered `{"donate_url":""}` on 11 December 2026, so the pages show no Donate button; the answer cap adds a `max_tokens` field to that answer. | `cmd/ct-gateway/main.go:93-94`; `internal/gateway/api.go:1167-1213`; `web/common.js` (`siteInfo`); `deploy/ct-gateway.service:15` |
+| 16 | Community Tokens (pages, in the visitor's browser) | Google Analytics | HTTPS, from a sandboxed frame | Only after `admin analytics-id`. The page's public address and title, the origin of the site that led there, a campaign's short words, a random number for the visit and the names of a few steps. [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) lists what is left out. | `web/visits.js`; `web/visits-frame.js`; `internal/gateway/visits.go` |
 
 ## Boundaries worth knowing
 

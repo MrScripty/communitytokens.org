@@ -5,12 +5,14 @@
 
 (function () {
   let code = null; // what the link held, until app.js takes it
+  let brought = false; // whether a link with an invite led here
 
   function read() {
     const m = /^#invite(?:=|%3d)(.*)$/i.exec(location.hash);
     if (!m) {
       return false;
     }
+    brought = true;
     history.replaceState(null, "", location.pathname + location.search + "#share-your-computer");
     try {
       code = decodeURIComponent(m[1]).trim().toLowerCase();
@@ -31,6 +33,7 @@
   });
 
   window.CTInvite = {
+    brought: () => brought, // for the count of visits, which hears yes or no and never the code
     take() {
       const c = code;
       code = null;

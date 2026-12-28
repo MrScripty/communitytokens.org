@@ -2,8 +2,8 @@
 
 How merges, gate changes, flaky tests, the change freeze, CI outages, a way
 back to SSH, switching a box off, a key that floods the boxes, the showcase
-queue, the nightly backups, adding a region, the receipt key and the catalog
-refresh work.
+queue, counting visits, the nightly backups, adding a region, the receipt key
+and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -610,6 +610,113 @@ Open each in a private window. Take down one that is gone, that became another
 site or that breaks the Community Rules. The strip has no command of its own to
 take it off: when a game stopped calling community computers, take the entry down
 and ask its maker to send it again.
+
+## Counting visits
+
+A gateway can have Google Analytics count the visits to its pages (ADR 0087).
+It counts nothing until its steward gives it a Measurement ID.
+
+### Making the property
+
+1. Sign in at `analytics.google.com` with the Google account that is to own the
+   figures.
+2. Open Admin, press Create, then Property. Name it, for instance "Community
+   Tokens", and pick the time zone.
+3. In the new property open Data streams, press Add stream, then Web. Give the
+   site's address, `https://communitytokens.org`, and a name.
+4. Turn Enhanced measurement off. It watches scrolls, clicks and searches in the
+   document that holds Google's script, and that document is empty.
+5. In Admin, Data collection, turn the collection of granular location and
+   device data off for the regions where the country is enough. With it on,
+   Google works out each visitor's city.
+6. In Admin, Data retention, choose 2 months. The other choice is 14.
+7. Copy the Measurement ID. It stands with the details of the stream and starts
+   with `G-`. It is no secret: every page that counts visits hands it to the
+   browser.
+
+Leave Google signals off, and link no Google Ads account. The pages turn both
+features off anyway.
+
+### Before switching it on
+
+The page on security and privacy says what Google hears and links to Google's own
+words, which its terms ask for. What a steward should know:
+
+- The count sets no cookie. It reads the screen size and sends the visitor's
+  network address to Google, from which Google works out country and city.
+- The figures leave the country of the gateway.
+- Google's terms take no name of a person. The name of a box, which its owner
+  chose, is in the address of its pages.
+
+Sev decided on 28 December 2026 to count on all three gateways.
+
+In Google Analytics accept the data processing terms: Admin, Account settings,
+Account details.
+
+### Switching it on and off
+
+```sh
+deploy/admin.sh analytics-id G-XXXXXXXXXX
+deploy/admin.sh analytics-id off
+```
+
+A change applies within 2 seconds, with no restart. A page that is open already
+goes on as it began, until it is closed or reloaded. Each gateway has a setting of its own:
+
+```sh
+deploy/admin.sh --target frankfurt analytics-id G-XXXXXXXXXX
+deploy/admin.sh --target singapore analytics-id G-XXXXXXXXXX
+```
+
+One ID can serve all three, and the reports then tell them apart by Hostname.
+A box's own address, `<box>.communitytokens.org`, shows there too.
+
+To check it, open the site in a browser without an ad blocker and without a
+do-not-track setting. The visit shows in Google Analytics under Reports,
+Realtime.
+
+### What the figures mean
+
+| Figure | What it is here |
+|---|---|
+| Views | Pages opened, by address. The page of a box and that of a game count under their public addresses. |
+| Users and sessions | Visits: the pages of the site that one tab opened, one after another. The two come out close to each other. |
+| Country and city | Worked out by Google from the visitor's network address. |
+| Device, browser and system | What the browser says of itself. |
+| Session source, medium and campaign | The site that led here, without its page, or `utm_source`, `utm_medium` and `utm_campaign` in the link. |
+| Event count, by event name | Steps on the way: `came_by_invite`, `share_opened`, `share_step_2` to `share_step_4`, `share_command_shown`, `share_command_ran`, `share_computer_confirmed`, `key_opened`, `key_made`, `chat_key_made`, `try_public_ai` and `game_opened`. A friend's invite link opens the share door by itself, so it counts `share_opened` too. |
+
+- **A user is a visit.** Somebody who comes back tomorrow, opens a second tab or
+  uses another browser counts again, so fewer people came than the report has
+  users. Its figures on returning users and retention mean nothing.
+- **Some visits are missing.** An ad blocker, a do-not-track setting or leaving
+  before the page has settled keeps a visit out.
+- **Engagement time, engaged sessions and bounce rate mean nothing.** Google's
+  script measures them in a hidden frame that never has the focus.
+- **Anybody can send false figures.** The Measurement ID stands in every page, so a
+  sudden jump may be somebody's script. The public ledger is the count to trust
+  for calls and boxes.
+- **Every page sends `first_visit` and `session_start`.** Read Users and Sessions,
+  and leave the counts of those two events alone.
+- **A link that you post can name its campaign:**
+  `https://communitytokens.org/?utm_source=linkedin&utm_medium=social&utm_campaign=launch`.
+  A word may have 40 letters, digits, spaces, dots, hyphens and underscores. One
+  that looks like a key or a code is dropped.
+
+### When Google changes its script
+
+Google's script writes its visitor number in a cookie, and sends nothing when it
+cannot. The frame gives it a notepad in memory instead (ADR 0087). When visits
+stop in Realtime, run Google's script of that day in the frame, against a server
+on this computer that plays Google:
+
+```sh
+curl -o /tmp/gtag.js 'https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX'
+CT_GTAG_JS=/tmp/gtag.js CT_BROWSER=1 go test -v -count=1 -run TestVisitsWithGooglesScript ./test/browser/
+```
+
+`test/browser/visits_hostile_test.go` holds the frame against a script that means
+harm.
 
 ## Tools and nodes
 
