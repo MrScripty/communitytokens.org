@@ -123,6 +123,7 @@ type Gateway struct {
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
+	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
 	entryTries        *rateWindow        // bounds the entries sent for the showcase, the refused ones included, per key and per client address
 	entrySends        openSends          // the entries being sent now
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
@@ -207,6 +208,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/constellation/enroll", g.enrollConstellation)
 	m.HandleFunc("POST /api/constellation/heartbeat", g.heartbeatConstellation)
 	m.HandleFunc("POST /api/constellation/leave", g.leaveConstellation)
+	m.HandleFunc("GET /showcase", g.showcaseShelves)
 	m.HandleFunc("GET /showcase/{name}", g.showcaseEntry)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)

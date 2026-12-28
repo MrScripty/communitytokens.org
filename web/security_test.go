@@ -82,6 +82,14 @@ func TestSecurityPageCopy(t *testing.T) {
 		"hf.co",
 		"raw.githubusercontent.com",
 		"Cache Storage",
+		// Q3: what an entry for the showcase keeps, who sees it and for how long (ADR 0078)
+		"Games and apps that makers send",
+		"the id of your key",
+		"the network address that you sent it from while it waits",
+		"its picture goes at once and its text 30 days later",
+		"One that we send back to you stays, with its picture, until you change it or take it down, or we decline it.",
+		"The entry's name, its state and the times of sending and deciding stay with the id of your key",
+		"up to 407 days",
 		// Q4: scheduling #229
 		"#229",
 		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, federated gateways #55, #167

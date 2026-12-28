@@ -89,6 +89,10 @@ type Entry struct {
 	StepsLine           string
 	Floor               string // the scenery behind the figures
 	Back                string // the heading on the back of the box
+
+	// Guest says that another maker sent the entry, and the steward approved it. Its cover is the one that
+	// the gateway made of the maker's picture, and it has none of the fields above that tell of our own art.
+	Guest bool
 }
 
 // entriesSource holds our own games and apps. It stands apart from files, so the site serves the
@@ -129,6 +133,9 @@ var coverWidths = []int{160, 240, 320, 480, 640}
 
 // CoverSet is the cover in all its widths, as the srcset of an <img>.
 func (e Entry) CoverSet() string {
+	if e.Guest {
+		return e.SmallCover() + " 360w, " + e.Cover + " 720w"
+	}
 	stem := strings.TrimSuffix(e.Cover, "-320.webp")
 	set := make([]string, 0, len(coverWidths))
 	for _, w := range coverWidths {
@@ -137,3 +144,7 @@ func (e Entry) CoverSet() string {
 	}
 	return strings.Join(set, ", ")
 }
+
+// SmallCover is the address of another maker's cover at half its size. The gateway gives covers an address
+// that ends in the version, as in /cover?v=rev_1.
+func (e Entry) SmallCover() string { return e.Cover + "&w=360" }

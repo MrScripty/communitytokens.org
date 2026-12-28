@@ -618,6 +618,7 @@ i {
   font: 1.75rem/1.1 var(--term);
   letter-spacing: 0.01em;
   text-shadow: 0 2px 0 var(--night);
+  text-wrap: balance;
 }
 
 .kicker br {
@@ -649,6 +650,16 @@ i {
   align-items: center;
   gap: 1rem;
   margin-top: 2.1rem;
+}
+
+/* The way in for makers, on the line of Play where there is room */
+.hero-words .acts {
+  gap: 0.75rem;
+}
+
+.hero-words .own {
+  gap: 0.45rem;
+  padding-inline: 0.65rem 0.75rem;
 }
 
 /* The house: computers above, rooms below, and a wire to whoever was thinking */
@@ -1672,6 +1683,184 @@ i {
   pointer-events: none;
 }
 
+/* The boxes of other makers. Their pictures are 3 by 4 and stand whole on the front: over its full width,
+   or, where the strip is, a little narrower between two edges in the colour of the side. They are photographs
+   as often as pixels, so they are scaled softly. */
+[data-side="1"] {
+  --side-colour: #1b3f73;
+  --ink: #bfe9f0;
+}
+
+[data-side="2"] {
+  --side-colour: #6b2130;
+  --ink: #ffd9a0;
+}
+
+[data-side="3"] {
+  --side-colour: #1f5c4a;
+  --ink: #d6ffe0;
+}
+
+[data-side="4"] {
+  --side-colour: #4b2a6e;
+  --ink: #ffd9f4;
+}
+
+[data-side="5"] {
+  --side-colour: #7a3b12;
+  --ink: #ffe9b0;
+}
+
+[data-side="6"] {
+  --side-colour: #0f5a66;
+  --ink: #d8fbff;
+}
+
+[data-side="7"] {
+  --side-colour: #3f4d1c;
+  --ink: #f2ffb8;
+}
+
+[data-side="8"] {
+  --side-colour: #82265a;
+  --ink: #ffe0ee;
+}
+
+[data-side="9"] {
+  --side-colour: #2f3a8c;
+  --ink: #ffe66b;
+}
+
+[data-side="10"] {
+  --side-colour: #5a4632;
+  --ink: #fff0cf;
+}
+
+[data-side="11"] {
+  --side-colour: #8a2a1c;
+  --ink: #ffe4c8;
+}
+
+[data-side="12"] {
+  --side-colour: #33404f;
+  --ink: #e6f2ff;
+}
+
+.cover.sent {
+  padding-top: 0;
+  background: linear-gradient(rgb(255 255 255 / 0.12), transparent 30%), var(--side-colour);
+}
+
+.cover.sent img {
+  height: var(--art-h);
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.cover.sent.plain img {
+  height: auto;
+}
+
+/* A long name ends in dots before it meets the strip. */
+.spine b[dir] {
+  max-height: calc(100% - var(--strip-h) - 28px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Their card: a title of up to 60 letters over the whole width, then the site beside Play */
+.guest .tag {
+  grid-template-rows: auto 1fr auto;
+}
+
+.guest h3,
+.guest .line {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.guest .line {
+  overflow-wrap: anywhere;
+}
+
+.guest h3 a {
+  display: block;
+  min-height: 25px;
+}
+
+.guest h3 bdi,
+.guest .line bdi {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.till {
+  align-self: end;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.till .site {
+  font: 1.3125rem/1.05 var(--term);
+  color: #14143c;
+  overflow-wrap: anywhere;
+}
+
+.till .costs {
+  padding: 0 0.45rem 0.1rem;
+  background: #ffe66b;
+  color: #000;
+  border: 1px solid #000;
+  font: 1.1875rem/1.15 var(--term);
+}
+
+.guest .tag .btn {
+  align-self: end;
+}
+
+/* The way to the boxes that one page has no room for */
+.turns {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1rem 1rem 0.5rem;
+}
+
+/* The empty box, in plain cardboard. Its link covers the whole of it. */
+.room-for {
+  --side-colour: #b9925c;
+}
+
+.blank {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 0 22px;
+  background: linear-gradient(104deg, rgb(255 255 255 / 0.35), transparent 40%, rgb(80 40 10 / 0.18)), #d9b98a;
+  border: 4px dashed #7a4c24;
+  color: #3a1f0c;
+  font: 600 34px/1.05 var(--pixel);
+  text-align: center;
+}
+
+.plus {
+  width: 64px;
+  height: 64px;
+  background: linear-gradient(#7a4c24, #7a4c24) 50% / 16px 64px no-repeat, linear-gradient(#7a4c24, #7a4c24) 50% / 64px 16px no-repeat;
+}
+
 /* The note that says what the strip means, with Critter under it */
 .pinned {
   z-index: auto;
@@ -1916,6 +2105,60 @@ i {
 .reader .small {
   font-size: 1rem;
   line-height: 1.45;
+}
+
+/* The window for makers stands under an awning of its own colour. */
+.adds {
+  margin-top: 5rem;
+}
+
+.awning.amber {
+  background-image: url("/img/showcase/awning-amber.webp");
+}
+
+.awning + .add {
+  padding-top: 26px;
+  scroll-margin-top: 3.25rem;
+}
+
+/* It keeps its place until its own style and script arrive (showcase.js), so what stands
+   under it stays where it is. */
+.add.waits .window-body {
+  height: 46rem;
+  visibility: hidden;
+}
+
+@media (max-width: 1000px) {
+  .add.waits .window-body {
+    height: 54rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .add.waits .window-body {
+    height: 64rem;
+  }
+}
+
+/* the window of a gateway that names the hub, which has no form */
+.add.waits.led .window-body {
+  height: 41rem;
+}
+
+@media (max-width: 1000px) {
+  .add.waits.led .window-body {
+    height: 24rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .add.waits .window-body {
+    height: 70rem;
+  }
+
+  .add.waits.led .window-body {
+    height: 27.5rem;
+  }
 }
 
 /* ---- Next door ---- */
@@ -2525,6 +2768,10 @@ body:has(.menu.from-top:popover-open) .menu-door {
     display: none;
   }
 
+  .blank {
+    font-size: 27px;
+  }
+
   .pin {
     width: calc(100% - 26px);
     padding: 1.5rem 0.9rem 1rem;
@@ -2829,6 +3076,10 @@ body:has(.menu.from-top:popover-open) .menu-door {
     margin-top: 1rem;
   }
 
+  .hero-words .own {
+    grid-column: 1 / -1;
+  }
+
   .hero .say {
     margin-top: 1.1rem;
     font-size: 1.0625rem;
@@ -3045,6 +3296,30 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
   .tag .on {
     display: none;
+  }
+
+  .guest .tag {
+    grid-template-rows: auto 1fr auto auto;
+  }
+
+  .guest h3 bdi {
+    -webkit-line-clamp: 6;
+    line-clamp: 6;
+  }
+
+  .till .site {
+    font-size: 1.1875rem;
+  }
+
+  .blank {
+    padding: 0 8px;
+    font-size: 22px;
+  }
+
+  .plus {
+    width: 40px;
+    height: 40px;
+    background-size: 10px 40px, 40px 10px;
   }
 
   .pin {
@@ -3355,11 +3630,17 @@ body:has(.menu.from-top:popover-open) .menu-door {
     letter-spacing: -0.02em;
   }
 
+  .guest .tag h3 {
+    font-size: 1rem;
+    letter-spacing: -0.02em;
+  }
+
   .shelf:not(.books) .tag p {
     display: none;
   }
 
-  .shelf:not(.books) .tag .heed {
+  .shelf:not(.books) .tag .heed,
+  .shelf:not(.books) .tag .till p {
     display: block;
   }
 

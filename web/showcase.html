@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Showcase · Community Tokens</title>
-<meta name="description" content="Games, apps and stories that think on community computers.">
+<meta name="description" content="Games, apps and stories, many of them made or played by community computers.">
 {{template "icons"}}
 <link rel="stylesheet" href="/showcase.css">
 <link rel="stylesheet" href="/entries.css">
@@ -24,7 +24,7 @@
   <canvas class="lights" width="960" height="540" aria-hidden="true"></canvas>
   <div class="front">
     <div class="hero-name">
-      <p class="kicker">Games and apps that think on <br>computers people share</p>
+      <p class="kicker">Games and apps, many of them <br>played by computers people share</p>
       <h1 id="featured-title">Vancouver Pixels</h1>
     </div>
     <div class="hero-words">
@@ -32,6 +32,7 @@
       <div class="acts">
         <a class="btn go big" href="https://vancouver-pixels.app.communitytokens.org/" target="_blank" rel="noopener noreferrer"><img src="/img/showcase/icon-play.svg" width="21" height="21" alt="">Play<span class="visually-hidden"> Vancouver Pixels, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a>
         <a class="btn big" href="/showcase/vancouver-pixels">Look inside</a>
+        {{if .Add.Shown}}<a class="btn own" href="#add"><img src="/img/showcase/icon-add.svg" width="20" height="20" alt="">Add yours</a>{{end}}
       </div>
     </div>
     <div class="home-stand">
@@ -98,12 +99,18 @@
                 <span class="board"></span>
                 <div class="pin">
                   <h3>What the lime strip means</h3>
-                  <p>Community computers play a box with this strip.<span class="wide"> A computer that a volunteer shares does the thinking.</span></p>
+                  <p>Community computers play a box with this strip.<span class="wide"> A computer that a volunteer shares does the thinking.{{if .Makers}} We add the strip once we see the calls.{{end}}</span></p>
                   <span class="lime" aria-hidden="true"><span>Played by community computers</span></span>
                 </div>
                 <img class="critter" src="/img/critter.webp" width="224" height="224" alt="" loading="lazy">
               </li>
+              {{if .Add.Shown}}{{template "room"}}{{end}}
+              {{range .Makers}}{{template "guest" (shelf .)}}{{end}}
             </ul>
+            {{if or .Left (gt .Page 1)}}<nav class="turns" aria-label="More games and apps">
+              {{if gt .Page 1}}<a class="btn turn" href="/showcase{{if gt .Back 1}}?page={{.Back}}{{end}}#collection">Back</a>{{end}}
+              {{if .Left}}<a class="btn turn" href="/showcase?page={{.Next}}#collection">{{if eq .More 1}}One more box{{else}}{{.More}} more boxes{{end}}</a>{{end}}
+            </nav>{{end}}
           </div>
           <div class="rack" id="stories">
             <h3 class="sign">Stories and guides</h3>
@@ -131,6 +138,8 @@
         </div>
       </div>
     </div></section>
+
+    {{if .Add.Shown}}{{template "add" .Add}}{{end}}
   </div>
 </section>
 </main>
@@ -160,7 +169,8 @@
     <a class="btn" href="#featured"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><span><i class="long">Featured</i><i class="brief">City</i></span></a>
     <a class="btn" href="#collection"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Games and apps</i><i class="brief">Games</i></span></a>
     <a class="btn" href="#stories"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">Stories</i><i class="brief">Books</i></span></a>
-    <a class="btn" href="#next"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Next door</i><i class="brief">Hall</i></span></a>
+    {{if .Add.Shown}}<a class="btn" href="#add"><img src="/img/showcase/icon-add.svg" width="20" height="20" alt=""><span><i class="long">Add yours</i><i class="brief">Add</i></span></a>
+    {{- else}}<a class="btn" href="#next"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Next door</i><i class="brief">Hall</i></span></a>{{end}}
   </div>
   {{template "tray"}}
 </nav>

@@ -160,3 +160,49 @@ func (s *Store) PruneShowcaseEntries(ctx context.Context, before time.Time) erro
 ### Task B6: records
 
 - [ ] `docs/adr/0078-makers-send-a-link-and-the-steward-decides.md` (Proposed), the table in `docs/architecture/3-components-gateway.md`, the data and limits in `docs/architecture/6-security-privacy-and-limits.md`. The security page changes with part 3, when people can send.
+
+---
+
+# Pull request C: Add yours
+
+Branch `feat/showcase-add-yours`, on top of A and B. The new Showcase goes live with this one. The look is the mock-up's "Setup Wizard" and "Room for yours".
+
+**Review focus for C**
+
+1. A maker's text in every place that the server or a script writes: the shelf, the page's head, the form's preview, the maker's own list.
+2. The key: in memory alone, gone with the page, absent from addresses, logs, storage and error messages.
+3. A send that fails half way, twice pressed, over the limits, or on a gateway that takes none: the form keeps what was typed and says what to do.
+4. An entry removed by its maker or by Sev: gone from the shelf and its page at the next request.
+5. Five hundred live entries: the page stays under its byte limits.
+
+### Task C1: makers' boxes on the shelf, and their pages
+
+**Files:** modify `web/showcase_page.go`, `web/entry_page.go`, `web/showcase-parts.html`, `web/entry.html`, `internal/gateway/showcase_entry.go`, `internal/gateway/api.go`; tests beside them.
+
+- [ ] With `ShowcaseEntries` on, the gateway writes the live entries into `/showcase` after ours, by the design's order (community computers first, then the newest), and counts them in the tabs. Without it the page is the same as today.
+- [ ] The page writes at most 48 makers' boxes, and a plain link leads to the older ones. It works without scripts.
+- [ ] A maker's box: the 3:4 cover whole on its front, a side in one of a fixed set of colours chosen from the name, the strip only where Sev gave it, "Costs money" where the maker said so, and the site's name.
+- [ ] `/showcase/{name}` answers for a live entry with its own head (title, line, address, cover as the shared picture, absolute). It shows Play, the site it opens, who made it, how it was made when they told, and the line for reporting it. It has no cast and no computers. An unknown, waiting, declined or removed name answers 404.
+- [ ] Play has `noopener noreferrer nofollow`, a new tab, and the name of the site beside it.
+- [ ] A store that cannot be read leaves our own boxes on the shelf and logs the fault.
+
+### Task C2: the form
+
+**Files:** create `web/showcase-add.html` (a template part), `web/showcase-add.css`, `web/showcase-add.js`; tests in `web/` and `test/browser/showcase_add_test.go`.
+
+- [ ] Three steps, as drawn: where it is (game or app, the link), what goes on the box (title, a few words, picture, who made it, how it was made, community computers, costs money), the key with the tick for the rules. The box beside the form shows what is typed and the chosen picture.
+- [ ] Each field's limits are the gateway's. A refusal goes back to the step and the field it is about, and nothing typed is lost.
+- [ ] The picture is read in the browser, and one over 2 MiB or of another type is refused before it is sent.
+- [ ] After sending, the form says that a person looks at each entry, and how to come back.
+- [ ] "Sent one already?" lists the key's entries: waiting, on the shelf, what to change with the reason, declined with the reason. A maker changes one (the form opens filled in and asks for the picture again) or takes it down after a second press.
+- [ ] The key is a password field, kept in a variable, sent in the `Authorization` header alone.
+- [ ] The form says before sending: the name under "made by" is public, a copy of a removed entry stays in the backups for up to 407 days, and whoever loses the key writes to us.
+- [ ] A gateway that takes no entries shows a link to the hub's Showcase in place of the form. Without scripts the page says that the form needs them.
+- [ ] The form's own style and script load after the first screen, so the limits hold.
+
+### Task C3: the ways in, the unit and the records
+
+- [ ] "Add yours" stands in the taskbar and in the opening, and an empty box, "Room for yours", stands on the shelf where the lime note leaves room.
+- [ ] `deploy/ct-gateway.service` passes `--showcase-entries`, and `render_config` in `deploy/deploy.sh` takes it out for a target, so the hub alone takes entries. `scripts/test/test_targets.sh` checks both units.
+- [ ] One browser test goes the whole way on a gateway of its own: send, see it waiting, ask for a change with the admin command, change it, approve it, find the box on the shelf and its page, take it down, and find both gone.
+- [ ] The Security and Privacy page says what an entry keeps and for how long. ADR 0078, `docs/operations.md`, the architecture pages and the design's part 3 say what is built.

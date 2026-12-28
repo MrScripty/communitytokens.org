@@ -1,0 +1,192 @@
+{{/* The window for makers on /showcase: the form, and what became of the entries they sent. Its style and
+its script, showcase-add.css and showcase-add.js, load once somebody comes near it (showcase.js). The
+data-most, data-bytes and data-pixels are the gateway's own limits, which TestAddFormLimits compares. */}}
+
+{{define "get-key"}}<a href="/#get-an-api-key" target="_blank" rel="noopener">Get a key<span class="visually-hidden">, opens in a new tab</span></a>{{end}}
+
+{{define "add"}}
+<noscript><link rel="stylesheet" href="/showcase-add.css"></noscript>
+<div class="desk adds"><div class="glowing">
+  <div class="awning amber" aria-hidden="true"></div>
+  <section class="window add{{if not .Takes}} led{{end}}" id="add" aria-labelledby="add-title">
+    <div class="titlebar">
+      <img src="/img/showcase/icon-add.svg" width="20" height="20" alt="">
+      <p class="title">Setup Wizard</p>
+      <span class="title-buttons">
+        <button type="button" class="tb-min" aria-label="Minimize Setup Wizard"><span></span></button>
+        <button type="button" class="tb-max" aria-label="Maximize Setup Wizard"><span></span></button>
+        <button type="button" class="tb-close" aria-label="Close Setup Wizard"><span></span></button>
+      </span>
+    </div>
+    <div class="window-body">
+      <div class="shop add-side" aria-hidden="true"><div class="stand">
+        <i class="add-lamp"></i>
+        <i class="board"></i>
+        <span class="box" id="add-box"><span class="cube"><span class="face lid"></span><span class="face spine"><b></b><i class="lime" hidden></i></span><span class="face cover">
+          <span class="blank"><i class="plus"></i><span>Your game here</span></span>
+          <span class="titled" hidden><bdi></bdi></span>
+          <canvas width="720" height="960" hidden></canvas>
+          <span class="lime" hidden><span>Played by <br>community computers</span></span>
+        </span></span><i class="on-wall"></i><i class="on-wood"></i><i class="halo" hidden></i></span>
+        <i class="cheer"></i>
+        <div class="tag" id="add-tag">
+          <p class="nm"><bdi>Your game</bdi></p>
+          <p class="ln"><bdi>A few words about it.</bdi></p>
+          <div class="till"><p class="site" hidden></p><p class="costs" hidden>Costs money</p></div>
+          <span class="btn go soft off"><img src="/img/showcase/icon-play-lime.svg" width="18" height="18" alt=""><span>Play</span></span>
+        </div>
+      </div></div>
+      {{- if .Takes}}
+      <noscript><div class="add-text"><h2>Add your game or app</h2><p class="lede">The form needs JavaScript.</p></div></noscript>
+      <p class="add-text" id="add-late" role="alert" hidden>The form did not load. Reload the page to try again.</p>
+      <form class="add-text" id="add-form" novalidate hidden>
+        <h2 id="add-title">Add your game or app</h2>
+        <p class="lede" id="add-lede">Anyone may send a game or an app that they host. We open it and check it. Once we approve it, its box stands on the shelf.</p>
+        <div class="steps"><p id="add-step">Step 1 of 3</p><span class="meter" aria-hidden="true"><i class="full"></i><i></i><i></i></span></div>
+        <div class="asked" id="add-asked" hidden><p><b>What to change</b></p><p><bdi></bdi></p></div>
+
+        <fieldset data-step="1">
+          <legend tabindex="-1"><span class="visually-hidden">Step 1 of 3: </span>Start here</legend>
+          <p class="asks" id="add-kind">What is it?</p>
+          <div class="kinds" role="radiogroup" aria-labelledby="add-kind">
+            <label for="add-game"><input id="add-game" type="radio" name="kind" value="game" checked><img src="/img/showcase/icon-game.svg" width="32" height="32" alt=""><span>A game</span></label>
+            <label for="add-app"><input id="add-app" type="radio" name="kind" value="app"><img src="/img/showcase/icon-app.svg" width="32" height="32" alt=""><span>An app</span></label>
+          </div>
+          <div class="field">
+            <label for="add-link">Link to your game or app</label>
+            <input id="add-link" type="url" inputmode="url" placeholder="https://" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" aria-describedby="add-link-hint add-link-bad" data-most="300" data-need="Type a link that starts with https://" data-full="Type the full link, such as https://example.org/play">
+            <p class="hint" id="add-link-hint">It stays on your own site. We link to it.</p>
+            <p class="bad" id="add-link-bad" hidden></p>
+          </div>
+          <div class="bring">
+            <p>What you need</p>
+            <ul>
+              <li><img src="/img/showcase/icon-game.svg" width="32" height="32" alt=""><span><b>A game or an app</b> that you host, and its link</span></li>
+              <li><img src="/img/showcase/icon-story.svg" width="32" height="32" alt=""><span><b>For the box:</b> a title, a few words and a picture</span></li>
+              <li><img src="/img/showcase/say-key.webp" width="32" height="20" alt=""><span><b>A Community Tokens key.</b> It is free. {{template "get-key"}}.</span></li>
+            </ul>
+          </div>
+        </fieldset>
+
+        <fieldset data-step="2" hidden>
+          <legend tabindex="-1"><span class="visually-hidden">Step 2 of 3: </span>What goes on the box?</legend>
+          <div class="field">
+            <label for="add-name">Title</label><span class="count" aria-hidden="true"></span>
+            <input id="add-name" type="text" dir="auto" autocomplete="off" enterkeyhint="next" aria-describedby="add-name-bad" data-most="60">
+            <p class="bad" id="add-name-bad" hidden></p>
+          </div>
+          <div class="field" id="add-slug-field" hidden>
+            <label for="add-slug">Name in the address</label>
+            <input id="add-slug" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" aria-describedby="add-slug-hint add-slug-bad">
+            <p class="hint" id="add-slug-hint">Its page stands at /showcase/ and this name: 3 to 40 small letters, digits or hyphens.</p>
+            <p class="bad" id="add-slug-bad" hidden></p>
+          </div>
+          <div class="field">
+            <label for="add-line">A few words about it</label><span class="count" aria-hidden="true"></span>
+            <input id="add-line" type="text" dir="auto" autocomplete="off" enterkeyhint="next" aria-describedby="add-line-bad" data-most="140">
+            <p class="bad" id="add-line-bad" hidden></p>
+          </div>
+          <div class="field">
+            <label for="add-picture">Picture for the front</label>
+            <input id="add-picture" type="file" accept="image/png,image/jpeg" aria-describedby="add-picture-hint add-picture-bad" data-bytes="2097152" data-pixels="24000000">
+            <p class="hint" id="add-picture-hint">A PNG or a JPEG of up to 2 MB. One of 720 by 960 pixels fits as it is.</p>
+            <p class="bad" id="add-picture-bad" hidden></p>
+          </div>
+          <div class="field">
+            <label for="add-by">Who made it</label><span class="count" aria-hidden="true"></span>
+            <input id="add-by" type="text" dir="auto" autocomplete="nickname" enterkeyhint="next" aria-describedby="add-by-hint add-by-bad" data-most="60">
+            <p class="hint" id="add-by-hint">Everyone sees this name. A pen name is fine.</p>
+            <p class="bad" id="add-by-bad" hidden></p>
+          </div>
+          <div class="field">
+            <label for="add-made">How it was made <span class="maybe">(if you like)</span></label><span class="count" aria-hidden="true"></span>
+            <textarea id="add-made" rows="3" dir="auto" aria-describedby="add-made-bad" data-most="2000"></textarea>
+            <p class="bad" id="add-made-bad" hidden></p>
+          </div>
+          <label class="tick" for="add-pool"><input id="add-pool" type="checkbox" aria-describedby="add-pool-hint"><span>It is played by community computers</span></label>
+          <p class="hint" id="add-pool-hint">Its box gets the lime strip once we have seen it call them. The box here shows how it would look. Games and apps without them are welcome too.</p>
+          <label class="tick" for="add-paid"><input id="add-paid" type="checkbox"><span>It costs money</span></label>
+        </fieldset>
+
+        <fieldset data-step="3" hidden>
+          <legend tabindex="-1"><span class="visually-hidden">Step 3 of 3: </span>Your key</legend>
+          <div class="field">
+            <label for="add-key">Your Community Tokens key</label>
+            <input id="add-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_your_key" enterkeyhint="send" aria-describedby="add-key-hint add-key-bad">
+            <p class="hint" id="add-key-hint">A key is free. {{template "get-key"}}. This page forgets it when you leave.</p>
+            <p class="bad" id="add-key-bad" hidden></p>
+          </div>
+          <div class="field">
+            <label class="tick" for="add-accept"><input id="add-accept" type="checkbox" aria-describedby="add-accept-bad"><span>It is mine to show, and it follows the <a href="/security#community-rules" target="_blank" rel="noopener">Community Rules<span class="visually-hidden">, opens in a new tab</span></a></span></label>
+            <p class="bad" id="add-accept-bad" hidden></p>
+          </div>
+          <div class="bring">
+            <p>Before you send it</p>
+            <ul class="plain">
+              <li><b>Keep the key.</b> With it you see the answer here, change your entry or take it down. If you lose it, <a href="mailto:sev@economyofwisdom.com?subject=Showcase%20entry">write to us</a>. We ask for no email address.</li>
+              <li><b>What you typed becomes public</b> when we approve it, with the name of who made it.</li>
+              <li><b>If you take it down,</b> it leaves the shelf at once. Our backups keep a copy for up to 407 days.</li>
+            </ul>
+          </div>
+        </fieldset>
+
+        <p class="bad" id="add-bad" role="alert"></p>
+        <div class="nav">
+          <button type="button" class="btn sent" id="add-sent">Sent one already?</button>
+          <button type="button" class="btn" id="add-back" disabled>Back</button>
+          <button type="submit" class="btn go" id="add-next">Next</button>
+        </div>
+      </form>
+
+      <div class="add-text" id="yours" hidden>
+        <h2 id="yours-title" tabindex="-1">How yours is doing</h2>
+        <form id="yours-ask" novalidate>
+          <p class="lede">Give the key that you sent it with. This page then says how it is going.</p>
+          <div class="field">
+            <label for="yours-key">Your Community Tokens key</label>
+            <div class="ask">
+              <input id="yours-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_your_key" enterkeyhint="go" aria-describedby="yours-key-bad">
+              <button type="submit" class="btn go" id="yours-show">Show</button>
+            </div>
+            <p class="bad" id="yours-key-bad" hidden></p>
+          </div>
+        </form>
+        <p class="lede" id="yours-says" hidden></p>
+        <p class="bad" id="yours-bad" role="alert"></p>
+        <ul class="yours" id="yours-list" hidden></ul>
+        <div class="nav">
+          <button type="button" class="btn sent" id="yours-other" hidden>Use another key</button>
+          <button type="button" class="btn" id="yours-back">Back to the form</button>
+          <button type="button" class="btn go" id="yours-new" hidden>Send a new one</button>
+        </div>
+      </div>
+
+      <template id="yours-entry">
+        <li>
+          <h3 tabindex="-1"><bdi></bdi></h3>
+          <ol class="states"></ol>
+          <div class="acts">
+            <button type="button" class="btn" data-do="change">Change it</button>
+            <button type="button" class="btn" data-do="remove">Take it down</button>
+            <a class="btn" data-do="look">See its page</a>
+          </div>
+          <div class="sure" hidden>
+            <p></p>
+            <div class="acts">
+              <button type="button" class="btn" data-do="yes">Yes, take it down</button>
+              <button type="button" class="btn" data-do="keep">Keep it</button>
+            </div>
+          </div>
+        </li>
+      </template>
+      {{- else}}
+      <div class="add-text">
+        <h2 id="add-title">Add your game or app</h2>
+        <p class="lede">Anyone may send a game or an app that they host. The showcase of the main gateway takes them.</p>
+        <div class="acts"><a class="btn go" href="{{.Hub}}#add">Go to that showcase</a></div>
+      </div>
+      {{- end}}
+    </div>
+  </section>
+</div></div>
+{{end}}

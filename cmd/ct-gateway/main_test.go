@@ -393,6 +393,14 @@ func TestGatewayFlags(t *testing.T) {
 	if r := get(region, "frankfurt.communitytokens.org", "/api/site"); r.Code != 200 || !strings.Contains(r.Body.String(), `"gateway_name":"Frankfurt Community Gateway"`) {
 		t.Errorf("a region's site: %d %s", r.Code, r.Body)
 	}
+	// The hub alone has the form for makers. The page of a region leads there.
+	if r := get(hub, "communitytokens.org", "/showcase"); r.Code != 200 || !strings.Contains(r.Body.String(), `<form class="add-text" id="add-form"`) {
+		t.Errorf("the hub's showcase has no form for makers: %d", r.Code)
+	}
+	if r := get(region, "frankfurt.communitytokens.org", "/showcase"); r.Code != 200 || strings.Contains(r.Body.String(), `id="add-form"`) ||
+		!strings.Contains(r.Body.String(), `href="https://communitytokens.org/showcase#add"`) {
+		t.Errorf("a region's showcase does not lead to the hub's form: %d", r.Code)
+	}
 	for _, bad := range []serveConfig{{domain: "communitytokens.org", origin: "https://communitytokens.org", alias: "https://x.example"},
 		{domain: "communitytokens.org", origin: "https://communitytokens.org", gatewayName: "<b>"}} {
 		if h, _, _, err := newSite(t.Context(), openStore(t), bad, testKey(t)); err == nil {

@@ -38,9 +38,10 @@ home page and `/showcase` alone show a frame with our game.
   addresses is still the one constant in the gateway's code. The game loads when
   the visitor presses Play here, and closing or rolling up its window ends it. The
   home page keeps its card.
-- **Shadows and gradients are for the showcase.** Its pages load `showcase.css` and
-  `entry.css` in place of `style.css`. These two may draw shadows and gradients, and
-  `style.css` still may not. `TestShowcaseSheets` holds the two to the other rules:
+- **Shadows and gradients are for the showcase.** Its pages load `showcase.css`,
+  `entry.css` and, for the form of ADR 0078, `showcase-add.css` in place of
+  `style.css`. These three may draw shadows and gradients, and `style.css` still may
+  not. `TestShowcaseSheets` holds the three to the other rules:
   motion only under `prefers-reduced-motion: no-preference`, and files from this site
   alone.
 - **`/entries.css` is written from the entries.** It holds each entry's colours and
@@ -65,14 +66,16 @@ home page and `/showcase` alone show a frame with our game.
   OpenStreetMap, the City of Vancouver's open data and Terrain Tiles on AWS, and the
   games take their weather from Open-Meteo. The foot of every page of the showcase
   gives the credits that the cities' own pages give, and `LICENSE-ARTWORK` lists them.
-- **Add yours is absent** until makers can send an entry.
+- **Add yours arrived with the form** (ADR 0078). This record's first part had the
+  page without it, since the pages promise only what is built. A hub that runs
+  without `--showcase-entries` still shows none of it.
 
 ## Consequences
 
 - A new entry, a new picture or a corrected word takes a pull request and a deploy.
 - The kinds of computers grow old. A page says on which day they were read, or that the
   game asks them first.
-- Two looks have to be kept: the site's sheet, and the showcase's two.
+- Two looks have to be kept: the site's sheet, and the showcase's three.
 - The strip of totals that `/showcase` had, its Refresh button and its reload every 15
   seconds are gone. The stories are read once, when the page opens, and an opened
   story gives its own count.

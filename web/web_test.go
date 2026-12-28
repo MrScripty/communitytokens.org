@@ -16,7 +16,7 @@ import (
 
 var (
 	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html", "entry.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "entry.js", "hero.js", "security.js", "window-buttons.js"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "showcase-add.js", "entry.js", "hero.js", "security.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -246,6 +246,9 @@ func TestAssetsEmbedded(t *testing.T) {
 				refs = append(refs, strings.Fields(strings.TrimSpace(u) + " x")[0])
 			}
 		}
+	}
+	for _, m := range regexp.MustCompile(`src="(/img/showcase/[^"]+)"`).FindAllStringSubmatch(addPage(Add{Takes: true}), -1) {
+		refs = append(refs, m[1]) // the window for makers, on a gateway that takes entries
 	}
 	sheets := read(t, "style.css") + served(t, "/entries.css")
 	for _, name := range showcaseSheets {

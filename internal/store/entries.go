@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,10 +64,14 @@ type ShowcaseEntry struct {
 }
 
 const (
-	entryCols = `revision,name,key_id,kind,title,line,address,made_by,made,state,reason,ip,pool,paid,claims_pool,cover_type,sent_at,decided_at`
+	entryHead = `revision,name,key_id,kind,title,line,address,made_by,`
+	entryTail = `,state,reason,ip,pool,paid,claims_pool,cover_type,sent_at,decided_at`
+	entryCols = entryHead + `made` + entryTail
 	// The lists read a NULL in the cover's place, up to 150 KB a row.
 	sqlEntryLists = `SELECT ` + entryCols + `,NULL FROM showcase_entries `
 	sqlEntry      = `SELECT ` + entryCols + `,cover FROM showcase_entries `
+	// The shelf shows no word of how an entry was made, up to 2,000 letters a row.
+	sqlEntryShelf = `SELECT ` + entryHead + `''` + entryTail + `,NULL FROM showcase_entries WHERE state='live' ORDER BY pool DESC, decided_at DESC, name`
 )
 
 func scanEntry(row interface{ Scan(...any) error }) (ShowcaseEntry, error) {
@@ -205,10 +212,44 @@ func retireEntries(ctx context.Context, tx *sql.Tx, to, name string, at time.Tim
 WHERE name=? AND state IN (?`+strings.Repeat(`,?`, len(from)-1)+`)`, args...))
 }
 
-// LiveShowcaseEntries returns the live entries without their covers: those with the strip first,
-// then the newest approval first.
+// liveShelf keeps the live entries as they were last read. Every visitor of the showcase asks for them, up
+// to 500 rows over the store's one connection, so they are read again only once something changed: changes
+// counts what this process wrote, and SQLite's data_version tells of a commit by another one, such as an
+// admin command.
+type liveShelf struct {
+	changes atomic.Int64
+
+	mu    sync.Mutex // held while they are read, so those who come meanwhile share the result
+	list  []ShowcaseEntry
+	at    time.Time // when list was read, zero before the first time
+	seen  [2]int64  // changes and data_version at that time
+	reads int
+}
+
+// liveShelfAge is how long the list stands without a change. It bounds what a new connection to the
+// database costs, since data_version counts for one connection alone.
+const liveShelfAge = time.Minute
+
+// LiveShowcaseEntries returns the live entries: those with the strip first, then the newest approval
+// first. Their covers and how they were made are left out. Callers share the list and leave it as it is.
 func (s *Store) LiveShowcaseEntries(ctx context.Context) ([]ShowcaseEntry, error) {
-	return s.listEntries(ctx, sqlEntryLists+`WHERE state='live' ORDER BY pool DESC, decided_at DESC, name`)
+	l := &s.live
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := [2]int64{l.changes.Load()} // before the read, so a change during it brings the next one
+	if err := s.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&now[1]); err != nil {
+		return nil, err
+	}
+	if now == l.seen && !l.at.IsZero() && time.Since(l.at) < liveShelfAge {
+		return l.list, nil
+	}
+	list, err := s.listEntries(ctx, sqlEntryShelf)
+	if err != nil {
+		return nil, err
+	}
+	l.list, l.at, l.seen = slices.Clip(list), time.Now(), now
+	l.reads++
+	return l.list, nil
 }
 
 // LiveShowcaseEntry returns the live version of an entry with its cover, or ErrNoRows.
@@ -241,6 +282,7 @@ func (s *Store) ShowcaseQueue(ctx context.Context) ([]ShowcaseEntry, error) {
 // ErrNoRows for an unknown revision. ErrStale for one that no longer waits for a decision, with the
 // entry's waiting version when there is one. ErrEntryShelfFull when a new entry finds the shelf full.
 func (s *Store) DecideShowcaseEntry(ctx context.Context, revision, state, reason string, pool bool, at time.Time) (ShowcaseEntry, error) {
+	defer s.live.changes.Add(1) // after the commit
 	if state != EntryLive && state != EntryAsk && state != EntryDeclined {
 		return ShowcaseEntry{}, fmt.Errorf("%q is no decision on a showcase entry", state)
 	}
@@ -304,6 +346,7 @@ func takeShelf(ctx context.Context, tx *sql.Tx, e ShowcaseEntry, at time.Time) (
 // checks that it has a key. ErrShowcaseOwner when another key holds the name, and ErrNoRows when
 // there is nothing to take down.
 func (s *Store) RemoveShowcaseEntry(ctx context.Context, name, keyID string, at time.Time) error {
+	defer s.live.changes.Add(1) // after the commit
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

@@ -160,6 +160,7 @@ check "the hub gets the release, its licence texts and its configuration" \
 	"BUILDINFO Caddyfile LICENSE SHA256SUMS THIRD_PARTY_NOTICES backup.env caddy.service ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-backup.service ct-backup.sh ct-backup.timer ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64 ct-gateway-linux-arm64 ct-gateway.service install.sh remote.sh " \
 	"$(cd "${work}/up" && printf '%s\n' * | sort | tr '\n' ' ')"
 check "the hub's unit answers the Vancouver address too" 1 "$(grep -c '^ExecStart=.* --alias vancouver\.communitytokens\.org$' "${work}/up/ct-gateway.service")"
+check "the hub's unit takes the games and apps that makers send" 1 "$(grep -c '^ExecStart=.* --showcase-entries ' "${work}/up/ct-gateway.service")"
 
 # Another gateway.
 target_env frankfurt frankfurt.communitytokens.org 192.0.2.10
@@ -171,6 +172,7 @@ check "it checks frankfurt's site alone" "frankfurt.communitytokens.org " "$(sit
 check "the unit serves frankfurt's domain and name, and drops the Vancouver address" \
 	'ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --domain frankfurt.communitytokens.org --gateway-name "Test Town Gateway"' \
 	"$(grep '^ExecStart=' "${work}/up/ct-gateway.service")"
+check "frankfurt takes no entries for the showcase" 0 "$(grep -c '^[^#].*--showcase-entries' "${work}/up/ct-gateway.service")"
 check "remote.sh checks frankfurt's domain" "readonly DOMAIN=frankfurt.communitytokens.org" "$(grep '^readonly DOMAIN=' "${work}/up/remote.sh")"
 check "remote.sh differs from the checkout in that one line" 1 "$(diff "${root}/deploy/remote.sh" "${work}/up/remote.sh" | grep -c '^>')"
 check "every address in the Caddyfile is frankfurt's" "" "$(grep -E '(^|[^.])(www\.)?communitytokens\.org' "${work}/up/Caddyfile" | grep -v 'frankfurt\.communitytokens\.org' || true)"
@@ -277,6 +279,8 @@ target_env frankfurt frankfurt.communitytokens.org 192.0.2.10
 cp "${deploy}/ct-gateway.service" "${work}/unit"
 sed 's/ --alias [^ ]*$//' "${work}/unit" >"${deploy}/ct-gateway.service"
 refuse "a unit the domain has no place in" "ct-gateway.service" --target frankfurt
+sed 's/ --showcase-entries / --showcase-entries=true /' "${work}/unit" >"${deploy}/ct-gateway.service"
+refuse "a unit that would have frankfurt take entries" "takes entries for the showcase" --target frankfurt
 cp "${work}/unit" "${deploy}/ct-gateway.service"
 
 # admin.sh.

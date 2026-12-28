@@ -20,9 +20,9 @@ A target's gateway has the same parts as the hub, on its own server, with these 
 
 | What | For the hub | For a target | Source |
 |---|---|---|---|
-| Uploaded files | the checkout's, as they are | a temporary copy of the Caddyfile, `ct-gateway.service` and `remote.sh` with the target's domain and name filled in | `deploy/deploy.sh:98-121` |
-| `ct-gateway serve` | `--alias vancouver.communitytokens.org` | `--domain` and `--gateway-name` in its place | `deploy/ct-gateway.service:11-17` |
-| Heartbeat to the hub | none: the hub keeps the list | `ct-beacon.service`, started once the gateway is enrolled at the hub | `deploy/deploy.sh:338-339`; `deploy/remote.sh:357-393` |
+| Uploaded files | the checkout's, as they are | a temporary copy of the Caddyfile, `ct-gateway.service` and `remote.sh` with the target's domain and name filled in | `deploy/deploy.sh:98-126` |
+| `ct-gateway serve` | `--showcase-entries --alias vancouver.communitytokens.org` | `--domain` and `--gateway-name` in their place, so the hub alone takes games and apps from makers (ADR 0078) | `deploy/ct-gateway.service:11-17` |
+| Heartbeat to the hub | none: the hub keeps the list | `ct-beacon.service`, started once the gateway is enrolled at the hub | `deploy/deploy.sh:345-346`; `deploy/remote.sh:357-393` |
 | Names in AWS | `ct-gateway` | `ct-gateway-NAME` | `deploy/aws/create-infra.sh:180` |
 | DNS | `communitytokens.org` and `*.communitytokens.org` | `NAME.communitytokens.org` and `*.NAME.communitytokens.org`; a change that names anything else is refused | `deploy/aws/create-infra.sh:72-88`; `deploy/target.sh` |
 
@@ -115,7 +115,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | Two A records, TTL 300 | `communitytokens.org` and `*.communitytokens.org`, both `UPSERT` to the Elastic IP | `deploy/aws/create-infra.sh:190-193`, `:261-262`; `deploy/aws/infra.env:6` |
 | `caddy.service`, user `caddy`, ports 80 and 443 | `User=caddy`; `CAP_NET_BIND_SERVICE` is its one capability | `deploy/caddy.service:12-15`, `:27-29` |
 | Caddy 2.11.9 | pinned version, installed as `/usr/local/bin/caddy` | `deploy/remote.sh:48`, `:424` |
-| `ct-gateway.service`, user `ct`, two listeners | `ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --alias vancouver.communitytokens.org` | `deploy/ct-gateway.service:15-17`; `cmd/ct-gateway/main.go:87-88` |
+| `ct-gateway.service`, user `ct`, two listeners | `ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --showcase-entries --alias vancouver.communitytokens.org` | `deploy/ct-gateway.service:15-17`; `cmd/ct-gateway/main.go:87-88` |
 | Caddy to `127.0.0.1:8080` | `reverse_proxy 127.0.0.1:8080` with `flush_interval -1` for the apex and every box host | `deploy/Caddyfile:38-42`, `:49-57` |
 | Caddy to `127.0.0.1:8081` | `on_demand_tls { ask http://127.0.0.1:8081/internal/tls-ask }` | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:211-217` |
 | Caddy to Let's Encrypt | `cert_issuer acme`, no account email | `deploy/Caddyfile:7-8` |
@@ -129,7 +129,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | Chat calls relayed down the WebSocket | the box proxy checks the key and limits, relays through the hub and writes one ledger row per relayed call | `internal/gateway/proxy.go:57-60` |
 | ct-agent to Ollama on loopback | Ollama at `http://127.0.0.1:11434`; the engine client dials loopback addresses only | `internal/engine/engine.go:22-25`; `internal/agent/agent.go:327-342` |
 | `~/.communitytokens/config.json`, mode 0600 | what enroll saves and run reads, the box token included | `internal/agent/agent.go:84-94`, `:130` |
-| Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:135-141`; `deploy/aws/infra.env:7` |
+| Operator to sshd | `ssh` as `ubuntu`, `StrictHostKeyChecking=yes` against `deploy/aws/known_hosts` | `deploy/deploy.sh:140-146`; `deploy/aws/infra.env:7` |
 | Operator to GitHub | two paginated `gh api` GETs, the release gate | `deploy/deploy.sh:245`, `:263` |
 
 ## How a producer's laptop reaches the network
@@ -183,7 +183,7 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 | TCP 443 | anywhere, IPv4 and IPv6 | Caddy: the site, every box, the agent WebSocket, downloads | `deploy/aws/create-infra.sh:219` |
 | TCP 22 | the operator's single address, a /32 range, read from `https://checkip.amazonaws.com` when the script ran | sshd, for `deploy.sh` and `admin.sh` | `deploy/aws/create-infra.sh:183`, `:220` |
 
-UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops, tells an agent or a helper to report and leave the group as it is, and names the runbook Sev follows, `docs/operations.md`, "When SSH is out of reach" (`deploy/aws/create-infra.sh:204-221`; `deploy/deploy.sh:174-182`; [ADR 0073](../adr/0073-the-aws-account-is-the-way-back-to-ssh.md)).
+UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops, tells an agent or a helper to report and leave the group as it is, and names the runbook Sev follows, `docs/operations.md`, "When SSH is out of reach" (`deploy/aws/create-infra.sh:204-221`; `deploy/deploy.sh:179-187`; [ADR 0073](../adr/0073-the-aws-account-is-the-way-back-to-ssh.md)).
 
 ### DNS
 
@@ -254,7 +254,7 @@ flowchart TB
 
 | User | Created by | Runs | Source |
 |---|---|---|---|
-| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash`, and `admin.sh` runs `sudo -u ct` and, after `beacon enroll`, `sudo systemctl restart ct-beacon.service` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:66-87` |
+| `ubuntu` | the Ubuntu image | the SSH login for `deploy.sh` and `admin.sh`, which both connect with `ssh -o BatchMode=yes`; over that login `deploy.sh` runs `sudo bash`, and `admin.sh` runs `sudo -u ct` and, after `beacon enroll`, `sudo systemctl restart ct-beacon.service` | `deploy/aws/infra.env:7`; `deploy/deploy.sh:142-146`, `:372`; `deploy/admin.sh:66-87` |
 | `root` | | `remote.sh` and every deploy or rollback job | `deploy/remote.sh:3`, `:141-143` |
 | `ct` | `useradd --system --user-group --home-dir /var/lib/ct --no-create-home --shell /usr/sbin/nologin` | `ct-gateway.service`, `ct-backup.service`, the SQLite backups, `ct-gateway admin` | `deploy/remote.sh:397-401`, `:441`, `:501`; `deploy/ct-gateway.service:15-16`; `deploy/admin.sh:66` |
 | `caddy` | the same `useradd` form, home `/var/lib/caddy` | `caddy.service`, and Caddyfile validation during setup | `deploy/remote.sh:393-395`, `:442`; `deploy/caddy.service:12-13` |
@@ -384,7 +384,7 @@ sequenceDiagram
 | Clean and on the gate's branch | operator | the working tree has changes; HEAD is on no branch the gate accepts after a pruning fetch. Once the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, only `origin/main` counts; until then `origin/main` or `origin/build/demo` does, and no other branch ever does | `deploy/deploy.sh:18-30`, `:63-67`, `:195-229`, `:285-302` |
 | Release gate | operator | `gh` is missing; zero `ci-status` check runs; any attempt not completed with success; any workflow run for the commit still queued or in progress. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; docs/operations.md, "When CI cannot run", gives the way back | `deploy/deploy.sh:232-282`, `:303-305`, `:29-31` |
 | Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh`; `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:307-325` |
-| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:135-141`, `:174-182` |
+| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:140-146`, `:179-187` |
 | Upload and start | host | the revision is not 7 hex characters; the staging folder holds no `remote.sh`; the lock is held | `deploy/deploy.sh:359-370`; `deploy/remote.sh:148-155` |
 | Lock | host job | another job holds `/run/ct-deploy.lock`; the job keeps the lock until it ends | `deploy/remote.sh:110-119`, `:219` |
 | Setup | host job | the host is other than `aarch64`; the Caddy download fails either pinned checksum; `systemd-analyze verify caddy.service` complains; the Caddyfile fails `caddy validate`. Before it installs either unit or the Caddyfile, setup copies the installed ones into the job folder's `before/` | `deploy/remote.sh:431-492`, `:415-422`, `:253-260`, `:449-452` |
@@ -461,7 +461,7 @@ Both deploy and rollback switch binaries and leave the database file in place. A
 
 These parts of the running system come from the Ubuntu image, AWS or Caddy's defaults; the repository does not configure them.
 
-- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:137-141`, `:365`; `deploy/admin.sh:66-87`).
+- sshd on TCP 22, and `sudo` without a password for `ubuntu`, come from the Ubuntu image. `deploy.sh` and `admin.sh` rely on both (`deploy/deploy.sh:142-146`, `:372`; `deploy/admin.sh:66-87`).
 - Outbound rules on the security group: `create-infra.sh` sets none, so the group keeps the rule AWS gives a new group (`deploy/aws/create-infra.sh:204-221`).
 - Caddy's redirect from HTTP on port 80 to HTTPS and its ACME challenge type are Caddy defaults; the Caddyfile sets neither (`deploy/Caddyfile:1-57`).
 - The Ubuntu package mirrors are the image's apt configuration (`deploy/remote.sh:436-440`).
