@@ -21,11 +21,12 @@ import (
 	"github.com/past5/communitytokens.org/web"
 )
 
-// newShelfEnv is a gateway that serves the site and takes entries, whose covers it makes itself.
+// newShelfEnv is a gateway that serves the site and takes entries, whose covers it makes itself, on a
+// press of its own: tests that run side by side would wait for one another at the shared one.
 func newShelfEnv(t *testing.T, tune ...func(*Gateway)) entryEnv {
 	t.Helper()
 	return entryEnv{newGatewayEnv(t, newFakeClock(), append([]func(*Gateway){func(g *Gateway) {
-		g.Site, g.ShowcaseEntries = web.Handler(), true
+		g.Site, g.ShowcaseEntries, g.cover = web.Handler(), true, newCoverPress().normal
 	}}, tune...)...)}
 }
 
