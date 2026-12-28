@@ -173,16 +173,26 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  // joinLine is what the status line says to a newcomer: until the deadline, the last day to join as a
+  // founding player; after it, and when the answer names no day, that new computers are welcome.
+  function joinLine(v) {
+    const day = v.recruitment_open === true && /^\d{4}-\d{2}-\d{2}$/.test(v.founding_until) ? new Date(v.founding_until) : NaN;
+    return isNaN(day) ? "New computers welcome" : "Join by " +
+      day.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) + " to be one of them";
+  }
+
   function show(v) {
     const founding = v.founding.filter(validFounding);
-    const slots = Math.max(count(v.slots) ? v.slots : 0, founding.length, 7);
+    // After the deadline a free place can no longer be won, so the founding players alone have rows.
+    const slots = v.recruitment_open ? Math.max(count(v.slots) ? v.slots : 0, founding.length, 7) : founding.length;
     const rows = [];
     for (let i = 0; i < slots; i++) {
       rows.push([founding[i] ? founding[i].box : i + 1, hallRow(i + 1, founding[i])]);
     }
     fill("hall-rows", "hall-title", rows);
     setText($("lb-status"), "Founding players: " + (count(v.founding_count) ? v.founding_count : founding.length) +
-      " | Recruitment: " + (v.recruitment_open ? "OPEN" : "CLOSED"));
+      " | " + joinLine(v));
+    document.querySelector("#hall-window .lb-cols").hidden = slots === 0;
     const top = v.contributors.filter(validContributor);
     fill("contrib-rows", "contrib-title", top.map((r) => [r.box, contributorRow(r)]));
     $("contrib-empty").hidden = top.length > 0;
