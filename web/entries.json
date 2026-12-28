@@ -29,7 +29,7 @@
     "computers": [
       {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090", "plays": "Wizard Lizard, King Ribbert, Old Barkley, Sir Trips-a-Lot, Professor Purr, Hinge Henry"},
       {"kind": "Workstation", "chip": "Two Tesla V100", "plays": "Horned knight"},
-      {"kind": "Mac", "chip": "Apple M5", "plays": "Lady Wisp, Clankabel, Wobbles, Typhoon Raccoon"},
+      {"kind": "Mac", "chip": "Apple M5", "plays": "Lady Wisp, Clarabel, Wobbles, Typhoon Raccoon"},
       {"kind": "Gaming PC", "chip": "GTX 1080 Ti", "plays": "Sunny Bunny, Grubble"},
       {"kind": "Mac", "chip": "Apple M4 Pro", "plays": "Repair Bear, Smoulder"}
     ],
@@ -47,7 +47,7 @@
       ]},
       {"title": "Mac", "chip": "Apple M5", "sign": "mac", "wide": 4, "figures": [
         {"src": "/img/showcase/cast-ghost.webp", "name": "Lady Wisp", "does": "ghost"},
-        {"src": "/img/showcase/cast-robot.webp", "name": "Clankabel", "does": "robot"},
+        {"src": "/img/showcase/cast-robot.webp", "name": "Clarabel", "does": "robot"},
         {"src": "/img/showcase/cast-slime.webp", "name": "Wobbles", "does": "slime"},
         {"src": "/img/showcase/cast-raccoon.webp", "name": "Typhoon Raccoon", "does": "janitor"}
       ]},
