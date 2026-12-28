@@ -75,6 +75,10 @@ type Gateway struct {
 	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404
 	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
 
+	// ShowcaseEntries says that this gateway takes the games and apps that makers send for the
+	// showcase (entries.go). Without it the gateway refuses them and lists none.
+	ShowcaseEntries bool
+
 	// scheme and port of the site's public URL, set by SetOrigin: the site is
 	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
 	scheme, port string
@@ -118,6 +122,10 @@ type Gateway struct {
 	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
+	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
+	entryTries        *rateWindow        // bounds the entries sent for the showcase, the refused ones included, per key and per client address
+	entrySends        openSends          // the entries being sent now
+	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
 }
 
@@ -138,6 +146,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		ownerReenroll:     newRateWindow(24 * time.Hour),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
+		entryTries:        newRateWindow(time.Minute),
+		entryBodyTime:     entryBodyTime,
+		cover:             normalCover,
 		presenceRate:      newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
@@ -168,6 +179,12 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/showcase", g.postShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/preview", g.previewShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/download", g.downloadShowcase)
+	m.HandleFunc("GET /api/showcase/entries", g.listEntries)
+	m.HandleFunc("POST /api/showcase/entries", g.sendEntry)
+	m.HandleFunc("PUT /api/showcase/entries/{name}", g.sendEntry)
+	m.HandleFunc("DELETE /api/showcase/entries/{name}", g.removeEntry)
+	m.HandleFunc("GET /api/showcase/entries/{name}/cover", g.entryCover)
+	m.HandleFunc("GET /api/showcase/mine", g.myEntries)
 	m.HandleFunc("POST /api/rooms", g.createRoom)
 	m.HandleFunc("GET /api/rooms/{code}", g.getRoom)
 	m.HandleFunc("POST /api/rooms/{code}/messages", g.postRoomMessage)
@@ -491,6 +508,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // body without the browser asking first, while a JSON one needs a CORS preflight, which the apex
 // never grants.
 func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	return decodeJSONOr(w, r, limit, v, "request too large")
+}
+
+// decodeJSONOr is decodeJSON with the route's own words for a body over limit. A route that sets a
+// read deadline gets 408 when the body misses it.
+func decodeJSONOr(w http.ResponseWriter, r *http.Request, limit int64, v any, tooLarge string) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 		return false
@@ -499,7 +522,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
-		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
+		writeError(w, http.StatusRequestEntityTooLarge, tooLarge)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		writeError(w, http.StatusRequestTimeout, "the request took too long to arrive: try again")
 	case err != nil:
 		writeError(w, http.StatusBadRequest, "request body must be a JSON object")
 	default:

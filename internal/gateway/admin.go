@@ -75,6 +75,19 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
   tool-refusals            count refusals by key label and step, with every box that vouched for each key
+  showcase-queue           list the games and apps that wait for a decision, the oldest first, each with its REVISION, its address in full,
+                           what its maker says, and marks for what to check
+  showcase-picture REVISION  write a version's cover to standard output, for a file: showcase-picture REVISION > cover.png
+  showcase-approve REVISION [--pool]
+                           put that version on the showcase, in place of the live one; --pool gives the strip "Played by community
+                           computers", once you have seen the game call them, and a new address drops it
+  showcase-ask REVISION "REASON"
+                           send a version back for a change; its maker reads the reason, at most 500 characters
+  showcase-decline REVISION "REASON"
+                           decline a version; its picture goes at once and its text after 30 days
+  showcase-decline-key LABEL "REASON"
+                           decline every version from one key that waits or was sent back, by the key's label or id; live ones stay
+  showcase-remove NAME     take an entry off the showcase from the next request on, with a version that waits; the name stays its maker's
   gateway-invite NOTE --id ID --url https://HOST
                            make a one-time invite for another community gateway to enroll in the Constellation, tied to that one id
                            and that one address together
@@ -726,6 +739,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals",
 		"gateway-invite", "gateway-invites", "withdraw-gateway-invite", "gateway-url", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":
 		return adminTools(ctx, st, cmd, rest, out, now)
+	case "showcase-queue", "showcase-picture", "showcase-approve", "showcase-ask", "showcase-decline", "showcase-decline-key", "showcase-remove":
+		return adminEntries(ctx, st, cmd, rest, out, now)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}

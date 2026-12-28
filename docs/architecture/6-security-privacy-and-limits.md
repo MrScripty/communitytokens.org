@@ -158,6 +158,20 @@ These name things and open nothing.
 |---|---|---|---|
 | `vouches` | one row per subject and voucher: the subject's type (`box` or `key`), the subject (a box name or a key id), the voucher (a box name or `steward`), the time of the latest vouch, and a revoke time only while that vouch stays revoked, since a new vouch clears it | a box's count of active vouches is public on its card as `vouches`. `GET /api/vouches` answers anyone who names a box, or a key by its label or id, with the box names (and `steward`) whose vouches count, so a key's public label links to the boxes that vouched for it. That answer, and the answers to `POST /api/vouches` and `POST /api/vouches/revoke`, name the subject as the caller sent it: a caller who sent a label gets the label back. `GET /api/vouches/mine` answers only the holder of a box's owner key, with the vouches that box gave that stand, each subject as a box name or a key's label and never a key id. The operator reads the whole table in the database | `internal/store/store.go:63-70`; `internal/store/vouches.go:44-153`; `internal/gateway/vouch.go:17-275`; `internal/gateway/api.go:149-152` |
 
+### About makers of games and apps
+
+[ADR 0078](../adr/0078-makers-send-a-link-and-the-steward-decides.md) records how a game or an app gets onto the showcase. A gateway without `--showcase-entries` takes none, and the units leave the flag out today.
+
+| Kept | Holds | Who can see it | Where in the code |
+|---|---|---|---|
+| `showcase_entries`, the maker's words | title, line, address, who made it, how it was made, and whether it costs money | public once approved, except how it was made, which the public list leaves out; before that the operator, and the maker with the same key | `internal/gateway/entries.go`; `internal/store/entries.go` |
+| `showcase_entries.cover` | the picture that the gateway drew from the one sent, with none of the original's metadata; the file that was sent is not kept | as the words above | `internal/gateway/entry_cover.go` |
+| `showcase_entries.key_id` | which key sent the version | the operator, with the key's label, through `ct-gateway admin showcase-queue` | `internal/gateway/admin_entries.go` |
+| `showcase_entries.ip` | the client address the version came from, for the limit on what waits from one address | the operator alone, in the database; the queue, the public list and the maker's own list leave it out. It goes when the version is decided, replaced or removed | `internal/store/entries.go` |
+| State, reason and times | what the steward decided, why and when | the maker, with the same key, and the operator; the public list has the time of approval | `internal/gateway/entries.go` |
+
+A version that is declined, removed or replaced loses its picture at once and its text 30 days later. The row stays with its name, key id, state and times, which keeps the name with its first key. SQLite's `secure_delete` writes zeros over what a row drops (`Open`, `internal/store/store.go`), so a backup taken afterwards holds none of it. Copies in the earlier nightly backups last up to 407 days (ADR 0061). The log line for a version holds its revision and its state.
+
 ### In Co-Create rooms
 
 [ADR 0032](../adr/0032-co-create-rooms-take-a-key.md) records what a room holds and why.
@@ -284,6 +298,24 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Display name and key note | 64 characters kept | `internal/gateway/api.go:40`, `:449-455` |
 | Key vouches a box gives | 20 that stand. The 21st answers 409 `This box has given 20 key vouches. Revoke one before giving another.` from `POST /api/vouches`, and the admin `vouch key ID BOX` returns the same text. Vouching again for a key the box already vouches for passes at 20, a revoke frees one, box vouches have no cap, and the steward has none. A box also gives at most 20 key vouches in 24 hours, revoked ones included: past that, 409 `This box has given 20 key vouches in the last 24 hours. Try again later.` | `internal/gateway/vouch.go`; `internal/gateway/admin.go`; `internal/store/vouches.go` |
 
+### Games and apps for the showcase (gateway apex)
+
+| Limit | Value | Where in the code |
+|---|---|---|
+| Who sends one | an enabled ordinary key, with no vouch. A key that expires and a box's owner key get 403; the token of a box or a node gets 401 | `authEntryKey`, `internal/gateway/entries.go` |
+| Tries | 10 a minute for a key and for a client address, the refused ones included; then 429 with `Retry-After: 60` | `internal/gateway/entries.go` |
+| Versions sent by a key | 10 in 24 hours, changes included; then 429 | `DefaultEntryLimits`, `internal/store/entries.go` |
+| Versions that wait | 3 for a key and 5 from a client address, then 429; 100 in all, then 503 | `DefaultEntryLimits`, `internal/store/entries.go` |
+| Live entries | 500; then 503 for a new one, and an approval is refused | `MaxLiveShowcaseEntries`, `internal/store/entries.go` |
+| Request body | 3 MiB of JSON, the picture in base64 included, then 413. It has a minute to arrive, then 408 and the end of the connection | `internal/gateway/entries.go`; `decodeJSONOr`, `internal/gateway/api.go` |
+| Sends in progress | 2 for a key and 4 from a client address, then 429; 16 in all, then 503. Each refusal comes before the body is read, with `Retry-After: 10` | `openSends`, `internal/gateway/entries.go` |
+| Text | title 60 characters, line 140, who made it 60, how it was made 2,000, the steward's reason 500. Control, direction and invisible characters come out. A joiner stays between two pictures, as in a family emoji, and between two letters of a script that uses it, such as Persian. A letter keeps 4 marks | `internal/gateway/entry_checks.go`; `internal/gateway/admin_entries.go` |
+| Address | `https` with a public domain name, at most 300 characters; a login, a port, an IP address and our own domain are refused. The gateway never opens it | `cleanEntryAddress`, `internal/gateway/entry_checks.go` |
+| Name | 3 to 40 lowercase letters, digits and hyphens, from the title unless the maker chose one. It stays with the first key that sent it, and our own games' names and the routes' words are reserved | `cleanEntryName`, `internal/gateway/entry_checks.go` |
+| Picture sent | a PNG or a JPEG, judged by its content, up to 2 MiB and 24 megapixels, checked before it is decoded | `internal/gateway/entry_cover.go` |
+| Pictures decoded at once | 1, within 400 MiB; a request that waits more than 5 s gets 503 with `Retry-After: 5` | `internal/gateway/entry_cover.go` |
+| Picture served | 720x960, at most 150,000 bytes, with `nosniff` and the type it was stored as | `internal/gateway/entry_cover.go`; `entryCover`, `internal/gateway/entries.go` |
+
 ### Co-Create rooms (gateway apex)
 
 | Limit | Value | Where in the code |
@@ -408,9 +440,14 @@ Each row states what the code does today, with its location.
 - `internal/gateway/hub.go`
 - `internal/gateway/proxy.go`
 - `internal/gateway/admin.go`
+- `internal/gateway/admin_entries.go`
+- `internal/gateway/entries.go`
+- `internal/gateway/entry_checks.go`
+- `internal/gateway/entry_cover.go`
 - `internal/gateway/vouch.go`
 - `internal/gateway/rooms.go`
 - `internal/store/store.go`
+- `internal/store/entries.go`
 - `internal/store/vouches.go`
 - `internal/proto/frame.go`
 - `internal/agent/agent.go`
