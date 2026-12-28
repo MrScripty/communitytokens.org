@@ -79,5 +79,24 @@ test_tools_idempotent() {
   echo "ok test_tools_idempotent"
 }
 
+# Dependabot moves tools/go.mod and leaves scripts/tools.lock alone, so a bump of a tool built
+# from the tools module needs the lock row moved by hand in the same pull request. CI restores an
+# older .tools/ and stays green without it, while every fresh checkout fails at setup.
+test_tools_lock_matches_tools_module() {
+  local lock="${here}/../tools.lock" mod="${here}/../../tools/go.mod" tool version kind module rest have rows=0
+  while read -r tool version kind module rest; do
+    [[ "${kind}" = go-module ]] || continue
+    rows=$((rows + 1))
+    have=$(awk -v m="${module}" '$1 == m { print $2 }' "${mod}")
+    [[ "${have}" = "${version}" ]] || {
+      echo "FAIL lock_matches_tools_module: tools.lock pins ${tool} ${version}, tools/go.mod has ${module} ${have:-missing}"
+      return 1
+    }
+  done <"${lock}"
+  [[ "${rows}" -gt 0 ]] || { echo "FAIL lock_matches_tools_module: no go-module row in tools.lock"; return 1; }
+  echo "ok test_tools_lock_matches_tools_module"
+}
+
 test_tools_checksum_mismatch
 test_tools_idempotent
+test_tools_lock_matches_tools_module

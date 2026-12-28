@@ -37,7 +37,7 @@ holds the rulings made while building them.
   the laptop the budget is set for, would refuse a commit for good.
 - Every tool is pinned by version and SHA-256 in `scripts/tools.lock`
   (golangci-lint 2.15.0, gitleaks 8.30.1, shellcheck 0.11.0, actionlint
-  1.7.12) or in the tools module (govulncheck v1.10.0), and `go.mod`'s
+  1.7.12) or in the tools module (govulncheck v1.11.0), and `go.mod`'s
   toolchain line pins go1.27.5. A new version waits until it is 14 days old
   unless it fixes a security issue; Dependabot proposes updates weekly under
   the same cooldown.
