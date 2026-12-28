@@ -55,8 +55,8 @@
 # copy in S3 with a warning past 36 hours, the lock and recent jobs; it and --follow work on any day.
 #
 # SSH is ubuntu@ELASTIC_IP with ~/.ssh/id_rsa (CT_SSH_KEY names another key), no agent or port
-# forwarding. The security group admits SSH only from the operator's address: when this computer's
-# address has changed, SSH fails, and the security group stays as it is.
+# forwarding. The security group admits SSH only from the operator's address: when that has changed,
+# SSH fails and the script stops (docs/operations.md, "When SSH is out of reach").
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
@@ -176,7 +176,7 @@ connect() {
 	if ! on_host true; then
 		local address
 		address=$(curl -fsS --max-time 5 https://checkip.amazonaws.com || echo unknown)
-		die "SSH to ${target} failed. This computer's public address is ${address}; the security group admits SSH only from the operator's address. Stop here and report; leave the security group as it is."
+		die "SSH to ${target} failed. This computer's public address is ${address}; the security group admits SSH only from the operator's address. An agent or a helper stops here, reports this, and leaves the security group as it is. Sev follows docs/operations.md, \"When SSH is out of reach\"."
 	fi
 	say "connected; host key matches deploy/aws/known_hosts"
 }

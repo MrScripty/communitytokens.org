@@ -23,7 +23,8 @@ far=ubuntu@192.0.2.10
 
 cat >"${work}/bin/ssh" <<'SH'
 #!/bin/bash
-# Stub ssh: writes "HOST COMMAND" to ${STUB_DIR}/ssh and answers as the host's remote.sh does.
+# Stub ssh: writes "HOST COMMAND" to ${STUB_DIR}/ssh and answers as the host's remote.sh does. With
+# STUB_SSH=down it fails as ssh does when the host is out of reach.
 while [[ $# -gt 0 ]]; do
 	case $1 in
 	-i | -o) shift 2 ;;
@@ -32,6 +33,7 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 printf '%s %s\n' "$1" "$2" >>"${STUB_DIR}/ssh"
+if [[ "${STUB_SSH:-}" = down ]]; then exit 255; fi
 case $2 in
 *mktemp*) echo /tmp/ct-deploy.stub ;;
 *start-rollback*) echo 20261224T000001Z-rollback ;;
@@ -233,6 +235,16 @@ stub=(STUB_READLINK=255)
 deploy_run
 check "a connection lost before the upload stops the deploy" "1 " "${rc} $(cat "${work}/scp")"
 says "it says what could not be read" "could not read /opt/ct on the host"
+
+# A host out of reach: the script stops there, and its message leads to the runbook.
+stub=(STUB_SSH=down)
+for name in "" frankfurt; do
+	deploy_run ${name:+--target "${name}"} --status
+	check "the ${name:-hub}'s host out of reach stops the script after one try" "1 1" "${rc} $(grep -c . "${work}/ssh")"
+	says "it tells an agent to stop and leave the rule" "An agent or a helper stops here, reports this, and leaves the security group as it is."
+	says "it points the operator to the runbook" 'Sev follows docs/operations.md, "When SSH is out of reach".'
+done
+check "the runbook it names exists" 1 "$(grep -c '^## When SSH is out of reach$' "${root}/docs/operations.md" || true)"
 stub=(STUB_JOB=0)
 
 # Refusals: each stops before the first connection.

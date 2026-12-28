@@ -1,0 +1,82 @@
+package gateway
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+var (
+	runbookCommand = regexp.MustCompile(`deploy/admin\.sh(?:[ \t]+--target[ \t]+\S+)?[ \t]+([a-z][a-z-]*)`)
+	usageCommand   = regexp.MustCompile(`(?m)^  ([a-z][a-z-]*)`)
+	codeSpan       = regexp.MustCompile("`([a-z]+(?:-[a-z]+)+)(?: [^`]*)?`")
+)
+
+// runbookSection returns the text under one "## " heading of docs/operations.md, up to the next.
+func runbookSection(doc, heading string) string {
+	_, rest, found := strings.Cut(doc, "\n## "+heading+"\n")
+	if !found {
+		return ""
+	}
+	section, _, _ := strings.Cut(rest, "\n## ")
+	return section
+}
+
+// unknownCommands returns the admin commands text names that AdminUsage lacks: the word after
+// deploy/admin.sh, and a code span that starts with a hyphenated word, as `pause-keys on` does.
+func unknownCommands(text string) []string {
+	known := map[string]bool{}
+	for _, m := range usageCommand.FindAllStringSubmatch(AdminUsage, -1) {
+		known[m[1]] = true
+	}
+	var unknown []string
+	for _, re := range []*regexp.Regexp{runbookCommand, codeSpan} {
+		for _, m := range re.FindAllStringSubmatch(text, -1) {
+			if name := m[1]; !known[name] && !strings.HasPrefix(name, "ct-") {
+				unknown = append(unknown, name)
+			}
+		}
+	}
+	return unknown
+}
+
+// TestOperationsRunbooks (#240): docs/operations.md holds a way back when SSH is out of reach and a
+// runbook for a key that floods the boxes, and each admin command they name is one the gateway has.
+func TestOperationsRunbooks(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../docs/operations.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for heading, needs := range map[string][]string{
+		"When SSH is out of reach": {
+			"deploy/aws/infra.env", "deploy/aws/frankfurt.env", "deploy/aws/singapore.env", "REGION", "SECURITY_GROUP_ID",
+			"authorize-security-group-ingress", "revoke-security-group-ingress", "deploy/deploy.sh --status",
+		},
+		"A key that floods the boxes": {
+			"/api/ledger", "deploy/admin.sh disable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
+			"deploy/admin.sh pause-keys off", "--vouched-only",
+		},
+	} {
+		section := runbookSection(string(raw), heading)
+		if section == "" {
+			t.Errorf("docs/operations.md has no section %q", heading)
+			continue
+		}
+		for _, want := range needs {
+			if !strings.Contains(section, want) {
+				t.Errorf("%q lacks %q", heading, want)
+			}
+		}
+		if unknown := unknownCommands(section); len(unknown) > 0 {
+			t.Errorf("%q names commands the gateway lacks: %q", heading, unknown)
+		}
+	}
+
+	misspelled := "Run `pausekeys on`, `rate-limits 1 2` or:\ndeploy/admin.sh disable-kye LABEL\ndeploy/admin.sh --target frankfurt pausekeys on\n"
+	if got, want := unknownCommands(misspelled), []string{"disable-kye", "pausekeys", "rate-limits"}; !slices.Equal(got, want) {
+		t.Errorf("a misspelled runbook reports %q, want %q", got, want)
+	}
+}

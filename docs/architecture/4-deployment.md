@@ -183,7 +183,7 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 | TCP 443 | anywhere, IPv4 and IPv6 | Caddy: the site, every box, the agent WebSocket, downloads | `deploy/aws/create-infra.sh:219` |
 | TCP 22 | the operator's single address, a /32 range, read from `https://checkip.amazonaws.com` when the script ran | sshd, for `deploy.sh` and `admin.sh` | `deploy/aws/create-infra.sh:183`, `:220` |
 
-UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops and tells the operator to report and leave the group as it is (`deploy/aws/create-infra.sh:204-221`; `deploy/deploy.sh:172-178`).
+UDP 443 stays closed, so Caddy serves HTTP/1.1 and HTTP/2 (`deploy/Caddyfile:16-19`). The script adds rules only to a group that has none, so a rerun from a new address keeps the old SSH rule; `deploy.sh` then stops, tells an agent or a helper to report and leave the group as it is, and names the runbook Sev follows, `docs/operations.md`, "When SSH is out of reach" (`deploy/aws/create-infra.sh:204-221`; `deploy/deploy.sh:174-182`; [ADR 0073](../adr/0073-the-aws-account-is-the-way-back-to-ssh.md)).
 
 ### DNS
 
@@ -384,7 +384,7 @@ sequenceDiagram
 | Clean and on the gate's branch | operator | the working tree has changes; HEAD is on no branch the gate accepts after a pruning fetch. Once the `deploy.sh` on `origin/main` holds the line `readonly RELEASE_GATE=origin-main`, only `origin/main` counts; until then `origin/main` or `origin/build/demo` does, and no other branch ever does | `deploy/deploy.sh:18-30`, `:63-67`, `:195-229`, `:285-302` |
 | Release gate | operator | `gh` is missing; zero `ci-status` check runs; any attempt not completed with success; any workflow run for the commit still queued or in progress. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; docs/operations.md, "When CI cannot run", gives the way back | `deploy/deploy.sh:232-282`, `:303-305`, `:29-31` |
 | Build matches | operator | a `dist/` file is missing; `SHA256SUMS` fails; `dist/install.sh` differs from `deploy/install.sh`; `BUILDINFO` names another revision; this computer's agent binary prints another version line | `deploy/deploy.sh:307-325` |
-| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:135-141`, `:172-178` |
+| SSH | operator | the host key differs from `deploy/aws/known_hosts`, or SSH fails, for example from a new address | `deploy/deploy.sh:135-141`, `:174-182` |
 | Upload and start | host | the revision is not 7 hex characters; the staging folder holds no `remote.sh`; the lock is held | `deploy/deploy.sh:359-370`; `deploy/remote.sh:148-155` |
 | Lock | host job | another job holds `/run/ct-deploy.lock`; the job keeps the lock until it ends | `deploy/remote.sh:110-119`, `:219` |
 | Setup | host job | the host is other than `aarch64`; the Caddy download fails either pinned checksum; `systemd-analyze verify caddy.service` complains; the Caddyfile fails `caddy validate`. Before it installs either unit or the Caddyfile, setup copies the installed ones into the job folder's `before/` | `deploy/remote.sh:431-492`, `:415-422`, `:253-260`, `:449-452` |
