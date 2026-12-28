@@ -1005,16 +1005,22 @@ func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cs)
 }
 
-// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
-// totals t, connection history cs and badge awards as; and from the hub, its status, its calls in
-// flight and waiting, and when it was last seen.
-func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []store.Award) cardView {
+// sentCard is the latest card b's agent sent, empty when it sent none or the stored one does not read.
+func sentCard(b store.Box) proto.Card {
 	var c proto.Card
 	if b.CardJSON != "" {
 		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
 			log.Printf("box %s: card: %v", b.Name, err)
 		}
 	}
+	return c
+}
+
+// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
+// totals t, connection history cs and badge awards as; and from the hub, its status, its calls in
+// flight and waiting, and when it was last seen.
+func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []store.Award) cardView {
+	c := sentCard(b)
 	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
