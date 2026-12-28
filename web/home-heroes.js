@@ -11,7 +11,7 @@
   const HEROES_EVERY = 60000;
   const FOUNDING_UNTIL = "2026-12-31"; // the last day of the Genesis Member badge, in Vancouver
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-  const part = $("heroes");
+  const part = $("the-heroes");
   const list = $("windows");
   const free = list.querySelector(".free");
   const wall = part.querySelector(".wall");

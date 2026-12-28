@@ -67,7 +67,7 @@ func TestHomeTaskbar(t *testing.T) {
 				t.Errorf("beside the parts the taskbar says %q, want Pause motion, 8 computers awake and the time", tray)
 			}
 			for _, part := range []struct{ href, seen, door string }{
-				{"#games-title", "#games-title", ""}, {"#heroes", "#hero-day h2", ""}, {"#how-it-works", "#how-title", ""},
+				{"#games-title", "#games-title", ""}, {"#the-heroes", "#hero-day h2", ""}, {"#how-it-works", "#how-title", ""},
 				{"#share-your-computer", `[data-door="share"] .steps h2`, "share"}, {"#get-an-api-key", `[data-door="key"] .steps h2`, "key"},
 				{"#network-window", "#network-title", ""},
 			} {

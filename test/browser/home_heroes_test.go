@@ -136,7 +136,7 @@ func (p *tab) readNow() {
 	p.do("read now", chromedp.Evaluate[chromedp.Void](readNow))
 }
 
-const heroesReady = `document.fonts.status === "loaded" && !document.querySelector("#heroes").classList.contains("waits")`
+const heroesReady = `document.fonts.status === "loaded" && !document.querySelector("#the-heroes").classList.contains("waits")`
 
 // openHeroes opens the page and goes to the heroes, once they are there.
 func openHeroes(p *tab, address string) {
@@ -150,7 +150,7 @@ func openHeroes(p *tab, address string) {
 func (p *tab) toHeroes() {
 	p.t.Helper()
 	p.do("go to the heroes", chromedp.Evaluate[chromedp.Void](`(async () => {
-		const s = document.querySelector("#heroes");
+		const s = document.querySelector("#the-heroes");
 		for (const i of s.querySelectorAll("img")) {
 			for (let n = 0; n < 200 && i.checkVisibility() && !(i.complete && i.naturalWidth > 0); n++) {
 				i.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
@@ -160,7 +160,7 @@ func (p *tab) toHeroes() {
 		s.querySelector(".wall").scrollLeft = 0;
 		s.scrollIntoView({ block: "start", behavior: "instant" });
 	})()`, chromedp.EvalAwaitPromise))
-	p.wait("their pictures", `[...document.querySelectorAll("#heroes img")].filter((i) => i.checkVisibility()).every((i) => i.complete && i.naturalWidth > 0)`, 15*time.Second)
+	p.wait("their pictures", `[...document.querySelectorAll("#the-heroes img")].filter((i) => i.checkVisibility()).every((i) => i.complete && i.naturalWidth > 0)`, 15*time.Second)
 }
 
 // aWindow is what the page shows of one computer.
@@ -226,7 +226,7 @@ func TestHomeHeroes(t *testing.T) {
 	if got := p.text("#founding"); got != "Computers that join by 31 December 2026 are founding members, and wear the Genesis Member badge." {
 		t.Errorf("the founding line says %q", got)
 	}
-	if got := eval[string](p, "the taskbar", `document.querySelector('.task a[href="#heroes"]').innerText.trim()`); got != "Heroes" {
+	if got := eval[string](p, "the taskbar", `document.querySelector('.task a[href="#the-heroes"]').innerText.trim()`); got != "Heroes" {
 		t.Errorf("the taskbar calls the part %q", got)
 	}
 
@@ -304,7 +304,7 @@ func TestHomeHeroesLand(t *testing.T) {
 		{name: "heroes-land-390", width: 390, height: 844, scale: 1, mobile: true},
 	} {
 		p := newTab(t, vp)
-		for part, seen := range map[string]string{"how-it-works": "#how-title", "share-your-computer": `[data-door="share"] .steps h2`, "heroes": "#hero-day h2"} {
+		for part, seen := range map[string]string{"how-it-works": "#how-title", "share-your-computer": `[data-door="share"] .steps h2`, "the-heroes": "#hero-day h2"} {
 			p.do("leave", chromedp.Navigate("about:blank"))
 			p.do("come by the address", chromedp.Navigate(f.origin()+"/#"+part))
 			p.wait("the heroes", heroesReady, 15*time.Second)
@@ -338,7 +338,7 @@ func TestHomeHeroesNobody(t *testing.T) {
 	f.change("hero", nil)
 	openHeroes(p, f.origin()+"/")
 	check("nobody in the queue", "false|15|10 awake, 5 asleep, 1 window free|false")
-	p.snap("no-hero", "#heroes")
+	p.snap("no-hero", "#the-heroes")
 	f.change("hero", hero)
 	p.readNow()
 	check("a hero again", "true|15|10 awake, 5 asleep, 1 window free|false")
@@ -365,7 +365,7 @@ func TestHomeHeroesNobody(t *testing.T) {
 	if got := eval[string](p, "the free window", `document.querySelector("#windows > .free .nameplate").innerText.replace(/\s+/g, " ").trim()`); got != "Window 1 Yours?" {
 		t.Errorf("the first window says %q", got)
 	}
-	p.snap("no-computer", "#heroes")
+	p.snap("no-computer", "#the-heroes")
 	p.finish(&site{port: f.port})
 }
 
@@ -462,7 +462,7 @@ func TestHomeHeroesFounding(t *testing.T) {
 // heroFaults lists what is wrong with the picture of the section: windows that touch or leave the wall, a
 // figure outside its window, a hero who hides the way on, a cable that misses a lit window or the wire.
 const heroFaults = `(() => {
-	const out = [], s = document.querySelector("#heroes"), wall = s.querySelector(".wall"), box = (el) => el.getBoundingClientRect();
+	const out = [], s = document.querySelector("#the-heroes"), wall = s.querySelector(".wall"), box = (el) => el.getBoundingClientRect();
 	const w = box(wall), slides = getComputedStyle(wall).overflowX === "auto" && wall.scrollWidth > wall.clientWidth + 1;
 	if (slides && innerWidth > 700) out.push("the windows slide on a wide screen");
 	const lis = [...s.querySelectorAll("#windows > li")], rects = lis.map((li) => box(li));
@@ -543,7 +543,7 @@ func TestHomeHeroesMotion(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHeroesAPI(t)
 	p := newTab(t, viewport{name: "heroes-motion", width: 1440, height: 900, scale: 1})
-	const moving = `document.getAnimations().filter((a) => a.playState === "running" && a.effect.target.closest("#heroes")).length`
+	const moving = `document.getAnimations().filter((a) => a.playState === "running" && a.effect.target.closest("#the-heroes")).length`
 	openHeroes(p, f.origin()+"/")
 	if n := eval[int](p, "moving", moving); n != 0 {
 		t.Errorf("%d figures move for a visitor who takes no motion", n)
@@ -576,14 +576,14 @@ func TestHomeHeroesWithoutScript(t *testing.T) {
 		}))
 		p.do("open the page", chromedp.Navigate(f.origin()+"/"))
 		settles(p, "the logo", `document.querySelector(".headbar .logo").naturalWidth > 0`)
-		got := eval[string](p, "the section", `document.querySelector("#heroes").innerText.replace(/\s+/g, " ").trim()`)
+		got := eval[string](p, "the section", `document.querySelector("#the-heroes").innerText.replace(/\s+/g, " ").trim()`)
 		if want := "Who is awake now? The windows need JavaScript. Free A free window Yours?"; got != want {
 			t.Errorf("without scripts the section says %q, want %q", got, want)
 		}
-		if h := eval[float64](p, "its height", `document.querySelector("#heroes").getBoundingClientRect().height`); h > 700 {
+		if h := eval[float64](p, "its height", `document.querySelector("#the-heroes").getBoundingClientRect().height`); h > 700 {
 			t.Errorf("without scripts the section is %.0f px of bare wall", h)
 		}
-		p.snap("heroes", "#heroes")
+		p.snap("heroes", "#the-heroes")
 	}
 }
 
@@ -662,7 +662,7 @@ func TestHomeHeroesLook(t *testing.T) {
 			}
 			t.Logf("picture %s", path)
 		}
-		save("heroes-"+vp.name, chromedp.Screenshot(chromedp.CSS("#heroes")))
+		save("heroes-"+vp.name, chromedp.Screenshot(chromedp.CSS("#the-heroes")))
 		if vp.name == "1440" || vp.name == "390" {
 			save("home-full-"+vp.name, chromedp.FullScreenshot(100))
 		}
