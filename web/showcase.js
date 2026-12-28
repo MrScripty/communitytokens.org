@@ -1,379 +1,225 @@
+// The shelves of /showcase. The games and apps are in the page when it arrives. This script filters
+// them with the tabs, and stands the stories and guides that volunteers published beside them, from
+// /api/showcase. A story opens in a window of its own: its preview in a sandbox, and its credits.
 "use strict";
 
 (function () {
-  var listEl = document.getElementById("showcase-list");
-  var statsEl = document.getElementById("showcase-stats");
-  var statusEl = document.getElementById("showcase-status");
-  var refreshBtn = document.getElementById("showcase-refresh");
-  var lastKey = "";
+  const { $, num, plural, call, setText, announce } = window.CT;
 
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
-  }
+  // ---- The tabs ----
 
-  function formatNum(n) {
-    if (window.CT && typeof window.CT.num === "function") {
-      return window.CT.num(n);
+  const TABS = { all: "Everything", games: "Games", apps: "Apps", stories: "Stories and guides" };
+  // The kinds of boxes that each tab shows. The note about the lime strip fills the row beside the app.
+  const KINDS = { all: ["game", "app", "note"], games: ["game"], apps: ["app", "note"], stories: [] };
+  const tabs = [...document.querySelectorAll("[data-show]")];
+  const boxes = [...$("play").children];
+  const entries = boxes.filter((b) => b.dataset.kind !== "note").length;
+
+  function show(tab) {
+    for (const b of tabs) {
+      b.setAttribute("aria-pressed", String(b.dataset.show === tab));
     }
-    return Number(n).toLocaleString("en-CA");
+    for (const b of boxes) {
+      b.hidden = !KINDS[tab].includes(b.dataset.kind);
+    }
+    $("games").hidden = tab === "stories";
+    $("stories").hidden = tab !== "all" && tab !== "stories";
   }
 
-  function plural(n, one, many) {
-    return formatNum(n) + " " + (n === 1 ? one : many);
+  // The address keeps the tab, so a link leads to it: /showcase?show=games.
+  function choose(tab) {
+    show(tab);
+    const url = new URL(window.location.href);
+    if (tab === "all") {
+      url.searchParams.delete("show");
+    } else {
+      url.searchParams.set("show", tab);
+    }
+    window.history.replaceState(null, "", url);
   }
 
-  function safePath(path) {
-    return typeof path === "string" && path.startsWith("/api/showcase/") ? path : "";
-  }
-
-  function formatTime(iso) {
-    if (!iso) return "";
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return "";
-    return d.toLocaleString("en-CA", {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
+  for (const b of tabs) {
+    b.addEventListener("click", () => {
+      choose(b.dataset.show);
+      const n = b.querySelector("span").textContent;
+      announce(TABS[b.dataset.show] + (n ? ": " + plural(Number(n), "box", "boxes") : "") + ".");
     });
   }
+  const asked = new URLSearchParams(window.location.search).get("show") || "";
+  if (Object.hasOwn(TABS, asked)) {
+    show(asked);
+  }
+  // The taskbar leads to the stories from any tab.
+  document.querySelector('.task a[href="#stories"]').addEventListener("click", () => {
+    if ($("stories").hidden) {
+      choose("all");
+    }
+  });
 
-  // Clean stray unclosed parentheticals or trailing punctuation left by truncated role labels.
+  // ---- The books ----
+
+  // The stories with a cover and a line of their own, by their id. Any other book stands in cloth.
+  const COVERS = {
+    "echo-thousand-lights": ["/img/showcase/book-echo-180.webp", "A picture story from the Salish Sea."],
+    "pnw-field-guide": ["/img/showcase/book-fieldguide-180.webp", "Public art in six Vancouver neighbourhoods."],
+    "resilience-kit": ["/img/showcase/book-resilience-180.webp", "Emergency posters to print for the fridge."],
+    "civic-brief": ["/img/showcase/book-civicbrief-180.webp", "How Vancouver council voted, item by item."],
+    "community-portfolio": ["/img/showcase/book-chronicles-180.webp", "A photo archive of community events."],
+    "photo-archive-200": ["/img/showcase/book-photos-180.webp", "Computers side by side describe 200 photos."],
+  };
+  const WIDTHS = [120, 180, 240, 360];
+
+  const safePath = (path) => (typeof path === "string" && path.startsWith("/api/showcase/") ? path : "");
+  const words = (v) => (typeof v === "string" ? v.trim() : "");
+
+  // normalizeRole takes off a bracket or a comma that a shortened role was left with.
   function normalizeRole(role) {
-    var r = String(role || "").trim();
-    if (!r) return "";
-    var openIdx = r.lastIndexOf("(");
-    if (openIdx !== -1 && r.indexOf(")", openIdx) === -1) {
-      r = r.slice(0, openIdx).trim();
+    let r = words(role);
+    const open = r.lastIndexOf("(");
+    if (open !== -1 && r.indexOf(")", open) === -1) {
+      r = r.slice(0, open);
     }
-    return r.replace(/[\s(,:;\-]+$/, "").trim();
+    return r.replace(/[\s(,:;-]+$/, "");
   }
 
-  function extractNodes(item) {
-    var out = [];
-    if (Array.isArray(item.nodes) && item.nodes.length > 0) {
-      for (var i = 0; i < item.nodes.length; i++) {
-        var n = item.nodes[i];
-        if (n && typeof n.box === "string" && n.box.trim()) {
-          out.push({
-            box: n.box.trim(),
-            model: typeof n.model === "string" ? n.model.trim() : "",
-            role: normalizeRole(n.role),
-          });
-        }
-      }
-      return out;
-    }
-    if (typeof item.code_box === "string" && item.code_box.trim()) {
-      out.push({
-        box: item.code_box.trim(),
-        model: typeof item.code_model === "string" ? item.code_model.trim() : "",
-        role: "code",
-      });
-    }
-    if (typeof item.image_box === "string" && item.image_box.trim()) {
-      out.push({
-        box: item.image_box.trim(),
-        model: typeof item.image_model === "string" ? item.image_model.trim() : "",
-        role: "images",
-      });
-    }
-    return out;
-  }
-
-  function collectBoxes(item, nodes, target) {
-    var set = target || new Set();
-    for (var i = 0; i < nodes.length; i++) {
-      set.add(nodes[i].box.toLowerCase());
-    }
-    if (typeof item.code_box === "string" && item.code_box.trim()) {
-      set.add(item.code_box.trim().toLowerCase());
-    }
-    if (typeof item.image_box === "string" && item.image_box.trim()) {
-      set.add(item.image_box.trim().toLowerCase());
-    }
-    return set;
-  }
-
-  function distinctRolesOf(nodes) {
-    var seen = new Set();
-    var out = [];
-    for (var i = 0; i < nodes.length; i++) {
-      var role = nodes[i].role;
-      if (!role) continue;
-      var key = role.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push(role);
-      }
-    }
-    return out;
-  }
-
-  function makeStatTile(key, value, label) {
-    var tile = el("div", "showcase-stat");
-    tile.dataset.stat = key;
-    tile.append(
-      el("strong", "showcase-stat-value", formatNum(value)),
-      document.createTextNode(" "),
-      el("span", "showcase-stat-label", label)
-    );
-    return tile;
-  }
-
-  function renderStats(items) {
-    if (!statsEl) return;
-    if (!Array.isArray(items) || items.length === 0) {
-      statsEl.hidden = true;
-      statsEl.replaceChildren();
-      return;
-    }
-    var totalItems = 0;
-    var allBoxes = new Set();
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      if (typeof it.item_count === "number" && it.item_count > 0) {
-        totalItems += it.item_count;
-      }
-      collectBoxes(it, extractNodes(it), allBoxes);
-    }
-    var tiles = [
-      makeStatTile("builds", items.length, items.length === 1 ? "community build" : "community builds"),
+  // creditsOf is who made a story: its nodes, or in an older one the box of its code and of its images.
+  function creditsOf(item) {
+    const nodes = Array.isArray(item.nodes) && item.nodes.length > 0 ? item.nodes : [
+      { box: item.code_box, model: item.code_model, role: "code" },
+      { box: item.image_box, model: item.image_model, role: "images" },
     ];
-    if (totalItems > 0) {
-      tiles.push(makeStatTile("items", totalItems, totalItems === 1 ? "item produced" : "items produced"));
-    }
-    if (allBoxes.size > 0) {
-      tiles.push(makeStatTile("boxes", allBoxes.size, allBoxes.size === 1 ? "volunteer box credited" : "volunteer boxes credited"));
-    }
-    statsEl.replaceChildren.apply(statsEl, tiles);
-    statsEl.hidden = false;
+    return nodes.filter((n) => n && words(n.box)).map((n) => ({ box: words(n.box), model: words(n.model), role: normalizeRole(n.role) }));
   }
 
-  function renderImpactChip(label, value) {
-    var span = el("span", "showcase-impact-chip");
-    if (label) {
-      span.append(el("strong", "", label + ": "), document.createTextNode(value));
-    } else {
-      span.textContent = value;
-    }
-    return span;
+  const boxesOf = (credits) => new Set(credits.map((c) => c.box.toLowerCase())).size;
+  const titleOf = (item) => words(item.title) || String(item.id);
+
+  // breakable lets a name such as ResilienceKit.exe break between its words on a narrow card.
+  function breakable(title) {
+    return title.split(/(?<=[a-z])(?=[A-Z])|(?=\.exe$)/).flatMap((part, i) => (i === 0 ? [part] : [document.createElement("wbr"), part]));
   }
 
-  function renderNodeChip(n) {
-    var span = el("span", "showcase-chip");
-    if (n.role) {
-      var roleLabel = n.role.charAt(0).toUpperCase() + n.role.slice(1);
-      span.append(el("strong", "", roleLabel + ": "));
+  function book(item) {
+    const slot = $("book").content.cloneNode(true).querySelector(".slot");
+    const [cover, line] = Object.hasOwn(COVERS, item.id) ? COVERS[item.id] : ["", words(item.summary)];
+    const count = boxesOf(creditsOf(item));
+    slot.dataset.book = item.id;
+    const img = slot.querySelector(".cover img");
+    img.hidden = !cover;
+    if (cover) {
+      img.sizes = "(max-width: 700px) 120px, 180px";
+      img.srcset = WIDTHS.map((w) => cover.replace("180", w) + " " + w + "w").join(", ");
+      img.src = cover;
     }
-    var link = document.createElement("a");
-    link.href = "/hero/" + encodeURIComponent(n.box);
-    link.textContent = n.box;
-    span.append(link);
-    if (n.model) {
-      span.append(document.createTextNode(" (" + n.model + ")"));
-    }
-    return span;
+    const cloth = slot.querySelector(".cloth");
+    cloth.hidden = !!cover;
+    cloth.textContent = titleOf(item);
+    const band = slot.querySelector(".cover .band");
+    band.hidden = count === 0;
+    band.querySelector("[data-boxes]").textContent = num(count);
+    band.querySelector(".more").textContent = count === 1 ? " computer" : " computers";
+    const link = slot.querySelector("h3 a");
+    link.append(...breakable(titleOf(item)));
+    link.href = safePath(item.preview_url);
+    link.addEventListener("click", (e) => {
+      if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { // else the browser opens the preview in a tab of its own
+        e.preventDefault();
+        read(item);
+      }
+    });
+    slot.querySelector(".tag p").textContent = line;
+    return slot;
   }
 
-  function renderProvenanceDrawer(nodes, boxCount) {
-    if (nodes.length === 0 || boxCount === 0) return null;
-    var details = el("details", "showcase-provenance-drawer");
-    details.append(el("summary", "", "Built by " + plural(boxCount, "community box", "community boxes")));
-    var wrap = el("div", "showcase-provenance");
-    for (var i = 0; i < nodes.length; i++) {
-      wrap.append(renderNodeChip(nodes[i]));
-    }
-    details.append(wrap);
-    return details;
+  // ---- One story, opened ----
+
+  const reader = $("reader");
+  const made = $("reader-made");
+
+  function credit(c) {
+    const li = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = "/hero/" + encodeURIComponent(c.box);
+    link.textContent = c.box;
+    li.append(c.role ? c.role.charAt(0).toUpperCase() + c.role.slice(1) + ": " : "", link, c.model ? " (" + c.model + ")" : "");
+    return li;
   }
 
-  function renderActions(item, previewLabel) {
-    var actions = el("div", "showcase-actions");
-    var previewPath = safePath(item.preview_url);
-    var downloadPath = safePath(item.download_url);
-    if (previewPath) {
-      var openLink = el("a", "button", previewLabel);
-      openLink.href = previewPath;
-      openLink.target = "_blank";
-      openLink.rel = "noopener noreferrer";
-      actions.append(openLink);
-    }
-    if (downloadPath) {
-      var dlLink = el("a", "button go", "Download HTML");
-      dlLink.href = downloadPath;
-      actions.append(dlLink);
-    }
-    return actions;
-  }
-
-  function renderFrame(item) {
-    var previewPath = safePath(item.preview_url);
-    if (!previewPath) return null;
-    var frame = document.createElement("iframe");
-    frame.className = "showcase-frame";
+  function preview(item) {
+    const frame = document.createElement("iframe");
     frame.setAttribute("sandbox", "");
-    frame.loading = "lazy";
-    frame.title = (item.title || item.id) + " sandboxed preview";
-    frame.src = previewPath + "?t=" + encodeURIComponent(item.updated_at || "");
+    frame.title = titleOf(item) + ", sandboxed preview";
+    frame.src = safePath(item.preview_url) + "?t=" + encodeURIComponent(item.updated_at || "");
     return frame;
   }
 
-  function renderFeaturedCard(item) {
-    var card = el("article", "showcase-card is-featured");
-    var nodes = extractNodes(item);
-    var boxCount = collectBoxes(item, nodes).size;
-    var roles = distinctRolesOf(nodes);
+  function read(item) {
+    const credits = creditsOf(item);
+    const saved = safePath(item.download_url);
+    $("reader-title").textContent = titleOf(item);
+    $("reader-line").textContent = words(item.summary);
+    $("reader-open").href = safePath(item.preview_url);
+    $("reader-save").hidden = !saved;
+    $("reader-save").href = saved;
+    made.querySelector("details").hidden = credits.length === 0;
+    made.querySelector("summary").textContent = "Made by " + plural(boxesOf(credits), "community computer", "community computers");
+    made.querySelector("ul").replaceChildren(...credits.map(credit));
+    const day = new Date(item.updated_at || "");
+    made.querySelector("p").textContent = [
+      Number.isInteger(item.item_count) && item.item_count > 0 ? plural(item.item_count, "item", "items") : "",
+      Number.isNaN(day.getTime()) ? "" : "Updated " + day.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }),
+    ].filter(Boolean).join(" · ");
+    made.before(preview(item));
+    reader.showModal();
+  }
 
-    var head = el("div", "showcase-card-head");
-    var titleWrap = el("div", "showcase-card-title");
-    titleWrap.append(el("span", "showcase-featured-badge", "Featured build"));
-    titleWrap.append(el("h3", "", item.title || item.id));
-    if (item.summary) {
-      titleWrap.append(el("p", "showcase-summary", item.summary));
+  reader.addEventListener("close", () => reader.querySelector("iframe").remove());
+  reader.addEventListener("click", (e) => { // the Close button, or a press beside the window
+    if (e.target === reader || e.target.closest(".tb-close")) {
+      reader.close();
     }
-    head.append(titleWrap);
+  });
 
-    var actions = renderActions(item, "Open full preview");
-    if (actions.childNodes.length > 0) {
-      head.append(actions);
-    }
-    card.append(head);
+  // ---- Reading what is published ----
 
-    var impact = el("div", "showcase-impact");
-    if (boxCount > 0) {
-      impact.append(renderImpactChip("", plural(boxCount, "volunteer box", "volunteer boxes")));
+  const note = $("books-note");
+  const again = note.querySelector("button");
+
+  // say puts a line where the books would stand and says it aloud, with the button when another try may help.
+  function say(text, retry) {
+    setText(note.querySelector("p"), text);
+    again.hidden = !retry;
+    note.hidden = !text;
+    if (text) {
+      announce(text);
     }
-    if (typeof item.item_count === "number" && item.item_count > 0) {
-      impact.append(renderImpactChip("", plural(item.item_count, "item", "items")));
+  }
+
+  // load reads the stories. After a press of Try again, the first of them takes the focus from the button.
+  async function load(pressed) {
+    const r = await call("GET", "/api/showcase");
+    const held = document.activeElement === again;
+    if (!r.ok || !Array.isArray(r.data)) {
+      say("The stories and guides did not load.", true);
+      return;
     }
-    if (roles.length > 0) {
-      var roleSummary = roles.slice(0, 4).join(", ");
-      if (roles.length > 4) {
-        roleSummary += " +" + (roles.length - 4) + " more";
+    const list = r.data.filter((it) => it && it.id && safePath(it.preview_url));
+    say(list.length === 0 ? "This shelf is empty." : "", false);
+    const books = list.map(book);
+    $("books").replaceChildren(...books);
+    window.CTShowcase.lean(books);
+    window.CTShowcase.rest(books);
+    for (const [tab, n] of [["stories", list.length], ["all", list.length + entries]]) {
+      setText(document.querySelector('[data-show="' + tab + '"] span'), num(n));
+    }
+    if (pressed && books.length > 0) {
+      announce(plural(books.length, "story or guide is", "stories and guides are") + " on the shelf.");
+      if (held) {
+        books[0].querySelector("h3 a").focus();
       }
-      impact.append(renderImpactChip("Roles", roleSummary));
     }
-    var ts = formatTime(item.updated_at);
-    if (ts) {
-      impact.append(renderImpactChip("Updated", ts));
-    }
-    if (impact.childNodes.length > 0) {
-      card.append(impact);
-    }
-
-    var frame = renderFrame(item);
-    if (frame) {
-      card.append(frame);
-    }
-
-    var drawer = renderProvenanceDrawer(nodes, boxCount);
-    if (drawer) {
-      card.append(drawer);
-    }
-
-    return card;
   }
 
-  function renderGalleryCard(item) {
-    var card = el("article", "showcase-card");
-    var nodes = extractNodes(item);
-    var boxCount = collectBoxes(item, nodes).size;
-
-    var titleWrap = el("div", "showcase-card-title");
-    titleWrap.append(el("h3", "", item.title || item.id));
-    if (item.summary) {
-      titleWrap.append(el("p", "showcase-summary", item.summary));
-    }
-    card.append(titleWrap);
-
-    var parts = [];
-    if (boxCount > 0) {
-      parts.push(plural(boxCount, "box", "boxes"));
-    }
-    if (typeof item.item_count === "number" && item.item_count > 0) {
-      parts.push(plural(item.item_count, "item", "items"));
-    }
-    var ts = formatTime(item.updated_at);
-    if (ts) {
-      parts.push("Updated " + ts);
-    }
-    if (parts.length > 0) {
-      card.append(el("p", "showcase-meta-strip", parts.join(" \u00b7 ")));
-    }
-
-    var frame = renderFrame(item);
-    if (frame) {
-      card.append(frame);
-    }
-
-    var drawer = renderProvenanceDrawer(nodes, boxCount);
-    if (drawer) {
-      card.append(drawer);
-    }
-
-    var actions = renderActions(item, "Open preview");
-    if (actions.childNodes.length > 0) {
-      card.append(actions);
-    }
-
-    return card;
-  }
-
-  function loadShowcase(force) {
-    if (!listEl || !statusEl) return;
-    fetch("/api/showcase", { headers: { Accept: "application/json" } })
-      .then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .then(function (items) {
-        if (!Array.isArray(items) || items.length === 0) {
-          lastKey = "";
-          renderStats([]);
-          statusEl.textContent = "Ready for community builds. Publish a self-contained HTML build via POST /api/showcase.";
-          listEl.replaceChildren();
-          return;
-        }
-        var key = items
-          .map(function (it) {
-            return it.id + "@" + it.updated_at + ":" + it.item_count + ":" + (Array.isArray(it.nodes) ? it.nodes.length : 0);
-          })
-          .join("|");
-        statusEl.textContent = items.length === 1
-          ? "Showing 1 live community build"
-          : "Showing " + formatNum(items.length) + " live community builds";
-        renderStats(items);
-        if (!force && key === lastKey) return;
-        lastKey = key;
-
-        var children = [renderFeaturedCard(items[0])];
-        if (items.length > 1) {
-          var grid = el("div", "showcase-grid");
-          for (var i = 1; i < items.length; i++) {
-            grid.append(renderGalleryCard(items[i]));
-          }
-          children.push(grid);
-        }
-        listEl.replaceChildren.apply(listEl, children);
-      })
-      .catch(function () {
-        renderStats([]);
-        statusEl.textContent = "Could not load the community showcase right now.";
-      });
-  }
-
-  if (window.CT && typeof window.CT.siteInfo === "function") {
-    window.CT.siteInfo();
-    window.CT.playLive();
-  }
-  if (refreshBtn) {
-    refreshBtn.addEventListener("click", function () { loadShowcase(true); });
-  }
-  loadShowcase(true);
-  setInterval(function () { loadShowcase(false); }, 15000);
+  again.addEventListener("click", () => load(true));
+  load(false);
 })();

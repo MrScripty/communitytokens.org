@@ -486,9 +486,9 @@ func chromeOptions(width, height int) []chromedp.ExecAllocatorOption {
 	return append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(width, height), chromedp.NoSandbox)
 }
 
-func newTab(t *testing.T, vp viewport) *tab {
+func newTab(t *testing.T, vp viewport, more ...chromedp.ExecAllocatorOption) *tab {
 	t.Helper()
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
+	actx, cancel := chromedp.NewExecAllocator(context.Background(), append(chromeOptions(int(vp.width), int(vp.height)), more...)...)
 	t.Cleanup(cancel)
 	ctx, cancel := chromedp.NewContext(actx)
 	t.Cleanup(cancel)

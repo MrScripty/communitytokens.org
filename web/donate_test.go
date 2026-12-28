@@ -118,10 +118,11 @@ func TestDonatePage(t *testing.T) {
 	}
 }
 
-// TestDonateHeadButton: index.html and dashboard.html carry April's DONATE image as a link to
-// /donate in the site head, always shown, and no Donate button that waits for a payment link.
+// TestDonateHeadButton: index.html, dashboard.html, the showcase and the page of an entry carry April's
+// DONATE image as a link to /donate in the site head, always shown, and no Donate button that waits for
+// a payment link. On a phone the head of the showcase has no room for it, and its menu leads there.
 func TestDonateHeadButton(t *testing.T) {
-	for _, page := range []string{"index.html", "dashboard.html"} {
+	for _, page := range []string{"index.html", "dashboard.html", "showcase.html", "entry.html"} {
 		html := squash(read(t, page))
 		head := regexp.MustCompile(`(?s)<header\b.*?</header>`).FindString(html)
 		re := regexp.MustCompile(`<a class="donate-head" href="/donate" aria-label="Donate">.*?alt="Donate".*?</a>`)
@@ -167,6 +168,7 @@ func TestNavSupportLink(t *testing.T) {
 		"showcase.html":    `<li><a href="/donate">Support</a></li>`,
 		"hero.html":        `<li><a href="/donate">Support</a></li>`,
 		"security.html":    `<li><a href="/donate">Support</a></li>`,
+		"entry.html":       `<li><a href="/donate">Support</a></li>`,
 		"donate.html":      `<li><a href="/donate" aria-current="page">Support</a></li>`,
 	} {
 		if !strings.Contains(read(t, page), want) {

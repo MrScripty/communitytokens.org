@@ -30,9 +30,9 @@ func TestPresenceOnEveryPage(t *testing.T) {
 	}
 }
 
-// TestPresenceStorage: presence.js is the one script of the site's pages that keeps anything in the
+// TestPresenceStorage: presence.js is the one script of the site's pages that keeps a secret in the
 // browser, in localStorage and through one pair of helpers: the pass and the time of the last input.
-// The owner key goes in one Authorization header and is kept nowhere.
+// (showcase-shared.js keeps whether motion is paused: TestShowcaseRemembersPause.) The owner key goes in one Authorization header and is kept nowhere.
 func TestPresenceStorage(t *testing.T) {
 	js := read(t, "presence.js")
 	got := ourStorage(js)

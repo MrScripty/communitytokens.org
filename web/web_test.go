@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "hero.js", "security.js", "window-buttons.js"}
+	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html", "entry.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "entry.js", "hero.js", "security.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -104,8 +104,15 @@ func TestHandler(t *testing.T) {
 	}
 }
 
+// read is a file of the site, and for the templates of the showcase the page written with them.
 func read(t *testing.T, name string) string {
 	t.Helper()
+	switch name {
+	case "entry.html":
+		return boxFightersPage(t)
+	case "showcase.html":
+		return served(t, "/showcase")
+	}
 	b, err := fs.ReadFile(files, name)
 	if err != nil {
 		t.Fatal(err)
@@ -117,13 +124,23 @@ func read(t *testing.T, name string) string {
 // browser loads nothing from them (a <link rel="license"> is not fetched).
 var links = map[string]bool{
 	"https://fighters.app.communitytokens.org/":              true, // Box Fighters, our own app (ADR 0066)
+	"https://vancouver-pixels.app.communitytokens.org/":      true, // and the others on the showcase
+	"https://adventure.app.communitytokens.org/":             true,
+	"https://battlehorn.app.communitytokens.org/":            true,
+	"https://solnechnogorsk-pixels.app.communitytokens.org/": true,
+	"https://dronecommander.app.communitytokens.org/":        true,
+	"https://wisdomorb.app.communitytokens.org/":             true,
+	"https://www.openstreetmap.org/copyright":                true, // the credits for the open data that the two cities are drawn from
+	"https://opendata.vancouver.ca/pages/licence/":           true,
+	"https://registry.opendata.aws/terrain-tiles/":           true,
+	"https://open-meteo.com/":                                true,
 	"https://economyofwisdom.org/compute-community-centre/":  true,
 	"https://github.com/economyofwisdom/communitytokens.org": true,
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
-	"https://bc-ai.ca/":              true, // the partner the landing page's footer names (ADR 0027)
-	"mailto:sev@economyofwisdom.com": true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.":           true, // the API address the AI user section shows as text, up to the site's host
+	"https://bc-ai.ca/":                                      true, // the partner the landing page's footer names (ADR 0027)
+	"mailto:sev@economyofwisdom.com":                         true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.":                                   true, // the API address the AI user section shows as text, up to the site's host
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -137,9 +154,10 @@ func TestPageKeepsToCSP(t *testing.T) {
 		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/showcase-lights.js" defer>`, `<script src="/showcase-city.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/own-box.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"security.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"entry.html":       {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/entry.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {
 		html := read(t, page)
@@ -156,11 +174,15 @@ func TestPageKeepsToCSP(t *testing.T) {
 			t.Errorf("%s scripts %q, want %q", page, got, wantScripts[page])
 		}
 	}
-	for _, name := range scripts {
+	// showcase-shared.js remembers the pause of motion, and TestShowcaseRemembersPause holds it to that.
+	for _, name := range append([]string{"showcase-shared.js"}, scripts...) {
 		js := read(t, name)
 		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
 			"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
 			"document.cookie", "http://", "https://", "indexedDB"} {
+			if name == "showcase-shared.js" && bad == "localStorage" {
+				continue
+			}
 			if strings.Contains(js, bad) {
 				t.Errorf("%s uses %q", name, bad)
 			}
@@ -212,8 +234,8 @@ func TestNoThirdPartyRequests(t *testing.T) {
 }
 
 // TestAssetsEmbedded: every file a page, the stylesheet or a script names is compiled in and
-// served, and every image and font compiled in is used by one of them or listed in the icon
-// library's manifest (TestIconManifest checks that list).
+// served, and every image and font compiled in is used by one of them, named by an entry of the
+// showcase, or listed in the icon library's manifest (TestIconManifest checks that list).
 func TestAssetsEmbedded(t *testing.T) {
 	h := Handler()
 	var refs []string
@@ -225,13 +247,25 @@ func TestAssetsEmbedded(t *testing.T) {
 			}
 		}
 	}
-	for _, m := range regexp.MustCompile(`url\("?(/[^")]*)"?\)`).FindAllStringSubmatch(read(t, "style.css"), -1) {
+	sheets := read(t, "style.css") + served(t, "/entries.css")
+	for _, name := range showcaseSheets {
+		sheets += read(t, name)
+	}
+	for _, m := range regexp.MustCompile(`url\("?(/[^")]*)"?\)`).FindAllStringSubmatch(sheets, -1) {
 		refs = append(refs, m[1])
+	}
+	for _, m := range regexp.MustCompile(`"(/img/showcase/book-[a-z]+)-180\.webp"`).FindAllStringSubmatch(read(t, "showcase.js"), -1) {
+		for _, w := range []string{"120", "240", "360"} { // showcase.js names one width of each cover and writes the others
+			refs = append(refs, m[1]+"-"+w+".webp")
+		}
 	}
 	for _, name := range scripts {
 		for _, m := range regexp.MustCompile(`"(/(?:img|fonts)/[^"]+)"`).FindAllStringSubmatch(read(t, name), -1) {
 			refs = append(refs, m[1])
 		}
+	}
+	for _, e := range Entries() { // the showcase draws these from entries.json
+		refs = append(refs, e.pictures()...)
 	}
 	used := map[string]bool{}
 	for _, u := range refs {
@@ -599,7 +633,8 @@ func TestWindowChrome(t *testing.T) {
 }
 
 // TestNoShadowsOrMotionUnasked: windows are drawn with borders only, and every animation sits
-// inside prefers-reduced-motion: no-preference.
+// inside prefers-reduced-motion: no-preference. The showcase has sheets of its own that may draw shadows
+// and gradients (ADR 0077), and TestShowcaseSheets holds them to the rule on motion.
 func TestNoShadowsOrMotionUnasked(t *testing.T) {
 	css := read(t, "style.css")
 	for _, bad := range []string{"box-shadow", "text-shadow", "gradient(", "drop-shadow"} {
@@ -939,8 +974,8 @@ func TestPageCopy(t *testing.T) {
 		}
 	}
 	// House rules on every file; the IP and accuracy ruling on what people read.
-	all := map[string]string{"style.css": read(t, "style.css")}
-	for _, f := range append(append([]string{}, pages...), scripts...) {
+	all := map[string]string{"style.css": read(t, "style.css"), "showcase-shared.js": read(t, "showcase-shared.js")}
+	for _, f := range append(append(append([]string{}, pages...), scripts...), showcaseSheets...) {
 		all[f] = read(t, f)
 	}
 	for name, s := range all {
@@ -965,7 +1000,7 @@ func TestPageCopy(t *testing.T) {
 // the pages' text and the strings the scripts write (ruling (h)).
 func TestSentenceOpeners(t *testing.T) {
 	files := map[string]string{"chat/messenger.html": readChat(t, "messenger.html"), "chat/messenger.js": readChat(t, "messenger.js")}
-	for _, f := range append(append([]string{}, pages...), scripts...) {
+	for _, f := range append(append([]string{"showcase-shared.js"}, pages...), scripts...) {
 		files[f] = read(t, f)
 	}
 	opener := regexp.MustCompile(`(>|"|[.!?:] )\s*(No|Nothing|Never)\b[^<"\n]*`)
@@ -1386,13 +1421,13 @@ func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
 	}
 }
 
-// TestPlayLiveCard: the landing page and the showcase carry the same Box Fighters card. It works as
-// a link without scripts, and common.js loads the game when the visitor presses Play here (ADR 0066).
+// TestPlayLiveCard: the landing page carries the Box Fighters card, and the game's page on the showcase a
+// window for it. Both work as a link without scripts, and load the game when the visitor presses Play
+// here (ADR 0066). The page of an entry that plays elsewhere has neither window nor button.
 func TestPlayLiveCard(t *testing.T) {
-	card := regexp.MustCompile(`(?s)<article class="showcase-card play-live".*?</article>`)
-	home, showcase := card.FindString(read(t, "index.html")), card.FindString(read(t, "showcase.html"))
-	if home == "" || home != showcase {
-		t.Fatalf("the card on the landing page and on the showcase differ:\n%s\n%s", home, showcase)
+	home := regexp.MustCompile(`(?s)<article class="showcase-card play-live".*?</article>`).FindString(read(t, "index.html"))
+	if home == "" {
+		t.Fatal("the landing page has no Box Fighters card")
 	}
 	for _, want := range []string{
 		`href="https://fighters.app.communitytokens.org/" target="_blank" rel="noopener noreferrer"`, `<button type="button" class="button go" data-play-live>Play here</button>`,
@@ -1405,10 +1440,19 @@ func TestPlayLiveCard(t *testing.T) {
 	if strings.Contains(home, "<iframe") {
 		t.Error("the game loads before anyone asks for it")
 	}
-	for _, f := range []string{"app.js", "showcase.js"} {
-		if !strings.Contains(read(t, f), "CT.playLive()") {
-			t.Errorf("%s does not start the card", f)
+	if !strings.Contains(read(t, "app.js"), "CT.playLive()") {
+		t.Error("app.js does not start the card")
+	}
+	for _, e := range Entries() {
+		page := string(EntryPage(e.Head("")))
+		button := regexp.MustCompile(`<button type="button" class="btn needs-js" data-play-here>Play here</button>`).MatchString(page)
+		window := regexp.MustCompile(`<section class="window" id="arcade" [^>]*hidden>`).MatchString(page)
+		if button != e.InPage || window != e.InPage || strings.Contains(page, "<iframe") {
+			t.Errorf("%s: Play here %v, its window %v, want %v and no game loaded", e.Name, button, window, e.InPage)
 		}
+	}
+	if !strings.Contains(read(t, "entry.js"), "CT.liveFrame(") {
+		t.Error("entry.js does not load the game")
 	}
 }
 
@@ -1520,59 +1564,26 @@ func TestLivePanelSaysHowToStop(t *testing.T) {
 	}
 }
 
-// TestShowcaseGalleryLayout verifies the revamped /showcase gallery structure: concise lede,
-// measured stats banner, featured spotlight card, 2-column gallery grid, collapsible provenance
-// drawer, quiet sandbox note linking to /security, and clean status text in showcase.js.
-func TestShowcaseGalleryLayout(t *testing.T) {
-	html := squash(read(t, "showcase.html"))
-	js := read(t, "showcase.js")
-	css := read(t, "style.css")
-
+// TestShowcaseStories: the stories and guides come from /api/showcase. Each opens as a preview in a
+// sandbox without scripts, from the site's own address, with the boxes that made it linked to their hero
+// profiles. A read that fails says so and offers another try. The browser test presses all of it.
+func TestShowcaseStories(t *testing.T) {
+	html, js := squash(read(t, "showcase.html")), read(t, "showcase.js")
 	for _, want := range []string{
-		`id="showcase-stats"`,
-		`class="showcase-stats"`,
-		`class="showcase-sandbox-note"`,
-		`href="/security"`,
-		`Civic tools, illustrated guides, and creative work built together by volunteer home computers on the network.`,
+		`<ul class="shelf books" id="books"></ul>`, `<dialog class="win reader" id="reader" aria-labelledby="reader-title">`,
+		`The preview runs in a script-free sandbox. Read the <a href="/security">Security &amp; Privacy FAQ</a> for details.`,
+		`<button type="button" class="btn">Try again</button>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("showcase.html lacks %q", want)
 		}
 	}
-	if strings.Contains(html, "rendered in a script-free sandbox.</p>") {
-		t.Error("showcase.html lede still ends with the old sandbox disclaimer")
-	}
-
 	for _, want := range []string{
-		`showcase-stats`,
-		`showcase-card is-featured`,
-		`Featured build`,
-		`Open full preview`,
-		`showcase-grid`,
-		`showcase-provenance-drawer`,
-		`Built by `,
-		`normalizeRole`,
-		`live community build`,
+		`call("GET", "/api/showcase")`, `frame.setAttribute("sandbox", "")`, `path.startsWith("/api/showcase/")`,
+		`"/hero/" + encodeURIComponent(c.box)`, `"Made by " + plural(`, "The stories and guides did not load.",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("showcase.js lacks %q", want)
-		}
-	}
-	if strings.Contains(js, "(script-free sandbox)") {
-		t.Error("showcase.js still repeats (script-free sandbox) in the status line")
-	}
-
-	for _, want := range []string{
-		`.showcase-stats`,
-		`.showcase-card.is-featured`,
-		`.showcase-featured-badge`,
-		`.showcase-grid`,
-		`grid-template-columns: repeat(2, minmax(0, 1fr));`,
-		`.showcase-provenance-drawer`,
-		`.showcase-sandbox-note`,
-	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("style.css lacks %q", want)
 		}
 	}
 }

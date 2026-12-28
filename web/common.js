@@ -560,16 +560,22 @@ window.CT = (function () {
     return a;
   }
 
-  // playLive makes each Play here button swap its picture for the game that the card links to. The
-  // gateway's policy lets these pages show that one address in a frame (ADR 0066).
+  // liveFrame is Box Fighters at its address, in a frame. The gateway's policy lets the landing page and
+  // the showcase show that one address (ADR 0066).
+  function liveFrame(address) {
+    const frame = document.createElement("iframe");
+    frame.title = "Box Fighters";
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+    frame.setAttribute("allow", "autoplay");
+    frame.src = address;
+    return frame;
+  }
+
+  // playLive makes each Play here button swap its picture for the game that the card links to.
   function playLive() {
     for (const button of document.querySelectorAll("[data-play-live]")) {
       button.addEventListener("click", () => {
-        const frame = document.createElement("iframe");
-        frame.title = "Box Fighters";
-        frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-        frame.setAttribute("allow", "autoplay");
-        frame.src = button.closest(".play-live").querySelector("a").href;
+        const frame = liveFrame(button.closest(".play-live").querySelector("a").href);
         button.closest(".play-live-screen").replaceChildren(frame);
         frame.focus();
       });
@@ -579,6 +585,6 @@ window.CT = (function () {
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, playLive,
+    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame, playLive,
   };
 })();
