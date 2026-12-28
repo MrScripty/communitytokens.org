@@ -24,9 +24,9 @@ import (
 //     confirmation code, both only for the agent; the agent prints the code. State redeemed.
 //  3. status (browser secret): the page shows the machine that redeemed the code.
 //  4. confirm (browser secret and the confirmation code, typed by the producer): the box and its
-//     owner key exist, the owner key is shown once, and the invite is used. State confirmed; the
-//     agent has 10 more minutes to collect its token. The fifth wrong confirmation code expires
-//     the enrollment.
+//     owner key exist, the owner key is shown once, and the invite is used (an owner's invite, by a
+//     new box alone: invites.go). State confirmed; the agent has 10 more minutes to collect its
+//     token. The fifth wrong confirmation code expires the enrollment.
 //  5. token (redeem secret): 202 until confirmed, then the box token, once, and only while the
 //     box still stands on this enrollment's Confirm.
 //
@@ -236,7 +236,8 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		// the box; absent keeps a re-enrolled box's own, "" clears it. Read raw, so a value that
 		// is not a string gets the location rule rather than the decoder's message.
 		Location json.RawMessage `json:"location"`
-		// ReferredBy is the box whose invite link brought this producer in; optional.
+		// ReferredBy is the box whose link brought this producer in; optional. An owner's invite says
+		// itself who made it, whatever stands here.
 		ReferredBy string `json:"referred_by"`
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
@@ -247,22 +248,29 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	box := strings.TrimSpace(req.Box)
 	var (
 		inviteCode string
+		inviter    string // the box whose owner made the invite; "" for the steward's
 		b          store.Box
 		taken      bool
 		proof      string
 		location   *string
 	)
 	if invite != "" {
-		in, err := g.st.GetInvite(sctx, hashSecret(invite))
+		var err error
+		inviteCode = hashSecret(invite)
+		inviter, err = g.inviterOf(sctx, inviteCode)
+		msg, refused := refusedInvite(err)
 		switch {
 		case errors.Is(err, store.ErrNoRows):
 			writeError(w, http.StatusForbidden, unknownInvite(g.gatewayNameNow(sctx)))
 			return
+		case refused:
+			writeError(w, http.StatusForbidden, msg)
+			return
 		case err != nil:
 			internalError(w, "enroll start", err)
 			return
-		case in.UsedAt != nil:
-			writeError(w, http.StatusForbidden, "invite already used")
+		}
+		if inviter != "" && tooMany(w, g.inviteRate.wait("start "+inviteCode, g.now(), inviteStartsMinute, inviteStartsPerDay), errMsgInviteStarts) {
 			return
 		}
 		if rule := boxNameRule(box); rule != "" {
@@ -281,6 +289,17 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			internalError(w, "enroll start", err)
 			return
 		}
+		if inviter != "" && !taken {
+			err := g.st.OwnerInvitesToday(sctx, g.now())
+			if msg, refused := refusedInvite(err); refused {
+				writeError(w, http.StatusForbidden, msg)
+				return
+			}
+			if err != nil {
+				internalError(w, "enroll start", err)
+				return
+			}
+		}
 		if taken && ownerKey != "" {
 			ok, err := g.ownerKeyProves(sctx, b, ownerKey)
 			if err != nil {
@@ -291,9 +310,17 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusConflict, takenMessage(box))
 				return
 			}
+			if inviter != "" { // an owner's invite counts as none for a taken name
+				if b.Disabled {
+					writeError(w, http.StatusForbidden, "box is disabled")
+					return
+				}
+				if !g.reenrollRoom(w, b) {
+					return
+				}
+			}
 			proof = b.OwnerKeyID
 		}
-		inviteCode = in.Code
 	} else {
 		if ownerKey == "" {
 			writeError(w, http.StatusForbidden, "invalid invite")
@@ -348,15 +375,13 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "box is disabled")
 			return
 		}
-		if !g.ownerReenroll.allow(b.OwnerKeyID, g.now(), ownerReenrollPerMinute, ownerReenrollPerDay) {
-			w.Header().Set("Retry-After", "60")
-			writeError(w, http.StatusTooManyRequests, "too many re-enrollment starts for this owner key: try again later")
+		if !g.reenrollRoom(w, b) {
 			return
 		}
 		proof = b.OwnerKeyID
 	}
-	var referredBy string
-	if ref := strings.ToLower(strings.TrimSpace(req.ReferredBy)); ref != "" && ref != box && validBoxName(ref) {
+	var referredBy string // an owner's invite says itself who made it, and Confirm reads it there
+	if ref := strings.ToLower(strings.TrimSpace(req.ReferredBy)); inviter == "" && ref != "" && ref != box && validBoxName(ref) {
 		rb, rerr := g.st.GetBox(sctx, ref)
 		if rerr == nil && !rb.Disabled {
 			referredBy = rb.Name
@@ -377,6 +402,16 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"code": code, "browser_secret": browser, "expires_at": expires,
 		"command": installCommand(g.baseURL(), code), "box": box, "taken": taken,
 		"proved": proof != ""})
+}
+
+// reenrollRoom counts a start that b's owner key proved, and answers 429 past the key's limit.
+func (g *Gateway) reenrollRoom(w http.ResponseWriter, b store.Box) bool {
+	if g.ownerReenroll.allow(b.OwnerKeyID, g.now(), ownerReenrollPerMinute, ownerReenrollPerDay) {
+		return true
+	}
+	w.Header().Set("Retry-After", "60")
+	writeError(w, http.StatusTooManyRequests, "too many re-enrollment starts for this owner key: try again later")
+	return false
 }
 
 // enrollment loads code's enrollment and marks it expired once its time has passed. When there is
@@ -581,6 +616,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	owner := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r)}
 	ownerID, issued, err := g.st.ConfirmEnrollment(sctx, store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
 		TokenUntil: now.Add(enrollTTL), Now: now})
+	msg, refused := refusedInvite(err)
 	switch {
 	case errors.Is(err, store.ErrNameTaken): // no proof for the box that holds the name now
 		writeError(w, http.StatusConflict, takenMessage(e.Box))
@@ -591,8 +627,8 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrKeyDisabled):
 		writeError(w, http.StatusForbidden, "owner key is disabled")
 		return
-	case errors.Is(err, store.ErrInviteUsed):
-		writeError(w, http.StatusConflict, "invite already used")
+	case refused:
+		writeError(w, http.StatusConflict, msg)
 		return
 	case errors.Is(err, store.ErrStale): // confirmed or expired since it was read
 		writeError(w, http.StatusConflict, "enrollment code expired or already confirmed")
