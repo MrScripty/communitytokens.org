@@ -220,6 +220,12 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	return enrollWithInvite(t, s, strings.TrimSpace(inv.String()), name, location, card)
+}
+
+// enrollWithInvite is enrollCardOverHTTP with an invite the caller has.
+func enrollWithInvite(t *testing.T, s *site, invite, name, location string, card proto.Card) string {
+	t.Helper()
 	post := func(path string, body any, hdr map[string]string, out any) {
 		t.Helper()
 		b, _ := json.Marshal(body)
@@ -245,7 +251,7 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 		Code          string `json:"code"`
 		BrowserSecret string `json:"browser_secret"`
 	}
-	start := map[string]string{"invite": strings.TrimSpace(inv.String()), "box": name}
+	start := map[string]string{"invite": invite, "box": name}
 	if location != "" {
 		start["location"] = location
 	}

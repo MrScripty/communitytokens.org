@@ -107,9 +107,15 @@ that answers calls.
   is why reading has a limit.
 - After a rollback the open invites answer "does not know this code", and they
   work again once the gateway is back on this release.
-- The landing page and the dashboard come in a later pull request. Until then an
-  owner makes invites with a request of their own, and the friend copies the
-  code from the link into the form.
+- **An owner makes invites at YourBox.exe,** on their box's Hero Profile, under
+  the field for the owner key. The page shows a link once, keeps it in memory
+  alone, and drops it with the key. The open invites and the boxes that came
+  stand under it. "Invite a friend", on the Hero Profile and on the box's card in
+  the dashboard, leads there. It takes the place of "Copy invite link" on both,
+  which copied a link without a code. The links already sent credit their box as
+  before.
+- The landing page comes in a later pull request. Until then the friend copies
+  the code from the link into the form.
 - A script on the page can read the code from the address. The landing page has
   to take it out of the address before any script from elsewhere runs, such as
   one that counts visits.
