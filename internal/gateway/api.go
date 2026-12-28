@@ -651,6 +651,9 @@ type cardView struct {
 	DisplayName string `json:"display_name"` // declared by the producer
 	Description string `json:"description"`  // declared by the producer
 	Status      string `json:"status"`       // the box's: online or offline
+	// EnrolledAt is when the box joined, as its row among the founding players has it. A box that
+	// enrolls again keeps it.
+	EnrolledAt time.Time `json:"enrolled_at"`
 	// OwnerStatus is what the box's owner shares of themselves now, online or away, and left out when
 	// they share nothing (ADR 0070). The MCP tools leave it out always.
 	OwnerStatus  string       `json:"owner_status,omitempty"`
@@ -1024,6 +1027,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
+		EnrolledAt:  b.CreatedAt.UTC(),
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name}, Models: modelsOf(c.Models),

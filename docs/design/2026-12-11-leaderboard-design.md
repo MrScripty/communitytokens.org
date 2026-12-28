@@ -6,6 +6,8 @@ Update 2026-12-11: Sev moved the Genesis deadline to the end of 31 December 2026
 
 Update 2026-12-28: the pages get the look of the Showcase, which draws each box as a computer, lit while the box is online. The rows of both boards carry two more fields for it, `status` (online or offline) and `hardware` (`os` and `gpu`), as the box's public card has them. A box with no connection to the gateway is offline and keeps the hardware of its last card. A box that has sent no card has both texts empty.
 
+Update 2026-12-28, the new year: new computers are welcome all year, so the status line drops "Recruitment: OPEN" and "CLOSED". Until the Genesis deadline it reads "Founding players: N | Join by 31 December 2026 to be one of them", with the day from the new field `founding_until`. After it, it reads "Founding players: N | New computers welcome". A free place can no longer be won then, so the "Awaiting player" rows go and `slots` is the number of founding players. "Insert compute to join" stays, since it invites a computer to the network.
+
 ## Intent
 
 A Community Leaderboard page in the site's late-1990s look (mock-up: "Community Leaderboard.exe", Hall of Fame, founding players), live for the Vancouver AI Meetup on Wednesday 16 December 2026. It honours the first producers, shows what each box contributes, and invites the room to join. It builds on the badges and the ledger that exist.
