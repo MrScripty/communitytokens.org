@@ -1382,8 +1382,8 @@ func TestVouchFriction(t *testing.T) {
 	}
 }
 
-// TestProducerReferrals checks the referral banner and referred_by submission on the landing page
-// and the one-click Copy invite link buttons on both the dashboard cards and hero profiles.
+// TestProducerReferrals checks the referral banner and referred_by submission on the landing page.
+// TestInviteButton has the inviting owner's side.
 func TestProducerReferrals(t *testing.T) {
 	checks := []struct {
 		name, text, want string
@@ -1392,12 +1392,6 @@ func TestProducerReferrals(t *testing.T) {
 		{"app.js", read(t, "app.js"), `new URLSearchParams(location.search).get("ref")`},
 		{"app.js", read(t, "app.js"), `body.referred_by = referredBy;`},
 		{"app.js", read(t, "app.js"), `Friend Bringer badge.`},
-		{"dashboard.html", read(t, "dashboard.html"), `data-f="invite"`},
-		{"dashboard.html", read(t, "dashboard.html"), `>Copy invite link<`},
-		{"dashboard.js", read(t, "dashboard.js"), `location.origin + "/?ref=" + encodeURIComponent(name) + "#share-your-computer"`},
-		{"hero.html", read(t, "hero.html"), `id="hero-copy-invite"`},
-		{"hero.html", read(t, "hero.html"), `>Copy invite link<`},
-		{"hero.js", read(t, "hero.js"), `location.origin + "/?ref=" + encodeURIComponent(card.name) + "#share-your-computer"`},
 	}
 	for _, c := range checks {
 		if !strings.Contains(c.text, c.want) {

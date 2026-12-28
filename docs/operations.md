@@ -254,11 +254,12 @@ disabled box. The decision is ADR 0036.
 
 ## Owners' invites
 
-The owner of a box makes invites with their owner key, and the gateway keeps
-who invited whom (ADR 0086). A box that has answered a call for another key has
-three places. An open invite takes one, and so does the computer it brought
-until that one answers its first call for another key. An invite works once,
-for 30 days, and all of them together bring at most 50 boxes in 24 hours.
+The owner of a box makes invites with their owner key, at YourBox.exe on the
+box's Hero Profile, and the gateway keeps who invited whom (ADR 0086). A box
+that has answered a call for another key has three places. An open invite takes
+one, and so does the computer it brought until that one answers its first call
+for another key. An invite works once, for 30 days, and all of them together
+bring at most 50 boxes in 24 hours.
 
 Each gateway has its own boxes, invites and numbers. These commands work on the
 hub. For the other two, run them again with `--target frankfurt` and
