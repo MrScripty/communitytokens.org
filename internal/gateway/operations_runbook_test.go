@@ -59,6 +59,11 @@ func TestOperationsRunbooks(t *testing.T) {
 			"/api/ledger", "deploy/admin.sh disable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
 			"deploy/admin.sh pause-keys off", "--vouched-only",
 		},
+		"Owners' invites": {
+			"deploy/admin.sh invite-tree", "deploy/admin.sh owner-invites 0", "deploy/admin.sh owner-invites --clear", "deploy/admin.sh invites-off BOX",
+			"deploy/admin.sh invites-off BOX --branch", "deploy/admin.sh invites-on BOX", "deploy/admin.sh void-invites BOX", "30 days", "three",
+			"--target frankfurt", "--target singapore",
+		},
 		"The showcase queue": {
 			"deploy/admin.sh showcase-queue", "deploy/admin.sh showcase-picture REVISION >", "deploy/admin.sh showcase-approve REVISION --pool",
 			"deploy/admin.sh showcase-ask REVISION", "deploy/admin.sh showcase-decline REVISION", "deploy/admin.sh showcase-decline-key LABEL",

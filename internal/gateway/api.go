@@ -122,6 +122,8 @@ type Gateway struct {
 	presenceRate      *rateWindow        // bounds turning that on and renewing it per box
 	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
+	inviteRate        *rateWindow        // bounds the invites that owners ask for, per owner key id and per client address, and the enrollments one starts
+	inviteReads       *rateWindow        // bounds the other requests about a box's invites, per owner key id
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
 	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
@@ -147,6 +149,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	g := &Gateway{
 		hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks(),
 		ownerReenroll:     newRateWindow(24 * time.Hour),
+		inviteRate:        newRateWindow(24 * time.Hour),
+		inviteReads:       newRateWindow(time.Minute),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
 		entryTries:        newRateWindow(time.Minute),
@@ -170,6 +174,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
 	m.HandleFunc("POST /api/boxes/{name}/leave", g.leaveNetwork)
+	m.HandleFunc("GET /api/boxes/{name}/invites", g.listInvites)
+	m.HandleFunc("POST /api/boxes/{name}/invites", g.makeInvite)
+	m.HandleFunc("DELETE /api/boxes/{name}/invites/{id}", g.takeBackInvite)
 	m.HandleFunc("POST /api/presence", g.startPresence)
 	m.HandleFunc("PUT /api/presence", g.renewPresence)
 	m.HandleFunc("DELETE /api/presence", g.stopPresence)
