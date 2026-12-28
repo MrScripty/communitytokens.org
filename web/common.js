@@ -313,18 +313,6 @@ window.CT = (function () {
     }
   }
 
-  // copyText copies plain text to the clipboard and updates btn's label briefly.
-  function copyText(btn, text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(
-        () => copyLabel(btn, "Copied", "Copied.", false),
-        () => copyLabel(btn, "Not copied", "Could not copy the link.", false)
-      );
-    } else {
-      copyLabel(btn, "Not copied", "Could not copy the link.", false);
-    }
-  }
-
   // Copy buttons copy the text of the element their data-copy names. A masked secret goes only
   // to the clipboard: when the browser refuses the write (the page lost focus, a permission was
   // denied), the secret stays masked and unselected, and the button says "Not copied" until it is
@@ -619,6 +607,6 @@ window.CT = (function () {
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, liveFrame, figure,
   };
 })();
