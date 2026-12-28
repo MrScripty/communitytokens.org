@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,22 +52,21 @@ func openChrome(life, answers time.Duration, opts []chromedp.ExecAllocatorOption
 // started once more, and then the test hears of it. It needs no Chrome.
 func TestChromeThatNeverAnswers(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	silent, starts := filepath.Join(dir, "chrome"), filepath.Join(dir, "starts")
-	script := "#!/bin/sh\necho start >>'" + starts + "'\nexec sleep 60\n"
-	if err := os.WriteFile(silent, []byte(script), 0o700); err != nil { //nolint:gosec // the test runs this file, so it has to be executable
+	silent := filepath.Join(t.TempDir(), "chrome")
+	if err := os.WriteFile(silent, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil { //nolint:gosec // the test runs this file, so it has to be executable
 		t.Fatal(err)
 	}
+	starts := 0
+	count := func(*chromedp.ExecAllocator) { starts++ } // each start takes the options anew
 	began := time.Now()
-	_, _, err := openChrome(time.Minute, 2*time.Second, []chromedp.ExecAllocatorOption{chromedp.ExecPath(silent)})
+	_, _, err := openChrome(time.Minute, 2*time.Second, []chromedp.ExecAllocatorOption{chromedp.ExecPath(silent), count})
 	if err == nil {
 		t.Fatal("a Chrome that never answered counts as started")
 	}
 	if took := time.Since(began); took > 30*time.Second {
 		t.Errorf("giving up took %s", took)
 	}
-	log, _ := os.ReadFile(starts) //nolint:gosec // a path of this test's own
-	if got := strings.Count(string(log), "start"); got != chromeTries {
-		t.Errorf("Chrome was started %d times, want %d", got, chromeTries)
+	if starts != chromeTries {
+		t.Errorf("Chrome was started %d times, want %d", starts, chromeTries)
 	}
 }
