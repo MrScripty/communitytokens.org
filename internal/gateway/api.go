@@ -207,6 +207,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/constellation/enroll", g.enrollConstellation)
 	m.HandleFunc("POST /api/constellation/heartbeat", g.heartbeatConstellation)
 	m.HandleFunc("POST /api/constellation/leave", g.leaveConstellation)
+	m.HandleFunc("GET /showcase/{name}", g.showcaseEntry)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
 	m.HandleFunc("GET /install.sh", g.installScript)
@@ -256,12 +257,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
-	switch r.URL.Path {
-	case "/browser-node", "/browser-node-worker.js":
+	switch path := r.URL.Path; {
+	case path == "/browser-node", path == "/browser-node-worker.js":
 		hd.Set("Content-Security-Policy", g.browserNodeCSP())
-	case "/dashboard":
+	case path == "/dashboard":
 		hd.Set("Content-Security-Policy", g.dashboardCSP(context.WithoutCancel(r.Context())))
-	case "/", "/showcase":
+	case path == "/", path == "/showcase", strings.HasPrefix(path, "/showcase/"):
 		hd.Set("Content-Security-Policy", g.csp()+"; frame-src 'self' "+liveAppURL)
 	default:
 		hd.Set("Content-Security-Policy", g.csp())
@@ -378,8 +379,9 @@ func (g *Gateway) baseURL() string { return g.hostURL(g.proxy.Domain) }
 // boxURL is a box's public URL; its API is at boxURL + "/v1".
 func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.proxy.Domain) }
 
-// liveAppURL is Box Fighters, the one app that the landing page and the showcase may show in a
-// frame (ADR 0066). It is our own, runs on an address of its own, and holds no key of a visitor.
+// liveAppURL is Box Fighters, the one app that the landing page, the showcase and the showcase's
+// page for each entry may show in a frame (ADR 0066). It is our own, runs on an address of its own,
+// and holds no key of a visitor.
 const liveAppURL = "https://fighters.app.communitytokens.org"
 
 // csp is the site's Content-Security-Policy: every resource from the site itself, and calls to

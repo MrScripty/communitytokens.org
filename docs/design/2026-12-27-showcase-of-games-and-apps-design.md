@@ -66,8 +66,10 @@ For what makers send:
 
 ## The page
 
-The joined mock-up holds the look: `docs/design/showcase/` gets its pictures with part
-one. The site's menu stays in the header and in the Start menu. In order:
+The joined mock-up holds the look: `docs/design/showcase/` has its shelves on a laptop
+(`shelves-1440.webp`) and on a phone (`shelves-390.webp`), and the page of one box
+(`box-page-1440.webp`). They are drawings from before the build: the values marked Sample,
+the credits, and Add yours in them are left out of part one. The site's menu stays in the header and in the Start menu. In order:
 
 1. **The Living Desktop.** Featured game, Play, Look inside. The house replays a
    moment recorded from the city, with its date, until part three makes it live.

@@ -7,7 +7,8 @@ import (
 )
 
 // TestLiveAppFrame: the two pages with the Box Fighters card may show that one address in a frame,
-// and every other page keeps the site's own policy (ADR 0066).
+// and the pages outside the showcase keep the site's own policy (ADR 0066). TestShowcaseEntryPolicy
+// covers the page of each entry.
 func TestLiveAppFrame(t *testing.T) {
 	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {

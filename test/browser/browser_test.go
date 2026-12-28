@@ -486,14 +486,8 @@ func chromeOptions(width, height int) []chromedp.ExecAllocatorOption {
 	return append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(width, height), chromedp.NoSandbox)
 }
 
-func newTab(t *testing.T, vp viewport) *tab {
+func newTab(t *testing.T, vp viewport, more ...chromedp.ExecAllocatorOption) *tab {
 	t.Helper()
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
-	t.Cleanup(cancel)
-	ctx, cancel := chromedp.NewContext(actx)
-	t.Cleanup(cancel)
-	ctx, cancelT := context.WithTimeout(ctx, 5*time.Minute)
-	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -502,10 +496,8 @@ func newTab(t *testing.T, vp viewport) *tab {
 	for _, f := range old {
 		_ = os.Remove(f)
 	}
+	ctx := startChrome(t, 5*time.Minute, append(chromeOptions(int(vp.width), int(vp.height)), more...))
 	p := &tab{t: t, ctx: ctx, vp: vp, dir: dir}
-	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
-		t.Fatal(err)
-	}
 	p.setUp()
 	return p
 }

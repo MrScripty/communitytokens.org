@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 // goodEntry is an entry that passes every check; a case changes one field.
@@ -406,5 +407,20 @@ func checkCleanEntry(t *testing.T, e store.ShowcaseEntry) {
 	}
 	if !strings.HasPrefix(e.Address, "https://") {
 		t.Errorf("address %q", e.Address)
+	}
+}
+
+// TestOwnEntriesAreReserved: a maker takes neither the name nor the title of a box that the page
+// shows as the project's own, so a box added to web/entries.json is reserved with it.
+func TestOwnEntriesAreReserved(t *testing.T) {
+	t.Parallel()
+	entries := web.Entries()
+	if len(entries) == 0 {
+		t.Fatal("the showcase has no entries")
+	}
+	for _, e := range entries {
+		if !ownEntry(e.Name) || !ownEntry(e.Title) {
+			t.Errorf("%s (%q) is free to take", e.Name, e.Title)
+		}
 	}
 }
