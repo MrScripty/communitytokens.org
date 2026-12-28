@@ -210,6 +210,10 @@ window.CT = (function () {
     return finite(e.prompt_tokens) && finite(e.completion_tokens) ? e.prompt_tokens + e.completion_tokens : null;
   }
 
+  // LEFT is the status of a call whose caller stopped waiting before the answer. The computer did
+  // nothing wrong: a program that asks a second one, say, leaves the first.
+  const LEFT = 499;
+
   // eventText is an event's words, as nodes and texts, or null for an event that has none.
   function eventText(e) {
     if (typeof e.box !== "string") {
@@ -221,6 +225,9 @@ window.CT = (function () {
       case "box_offline":
         return [...who(e), " went offline"];
       case "call": {
+        if (e.status === LEFT) {
+          return ["A caller stopped waiting for " + e.box];
+        }
         if (!served(e)) {
           const bad = document.createElement("span");
           bad.className = "bad";
@@ -611,7 +618,7 @@ window.CT = (function () {
 
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
-    who, served, tokensOf, eventText, callsText,
+    who, served, tokensOf, LEFT, eventText, callsText,
     setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame, figure,
   };
 })();
