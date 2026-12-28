@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -307,6 +309,79 @@ func TestLeaderboardContributors(t *testing.T) {
 	if v.Contributors[0].Box != "many-11" || v.Contributors[1].Box != "many-10" {
 		t.Errorf("order %q", []string{v.Contributors[0].Box, v.Contributors[1].Box})
 	}
+}
+
+// boardComputers is what the leaderboard says of each box's computer, by board and box, as JSON.
+func (e *gwEnv) boardComputers() map[string]string {
+	e.t.Helper()
+	type row struct {
+		Box      string
+		Status   json.RawMessage
+		Hardware json.RawMessage
+	}
+	var raw struct{ Founding, Contributors []row }
+	e.do("GET", "/api/leaderboard", nil).want(e.t, 200).decode(e.t, &raw)
+	out := map[string]string{}
+	for board, rows := range map[string][]row{"founding": raw.Founding, "contributors": raw.Contributors} {
+		for _, r := range rows {
+			out[board+" "+r.Box] = string(r.Status) + " " + string(r.Hardware)
+		}
+	}
+	return out
+}
+
+// TestLeaderboardComputer: a row on either board says whether its box is online and which system and
+// GPU its card shows, in the card's words and under its names, and no other figure of the hardware.
+// A box the hub has no word of is offline, with the hardware of its last card; one that has sent no
+// card, or a card that does not read, has both texts empty. A box that goes offline is so on the
+// board once the cache has run out.
+func TestLeaderboardComputer(t *testing.T) {
+	t.Parallel()
+	fc := clockAt(beforeDeadline)
+	e := newGatewayEnv(t, fc, quietHub)
+	mac := cardWith("mac-host", 48, 40, "qwen3.5:35b")
+	mac.Hardware.GPU, mac.Hardware.OS = "Apple M4 Max", "macOS 26.1"
+	rig := cardWith("rig-host", 63, 0, "bc-ai")
+	rig.Hardware.GPU, rig.Hardware.OS = "2× Tesla V100-SXM2-16GB (16 GB)", "Ubuntu 26.04"
+	a := e.online("mac", mac)
+	e.enroll("rig", rig, "") // it has not connected, so the hub has no word of it
+	e.seedBox("bare", "", beforeDeadline.Add(time.Minute), "genesis-member")
+	e.seedBox("broken", "", beforeDeadline.Add(2*time.Minute), "genesis-member")
+	if err := e.st.SetBoxCard(t.Context(), "broken", `{"Hardware":`); err != nil {
+		t.Fatal(err)
+	}
+	boxes := []string{"mac", "rig", "bare", "broken"}
+	for _, box := range boxes {
+		e.calls(box, "k-a", 1, 200, 10, 10, false)
+	}
+
+	check := func(when, macStatus string) {
+		t.Helper()
+		got, want := e.boardComputers(), map[string]string{}
+		for _, board := range []string{"founding ", "contributors "} {
+			want[board+"mac"] = `"` + macStatus + `" {"os":"macOS","gpu":"Apple M4 Max"}`
+			want[board+"rig"] = `"offline" {"os":"Linux","gpu":"2× Tesla V100-SXM2-16GB (16 GB)"}`
+			want[board+"bare"] = `"offline" {"os":"","gpu":""}`
+			want[board+"broken"] = `"offline" {"os":"","gpu":""}`
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: the board says\n%q, want\n%q", when, got, want)
+		}
+		for _, box := range boxes {
+			var c cardView
+			e.do("GET", "/api/boxes/"+box, nil).want(t, 200).decode(t, &c)
+			card := fmt.Sprintf(`%q {"os":%q,"gpu":%q}`, c.Status, c.Hardware.OS, c.Hardware.GPU)
+			if row := got["founding "+box]; row != card {
+				t.Errorf("%s: %s's row says %s, its card %s", when, box, row, card)
+			}
+		}
+	}
+	check("with mac connected", "online")
+
+	_ = a.ws.CloseNow()
+	waitFor(t, "mac to go offline", func() bool { return !e.hub.Online("mac") })
+	fc.Advance(statsTTL + time.Millisecond)
+	check("after mac left", "offline")
 }
 
 // TestLeaderboardCache: like /api/stats, the board is computed at most once in 2 seconds however

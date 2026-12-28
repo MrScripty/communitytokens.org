@@ -3,6 +3,9 @@
 Date: 2026-12-11. Status: approach chosen by Sev; design awaiting Sev's approval.
 
 Update 2026-12-11: Sev moved the Genesis deadline to the end of 31 December 2026, Vancouver time. The text below keeps the earlier 16 December date as history.
+
+Update 2026-12-28: the pages get the look of the Showcase, which draws each box as a computer, lit while the box is online. The rows of both boards carry two more fields for it, `status` (online or offline) and `hardware` (`os` and `gpu`), as the box's public card has them. A box with no connection to the gateway is offline and keeps the hardware of its last card. A box that has sent no card has both texts empty.
+
 ## Intent
 
 A Community Leaderboard page in the site's late-1990s look (mock-up: "Community Leaderboard.exe", Hall of Fame, founding players), live for the Vancouver AI Meetup on Wednesday 16 December 2026. It honours the first producers, shows what each box contributes, and invites the room to join. It builds on the badges and the ledger that exist.
@@ -21,7 +24,7 @@ A Community Leaderboard page in the site's late-1990s look (mock-up: "Community 
 - **Player class.** A title Sev sets (`deploy/admin.sh title BOX "Infra Architect"`, at most 24 characters; `title BOX --clear` removes it) wins; otherwise the box's highest badge in this order (call): Public AI Supporter, Network Node, Compute Provider, GPU Contributor, Genesis Member. Each row also shows the 24×24 icons of the badges it holds.
 - **Live board: Top Contributors.** Boxes ranked by calls answered (the calls badges count: 2xx, not test, keys other than the box's own owner key), then tokens served, with hours online beside them; the top ten (call); test and disabled boxes left out. It refreshes on the dashboard's cadence.
 - **Invitations.** "Insert compute to join" with two buttons, "Share your computer" (the share form) and "Get an API key" (the key form), using the site's own names for them (call: the mock-up's "Contribute GPU" and "Join Network" become the site's names). A dismissible "New Player Detected" box: "Ready to power the future? Your GPU could help build Public AI." with "Yes!" (the share form) and "Tell me more" (How it works).
-- **API** `GET /api/leaderboard`: founding rows (rank, box, display name, class, badges, enrolled_at), contributor rows (rank, box, display name, calls, tokens, hours online), the founding count, slots and whether recruitment is open. Cached like /api/stats.
+- **API** `GET /api/leaderboard`: founding rows (rank, box, display name, class, badges, enrolled_at), contributor rows (rank, box, display name, calls, tokens, hours online), the status and hardware of each row's box (update of 28 December), the founding count, slots and whether recruitment is open. Cached like /api/stats.
 - **Look.** Built from the site's windows and pixel fonts; no Microsoft marks (no Start flag, "My Computer", "Network Neighborhood" or "Recycle Bin"); trophy marks drawn in CSS or with the existing icon pipeline.
 
 ## Constraints

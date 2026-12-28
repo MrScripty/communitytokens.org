@@ -102,8 +102,13 @@
           "box": "sev",
           "calls": 1,
           "display_name": "Sev MacBook",
+          "hardware": {
+            "gpu": "Apple M4 Max",
+            "os": "macOS"
+          },
           "hours_online": 0,
           "rank": 1,
+          "status": "online",
           "tokens": 165
         }
       ],
