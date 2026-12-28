@@ -1,8 +1,8 @@
 [
   {
     "name": "vancouver-pixels", "kind": "game", "title": "Vancouver Pixels", "by": "Sev Geraskin and April Ai",
-    "line": "A living pixel city, and you can follow anybody in it.",
-    "brief": "Follow anybody in the city.",
+    "line": "A living pixel city. Follow its AI characters as they walk, build and talk.",
+    "brief": "Follow AI characters in a living city.",
     "address": "https://vancouver-pixels.app.communitytokens.org/", "verb": "Play", "pool": true,
     "on": "Several computers at once", "signs": ["pc", "mac", "station"], "think": "Community computers, one for each question",
     "side": "#2a2278", "ink": "#ffd83a",
@@ -305,7 +305,7 @@
       {"src": "/img/showcase/solnechnogorsk-station.webp", "w": 680, "h": 300, "title": "Landmarks", "text": "Podsolnechnaya station, with its green trains, is one of 40.", "alt": "Two green trains in the snow before a station with big red Russian letters on its roof"}
     ],
     "about": [
-      "You watch, fly around, and follow anybody past the lake, the log houses and the station. The season and the weather are those of the place itself.",
+      "You watch, fly around, and go along with its AI characters past the lake, the log houses and the station. The season and the weather are those of the place itself.",
       "The characters choose flats in one five-storey house, furnish them, and decide when to come home. At the door, three babushkas on a bench talk about all of them."
     ],
     "made": [

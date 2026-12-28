@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/past5/communitytokens.org/internal/preview"
 	"github.com/past5/communitytokens.org/internal/store"
 	"github.com/past5/communitytokens.org/web"
 )
@@ -58,7 +59,7 @@ func (g *Gateway) entriesToShow(r *http.Request) []store.ShowcaseEntry {
 
 // shelf is what a page of the site is written from, with the entries of makers in live.
 func (g *Gateway) shelf(live []store.ShowcaseEntry) web.Shelf {
-	s := web.Shelf{Add: g.showcaseAdd()}
+	s := web.Shelf{Site: g.baseURL(), Add: g.showcaseAdd()}
 	for _, e := range live {
 		s.Makers = append(s.Makers, makerEntry(e))
 	}
@@ -125,7 +126,7 @@ func (g *Gateway) showcaseEntry(w http.ResponseWriter, r *http.Request) {
 	}
 	e := makerEntry(live)
 	serveWritten(w, r, web.EntryPage(web.EntryHead{Guest: true, Title: e.Title, Line: e.Line, URL: g.baseURL() + "/showcase/" + e.Name,
-		Image: g.baseURL() + e.Cover, ImageW: coverW, ImageH: coverH, Body: web.EntryBody(e)}))
+		Image: g.baseURL() + makerPreviewPath(live), ImageW: preview.W, ImageH: preview.H, Body: web.EntryBody(e)}))
 }
 
 // gzips keeps gzip's writers from one page to the next, since each takes most of a megabyte.
@@ -133,13 +134,14 @@ var gzips = sync.Pool{New: func() any { return gzip.NewWriter(nil) }}
 
 // serveWritten serves a page that the gateway wrote for this request, with an ETag as every other page of
 // the site has. A full shelf is 100 KB of much the same markup, so a browser that takes gzip gets a tenth
-// of that.
+// of that. A request for a part of the page gets plain bytes, since a piece of a packed page may not open:
+// Slack and Facebook read the tags of a preview from the first part alone.
 func serveWritten(w http.ResponseWriter, r *http.Request, page []byte) {
 	sum := sha256.Sum256(page)
 	h := w.Header()
 	h.Set("Vary", "Accept-Encoding")
 	h.Set("ETag", `W/"`+hex.EncodeToString(sum[:16])+`"`) // weak: the page is the same one, packed or not
-	if web.TakesGzip(r) {
+	if web.TakesGzip(r) && r.Header.Get("Range") == "" {
 		var b bytes.Buffer
 		z, _ := gzips.Get().(*gzip.Writer)
 		defer gzips.Put(z)

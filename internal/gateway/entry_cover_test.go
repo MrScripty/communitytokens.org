@@ -541,6 +541,11 @@ func TestCoverHoldsNoMetadata(t *testing.T) {
 	}
 }
 
+// The tests run side by side and share the gateway's one press. On a busy computer a turn there can come
+// after its five seconds, so in the tests it waits as long as it takes. TestCoverPress has a press of its
+// own for the five.
+func init() { coverDesk.wait = time.Hour }
+
 // TestCoverPress: one picture is decoded at a time. The next waits up to five seconds, and then the
 // answer is that the gateway is busy.
 func TestCoverPress(t *testing.T) {
@@ -575,8 +580,8 @@ func TestCoverPress(t *testing.T) {
 		}
 	})
 
-	if cap(coverDesk.slot) != 1 || coverDesk.wait != 5*time.Second {
-		t.Errorf("the gateway's press takes %d at a time and waits %v", cap(coverDesk.slot), coverDesk.wait)
+	if p := newCoverPress(); cap(p.slot) != 1 || cap(coverDesk.slot) != 1 || p.wait != 5*time.Second {
+		t.Errorf("a press takes %d at a time and waits %v", cap(p.slot), p.wait)
 	}
 	out, ctype, err := normalCover(raw)
 	if err != nil {

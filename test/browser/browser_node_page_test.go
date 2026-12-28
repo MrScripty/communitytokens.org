@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/chromedp/chromedp"
 )
 
 const webLLMModel = "SmolLM2-360M-Instruct-q4f16_1-MLC"
@@ -282,4 +284,43 @@ func TestBrowserNodeDecodesUTF8(t *testing.T) {
 			t.Errorf("max_tokens %d: the answer is %q, want %q", tc.maxTokens, got, tc.want)
 		}
 	}
+}
+
+// TestBrowserNodeBuiltInAI: the page finds the browser's own model, says how far its download is, and
+// answers each call in a session of its own, so a caller's words reach no other caller. Another model
+// ends the last session, which lets the browser unload its own.
+func TestBrowserNodeBuiltInAI(t *testing.T) {
+	p := openNodePage(t, "tab-builtin")
+	defer p.finish(p.s)
+	p.js("a model that is not there yet", `LanguageModel.model = "downloadable"`)
+	p.startLoad("browser-ai")
+	p.contains("#bn-load-status", "25%")
+	p.js("the download ends", `stubDownloaded()`)
+	p.contains("#bn-load-status", "Ready: browser-ondevice-ai")
+
+	p.typeInto("#bn-share-key", p.ownerKey)
+	tabID := p.share()
+	for _, call := range []string{"first", "second"} {
+		if got := p.answer(tabID, strings.Replace(chatHi, "hi", "What was said?", 1)); got != "haha: 1 prompt" {
+			t.Errorf("the %s call got %q, want its own prompt alone and every piece of the answer", call, got)
+		}
+	}
+	if open := eval[int](p.tab, "the open sessions", `LanguageModel.open`); open != 1 {
+		t.Errorf("%d sessions are open after the calls, want the first one alone", open)
+	}
+	p.load(webLLMModel)
+	if open := eval[int](p.tab, "the open sessions", `LanguageModel.open`); open != 0 {
+		t.Errorf("%d sessions are open with another model loaded, want none", open)
+	}
+}
+
+// TestBrowserNodeNoBuiltInAI: a browser whose model cannot run here says so, and offers none.
+func TestBrowserNodeNoBuiltInAI(t *testing.T) {
+	p := openNodePage(t, "tab-nobuiltin")
+	defer p.finish(p.s)
+	p.js("a browser without its model", `sessionStorage.setItem("model", "unavailable")`)
+	p.do("reload", chromedp.Reload())
+	p.contains("#cap-builtin", "LanguageModel (unavailable)")
+	p.startLoad("browser-ai")
+	p.contains("#bn-load-status", "is unavailable here")
 }

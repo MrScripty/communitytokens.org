@@ -80,6 +80,7 @@ cd ../ct-<topic>
 | **Commit subject** | Conventional Commit, <= 72 chars: `<type>: <summary>` or `<type>(<scope>): <summary>` (`feat`, `fix`, `test`, `docs`, `build`, `ci`, `deploy`, `refactor`, `chore`) |
 | **Git hooks** | Keep them on: commit and push without `--no-verify`, and leave out automated tool attribution trailers (`commit-msg` rejects them) |
 | **Local gates** | Run `./check.sh` (all 7 stages must pass). Run `./check.sh browser` whenever you edit `web/` or `test/browser/` |
+| **A new page** | Give it a preview: an entry in `web/preview.go` and a scene in `tools/art/page_previews.py`, as [`tools/art/README.md`](tools/art/README.md) tells |
 | **Tests first** | Write a test that reproduces the bug or verifies the feature. Tests run offline on loopback |
 | **Privacy & honesty** | Keep prompt/answer text out of SQLite and logs. Show only measured, detected or declared figures on the dashboard and ledger |
 | **Decisions & prose** | Add an ADR in `docs/adr/` when making or reversing an architectural decision; follow the Canadian prose rules in `CLAUDE.md` |

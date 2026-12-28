@@ -11,7 +11,10 @@ const homeMakers = 4
 
 // HomePage is the landing page at /: our own entries in shelf order, the newest of other makers behind
 // them, and the empty box where s knows of a form. It has one shelf, so s.Page counts for nothing.
-func HomePage(s Shelf) []byte {
+func HomePage(s Shelf) []byte { return tagged(homePage(s), PreviewTags("/", s.Site)) }
+
+// homePage is HomePage without the tags of its preview, which Handler writes for each request.
+func homePage(s Shelf) []byte {
 	d := homeShelves{Entries: Entries(), Makers: s.Makers[:min(homeMakers, len(s.Makers))], Add: s.Add}
 	d.Credits = creditsOf(slices.Concat(d.Entries, d.Makers))
 	return fill("home", d)

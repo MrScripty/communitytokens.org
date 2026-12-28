@@ -24,10 +24,42 @@ import (
 // stubTabEngines stands in for the engines a tab runs, inside this test alone: Chrome's built-in
 // AI, which reports no token counts, and a GPU for WebLLM to find. While window.stubEndless is set
 // an answer goes on until the page stops it.
+//
+// LanguageModel is a class, as in Chrome: https://developer.chrome.com/docs/ai/prompt-api. It says
+// "unavailable" to a page that names no language, a new model has to be downloaded first, a session
+// remembers its prompts until it is destroyed, and each chunk of a stream is the next piece of the
+// answer.
 const stubTabEngines = `
-Object.defineProperty(window, "LanguageModel", { configurable: true, value: {
-	availability: async () => "available",
-	create: async () => ({ async *promptStreaming(prompt, options) {
+window.LanguageModel = class LanguageModel {
+	static model = sessionStorage.getItem("model") || "available";
+	static open = 0;
+	static async availability(options) {
+		const speaks = (list) => Array.isArray(list) && list.length > 0 && list.every((e) => e.type === "text" && e.languages.join() === "en");
+		return options && speaks(options.expectedInputs) && speaks(options.expectedOutputs) ? LanguageModel.model : "unavailable";
+	}
+	static async create(options) {
+		if (await LanguageModel.availability(options) === "unavailable") throw new DOMException("The session cannot be created.", "NotSupportedError");
+		const downloads = new EventTarget();
+		if (options.monitor) options.monitor(downloads);
+		const loaded = (part) => downloads.dispatchEvent(new ProgressEvent("downloadprogress", { loaded: part, total: 1 }));
+		loaded(0);
+		if (LanguageModel.model !== "available") {
+			loaded(0.25);
+			await new Promise((done) => { window.stubDownloaded = done; });
+			LanguageModel.model = "available";
+		}
+		loaded(1);
+		return new LanguageModel([]);
+	}
+	constructor(said) { this.said = said; LanguageModel.open++; }
+	async clone() { return new LanguageModel([...this.said]); }
+	destroy() { this.said = null; LanguageModel.open--; }
+	async *promptStreaming(prompt, options) {
+		this.said.push(prompt);
+		if (prompt === "What was said?") {
+			yield* ["ha", "ha", ": ", String(this.said.length), " prompt"];
+			return;
+		}
 		yield "Built-in ";
 		while (window.stubEndless) {
 			await new Promise((r) => setTimeout(r, 10));
@@ -35,8 +67,8 @@ Object.defineProperty(window, "LanguageModel", { configurable: true, value: {
 			yield "word ";
 		}
 		yield "answer.";
-	} }),
-} });
+	}
+};
 Object.defineProperty(navigator, "gpu", { configurable: true, value: {
 	requestAdapter: async () => ({ info: { vendor: "stub" } }),
 } });`

@@ -36,7 +36,7 @@ var (
 )
 
 // coverPress makes covers one at a time, since a decoded picture can take a fifth of the server's
-// memory.
+// memory. The previews of shared links are drawn on the same one (drawn.go).
 type coverPress struct {
 	slot chan struct{}
 	wait time.Duration
@@ -49,6 +49,20 @@ func newCoverPress() *coverPress {
 	return &coverPress{slot: make(chan struct{}, 1), wait: coverWait}
 }
 
+// take waits for the press to be free and reports whether it was in time. Whoever took it leaves it.
+func (p *coverPress) take() bool {
+	late := time.NewTimer(p.wait)
+	defer late.Stop()
+	select {
+	case p.slot <- struct{}{}:
+		return true
+	case <-late.C:
+		return false
+	}
+}
+
+func (p *coverPress) leave() { <-p.slot }
+
 // normalCover turns the picture a maker sent into the one the gateway serves: 720x960, upright, at
 // most 150 KB, a PNG or a JPEG that holds the pixels alone. The error is one of the refusals above.
 func normalCover(raw []byte) (out []byte, ctype string, err error) {
@@ -60,14 +74,10 @@ func (p *coverPress) normal(raw []byte) (out []byte, ctype string, err error) {
 	if err != nil {
 		return nil, "", err
 	}
-	late := time.NewTimer(p.wait)
-	defer late.Stop()
-	select {
-	case p.slot <- struct{}{}:
-	case <-late.C:
+	if !p.take() {
 		return nil, "", errCoverBusy
 	}
-	defer func() { <-p.slot }()
+	defer p.leave()
 
 	m, err := pic.draw(raw)
 	if pic.memory > 32<<20 {

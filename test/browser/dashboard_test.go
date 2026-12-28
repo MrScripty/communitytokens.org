@@ -71,6 +71,8 @@ type fakeAPI struct {
 	boxesDelay  time.Duration    // how long /api/boxes takes to answer
 	offline     int              // how many of the boxes, from the last one back, are offline
 	down        []string         // the paths that answer 500
+	away        []string         // the paths whose connection closes without an answer
+	cardSet     map[string]any   // fields of every card a test sets over the defaults; a nil value leaves the field out
 	activityAt  []time.Time      // when each /api/activity request arrived
 	activityAsk []string         // and its query
 	paged       bool             // /api/activity keeps to its limit and gives the journal's end, as the gateway does
@@ -107,11 +109,14 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			f.activityAt, f.activityAsk = append(f.activityAt, time.Now()), append(f.activityAsk, r.URL.RawQuery)
 		}
 		f.hits[r.URL.Path]++
-		down, offline, paged, ahead := f.down, f.offline, f.paged, f.ahead
+		down, away, offline, paged, ahead := f.down, f.away, f.offline, f.paged, f.ahead
 		f.mu.Unlock()
 		if slices.Contains(down, r.URL.Path) {
 			http.Error(w, "{}", http.StatusInternalServerError)
 			return
+		}
+		if slices.Contains(away, r.URL.Path) {
+			panic(http.ErrAbortHandler)
 		}
 		var body any
 		switch r.URL.Path {
@@ -121,11 +126,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 				return
 			case <-time.After(delay):
 			}
-			cards := f.cards(boxes)
-			for i := max(0, len(cards)-offline); i < len(cards); i++ {
-				cards[i]["status"], cards[i]["in_flight"], cards[i]["queue"] = "offline", 0, 0
-			}
-			body = cards
+			body = f.cards(boxes, offline)
 		case "/api/stats":
 			s := f.stats(boxes)
 			for k, v := range statsSet {
@@ -188,7 +189,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			}
 		default:
 			name, ok := strings.CutPrefix(r.URL.Path, "/api/boxes/")
-			for _, c := range f.cards(boxes) {
+			for _, c := range f.cards(boxes, offline) {
 				if ok && c["name"] == name {
 					body = c
 				}
@@ -249,7 +250,10 @@ func (f *fakeAPI) set(boxes []standIn, events []map[string]any) {
 	f.boxes, f.events = slices.Clone(boxes), slices.Clone(events)
 }
 
-func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
+func (f *fakeAPI) cards(boxes []standIn, offline int) []map[string]any {
+	f.mu.Lock()
+	over := maps.Clone(f.cardSet)
+	f.mu.Unlock()
 	out := []map[string]any{}
 	for i, b := range boxes {
 		out = append(out, map[string]any{
@@ -262,6 +266,16 @@ func (f *fakeAPI) cards(boxes []standIn) []map[string]any {
 			"models": []any{map[string]any{"name": "qwen2.5:0.5b", "parameters": "494.03M", "quantization": "Q4_K_M", "context_length": 32768,
 				"context_label": "served"}},
 		})
+		if i >= len(boxes)-offline {
+			out[i]["status"], out[i]["in_flight"], out[i]["queue"] = "offline", 0, 0
+		}
+		for k, v := range over {
+			if v == nil {
+				delete(out[i], k)
+			} else {
+				out[i][k] = v
+			}
+		}
 	}
 	return out
 }

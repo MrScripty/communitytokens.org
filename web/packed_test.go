@@ -48,6 +48,11 @@ func TestFilesPacked(t *testing.T) {
 		if again := get(path, "Accept-Encoding", "gzip", "If-None-Match", etag); again.Code != http.StatusNotModified {
 			t.Errorf("%s with its ETag: %d", path, again.Code)
 		}
+		// Slack and others ask for the first part alone, and a piece of a packed file opens for nobody.
+		if part := get(path, "Accept-Encoding", "gzip", "Range", "bytes=0-99"); part.Code != http.StatusPartialContent || part.Header().Get("Content-Encoding") != "" ||
+			!bytes.Equal(part.Body.Bytes(), plain.Body.Bytes()[:100]) {
+			t.Errorf("%s: its first part comes as %d %v", path, part.Code, part.Header())
+		}
 		for _, no := range []string{"gzip;q=0", "br", "xgzip", "identity"} {
 			if got := get(path, "Accept-Encoding", no); got.Header().Get("Content-Encoding") != "" || got.Body.Len() != plain.Body.Len() {
 				t.Errorf("%s: with Accept-Encoding %q the file comes packed", path, no)

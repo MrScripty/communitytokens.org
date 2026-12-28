@@ -75,7 +75,8 @@ the credits, and Add yours in them are left out of part one. The site's menu sta
    moment recorded from the city, with its date, until part three makes it live.
 2. **The shelves.** All, Games, Apps, Stories and guides. Entries on community
    computers stand first and carry a lit strip, "Played by community computers".
-   Then the others, the newest first.
+   Then the others, the newest first. Nine stories and guides have a cover of our
+   own drawing and a line of their own; any other stands in cloth with its title.
 3. **Add yours.** Three steps and an empty box. It arrived with part three below,
    since the pages promise only what is built.
 

@@ -1,11 +1,11 @@
 // The leaderboard: the Hall of Fame of founding players and the Top Contributors board, both from
 // /api/leaderboard, refreshed every 5 seconds while the page is in view. Every value goes into the
 // page as text (textContent), every image address is checked against the site's own paths first, and
-// a refresh that fails leaves the boards as they were.
+// a refresh changes what changed: one that fails leaves the boards as they were.
 "use strict";
 
 document.addEventListener("DOMContentLoaded", () => {
-  const { $, BOX_RE, num, say, call } = CT;
+  const { $, BOX_RE, num, setText, say, call } = CT;
   const REFRESH = 5000;
   const ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   const ICON_IMG = /^\/img\/icons\/[a-z0-9-]+-24\.png$/;
@@ -109,18 +109,82 @@ document.addEventListener("DOMContentLoaded", () => {
     return span;
   }
 
+  // update makes a row read as fresh does. A cell that has not changed stays, and so does the player's
+  // link, so the focus and a selection in them hold.
+  function update(li, fresh) {
+    li.className = fresh.className;
+    const next = [...fresh.children];
+    [...li.children].forEach((cell, i) => {
+      if (cell.isEqualNode(next[i])) {
+        return;
+      }
+      const link = cell.querySelector(".hero-link");
+      const to = next[i].querySelector(".hero-link");
+      if (!link || !to) {
+        cell.replaceWith(next[i]);
+        return;
+      }
+      setText(link, to.textContent);
+      const parts = [...next[i].children];
+      for (const e of [...cell.children]) {
+        if (e !== link) {
+          e.remove();
+        }
+      }
+      link.before(...parts.slice(0, parts.indexOf(to)));
+      link.after(...parts.slice(parts.indexOf(to) + 1));
+    });
+  }
+
+  // fill puts rows, each [key, row], in a board's list. A key that is there already keeps its row. The
+  // focus follows a row that moves and a link to more badges that is made anew; from a row that leaves
+  // it goes to the window's title.
+  const boards = { "hall-rows": new Map(), "contrib-rows": new Map() }; // key -> its row
+  function fill(id, title, rows) {
+    const list = $(id);
+    const kept = boards[id];
+    const active = list.contains(document.activeElement) ? document.activeElement : null;
+    const row = active && active.closest("li");
+    const keys = new Set(rows.map(([key]) => key));
+    for (const [key, li] of kept) {
+      if (!keys.has(key)) {
+        li.remove();
+        kept.delete(key);
+      }
+    }
+    rows.forEach(([key, fresh], i) => {
+      if (kept.has(key)) {
+        update(kept.get(key), fresh);
+      } else {
+        kept.set(key, fresh);
+      }
+      const li = kept.get(key);
+      if (list.children[i] !== li) {
+        list.insertBefore(li, list.children[i] || null);
+      }
+    });
+    if (active && active !== document.activeElement) {
+      let to = active.isConnected ? active : row.querySelector(".badge-more") || row.querySelector(".hero-link");
+      if (!row.isConnected) {
+        to = $(title);
+        to.tabIndex = -1;
+      }
+      to.focus({ preventScroll: true });
+    }
+  }
+
   function show(v) {
     const founding = v.founding.filter(validFounding);
     const slots = Math.max(count(v.slots) ? v.slots : 0, founding.length, 7);
     const rows = [];
     for (let i = 0; i < slots; i++) {
-      rows.push(hallRow(i + 1, founding[i]));
+      rows.push([founding[i] ? founding[i].box : i + 1, hallRow(i + 1, founding[i])]);
     }
-    $("hall-rows").replaceChildren(...rows);
-    $("lb-status").textContent = "Founding players: " + (count(v.founding_count) ? v.founding_count : founding.length) +
-      " | Recruitment: " + (v.recruitment_open ? "OPEN" : "CLOSED");
+    fill("hall-rows", "hall-title", rows);
+    setText($("lb-status"), "Founding players: " + (count(v.founding_count) ? v.founding_count : founding.length) +
+      " | Recruitment: " + (v.recruitment_open ? "OPEN" : "CLOSED"));
     const top = v.contributors.filter(validContributor);
-    $("contrib-rows").replaceChildren(...top.map(contributorRow));
+    fill("contrib-rows", "contrib-title", top.map((r) => [r.box, contributorRow(r)]));
     $("contrib-empty").hidden = top.length > 0;
     document.querySelector(".lb-top-cols").hidden = top.length === 0;
   }
