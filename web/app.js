@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { $, num, plural, BOX_RE, show, setText, say, reveal, clock, call, poller, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
+  const { $, num, plural, BOX_RE, show, setText, say, reveal, clock, call, poller, served, eventText, callsText, setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick } = CT;
   // Card values are the producer's to set. Only these shapes go into a shell or Python example.
   const SAFE_MODEL = /^[A-Za-z0-9._:\/@+-]{1,128}$/;
   const SAFE_BASE = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/v1$/;
@@ -80,7 +80,7 @@
   // old and when it is from.
   let cards = [];
   let named = false; // whether the gateway's name came
-  const readAt = { boxes: null, figures: null }; // when each last came
+  const readAt = { boxes: null, figures: null, activity: null }; // when each last came
   const map = createNetworkMap({ alone: true });
   const networkPoller = poller(pollNetwork, NETWORK_EVERY);
 
@@ -120,9 +120,13 @@
     }
   }
 
+  const old = (what, at) => what + " did not load." + (at ? " What you see is from " + clock(at) + "." : " Trying again.");
+
+  // One poll reads the boxes, the figures and the activity. The activity has a line of its own for a
+  // read that failed, so the map's line waits for the first two alone.
   async function pollNetwork() {
+    const activity = pollActivity();
     const [boxes, figures] = await Promise.all([pollBoxes(), pollFigures(), named ? null : readName()]);
-    const old = (what, at) => what + " did not load." + (at ? " What you see is from " + clock(at) + "." : " Trying again.");
     let line = "";
     if (!boxes && !figures) {
       const at = readAt.boxes && readAt.figures ? new Date(Math.min(readAt.boxes, readAt.figures)) : null;
@@ -133,6 +137,165 @@
       line = old("The figures", readAt.figures);
     }
     say($("net-status"), line, line !== "");
+    await activity;
+  }
+
+  // ---- Recent activity ----
+
+  // What the boxes did in the last hour, a few lines beside the map (ADR 0075): one came online, one went
+  // offline and stayed so, one answered calls, which share a line a box. The rest of the journal is on the
+  // dashboard. Every time on it runs by the gateway's clock, so a wrong clock here misleads nobody.
+  const MINUTE = 60000;
+  const COVERS = 60; // minutes
+  const SETTLED = 2 * MINUTE; // a drop shorter than this is left out; an agent tries again within 30 s
+  const LIGHTS = MINUTE; // a call older than this, read late, lights no box
+  const EVENTS_READ = 200; // events a read asks for, the most the gateway gives
+  const EVENTS_KEPT = 500;
+  const EVENT_LINES = 5;
+  let after = null; // the place in the journal the next read goes on from
+  let kept = []; // events with a line here, oldest first
+  let since = 0; // from when on the page has every event
+
+  // readEvents reads the newest events, or those after a place in the journal; null when it failed.
+  async function readEvents(cursor) {
+    const r = await call("GET", "/api/activity?" + (cursor === null ? "" : "after=" + cursor + "&") + "limit=" + EVENTS_READ);
+    if (!r.ok || !r.data || !Array.isArray(r.data.events) || !Number.isInteger(r.data.next_after)) {
+      return null;
+    }
+    const events = r.data.events.filter((e) => e && Number.isInteger(e.id) && typeof e.ts === "string" && !Number.isNaN(Date.parse(e.ts)))
+      .sort((a, b) => a.id - b.id).map((e) => ({ e: e, at: Date.parse(e.ts) }));
+    return { events: events, full: r.data.events.length >= EVENTS_READ, next: r.data.next_after, now: Number.isNaN(r.date) ? Date.now() : r.date };
+  }
+
+  // pollActivity reads what is new. When the journal ends before the page's place in it (a database put
+  // back from a backup), or a full page says that more waits than one read holds, the page takes the
+  // newest events afresh and drops what it had: two reads at most.
+  async function pollActivity() {
+    let read = await readEvents(after);
+    const afresh = after === null || (read !== null && (read.next < after || read.full));
+    if (afresh && after !== null) {
+      read = await readEvents(null);
+    }
+    if (!read) {
+      say($("home-events-status"), old("The activity", readAt.activity), true);
+      show("home-events-span", false); // the hour ran up to the time that line gives
+      return;
+    }
+    if (afresh) {
+      kept = [];
+      since = read.full && read.events.length > 0 ? read.events[0].at : 0;
+    }
+    for (const ev of read.events) {
+      keep(ev);
+      if (!afresh && ev.e.kind === "call" && served(ev.e) && read.now - ev.at < LIGHTS) {
+        map.flash(ev.e.box);
+      }
+    }
+    after = read.next;
+    readAt.activity = new Date();
+    showActivity(read.now);
+    say($("home-events-status"), "");
+  }
+
+  // keep takes an event the panel has a line for. A box back within SETTLED takes its drop away and adds
+  // nothing, so a restart of the gateway leaves no trace. A box back after longer came online. Where the
+  // read began in the middle of a restart, the drop itself is out of sight.
+  function keep(ev) {
+    const { box, kind } = ev.e;
+    if (typeof box !== "string" || !BOX_RE.test(box) || !(kind === "box_online" || kind === "box_offline" || (kind === "call" && served(ev.e)))) {
+      return;
+    }
+    if (kind === "box_online") {
+      const drop = kept.findLast((k) => k.e.box === box && k.e.kind === "box_offline");
+      kept = kept.filter((k) => k !== drop);
+      if (ev.at - (drop ? drop.at : since) < SETTLED) {
+        return;
+      }
+    }
+    kept.push(ev);
+    if (kept.length > EVENTS_KEPT) {
+      since = kept.shift().at;
+    }
+  }
+
+  function ago(ms) {
+    const minutes = Math.floor(ms / MINUTE);
+    const hours = Math.floor(minutes / 60);
+    if (minutes < 1) {
+      return "under 1 min ago";
+    }
+    return minutes < 60 ? minutes + " min ago" : hours < 48 ? hours + " h ago" : num(Math.floor(hours / 24)) + " days ago";
+  }
+
+  // showActivity writes the lines as of now, newest first, or the plain line of a quiet network. The hour
+  // is shorter while the page has fewer events than that.
+  function showActivity(now) {
+    const minutes = Math.min(COVERS, Math.floor((now - since) / MINUTE));
+    const from = minutes < 1 ? since : now - minutes * MINUTE;
+    const settledAt = (k) => k.e.kind !== "box_offline" || now - k.at >= SETTLED;
+    // The newest settled event stays past the hour, for the quiet line: a drop beside it may yet end.
+    const newest = kept.findLast(settledAt);
+    kept = kept.filter((k) => k === newest || k.at >= now - COVERS * MINUTE);
+    const words = (events) => (events[0].kind === "call" ? callsText(events) : eventText(events[events.length - 1]));
+    const settled = kept.filter(settledAt);
+    const lines = new Map(); // box and kind -> its line, the latest last
+    for (const k of settled) {
+      if (k.at >= from) {
+        const key = k.e.box + " " + k.e.kind;
+        const events = lines.has(key) ? lines.get(key).events : [];
+        events.push(k.e);
+        lines.delete(key);
+        lines.set(key, { key: key, events: events, at: k.at });
+      }
+    }
+    const shown = [...lines.values()].reverse().slice(0, EVENT_LINES).map((l) => ({ key: l.key, words: words(l.events), at: l.at, ago: ago(now - l.at) }));
+    writeLines(shown);
+    const period = "In the last " + (minutes === COVERS ? "hour" : minutes > 0 ? minutes + " min" : Math.max(1, Math.ceil((now - since) / 1000)) + " s");
+    setText($("home-events-span"), period);
+    show("home-events-span", shown.length > 0);
+    show("home-quiet", shown.length === 0);
+    if (shown.length === 0) {
+      const last = settled[settled.length - 1];
+      const text = document.createElement("span");
+      text.append("The network is quiet: no box came online or answered a call " + period.replace("In", "in") + ".",
+        ...(last ? [" Before that: ", ...words([last.e]), ", " + ago(now - last.at) + "."] : []));
+      if ($("home-quiet").textContent !== text.textContent) {
+        $("home-quiet").replaceChildren(text);
+      }
+    }
+  }
+
+  // writeLines puts the lines in the list. A line that is there already keeps its row, and a text that
+  // has not changed is left alone, so a selection in it holds.
+  const rows = new Map(); // key -> its row
+  function writeLines(lines) {
+    const list = $("home-events");
+    const keys = new Set(lines.map((l) => l.key));
+    for (const [key, li] of rows) {
+      if (!keys.has(key)) {
+        li.remove();
+        rows.delete(key);
+      }
+    }
+    lines.forEach((l, i) => {
+      let li = rows.get(l.key);
+      if (!li) {
+        li = document.createElement("li");
+        li.append(document.createElement("span"), " ", document.createElement("time"));
+        rows.set(l.key, li);
+      }
+      const text = document.createElement("span");
+      text.append(...l.words);
+      if (li.firstElementChild.textContent !== text.textContent) {
+        li.firstElementChild.replaceWith(text);
+      }
+      li.lastElementChild.dateTime = new Date(l.at).toISOString();
+      setText(li.lastElementChild, l.ago);
+      if (list.children[i] !== li) {
+        list.insertBefore(li, list.children[i] || null);
+      }
+    });
+    show(list, lines.length > 0);
   }
 
   // The map is laid out for the drawing's size and the page's font.

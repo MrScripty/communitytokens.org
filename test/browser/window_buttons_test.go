@@ -692,7 +692,7 @@ func TestWindowButtons(t *testing.T) {
 
 func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.open(f.origin()+"/", "true")
-	w.checkChrome(7, siteFace)
+	w.checkChrome(8, siteFace)
 	w.checkMotion()
 	head, art, how, share, key := "CommunityTokens.org", "Global Compute Network", "How it works", "Compute provider: share your computer", "AI user: get an API key"
 	centre := "The Compute Community Centre for the People"

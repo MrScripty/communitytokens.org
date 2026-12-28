@@ -525,10 +525,32 @@ func TestBidiIsolation(t *testing.T) {
 		}
 	}
 	// Every use of a location goes through place() or isolated().
-	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash+read(t, "network-map.js"), -1) {
+	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash+common+read(t, "network-map.js"), -1) {
 		if !strings.Contains(m, "place(") && !strings.Contains(m, "isolated(") && !strings.Contains(m, "// bidi:") &&
 			!strings.Contains(m, "location.hash") && !strings.Contains(m, "location.pathname") && !strings.Contains(m, "location.replace") {
 			t.Errorf("a location is used outside place() or isolated(): %s", strings.TrimSpace(m))
+		}
+	}
+}
+
+// TestEventsShareTheirWords: the dashboard and the home page word an event with the same code, in
+// common.js, and neither keeps words of its own for one (ADR 0075).
+func TestEventsShareTheirWords(t *testing.T) {
+	common := read(t, "common.js")
+	for _, words := range []string{`" came online"`, `" went offline"`, `" served a call; its engine reported no token counts"`, `" ended with status "`} {
+		if strings.Count(common, words) != 1 {
+			t.Errorf("common.js has %q %d times, want once", words, strings.Count(common, words))
+		}
+		for _, name := range []string{"dashboard.js", "app.js"} {
+			if strings.Contains(read(t, name), words) {
+				t.Errorf("%s words an event itself: %q", name, words)
+			}
+		}
+	}
+	for _, name := range []string{"dashboard.js", "app.js"} {
+		js := read(t, name)
+		if taken := regexp.MustCompile(`const \{[^}]*\bserved, [^}]*\beventText\b[^}]*\} = CT;`); !taken.MatchString(js) || strings.Contains(js, "function served(") {
+			t.Errorf("%s does not take served and eventText from common.js", name)
 		}
 	}
 }

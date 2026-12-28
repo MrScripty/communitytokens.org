@@ -189,7 +189,7 @@ func TestHomeMapHalfRead(t *testing.T) {
 }
 
 // TestHomeMapStaysPut: the page keeps the wheel and the keys over the map, which does not move, and
-// one read of the boxes and the figures every ten seconds feeds it. It reads no other gateway.
+// one read of the boxes, the figures and the activity every ten seconds feeds the page. It reads no other gateway.
 func TestHomeMapStaysPut(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
@@ -208,10 +208,10 @@ func TestHomeMapStaysPut(t *testing.T) {
 	if got := eval[string](p, "the fingers the page keeps", `getComputedStyle(document.querySelector("#net")).touchAction`); got != "auto" {
 		t.Errorf("the map's touch-action is %q, want auto: a pinch on it zooms the page", got)
 	}
-	boxes, stats := f.hit("/api/boxes"), f.hit("/api/stats")
+	boxes, stats, activity := f.hit("/api/boxes"), f.hit("/api/stats"), f.hit("/api/activity")
 	pause(t.Context(), 11*time.Second)
-	if b, s := f.hit("/api/boxes")-boxes, f.hit("/api/stats")-stats; b < 1 || b > 2 || s < 1 || s > 2 {
-		t.Errorf("in 11 seconds the page read the boxes %d times and the figures %d times, want 1 or 2 of each", b, s)
+	if b, s, a := f.hit("/api/boxes")-boxes, f.hit("/api/stats")-stats, f.hit("/api/activity")-activity; b < 1 || b > 2 || s < 1 || s > 2 || a < 1 || a > 2 {
+		t.Errorf("in 11 seconds the page read the boxes %d times, the figures %d times and the activity %d times, want 1 or 2 of each", b, s, a)
 	}
 	if after := eval[string](p, "the drawing later", homeDrawing); after != before {
 		t.Error("the map moved")
