@@ -1955,6 +1955,18 @@ i {
   --side-colour: #05051a;
 }
 
+.books [data-book="warden"] {
+  --side-colour: #120a2c;
+}
+
+.books [data-book="warden-qwen-image-demo"] {
+  --side-colour: #143e36;
+}
+
+.books [data-book="icon-library"] {
+  --side-colour: #046a72;
+}
+
 .books .slot::before {
   width: 300px;
   margin-left: -146px;

@@ -80,6 +80,9 @@
     "civic-brief": ["/img/showcase/book-civicbrief-180.webp", "How Vancouver council voted, item by item."],
     "community-portfolio": ["/img/showcase/book-chronicles-180.webp", "A photo archive of community events."],
     "photo-archive-200": ["/img/showcase/book-photos-180.webp", "Computers side by side describe 200 photos."],
+    "warden": ["/img/showcase/book-warden-180.webp", "The horned knight watches the box."],
+    "warden-qwen-image-demo": ["/img/showcase/book-painted-180.webp", "Three sample pictures made on the box warden."],
+    "icon-library": ["/img/showcase/book-icons-180.webp", "Pixel icons in the style of a 1990s desktop."],
   };
   const WIDTHS = [120, 180, 240, 360];
 
