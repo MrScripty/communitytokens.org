@@ -8,7 +8,7 @@
 # tests the release gate.
 #
 # Usage: scripts/test/test_targets.sh
-# bash 3.2 (macOS) or later.
+# bash 3.2 (macOS) or later; python3.
 set -euo pipefail
 export LC_ALL=C
 
@@ -289,6 +289,13 @@ admin invite --target frankfurt
 check "--target after the command belongs to the command" "0 ${hub} sudo -u ct /opt/ct/ct-gateway admin invite --target frankfurt" "${rc} $(cat "${work}/ssh")"
 admin --target singapore invite x
 check "admin.sh refuses a target without a server" "1 " "${rc} $(cat "${work}/ssh")"
+admin showcase-picture rev_a
+check "admin.sh showcase-picture runs when its output goes to a file" "0 ${hub} sudo -u ct /opt/ct/ct-gateway admin showcase-picture rev_a" "${rc} $(cat "${work}/ssh")"
+# Over SSH the server sees a pipe, so admin.sh itself looks for the terminal: here a pseudo-terminal.
+run python3 -I -c 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' \
+	bash "${deploy}/admin.sh" --target frankfurt showcase-picture rev_a
+check "admin.sh showcase-picture refuses a terminal" "1 " "${rc} $(cat "${work}/ssh")"
+says "the refusal shows the redirect" "showcase-picture REVISION > cover.png"
 beacon_config=/var/lib/ct-beacon/constellation-beacon.json
 admin --target frankfurt beacon status
 check "admin.sh runs a beacon command with the unit's config" \

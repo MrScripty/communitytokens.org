@@ -91,6 +91,20 @@ CREATE TABLE IF NOT EXISTS showcases (
   updated_at INTEGER NOT NULL,
   html TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS showcases_updated ON showcases(updated_at DESC);
+CREATE TABLE IF NOT EXISTS showcase_entries (
+  revision TEXT PRIMARY KEY, name TEXT NOT NULL, key_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('game','app')),
+  title TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+  made_by TEXT NOT NULL DEFAULT '', made TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL CHECK (state IN ('waiting','live','ask','declined','removed','replaced')),
+  reason TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
+  pool INTEGER NOT NULL DEFAULT 0 CHECK (pool IN (0,1)), paid INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0,1)),
+  claims_pool INTEGER NOT NULL DEFAULT 0 CHECK (claims_pool IN (0,1)),
+  cover_type TEXT NOT NULL DEFAULT '', sent_at INTEGER NOT NULL, decided_at INTEGER NOT NULL DEFAULT 0, cover BLOB);
+CREATE INDEX IF NOT EXISTS showcase_entries_name ON showcase_entries(name);
+CREATE INDEX IF NOT EXISTS showcase_entries_key ON showcase_entries(key_id, sent_at);
+CREATE UNIQUE INDEX IF NOT EXISTS showcase_entries_waiting ON showcase_entries(name) WHERE state='waiting';
+CREATE UNIQUE INDEX IF NOT EXISTS showcase_entries_live ON showcase_entries(name) WHERE state='live';
 CREATE TABLE IF NOT EXISTS browser_tabs (
   id TEXT PRIMARY KEY,
   key_id TEXT NOT NULL,
@@ -197,13 +211,15 @@ var addedColumns = [][3]string{
 // busy_timeout and foreign_keys are in the DSN, so every pooled connection gets them, and so does
 // the admin CLI, a second process on the same file. _txlock=immediate makes a transaction take the
 // write lock at BEGIN, where busy_timeout applies, so it waits for the other process instead of
-// failing when a read inside it would later upgrade to a write.
+// failing when a read inside it would later upgrade to a write. secure_delete writes zeros over what
+// a delete or an update drops: SQLite otherwise leaves the old bytes in the file until it needs the
+// room, and a backup copies them.
 //
 // The migrations run in one transaction: a second process opening the database at the same moment
 // waits at BEGIN and then finds every table, column and index made, and a fresh database is
 // written once.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=secure_delete(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}

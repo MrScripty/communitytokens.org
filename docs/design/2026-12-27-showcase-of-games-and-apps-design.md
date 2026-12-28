@@ -120,6 +120,7 @@ deploy/admin.sh showcase-picture REVISION > cover.png
 deploy/admin.sh showcase-approve REVISION [--pool]
 deploy/admin.sh showcase-ask REVISION "REASON"
 deploy/admin.sh showcase-decline REVISION "REASON"
+deploy/admin.sh showcase-decline-key LABEL "REASON"
 deploy/admin.sh showcase-remove NAME
 ```
 
@@ -147,7 +148,8 @@ the strip until Sev gives it again.
   writes a new file of a fixed size. What it serves is its own picture and carries
   none of the original's hidden data. The page loads pictures from our site alone.
 - **Text** shows as it was typed, HTML included. Control and direction characters
-  come out, and the queue marks a title that mixes alphabets.
+  come out, and the queue marks a title that mixes alphabets or has letters that
+  the checks do not know.
 - **Names.** Our own games' names and the words the routes use are reserved. A title
   or a maker's name that claims to be Community Tokens or the Foundation is refused.
   The name of an entry that was removed stays with its maker.

@@ -32,7 +32,7 @@ const usage = `usage:
   ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
                    [--alias vancouver.communitytokens.org] [--gateway-name "TEXT"]
-                   [--donate-url https://buy.stripe.com/...] [--receipt-key PATH]
+                   [--donate-url https://buy.stripe.com/...] [--receipt-key PATH] [--showcase-entries]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
   ct-gateway beacon COMMAND (opt-in Constellation enrollment and heartbeats)
   ct-gateway version`
@@ -80,6 +80,7 @@ type serveConfig struct {
 	db, listen, internalListen, dl, domain, origin, donate, receiptKey string
 	alias, gatewayName                                                 string
 	minAgentVersion, latestAgentVersion, updateReason                  string
+	showcaseEntries                                                    bool
 }
 
 // receiptKeyFile is the receipt key's file name beside the database when --receipt-key is unset.
@@ -105,6 +106,8 @@ func parseServe(args []string) (serveConfig, error) {
 		"https://donate.stripe.com/...; unset, the page shows none")
 	fs.StringVar(&c.receiptKey, "receipt-key", "", "the gateway's Ed25519 receipt key, made with mode 0600 when absent\n"+
 		"(default "+receiptKeyFile+" beside --db)")
+	fs.BoolVar(&c.showcaseEntries, "showcase-entries", false, "take the games and apps that makers send for the showcase; unset, the gateway\n"+
+		"refuses them with the hub's address and lists none")
 	fs.StringVar(&c.minAgentVersion, "min-agent-version", "", "oldest ct-agent MAJOR.MINOR.PATCH accepted; unset accepts every version")
 	fs.StringVar(&c.latestAgentVersion, "latest-agent-version", "", "latest published ct-agent MAJOR.MINOR.PATCH for advisory update notices\n"+
 		"(default: this gateway's stamped release version)")
@@ -164,6 +167,7 @@ func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.Pr
 	nodes := gateway.NewNodeHub(st, time.Now, key, c.domain)
 	gw.SetNodes(nodes)
 	gw.DLDir = c.dl
+	gw.ShowcaseEntries = c.showcaseEntries
 	gw.Site = web.Handler()
 	gw.Chat = web.Chat()
 	return hub, nodes, gw, nil
@@ -211,6 +215,8 @@ func serve(ctx context.Context, args []string) error {
 	hub.StartBadgeSweep(ctx)
 	// The boxes' scores, which order the pool: read from the ledger now and every 15 seconds.
 	gw.StartScores(ctx)
+	// The text of showcase entries that went away 30 days ago is cleared now and once a day.
+	gw.StartEntryPrune(ctx)
 	errc := make(chan error, 2)
 	go func() { errc <- pub.Serve(pubLn) }()
 	go func() { errc <- internal.Serve(intLn) }()

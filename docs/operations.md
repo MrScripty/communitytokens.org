@@ -1,8 +1,9 @@
 # Operations
 
 How merges, gate changes, flaky tests, the change freeze, CI outages, a way
-back to SSH, switching a box off, a key that floods the boxes, the nightly
-backups, adding a region, the receipt key and the catalog refresh work.
+back to SSH, switching a box off, a key that floods the boxes, the showcase
+queue, the nightly backups, adding a region, the receipt key and the catalog
+refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -383,6 +384,107 @@ same way.
 
 **Afterwards**, count the ledger again. When the flood is over, undo
 `pause-keys` and `rate-limit`.
+
+## The showcase queue
+
+Makers send games and apps for the Showcase page, and each version waits until
+the steward decides on it (ADR 0078). A gateway takes them once
+`ct-gateway serve` has the flag `--showcase-entries`, which the units leave out
+today. Without it the gateway refuses what makers send and lists none, whatever
+its database holds. These commands work on the hub.
+
+**See what waits**, the oldest first:
+
+```
+deploy/admin.sh showcase-queue
+```
+
+Each version has a REVISION of its own, and every decision names one. A line
+marked `check` asks for a second look: a title or a maker's name that mixes
+alphabets or has letters that the checks do not know, with its letters spelled
+out, or an address that differs from the live version's.
+
+**Look at it.** Save the picture to a file and open it. It is a PNG or a JPEG,
+as the queue says:
+
+```
+deploy/admin.sh showcase-picture REVISION > cover.png
+```
+
+Then open the address in a private window, with no key and no account in it, and
+play. The gateway never opened that address. Check that:
+
+- it is the game or the app that the title, the line and the picture describe;
+- it follows the Community Rules at
+  `https://communitytokens.org/security#community-rules`, the picture included;
+- a game that costs money says so: the queue has `costs money`;
+- it is its maker's to show, as far as you can tell.
+
+**Decide.** The maker reads the state and the reason with the key they sent it
+with. A reason is at most 500 characters:
+
+```
+deploy/admin.sh showcase-approve REVISION
+deploy/admin.sh showcase-ask REVISION "REASON"
+deploy/admin.sh showcase-decline REVISION "REASON"
+```
+
+- An approval shows at the next request, in place of the version that was live.
+- When the maker sends a new version while you look, the old REVISION is
+  refused and the answer names the one that waits. Look at that one first.
+- `showcase-ask` leaves the entry's live version on the showcase, and so does
+  `showcase-decline`. A declined version loses its picture at once and its text
+  after 30 days.
+
+**Give the strip** "Played by community computers" once you have seen the game
+call them. Calls from a page show in the browser's network panel, at an address
+under `communitytokens.org`. Calls from the maker's own server show in the
+ledger while you play. The maker's word alone is no ground for it:
+
+```
+deploy/admin.sh showcase-approve REVISION --pool
+```
+
+The same command gives the strip to a version that is live already. A later
+version keeps it at the same address, and a new address drops it.
+
+**Take an entry down.** It goes at the next request, with a version that waits,
+and the name stays with its maker's key. Copies of it stay in the nightly
+backups for up to 407 days:
+
+```
+deploy/admin.sh showcase-remove NAME
+```
+
+A maker who lost their key has to ask for this, since the key alone changes an
+entry or takes it down. Our own games and apps come with the site's code, and a
+pull request takes one off.
+
+**A key that sends junk.** Disable it first, so that it sends no more, then
+decline what it has waiting. The queue shows the key's label and id:
+
+```
+deploy/admin.sh disable-key LABEL
+deploy/admin.sh showcase-decline-key LABEL "REASON"
+```
+
+`disable-key` has no undo, and it stops the key's calls to the boxes too. A
+disabled key can no longer read the reason, and the answer says so. It also names
+the key's live entries, which stay until `showcase-remove`.
+
+**Once a month, look over the live addresses.** A site can change after it was
+approved. This lists each name, address and approval, with `strip` on those that
+have it:
+
+```
+curl -fsS https://communitytokens.org/api/showcase/entries |
+  jq -r '.[] | [.name, .address, .approved_at, (if .pool then "strip" else "" end)] | @tsv'
+```
+
+Open each in a private window. Take down one that is gone, that became another
+site or that breaks the Community Rules. The strip has no command of its own to
+take it off: when a game stopped calling community computers, take the entry down
+and ask its maker to send it again.
 
 ## Tools and nodes
 
