@@ -151,3 +151,24 @@ func TestHomeHosts(t *testing.T) {
 		onHost(t, e, "GET", host, "/").want(t, http.StatusNotFound)
 	}
 }
+
+// TestHomeFoundingLine: the share door says that computers which join become founding members until the end of
+// the day in Genesis Member's rule, Vancouver time, by the gateway's clock, and from then on it does not.
+func TestHomeFoundingLine(t *testing.T) {
+	t.Parallel()
+	fc := clockAt(time.Date(2026, 12, 31, 23, 59, 59, 0, vancouver))
+	e := newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.Site = web.Handler() })
+	const line = "Computers that join by 31 December 2026 are founding members."
+	before := e.do("GET", "/", nil).want(t, http.StatusOK)
+	if !strings.Contains(string(before.body), line) {
+		t.Error("in the last second of the day the line is gone")
+	}
+	fc.Advance(time.Second)
+	after := e.do("GET", "/", nil).want(t, http.StatusOK)
+	if strings.Contains(string(after.body), "founding members") {
+		t.Error("the line stands in the new year")
+	}
+	if before.hdr.Get("ETag") == after.hdr.Get("ETag") {
+		t.Error("the page without the line has the ETag of the one with it, so a browser keeps the old one")
+	}
+}

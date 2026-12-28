@@ -41,7 +41,11 @@ func (g *Gateway) home(w http.ResponseWriter, r *http.Request) {
 	}
 	live := slices.Clone(g.entriesToShow(r)) // the store keeps its list for the next request
 	slices.SortStableFunc(live, func(a, b store.ShowcaseEntry) int { return b.DecidedAt.Compare(a.DecidedAt) })
-	serveWritten(w, r, web.HomePage(g.shelf(live)))
+	s := g.shelf(live)
+	if last, open := foundingUntil(g.now()); open {
+		s.Founding = last.Format("2 January 2006")
+	}
+	serveWritten(w, r, web.HomePage(s))
 }
 
 // entriesToShow are the live entries of makers for a page of the site, none where this gateway takes no

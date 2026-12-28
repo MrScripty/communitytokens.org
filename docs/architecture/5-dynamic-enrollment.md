@@ -324,7 +324,7 @@ The owner of a box can invite somebody without the operator ([ADR 0086](../adr/0
 | Who invited | the invite says: Confirm refers the new box to the inviter, whatever `referred_by` the page sent | the `?ref` of the link, which the page sends as `referred_by` |
 | For a taken name | it stays open and counts as no invite, so the box and its owner key have to be enabled, and the owner key's limit of 5 starts a minute and 20 in 24 hours holds. The box keeps who invited it first | it is used up, and lets a disabled box or a box with a disabled owner key enroll again |
 
-The link an owner sends is `<gateway>/?ref=<box>#invite=<code>`. A browser keeps what stands after the `#` to itself, so opening the link sends the code to no server and leaves it in no log. A script on the page can read it, so the page has to take it out of the address before a script from elsewhere runs. Code: `internal/gateway/invites.go`, `internal/store/invites.go`.
+The link an owner sends is `<gateway>/?ref=<box>#invite=<code>`. A browser keeps what stands after the `#` to itself, so opening the link sends the code to no server and leaves it in no log. A script on the page can read it, so `web/invite-link.js`, the first script of the landing page, takes it out of the address before another one runs. The page puts it in the masked invite field, opens the form at its first step and leaves the choice of a gateway out of the second. A code of another form than `cti_` and 52 characters is left out, and the page says so. A refusal of the invite, at start or at Confirm, opens the second step with the answer beside the field. Code: `internal/gateway/invites.go`, `internal/store/invites.go`, `web/invite-link.js`, `web/app.js` (`takeInvite`, `fieldOf`).
 
 ## Refusals a producer can meet
 
@@ -379,6 +379,6 @@ From the live tests on `https://communitytokens.org` on 11 December 2026, on a M
 - `deploy/admin.sh`: the operator's SSH command
 - `deploy/Caddyfile`: TLS, the log filter, the proxy to the gateway
 - `deploy/ct-gateway.service`: listeners, database and downloads folder
-- `web/index.html`, `web/app.js`, `web/common.js`: the enrollment form, polls, Confirm, the owner key display
+- `web/index.html`, `web/invite-link.js`, `web/app.js`, `web/common.js`: the enrollment form, polls, Confirm, the owner key display
 - `web/dashboard.js`: the card poll
 - `docs/demo/test-log.md`: measured times

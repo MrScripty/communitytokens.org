@@ -61,6 +61,18 @@ three mock-ups on 28 December 2026. The design is
   their door, also from an invite link. The list of gateways (ADR 0063) stands in the
   second step, "Where will it join?". Every field kept its id and its rules, and the
   protocol of the enrolment is unchanged.
+- **An owner's link fills in the invite.** `/?ref=<box>#invite=<code>` (ADR 0086) opens
+  the share door at its first step with the code in the masked field.
+  `web/invite-link.js` runs before every other script and puts `#share-your-computer` in
+  the address in place of the code. The second step then says who sent the invite and has
+  a button to see or change it. The list of gateways stays out of it, since an invite
+  works on one gateway alone. The page stores no code, so after a reload it says to open
+  the link again. The field empties once the box is live. On a phone the first step asks
+  to open the link on the computer to share, since the last step is a command for it.
+- **The mail address stands as text** wherever the page offers to write for a code, since a
+  mail link opens nothing on a computer without a mail program.
+- **The share door names the last day for founding members** while that day lasts. The
+  gateway writes the line by its clock and Genesis Member's rule, so it goes by itself.
 - **One lime wire** runs from the gateway on the map through the sign, the shelf and the
   steps to the community hall. `home.js` draws the part above the sign, because its way
   depends on where the map puts the gateway. The rest is in `home.css`. On this page the

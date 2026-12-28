@@ -19,7 +19,7 @@ func HomePage(s Shelf) []byte { return tagged(homePage(s), PreviewTags("/", s.Si
 
 // homePage is HomePage without the tags of its preview, which Handler writes for each request.
 func homePage(s Shelf) []byte {
-	d := homeShelves{Entries: Entries(), Makers: s.Makers[:min(homeMakers, len(s.Makers))], Add: s.Add}
+	d := homeShelves{Entries: Entries(), Makers: s.Makers[:min(homeMakers, len(s.Makers))], Add: s.Add, Founding: s.Founding}
 	all := len(d.Entries) + len(d.Makers)
 	if d.Add.Form() != "" {
 		all++
@@ -36,6 +36,7 @@ type homeShelves struct {
 	Entries, Makers []Entry
 	Add             Add
 	Credits         credits
+	Founding        string // as Shelf has it
 }
 
 // homeStanding is an entry in its place on the landing page, where the first box is the largest. The card

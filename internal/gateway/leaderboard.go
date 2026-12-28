@@ -134,6 +134,14 @@ func (g *Gateway) leaderboardBody(ctx context.Context) ([]byte, error) {
 	return c.body, nil
 }
 
+// foundingUntil is the last day of Genesis Member's rule, Vancouver time, and whether a box that joins at now
+// still becomes a founding player.
+func foundingUntil(now time.Time) (last time.Time, open bool) {
+	gb, _ := badges.Get(genesisBadge) // the manifest is compiled in, and TestManifest holds it to have the badge
+	deadline := dayAfter(gb.Params)
+	return deadline.AddDate(0, 0, -1), now.Before(deadline)
+}
+
 func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leaderboardView, error) {
 	v := leaderboardView{Founding: []foundingRow{}, Contributors: []contributorRow{}}
 	boxes, err := g.st.ListBoxes(ctx)
@@ -152,11 +160,8 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 	if err != nil {
 		return v, err
 	}
-	if gb, ok := badges.Get(genesisBadge); ok {
-		deadline := dayAfter(gb.Params)
-		v.RecruitmentOpen = now.Before(deadline)
-		v.FoundingUntil = deadline.AddDate(0, 0, -1).Format(time.DateOnly)
-	}
+	last, open := foundingUntil(now)
+	v.RecruitmentOpen, v.FoundingUntil = open, last.Format(time.DateOnly)
 	var shown []store.Box
 	byName := map[string]store.Box{}
 	for _, b := range boxes {

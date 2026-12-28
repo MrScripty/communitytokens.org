@@ -92,11 +92,17 @@ type site struct {
 
 func startSite(t *testing.T) *site {
 	t.Helper()
+	return startSiteAt(t, time.Now)
+}
+
+// startSiteAt is startSite with a clock of the gateway's own.
+func startSiteAt(t *testing.T, now func() time.Time) *site {
+	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub(t.Context(), st, time.Now)
+	hub := gateway.NewHub(t.Context(), st, now)
 	hub.PingEvery, hub.OfflineAfter = 2*time.Second, offlineAfter
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain

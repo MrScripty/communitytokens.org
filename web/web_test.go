@@ -16,7 +16,7 @@ import (
 
 var (
 	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html", "entry.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "showcase-add.js", "entry.js", "hero.js", "home.js", "security.js", "window-buttons.js"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "showcase-add.js", "entry.js", "hero.js", "home.js", "invite-link.js", "security.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -57,6 +57,7 @@ func TestHandler(t *testing.T) {
 		"/img/apple-touch-icon.png":            "image/png",
 		"/home.css":                            "text/css; charset=utf-8",
 		"/home.js":                             "text/javascript; charset=utf-8",
+		"/invite-link.js":                      "text/javascript; charset=utf-8",
 		"/img/hall.webp":                       "image/webp",
 		"/img/hall.png":                        "image/png",
 		"/img/icons/icons.json":                "application/json",
@@ -153,7 +154,7 @@ var links = map[string]bool{
 // the address before the first paint.
 func TestPageKeepsToCSP(t *testing.T) {
 	wantScripts := map[string][]string{
-		"index.html":       {`<script src="/common.js" defer>`, `<script src="/network-map.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/app.js" defer>`, `<script src="/home.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"index.html":       {`<script src="/invite-link.js">`, `<script src="/common.js" defer>`, `<script src="/network-map.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/app.js" defer>`, `<script src="/home.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"dashboard.html":   {`<script src="/common.js">`, `<script src="/network-map.js">`, `<script src="/dashboard.js">`, `<script src="/presence.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
@@ -869,12 +870,12 @@ func TestPageCopy(t *testing.T) {
 		"<h3>A public ledger counts every answered call</h3> <p>A row holds the box, the model, the times, and how long the question and the answer were. It holds no prompt or answer text.</p>",
 		`<p>Compute provider</p>`, `<h2 id="share-title">Share your computer</h2>`,
 		"<p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>",
-		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", "<li>An invite code, which we send you</li>", ">Begin, 4 steps<",
+		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", `<li>An invite code, which we send you: write to <span class="mail">sev@economyofwisdom.com</span></li>`, ">Begin, 4 steps<",
 		`<p>AI user</p>`, `<h2 id="key-title">Get an API key</h2>`,
 		"<p>Call the community's computers from your own code. Any OpenAI-compatible client can use the key.</p>",
 		"<li>One notice to read and accept</li>", ">Begin, 2 steps<", `href="/messenger">Chat in the browser<`,
 		"Start one on the computer you want to share. Our command looks for it in any of these four:",
-		"<b>No invite code yet?</b> Write to us, and we send you one.",
+		`<b>No invite code yet?</b> Write to <span class="mail">sev@economyofwisdom.com</span>, and we send you one.`,
 		"An invite code works only on the gateway that made it.",
 		"Your box name and its saved owner key bring it back without a new invite code.",
 		"There is room at the table", "Share a computer, put your game on the shelf, or help build the site on GitHub.",
