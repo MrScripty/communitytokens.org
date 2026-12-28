@@ -184,7 +184,7 @@ Every route the gateway serves. Hosts: **apex** is `communitytokens.org`; **box*
 | POST | `/api/boxes/{name}/leave` | apex | the box's owner key as `Authorization: Bearer`, and its box token in the body | `leaveNetwork`, `internal/gateway/leave.go` | Takes the box off the network as admin `release-name` does, and drops its agent at once (ADR 0069). One 403 for an unknown box and every wrong secret; 200 with `already_left` when the box had left. |
 | GET | `/api/ledger` | apex | none | `ledger`, `internal/gateway/api.go:1096` | Newest ledger rows (50 by default, 500 at most) and totals per box, leaving out the rows of disabled boxes. |
 | GET | `/api/stats` | apex | none | `serveStats`, `internal/gateway/api.go:1391` | The dashboard's counts, three of which the landing page shows too, and the 60-minute throughput, through the stats cache. |
-| GET | `/api/activity` | apex | none | `activity`, `internal/gateway/api.go:1599` | A page of the events journal, `?after=<id>&limit=<1 to 200>`. |
+| GET | `/api/activity` | apex | none | `activity`, `internal/gateway/api.go:1599` | A page of the events journal, `?after=<id>&limit=<1 to 200>`. The dashboard reads it every 2 seconds and the landing page every 10 (ADR 0075). |
 | GET | `/api/badges` | apex | none | `badgeLibrary`, `internal/gateway/api.go:1678` | The badge library. |
 | GET | `/api/stickers` | apex | none | `stickerLibrary`, `internal/gateway/api.go:1690` | The sticker library. |
 | GET | `/api/leaderboard` | apex | none | `serveLeaderboard`, `internal/gateway/leaderboard.go:79` | The leaderboard, through a cache of 2 seconds. |

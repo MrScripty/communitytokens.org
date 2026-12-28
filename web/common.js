@@ -91,7 +91,8 @@ window.CT = (function () {
   const LATE = "The server did not answer in time. Check the connection and try again.";
 
   // call sends one request to the site's own API and returns {ok, status, data, message}. A status
-  // of 0 means the server could not be reached or did not answer in time.
+  // of 0 means the server could not be reached or did not answer in time. date is the server's clock
+  // when it answered, in ms, NaN when the answer lacks one.
   async function call(method, path, opts) {
     const o = opts || {};
     const init = { method: method, headers: Object.assign({}, o.headers), cache: "no-store" };
@@ -106,15 +107,16 @@ window.CT = (function () {
     try {
       res = await fetch(path, init);
     } catch (e) {
-      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again.", retryAfter: "" };
+      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again.", retryAfter: "", date: NaN };
     }
+    const date = Date.parse((res.headers && res.headers.get("Date")) || "");
     const retryAfter = res.headers ? res.headers.get("Retry-After") || "" : "";
     let data = null;
     try {
       data = await res.json(); // the same signal bounds the body
     } catch (e) {
       if (late(e)) {
-        return { ok: false, status: 0, data: null, message: LATE, retryAfter: "" };
+        return { ok: false, status: 0, data: null, message: LATE, retryAfter: "", date: date };
       }
       data = null;
     }
@@ -122,7 +124,7 @@ window.CT = (function () {
     if (!res.ok && !message) {
       message = "The server answered " + res.status + ".";
     }
-    return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter };
+    return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter, date: date };
   }
 
   // poller runs fn every `every` ms, one call at a time, and sleeps while the tab is hidden.
@@ -189,6 +191,68 @@ window.CT = (function () {
       }
     }
   });
+
+  // ---- The activity journal's events in words, for the dashboard and the home page (ADR 0075) ----
+
+  const finite = (v) => typeof v === "number" && Number.isFinite(v);
+
+  // who is the box name, and " · <location>" when one was declared.
+  function who(e) {
+    const parts = [document.createTextNode(typeof e.box === "string" ? e.box : "")];
+    const loc = typeof e.location === "string" ? e.location : ""; // bidi: shown below through place()
+    if (loc) {
+      parts.push(document.createTextNode(" · "), place(loc));
+    }
+    return parts;
+  }
+
+  // served tells whether a call's event is of one a box answered.
+  function served(e) {
+    return e.status >= 200 && e.status < 300;
+  }
+
+  // tokensOf is a call's tokens as the engine reported them, null without its report.
+  function tokensOf(e) {
+    return finite(e.prompt_tokens) && finite(e.completion_tokens) ? e.prompt_tokens + e.completion_tokens : null;
+  }
+
+  // eventText is an event's words, as nodes and texts, or null for an event that has none.
+  function eventText(e) {
+    if (typeof e.box !== "string") {
+      return null;
+    }
+    switch (e.kind) {
+      case "box_online":
+        return [...who(e), " came online"];
+      case "box_offline":
+        return [...who(e), " went offline"];
+      case "call": {
+        if (!served(e)) {
+          const bad = document.createElement("span");
+          bad.className = "bad";
+          bad.textContent = "A call to " + e.box + " ended with status " + e.status;
+          return [bad];
+        }
+        const t = tokensOf(e);
+        return [e.box + (t === null ? " served a call; its engine reported no token counts" : " served " + plural(t, "token", "tokens"))];
+      }
+      case "badge_awarded":
+        return typeof e.label === "string" && e.label ? [e.box + " received the " + e.label + " badge"] : null;
+    }
+    return null;
+  }
+
+  // callsText is the words for the calls one box answered, taken together. Their tokens are the sum of
+  // the engine's reports, and the words say when some calls had none.
+  function callsText(calls) {
+    const reports = calls.map(tokensOf).filter((t) => t !== null);
+    let tokens = ", tokens not reported";
+    if (reports.length > 0) {
+      tokens = ", " + plural(reports.reduce((a, b) => a + b), "token", "tokens") +
+        (reports.length < calls.length ? " reported for " + num(reports.length) + " of them" : "");
+    }
+    return [calls[0].box + " answered " + plural(calls.length, "call", "calls") + tokens];
+  }
 
   // secrets holds values shown masked, by the id of the element that shows them. Copy reads
   // the value from here, so copying never reveals it on the screen.
@@ -514,6 +578,7 @@ window.CT = (function () {
 
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
+    who, served, tokensOf, eventText, callsText,
     setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, playLive,
   };
 })();

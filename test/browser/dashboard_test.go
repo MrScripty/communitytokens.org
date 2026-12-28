@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -71,6 +72,9 @@ type fakeAPI struct {
 	offline     int              // how many of the boxes, from the last one back, are offline
 	down        []string         // the paths that answer 500
 	activityAt  []time.Time      // when each /api/activity request arrived
+	activityAsk []string         // and its query
+	paged       bool             // /api/activity keeps to its limit and gives the journal's end, as the gateway does
+	ahead       time.Duration    // how far the Date of /api/activity runs ahead of the clock
 	leaderboard map[string]any   // the /api/leaderboard a test sets; nil gives an empty board
 	banter      map[string]any   // the /api/banter a test sets; nil gives idle bunny
 	hits        map[string]int
@@ -100,10 +104,10 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
 		board, ledgerTotal, statsSet, banter, gateways := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet), maps.Clone(f.banter), f.gateways
 		if r.URL.Path == "/api/activity" {
-			f.activityAt = append(f.activityAt, time.Now())
+			f.activityAt, f.activityAsk = append(f.activityAt, time.Now()), append(f.activityAsk, r.URL.RawQuery)
 		}
 		f.hits[r.URL.Path]++
-		down, offline := f.down, f.offline
+		down, offline, paged, ahead := f.down, f.offline, f.paged, f.ahead
 		f.mu.Unlock()
 		if slices.Contains(down, r.URL.Path) {
 			http.Error(w, "{}", http.StatusInternalServerError)
@@ -142,6 +146,10 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 					next = max(next, id)
 				}
 			}
+			if paged {
+				list, next = pageOf(events, list, r.URL.Query())
+			}
+			w.Header().Set("Date", time.Now().Add(ahead).UTC().Format(http.TimeFormat))
 			body = map[string]any{"events": list, "next_after": next}
 		case "/api/ledger":
 			rows := ledgerRows
@@ -205,6 +213,28 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		srv.Close()
 	})
 	return f
+}
+
+// pageOf is the gateway's page of a journal: list, the events after the one asked for, cut to the
+// limit, and the cursor for the next read. Without after it is the newest events.
+func pageOf(events, list []map[string]any, q url.Values) ([]map[string]any, int) {
+	limit, err := strconv.Atoi(q.Get("limit"))
+	if err != nil {
+		limit = 50
+	}
+	end := 0
+	for _, e := range events {
+		id, _ := e["id"].(int)
+		end = max(end, id)
+	}
+	if q.Get("after") == "" {
+		return list[max(0, len(list)-limit):], end
+	}
+	if len(list) >= limit {
+		list = list[:limit]
+		end, _ = list[limit-1]["id"].(int)
+	}
+	return list, end
 }
 
 // origin is the page's address: the .localhost domain, as the walk's gateway uses it.

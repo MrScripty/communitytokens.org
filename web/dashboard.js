@@ -33,7 +33,7 @@
 
 function main(handed, takeKey) {
   let consumerKey = handed;
-  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, copyText, keyOnClick, svgEl, place, isolated } = CT;
+  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, copyText, keyOnClick, svgEl, place, isolated, who, served, tokensOf, eventText: recentText } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
   const TOP_EVERY = 5000; // Top boxes, as often as the leaderboard page reads /api/leaderboard
@@ -416,16 +416,6 @@ function main(handed, takeKey) {
     renderRecent();
   }
 
-  // who is the box name, and " · <location>" when one was declared.
-  function who(e) {
-    const parts = [document.createTextNode(typeof e.box === "string" ? e.box : "")];
-    const loc = typeof e.location === "string" ? e.location : ""; // bidi: shown below through place()
-    if (loc) {
-      parts.push(document.createTextNode(" · "), place(loc));
-    }
-    return parts;
-  }
-
   function hardware(box) {
     const c = cards.find((x) => x.name === box);
     const h = c && c.hardware;
@@ -440,14 +430,6 @@ function main(handed, takeKey) {
       parts.push(num(h.memory_gb) + " GB");
     }
     return parts.length ? " (" + parts.join(", ") + ")" : "";
-  }
-
-  function served(e) {
-    return e.status >= 200 && e.status < 300;
-  }
-
-  function tokens(e) {
-    return finite(e.prompt_tokens) && finite(e.completion_tokens) ? e.prompt_tokens + e.completion_tokens : null;
   }
 
   // consoleLine writes one event as a terminal line, for example
@@ -475,7 +457,7 @@ function main(handed, takeKey) {
         break;
       case "call":
         if (served(e)) {
-          const t = tokens(e);
+          const t = tokensOf(e);
           p.append(["call finished", e.box, model, t === null ? "tokens not reported" : plural(t, "token", "tokens"),
             finite(e.tokens_per_second) ? num(e.tokens_per_second) + " tok/s" : ""].filter(Boolean).join(" "));
         } else {
@@ -500,29 +482,6 @@ function main(handed, takeKey) {
     if (lines.length && (jump || atEnd)) {
       box.scrollTo({ top: box.scrollHeight, behavior: jump || reduceMotion.matches ? "auto" : "smooth" });
     }
-  }
-
-  // recentText is an event's line in Recent Activity, or null when it has none.
-  function recentText(e) {
-    if (typeof e.box !== "string") {
-      return null;
-    }
-    switch (e.kind) {
-      case "box_online":
-        return [...who(e), " came online"];
-      case "box_offline":
-        return [...who(e), " went offline"];
-      case "call": {
-        if (!served(e)) {
-          return [span("bad", "A call to " + e.box + " ended with status " + e.status)];
-        }
-        const t = tokens(e);
-        return [e.box + (t === null ? " served a call; its engine reported no token counts" : " served " + plural(t, "token", "tokens"))];
-      }
-      case "badge_awarded":
-        return typeof e.label === "string" && e.label ? [e.box + " received the " + e.label + " badge"] : null;
-    }
-    return null;
   }
 
   function renderRecent() {
