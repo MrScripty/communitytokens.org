@@ -16,9 +16,9 @@ const foundingLine = "Computers that join by 31 December 2026 are founding membe
 // heroesPart is the section of the landing page with the hero of the day and the windows.
 func heroesPart(t *testing.T) *node {
 	t.Helper()
-	found := parsePage(t, "index.html", read(t, "index.html")).find(func(n *node) bool { return n.attr["id"] == "heroes" })
+	found := parsePage(t, "index.html", read(t, "index.html")).find(func(n *node) bool { return n.attr["id"] == "the-heroes" })
 	if len(found) != 1 || found[0].tag != "section" {
-		t.Fatalf("the landing page has %d sections with the id heroes, want one", len(found))
+		t.Fatalf("the landing page has %d sections with the id the-heroes, want one", len(found))
 	}
 	return found[0]
 }
@@ -29,7 +29,7 @@ func heroesPart(t *testing.T) *node {
 func TestHomeHeroesPart(t *testing.T) {
 	page := read(t, "index.html")
 	var at []int
-	for _, id := range []string{`id="community-showcase"`, `class="strung"`, `id="heroes"`, `id="how-it-works"`} {
+	for _, id := range []string{`id="community-showcase"`, `class="strung"`, `id="the-heroes"`, `id="how-it-works"`} {
 		at = append(at, strings.Index(page, id))
 	}
 	if !slices.IsSorted(at) || at[0] < 0 {

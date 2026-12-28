@@ -14,7 +14,7 @@
   // The agent prints the site's address with #<box>. Cards live on the dashboard, so a fragment that could
   // be a box's name goes there, but for the parts of this page that links lead to. Any other id on the page
   // is one that a box may have for a name.
-  const PARTS = ["main", "network-window", "games-title", "community-showcase", "heroes", "how-it-works", "share-your-computer", "get-an-api-key",
+  const PARTS = ["main", "network-window", "games-title", "community-showcase", "the-heroes", "how-it-works", "share-your-computer", "get-an-api-key",
     "update-agent", "join-the-community", "compute-community-centre"];
   function followBox() {
     let name = "";
