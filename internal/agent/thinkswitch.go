@@ -95,8 +95,11 @@ func listedSwitch(ctx context.Context, client *http.Client, url, model string) s
 		if !named {
 			continue
 		}
-		if o := m.Capabilities.Reasoning.Options; slices.Contains(o, "off") || slices.Contains(o, "none") {
+		switch o := m.Capabilities.Reasoning.Options; {
+		case slices.Contains(o, "off") || slices.Contains(o, "none"):
 			return proto.SwitchEffort
+		case len(o) > 0: // "on" alone, or levels
+			return proto.SwitchAlways
 		}
 		return proto.SwitchNone
 	}

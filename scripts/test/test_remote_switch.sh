@@ -211,8 +211,10 @@ STATE=${host}/var/lib/ct
 DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
 BEACON_STATE=${host}/var/lib/ct-beacon
+ALERT_STATE=${host}/var/lib/ct-alert
 uname() { echo aarch64; }
 sqlite3() { :; }
+runuser() { printf 'runuser %s\n' "$*" >>"${host}/calls"; }
 ensure_user() { :; }
 install_caddy() { caddy_changed=0; }
 take_lock() { :; }
@@ -231,6 +233,7 @@ systemctl() { # FAIL_SYSTEMCTL names the unit whose calls fail
 	"is-active ct-backup.timer") echo "${TIMER:-active}" ;;
 	"is-failed ct-backup.service") echo "${COPY:-inactive}" ;;
 	"is-active ct-beacon.service") echo "${BEACON:-active}" ;;
+	"is-active ct-alert.timer") echo "${ALERT_TIMER:-active}" ;;
 	*) ;;
 	esac
 	[[ -z "${FAIL_SYSTEMCTL:-}" || "$*" != *"${FAIL_SYSTEMCTL}"* ]]
@@ -292,7 +295,7 @@ upload() {
 	: >"${j}/SHA256SUMS"
 	for f in ct-gateway-linux-arm64 ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 \
 		ct-agent-linux-amd64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64 \
-		install.sh; do
+		install.sh LICENSE THIRD_PARTY_NOTICES; do
 		if [[ -n "${NO_EXEC:-}" && "${f}" = ct-exec-* ]]; then continue; fi
 		if [[ ! -e "${j}/${f}" ]]; then printf '%s\n' "${f}" >"${j}/${f}"; fi
 		printf '0  %s\n' "${f}" >>"${j}/SHA256SUMS"
@@ -362,7 +365,7 @@ on_host "${h}" "" job 20261211T000003Z-ddddddd deploy ddddddd || true
 live=$(readlink "${h}/opt/ct")
 expect_config "a healthy deploy keeps its new units and Caddyfile" "${h}" "${new_config}" "${live##*/}"
 dl_files=$(find "${live}/dl" -type f -exec basename {} \; 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')
-want_dl="SHA256SUMS ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64 install.sh "
+want_dl="LICENSE SHA256SUMS THIRD_PARTY_NOTICES ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64 install.sh "
 if [[ "${dl_files}" = "${want_dl}" ]]; then
 	pass "a healthy deploy puts the agent and ct-exec downloads into the release's dl/"
 else
@@ -464,6 +467,99 @@ printf 'broken\n' >"${back}/config/ct-backup.service"
 mkdir -p "${h}/jobs/20261224T000105Z-rollback"
 on_host "${h}" "" job 20261224T000105Z-rollback rollback "${live}" || true
 expect_copy "a rollback to a release with a broken copy job keeps the one installed" "${h}" "eeeeeee eeeeeee eeeeeee fffffff" eeeeeee
+
+# The steward's mails (ADR 0090), which the hub alone sends.
+with_alert() { # with_alert HOST ID REV: upload, and the parts of the mails as a deploy to the hub adds them
+	upload "$@"
+	printf '#!/bin/bash\necho mail %s\n' "$3" >"$1/jobs/$2/ct-alert.sh"
+	printf 'mail unit %s\n' "$3" >"$1/jobs/$2/ct-alert.service"
+	printf 'mail timer %s\n' "$3" >"$1/jobs/$2/ct-alert.timer"
+	printf 'ALERT_TOPIC=topic-%s\n' "$3" >"$1/jobs/$2/alert.env"
+}
+alert_parts() { # alert_parts HOST: the revision that each installed part names, or a dash
+	local f out='' rev
+	for f in usr/local/lib/ct/ct-alert.sh etc/systemd/system/ct-alert.service etc/systemd/system/ct-alert.timer etc/ct/alert.env; do
+		rev=-
+		if [[ -f "$1/${f}" ]]; then rev=$(grep -o -E '[a-f]{7}' "$1/${f}" | head -n 1 || true); fi
+		out="${out}${rev:-other} "
+	done
+	printf '%s' "${out% }"
+}
+h=${work}/host-alert
+new_host "${h}"
+upload "${h}" 20261228T000001Z-aaaaaaa aaaaaaa
+on_host "${h}" "" job 20261228T000001Z-aaaaaaa deploy aaaaaaa || true
+got=$(alert_parts "${h}")
+check "a deploy without the mails, as on another gateway, installs none of them" "- - - -" "${got}"
+if [[ -e "${h}/var/lib/ct-alert" ]]; then fail "it makes no folder for them"; else pass "it makes no folder for them"; fi
+if grep -Fq "WARNING: the steward's mails" "${h}/out"; then fail "it does not warn of them"; else pass "it does not warn of them"; fi
+
+with_alert "${h}" 20261228T000002Z-bbbbbbb bbbbbbb
+: >"${h}/calls"
+on_host "${h}" "" job 20261228T000002Z-bbbbbbb deploy bbbbbbb || true
+got=$(alert_parts "${h}")
+check "a healthy deploy installs the mails" "bbbbbbb bbbbbbb bbbbbbb bbbbbbb" "${got}"
+if [[ -d "${h}/var/lib/ct-alert/out" && -d "${h}/var/lib/ct-alert/refused" ]]; then pass "the folders are there"; else fail "the folders are there"; fi
+if grep -Fxq "systemctl restart ct-alert.timer" "${h}/calls" && grep -Fxq "systemctl enable --quiet ct-alert.timer" "${h}/calls"; then pass "its timer runs"; else fail "its timer runs"; fi
+
+with_alert "${h}" 20261228T000003Z-ccccccc ccccccc
+printf 'if then\n' >"${h}/jobs/20261228T000003Z-ccccccc/ct-alert.sh"
+on_host "${h}" "" job 20261228T000003Z-ccccccc deploy ccccccc || true
+live=$(readlink "${h}/opt/ct")
+got=$(alert_parts "${h}")
+check "a deploy with a broken part goes live and keeps the earlier mails" "ccccccc bbbbbbb bbbbbbb bbbbbbb bbbbbbb" "${live##*-} ${got}"
+if grep -Fq "WARNING: the steward's mails" "${h}/out"; then pass "it warns"; else fail "it warns"; fi
+rm "${live}/config/ct-alert.sh"
+with_alert "${h}" 20261228T000004Z-ddddddd ddddddd
+rm "${h}/jobs/20261228T000004Z-ddddddd/alert.env"
+on_host "${h}" "" job 20261228T000004Z-ddddddd deploy ddddddd || true
+if grep -Fq "the upload has no alert.env" "${h}/out"; then pass "a deploy that lacks a part names it"; else fail "a deploy that lacks a part names it"; fi
+
+# A rollback to a release without the desk says what stops, and leaves neither pictures nor sessions behind.
+: >"${h}/calls"
+mkdir -p "${h}/jobs/20261228T000005Z-rollback"
+live=$(readlink "${h}/opt/ct")
+older=$(cat "${h}/opt/ct-releases/PREVIOUS")
+rm -f "${older}"/config/ct-alert.*
+on_host "${h}" "" job 20261228T000005Z-rollback rollback "${live}" || true
+if grep -Fq "the steward gets no mails and has no desk until the next deploy: look at the queue with deploy/admin.sh showcase-queue" "${h}/out"; then
+	pass "a rollback past the desk says what stops"
+else
+	fail "a rollback past the desk says what stops"
+fi
+if grep -Fq "DELETE FROM showcase_undo_rows" "${h}/calls" && grep -Fq "DELETE FROM desk_sessions" "${h}/calls"; then
+	pass "it deletes what Undo kept and the sessions"
+else
+	fail "it deletes what Undo kept and the sessions"
+fi
+: >"${h}/calls"
+mkdir -p "${h}/jobs/20261228T000006Z-rollback"
+older=$(readlink "${h}/opt/ct")
+on_host "${h}" "" job 20261228T000006Z-rollback rollback "${older}" || true
+if grep -Fq "DELETE FROM" "${h}/calls"; then fail "a rollback to a release with the desk deletes nothing"; else pass "a rollback to a release with the desk deletes nothing"; fi
+
+alert_says() { # alert_says NAME TEXT [ENV=VALUE...]: status prints TEXT about the mails
+	local name=$1 text=$2
+	shift 2
+	env "$@" bash "${work}/job.sh" "${root}/deploy/remote.sh" "${h}" "" status >"${h}/out" 2>&1 || true
+	if grep -Fq -- "${text}" "${h}/out" && grep -Fxq "listening:" "${h}/out"; then pass "${name}"; else
+		fail "${name}: want '${text}'"
+		sed 's/^/      /' "${h}/out"
+	fi
+}
+printf 'ALERT_TOPIC=\n' >"${h}/etc/ct/alert.env"
+alert_says "status says when the mails have no topic" "steward's mails:  no topic is configured"
+printf 'ALERT_TOPIC=arn:x\n' >"${h}/etc/ct/alert.env"
+alert_says "status says when none went yet" "steward's mails:  none sent yet, 0 waiting"
+touch "${h}/var/lib/ct-alert/last-sent"
+printf 'a\n\nb' >"${h}/var/lib/ct-alert/out/new.mail"
+printf 'a\n\nb' >"${h}/var/lib/ct-alert/refused/old.mail"
+alert_says "status gives the last mail and how many wait" ", 1 waiting"
+alert_says "status warns of a refused mail" "WARNING: AWS refused 1 of them"
+alert_says "status warns when the timer is off" "WARNING: ct-alert.timer is inactive" ALERT_TIMER=inactive
+rm -r "${h}/etc/ct/alert.env"
+alert_says "status says when the mails are not installed" "steward's mails:  none on this server"
+h=${work}/host-copy
 
 # What status says about the last copy.
 says() { # says NAME TEXT [ENV=VALUE...]: status prints TEXT

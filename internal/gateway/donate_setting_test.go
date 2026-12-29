@@ -10,6 +10,7 @@ import (
 // else is refused with a message naming the two allowed forms and leaves the setting as it was;
 // --clear removes it. The usage lists the command.
 func TestAdminDonateURL(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if !strings.Contains(AdminUsage, "\n  donate-url URL ") || !strings.Contains(AdminUsage, "donate-url --clear") {
 		t.Errorf("the usage lacks donate-url:\n%s", AdminUsage)
@@ -49,6 +50,7 @@ func TestAdminDonateURL(t *testing.T) {
 // 2 second cache, and gives way to the flag's value again once cleared. /api/site and /_/site
 // report it.
 func TestDonateURLSetting(t *testing.T) {
+	t.Parallel()
 	const flagLink, setLink = "https://buy.stripe.com/fromflag", "https://donate.stripe.com/fromsetting"
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {
@@ -93,6 +95,7 @@ func TestDonateURLSetting(t *testing.T) {
 // TestDonateURLHostileForms: the checks refuse each of these, so a later loosening of the pattern
 // (case folding, a URL parser) fails here.
 func TestDonateURLHostileForms(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"javascript:alert(1)", "HTTPS://BUY.STRIPE.COM/x", "https://buy.stripe.com@evil.example/x",
 		"https://buy.stripe.com.evil.example/x", "https://buy.stripe.com/x\n", "/a/../b", "https://buy.stripe.com/a/../b"} {
 		if err := checkDonateURL(bad); err == nil {
@@ -104,6 +107,7 @@ func TestDonateURLHostileForms(t *testing.T) {
 // TestDonateLinkSettingReadFails: when the settings read fails the flag's link answers, and the
 // failure is not retried until the cache interval has passed.
 func TestDonateLinkSettingReadFails(t *testing.T) {
+	t.Parallel()
 	const flagLink = "https://buy.stripe.com/fromflag"
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {

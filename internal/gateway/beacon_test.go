@@ -20,6 +20,7 @@ import (
 //  4. Hub's GET /api/constellation reports both gateways online with accurate aggregate box counts.
 //  5. LeaveBeacon opts the community gateway out immediately.
 func TestConstellationTwoGatewaysBeaconEndToEnd(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	hub := newGatewayEnv(t, fc)
 	peer := newGatewayEnv(t, fc)

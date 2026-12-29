@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces (GitHub issues, pull re
 
 ## Enforcement
 
-Instances of abusive, harassing or otherwise unacceptable behaviour may be reported to the project maintainers responsible for enforcement at `sev@economyofwisdom.com`. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing or otherwise unacceptable behaviour may be reported to the project maintainers responsible for enforcement at `sysop@communitytokens.org`. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

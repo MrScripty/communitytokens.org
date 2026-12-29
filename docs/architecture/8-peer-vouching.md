@@ -8,7 +8,7 @@ For the decision record, see [ADR 0013](../adr/0013-peer-vouching.md). For gener
 
 Getting vouched and vouching take a few clicks on a phone or a computer, with no command line.
 
-1. **Get vouched.** After Get a key on the home page (AI user: get an API key), the key panel shows the key's public label, the 6 characters after `ctk_`, with Copy, and a Copy vouch link button. The vouch link is `<origin>/dashboard#vouch=<label>`. The key holder sends the label or the link to someone who runs a box and keeps the key to themselves. The panel shows the key's vouch status from `GET /api/vouches` ("Vouched by 1 box.", "Not vouched yet."), and Check again reads it anew.
+1. **Get vouched.** After Get a key on the home page (the window For your own code), the key panel shows the key's public label, the 6 characters after `ctk_`, with Copy, and a Copy vouch link button. The vouch link is `<origin>/dashboard#vouch=<label>`. The key holder sends the label or the link to someone who runs a box and keeps the key to themselves. The panel shows the key's vouch status from `GET /api/vouches` ("Vouched by 1 box.", "Not vouched yet."), and Check again reads it anew.
 2. **Vouch.** A box owner opens the vouch link, presses Vouch on a box's card, or presses Vouch or revoke on the Community trust line of the dashboard's Compute you can use window. The vouch window opens with the key's label or the box's name filled in. The owner picks a key or a box, enters their box's owner key (the home page showed it once, when they shared their computer) and presses Vouch. The result line names who now vouches, and a refusal says why in plain words: a wrong owner key, a box vouching for itself, a label that matches no key.
 3. **Revoke.** Revoke in the same window takes the box's vouch back.
 4. **Your vouches.** The window lists the vouches the owner's box gave that stand, from `GET /api/vouches/mine`, each with Revoke.
@@ -113,7 +113,7 @@ Producers choose their own access policy locally with `ct-agent`:
 
 - **Open (default):** `ct-agent run` accepts calls from any valid key (`vouched_only: false`).
 - **Vouched-only (opt-in):** `ct-agent run --vouched-only` sets `Card.VouchedOnly = true` for that run. `ct-agent configure --vouched-only` and `ct-agent enroll CODE --vouched-only` save `vouched_only` in `config.json`, and every later run sends it. `ct-agent run` then prints `access: vouched keys and box owners only (--vouched-only)`, and `ct-agent status` prints `Access: vouched keys and box owners only`.
-- **Enrolling again:** `ct-agent enroll CODE` keeps each producer control saved in `config.json` (`vouched_only`, `allow_tools`, `allow_endpoints`) unless the command passes that control's flag, and the card it sends carries the kept values. Enrolling again without `--vouched-only` leaves a vouched-only box vouched-only; `--vouched-only=false` turns it off. A computer with no `config.json` takes the flags as given. A `config.json` that exists but cannot be read, such as one with a typo from a hand edit, stops enroll before it redeems the code and stays as it is.
+- **Enrolling again:** `ct-agent enroll CODE` keeps each producer control saved in `config.json` (`vouched_only`, `allow_tools`, `allow_endpoints`) unless the command passes that control's flag, and the card it sends carries the kept values. Enrolling again without `--vouched-only` leaves a vouched-only box vouched-only; `--vouched-only=false` turns it off. From ct-agent 0.1.25 a `ct-agent run` that is open meanwhile takes the saved controls with the new token; a control passed to that `run` as a flag keeps the flag's value until the run ends. A computer with no `config.json` takes the flags as given. A `config.json` that exists but cannot be read, such as one with a typo from a hand edit, stops enroll before it redeems the code and stays as it is.
 - **Versions:** ct-agent 0.1.9 is the first agent with `--vouched-only`. An older agent sends no setting, and its box stays open. The gateway enforces the setting and the agent makes no check of its own, so a gateway older than this release ignores the setting and serves the box open, for example after `deploy.sh --rollback`. The agent prints its access line whatever the gateway's release.
 
 A vouched-only box takes three kinds of key: the box's own owner key, the owner key of any other enabled box, and a consumer key with at least one vouch that counts.
@@ -151,7 +151,7 @@ flowchart TD
     A["Voucher revoked (POST /api/vouches/revoke or admin revoke-vouch)"] --> B["revoked_at = now"]
     C["Voucher box disabled (admin disable-box)"] --> D["Vouch queries skip vouchers whose box or owner key is disabled"]
     H["Voucher's owner key disabled (admin disable-key)"] --> D
-    E["Box name released (admin release-name)"] --> F["ReleaseBox transaction revokes vouches for and by that box"]
+    E["Box name released (admin release-name or ct-agent leave)"] --> F["ReleaseBox transaction revokes vouches for and by that box"]
     B --> G["Vouched-only boxes refuse newly unvouched keys on their next call; cards show the new count within 2 s"]
     D --> G
     F --> G

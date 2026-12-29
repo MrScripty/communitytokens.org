@@ -509,8 +509,11 @@ func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid room code")
 		return
 	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if r.Method == http.MethodHead {
+		g.headRoomStream(w, code)
+		return
+	}
+	if _, ok := w.(http.Flusher); !ok {
 		writeError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
@@ -550,15 +553,24 @@ func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
 		g.rooms.mu.Unlock()
 	}()
 
-	hd := w.Header()
-	hd.Set("Content-Type", "text/event-stream")
-	hd.Set("Cache-Control", "no-cache")
-	hd.Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-
-	if b, err := json.Marshal(snap); err == nil {
-		_, _ = fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", b)
-		flusher.Flush()
+	writeRoomStreamHead(w)
+	// The stream ends when its reader leaves, when the room closes, and at the first write that
+	// fails or takes longer than the proxy's WriteTimeout.
+	out := g.proxy.consumerWriter(w)
+	send := func(event string, v any) error {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		// A piece holds 64 KiB at most, so a slow reader gets the whole of a full room.
+		for b = fmt.Appendf(nil, "event: %s\ndata: %s\n\n", event, b); err == nil && len(b) > 0; {
+			n := min(len(b), 64<<10)
+			err, b = out(b[:n]), b[n:]
+		}
+		return err
+	}
+	if send("snapshot", snap) != nil {
+		return
 	}
 
 	ticker := time.NewTicker(roomKeepalive)
@@ -570,16 +582,36 @@ func (g *Gateway) streamRoom(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _ = fmt.Fprint(w, ": ping\n\n")
-			flusher.Flush()
-		case msg, open := <-ch:
-			if !open {
+			if out([]byte(": ping\n\n")) != nil {
 				return
 			}
-			if b, err := json.Marshal(msg); err == nil {
-				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", b)
-				flusher.Flush()
+		case msg, open := <-ch:
+			if !open || send("message", msg) != nil {
+				return
 			}
 		}
 	}
+}
+
+// headRoomStream answers a HEAD of a room's stream with the head a GET would get. It opens no
+// stream: the answer has no body to write one to.
+func (g *Gateway) headRoomStream(w http.ResponseWriter, code string) {
+	now := g.now().UTC()
+	g.rooms.mu.Lock()
+	rm, exists := g.rooms.rooms[code]
+	open := exists && now.Sub(rm.touchedAt) <= roomTTL
+	g.rooms.mu.Unlock()
+	if !open {
+		writeError(w, http.StatusNotFound, "room not found or expired")
+		return
+	}
+	writeRoomStreamHead(w)
+}
+
+func writeRoomStreamHead(w http.ResponseWriter) {
+	hd := w.Header()
+	hd.Set("Content-Type", "text/event-stream")
+	hd.Set("Cache-Control", "no-cache")
+	hd.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
 }

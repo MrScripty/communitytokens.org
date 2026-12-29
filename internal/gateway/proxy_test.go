@@ -18,11 +18,12 @@ import (
 )
 
 func TestShapeRequest(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "m1"}, {Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)}}
 	// shapeCap shapes body under an answer cap of maxTokens; shape under the default cap.
 	shapeCap := func(t *testing.T, body string, maxTokens int) map[string]any {
 		t.Helper()
-		out, model, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: maxTokens})
+		out, model, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: maxTokens})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,15 +147,15 @@ func TestShapeRequest(t *testing.T) {
 		}
 	})
 	t.Run("unshared model", func(t *testing.T) {
-		if _, _, err := ShapeRequest([]byte(`{"model":"llama3:70b"}`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
+		if _, _, _, err := ShapeRequest([]byte(`{"model":"llama3:70b"}`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
 			t.Fatal("no error")
 		}
-		if _, _, err := ShapeRequest([]byte(`{"messages":[]}`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
+		if _, _, _, err := ShapeRequest([]byte(`{"messages":[]}`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
 			t.Fatal("no error for a missing model")
 		}
 	})
 	t.Run("not JSON", func(t *testing.T) {
-		if _, _, err := ShapeRequest([]byte(`{"model":`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
+		if _, _, _, err := ShapeRequest([]byte(`{"model":`), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil {
 			t.Fatal("no error")
 		}
 	})
@@ -169,7 +170,7 @@ func TestShapeRequest(t *testing.T) {
 			`{"model":"m1","model":"m1"}`,
 			"{\"mod\\u0065l\":\"llama3:70b\",\"model\":\"m1\"}",
 		} {
-			_, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: DefaultMaxTokens})
+			_, _, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: DefaultMaxTokens})
 			if err == nil || err.Error() != `request must name the model once, as "model"` {
 				t.Errorf("%s: %v", body, err)
 			}
@@ -177,7 +178,7 @@ func TestShapeRequest(t *testing.T) {
 	})
 	t.Run("over 1 MB", func(t *testing.T) {
 		big := `{"model":"m1","messages":[{"role":"user","content":"` + strings.Repeat("x", 1<<20) + `"}]}`
-		if _, _, err := ShapeRequest([]byte(big), shared, "", ChatLimits{Answer: DefaultMaxTokens}); !errors.Is(err, ErrTooLarge) {
+		if _, _, _, err := ShapeRequest([]byte(big), shared, "", ChatLimits{Answer: DefaultMaxTokens}); !errors.Is(err, ErrTooLarge) {
 			t.Fatalf("err %v", err)
 		}
 	})
@@ -218,7 +219,7 @@ func TestShapeRequest(t *testing.T) {
 			`{"model":"m1","Num_Predict":5000}`:                              `key "Num_Predict" must be spelled "num_predict"`,
 			`{"model":"m1","OPTIONS":{"num_predict":5000}}`:                  `key "OPTIONS" must be spelled "options"`,
 		} {
-			if _, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil || err.Error() != want {
+			if _, _, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: DefaultMaxTokens}); err == nil || err.Error() != want {
 				t.Errorf("%s: %v, want %s", body, err, want)
 			}
 		}
@@ -313,6 +314,7 @@ func ptr(p *int) any {
 }
 
 func TestUsageFromStream(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"content", "reasoning_content", "reasoning"} {
 		t.Run(field, func(t *testing.T) {
 			u := streamUsage(t, "demo", field, true)
@@ -324,6 +326,7 @@ func TestUsageFromStream(t *testing.T) {
 }
 
 func TestLedgerNullUsage(t *testing.T) {
+	t.Parallel()
 	u := streamUsage(t, "test-nullusage", "content", false)
 	if u.PromptTokens != nil || u.CompletionTokens != nil || !u.Test {
 		t.Fatalf("row %+v prompt %v completion %v", u, ptr(u.PromptTokens), ptr(u.CompletionTokens))
@@ -331,6 +334,7 @@ func TestLedgerNullUsage(t *testing.T) {
 }
 
 func TestUsageFromJSON(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-json"
 	e.addBox(box, "tok")
@@ -356,6 +360,7 @@ func TestUsageFromJSON(t *testing.T) {
 // TestUsageCountsInRange: a count the engine reports goes into the ledger only from 0 to
 // 10,000,000; outside that range the row stores none, as for a missing report.
 func TestUsageCountsInRange(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-range"
 	e.addBox(box, "tok")
@@ -397,6 +402,7 @@ func TestUsageCountsInRange(t *testing.T) {
 }
 
 func TestKeyLimits(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newEnv(t, fc)
 	if e.proxy.PerMinute != DefaultPerMinute || e.proxy.PerDay != DefaultPerDay {
@@ -438,6 +444,7 @@ func TestKeyLimits(t *testing.T) {
 // TestKeyLimitsZeroRefuses: a proxy built with a per-minute or per-day limit of 0 refuses every
 // counted request.
 func TestKeyLimitsZeroRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		perMin, perDay int
@@ -460,6 +467,7 @@ func TestKeyLimitsZeroRefuses(t *testing.T) {
 // capTTL (2 s) without restarting, works on both per-box and unified /v1 paths, and --clear
 // restores the defaults (120/min and 2000/day).
 func TestRateLimitSetting(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
@@ -502,6 +510,7 @@ func TestRateLimitSetting(t *testing.T) {
 // twice before the request takes a slot or a place in the queue, so with both slots busy it still
 // answers at once, and the agent never sees it.
 func TestModelKeyBeforeQueue(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-model-key"
 	e.addBox(box, "tok")
@@ -547,6 +556,7 @@ func TestModelKeyBeforeQueue(t *testing.T) {
 // A consumer who leaves mid-stream still gets a row, with 499; one who closes the connection right
 // after [DONE] keeps a 200 row.
 func TestLedgerWhenTheConsumerLeaves(t *testing.T) {
+	t.Parallel()
 	const box = "sevslaptop"
 	for _, tc := range []struct {
 		name      string
@@ -614,6 +624,7 @@ func TestLedgerWhenTheConsumerLeaves(t *testing.T) {
 }
 
 func TestProxyErrors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.addBox("test-errs", "tok")
 	e.addKey("k1", "ctk_one", "", false)
@@ -655,6 +666,7 @@ func TestProxyErrors(t *testing.T) {
 }
 
 func TestBoxFromHost(t *testing.T) {
+	t.Parallel()
 	p := &Proxy{Domain: "communitytokens.org"}
 	for host, want := range map[string]string{
 		"sevslaptop.communitytokens.org":     "sevslaptop",
@@ -699,6 +711,7 @@ func (e *env) getResp(box, path, key string) (result, http.Header) {
 // TestRelayedContentTypes pins which content types the agent may choose: only JSON and SSE are
 // served on a box name, so an agent cannot serve a page from the Foundation's domain.
 func TestRelayedContentTypes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.addBox("test-types", "tok")
 	e.addKey("k1", "ctk_one", "", false)
@@ -756,6 +769,7 @@ func TestRelayedContentTypes(t *testing.T) {
 // shared models in OpenAI's shape. It needs a valid key, sends nothing to the agent, takes no slot
 // and writes no ledger row (ruling 6).
 func TestModelsFromCard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-list"
 	e.addBox(box, "tok")
@@ -805,6 +819,7 @@ func TestModelsFromCard(t *testing.T) {
 // database read of its own, and a change applies to the calls and the pages within those 2 seconds.
 // A value outside 1 to 32768 in the database counts as unset: the default, 4096.
 func TestMaxTokensSetting(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {
 		g.Chat = chat404
@@ -891,15 +906,16 @@ func TestMaxTokensSetting(t *testing.T) {
 // server-side MCP/integration keys (including case variants) while allowing standard client-side
 // OpenAI "tools" definitions to pass through.
 func TestShapeRequestBlocksServerSideIntegrations(t *testing.T) {
+	t.Parallel()
 	shared := []proto.Model{{Name: "qwen4:35b-a3b"}}
 	for _, key := range []string{"integrations", "Integrations", "integration\u017f", "mcp_servers", "MCP_SERVERS", "mcp_\u017ferver\u017f"} {
 		body := fmt.Sprintf(`{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],%q:[{"type":"ephemeral_mcp"}]}`, key)
-		if _, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: 4096}); err == nil || !strings.Contains(err.Error(), "not permitted") {
+		if _, _, _, err := ShapeRequest([]byte(body), shared, "", ChatLimits{Answer: 4096}); err == nil || !strings.Contains(err.Error(), "not permitted") {
 			t.Errorf("key %q: err %v, want not permitted", key, err)
 		}
 	}
 	clientTools := `{"model":"qwen4:35b-a3b","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"weather"}}]}`
-	shaped, model, err := ShapeRequest([]byte(clientTools), shared, "", ChatLimits{Answer: 4096})
+	shaped, model, _, err := ShapeRequest([]byte(clientTools), shared, "", ChatLimits{Answer: 4096})
 	if err != nil || model != "qwen4:35b-a3b" || !strings.Contains(string(shaped), `"tools"`) {
 		t.Fatalf("standard client-side tools must pass through: model=%q err=%v body=%s", model, err, shaped)
 	}

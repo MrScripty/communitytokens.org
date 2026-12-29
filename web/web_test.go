@@ -8,15 +8,11 @@ import (
 	"net/http/httptest"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
-)
-
-var (
-	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "hero.js", "security.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -35,8 +31,15 @@ func TestHandler(t *testing.T) {
 		"/hero":                                "text/html; charset=utf-8",
 		"/hero.js":                             "text/javascript; charset=utf-8",
 		"/own-box.js":                          "text/javascript; charset=utf-8",
+		"/presence.js":                         "text/javascript; charset=utf-8",
 		"/security":                            "text/html; charset=utf-8",
 		"/security.js":                         "text/javascript; charset=utf-8",
+		"/faq":                                 "text/html; charset=utf-8",
+		"/faq.js":                              "text/javascript; charset=utf-8",
+		"/img/faq/what.webp":                   "image/webp",
+		"/sysop":                               "text/html; charset=utf-8",
+		"/sysop.js":                            "text/javascript; charset=utf-8",
+		"/letter.js":                           "text/javascript; charset=utf-8",
 		"/window-buttons.js":                   "text/javascript; charset=utf-8",
 		"/common.js":                           "text/javascript; charset=utf-8",
 		"/app.js":                              "text/javascript; charset=utf-8",
@@ -48,11 +51,17 @@ func TestHandler(t *testing.T) {
 		"/fonts/VT323-Regular.ttf":             "font/ttf",
 		"/fonts/OFL-PixelifySans.txt":          "text/plain; charset=utf-8",
 		"/fonts/OFL-VT323.txt":                 "text/plain; charset=utf-8",
+		"/vendor/LICENSE-web-llm.txt":          "text/plain; charset=utf-8",
+		"/vendor/LICENSE-loglevel.txt":         "text/plain; charset=utf-8",
+		"/vendor/NOTICE-tvm.txt":               "text/plain; charset=utf-8",
 		"/img/stars.svg":                       "image/svg+xml",
 		"/img/favicon-32.png":                  "image/png",
 		"/img/apple-touch-icon.png":            "image/png",
-		"/img/hero.webp":                       "image/webp",
-		"/img/hero.png":                        "image/png",
+		"/home.css":                            "text/css; charset=utf-8",
+		"/home.js":                             "text/javascript; charset=utf-8",
+		"/invite-link.js":                      "text/javascript; charset=utf-8",
+		"/img/hall.webp":                       "image/webp",
+		"/img/hall.png":                        "image/png",
 		"/img/icons/icons.json":                "application/json",
 		"/img/icons/globe-24.png":              "image/png",
 		"/img/icons/globe.webp":                "image/webp",
@@ -85,7 +94,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/faq.html", "/faq/", "/img/faq", "/sysop.html", "/sysop/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -100,26 +109,45 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-func read(t *testing.T, name string) string {
-	t.Helper()
-	b, err := fs.ReadFile(files, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
 // links are the only addresses on another site a page may carry: anchors a reader follows. The
 // browser loads nothing from them (a <link rel="license"> is not fetched).
 var links = map[string]bool{
-	"https://fighters.app.communitytokens.org/":              true, // Box Fighters, our own app (ADR 0066)
-	"https://economyofwisdom.org/compute-community-centre/":  true,
-	"https://github.com/economyofwisdom/communitytokens.org": true,
-	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
-	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
-	"https://bc-ai.ca/":              true, // the partner the landing page's footer names (ADR 0027)
-	"mailto:sev@economyofwisdom.com": true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.":           true, // the API address the AI user section shows as text, up to the site's host
+	"https://fighters.app.communitytokens.org/":                                      true, // Box Fighters, our own app (ADR 0066)
+	"https://vancouver-pixels.app.communitytokens.org/":                              true, // and the others on the showcase
+	"https://adventure.app.communitytokens.org/":                                     true,
+	"https://battlehorn.app.communitytokens.org/":                                    true,
+	"https://solnechnogorsk-pixels.app.communitytokens.org/":                         true,
+	"https://dronecommander.app.communitytokens.org/":                                true,
+	"https://wisdomorb.app.communitytokens.org/":                                     true,
+	"https://www.openstreetmap.org/copyright":                                        true, // the credits for the open data that the two cities are drawn from
+	"https://opendata.vancouver.ca/pages/licence/":                                   true,
+	"https://registry.opendata.aws/terrain-tiles/":                                   true,
+	"https://open-meteo.com/":                                                        true,
+	"https://economyofwisdom.org/compute-community-centre/":                          true,
+	"https://github.com/economyofwisdom/communitytokens.org":                         true,
+	"https://github.com/economyofwisdom/communitytokens.org/security/advisories/new": true, // where a fault is told in private
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/adr/0012-producer-tool-and-endpoint-controls.md": true,
+	"https://policies.google.com/technologies/partner-sites":                                                                true, // Google's terms ask for it where Analytics counts (ADR 0087)
+	"https://www.gnu.org/licenses/agpl-3.0.en.html":                                                                         true,
+	"https://creativecommons.org/licenses/by-nc-nd/4.0/":                                                                    true,
+	"https://bc-ai.ca/":                                  true, // the partner the landing page's footer names (ADR 0027)
+	"https://x.com/communitytokens":                      true, // our official accounts, in the foot of every page
+	"https://bsky.app/profile/communitytokens.org":       true,
+	"https://www.youtube.com/@communitytokens":           true,
+	"https://www.twitch.tv/communitytokens":              true,
+	"https://www.linkedin.com/showcase/communitytokens/": true,
+	"mailto:donations@communitytokens.org":               true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.":                               true, // the API address that the key window shows as text, up to the site's host
+	"https://gateway.":                                   true, // the one for every computer, which the FAQ shows as text
+	"mailto:showcase@communitytokens.org":                true,
+	"https://schema.org/FAQPage":                         true, // names of schema.org's in the FAQ, which no browser opens
+	"https://schema.org/Question":                        true,
+	"https://schema.org/Answer":                          true,
+
+	"https://github.com/economyofwisdom/communitytokens.org/issues/new/choose":          true, // the Support page asks for bugs, code and words too
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/CONTRIBUTING.md":  true,
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/windows.md":  true, // the FAQ leads to both guides
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/web-apps.md": true,
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -127,18 +155,8 @@ var links = map[string]bool{
 // memory (rulings T6-1, T6-2). The dashboard's scripts run in the head, so it can take a key from
 // the address before the first paint.
 func TestPageKeepsToCSP(t *testing.T) {
-	wantScripts := map[string][]string{
-		"index.html":       {`<script src="/common.js" defer>`, `<script src="/app.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"dashboard.html":   {`<script src="/common.js">`, `<script src="/network-map.js">`, `<script src="/dashboard.js">`, `<script src="/window-buttons.js" defer>`},
-		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/own-box.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"security.html":    {`<script src="/common.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
-	}
-	for _, page := range pages {
-		html := read(t, page)
+	for _, p := range sitePages {
+		page, html := p.file, read(t, p.file)
 		for _, re := range []string{`<style`, `\sstyle\s*=`, `\son[a-z]+\s*=`, `javascript:`} {
 			if m := regexp.MustCompile(`(?i)` + re).FindString(html); m != "" {
 				t.Errorf("%s has %q", page, m)
@@ -148,15 +166,21 @@ func TestPageKeepsToCSP(t *testing.T) {
 			t.Errorf("%s has an inline script", page)
 		}
 		got := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
-		if strings.Join(got, " ") != strings.Join(wantScripts[page], " ") {
-			t.Errorf("%s scripts %q, want %q", page, got, wantScripts[page])
+		if want := p.tags(); !slices.Equal(got, want) {
+			t.Errorf("%s scripts %q, want %q", page, got, want)
 		}
 	}
-	for _, name := range scripts {
+	for _, name := range siteScripts() {
+		if name == "presence.js" || name == "browser-node.js" { // TestPresenceStorage; it fetches models, and TestBrowserNodeModelCatalog reads it
+			continue
+		}
 		js := read(t, name)
 		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
 			"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
 			"document.cookie", "http://", "https://", "indexedDB"} {
+			if name == "frame.js" && bad == "localStorage" { // it remembers the pause of motion: TestShowcaseRemembersPause
+				continue
+			}
 			if strings.Contains(js, bad) {
 				t.Errorf("%s uses %q", name, bad)
 			}
@@ -167,6 +191,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 // TestNoThirdPartyRequests: everything a page loads (scripts, styles, fonts, images, icons) comes
 // from the site itself; the only addresses elsewhere are the links a reader may follow.
 func TestNoThirdPartyRequests(t *testing.T) {
+	mailWithSubject := regexp.MustCompile(`^mailto:((sysop|compute|showcase)@communitytokens\.org\?subject=|security@communitytokens\.org$)`)
 	attr := regexp.MustCompile(`(?is)<([a-z]+)\b([^>]*?)\s(src|srcset|href)="([^"]*)"`)
 	for _, page := range pages {
 		html := read(t, page)
@@ -174,9 +199,9 @@ func TestNoThirdPartyRequests(t *testing.T) {
 			tag, rest, name, val := strings.ToLower(m[1]), m[2], m[3], m[4]
 			for _, u := range strings.Split(val, ",") {
 				u = strings.Fields(strings.TrimSpace(u) + " x")[0]
-				// The invite request opens the reader's mail program and loads nothing.
+				// A mail link opens the reader's mail program and loads nothing.
 				if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "#") ||
-					tag == "a" && strings.HasPrefix(u, "mailto:sev@economyofwisdom.com?subject=") {
+					tag == "a" && mailWithSubject.MatchString(u) {
 					continue
 				}
 				external := tag == "a" && name == "href" || tag == "link" && strings.Contains(rest, `rel="license"`)
@@ -185,8 +210,14 @@ func TestNoThirdPartyRequests(t *testing.T) {
 				}
 			}
 		}
+		inPreview := map[string]bool{} // the page's own whole address and its picture's, which the browser never loads
+		for _, tag := range []string{"og:url", "og:image"} {
+			for _, u := range tagsOf(html)[tag] {
+				inPreview[u] = strings.HasPrefix(u, firstSite+"/")
+			}
+		}
 		for _, m := range regexp.MustCompile(`https?://[^"\s<]*`).FindAllString(html, -1) {
-			if !links[m] {
+			if !links[m] && !inPreview[m] {
 				t.Errorf("%s names %q", page, m)
 			}
 		}
@@ -208,8 +239,8 @@ func TestNoThirdPartyRequests(t *testing.T) {
 }
 
 // TestAssetsEmbedded: every file a page, the stylesheet or a script names is compiled in and
-// served, and every image and font compiled in is used by one of them or listed in the icon
-// library's manifest (TestIconManifest checks that list).
+// served, and every image and font compiled in is used by one of them, named by an entry of the
+// showcase, or listed in the icon library's manifest (TestIconManifest checks that list).
 func TestAssetsEmbedded(t *testing.T) {
 	h := Handler()
 	var refs []string
@@ -221,13 +252,34 @@ func TestAssetsEmbedded(t *testing.T) {
 			}
 		}
 	}
-	for _, m := range regexp.MustCompile(`url\("?(/[^")]*)"?\)`).FindAllStringSubmatch(read(t, "style.css"), -1) {
+	for _, m := range regexp.MustCompile(`src="(/img/showcase/[^"]+)"`).FindAllStringSubmatch(addPage(Add{Takes: true}), -1) {
+		refs = append(refs, m[1]) // the window for makers, on a gateway that takes entries
+	}
+	sheets := read(t, "style.css") + served(t, "/entries.css")
+	for _, name := range lookSheets() {
+		sheets += read(t, name)
+	}
+	for _, m := range regexp.MustCompile(`url\("?(/[^")]*)"?\)`).FindAllStringSubmatch(sheets, -1) {
 		refs = append(refs, m[1])
 	}
-	for _, name := range scripts {
+	for _, m := range regexp.MustCompile(`"(/img/showcase/book-[a-z]+)-180\.webp"`).FindAllStringSubmatch(read(t, "showcase.js"), -1) {
+		for _, w := range []string{"120", "240", "360"} { // showcase.js names one width of each cover and writes the others
+			refs = append(refs, m[1]+"-"+w+".webp")
+		}
+	}
+	for _, name := range siteScripts() {
 		for _, m := range regexp.MustCompile(`"(/(?:img|fonts)/[^"]+)"`).FindAllStringSubmatch(read(t, name), -1) {
 			refs = append(refs, m[1])
 		}
+	}
+	for _, p := range Previews() { // the sites that show a link to a page load these
+		refs = append(refs, p.Picture)
+	}
+	for _, k := range Kinds() { // the pages draw these for each category, on the makers' entries too
+		refs = append(refs, "/img/showcase/icon-"+k.Word+".svg", "/img/showcase/icon-"+k.Sign()+".svg", "/img/showcase/icon-"+k.Sign()+"-lime.svg")
+	}
+	for _, e := range Entries() { // the showcase draws these from entries.json
+		refs = append(refs, e.pictures()...)
 	}
 	used := map[string]bool{}
 	for _, u := range refs {
@@ -310,9 +362,9 @@ func TestCardIDsReserved(t *testing.T) {
 	// The recovery owner key input on the start form is also masked with its own Show button.
 	html := squash(read(t, "index.html"))
 	for _, want := range []string{`<input id="invite" name="invite" type="password"`,
-		`<button type="button" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`,
+		`<button type="button" class="btn" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>`,
 		`<input id="start-owner-key" name="owner_key" type="password"`,
-		`<button type="button" id="start-owner-key-show" aria-pressed="false" aria-controls="start-owner-key">Show</button>`} {
+		`<button type="button" class="btn" id="start-owner-key-show" aria-pressed="false" aria-controls="start-owner-key">Show</button>`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
 		}
@@ -324,10 +376,11 @@ func TestCardIDsReserved(t *testing.T) {
 
 // TestDashboardLandmarks: the dashboard's one <main> holds every window, the cards and the
 // ledger, and the header and footer stay outside it, so landmark navigation reaches the cards and
-// "Skip to the dashboard" lands on all of it (ruling (i)).
+// the skip link lands on all of it (ruling (i)). A part behind a tab is a section too, under the id that
+// its window had, so an address such as #activity-window still leads there.
 func TestDashboardLandmarks(t *testing.T) {
 	dash := read(t, "dashboard.html")
-	if !strings.Contains(dash, `<a class="skip" href="#main">Skip to the dashboard</a>`) {
+	if !strings.Contains(dash, `<a class="skip" href="#main">Skip to the content</a>`) {
 		t.Error("the skip link does not go to #main")
 	}
 	m := regexp.MustCompile(`(?s)<main\b[^>]*\bid="main"[^>]*>(.*?)</main>`).FindAllStringSubmatch(dash, -1)
@@ -336,7 +389,8 @@ func TestDashboardLandmarks(t *testing.T) {
 	}
 	main := m[0][1]
 	for _, id := range []string{"stats-window", "network-window", "console-window", "activity-window", "throughput-window",
-		"load-window", "top-window", "mascots-window", "compute-you-can-use", "usage-ledger"} {
+		"load-window", "top-window", "people-window", "mascots-window", "compute-you-can-use", "constellation-window",
+		"browser-nodes-window", "usage-ledger"} {
 		if !strings.Contains(main, `<section id="`+id+`"`) {
 			t.Errorf("#%s is outside <main>", id)
 		}
@@ -394,7 +448,7 @@ func TestKeyHandOff(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^  const handed = takeKey\(\);\n  document\.addEventListener\("DOMContentLoaded"`).MatchString(dash) {
 		t.Error("dashboard.js does not take the key as it loads, before the body exists")
 	}
-	if !strings.Contains(dash, `"/#k=" + `) {
+	if !strings.Contains(dash, `"/messenger?box=" + encodeURIComponent(name) + "#k=" + `) {
 		t.Error("a card's Chat link does not carry the key")
 	}
 	// The key joins a link's address only while the link is followed, so hovering shows no key.
@@ -413,7 +467,7 @@ func TestKeyHandOff(t *testing.T) {
 		t.Errorf("index.html lacks %q", want)
 	}
 	files := map[string]string{"index.html": read(t, "index.html"), "chat/messenger.js": readChat(t, "messenger.js")}
-	for _, name := range scripts {
+	for _, name := range siteScripts() {
 		files[name] = read(t, name)
 	}
 	for name, s := range files {
@@ -498,8 +552,10 @@ func TestActivityPoll(t *testing.T) {
 // TestNoMadeUpFigures: a figure the API did not give shows as a dash, never as a 0 the page made.
 func TestNoMadeUpFigures(t *testing.T) {
 	dash := read(t, "dashboard.js")
-	if m := regexp.MustCompile(`\|\| 0\b`).FindAllString(dash, -1); m != nil {
-		t.Errorf("dashboard.js turns a missing figure into 0 (%d places)", len(m))
+	for _, name := range []string{"dashboard.js", "hero.js"} {
+		if m := regexp.MustCompile(`\|\| 0\b`).FindAllString(read(t, name), -1); m != nil {
+			t.Errorf("%s turns a missing figure into 0 (%d places)", name, len(m))
+		}
 	}
 	if !strings.Contains(squash(read(t, "dashboard.html")), `<p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>`) {
 		t.Error("the throughput figures do not start as dashes")
@@ -514,17 +570,39 @@ func TestNoMadeUpFigures(t *testing.T) {
 // TestBidiIsolation: a declared location can hold right-to-left letters, so every place that
 // shows one isolates it: a <bdi> in the page, first-strong isolate characters in SVG text.
 func TestBidiIsolation(t *testing.T) {
-	dash := read(t, "dashboard.js")
+	dash, common := read(t, "dashboard.js"), read(t, "common.js")
 	for _, want := range []string{`function place(`, `document.createElement("bdi")`, `"\u2068" + `, ` + "\u2069"`} {
-		if !strings.Contains(dash, want) {
-			t.Errorf("dashboard.js lacks %q", want)
+		if !strings.Contains(common, want) {
+			t.Errorf("common.js lacks %q", want)
 		}
 	}
 	// Every use of a location goes through place() or isolated().
-	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash+read(t, "network-map.js"), -1) {
+	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash+common+read(t, "network-map.js")+read(t, "hero.js"), -1) {
 		if !strings.Contains(m, "place(") && !strings.Contains(m, "isolated(") && !strings.Contains(m, "// bidi:") &&
 			!strings.Contains(m, "location.hash") && !strings.Contains(m, "location.pathname") && !strings.Contains(m, "location.replace") {
 			t.Errorf("a location is used outside place() or isolated(): %s", strings.TrimSpace(m))
+		}
+	}
+}
+
+// TestEventsShareTheirWords: the dashboard and the home page word an event with the same code, in
+// common.js, and neither keeps words of its own for one (ADR 0075).
+func TestEventsShareTheirWords(t *testing.T) {
+	common := read(t, "common.js")
+	for _, words := range []string{`" came online"`, `" went offline"`, `" served a call; its engine reported no token counts"`, `" ended with status "`} {
+		if strings.Count(common, words) != 1 {
+			t.Errorf("common.js has %q %d times, want once", words, strings.Count(common, words))
+		}
+		for _, name := range []string{"dashboard.js", "app.js"} {
+			if strings.Contains(read(t, name), words) {
+				t.Errorf("%s words an event itself: %q", name, words)
+			}
+		}
+	}
+	for _, name := range []string{"dashboard.js", "app.js"} {
+		js := read(t, name)
+		if taken := regexp.MustCompile(`const \{[^}]*\bserved, [^}]*\beventText\b[^}]*\} = CT;`); !taken.MatchString(js) || strings.Contains(js, "function served(") {
+			t.Errorf("%s does not take served and eventText from common.js", name)
 		}
 	}
 }
@@ -550,18 +628,18 @@ func TestMapReadsPeers(t *testing.T) {
 	}
 	html := squash(read(t, "dashboard.html"))
 	for _, want := range []string{`id="net-in" aria-label="Zoom in"`, `id="net-out" aria-label="Zoom out"`, `id="net-home" aria-label="Home: this gateway"`,
-		`<select id="net-go" aria-label="Go to a gateway">`, `<div id="net" class="net screen-body" role="group" tabindex="0" aria-label="Map of gateways.`} {
+		`<select id="net-go" aria-label="Go to a gateway">`, `<div id="net" class="net screen-body well picture" role="group" tabindex="0" aria-label="Map of gateways.`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
 }
 
-// TestWindowChrome: the title-bar buttons take clicks, and each stylesheet widens their hit area
+// TestWindowChrome: in the older look the title-bar buttons take clicks, and the sheet widens their hit area
 // to at least 24 px each way around the drawn face (TestWindowButtons checks the markup; the
-// browser test measures the hit areas).
+// browser test measures the hit areas, in the frame too).
 func TestWindowChrome(t *testing.T) {
-	for name, css := range map[string]string{"style.css": read(t, "style.css"), "chat/messenger.css": readChat(t, "messenger.css")} {
+	for name, css := range map[string]string{"style.css": read(t, "style.css")} {
 		if regexp.MustCompile(`pointer-events:\s*none`).MatchString(css) {
 			t.Errorf("%s turns clicks off", name)
 		}
@@ -573,7 +651,8 @@ func TestWindowChrome(t *testing.T) {
 }
 
 // TestNoShadowsOrMotionUnasked: windows are drawn with borders only, and every animation sits
-// inside prefers-reduced-motion: no-preference.
+// inside prefers-reduced-motion: no-preference. The showcase has sheets of its own that may draw shadows
+// and gradients (ADR 0077), and TestShowcaseSheets holds them to the rule on motion.
 func TestNoShadowsOrMotionUnasked(t *testing.T) {
 	css := read(t, "style.css")
 	for _, bad := range []string{"box-shadow", "text-shadow", "gradient(", "drop-shadow"} {
@@ -587,8 +666,8 @@ func TestNoShadowsOrMotionUnasked(t *testing.T) {
 			t.Errorf("motion outside prefers-reduced-motion: no-preference: %s", strings.TrimSpace(m))
 		}
 	}
-	if !strings.Contains(read(t, "dashboard.js"), `matchMedia("(prefers-reduced-motion: reduce)")`) {
-		t.Error("the console scrolls without asking about reduced motion")
+	if !strings.Contains(read(t, "dashboard.js"), `behavior: jump || rests() ? "auto" : "smooth"`) {
+		t.Error("the console scrolls without asking whether the visitor takes motion")
 	}
 }
 
@@ -735,6 +814,80 @@ func contrast(a, b string) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
+// TestSheetsContrast: in the sheets that the pages load, a rule that names both its ground and the colour of its words in
+// plain colours reaches WCAG AA, 4.5:1. The browser tests measure what the pages show, with the grounds that a rule
+// takes from elsewhere (TestShowcasePagesReadable).
+func TestSheetsContrast(t *testing.T) {
+	var sheets []string
+	for _, p := range sitePages {
+		for _, m := range regexp.MustCompile(`<link rel="stylesheet" href="/([a-z/_-]+\.css)"`).FindAllStringSubmatch(read(t, p.file), -1) {
+			sheets = append(sheets, m[1])
+		}
+	}
+	slices.Sort(sheets)
+	sheets = append(slices.Compact(sheets), "_/messenger.css")
+	if len(sheets) < 12 || !slices.Contains(sheets, "frame.css") {
+		t.Fatalf("the pages load %q", sheets)
+	}
+	comment, varOf := regexp.MustCompile(`(?s)/\*.*?\*/`), regexp.MustCompile(`^var\((--[a-z0-9-]+)\)$`)
+	named := map[string]string{"white": "#ffffff", "black": "#000000"}
+	pairs := 0
+	for _, name := range sheets {
+		css := ""
+		switch name {
+		case "entries.css":
+			css = served(t, "/entries.css")
+		case "_/messenger.css":
+			css = readChat(t, "messenger.css")
+		default:
+			css = read(t, name)
+		}
+		css = comment.ReplaceAllString(css, "")
+		vars := map[string]string{} // of the frame, and those of the sheet's own :root over them
+		for _, root := range regexp.MustCompile(`(?s):root\s*\{(.*?)\}`).FindAllStringSubmatch(comment.ReplaceAllString(read(t, "frame.css"), "")+css, -1) {
+			for _, m := range regexp.MustCompile(`(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{3,6})\s*;`).FindAllStringSubmatch(root[1], -1) {
+				vars[m[1]] = m[2]
+			}
+		}
+		colour := func(v string) string {
+			v = strings.TrimSpace(v)
+			if m := varOf.FindStringSubmatch(v); m != nil {
+				v = vars[m[1]]
+			}
+			if c, ok := named[v]; ok {
+				v = c
+			}
+			if !regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`).MatchString(v) {
+				return ""
+			}
+			return v
+		}
+		for _, r := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+			decl := map[string]string{}
+			for d := range strings.SplitSeq(r[2], ";") {
+				if k, v, ok := strings.Cut(d, ":"); ok {
+					decl[strings.TrimSpace(k)] = v
+				}
+			}
+			ground := colour(decl["background-color"])
+			if ground == "" {
+				ground = colour(decl["background"])
+			}
+			words := colour(decl["color"])
+			if ground == "" || words == "" {
+				continue
+			}
+			if pairs++; contrast(words, ground) < 4.5 {
+				t.Errorf("%s: %s: %s on %s is %.2f:1, under 4.5:1", name, squash(strings.TrimSpace(r[1])), words, ground, contrast(words, ground))
+			}
+		}
+	}
+	if pairs < 100 {
+		t.Errorf("only %d pairs of colours checked", pairs)
+	}
+	t.Logf("%d pairs in %d sheets", pairs, len(sheets))
+}
+
 func TestContrastFormula(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
@@ -748,6 +901,11 @@ func TestContrastFormula(t *testing.T) {
 
 func squash(s string) string { return regexp.MustCompile(`\s+`).ReplaceAllString(s, " ") }
 
+// withoutPreview is a page without the tags that Handler adds for its preview.
+func withoutPreview(html string) string {
+	return regexp.MustCompile(`(?m)^<meta (property="og:|name="twitter:)[^>]*>\n`).ReplaceAllString(html, "")
+}
+
 // visible is a page's text with the tags taken out, for the spelling and wording checks.
 func visible(html string) string {
 	html = regexp.MustCompile(`(?is)<(script|template)\b.*?</(script|template)>`).ReplaceAllString(html, " ")
@@ -758,72 +916,71 @@ func visible(html string) string {
 // rules on every file.
 func TestPageCopy(t *testing.T) {
 	html, dash := squash(read(t, "index.html")), squash(read(t, "dashboard.html"))
-	shared := []string{
-		`lang="en-CA"`,
-		"Community Tokens, an initiative under the Economy of Wisdom Foundation",
-		"An initiative under the Economy of Wisdom Foundation · <a href=\"https://github.com/economyofwisdom/communitytokens.org\" target=\"_blank\" rel=\"noopener noreferrer\">Contribute on GitHub</a>",
-		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>`,
-		`<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">`,
-		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
-			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
-		`<link rel="stylesheet" href="/style.css">`,
-		`<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">`,
-		`<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">`,
-		`alt="Economy of Wisdom Foundation logo"`,
-		">CommunityTokens.org<",
-	}
-	for _, want := range append([]string{
+	for _, want := range []string{
 		"<title>Community Tokens</title>",
-		"<span>Community Compute.</span> <span>Community Access.</span> <span>Community Empowerment.</span>",
+		`<link rel="stylesheet" href="/frame.css"> <link rel="stylesheet" href="/network-map.css"> <link rel="stylesheet" href="/showcase.css"> <link rel="stylesheet" href="/entries.css"> <link rel="stylesheet" href="/home.css">`,
+		"<span>Community Compute.</span> <span>Community Access.</span><br> <span>Community Empowerment.</span>",
 		"By the People. For the People.",
-		`href="/messenger">Try Public AI<`, `href="#compute-community-centre">Join the Community<`,
-		`href="#share-your-computer">Share Compute<`, `href="#get-an-api-key">Get an API key<`,
+		"<h1>AI that runs on computers people share</h1>", "<p>Ask a question. A volunteer's computer answers.</p>",
+		`<b>Try Public AI</b> <small>Chat in your browser. Free, <span class="nowrap">no sign-up.</span></small>`,
+		`href="#share-your-computer">Share your <br>computer<`, `href="#get-an-api-key">Get an <br>API key<`, `href="#join-the-community">Join the <br>Community<`,
 		`href="/dashboard">Open the dashboard<`,
-		">Compute provider: share your computer<", ">AI user: get an API key<", ">The Compute Community Centre for the People<",
-		"Community Tokens shares the computers people already have. The Economy of Wisdom Foundation proposes the Compute " +
-			"Community Centre for the People: a community centre with a compute room inside it.",
+		`<h2 class="neon" id="games-title">Showcase <span>Games, apps, books <br>and creative media</span></h2>`,
+		"<h3>You ask</h3> <p>Chat in your browser, or call it from your own code with a key.</p>",
+		"<h3>The gateway passes it on</h3> <p>It checks the key and its limits, then picks a shared computer.</p>",
+		"<h3>A shared computer answers</h3> <p>A volunteer shares it with one command. It calls out to us; nobody can call in to it. Whoever shares it can read what you send.</p>",
+		"<h3>A public ledger counts every answered call</h3> <p>A row holds the box, the model, the times, and how long the question and the answer were. It holds no prompt or answer text.</p>",
+		`<p>Join with your computer</p>`, `<h2 id="share-title">Share your computer</h2>`,
+		"<p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>",
+		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", `<li>An invite code, which we send you: write to <span class="mail">compute@communitytokens.org</span></li>`, ">Begin, 4 steps<",
+		`<p>For your own code</p>`, `<h2 id="key-title">Get an API key</h2>`,
+		"<p>Call the community's computers from your own code. Any OpenAI-compatible client can use the key.</p>",
+		"<li>One notice to read and accept</li>", ">Begin, 2 steps<", `href="/messenger">Chat in the browser<`,
+		"Start one on the computer you want to share. Our command looks for it in any of these four:",
+		`<b>No invite code yet?</b> Write to <span class="mail">compute@communitytokens.org</span>, and we send you one.`,
+		"An invite code works only on the gateway that made it.",
+		"Your box name and its saved owner key bring it back without a new invite code.",
+		"There is room at the table", "Share a computer, put your creation on the shelf, or help build the site on GitHub.",
+		`<b>An initiative under the Economy of Wisdom Foundation</b> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
+		"<h3>The Compute Community Centre for the People</h3> <p>The Economy of Wisdom Foundation proposes a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
-		"Your prompts are processed on the producer's own computer, which can read them. " +
+		"Your prompts are processed on a volunteer's own computer, whose owner can read them. " +
 			"Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
 			"logged as counts, never as text.",
-		"Waiting for your computer", "Your box is live",
-		"This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key.",
+		"Waiting for your computer", "Your computer has joined",
+		"This name is taken. Is the box yours? Run the command on the computer that serves it, or enter its owner key. Otherwise press Start again and choose another name.",
 		"Type the confirmation code your terminal shows",
 		"Save it now: it lets your own calls go first and proves you own this box",
 		`<label for="location">Location (optional)</label>`,
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
-		`<li><a href="#share-your-computer">Compute provider</a></li>`, `<li><a href="#get-an-api-key">AI user</a></li>`,
+		`<li><a href="#share-your-computer">Share your computer</a></li>`, `<li><a href="#get-an-api-key">API key</a></li>`,
 		`<li><a href="#how-it-works">How it works</a></li>`,
-		`<section id="how-it-works" class="window" aria-labelledby="how-title">`, `<h2 id="how-title">How it works</h2>`,
-		"/img/step-share.png", "/img/step-key.png", "/img/step-relay.png", "/img/step-ledger.png",
-		`<p class="role-label">Compute provider</p>`, `<a class="button go" href="#share-your-computer">Share your computer</a>`,
-		`<p class="role-label">AI user</p>`, `<a class="button go" href="#get-an-api-key">Get an API key</a>`,
-		"<li>Start a model in Ollama, LM Studio, vLLM or llama.cpp's llama-server on this computer. The command looks for it.</li>",
-		"<li>Request an invite code.</li>",
+		`<div class="window how" id="how-it-works">`, `<h2 id="how-title">How it works</h2>`,
+		"/img/step-share.png", "/img/step-key.png", "/img/step-ledger.png",
 		`<p class="hint" id="command-note">Start your model before you paste this.</p>`,
-		"<li>Fill in the form, press Get the command and paste it into Terminal.</li>",
-		"<li>Pick your model, type the confirmation code and press Confirm.</li>",
-		"<li>Read and accept the notice.</li>", "<li>Press Get a key.</li>",
+		"Paste this into Terminal on the computer you want to share. The code in it works once, for 10 minutes.",
+		"<p>Pick your model in the terminal.</p>",
 		"https://&lt;box&gt;.<span data-site-host>communitytokens.org</span>/v1",
-		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
-			`A public ledger counts the calls a box answered.">`,
+		`<meta name="description" content="Chat with public AI, play, or watch home computers play. ` +
+			`People share the computers that answer, and a public ledger counts the calls.">`,
 		`<li><a href="/showcase">Showcase</a></li>`,
 		`<li><a href="/badges">Badges</a></li>`,
 		`id="update-agent"`,
 		`id="update-command"`,
 		`id="update-cli"`,
 		`~/.communitytokens/bin/ct-agent update`,
-	}, shared...) {
+	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
 		}
 	}
-	// The hero follows the ticker, then How it works, the two role buttons, the two forms,
-	// CommunityShowcase.exe, and The Compute Community Centre for the People.
+	// Under the ticker come the headline, the live map, the ways on, the sign with the shelf, How it works,
+	// the two doors, and the hall with the Compute Community Centre for the People.
 	var at []int
-	for _, m := range []string{"</h1>", `<div class="window hero-art">`, `<section id="how-it-works"`, `<div class="roles"`, `<section id="share-your-computer"`, `<section id="get-an-api-key"`, `<section id="community-showcase"`, `<section id="compute-community-centre"`} {
+	for _, m := range []string{`<div class="ticker">`, "<h1>", `<section id="network-window" class="window netwin"`, `id="try-public-ai"`, `<section id="home-activity"`, `id="games-title"`, `<section id="community-showcase"`,
+		`id="how-it-works"`, `<section class="door" id="share-your-computer"`, `<section class="door" id="get-an-api-key"`, `<section class="desk next" id="join-the-community"`, `id="compute-community-centre"`} {
 		at = append(at, strings.Index(html, m))
 	}
 	if !sort.IntsAreSorted(at) || at[0] < 0 {
@@ -832,74 +989,85 @@ func TestPageCopy(t *testing.T) {
 	if strings.Contains(html, "provider-journey") || strings.Contains(html, "user-journey") || strings.Contains(html, `class="journeys"`) {
 		t.Error("the journey windows are back")
 	}
-	// The headline, verbatim (Sev's and Ryan's words), one line each, in the page's one h1.
-	h1 := regexp.MustCompile(`(?s)<h1\b[^>]*>(.*?)</h1>`).FindAllStringSubmatch(html, -1)
+	if n := strings.Count(html, "<h1"); n != 1 {
+		t.Errorf("the page has %d main headings, want one", n)
+	}
+	// The ticker, verbatim (Sev's and Ryan's words): three lines, each with its label in lime, and the
+	// hidden copy that follows them round.
+	runs := regexp.MustCompile(`<p class="run( copy)?"([^>]*)>(.*?)</p>`).FindAllStringSubmatch(html, -1)
+	if len(runs) != 2 || runs[0][2] != "" || runs[1][2] != ` aria-hidden="true"` || runs[0][3] != runs[1][3] {
+		t.Fatalf("the ticker is not its lines and a hidden copy of them: %q", runs)
+	}
 	var lines []string
-	if len(h1) == 1 {
-		for _, l := range regexp.MustCompile(`<span class="line">((?:[^<]|<span class="year">[^<]*</span>)*)</span>`).FindAllStringSubmatch(h1[0][1], -1) {
-			lines = append(lines, strings.TrimSpace(visible(l[1])))
-		}
+	for _, l := range regexp.MustCompile(`<span class="line"><b>([^<]*)</b>([^<]*)</span>`).FindAllStringSubmatch(runs[0][3], -1) {
+		lines = append(lines, l[1]+l[2])
 	}
 	if want := []string{"1999: The People Shared Music.", "2026: The People Share Compute.", "The Next Frontier: Community-Powered Intelligence."}; strings.Join(lines, "|") != strings.Join(want, "|") {
-		t.Errorf("headline lines %q, want %q", lines, want)
+		t.Errorf("ticker lines %q, want %q", lines, want)
 	}
-	if n := strings.Count(html, `<span class="year">The Next Frontier:</span> Community-Powered Intelligence.`); n != 2 {
-		t.Errorf("the Next Frontier label is green like the years in %d of the 2 headline copies", n)
-	}
-	for _, want := range append([]string{
+	for _, want := range []string{
 		"<title>Community Compute Dashboard</title>",
 		">Community Compute Dashboard<",
 		">Global Compute Network<", ">Community Stats<", ">Network Throughput<", ">Recent Activity<", ">Live Console<",
 		">Compute Load<", ">Top boxes<", ">Compute you can use<", ">Ledger<",
 		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
 		`<span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span>`,
-		`<p id="load-empty" class="empty">Waiting for a box to come online.</p>`,
+		`<p id="load-empty" class="empty needs-js">Waiting for a box to come online.</p>`,
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
 		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
-		`<p id="net-places">Places are as each producer declared them.</p>`,
-		"Boxes online", "Memory shared", "GPUs shared", "Keys issued today", "Calls today",
-		"Community Tokens served today", "Community Tokens served, all time",
+		`<p id="net-places">Places are as each owner declared them.</p>`,
+		"Boxes online", "Memory shared", "GPUs shared",
+		// The others stand under Today and All time, and say so themselves to whoever hears one alone.
+		`Keys issued<span class="visually-hidden"> today</span>`, `Calls<span class="visually-hidden"> today</span>`,
+		`Community Tokens served<span class="visually-hidden"> today</span>`,
+		`Community Tokens served<span class="visually-hidden">, all time</span>`,
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
-		"Try it on each card uses your key until you close the page.",
+		"Try it uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
 		`<p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.`,
-		`<li><a class="button" href="/badges">Badges</a></li>`,
+		`<li><a href="/badges">Badges</a></li>`,
 		`<div class="wide" data-f="badges-fact" hidden><dt>Badges</dt><dd><ul class="badge-row" data-f="badges"></ul></dd></div>`,
-	}, shared...) {
+	} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
-	// The badges page: the site's window style, the two windows its script fills, and the nav with
-	// this page marked.
-	for _, want := range append([]string{
+	// The badges page: its sign, the windows its script fills and what each of them says.
+	for _, want := range []string{
 		"<title>Badges · Community Tokens</title>",
-		`<h1 class="wordmark">Badges</h1>`,
-		`<h2 id="badges-title">Badges</h2>`, `<h2 id="icons-title">Icon library</h2>`,
-		`<div id="badge-list" class="badge-list"></div>`, `<div id="icon-groups" class="icon-groups"></div>`,
-		`<li><a href="/badges" aria-current="page">Badges</a></li>`, `<li><a href="/dashboard">Dashboard</a></li>`,
+		`<h1 class="neon" id="badges-sign">Badges</h1>`,
+		`<h2 id="first-day-title">Your first day</h2>`, `<h2 id="badges-title">Rule badges</h2>`, `<h2 id="foundation-title">Foundation badges</h2>`,
+		`<h2 id="stickers-title">Modality stickers</h2>`, `<h2 id="icons-title">Icon library</h2>`,
+		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer">`,
+		`<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
-	}, shared...) {
+		"Badges show what a shared computer has done, as the gateway records it.", "A box's own key is its owner key, made when it joined.",
+		"A sticker shows at a glance what a computer can do right now: chat, make pictures, speak and write down speech, or make videos. It comes and goes with what the computer offers.",
+		"The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.",
+	} {
 		if !strings.Contains(squash(read(t, "badges.html")), want) {
 			t.Errorf("badges.html lacks %q", want)
 		}
 	}
-	// The leaderboard: the head like the other pages', the two windows its script fills, the
-	// invitation, the notice, and the nav with this page marked.
-	for _, want := range append([]string{
+	// The leaderboard: the neon sign, the two windows its script fills, the notice, the invitation,
+	// and the machines, one for each computer.
+	for _, want := range []string{
 		"<title>Community Leaderboard · Community Tokens</title>",
-		`<h1 class="wordmark">Community Leaderboard</h1>`,
-		`<h2 id="hall-title">Community Leaderboard</h2>`, `<h2 id="contrib-title">Top Contributors</h2>`,
-		`<h2 id="new-player-title">New Player Detected</h2>`,
-		">Hall of Fame<", ">Founding Players<", ">Insert compute to join<", "Your community needs you.",
-		`<a class="button go" href="/#share-your-computer">Share your computer</a>`,
-		`<a class="button" href="/#get-an-api-key">Get an API key</a>`,
+		`<h1 class="neon" id="board-sign">Community Leaderboard</h1>`,
+		`<h2 id="hall-title">Hall of Fame</h2>`, `<h2 id="contrib-title">Top Contributors</h2>`,
+		`<h2 id="new-player-title">New Player Detected</h2>`, `<h2 id="join-title">Insert compute to join</h2>`,
+		">Founding Players<", "Your community needs you.",
+		"The ten boxes that answered the most calls for other people, then served the most tokens. An owner's own calls are not counted. Refreshed every 5 seconds.",
+		`<a class="btn go" href="/#share-your-computer">Share your computer</a>`,
+		`<a class="btn" href="/#get-an-api-key">Get an API key</a>`,
 		"Ready to power the future? Your GPU could help build Public AI.",
-		`<a class="button go" href="/#share-your-computer">Yes!</a>`, `<a class="button" href="/#how-it-works">Tell me more</a>`,
-		`<p id="lb-status" class="lb-status">`, `<ol id="hall-rows" class="lb-rows">`, `<ol id="contrib-rows" class="lb-rows">`,
-		`<li><a href="/leaderboard" aria-current="page">Leaderboard</a></li>`, `<li><a href="/badges">Badges</a></li>`,
-		`<li><a href="/dashboard">Dashboard</a></li>`,
-	}, shared...) {
+		`<a class="btn" href="/#share-your-computer">Yes!</a>`, `<a class="btn" href="/#how-it-works">Tell me more</a>`,
+		`<p>There is room for your computer.</p><a class="btn go sm" href="/#share-your-computer">Share yours</a>`,
+		`id="lb-status"`, `id="board-error"`, `<tbody id="hall-rows" class="lb-rows" role="rowgroup"></tbody>`,
+		`<tbody id="contrib-rows" class="lb-rows" role="rowgroup"></tbody>`, `<ol id="machines"`,
+		"This page needs JavaScript to read the scores.",
+		`<li><a href="/dashboard">Dashboard</a></li>`, `<li><a href="/badges">Badges</a></li>`,
+	} {
 		if !strings.Contains(squash(read(t, "leaderboard.html")), want) {
 			t.Errorf("leaderboard.html lacks %q", want)
 		}
@@ -907,15 +1075,27 @@ func TestPageCopy(t *testing.T) {
 	// Every page's nav leads to the leaderboard.
 	for page, want := range map[string]string{"index.html": `<li><a href="/leaderboard">Leaderboard</a></li>`,
 		"donate.html": `<li><a href="/leaderboard">Leaderboard</a></li>`, "badges.html": `<li><a href="/leaderboard">Leaderboard</a></li>`,
-		"dashboard.html": `<li><a class="button" href="/leaderboard">Leaderboard</a></li>`} {
+		"dashboard.html": `<li><a href="/leaderboard">Leaderboard</a></li>`} {
 		if !strings.Contains(squash(read(t, page)), want) {
 			t.Errorf("%s lacks %q", page, want)
 		}
 	}
 	// House rules on every file; the IP and accuracy ruling on what people read.
-	all := map[string]string{"style.css": read(t, "style.css")}
-	for _, f := range append(append([]string{}, pages...), scripts...) {
-		all[f] = read(t, f)
+	all := map[string]string{"style.css": read(t, "style.css"), "frame.html": frameSource}
+	for _, f := range slices.Concat(pages, siteScripts(), lookSheets()) {
+		all[f] = withoutPreview(read(t, f)) // a page in the frame is read as served, and TestPreviewWords reads those tags
+	}
+	// The message that an owner sends to a friend opens with these words, as a sentence and as no name of a
+	// product: TestInviteButton.
+	all["own-box.js"] = strings.Replace(all["own-box.js"], "My computer answers people's questions", "", 1)
+	// The FAQ answers people in their own words, which Sev approved on 29 December 2026: whether this is a coin, what
+	// they earn, and which computers can join.
+	all["faq.html"] = regexp.MustCompile(`\bWindows\b|(?i)\b(coin|wallet|earn|my computer)\b`).ReplaceAllString(all["faq.html"], "")
+	// The joining steps name the system that a computer runs, for whoever has a PC. The look of the site has no such name.
+	asSystem := strings.NewReplacer("a PC with Windows 10 or 11", "", "in PowerShell on Windows", "", ">Windows</button>", "", "the command for Windows", "",
+		"The steps for Windows", "", "/Windows/.test(navigator.userAgent)", "")
+	for _, name := range []string{"index.html", "app.js"} {
+		all[name] = asSystem.Replace(all[name])
 	}
 	for name, s := range all {
 		for _, fault := range fileFaults(s) {
@@ -939,7 +1119,7 @@ func TestPageCopy(t *testing.T) {
 // the pages' text and the strings the scripts write (ruling (h)).
 func TestSentenceOpeners(t *testing.T) {
 	files := map[string]string{"chat/messenger.html": readChat(t, "messenger.html"), "chat/messenger.js": readChat(t, "messenger.js")}
-	for _, f := range append(append([]string{}, pages...), scripts...) {
+	for _, f := range slices.Concat(pages, siteScripts()) {
 		files[f] = read(t, f)
 	}
 	opener := regexp.MustCompile(`(>|"|[.!?:] )\s*(No|Nothing|Never)\b[^<"\n]*`)
@@ -948,6 +1128,9 @@ func TestSentenceOpeners(t *testing.T) {
 			s = regexp.MustCompile(`(?m)^\s*//.*$|\s// .*$`).ReplaceAllString(s, "")
 		}
 		for _, m := range opener.FindAllString(s, -1) {
+			if name == "index.html" && m == ">No invite code yet?" {
+				continue // a question, in the words that Sev approved for the landing page
+			}
 			t.Errorf("%s: a sentence opens with No, Nothing or Never: %q", name, m)
 		}
 		if m := regexp.MustCompile(`(?i)\bnext step\b`).FindString(s); m != "" {
@@ -1002,14 +1185,10 @@ func readerFaults(text string) []string {
 	return faults
 }
 
-// TestProviderOrder: the model step leads the how-list, and the note sits between the command
-// title and the command itself.
+// TestProviderOrder: the steps of the share form go from the model to the command, each under its own
+// question, and the note sits between the command title and the command itself.
 func TestProviderOrder(t *testing.T) {
-	b, err := fs.ReadFile(files, "index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := string(b)
+	page := read(t, "index.html")
 	order := func(parts ...string) {
 		t.Helper()
 		at := -1
@@ -1021,7 +1200,8 @@ func TestProviderOrder(t *testing.T) {
 			at = i
 		}
 	}
-	order("<li>Start a model in Ollama", "<li>Request an invite code.</li>")
+	order(`<fieldset data-step="1"`, "<legend>Do you have a model running?</legend>", "<li>Ollama</li>", `<p class="ask-code">`, `<fieldset data-step="2"`, ">Where will it join?</legend>",
+		`<fieldset data-step="3"`, "<legend>What is it called?</legend>", `id="start-button">Get the command</button>`, `<div class="last" data-step="4">`, ">Run one command on it</h3>")
 	order(`id="command-note"`, `id="command"`)
 	i := strings.Index(page, `id="command-note"`)
 	if h := strings.LastIndex(page[:i], "<h3"); h < 0 || strings.Contains(page[h:i], "</div>") {
@@ -1060,7 +1240,7 @@ func TestDashboardAggregateStats(t *testing.T) {
 // TestDashboardNetworkReport verifies the dashboard exposes a CSP-safe one-tap JSON telemetry
 // report download built from the existing public read-only API endpoints without key fragments.
 func TestDashboardNetworkReport(t *testing.T) {
-	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "style.css")
+	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "dashboard.css")
 	for _, want := range []string{`id="download-report"`, `id="report-status"`, `Download network report (.json)`} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
@@ -1076,7 +1256,7 @@ func TestDashboardNetworkReport(t *testing.T) {
 		}
 	}
 	if !strings.Contains(css, `.ledger-actions`) {
-		t.Error("style.css lacks .ledger-actions")
+		t.Error("dashboard.css lacks .ledger-actions")
 	}
 }
 
@@ -1084,15 +1264,15 @@ func TestDashboardNetworkReport(t *testing.T) {
 // banner (now enforced by default in ct-agent) and styles the box address preview to stay on one
 // line without overflowing narrow columns.
 func TestEnrollBoxAddressSingleLine(t *testing.T) {
-	index, css := read(t, "index.html"), read(t, "style.css")
+	index, css := read(t, "index.html"), read(t, "home.css")
 	if strings.Contains(index, `id="provider-tool-note"`) {
 		t.Error("index.html should not contain provider-tool-note")
 	}
-	if !strings.Contains(css, "grid-template-columns: repeat(2, minmax(0, 1fr));") {
-		t.Error("style.css should lay out .fields.four in two columns on wider screens")
+	if !strings.Contains(css, ".pair {\n  display: grid;\n  grid-template-columns: repeat(2, minmax(0, 1fr));") {
+		t.Error("home.css should set the display name and the location side by side on wider screens")
 	}
 	if !strings.Contains(css, ".addr {\n  display: inline-block;\n  max-width: 100%;") {
-		t.Error("style.css should keep .addr as a bounded inline-block so yourbox.communitytokens.org stays on one line")
+		t.Error("home.css should keep .addr as a bounded inline-block so yourbox.communitytokens.org stays on one line")
 	}
 }
 
@@ -1148,14 +1328,15 @@ func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 	}
 }
 
-// TestSupportersPage verifies /donate carries the three participation pathways (Producers,
-// Consumers, Supporters), explains what community support funds, and keeps the non-tax-receipt
+// TestSupportersPage verifies /donate carries the three participation pathways (sharing a
+// computer, using Public AI, funding), explains what community support funds, and keeps the non-tax-receipt
 // and voluntary-contribution disclosures beside the live Stripe/email controls.
 func TestSupportersPage(t *testing.T) {
 	page := read(t, "donate.html")
 	for _, want := range []string{
 		`SupportPublicAI.exe`,
-		`<h3>Producers</h3>`, `<h3>Consumers</h3>`, `<h3>Supporters</h3>`,
+		`<h3>Share a computer</h3>`, `<h3>Use Public AI</h3>`, `<h3>Support with funding</h3>`,
+		`<p>Chat in the <a href="/messenger">Public AI Messenger</a>, or call`, // whoever came to chat needs no API key
 		`<h3>Compute &amp; Hosting</h3>`, `<h3>People &amp; Craft</h3>`, `<h3>Community &amp; Stewardship</h3>`,
 		`does not issue tax receipts`,
 		`confers no ownership, governance rights or compute credits`,
@@ -1203,10 +1384,10 @@ func TestVouchPages(t *testing.T) {
 // TestDashboardMascotBanter verifies all four mascots (including KK's bearded wizard lizard) are
 // embedded and wired to live /api/banter polling with reduced-motion-safe talk animation.
 func TestDashboardMascotBanter(t *testing.T) {
-	dash, index, js, css := read(t, "dashboard.html"), read(t, "index.html"), read(t, "dashboard.js"), read(t, "style.css")
+	dash, index, js, css := read(t, "dashboard.html"), read(t, "index.html"), read(t, "dashboard.js"), read(t, "dashboard.css")
 	for _, want := range []string{
 		`id="mascot-bubble"`, `data-mascot="bunny"`, `data-mascot="bear"`, `data-mascot="critter"`, `data-mascot="wizard"`,
-		`/img/wizard.png`, `/img/wizard.webp`, `id="mascot-line"`,
+		`/img/showcase/cast-wizard.webp`, `id="mascot-line"`,
 	} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
@@ -1220,9 +1401,9 @@ func TestDashboardMascotBanter(t *testing.T) {
 			t.Errorf("dashboard.js lacks %q", want)
 		}
 	}
-	for _, want := range []string{`@keyframes mascot-talk`, `.bubble[data-speaker="wizard"]::after`} {
+	for _, want := range []string{`@keyframes mascot-talk`, `.bubble[data-speaker="wizard"]`} {
 		if !strings.Contains(css, want) {
-			t.Errorf("style.css lacks %q", want)
+			t.Errorf("dashboard.css lacks %q", want)
 		}
 	}
 }
@@ -1230,7 +1411,7 @@ func TestDashboardMascotBanter(t *testing.T) {
 // TestDashboardConstellation verifies the Constellation of Gateways Win95 window on /dashboard,
 // its /api/constellation polling, bidi isolation, and safe external links.
 func TestDashboardConstellation(t *testing.T) {
-	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "style.css")
+	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "dashboard.css")
 	for _, want := range []string{
 		`id="constellation-window"`, `id="constellation-title"`, `Constellation of Gateways`,
 		`id="constellation-summary"`, `id="constellation-list"`, `gateway.<span data-site-host>communitytokens.org</span>`,
@@ -1250,7 +1431,7 @@ func TestDashboardConstellation(t *testing.T) {
 	}
 	for _, want := range []string{`.constellation-grid`, `.constellation-card`, `.constellation-pill`} {
 		if !strings.Contains(css, want) {
-			t.Errorf("style.css lacks %q", want)
+			t.Errorf("dashboard.css lacks %q", want)
 		}
 	}
 }
@@ -1284,8 +1465,8 @@ func TestVouchFriction(t *testing.T) {
 	}
 }
 
-// TestProducerReferrals checks the referral banner and referred_by submission on the landing page
-// and the one-click Copy invite link buttons on both the dashboard cards and hero profiles.
+// TestProducerReferrals checks the referral banner and referred_by submission on the landing page.
+// TestInviteButton has the inviting owner's side.
 func TestProducerReferrals(t *testing.T) {
 	checks := []struct {
 		name, text, want string
@@ -1294,12 +1475,6 @@ func TestProducerReferrals(t *testing.T) {
 		{"app.js", read(t, "app.js"), `new URLSearchParams(location.search).get("ref")`},
 		{"app.js", read(t, "app.js"), `body.referred_by = referredBy;`},
 		{"app.js", read(t, "app.js"), `Friend Bringer badge.`},
-		{"dashboard.html", read(t, "dashboard.html"), `data-f="invite"`},
-		{"dashboard.html", read(t, "dashboard.html"), `>Copy invite link<`},
-		{"dashboard.js", read(t, "dashboard.js"), `location.origin + "/?ref=" + encodeURIComponent(name) + "#share-your-computer"`},
-		{"hero.html", read(t, "hero.html"), `id="hero-copy-invite"`},
-		{"hero.html", read(t, "hero.html"), `>Copy invite link<`},
-		{"hero.js", read(t, "hero.js"), `location.origin + "/?ref=" + encodeURIComponent(card.name) + "#share-your-computer"`},
 	}
 	for _, c := range checks {
 		if !strings.Contains(c.text, c.want) {
@@ -1308,16 +1483,16 @@ func TestProducerReferrals(t *testing.T) {
 	}
 }
 
-// TestBrowserNodeModelCatalog checks that every WebGPU MLC model option in browser-node.html is
+// TestBrowserNodeModelCatalog checks that every WebGPU MLC model that browser-node.html offers is
 // listed in WEBGPU_MODELS in browser-node.js and exists in the vendored WebLLM prebuilt catalog.
 func TestBrowserNodeModelCatalog(t *testing.T) {
 	page := read(t, "browser-node.html")
 	js := read(t, "browser-node.js")
 	vendor := read(t, "vendor/web-llm.js")
-	optRE := regexp.MustCompile(`<option value="([^"]+-MLC)"`)
+	optRE := regexp.MustCompile(`<input type="radio" name="bn-model" value="([^"]+-MLC)"`)
 	matches := optRE.FindAllStringSubmatch(page, -1)
 	if len(matches) < 14 {
-		t.Fatalf("expected at least 14 WebGPU MLC options in browser-node.html, found %d", len(matches))
+		t.Fatalf("expected at least 14 WebGPU MLC models in browser-node.html, found %d", len(matches))
 	}
 	for _, m := range matches {
 		id := m[1]
@@ -1330,59 +1505,34 @@ func TestBrowserNodeModelCatalog(t *testing.T) {
 	}
 }
 
-// TestHomeFeaturedShowcaseMarkup checks that the landing page links directly to /showcase in the
-// hero action bar, includes the CommunityShowcase.exe featured window with Hero Box highlights,
-// and loads /api/showcase from app.js.
-func TestHomeFeaturedShowcaseMarkup(t *testing.T) {
-	index := read(t, "index.html")
-	app := read(t, "app.js")
-	css := read(t, "style.css")
-	checks := []struct {
-		name string
-		text string
-		want string
-	}{
-		{"index.html hero button", index, `<a class="button" href="/showcase">Community showcase</a>`},
-		{"index.html featured section", index, `id="community-showcase"`},
-		{"index.html showcase list", index, `id="home-showcase-list"`},
-		{"app.js showcase fetch", app, `"/api/showcase"`},
-		{"app.js hero link", app, `"/hero/" + encodeURIComponent(`},
-		{"app.js lead spotlight card", app, `home-showcase-card--lead`},
-		{"style.css spotlight frame height", css, `.home-showcase-card--lead .home-showcase-frame`},
-	}
-	for _, c := range checks {
-		if !strings.Contains(c.text, c.want) {
-			t.Errorf("%s lacks %q", c.name, c.want)
+// TestHomeShowcaseLink: the shelf of the landing page, its menu and its Start menu lead to /showcase.
+func TestHomeShowcaseLink(t *testing.T) {
+	page := read(t, "index.html")
+	for _, want := range []string{
+		`<a class="btn default" href="/showcase">See the whole Showcase <small>with books and creative media</small></a>`,
+		`<li><a href="/showcase">Showcase</a></li>`,
+		`<li><a href="/showcase"><img src="/img/showcase/icon-game.svg" width="24" height="24" alt="" loading="lazy">Showcase</a></li>`,
+	} {
+		if n := strings.Count(page, want); n != 1 {
+			t.Errorf("index.html has %q %d times, want once", want, n)
 		}
-	}
-	if strings.Contains(index, `id="home-hero-boxes"`) {
-		t.Error("index.html should not render the redundant Featured Hero Boxes strip inside CommunityShowcase.exe")
 	}
 }
 
-// TestPlayLiveCard: the landing page and the showcase carry the same Box Fighters card. It works as
-// a link without scripts, and common.js loads the game when the visitor presses Play here (ADR 0066).
-func TestPlayLiveCard(t *testing.T) {
-	card := regexp.MustCompile(`(?s)<article class="showcase-card play-live".*?</article>`)
-	home, showcase := card.FindString(read(t, "index.html")), card.FindString(read(t, "showcase.html"))
-	if home == "" || home != showcase {
-		t.Fatalf("the card on the landing page and on the showcase differ:\n%s\n%s", home, showcase)
-	}
-	for _, want := range []string{
-		`href="https://fighters.app.communitytokens.org/" target="_blank" rel="noopener noreferrer"`, `<button type="button" class="button go" data-play-live>Play here</button>`,
-		`srcset="/img/box-fighters.webp"`, `src="/img/box-fighters.png"`,
-	} {
-		if !strings.Contains(home, want) {
-			t.Errorf("the card lacks %q", want)
+// TestPlayHere: the page of Box Fighters on the showcase has a window for the game, which loads when the
+// visitor presses Play here (ADR 0066). The page of an entry that plays elsewhere has neither window nor
+// button.
+func TestPlayHere(t *testing.T) {
+	for _, e := range Entries() {
+		page := string(EntryPage(e.Head("")))
+		button := regexp.MustCompile(`<button type="button" class="btn needs-js" data-play-here>Play here</button>`).MatchString(page)
+		window := regexp.MustCompile(`<section class="window" id="arcade" [^>]*hidden>`).MatchString(page)
+		if button != e.InPage || window != e.InPage || strings.Contains(page, "<iframe") {
+			t.Errorf("%s: Play here %v, its window %v, want %v and no game loaded", e.Name, button, window, e.InPage)
 		}
 	}
-	if strings.Contains(home, "<iframe") {
-		t.Error("the game loads before anyone asks for it")
-	}
-	for _, f := range []string{"app.js", "showcase.js"} {
-		if !strings.Contains(read(t, f), "CT.playLive()") {
-			t.Errorf("%s does not start the card", f)
-		}
+	if !strings.Contains(read(t, "entry.js"), "CT.liveFrame(") {
+		t.Error("entry.js does not load the game")
 	}
 }
 
@@ -1397,9 +1547,9 @@ func TestKeyRefusalGuidance(t *testing.T) {
 		`r.status === 429`,
 		`r.status === 503`,
 		`r.data.retry_at`,
-		`This network has used its keys for this hour. Try again at `,
+		`Your network has used its new keys for this hour. Try again at `,
 		`, or paste a key you saved.`,
-		`New keys are paused. Keys already issued still work.`,
+		`New keys are paused for now. A key that you have already still works.`,
 		`"/messenger"`,
 	} {
 		if !strings.Contains(app, want) {
@@ -1415,8 +1565,8 @@ func TestConsumerKeyMasked(t *testing.T) {
 	index, app, common := squash(read(t, "index.html")), read(t, "app.js"), read(t, "common.js")
 	for _, want := range []string{
 		`<code id="key-value" class="code"></code>`,
-		`<button type="button" id="key-show" aria-pressed="false" aria-controls="key-value">Show</button>`,
-		`<button type="button" class="copy" data-copy="key-value" aria-label="Copy the key">Copy</button>`,
+		`<button type="button" class="btn" id="key-show" aria-pressed="false" aria-controls="key-value">Show</button>`,
+		`<button type="button" class="btn copy" data-copy="key-value" aria-label="Copy the key">Copy</button>`,
 	} {
 		if !strings.Contains(index, want) {
 			t.Errorf("index.html lacks %q", want)
@@ -1442,17 +1592,14 @@ func TestConsumerKeyMasked(t *testing.T) {
 	}
 }
 
-// TestMobileFirstLandingPaths verifies #247: the landing page opens with three unmistakable paths
-// (Try Public AI, Join the Community, Share Compute) with Try Public AI linking directly to
-// /messenger without a key fragment, while keeping the Developer API (#get-an-api-key) one tap away.
+// TestMobileFirstLandingPaths verifies #247: the landing page opens with its paths. The largest, Try Public
+// AI, links directly to /messenger without a key fragment, and beside it Share your computer, Get an API
+// key and Join the Community are one tap away.
 func TestMobileFirstLandingPaths(t *testing.T) {
-	html, css := squash(read(t, "index.html")), read(t, "style.css")
+	html, css := squash(read(t, "index.html")), read(t, "home.css")
 	for _, want := range []string{
-		`class="buttons hero-paths"`,
-		`id="try-public-ai" href="/messenger">Try Public AI<`,
-		`id="join-community" href="#compute-community-centre">Join the Community<`,
-		`id="share-compute" href="#share-your-computer">Share Compute<`,
-		`href="#get-an-api-key">Get an API key<`,
+		`<div class="begin"> <a class="btn go big" id="try-public-ai" href="/messenger">`,
+		`<a class="btn" id="share-compute" href="#share-your-computer">Share your <br>computer</a> <a class="btn" href="#get-an-api-key">Get an <br>API key</a> <a class="btn" id="join-community" href="#join-the-community">Join the <br>Community</a>`,
 		`href="/browser-node">BrowserNode.exe<`,
 	} {
 		if !strings.Contains(html, want) {
@@ -1462,82 +1609,85 @@ func TestMobileFirstLandingPaths(t *testing.T) {
 	if strings.Contains(html, `id="try-public-ai" href="/messenger#k=`) {
 		t.Error("Try Public AI must never carry a key fragment in its link")
 	}
-	for _, want := range []string{`.hero-paths`, `.hero-secondary`} {
+	for _, want := range []string{".begin {\n  display: grid;", ".begin .big {\n  grid-column: 1 / -1;"} {
 		if !strings.Contains(css, want) {
-			t.Errorf("style.css lacks %q", want)
+			t.Errorf("home.css lacks %q", want)
 		}
 	}
 }
 
 // TestLivePanelSaysHowToStop verifies the live box panel inside #share-your-computer tells
-// producers how to stop sharing and how to remove local files.
+// producers how to stop sharing, how to take the box off the network and what stays public then, and
+// how to remove local files. The Security and Privacy page answers the same.
 func TestLivePanelSaysHowToStop(t *testing.T) {
 	index := read(t, "index.html")
-	m := regexp.MustCompile(`(?s)<div id="enroll-live"[^>]*>(.*?)</div>\s*</div>\s*</div>\s*</section>`).FindStringSubmatch(index)
+	m := regexp.MustCompile(`(?s)<div id="enroll-live"[^>]*>(.*?)<button type="button" class="btn" id="share-another">`).FindStringSubmatch(index)
 	if len(m) < 2 {
 		t.Fatal("index.html lacks #enroll-live panel")
 	}
 	live := squash(m[1])
-	for _, want := range []string{"Ctrl-C", "ct-agent stop", "ct-agent uninstall"} {
+	for _, want := range []string{"Ctrl-C", "ct-agent stop", "ct-agent leave", "ledger rows and showcase pages stay public",
+		"ct-agent uninstall"} {
 		if !strings.Contains(live, want) {
 			t.Errorf("#enroll-live panel lacks %q:\n%s", want, live)
 		}
 	}
+	faq := squash(read(t, "security.html"))
+	for _, want := range []string{"<code>ct-agent leave</code>", "Your ledger rows stay public under the box's name",
+		"your showcase pages stay published", "If you have lost the owner key, ask the gateway's operator to release the name.", "releases the name, or when its owner runs <code>ct-agent leave</code>"} {
+		if !strings.Contains(faq, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
 }
 
-// TestShowcaseGalleryLayout verifies the revamped /showcase gallery structure: concise lede,
-// measured stats banner, featured spotlight card, 2-column gallery grid, collapsible provenance
-// drawer, quiet sandbox note linking to /security, and clean status text in showcase.js.
-func TestShowcaseGalleryLayout(t *testing.T) {
-	html := squash(read(t, "showcase.html"))
-	js := read(t, "showcase.js")
-	css := read(t, "style.css")
-
+// TestShowcaseStories: the stories and guides come from /api/showcase. Each opens as a preview in a
+// sandbox without scripts, from the site's own address, with the boxes that made it linked to their hero
+// profiles. A read that fails says so and offers another try. The browser test presses all of it.
+func TestShowcaseStories(t *testing.T) {
+	html, js := squash(read(t, "showcase.html")), read(t, "showcase.js")
 	for _, want := range []string{
-		`id="showcase-stats"`,
-		`class="showcase-stats"`,
-		`class="showcase-sandbox-note"`,
-		`href="/security"`,
-		`Civic tools, illustrated guides, and creative work built together by volunteer home computers on the network.`,
+		`<ul class="shelf books" id="books"></ul>`, `<dialog class="win reader" id="reader" aria-labelledby="reader-title">`,
+		`The preview runs in a script-free sandbox. Read <a href="/security">Security &amp; Privacy</a> for details.`,
+		`<button type="button" class="btn">Try again</button>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("showcase.html lacks %q", want)
 		}
 	}
-	if strings.Contains(html, "rendered in a script-free sandbox.</p>") {
-		t.Error("showcase.html lede still ends with the old sandbox disclaimer")
-	}
-
 	for _, want := range []string{
-		`showcase-stats`,
-		`showcase-card is-featured`,
-		`Featured build`,
-		`Open full preview`,
-		`showcase-grid`,
-		`showcase-provenance-drawer`,
-		`Built by `,
-		`normalizeRole`,
-		`live community build`,
+		`call("GET", "/api/showcase")`, `frame.setAttribute("sandbox", "")`, `path.startsWith("/api/showcase/")`,
+		`"/hero/" + encodeURIComponent(c.box)`, `"Made by " + plural(`, "The stories and guides did not load.",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("showcase.js lacks %q", want)
 		}
 	}
-	if strings.Contains(js, "(script-free sandbox)") {
-		t.Error("showcase.js still repeats (script-free sandbox) in the status line")
-	}
+}
 
-	for _, want := range []string{
-		`.showcase-stats`,
-		`.showcase-card.is-featured`,
-		`.showcase-featured-badge`,
-		`.showcase-grid`,
-		`grid-template-columns: repeat(2, minmax(0, 1fr));`,
-		`.showcase-provenance-drawer`,
-		`.showcase-sandbox-note`,
-	} {
-		if !strings.Contains(css, want) {
-			t.Errorf("style.css lacks %q", want)
+// TestHomeMapStandsAlone: the home page draws the dashboard's map with no way to move it, reads the
+// boxes and the figures every ten seconds, and starts each figure as a dash (ADR 0071).
+func TestHomeMapStandsAlone(t *testing.T) {
+	html, app, dash := squash(read(t, "index.html")), read(t, "app.js"), read(t, "dashboard.js")
+	for _, want := range []string{`createNetworkMap({ alone: true })`, `const NETWORK_EVERY = 10000;`, `poller(pollNetwork, NETWORK_EVERY)`} {
+		if !strings.Contains(app, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	if n := strings.Count(app, `poller(`); n != 3 {
+		t.Errorf("app.js has %d pollers, want the gateways', the enrollment's and the network's", n)
+	}
+	if strings.Contains(dash, "alone:") {
+		t.Error("the dashboard's map stands alone")
+	}
+	for _, id := range []string{"boxes_online", "calls_today", "tokens_all"} {
+		if !strings.Contains(html, `<strong data-net-figure="`+id+`">–</strong>`) {
+			t.Errorf("index.html does not start %s as a dash", id)
+		}
+	}
+	for _, bad := range []string{`id="net-in"`, `id="net-go"`, `id="net-visit"`} {
+		if strings.Contains(html, bad) {
+			t.Errorf("index.html has the control %s", bad)
 		}
 	}
 }

@@ -78,6 +78,7 @@ func (e *gwEnv) broken(box string) {
 // count, pictures, transcripts that report tokens, the box's own calls and test calls are no part of
 // the 100. The badge dates from the end of the call that met the rule.
 func TestSpeedTuner(t *testing.T) {
+	t.Parallel()
 	quick, slow := spent(10_000, 300, false), spent(10_001, 300, false)
 	for _, tc := range []struct {
 		name  string
@@ -148,6 +149,7 @@ func TestSpeedTuner(t *testing.T) {
 // call its caller left, a full box's 429 and a caller's bad request neither end nor extend it. The
 // box's own calls and test calls are no part of it. A box that makes pictures alone can earn it.
 func TestCleanStreak(t *testing.T) {
+	t.Parallel()
 	ok := fault(200, false)
 	ok.DurationMS = 700
 	picture := drawn(90)
@@ -216,6 +218,7 @@ func TestCleanStreak(t *testing.T) {
 // was enrolled. Connections that overlap count once, a connection counts for the part of it inside
 // the 7 days, and the badge dates from the end of the first 7 days that met the rule.
 func TestUptimeHero(t *testing.T) {
+	t.Parallel()
 	const open = -1
 	for _, tc := range []struct {
 		name  string
@@ -267,6 +270,7 @@ func TestUptimeHero(t *testing.T) {
 // TestFirstStretch (#392): on random histories firstStretch gives the moment a count minute by minute
 // gives. Every edge is on a whole minute, so the first moment that meets the rule is on one too.
 func TestFirstStretch(t *testing.T) {
+	t.Parallel()
 	seeded := mathrand.New(mathrand.NewPCG(5, 6)) //nolint:gosec // G404: a test's draw
 	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	minute := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
@@ -319,6 +323,7 @@ func TestFirstStretch(t *testing.T) {
 // once. A check after a call uses the last read and starts none, and a name's next holder starts at
 // none.
 func TestPerformanceBadgesOnce(t *testing.T) {
+	t.Parallel()
 	e := performers(t, "studio")
 	restart := func() {
 		e.gw.performance.ledger = perfLedger{}

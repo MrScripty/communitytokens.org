@@ -55,8 +55,8 @@
 # copy in S3 with a warning past 36 hours, the lock and recent jobs; it and --follow work on any day.
 #
 # SSH is ubuntu@ELASTIC_IP with ~/.ssh/id_rsa (CT_SSH_KEY names another key), no agent or port
-# forwarding. The security group admits SSH only from the operator's address: when this computer's
-# address has changed, SSH fails, and the security group stays as it is.
+# forwarding. The security group admits SSH only from the operator's address: when that has changed,
+# SSH fails and the script stops (docs/operations.md, "When SSH is out of reach").
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
@@ -69,6 +69,8 @@ readonly REPO=economyofwisdom/communitytokens.org
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64
 	ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 readonly EXECS="ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64"
+# The licence texts scripts/build.sh ships with the binaries (ADR 0067).
+readonly LICENCES="LICENSE THIRD_PARTY_NOTICES"
 readonly REMOTE=/usr/local/lib/ct/deploy-remote.sh
 readonly JOBS=/var/lib/ct-deploy
 
@@ -96,7 +98,8 @@ load_infra() {        # load_infra NAME: the gateway to work on, "" for the hub
 }
 
 # render_config: for a target, copy the files a host gets to a temporary folder with the target's
-# domain and name filled in, and upload those. The hub's are uploaded from the checkout.
+# domain and name filled in, and upload those. The hub alone takes entries for the showcase and mails its
+# steward about them, so a target's unit loses both flags (ADR 0078, 0090). The hub's files are uploaded from the checkout.
 render_config() {
 	local out=${ctl}/config f line
 	if [[ -z "${target_name}" ]]; then return 0; fi
@@ -107,13 +110,20 @@ render_config() {
 	if [[ -f "${target_backup}" ]]; then cp "${target_backup}" "${out}/aws/backup.env"; fi
 	sed "s/${HUB_DOMAIN//./\\.}/${DOMAIN}/g" "${here}/Caddyfile" >"${out}/Caddyfile"
 	sed "s/^readonly DOMAIN=${HUB_DOMAIN//./\\.}\$/readonly DOMAIN=${DOMAIN}/" "${here}/remote.sh" >"${out}/remote.sh"
-	sed "/^ExecStart=/s/ --alias ${HUB_ALIAS//./\\.}\$/ --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"/" \
+	sed -e '/^ExecStart=/s/ --showcase-entries / /' -e '/^ExecStart=/s# --alert-dir /var/lib/ct-alert # #' \
+		-e "/^ExecStart=/s/ --alias ${HUB_ALIAS//./\\.}\$/ --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"/" \
 		"${here}/ct-gateway.service" >"${out}/ct-gateway.service"
 	for line in "Caddyfile:${DOMAIN} {" "Caddyfile:www.${DOMAIN} {" "remote.sh:readonly DOMAIN=${DOMAIN}"; do
 		grep -qxF -- "${line#*:}" "${out}/${line%%:*}" || die "deploy/${line%%:*} has no place for the domain ${DOMAIN}"
 	done
 	grep -q -- "^ExecStart=.* --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"\$" "${out}/ct-gateway.service" ||
 		die "deploy/ct-gateway.service has no place for the domain ${DOMAIN}"
+	if grep -q -- '^ExecStart=.*--showcase-entries' "${out}/ct-gateway.service"; then
+		die "deploy/ct-gateway.service leaves --showcase-entries in: a gateway other than the hub takes entries for the showcase"
+	fi
+	if grep -q -- '^ExecStart=.*--alert-dir' "${out}/ct-gateway.service"; then
+		die "deploy/ct-gateway.service leaves --alert-dir in: a gateway other than the hub mails the steward"
+	fi
 	config=${out}
 }
 
@@ -174,7 +184,7 @@ connect() {
 	if ! on_host true; then
 		local address
 		address=$(curl -fsS --max-time 5 https://checkip.amazonaws.com || echo unknown)
-		die "SSH to ${target} failed. This computer's public address is ${address}; the security group admits SSH only from the operator's address. Stop here and report; leave the security group as it is."
+		die "SSH to ${target} failed. This computer's public address is ${address}; the security group admits SSH only from the operator's address. An agent or a helper stops here, reports this, and leaves the security group as it is. Sev follows docs/operations.md, \"When SSH is out of reach\"."
 	fi
 	say "connected; host key matches deploy/aws/known_hosts"
 }
@@ -304,7 +314,7 @@ local_checks() { # sets rev
 	ci_green "${commit}" ||
 		die "commit ${rev} has not passed CI: deploy a commit whose ci-status check runs all succeeded (definition of done, item 7)"
 
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh SHA256SUMS BUILDINFO; do
+	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do
 		[[ -f "${dist}/${f}" ]] || die "dist/${f} is missing: run scripts/build.sh"
 	done
 	(cd "${dist}" && shasum -a 256 --check --quiet SHA256SUMS) || die "dist/ does not match dist/SHA256SUMS: run scripts/build.sh"
@@ -329,12 +339,18 @@ files=()
 upload_files() { # the files a deploy uploads, into files
 	local f
 	files=()
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
+	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
 	for f in remote.sh Caddyfile ct-gateway.service caddy.service; do files+=("${config}/${f}"); done
 	# The nightly copy to S3 (ADR 0061). A missing part leaves the deploy to go on, and the host warns.
 	for f in ct-backup.sh ct-backup.service ct-backup.timer aws/backup.env; do
 		if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi
 	done
+	# The steward's mails (ADR 0090), from the hub alone, which takes the entries that they tell of.
+	if [[ -z "${target_name}" ]]; then
+		for f in ct-alert.sh ct-alert.service ct-alert.timer aws/alert.env; do
+			if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi
+		done
+	fi
 	# The hub lists the other gateways and sends no heartbeat, so it gets no beacon.
 	if [[ -n "${target_name}" && -f "${config}/ct-beacon.service" ]]; then files+=("${config}/ct-beacon.service"); fi
 }

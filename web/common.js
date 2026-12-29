@@ -28,12 +28,6 @@ window.CT = (function () {
     el.classList.toggle("error", !!isError);
   }
 
-  // reveal scrolls a step's panel to the top of the screen and moves the focus into it.
-  function reveal(panel, focusEl) {
-    panel.scrollIntoView({ block: "start" });
-    focusEl.focus({ preventScroll: true });
-  }
-
   function announce(msg) {
     const a = $("announce");
     a.textContent = "";
@@ -54,8 +48,95 @@ window.CT = (function () {
     return num(n) + " " + (n === 1 ? one : many);
   }
 
+  // place returns a <bdi> holding a declared location, so right-to-left letters in it cannot
+  // reorder the rest of the line.
+  function place(text) {
+    const b = document.createElement("bdi");
+    b.textContent = text;
+    return b;
+  }
+
+  // isolated wraps a declared location in first-strong isolate characters, for SVG text, which
+  // has no <bdi>.
+  function isolated(text) {
+    return "\u2068" + text + "\u2069";
+  }
+
+  // svgEl makes an element of a drawing. Each page that draws has an <svg> to take the namespace from.
+  function svgEl(tag, attrs, cls) {
+    const el = document.createElementNS(document.querySelector("svg").namespaceURI, tag);
+    for (const k of Object.keys(attrs || {})) {
+      el.setAttribute(k, String(attrs[k]));
+    }
+    if (cls) {
+      el.setAttribute("class", cls);
+    }
+    return el;
+  }
+
   function errorOf(data) {
     return data && data.error && typeof data.error.message === "string" ? data.error.message : "";
+  }
+
+  // SAID has the gateway's short answers, which programs read as they are (docs/web-apps.md), and what a page says
+  // to somebody instead: what happened, and what to do next (docs/voice.md). The first that fits counts.
+  const SAID = [
+    ["internal error", "Something went wrong on our side. Try again in a minute."],
+    ["rate limit exceeded", "That was a lot of tries in a short time. Wait a minute and try again."],
+    ["rate limit", "This key has used its calls for this minute or for today. Wait a minute and try again, or come back tomorrow."],
+    ["invalid key", "We do not know this key. Check that you copied all of it, and try again."],
+    ["invalid owner key", "This owner key does not fit the box. Check the key and the name of the box, and try again."],
+    ["invalid invite: an invite code is required for a new box", "This name is new here, so it takes an invite code. To bring back a box of yours, check its name."],
+    ["invalid invite", "This gateway does not know this invite code. A code works only on the gateway that made it: check the code, and which gateway sent it."],
+    ["invite already used", "This invite code has already let a computer in. Each works once, so ask for a new one."],
+    ["box name is taken", "This name is taken. If the box is yours, check its owner key. Otherwise choose another name."],
+    ["box name is reserved", "The site keeps this name for itself. Choose another one."],
+    ["box is disabled", "This box is switched off on the network. Message the Sysop to find out why."],
+    ["owner key is disabled", "This owner key is switched off. Message the Sysop to find out why."],
+    ["location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods", "A place takes letters, spaces, hyphens, apostrophes and periods, 40 at most."],
+    ["too many re-enrollment starts for this owner key", "That was a lot of starts with this owner key. Try again later."],
+    ["confirmation code does not match", "This code differs from the one in your terminal. Check it there, and type it again."],
+    ["enrollment code expired", "This code has expired. Press Start again for a new one."],
+    ["unknown enrollment code", "This code has expired. Press Start again for a new one."],
+    ["enrollment code expired or already confirmed", "This code has expired or was used. Press Start again for a new one."],
+    ["this owner key can only edit ", "This owner key belongs to another box. Paste the owner key of this one."],
+    ["box offline", "This computer is offline now. Try again later, or pick another one."],
+    ["box busy", "This computer is busy with other questions. Try again in a minute, or pick another one."],
+    ["box went offline", "This computer went offline before the answer was done. Try again, or pick another one."],
+    ["box timed out", "This computer took too long to answer. Try again, or pick another one."],
+    ["browser node is not online", "This shared tab has closed. Pick another computer."],
+    ["browser node is no longer vouched", "This shared tab has left the network. Pick another computer."],
+    ["browser node is busy (1 slot)", "This shared tab is busy with another question. Try again in a minute, or pick another computer."],
+    ["no online browser node available", "Every shared tab is closed or busy now. Try again in a minute, or pick another computer."],
+    ["no online box available", "The computers online now cannot do this. Try again later."],
+    ["unknown box", "We found no computer with this name. Check the name and try again."],
+    ["no online box available for ", "The computers online now cannot do this. Try again later."],
+    ["no online box currently supports ", "The computers online now cannot do this. Try again later."],
+    ["no online box serving model", "The computers online now do not have this model. Pick another model, or auto."],
+    ["request too large", "This is too much for one message. Make it shorter, or send a smaller file."],
+    ["room not found or expired", "This room has closed, or its code has a typo. Check the code, or start a new room."],
+    ["slow down between room messages", "That was quick. Wait a moment, and send it again."],
+    ["sharing a browser tab requires a peer-vouched key or a box owner key", "This key has no vouch yet. Ask somebody who shares a box to vouch for it, or use a box's owner key."],
+    ["browser node pool is full", "Every place for a shared tab is taken now. Try again later."],
+    ["too many pending browser node sessions", "Many tabs are joining right now. Try again in a minute."],
+  ];
+
+  // said is a message of the gateway in the words of the site, "" for one that is not on the list.
+  function said(message) {
+    if (message.startsWith("confirmation code does not match:")) { // the fifth ends the command
+      return "That was the fifth code that did not match, so this command has ended. Press Start again for a new one.";
+    }
+    const known = SAID.find(([short]) => message === short || message.startsWith(short.endsWith(" ") ? short : short + ":"));
+    return known ? known[1] : "";
+  }
+
+  // inWords is what a page shows of any message: the words of the site, or the message itself as sentences.
+  function inWords(message) {
+    if (!message || said(message)) {
+      return message && said(message);
+    }
+    const s = message.replace(/^([^:.]*): (\S)/, (_, a, b) => a + ". " + b.toUpperCase());
+    return s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
   }
 
   // A read that has not finished by then counts as failed, so a stalled connection cannot leave a
@@ -63,9 +144,12 @@ window.CT = (function () {
   const GET_TIMEOUT = 5000;
   const late = (e) => !!e && (e.name === "TimeoutError" || e.name === "AbortError");
   const LATE = "The server did not answer in time. Check the connection and try again.";
+  const AWAY = "Cannot reach the server. Check the connection and try again.";
 
-  // call sends one request to the site's own API and returns {ok, status, data, message}. A status
-  // of 0 means the server could not be reached or did not answer in time.
+  // call sends one request to the site's own API and returns {ok, status, data, message, words}: words is the message for
+  // whoever reads the page. A status
+  // of 0 means the server could not be reached or did not answer in time. date is the server's clock
+  // when it answered, in ms, NaN when the answer lacks one.
   async function call(method, path, opts) {
     const o = opts || {};
     const init = { method: method, headers: Object.assign({}, o.headers), cache: "no-store" };
@@ -80,23 +164,30 @@ window.CT = (function () {
     try {
       res = await fetch(path, init);
     } catch (e) {
-      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again.", retryAfter: "" };
+      return { ok: false, status: 0, data: null, message: late(e) ? LATE : AWAY, words: late(e) ? LATE : AWAY, retryAfter: "", date: NaN };
     }
+    const date = Date.parse((res.headers && res.headers.get("Date")) || "");
     const retryAfter = res.headers ? res.headers.get("Retry-After") || "" : "";
     let data = null;
     try {
       data = await res.json(); // the same signal bounds the body
     } catch (e) {
       if (late(e)) {
-        return { ok: false, status: 0, data: null, message: LATE, retryAfter: "" };
+        return { ok: false, status: 0, data: null, message: LATE, words: LATE, retryAfter: "", date: date };
       }
       data = null;
     }
     let message = errorOf(data);
     if (!res.ok && !message) {
-      message = "The server answered " + res.status + ".";
+      message = "The server had a problem (" + res.status + "). Try again in a minute.";
     }
-    return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter };
+    return { ok: res.ok, status: res.status, data: data, message: message, words: inWords(message), retryAfter: retryAfter, date: date };
+  }
+
+  // visit counts that something happened on the page, by a name from the list in visits.js. It goes nowhere
+  // on a gateway that counts no visits.
+  function visit(name) {
+    document.dispatchEvent(new CustomEvent("ct-visit", { detail: name }));
   }
 
   // poller runs fn every `every` ms, one call at a time, and sleeps while the tab is hidden.
@@ -164,6 +255,76 @@ window.CT = (function () {
     }
   });
 
+  // ---- The activity journal's events in words, for the dashboard and the home page (ADR 0075) ----
+
+  const finite = (v) => typeof v === "number" && Number.isFinite(v);
+
+  // who is the box name, and " · <location>" when one was declared.
+  function who(e) {
+    const parts = [document.createTextNode(typeof e.box === "string" ? e.box : "")];
+    const loc = typeof e.location === "string" ? e.location : ""; // bidi: shown below through place()
+    if (loc) {
+      parts.push(document.createTextNode(" · "), place(loc));
+    }
+    return parts;
+  }
+
+  // served tells whether a call's event is of one a box answered.
+  function served(e) {
+    return e.status >= 200 && e.status < 300;
+  }
+
+  // tokensOf is a call's tokens as the engine reported them, null without its report.
+  function tokensOf(e) {
+    return finite(e.prompt_tokens) && finite(e.completion_tokens) ? e.prompt_tokens + e.completion_tokens : null;
+  }
+
+  // LEFT is the status of a call whose caller stopped waiting before the answer. The computer did
+  // nothing wrong: a program that asks a second one, say, leaves the first.
+  const LEFT = 499;
+
+  // eventText is an event's words, as nodes and texts, or null for an event that has none.
+  function eventText(e) {
+    if (typeof e.box !== "string") {
+      return null;
+    }
+    switch (e.kind) {
+      case "box_online":
+        return [...who(e), " came online"];
+      case "box_offline":
+        return [...who(e), " went offline"];
+      case "call": {
+        if (e.status === LEFT) {
+          return ["A caller stopped waiting for " + e.box];
+        }
+        if (!served(e)) {
+          const bad = document.createElement("span");
+          bad.className = "bad";
+          bad.textContent = "A call to " + e.box + " ended with status " + e.status;
+          return [bad];
+        }
+        const t = tokensOf(e);
+        return [e.box + (t === null ? " served a call; its engine reported no token counts" : " served " + plural(t, "token", "tokens"))];
+      }
+      case "badge_awarded":
+        return typeof e.label === "string" && e.label ? [e.box + " received the " + e.label + " badge"] : null;
+    }
+    return null;
+  }
+
+  // callsText is the words for the calls one box answered, taken together, in five parts of which the
+  // first, the third and the fifth are who, how many and how much. The tokens are the sum of the engine's
+  // reports, and the words say when some calls had none.
+  function callsText(calls) {
+    const reports = calls.map(tokensOf).filter((t) => t !== null);
+    let tokens = "tokens not reported";
+    if (reports.length > 0) {
+      tokens = plural(reports.reduce((a, b) => a + b), "token", "tokens") +
+        (reports.length < calls.length ? " reported for " + num(reports.length) + " of them" : "");
+    }
+    return [calls[0].box, " answered ", plural(calls.length, "call", "calls"), ", ", tokens];
+  }
+
   // secrets holds values shown masked, by the id of the element that shows them. Copy reads
   // the value from here, so copying never reveals it on the screen.
   const secrets = new Map();
@@ -218,18 +379,6 @@ window.CT = (function () {
       copyTimers.set(btn, window.setTimeout(() => {
         btn.textContent = btn.dataset.idle || "Copy";
       }, 2000));
-    }
-  }
-
-  // copyText copies plain text to the clipboard and updates btn's label briefly.
-  function copyText(btn, text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(
-        () => copyLabel(btn, "Copied", "Copied.", false),
-        () => copyLabel(btn, "Not copied", "Could not copy the link.", false)
-      );
-    } else {
-      copyLabel(btn, "Not copied", "Could not copy the link.", false);
     }
   }
 
@@ -294,8 +443,21 @@ window.CT = (function () {
   // siteInfo asks once for the site's settings and shows the Stripe links only when a payment link
   // is set. Without one, or when the settings do not load, the donation page shows its email line.
   // It also fills the key form's rate line with the limits the gateway enforces, and leaves the line
-  // hidden when the settings do not load or lack them.
-  async function siteInfo() {
+  // hidden when the settings do not load or lack them. It returns the settings, or null.
+  // The frame asks for them on every page, and some pages do too, so whoever asks gets the one answer. After a
+  // read that failed the next caller asks again.
+  let settings = null;
+  function siteInfo() {
+    settings = settings || readSiteInfo().then((s) => {
+      if (!s) {
+        settings = null;
+      }
+      return s;
+    });
+    return settings;
+  }
+
+  async function readSiteInfo() {
     const r = await call("GET", "/api/site");
     rateLine(r.ok && r.data ? r.data.rate_per_minute : undefined, r.ok && r.data ? r.data.rate_per_day : undefined);
     const link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
@@ -303,7 +465,7 @@ window.CT = (function () {
       for (const p of document.querySelectorAll("[data-donate-fallback]")) {
         p.hidden = false;
       }
-      return;
+      return r.ok ? r.data : null;
     }
     for (const a of document.querySelectorAll("a[data-donate]")) {
       a.href = link;
@@ -319,6 +481,7 @@ window.CT = (function () {
     for (const p of document.querySelectorAll("[data-donate-line]")) {
       p.hidden = false;
     }
+    return r.data;
   }
 
   // rateLine shows each [data-rate-line] with the per-key limits /api/site gave, when both are whole
@@ -469,24 +632,69 @@ window.CT = (function () {
     return a;
   }
 
-  // playLive makes each Play here button swap its picture for the game that the card links to. The
-  // gateway's policy lets these pages show that one address in a frame (ADR 0066).
-  function playLive() {
-    for (const button of document.querySelectorAll("[data-play-live]")) {
-      button.addEventListener("click", () => {
-        const frame = document.createElement("iframe");
-        frame.title = "Box Fighters";
-        frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-        frame.setAttribute("allow", "autoplay");
-        frame.src = button.closest(".play-live").querySelector("a").href;
-        button.closest(".play-live-screen").replaceChildren(frame);
-        frame.focus();
-      });
+  // liveFrame is Box Fighters at its address, in a frame. The gateway's policy lets the showcase
+  // show that one address (ADR 0066).
+  function liveFrame(address) {
+    const frame = document.createElement("iframe");
+    frame.title = "Box Fighters";
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+    frame.setAttribute("allow", "autoplay");
+    frame.src = address;
+    return frame;
+  }
+
+  // ---- The figure of a computer (ADR 0083) ----
+
+  // Each strip is eight steps of 96 by 84 pixels side by side, of which a page shows one. In its cape a
+  // computer has steps of 144 by 84 and stands 48 pixels in.
+  const FIGURES = {
+    mac: { words: "Mac", awake: "/img/figures/computer-mac.webp", asleep: "/img/figures/computer-mac-asleep.webp",
+      caped: "/img/figures/hero-mac.webp", capedAsleep: "/img/figures/hero-mac-asleep.webp" },
+    pc: { words: "PC", awake: "/img/figures/computer-pc.webp", asleep: "/img/figures/computer-pc-asleep.webp",
+      caped: "/img/figures/hero-pc.webp", capedAsleep: "/img/figures/hero-pc-asleep.webp" },
+    station: { words: "workstation", awake: "/img/figures/computer-station.webp", asleep: "/img/figures/computer-station-asleep.webp",
+      caped: "/img/figures/hero-station.webp", capedAsleep: "/img/figures/hero-station-asleep.webp" },
+  };
+  // Who stands beside a computer, by the name of its box.
+  const CHARACTERS = new Map([["warden", { words: "a horned knight", strip: "/img/figures/character-warden.webp" }]]);
+  // What nvidia-smi printed in place of a GPU on cards of agents up to 0.1.21, as internal/proto has it.
+  const NVIDIA_ERRORS = ["no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version", "unable to determine the device handle"];
+
+  // noGPU tells whether a text on a card is what nvidia-smi said in place of a GPU.
+  function noGPU(text) {
+    const said = typeof text === "string" ? text.trim().toLowerCase() : "";
+    return NVIDIA_ERRORS.some((e) => said.startsWith(e));
+  }
+
+  // kindOf is the gateway's own rule: a Mac, a station with more than one GPU that works, else a PC.
+  function kindOf(hardware) {
+    const h = hardware && typeof hardware === "object" ? hardware : {};
+    const text = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+    if (/^(macos|darwin)/.test(text(h.os))) {
+      return "mac";
     }
+    let gpus = 0;
+    for (const entry of text(h.gpu).split(",")) {
+      const [, many, name] = /^(?:(\d+)\s*[\u00d7x]\s+)?(.*)$/.exec(entry.trim());
+      if (name && !noGPU(name)) {
+        gpus += many ? Number(many) : 1;
+      }
+    }
+    return gpus > 1 ? "station" : "pc";
+  }
+
+  // figure is how a page draws a box: its kind, the kind in words, its strips awake and asleep, plain and in
+  // the hero's cape, and the character beside it or null. It takes the box's card, or an entry of
+  // /api/heroes, which names the kind itself.
+  function figure(card) {
+    const c = card || {};
+    const kind = Object.hasOwn(FIGURES, c.kind) ? c.kind : kindOf(c.hardware);
+    return { kind: kind, ...FIGURES[kind], character: CHARACTERS.get(c.name) || null };
   }
 
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, playLive,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
+    who, served, tokensOf, LEFT, eventText, callsText,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure,
   };
 })();

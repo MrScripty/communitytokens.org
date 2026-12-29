@@ -110,6 +110,7 @@ func (e *gwEnv) roomSubs(code string) int {
 }
 
 func TestRoomsCreatePostStreamAndExpire(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.addBox("sev", "tok-sev")
@@ -208,6 +209,7 @@ func TestRoomsCreatePostStreamAndExpire(t *testing.T) {
 // disabled key gets 401 with banter's message and opens nothing. Reads stay open to whoever holds
 // the code.
 func TestRoomsNeedAKey(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	_, good := newRoomKey(t, e, false)
@@ -243,6 +245,7 @@ func TestRoomsNeedAKey(t *testing.T) {
 // TestRoomsPerKeyLimit: one key holds at most maxRoomsPerKey open rooms; another key still opens,
 // and a room that closes when idle frees its place.
 func TestRoomsPerKeyLimit(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	_, a := newRoomKey(t, e, false)
@@ -263,6 +266,7 @@ func TestRoomsPerKeyLimit(t *testing.T) {
 // TestRoomsKeepWatchedRooms: a full gateway closes the least recently touched room nobody is
 // watching. When every room has a live stream, the open gets 503 and every stream stays open.
 func TestRoomsKeepWatchedRooms(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	openers := make([]string, (maxRooms+maxRoomsPerKey-1)/maxRoomsPerKey)
@@ -318,6 +322,7 @@ var roomTagRE = regexp.MustCompile(`^[a-z2-7]{5}$`)
 // its tag within a room and gets another in the next room. Every answer leaves out key ids, key
 // hashes, salts and ledger labels.
 func TestRoomTagsSeparatePosters(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	ka, a := newRoomKey(t, e, false)
@@ -403,6 +408,7 @@ func TestRoomTagsSeparatePosters(t *testing.T) {
 // TestRoomNamesCarryNoTag: a handle, a typed name and a model lose '#' and the signs that read as
 // one (U+FF03, U+FE5F and U+266F), so the gateway's tag is the one tag beside a name.
 func TestRoomNamesCarryNoTag(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.addBox("apr", "tok-apr")
@@ -438,6 +444,7 @@ func TestRoomNamesCarryNoTag(t *testing.T) {
 // TestRoomPostGapPerKey: the gap between posts counts per key id. The gap map holds key ids alone
 // and drops each entry once its gap has passed.
 func TestRoomPostGapPerKey(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	ka, a := newRoomKey(t, e, false)
@@ -474,6 +481,7 @@ func TestRoomPostGapPerKey(t *testing.T) {
 // TestRoomAIBoxMustExist: a kind "ai" post that names a box names an enrolled, enabled box or an
 // online browser tab; a post with no box stays allowed.
 func TestRoomAIBoxMustExist(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.addBox("apr", "tok-apr")
@@ -513,6 +521,7 @@ func TestRoomAIBoxMustExist(t *testing.T) {
 // TestRoomCodeSpace: a room code is a word, a hyphen and roomCodeLen characters from an alphabet
 // of unambiguous letters and digits, at least 2^40 codes in all.
 func TestRoomCodeSpace(t *testing.T) {
+	t.Parallel()
 	shape := regexp.MustCompile(`^(` + strings.Join(roomWords, "|") + `)-[23456789abcdefghjkmnpqrstuvwxyz]{8}$`)
 	seen := map[string]bool{}
 	for range 2000 {
@@ -588,6 +597,7 @@ const (
 // TestRoomReadsLimitedPerAddress: an address reads rooms 300 times a minute (#373). Another
 // address, and a post from the same one, go through.
 func TestRoomReadsLimitedPerAddress(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	_, k := newRoomKey(t, e, false)
@@ -613,6 +623,7 @@ func TestRoomReadsLimitedPerAddress(t *testing.T) {
 // TestRoomStreamSpendsOneRead: opening a stream spends one read, and a refused stream joins no
 // room.
 func TestRoomStreamSpendsOneRead(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	_, k := newRoomKey(t, e, false)
 	var rm roomSnapshot
@@ -633,6 +644,7 @@ func TestRoomStreamSpendsOneRead(t *testing.T) {
 
 // TestRoomGuessesSpendReads: a read of a code that opens no room, or is no code, spends a read.
 func TestRoomGuessesSpendReads(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	_, k := newRoomKey(t, e, false)
 	var rm roomSnapshot
@@ -650,6 +662,7 @@ func TestRoomGuessesSpendReads(t *testing.T) {
 // minute, each page reading the room and opening its stream. In the next minute one page
 // reconnects every 3 seconds. The gateway refuses none of them.
 func TestRoomPageStaysUnderReadLimit(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	_, k := newRoomKey(t, e, false)
@@ -672,6 +685,7 @@ func TestRoomPageStaysUnderReadLimit(t *testing.T) {
 // TestRoomStreamsCappedPerAddress: an address holds 150 room streams open at once, over every
 // room. A stream gives its place back when its reader leaves and when its room closes.
 func TestRoomStreamsCappedPerAddress(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	_, k := newRoomKey(t, e, false)

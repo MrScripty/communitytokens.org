@@ -24,3 +24,5 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
 ```
 
 To serve again later, run `~\.communitytokens\bin\ct-agent.exe run`. Ctrl-C stops it at once, and Ctrl-Break lets the calls in flight finish first. An app that supervises `ct-agent` on Windows passes inherited handle values to `--token-fd` and `--engine-key-fd`, and drains it with Ctrl-Break; [docs/architecture/3-components-agent.md](architecture/3-components-agent.md#on-windows) has the details.
+
+To take the box off the network for good, run `~\.communitytokens\bin\ct-agent.exe leave`: it says what stays public, then asks for the owner key and the box's name ([ADR 0069](adr/0069-a-producer-takes-their-own-box-off-the-network.md)). Windows keeps a program's file while it runs, so `leave` and `uninstall` may leave the `~\.communitytokens` folder behind. Delete it in Explorer once the command has ended.

@@ -45,6 +45,13 @@ func mcpJSON(v any) *mcp.CallToolResult {
 	return res
 }
 
+// mcpCard is a card as the tools give it: without its owner's own status, which an owner shares with
+// people on the site (ADR 0070).
+func mcpCard(c cardView) cardView {
+	c.OwnerStatus = ""
+	return c
+}
+
 // directoryTools lists the seven read-only tools in catalogue order.
 func (g *Gateway) directoryTools() []directoryTool {
 	return []directoryTool{
@@ -132,7 +139,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 					if args.AllowToolsOnly && (c.AllowTools == nil || !*c.AllowTools) {
 						continue
 					}
-					filtered = append(filtered, c)
+					filtered = append(filtered, mcpCard(c))
 				}
 				return mcpJSON(map[string]any{
 					"count": len(filtered),
@@ -179,7 +186,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 				if err != nil {
 					return nil, errMCPInternal
 				}
-				return mcpJSON(g.card(b, agg)), nil
+				return mcpJSON(mcpCard(g.card(b, agg))), nil
 			},
 		},
 		{

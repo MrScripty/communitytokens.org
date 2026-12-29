@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -177,7 +178,7 @@ func TestServeFlags(t *testing.T) {
 }
 
 // TestDashboardPage: /dashboard on the apex is the dashboard page, served with the landing page's
-// headers and Content-Security-Policy, less the one frame that the landing page may show (ADR 0066).
+// headers and Content-Security-Policy.
 func TestDashboardPage(t *testing.T) {
 	cfg, err := parseServe(nil)
 	if err != nil {
@@ -201,7 +202,7 @@ func TestDashboardPage(t *testing.T) {
 		t.Fatalf("dashboard: %d %.200s", dash.Code, dash.Body)
 	}
 	for _, h := range []string{"Content-Type", "Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "Cache-Control"} {
-		want := strings.TrimSuffix(page.Header().Get(h), "; frame-src 'self' https://fighters.app.communitytokens.org")
+		want := page.Header().Get(h)
 		if got := dash.Header().Get(h); got != want || got == "" {
 			t.Errorf("%s: dashboard %q, landing page %q", h, got, want)
 		}
@@ -211,6 +212,91 @@ func TestDashboardPage(t *testing.T) {
 	}
 	if r := get("sevslaptop.communitytokens.org", "/dashboard"); r.Code != 404 {
 		t.Errorf("a box host serves no dashboard: %d", r.Code)
+	}
+}
+
+// TestShowcaseEntriesFlag: a gateway takes no entries for the showcase until serve has
+// --showcase-entries.
+func TestShowcaseEntriesFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		takes  bool
+		status int
+		want   string
+	}{
+		{nil, false, 404, "https://communitytokens.org/showcase"},
+		{[]string{"--showcase-entries"}, true, 401, "invalid key"},
+	} {
+		cfg, err := parseServe(tc.args)
+		if err != nil || cfg.showcaseEntries != tc.takes {
+			t.Fatalf("%q: %+v %v", tc.args, cfg, err)
+		}
+		hub, nodes, gw, err := newSite(t.Context(), openStore(t), cfg, testKey(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(hub.Close)
+		t.Cleanup(nodes.Close)
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/showcase/entries", strings.NewReader("{}"))
+		r.Host = "communitytokens.org"
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, r)
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%q: %d %s, want %d naming %q", tc.args, rec.Code, rec.Body, tc.status, tc.want)
+		}
+	}
+	if !strings.Contains(usage, "[--showcase-entries ") {
+		t.Error("the usage lacks --showcase-entries")
+	}
+}
+
+// TestServeForgetsShowcaseEntries: serve clears the text of an entry that was removed more than 30
+// days ago.
+func TestServeForgetsShowcaseEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ct.db")
+	st, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	then := time.Now().AddDate(0, 0, -31)
+	sent := store.ShowcaseEntry{Revision: "rev_old", Name: "moss-garden", KeyID: "key_ada", Kind: "game", Title: "Moss Garden", SentAt: then}
+	if err := st.SendShowcaseEntry(t.Context(), sent, store.DefaultEntryLimits); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveShowcaseEntry(t.Context(), sent.Name, "", then); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, []string{"--db", path, "--listen", "127.0.0.1:0", "--internal-listen", "127.0.0.1:0"})
+	}()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	late := time.After(10 * time.Second)
+	for {
+		e, err := st.ShowcaseEntryAt(t.Context(), sent.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Title == "" {
+			break
+		}
+		select {
+		case <-tick.C:
+		case err := <-done:
+			t.Fatalf("serve stopped: %v", err)
+		case <-late:
+			t.Fatal("serve left the text of an entry that was removed 31 days ago")
+		}
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Errorf("serve: %v", err)
 	}
 }
 
@@ -306,6 +392,14 @@ func TestGatewayFlags(t *testing.T) {
 	}
 	if r := get(region, "frankfurt.communitytokens.org", "/api/site"); r.Code != 200 || !strings.Contains(r.Body.String(), `"gateway_name":"Frankfurt Community Gateway"`) {
 		t.Errorf("a region's site: %d %s", r.Code, r.Body)
+	}
+	// The hub alone has the form for makers. The page of a region leads there.
+	if r := get(hub, "communitytokens.org", "/showcase"); r.Code != 200 || !strings.Contains(r.Body.String(), `<form class="add-text" id="add-form"`) {
+		t.Errorf("the hub's showcase has no form for makers: %d", r.Code)
+	}
+	if r := get(region, "frankfurt.communitytokens.org", "/showcase"); r.Code != 200 || strings.Contains(r.Body.String(), `id="add-form"`) ||
+		!strings.Contains(r.Body.String(), `href="https://communitytokens.org/showcase#add"`) {
+		t.Errorf("a region's showcase does not lead to the hub's form: %d", r.Code)
 	}
 	for _, bad := range []serveConfig{{domain: "communitytokens.org", origin: "https://communitytokens.org", alias: "https://x.example"},
 		{domain: "communitytokens.org", origin: "https://communitytokens.org", gatewayName: "<b>"}} {

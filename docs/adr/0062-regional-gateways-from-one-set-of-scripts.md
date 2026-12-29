@@ -68,6 +68,10 @@ The maintainer approved the plan
   `admin gateway-name` sets one, so a new gateway is right from its first page.
   The pages themselves name no city.
 
+- **The hub's own flags come out.** The hub alone takes games and apps from makers
+  (ADR 0078), so `deploy.sh` takes `--showcase-entries` out of a region's unit and
+  refuses to deploy when it is still there.
+
 ## Consequences
 
 - Adding a region is a target file, a reserved name and the steps in

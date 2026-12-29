@@ -20,6 +20,7 @@ import (
 // public label, ambiguous label rejection, card vouches count and vouched_only flag, Proxy 403
 // gating for unvouched keys, revocation, disabled-voucher invalidation, and admin CLI commands.
 func TestPeerVouchingAndVouchedOnly(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	if !reservedNames[store.VoucherSteward] {
 		t.Fatal("steward must be a reserved box name")
@@ -178,6 +179,7 @@ func TestPeerVouchingAndVouchedOnly(t *testing.T) {
 // message that names the caller's own key label, which is public, and says how to get vouched. The
 // key itself never comes back. A key without a label gets the same advice without one.
 func TestVouchedOnlyRefusalNamesLabel(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	bobCard := testCard("bob-host")
 	bobCard.VouchedOnly = true
@@ -219,6 +221,7 @@ func TestVouchedOnlyRefusalNamesLabel(t *testing.T) {
 // its vouches counting, so a consumer key it vouched for is refused on a vouched-only box, and
 // re-enabling the key restores them.
 func TestDisabledOwnerKeyVoidsVouches(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	bobCard := testCard("bob-host")
@@ -280,6 +283,7 @@ func TestDisabledOwnerKeyVoidsVouches(t *testing.T) {
 // who named a consumer key by its ledger label with that label, since a key id goes only to the
 // operator and the key holder.
 func TestVouchAnswersKeepKeyIDs(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	if err := e.st.InsertKey(t.Context(), store.Key{
@@ -306,6 +310,7 @@ func TestVouchAnswersKeepKeyIDs(t *testing.T) {
 // disabled, since that box's vouches do not count, and records nothing. Once the key is enabled
 // again the same command records a vouch that counts.
 func TestAdminVouchByDisabledOwnerKey(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	if err := e.st.InsertKey(t.Context(), store.Key{
@@ -347,6 +352,7 @@ func TestAdminVouchByDisabledOwnerKey(t *testing.T) {
 // and subjects that are disabled, and never answers a key id. A missing, unknown or disabled key
 // gets 401, and so does a consumer key, which has no box to vouch with.
 func TestMyVouches(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
@@ -442,6 +448,7 @@ func TestMyVouches(t *testing.T) {
 // active box, disables the previous owner key, preserves badges, box token and vouches given, and
 // lets the new key vouch and view vouches right away while the old key is rejected with 401.
 func TestAdminRotateOwnerKey(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	e.mustAdmin("award", "alice", "eow-founder", "founder")
@@ -521,6 +528,7 @@ func TestAdminRotateOwnerKey(t *testing.T) {
 // key over HTTP (POST /api/agent/rotate-owner-key returns 404). Self-service rotation waits for
 // hardware-backed Secure Enclave / TPM 2.0 proof (#117).
 func TestBoxTokenCannotRotateOwnerKey(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
 	before, err := e.st.GetBox(t.Context(), "alice")
@@ -548,6 +556,7 @@ func TestBoxTokenCannotRotateOwnerKey(t *testing.T) {
 // consumer key counts through a steward or box vouch, and stops counting when the vouch is revoked
 // or its voucher box is disabled.
 func TestKeyTrustOf(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
@@ -633,6 +642,7 @@ func addTestKeys(t *testing.T, e *gwEnv, n int) {
 // revoke frees one, vouching again for a key already vouched passes at 20, box vouches leave the
 // count alone, and the steward has no cap.
 func TestVouchCap(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")
@@ -672,6 +682,7 @@ func TestVouchCap(t *testing.T) {
 
 // TestAdminVouchCap: ct-gateway admin vouch refuses a box's 21st key vouch with the same text.
 func TestAdminVouchCap(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.enroll("alice", testCard("alice-host"), "Alice Rig")
@@ -702,6 +713,7 @@ func TestAdminVouchCap(t *testing.T) {
 // counts. Revoking and vouching past 20 in a day is refused; once the 24 hours have run out it
 // passes.
 func TestVouchDayCap(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	aliceEn := e.enroll("alice", testCard("alice-host"), "Alice Rig")

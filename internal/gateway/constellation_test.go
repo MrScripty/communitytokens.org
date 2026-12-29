@@ -25,6 +25,7 @@ func genConstellationKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey, s
 }
 
 func TestConstellationEnrollHeartbeatLeaveAndDirectory(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 
@@ -206,6 +207,7 @@ func TestConstellationEnrollHeartbeatLeaveAndDirectory(t *testing.T) {
 // capabilitiesForCard just like /api/boxes, dropping false media endpoints reported by older
 // agents for LM Studio.
 func TestConstellationSelfFiltersLMStudioCapabilities(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 

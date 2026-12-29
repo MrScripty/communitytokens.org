@@ -11,6 +11,7 @@ import (
 )
 
 func TestShowcasePublishPreviewAndSandbox(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
@@ -128,6 +129,7 @@ func TestShowcasePublishPreviewAndSandbox(t *testing.T) {
 }
 
 func TestShowcaseFlexibleNodesAndBackwardCompat(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")
@@ -185,6 +187,7 @@ func TestShowcaseFlexibleNodesAndBackwardCompat(t *testing.T) {
 }
 
 func TestShowcaseNeverEvictsBuilds(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	sev := e.enroll("sev", testCard("sev-mac"), "Sev MacBook")

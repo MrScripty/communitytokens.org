@@ -108,7 +108,7 @@ sequenceDiagram
 
 | Step | What happens | Code |
 |---|---|---|
-| 1 | The consumer's client sends the call with its key in `Authorization: Bearer`. The messenger, the dashboard's Try it, and the curl and Python examples the landing page writes all ask for `stream: true`. | `web/chat/messenger.js:4673-4679`, `web/dashboard.js:915-921`, `web/app.js:524-547` |
+| 1 | The consumer's client sends the call with its key in `Authorization: Bearer`. The messenger, the dashboard's Try it, and the curl and Python examples the landing page writes all ask for `stream: true`. | `web/chat/messenger.js:4673-4679`, `web/dashboard.js` (`tryIt`), `web/app.js` (`renderExamples`) |
 | Note | On the first visit to a box name, Caddy asks `http://127.0.0.1:8081/internal/tls-ask` and gets a certificate on demand; the gateway answers 200 only for the apex, `www`, `gateway` and enrolled boxes. The live test measured 4.94 s for that first call. | `deploy/Caddyfile:10-14`, `deploy/Caddyfile:49-53`, `internal/gateway/api.go:330-353`, `docs/demo/test-log.md:22` |
 | 2 | Caddy's box-host block proxies to the gateway's public listener with `flush_interval -1`. A POST on a box host goes to the proxy. | `deploy/Caddyfile:49-57`, `internal/gateway/api.go:185-191` |
 | 3 | Checks in order: box name from the host (404 `unknown box`), route (404), key found by its SHA-256 and enabled (401 `invalid key`), 120 calls a minute and 2000 a day per key by default (429 `rate limit`), box row (404), box enabled (503 `box offline`), a caller without a vouch on a `--vouched-only` box (403), box not switched off and online in the hub (503 `box offline`, which writes a ledger row). | `internal/gateway/proxy.go:251-322` |
@@ -146,10 +146,12 @@ Measured on production on 11 December 2026: the first streamed token reached the
 | `think_off` (Ollama) | those fields, with `reasoning_effort: "none"` beside them when the caller sent it | the caller's fields |
 | `think_switch` `enable_thinking` or `thinking` | `chat_template_kwargs` with that variable false | that variable true, without the effort level |
 | `think_switch` `effort` (LM Studio) | `reasoning_effort: "none"` | the caller's fields |
-| `think_switch` `none` | as sent | as sent |
+| `think_switch` `none` or `always` | as sent | as sent |
 | neither, as from an older agent | by the model's name (Qwen 3 and 4, Gemma 4): `reasoning_effort: "none"` on LM Studio, `enable_thinking` false on other engines, and as sent on Ollama | by the same rule |
 
-A call thinks when its caller asks for it, unless the card says the model has no switch, and when its model is known by name to think on every call and the card names no `think_switch` that works: DeepSeek-R1, QwQ, gpt-oss, GLM 5.3, MiniMax M2 and names that say thinking or reasoning. Such a call gets `max_tokens` and `max_completion_tokens` of four times the answer cap, at most 32,768, within what the prompt leaves of the model's context (a token for every two letters or one other byte, and at most 16,384 for a picture), and never less than it would get otherwise. `ct-gateway admin thinking-tokens N` sets another limit, from 1 to 32,768, and `off` turns the room off; the proxy reads it with the answer cap, at most once in 2 s (`giveRoom`, `internal/gateway/thinking.go`; `chatLimits`, `internal/gateway/proxy.go`). On llama-server such a call also gets `reasoning_budget_tokens`, the raised limit less the caller's own, unless the caller sent a budget.
+A call thinks when its caller asks for it, unless the card says `none`, when the card says `always`, and when its model is known by name to think on every call and the card names no `think_switch` that works: DeepSeek-R1, QwQ, gpt-oss, GLM 5.3, MiniMax M2 and names that say thinking or reasoning. It also thinks when the gateway has seen that model reason, on that box, on a call judged not to think. That lasts until the card says something else about the model, its context apart, or about its engine. After three plain answers in a row to calls that did not ask for thinking, it holds only for calls that ask. The gateway keeps that fact in memory and none of the text (`sights`, `internal/gateway/thinking.go`).
+
+A call that thinks gets a higher `max_tokens` and `max_completion_tokens`, within what the prompt leaves of the model's context (a token for every two letters or one other byte, at most 16,384 for a picture, and a third more for the part of a limit above four times the answer cap), and never less than it would get otherwise. The limit is what the box writes in 8 minutes at its measured writing speed, from the answer cap up to four times that cap, or up to 32,768 when the card says the engine serves that context. With no measured speed or no context on the card it is four times the answer cap, at most 32,768 (`room`, `internal/gateway/thinking.go`; the speed is `scoreRecord.speed`, `internal/gateway/box_score.go`). `ct-gateway admin thinking-tokens N` sets one fixed limit for every box, from 1 to 32,768, and `off` turns the room off; the proxy reads it with the answer cap, at most once in 2 s (`giveRoom`, `internal/gateway/thinking.go`; `chatLimits`, `internal/gateway/proxy.go`). On llama-server such a call also gets `reasoning_budget_tokens`, the raised limit less the caller's own, unless the caller sent a budget.
 
 ### When an answer reaches the cap
 
@@ -207,7 +209,7 @@ sequenceDiagram
 
 | Step | What happens | Code |
 |---|---|---|
-| 1 | The messenger's Stop button aborts the fetch, and so does the dashboard's Try it form when it is submitted again while its call runs. A curl or SDK client leaves by ending its process or closing the connection. | `web/chat/messenger.js:4550`, `web/chat/messenger.js:5473-5477`, `web/dashboard.js:584-591` |
+| 1 | The messenger's Stop button aborts the fetch, and so does the dashboard's Try it form when it is submitted again while its call runs. A curl or SDK client leaves by ending its process or closing the connection. | `web/chat/messenger.js:4550`, `web/chat/messenger.js:5473-5477`, `web/dashboard.js` (`makeCard`) |
 | 2 | The browser closes the connection or the HTTP/2 stream. | browser behaviour |
 | Note | The messenger keeps any partial answer in the conversation, notes `Stopped.` or `Stopped before the first token.`, and asks for the slot count again at once. | `web/chat/messenger.js:4753-4763`, `web/chat/messenger.js:4900` |
 | 3 | Caddy ends its upstream request, which ends the gateway's request context. This rests on Caddy and Go's `net/http`; the Caddyfile configures a plain `reverse_proxy`. | `deploy/Caddyfile:54-56` |
@@ -321,8 +323,8 @@ Every frame is one WebSocket text message holding a JSON object. Keys other than
 
 | Type (`t`) | Direction | Fields | When it is sent | Code |
 |---|---|---|---|---|
-| `hello` | agent to gateway | `card` | first frame on every connection, within 10 s of the upgrade | `internal/agent/agent.go:1347`, `internal/gateway/hub.go:453-458` |
-| `hello` (later) | agent to gateway | `card` | after a rescan (a `--rescan-every` tick, every 30 s by default), when it changed the shared models; the hub replaces the card at most once every 10 s, so new calls route on the new models and calls in flight finish | `internal/agent/agent.go` (`serve`), `internal/gateway/hub.go` (`read`, `setCard`) |
+| `hello` | agent to gateway | `card`, `computer_id` | first frame on every connection, within 10 s of the upgrade | `internal/agent/agent.go:1347`, `internal/gateway/hub.go:453-458` |
+| `hello` (later) | agent to gateway | `card` | after a rescan (a `--rescan-every` tick, every 30 s by default), when it changed the shared models or, on LM Studio, a context; the hub replaces the card at most once every 10 s, so new calls route on the new models and calls in flight finish | `internal/agent/agent.go` (`serve`), `internal/gateway/hub.go` (`read`, `setCard`) |
 | `welcome` | gateway to agent | `h.box` | after the hello is accepted and the card saved | `internal/gateway/hub.go:461` |
 | `req` | gateway to agent | `id`, `m`, `p`, `h` (`Content-Type: application/json`), `b` | once per relayed chat call, after a slot is taken | `internal/gateway/proxy.go:404-405`, `internal/gateway/hub.go:685-686` |
 | `head` | agent to gateway | `id`, `s`, `h` (`Content-Type`, and `Retry-After` in whole seconds on a 503 or 429) | when the engine answers, once per request | `internal/agent/agent.go:1931-1936`, `internal/agent/ollama_native.go:977` |
@@ -357,8 +359,8 @@ Other limits on this path:
 | Slots and wait list | 2 running and 20 waiting per box; the agent's `--slots 1` lowers the running count to 1 | `internal/gateway/hub.go:117` |
 | Body held for a slow reader | 8 MiB per call, then 502 `consumer too slow` | `internal/gateway/hub.go:51`, `internal/gateway/hub.go:867-868` |
 | Rate limit | 120 chat calls a minute and 2000 a day per key by default, changed live by `ct-gateway admin rate-limit`, counted in memory | `internal/gateway/proxy.go:163`, `internal/gateway/proxy.go:226-235`, `internal/gateway/ratewindow.go:22-44` |
-| Request body and `max_tokens` | 1 MiB, and the answer cap: 4096 until `admin max-tokens` sets another, from 1 to 32768, read at most once in 2 s; four times the cap, at most 32768, for a call that thinks, until `admin thinking-tokens` sets another | `internal/gateway/proxy.go:29-36`, `internal/gateway/proxy.go:97-121` |
-| Write to the consumer | 30 s for each write and flush of a relayed answer | `internal/gateway/proxy.go:66-68`, `internal/gateway/proxy.go:164`, `internal/gateway/proxy.go:565-587` |
+| Request body and `max_tokens` | 1 MiB, and the answer cap: 4096 until `admin max-tokens` sets another, from 1 to 32768, read at most once in 2 s; for a call that thinks, up to 32768 by the box's speed and context, until `admin thinking-tokens` sets a fixed limit | `internal/gateway/proxy.go:29-36`, `internal/gateway/proxy.go:97-121` |
+| Write to the consumer | 30 s for each write and flush of a relayed answer, and of a Co-Create room's stream (`internal/gateway/rooms.go`) | `internal/gateway/proxy.go:66-68`, `internal/gateway/proxy.go:164`, `internal/gateway/proxy.go:565-587` |
 | Gateway HTTP server | write timeout left at zero, so an answer can stream for its 10 minutes; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go:209-212` |
 
 ## Source of truth

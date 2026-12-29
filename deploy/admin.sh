@@ -6,9 +6,14 @@
 # Usage: deploy/admin.sh [--target NAME] COMMAND [ARG...]     (with no COMMAND it lists the commands)
 #   --target NAME works on the gateway in deploy/aws/NAME.env, where the hub is the default (ADR 0062)
 #   deploy/admin.sh invite "Sev's laptop"
+#   deploy/admin.sh invite-tree [BOX]              (who invited whom, with the day each box joined and its first call for another key)
+#   deploy/admin.sh owner-invites [PLACES [DAYS [BOXES]]]   (the invites that box owners make: places a box has, 3 until set; days a new one works, 30 until set; boxes they all bring in 24 hours, 50 until set; 0 places turns them all off at once; alone it shows the numbers)
+#   deploy/admin.sh owner-invites --clear          (back to 3, 30 and 50)
+#   deploy/admin.sh invites-off BOX [--branch] | invites-on BOX [--branch]   (stops invites from one box, or from it and every box below it in the tree with their open ones ended; lets them again)
+#   deploy/admin.sh void-invites BOX               (ends one box's open invites)
 #   deploy/admin.sh key-rate 40
 #   deploy/admin.sh max-tokens 2048     (the answer cap, 1 to 32768; 4096 until set)
-#   deploy/admin.sh thinking-tokens 8192   (the limit for a call that thinks, 1 to 32768; 4 times the answer cap until set)
+#   deploy/admin.sh thinking-tokens 8192   (the limit for a call that thinks, 1 to 32768; by each box's speed and context until set)
 #   deploy/admin.sh thinking-tokens off    (a call that thinks keeps the answer cap)
 #   deploy/admin.sh rate-limit 600 10000   (calls per key a minute and in 24 hours; 120 and 2000 until set)
 #   deploy/admin.sh rate-limit --clear     (back to 120 and 2000)
@@ -23,6 +28,8 @@
 #   deploy/admin.sh title BOX --clear             (the class comes from the box's badges again)
 #   deploy/admin.sh box-off BOX                   (drops the box's agent within 15 s and refuses it with 503; the card shows offline and the ledger keeps its rows)
 #   deploy/admin.sh box-on BOX                    (a running agent connects again at its next try, within 30 s)
+#   deploy/admin.sh feature-off BOX               (takes the box off the front page from the next request: the hero of the day, the windows and the lines; its card and its Hero Profile stay)
+#   deploy/admin.sh feature-on BOX                (shows it there again, with its place in the queue for hero of the day)
 #   deploy/admin.sh performance                   (every shared model by kind of work, in rank order: the score the pool draws its order from, and what it is made of)
 #   deploy/admin.sh box-health [HOURS]            (per box and model: calls, faults, abandoned chats, other cancels, time to the first answer word, score and share of auto; 24 hours by default)
 #   deploy/admin.sh box-health-reset BOX          (puts the box back on the starting score, for all its models, as after a repair; its ledger rows stay)
@@ -37,6 +44,19 @@
 #   deploy/admin.sh tool-calls [DAYS]             (plugin tool calls by tool, node and status; 7 days by default)
 #   deploy/admin.sh tool-refusals                 (refusals by key label and step, with the boxes that vouched for each key)
 #   deploy/admin.sh vouch node NODE [BY]          (vouch and revoke-vouch take box, key or node)
+#   deploy/admin.sh showcase-queue                (what makers sent that waits for a decision, each with its REVISION; docs/operations.md, "The showcase queue")
+#   deploy/admin.sh showcase-picture REVISION > cover.png   (a version's cover, a PNG or a JPEG; refused when it would go to the terminal)
+#   deploy/admin.sh showcase-approve REVISION [--pool]      (puts that version on the showcase; --pool gives the lime strip, once you have seen the calls)
+#   deploy/admin.sh showcase-ask REVISION "REASON" | showcase-decline REVISION "REASON"   (the maker reads the reason)
+#   deploy/admin.sh showcase-decline-key LABEL "REASON"     (declines every version of one key that waits or was sent back; live ones stay)
+#   deploy/admin.sh showcase-remove NAME          (takes an entry off the showcase from the next request on)
+#   deploy/admin.sh showcase-dress REVISION|NAME [--letters NAME] [--place top|foot] [--side 1-48] [--closer 100-160] [--at X,Y]   (how a maker's box looks; without values it prints that)
+#   deploy/admin.sh showcase-box REVISION > box.png         (the dressed front of a version's box; refused when it would go to the terminal)
+#   deploy/admin.sh showcase-feature NAME [--days N | --until-stopped] [--big] | showcase-unfeature NAME   (first of the makers' boxes, for 14 days unless you say)
+#   deploy/admin.sh showcase-undo NAME | showcase-forget NAME   (takes the last decision on an entry back, within 30 minutes; or deletes what it dropped at once)
+#   deploy/admin.sh desk-code LABEL               (a code for one new passkey of the steward's desk; it prints here once and works for 10 minutes; docs/operations.md, "The steward's desk")
+#   deploy/admin.sh desk-passkeys | desk-passkey-remove N | desk-close   (the passkeys that open the desk; ends one, as for a lost phone; ends every session)
+#   deploy/admin.sh desk-log [DAYS]               (who decided what on the showcase; 30 days by default)
 #   deploy/admin.sh gateway-invite NOTE --id ID --url https://HOST   (one-time invite for another community gateway to enroll in the Constellation, tied to that id and that address together; the invite is alone on standard output, and what it is tied to is on standard error)
 #   deploy/admin.sh gateway-invite NOTE --untied  (one tied to neither: whoever holds it picks both, a city's id excepted)
 #   deploy/admin.sh gateway-invites | withdraw-gateway-invite REF   (lists the unused gateway invites by a REF, never the invite, and takes one back)
@@ -62,6 +82,10 @@ if [[ "${1:-}" = --target ]]; then # before the command alone: what follows the 
 	[[ -n "${2:-}" ]] || die "--target needs a name, as in deploy/aws/NAME.env"
 	name=$2
 	shift 2
+fi
+# The gateway refuses a terminal too, but over SSH it writes to a pipe.
+if [[ ("${1:-}" = showcase-picture || "${1:-}" = showcase-box) && -t 1 ]]; then
+	die "a picture goes to a file: deploy/admin.sh $1 REVISION > cover.png"
 fi
 load_target "${name}" "${here}/aws"
 need_server
