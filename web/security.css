@@ -481,7 +481,7 @@
   .chapter > header img:not(.pet) {
     width: 24px;
     height: 24px;
-    align-self: start;
+    align-self: center;
   }
 
   .chapter > header .pet {

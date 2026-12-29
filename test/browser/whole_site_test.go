@@ -4,6 +4,8 @@ package browser
 // as a whole: the first screen and the page from its head to its foot, on a phone and on a laptop, with nothing moving.
 //
 //	mkdir -p <dir>; CT_BROWSER=1 CT_SITE_SAVE=<dir> go test -count=1 -timeout 20m -run 'TestWholeSite$' ./test/browser/
+//
+// CT_SITE_PAGES='dashboard messenger' takes those alone.
 
 import (
 	"bytes"
@@ -16,6 +18,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -105,7 +108,7 @@ func TestWholeSite(t *testing.T) {
 	if save == nil {
 		t.Skip("set CT_SITE_SAVE to a folder for the pictures")
 	}
-	f := startWholeSite(t)
+	f, only := startWholeSite(t), strings.Fields(os.Getenv("CT_SITE_PAGES"))
 	for _, vp := range []viewport{
 		{name: "site-390", width: 390, height: 844, scale: 2, mobile: true},
 		{name: "site-1440", width: 1440, height: 900, scale: 1},
@@ -127,6 +130,9 @@ func TestWholeSite(t *testing.T) {
 				{"wrong-address", "/no-such-page", `true`},
 				{"messenger", "/messenger", `document.images.length > 0`},
 			} {
+				if len(only) > 0 && !slices.Contains(only, pg.name) {
+					continue
+				}
 				p := newTab(t, vp)
 				write := func(what string, b []byte) {
 					if err := save.WriteFile(pg.name+"-"+vp.name[len("site-"):]+"-"+what+".png", b, 0o600); err != nil {

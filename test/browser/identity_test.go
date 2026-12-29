@@ -120,6 +120,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	if !p.check("fresh visit leaves localStorage empty", `localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === ""`) {
 		t.Fatal("fresh Messenger visit wrote unexpected browser storage")
 	}
+	p.click(`.contact[data-preset="research"]`)
 	p.wait("research assistant wizard-128 icon transparent", `(() => {
 		const img = document.querySelector('img[src="/_/img/wizard-128.png"]');
 		if (!img || !img.complete || img.naturalWidth !== 128 || img.naturalHeight !== 128) return false;
@@ -130,6 +131,8 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 		g.drawImage(img, 0, 0);
 		return g.getImageData(0, 0, 1, 1).data[3] === 0 && g.getImageData(127, 0, 1, 1).data[3] === 0;
 	})()`, 10*time.Second)
+
+	p.click(`.contact[data-preset="creative"]`)
 
 	// 3. Stage 1 + Stage 3: Load Harrison v1.0 example without Remember checked -> decoupled UI & zero storage.
 	p.click(`.task a[href="#options-panel"]`)
@@ -153,6 +156,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	}
 
 	// Verify voice stage separates Harrison display name from George · Kokoro voice engine.
+	p.click("#options-ok") // Options is a window over the page
 	p.click("#chat-mode-voice")
 	p.wait("voice stage shows decoupled display name and underlying voice", `(() => {
 		const stage = document.querySelector("#voice-stage");
@@ -185,6 +189,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	}
 
 	// 4. Stage 2: Opt-in Remember persists ONLY ct.messenger.identity.v1 across reload, and Reset clears it.
+	p.click(`.task a[href="#options-panel"]`)
 	p.click("#identity-remember")
 	p.click("#identity-apply")
 	p.wait("identity saved in localStorage", `(() => {

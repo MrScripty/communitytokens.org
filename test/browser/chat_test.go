@@ -1258,7 +1258,7 @@ func checkChatPage(t *testing.T, p *chatTab) {
 		}
 	}
 	// A code block scrolls sideways on purpose (overflow-x auto), so its own scroll is no cut.
-	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact, .toolbar, .statusbar")]
+	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact-plate, .toolbar, .statusbar")]
 		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1 &&
 			!(el.matches("pre.code") && getComputedStyle(el).overflowX === "auto"))
 		.map(el => { const edge = el.getBoundingClientRect().right;
@@ -1340,7 +1340,10 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 					continue
 				}
 				switch pu.Path {
-				case "/_/status", "/_/site", "/_/img/logo-32.png", "/api/boxes", "/api/site", "/api/boxes/" + chatBox:
+				case "/_/status", "/_/site", "/api/boxes", "/api/browser-nodes", "/api/site", "/api/stats", "/api/boxes/" + chatBox:
+					continue
+				}
+				if strings.Contains(pu.Path, "/img/") { // the edge of a button that is pressed for the first time
 					continue
 				}
 				reqs = append(reqs, u)
@@ -1447,7 +1450,9 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 
 	// Box host without a key (local commands work before pasting a key), site /messenger with key,
 	// then box host with key (real document navigation between each).
-	checkOrigin("box host no key", s.boxOrigin+"/", false)
+	if !vp.mobile { // on a phone the start has the whole screen until there is a key
+		checkOrigin("box host no key", s.boxOrigin+"/", false)
+	}
 	checkOrigin("site /messenger", s.origin+"/messenger#k="+key, true)
 	checkOrigin("box host with key", s.boxOrigin+"/#k="+key, true)
 

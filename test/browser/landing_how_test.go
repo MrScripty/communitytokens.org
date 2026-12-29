@@ -65,7 +65,7 @@ func TestLandingHowItWorks(t *testing.T) {
 			if got := eval[string](p, "doors", `[...document.querySelectorAll(".door")].map((d) => {
 				const b = d.querySelector("[data-open]"), r = b.getBoundingClientRect(), w = d.querySelector(".win").getBoundingClientRect();
 				return d.querySelector(".bar p").textContent + "=" + b.textContent + (r.width > 0 && r.left >= w.left && r.right <= w.right && b.scrollWidth <= b.clientWidth ? "" : " does not fit");
-			}).join("|")`); got != "Compute provider=Begin, 4 steps|AI user=Begin, 2 steps" {
+			}).join("|")`); got != "Join with your computer=Begin, 4 steps|For your own code=Begin, 2 steps" {
 				t.Errorf("the doors at %s: %s", vp.name, got)
 			}
 
@@ -74,7 +74,7 @@ func TestLandingHowItWorks(t *testing.T) {
 			}
 
 			if got := eval[string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href")).join("|")`); got !=
-				"How it works=#how-it-works|Compute provider=#share-your-computer|AI user=#get-an-api-key" {
+				"How it works=#how-it-works|Share your computer=#share-your-computer|Get an API key=#get-an-api-key" {
 				t.Errorf("nav at %s: %s", vp.name, got)
 			}
 		})

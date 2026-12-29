@@ -6926,7 +6926,7 @@
       closeOptions(true);
     });
     ui.optionsPanel.addEventListener("close", () => {
-      if (!ui.optionsPanel.hidden) { // the browser closed it
+      if (!ui.optionsPanel.hidden && !ui.optionsPanel.open) { // the browser closed it, and nobody opened it since
         ui.optionsPanel.hidden = true;
         markPart("chat");
       }

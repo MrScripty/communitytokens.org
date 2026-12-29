@@ -703,6 +703,17 @@ body {
   background: var(--grey);
 }
 
+/* above a conversation there is less room, so the button comes first and the words scroll under it */
+.talk:not(:has(.convo:not([hidden]) > .hint:only-child)) .quick-start-actions {
+  position: static;
+  order: -1;
+  padding-bottom: 0;
+}
+
+.talk:not(:has(.convo:not([hidden]) > .hint:only-child)) .quick-start-body {
+  padding-bottom: 0.9rem;
+}
+
 .quick-start-status {
   padding-bottom: 0.9rem;
   color: var(--them);
@@ -1544,6 +1555,7 @@ body {
 /* Narrow: the house lies down, and its windows stand in a row over the chat. */
 @media (max-width: 1100px) {
   .desktop {
+    grid-template: none;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1851,10 +1863,7 @@ body {
   #status {
     display: block;
     min-width: 0;
-    overflow: hidden;
     font: 1rem/1.35 var(--title);
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   #status::before {

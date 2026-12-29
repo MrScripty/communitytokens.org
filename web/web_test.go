@@ -134,7 +134,7 @@ var links = map[string]bool{
 	"https://www.twitch.tv/communitytokens":              true,
 	"https://www.linkedin.com/showcase/communitytokens/": true,
 	"mailto:donations@communitytokens.org":               true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.":                               true, // the API address the AI user section shows as text, up to the site's host
+	"https://&lt;box&gt;.":                               true, // the API address that the key window shows as text, up to the site's host
 
 	"https://github.com/economyofwisdom/communitytokens.org/issues/new/choose":         true, // the Support page asks for bugs, code and words too
 	"https://github.com/economyofwisdom/communitytokens.org/blob/main/CONTRIBUTING.md": true,
@@ -846,10 +846,10 @@ func TestPageCopy(t *testing.T) {
 		"<h3>The gateway passes it on</h3> <p>It checks the key and its limits, then picks a shared computer.</p>",
 		"<h3>A shared computer answers</h3> <p>A volunteer shares it with one command. It calls out to us; nobody can call in to it. Whoever shares it can read what you send.</p>",
 		"<h3>A public ledger counts every answered call</h3> <p>A row holds the box, the model, the times, and how long the question and the answer were. It holds no prompt or answer text.</p>",
-		`<p>Compute provider</p>`, `<h2 id="share-title">Share your computer</h2>`,
+		`<p>Join with your computer</p>`, `<h2 id="share-title">Share your computer</h2>`,
 		"<p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>",
 		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", `<li>An invite code, which we send you: write to <span class="mail">compute@communitytokens.org</span></li>`, ">Begin, 4 steps<",
-		`<p>AI user</p>`, `<h2 id="key-title">Get an API key</h2>`,
+		`<p>For your own code</p>`, `<h2 id="key-title">Get an API key</h2>`,
 		"<p>Call the community's computers from your own code. Any OpenAI-compatible client can use the key.</p>",
 		"<li>One notice to read and accept</li>", ">Begin, 2 steps<", `href="/messenger">Chat in the browser<`,
 		"Start one on the computer you want to share. Our command looks for it in any of these four:",
@@ -871,7 +871,7 @@ func TestPageCopy(t *testing.T) {
 		`<label for="location">Location (optional)</label>`,
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
-		`<li><a href="#share-your-computer">Compute provider</a></li>`, `<li><a href="#get-an-api-key">AI user</a></li>`,
+		`<li><a href="#share-your-computer">Share your computer</a></li>`, `<li><a href="#get-an-api-key">Get an API key</a></li>`,
 		`<li><a href="#how-it-works">How it works</a></li>`,
 		`<div class="window how" id="how-it-works">`, `<h2 id="how-title">How it works</h2>`,
 		"/img/step-share.png", "/img/step-key.png", "/img/step-ledger.png",
@@ -954,7 +954,7 @@ func TestPageCopy(t *testing.T) {
 		`<h1 class="neon" id="badges-sign">Badges</h1>`,
 		`<h2 id="first-day-title">Your first day</h2>`, `<h2 id="badges-title">Rule badges</h2>`, `<h2 id="foundation-title">Foundation badges</h2>`,
 		`<h2 id="stickers-title">Modality stickers</h2>`, `<h2 id="icons-title">Icon library</h2>`,
-		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer needs-js">`,
+		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer">`,
 		`<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
 		"Badges mark what a producer's box has done, as the gateway records it.", "A box's own key is the owner key its producer got at enrollment.",

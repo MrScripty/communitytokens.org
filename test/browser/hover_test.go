@@ -237,6 +237,9 @@ func hoverWalk(t *testing.T, vp viewport) {
 		t.Errorf("messenger buttons that do not rest grey, or navy for the chosen mode: %q", green)
 	}
 
+	if vp.mobile {
+		return // on a phone the start has the whole screen until there is a key: TestMessengerPageStart
+	}
 	hoverShot(p, vp, "messenger", "rest", ".compose")
 	checkButton(t, p, "Send", "#send", fine)
 	if fine {

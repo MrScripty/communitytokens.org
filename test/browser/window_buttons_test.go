@@ -1238,6 +1238,11 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	w.expectTasks()
 
 	w.minimizeWalk(name)
+	if vp.mobile { // there it fills the screen as it is, and has no such button
+		checkChatPage(t, cp)
+		cp.finish()
+		return
+	}
 	w.maximizeWalk(name, false) // Messenger fits the fixed 100dvh viewport on both desktop and mobile (#190); only #transcript scrolls
 	w.click("maximize", btn(name, "max"))
 	w.waitState(name, "max")

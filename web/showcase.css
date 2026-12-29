@@ -1998,6 +1998,23 @@ dialog.win:not([open]) {
   html {
     font-size: 16px;
   }
+
+  /* The shelves keep their size, and the head, the menu and the taskbar are as large as on every other page, so they
+     stay where they are when somebody goes from one to the next. */
+  :root:has(.top) {
+    --task: 4.0625rem;
+  }
+
+  .top,
+  .top ~ .task,
+  .top ~ .menu {
+    --task: 3.25rem;
+    zoom: 1.25;
+  }
+
+  .top {
+    --side: calc((50vw - var(--page) / 2 + var(--edge)) / 1.25);
+  }
 }
 
 @media (min-width: 1921px), (min-width: 701px) and (min-height: 1000px) {
