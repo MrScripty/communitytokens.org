@@ -40,8 +40,8 @@ var sitePages = []sitePage{
 	{
 		file:    "dashboard.html",
 		path:    "/dashboard",
-		scripts: "common.js! network-map.js! dashboard.js! presence.js window-buttons.js",
-		windows: 14,
+		scripts: "common.js! network-map.js! dashboard.js! presence.js frame.js window-buttons.js",
+		windows: 9,
 	},
 	{
 		file:    "badges.html",

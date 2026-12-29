@@ -230,7 +230,7 @@ func TestBadgeRow(t *testing.T) {
 					t.Errorf("Recent Activity reads %q, want line %d to end %q", lines, i+1, want)
 				}
 			}
-			if href := eval[string](d, "the nav link", `document.querySelector('.dash-head nav a[href="/badges"]')?.textContent || ""`); href != "Badges" {
+			if href := eval[string](d, "the nav link", `document.querySelector('header.top nav a[href="/badges"]')?.textContent || ""`); href != "Badges" {
 				t.Errorf("the dashboard's nav has no Badges link: %q", href)
 			}
 			checkPage(t, d)
@@ -239,7 +239,7 @@ func TestBadgeRow(t *testing.T) {
 			if !vp.mobile {
 				d.snap("screen", "")
 			}
-			d.snap("activity", "#activity-window")
+			d.snapPart("activity", "activity-window")
 			d.snap("card", card)
 			d.snap("cards", "#compute-you-can-use")
 

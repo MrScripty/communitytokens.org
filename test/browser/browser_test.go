@@ -720,7 +720,7 @@ func walk(t *testing.T, vp viewport) {
 	checkFits(t, d)
 	d.snap("screen-empty", "")
 	for _, w := range []string{"stats", "network", "console", "activity", "throughput", "load", "top", "mascots"} {
-		d.snap(w+"-empty", "#"+w+"-window")
+		d.snapPart(w+"-empty", w+"-window")
 	}
 	d.snap("compute-empty", "#compute-you-can-use")
 	d.snap("ledger-empty", "#usage-ledger")
@@ -941,7 +941,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("node label %q, want %q", got, box+" · "+place)
 	}
 	d.wait("the stats", `document.querySelector('[data-stat="boxes_online"]').textContent === "1"`, 3*live)
-	for stat, want := range map[string]string{"memory_gb_shared": "48 GB", "gpus_shared": "1", "gpu_detail_text": "· 20 Apple cores", "boxes_total_text": "of 3 enrolled"} {
+	for stat, want := range map[string]string{"memory_gb_shared": "48 GB", "gpus_shared": "1", "gpu_detail_text": "", "gpu_cores_text": "20 Apple cores", "boxes_total_text": "of 3 enrolled"} {
 		if got := d.text(`[data-stat="` + stat + `"]`); got != want {
 			t.Errorf("stat %s %q, want %q", stat, got, want)
 		}
@@ -1222,7 +1222,7 @@ func walk(t *testing.T, vp viewport) {
 		if took > 8500*time.Millisecond { // the next poll within 2 s, the 5 s read timeout, 1.5 s of slack
 			t.Errorf("the status line said Live for %.1f s over stalled figures", took.Seconds())
 		}
-		d.snap("status-stale", "header.dash-head")
+		d.snap("status-stale", ".control .lintel")
 		in.stop()
 		d.wait("the status line Live again", statusIs(live), 10*time.Second)
 
@@ -1244,7 +1244,7 @@ func walk(t *testing.T, vp viewport) {
 		fin.start(0)
 		f.do("open a dashboard with its polls held", chromedp.Navigate(s.origin+"/dashboard"))
 		seen = statuses(f, 3*time.Second)
-		f.snap("status-waiting", "header.dash-head")
+		f.snap("status-waiting", ".control .lintel")
 		fin.stop()
 		f.wait("the new dashboard Live", statusIs(live), 10*time.Second)
 		if len(seen) != 1 || seen[0] != waiting {
@@ -1253,7 +1253,7 @@ func walk(t *testing.T, vp viewport) {
 		f.finish(s)
 	}
 	for _, w := range []string{"stats", "console", "activity", "throughput", "top"} {
-		d.snap(w+"-after-call", "#"+w+"-window")
+		d.snapPart(w+"-after-call", w+"-window")
 	}
 
 	// A call from somewhere else, as a phone in the room makes it: the dashboard shows it within
@@ -1571,7 +1571,7 @@ func checkPage(t *testing.T, p *tab) {
 			t.Errorf("the page lays out %d px wide on a %d px phone: something is too wide", w, p.vp.width)
 		}
 		cols := run(p, "grid columns", chromedp.Evaluate[[]string](
-			`[".cards", ".dash-grid", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility())
+			`[".cards", ".consoles", ".two", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility())
 				.map(s => s + ": " + getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
 		for _, c := range cols {
 			if _, v, _ := strings.Cut(c, ": "); strings.Contains(strings.TrimSpace(v), " ") {
@@ -1604,11 +1604,10 @@ func checkTextSizes(t *testing.T, p *tab) {
 }
 
 // checkFits checks the dashboard's live windows on a wide screen. On a projector (1920x1080, 1800x1080, the
-// same less a classic scrollbar, and 2560x1440) every window ends inside the viewport; 1040 high (a
-// 1080 screen less a browser's bar) they end at most 40 px past it. While the taskbar shows, the
-// screen ends at the taskbar's top. At every wide size nothing in a window is cut off or drawn over
-// (the console scrolls by design), the two drawings keep their height while their windows show, and
-// every label in the network stays inside it.
+// same less a classic scrollbar, and 2560x1440) every window ends above the taskbar; 1040 high (a
+// 1080 screen less a browser's bar) they end at most 40 px past its top. At every wide size nothing
+// in a window is cut off or drawn over (the console and the lists scroll by design), the two drawings
+// keep their height while their windows show, and every label in the network stays inside it.
 func checkFits(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.mobile {
@@ -1627,19 +1626,18 @@ func checkFits(t *testing.T, p *tab) {
 		const out = [];
 		const oneScreen = matchMedia("(min-width: 1700px) and (min-height: 1040px)").matches;
 		const shown = (el) => !!el && el.getClientRects().length > 0;
-		const bar = document.querySelector(".taskbar");
-		const foot = shown(bar) ? bar.getBoundingClientRect().top : innerHeight;
+		const bar = document.querySelector("nav.task");
+		const foot = bar.getBoundingClientRect().top;
 		let fits = true;
-		for (const w of document.querySelectorAll(".dash-head, .dash-grid .window")) {
+		for (const w of document.querySelectorAll("#stats-window, .consoles .window")) {
 			const r = w.getBoundingClientRect();
 			if (r.bottom > foot + 0.5 || r.right > innerWidth + 0.5) fits = false;
 		}
-		for (const b of document.querySelectorAll(".dash-head .window-body, .dash-grid .window-body")) {
-			if (b.closest("#console-window")) continue;
+		for (const b of document.querySelectorAll("#stats-window .window-body, .consoles .window-body")) {
 			if (b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
 				out.push(b.parentElement.id + " body " + b.scrollWidth + "x" + b.scrollHeight + " in " + b.clientWidth + "x" + b.clientHeight);
 		}
-		for (const s of document.querySelectorAll(".dash-grid .titlebar h2, .dash-head .titlebar .title, .stat-label, .stat-value")) {
+		for (const s of document.querySelectorAll("h1, #dash-status, #stats-window h2, .consoles .titlebar h2, .stat-label, .stat-value")) {
 			if (s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1) out.push("cut: " + s.textContent);
 		}
 		const net = document.querySelector("#net-svg").getBoundingClientRect();
@@ -1655,10 +1653,10 @@ func checkFits(t *testing.T, p *tab) {
 			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
 				out.push("network label outside the drawing: " + text.textContent);
 		}
-		const screen = document.querySelector(".dash-grid").getBoundingClientRect(); // the first screen ends with the live windows
+		const screen = document.querySelector(".consoles").getBoundingClientRect(); // the first screen ends with the live windows
 		return { size: innerWidth + "x" + innerHeight, fits: fits, over: screen.bottom - foot, problems: out,
 			info: (oneScreen ? "one-screen layout" : "scrolling layout") + ", windows end at " + Math.round(screen.bottom) + " of " + innerHeight +
-				(shown(bar) ? ", the taskbar starts at " + Math.round(foot) : "") +
+				", the taskbar starts at " + Math.round(foot) +
 				", network " + Math.round(net.height) + " px, throughput " + Math.round(thr.height) + " px" };
 	})())`))
 	if err := json.Unmarshal([]byte(got), &r); err != nil {

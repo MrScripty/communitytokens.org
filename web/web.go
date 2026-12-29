@@ -40,7 +40,7 @@ import (
 //go:embed showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js showcase.css showcase-add.css entry.css
 
 // The dashboard.
-//go:embed dashboard.html dashboard.js
+//go:embed dashboard.js dashboard.css img/tower/*.webp
 
 // The badges.
 //go:embed badges.html badges.js

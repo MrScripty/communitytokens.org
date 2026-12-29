@@ -162,7 +162,7 @@ func TestSiteInfoFallback(t *testing.T) {
 func TestNavSupportLink(t *testing.T) {
 	for page, want := range map[string]string{
 		"index.html":       `<li><a href="/donate">Support</a></li>`,
-		"dashboard.html":   `<li><a class="button" href="/donate">Support</a></li>`,
+		"dashboard.html":   `<li><a href="/donate">Support</a></li>`,
 		"badges.html":      `<li><a href="/donate">Support</a></li>`,
 		"leaderboard.html": `<li><a href="/donate">Support</a></li>`,
 		"showcase.html":    `<li><a href="/donate">Support</a></li>`,

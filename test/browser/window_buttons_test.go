@@ -161,7 +161,7 @@ func (w *wbPage) open(u, ready string) {
 func (w *wbPage) point(what, expr string) (float64, float64) {
 	w.t.Helper()
 	var xy []float64
-	got := w.get(what, `(() => { const el = `+expr+`, bar = el.closest(".taskbar");
+	got := w.get(what, `(() => { const el = `+expr+`, bar = el.closest(".taskbar, nav.task .parts");
 		if (!WB.fixed(el)) el.scrollIntoView({ block: "center", inline: "nearest" });
 		if (bar) {
 			const r = el.getBoundingClientRect(), b = bar.getBoundingClientRect();
@@ -850,11 +850,13 @@ func (w *wbPage) redrawWalk(name, sel string) {
 }
 
 func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
+	w.night = true
+	defer func() { w.night = false }()
 	online := `document.querySelectorAll('#net-svg .node[data-status="online"]').length === ` + strconv.Itoa(n)
 	w.open(f.origin()+"/dashboard", `document.querySelector("#dash-status").textContent.startsWith("Live") && `+online)
 	pause(t.Context(), 300*time.Millisecond)
-	w.checkChrome(14, siteFace)
-	head, stats, net, consoleW, thr, top := "CommunityTokens.org", "Community Stats", "Global Compute Network", "Live Console", "Network Throughput", "Top boxes"
+	w.checkChrome(9, nightFace)
+	stats, net, consoleW, thr, who := "Community Stats", "Global Compute Network", "Live Console", "Network Throughput", "Boxes and people"
 	cards, ledger := "Compute you can use", "Ledger"
 
 	w.redrawWalk(net, "#net-svg")
@@ -896,36 +898,36 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 	pause(t.Context(), 300*time.Millisecond)
 	w.expect("the windows after the polls", `[WB.state(`+jsString(consoleW)+`), WB.state(`+jsString(ledger)+`), WB.state(`+jsString(stats)+`),
 		WB.all().every((x, i) => x === window.__wins[i]) && WB.all().length === window.__wins.length].join(" ")`, "min closed max true")
-	w.expectTasks(consoleW, ledger)
+	w.expectTasks(ledger) // the console still stands on the page, rolled up
 	p.snap("states-through-polls", "")
 	w.key("Escape", kb.Escape)
 	w.waitState(stats, "normal")
-	w.click("the taskbar's "+consoleW, `WB.task(`+jsString(consoleW)+`)`)
+	w.bringBack(consoleW)
+	w.waitState(consoleW, "normal")
 	w.click("the taskbar's "+ledger, `WB.task(`+jsString(ledger)+`)`)
 	w.waitState(ledger, "normal")
 	w.expectTasks()
 
-	w.maximizeWalk(head, false)
+	w.maximizeWalk(stats, false)
 	w.maximizeWalk(net, false)
 	w.oneAtATime(net, ledger)
 	w.maximizeAtEnd(ledger)
 	w.minimizeWalk(stats)
+	w.minimizeWalk(thr)
 	w.closeWalk(cards, ledger)
 	// The windows stand in one column on a phone; on the projector the last two do.
 	if w.mobile {
-		w.doubleClickWalk(stats, net, head)
+		w.doubleClickWalk(stats, net, thr)
 	} else {
-		w.doubleClickWalk(cards, ledger, head)
+		w.doubleClickWalk(cards, ledger, thr)
 	}
-	w.keyboardWalk(top)
+	w.keyboardWalk(who)
 	if w.mobile {
-		w.taskbarWalk(head, stats, net, consoleW, thr, top)
+		w.taskbarWalk(stats, net, consoleW, thr, who)
 	} else {
 		w.taskbarWalk(consoleW, cards, ledger)
 	}
-	// The dashboard fits its lists to their windows in the animation frame after a window changes
-	// state, and a list fitted while its window was rolled up or closed keeps every item until
-	// then. Headless Chrome can run that frame after the checks, so two frames draw first.
+	// The drawings lay out again in the animation frame after a window changes state.
 	w.twoFrames()
 	checkPage(t, p)
 	checkFits(t, p)
@@ -940,14 +942,13 @@ func (w *wbPage) twoFrames() {
 		chromedp.EvalAwaitPromise))
 }
 
-// clearOfTaskbar checks the dashboard's first screen while the taskbar shows, on screens near the
-// projector's. With the Ledger, below the first screen, closed, every live window ends above the
-// taskbar as checkFits reads it, with nothing cut off; with the bottom row rolled up as well, its
-// title bars end above the taskbar too.
+// clearOfTaskbar checks the dashboard's first screen on screens near the projector's. With the
+// Ledger, below the first screen, closed, every live window ends above the taskbar as checkFits
+// reads it, with nothing cut off; so it does with windows of the first screen rolled up.
 func clearOfTaskbar(t *testing.T, p *tab, w *wbPage) {
 	t.Helper()
 	ledger := "Ledger"
-	row := []string{"Network Throughput", "Compute Load", "Top boxes", "Powered by People"}
+	row := []string{"Network Throughput", "Boxes and people"}
 	resize := func(width, height int64) {
 		name := fmt.Sprintf("%dx%d", width, height)
 		w.do("resize to "+name, chromedp.EmulateViewport(width, height, chromedp.EmulateScale(p.vp.scale)))
@@ -970,9 +971,9 @@ func clearOfTaskbar(t *testing.T, p *tab, w *wbPage) {
 	}
 	w.twoFrames()
 	checkFits(t, p)
-	p.snap("taskbar-bottom-row-rolled-up", "")
+	p.snap("taskbar-side-rolled-up", "")
 	for _, n := range append(row, ledger) {
-		w.click("the taskbar's "+n, `WB.task(`+jsString(n)+`)`)
+		w.bringBack(n)
 		w.waitState(n, "normal")
 	}
 	w.expectTasks()
@@ -1077,11 +1078,11 @@ func TestWindowScrolls(t *testing.T) {
 	arrive(1)
 	at("the next call after it came back", 0)
 
-	// The projector's five calls: the console scrolls at its size and fits when maximized.
-	open(5)
-	w.expect("five calls' console overflowing", overflows, "true")
+	// The projector's twelve calls: the console scrolls at its size and fits when maximized.
+	open(12)
+	w.expect("twelve calls' console overflowing", overflows, "true")
 	maximize()
-	w.expect("five calls' maximized console overflowing", overflows, "false")
+	w.expect("twelve calls' maximized console overflowing", overflows, "false")
 	escape()
 	at("maximized and restored", 0)
 	p.snap("console-restored", "#console-window")
@@ -1112,7 +1113,7 @@ func TestWindowScrolls(t *testing.T) {
 	maximize()
 	w.get("one line short of the end", `(`+console+`.scrollTop = `+console+`.scrollHeight - `+console+`.clientHeight -
 		document.querySelector("#console-lines").lastElementChild.offsetHeight, "")`)
-	at("one line short of its end", 32)
+	at("one line short of its end", 30)
 	escape()
 	at("restored one line short of its end", 0)
 	arrive(1)

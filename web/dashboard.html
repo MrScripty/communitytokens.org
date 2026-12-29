@@ -1,379 +1,292 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Community Compute Dashboard</title>
-<meta name="description" content="Boxes online, calls served and tokens counted by the Community Tokens gateway, live.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/network-map.css">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js"></script>
-<script src="/network-map.js"></script>
-<script src="/dashboard.js"></script>
-<script src="/presence.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the dashboard</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+<main id="main">
 
-<div class="dash">
-
-<header class="window dash-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <p id="dash-status" class="title-status" role="status"></p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <h1>Community Compute Dashboard</h1>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<!-- The control room at the top of the tower, with the city in its great window -->
+<section class="floor control" aria-labelledby="page-title">
+  <div class="glass" aria-hidden="true"></div>
+  <div class="desk">
+    <div class="lintel">
+      <h1 class="neon" id="page-title">Community Compute Dashboard</h1>
+      <img class="pet far" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="">
+      <p id="dash-status" class="led state mark" role="status"></p>
     </div>
-    <a class="donate-head" href="/donate" aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
-        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
-      </picture>
-    </a>
-    <nav aria-label="Pages">
-      <ul>
-        <li><a class="button" href="/">Home</a></li>
-        <li><a class="button" href="/#share-your-computer">Compute provider</a></li>
-        <li><a class="button go" href="/#get-an-api-key">AI user</a></li>
-        <li><a class="button" href="/messenger">Messenger</a></li>
-        <li><a class="button" href="/showcase">Showcase</a></li>
-        <li><a class="button" href="/badges">Badges</a></li>
-        <li><a class="button" href="/leaderboard">Leaderboard</a></li>
-        <li><a class="button" href="/hero">Heroes</a></li>
-        <li><a class="button" href="/donate">Support</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
 
-<main id="main" class="dash-main">
-
-<div class="dash-grid">
-
-<section id="stats-window" class="window" aria-labelledby="stats-title">
-  <div class="titlebar">
-    <h2 id="stats-title">Community Stats</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Community Stats"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Community Stats"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Community Stats"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <ul class="stat-tiles">
-      <li><span class="stat-label">Boxes online</span><span class="stat-value"><span data-stat="boxes_online">–</span> <span class="stat-of stat-part" data-stat="boxes_total_text"></span> <span class="stat-of stat-part" data-stat="browser_tabs_text"></span></span></li>
-      <li><span class="stat-label">Memory shared</span><span class="stat-value"><span data-stat="memory_gb_shared">–</span> <span class="stat-of stat-part" data-stat="memory_gb_total_text"></span></span></li>
-      <li><span class="stat-label">GPUs shared</span><span class="stat-value"><span data-stat="gpus_shared">–</span> <span class="stat-of stat-part" data-stat="gpus_total_text"></span> <span class="stat-of stat-part" data-stat="gpu_detail_text"></span></span></li>
-      <li><span class="stat-label">Keys issued today</span><span class="stat-value"><span data-stat="keys_today">–</span> <span class="stat-of stat-part" data-stat="keys_all_text"></span></span></li>
-      <li><span class="stat-label">Calls today</span><span class="stat-value"><span data-stat="calls_today">–</span> <span class="stat-of stat-part" data-stat="calls_all_text"></span></span></li>
-      <li><span class="stat-label">Community Tokens served today</span><span class="stat-value" data-stat="tokens_today">–</span></li>
-      <li><span class="stat-label">Community Tokens served, all time</span><span class="stat-value" data-stat="tokens_all">–</span></li>
-      <li><span class="stat-label">Equivalent tokens, all time</span><span class="stat-value" data-stat="equivalent_tokens_all">–</span></li>
-      <li class="stat-tile-wide"><span class="stat-label">Media, all time</span><span class="stat-value stat-media"><span class="stat-part"><span data-stat="images_created_all">–</span> <span class="stat-of" data-stat="images_created_unit">images</span></span> <span class="stat-of">·</span> <span class="stat-part"><span data-stat="videos_created_all">–</span> <span class="stat-of" data-stat="videos_created_unit">videos</span></span> <span class="stat-of">·</span> <span class="stat-part"><span data-stat="seconds_transcribed_all">–</span> <span class="stat-of">s transcribed</span></span></span></li>
-    </ul>
-  </div>
-</section>
-
-<section id="network-window" class="window" aria-labelledby="network-title">
-  <div class="titlebar">
-    <h2 id="network-title">Global Compute Network</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Global Compute Network"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Global Compute Network"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Global Compute Network"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a class="skip net-skip" href="#compute-you-can-use">Skip the map: each box of this gateway has a card with its status and Hero Profile</a>
-    <div id="net" class="net screen-body" role="group" tabindex="0" aria-label="Map of gateways. Arrow keys move it, plus and minus zoom, 0 goes home.">
-      <svg id="net-svg" role="img" aria-labelledby="network-title net-summary"></svg>
-    </div>
-    <div class="legend">
-      <div id="net-controls" class="net-controls">
-        <button type="button" id="net-in" aria-label="Zoom in" title="Zoom in">+</button>
-        <button type="button" id="net-out" aria-label="Zoom out" title="Zoom out">−</button>
-        <button type="button" id="net-home" aria-label="Home: this gateway" title="Home: this gateway"><svg viewBox="0 0 11 11" aria-hidden="true"><path d="M5 0h1v1h1v1h1v1h1v1h1v1h1v1H9v5H7V8H4v3H2V6H0V5h1V4h1V3h1V2h1V1h1z"/></svg></button>
-        <select id="net-go" aria-label="Go to a gateway"><option value="">Go to</option></select>
-        <a id="net-visit" class="button" target="_blank" rel="noopener noreferrer" hidden>Visit</a>
+    <section id="stats-window" class="window" aria-labelledby="stats-title">
+      <div class="titlebar"><h2 id="stats-title">Community Stats</h2>{{template "buttons" "Community Stats"}}</div>
+      <div class="window-body stats">
+        <div class="when now">
+          <h3>Now</h3>
+          <ul class="stat-tiles" role="list">
+            <li><span class="stat-label">Boxes online</span> <span class="led stat-value"><b data-stat="boxes_online" data-net-figure="boxes_online">–</b> <span class="stat-of line" data-stat="boxes_total_text"></span> <span class="stat-of line" data-stat="browser_tabs_text"></span></span></li>
+            <li><span class="stat-label">Memory shared</span> <span class="led stat-value"><b data-stat="memory_gb_shared">–</b> <span class="stat-of line" data-stat="memory_gb_total_text"></span></span></li>
+            <li><span class="stat-label">GPUs shared</span> <span class="led stat-value"><span class="line"><b data-stat="gpus_shared">–</b> <span class="stat-of" data-stat="gpus_total_text"></span></span> <span class="stat-of line" data-stat="gpu_detail_text"></span> <span class="stat-of line" data-stat="gpu_cores_text"></span></span></li>
+          </ul>
+        </div>
+        <div class="when today">
+          <h3>Today</h3>
+          <ul class="stat-tiles" role="list">
+            <li><span class="stat-label">Keys issued<span class="visually-hidden"> today</span></span> <span class="led stat-value"><b data-stat="keys_today">–</b> <span class="stat-of line" data-stat="keys_all_text"></span></span></li>
+            <li><span class="stat-label">Calls<span class="visually-hidden"> today</span></span> <span class="led stat-value"><b data-stat="calls_today">–</b> <span class="stat-of line" data-stat="calls_all_text"></span></span></li>
+            <li><span class="stat-label">Community Tokens served<span class="visually-hidden"> today</span></span> <span class="led stat-value tall"><b data-stat="tokens_today">–</b></span></li>
+          </ul>
+        </div>
+        <div class="when ever">
+          <h3>All time</h3>
+          <ul class="stat-tiles" role="list">
+            <li><span class="stat-label">Community Tokens served<span class="visually-hidden">, all time</span></span> <span class="led stat-value tall"><b data-stat="tokens_all">–</b></span></li>
+            <li><span class="stat-label">Equivalent tokens<span class="visually-hidden">, all time</span></span> <span class="led stat-value tall"><b data-stat="equivalent_tokens_all">–</b></span></li>
+            <li><span class="stat-label">Media<span class="visually-hidden">, all time</span></span> <span class="led stat-value three"><span class="line"><b data-stat="images_created_all">–</b> <span class="stat-of" data-stat="images_created_unit">images</span></span> <span class="visually-hidden">·</span> <span class="line"><b data-stat="videos_created_all">–</b> <span class="stat-of" data-stat="videos_created_unit">videos</span></span> <span class="visually-hidden">·</span> <span class="line"><b data-stat="seconds_transcribed_all">–</b> <span class="stat-of">s transcribed</span></span></span></li>
+          </ul>
+        </div>
       </div>
-      <p class="legend-keys"><span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span><span><span class="key-dot wasm" aria-hidden="true"></span>Vouched browser tab</span></p>
-      <p id="net-places">Places are as each producer declared them.</p>
+    </section>
+
+    <div class="consoles">
+      <section id="network-window" class="window" aria-labelledby="network-title">
+        <div class="titlebar"><h2 id="network-title">Global Compute Network</h2>{{template "buttons" "Global Compute Network"}}</div>
+        <div class="window-body">
+          <a class="skip net-skip" href="#compute-you-can-use">Skip the map: each box of this gateway has a card with its status and Hero Profile</a>
+          <div id="net" class="net screen-body" role="group" tabindex="0" aria-label="Map of gateways. Arrow keys move it, plus and minus zoom, 0 goes home.">
+            <svg id="net-svg" role="img" aria-labelledby="network-title net-summary"></svg>
+          </div>
+          <div class="net-foot">
+            <div id="net-controls" class="net-controls">
+              <button type="button" class="btn sm sq" id="net-in" aria-label="Zoom in" title="Zoom in">+</button>
+              <button type="button" class="btn sm sq" id="net-out" aria-label="Zoom out" title="Zoom out">−</button>
+              <button type="button" class="btn sm sq" id="net-home" aria-label="Home: this gateway" title="Home: this gateway"><svg viewBox="0 0 11 11" aria-hidden="true"><path d="M5 0h1v1h1v1h1v1h1v1h1v1h1v1H9v5H7V8H4v3H2V6H0V5h1V4h1V3h1V2h1V1h1z"/></svg></button>
+              <select id="net-go" aria-label="Go to a gateway"><option value="">Go to</option></select>
+              <a id="net-visit" class="btn sm" target="_blank" rel="noopener noreferrer" hidden>Visit</a>
+            </div>
+            <p class="legend"><span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span><span class="mark on">Online</span><span class="mark off">Offline</span><span class="mark tab">Vouched browser tab</span></p>
+          </div>
+          <div class="statusbar"><p id="net-places">Places are as each producer declared them.</p></div>
+          <p id="net-summary" class="visually-hidden"></p>
+        </div>
+      </section>
+
+      <section id="console-window" class="window" aria-labelledby="console-title">
+        <div class="titlebar"><h2 id="console-title">Live Console</h2>{{template "buttons" "Live Console"}}</div>
+        <div class="window-body tabbed">
+          <div class="tabs small" role="group" aria-label="Show" data-tabs="log">
+            <button type="button" aria-pressed="true" data-show="console">Console</button>
+            <button type="button" aria-pressed="false" data-show="activity">Recent Activity</button>
+          </div>
+          <div class="leaf" data-leaf="log:console">
+            <div id="live-console" class="console" role="log" aria-labelledby="console-title" tabindex="0">
+              <div id="console-lines"></div>
+              <p class="line wait" id="console-empty">Waiting for the first event.</p>
+              <p class="line" aria-hidden="true">&gt; <span class="cursor"></span></p>
+            </div>
+          </div>
+          <section id="activity-window" class="leaf" data-leaf="log:activity" aria-labelledby="activity-title" hidden>
+            <h3 id="activity-title" class="visually-hidden">Recent Activity</h3>
+            <div class="sheet sunk" tabindex="0" role="group" aria-labelledby="activity-title">
+              <p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>
+              <ol id="activity" class="activity" role="list"></ol>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <div class="side">
+        <section id="throughput-window" class="window" aria-labelledby="throughput-title">
+          <div class="titlebar"><h2 id="throughput-title">Network Throughput</h2>{{template "buttons" "Network Throughput"}}</div>
+          <div class="window-body">
+            <p>Completion tokens per minute</p>
+            <div class="thr led">
+              <svg id="thr-svg" role="img" aria-labelledby="throughput-title thr-summary"></svg>
+              <p class="thr-axis" aria-hidden="true"><span>60 minutes ago</span><span>now</span></p>
+            </div>
+            <p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>
+            <p id="thr-summary" class="visually-hidden"></p>
+          </div>
+        </section>
+
+        <section id="who-window" class="window" aria-labelledby="who-title">
+          <div class="titlebar"><h2 id="who-title">Boxes and people</h2>{{template "buttons" "Boxes and people"}}</div>
+          <div class="window-body tabbed">
+            <div class="tabs small" role="group" aria-label="Show" data-tabs="who">
+              <button type="button" aria-pressed="true" data-show="load">Load</button>
+              <button type="button" aria-pressed="false" data-show="top">Top boxes</button>
+              <button type="button" aria-pressed="false" data-show="people">People</button>
+            </div>
+            <section id="load-window" class="leaf" data-leaf="who:load" aria-labelledby="load-title">
+              <h3 id="load-title" class="visually-hidden">Compute Load</h3>
+              <div class="sheet sunk" tabindex="0" role="group" aria-labelledby="load-title">
+                <p id="load-empty" class="empty">Waiting for a box to come online.</p>
+                <ul id="loads" class="loads" role="list"></ul>
+              </div>
+            </section>
+            <section id="top-window" class="leaf" data-leaf="who:top" aria-labelledby="top-title" hidden>
+              <h3 id="top-title" class="visually-hidden">Top boxes</h3>
+              <div class="sheet sunk" tabindex="0" role="group" aria-labelledby="top-title">
+                <p id="top-empty" class="empty">A box appears here once it answers a call.</p>
+                <ol id="tops" class="tops" role="list"></ol>
+              </div>
+            </section>
+            <section id="people-window" class="leaf" data-leaf="who:people" aria-labelledby="people-title" hidden>
+              <h3 id="people-title" class="visually-hidden">People online</h3>
+              <div class="sheet sunk" tabindex="0" role="group" aria-labelledby="people-title">
+                <p id="people-empty" class="empty">Waiting for the list.</p>
+                <ul id="people" class="people-list" role="list" aria-labelledby="people-title"></ul>
+                <p class="lede">The people behind the boxes, while they choose to show that they are here. Their boxes can work without them.</p>
+                <p class="hint">Do you share a box? Its <a href="/hero">Hero Profile</a> has the switch, under YourBox.exe.</p>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
     </div>
-    <p id="net-summary" class="visually-hidden"></p>
+  </div>
+
+  <!-- The four who stand on the control desk, and what one of them says -->
+  <section id="mascots-window" class="crew" aria-labelledby="mascots-title">
+    <h2 id="mascots-title" class="visually-hidden">Powered by People</h2>
+    <div class="desk">
+      <div class="talk">
+        <p id="mascot-bubble" class="bubble" data-speaker="bunny">More compute. More inclusion. More possibilities.</p>
+        <div class="mascot-row">
+          <picture data-mascot="bunny"><img class="pet" src="/img/showcase/cast-bunny.webp" width="96" height="84" alt="Pixel bunny mascot"></picture>
+          <picture data-mascot="bear"><img class="pet late" src="/img/showcase/cast-bear.webp" width="96" height="84" alt="Pixel bear mascot"></picture>
+          <picture data-mascot="critter"><img class="sprout" src="/img/critter.webp" width="280" height="280" alt="Pixel critter mascot"></picture>
+          <picture data-mascot="wizard"><img class="pet later" src="/img/showcase/cast-wizard.webp" width="96" height="84" alt="Pixel wizard lizard mascot"></picture>
+        </div>
+      </div>
+      <p id="mascot-line" class="mascot-line">Community Compute, Powered by People</p>
+    </div>
+  </section>
+</section>
+
+<!-- One floor down: the computers -->
+<section class="floor racks" aria-labelledby="boxes-sign">
+  <div class="desk">
+    <div class="lintel">
+      <h2 class="sign" id="boxes-sign">Boxes</h2>
+      <p class="room far"><span>There is room on these racks.</span> <a class="btn go sm" href="/#share-your-computer">Share your computer</a></p>
+      <img class="pet" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
+    </div>
+    <section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
+      <div class="titlebar"><h2 id="compute-title">Compute you can use</h2>{{template "buttons" "Compute you can use"}}</div>
+      <div class="window-body">
+        <div class="pad">
+          <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 2 seconds.</p>
+          <p id="key-held" class="keyline" hidden>Try it on each card uses your key until you close the page.</p>
+          <p id="key-missing" class="keyline">To use Try it, <a href="/#get-an-api-key">get an API key on the home page</a> and open the dashboard from its link.</p>
+          <p id="cards-error" class="message" role="status"></p>
+          <p id="cards-empty" class="empty sunk" hidden>A card appears here when a producer shares a computer.</p>
+          <div id="cards" class="cards"></div>
+        </div>
+        <div class="statusbar"><p class="grow trust-line"><span>Community trust: box owners vouch for the keys and boxes they trust.</span> <button type="button" class="btn sm" id="vouch-open">Vouch or revoke</button></p></div>
+      </div>
+    </section>
   </div>
 </section>
 
-<section id="console-window" class="window" aria-labelledby="console-title">
-  <div class="titlebar">
-    <h2 id="console-title">Live Console</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Live Console"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Live Console"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Live Console"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <div id="live-console" class="console" role="log" aria-labelledby="console-title" tabindex="0">
-      <div id="console-lines"></div>
-      <p class="line wait" id="console-empty">Waiting for the first event.</p>
-      <p class="line" aria-hidden="true">&gt; <span class="cursor"></span></p>
+<!-- Below it: the lines to the other gateways -->
+<section class="floor wires" aria-labelledby="gateways-sign">
+  <div class="desk">
+    <div class="lintel">
+      <h2 class="sign" id="gateways-sign">Gateways</h2>
+      <img class="pet late far" src="/img/showcase/cast-ghost.webp" width="96" height="84" alt="" loading="lazy">
+    </div>
+    <div class="two">
+      <section id="constellation-window" class="window" aria-labelledby="constellation-title">
+        <div class="titlebar"><h2 id="constellation-title">Constellation of Gateways</h2>{{template "buttons" "Constellation of Gateways"}}</div>
+        <div class="window-body">
+          <div class="pad">
+            <p class="lede">Independent community gateways run by local stewards that enrolled at <code>gateway.<span data-site-host>communitytokens.org</span></code> and opted in to share live capacity here.</p>
+            <div id="constellation-list" class="constellation-grid"></div>
+          </div>
+          <div class="statusbar"><p id="constellation-summary" class="grow" role="status">Loading community gateways...</p></div>
+        </div>
+      </section>
+
+      <section id="browser-nodes-window" class="window" aria-labelledby="browser-nodes-title">
+        <div class="titlebar"><h2 id="browser-nodes-title">Vouched Browser Tabs (WebAssembly)</h2>{{template "buttons" "Vouched Browser Tabs (WebAssembly)"}}</div>
+        <div class="window-body">
+          <div class="pad">
+            <p class="lede">Ephemeral browser tabs running small WebAssembly or on-device models, each admitted with a peer-vouched key or box owner key. Kept separate from dedicated boxes and default chat routing.</p>
+            <p id="dash-bn-empty" class="empty sunk">Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</p>
+            <div id="dash-bn-list" class="bn-grid"></div>
+            <p><a class="btn sm" href="/browser-node">Open BrowserNode.exe</a></p>
+          </div>
+          <div class="statusbar"><p id="dash-bn-summary" class="grow" role="status"></p></div>
+        </div>
+      </section>
     </div>
   </div>
 </section>
 
-<section id="activity-window" class="window" aria-labelledby="activity-title">
-  <div class="titlebar">
-    <h2 id="activity-title">Recent Activity</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Recent Activity"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Recent Activity"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Recent Activity"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>
-    <ol id="activity" class="activity"></ol>
-  </div>
-</section>
-
-<section id="throughput-window" class="window" aria-labelledby="throughput-title">
-  <div class="titlebar">
-    <h2 id="throughput-title">Network Throughput</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Network Throughput"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Network Throughput"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Network Throughput"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p>Completion tokens per minute</p>
-    <div class="thr screen-body">
-      <svg id="thr-svg" role="img" aria-labelledby="throughput-title thr-summary"></svg>
-      <p class="thr-axis" aria-hidden="true"><span>60 minutes ago</span><span>now</span></p>
+<!-- The ground floor: the books -->
+<section class="floor books" aria-labelledby="ledger-sign">
+  <div class="desk">
+    <div class="lintel">
+      <h2 class="sign" id="ledger-sign">Ledger</h2>
+      <img class="pet later far" src="/img/showcase/cast-frog.webp" width="96" height="84" alt="" loading="lazy">
     </div>
-    <p id="thr-figures">This minute: <span id="thr-now" class="label">–</span> · Peak: <span id="thr-peak" class="label">–</span></p>
-    <p id="thr-summary" class="visually-hidden"></p>
-  </div>
-</section>
-
-<section id="load-window" class="window" aria-labelledby="load-title">
-  <div class="titlebar">
-    <h2 id="load-title">Compute Load</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Compute Load"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Compute Load"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Compute Load"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p id="load-empty" class="empty">Waiting for a box to come online.</p>
-    <ul id="loads" class="loads"></ul>
-  </div>
-</section>
-
-<section id="top-window" class="window" aria-labelledby="top-title">
-  <div class="titlebar">
-    <h2 id="top-title">Top boxes</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Top boxes"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Top boxes"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Top boxes"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p id="top-empty" class="empty">A box appears here once it answers a call.</p>
-    <ol id="tops" class="tops"></ol>
-  </div>
-</section>
-
-<section id="mascots-window" class="window" aria-labelledby="mascots-title">
-  <div class="titlebar">
-    <h2 id="mascots-title">Powered by People</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Powered by People"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Powered by People"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Powered by People"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body mascot-scene">
-    <p id="mascot-bubble" class="bubble" data-speaker="bunny">More compute. More inclusion. More possibilities.</p>
-    <div class="mascot-row">
-      <picture data-mascot="bunny"><source type="image/webp" srcset="/img/bunny.webp"><img src="/img/bunny.png" width="280" height="280" alt="Pixel bunny mascot, saying the line above"></picture>
-      <picture data-mascot="bear"><source type="image/webp" srcset="/img/bear.webp"><img src="/img/bear.png" width="280" height="280" alt="Pixel bear mascot"></picture>
-      <picture data-mascot="critter"><source type="image/webp" srcset="/img/critter.webp"><img src="/img/critter.png" width="280" height="280" alt="Pixel critter mascot"></picture>
-      <picture data-mascot="wizard"><source type="image/webp" srcset="/img/wizard.webp"><img src="/img/wizard.png" width="280" height="280" alt="Pixel wizard lizard mascot"></picture>
-    </div>
-    <p id="mascot-line" class="mascot-line">Community Compute, Powered by People</p>
-  </div>
-</section>
-
-</div>
-
-<section id="people-window" class="window" aria-labelledby="people-title">
-  <div class="titlebar">
-    <h2 id="people-title">People online</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize People online"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize People online"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close People online"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">The people behind the boxes, while they choose to show that they are here. Their boxes can work without them.</p>
-    <p id="people-empty" class="empty">Waiting for the list.</p>
-    <ul id="people" class="people-list" aria-labelledby="people-title"></ul>
-    <p class="hint">Do you share a box? Its <a href="/hero">Hero Profile</a> has the switch, under YourBox.exe.</p>
-  </div>
-</section>
-
-<section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
-  <div class="titlebar">
-    <h2 id="compute-title">Compute you can use</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Compute you can use"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Compute you can use"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Compute you can use"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 2 seconds.</p>
-    <p id="key-held" class="keyline" hidden>Try it on each card uses your key until you close the page.</p>
-    <p id="key-missing" class="keyline">To use Try it, <a href="/#get-an-api-key">get an API key on the home page</a> and open the dashboard from its link.</p>
-    <p class="keyline trust-line"><span>Community trust: box owners vouch for the keys and boxes they trust.</span> <button type="button" id="vouch-open">Vouch or revoke</button></p>
-    <p id="cards-error" class="message" role="status"></p>
-    <p id="cards-empty" class="empty" hidden>A card appears here when a producer shares a computer.</p>
-    <div id="cards" class="cards"></div>
-  </div>
-</section>
-
-<section id="constellation-window" class="window" aria-labelledby="constellation-title">
-  <div class="titlebar">
-    <h2 id="constellation-title">Constellation of Gateways</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Constellation of Gateways"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Constellation of Gateways"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Constellation of Gateways"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">Independent community gateways run by local stewards that enrolled at <code>gateway.<span data-site-host>communitytokens.org</span></code> and opted in to share live capacity here.</p>
-    <p id="constellation-summary" class="keyline" role="status">Loading community gateways...</p>
-    <div id="constellation-list" class="constellation-grid"></div>
-  </div>
-</section>
-
-<section id="browser-nodes-window" class="window" aria-labelledby="browser-nodes-title">
-  <div class="titlebar">
-    <h2 id="browser-nodes-title">Vouched Browser Tabs (WebAssembly)</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Vouched Browser Tabs (WebAssembly)"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Vouched Browser Tabs (WebAssembly)"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Vouched Browser Tabs (WebAssembly)"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">Ephemeral browser tabs running small WebAssembly or on-device models, each admitted with a peer-vouched key or box owner key. Kept separate from dedicated boxes and default chat routing. <a class="button" href="/browser-node">Open BrowserNode.exe</a></p>
-    <p id="dash-bn-summary" class="keyline" role="status"></p>
-    <p id="dash-bn-empty" class="empty">Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</p>
-    <div id="dash-bn-list" class="bn-grid"></div>
-  </div>
-</section>
-
-<section id="usage-ledger" class="window" aria-labelledby="ledger-title">
-  <div class="titlebar">
-    <h2 id="ledger-title">Ledger</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Ledger"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Ledger"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Ledger"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds. <span id="ledger-updated"></span></p>
-    <div class="ledger-actions">
-      <button type="button" id="download-report" class="go">Download network report (.json)</button>
-      <p id="report-status" class="hint" role="status"></p>
-    </div>
-    <p id="ledger-error" class="message" role="status"></p>
-
-    <h3 id="totals-title" class="ledger-head">Totals per box</h3>
-    <div class="table-wrap" role="region" aria-labelledby="totals-title" tabindex="0">
-      <table id="totals" class="stack">
-        <thead>
-          <tr><th scope="col">Box</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">Tokens</th><th scope="col">Media</th></tr>
-        </thead>
-        <tbody id="totals-body"></tbody>
-        <tfoot id="totals-foot"></tfoot>
-      </table>
-    </div>
-
-    <h3 id="rows-title" class="ledger-head">Last 50 calls</h3>
-    <div class="table-wrap" role="region" aria-labelledby="rows-title" tabindex="0">
-      <table id="rows" class="stack">
-        <thead>
-          <tr><th scope="col">Time</th><th scope="col">Box</th><th scope="col">Model</th><th scope="col">Key</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col">Media</th><th scope="col" class="num">First token</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Status</th></tr>
-        </thead>
-        <tbody id="rows-body"></tbody>
-      </table>
-    </div>
-    <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Token counts come from each engine's own report and are never estimated. Media shows the units of each image, video and audio call, measured by the gateway or reported by the engine, and an equivalent in tokens at disclosed rates (v1: 1,500 per image, 15,000 per video, 30 per audio second, 1 per 4 speech characters when the audio's length is unknown).</p>
+    <section id="usage-ledger" class="window" aria-labelledby="ledger-title">
+      <div class="titlebar"><h2 id="ledger-title">Ledger</h2>{{template "buttons" "Ledger"}}</div>
+      <div class="window-body tabbed">
+        <div class="tools">
+          <div class="tabs" role="group" aria-label="Show" data-tabs="book">
+            <button type="button" aria-pressed="true" data-show="totals">Totals per box</button>
+            <button type="button" aria-pressed="false" data-show="calls">Last 50 calls</button>
+          </div>
+          <p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.</p>
+          <div class="ledger-actions">
+            <button type="button" id="download-report" class="btn sm">Download network report (.json)</button>
+            <p id="report-status" class="hint" role="status"></p>
+          </div>
+        </div>
+        <div class="leaf pad">
+          <p id="ledger-error" class="message" role="status"></p>
+          <div class="book" data-leaf="book:totals">
+            <h3 id="totals-title" class="visually-hidden">Totals per box</h3>
+            <div class="table-wrap" role="region" aria-labelledby="totals-title" tabindex="0">
+              <table id="totals" class="grid stack">
+                <thead>
+                  <tr><th scope="col">Box</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col" class="num">Tokens</th><th scope="col">Media</th></tr>
+                </thead>
+                <tbody id="totals-body"></tbody>
+                <tfoot id="totals-foot"></tfoot>
+              </table>
+            </div>
+          </div>
+          <div class="book" data-leaf="book:calls" hidden>
+            <h3 id="rows-title" class="visually-hidden">Last 50 calls</h3>
+            <div class="table-wrap" role="region" aria-labelledby="rows-title" tabindex="0">
+              <table id="rows" class="grid stack">
+                <thead>
+                  <tr><th scope="col">Time</th><th scope="col">Box</th><th scope="col">Model</th><th scope="col">Key</th><th scope="col" class="num">Prompt tokens</th><th scope="col" class="num">Completion tokens</th><th scope="col">Media</th><th scope="col" class="num">First token</th><th scope="col" class="num">Duration</th><th scope="col" class="num">Status</th></tr>
+                </thead>
+                <tbody id="rows-body"></tbody>
+              </table>
+            </div>
+          </div>
+          <p class="hint">Totals count the calls that succeeded. First token is timed from the call's arrival at the network, queue included. Token counts come from each engine's own report and are never estimated. Media shows the units of each image, video and audio call, measured by the gateway or reported by the engine, and an equivalent in tokens at disclosed rates (v1: 1,500 per image, 15,000 per video, 30 per audio second, 1 per 4 speech characters when the audio's length is unknown).</p>
+        </div>
+        <div class="statusbar"><p id="ledger-updated" class="grow"></p></div>
+      </div>
+    </section>
   </div>
 </section>
 
 </main>
 
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
-
-</div>
-
-<dialog id="vouch-window" class="vouch-window" aria-labelledby="vouch-title">
-  <div class="titlebar">
+<dialog id="vouch-window" class="win on-top vouch-window" aria-labelledby="vouch-title">
+  <div class="bar">
     <h2 id="vouch-title">Vouch for a key or a box</h2>
     <span class="title-buttons">
       <button type="button" class="tb-close" id="vouch-close" aria-label="Close Vouch for a key or a box"><span></span></button>
     </span>
   </div>
-  <div class="window-body">
+  <div class="vouch-body pad">
     <form id="vouch-form" novalidate>
       <p class="hint">A box owner vouches for a key or a box they trust. A box that serves only vouched keys then takes that key.</p>
       <p class="hint" id="vouch-get-vouched">Want to use a box that serves only vouched keys? <a href="/#get-an-api-key">Get a key on the home page</a> and send its label to someone who runs a box.</p>
       <fieldset class="vouch-kind">
         <legend>Vouch for</legend>
-        <div class="check"><input type="radio" name="vouch-kind" id="vouch-kind-key" value="key" checked><label for="vouch-kind-key">A key, by its label</label></div>
-        <div class="check"><input type="radio" name="vouch-kind" id="vouch-kind-box" value="box"><label for="vouch-kind-box">A box, by its name</label></div>
+        <label class="tick"><input type="radio" name="vouch-kind" id="vouch-kind-key" value="key" checked> A key, by its label</label>
+        <label class="tick"><input type="radio" name="vouch-kind" id="vouch-kind-box" value="box"> A box, by its name</label>
       </fieldset>
       <div class="field">
         <label for="vouch-subject" id="vouch-subject-label">Key label</label>
@@ -385,33 +298,41 @@
         <input id="vouch-owner-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="vouch-owner-hint">
         <p class="hint" id="vouch-owner-hint">The home page showed it once, when you shared your computer. This page keeps it until you close or reload the page.</p>
       </div>
-      <div class="actions">
-        <button type="submit" class="go" id="vouch-give">Vouch</button>
-        <button type="button" id="vouch-revoke">Revoke</button>
+      <div class="acts">
+        <button type="submit" class="btn go" id="vouch-give">Vouch</button>
+        <button type="button" class="btn" id="vouch-revoke">Revoke</button>
       </div>
       <p id="vouch-result" class="message" role="status"></p>
     </form>
-    <h3 id="vouch-mine-title">Your vouches</h3>
-    <p id="vouch-mine-note" class="hint">Enter your owner key, then press Show your vouches.</p>
-    <ul id="vouch-mine" class="vouch-mine" aria-labelledby="vouch-mine-title"></ul>
-    <button type="button" id="vouch-mine-load">Show your vouches</button>
+    <div class="mine">
+      <h3 id="vouch-mine-title">Your vouches</h3>
+      <p id="vouch-mine-note" class="hint">Enter your owner key, then press Show your vouches.</p>
+      <ul id="vouch-mine" class="vouch-mine sunk" role="list" aria-labelledby="vouch-mine-title"></ul>
+      <button type="button" class="btn sm" id="vouch-mine-load">Show your vouches</button>
+    </div>
   </div>
 </dialog>
 
 <template id="card-template">
   <article class="card">
     <header class="card-head">
+      <div class="card-stage" data-f="stage" aria-hidden="true"></div>
       <div class="card-titles">
         <h3 class="card-title"><a data-f="profile"><bdi data-f="title"></bdi></a> <span class="src">declared</span></h3>
         <p class="card-box" data-f="box"></p>
-      </div>
-      <div class="card-statuses">
-        <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
-        <p class="status owner" data-f="owner" hidden><span class="dot" aria-hidden="true"></span><span data-f="owner-status"></span></p>
+        <div class="card-statuses">
+          <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
+          <p class="status owner" data-f="owner" hidden><span class="dot" aria-hidden="true"></span><span data-f="owner-status"></span></p>
+        </div>
       </div>
     </header>
     <p class="card-desc" data-f="description" dir="auto"></p>
     <p class="card-seen" data-f="seen"></p>
+    <div class="card-links">
+      <a class="btn go" data-f="chat">Chat</a>
+      <button type="button" class="btn" data-f="vouch">Vouch</button>
+      <a class="btn" data-f="invite">Invite a friend</a>
+    </div>
     <dl class="facts">
       <div class="wide" data-f="stickers-fact" hidden><dt>Can do <span class="src">detected</span></dt><dd><ul class="sticker-row" data-f="stickers"></ul></dd></div>
       <div class="wide" data-f="badges-fact" hidden><dt>Badges</dt><dd><ul class="badge-row" data-f="badges"></ul></dd></div>
@@ -419,35 +340,28 @@
       <div data-f="place-fact"><dt>Location <span class="src">declared</span></dt><dd data-f="place"></dd></div>
       <div><dt>Hardware <span class="src">detected</span></dt><dd data-f="hardware"></dd></div>
       <div><dt>Engine <span class="src">detected</span></dt><dd data-f="engine"></dd></div>
-      <div class="wide"><dt>Models <span class="src">detected</span></dt><dd><ul class="models" data-f="models"></ul></dd></div>
       <div><dt>Time online</dt><dd data-f="hours"></dd></div>
+      <div class="wide"><dt>Models <span class="src">detected</span></dt><dd><ul class="models" data-f="models"></ul></dd></div>
       <div><dt>Served <span class="src">ledger</span></dt><dd data-f="served"></dd></div>
       <div><dt>Queue</dt><dd data-f="queue"></dd></div>
-      <div class="wide"><dt>API address</dt><dd class="copyable"><code class="code" data-f="address"></code><button type="button" class="copy" data-f="copy">Copy</button></dd></div>
+      <div class="wide"><dt>API address</dt><dd class="copyable"><code class="code" data-f="address"></code><button type="button" class="btn sm copy" data-f="copy">Copy</button></dd></div>
     </dl>
-    <div class="card-links">
-      <a class="button go" data-f="chat">Chat</a>
-      <button type="button" data-f="vouch">Vouch</button>
-      <a class="button" data-f="invite">Invite a friend</a>
-    </div>
     <form class="try" data-f="try" novalidate>
       <h4>Try it</h4>
-      <div class="try-fields">
-        <div class="field grow">
-          <label data-f="prompt-label">Prompt</label>
-          <textarea data-f="prompt" rows="2">Write two lines about sharing a computer with your neighbours.</textarea>
-        </div>
+      <div class="field">
+        <label data-f="prompt-label">Prompt</label>
+        <textarea data-f="prompt" rows="2">Write two lines about sharing a computer with your neighbours.</textarea>
+      </div>
+      <div class="try-send">
         <div class="field">
           <label data-f="model-label">Model</label>
           <select data-f="model"></select>
         </div>
-        <button type="submit" class="go" data-f="send">Send</button>
+        <button type="submit" class="btn go" data-f="send">Send</button>
       </div>
       <p class="hint" data-f="note"></p>
-      <div class="answer" data-f="answer" hidden></div>
       <p class="try-meta" data-f="meta" role="status"></p>
+      <div class="answer sunk" data-f="answer" hidden></div>
     </form>
   </article>
 </template>
-</body>
-</html>

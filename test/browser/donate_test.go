@@ -40,7 +40,7 @@ func fits(t *testing.T, p *tab, what string) {
 		t.Errorf("%s scrolls sideways by %.0f px", what, over)
 	}
 	wide := eval[[]string](p, what+" wide elements", `[...document.querySelectorAll("body *")]
-		.filter(el => !el.closest(".store .shop, .sky, .hall, .scene, .ground")) // the shelf scrolls in its own box, and frames cut these pictures
+		.filter(el => !el.closest(".store .shop, .sky, .hall, .scene, .ground, .lintel, .mascot-row")) // the shelf scrolls in its own box, and frames and floors cut these pictures
 		.filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 0.5)
 		.map(el => el.tagName.toLowerCase() + "." + el.className)`)
 	if len(wide) > 0 {
@@ -93,12 +93,19 @@ func donateWalk(t *testing.T, vp viewport) {
 	p.snap("landing-top", "")
 	p.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 	p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
-	headButton(t, p, "dashboard", !vp.mobile)
+	if !vp.mobile {
+		headButton(t, p, "dashboard", true)
+	}
 	fits(t, p, "dashboard")
 	p.snap("dashboard-top", "")
 
-	// The button leads to /donate.
-	p.click(`header a.donate-head`)
+	// The button leads to /donate, and on a phone, whose head has no room for it, the menu's Support does.
+	if vp.mobile {
+		p.click(".menu-door")
+		p.click(`#menu a[href="/donate"]`)
+	} else {
+		p.click(`header a.donate-head`)
+	}
 	p.wait("the donation page", `location.pathname === "/donate" && document.fonts.status === "loaded"`, 10*time.Second)
 
 	// ---- /donate without a payment link: the email line, no Stripe button ----

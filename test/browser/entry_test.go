@@ -213,6 +213,8 @@ const wordsOnScreen = `(() => {
 			if (!el.closest("nav.task") && r.bottom > document.querySelector("nav.task").getBoundingClientRect().top) continue;
 			const clamp = getComputedStyle(el), own = el.getBoundingClientRect();
 			if (clamp.webkitLineClamp !== "none" && r.bottom > own.bottom + 1) continue; // past the ellipsis of a long summary
+			const list = el.closest(".sheet, .console, .table-wrap"), frame = list && list.getBoundingClientRect();
+			if (list && (r.top < frame.top || r.bottom > frame.bottom || r.right > frame.right)) continue; // scrolled out of a list
 			out.push({ What: el.tagName.toLowerCase() + (el.className ? "." + String(el.className).replaceAll(" ", ".") : "") + " " + JSON.stringify(n.data.trim().slice(0, 32)),
 				X: r.x, Y: r.y, W: r.width, H: r.height, R: c[0], G: c[1], B: c[2] });
 		}

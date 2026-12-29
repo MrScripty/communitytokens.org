@@ -32,7 +32,7 @@ func TestInviteButton(t *testing.T) {
 	if m := regexp.MustCompile(`[0-9]`).FindString(visible(`<div ` + panel + `">`)); panel == "" || m != "" {
 		t.Errorf("the invite's part is missing, or states a figure before the gateway gave one: %q", m)
 	}
-	if !strings.Contains(dash, `<a class="button" data-f="invite">Invite a friend</a>`) {
+	if !strings.Contains(dash, `<a class="btn" data-f="invite">Invite a friend</a>`) {
 		t.Error("a card in the dashboard lacks the way to the invite")
 	}
 	if !strings.Contains(read(t, "dashboard.js"), `f.invite.href = "/hero/" + encodeURIComponent(name) + "#invite-a-friend";`) {
