@@ -3,6 +3,7 @@ package web
 import (
 	"fmt"
 	"html"
+	"image/color"
 	"regexp"
 	"slices"
 	"strconv"
@@ -231,7 +232,8 @@ func TestShortSite(t *testing.T) {
 	}
 }
 
-// TestBoxSides: the side of a maker's box has one of a fixed set of colours, chosen from its name. All of them are in the style sheet, and the letters on each read at 4.5:1.
+// TestBoxSides: the side of a maker's box has one of a fixed set of colours, chosen from its name or by the
+// steward. All of them are in the style sheet, and the letters on each read at 4.5:1.
 func TestBoxSides(t *testing.T) {
 	css := served(t, "/showcase.css")
 	rules := regexp.MustCompile(`(?s)\[data-side="(\d+)"\] \{\s*--side-colour: (#[0-9a-f]{6});\s*--ink: (#[0-9a-f]{6});\s*\}`).FindAllStringSubmatch(css, -1)
@@ -245,8 +247,8 @@ func TestBoxSides(t *testing.T) {
 			t.Errorf("side %s: %s on %s is %.2f:1, under 4.5:1", m[1], m[3], m[2], r)
 		}
 	}
-	if len(colours) != boxSides {
-		t.Errorf("the sheet has %d sides, want %d", len(colours), boxSides)
+	if len(colours) != Sides {
+		t.Errorf("the sheet has %d sides, want %d", len(colours), Sides)
 	}
 	used := map[int]bool{}
 	for _, e := range guests(200) {
@@ -257,6 +259,17 @@ func TestBoxSides(t *testing.T) {
 	}
 	if len(used) != boxSides {
 		t.Errorf("200 names use %d of %d sides", len(used), boxSides)
+	}
+	dressed := guest("moss", false)
+	dressed.Dressed = Sides
+	if got := string(ShowcasePage(Shelf{Makers: []Entry{dressed}})); !strings.Contains(got, `data-entry="moss" data-kind="game" data-side="48"`) {
+		t.Error("a box that the steward gave side 48 stands on the shelf with another")
+	}
+	if !strings.Contains(string(EntryBody(dressed)), `data-side="48"`) {
+		t.Error("its page shows another side")
+	}
+	if side, ink := SideColours(48); side == ink || side != func() color.RGBA { s, _ := dressed.BoxColours(); return s }() {
+		t.Errorf("side 48 is %v with letters in %v", side, ink)
 	}
 }
 

@@ -84,7 +84,7 @@ func TestAdminShowcaseQueue(t *testing.T) {
 	e.change(ada, "moss-garden", map[string]any{"address": "https://new.example.org/"})
 	if out := e.mustAdmin("showcase-queue"); !strings.Contains(out, "\n  address  https://new.example.org/\n") ||
 		!strings.Contains(out, "\n  check    the address is new: the live version is at "+address+"\n") ||
-		!strings.Contains(out, "\n  check    the live version has the strip, and approval without --pool drops it\n") {
+		!strings.Contains(out, "\n  check    the live version has the strip, and approval drops it unless you give\n           it again with --pool\n") {
 		t.Errorf("a change of address:\n%s", out)
 	}
 }

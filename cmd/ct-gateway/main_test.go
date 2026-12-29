@@ -246,7 +246,7 @@ func TestShowcaseEntriesFlag(t *testing.T) {
 			t.Errorf("%q: %d %s, want %d naming %q", tc.args, rec.Code, rec.Body, tc.status, tc.want)
 		}
 	}
-	if !strings.Contains(usage, "[--showcase-entries]") {
+	if !strings.Contains(usage, "[--showcase-entries ") {
 		t.Error("the usage lacks --showcase-entries")
 	}
 }

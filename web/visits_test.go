@@ -109,7 +109,7 @@ func TestVisitNames(t *testing.T) {
 	use("app.js", regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(doors[1], -1))
 	use("messenger.js", visitCalls.FindAllStringSubmatch(readChat(t, "messenger.js"), -1))
 	for _, name := range ourScripts {
-		if !strings.HasPrefix(name, "chat/") && name != "visits-frame.js" {
+		if !strings.HasPrefix(name, "chat/") && name != "visits-frame.js" && name != "desk.js" { // the steward's desk counts none
 			use(name, visitCalls.FindAllStringSubmatch(read(t, name), -1))
 		}
 	}

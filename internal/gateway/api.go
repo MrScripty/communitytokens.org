@@ -81,6 +81,9 @@ type Gateway struct {
 	// showcase (entries.go). Without it the gateway refuses them and lists none.
 	ShowcaseEntries bool
 
+	// AlertDir is the folder through which the gateway mails the steward (mailbox.go); "" sends none.
+	AlertDir string
+
 	// scheme and port of the site's public URL, set by SetOrigin: the site is
 	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
 	scheme, port string
@@ -135,6 +138,7 @@ type Gateway struct {
 	drawn             drawnShelf         // the previews of shared links that stand for one box or one maker's entry (drawn.go)
 	entryTries        *rateWindow        // bounds the entries sent for the showcase, the refused ones included, per key and per client address
 	entrySends        openSends          // the entries being sent now
+	steward           deskHolder         // the steward's desk on a host of its own (desk.go)
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
 }
@@ -248,6 +252,10 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(g.baseURL(), "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=300")
+	}
+	if g.isDesk(r) {
+		g.theDesk().ServeHTTP(w, r)
+		return
 	}
 	if g.isGatewayHost(r) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
@@ -435,13 +443,13 @@ func (g *Gateway) browserNodeCSP() string {
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
-// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www, gateway, the alias
-// and every enrolled box name (under <box>.<domain> or <box>.gateway.<domain>), 404 otherwise.
+// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www, gateway, the alias,
+// the steward's desk where there is one, and every enrolled box name (under <box>.<domain> or <box>.gateway.<domain>), 404 otherwise.
 func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain"))), ".")
 	apex := g.proxy.Domain
-	if d == apex || d == "www."+apex || d == "gateway."+apex || (g.alias != "" && d == g.alias) {
+	if d == apex || d == "www."+apex || d == "gateway."+apex || (g.alias != "" && d == g.alias) || g.ShowcaseEntries && d == g.deskHost() {
 		w.WriteHeader(http.StatusOK)
 		return
 	}

@@ -77,7 +77,7 @@ func adminEntries(ctx context.Context, st *store.Store, cmd string, rest []strin
 		if revision == "" {
 			return fmt.Errorf("%s takes REVISION, and --pool for the strip\n%s", cmd, AdminUsage)
 		}
-		result, err := approveEntry(ctx, st, revision, pool, now())
+		result, err := approveEntry(ctx, terminal(st, now), revision, pool)
 		if err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func adminEntries(ctx context.Context, st *store.Store, cmd string, rest []strin
 		if cmd == "showcase-decline" {
 			state, did = store.EntryDeclined, "declined"
 		}
-		e, err := decideEntry(ctx, st, revision, state, reason, false, now())
+		e, err := decideEntry(ctx, terminal(st, now), revision, state, reason, false)
 		if err != nil {
 			return err
 		}
@@ -115,7 +115,7 @@ func adminEntries(ctx context.Context, st *store.Store, cmd string, rest []strin
 		if err != nil {
 			return err
 		}
-		if err := st.RemoveShowcaseEntry(ctx, name, "", now()); errors.Is(err, store.ErrNoRows) {
+		if err := terminal(st, now).remove(ctx, name); errors.Is(err, store.ErrNoRows) {
 			return fmt.Errorf("no entry %s is live or waits", name)
 		} else if err != nil {
 			return err
@@ -128,8 +128,9 @@ func adminEntries(ctx context.Context, st *store.Store, cmd string, rest []strin
 
 // decideEntry records the steward's decision on one version. The store's ErrStale becomes words that
 // name the version to look at, if one waits.
-func decideEntry(ctx context.Context, st *store.Store, revision, state, reason string, pool bool, at time.Time) (store.ShowcaseEntry, error) {
-	e, err := st.DecideShowcaseEntry(ctx, revision, state, reason, pool, at)
+func decideEntry(ctx context.Context, s steward, revision, state, reason string, pool bool) (store.ShowcaseEntry, error) {
+	st := s.st
+	e, err := s.decide(ctx, revision, state, reason, pool)
 	switch {
 	case errors.Is(err, store.ErrNoRows):
 		return e, noEntryVersion(revision)
@@ -163,7 +164,8 @@ func entryStateWords(state string) string {
 }
 
 // approveEntry puts a version on the shelf and says whether it has the strip, and why it lacks it.
-func approveEntry(ctx context.Context, st *store.Store, revision string, pool bool, at time.Time) (string, error) {
+func approveEntry(ctx context.Context, s steward, revision string, pool bool) (string, error) {
+	st := s.st
 	sent, err := st.ShowcaseEntryAt(ctx, revision)
 	if errors.Is(err, store.ErrNoRows) {
 		return "", noEntryVersion(revision)
@@ -174,7 +176,7 @@ func approveEntry(ctx context.Context, st *store.Store, revision string, pool bo
 	if err != nil && !errors.Is(err, store.ErrNoRows) {
 		return "", err
 	}
-	e, err := decideEntry(ctx, st, revision, store.EntryLive, "", pool, at)
+	e, err := decideEntry(ctx, s, revision, store.EntryLive, "", pool)
 	if err != nil {
 		return "", err
 	}
@@ -216,7 +218,7 @@ func declineKeyEntries(ctx context.Context, st *store.Store, ref, reason string,
 		case store.EntryLive:
 			fmt.Fprintf(&live, "%s is still live: showcase-remove %s takes it down\n", e.Name, e.Name)
 		case store.EntryWaiting, store.EntryAsk:
-			_, err := st.DecideShowcaseEntry(ctx, e.Revision, store.EntryDeclined, reason, false, now())
+			_, err := terminal(st, now).decide(ctx, e.Revision, store.EntryDeclined, reason, false)
 			if errors.Is(err, store.ErrStale) { // its maker replaced it or took it down meanwhile
 				fmt.Fprintf(&out, "%s (%s) changed meanwhile: look at showcase-queue again\n", e.Name, e.Revision)
 				continue
@@ -243,14 +245,22 @@ func declineKeyEntries(ctx context.Context, st *store.Store, ref, reason string,
 	return out.String() + live.String(), nil
 }
 
+// onTerminal reports whether out is a terminal, which would take a picture's bytes as commands.
+func onTerminal(out io.Writer) bool {
+	f, ok := out.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
 // entryPicture writes the cover of one version to out, and refuses a terminal, which would take the
 // bytes as commands. deploy/admin.sh makes the same check on the steward's own computer, since over
 // SSH out is a pipe.
 func entryPicture(ctx context.Context, st *store.Store, revision string, out io.Writer) error {
-	if f, ok := out.(*os.File); ok {
-		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-			return fmt.Errorf("a picture goes to a file: showcase-picture %s > cover.png", revision)
-		}
+	if onTerminal(out) {
+		return fmt.Errorf("a picture goes to a file: showcase-picture %s > cover.png", revision)
 	}
 	e, err := st.ShowcaseEntryAt(ctx, revision)
 	switch {
@@ -338,6 +348,34 @@ func columnsOf(r rune) int {
 	return 1
 }
 
+// entryCheck is something about a version that asks the steward for a second look. About is what it
+// concerns: the title, the address, the maker's name in by, or the strip.
+type entryCheck struct{ About, Text string }
+
+// entryChecks looks over a waiting version, for the terminal's queue, the mail and the desk alike. live is
+// the entry's live version, zero when there is none.
+func entryChecks(e, live store.ShowcaseEntry) []entryCheck {
+	var out []entryCheck
+	letters := func(about, what, text string) {
+		switch {
+		case mixedAlphabets(text):
+			out = append(out, entryCheck{about, fmt.Sprintf("%s mixes alphabets: %+q", what, text)})
+		case strangeLetters(text):
+			out = append(out, entryCheck{about, fmt.Sprintf("%s has letters that the checks do not know: %+q", what, text)})
+		}
+	}
+	letters("title", "the title", cleanEntryLine(e.Title))
+	moved := live.Revision != "" && live.Address != e.Address
+	if moved {
+		out = append(out, entryCheck{"address", "the address is new: the live version is at " + asciiAddress(live.Address)})
+	}
+	letters("by", "the maker's name", cleanEntryLine(e.By))
+	if live.Pool && moved {
+		out = append(out, entryCheck{"strip", "the live version has the strip, and approval drops it unless you give it again"})
+	}
+	return out
+}
+
 // writeQueued writes one waiting version for the steward's terminal. live is the entry's live
 // version and k the maker's key, each zero when there is none. The maker's words are cleaned again
 // here, whatever the row holds, and each line of them stands behind a label or its room, so they
@@ -350,12 +388,18 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 			label = ""
 		}
 	}
-	checkLetters := func(what, text string) {
-		switch {
-		case mixedAlphabets(text):
-			field("check", fmt.Sprintf("%s mixes alphabets: %+q", what, text))
-		case strangeLetters(text):
-			field("check", fmt.Sprintf("%s has letters that the checks do not know: %+q", what, text))
+	checks := entryChecks(e, live)
+	check := func(about string) {
+		for _, c := range checks {
+			switch {
+			case c.About != about:
+			case about == "address": // it holds one, which stays in one piece
+				whole("check", c.Text)
+			case about == "strip":
+				field("check", c.Text+" with --pool")
+			default:
+				field("check", c.Text)
+			}
 		}
 	}
 	changes := live.Revision != ""
@@ -366,15 +410,13 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 	}
 	title, by := cleanEntryLine(e.Title), cleanEntryLine(e.By)
 	field("title", title)
-	checkLetters("the title", title)
+	check("title")
 	field("line", cleanEntryLine(e.Line))
 	whole("address", asciiAddress(e.Address))
 	moved := changes && live.Address != e.Address
-	if moved {
-		whole("check", "the address is new: the live version is at "+asciiAddress(live.Address))
-	}
+	check("address")
 	field("by", by)
-	checkLetters("the maker's name", by)
+	check("by")
 	if made := cleanEntryText(e.Made); made != "" {
 		for i, line := range strings.Split(made, "\n") {
 			switch {
@@ -397,9 +439,7 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 	default:
 		field("strip", "not claimed")
 	}
-	if live.Pool && moved {
-		field("check", "the live version has the strip, and approval without --pool drops it")
-	}
+	check("strip")
 	field("picture", strings.ToUpper(strings.TrimPrefix(e.CoverType, "image/")))
 	key := "key " + k.Label + " (" + e.KeyID + ")"
 	if k.Disabled {

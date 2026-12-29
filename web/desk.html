@@ -1,0 +1,276 @@
+{{/* The pages of the steward's desk. The gateway fills them (desk.go) and serves them on a host of their own. */}}
+
+{{define "desk-head"}}<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Steward's desk</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="stylesheet" href="/showcase.css">
+<link rel="stylesheet" href="/desk.css">
+<script src="/desk.js" defer></script>
+</head>
+<body class="steward">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="window top-bar"><div class="titlebar"><img src="/img/logo.webp" width="28" height="28" alt=""><p>{{if .Open}}<a href="/">Steward's desk</a>{{else}}Steward's desk{{end}}</p>
+  {{- if .Open}}<a class="chip{{if not .Waits}} done{{end}}" href="/#queue">{{if eq .Waits 1}}1 waits{{else if .Waits}}{{.Waits}} wait{{else}}All decided{{end}}</a><a class="btn small" href="/#shelf">On the shelf</a>{{end}}</div></header>
+<p id="say" class="visually-hidden" role="status"></p>
+{{end}}
+
+{{define "desk-tail"}}</body>
+</html>
+{{end}}
+
+{{/* The door: one button, whatever the address was. */}}
+{{define "desk-door"}}{{template "desk-head" .}}
+<main id="main" class="narrow">
+<section class="window" aria-labelledby="door-title">
+  <div class="titlebar"><h1 id="door-title">{{if .Register}}A new passkey{{else}}The desk is closed{{end}}</h1></div>
+  <div class="in">
+  {{if .Register}}
+    <p>Type the code that <code>deploy/admin.sh desk-code</code> printed. It works once, for 10 minutes. Then this device asks for your face, your finger or its own code.</p>
+    <form id="register"><label for="code">The code</label>
+      <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" required>
+      <button class="btn go wide-btn">Make the passkey</button></form>
+  {{else}}
+    <p>It opens with the steward's passkey. This device asks for your face, your finger or its own code.</p>
+    <form id="open"><button class="btn go wide-btn">Open with my passkey</button></form>
+    <p class="hint">A new phone needs a code from the terminal first: <a href="/register">register it</a>.</p>
+  {{end}}
+    <p id="door-fault" class="fault" role="alert" hidden></p>
+    <noscript><p class="fault">A passkey needs JavaScript. The commands of deploy/admin.sh work without it.</p></noscript>
+  </div>
+</section>
+</main>
+{{template "desk-tail" .}}{{end}}
+
+{{define "desk-word"}}{{template "desk-head" .}}
+<main id="main" class="narrow">
+<section class="window" aria-labelledby="word-title">
+  <div class="titlebar"><h1 id="word-title">{{.Head}}</h1></div>
+  <div class="in"><p>{{.Text}}</p><a class="btn wide-btn" href="{{.Back}}">{{.Way}}</a></div>
+</section>
+</main>
+{{template "desk-tail" .}}{{end}}
+
+{{define "desk-card"}}<li><a class="card" href="{{.Href}}"><img src="{{.Picture}}" width="72" height="96" alt="" loading="lazy"><span><b><bdi>{{.Title}}</bdi></b> <small>by <bdi>{{.By}}</bdi></small> <small>{{.Text}}</small></span>{{if .Front}}<i class="flag">In front</i>{{end}}</a></li>{{end}}
+
+{{define "desk-undo"}}<form method="post" action="/n/{{.Name}}/undo"><input type="hidden" name="at" value="{{.At}}"><button class="btn undo">Undo <small data-until="{{.Until}}">for {{if eq .Minutes 1}}1 more minute{{else}}{{.Minutes}} more minutes{{end}}</small></button></form>{{end}}
+
+{{define "desk-home"}}{{template "desk-head" .}}
+<main id="main" class="lists">
+<h1 class="visually-hidden">The steward's desk</h1>
+<section class="window" id="queue" aria-labelledby="queue-title">
+  <div class="titlebar"><h2 id="queue-title">What waits</h2></div>
+  <div class="in">{{if .Queue}}<ul class="cards">{{range .Queue}}{{template "desk-card" .}}{{end}}</ul>{{else}}<p>Every entry has its answer. A mail comes when a maker sends the next one.</p>{{end}}</div>
+</section>
+{{if .Undos}}<section class="window" aria-labelledby="undo-title">
+  <div class="titlebar"><h2 id="undo-title">Decided a moment ago</h2></div>
+  <div class="in"><ul class="undos">{{range .Undos}}<li><p><b><bdi>{{.Title}}</bdi></b> {{.Did}}.</p>{{template "desk-undo" .}}</li>{{end}}</ul></div>
+</section>{{end}}
+<section class="window" id="shelf" aria-labelledby="shelf-title">
+  <div class="titlebar"><h2 id="shelf-title">On the shelf</h2></div>
+  <div class="in">{{if .Live}}<ul class="cards">{{range .Live}}{{template "desk-card" .}}{{end}}</ul>{{else}}<p>No maker has a box there yet.</p>{{end}}</div>
+</section>
+<section class="window" id="mails" aria-labelledby="mails-title">
+  <div class="titlebar"><h2 id="mails-title">The mails</h2></div>
+  <div class="in">
+    {{if .Mails.On}}
+    <p>{{if .Mails.Last}}The last one went out {{.Mails.Last}}.{{else}}The first one is still to come.{{end}}{{if .Mails.Waiting}} {{if eq .Mails.Waiting 1}}One waits{{else}}{{.Mails.Waiting}} wait{{end}} to be sent, which happens each minute.{{end}}</p>
+    {{if .Mails.Refused}}<p class="fault">The mail service refused {{if eq .Mails.Refused 1}}one{{else}}{{.Mails.Refused}}{{end}}. deploy/deploy.sh --status says more.</p>{{end}}
+    {{if .Mails.Test}}<p class="good-word" role="status">The test mail is on its way. It leaves within a minute.</p>{{end}}
+    <form method="post" action="/test-mail"><button class="btn">Send me a test mail</button></form>
+    {{else}}<p class="fault">They are off: this server has no folder for them. docs/operations.md says how to set them up.</p>{{end}}
+  </div>
+</section>
+<form class="leave" method="post" action="/sign-out"><button class="btn small">Close the desk</button></form>
+</main>
+{{template "desk-tail" .}}{{end}}
+
+{{/* The box as visitors would see it, in a frame of its own. */}}
+{{define "desk-stage"}}
+<section class="window stage-win" aria-labelledby="stage-title">
+  <div class="titlebar"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><h2 id="stage-title">The box</h2>
+    <div class="views" role="group" aria-label="Show it">
+      {{range $v := .Views}}<button form="dress" formmethod="get" formaction="{{$.Here}}" formnovalidate name="view" value="{{$v.Name}}" aria-pressed="{{eq $v.Name $.View}}">{{$v.Label}}</button>{{end}}
+    </div></div>
+  <div class="view {{.View}}" id="view"><iframe id="stage" title="The box as visitors see it" sandbox="allow-same-origin" tabindex="-1" src="/e/{{.Revision}}/view/{{.View}}?{{.QueryURL}}"></iframe></div>
+  <div class="under">
+    <a class="btn open" href="{{.Entry.Address}}" target="_blank" rel="noopener noreferrer nofollow">Open the {{.Noun}}<img src="/img/showcase/icon-out.svg" width="14" height="14" alt=""><span class="visually-hidden"> in a new tab</span></a>
+    <a class="link" href="/e/{{.Revision}}/picture" target="_blank" rel="noopener">The picture as it was sent</a>
+  </div>
+</section>
+{{end}}
+
+{{define "desk-side"}}<label data-side="{{.N}}"><input type="radio" name="side" value="{{.N}}"{{if .On}} checked{{end}}><span class="visually-hidden">Side {{.N}}</span></label>{{end}}
+
+{{define "desk-dress"}}
+<details class="window dress"{{if .DressOpen}} open{{end}}><summary class="titlebar"><h2>Dress the box</h2><span class="so" id="so">{{.Dress.Words}}</span></summary>
+  <div class="in">
+    <p class="mini needs-js"><img id="mini" src="/e/{{.Revision}}/box?{{.QueryURL}}" width="96" height="128" alt=""><span>The front as you dress it</span></p>
+    <fieldset{{if not .Dress.Lettered}} disabled{{end}}><legend>Lettering</legend>
+      <div class="picks letters">{{range .Dress.Letterings}}<label><input type="radio" name="letters" value="{{.}}"{{if eq . $.Dress.Letters}} checked{{end}}><span class="ab {{.}}" aria-hidden="true"><b>Aa</b></span><span>{{deskName .}}</span></label>{{end}}<label><input type="radio" name="letters" value="none"{{if eq "none" $.Dress.Letters}} checked{{end}}><span class="ab none" aria-hidden="true"></span><span>None</span></label></div>
+      <p class="hint">{{if .Dress.Lettered}}Choose None when the picture has its title in it.{{else}}The site's letters cannot write this title, so the front stays without it.{{end}}</p>
+    </fieldset>
+    <fieldset{{if not .Dress.Lettered}} disabled{{end}}><legend>The title stands</legend><div class="picks">
+      <label><input type="radio" name="place" value="top"{{if ne .Dress.Place "foot"}} checked{{end}}>At the top</label><label><input type="radio" name="place" value="foot"{{if eq .Dress.Place "foot"}} checked{{end}}>At the foot</label></div></fieldset>
+    <fieldset><legend>Colour of the side</legend>
+      <div class="picks dots">{{range .Dress.Near}}{{template "desk-side" ($.Side .)}}{{end}}</div>
+      <details class="more"><summary>All the colours</summary><div class="picks dots">{{range .Dress.Rest}}{{template "desk-side" ($.Side .)}}{{end}}</div></details></fieldset>
+    <fieldset class="crop"><legend>Closer to the picture</legend>
+      <label for="closer">How close</label><input type="range" id="closer" name="closer" min="100" max="160" step="5" value="{{.Dress.Closer}}">
+      <label for="x">Left or right</label><input type="range" id="x" name="x" min="0" max="100" step="5" value="{{.Dress.X}}">
+      <label for="y">Up or down</label><input type="range" id="y" name="y" min="0" max="100" step="5" value="{{.Dress.Y}}">
+    </fieldset>
+    <div class="pair"><button class="btn small show-it" form="dress" formmethod="get" formaction="{{.Here}}" name="view" value="{{.View}}">Show it</button><a class="btn small" href="{{.Here}}?view={{.View}}&amp;fresh=1">Start over</a></div>
+    {{if .Action}}<button class="btn go wide-btn">Dress it like this</button>{{end}}
+  </div>
+</details>
+{{end}}
+
+{{define "desk-slip"}}
+<section class="slip" aria-labelledby="slip-title">
+  <p class="stamp">{{if .Asked}}Sent back{{else if .New}}New {{.Noun}}{{else}}A change{{end}}</p>
+  <h1 id="slip-title"><bdi>{{.Entry.Title}}</bdi></h1>
+  <p class="by">From <bdi>{{.Entry.By}}</bdi>, sent {{.Sent}}</p>
+  <dl>
+    <div><dt>Opens</dt><dd class="addr">{{.Address}}</dd></div>
+    <div><dt>Costs</dt><dd>{{.Costs}}</dd></div>
+    <div><dt>Community computers</dt><dd>{{.Pool}}</dd></div>
+  </dl>
+  {{if .Changes}}<h2 id="new">What is new</h2><table class="changes"><thead><tr><th scope="col"><span class="visually-hidden">Field</span></th><th scope="col">Live now</th><th scope="col">This version</th></tr></thead><tbody>{{range .Changes}}<tr><th scope="row">{{.What}}</th><td><bdi>{{.Was}}</bdi></td><td><bdi>{{.Now}}</bdi></td></tr>{{end}}</tbody></table>{{end}}
+  {{with .Entry.Made}}<details><summary>How it was made</summary>{{range .}}<p><bdi>{{.}}</bdi></p>{{end}}</details>{{end}}
+</section>
+{{end}}
+
+{{/* Above the box, since Approve is in sight from the start. */}}
+{{define "desk-notices"}}{{if or .Newer .Checks .Changes}}<div class="notices">
+  {{if .Newer}}<p class="check"><b>This is a newer version.</b> The maker sent it while you looked at the one before.</p>{{end}}
+  {{range .Checks}}<p class="check"><b>Look twice:</b> {{.}}.</p>{{end}}
+  {{if .Changes}}<p class="note">It changes what is live: {{range $i, $c := .Changes}}{{if $i}}, {{end}}{{lower $c.What}}{{end}}. <a href="#new">Compare them</a></p>{{end}}
+</div>{{end}}{{end}}
+
+{{define "desk-entry"}}{{template "desk-head" .}}
+<main id="main" class="two">
+{{template "desk-notices" .}}
+{{template "desk-stage" .}}
+<div class="side">
+{{template "desk-slip" .}}
+<form id="dress" method="post" action="/e/{{.Revision}}/approve">
+{{template "desk-dress" .}}
+<section class="window checks" aria-labelledby="check-title">
+  <div class="titlebar"><h2 id="check-title">Look before you decide</h2></div>
+  <div class="in"><ul>
+    <li><label><input type="checkbox"><span>It is the {{.Noun}} that the words and the picture describe.</span></label></li>
+    <li><label><input type="checkbox"><span>It follows the <a href="{{.Rules}}" target="_blank" rel="noopener">Community Rules</a>, the picture too.</span></label></li>
+    <li><label><input type="checkbox"><span>If it costs money, it says so.</span></label></li>
+    <li><label><input type="checkbox"><span>It is its maker's to show, as far as you can tell.</span></label></li></ul>
+    {{if .StripStays}}<p class="strip">It keeps the lime strip, since it opens at the same address as before.</p>{{else}}<label class="strip"><input type="checkbox" name="pool" value="1"><span>I saw it call community computers. <b>Give it the lime strip.</b></span></label>{{end}}</div>
+</section>
+</form>
+</div>
+</main>
+<nav class="decide" aria-label="Decide">
+  <a class="btn" href="/e/{{.Revision}}/decline" data-sheet="decline">Decline</a>
+  <a class="btn" href="/e/{{.Revision}}/ask" data-sheet="ask">Ask for a change</a>
+  <button class="btn go big" form="dress">Approve</button>
+</nav>
+{{range .Sheets}}<dialog class="window sheet-up" id="sheet-{{.What}}" aria-labelledby="sheet-{{.What}}-title">{{template "desk-sheet" .}}</dialog>
+{{end}}{{template "desk-tail" .}}{{end}}
+
+{{define "desk-sheet"}}
+<div class="titlebar"><h2 id="sheet-{{.What}}-title">{{if eq .What "ask"}}Ask for a change{{else}}Decline{{end}}</h2><a class="btn small" href="/e/{{.Revision}}" data-close>Close</a></div>
+<form class="in" method="post" action="/e/{{.Revision}}/{{.What}}">
+  {{with .Fault}}<p class="fault" role="alert">{{.}}</p>{{end}}
+  <div class="reasons" role="group" aria-label="Ready words">{{range .Ready}}<button type="button" class="btn small needs-js" data-ready>{{.}}</button>{{end}}</div>
+  <label for="reason-{{.What}}">What the maker reads</label>
+  <textarea id="reason-{{.What}}" name="reason" rows="5" maxlength="500" required>{{.Text}}</textarea>
+  <p class="hint"><span data-count="reason-{{.What}}">At most 500 letters.</span> The maker sees this with their key.{{if eq .What "ask"}} This version stays off the shelf.{{end}}</p>
+  <button class="btn go wide-btn">{{if eq .What "ask"}}Send this{{else}}Decline with these words{{end}}</button>
+</form>
+{{end}}
+
+{{define "desk-reason"}}{{template "desk-head" .}}
+<main id="main" class="narrow"><section class="window">{{template "desk-sheet" .}}</section></main>
+{{template "desk-tail" .}}{{end}}
+
+{{/* What became of a version that was sent back, declined or taken down. */}}
+{{define "desk-after"}}{{template "desk-head" .}}
+<main id="main" class="narrow">
+<section class="slip" aria-labelledby="after-title">
+  <h1 id="after-title">{{.State}}</h1>
+  <p class="by"><bdi>{{.Entry.Title}}</bdi>{{with .Entry.By}} by <bdi>{{.}}</bdi>{{end}}</p>
+  {{with .Reason}}<p>The maker reads:</p><blockquote><bdi>{{.}}</bdi></blockquote>{{end}}
+  {{with .Undo}}{{template "desk-undo" .}}
+  <form method="post" action="/n/{{.Name}}/forget"><input type="hidden" name="at" value="{{.At}}"><button class="link">Forget it now</button></form>
+  <p class="hint">Until Undo is over the gateway keeps the picture. Forget it now deletes it at once.</p>{{end}}
+  <p><a class="btn wide-btn" href="/">Back to the desk</a></p>
+</section>
+</main>
+{{template "desk-tail" .}}{{end}}
+
+{{/* The answer and what may follow it come before the box, which the steward saw a moment ago. */}}
+{{define "desk-live"}}{{template "desk-head" .}}
+<main id="main" class="two live">
+<div class="side first">
+<section class="slip good" aria-labelledby="slip-title">
+  <p class="stamp">On the shelf</p>
+  <h1 id="slip-title"><bdi>{{.Entry.Title}}</bdi></h1>
+  <p class="by">{{if .Undo}}Approved. Visitors see it now.{{else}}By <bdi>{{.Entry.By}}</bdi>, on the shelf since {{.Sent}}{{end}}</p>
+  {{with .Next}}<p class="check">A change waits for your answer. <a href="/e/{{.}}">Look at it</a></p>{{end}}
+  {{with .Undo}}{{template "desk-undo" .}}{{end}}
+</section>
+
+<section class="window" aria-labelledby="front-title"><div class="titlebar"><h2 id="front-title">{{if .Front}}It stands in front{{else}}Put it in front{{end}}</h2></div>
+<div class="in">
+  {{if .Front}}<p>{{with .Front.Until}}Until {{.}}{{else}}Until you stop it{{end}}{{if .Front.Big}}, as the big box of the landing page{{end}}.</p>
+  <form method="post" action="/n/{{.Entry.Name}}/unfront"><button class="btn wide-btn">Stop it</button></form>
+  {{else if .Full}}<p>Three stand in front already, which is as many as may. Stop one of them first.</p>
+  {{else}}<p>It then stands before the other makers' boxes.</p>{{end}}
+  {{if or .Front (not .Full)}}<form method="post" action="/n/{{.Entry.Name}}/front">
+    <fieldset><legend>{{if .Front}}From today{{else}}For how long{{end}}</legend><div class="picks">
+      <label><input type="radio" name="days" value="7">7 days</label><label><input type="radio" name="days" value="14" checked>14 days</label><label><input type="radio" name="days" value="30">30 days</label><label><input type="radio" name="days" value="0">Until I stop it</label></div></fieldset>
+    <label class="strip plainly"><input type="checkbox" name="big" value="1"{{if .Front}}{{if .Front.Big}} checked{{end}}{{end}}><span><b>As the big box</b> on the landing page, in place of {{.Big}}, which moves one place on.</span></label>
+    <button class="btn{{if not .Front}} go{{end}} wide-btn">{{if .Front}}Change it{{else}}Put it in front{{end}}</button>
+  </form>{{end}}
+</div></section>
+
+<section class="window" aria-labelledby="share-title"><div class="titlebar"><h2 id="share-title">Tell people</h2></div><div class="in">
+  <p class="url" id="share">{{.Share}}</p>
+  <div class="pair"><button type="button" class="btn needs-js" data-share="share" hidden>Share</button><button type="button" class="btn needs-js" data-copy="share">Copy</button><a class="btn" href="{{.Share}}" target="_blank" rel="noopener">See its page</a></div>
+</div></section>
+</div>
+{{template "desk-stage" .}}
+<div class="side">
+<form id="dress" method="post" action="{{.Action}}"><input type="hidden" name="revision" value="{{.Revision}}">
+{{template "desk-dress" .}}
+</form>
+
+<section class="window" aria-labelledby="down-title"><div class="titlebar"><h2 id="down-title">Take it down</h2></div><div class="in">
+  <p>Visitors stop seeing it at once.{{if .Next}} The change that waits goes too.{{end}} You can undo it for 30 minutes.</p>
+  <form method="post" action="/n/{{.Entry.Name}}/remove"><button class="btn wide-btn">Take it down</button></form></div></section>
+</div>
+</main>
+{{template "desk-tail" .}}{{end}}
+
+{{/* What the frame shows: the maker's box on the lit shelf with ours beside it. */}}
+{{define "desk-shelf"}}<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The shelf</title>
+<link rel="stylesheet" href="/showcase.css">
+<link rel="stylesheet" href="/entries.css">
+<link rel="stylesheet" href="/desk.css">
+</head>
+<body class="in-frame">
+<div class="shop"><div class="rack"><ul class="shelf">
+{{template "guest" (front .Entry)}}
+{{range .Ours}}{{template "slot" (front .)}}{{end}}
+</ul></div></div>
+</body>
+</html>
+{{end}}

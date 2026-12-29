@@ -507,9 +507,9 @@ func (s *coverShelf) keep(live []store.ShowcaseEntry) {
 	}
 	stands := make(map[string]bool, len(live))
 	for _, e := range live {
-		stands[e.Revision] = true
+		stands[entryVersion(e)] = true
 	}
-	maps.DeleteFunc(s.of, func(revision string, _ []byte) bool { return !stands[revision] })
+	maps.DeleteFunc(s.of, func(version string, _ []byte) bool { return !stands[version] })
 }
 
 func (s *coverShelf) held(revision string) ([]byte, bool) {

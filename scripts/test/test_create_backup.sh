@@ -227,6 +227,29 @@ run ''
 check "a role with another policy stops the run before a change" "1 " "${rc} $(changes)"
 says "the refusal names the policy" "AdministratorAccess"
 
+# The steward's mails have a policy of their own on the same role (create-alerts.sh).
+python3 -I - "${work}/account.json" "${bucket}" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+a["roles"][sys.argv[2]]["attached"].clear()
+a["roles"][sys.argv[2]]["inline"]["send-alerts"] = "{}"
+json.dump(a, open(sys.argv[1], "w"))
+PY
+: >"${work}/changes"
+run ''
+check "a role that may send alerts too is no surprise" 0 "${rc}"
+check "and keeps that policy" "['put-backups', 'send-alerts']" "$(account 'sorted(r["inline"])')"
+python3 -I - "${work}/account.json" "${bucket}" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+a["roles"][sys.argv[2]]["inline"]["other"] = "{}"
+json.dump(a, open(sys.argv[1], "w"))
+PY
+: >"${work}/changes"
+run ''
+check "a third policy stops the run before a change" "1 " "${rc} $(changes)"
+says "the refusal names it" "other"
+
 fresh
 run foreign
 check "a bucket of that name in another account stops the run before a change" "1 " "${rc} $(changes)"

@@ -101,8 +101,19 @@ func oddMakers(t *testing.T) []made {
 // approves it as the steward does. The last one sent is the newest.
 func putOnShelf(t *testing.T, s *site, list []made) {
 	t.Helper()
-	s.gw.ShowcaseEntries = true
 	at := time.Now()
+	for i, revision := range sendMade(t, s, list) {
+		if _, err := s.st.DecideShowcaseEntry(t.Context(), revision, store.EntryLive, "", list[i].Strip, at.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// sendMade sends the entries, which wait then, and returns the revision of each.
+func sendMade(t *testing.T, s *site, list []made) []string {
+	t.Helper()
+	s.gw.ShowcaseEntries = true
+	var revisions []string
 	for i, m := range list {
 		send := func(path, key string, body any) []byte {
 			t.Helper()
@@ -134,10 +145,9 @@ func putOnShelf(t *testing.T, s *site, list []made) {
 			"paid": m.Paid, "accept": true, "cover": base64.StdEncoding.EncodeToString(m.Cover)}), &sent); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.st.DecideShowcaseEntry(t.Context(), sent.Revision, store.EntryLive, "", m.Strip, at.Add(time.Duration(i)*time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		revisions = append(revisions, sent.Revision)
 	}
+	return revisions
 }
 
 // guestFaults looks at each maker's box: its cover whole and undistorted on the front and clear of the

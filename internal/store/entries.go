@@ -61,6 +61,11 @@ type ShowcaseEntry struct {
 	Cover                                                                          []byte
 	CoverType                                                                      string
 	SentAt, DecidedAt                                                              time.Time // DecidedAt is zero while the version waits
+
+	// Look and Front are those of a live entry (desk.go). Look.ID is empty when nobody dressed the box, and
+	// Look.Cover comes with LiveShowcaseEntry alone.
+	Look  ShowcaseLook
+	Front ShowcaseFront
 }
 
 const (
@@ -159,6 +164,11 @@ func (s *Store) RenameShowcaseEntry(ctx context.Context, e ShowcaseEntry, old st
 	if err := retireEntries(ctx, tx, EntryReplaced, e.Name, e.SentAt, EntryWaiting, EntryAsk); err != nil && !errors.Is(err, ErrStale) {
 		return err
 	}
+	for _, name := range []string{old, e.Name} { // the maker went on from the steward's decision
+		if err := endUndo(ctx, tx, name); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO showcase_entries(revision,name,key_id,kind,title,line,address,made_by,made,state,ip,paid,claims_pool,
 cover,cover_type,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, e.Revision, e.Name, e.KeyID, e.Kind, e.Title, e.Line, e.Address, e.By, e.Made,
 		EntryWaiting, e.IP, e.Paid, e.ClaimsPool, e.Cover, e.CoverType, e.SentAt.UnixNano()); err != nil {
@@ -244,6 +254,9 @@ func (s *Store) LiveShowcaseEntries(ctx context.Context) ([]ShowcaseEntry, error
 		return l.list, nil
 	}
 	list, err := s.listEntries(ctx, sqlEntryShelf)
+	if err == nil {
+		err = s.dress(ctx, list)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +267,22 @@ func (s *Store) LiveShowcaseEntries(ctx context.Context) ([]ShowcaseEntry, error
 
 // LiveShowcaseEntry returns the live version of an entry with its cover, or ErrNoRows.
 func (s *Store) LiveShowcaseEntry(ctx context.Context, name string) (ShowcaseEntry, error) {
-	return scanEntry(s.db.QueryRowContext(ctx, sqlEntry+`WHERE name=? AND state='live'`, name))
+	e, err := scanEntry(s.db.QueryRowContext(ctx, sqlEntry+`WHERE name=? AND state='live'`, name))
+	if err != nil {
+		return ShowcaseEntry{}, err
+	}
+	if e.Look, err = s.ShowcaseLookOf(ctx, e.Revision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return ShowcaseEntry{}, err
+	}
+	var since, until int64
+	var big bool
+	switch err := s.db.QueryRowContext(ctx, `SELECT since,until,big FROM showcase_features WHERE name=?`, name).Scan(&since, &until, &big); {
+	case err == nil:
+		e.Front = frontOf(since, until, big)
+	case !errors.Is(err, sql.ErrNoRows):
+		return ShowcaseEntry{}, err
+	}
+	return e, nil
 }
 
 // ShowcaseEntryAt returns one version in any state, with its cover while it has one, or ErrNoRows.
@@ -265,7 +293,11 @@ func (s *Store) ShowcaseEntryAt(ctx context.Context, revision string) (ShowcaseE
 // ShowcaseEntriesOf returns the versions a key sent, the newest first, without their covers. The
 // replaced ones are left out.
 func (s *Store) ShowcaseEntriesOf(ctx context.Context, keyID string) ([]ShowcaseEntry, error) {
-	return s.listEntries(ctx, sqlEntryLists+`WHERE key_id=? AND state<>'replaced' ORDER BY sent_at DESC, rowid DESC`, keyID)
+	es, err := s.listEntries(ctx, sqlEntryLists+`WHERE key_id=? AND state<>'replaced' ORDER BY sent_at DESC, rowid DESC`, keyID)
+	if err != nil {
+		return nil, err
+	}
+	return es, s.dress(ctx, es)
 }
 
 // ShowcaseQueue returns the versions that wait, the oldest first, without their covers.
@@ -278,6 +310,8 @@ func (s *Store) ShowcaseQueue(ctx context.Context) ([]ShowcaseEntry, error) {
 // same transaction. It has the strip when pool is true, or when the live one has it at the same
 // address, so a new address drops the strip until it is given again. Approving a version that is
 // live already gives it the strip when pool is true and changes nothing else.
+//
+// UndoShowcaseDecision puts back what stood before, for UndoTime.
 //
 // ErrNoRows for an unknown revision. ErrStale for one that no longer waits for a decision, with the
 // entry's waiting version when there is one. ErrEntryShelfFull when a new entry finds the shelf full.
@@ -297,7 +331,13 @@ func (s *Store) DecideShowcaseEntry(ctx context.Context, revision, state, reason
 	}
 	switch {
 	case e.State == EntryLive && state == EntryLive:
-		e.Pool = e.Pool || pool
+		if e.Pool || !pool {
+			return e, nil
+		}
+		if err := keepUndo(ctx, tx, e.Name, revision, e.Title, "strip", at); err != nil {
+			return ShowcaseEntry{}, err
+		}
+		e.Pool = true
 	case e.State != EntryWaiting && e.State != EntryAsk:
 		waiting, err := scanEntry(tx.QueryRowContext(ctx, sqlEntryLists+`WHERE name=? AND state='waiting'`, e.Name))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -305,6 +345,9 @@ func (s *Store) DecideShowcaseEntry(ctx context.Context, revision, state, reason
 		}
 		return waiting, ErrStale
 	default:
+		if err := keepUndo(ctx, tx, e.Name, revision, e.Title, state, at); err != nil {
+			return ShowcaseEntry{}, err
+		}
 		e.State, e.Reason, e.DecidedAt, e.IP, e.Pool = state, reason, at.UTC(), "", false
 		if state == EntryDeclined {
 			e.Cover, e.CoverType = nil, ""
@@ -359,10 +402,28 @@ func (s *Store) RemoveShowcaseEntry(ctx context.Context, name, keyID string, at 
 	if keyID != "" && keyID != holder {
 		return ErrShowcaseOwner
 	}
+	if keyID == "" { // the steward's own removal can be undone, and the maker's goes at once
+		var revision, title string
+		err := tx.QueryRowContext(ctx, `SELECT revision,title FROM showcase_entries WHERE name=? AND state IN ('live','waiting','ask') ORDER BY state='live' DESC LIMIT 1`, name).Scan(&revision, &title)
+		if err == nil {
+			err = keepUndo(ctx, tx, name, revision, title, EntryRemoved, at)
+		}
+		if err != nil {
+			return err // ErrNoRows when nothing stands
+		}
+	} else if err := endUndo(ctx, tx, name); err != nil {
+		return err
+	}
 	if err := retireEntries(ctx, tx, EntryRemoved, name, at, EntryLive, EntryWaiting, EntryAsk); err != nil {
 		if errors.Is(err, ErrStale) {
 			return sql.ErrNoRows
 		}
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM showcase_features WHERE name=?`, name); err != nil {
+		return err
+	}
+	if err := dropLooks(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

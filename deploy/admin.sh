@@ -50,6 +50,13 @@
 #   deploy/admin.sh showcase-ask REVISION "REASON" | showcase-decline REVISION "REASON"   (the maker reads the reason)
 #   deploy/admin.sh showcase-decline-key LABEL "REASON"     (declines every version of one key that waits or was sent back; live ones stay)
 #   deploy/admin.sh showcase-remove NAME          (takes an entry off the showcase from the next request on)
+#   deploy/admin.sh showcase-dress REVISION|NAME [--letters NAME] [--place top|foot] [--side 1-48] [--closer 100-160] [--at X,Y]   (how a maker's box looks; without values it prints that)
+#   deploy/admin.sh showcase-box REVISION > box.png         (the dressed front of a version's box; refused when it would go to the terminal)
+#   deploy/admin.sh showcase-feature NAME [--days N | --until-stopped] [--big] | showcase-unfeature NAME   (first of the makers' boxes, for 14 days unless you say)
+#   deploy/admin.sh showcase-undo NAME | showcase-forget NAME   (takes the last decision on an entry back, within 30 minutes; or deletes what it dropped at once)
+#   deploy/admin.sh desk-code LABEL               (a code for one new passkey of the steward's desk; it prints here once and works for 10 minutes; docs/operations.md, "The steward's desk")
+#   deploy/admin.sh desk-passkeys | desk-passkey-remove N | desk-close   (the passkeys that open the desk; ends one, as for a lost phone; ends every session)
+#   deploy/admin.sh desk-log [DAYS]               (who decided what on the showcase; 30 days by default)
 #   deploy/admin.sh gateway-invite NOTE --id ID --url https://HOST   (one-time invite for another community gateway to enroll in the Constellation, tied to that id and that address together; the invite is alone on standard output, and what it is tied to is on standard error)
 #   deploy/admin.sh gateway-invite NOTE --untied  (one tied to neither: whoever holds it picks both, a city's id excepted)
 #   deploy/admin.sh gateway-invites | withdraw-gateway-invite REF   (lists the unused gateway invites by a REF, never the invite, and takes one back)
@@ -77,8 +84,8 @@ if [[ "${1:-}" = --target ]]; then # before the command alone: what follows the 
 	shift 2
 fi
 # The gateway refuses a terminal too, but over SSH it writes to a pipe.
-if [[ "${1:-}" = showcase-picture && -t 1 ]]; then
-	die "a picture goes to a file: deploy/admin.sh showcase-picture REVISION > cover.png"
+if [[ ("${1:-}" = showcase-picture || "${1:-}" = showcase-box) && -t 1 ]]; then
+	die "a picture goes to a file: deploy/admin.sh $1 REVISION > cover.png"
 fi
 load_target "${name}" "${here}/aws"
 need_server

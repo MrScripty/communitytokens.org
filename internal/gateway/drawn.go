@@ -242,8 +242,8 @@ func (g *Gateway) heroPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 // makerKey is the version of the picture of a maker's entry. A version of the entry never changes, and
-// the steward may give it the strip later.
-func makerKey(e store.ShowcaseEntry) string { return drawnKey("maker", e.Revision, e.Pool) }
+// the steward may give it the strip or another look later.
+func makerKey(e store.ShowcaseEntry) string { return drawnKey("maker", entryVersion(e), e.Pool) }
 
 func makerPreviewPath(e store.ShowcaseEntry) string {
 	return "/showcase/" + e.Name + "/preview.png?v=" + makerKey(e)
@@ -267,6 +267,9 @@ func (g *Gateway) makerPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	box := preview.Box{Entry: e.Name, Title: e.Title, Line: e.Line, Cover: e.Cover, Pool: e.Pool}
+	if e.Look.ID != "" {
+		box.Cover = e.Look.Cover
+	}
 	box.Side, box.Ink = makerEntry(e).BoxColours()
 	g.serveDrawn(w, r, makerKey(e), box.PNG)
 }

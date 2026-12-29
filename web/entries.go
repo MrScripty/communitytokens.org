@@ -90,6 +90,11 @@ type Entry struct {
 	Floor               string // the scenery behind the figures
 	Back                string // the heading on the back of the box
 
+	// Dressed is the number of the side that the steward gave another maker's box (internal/store/desk.go), or 0.
+	// Front and Big say that the box stands in front of the others, and has the landing page's first place.
+	Dressed    int
+	Front, Big bool
+
 	// Guest says that another maker sent the entry, and the steward approved it. Its cover is the one that
 	// the gateway made of the maker's picture, and it has none of the fields above that tell of our own art.
 	Guest bool

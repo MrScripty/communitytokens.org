@@ -1425,7 +1425,7 @@ func TestBrowserNodeModelCatalog(t *testing.T) {
 // TestHomeShowcaseLink: the shelf of the landing page, its menu and its Start menu lead to /showcase.
 func TestHomeShowcaseLink(t *testing.T) {
 	page := read(t, "index.html")
-	if want := `<a class="btn lit" href="/showcase">See the whole Showcase</a>`; !strings.Contains(page, want) {
+	if want := `<a class="btn lit" href="/showcase"><span>See the whole Showcase</span></a>`; !strings.Contains(page, want) {
 		t.Errorf("index.html lacks %q", want)
 	}
 	if n := strings.Count(page, `<li><a href="/showcase">Showcase</a></li>`); n != 2 {

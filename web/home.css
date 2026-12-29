@@ -3291,6 +3291,14 @@ a.gateway-option .gateway-name {
     padding: 0;
   }
 
+  .till-bar .btn {
+    padding-inline: 0.6rem;
+    line-height: 1.15;
+    text-align: center;
+    text-wrap: balance;
+    white-space: normal;
+  }
+
   .strung {
     height: 5.6rem;
   }

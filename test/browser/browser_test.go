@@ -434,7 +434,7 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
 			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
 		// A page that has just loaded can drop the context the poll started in; poll again.
-		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+		if err == nil || !strings.Contains(err.Error(), "Cannot find context") && !strings.Contains(err.Error(), "navigated or closed") || time.Now().After(deadline) {
 			break
 		}
 		pause(p.t.Context(), 100*time.Millisecond)
@@ -1701,7 +1701,7 @@ func checkCode(t *testing.T, p *tab) {
 // aria-label or its own text.
 func checkNames(t *testing.T, p *tab) {
 	t.Helper()
-	unnamed := run(p, "control names", chromedp.Evaluate[[]string](`[...document.querySelectorAll("button, input, select, textarea, a[href]")]
+	unnamed := run(p, "control names", chromedp.Evaluate[[]string](`[...document.querySelectorAll("button, input:not([type=hidden]), select, textarea, a[href]")]
 		.filter(el => !(el.closest("template")))
 		.filter(el => {
 			const label = el.labels && el.labels.length ? el.labels[0].textContent.trim() : "";

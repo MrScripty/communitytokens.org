@@ -64,8 +64,12 @@ func (g *Gateway) entriesToShow(r *http.Request) []store.ShowcaseEntry {
 // shelf is what a page of the site is written from, with the entries of makers in live.
 func (g *Gateway) shelf(live []store.ShowcaseEntry) web.Shelf {
 	s := web.Shelf{Site: g.baseURL(), Add: g.showcaseAdd()}
-	for _, e := range live {
-		s.Makers = append(s.Makers, makerEntry(e))
+	now := g.now()
+	for _, e := range frontsFirst(live, now) {
+		m := makerEntry(e)
+		m.Front = e.Front.At(now)
+		m.Big = m.Front && e.Front.Big
+		s.Makers = append(s.Makers, m)
 	}
 	return s
 }
@@ -92,7 +96,7 @@ func (g *Gateway) showcaseAdd() web.Add {
 // makerEntry is a maker's live entry as the pages show it.
 func makerEntry(e store.ShowcaseEntry) web.Entry {
 	out := web.Entry{Guest: true, Name: e.Name, Kind: e.Kind, Title: e.Title, Line: e.Line, Address: e.Address, By: e.By,
-		Verb: "Play", Pool: e.Pool, Paid: e.Paid, Cover: entryCoverPath(e)}
+		Verb: "Play", Pool: e.Pool, Paid: e.Paid, Cover: entryCoverPath(e), Dressed: e.Look.Side}
 	if e.Kind == "app" {
 		out.Verb = "Open"
 	}

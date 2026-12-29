@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0090: a mail tells the steward what waits, the steward may decide at a desk on the
+web, a decision can be taken back for 30 minutes, and what it drops goes after them.
 
 ## Context
 
