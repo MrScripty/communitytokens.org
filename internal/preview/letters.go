@@ -105,13 +105,14 @@ const (
 
 // lettering reads letters off the pixel font.
 type lettering struct {
-	face font.Face
-	seen map[rune]glyph
+	face  font.Face
+	heavy int // thirds of a dot by which each letter is widened, for a title on a picture
+	seen  map[rune]glyph
 }
 
 func newLettering() (*lettering, error) {
 	face, err := opentype.NewFace(pixelFont, &opentype.FaceOptions{Size: sample * third * 1000 / gridPitch, DPI: 72})
-	return &lettering{face, map[rune]glyph{}}, err
+	return &lettering{face: face, seen: map[rune]glyph{}}, err
 }
 
 // glyph samples a letter at the middle of each of its thirds.
@@ -137,8 +138,27 @@ func (l *lettering) glyph(r rune) glyph {
 			}
 		}
 	}
+	if l.heavy > 0 && g.w > 0 {
+		g = g.widened(l.heavy)
+	}
 	l.seen[r] = g
 	return g
+}
+
+// widened is the letter with each part of it reaching so many thirds further to the right, as pixel fonts
+// make their bold.
+func (g glyph) widened(by int) glyph {
+	out := glyph{w: g.w + by, h: g.h, top: g.top, ink: make([]bool, (g.w+by)*g.h)}
+	for y := range g.h {
+		for x := range g.w {
+			for i := range by + 1 {
+				if g.ink[y*g.w+x] {
+					out.ink[y*out.w+x+i] = true
+				}
+			}
+		}
+	}
+	return out
 }
 
 // width is how many thirds a line of words takes.
@@ -222,6 +242,7 @@ type title struct {
 	above, step int // thirds over the first line that letters stand on, and from one line to the next
 	below       int
 	W, H        int // in pixels, the edge around the letters included
+	middle      int // the width in pixels in whose middle each line stands, or 0 to begin them all at the left
 }
 
 // edge is the width of the dark line around the letters, and depth how far they stand out below it.
@@ -268,10 +289,20 @@ var (
 	ink  = color.RGBA{5, 5, 26, 255}
 )
 
+// bayer are the shares at which the grains of a square of four by four turn from one colour to the next.
+var bayer = func() (out [4][4]float64) {
+	for y, row := range [4][4]float64{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}} {
+		for x, v := range row {
+			out[y][x] = v/16 + 1.0/32
+		}
+	}
+	return out
+}()
+
 // at is the colour at part of the way down, 0 to 1, for the grain x, y. Between two colours it mixes
 // grains of both, as the names on our own boxes do.
 func (c ramp) at(part float64, x, y int) color.RGBA {
-	grain := [4][4]float64{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}}[y&3][x&3]/16 + 1.0/32
+	grain := bayer[y&3][x&3]
 	switch {
 	case part < 0.16:
 		return c.top
@@ -293,7 +324,10 @@ func (c ramp) at(part float64, x, y int) color.RGBA {
 func (t title) draw(to *image.RGBA, p image.Point, c ramp) {
 	each := func(paint func(cell image.Rectangle, row int)) {
 		for i, line := range t.lines {
-			x := 0
+			x, in := 0, t.edge()
+			if t.middle > 0 {
+				in = (t.middle - t.from.width(line)*t.dot/third) / 2
+			}
 			for _, r := range line {
 				if r == ' ' {
 					x += wordGap - letterGap
@@ -306,7 +340,7 @@ func (t title) draw(to *image.RGBA, p image.Point, c ramp) {
 							row := t.above - g.top + gy
 							y := i*t.step + row
 							cell := image.Rect((x+gx)*t.dot/third, y*t.dot/third, (x+gx+1)*t.dot/third, (y+1)*t.dot/third)
-							paint(cell.Add(p).Add(image.Pt(t.edge(), t.edge())), row)
+							paint(cell.Add(p).Add(image.Pt(in, t.edge())), row)
 						}
 					}
 				}

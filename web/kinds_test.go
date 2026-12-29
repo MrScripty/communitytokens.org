@@ -191,6 +191,9 @@ func TestFormSpeaksOfEveryKind(t *testing.T) {
 				t.Errorf("%s: data-%s is %q, want %q", k.Word, name, r["data-"+name], want)
 			}
 		}
+		if want := map[bool]string{false: "We may set your title on it."}[k.Whole()]; r["data-titled"] != want { // whoever sends a book's cover reads no such line
+			t.Errorf("%s: of the title the form says %q, want %q", k.Word, r["data-titled"], want)
+		}
 	}
 	js := read(t, "showcase-add.js")
 	for _, n := range add.find(func(n *node) bool { return n.attr["data-says"] != "" }) {

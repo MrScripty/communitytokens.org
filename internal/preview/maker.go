@@ -22,6 +22,8 @@ type Box struct {
 	Pool  bool       // the steward saw community computers at work in it, so the box wears the lime strip
 	Strip string     // what the strip says, such as "Written with community computers"
 	Pages bool       // a book, which has pages on top where a box has its lid
+
+	Framed bool // a picture in a frame shows whole, on a mat
 }
 
 // The box in the scenes shelf and shelf-lit, where the boxes of our own games stand on their pictures.
@@ -40,6 +42,7 @@ var (
 	white = color.RGBA{255, 255, 255, 255}
 	paper = color.RGBA{0xf6, 0xec, 0xd2, 255}
 	sheet = color.RGBA{0xcb, 0xb8, 0x88, 255}
+	mat   = color.RGBA{0xef, 0xe3, 0xc4, 255}
 )
 
 // most is the most that a picture weighs, a little under what WhatsApp takes.
@@ -206,19 +209,18 @@ func (b Box) spine(letters *lettering) *image.Alpha {
 func (b Box) front(to *image.RGBA, cover image.Image, dot int) error {
 	face := image.Rect(frontX0, frontY0, frontX1, frontY1)
 	fill(to, face, b.Side)
-	size := cover.Bounds().Size()
-	high := face.Dy()
+	at := face
 	if b.Pool {
-		high -= stripH
+		at.Max.Y -= stripH
 	}
-	// The whole cover shows, as on the shelf: as wide as the box when it stays clear of the strip.
-	at := image.Rect(0, 0, face.Dx(), size.Y*face.Dx()/size.X)
-	if at.Dy() > high {
-		at = image.Rect(0, 0, size.X*high/size.Y, high)
+	seen := Shown(cover.Bounds(), at.Size())
+	if b.Framed {
+		fill(to, at, mat)
+		seen = cover.Bounds()
+		at = Shown(at, seen.Size())
 	}
-	at = at.Add(face.Min).Add(image.Pt((face.Dx()-at.Dx())/2, (high-at.Dy())/2))
 	few := image.NewRGBA(image.Rect(0, 0, max(1, at.Dx()/dot), max(1, at.Dy()/dot)))
-	draw.CatmullRom.Scale(few, few.Rect, cover, cover.Bounds(), draw.Src, nil)
+	draw.CatmullRom.Scale(few, few.Rect, cover, seen, draw.Src, nil)
 	draw.NearestNeighbor.Scale(to, at, few, few.Rect, draw.Src, nil)
 
 	if b.Pool {

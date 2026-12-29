@@ -322,7 +322,7 @@ func TestShowcaseEntryForgets(t *testing.T) {
 }
 
 // TestShowcaseEntryLeavesNoTrace: what the rows drop is gone from the database file too, since a
-// backup copies the file's free pages with the rest.
+// backup copies the file's free pages with the rest. What a decision drops goes once Undo is over.
 func TestShowcaseEntryLeavesNoTrace(t *testing.T) {
 	s, path := openTest(t)
 	fields := []string{"title", "line", "address", "maker", "made", "reason", "network", "cover"}
@@ -337,10 +337,12 @@ func TestShowcaseEntryLeavesNoTrace(t *testing.T) {
 	for i, name := range []string{"gone", "refused", "older"} {
 		sendEntry(t, s, entry(name, fmt.Sprintf("k%d", i)))
 	}
+	must(t, s.SetShowcaseLook(t.Context(), "r-refused", ShowcaseLook{ID: "x", Cover: bytes.Repeat([]byte(marked("refused", "cover")), 5000)}))
 	must(t, s.RemoveShowcaseEntry(t.Context(), "gone", "", entryDay))
 	_, err := s.DecideShowcaseEntry(t.Context(), "r-refused", EntryDeclined, marked("refused", "reason"), false, entryDay)
 	must(t, err)
 	sendEntry(t, s, testEntry("r-newer", "older", "k2"))
+	must(t, s.PruneDesk(t.Context(), entryDay.Add(UndoTime))) // what the steward could undo until then
 	must(t, s.PruneShowcaseEntries(t.Context(), entryDay.Add(time.Hour)))
 	sendEntry(t, s, entry("stays", "k3"))
 	must(t, s.Close()) // which writes every page from the write-ahead log to the file

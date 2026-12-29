@@ -510,9 +510,10 @@ takes them: `deploy/ct-gateway.service` has the flag `--showcase-entries`, and
 links to the hub's form. Without the flag a gateway refuses what makers send and
 lists none, whatever its database holds. These commands work on the hub.
 
-The gateway sends no message when an entry arrives, so somebody has to look at
-the queue. The form tells makers that a person looks at each entry, and names no
-time for the answer.
+A mail tells the steward when an entry arrives, and the desk shows it on a phone
+("The steward's desk", below). The commands here do the same from a terminal, and
+work when the desk and the mails do not. The form tells makers that a person
+looks at each entry, and names no time for the answer.
 
 **See what waits**, the oldest first:
 
@@ -523,8 +524,8 @@ deploy/admin.sh showcase-queue
 Each version has a REVISION of its own, and every decision names one. A line
 marked `check` asks for a second look: a title or a maker's name that mixes
 alphabets or has letters that the checks do not know, with its letters spelled
-out, an address that differs from the live version's, or a category that this
-gateway does not know. The last comes from a newer release before a rollback, and
+out, an address or another link that the live version lacks, or a category that
+this gateway does not know. The last comes from a newer release before a rollback, and
 stands on the shelf as another creative project.
 
 **Look at it.** Save the picture to a file and open it. It is a PNG or a JPEG,
@@ -560,8 +561,14 @@ deploy/admin.sh showcase-decline REVISION "REASON"
 - When the maker sends a new version while you look, the old REVISION is
   refused and the answer names the one that waits. Look at that one first.
 - `showcase-ask` leaves the entry's live version on the showcase, and so does
-  `showcase-decline`. A declined version loses its picture at once and its text
-  after 30 days.
+  `showcase-decline`. A declined version loses its picture after 30 minutes and its
+  text after 30 days.
+- An approval sets the title on the picture of a game, an app or another box, and
+  gives the side a colour near the picture's. The cover of a book, a blog, music, a
+  film or an artwork stays as it is, since it nearly always has its title in it.
+  `showcase-dress`, below, chooses both beforehand or afterwards.
+- `deploy/admin.sh showcase-undo NAME` takes the last decision on an entry back for
+  30 minutes, until its maker sends another version.
 
 **Give the strip** once you have seen the calls to community computers. It says
 "Play with" them on a game, "Thinks on" them on an app or an interactive
@@ -623,6 +630,129 @@ Open each in a private window. Take down one that is gone, that became another
 site or that breaks the Community Rules. The strip has no command of its own to
 take it off: when a game stopped calling community computers, take the entry down
 and ask its maker to send it again.
+
+## The steward's desk
+
+`https://steward.communitytokens.org` shows what waits, as visitors would see it, and
+decides on it: approve, ask for a change, decline, dress the box, put it in front,
+take it down, and undo any of these for 30 minutes (ADR 0090). A passkey opens it. The
+hub alone has it, since the hub alone takes entries.
+
+### Setting it up, once
+
+The coordinator, with Sev's yes:
+
+1. Merge and deploy. The desk is closed until a passkey exists, and mails wait in
+   their folder on the server for up to three days.
+2. Make the topic for the mails. Read what the first command prints, then run the
+   second. It asks for the address that gets the mails, and shows it nowhere:
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-alerts.sh --dry-run
+   AWS_PROFILE=communitytokens deploy/aws/create-alerts.sh
+   ```
+
+3. Commit `deploy/aws/alert.env`, which names the topic now, and deploy again.
+
+Sev:
+
+1. **At a terminal,** confirm the mails. Open the mail from AWS Notifications, copy the
+   address of its **Confirm subscription** link without pressing it, and paste it here.
+   It works for two days:
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-alerts.sh --confirm
+   ```
+
+   Pressed in the mail, the link confirms too, and then each mail holds a link with
+   which whoever reads it, or a program that opens links, ends the mails. `--check`
+   says which of the two happened.
+
+2. **At a terminal,** make a code. It works once, for 10 minutes. It goes from the
+   screen to the phone, and stays out of chats:
+
+   ```
+   deploy/admin.sh desk-code "Sev's phone"
+   ```
+
+3. **On the phone,** open `https://steward.communitytokens.org/register`, type the code
+   and say yes to the passkey.
+4. **On the desk,** press **Send me a test mail**, at the foot of the first page. When
+   it lands in spam, mark it as wanted.
+
+From then on the phone is enough. A mail program may open the link in a browser of its
+own, which asks for the passkey once too. Another device of the same Apple or Google account
+has the passkey already. On any other computer the browser shows a code for the
+phone's camera.
+
+### Every day
+
+A mail names what waits and leads to it. The link decides nothing: the desk asks for
+the passkey the first time, and a device then stays signed in for 30 days after each
+use. **Sign out** at the foot of the first page ends that at once, and `desk-close` ends
+it on every device. A burst of entries makes one mail. Mails are 15 minutes apart, at most 12 go out in 24 hours, and an entry that still
+waits after a day gets one reminder.
+
+- **Look:** the first screen on a phone has the box, the button that opens the game, and
+  **Approve**. Yellow notes above the box ask for a second look. Open the game, and keep
+  the four checks of "The showcase queue" in mind. They stand further down, with the box
+  on a laptop, its own page, and the two other answers. When a note says that it claims
+  community computers, look for the calls and tick the strip before you approve. When it says
+  that there are more links, such as a trailer or a shop, open those too.
+- **Dress the box:** the title in one of five letterings, or none for a picture that has
+  its title in it; the title at the top or the foot; the colour of the side; and the
+  picture closer. The automatic choice is on it already, so Approve alone gives a
+  full box.
+- **Put it in front:** the entry stands first of the makers' boxes on the landing page
+  and the Showcase, for 14 days unless you choose another time. Three may stand
+  there at once. As the big box it takes the landing page's first place.
+- **Undo** lasts 30 minutes, and takes back the answer that the page shows. When another
+  device decided again since, the desk says so. **Forget it now** deletes a declined picture at once.
+
+The terminal has the same powers, and works without the desk:
+
+```
+deploy/admin.sh showcase-dress REVISION --letters gold --place foot --side 7 --closer 120 --at 50,40
+deploy/admin.sh showcase-box REVISION > box.png
+deploy/admin.sh showcase-feature NAME --days 7
+deploy/admin.sh showcase-feature NAME --big
+deploy/admin.sh showcase-unfeature NAME
+deploy/admin.sh showcase-undo NAME
+deploy/admin.sh showcase-forget NAME
+```
+
+### When something is wrong
+
+**A lost phone.** End its passkey, which ends its sessions too, and make a code for the
+next one:
+
+```
+deploy/admin.sh desk-passkeys
+deploy/admin.sh desk-passkey-remove 1
+```
+
+**Somebody may have the desk open.** This ends every session at once. The log says what
+was decided, and `showcase-undo` takes it back:
+
+```
+deploy/admin.sh desk-close
+deploy/admin.sh desk-log
+```
+
+**No mail comes.** `deploy/deploy.sh --status` has a line for the mails: when the last
+one went, how many wait, whether AWS refused one, and whether the last run failed. A
+mail stays in its folder while AWS refuses the server, as for a missing right, and
+goes once it is taken. `deploy/aws/create-alerts.sh --check` says how the subscription
+stands, and **Send me a test mail** on the desk tries the whole way. The desk and
+`deploy/admin.sh showcase-queue` show what waits either way.
+
+**Another address for the mails.** End the old subscription in the AWS console, under SNS
+in `ca-central-1`, then run `create-alerts.sh` again. It asks for an address when the
+topic has none.
+
+**After a rollback** to a release from before the desk, mails and desk are gone until the
+next deploy, boxes show the makers' plain pictures, and `showcase-queue` shows what
+waits. The next deploy brings all of it back, with a mail for what came meanwhile.
 
 ## Counting visits
 

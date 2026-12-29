@@ -5,7 +5,7 @@ data-most, data-bytes and data-pixels are the gateway's own limits, which TestAd
 {{/* A category: its button, and on it the words that the form takes for it (kinds.go). */}}
 {{define "kind"}}<label for="add-{{.Word}}"><input id="add-{{.Word}}" type="radio" name="kind" value="{{.Word}}" aria-describedby="add-kind-bad"
   data-object="{{.Object}}" data-sign="{{.Sign}}" data-verb="{{.Verb}}" data-strip="{{.Strip}}" data-yours="{{.Yours}}" data-title="{{.Title}}" data-by="{{.By}}" data-cover="{{.Cover}}"
-  data-line="{{.Line}}" data-made="{{.Made}}" data-where="{{.Where}}" data-pool="{{.Pool}}" data-trailer="{{.Trailer.Label}}" data-shop="{{.Shop.Label}}"{{if .Whole}} data-whole="yes"{{end}}><img src="/img/showcase/icon-{{.Word}}.svg" width="32" height="32" alt="" loading="lazy"><span>{{.Choice}}</span></label>{{end}}
+  data-line="{{.Line}}" data-made="{{.Made}}" data-where="{{.Where}}" data-pool="{{.Pool}}" data-trailer="{{.Trailer.Label}}" data-shop="{{.Shop.Label}}"{{if .Whole}} data-whole="yes"{{else}} data-titled="We may set your title on it."{{end}}><img src="/img/showcase/icon-{{.Word}}.svg" width="32" height="32" alt="" loading="lazy"><span>{{.Choice}}</span></label>{{end}}
 
 {{define "add"}}
 <noscript><link rel="stylesheet" href="/showcase-add.css"></noscript>
@@ -119,8 +119,9 @@ data-most, data-bytes and data-pixels are the gateway's own limits, which TestAd
           </div>
           <div class="field">
             <label for="add-picture" data-says="cover">Picture for the front</label>
-            <input id="add-picture" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" aria-describedby="add-picture-hint add-picture-bad" data-bytes="2097152" data-pixels="24000000">
+            <input id="add-picture" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif" aria-describedby="add-picture-hint add-titled add-picture-bad" data-bytes="2097152" data-pixels="24000000">
             <p class="hint" id="add-picture-hint">Any picture from your phone or computer. The front has room for 720 by 960 pixels.</p>
+            <p class="hint" id="add-titled" data-says="titled"></p>
             <p class="bad" id="add-picture-bad" hidden></p>
           </div>
           <div class="field">

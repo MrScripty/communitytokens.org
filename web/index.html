@@ -138,7 +138,8 @@
         <span class="turn needs-js"><b id="shelf-at" aria-live="polite"></b><button type="button" class="btn sm" data-slide="-1" aria-label="The box before"><i></i></button><button type="button" class="btn sm" data-slide="1" aria-label="The next box"><i></i></button></span></div>
       <div class="sheet"><div class="shop" tabindex="0" role="region" aria-label="The shelf. On a phone it slides sideways.">
         <ul class="one">
-          {{range $i, $e := .Entries}}{{template "slot" (home $i $e)}}{{end}}
+          {{range .First}}{{template "guest" (home 0 .)}}{{end}}
+          {{range $i, $e := .Entries}}{{template "slot" (home ($.Place $i) $e)}}{{end}}
           {{range .Makers}}{{template "guest" (home 1 .)}}{{end}}
           {{with .Add.Form}}{{template "room" .}}{{end}}
         </ul>
@@ -148,7 +149,7 @@
           <p class="key"><i class="swatch" aria-hidden="true"></i><span>Lime strip: volunteers' computers think in this one, or helped to make it.</span></p>
           {{template "credits" .Credits}}
         </div>
-        <a class="btn default" href="/showcase">See the whole Showcase <small>with books and creative media</small></a>
+        <a class="btn default" href="/showcase">See the whole Showcase <small>with books and creative media{{with .More}}, {{if eq . 1}}one more creation{{else}}{{.}} more creations{{end}}{{end}}</small></a>
       </div>
     </div>
   </div></section>

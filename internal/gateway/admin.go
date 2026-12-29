@@ -100,10 +100,24 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   showcase-ask REVISION "REASON"
                            send a version back for a change; its maker reads the reason, at most 500 characters
   showcase-decline REVISION "REASON"
-                           decline a version; its picture goes at once and its text after 30 days
+                           decline a version; its picture goes after 30 minutes, once showcase-undo is over, and its text after 30 days
   showcase-decline-key LABEL "REASON"
                            decline every version from one key that waits or was sent back, by the key's label or id; live ones stay
   showcase-remove NAME     take an entry off the showcase from the next request on, with a version that waits; the name stays its maker's
+  showcase-dress REVISION|NAME [--letters NAME] [--place top|foot] [--side N] [--closer N] [--at X,Y]
+                           dress a version's box: the title in moonlight, sunset, steel, gold or leaf, or none for a picture that has it,
+                           the side in one of 48 colours, the picture up to 160 per cent closer; without values it prints the ones that hold
+  showcase-box REVISION    write the dressed front of a version's box to standard output, for a file: showcase-box REVISION > box.png
+  showcase-feature NAME [--days N | --until-stopped] [--big]
+                           put an entry first of the makers' boxes, for 14 days unless you say; --big gives it the landing page's first place
+  showcase-unfeature NAME  put it back in its own place
+  showcase-undo NAME       take back the last decision on an entry, for 30 minutes and until its maker sends another version
+  showcase-forget NAME     delete what the last decision on an entry dropped, before the 30 minutes are over
+  desk-code LABEL          make a code for one new passkey of the steward's desk and print it; it works for 10 minutes. LABEL says whose or which
+  desk-passkeys            list the passkeys that open the desk, each with its number
+  desk-passkey-remove N    end one with its sessions, as for a lost phone
+  desk-close               end every session of the desk at once; the passkeys stay
+  desk-log [DAYS]          who decided what on the showcase, over DAYS days, 1 to 400 (default 30)
   gateway-invite NOTE --id ID --url https://HOST
                            make a one-time invite for another community gateway to enroll in the Constellation, tied to that one id
                            and that one address together
@@ -779,6 +793,9 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		return adminTools(ctx, st, cmd, rest, out, now)
 	case "showcase-queue", "showcase-picture", "showcase-approve", "showcase-ask", "showcase-decline", "showcase-decline-key", "showcase-remove":
 		return adminEntries(ctx, st, cmd, rest, out, now)
+	case "showcase-dress", "showcase-box", "showcase-feature", "showcase-unfeature", "showcase-undo", "showcase-forget",
+		"desk-code", "desk-passkeys", "desk-passkey-remove", "desk-close", "desk-log":
+		return adminDesk(ctx, st, cmd, rest, out, now)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}

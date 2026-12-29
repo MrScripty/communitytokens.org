@@ -45,13 +45,16 @@ func TestWindowsParts(t *testing.T) {
 	own := regexp.MustCompile(`border-color: #(404040|606060|808080) #fff|\bgroove\b|\bridge\b|accent-color`)
 	raised := regexp.MustCompile(`border-color: #fff #(404040|606060|808080)`)
 	seen := 0
+	sheets := map[string]string{"desk.css": string(deskStyle)} // the site does not serve the steward's
 	for _, name := range lookSheets() {
-		if name == "frame.css" {
-			continue
-		}
-		for _, r := range cssRule.FindAllStringSubmatch(comment.ReplaceAllString(read(t, name), ""), -1) {
+		sheets[name] = read(t, name)
+	}
+	delete(sheets, "frame.css")
+	for name, sheet := range sheets {
+		for _, r := range cssRule.FindAllStringSubmatch(comment.ReplaceAllString(sheet, ""), -1) {
 			pictured := strings.Contains(r[2], "border-image")
-			if m := own.FindString(r[2]); m != "" && !pictured || raised.MatchString(r[2]) && !pictured {
+			if m := own.FindString(r[2]); m != "" && !pictured && !strings.Contains(r[1], "range") || // the frame has no slider
+				raised.MatchString(r[2]) && !pictured {
 				t.Errorf("%s: %s draws an edge of its own %s", name, strings.TrimSpace(r[1]), m)
 			}
 			for _, sel := range strings.Split(r[1], ",") {

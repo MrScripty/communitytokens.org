@@ -250,10 +250,13 @@ func makerStrip(e store.ShowcaseEntry) string {
 // hasPages reports whether that picture shows a book.
 func hasPages(e store.ShowcaseEntry) bool { return web.KindOf(e.Kind).Object == "book" }
 
+// inFrame reports whether it shows a picture in a frame.
+func inFrame(e store.ShowcaseEntry) bool { return web.KindOf(e.Kind).Object == "frame" }
+
 // makerKey is the version of the picture of a maker's entry. A version of the entry never changes, and
-// the steward may give it the strip later.
+// the steward may give it the strip or another look later.
 func makerKey(e store.ShowcaseEntry) string {
-	return drawnKey("maker", e.Revision, e.Pool, makerStrip(e), hasPages(e))
+	return drawnKey("maker", entryVersion(e), e.Pool, makerStrip(e), hasPages(e), inFrame(e))
 }
 
 func makerPreviewPath(e store.ShowcaseEntry) string {
@@ -277,7 +280,10 @@ func (g *Gateway) makerPreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this picture cannot be drawn now", http.StatusInternalServerError)
 		return
 	}
-	box := preview.Box{Entry: e.Name, Title: e.Title, Line: e.Line, Cover: e.Cover, Pool: e.Pool, Strip: makerStrip(e), Pages: hasPages(e)}
+	box := preview.Box{Entry: e.Name, Title: e.Title, Line: e.Line, Cover: e.Cover, Pool: e.Pool, Strip: makerStrip(e), Pages: hasPages(e), Framed: inFrame(e)}
+	if e.Look.ID != "" {
+		box.Cover = e.Look.Cover
+	}
 	box.Side, box.Ink = makerEntry(e).BoxColours()
 	g.serveDrawn(w, r, makerKey(e), box.PNG)
 }

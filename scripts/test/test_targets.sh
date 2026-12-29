@@ -151,15 +151,17 @@ check "it goes to the hub's host" "${hub} " "$(hosts)"
 check "it uploads to the hub's host" "${hub}:/tmp/ct-deploy.stub/" "$(cat "${work}/scp")"
 check "it checks the hub's site" "communitytokens.org " "$(sites)"
 different=
-for f in remote.sh Caddyfile ct-gateway.service caddy.service ct-backup.sh ct-backup.service ct-backup.timer; do
+for f in remote.sh Caddyfile ct-gateway.service caddy.service ct-backup.sh ct-backup.service ct-backup.timer ct-alert.sh ct-alert.service ct-alert.timer; do
 	cmp -s "${work}/up/${f}" "${root}/deploy/${f}" || different="${different} ${f}"
 done
 cmp -s "${work}/up/backup.env" "${root}/deploy/aws/backup.env" || different="${different} backup.env"
+cmp -s "${work}/up/alert.env" "${root}/deploy/aws/alert.env" || different="${different} alert.env"
 check "the hub gets this checkout's files byte for byte" "" "${different}"
 check "the hub gets the release, its licence texts and its configuration" \
-	"BUILDINFO Caddyfile LICENSE SHA256SUMS THIRD_PARTY_NOTICES backup.env caddy.service ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-backup.service ct-backup.sh ct-backup.timer ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64 ct-gateway-linux-arm64 ct-gateway.service install.sh remote.sh " \
+	"BUILDINFO Caddyfile LICENSE SHA256SUMS THIRD_PARTY_NOTICES alert.env backup.env caddy.service ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-alert.service ct-alert.sh ct-alert.timer ct-backup.service ct-backup.sh ct-backup.timer ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64 ct-gateway-linux-arm64 ct-gateway.service install.sh remote.sh " \
 	"$(cd "${work}/up" && printf '%s\n' * | sort | tr '\n' ' ')"
 check "the hub's unit answers the Vancouver address too" 1 "$(grep -c '^ExecStart=.* --alias vancouver\.communitytokens\.org$' "${work}/up/ct-gateway.service")"
+check "the hub's unit mails the steward" 1 "$(grep -c '^ExecStart=.* --alert-dir /var/lib/ct-alert ' "${work}/up/ct-gateway.service")"
 check "the hub's unit takes the games and apps that makers send" 1 "$(grep -c '^ExecStart=.* --showcase-entries ' "${work}/up/ct-gateway.service")"
 
 # Another gateway.
@@ -172,6 +174,7 @@ check "it checks frankfurt's site alone" "frankfurt.communitytokens.org " "$(sit
 check "the unit serves frankfurt's domain and name, and drops the Vancouver address" \
 	'ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --domain frankfurt.communitytokens.org --gateway-name "Test Town Gateway"' \
 	"$(grep '^ExecStart=' "${work}/up/ct-gateway.service")"
+check "frankfurt gets no part of the steward's mails" "" "$(find "${work}/up" -name '*alert*')"
 check "frankfurt takes no entries for the showcase" 0 "$(grep -c '^[^#].*--showcase-entries' "${work}/up/ct-gateway.service")"
 check "remote.sh checks frankfurt's domain" "readonly DOMAIN=frankfurt.communitytokens.org" "$(grep '^readonly DOMAIN=' "${work}/up/remote.sh")"
 check "remote.sh differs from the checkout in that one line" 1 "$(diff "${root}/deploy/remote.sh" "${work}/up/remote.sh" | grep -c '^>')"
@@ -198,7 +201,7 @@ for text in "upload 25 files to ${far}" "ct-beacon.service" "+readonly DOMAIN=fr
 done
 deploy_run --dry-run
 check "a dry run for the hub succeeds and reaches no host or site" "0 " "${rc} $(cat "${work}/ssh" "${work}/scp" "${work}/curl")"
-says "it names the hub's 24 files and host" "upload 24 files to ${hub}"
+says "it names the hub's 28 files and host" "upload 28 files to ${hub}"
 if grep -q '^[+-]' "${work}/out"; then fail "it fills nothing in for the hub"; else pass "it fills nothing in for the hub"; fi
 
 # A dry run is of a deploy: with another mode, in either order, it stops before the first connection.

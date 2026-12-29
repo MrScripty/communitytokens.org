@@ -60,6 +60,7 @@ are our own.
 ## Consequences
 
 - A page that moves into the frame takes its parts by their classes, and a change to a part is one edit.
+- The steward's desk (ADR 0090) stands outside the frame and takes the same parts from `frame.css`, which its host serves too.
 - An edge is a small picture, so a page asks for up to eight more files, of less than 500 bytes each. Until they
   arrive, and where a browser refuses them, the border shows the same light and shade in two tones.
 - Title bars and buttons that grew to 44 px move what stands below them on a phone by a few pixels.

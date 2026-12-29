@@ -250,3 +250,37 @@ func TestMakerBoxes(t *testing.T) {
 		}
 	}
 }
+
+// TestCoverFillsTheFront: on the picture of a link the cover fills the front as it does on the shelf, with the
+// strip and without it. A picture in a frame shows whole there, on its mat.
+func TestCoverFillsTheFront(t *testing.T) {
+	t.Parallel()
+	cover := image.NewRGBA(image.Rect(0, 0, 72, 96))
+	draw.Draw(cover, cover.Rect, image.NewUniform(color.RGBA{G: 200, A: 255}), image.Point{}, draw.Src)
+	for _, pool := range []bool{false, true} {
+		for _, framed := range []bool{false, true} {
+			m, err := Box{Entry: "moss", Title: "Moss", Pool: pool, Strip: "Made with community computers", Framed: framed, Side: color.RGBA{R: 200, A: 255}}.draw(cover, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bottom := frontY1 - 4
+			if pool {
+				bottom -= stripH
+			}
+			mat := 0
+			for x := frontX0 + 3; x < frontX1-3; x++ {
+				for _, y := range []int{frontY0 + 3, (frontY0 + bottom) / 2, bottom} {
+					switch c := m.RGBAAt(x, y); {
+					case c.R > 150 && c.B > 120:
+						mat++
+					case c.G < 120:
+						t.Fatalf("strip %v, frame %v: at %d,%d the front is bare: %v", pool, framed, x, y, c)
+					}
+				}
+			}
+			if (mat > 0) != framed {
+				t.Errorf("strip %v, frame %v: %d dots of a mat", pool, framed, mat)
+			}
+		}
+	}
+}

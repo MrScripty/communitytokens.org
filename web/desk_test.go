@@ -1,0 +1,34 @@
+package web
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// TestDeskSheets: every page of the steward's desk, and what stands in its frames, takes the windows, buttons and
+// fields from the frame's sheet, ahead of all others, and the desk's host serves each sheet that they name. The
+// page of an entry stands there without a script.
+func TestDeskSheets(t *testing.T) {
+	e := Entry{Guest: true, Name: "moss-grove", Kind: "game", Title: "Moss Grove", Line: "A garden of moss.", Address: "https://moss.example.org/", By: "Ada", Verb: "Play", Cover: "/img/showcase/moss.webp"}
+	sheet := regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)">`)
+	for name, page := range map[string][]byte{
+		"a word":          DeskPage("word", DeskWord{Head: "Hello", Text: "Nothing waits.", Back: "/", Way: "Back"}),
+		"the shelf":       DeskShelf(e),
+		"an entry's page": DeskEntryPage(e),
+	} {
+		var sheets []string
+		for _, m := range sheet.FindAllStringSubmatch(string(page), -1) {
+			sheets = append(sheets, m[1])
+			if _, _, own := DeskFile(m[1]); !own && !DeskShares(m[1]) {
+				t.Errorf("%s names %s, which the desk does not serve", name, m[1])
+			}
+		}
+		if len(sheets) < 2 || sheets[0] != "/frame.css" {
+			t.Errorf("%s has the sheets %q, want the frame's first", name, sheets)
+		}
+		if name == "an entry's page" && strings.Contains(string(page), "<script") {
+			t.Errorf("%s has a script", name)
+		}
+	}
+}

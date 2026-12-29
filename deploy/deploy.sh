@@ -98,8 +98,8 @@ load_infra() {        # load_infra NAME: the gateway to work on, "" for the hub
 }
 
 # render_config: for a target, copy the files a host gets to a temporary folder with the target's
-# domain and name filled in, and upload those. The hub alone takes entries for the showcase, so a
-# target's unit loses that flag (ADR 0078). The hub's files are uploaded from the checkout.
+# domain and name filled in, and upload those. The hub alone takes entries for the showcase and mails its
+# steward about them, so a target's unit loses both flags (ADR 0078, 0090). The hub's files are uploaded from the checkout.
 render_config() {
 	local out=${ctl}/config f line
 	if [[ -z "${target_name}" ]]; then return 0; fi
@@ -110,7 +110,7 @@ render_config() {
 	if [[ -f "${target_backup}" ]]; then cp "${target_backup}" "${out}/aws/backup.env"; fi
 	sed "s/${HUB_DOMAIN//./\\.}/${DOMAIN}/g" "${here}/Caddyfile" >"${out}/Caddyfile"
 	sed "s/^readonly DOMAIN=${HUB_DOMAIN//./\\.}\$/readonly DOMAIN=${DOMAIN}/" "${here}/remote.sh" >"${out}/remote.sh"
-	sed -e '/^ExecStart=/s/ --showcase-entries / /' \
+	sed -e '/^ExecStart=/s/ --showcase-entries / /' -e '/^ExecStart=/s# --alert-dir /var/lib/ct-alert # #' \
 		-e "/^ExecStart=/s/ --alias ${HUB_ALIAS//./\\.}\$/ --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"/" \
 		"${here}/ct-gateway.service" >"${out}/ct-gateway.service"
 	for line in "Caddyfile:${DOMAIN} {" "Caddyfile:www.${DOMAIN} {" "remote.sh:readonly DOMAIN=${DOMAIN}"; do
@@ -120,6 +120,9 @@ render_config() {
 		die "deploy/ct-gateway.service has no place for the domain ${DOMAIN}"
 	if grep -q -- '^ExecStart=.*--showcase-entries' "${out}/ct-gateway.service"; then
 		die "deploy/ct-gateway.service leaves --showcase-entries in: a gateway other than the hub takes entries for the showcase"
+	fi
+	if grep -q -- '^ExecStart=.*--alert-dir' "${out}/ct-gateway.service"; then
+		die "deploy/ct-gateway.service leaves --alert-dir in: a gateway other than the hub mails the steward"
 	fi
 	config=${out}
 }
@@ -342,6 +345,12 @@ upload_files() { # the files a deploy uploads, into files
 	for f in ct-backup.sh ct-backup.service ct-backup.timer aws/backup.env; do
 		if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi
 	done
+	# The steward's mails (ADR 0090), from the hub alone, which takes the entries that they tell of.
+	if [[ -z "${target_name}" ]]; then
+		for f in ct-alert.sh ct-alert.service ct-alert.timer aws/alert.env; do
+			if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi
+		done
+	fi
 	# The hub lists the other gateways and sends no heartbeat, so it gets no beacon.
 	if [[ -n "${target_name}" && -f "${config}/ct-beacon.service" ]]; then files+=("${config}/ct-beacon.service"); fi
 }

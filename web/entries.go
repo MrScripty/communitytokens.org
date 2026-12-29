@@ -90,6 +90,11 @@ type Entry struct {
 	Floor               string // the scenery behind the figures
 	Back                string // the heading on the back of the box
 
+	// Dressed is the number of the side that the steward gave another maker's box (internal/store/desk.go), or 0.
+	// Front and Big say that the box stands in front of the others, and has the landing page's first place.
+	Dressed    int
+	Front, Big bool
+
 	// Trailer and Shop are two more links on another maker's own site or on somebody else's, empty where there
 	// is none.
 	Trailer, Shop string

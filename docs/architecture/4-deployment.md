@@ -21,7 +21,7 @@ A target's gateway has the same parts as the hub, on its own server, with these 
 | What | For the hub | For a target | Source |
 |---|---|---|---|
 | Uploaded files | the checkout's, as they are | a temporary copy of the Caddyfile, `ct-gateway.service` and `remote.sh` with the target's domain and name filled in | `deploy/deploy.sh:98-126` |
-| `ct-gateway serve` | `--showcase-entries --alias vancouver.communitytokens.org` | `--domain` and `--gateway-name` in their place, so the hub alone takes entries from makers (ADR 0078) | `deploy/ct-gateway.service:11-17` |
+| `ct-gateway serve` | `--showcase-entries --alert-dir /var/lib/ct-alert --alias vancouver.communitytokens.org` | `--domain` and `--gateway-name` in their place, so the hub alone takes entries from makers and mails its steward (ADR 0078, ADR 0090) | `deploy/ct-gateway.service:11-17` |
 | Heartbeat to the hub | none: the hub keeps the list | `ct-beacon.service`, started once the gateway is enrolled at the hub | `deploy/deploy.sh:345-346`; `deploy/remote.sh:357-393` |
 | Names in AWS | `ct-gateway` | `ct-gateway-NAME` | `deploy/aws/create-infra.sh:180` |
 | DNS | `communitytokens.org` and `*.communitytokens.org` | `NAME.communitytokens.org` and `*.NAME.communitytokens.org`; a change that names anything else is refused | `deploy/aws/create-infra.sh:72-88`; `deploy/target.sh` |
@@ -115,7 +115,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | Two A records, TTL 300 | `communitytokens.org` and `*.communitytokens.org`, both `UPSERT` to the Elastic IP | `deploy/aws/create-infra.sh:190-193`, `:261-262`; `deploy/aws/infra.env:6` |
 | `caddy.service`, user `caddy`, ports 80 and 443 | `User=caddy`; `CAP_NET_BIND_SERVICE` is its one capability | `deploy/caddy.service:12-15`, `:27-29` |
 | Caddy 2.11.9 | pinned version, installed as `/usr/local/bin/caddy` | `deploy/remote.sh:48`, `:424` |
-| `ct-gateway.service`, user `ct`, two listeners | `ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --showcase-entries --alias vancouver.communitytokens.org` | `deploy/ct-gateway.service:15-17`; `cmd/ct-gateway/main.go:87-88` |
+| `ct-gateway.service`, user `ct`, two listeners | `ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --showcase-entries --alert-dir /var/lib/ct-alert --alias vancouver.communitytokens.org` | `deploy/ct-gateway.service:15-17`; `cmd/ct-gateway/main.go:87-88` |
 | Caddy to `127.0.0.1:8080` | `reverse_proxy 127.0.0.1:8080` with `flush_interval -1` for the apex and every box host | `deploy/Caddyfile:38-42`, `:49-57` |
 | Caddy to `127.0.0.1:8081` | `on_demand_tls { ask http://127.0.0.1:8081/internal/tls-ask }` | `deploy/Caddyfile:10-14`; `internal/gateway/api.go:211-217` |
 | Caddy to Let's Encrypt | `cert_issuer acme`, no account email | `deploy/Caddyfile:7-8` |
@@ -123,6 +123,7 @@ Grey boxes are systems run by others; yellow cylinders hold data on disk.
 | `/var/lib/ct/ct.db` | the gateway's `--db` flag and its default | `deploy/ct-gateway.service:17`; `cmd/ct-gateway/main.go:26` |
 | `/var/lib/ct/backups`, copied from `ct.db` | the deploy job runs SQLite's online backup as user `ct` before each switch | `deploy/remote.sh:70`, `:494-507`, `:635` |
 | `ct-backup.service` to S3 | each night at 09:20 UTC, up to 20 minutes later: SQLite's online backup, an integrity check, gzip, and one PUT signed with the instance role. It does nothing until `BACKUP_BUCKET` names a bucket ([ADR 0061](../adr/0061-nightly-off-server-backups.md)) | `deploy/ct-backup.timer:7-9`; `deploy/ct-backup.sh:160-193`; `deploy/aws/backup.env:6-10` |
+| `ct-alert.service` to SNS, on the hub | each minute, when `/var/lib/ct-alert/out` holds a mail of the gateway's: one signed `Publish` for each. It sends none until `ALERT_TOPIC` names a topic ([ADR 0090](../adr/0090-the-steward-decides-at-a-desk-behind-a-passkey.md)) | `deploy/ct-alert.timer`; `deploy/ct-alert.sh`; `deploy/aws/alert.env` |
 | sshd on TCP 22 | comes from the Ubuntu image; the repository opens the port in the security group and pins the host keys | `deploy/aws/create-infra.sh:220`; `deploy/aws/known_hosts:1-6` |
 | ct-agent dials `wss://communitytokens.org/agent/connect` | default server `https://communitytokens.org`; header `Authorization: Bearer` with the box token | `internal/agent/agent.go:52-53`, `:1425-1436` |
 | Gateway accepts the agent | route `/agent/connect` to `Hub.ServeAgent`, which looks the box up by the token's hash | `internal/gateway/api.go:164`; `internal/gateway/hub.go:469-482` |
@@ -174,6 +175,13 @@ ct-agent opens the connection, and each consumer call reaches the laptop back al
 | S3 bucket | `communitytokens-backup-GATEWAY-REGION`, where `GATEWAY` is `hub` or the target's name, in the gateway's region; public access blocked, TLS required, SSE-S3, versions kept | `deploy/aws/create-backup.sh:185-203` |
 | Expiry | copies after 35 days, each month's first copy after 400, a deleted copy's old version after 7 more | `deploy/aws/create-backup.sh:37`, `:204-209` |
 | Instance role and profile | named after the bucket; may only `s3:PutObject` under `db/` of that bucket, to a key that is free | `deploy/aws/create-backup.sh:212-242` |
+
+`deploy/aws/create-alerts.sh` makes what the hub's mails to the steward need, and writes the topic's name to `deploy/aws/alert.env`. It asks for the steward's address at a prompt and keeps it nowhere. `--check` says whether the subscription is confirmed.
+
+| Resource | Value | Source |
+|---|---|---|
+| SNS topic | `communitytokens-steward` in `ca-central-1`, with one subscription by email | `deploy/aws/create-alerts.sh` |
+| Second policy on the hub's role | `send-alerts`: `sns:Publish` to that topic alone | `deploy/aws/create-alerts.sh` |
 
 ### Firewall (security group ingress)
 
@@ -264,12 +272,13 @@ flowchart TB
 | Unit | User | Starts | Restart | Limits that matter here | Source |
 |---|---|---|---|---|---|
 | `caddy.service` | caddy | `/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile` | on failure, after 5 s | one capability, `CAP_NET_BIND_SERVICE`; `ProtectSystem=strict`; state in `/var/lib/caddy` at mode 0700; reload through `/run/caddy/admin.sock` | `deploy/caddy.service:11-29`, `:32`; `deploy/Caddyfile:4-5` |
-| `ct-gateway.service` | ct | `/opt/ct/ct-gateway serve` with the flags above | always, after 2 s, with no start limit | no capabilities; writable path `/var/lib/ct` only; `IPAddressDeny=any` with `IPAddressAllow=localhost`; binds `tcp:8080` and `tcp:8081` only; 20 s to stop, of which the gateway uses up to 15 s for requests in flight | `deploy/ct-gateway.service:9-27`, `:40-42`, `:59-65`; `cmd/ct-gateway/main.go:27` |
+| `ct-gateway.service` | ct | `/opt/ct/ct-gateway serve` with the flags above | always, after 2 s, with no start limit | no capabilities; writable paths `/var/lib/ct` and, where it exists, `/var/lib/ct-alert`; `IPAddressDeny=any` with `IPAddressAllow=localhost`; binds `tcp:8080` and `tcp:8081` only; 20 s to stop, of which the gateway uses up to 15 s for requests in flight | `deploy/ct-gateway.service:9-27`, `:40-42`, `:59-65`; `cmd/ct-gateway/main.go:27` |
 | `ct-deploy-ID.service` | root | `/bin/bash /var/lib/ct-deploy/ID/remote.sh job ID KIND`, through `systemd-run --collect` | none; removed when it ends | detached from the SSH session, so a dropped connection leaves the job to finish | `deploy/remote.sh:7-11`, `:132-146` |
 | `ct-backup.service` | ct | `/usr/local/lib/ct/ct-backup.sh`, from `ct-backup.timer` each night at 09:20 UTC with a random delay of up to 20 minutes; a night missed while the server was off runs at its next start | none; a failed run leaves the unit failed | no capabilities; writable paths `/var/lib/ct` and `/var/lib/ct-backup`; 2 h at most | `deploy/ct-backup.service:11-26`, `:38-40`; `deploy/ct-backup.timer:7-9` |
+| `ct-alert.service`, on the hub | ct-alert | `/usr/local/lib/ct/ct-alert.sh`, from `ct-alert.timer` each minute, only when `/var/lib/ct-alert/out` holds something | none; a refused mail leaves the unit failed | a user of its own, since a process of `ct` could reach the database through `/proc`; no capabilities; writable path `/var/lib/ct-alert` only, which `ct` owns and shares with the group `ct-alert`; `/var/lib/ct` and `/var/lib/ct-backup` out of sight; no port; no private or link-local address except loopback and the metadata address | `deploy/ct-alert.service`; `deploy/ct-alert.timer` |
 | `ct-beacon.service`, on a gateway other than the hub | ct | `/opt/ct/ct-gateway beacon run`, only when `/var/lib/ct-beacon/constellation-beacon.json` exists | on failure, after 30 s, with no start limit | no capabilities; no writable path; `/var/lib/ct` out of sight; no port; no private, link-local or metadata address except loopback | `deploy/ct-beacon.service` |
 
-Caddy's and the gateway's units are enabled on every deploy (`deploy/remote.sh:477`). Their logs go to the systemd journal; Caddy keeps no access log, and its log filter deletes the headers and query parameter that carry keys, tokens and enrollment codes (`deploy/Caddyfile:21-35`; `deploy/caddy.service:3`). [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers the hardening line by line.
+Caddy's and the gateway's units are enabled on every deploy (`deploy/remote.sh:477`). Their logs go to the systemd journal; Caddy keeps no access log, and its log filter deletes the headers and query parameter that carry keys, tokens, enrollment codes and cookies (`deploy/Caddyfile:21-35`; `deploy/caddy.service:3`). [6-security-privacy-and-limits.md](6-security-privacy-and-limits.md) covers the hardening line by line.
 
 ### Listening ports
 
@@ -291,6 +300,7 @@ The TLS approval route, `GET /internal/tls-ask`, is served on the internal liste
 | Deploy job | `github.com`, Caddy's release download | only when the installed Caddy is another version; the download must match a pinned SHA-256 and SHA-512 before it is installed | `deploy/remote.sh:407-424` |
 | Deploy job | the Ubuntu package mirrors set in the image | only when `sqlite3` is missing | `deploy/remote.sh:436-440` |
 | Nightly copy | S3 in the gateway's region, over HTTPS, and the instance metadata address `169.254.169.254` | each night, when `BACKUP_BUCKET` names a bucket | `deploy/ct-backup.sh:90-120` |
+| ct-alert, on the hub | SNS in `ca-central-1`, over HTTPS, and the instance metadata address `169.254.169.254` | when a mail waits and `ALERT_TOPIC` names a topic | `deploy/ct-alert.sh` |
 | ct-beacon, on a gateway other than the hub | `https://gateway.communitytokens.org` | once a minute by default, once the gateway is enrolled at the hub | `deploy/ct-beacon.service`; `internal/gateway/beacon.go` |
 | ct-gateway | localhost only | always: agents and consumers come to it | `deploy/ct-gateway.service:59-62` |
 
