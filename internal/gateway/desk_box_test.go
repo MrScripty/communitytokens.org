@@ -9,17 +9,26 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
-// calmCover is a cover of one colour as a maker sends it: small, so that the race detector gets through it.
+// calmCover is a cover of one colour as a maker sends it: small, so that the race detector gets through it,
+// and drawn once for each colour.
 func calmCover(t *testing.T, c color.Color) string {
 	t.Helper()
-	return base64.StdEncoding.EncodeToString(coverPNG(t, coverPlain(720, 960, c)))
+	if sent, ok := calmCovers.Load(c); ok {
+		return sent.(string)
+	}
+	sent := base64.StdEncoding.EncodeToString(coverPNG(t, coverPlain(720, 960, c)))
+	calmCovers.Store(c, sent)
+	return sent
 }
+
+var calmCovers sync.Map
 
 // coverAt is the address of a live entry's cover, as the public list has it.
 func (e entryEnv) coverAt(name string) string {

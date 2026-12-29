@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,8 +29,32 @@ func newShelfEnv(t *testing.T, tune ...func(*Gateway)) entryEnv {
 	t.Helper()
 	return entryEnv{newGatewayEnv(t, newFakeClock(), append([]func(*Gateway){func(g *Gateway) {
 		press := newCoverPress()
-		g.Site, g.ShowcaseEntries, g.cover, g.drawn.press = web.Handler(), true, press.normal, press
+		g.Site, g.ShowcaseEntries, g.cover, g.drawn.press = web.Handler(), true, pressedOnce(press.normal), press
 	}}, tune...)...)}
+}
+
+// pressed holds each cover that a test of the shelf sent, by its bytes and by whether it stays whole.
+var pressed sync.Map
+
+// pressedOnce scales a picture the first time a test sends it. The tests of the shelf send the same few, and
+// under the race detector on two processors the scaling took a large part of the package's time limit. The
+// tests of the scaling itself, in entry_cover_test.go and entry_cover_whole_test.go, call it each time.
+func pressedOnce(normal func(raw []byte, whole bool) ([]byte, string, error)) func([]byte, bool) ([]byte, string, error) {
+	type cover struct {
+		out   []byte
+		ctype string
+	}
+	return func(raw []byte, whole bool) ([]byte, string, error) {
+		key := fmt.Sprintf("%x %t", sha256.Sum256(raw), whole)
+		if c, ok := pressed.Load(key); ok {
+			return slices.Clone(c.(cover).out), c.(cover).ctype, nil
+		}
+		out, ctype, err := normal(raw, whole)
+		if err == nil {
+			pressed.Store(key, cover{slices.Clone(out), ctype})
+		}
+		return out, ctype, err
+	}
 }
 
 // shelfOf are the names of the makers' boxes on a page of the showcase, in their order.
