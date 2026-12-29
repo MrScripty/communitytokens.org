@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.30"
+	Version  = "0.1.32"
 	Revision = "dev"
 )
 
@@ -1539,7 +1539,9 @@ func (r *runner) prepare(ctx context.Context) error {
 	r.contexts = engine.ListedContexts(engine.WithKey(ctx, env.EngineKey), info) != nil
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: filterCapabilities(r.probed, c.endpoints), AllowTools: c.allowTools, VouchedOnly: c.vouchedOnly}
-	r.engineDown.Store(false)
+	r.engineMu.Lock()
+	r.engineLost = time.Time{} // the engine_detected below reports it
+	r.engineMu.Unlock()
 	r.report(engineDetected(r.card))
 	return nil
 }
@@ -1654,8 +1656,9 @@ type runner struct {
 	// stopping records that shutting_down went out: serve sets it, and loop reads it after serve
 	// returned.
 	stopping   bool
-	engineDown atomic.Bool // a call found the engine gone, and none has reached it since
-	lastNotice string      // avoids repeating the same advisory notice across reconnects
+	engineMu   sync.Mutex // held over a change of engineLost and its report, so the reports keep its order
+	engineLost time.Time  // when a call or a rescan found the engine gone; zero while it is there
+	lastNotice string     // avoids repeating the same advisory notice across reconnects
 }
 
 // say prints one timestamped status line.
@@ -1841,7 +1844,9 @@ func sharedText(ms []proto.Model) string {
 // name stay unshared. With none left the box stays online with no models, so the gateway refuses
 // their calls with its reason and the next rescan can bring them back. It reports whether the
 // card's models changed; when the engine does not answer, it keeps the set and says why, once
-// until it answers again.
+// until it answers again. A change of the shared set reports models_changed. A rescan that cannot
+// reach the engine reports engine_lost, and the next one that reaches it engine_detected, as calls
+// do.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
 	listed, err := r.listed(ctx, base)
@@ -1850,8 +1855,17 @@ func (r *runner) rescan(ctx context.Context) bool {
 			r.say("rescan: could not read the engine's models, so the shared models stay as they were: %v", err)
 		}
 		r.listDown = true
+		var unreached *url.Error // the request got no answer; an error status or body is an answer
+		switch {
+		case ctx.Err() != nil: // a stop or a drain cut the read off
+		case errors.As(err, &unreached):
+			r.engineGone("a rescan could not reach the engine")
+		default:
+			r.engineBack(time.Now())
+		}
 		return false
 	}
+	defer r.engineBack(time.Now()) // the engine answered now; reported once the card has its models
 	if r.listDown {
 		r.say("rescan: the engine's models can be read again")
 		r.listDown = false
@@ -1894,17 +1908,25 @@ func (r *runner) rescan(ctx context.Context) bool {
 	r.mu.Lock()
 	r.card.Models = shared
 	r.mu.Unlock()
+	changed := &event.ModelsChanged{Models: modelNames(shared)}
 	for _, m := range old {
-		if !slices.Contains(modelNames(shared), m.Name) {
-			r.say("rescan: %s is no longer served; withdrawn", m.Name)
+		if !slices.Contains(changed.Models, m.Name) {
+			changed.Withdrawn = append(changed.Withdrawn, m.Name)
 		}
 	}
+	var contextLines []string
 	for _, m := range shared {
 		if i := slices.IndexFunc(old, func(o proto.Model) bool { return o.Name == m.Name }); i < 0 {
-			r.say("rescan: %s is served again; shared", m.Name)
+			changed.Returned = append(changed.Returned, m.Name)
 		} else if c := contextText(m); c != contextText(old[i]) {
-			r.say("rescan: %s: %s", m.Name, c)
+			contextLines = append(contextLines, m.Name+": "+c)
 		}
+	}
+	if len(changed.Withdrawn)+len(changed.Returned) > 0 { // a new context or order leaves the set as it was
+		r.report(changed)
+	}
+	for _, line := range contextLines {
+		r.say("rescan: %s", line)
 	}
 	return true
 }
@@ -2286,10 +2308,32 @@ done:
 // found the engine gone, or back after it was gone.
 func (r *runner) callEnded(rec *callRecord, endpoint string) {
 	r.report(rec.call(endpoint))
-	switch {
-	case rec.lostEngine() && r.engineDown.CompareAndSwap(false, true):
-		r.report(&event.EngineLost{EngineURL: r.card.Engine.BaseURL, Reason: "a call could not reach the engine"})
-	case rec.reachedEngine() && r.engineDown.CompareAndSwap(true, false):
+	if rec.lostEngine() {
+		r.engineGone("a call could not reach the engine")
+	} else if at := rec.reachedEngine(); !at.IsZero() {
+		r.engineBack(at)
+	}
+}
+
+// engineGone reports engine_lost, with why, unless the engine is already reported gone. Calls and
+// rescans both report through it and engineBack, so an outage writes one engine_lost.
+func (r *runner) engineGone(why string) {
+	r.engineMu.Lock()
+	defer r.engineMu.Unlock()
+	if r.engineLost.IsZero() {
+		r.engineLost = time.Now()
+		r.report(&event.EngineLost{EngineURL: r.currentCard().Engine.BaseURL, Reason: why})
+	}
+}
+
+// engineBack reports engine_detected, with the card's shared models, when the engine was reported
+// gone before it answered at at. An older answer, such as the start of a stream that ends during
+// the outage, says nothing of the engine now.
+func (r *runner) engineBack(at time.Time) {
+	r.engineMu.Lock()
+	defer r.engineMu.Unlock()
+	if !r.engineLost.IsZero() && at.After(r.engineLost) {
+		r.engineLost = time.Time{}
 		r.report(engineDetected(r.currentCard()))
 	}
 }

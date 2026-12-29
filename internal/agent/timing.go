@@ -23,8 +23,8 @@ type callRecord struct {
 
 	mu          sync.Mutex
 	sent, first time.Time
-	answered    bool // an engine call of the request got an answer
-	lost        bool // an engine call of the request got none, while the request went on
+	answered    time.Time // when an engine call of the request last got an answer; zero for none
+	lost        bool      // an engine call of the request got none, while the request went on
 	model       string
 	status      int    // the head frame's status; 0 before one went out
 	last        string // the end or error frame that closed the call; "" before one went out
@@ -90,11 +90,11 @@ func (tm *callRecord) setTokens(prompt, completion int) {
 func (tm *callRecord) lostEngine() bool {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	return tm.lost && !tm.answered
+	return tm.lost && tm.answered.IsZero()
 }
 
-// reachedEngine reports whether the engine answered the call.
-func (tm *callRecord) reachedEngine() bool {
+// reachedEngine is when the engine last answered the call, or zero when it did not.
+func (tm *callRecord) reachedEngine() time.Time {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	return tm.answered
@@ -169,7 +169,7 @@ func (t timedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.rt.RoundTrip(req)
 	tm.mu.Lock()
 	if err == nil {
-		tm.answered = true
+		tm.answered = time.Now()
 	} else if req.Context().Err() == nil {
 		tm.lost = true
 	}
