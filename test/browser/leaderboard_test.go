@@ -355,7 +355,7 @@ func founders(rows ...map[string]any) map[string]any {
 
 // TestLeaderboardAfterDeadline: until the deadline the status line names the last day to join as a
 // founding player, the free places await one, and a line offers the next place. After it, on a page that stayed
-// open too, the line welcomes new computers and the Hall of Fame holds the founding players alone: a place that
+// open too, both lines welcome new computers and the Hall of Fame holds the founding players alone: a place that
 // can no longer be won is not drawn. The invitation to share a computer stays. An answer without a day
 // promises none.
 func TestLeaderboardAfterDeadline(t *testing.T) {
@@ -388,14 +388,14 @@ func TestLeaderboardAfterDeadline(t *testing.T) {
 	reads("Founding players: 2 | Join by 31 December 2026 to be one of them", "harbour kits --- --- --- --- ---", true, "Take place 3", "")
 
 	set(false, "2026-12-31", 2, "harbour", "kits")
-	reads("Founding players: 2 | New computers welcome", "harbour kits", true, "", "")
+	reads("Founding players: 2 | New computers welcome", "harbour kits", true, "Share yours", "")
 	if text := p.text("#hall-window"); strings.Contains(text, "Awaiting") || strings.Contains(text, "CLOSED") {
 		t.Errorf("after the deadline the window says %q", text)
 	}
 	p.snap("closed", "#main")
 
 	set(false, "2026-12-31", 0) // a gateway that started after the deadline has no founding players
-	reads("Founding players: 0 | New computers welcome", "", false, "", "Founding players joined by 31 December 2026.")
+	reads("Founding players: 0 | New computers welcome", "", false, "Share yours", "Founding players joined by 31 December 2026.")
 	p.snap("nobody", "")
 
 	set(true, nil, 7, "harbour")
@@ -729,6 +729,8 @@ func TestLeaderboardCrowd(t *testing.T) {
 		r["class"] = "Infrastructure Architect"
 		f.rows = append(f.rows, r)
 	}
+	f.cardOf["apr"]["display_name"] = "The Quietest Computer In The Basement Of The Old Library On Main" // 64 letters
+	f.cardOf["warden"]["display_name"] = strings.Repeat("Donaudampfschiff", 4)
 	f.rows[1]["display_name"] = "حاسوب (حي) 7"
 	f.rows[2]["display_name"] = "Donaudampfschifffahrtsgesellschaftskapitaen"
 	f.top[0]["calls"], f.top[0]["tokens"], f.top[0]["hours_online"] = 1234567, 98765432109, 12345.6
@@ -753,8 +755,57 @@ func TestLeaderboardCrowd(t *testing.T) {
 		if got := eval[[]string](p, "what runs over", `[...document.querySelectorAll(".lb-screen")].filter((s) => s.scrollWidth > s.clientWidth + 1).map((s) => s.closest(".window").id + " " + s.scrollWidth + " in " + s.clientWidth)`); len(got) > 0 {
 			t.Errorf("%s: %q", vp.name, got)
 		}
+		if got := eval[[]string](p, "names over their machines", `[...document.querySelectorAll("#machines .cab-name")].filter((h) => {
+			const text = (h.querySelector("bdi") || h).getBoundingClientRect(), box = h.getBoundingClientRect();
+			return text.top < box.top || text.bottom > box.bottom || h.scrollHeight > h.clientHeight + 1;
+		}).map((h) => h.textContent)`); len(got) > 0 {
+			t.Errorf("%s: names run out of the head of their machine: %q", vp.name, got)
+		}
 		p.snap("crowd", "")
 		p.finish(&site{port: f.port})
+	}
+}
+
+// TestLeaderboardOffer: whoever opens the page can join from its first screen, before the scores came, while a founding
+// place is free and after the deadline. On a small phone too, the button stands above the taskbar.
+func TestLeaderboardOffer(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startArcadeAPI(t)
+	const offer = `(() => {
+		const a = document.querySelector("#next-player a"), r = a.getBoundingClientRect(), foot = document.querySelector("nav.task").getBoundingClientRect().top;
+		const over = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+		return [document.querySelector("#next-player p").textContent, a.textContent, a.getAttribute("href"),
+			scrollY === 0 && r.top > 0 && r.bottom <= foot && a.contains(over) ? "in sight" : "it ends at " + Math.round(r.bottom) + " and the taskbar begins at " + Math.round(foot)].join(" / ");
+	})()`
+	const later = "There is room for your computer. / Share yours / /#share-your-computer / in sight"
+	for _, vp := range []viewport{
+		{name: "leaderboard-offer-375", width: 375, height: 667, scale: 1, mobile: true},
+		{name: "leaderboard-offer-390", width: 390, height: 844, scale: 1, mobile: true},
+		{name: "leaderboard-offer-768", width: 768, height: 1024, scale: 1},
+		{name: "leaderboard-offer-1024", width: 1024, height: 768, scale: 1},
+		{name: "leaderboard-offer-1440", width: 1440, height: 900, scale: 1},
+		{name: "leaderboard-offer-1920", width: 1920, height: 1080, scale: 1},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			f.deal()
+			f.setDown("/api/leaderboard")
+			p := newTab(t, vp)
+			p.expect("/api/leaderboard", 500)
+			openShowcase(p, f.origin()+"/leaderboard")
+			p.wait("the offer before the scores", offer+` === `+jsString(later), 5*time.Second)
+			f.setDown()
+			p.wait("the offer of a place", offer+` === "Place 16 is free. Is it yours? / Take place 16 / /#share-your-computer / in sight"`, 15*time.Second)
+			p.snap("open", "")
+			v := founders(f.rows...)
+			v["recruitment_open"], v["slots"] = false, len(f.rows)
+			f.board(v)
+			p.wait("the offer after the deadline", offer+` === `+jsString(later), 15*time.Second)
+			for _, fault := range eval[[]string](p, "faults", pageFaults) {
+				t.Error(fault)
+			}
+			p.snap("later", "")
+			p.finish(&site{port: f.port})
+		})
 	}
 }
 
@@ -769,6 +820,9 @@ func TestLeaderboardWithoutScripts(t *testing.T) {
 	settles(p, "what it says", `[...document.querySelectorAll("main noscript")].some((n) => n.checkVisibility() && n.textContent.includes("This page needs JavaScript"))`)
 	if got := eval[[]string](p, "waits", `[...document.querySelectorAll("main p")].filter((e) => e.checkVisibility() && e.textContent.startsWith("Waiting")).map((e) => e.id)`); len(got) > 0 {
 		t.Errorf("without scripts %q wait for nothing", got)
+	}
+	if got := p.text("#next-player"); !strings.Contains(got, "There is room for your computer.") || !strings.Contains(got, "Share yours") {
+		t.Errorf("without scripts the first window offers %q", got)
 	}
 	p.snap("page", "#main")
 }

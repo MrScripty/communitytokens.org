@@ -953,6 +953,7 @@ func TestPageCopy(t *testing.T) {
 		`<a class="btn" href="/#get-an-api-key">Get an API key</a>`,
 		"Ready to power the future? Your GPU could help build Public AI.",
 		`<a class="btn" href="/#share-your-computer">Yes!</a>`, `<a class="btn" href="/#how-it-works">Tell me more</a>`,
+		`<p>There is room for your computer.</p><a class="btn go sm" href="/#share-your-computer">Share yours</a>`,
 		`id="lb-status"`, `id="board-error"`, `<tbody id="hall-rows" class="lb-rows" role="rowgroup"></tbody>`,
 		`<tbody id="contrib-rows" class="lb-rows" role="rowgroup"></tbody>`, `<ol id="machines"`,
 		"This page needs JavaScript to read the scores.",

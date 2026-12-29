@@ -286,10 +286,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const until = dayOf(v.founding_until);
     setText($("hall-empty"), until ? "Founding players joined by " + until + "." : "");
     $("hall-empty").hidden = slots > 0 || !until;
-    const next = $("next-player");
-    next.hidden = v.recruitment_open !== true;
-    setText(next.querySelector("p"), "Place " + (founding.length + 1) + " is free. Is it yours?");
-    setText(next.querySelector("a"), "Take place " + (founding.length + 1));
+    // The offer stands on the first screen of the page: the next founding place, and after the deadline what the
+    // page is written with.
+    const place = v.recruitment_open === true ? founding.length + 1 : 0;
+    setText(document.querySelector("#next-player p"), place ? "Place " + place + " is free. Is it yours?" : "There is room for your computer.");
+    setText(document.querySelector("#next-player a"), place ? "Take place " + place : "Share yours");
 
     const top = v.contributors.filter(validContributor);
     fill("contrib-rows", "contrib-title", top.map((r) => [r.box, contributorRow(r)]));
@@ -331,7 +332,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const card = cards.get(h.name);
     const status = onBoards.get(h.name) || card.status;
     const name = el("bdi", "", (text(card.display_name) && card.display_name.trim()) || h.name);
-    const a = el("a", "", el("span", "cab-name", name), el("span", "visually-hidden", status === "online" ? ", awake. " : ", asleep. "),
+    const head = el("span", "cab-name", name);
+    head.title = name.textContent; // a long name ends in dots
+    const a = el("a", "", head, el("span", "visually-hidden", status === "online" ? ", awake. " : ", asleep. "),
       el("span", "cab-screen", ...pets(h.name, status, { kind: h.kind, hardware: card.hardware })), el("span", "cab-panel"),
       el("span", "cab-line", lineOf(text(h.line) ? h.line : "")));
     a.href = "/hero/" + encodeURIComponent(h.name);
