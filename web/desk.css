@@ -59,6 +59,18 @@
   background: #d9ffd0;
 }
 
+/* On a phone the page of an entry begins with what the answer needs. The first page has the way to the shelf. */
+@media (max-width: 799px) {
+  .steward:has(.decide) .top-bar .btn {
+    display: none;
+  }
+
+  .steward main.two:has(.decide) {
+    gap: 12px;
+    padding-top: 8px;
+  }
+}
+
 .btn.small {
   min-height: 2.75rem;
   padding: 0.2rem 0.8rem 0.3rem;
@@ -282,22 +294,20 @@
 /* ---- The box in its frame ---- */
 
 .stage-win {
+  display: grid;
   align-self: start;
-}
-
-.stage-win .titlebar {
-  flex-wrap: wrap;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .stage-win h2 {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .views {
   display: flex;
   flex-wrap: wrap;
-  max-width: 100%;
-  margin-left: auto;
+  order: 1;
+  padding: 0 6px 6px;
 }
 
 .views button {
@@ -374,8 +384,16 @@
   opacity: 0.6;
 }
 
+/* Where a phone is short, the shelf in the frame ends sooner: the front of the box shows above the bar. */
+@media (max-width: 799px) {
+  .stage-win:has(+ .decide) .view.phone {
+    max-height: max(12rem, calc(100svh - 12.25rem));
+  }
+}
+
 .under {
   display: grid;
+  order: 2;
   gap: 4px;
   padding: 0.2rem 0.6rem 0.6rem;
 }
@@ -796,33 +814,45 @@
 }
 
 /* The bar keeps to the foot of the screen. A phone set to big words would fill the screen with it, so its
-   words grow to one and a third and Approve takes a row of its own. */
-.decide {
+   words grow to one and a third. */
+.no {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.no .btn {
+  flex: 1 1 8.5rem;
+  min-height: 3.25rem;
+  font-size: min(1.125rem, 24px);
+}
+
+.yes {
   position: fixed;
   inset: auto 0 0;
   z-index: 40;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   background: var(--grey);
   border-top: 3px solid #fff;
 }
 
-.decide .btn {
-  flex: 0 1 auto;
-  min-height: min(3.5rem, 64px);
-  padding: 0.3rem 0.6rem 0.4rem;
-  font-size: min(1.0625rem, 23px);
-  text-align: center;
+.yes .btn {
+  min-height: min(3.75rem, 68px);
+  padding: 0.3rem 0.5rem 0.4rem;
 }
 
-.decide .btn[data-sheet="ask"] {
-  flex: 1 1 min(5.5rem, 110px);
+.yes .open {
+  font-size: min(1.125rem, 22px);
 }
 
-.decide .btn.big {
-  flex: 1.35 1 min(8.5rem, 200px);
+.yes .open img {
+  flex: none;
+}
+
+.yes .big {
   font-size: min(1.625rem, 34px);
 }
 
@@ -922,19 +952,51 @@ dialog.sheet-up::backdrop {
     --fit: 0.38;
   }
 
+  .stage-win .titlebar,
+  .views {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .stage-win h2 {
+    padding-right: 17rem;
+  }
+
+  .views {
+    align-self: center;
+    justify-self: end;
+    order: 0;
+    padding: 0 4px 0 0;
+  }
+
   .decide {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 40;
+    display: flex;
+    gap: 8px;
     justify-content: end;
+    padding: 10px 12px;
+    background: var(--grey);
+    border-top: 3px solid #fff;
   }
 
-  .decide .btn,
-  .decide .btn[data-sheet="ask"] {
-    flex: none;
-    padding-inline: 1.6rem;
+  .yes {
+    position: static;
+    display: flex;
+    padding: 0;
+    border: 0;
   }
 
-  .decide .btn.big {
+  .no .btn,
+  .yes .btn {
     flex: none;
-    min-width: 18rem;
+    min-height: 3.5rem;
+    padding-inline: 1.4rem;
+  }
+
+  .yes .big {
+    min-width: 16rem;
   }
 
   dialog.sheet-up {
@@ -950,31 +1012,20 @@ dialog.sheet-up::backdrop {
 }
 
 @media (max-width: 379px) {
-  .top-bar .btn,
-  .stage-win h2 {
+  .top-bar .btn {
     display: none;
   }
 
-  .views {
-    flex: 1;
-  }
-
-  .decide {
+  .yes {
     gap: 6px;
     padding-inline: 8px;
   }
 
-  .decide .btn {
-    padding-inline: 0.4rem;
-    font-size: min(1rem, 21px);
+  .yes .open {
+    font-size: min(1.0625rem, 20px);
   }
 
-  .decide .btn[data-sheet="ask"] {
-    flex-basis: min(4.5rem, 90px);
-  }
-
-  .decide .btn.big {
-    flex-basis: min(7rem, 160px);
-    font-size: min(1.375rem, 28px);
+  .yes .big {
+    font-size: min(1.625rem, 28px);
   }
 }

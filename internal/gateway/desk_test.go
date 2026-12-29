@@ -327,7 +327,7 @@ func TestDeskDecides(t *testing.T) {
 	path := "/e/" + sent.Revision
 	wantStatus(t, "the first page", e.at("GET", "/", nil), http.StatusOK, "1 waits", "Moss Garden", path)
 	a := e.at("GET", path, nil)
-	wantStatus(t, "the entry", a, http.StatusOK, "Moss Garden", "From ", "Ada", "https://moss.example.org/play", "It costs money", "Claimed, so look for the calls", "One evening.", "New game", "Community Rules", `href="https://moss.example.org/play" target="_blank" rel="noopener noreferrer nofollow"`)
+	wantStatus(t, "the entry", a, http.StatusOK, "Moss Garden", "From ", "Ada", "https://moss.example.org/play", "It costs money", "Claimed, so look for the calls", "Claims community computers. <a href=\"#strip\">Check</a>", "One evening.", "New game", "Community Rules", `href="https://moss.example.org/play" target="_blank" rel="noopener noreferrer nofollow"`)
 	form := formValues(t, a.page)
 	if form.Get("side") != "11" || form.Get("place") != "top" || form.Get("closer") != "100" || form.Has("pool") {
 		t.Errorf("the form begins with %v", form)

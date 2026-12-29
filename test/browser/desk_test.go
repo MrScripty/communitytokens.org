@@ -307,7 +307,7 @@ func TestDeskWalk(t *testing.T) {
 			deskFaults(t, p, "the entry")
 			p.snap("entry", "")
 			p.snap("entry-whole", "main")
-			for _, off := range eval[[]string](p, "the three answers", `[...document.querySelectorAll(".decide .btn")].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > innerHeight || r.top < 0 || r.left < 0 || r.right > innerWidth; }).map((e) => e.textContent.trim())`) {
+			for _, off := range eval[[]string](p, "the answers", `[...document.querySelectorAll(innerWidth < 800 ? ".yes .btn" : ".decide .btn")].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > innerHeight || r.top < 0 || r.left < 0 || r.right > innerWidth; }).map((e) => e.textContent.trim())`) {
 				t.Errorf("%s runs off the screen", off)
 			}
 			for _, view := range []string{"laptop", "page"} {
@@ -423,7 +423,71 @@ func biggerText(p *tab) {
 // onScreen reports whether an element shows whole on the screen without a scroll, above the bar of answers.
 func onScreen(p *tab, sel string) bool {
 	p.t.Helper()
-	return eval[bool](p, sel+" in sight", `(() => { const e = document.querySelector(`+jsString(sel)+`); if (!e) return false; const r = e.getBoundingClientRect(), bar = document.querySelector(".decide"); return r.height > 0 && r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= (bar && !bar.contains(e) ? bar.getBoundingClientRect().top : innerHeight); })()`)
+	return eval[bool](p, sel+" in sight", `(() => { const e = document.querySelector(`+jsString(sel)+`); if (!e) return false; const r = e.getBoundingClientRect(), bar = document.querySelector(".yes"); return r.height > 0 && r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= (bar && !bar.contains(e) ? bar.getBoundingClientRect().top : innerHeight); })()`)
+}
+
+// deskWords are the words on the screen of an entry's page beside those of the shelf in its frame.
+const deskWords = `[...document.querySelectorAll(".top-bar p, .top-bar a:not(p a), .notices p, .stage-win h2, .yes .btn, .no .btn, .views button, .slip, .dress, .checks")].filter((e) => {
+	const r = e.getBoundingClientRect(), bar = document.querySelector(".yes");
+	return e.checkVisibility() && (bar.contains(e) || r.top < bar.getBoundingClientRect().top - 12);
+}).map((e) => e.innerText.trim().replace(/\s+/g, " ").replace(/ in a new tab$/, ""))`
+
+// TestDeskFirstScreen: the approval is simple. On a phone the first screen after the mail's link has the front of
+// the box, the button that opens the work, and Approve. Everything else waits below, but for what asks for a
+// second look, which stands above the box in few words. 664 pixels are what Safari leaves of an iPhone's 844.
+func TestDeskFirstScreen(t *testing.T) {
+	skipWithoutBrowser(t)
+	list := deskMakers(t)
+	list[2].Claims = true
+	const front = `(() => { const f = document.querySelector("#stage"), at = f.getBoundingClientRect(), c = f.contentDocument.querySelector(".cover.sent").getBoundingClientRect(), by = at.width / f.offsetWidth;
+		return at.top + c.bottom * by <= document.querySelector(".yes").getBoundingClientRect().top && at.top + c.top * by >= 0; })()`
+	for _, size := range [][2]int64{{390, 664}, {390, 844}, {360, 640}, {320, 568}, {1440, 900}} {
+		t.Run(fmt.Sprintf("first-%d-%d", size[0], size[1]), func(t *testing.T) {
+			s, revisions := startDesk(t, list)
+			adminCommand(t, s, "showcase-approve", revisions[1])
+			changed := changeLive(t, s, "quiet-water", revisions[2])
+			p := newTab(t, viewport{name: t.Name()[strings.LastIndex(t.Name(), "/")+1:], width: size[0], height: size[1], scale: 2, mobile: size[0] < 800})
+			p.dir = stewardDir(t)
+			phone(p, true)
+			register(p, s, deskCode(t, s, "Sev's phone"))
+			for _, c := range []struct {
+				name, path string
+				words      []string
+			}{
+				{"game", "/e/" + revisions[0], []string{"Steward's desk", "4 wait", "New game by Cy", "Play the game", "Approve"}},
+				{"claims", "/e/" + revisions[2], []string{"Steward's desk", "4 wait", "Claims community computers. Check", "New app by Bo", "Open the app", "Approve"}},
+				{"change", "/e/" + changed + "?newer=1", []string{"Steward's desk", "4 wait", "This is a newer version.", `Look twice: the title mixes alphabets: "Quiet W\u0430ter".`,
+					"Look twice: the address is new: it was https://water.example.org/.", "New: title, address, picture. Compare", "A change by Ada", "Play the game", "Approve"}},
+			} {
+				openDesk(p, deskAt(s, c.path))
+				frameReady(p)
+				deskFaults(t, p, c.name)
+				p.snap(c.name, "")
+				for _, sel := range []string{".yes .open", ".yes .big"} {
+					if !onScreen(p, sel) {
+						t.Errorf("%s: %s is out of sight", c.name, sel)
+					}
+				}
+				if c.name != "change" && !eval[bool](p, "the front of the box in sight", front) {
+					t.Errorf("%s: the front of the box is out of sight", c.name)
+				}
+				if size[0] >= 800 {
+					continue
+				}
+				got := eval[[]string](p, "the words on the first screen", deskWords)
+				got = slices.DeleteFunc(got, func(w string) bool { // a taller phone has room for a row more
+					return size[1] == 844 && slices.Contains([]string{"Phone", "Laptop", "Its page"}, w)
+				})
+				if size[0] == 320 && c.name == "change" {
+					continue // the warnings fill it
+				}
+				if !slices.Equal(got, c.words) {
+					t.Errorf("%s: the first screen says %q, want %q", c.name, got, c.words)
+				}
+			}
+			deskFinish(p, s)
+		})
+	}
 }
 
 // changeLive sends a new version of a live entry past the API: with a letter of another alphabet in its title,
@@ -478,7 +542,7 @@ func TestDeskInOneHand(t *testing.T) {
 				frameReady(p)
 				see("entry")
 				p.snap("entry-whole", "main")
-				for _, sel := range []string{".decide .big", `[data-sheet="ask"]`, `[data-sheet="decline"]`, ".notices .check"} {
+				for _, sel := range []string{".yes .big", ".yes .open", ".notices .check"} {
 					if !onScreen(p, sel) && (sel != ".notices .check" || !big || size[0] > 320) {
 						t.Errorf("%s is out of sight on the entry", sel)
 					}
@@ -579,14 +643,19 @@ func TestDeskKinds(t *testing.T) {
 						want = append(want, o.Verb)
 					}
 				}
-				if got := eval[[]string](p, "the buttons that open it", `[...document.querySelectorAll(".under .btn")].filter((b) => b.checkVisibility()).map((b) => b.firstChild.data)`); !slices.Equal(got, want) {
+				if got := eval[[]string](p, "the buttons that open it", `[document.querySelector(".yes a.btn"), ...document.querySelectorAll(".under .btn")].filter((b) => b.checkVisibility()).map((b) => b.innerText.split("\\n")[0].trim())`); !slices.Equal(got, want) {
 					t.Errorf("%s: the buttons say %q, want %q", k.Word, got, want)
 				}
 				if k.Object != "box" && !eval[bool](p, "the object in the frame", `document.querySelector("#stage").contentDocument.querySelector(".as-`+k.Object+`") !== null`) {
 					t.Errorf("a %s stands as a box in the frame", k.Word)
 				}
-				if !onScreen(p, ".decide .big") {
-					t.Errorf("%s: Approve is out of sight", k.Word)
+				for _, sel := range []string{".yes .big", ".yes .open"} {
+					if !onScreen(p, sel) {
+						t.Errorf("%s: %s is out of sight", k.Word, sel)
+					}
+				}
+				if high := eval[float64](p, "the bar", `document.querySelector(".yes").getBoundingClientRect().height`); high > 110 {
+					t.Errorf("%s: the bar is %v px high", k.Word, high)
 				}
 				p.snap(k.Word, "main")
 				p.click(`.views [value="page"]`)

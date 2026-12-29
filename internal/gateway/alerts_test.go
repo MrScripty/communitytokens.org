@@ -267,7 +267,7 @@ func TestAlertOfAStrip(t *testing.T) {
 		x.Name, x.KeyID, x.Address = "name-1", "key_1", "https://new.example.org/"
 	})
 	got := e.look(time.Minute)
-	if len(got) != 1 || !strings.Contains(got[0], "\nA change to a live game waits for you on the Showcase.\n") || !strings.Contains(got[0], "Check: the live version has the strip, and approval drops it unless you give it again.\n") || strings.Contains(got[0], "--pool") {
+	if len(got) != 1 || !strings.Contains(got[0], "\nA change to a live game waits for you on the Showcase.\n") || !strings.Contains(got[0], "Check: approval drops the strip unless you give it again.\n") || strings.Contains(got[0], "--pool") {
 		t.Errorf("the mail: %q", got)
 	}
 }

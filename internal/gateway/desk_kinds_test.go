@@ -36,8 +36,8 @@ func TestDeskSpeaksOfEachKind(t *testing.T) {
 		"game": {"game", "Play the game", "The picture is"}, "app": {"app", "Open the app", "The picture is"},
 		"book": {"book", "Read the book", "The cover is"}, "blog": {"publication", "Read the publication", "The picture is"},
 		"music": {"music", "Listen to the music", "The cover is"}, "film": {"film", "Watch the film", "The poster is"},
-		"art": {"artwork", "Look at the artwork", "The picture is"}, "interactive": {"interactive experience", "Open the interactive experience", "The picture is"},
-		"other": {"creative project", "Open the creative project", "The picture is"},
+		"art": {"artwork", "Look at the artwork", "The picture is"}, "interactive": {"experience", "Open the experience", "The picture is"},
+		"other": {"project", "Open the project", "The picture is"},
 	}
 	for _, k := range web.Kinds() {
 		t.Run(k.Word, func(t *testing.T) {
@@ -49,7 +49,7 @@ func TestDeskSpeaksOfEachKind(t *testing.T) {
 			wantStatus(t, "the first page", e.at("GET", "/", nil), http.StatusOK, web.DeskName(name)+", sent ")
 			a := e.at("GET", path, nil)
 			has := []string{"New " + name, want[1] + "<", "It is the " + name + " that the words and the picture describe.", want[2] + " hard to read when it is small.",
-				"Please send the address of the " + name + " itself.", "We cannot tell that the " + name + " is yours to show.", "Dress the " + k.Object, ">The " + k.Object + "</h2>",
+				"Please send the address of the " + name + " itself.", "We cannot tell that the " + name + " is yours to show.", "Dress the " + k.Object, ">New " + name + " by <bdi>Ada Moss</bdi></h2>",
 				"“" + k.Strip + " community computers”", "/img/showcase/icon-" + k.Word + ".svg"}
 			for _, l := range []struct {
 				web.Offer
@@ -123,8 +123,8 @@ func TestDeskLinksOfAChange(t *testing.T) {
 	first := e.send(ada, book(map[string]any{"shop": ""}))
 	e.mustAdmin("showcase-approve", first.Revision)
 	next := e.change(ada, "the-salt-road", book(map[string]any{"trailer": "https://other.example.net/film", "shop": "https://books.example.com/salt"}))
-	trailer := "the link to a trailer is new: the live version has https://video.example.org/salt"
-	shop := "the link to a shop is new: the live version has none"
+	trailer := "the link to a trailer is new: it was https://video.example.org/salt"
+	shop := "the link to a shop is new: there was none"
 	wantStatus(t, "the desk", e.at("GET", "/e/"+next.Revision, nil), http.StatusOK, trailer, shop, "https://other.example.net/film", "<bdi>https://video.example.org/salt</bdi>", `<th scope="row">Shop</th>`)
 	queue := e.mustAdmin("showcase-queue")
 	for _, want := range []string{trailer, shop} {
@@ -136,7 +136,7 @@ func TestDeskLinksOfAChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"A change to a live book waits for you", "Check: the link to a trailer is new: the live version has https[:]//video[.]example[.]org/salt.\n", "> Trailer: https[:]//other[.]example[.]net/film\n", "> Shop: https[:]//books[.]example[.]com/salt\n"} {
+	for _, want := range []string{"A change to a live book waits for you", "Check: the link to a trailer is new: it was https[:]//video[.]example[.]org/salt.\n", "> Trailer: https[:]//other[.]example[.]net/film\n", "> Shop: https[:]//books[.]example[.]com/salt\n"} {
 		if !strings.Contains(m.Text, want) {
 			t.Errorf("the mail lacks %q:\n%s", want, m.Text)
 		}

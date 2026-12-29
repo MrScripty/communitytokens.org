@@ -37,7 +37,7 @@ import (
 type made struct {
 	Name, Kind, Title, Line, Address, By, Made string
 	Trailer, Shop                              string
-	Paid, Strip                                bool // Strip is what the steward gives
+	Paid, Strip, Claims                        bool // Claims is what the maker says of community computers, and Strip what the steward gives
 	Cover                                      []byte
 }
 
@@ -143,7 +143,7 @@ func sendMade(t *testing.T, s *site, list []made) []string {
 		}
 		var sent struct{ Revision string }
 		if err := json.Unmarshal(send("/api/showcase/entries", k.Key, map[string]any{"name": m.Name, "kind": m.Kind, "title": m.Title, "line": m.Line, "address": m.Address, "by": m.By, "made": m.Made, "trailer": m.Trailer, "shop": m.Shop,
-			"paid": m.Paid, "accept": true, "cover": base64.StdEncoding.EncodeToString(m.Cover)}), &sent); err != nil {
+			"paid": m.Paid, "pool": m.Claims, "accept": true, "cover": base64.StdEncoding.EncodeToString(m.Cover)}), &sent); err != nil {
 			t.Fatal(err)
 		}
 		revisions = append(revisions, sent.Revision)

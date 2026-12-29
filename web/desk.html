@@ -35,7 +35,7 @@
       <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="XXXX-XXXX" required>
       <button class="btn go wide-btn">Make the passkey</button></form>
   {{else}}
-    <p>It opens with the steward's passkey. This device asks for your face, your finger or its own code.</p>
+    <p>Your face, your finger or this device's code opens it. It then stays open for you here.</p>
     <form id="open"><button class="btn go wide-btn">Open with my passkey</button></form>
     <p class="hint">A new phone needs a code from the terminal first: <a href="/register">register it</a>.</p>
   {{end}}
@@ -89,21 +89,23 @@
 </main>
 {{template "desk-tail" .}}{{end}}
 
-{{/* The box as visitors would see it, in a frame of its own. */}}
+{{/* The box as visitors would see it, in a frame of its own. On a phone the ways to look at it stand below it. */}}
 {{define "desk-stage"}}
 <section class="window stage-win" aria-labelledby="stage-title">
-  <div class="titlebar"><img src="/img/showcase/icon-{{.Entry.Category.Word}}.svg" width="20" height="20" alt=""><h2 id="stage-title">The {{.Entry.Category.Object}}</h2>
-    <div class="views" role="group" aria-label="Show it">
-      {{range $v := .Views}}<button form="dress" formmethod="get" formaction="{{$.Here}}" formnovalidate name="view" value="{{$v.Name}}" aria-pressed="{{eq $v.Name $.View}}">{{$v.Label}}</button>{{end}}
-    </div></div>
+  <div class="titlebar"><img src="/img/showcase/icon-{{.Entry.Category.Word}}.svg" width="20" height="20" alt=""><h2 id="stage-title">{{if .Action}}The {{.Entry.Category.Object}}{{else if .Asked}}Sent back to <bdi>{{.Entry.By}}</bdi>{{else if .New}}New {{.Entry.Category.Spoken}} by <bdi>{{.Entry.By}}</bdi>{{else}}A change by <bdi>{{.Entry.By}}</bdi>{{end}}</h2></div>
+  <div class="views" role="group" aria-label="Show it">
+    {{range $v := .Views}}<button form="dress" formmethod="get" formaction="{{$.Here}}" formnovalidate name="view" value="{{$v.Name}}" aria-pressed="{{eq $v.Name $.View}}">{{$v.Label}}</button>{{end}}
+  </div>
   <div class="view {{.View}}" id="view"><iframe id="stage" title="The {{.Entry.Category.Object}} as visitors see it" sandbox="allow-same-origin" tabindex="-1" src="/e/{{.Revision}}/view/{{.View}}?{{.QueryURL}}"></iframe></div>
   <div class="under">
-    <a class="btn open" href="{{.Entry.Address}}" target="_blank" rel="noopener noreferrer nofollow">{{.Entry.Category.Opens}}<img src="/img/showcase/icon-out.svg" width="14" height="14" alt=""><span class="visually-hidden"> in a new tab</span></a>
+    {{if .Action}}{{template "desk-open" .}}{{end}}
     {{range .Entry.Extras}}<a class="btn" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow">{{.Verb}}<img src="/img/showcase/icon-out.svg" width="14" height="14" alt=""><span class="visually-hidden"> in a new tab</span></a>
-    {{end}}    <a class="link" href="/e/{{.Revision}}/picture" target="_blank" rel="noopener">The picture as it was sent</a>
+    {{end}}<a class="link" href="/e/{{.Revision}}/picture" target="_blank" rel="noopener">The picture as it was sent</a>
   </div>
 </section>
 {{end}}
+
+{{define "desk-open"}}<a class="btn open" href="{{.Entry.Address}}" target="_blank" rel="noopener noreferrer nofollow"><span>{{.Entry.Category.Opens}}</span><img src="/img/showcase/icon-out.svg" width="14" height="14" alt=""><span class="visually-hidden"> in a new tab</span></a>{{end}}
 
 {{define "desk-side"}}<label data-side="{{.N}}"><input type="radio" name="side" value="{{.N}}"{{if .On}} checked{{end}}><span class="visually-hidden">Side {{.N}}</span></label>{{end}}
 
@@ -149,16 +151,23 @@
 {{end}}
 
 {{/* Above the box, since Approve is in sight from the start. */}}
-{{define "desk-notices"}}{{if or .Newer .Checks .Changes}}<div class="notices">
-  {{if .Newer}}<p class="check"><b>This is a newer version.</b> The maker sent it while you looked at the one before.</p>{{end}}
+{{define "desk-notices"}}{{if or .Newer .Checks .Changes .Claimed}}<div class="notices">
+  {{if .Newer}}<p class="check"><b>This is a newer version.</b></p>{{end}}
   {{range .Checks}}<p class="check"><b>Look twice:</b> {{.}}.</p>{{end}}
-  {{if .Changes}}<p class="note">It changes what is live: {{range $i, $c := .Changes}}{{if $i}}, {{end}}{{lower $c.What}}{{end}}. <a href="#new">Compare them</a></p>{{end}}
+  {{if .Claimed}}<p class="note">Claims community computers. <a href="#strip">Check</a></p>{{end}}
+  {{if .Changes}}<p class="note">New: {{range $i, $c := .Changes}}{{if $i}}, {{end}}{{lower $c.What}}{{end}}. <a href="#new">Compare</a></p>{{end}}
 </div>{{end}}{{end}}
 
+{{/* On a phone the bar at the foot has the way to the work and Approve, and the two other answers stand under the
+     box. On a wider screen the bar has all four. */}}
 {{define "desk-entry"}}{{template "desk-head" .}}
 <main id="main" class="two">
 {{template "desk-notices" .}}
 {{template "desk-stage" .}}
+<nav class="decide" aria-label="Decide">
+  <div class="no"><a class="btn" href="/e/{{.Revision}}/decline" data-sheet="decline">Decline</a><a class="btn" href="/e/{{.Revision}}/ask" data-sheet="ask">Ask for a change</a></div>
+  <div class="yes">{{template "desk-open" .}}<button class="btn go big" form="dress">Approve</button></div>
+</nav>
 <div class="side">
 {{template "desk-slip" .}}
 <form id="dress" method="post" action="/e/{{.Revision}}/approve">
@@ -171,16 +180,11 @@
     <li><label><input type="checkbox"><span>It follows the <a href="{{.Rules}}" target="_blank" rel="noopener">Community Rules</a>, the picture too.</span></label></li>
     <li><label><input type="checkbox"><span>If it costs money, it says so.</span></label></li>
     <li><label><input type="checkbox"><span>It is its maker's to show, as far as you can tell.</span></label></li></ul>
-    {{if .StripStays}}<p class="strip">It keeps the lime strip, since it opens at the same address as before.</p>{{else}}<label class="strip"><input type="checkbox" name="pool" value="1"><span>{{if .Entry.Category.Finished}}I saw the calls of its maker's key in the ledger.{{else}}I saw it call community computers.{{end}} <b>Give it the lime strip, “{{.Entry.Category.Strip}} community computers”.</b></span></label>{{end}}</div>
+    {{if .StripStays}}<p class="strip" id="strip">It keeps the lime strip, since it opens at the same address as before.</p>{{else}}<label class="strip" id="strip"><input type="checkbox" name="pool" value="1"><span>{{if .Entry.Category.Finished}}I saw the calls of its maker's key in the ledger.{{else}}I saw it call community computers.{{end}} <b>Give it the lime strip, “{{.Entry.Category.Strip}} community computers”.</b></span></label>{{end}}</div>
 </section>
 </form>
 </div>
 </main>
-<nav class="decide" aria-label="Decide">
-  <a class="btn" href="/e/{{.Revision}}/decline" data-sheet="decline">Decline</a>
-  <a class="btn" href="/e/{{.Revision}}/ask" data-sheet="ask">Ask for a change</a>
-  <button class="btn go big" form="dress">Approve</button>
-</nav>
 {{range .Sheets}}<dialog class="window sheet-up" id="sheet-{{.What}}" aria-labelledby="sheet-{{.What}}-title">{{template "desk-sheet" .}}</dialog>
 {{end}}{{template "desk-tail" .}}{{end}}
 

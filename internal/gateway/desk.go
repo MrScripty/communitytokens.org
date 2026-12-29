@@ -724,6 +724,7 @@ func (d *desk) entry(w http.ResponseWriter, r *http.Request, s steward) {
 	p.New, p.Asked, p.Newer = live.Revision == "", e.State == store.EntryAsk, r.URL.Query().Has("newer")
 	p.Costs = map[bool]string{true: "It costs money, the maker says", false: "Free, the maker says"}[e.Paid]
 	p.StripStays = live.Pool && live.Address == e.Address
+	p.Claimed = e.ClaimsPool && !p.StripStays
 	switch {
 	case !e.ClaimsPool:
 		p.Pool = "Not claimed"

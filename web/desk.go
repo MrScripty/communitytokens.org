@@ -103,8 +103,12 @@ func DeskName(letters string) string {
 	return string(letters[0]-'a'+'A') + letters[1:]
 }
 
-// Spoken is how the desk speaks of a work of this category, after "the" and after "New".
-func (k Kind) Spoken() string { return strings.ToLower(k.Called) }
+// Spoken is how the desk speaks of a work of this category, after "the" and after "New", in one word: an
+// interactive experience is an experience, and a creative project a project.
+func (k Kind) Spoken() string {
+	words := strings.Fields(strings.ToLower(k.Called))
+	return words[len(words)-1]
+}
 
 // Opens is what the desk's button says that opens the work: "Read the book".
 func (k Kind) Opens() string {
@@ -135,6 +139,7 @@ type DeskEntry struct {
 	New         bool // no version of it is live
 	Asked       bool // it was sent back for a change
 	Newer       bool // the maker sent this one while the steward looked at another
+	Claimed     bool // the maker claims community computers, and the strip waits for the steward's look
 	Sent        string
 	Costs, Pool string
 	StripStays  bool

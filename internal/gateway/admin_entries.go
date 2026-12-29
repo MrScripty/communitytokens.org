@@ -371,21 +371,21 @@ func entryChecks(e, live store.ShowcaseEntry) []entryCheck {
 	letters("title", "the title", cleanEntryLine(e.Title))
 	moved := live.Revision != "" && live.Address != e.Address
 	if moved {
-		out = append(out, entryCheck{"address", "the address is new: the live version is at " + asciiAddress(live.Address)})
+		out = append(out, entryCheck{"address", "the address is new: it was " + asciiAddress(live.Address)})
 	}
 	for _, l := range []struct{ about, now, was string }{{"trailer", e.Trailer, live.Trailer}, {"shop", e.Shop, live.Shop}} {
 		if live.Revision == "" || l.now == "" || l.now == l.was {
 			continue
 		}
-		was := "none"
+		was := "there was none"
 		if l.was != "" {
-			was = asciiAddress(l.was)
+			was = "it was " + asciiAddress(l.was)
 		}
-		out = append(out, entryCheck{l.about, "the link to a " + l.about + " is new: the live version has " + was})
+		out = append(out, entryCheck{l.about, "the link to a " + l.about + " is new: " + was})
 	}
 	letters("by", "the maker's name", cleanEntryLine(e.By))
 	if live.Pool && moved {
-		out = append(out, entryCheck{"strip", "the live version has the strip, and approval drops it unless you give it again"})
+		out = append(out, entryCheck{"strip", "approval drops the strip unless you give it again"})
 	}
 	return out
 }
