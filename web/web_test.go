@@ -928,7 +928,7 @@ func TestPageCopy(t *testing.T) {
 		">Compute Load<", ">Top boxes<", ">Compute you can use<", ">Ledger<",
 		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
 		`<span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span>`,
-		`<p id="load-empty" class="empty">Waiting for a box to come online.</p>`,
+		`<p id="load-empty" class="empty needs-js">Waiting for a box to come online.</p>`,
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
 		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
 		`<p id="net-places">Places are as each producer declared them.</p>`,

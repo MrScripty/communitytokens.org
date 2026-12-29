@@ -1005,6 +1005,15 @@ html:not(.js) .add noscript {
   }
 }
 
+/* The longest word there is "Interactive". */
+@media (max-width: 359px) {
+  .kinds label {
+    gap: 0.35rem;
+    padding-inline: 0.3rem;
+    font-size: 0.9375rem;
+  }
+}
+
 /* A low screen has no room for a box that stays: a phone held sideways, or a small one. */
 @media (max-width: 1000px) and (max-height: 620px) {
   .add-side {

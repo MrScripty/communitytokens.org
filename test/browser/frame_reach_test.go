@@ -111,3 +111,36 @@ func TestReachHeroesLastRow(t *testing.T) {
 		}
 	}
 }
+
+// TestReachWithoutScripts: with scripts off no page says that it waits for something, and none shows a field or a
+// button that a script would have to serve.
+func TestReachWithoutScripts(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startWholeSite(t)
+	p := newTab(t, viewport{name: "reach-plain", width: 1366, height: 768, scale: 1})
+	scriptsOff(p)
+	for _, path := range []string{"/", "/showcase", "/dashboard", "/messenger", "/badges", "/leaderboard", "/hero", "/security", "/donate", "/browser-node", "/sysop"} {
+		p.do("open "+path, chromedp.Navigate(f.origin()+path))
+		for _, bad := range eval[[]string](p, "what waits for a script", `[...document.querySelectorAll("main .needs-js, main p, main li")].filter((e) => e.checkVisibility() && (e.matches(".needs-js") || /^Waiting for/.test(e.innerText.trim())))
+			.map((e) => (e.id || e.className) + ": " + e.textContent.trim().replace(/\s+/g, " ").slice(0, 60))`) {
+			t.Errorf("%s shows %q", path, bad)
+		}
+	}
+}
+
+// TestReachSmallForm: on the smallest phone each kind of creation keeps its words inside its button, and the strip that
+// stays over the form asks its question.
+func TestReachSmallForm(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startAdd(t)
+	p := newTab(t, viewport{name: "reach-form", width: 320, height: 568, scale: 2, mobile: true})
+	openAdd(p, s)
+	if got := eval[[]string](p, "words out of their button", `[...document.querySelectorAll(".kinds label")].filter((l) => { const r = document.createRange(); r.selectNodeContents(l);
+		return Math.max(...[...r.getClientRects()].map((b) => b.right)) > l.getBoundingClientRect().right - 3; }).map((l) => l.textContent.trim())`); len(got) > 0 {
+		t.Errorf("out of their buttons: %q", got)
+	}
+	if got := eval[string](p, "the strip", `[...document.querySelectorAll(".help-card .help-ask, .help-card a span")].filter((e) => e.checkVisibility()).map((e) => e.innerText.trim()).join("|")`); got != "Need help?|Write to us" {
+		t.Errorf("the strip over the form says %q", got)
+	}
+	p.snap("strip", "")
+}

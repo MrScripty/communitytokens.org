@@ -147,7 +147,7 @@ i {
 
 :root:not(.js) .needs-js,
 :root:not(.js) .title-buttons {
-  display: none;
+  display: none !important;
 }
 
 .visually-hidden {
