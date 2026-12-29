@@ -83,8 +83,8 @@ func TestPresenceCopy(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`<h2 id="people-title">People online</h2>`,
-		`<ul id="people" class="people-list" aria-labelledby="people-title"></ul>`,
+		`<h3 id="people-title" class="visually-hidden">People online</h3>`,
+		`<ul id="people" class="people-list" role="list" aria-labelledby="people-title"></ul>`,
 		`<p class="status owner" data-f="owner" hidden><span class="dot" aria-hidden="true"></span><span data-f="owner-status"></span></p>`,
 	} {
 		if !strings.Contains(dash, want) {

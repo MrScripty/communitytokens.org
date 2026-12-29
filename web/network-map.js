@@ -350,12 +350,12 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     }
   }
 
-  // move takes the view to to(): at once, or for a person who has not asked for less motion along
+  // move takes the view to to(): at once, or for a person who takes motion and has not paused it along
   // the path of van Wijk and Nuij (Smooth and efficient zooming and panning, 2003), which zooms out
   // and in again over a long way.
   function move(to) {
     drop();
-    if (!motion.matches || !world.W || document.hidden) {
+    if (!motion.matches || document.documentElement.classList.contains("still") || !world.W || document.hidden) {
       Object.assign(view, to());
       draw();
       return;

@@ -134,11 +134,7 @@ func TestMenusTellHelpFromSupport(t *testing.T) {
 	}
 	for _, page := range append([]string{"browser-node.html"}, pages...) {
 		got := squash(read(t, page))
-		class := ""
-		if page == "dashboard.html" {
-			class = ` class="button"`
-		}
-		want := `<li class="aid"><a` + class + ` href="/donate"` + here(page, "donate.html") + `>Support Public AI</a><a` + class + ` href="/sysop"` + here(page, "sysop.html") +
+		want := `<li class="aid"><a href="/donate"` + here(page, "donate.html") + `>Support Public AI</a><a href="/sysop"` + here(page, "sysop.html") +
 			` title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>`
 		if n := strings.Count(got, want); n != 1 {
 			t.Errorf("%s has %d menus with %s", page, n, want)

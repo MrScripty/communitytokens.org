@@ -40,10 +40,11 @@ function main(handed, takeKey) {
   const TOP_ROWS = 5;
   const SITE_EVERY = 10000; // the gateway's name, which an admin can change while the page is open
   const CONSOLE_MAX = 200;
-  const RECENT_MAX = 6;
+  const RECENT_MAX = 20;
   const PAGE = 50; // activity events per request
   const SAFE_ADDR = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
-  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  // rests tells whether nothing may move now: the visitor paused all motion or takes none (frame.js).
+  const rests = () => !window.CTFrame || window.CTFrame.rests();
 
   const finite = (v) => typeof v === "number" && Number.isFinite(v);
   // A figure the API did not give shows as a dash, never as 0 or a guess.
@@ -97,6 +98,10 @@ function main(handed, takeKey) {
     setText(el, stale ? "Cannot reach the server. The figures may be out of date."
       : answered ? "Live: the figures refresh every 2 seconds." : "Waiting for the first figures.");
     el.classList.toggle("error", stale);
+    el.classList.toggle("bad", stale);
+    el.classList.toggle("on", answered && !stale);
+    el.classList.toggle("off", !answered && !stale);
+    $("main").classList.toggle("stale", stale); // the figures below the sign say so too
   }
   showHealth();
   window.setInterval(() => {
@@ -112,28 +117,57 @@ function main(handed, takeKey) {
     }
   });
 
-  // fit keeps the first items of a list that its window shows on the projector, where the window
-  // has a fixed height; note(k), when given, says what the k items left out are. Elsewhere the
-  // window grows with its list and nothing is left out.
-  function fit(list, note) {
-    const body = list.parentElement;
-    const over = () => body.scrollHeight > body.clientHeight + 1;
-    let hidden = 0;
-    while (list.childElementCount > 1 && over()) {
-      list.lastElementChild.remove();
-      hidden++;
-    }
-    if (hidden && note) {
-      const more = document.createElement("li");
-      more.className = "more";
-      more.textContent = note(hidden);
-      list.append(more);
-      while (list.childElementCount > 2 && over()) {
-        more.previousElementSibling.remove();
-        hidden++;
-        more.textContent = note(hidden);
+  // ---- Lists that a poll writes ----
+
+  // arrange puts nodes into parent in their order. One that stands in its place already stays there, so the
+  // focus, a selection and the scroll of a list outlive a refresh.
+  function arrange(parent, nodes) {
+    nodes.forEach((node, i) => {
+      if (parent.children[i] !== node) {
+        parent.insertBefore(node, parent.children[i] || null);
       }
+    });
+    while (parent.children.length > nodes.length) {
+      parent.lastElementChild.remove();
     }
+  }
+
+  // roll keeps the elements of a list that a poll writes: write(items) takes them in their order, each by the
+  // key that keyOf gives it. make(item) builds the element of an item, once, and gives {el, fill}; fill(item)
+  // writes what the item says now, and runs only when that changed.
+  function roll(parent, keyOf, make) {
+    const kept = new Map(); // key -> {el, fill, said}
+    return (items) => {
+      const now = new Map();
+      for (const item of items) {
+        const key = keyOf(item);
+        if (now.has(key)) {
+          continue;
+        }
+        const entry = kept.get(key) || make(item);
+        const says = JSON.stringify(item);
+        if (entry.said !== says) {
+          entry.said = says;
+          entry.fill(item);
+        }
+        now.set(key, entry);
+      }
+      kept.clear();
+      for (const [key, entry] of now) {
+        kept.set(key, entry);
+      }
+      arrange(parent, [...now.values()].map((entry) => entry.el));
+    };
+  }
+
+  // el is an element of a class with children, each a node or a text.
+  function el(tag, cls, ...children) {
+    const e = document.createElement(tag);
+    if (cls) {
+      e.className = cls;
+    }
+    e.append(...children);
+    return e;
   }
 
   // ---- Community Stats and Network Throughput ----
@@ -141,6 +175,8 @@ function main(handed, takeKey) {
   function stat(name, text) {
     for (const el of document.querySelectorAll('[data-stat="' + name + '"]')) {
       setText(el, text);
+      el.classList.toggle("long", text.length > 10 && text.length < 13); // the sheet makes such a figure smaller
+      el.classList.toggle("longest", text.length > 12);
     }
   }
 
@@ -150,9 +186,11 @@ function main(handed, takeKey) {
     const r = await call("GET", "/api/stats");
     health("stats", r.ok && !!r.data);
     if (!r.ok || !r.data) {
+      window.CTFrame.awake(null);
       return;
     }
     const s = r.data;
+    window.CTFrame.awake(s.boxes_online); // the count in the taskbar is the one on the page
     stat("boxes_online", n(s.boxes_online));
     stat("boxes_total_text", finite(s.boxes_total) ? "of " + num(s.boxes_total) + " enrolled" : "");
     stat("browser_tabs_text", finite(s.browser_tabs_online) && finite(s.browser_tabs_all)
@@ -160,20 +198,14 @@ function main(handed, takeKey) {
       : "");
     const bnSummary = $("dash-bn-summary");
     if (bnSummary && finite(s.browser_tabs_online) && finite(s.browser_tabs_all)) {
-      bnSummary.textContent = "Online now: " + num(s.browser_tabs_online) + " · Tabs added all time: " + num(s.browser_tabs_all);
+      setText(bnSummary, "Online now: " + num(s.browser_tabs_online) + " · Tabs added all time: " + num(s.browser_tabs_all));
     }
     stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
     stat("memory_gb_total_text", finite(s.memory_gb_total) ? "of " + num(s.memory_gb_total) + " GB total" : "");
     stat("gpus_shared", n(s.gpus_shared));
     stat("gpus_total_text", finite(s.gpus_total) ? "of " + num(s.gpus_total) + " total" : "");
-    const gpuParts = [];
-    if (finite(s.gpu_vram_gb_shared) && s.gpu_vram_gb_shared > 0) {
-      gpuParts.push(num(s.gpu_vram_gb_shared) + " GB VRAM");
-    }
-    if (finite(s.gpu_cores_shared) && s.gpu_cores_shared > 0) {
-      gpuParts.push(num(s.gpu_cores_shared) + " Apple cores");
-    }
-    stat("gpu_detail_text", gpuParts.length ? "· " + gpuParts.join(" · ") : "");
+    stat("gpu_detail_text", finite(s.gpu_vram_gb_shared) && s.gpu_vram_gb_shared > 0 ? num(s.gpu_vram_gb_shared) + " GB VRAM" : "");
+    stat("gpu_cores_text", finite(s.gpu_cores_shared) && s.gpu_cores_shared > 0 ? num(s.gpu_cores_shared) + " Apple cores" : "");
     stat("keys_today", n(s.keys_today));
     stat("keys_all_text", finite(s.keys_all) ? "of " + num(s.keys_all) + " total" : "");
     stat("calls_today", n(s.calls_today));
@@ -258,7 +290,7 @@ function main(handed, takeKey) {
     renderCards(cards);
     if (firstCards) {
       firstCards = false;
-      scrollToCard();
+      scrollToCard(true);
     }
   }
 
@@ -266,19 +298,41 @@ function main(handed, takeKey) {
   const map = createNetworkMap({ safeGatewayURL });
 
   // pollGatewayName reads the gateway's name from /api/site. A failed read leaves the name as it was.
+  let named = false;
   async function pollGatewayName() {
-    const r = await call("GET", "/api/site");
-    const n = r.ok && r.data && typeof r.data.gateway_name === "string" ? r.data.gateway_name : "";
-    if (r.ok) {
-      map.setName(n.length <= 40 ? n : "");
+    let site = null;
+    if (named) {
+      const r = await call("GET", "/api/site");
+      site = r.ok ? r.data || {} : null;
+    } else {
+      site = await CT.siteInfo(); // the page asks for its settings once, and this is among them
+    }
+    if (site) {
+      named = true;
+      const name = typeof site.gateway_name === "string" ? site.gateway_name : "";
+      map.setName(name.length <= 40 ? name : "");
     }
   }
 
   // renderPeople lists the owners who share that they are here, online first and then by name, each
-  // linked to their Hero Profile. The gateway leaves owner_status off every other card. The rows are
-  // made again only when one changes, and the focus stays on the person it was on. list is null while
+  // linked to their Hero Profile. The gateway leaves owner_status off every other card. list is null while
   // the cards do not load: an old list would say people are here who may have left.
-  let peopleKey = "";
+  const writePeople = roll($("people"), (p) => p.box, () => {
+    const name = document.createElement("bdi");
+    const a = el("a", "", name);
+    const status = span("mark", "");
+    const li = el("li", "", el("span", "", "Owner of ", a), status);
+    return {
+      el: li,
+      fill(p) {
+        li.dataset.owner = p.status;
+        a.href = "/hero/" + encodeURIComponent(p.box);
+        setText(name, p.name);
+        status.className = "mark " + (p.status === "online" ? "on" : "away");
+        setText(status, p.status === "online" ? "Online" : "Away");
+      },
+    };
+  });
   function renderPeople(list) {
     const here = (list || []).map((c) => ({ box: c.name, name: c.display_name || c.name, status: CTPresence.statusOf(c.owner_status) }))
       .filter((p) => p.status !== "")
@@ -286,92 +340,66 @@ function main(handed, takeKey) {
     setText($("people-empty"), !list ? "The list is waiting for the server." : here.length === 0 ? "The list is empty right now. An owner shows here once they turn sharing on." : "");
     show("people-empty", here.length === 0);
     show("people", here.length > 0);
-    const key = JSON.stringify(here);
-    if (key === peopleKey) {
-      return;
-    }
-    peopleKey = key;
-    const held = $("people").contains(document.activeElement) ? document.activeElement.getAttribute("href") : "";
-    $("people").replaceChildren(...here.map((p) => {
-      const li = document.createElement("li");
-      li.dataset.owner = p.status;
-      const dot = span("dot", "");
-      dot.setAttribute("aria-hidden", "true");
-      const a = document.createElement("a");
-      a.href = "/hero/" + encodeURIComponent(p.box);
-      const name = document.createElement("bdi");
-      name.textContent = p.name;
-      a.append(name);
-      const who = span("", "Owner of ");
-      who.append(a);
-      li.append(dot, who, span("people-status", p.status === "online" ? "Online" : "Away"));
-      return li;
-    }));
-    if (held) {
-      for (const a of $("people").querySelectorAll("a")) {
-        if (a.getAttribute("href") === held) {
-          a.focus({ preventScroll: true });
-        }
-      }
+    const held = $("people").contains(document.activeElement) ? document.activeElement : null;
+    writePeople(here);
+    if (held && held !== document.activeElement && held.isConnected) { // its row moved in the list, and dropped the focus
+      held.focus({ preventScroll: true });
     }
   }
 
+  const writeLoad = roll($("loads"), (c) => c.name, (c) => {
+    const meter = span("slots", "");
+    meter.setAttribute("aria-hidden", "true");
+    const text = span("load-text", "");
+    const li = el("li", "", span("label", c.name), meter, text);
+    li.dataset.box = c.name;
+    return {
+      el: li,
+      fill(c) {
+        const drawn = finite(c.slots) && c.slots > 0 && c.slots <= 16;
+        show(meter, drawn);
+        meter.replaceChildren(...Array.from({ length: drawn ? c.slots : 0 }, (_, i) => span(finite(c.in_flight) && i < c.in_flight ? "slot used" : "slot", "")));
+        setText(text, finite(c.slots)
+          ? n(c.in_flight) + " of " + num(c.slots) + " slots in use, " + n(c.queue) + " waiting"
+          : n(c.in_flight) + " running, " + n(c.queue) + " waiting");
+      },
+    };
+  });
   function renderLoad() {
     const online = cards.filter((c) => c.status === "online");
     show("load-empty", online.length === 0);
-    const items = online.map((c) => {
-      const li = document.createElement("li");
-      li.dataset.box = c.name;
-      const row = document.createElement("div");
-      row.className = "load-row";
-      if (finite(c.slots) && c.slots > 0 && c.slots <= 16) {
-        const meter = document.createElement("span");
-        meter.className = "slots";
-        meter.setAttribute("aria-hidden", "true");
-        for (let i = 0; i < c.slots; i++) {
-          meter.append(span(finite(c.in_flight) && i < c.in_flight ? "slot used" : "slot", ""));
-        }
-        row.append(meter);
-      }
-      const text = finite(c.slots)
-        ? n(c.in_flight) + " of " + num(c.slots) + " slots in use, " + n(c.queue) + " waiting"
-        : n(c.in_flight) + " running, " + n(c.queue) + " waiting";
-      row.append(span("load-text", text));
-      li.append(span("label", c.name), row);
-      return li;
-    });
-    $("loads").replaceChildren(...items);
-    fit($("loads"), (k) => "and " + plural(k, "more box", "more boxes") + " online");
+    show("loads", online.length > 0);
+    writeLoad(online.map((c) => ({ name: c.name, slots: c.slots, in_flight: c.in_flight, queue: c.queue })));
   }
 
   // pollTop shows the first rows of the leaderboard's Top Contributors, in its order and with its
   // figures: the calls a box answered for consumers, then the tokens they served. Calls a producer
   // makes to their own box count on neither board. A failed read leaves the list as it was.
-  let topRows = []; // the rows the last good read gave; a resize draws them again
+  const writeTop = roll($("tops"), (c) => c.box, (c) => {
+    const rank = span("rank", "");
+    const calls = span("", "");
+    const li = el("li", "", rank, el("div", "", span("label", c.box), document.createElement("br"), calls));
+    li.dataset.box = c.box;
+    return {
+      el: li,
+      fill(c) {
+        setText(rank, String(c.rank));
+        setText(calls, plural(c.calls, "call", "calls") + ", " + plural(c.tokens, "token", "tokens"));
+      },
+    };
+  });
   async function pollTop() {
     const r = await call("GET", "/api/leaderboard");
     if (!r.ok || !r.data || !Array.isArray(r.data.contributors)) {
       return;
     }
     const whole = (v) => Number.isInteger(v) && v >= 0;
-    topRows = r.data.contributors
+    const rows = r.data.contributors
       .filter((c) => c && typeof c.box === "string" && BOX_RE.test(c.box) && whole(c.calls) && whole(c.tokens))
       .slice(0, TOP_ROWS);
-    renderTop();
-  }
-
-  function renderTop() {
-    show("top-empty", topRows.length === 0);
-    $("tops").replaceChildren(...topRows.map((c, i) => {
-      const li = document.createElement("li");
-      li.dataset.box = c.box;
-      const body = document.createElement("div");
-      body.append(span("label", c.box), document.createElement("br"),
-        span("", plural(c.calls, "call", "calls") + ", " + plural(c.tokens, "token", "tokens")));
-      li.append(span("rank", String(i + 1)), body);
-      return li;
-    }));
-    fit($("tops"));
+    show("top-empty", rows.length === 0);
+    show("tops", rows.length > 0);
+    writeTop(rows.map((c, i) => ({ box: c.box, rank: i + 1, calls: c.calls, tokens: c.tokens })));
   }
 
   // ---- Recent Activity and Live Console ----
@@ -472,69 +500,154 @@ function main(handed, takeKey) {
     return p;
   }
 
+  // The console follows new lines while its reader is at its end. A console behind another tab has no size and
+  // some browsers forget where it stood, so the page keeps the place, and puts it back when its tab opens.
+  const consoleBox = $("live-console");
+  const NEAR_END = 48; // px, as in window-buttons.js
+  const stood = { top: 0, end: true, shown: true };
+  const nearEnd = () => consoleBox.scrollHeight - consoleBox.scrollTop - consoleBox.clientHeight < NEAR_END;
+  function noteConsole() {
+    if (consoleBox.clientHeight > 0) {
+      stood.top = consoleBox.scrollTop;
+      stood.end = nearEnd();
+    }
+  }
+  consoleBox.addEventListener("scroll", noteConsole, { passive: true });
+  document.addEventListener("click", noteConsole, true); // ahead of the button that hides it
+  function standConsole() {
+    const shown = consoleBox.clientHeight > 0;
+    if (shown && !stood.shown) {
+      consoleBox.scrollTop = stood.end ? consoleBox.scrollHeight : stood.top;
+    } else if (shown && (stood.end || nearEnd())) {
+      consoleBox.scrollTop = consoleBox.scrollHeight; // at its end it stays there, however much lower it became
+    }
+    stood.shown = shown;
+  }
+
   function appendConsole(lines, jump) {
-    const box = $("live-console");
     const list = $("console-lines");
-    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
+    const atEnd = consoleBox.clientHeight > 0 ? nearEnd() : stood.end;
     list.append(...lines);
     while (list.childElementCount > CONSOLE_MAX) {
       list.firstElementChild.remove();
     }
     show("console-empty", list.childElementCount === 0);
     if (lines.length && (jump || atEnd)) {
-      box.scrollTo({ top: box.scrollHeight, behavior: jump || reduceMotion.matches ? "auto" : "smooth" });
+      consoleBox.scrollTo({ top: consoleBox.scrollHeight, behavior: jump || rests() ? "auto" : "smooth" });
     }
   }
 
-  function renderRecent() {
-    const items = [];
-    for (const e of recent.slice().reverse()) {
-      const parts = recentText(e);
-      if (!parts) {
-        continue;
-      }
-      const li = document.createElement("li");
-      li.dataset.kind = e.kind;
-      const when = new Date(e.ts);
-      const t = document.createElement("time");
-      if (!isNaN(when)) {
-        t.dateTime = e.ts;
-        t.textContent = clock(when);
-      }
-      const text = document.createElement("span");
-      text.append(...parts);
-      li.append(t, " ", text);
-      items.push(li);
+  const writeRecent = roll($("activity"), (e) => e.id, (e) => {
+    const li = document.createElement("li");
+    li.dataset.kind = e.kind;
+    const when = new Date(e.ts);
+    const t = document.createElement("time");
+    if (!isNaN(when)) {
+      t.dateTime = e.ts;
+      t.textContent = clock(when);
     }
-    $("activity").replaceChildren(...items);
-    // On the projector the list holds as many of the newest events as its window shows.
-    fit($("activity"));
-    show("activity-empty", items.length === 0);
+    li.append(t, " ", el("span", "", ...recentText(e)));
+    return { el: li, fill() {} }; // an event stays as it was
+  });
+  function renderRecent() {
+    show("activity-empty", recent.length === 0);
+    show("activity", recent.length > 0);
+    writeRecent(recent.slice().reverse());
   }
 
   // ---- Compute you can use: the cards, with Try it and Chat ----
 
-  // scrollToCard follows #<box> (the address the agent prints) to that box's card. A page
-  // section with the same id wins, so a box name cannot take over the page's own links.
-  function scrollToCard() {
-    let name = "";
-    try {
-      name = decodeURIComponent(location.hash.slice(1));
-    } catch (e) {
+  // openPart brings the part of the page with this id in sight when it lies behind a tab, such as
+  // #activity-window, where the home page leads, or in a window that is rolled up or closed. A link on this page
+  // opens such a window by itself (window-buttons.js); an address that somebody opens does not.
+  function openPart(id) {
+    const part = id ? document.getElementById(id) : null;
+    const leaf = part && part.closest("[data-leaf]");
+    if (!leaf || !leaf.hidden) {
       return;
     }
-    if (document.getElementById(name)) {
+    const [tabs, word] = leaf.dataset.leaf.split(":");
+    document.querySelector('[data-tabs="' + tabs + '"] [data-show="' + word + '"]').click();
+  }
+
+  // bringBack shows the window that holds an element which has no size now.
+  function bringBack(node) {
+    const win = node.closest(".window");
+    if (win && node.getClientRects().length === 0) {
+      win.dispatchEvent(new CustomEvent("ct-window", { detail: "open" }));
+    }
+  }
+
+  const fragment = () => {
+    try {
+      return decodeURIComponent(location.hash.slice(1));
+    } catch (e) {
+      return "";
+    }
+  };
+
+  function goToPart() {
+    const id = fragment();
+    const part = id ? document.getElementById(id) : null;
+    if (part && part.closest("[data-leaf]")) {
+      openPart(id);
+      bringBack(part);
+      part.closest(".window").scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }
+
+  // scrollToCard follows #<box> (the address the agent prints) to that box's card. A section of the
+  // page with the same id wins, so a box name cannot take over the page's own links; an id inside a section,
+  // which leads nowhere, gives way to the box of that name.
+  let touched = false; // whether the visitor has moved on the page by hand
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    window.addEventListener(type, () => {
+      touched = true;
+    }, { once: true, passive: true });
+  }
+  function scrollToCard(first) {
+    const name = fragment();
+    const own = document.getElementById(name);
+    if (own && own.matches("section, main")) {
+      if (first && !touched) { // the cards came in above the part that the address names, and moved it down
+        own.scrollIntoView({ block: "start", behavior: "instant" });
+      }
       return;
     }
     const entry = BOX_RE.test(name) ? cardEls.get(name) : null;
     if (entry) {
-      entry.el.scrollIntoView({ block: "start" });
+      bringBack(entry.el);
+      entry.el.scrollIntoView({ block: "start", behavior: "instant" });
     }
+  }
+
+  // The computer of a box on its card (ADR 0083): awake while it is online, and whoever stands beside it.
+  function drawStage(entry, c) {
+    const f = CT.figure(c);
+    const strips = [c.status === "online" ? f.awake : f.asleep];
+    if (f.character) {
+      strips.push(f.character.strip);
+    }
+    const key = strips.join();
+    if (key === entry.strips) {
+      return;
+    }
+    entry.strips = key;
+    entry.f.stage.replaceChildren(...strips.map((src) => {
+      const img = el("img", "pet");
+      img.loading = "lazy";
+      img.width = 96;
+      img.height = 84;
+      img.alt = "";
+      img.src = src;
+      return img;
+    }));
   }
 
   function makeCard(name) {
     const el = $("card-template").content.firstElementChild.cloneNode(true);
     const f = {};
+    window.CTFrame.rest([el]); // its computer stands still while nobody sees it
     for (const node of el.querySelectorAll("[data-f]")) {
       f[node.dataset.f] = node;
     }
@@ -561,7 +674,7 @@ function main(handed, takeKey) {
     keyOnClick(f.chat,
       () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
       () => chatAddress() + "/");
-    const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "", stickers: "" };
+    const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "", stickers: "", strips: "" };
     f.try.addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (entry.ctl) {
@@ -590,11 +703,18 @@ function main(handed, takeKey) {
     return h.toFixed(1) + " hours";
   }
 
+  // What nvidia-smi said in place of a GPU, on the cards of old agents (common.js has the same list for kindOf).
+  const NO_GPU = /^(no devices were found|nvidia-smi has failed|failed to initialize nvml|nvml library version|unable to determine the device handle)/i;
+
+  // hardwareText begins with the GPU, which is what most calls run on. A Mac names its chip once.
   function hardwareText(h) {
     if (!h) {
       return "";
     }
     const parts = [];
+    if (typeof h.gpu === "string" && h.gpu && h.gpu !== h.chip && !NO_GPU.test(h.gpu)) {
+      parts.push(h.gpu);
+    }
     if (h.chip) {
       parts.push(h.chip);
     }
@@ -607,11 +727,19 @@ function main(handed, takeKey) {
     if (h.os) {
       parts.push(h.os);
     }
-    return parts.join(", ");
+    return parts;
+  }
+
+  // apart puts parts into an element, each in a <bdi> of its own: a name from somebody's computer can hold
+  // letters that turn a line round, and then they turn nothing but themselves.
+  function apart(node, parts, between) {
+    if (node.textContent !== parts.join(between)) {
+      node.replaceChildren(...parts.flatMap((p, i) => (i ? [between, place(p)] : [place(p)])));
+    }
   }
 
   function engineText(e) {
-    return e ? [e.name, e.version].filter(Boolean).join(" ") : "";
+    return e ? [e.name, e.version].filter(Boolean).map(String) : [];
   }
 
   function modelDetail(m) {
@@ -625,7 +753,7 @@ function main(handed, takeKey) {
     if (m.context_length) { // what the figure is: "served" by the engine, or the "model maximum"
       parts.push("context " + num(m.context_length) + (m.context_label ? ", " + m.context_label : ""));
     }
-    return parts.join(", ");
+    return parts;
   }
 
   // A badge's id and its images as the gateway gives them; anything else is left off the card.
@@ -703,20 +831,26 @@ function main(handed, takeKey) {
     const items = [];
     for (const md of models || []) {
       const li = document.createElement("li");
-      li.append(span("", md.name || ""));
+      li.append(place(md.name || ""));
       const d = modelDetail(md);
-      if (d) {
-        li.append(span("detail", " (" + d + ")"));
+      if (d.length) {
+        const detail = span("detail", "");
+        apart(detail, d, ", ");
+        li.append(" (", detail, ")");
       }
       items.push(li);
     }
     ul.replaceChildren(...items);
   }
 
+  const orNone = (parts) => (parts.length ? parts : ["Not reported"]);
+
   function updateCard(entry, c) {
     const f = entry.f;
     entry.card = c;
     entry.el.dataset.status = c.status === "online" ? "online" : "offline";
+    f.chat.classList.toggle("go", c.status === "online"); // lime while somebody would answer
+    drawStage(entry, c);
     setText(f.title, c.display_name || c.name);
     f.profile.href = "/hero/" + encodeURIComponent(c.name);
     setText(f.box, c.name);
@@ -763,8 +897,8 @@ function main(handed, takeKey) {
     }
     show(f["trust-fact"], trustParts.length > 0);
     setText(f.trust, trustParts.join(" · "));
-    setText(f.hardware, hardwareText(c.hardware) || "Not reported");
-    setText(f.engine, engineText(c.engine) || "Not reported");
+    apart(f.hardware, orNone(hardwareText(c.hardware)), ", ");
+    apart(f.engine, orNone(engineText(c.engine)), " ");
     const modelsKey = JSON.stringify(c.models || []);
     if (modelsKey !== entry.models) {
       entry.models = modelsKey;
@@ -1098,51 +1232,54 @@ function main(handed, takeKey) {
     return tr;
   }
 
+  // rowOf is an element for roll whose cells are made again only when its row changed.
+  function rowOf(make) {
+    const tr = document.createElement("tr");
+    return { el: tr, fill: (item) => tr.replaceChildren(...make(item).children) };
+  }
+
+  // emptyRow stands for a table without rows.
+  function emptyRow(text, columns) {
+    const td = cell("td", text, "", "none");
+    td.colSpan = columns;
+    return el("tr", "", td);
+  }
+
+  function callRow(r) {
+    const tr = document.createElement("tr");
+    const when = new Date(r.ts);
+    const time = document.createElement("time");
+    time.dateTime = r.ts;
+    time.textContent = clock(when);
+    const tc = cell("td", "", "Time", "lead");
+    tc.append(time);
+    const failed = finite(r.status) && (r.status < 200 || r.status >= 300);
+    const units = mediaUnits(r);
+    tr.append(
+      tc,
+      cell("td", r.box || "", "Box"),
+      cell("td", r.model || "none", "Model", r.model ? "" : "none"),
+      cell("td", r.key || "", "Key"),
+      cell("td", count(r.prompt_tokens), "Prompt tokens", "num" + (r.prompt_tokens == null ? " none" : "")),
+      cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
+      cell("td", units ? mediaText(units, r.equivalent_tokens) : "", "Media"),
+      cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
+      cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
+      cell("td", finite(r.status) ? String(r.status) : DASH, "Status", "num" + (failed ? " failed" : ""))
+    );
+    return tr;
+  }
+
+  const writeTotals = roll($("totals-body"), (t) => t.box || "", () => rowOf((t) => (t.none ? emptyRow(t.none, 6) : totalsRow(t, t.box || "", "td"))));
+  const writeAll = roll($("totals-foot"), () => "all", () => rowOf((t) => totalsRow(t, "All boxes", "th")));
+  const writeCalls = roll($("rows-body"), (r) => (r.none ? "" : r.id || JSON.stringify(r)), () => rowOf((r) => (r.none ? emptyRow(r.none, 10) : callRow(r))));
+
   function renderLedger(d) {
     const totals = (d.totals && d.totals.boxes) || [];
-    const tb = totals.map((t) => totalsRow(t, t.box || "", "td"));
-    if (!tb.length) {
-      const tr = document.createElement("tr");
-      const td = cell("td", "Totals appear after the first call.", "", "none");
-      td.colSpan = 6;
-      tr.append(td);
-      tb.push(tr);
-    }
-    $("totals-body").replaceChildren(...tb);
-    $("totals-foot").replaceChildren(totalsRow((d.totals && d.totals.all) || {}, "All boxes", "th"));
-
-    const rows = (d.rows || []).map((r) => {
-      const tr = document.createElement("tr");
-      const when = new Date(r.ts);
-      const time = document.createElement("time");
-      time.dateTime = r.ts;
-      time.textContent = clock(when);
-      const tc = cell("td", "", "Time", "lead");
-      tc.append(time);
-      const failed = finite(r.status) && (r.status < 200 || r.status >= 300);
-      const units = mediaUnits(r);
-      tr.append(
-        tc,
-        cell("td", r.box || "", "Box"),
-        cell("td", r.model || "none", "Model", r.model ? "" : "none"),
-        cell("td", r.key || "", "Key"),
-        cell("td", count(r.prompt_tokens), "Prompt tokens", "num" + (r.prompt_tokens == null ? " none" : "")),
-        cell("td", count(r.completion_tokens), "Completion tokens", "num" + (r.completion_tokens == null ? " none" : "")),
-        cell("td", units ? mediaText(units, r.equivalent_tokens) : "", "Media"),
-        cell("td", r.ttft_ms_including_queue == null ? "none" : secs(r.ttft_ms_including_queue), "First token", "num" + (r.ttft_ms_including_queue == null ? " none" : "")),
-        cell("td", finite(r.duration_ms) ? secs(r.duration_ms) : DASH, "Duration", "num"),
-        cell("td", finite(r.status) ? String(r.status) : DASH, "Status", "num" + (failed ? " failed" : ""))
-      );
-      return tr;
-    });
-    if (!rows.length) {
-      const tr = document.createElement("tr");
-      const td = cell("td", "Calls appear here as they happen.", "", "none");
-      td.colSpan = 10;
-      tr.append(td);
-      rows.push(tr);
-    }
-    $("rows-body").replaceChildren(...rows);
+    writeTotals(totals.length ? totals : [{ none: "Totals appear after the first call." }]);
+    writeAll([(d.totals && d.totals.all) || {}]);
+    const rows = d.rows || [];
+    writeCalls(rows.length ? rows : [{ none: "Calls appear here as they happen." }]);
   }
 
   async function pollLedger() {
@@ -1328,26 +1465,27 @@ function main(handed, takeKey) {
   }
 
   let resizing = 0;
-  window.addEventListener("resize", () => {
-    // A console at its end stays there when its height changes: the taskbar's coming dispatches this at once.
-    const consoleBox = $("live-console");
-    if (consoleBox.scrollHeight - consoleBox.scrollTop - consoleBox.clientHeight < 48) {
-      consoleBox.scrollTop = consoleBox.scrollHeight;
-    }
+  window.addEventListener("resize", () => { // the frame sends one when a tab opens or a window changes, too
+    standConsole();
     window.cancelAnimationFrame(resizing);
     resizing = window.requestAnimationFrame(() => {
       map.resize();
       renderThroughput();
-      renderRecent();
-      renderLoad();
-      renderTop();
     });
+  });
+  // A link to a part behind a tab opens the tab before the browser goes there.
+  document.addEventListener("click", (e) => {
+    const a = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
+    if (a) {
+      openPart(a.hash.slice(1));
+    }
   });
   // A key pasted into the address of an open dashboard arrives as a fragment change.
   window.addEventListener("hashchange", () => {
     const key = takeKey();
     if (!key) {
       if (!takeVouch()) {
+        goToPart();
         scrollToCard();
       }
       return;
@@ -1494,10 +1632,7 @@ function main(handed, takeKey) {
     vw.mine.replaceChildren(...r.data.vouches.map((v) => {
       const kind = v.subject_type === "box" ? "box" : "key";
       const name = String(v.subject_id || "");
-      const li = document.createElement("li");
-      const span = document.createElement("span");
-      span.textContent = (kind === "box" ? "Box " : "Key ") + name;
-      const b = document.createElement("button");
+      const b = el("button", "btn sm");
       b.type = "button";
       b.textContent = "Revoke";
       b.setAttribute("aria-label", "Revoke your vouch for " + kind + " " + name);
@@ -1507,8 +1642,7 @@ function main(handed, takeKey) {
           $("vouch-mine-load").focus();
         }
       });
-      li.append(span, " ", b);
-      return li;
+      return el("li", "", span("", (kind === "box" ? "Box " : "Key ") + name), " ", b);
     }));
   }
   $("vouch-mine-load").addEventListener("click", loadMine);
@@ -1530,7 +1664,9 @@ function main(handed, takeKey) {
     openVouch("key", /^[a-z2-7]{6}$/.test(label) ? label : "", null);
     return true;
   }
-  takeVouch();
+  if (!takeVouch()) {
+    goToPart();
+  }
 
   // ---- Live Mascot Banter (Powered by People) ----
 
@@ -1585,50 +1721,33 @@ function main(handed, takeKey) {
 
   const browserNodeCalls = new Map();
 
+  const writeTabs = roll($("dash-bn-list"), (bn) => bn.id, (bn) => {
+    const name = document.createElement("bdi");
+    const title = el("strong", "", name);
+    const pill = span("mark", "");
+    const trust = el("p", "bn-card-trust");
+    const meta = el("p", "bn-card-meta");
+    const apiCode = document.createElement("code");
+    const chat = el("a", "btn sm go", "Chat in Messenger");
+    chat.href = "/messenger?tab=" + encodeURIComponent(bn.id);
+    const card = el("article", "bn-card sunk", el("div", "bn-card-head", title, pill), trust, meta, el("p", "bn-card-meta", "API: ", apiCode), el("div", "acts", chat));
+    return {
+      el: card,
+      fill(bn) {
+        setText(name, bn.display_name || bn.id);
+        pill.className = "mark " + (bn.busy ? "away" : "tab");
+        setText(pill, bn.busy ? "SERVING (1/1)" : "WASM TAB");
+        const vouchers = Array.isArray(bn.vouched_by) && bn.vouched_by.length ? [" · Voucher: ", place(bn.vouched_by.join(", "))] : [];
+        trust.replaceChildren(place(bn.trust_label || "Vouched browser tab"), ...vouchers);
+        meta.replaceChildren("Model: ", place(bn.model || "wasm"), " · ", place(bn.engine || "WebAssembly"), " · Calls: " + n(bn.calls_served) + " · Tokens: " + n(bn.tokens_served));
+        setText(apiCode, bn.api_base || (location.origin + "/api/browser-nodes/" + encodeURIComponent(bn.id) + "/v1"));
+      },
+    };
+  });
   function renderBrowserNodes(nodes) {
-    const list = $("dash-bn-list");
-    const empty = $("dash-bn-empty");
-    if (!list || !empty) {
-      return;
-    }
-    const valid = Array.isArray(nodes) ? nodes : [];
-    empty.hidden = valid.length > 0;
-    const items = valid.map((bn) => {
-      const card = document.createElement("article");
-      card.className = "bn-card";
-      const head = document.createElement("div");
-      head.className = "bn-card-head";
-      const title = document.createElement("strong");
-      title.textContent = bn.display_name || bn.id;
-      const pill = document.createElement("span");
-      pill.className = bn.busy ? "bn-pill busy" : "bn-pill online";
-      pill.textContent = bn.busy ? "SERVING (1/1)" : "WASM TAB";
-      head.append(title, pill);
-      const trust = document.createElement("p");
-      trust.className = "bn-card-trust";
-      const vouchers = Array.isArray(bn.vouched_by) && bn.vouched_by.length ? " · Voucher: " + bn.vouched_by.join(", ") : "";
-      trust.textContent = (bn.trust_label || "Vouched browser tab") + vouchers;
-      const meta = document.createElement("p");
-      meta.className = "bn-card-meta";
-      const served = typeof bn.calls_served === "number" ? String(bn.calls_served) : "–";
-      const toks = typeof bn.tokens_served === "number" ? num(bn.tokens_served) : "–";
-      meta.textContent = "Model: " + (bn.model || "wasm") + " · " + (bn.engine || "WebAssembly") + " · Calls: " + served + " · Tokens: " + toks;
-      const apiLine = document.createElement("p");
-      apiLine.className = "bn-card-meta";
-      const apiCode = document.createElement("code");
-      apiCode.textContent = bn.api_base || (location.origin + "/api/browser-nodes/" + encodeURIComponent(bn.id) + "/v1");
-      apiLine.append("API: ", apiCode);
-      const actions = document.createElement("div");
-      actions.className = "bn-card-actions";
-      const chatLink = document.createElement("a");
-      chatLink.className = "button go";
-      chatLink.href = "/messenger?tab=" + encodeURIComponent(bn.id);
-      chatLink.textContent = "Chat in Messenger";
-      actions.append(chatLink);
-      card.append(head, trust, meta, apiLine, actions);
-      return card;
-    });
-    list.replaceChildren(...items);
+    show("dash-bn-empty", nodes.length === 0);
+    show("dash-bn-list", nodes.length > 0);
+    writeTabs(nodes);
   }
 
   async function pollBrowserNodes() {
@@ -1668,98 +1787,58 @@ function main(handed, takeKey) {
     el.textContent = location.host.replace(/^www\./, "");
   }
 
-  function renderConstellation(view) {
-    const list = $("constellation-list");
-    const summary = $("constellation-summary");
-    if (!list || !summary || !view || !Array.isArray(view.gateways)) {
-      return;
+  const writeGateways = roll($("constellation-list"), (gw) => gw.id || gw.public_url || gw.name || "", (gw) => {
+    const name = document.createElement("bdi");
+    const pill = span("mark", "");
+    const sub = el("p", "constellation-meta");
+    const boxes = el("p", "constellation-meta");
+    const day = el("p", "constellation-meta");
+    const caps = el("p", "constellation-meta");
+    const modelNames = document.createElement("bdi");
+    const models = el("p", "constellation-meta", "Models: ", modelNames);
+    const visit = el("a", "btn sm", gw.self ? "Current dashboard" : "Visit gateway");
+    const chat = el("a", "btn sm", "Open Messenger");
+    if (!gw.self) {
+      for (const a of [visit, chat]) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      }
     }
-    const onlineGw = typeof view.online_gateways === "number" ? view.online_gateways : 0;
-    const totalGw = typeof view.total_gateways === "number" ? view.total_gateways : view.gateways.length;
-    const totalBoxes = typeof view.total_online_boxes === "number" ? view.total_online_boxes : 0;
-    summary.textContent = onlineGw + " of " + totalGw + (totalGw === 1 ? " gateway" : " gateways") +
-      " online · " + totalBoxes + (totalBoxes === 1 ? " box" : " boxes") + " serving across the constellation";
+    const actions = el("div", "constellation-actions", visit, chat);
+    const card = el("article", "constellation-card sunk", el("div", "constellation-head", el("h3", "", name), pill), sub, boxes, day, caps, models, actions);
+    card.dataset.gatewayId = gw.id || "";
+    return {
+      el: card,
+      fill(gw) {
+        const online = gw.self || gw.status === "online";
+        card.dataset.status = gw.status || "offline";
+        setText(name, gw.name || gw.id || "Community Gateway");
+        pill.className = "constellation-pill mark " + (online ? "on" : "off");
+        setText(pill, gw.self ? "This gateway" : online ? "ONLINE" : "OFFLINE");
+        const loc = typeof gw.location === "string" ? gw.location : ""; // bidi: shown below through place()
+        sub.replaceChildren(...(loc ? [place(loc), " · "] : []), gw.open_to_members ? "Open to local producers" : "Steward-curated membership");
+        setText(boxes, "Boxes: " + n(gw.online_boxes) + " online / " + n(gw.total_boxes) + " total");
+        setText(day, "24h: " + n(gw.calls_24h) + " calls · " + n(gw.tokens_24h) + " tokens");
+        setText(caps, "Capabilities: " + (Array.isArray(gw.capabilities) && gw.capabilities.length ? gw.capabilities.join(", ") : "–"));
+        const list = Array.isArray(gw.models) ? gw.models : [];
+        show(models, list.length > 0);
+        setText(modelNames, list.slice(0, 4).join(", ") + (list.length > 4 ? " (+" + (list.length - 4) + ")" : ""));
+        const origin = safeGatewayURL(gw.public_url);
+        show(actions, origin !== "");
+        visit.href = origin + "/dashboard";
+        chat.href = origin + "/messenger";
+      },
+    };
+  });
 
-    const items = view.gateways.map((gw) => {
-      const card = document.createElement("article");
-      card.className = "constellation-card";
-      card.dataset.gatewayId = gw.id || "";
-      card.dataset.status = gw.status || "offline";
-
-      const head = document.createElement("div");
-      head.className = "constellation-head";
-      const title = document.createElement("strong");
-      const nameBdi = document.createElement("bdi");
-      nameBdi.textContent = gw.name || gw.id || "Community Gateway";
-      title.append(nameBdi);
-      const pill = document.createElement("span");
-      if (gw.self) {
-        pill.className = "constellation-pill self";
-        pill.textContent = "This gateway";
-      } else if (gw.status === "online") {
-        pill.className = "constellation-pill online";
-        pill.textContent = "ONLINE";
-      } else {
-        pill.className = "constellation-pill offline";
-        pill.textContent = "OFFLINE";
-      }
-      head.append(title, pill);
-
-      const sub = document.createElement("p");
-      sub.className = "constellation-meta";
-      const loc = typeof gw.location === "string" ? gw.location : ""; // bidi: shown below through place()
-      if (loc) {
-        sub.append(place(loc), " · ");
-      }
-      sub.append(gw.open_to_members ? "Open to local producers" : "Steward-curated membership");
-
-      const counts = document.createElement("p");
-      counts.className = "constellation-meta";
-      const ob = typeof gw.online_boxes === "number" ? String(gw.online_boxes) : "–";
-      const tb = typeof gw.total_boxes === "number" ? String(gw.total_boxes) : "–";
-      const c24 = typeof gw.calls_24h === "number" ? num(gw.calls_24h) : "–";
-      const t24 = typeof gw.tokens_24h === "number" ? num(gw.tokens_24h) : "–";
-      counts.textContent = "Boxes: " + ob + " online / " + tb + " total · 24h: " + c24 + " calls · " + t24 + " tokens";
-
-      const caps = document.createElement("p");
-      caps.className = "constellation-meta";
-      const capList = Array.isArray(gw.capabilities) && gw.capabilities.length ? gw.capabilities.join(", ") : "–";
-      const modelList = Array.isArray(gw.models) && gw.models.length ? gw.models.slice(0, 4) : [];
-      caps.append("Capabilities: " + capList);
-      if (modelList.length) {
-        const modBdi = document.createElement("bdi");
-        modBdi.textContent = modelList.join(", ") + (gw.models.length > 4 ? " (+" + (gw.models.length - 4) + ")" : "");
-        caps.append(" · Models: ", modBdi);
-      }
-
-      card.append(head, sub, counts, caps);
-
-      const safeOrigin = safeGatewayURL(gw.public_url);
-      if (safeOrigin) {
-        const actions = document.createElement("div");
-        actions.className = "constellation-actions";
-        const visit = document.createElement("a");
-        visit.className = "button";
-        visit.href = safeOrigin + "/dashboard";
-        visit.textContent = gw.self ? "Current dashboard" : "Visit gateway";
-        if (!gw.self) {
-          visit.target = "_blank";
-          visit.rel = "noopener noreferrer";
-        }
-        const chat = document.createElement("a");
-        chat.className = "button go";
-        chat.href = safeOrigin + "/messenger";
-        chat.textContent = "Open Messenger";
-        if (!gw.self) {
-          chat.target = "_blank";
-          chat.rel = "noopener noreferrer";
-        }
-        actions.append(visit, chat);
-        card.append(actions);
-      }
-      return card;
-    });
-    list.replaceChildren(...items);
+  let gatewaysCame = false; // a failed read after the first leaves the list as it was
+  function renderConstellation(view) {
+    gatewaysCame = true;
+    const online = finite(view.online_gateways) ? num(view.online_gateways) : DASH;
+    const total = finite(view.total_gateways) ? view.total_gateways : view.gateways.length;
+    setText($("constellation-summary"), online + " of " + plural(total, "gateway", "gateways") + " online · " +
+      (finite(view.total_online_boxes) ? plural(view.total_online_boxes, "box", "boxes") : DASH + " boxes") + " serving across the constellation");
+    writeGateways(view.gateways.filter((gw) => gw && typeof gw === "object"));
   }
 
   async function pollConstellation() {
@@ -1767,6 +1846,8 @@ function main(handed, takeKey) {
     if (r.ok && r.data && Array.isArray(r.data.gateways)) {
       renderConstellation(r.data);
       map.setGateways(r.data.gateways);
+    } else if (!gatewaysCame) {
+      setText($("constellation-summary"), "The gateways did not load. The page keeps trying.");
     }
   }
 
@@ -1783,5 +1864,4 @@ function main(handed, takeKey) {
   banterPoller.start();
   browserNodesPoller.start();
   constellationPoller.start();
-  CT.siteInfo();
 }

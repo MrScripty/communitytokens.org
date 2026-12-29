@@ -358,10 +358,11 @@ func TestCardIDsReserved(t *testing.T) {
 
 // TestDashboardLandmarks: the dashboard's one <main> holds every window, the cards and the
 // ledger, and the header and footer stay outside it, so landmark navigation reaches the cards and
-// "Skip to the dashboard" lands on all of it (ruling (i)).
+// the skip link lands on all of it (ruling (i)). A part behind a tab is a section too, under the id that
+// its window had, so an address such as #activity-window still leads there.
 func TestDashboardLandmarks(t *testing.T) {
 	dash := read(t, "dashboard.html")
-	if !strings.Contains(dash, `<a class="skip" href="#main">Skip to the dashboard</a>`) {
+	if !strings.Contains(dash, `<a class="skip" href="#main">Skip to the content</a>`) {
 		t.Error("the skip link does not go to #main")
 	}
 	m := regexp.MustCompile(`(?s)<main\b[^>]*\bid="main"[^>]*>(.*?)</main>`).FindAllStringSubmatch(dash, -1)
@@ -370,7 +371,8 @@ func TestDashboardLandmarks(t *testing.T) {
 	}
 	main := m[0][1]
 	for _, id := range []string{"stats-window", "network-window", "console-window", "activity-window", "throughput-window",
-		"load-window", "top-window", "mascots-window", "compute-you-can-use", "usage-ledger"} {
+		"load-window", "top-window", "people-window", "mascots-window", "compute-you-can-use", "constellation-window",
+		"browser-nodes-window", "usage-ledger"} {
 		if !strings.Contains(main, `<section id="`+id+`"`) {
 			t.Errorf("#%s is outside <main>", id)
 		}
@@ -646,8 +648,8 @@ func TestNoShadowsOrMotionUnasked(t *testing.T) {
 			t.Errorf("motion outside prefers-reduced-motion: no-preference: %s", strings.TrimSpace(m))
 		}
 	}
-	if !strings.Contains(read(t, "dashboard.js"), `matchMedia("(prefers-reduced-motion: reduce)")`) {
-		t.Error("the console scrolls without asking about reduced motion")
+	if !strings.Contains(read(t, "dashboard.js"), `behavior: jump || rests() ? "auto" : "smooth"`) {
+		t.Error("the console scrolls without asking whether the visitor takes motion")
 	}
 }
 
@@ -922,13 +924,16 @@ func TestPageCopy(t *testing.T) {
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
 		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
 		`<p id="net-places">Places are as each producer declared them.</p>`,
-		"Boxes online", "Memory shared", "GPUs shared", "Keys issued today", "Calls today",
-		"Community Tokens served today", "Community Tokens served, all time",
+		"Boxes online", "Memory shared", "GPUs shared",
+		// The others stand under Today and All time, and say so themselves to whoever hears one alone.
+		`Keys issued<span class="visually-hidden"> today</span>`, `Calls<span class="visually-hidden"> today</span>`,
+		`Community Tokens served<span class="visually-hidden"> today</span>`,
+		`Community Tokens served<span class="visually-hidden">, all time</span>`,
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
 		"Try it on each card uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
 		`<p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.`,
-		`<li><a class="button" href="/badges">Badges</a></li>`,
+		`<li><a href="/badges">Badges</a></li>`,
 		`<div class="wide" data-f="badges-fact" hidden><dt>Badges</dt><dd><ul class="badge-row" data-f="badges"></ul></dd></div>`,
 	} {
 		if !strings.Contains(dash, want) {
@@ -978,7 +983,7 @@ func TestPageCopy(t *testing.T) {
 	// Every page's nav leads to the leaderboard.
 	for page, want := range map[string]string{"index.html": `<li><a href="/leaderboard">Leaderboard</a></li>`,
 		"donate.html": `<li><a href="/leaderboard">Leaderboard</a></li>`, "badges.html": `<li><a href="/leaderboard">Leaderboard</a></li>`,
-		"dashboard.html": `<li><a class="button" href="/leaderboard">Leaderboard</a></li>`} {
+		"dashboard.html": `<li><a href="/leaderboard">Leaderboard</a></li>`} {
 		if !strings.Contains(squash(read(t, page)), want) {
 			t.Errorf("%s lacks %q", page, want)
 		}
@@ -1134,7 +1139,7 @@ func TestDashboardAggregateStats(t *testing.T) {
 // TestDashboardNetworkReport verifies the dashboard exposes a CSP-safe one-tap JSON telemetry
 // report download built from the existing public read-only API endpoints without key fragments.
 func TestDashboardNetworkReport(t *testing.T) {
-	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "style.css")
+	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "dashboard.css")
 	for _, want := range []string{`id="download-report"`, `id="report-status"`, `Download network report (.json)`} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
@@ -1150,7 +1155,7 @@ func TestDashboardNetworkReport(t *testing.T) {
 		}
 	}
 	if !strings.Contains(css, `.ledger-actions`) {
-		t.Error("style.css lacks .ledger-actions")
+		t.Error("dashboard.css lacks .ledger-actions")
 	}
 }
 
@@ -1277,10 +1282,10 @@ func TestVouchPages(t *testing.T) {
 // TestDashboardMascotBanter verifies all four mascots (including KK's bearded wizard lizard) are
 // embedded and wired to live /api/banter polling with reduced-motion-safe talk animation.
 func TestDashboardMascotBanter(t *testing.T) {
-	dash, index, js, css := read(t, "dashboard.html"), read(t, "index.html"), read(t, "dashboard.js"), read(t, "style.css")
+	dash, index, js, css := read(t, "dashboard.html"), read(t, "index.html"), read(t, "dashboard.js"), read(t, "dashboard.css")
 	for _, want := range []string{
 		`id="mascot-bubble"`, `data-mascot="bunny"`, `data-mascot="bear"`, `data-mascot="critter"`, `data-mascot="wizard"`,
-		`/img/wizard.png`, `/img/wizard.webp`, `id="mascot-line"`,
+		`/img/showcase/cast-wizard.webp`, `id="mascot-line"`,
 	} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
@@ -1294,9 +1299,9 @@ func TestDashboardMascotBanter(t *testing.T) {
 			t.Errorf("dashboard.js lacks %q", want)
 		}
 	}
-	for _, want := range []string{`@keyframes mascot-talk`, `.bubble[data-speaker="wizard"]::after`} {
+	for _, want := range []string{`@keyframes mascot-talk`, `.bubble[data-speaker="wizard"]`} {
 		if !strings.Contains(css, want) {
-			t.Errorf("style.css lacks %q", want)
+			t.Errorf("dashboard.css lacks %q", want)
 		}
 	}
 }
@@ -1304,7 +1309,7 @@ func TestDashboardMascotBanter(t *testing.T) {
 // TestDashboardConstellation verifies the Constellation of Gateways Win95 window on /dashboard,
 // its /api/constellation polling, bidi isolation, and safe external links.
 func TestDashboardConstellation(t *testing.T) {
-	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "style.css")
+	dash, js, css := read(t, "dashboard.html"), read(t, "dashboard.js"), read(t, "dashboard.css")
 	for _, want := range []string{
 		`id="constellation-window"`, `id="constellation-title"`, `Constellation of Gateways`,
 		`id="constellation-summary"`, `id="constellation-list"`, `gateway.<span data-site-host>communitytokens.org</span>`,
@@ -1324,7 +1329,7 @@ func TestDashboardConstellation(t *testing.T) {
 	}
 	for _, want := range []string{`.constellation-grid`, `.constellation-card`, `.constellation-pill`} {
 		if !strings.Contains(css, want) {
-			t.Errorf("style.css lacks %q", want)
+			t.Errorf("dashboard.css lacks %q", want)
 		}
 	}
 }

@@ -142,7 +142,7 @@ func TestNothingPastTheRightEdge(t *testing.T) {
 		if (document.documentElement.scrollWidth > W) out.push("scrollWidth " + document.documentElement.scrollWidth);
 		for (const e of document.querySelectorAll("body *")) {
 			// The ledger's table, the shelf and the aisle of the arcade scroll inside their own box. The city, the hall and the lights are pictures that their frame cuts.
-			if (e.closest(".table-wrap, .store .shop, .aisle, .sky, .hall, .bulbs, .ground, .scene, .glow")) continue;
+			if (e.closest(".table-wrap, .store .shop, .aisle, .sky, .hall, .bulbs, .ground, .scene, .glow, .lintel, .mascot-row")) continue;
 			const r = e.getBoundingClientRect();
 			if (r.width > 0 && r.right > W + 1) out.push(name(e) + " right=" + Math.round(r.right));
 		}

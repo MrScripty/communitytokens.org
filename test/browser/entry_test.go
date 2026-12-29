@@ -216,7 +216,7 @@ const wordsOnScreen = `(() => {
 			let box = el; // what a list has scrolled out of its frame is not on the screen
 			while (box !== document.body && !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
 			const frame = box.getBoundingClientRect();
-			if (box !== document.body && (r.top < frame.top || r.bottom > frame.bottom)) continue;
+			if (box !== document.body && (r.top < frame.top || r.bottom > frame.bottom || r.right > frame.right)) continue;
 			out.push({ What: el.tagName.toLowerCase() + (el.className ? "." + String(el.className).replaceAll(" ", ".") : "") + " " + JSON.stringify(n.data.trim().slice(0, 32)),
 				X: r.x, Y: r.y, W: r.width, H: r.height, R: c[0], G: c[1], B: c[2] });
 		}

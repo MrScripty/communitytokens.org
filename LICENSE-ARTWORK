@@ -21,6 +21,7 @@ original visual assets in this repository:
     rooms, under web/img/figures/
   - The glass cases of the badges, under web/img/cases/
   - The arcade of the leaderboard, under web/img/arcade/
+  - The walls of the dashboard, under web/img/tower/
   - The pictures that shared links show, under web/img/preview/,
     and the scenes under internal/preview/art/
 

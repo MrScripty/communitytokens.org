@@ -1,0 +1,1756 @@
+/* The dashboard: a tower with its wall taken off (ADR 0084). The control room stands at the top, the computers
+   under it, then the lines to other gateways, and the books on the ground floor. It is loaded after frame.css
+   and network-map.css. */
+
+main {
+  --edge: 2rem;
+  --page: 1600px;
+  --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
+}
+
+/* on a laptop the figures need the width */
+@media (min-width: 1301px) and (max-width: 1919px) {
+  main {
+    --edge: 1.25rem;
+  }
+}
+
+.window-body {
+  min-height: 0;
+}
+
+.window > .window-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.window-body > .pad {
+  flex: 1;
+}
+
+.empty {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+/* where nothing stands yet: a computer asleep on a shelf of the racks, and a plate that says what wakes one */
+.empty.shelf {
+  display: flex;
+  flex-wrap: wrap-reverse; /* the computer stands on the shelf, and the plate beside it or over it */
+  align-content: flex-start;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.6rem 1.4rem;
+  min-height: 15rem;
+  padding: 1rem 1rem 14px;
+  background: linear-gradient(0deg, #403451 11px, #6a5a80 11px 14px, transparent 14px), url("/img/tower/racks.webp") 50% 100% / 264px 224px;
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+  image-rendering: pixelated;
+}
+
+.empty.shelf[hidden] {
+  display: none;
+}
+
+.empty.shelf > span {
+  align-self: center;
+  max-width: 24rem;
+  padding: 0.6rem 0.9rem 0.7rem;
+  background: #05051a;
+  border: 3px solid #4c3f5d;
+  color: #e6eaff;
+}
+
+.message {
+  font-weight: 700;
+}
+
+.window code {
+  font: 1.1875rem/1.15 var(--term);
+}
+
+.message:empty {
+  display: none;
+}
+
+/* ---- The control room: the city through its glass ---- */
+
+.control {
+  --wall: url("/img/showcase/city-night-large.webp");
+  --wall-size: 2560px 1440px;
+  --wall-at: 50% -330px;
+  --wall-repeat: no-repeat;
+  --wall-colour: #1a1a44;
+  --ceiling: 0px;
+  --above: 3.45rem; /* the head of the page */
+  padding-bottom: 0;
+}
+
+.control::after {
+  height: 26px;
+  background: linear-gradient(#7a6a92 0 4px, #403451 4px 18px, #0c0818 18px 22px, rgb(3 4 24 / 0.5) 22px);
+}
+
+/* the bars of the great window */
+.glass {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(12.5% - 8px), #0c0818 calc(12.5% - 8px) calc(12.5% - 6px), #6a5a80 calc(12.5% - 6px) calc(12.5% - 4px), #403451 calc(12.5% - 4px) 12.5%);
+}
+
+/* The first screen holds the sign, the figures and the live windows, which take the room that is left. */
+.control > .desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(25rem, 1fr);
+  min-height: min(62rem, calc(100vh - var(--above) - var(--task) - 0.6rem));
+}
+
+.control .lintel {
+  align-items: center;
+  min-height: 0;
+  height: 6.1rem;
+  padding: 24px 0 0;
+}
+
+.control .lintel .neon {
+  --chain: 22px; /* up to the ceiling, which the cat's ears may touch */
+  margin: 0;
+  padding: 0.5rem 1.4rem 0.7rem;
+  font-size: 2.125rem;
+}
+
+.control .lintel .pet {
+  align-self: flex-end;
+  margin: -90px 0 -4px auto;
+}
+
+/* the sign that says whether the figures are live; without scripts another one stands there */
+.state:empty {
+  display: none;
+}
+
+.state {
+  padding: 0.5rem 0.9rem 0.6rem;
+  border: 3px solid #4c3f5d;
+  color: #e6eaff;
+  font-size: 1.375rem;
+}
+
+.state.error {
+  background: #ffb84a;
+  border-color: #05051a;
+  color: #000;
+}
+
+/* ---- Community Stats: what is there now, what today brought, what adds up ---- */
+
+#stats-window {
+  scroll-margin-top: 7rem; /* its place in the taskbar leads to the sign over it */
+}
+
+/* now, today and all time stand in one row, and wrap when their figures have grown too long for that */
+.window > .stats {
+  flex-flow: row wrap;
+  align-content: flex-start;
+  gap: 6px;
+  padding: 6px;
+}
+
+.when {
+  display: grid;
+  flex: 402 1 auto;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+}
+
+.when.today {
+  flex-grow: 380;
+}
+
+.when.ever {
+  flex-grow: 520;
+}
+
+.when h3 {
+  display: grid;
+  place-content: center;
+  width: 1.3rem;
+  background: #9c9c9c;
+  color: #000;
+  font: 700 1rem/1 var(--title);
+  writing-mode: vertical-rl;
+  rotate: 180deg;
+}
+
+/* a long figure takes the room that it needs from its neighbours */
+.stat-tiles {
+  display: grid;
+  grid-template-columns: minmax(max-content, 115fr) minmax(max-content, 122fr) minmax(max-content, 118fr);
+  grid-template-rows: auto 1fr;
+  gap: 0 3px;
+  min-width: 0;
+}
+
+.today .stat-tiles {
+  grid-template-columns: minmax(max-content, 93fr) minmax(max-content, 124fr) minmax(max-content, 124fr);
+}
+
+.ever .stat-tiles {
+  grid-template-columns: minmax(max-content, 162fr) minmax(max-content, 150fr) minmax(max-content, 160fr);
+}
+
+/* the displays of a row are as high as the highest of them */
+.stat-tiles li {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  min-width: 0;
+}
+
+/* the name comes first in the text and stands under its figure */
+.stat-label {
+  order: 1;
+  width: 0;
+  min-width: 100%;
+  margin-top: 0.3rem;
+  padding-right: 0.25rem;
+  font: 700 1rem/1.15 var(--title);
+}
+
+.stat-value {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 4.75rem;
+  padding: 0.2rem 0.25rem;
+  font: 1.125rem/1 var(--term);
+  white-space: nowrap;
+}
+
+.stat-value b {
+  font-size: 2rem;
+  line-height: 0.9;
+}
+
+/* dashboard.js marks a figure of more than ten letters, and of more than twelve */
+.stat-value.tall b {
+  font-size: 1.75rem;
+}
+
+.stat-value.tall b.long,
+.stat-value b.long {
+  font-size: 1.625rem;
+}
+
+.stat-value.tall b.longest,
+.stat-value b.longest {
+  font-size: 1.5rem;
+}
+
+.stat-value.three {
+  gap: 0.15rem;
+}
+
+.stat-value.three b {
+  font-size: 1.25rem;
+}
+
+.stat-value .line:empty {
+  display: none;
+}
+
+/* figures that may be out of date */
+.stale .led b,
+.stale .bar {
+  color: #9aa1bd;
+  fill: #6d748f;
+}
+
+/* ---- The three desks: the map, the log, and the boxes with their people ---- */
+
+.consoles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 20.9rem 19.4rem;
+  gap: 14px;
+  height: 0;
+  min-height: calc(100% - 12px);
+  margin-top: 12px;
+}
+
+.consoles .window {
+  min-height: 0;
+}
+
+#network-window > .window-body {
+  position: relative;
+}
+
+/* the way past the map stands on it while it has the focus */
+.net-skip {
+  left: 1.6rem;
+  right: 1.6rem;
+  clip-path: inset(50%);
+}
+
+.net-skip:focus {
+  top: 1.6rem;
+  clip-path: none;
+}
+
+.net {
+  --map-night: #04061f;
+  --map-shade: #6d76a8;
+  --map-dim: #a9b0cf;
+  --map-light: #cfd6ff;
+  --map-gold: #7cc4ff;
+  flex: 1;
+  min-height: 0;
+  margin: 7px 7px 0;
+  overflow: hidden;
+  background: var(--map-night) radial-gradient(28rem 18rem at 50% 45%, #0a1040, #04061f);
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+}
+
+/* the gateway's name keeps the links behind it at a distance */
+.cluster .gateway .net-label {
+  stroke-width: 10px;
+}
+
+/* The world: the land, the strip for gateways that declare no place, and each gateway's mark */
+.land {
+  fill: #1c2a66;
+}
+
+.beside {
+  fill: var(--map-night);
+  stroke: var(--map-shade);
+  stroke-width: 2;
+}
+
+/* A heartbeat between two gateways. It never moves: calls do not travel on it. */
+.beat {
+  stroke: #ffb84a;
+  stroke-width: 2;
+  stroke-dasharray: 3 7;
+}
+
+/* From a gateway's declared place to its mark, where the marks had to stand apart */
+.net .lead {
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.net .dot {
+  fill: var(--map-lime);
+}
+
+.gw-mark {
+  cursor: pointer;
+}
+
+.gw-mark .net-label,
+.gw-mark .net-label.place {
+  fill: #fff;
+}
+
+.gw-mark[data-status="offline"] .net-label,
+.cluster[data-status="offline"] .net-label {
+  fill: var(--map-dim);
+}
+
+.gw-mark[data-status="offline"] image,
+.cluster[data-status="offline"] image {
+  filter: grayscale(1);
+}
+
+.net-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 1rem;
+  padding: 6px 8px 2px;
+}
+
+.net-controls {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Whatever stands in this row and in the line below it, the drawing keeps its height. */
+.net-foot > .legend {
+  flex: 1 0 100%;
+}
+
+@media (min-width: 1500px) {
+  .net-foot {
+    flex-wrap: nowrap;
+    min-height: calc(2.4rem + 8px);
+  }
+
+  .net-foot > .legend {
+    flex: none;
+  }
+}
+
+@media (min-width: 1200px) {
+  .consoles .statusbar {
+    flex-wrap: nowrap;
+  }
+
+  .statusbar > #net-places { /* network-map.js names the places that fit and counts the others */
+    overflow: hidden;
+    white-space: nowrap;
+  }
+}
+
+.net-controls .btn {
+  flex: none;
+}
+
+.net-controls .btn.sq {
+  font: 700 1.125rem/1 var(--title);
+}
+
+.net-controls .btn[aria-disabled="true"] {
+  background: #b0b0b0;
+  border-color: #8a8a8a;
+  color: #4a4a4a;
+}
+
+.net-controls .btn svg {
+  fill: currentcolor;
+  shape-rendering: crispEdges;
+}
+
+.window .net-controls select {
+  flex: 0 1 15rem;
+  width: 15rem;
+  min-height: 2.4rem;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.9rem;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.net-empty {
+  font-weight: 700;
+}
+
+#net-places {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* a window with tabs: the row of them, and the leaf of the one that is pressed */
+.tabbed > .tabs {
+  padding: 4px 6px 0;
+  border-bottom: 3px solid #fff;
+}
+
+.consoles .leaf {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 6px;
+  border: 0;
+}
+
+.sheet,
+.leaf > .console {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.sheet {
+  padding: 0.1rem 0.5rem;
+}
+
+.sheet > .empty,
+.sheet > .lede,
+.sheet > .hint {
+  padding: 0.5rem 0.1rem;
+}
+
+.sheet > .empty:not([hidden]) {
+  font-weight: 700;
+}
+
+.console .line {
+  overflow-wrap: anywhere;
+}
+
+.console .line + .line,
+#console-lines + .line,
+.console .wait + .line {
+  margin-top: 0.3rem;
+}
+
+.console .t {
+  color: #98a2d4;
+}
+
+.console .bad {
+  color: #ffd76a;
+}
+
+.console .hw {
+  color: #cfd6ff;
+}
+
+.cursor {
+  display: inline-block;
+  width: 0.6rem;
+  height: 1.1rem;
+  background: var(--lime);
+  vertical-align: -0.2rem;
+}
+
+.sheet li {
+  padding: 0.25rem 0.1rem;
+  font-size: 1rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.sheet li + li {
+  border-top: 1px solid #d4d4d4;
+}
+
+.sheet .activity li {
+  display: grid;
+  grid-template-columns: 4.9rem minmax(0, 1fr);
+  padding-block: 0.4rem;
+}
+
+.activity time {
+  font: 1.25rem/1.05 var(--term);
+}
+
+.label {
+  font-weight: 700;
+}
+
+.loads li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 0.5rem;
+}
+
+.load-text {
+  flex: 1 0 100%;
+  color: #333;
+  font: 1.1875rem/1.05 var(--term);
+}
+
+.slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.slot {
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border: 2px solid #404040;
+}
+
+.slot.used {
+  background: var(--lime);
+  border-color: #000;
+}
+
+.tops li {
+  display: grid;
+  grid-template-columns: 1.6rem minmax(0, 1fr);
+}
+
+.tops .rank {
+  color: var(--navy);
+  font: 1.75rem/1 var(--term);
+}
+
+.people-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 0.6rem;
+}
+
+.people-list li > :first-child {
+  min-width: 0;
+}
+
+.people-list + .lede {
+  border-top: 1px solid #d4d4d4;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+
+#throughput-window {
+  flex: none;
+}
+
+#throughput-window > .window-body {
+  padding: 5px 8px 6px;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+#who-window {
+  flex: 1;
+}
+
+.thr {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  margin: 3px 0;
+  padding: 5px 6px 2px;
+}
+
+.thr svg {
+  display: block;
+  flex: 1 1 3rem;
+  width: 100%;
+  height: 3rem;
+  min-height: 3rem;
+}
+
+.thr-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 1.1875rem;
+}
+
+.thr .bar {
+  fill: #2cc810;
+}
+
+.thr .bar.now {
+  fill: #fff;
+}
+
+.thr .baseline {
+  stroke: #6d76a8;
+  stroke-width: 2;
+}
+
+/* ---- The control desk under the glass, and who stands on it ---- */
+
+.crew {
+  --slot: 11rem;
+  position: relative;
+  height: 21.5rem;
+  margin-top: 14px;
+}
+
+.crew::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 0;
+  height: 148px;
+  background: url("/img/tower/desk.webp") 50% 0 / 800px 148px repeat-x;
+  image-rendering: pixelated;
+}
+
+.crew > .desk {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 2rem;
+  height: 100%;
+  padding-bottom: 84px;
+}
+
+.talk {
+  position: relative;
+}
+
+.mascot-row {
+  display: grid;
+  grid-template-columns: repeat(4, var(--slot));
+  align-items: end;
+}
+
+.mascot-row picture {
+  display: grid;
+  justify-items: center;
+}
+
+.mascot-row .pet {
+  margin-inline: -4rem;
+}
+
+.mascot-row .sprout {
+  width: 104px;
+  margin-bottom: 4px;
+  image-rendering: auto;
+}
+
+/* It stands over whoever speaks, and its tail points at them. */
+.bubble {
+  --who: 0;
+  position: absolute;
+  bottom: calc(100% + 0.4rem);
+  left: calc(var(--who) * var(--slot));
+  width: max-content;
+  max-width: 30rem;
+  padding: 0.6rem 0.9rem 0.7rem;
+  background: #fff;
+  color: #000;
+  border: 3px solid #000;
+  font: 500 1.125rem/1.3 var(--pixel);
+  overflow-wrap: anywhere;
+}
+
+.bubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: calc(var(--slot) / 2 - 1.2rem);
+  border: solid transparent;
+  border-width: 14px 12px 0;
+  border-top-color: #000;
+}
+
+.bubble[data-speaker="bear"] {
+  --who: 1;
+}
+
+.bubble[data-speaker="critter"] {
+  --who: 2;
+}
+
+.bubble[data-speaker="wizard"] {
+  --who: 3;
+}
+
+.mascot-line {
+  max-width: 22rem;
+  margin-bottom: 5.5rem;
+  padding: 0.6rem 1.2rem 0.75rem;
+  background: #120a14;
+  color: #fff3d6;
+  border: 3px solid #ffb84a;
+  box-shadow: 0 0 0 3px #05051a, 0 0 22px 4px rgb(255 170 70 / 0.35);
+  font: 500 1.375rem/1.2 var(--pixel);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* ---- The computers ---- */
+
+.racks {
+  --wall: url("/img/tower/racks.webp");
+  --wall-size: 264px 224px;
+  --wall-colour: #0b0d22;
+}
+
+/* a board on the racks, for whoever could put a computer there */
+.room {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin-bottom: 1.2rem;
+  padding: 0.45rem 0.5rem 0.45rem 0.9rem;
+  background: #05051a;
+  border: 3px solid #4c3f5d;
+  color: #cfd6ff;
+  font: 1.25rem/1.1 var(--term);
+}
+
+.lintel .far + .pet {
+  margin-left: 0;
+}
+
+.racks .pad {
+  display: grid;
+  align-content: start;
+  gap: 0.7rem;
+}
+
+.racks .lede {
+  max-width: none;
+}
+
+.keyline {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+#key-held {
+  font-weight: 700;
+}
+
+.trust-line {
+  flex-wrap: wrap;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr));
+  gap: 10px;
+}
+
+.card {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  min-width: 0;
+  padding: 0.8rem 0.9rem 0.95rem;
+  background: var(--light);
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+  scroll-margin-top: 0.75rem;
+}
+
+.card[data-status="online"] {
+  box-shadow: inset 0 5px 0 var(--lime-dark);
+}
+
+.card-head {
+  display: flex;
+  gap: 0.9rem;
+}
+
+/* its computer on a shelf of the rack, awake or asleep */
+.card-stage {
+  display: flex;
+  flex: none;
+  align-self: start;
+  align-items: flex-end;
+  justify-content: center;
+  height: 104px;
+  padding: 0 4px 6px;
+  overflow: hidden;
+  background: linear-gradient(transparent 88px, #6a5a80 88px 90px, #403451 90px), url("/img/tower/racks.webp") 0 0 / 264px 224px;
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+  image-rendering: pixelated;
+}
+
+.card-stage .pet {
+  --k: 1;
+}
+
+.card-stage .pet + .pet {
+  margin-left: -1.5rem;
+}
+
+.card-titles {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A producer's name: the body font, which has every script and unambiguous digits */
+.card-title {
+  font: 700 1.3125rem/1.2 var(--title);
+  overflow-wrap: anywhere;
+}
+
+.card-title a {
+  color: #000;
+  text-decoration-thickness: 2px;
+}
+
+.card-title .src {
+  vertical-align: 0.15rem;
+}
+
+.card-box {
+  font: 1.25rem/1.1 var(--term);
+  overflow-wrap: anywhere;
+}
+
+.card-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1rem;
+  margin-top: 0.3rem;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font: 700 1rem/1.5 var(--title);
+  white-space: nowrap;
+}
+
+.status .dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: linear-gradient(#000, #000) 50% 50% / 8px 2px no-repeat, #a8a8a8;
+  border: 2px solid #000;
+}
+
+.card[data-status="online"] .status:not(.owner) .dot,
+.status.owner[data-owner="online"] .dot {
+  background: var(--lime);
+  box-shadow: inset 2px 2px 0 #d9ffd0;
+}
+
+.status.owner[data-owner="away"] .dot {
+  background: linear-gradient(90deg, #ffb84a 50%, #fff 50%);
+}
+
+.card-desc,
+.card-seen {
+  font-size: 1rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.card-desc:empty,
+.card-seen:empty {
+  display: none;
+}
+
+.card-links {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1.6fr;
+  gap: 6px;
+}
+
+.card-links .btn {
+  min-height: 2.75rem;
+  padding-inline: 0.3rem;
+  font-size: 1.125rem;
+}
+
+.card .facts {
+  padding-top: 0.8rem;
+  border-top: 2px groove #fff;
+}
+
+.card :is(.badge-row, .sticker-row) img {
+  image-rendering: pixelated;
+}
+
+.models li + li {
+  margin-top: 0.15rem;
+}
+
+.copyable {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.copyable code { /* an address with ten letters before .communitytokens.org stands on one line */
+  padding: 0.25rem 0.4rem;
+  font-size: 1.125rem;
+  background: #fff;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+}
+
+.copy {
+  min-width: 5.6rem;
+}
+
+.try {
+  display: grid;
+  gap: 0.6rem;
+  padding-top: 0.7rem;
+  border-top: 2px groove #fff;
+}
+
+.try h4 {
+  font: 500 1.3125rem/1 var(--pixel);
+}
+
+.try textarea {
+  min-height: 4.4rem;
+}
+
+.try-send {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem;
+  align-items: end;
+  gap: 6px;
+}
+
+.try-send .btn {
+  min-height: 2.75rem;
+  padding-inline: 0.3rem;
+}
+
+.try .hint:empty,
+.try-meta:empty {
+  display: none;
+}
+
+.try-meta {
+  font: 700 1rem/1.4 var(--title);
+}
+
+.answer {
+  max-height: 16rem;
+  padding: 0.6rem 0.8rem;
+  overflow-y: auto;
+  font-size: 1rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- The lines to other gateways ---- */
+
+.wires {
+  --wall: url("/img/tower/wires.webp");
+  --wall-size: 480px 224px;
+  --wall-colour: #0a1440;
+}
+
+.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30rem;
+  gap: 14px;
+}
+
+.two .pad {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+}
+
+/* the tabs, or the shelf that waits for one, take the room beside the gateways */
+#browser-nodes-window .pad {
+  grid-template-rows: auto 1fr auto;
+  align-content: stretch;
+}
+
+.bn-grid {
+  align-content: start;
+}
+
+[data-site-host] { /* a city's gateway has a longer name */
+  overflow-wrap: anywhere;
+}
+
+.constellation-grid,
+.bn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: 10px;
+}
+
+.constellation-card,
+.bn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.8rem 0.9rem 0.9rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.constellation-head {
+  display: grid;
+  justify-items: start;
+  gap: 0.4rem;
+}
+
+.constellation-head h3 {
+  font-size: 1.375rem;
+}
+
+.constellation-pill,
+.bn-card-head {
+  font: 700 1rem/1.4 var(--title);
+}
+
+.constellation-card[data-status="offline"] h3 {
+  color: #4a4a4a;
+}
+
+.constellation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+.constellation-actions .btn {
+  flex: 1 1 auto;
+}
+
+.bn-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 1rem;
+}
+
+/* ---- The books ---- */
+
+.books {
+  --wall: url("/img/tower/shelves.webp");
+  --wall-size: 480px 224px;
+  --wall-colour: #1c0f14;
+  --shade: rgb(5 6 26 / 0.42);
+}
+
+.books .tools {
+  flex-wrap: wrap;
+  gap: 0 1rem;
+}
+
+.books .tools > .lede {
+  margin: 0 0 0.7rem auto;
+}
+
+.ledger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.8rem;
+  margin-bottom: 0.45rem;
+}
+
+.ledger-actions .hint:empty {
+  display: none;
+}
+
+.books .leaf {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.8rem;
+  min-height: 0;
+}
+
+.book {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* as high as leaves the whole window in sight over the taskbar */
+.book .table-wrap {
+  max-height: min(37.6rem, max(18rem, 100vh - 21.6rem));
+}
+
+/* on the whole screen the book takes the room that is left, and its rows scroll under their heads */
+.window.is-max .book {
+  flex: 1;
+  min-height: 16rem;
+}
+
+.window.is-max .book .table-wrap {
+  max-height: none;
+}
+
+#rows :is(th, td) {
+  padding-inline: 0.5rem;
+}
+
+.grid [data-label="Media"] {
+  min-width: 11rem;
+  white-space: normal;
+}
+
+.grid td.none {
+  color: #4a4a4a;
+}
+
+.grid .failed {
+  color: #8a0000;
+  font-weight: 700;
+}
+
+.grid tfoot th {
+  font: 700 1rem/1.3 var(--title);
+}
+
+/* ---- Vouching ---- */
+
+.vouch-body {
+  display: grid;
+  gap: 1rem;
+  min-height: 0;
+  overflow: auto;
+}
+
+.vouch-window form,
+.mine {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.vouch-kind {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+}
+
+.vouch-kind legend {
+  font: 700 1rem/1.3 var(--title);
+}
+
+.mine {
+  justify-items: start;
+  padding-top: 0.9rem;
+  border-top: 2px groove #fff;
+}
+
+.mine h3 {
+  font-size: 1.3125rem;
+}
+
+.vouch-mine {
+  width: 100%;
+  padding: 0 0.6rem;
+}
+
+.vouch-mine:empty {
+  display: none;
+}
+
+.vouch-mine li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  padding: 0.35rem 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.vouch-mine li + li {
+  border-top: 1px solid #d4d4d4;
+}
+
+/* ---- Other screens ---- */
+
+/* The control room takes the whole width of a projector. */
+@media (min-width: 1920px) {
+  main {
+    --page: 2100px;
+  }
+}
+
+/* An owner's status stands under the head, and the first screen begins below it. */
+body:has(.presence-bar:not([hidden])) .control {
+  --above: 7.7rem;
+}
+
+/* the tabs stay on their leaf where the row has no room for what stands beside them */
+@media (max-width: 1400px) {
+  .books .tools {
+    row-gap: 0.3rem;
+  }
+
+  .books .tools > .tabs {
+    order: 3;
+    flex: 1 0 100%;
+  }
+
+  .books .tools > .lede {
+    margin: 0 auto 0 0;
+  }
+
+  .ledger-actions {
+    margin: 0;
+  }
+}
+
+/* On a smaller laptop the figures of all time have a row of their own, as low as they are, and the live windows
+   are high enough for the names on the map. */
+@media (min-width: 961px) and (max-width: 1439px) {
+  .when.ever {
+    flex: 1 0 100%;
+  }
+
+  .ever .stat-value {
+    min-height: 3rem;
+  }
+
+  .ever .stat-value.three {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    align-content: center;
+    gap: 1.2rem;
+    padding-top: 0.9rem;
+  }
+}
+
+@media (min-width: 1301px) and (max-width: 1439px) {
+  .control > .desk {
+    grid-template-rows: auto auto minmax(30rem, 1fr);
+  }
+}
+
+@media (max-width: 1300px) {
+  /* the room is higher than the picture, so the city stands behind the crew once more */
+  .control::before {
+    background: var(--wall) 50% 100% / var(--wall-size) no-repeat, var(--wall) var(--wall-at) / var(--wall-size) no-repeat;
+  }
+
+  .control > .desk {
+    display: block;
+    min-height: 0;
+  }
+
+  .consoles {
+    grid-template-columns: minmax(0, 1fr) 21rem;
+    height: auto;
+    min-height: 0;
+  }
+
+  #network-window,
+  #console-window {
+    height: 32rem;
+  }
+
+  .side {
+    grid-column: 1 / -1;
+    flex-direction: row;
+  }
+
+  .side > .window {
+    flex: 1;
+  }
+
+  #who-window {
+    height: 18rem;
+  }
+
+  .control .lintel .pet {
+    display: none;
+  }
+
+  .state {
+    margin-left: auto;
+  }
+
+  .two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1100px) {
+  .control .lintel .neon {
+    font-size: 1.75rem;
+  }
+
+  .state {
+    padding-inline: 0.5rem;
+    font-size: 1.1875rem;
+  }
+
+  .crew {
+    --slot: 8.5rem;
+  }
+
+  .bubble {
+    max-width: 18rem;
+  }
+
+  .mascot-line {
+    max-width: 14rem;
+    font-size: 1.125rem;
+  }
+}
+
+@media (max-width: 960px) {
+  .control .lintel .neon {
+    font-size: 1.5rem;
+  }
+
+  .state {
+    white-space: normal;
+  }
+
+  .consoles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #console-window {
+    height: 24rem;
+  }
+
+  .room {
+    padding: 0.35rem;
+  }
+
+  .room > span {
+    display: none;
+  }
+
+  /* the plate stands on the front of the desk */
+  .crew > .desk {
+    justify-content: center;
+  }
+
+  .mascot-line {
+    position: absolute;
+    inset: auto var(--edge) 14px;
+    max-width: none;
+    margin: 0 auto;
+    padding: 0.4rem 1rem 0.55rem;
+    text-align: center;
+  }
+}
+
+@media (max-width: 700px) {
+  main {
+    --edge: 0.5rem;
+  }
+
+  .control {
+    --wall: url("/img/showcase/city-night-phone.webp");
+    --wall-size: 900px 1600px;
+    --wall-at: 50% -420px;
+  }
+
+  .glass {
+    background: repeating-linear-gradient(90deg, transparent 0 calc(50% - 3px), #403451 calc(50% - 3px) 50%);
+  }
+
+  /* the cat sits on the line that says that the figures are live */
+  .control .lintel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px;
+    gap: 0.5rem 0.25rem;
+    height: auto;
+    padding: 1.6rem 0 0.8rem;
+  }
+
+  .control .lintel .neon {
+    padding: 0.4rem 0.4rem 0.6rem;
+    font-size: 1.625rem;
+    white-space: normal;
+  }
+
+  .control .lintel .pet {
+    --k: 0.875;
+    display: block;
+    align-self: end;
+    margin: 0 0 -0.6rem;
+  }
+
+  .state {
+    grid-column: 1 / -1;
+    justify-content: center;
+    margin: 0;
+  }
+
+  #stats-window {
+    scroll-margin-top: 12rem;
+  }
+
+  .window > .stats {
+    padding: 5px;
+  }
+
+  .when {
+    flex: 1 0 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .when h3 {
+    display: block;
+    width: auto;
+    padding: 2px 6px 3px;
+    writing-mode: horizontal-tb;
+    rotate: none;
+  }
+
+  .stat-tiles,
+  .today .stat-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ever .stat-tiles {
+    grid-template-columns: 1fr 1fr;
+    grid-auto-rows: auto;
+  }
+
+  .ever li:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .stat-value {
+    padding-inline: 3px;
+  }
+
+  .today .stat-value.tall b {
+    font-size: 1.5rem;
+  }
+
+  .today .stat-value.tall :is(b.long, b.longest) {
+    font-size: 1.25rem;
+  }
+
+  .stat-value .stat-of {
+    white-space: normal;
+  }
+
+  .stat-value.three {
+    flex-flow: row wrap;
+    align-content: center;
+    justify-content: space-around;
+    gap: 0.2rem 0.6rem;
+    min-height: 2.25rem;
+    margin-top: 4px;
+  }
+
+  /* here a window that fills the screen shows more: of the map, the console and the ledger */
+  main .title-buttons .tb-max {
+    display: block;
+  }
+
+  .side {
+    flex-direction: column;
+  }
+
+  .side > .window {
+    flex: none;
+  }
+
+  #network-window {
+    height: auto;
+  }
+
+  .net {
+    flex: none;
+    height: 30rem;
+  }
+
+  .window.is-max .net {
+    flex: 1;
+    height: auto;
+  }
+
+  .net-controls {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .window .net-controls select {
+    flex: 1 1 10rem;
+  }
+
+  #who-window {
+    height: 23rem;
+  }
+
+  .sheet .activity li {
+    grid-template-columns: 5.2rem minmax(0, 1fr);
+  }
+
+  .crew {
+    --slot: 25%;
+    height: 20rem;
+  }
+
+  .crew > .desk {
+    display: block;
+  }
+
+  .talk {
+    position: absolute;
+    inset: auto 0.75rem 88px;
+  }
+
+  .mascot-row .pet {
+    --k: 1.5;
+    margin-inline: -2rem;
+  }
+
+  .mascot-row .sprout {
+    width: 72px;
+  }
+
+  .bubble {
+    left: 0;
+    max-width: 100%;
+  }
+
+  .bubble::after {
+    left: calc((var(--who) + 0.5) * 25% - 12px);
+  }
+
+  .racks .lintel {
+    gap: 0.4rem;
+  }
+
+  .lintel .far + .pet {
+    margin-inline: -1rem 0;
+  }
+
+  .room {
+    padding: 0;
+    background: none;
+    border: 0;
+  }
+
+  .room .btn {
+    padding-inline: 0.5rem;
+    font-size: 1rem;
+  }
+
+  .racks .pad,
+  .books .pad {
+    padding-inline: 6px;
+  }
+
+  .card {
+    padding-inline: 0.65rem;
+  }
+
+  .card-head {
+    flex-wrap: wrap;
+  }
+
+  .card-titles {
+    flex-basis: 9rem;
+  }
+
+  .books .tools {
+    gap: 0.5rem;
+    padding-inline: 6px;
+  }
+
+  .books .tools > * {
+    flex: 1 0 100%;
+  }
+
+  .books .tools > .lede {
+    margin: 0;
+    padding-top: 0.2rem;
+  }
+
+  .ledger-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  .book .table-wrap {
+    max-height: 34rem;
+  }
+
+  .grid [data-label="Media"] {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 374px) {
+  .control .lintel .neon {
+    font-size: 1.375rem;
+  }
+
+  .stat-tiles,
+  .today .stat-tiles {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .stat-tiles li:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .racks .lintel .pet {
+    display: none;
+  }
+
+  .racks .lintel .sign {
+    padding-inline: 0.7rem;
+  }
+
+  .books .tabs button {
+    padding-inline: 0.3rem;
+    font-size: 1rem;
+  }
+
+  .ledger-actions .btn {
+    padding-inline: 0.3rem;
+    font-size: 1rem;
+  }
+
+  .card-links {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .card-links .btn:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (forced-colors: active) {
+  .slot,
+  .status .dot {
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cursor {
+    animation: cursor 1.2s steps(2, jump-none) infinite;
+  }
+
+  /* whoever speaks hops */
+  .mascot-row [data-speaking="true"] {
+    animation: mascot-talk 0.7s steps(2, end) 6;
+  }
+
+  /* the lamps of the racks */
+  .racks > .desk::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0 auto -3.5rem 50%;
+    width: 100vw;
+    translate: -50% 0;
+    background: url("/img/tower/racks-lit.webp") 50% 0 / 264px 224px;
+    image-rendering: pixelated;
+    animation: hum 1.8s steps(2) infinite alternate;
+  }
+
+  @keyframes cursor {
+    50% {
+      opacity: 0.2;
+    }
+  }
+
+  @keyframes mascot-talk {
+    50% {
+      transform: translateY(-6px);
+    }
+  }
+}

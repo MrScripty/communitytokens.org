@@ -32,7 +32,7 @@ The stage enrollment is a re-enrollment: `sevslaptop` is enrolled from this lapt
 14. **Leave the phone's messenger open.** It holds the key until the tab closes or reloads.
 15. **Leave the agent running.** The warm-up's `ct-agent run` serves until the slot: the card stays online, the phone's messenger stays connected, and Ollama holds Qwen4 for the 2 hours the warm-up asked for. Beat 1 stops this run with Ctrl-C before the install command runs, so the command never meets an open run (a second run on the same box token stops at once with "already serving ...: stop it first", and with another model it can take the first run offline).
 16. **The form.** Chrome at https://communitytokens.org/#share-your-computer. Paste the stage invite into "Invite code", type `sevslaptop` in "Box name", `Sev's laptop` in "Display name" and `Vancouver` in "Location (optional)". Scroll until "Get the command" sits at the top of the window, so the four fields are above the view. "Get the command" then scrolls the page down to the command, and the invite stays off the projector.
-17. **Mirror.** Mirror the displays, optimized for the projector at 1920x1080, and check that the fields are still above the view. In the maximized window the dashboard has less than 1040 px of height, so its windows take their content's height and the page scrolls; the beats say where to scroll.
+17. **Mirror.** Mirror the displays, optimized for the projector at 1920x1080, and check that the fields are still above the view. In the maximized window the dashboard has less than 1040 px of height, so its live windows keep their least height and the page scrolls; the beats say where to scroll.
 18. **Window buttons.** On the projector use Maximize to enlarge a dashboard window (for example the network map or the console). Leave Minimize and Close alone on the dashboard during the demo, since they re-lay out its first screen; a reload restores every window.
 
 ## The three minutes
@@ -94,14 +94,14 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
 ### 1:45 to 2:05 · Ledger row
 
 - **Do.** Scroll down past the cards to "Ledger".
-- **Dashboard.** "The ledger counts the calls a box answered. Refreshed every 5 seconds." Under "Last 50 calls", the newest row: the time, sevslaptop, qwen4:35b-a3b, the key's six characters, prompt tokens, completion tokens, first token, duration and 200.
+- **Dashboard.** "The ledger counts the calls a box answered. Refreshed every 5 seconds." Press the tab "Last 50 calls". Its first row is the newest: the time, sevslaptop, qwen4:35b-a3b, the key's six characters, prompt tokens, completion tokens, first token, duration and 200.
 - **Say.** "Each call my laptop answers is a row of counts: tokens in, tokens out, time to first token. The ledger keeps no prompt and no answer. The counts come from the engine's own report."
 - **Measured.** Rehearsal: the row was in the ledger 0.08 s after the answer ended (59 prompt and 17 completion tokens, first token 360 ms, duration 800 ms, status 200). The dashboard's ledger shows it at its next refresh, within 5 s.
 
 ### 2:05 to 2:35 · Invite the room
 
 - **Do.** Press Fn-Left Arrow (Home on the MacBook keyboard) to go to the top of the dashboard.
-- **Dashboard.** Community Stats; the Live Console with "sevslaptop · Vancouver connected (Apple M4 Pro, 48 GB)" and "call finished sevslaptop qwen4:35b-a3b" with the call's tokens and rate; Recent Activity. As the room joins, "Keys issued today" and "Calls today" climb and the console adds a line per answered call.
+- **Dashboard.** Community Stats; the Live Console with "sevslaptop · Vancouver connected (Apple M4 Pro, 48 GB)" and "call finished sevslaptop qwen4:35b-a3b" with the call's tokens and rate; Recent Activity is the tab beside it. As the room joins, "Keys issued" and "Calls" under "Today" climb and the console adds a line per answered call.
 - **Phones.** Answers to factual and list questions often come in Markdown, and the messenger draws it: bold and italic words, bulleted and numbered lists, headings as bold lines, and code in a grey box that scrolls sideways. "\*\*Victoria\*\*" reads **Victoria**. A link shows its text and then its address in brackets, as plain text. Anything else in an answer, HTML included, shows as typed.
 - **Say.** "Open communitytokens.org on your phone. Tap AI user, then in the AI user: get an API key window tick the notice, then Get a key and Open the messenger. My laptop is the box you'll be talking to. It answers two of you at a time, and up to 20 wait in line."
 - **Measured.** Rehearsal, one phone: key on screen 1.08 s and the messenger connected 6.1 s after opening the key section, without a person's taps; a factual question answered in 3.27 s and its follow-up in 2.75 s.
