@@ -9,6 +9,11 @@
   min-height: 9.5rem;
 }
 
+/* the upper half of the cat's picture is empty */
+.alley .lintel .pet {
+  margin-top: -3.75rem;
+}
+
 .corner {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
