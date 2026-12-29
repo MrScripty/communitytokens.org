@@ -52,7 +52,7 @@ import (
 //go:embed hero.html hero.js own-box.js
 
 // BrowserNode.exe.
-//go:embed browser-node.html browser-node.js browser-node-worker.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt
+//go:embed browser-node.js browser-node-engine.js browser-node-worker.js browser-node.css img/papers/attic.webp img/papers/panes-narrow.webp vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt
 
 // Support.
 //go:embed donate.html donate.js
