@@ -41,7 +41,7 @@ window.CT = (function () {
   }
 
   // dayOf is a moment as the day it was in Vancouver, "" for none. The rules of the badges count those days (ADR
-  // 0097). British Columbia keeps UTC-7 all year since 2026, which an older browser does not know of its zone.
+  // 0098). British Columbia keeps UTC-7 all year since 2026, which an older browser does not know of its zone.
   function dayOf(ts) {
     const d = new Date(ts);
     return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Etc/GMT+7" }) : "";

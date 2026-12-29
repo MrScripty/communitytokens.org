@@ -2,7 +2,7 @@ package web
 
 import "time"
 
-// Joining is a badge for the day a computer joined, while it can still be had (ADR 0097). LastDay is a date, and
+// Joining is a badge for the day a computer joined, while it can still be had (ADR 0098). LastDay is a date, and
 // Founding says that whoever receives the badge is a founding member.
 type Joining struct {
 	ID, Label string

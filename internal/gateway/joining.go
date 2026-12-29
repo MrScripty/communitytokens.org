@@ -7,7 +7,7 @@ import (
 	"github.com/past5/communitytokens.org/internal/badges"
 )
 
-// Some badges tell of the day a computer joined (ADR 0097). In the manifest such a badge has a last day (year,
+// Some badges tell of the day a computer joined (ADR 0098). In the manifest such a badge has a last day (year,
 // month, day) and may have a first one (from_year, from_month, from_day), both in Vancouver. The days of one follow
 // those of the other, so a computer holds one of them at most. The pages offer the badge of the day by this
 // gateway's clock, and none once the last of them is over.

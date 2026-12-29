@@ -6,7 +6,7 @@ Update 2026-12-11: Sev moved the Genesis Member deadline to the end of 31 Decemb
 
 Update 2026-12-23: eleven more rule badges and new art for the modality stickers (#407), after April's badge sheets (#148). See "The first set from April's sheets" below. Later that day three badges for speed, calls without a failure and time online joined them (#392). See "Performance badges" below.
 
-Update 2026-12-29: First Light, for the computers that join from 1 January to 31 March 2027 (ADR 0097). See "The badges for the day of joining" below.
+Update 2026-12-29: First Light, for the computers that join from 1 January to 31 March 2027 (ADR 0098). See "The badges for the day of joining" below.
 
 ## Intent
 
@@ -190,7 +190,7 @@ Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/
 Added 28 December 2026. `/badges` stands in the frame of all pages (ADR 0082), in the look that Sev approved that day.
 
 - **Your first day.** A case of its own holds what a computer can have on the day it joins: Genesis Member, Compute Provider and GPU Contributor, each with what its owner does for it, beside the way to the form. The lines there promise what the rules give: ct-agent finds the graphics chip of every Mac, and on Linux and Windows an NVIDIA card alone.
-- **The last day.** `/api/badges` gives Genesis Member two more fields, from its rule: `last_day`, such as 2026-12-31, and `over` once that day has passed in Vancouver. From then on the badge lies on a shelf with the words "Its last day was 31 December 2026". Since ADR 0097 both badges for the day of joining have the two fields.
+- **The last day.** `/api/badges` gives Genesis Member two more fields, from its rule: `last_day`, such as 2026-12-31, and `over` once that day has passed in Vancouver. From then on the badge lies on a shelf with the words "Its last day was 31 December 2026". Since ADR 0098 both badges for the day of joining have the two fields.
 - **Shelves.** The other rule badges lie on four shelves: Kinds of work, Steady work, Strong machines, Good company. `TestBadgeShelves` holds each rule badge to one place, and a badge that the page lacks shows on a last shelf.
 - **One window for the code.** A press on a badge shows its embed code in "Code for your site": beside the cases on a screen over 1100 px, and under the badge on a smaller one and in the case in front. `/badges#<id>` picks that badge or sticker, and `?box=` puts the box's name in the code, as before.
 - **The cases are parts.** `web/cases.css` and `web/cases.js` draw a case, its shelves and a badge on its cushion for any page in the frame. The tiles, the cushions and the star are in `web/img/cases/`.
@@ -200,7 +200,7 @@ Added 28 December 2026. `/badges` stands in the frame of all pages (ADR 0082), i
 
 ## The badges for the day of joining
 
-Added 29 December 2026 (ADR 0097).
+Added 29 December 2026 (ADR 0098).
 
 | id | Label | Kind | How it is earned |
 |---|---|---|---|

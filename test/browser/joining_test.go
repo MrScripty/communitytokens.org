@@ -1,6 +1,6 @@
 package browser
 
-// The badges for the day a computer joined (ADR 0097), on every page that offers one or shows one, on a day of
+// The badges for the day a computer joined (ADR 0098), on every page that offers one or shows one, on a day of
 // December, of January and of April by the gateway's clock. With CT_JOINING_SHOTS=<dir> the pictures go there.
 //
 //	CT_BROWSER=1 go test -v -count=1 -run 'TestJoining' ./test/browser/
