@@ -2079,15 +2079,6 @@ dialog.win:not([open]) {
     --cols: 3;
   }
 
-  .task .parts .btn {
-    padding: 0 0.6rem;
-  }
-
-  .task .parts .btn img,
-  #clock {
-    display: none;
-  }
-
   .tabs button {
     padding-inline: 0.85rem;
   }
@@ -2825,14 +2816,6 @@ dialog.win:not([open]) {
   .beside .acts .btn {
     flex: 1 0 100%;
     padding-inline: 0.5rem;
-  }
-
-  .task .parts .btn {
-    padding: 0;
-  }
-
-  .task .parts span {
-    letter-spacing: -0.05em;
   }
 
   .tabs button,

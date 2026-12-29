@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"html/template"
 	"image"
 	_ "image/jpeg" // the pictures that a shared link shows are JPEG
@@ -33,6 +34,7 @@ func (h EntryHead) Tags() template.HTML {
 
 // EntryPage is the whole page under that head. It stands complete without a script.
 func EntryPage(h EntryHead) []byte {
+	h.Verb = cmp.Or(h.Verb, h.Category().Verb)
 	parts := []Part{
 		{To: "/showcase#collection", Name: "Shelves", Brief: "Shop", Icon: "/img/showcase/icon-all.svg"},
 		{To: "top", Name: h.Title, Typed: true, Brief: h.Verb, Icon: "/img/showcase/icon-" + h.Category().Word + ".svg"},

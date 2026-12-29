@@ -183,11 +183,11 @@ func TestAddYoursWholeWay(t *testing.T) {
 		t.Fatal("the changed entry has the revision of the first")
 	}
 
-	// Approved, its box stands after ours with the strip that the steward gave, and leads to its page.
+	// Approved, its box stands after ours and ahead of the empty one, with the strip that the steward gave, and leads to its page.
 	admin("showcase-approve", second, "--pool")
 	openShowcase(p, s.origin+"/showcase")
 	loadAll(p)
-	if got, want := eval[[]string](p, "the shelf", `[...document.querySelectorAll("#play .slot")].map((b) => b.dataset.entry || b.dataset.kind)`), append(entryNames(), "note", "room", "moss-grove"); !slices.Equal(got, want) {
+	if got, want := eval[[]string](p, "the shelf", `[...document.querySelectorAll("#play .slot")].map((b) => b.dataset.entry || b.dataset.kind)`), append(entryNames(), "moss-grove", "note", "room"); !slices.Equal(got, want) {
 		t.Errorf("the shelf holds %q, want %q", got, want)
 	}
 	if got := eval[[]string](p, "the box", `(() => { const b = document.querySelector('[data-entry="moss-grove"]'); return [b.querySelector("h3").textContent, b.querySelector(".cover img").naturalWidth > 0, b.querySelector(".cover .lime").checkVisibility(), b.querySelector(".btn").href].map(String); })()`); !slices.Equal(got, []string{"Moss Grove", "true", "true", "https://moss.example.org/play"}) {
