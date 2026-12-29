@@ -151,7 +151,8 @@
   background: #000;
   color: #b8ffa8;
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font: 1.25rem/1.2 var(--term);
   overflow-wrap: anywhere;
 }
@@ -182,8 +183,6 @@
   margin: 8px;
   padding: 1.1rem;
   background: repeating-linear-gradient(135deg, #e9ecf8 0 14px, #dfe3f4 14px 28px);
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
 }
 
 .backing .case-note {

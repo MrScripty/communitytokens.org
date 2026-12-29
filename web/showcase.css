@@ -22,12 +22,6 @@ code {
   overflow-wrap: revert;
 }
 
-.btn:disabled {
-  color: #000;
-  text-shadow: none;
-  cursor: pointer;
-}
-
 .lede {
   font-size: inherit;
   line-height: inherit;
@@ -50,8 +44,10 @@ code {
 
 /* On the shelf the button stays grey, so that lime means one thing there. It lights up with its box. */
 .btn.soft {
+  --up: url("/img/edge-raised.svg");
+  --down: url("/img/edge-raised-down.svg");
   background: var(--grey);
-  border-color: #fff #404040 #404040 #fff;
+  box-shadow: none;
 }
 
 .btn.soft img {
@@ -549,7 +545,8 @@ code {
   overflow: hidden;
   background: linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)), #0b1a70 url("/img/showcase/wall.webp");
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
   color: #fff;
   image-rendering: pixelated;
 }
@@ -970,8 +967,9 @@ code {
 .slot:has(h3 a:focus-visible) .soft,
 .soft:focus-visible,
 .soft:hover {
+  --up: url("/img/edge-go.svg");
+  --down: url("/img/edge-go-down.svg");
   background: var(--lime);
-  border-color: #d9ffd0 var(--lime-dark) var(--lime-dark) #d9ffd0;
 }
 
 @media (hover: hover) {
@@ -995,8 +993,9 @@ code {
   }
 
   .slot:hover .soft {
+    --up: url("/img/edge-go.svg");
+    --down: url("/img/edge-go-down.svg");
     background: var(--lime);
-    border-color: #d9ffd0 var(--lime-dark) var(--lime-dark) #d9ffd0;
   }
 
   .slot:hover .shine {
@@ -1595,7 +1594,8 @@ dialog.win:not([open]) {
   width: 100%;
   background: #fff;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
 }
 
 .reader .acts {
@@ -1604,7 +1604,7 @@ dialog.win:not([open]) {
 }
 
 .reader .acts .btn {
-  min-height: 2.6rem;
+  min-height: 2.75rem;
   padding: 0.2rem 0.8rem 0.3rem;
   font-size: 1.125rem;
 }
@@ -2538,6 +2538,7 @@ dialog.win:not([open]) {
   .tag .btn {
     order: 9;
     width: 100%;
+    min-height: 2.75rem;
     margin-top: 2px;
     padding: 4px 6px 6px;
   }

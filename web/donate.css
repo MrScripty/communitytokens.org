@@ -138,8 +138,6 @@
   width: 100%;
   padding: 0.3rem 0.8rem;
   background: #fff;
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
   text-align: center;
 }
 
@@ -161,8 +159,6 @@
     url("/img/showcase/board.webp") 50% 100% / auto 26px repeat-x,
     linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)),
     #0b1a70 url("/img/showcase/wall.webp");
-  border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
   image-rendering: pixelated;
 }
 
@@ -383,8 +379,6 @@
     url("/img/showcase/board.webp") 50% 100% / auto 48px repeat-x,
     linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)),
     #0b1a70 url("/img/showcase/wall.webp");
-  border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
   image-rendering: pixelated;
 }
 

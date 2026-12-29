@@ -3,6 +3,10 @@
    loads this sheet first and its own after it. It may draw shadows and gradients (ADR 0077), and what moves
    stands at its foot, for visitors who take motion. Each class here means one thing on every page.
 
+   Frames, title bars, buttons, fields, status bars and menus are the interface, after the desktops of 1998, and
+   this sheet alone draws their edges and their blue (ADR 0091). The worlds between them belong to each page. The
+   measures of the edges were read from 98.css by Jordan Scales (MIT, github.com/jdan/98.css).
+
    Text is 16 px or more. The root is 16 px, and 20 px on a screen 1920 px wide or more, so sizes are in rem. */
 @font-face {
   font-family: "Pixelify CT";
@@ -34,6 +38,16 @@
   --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
   --task: 3.25rem;
   --checker: repeating-conic-gradient(#02041c 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+
+  /* What lies sunken in a window, a field or a picture: a border of 2 px or more in these colours, and this
+     shadow inside it. */
+  --sunk: #808080 #fff #fff #808080;
+  --well: inset 2px 2px 0 #0a0a0a, inset -2px -2px 0 #dfdfdf;
+
+  /* The same for a picture that covers what lies under it: its border is the inner edge, and the outer one lies
+     on the window. */
+  --sunk-picture: #0a0a0a #dfdfdf #dfdfdf #0a0a0a;
+  --well-picture: -2px -2px 0 #808080, 2px 2px 0 #fff;
 }
 
 *,
@@ -178,7 +192,8 @@ i {
   background: var(--grey);
   color: #000;
   border: 3px solid;
-  border-color: #fff #404040 #404040 #fff;
+  border-color: #fff #808080 #808080 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
   box-shadow: 0 0 0 1px #05061a, 10px 10px 0 rgb(3 4 24 / 0.5);
 }
 
@@ -189,7 +204,7 @@ i {
   gap: 0.6rem;
   min-height: 2.4rem;
   padding: 0.2rem 0.4rem 0.2rem 0.7rem;
-  background: var(--navy);
+  background: var(--navy) linear-gradient(90deg, #000080, #1084d0 calc(100% + 3rem)); /* 4.5:1 for white up to nine tenths of the way */
   color: #fff;
 }
 
@@ -223,6 +238,7 @@ i {
   background: var(--grey);
   border: 2px solid;
   border-color: #fff #202020 #202020 #fff;
+  border-image: url("/img/edge-thin.svg") 2 / 2px;
   cursor: pointer;
 }
 
@@ -237,6 +253,8 @@ i {
 .title-buttons button:active,
 .window.is-max .tb-max {
   border-color: #202020 #fff #fff #202020;
+  border-width: 3px 1px 1px 3px;
+  border-image-source: url("/img/edge-thin-down.svg");
 }
 
 .title-buttons button > span {
@@ -286,7 +304,14 @@ i {
   overflow: hidden;
 }
 
+/* A button stands out of its window by an edge of four tones. Pressed, its edge is turned round and its label goes
+   down by one pixel each way, while the button keeps its place: the border is one pixel wider at the head and
+   the left, and the edge is drawn --cut wide whatever the border is. A page may change the size of a button and
+   leaves its edge alone. */
 .btn {
+  --cut: 3;
+  --up: url("/img/edge-raised.svg");
+  --down: url("/img/edge-raised-down.svg");
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -295,11 +320,13 @@ i {
   padding: 0.45rem 1.2rem 0.55rem;
   background: var(--grey);
   color: #000;
-  border: 3px solid;
+  border: calc(var(--cut) * 1px) solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: var(--up) var(--cut) / calc(var(--cut) * 1px);
   border-radius: 0;
   font: 500 1.25rem/1 var(--pixel);
   text-decoration: none;
+  vertical-align: middle; /* by its frame, since its label moves */
   white-space: nowrap;
   cursor: pointer;
 }
@@ -308,22 +335,33 @@ i {
   background: var(--light);
 }
 
-.btn:active {
+.btn:active:not(:disabled, [aria-disabled="true"]) {
+  border-width: calc(var(--cut) * 1px + 1px) calc(var(--cut) * 1px - 1px) calc(var(--cut) * 1px - 1px) calc(var(--cut) * 1px + 1px);
   border-color: #404040 #fff #fff #404040;
-  translate: 1px 1px;
+  border-image-source: var(--down);
+}
+
+/* The main choice of a window has a thin black line round it. The biggest step is green, one for each window. */
+.btn.default,
+.btn.go {
+  box-shadow: 0 0 0 1px #000;
 }
 
 .btn.go {
+  --up: url("/img/edge-go.svg");
+  --down: url("/img/edge-go-down.svg");
   background: var(--lime);
-  border-color: #d9ffd0 var(--lime-dark) var(--lime-dark) #d9ffd0;
 }
 
 .btn.go:hover {
   background: #8bff74;
 }
 
-.btn.go:active {
-  border-color: var(--lime-dark) #d9ffd0 #d9ffd0 var(--lime-dark);
+/* The keyboard's place: dots inside the button, and the two tones of the ring around it */
+.btn:focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: calc(var(--cut) * -1px - 4px);
+  box-shadow: 0 0 0 3px #000, 0 0 0 6px var(--lime) !important;
 }
 
 .btn .out {
@@ -841,8 +879,15 @@ i {
   height: 2.5rem;
   min-height: 0;
   padding: 0 0.9rem 0.1rem;
-  border-width: 2px;
   font-size: 1.125rem;
+}
+
+/* small buttons have an edge of one pixel to a tone */
+.task .btn,
+.btn.sm:not(.go) {
+  --cut: 2;
+  --up: url("/img/edge-thin.svg");
+  --down: url("/img/edge-thin-down.svg");
 }
 
 .task .btn img {
@@ -895,6 +940,7 @@ i {
 }
 
 .task .parts.more .btn:focus-visible {
+  outline: 3px solid #000;
   outline-offset: -3px;
   box-shadow: inset 0 0 0 6px var(--lime) !important;
 }
@@ -906,6 +952,18 @@ i {
 .task .btn[aria-current="true"] {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
+  border-image: none;
+}
+
+/* With room for longer words the part one is on is held down, on the fine weave of white and grey. On a phone it
+   stays white, where its short word reads better. */
+@media (min-width: 701px) {
+  .task .btn[aria-current="true"] {
+    padding-top: 2px;
+    background: repeating-conic-gradient(#fff 0 25%, var(--grey) 0 50%) 0 0 / 2px 2px;
+    border-color: #0a0a0a #fff #fff #0a0a0a;
+    box-shadow: inset 2px 2px 0 #808080, inset -1px -1px 0 var(--light);
+  }
 }
 
 .task .brief {
@@ -929,6 +987,7 @@ i {
 body:has(.menu:popover-open:not(.from-top)) .start,
 body:has(.menu.from-top:popover-open) .menu-door {
   border-color: #404040 #fff #fff #404040;
+  border-image-source: var(--down);
   background: #d4d4d4;
 }
 
@@ -948,7 +1007,7 @@ body:has(.menu.from-top:popover-open) .menu-door {
   margin-left: auto;
   padding: 0 0.8rem 0 0.35rem;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
   font: 1.3rem/1 var(--term);
   white-space: nowrap;
 }
@@ -1018,7 +1077,7 @@ body:has(.menu.from-top:popover-open) .menu-door {
   align-items: flex-end;
   justify-content: center;
   padding: 0.8rem 0;
-  background: var(--navy);
+  background: linear-gradient(0deg, #000080, #1084d0);
   color: #fff;
   font: 700 1.25rem/1 var(--title);
 }
@@ -1067,8 +1126,10 @@ body:has(.menu.from-top:popover-open) .menu-door {
   background: #fff;
 }
 
-.menu .calm {
-  border-top: 2px solid #808080;
+.menu .calm,
+.menu .first-of { /* an etched line above each group */
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
 }
 
 .menu .calm:hover img {
@@ -1283,7 +1344,7 @@ code {
   background: #fff;
   color: #000;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
 }
 
 .lede,
@@ -1295,7 +1356,6 @@ code {
 .btn.sm {
   min-height: 2.4rem;
   padding: 0.15rem 0.8rem 0.3rem;
-  border-width: 2px;
   font-size: 1.125rem;
 }
 
@@ -1309,15 +1369,16 @@ code {
   height: 18px;
 }
 
-.btn:disabled {
+.btn:is(:disabled, [aria-disabled="true"]) {
   color: #4a4a4a;
   text-shadow: 1px 1px 0 #fff;
+  box-shadow: none;
   cursor: default;
 }
 
 .btn.go:disabled {
+  --up: url("/img/edge-raised.svg");
   background: var(--grey);
-  border-color: #fff #404040 #404040 #fff;
 }
 
 /* where a figure or a word comes from: declared, detected, ledger */
@@ -1346,7 +1407,7 @@ code {
   min-height: 2rem;
   padding: 0.15rem 0.7rem;
   border: 1px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
 }
 
 .statusbar .grow {
@@ -1406,11 +1467,24 @@ code {
 
 /* ---- Dark displays: figures that change, and consoles ---- */
 
+/* A figure or a drawing that lies in a window. One with a picture right up to its edge takes the class picture too. */
+.well {
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+}
+
+.well.picture {
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
+}
+
 .led {
   background: #02031a;
   color: #cfd6ff;
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font: 1.25rem/1.1 var(--term);
 }
 
@@ -1426,7 +1500,8 @@ code {
   background: #000;
   color: #b8ffa8;
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font: 1.25rem/1.2 var(--term);
   scrollbar-color: #c0c0c0 #1a1a1a;
 }
@@ -1452,9 +1527,50 @@ code {
   background-color: #fff;
   color: #000;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
   border-radius: 0;
+  box-shadow: var(--well);
   font: 1rem/1.4 var(--body);
+}
+
+:where(.win, .window) :is([type="checkbox"], .tick [type="radio"]) {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  appearance: none;
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+}
+
+:where(.win, .window) [type="checkbox"]:checked {
+  background: #fff url("/img/tick.svg") center / 14px 14px no-repeat;
+  image-rendering: pixelated;
+}
+
+/* one of several: the same, in a circle and with a dot */
+:where(.win, .window) .tick [type="radio"] {
+  border-radius: 50%;
+}
+
+:where(.win, .window) .tick [type="radio"]:checked {
+  background: radial-gradient(#000 4px, #fff 5px);
+}
+
+/* A step of a form is a group box, a fieldset with its name on the line. A phone keeps the width for the fields. */
+@media (min-width: 701px) {
+  .groupbox {
+    padding: 0.2rem 0.9rem 0.9rem;
+    border: 2px solid #808080;
+    border-image: url("/img/edge-etched.svg") 2;
+  }
+
+  fieldset.groupbox > legend {
+    margin: 0 0 0.3rem -0.3rem;
+    padding: 0 0.5rem;
+  }
 }
 
 :where(.win, .window) textarea {
@@ -1481,13 +1597,6 @@ code {
   gap: 0.6rem;
   min-height: 2.5rem;
   cursor: pointer;
-}
-
-.tick input {
-  width: 1.25rem;
-  height: 1.25rem;
-  margin: 0;
-  accent-color: var(--navy);
 }
 
 /* ---- Tabs in a working window: one size down, and the leaf under each ---- */
@@ -1517,7 +1626,7 @@ code {
   overflow: auto;
   background: #fff;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
 }
 
 table.grid {
@@ -1573,7 +1682,7 @@ table.grid {
 .rows {
   background: #fff;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
 }
 
 .rows > li {
@@ -1707,10 +1816,6 @@ table.grid {
   object-fit: contain;
 }
 
-.menu .first-of {
-  border-top: 2px solid #808080;
-}
-
 /* ---- Other screens ---- */
 
 /* A big screen or a projector: 20 px to the letter, and a wider page. */
@@ -1816,7 +1921,7 @@ table.grid {
 
   .top {
     gap: 0.6rem;
-    padding-inline: 0.9rem;
+    padding: 0.2rem 0.9rem;
     box-shadow: inset 0 3px 0 #fff;
   }
 
@@ -1834,6 +1939,18 @@ table.grid {
 
   .top .home b {
     display: block;
+  }
+
+  /* as high as a thumb */
+  .btn,
+  .btn.sm,
+  .btn-sm,
+  .top .menu-door {
+    min-height: 2.75rem;
+  }
+
+  .btn.sq {
+    width: 2.75rem;
   }
 
   /* the menu leads there; a window fills the screen as it is */
@@ -2048,6 +2165,14 @@ table.grid {
     padding-inline: 0.6rem;
   }
 
+  /* a title keeps its line beside its picture */
+  .bar,
+  .titlebar {
+    gap: 0.4rem;
+    padding-left: 0.4rem;
+    letter-spacing: -0.04em;
+  }
+
   .top .home {
     gap: 0.5rem;
   }
@@ -2090,6 +2215,16 @@ table.grid {
 
   .calm {
     background: var(--grey);
+  }
+
+  /* shadows go here, so the focus is a line, and a tick is the browser's own */
+  .btn:focus-visible {
+    outline: 3px solid;
+    outline-offset: 0;
+  }
+
+  :where(.win, .window) :is([type="checkbox"], .tick [type="radio"]) {
+    appearance: auto;
   }
 
   /* the shape and the colour of a status say what its word says */

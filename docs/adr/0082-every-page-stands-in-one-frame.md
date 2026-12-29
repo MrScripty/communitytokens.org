@@ -78,8 +78,9 @@ its first one for a window that somebody closed.
 - A change to the head, the menu or the footer is one edit, and shows on every page in the frame. A
   fault in it does too.
 - Until the last page has moved the site has two looks, and `style.css` stays.
-- The Showcase and the landing page keep the short Start menu that people know (`ShortMenu`), and
-  `showcase.css` sets back a few values of the frame for them. Both go with the last page.
+- The Showcase and the landing page keep the eleven places of the Start menu that people know (`ShortMenu`),
+  with the pictures and the lines of the whole menu since ADR 0091, and `showcase.css` sets back a few values of
+  the frame for them. Both go with the last page.
 - The messenger is served on box addresses as well, from its own folder. It takes the frame's sheet
   under an address of its own when it moves.
 - `TestContrast` reads `style.css` alone. For a page in the frame the browser test measures the words

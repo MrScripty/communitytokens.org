@@ -12,7 +12,7 @@
     </div>
 
     <section id="stats-window" class="window" aria-labelledby="stats-title">
-      <div class="titlebar"><h2 id="stats-title">Community Stats</h2>{{template "buttons" "Community Stats"}}</div>
+      <div class="titlebar"><img src="/img/icons/speed-gauge-24.png" width="24" height="24" alt=""><h2 id="stats-title">Community Stats</h2>{{template "buttons" "Community Stats"}}</div>
       <div class="window-body stats">
         <div class="when now">
           <h3>Now</h3>
@@ -43,10 +43,10 @@
 
     <div class="consoles">
       <section id="network-window" class="window" aria-labelledby="network-title">
-        <div class="titlebar"><h2 id="network-title">Global Compute Network</h2>{{template "buttons" "Global Compute Network"}}</div>
+        <div class="titlebar"><img src="/img/icons/linked-computers-24.png" width="24" height="24" alt=""><h2 id="network-title">Global Compute Network</h2>{{template "buttons" "Global Compute Network"}}</div>
         <div class="window-body">
           <a class="skip net-skip" href="#compute-you-can-use">Skip the map: each box of this gateway has a card with its status and Hero Profile</a>
-          <div id="net" class="net screen-body" role="group" tabindex="0" aria-label="Map of gateways. Arrow keys move it, plus and minus zoom, 0 goes home.">
+          <div id="net" class="net screen-body well picture" role="group" tabindex="0" aria-label="Map of gateways. Arrow keys move it, plus and minus zoom, 0 goes home.">
             <svg id="net-svg" role="img" aria-labelledby="network-title net-summary"></svg>
           </div>
           <div class="net-foot">
@@ -65,7 +65,7 @@
       </section>
 
       <section id="console-window" class="window" aria-labelledby="console-title">
-        <div class="titlebar"><h2 id="console-title">Live Console</h2>{{template "buttons" "Live Console"}}</div>
+        <div class="titlebar"><img src="/img/showcase/icon-activity.svg" width="20" height="20" alt=""><h2 id="console-title">Live Console</h2>{{template "buttons" "Live Console"}}</div>
         <div class="window-body tabbed">
           <div class="tabs small" role="group" aria-label="Show" data-tabs="log">
             <button type="button" aria-pressed="true" data-show="console">Console</button>
@@ -90,7 +90,7 @@
 
       <div class="side">
         <section id="throughput-window" class="window" aria-labelledby="throughput-title">
-          <div class="titlebar"><h2 id="throughput-title">Network Throughput</h2>{{template "buttons" "Network Throughput"}}</div>
+          <div class="titlebar"><img src="/img/icons/heartbeat-monitor-24.png" width="24" height="24" alt=""><h2 id="throughput-title">Network Throughput</h2>{{template "buttons" "Network Throughput"}}</div>
           <div class="window-body">
             <p>Completion tokens per minute</p>
             <div class="thr led">
@@ -103,7 +103,7 @@
         </section>
 
         <section id="who-window" class="window" aria-labelledby="who-title">
-          <div class="titlebar"><h2 id="who-title">Boxes and people</h2>{{template "buttons" "Boxes and people"}}</div>
+          <div class="titlebar"><img src="/img/icons/people-star-24.png" width="24" height="24" alt=""><h2 id="who-title">Boxes and people</h2>{{template "buttons" "Boxes and people"}}</div>
           <div class="window-body tabbed">
             <div class="tabs small" role="group" aria-label="Show" data-tabs="who">
               <button type="button" aria-pressed="true" data-show="load">Load</button>
@@ -166,14 +166,14 @@
       <img class="pet" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
     </div>
     <section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
-      <div class="titlebar"><h2 id="compute-title">Compute you can use</h2>{{template "buttons" "Compute you can use"}}</div>
+      <div class="titlebar"><img src="/img/showcase/mac-on.svg" width="22" height="20" alt=""><h2 id="compute-title">Compute you can use</h2>{{template "buttons" "Compute you can use"}}</div>
       <div class="window-body">
         <div class="pad">
           <p class="lede">Each card is a producer's computer, online boxes first. Cards refresh every 2 seconds.</p>
           <p id="key-held" class="keyline" hidden>Try it on each card uses your key until you close the page.</p>
           <p id="key-missing" class="keyline">To use Try it, <a href="/#get-an-api-key">get an API key on the home page</a> and open the dashboard from its link.</p>
           <p id="cards-error" class="message" role="status"></p>
-          <p id="cards-empty" class="empty shelf" hidden><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>A card appears here when a producer shares a computer.</span></p>
+          <p id="cards-empty" class="empty shelf well picture" hidden><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>A card appears here when a producer shares a computer.</span></p>
           <div id="cards" class="cards"></div>
         </div>
         <div class="statusbar"><p class="grow trust-line"><span>Community trust: box owners vouch for the keys and boxes they trust.</span> <button type="button" class="btn sm" id="vouch-open">Vouch or revoke</button></p></div>
@@ -191,7 +191,7 @@
     </div>
     <div class="two">
       <section id="constellation-window" class="window" aria-labelledby="constellation-title">
-        <div class="titlebar"><h2 id="constellation-title">Constellation of Gateways</h2>{{template "buttons" "Constellation of Gateways"}}</div>
+        <div class="titlebar"><img src="/img/icons/globe-24.png" width="24" height="24" alt=""><h2 id="constellation-title">Constellation of Gateways</h2>{{template "buttons" "Constellation of Gateways"}}</div>
         <div class="window-body">
           <div class="pad">
             <p class="lede">Independent community gateways run by local stewards that enrolled at <code>gateway.<span data-site-host>communitytokens.org</span></code> and opted in to share live capacity here.</p>
@@ -202,11 +202,11 @@
       </section>
 
       <section id="browser-nodes-window" class="window" aria-labelledby="browser-nodes-title">
-        <div class="titlebar"><h2 id="browser-nodes-title">Vouched Browser Tabs (WebAssembly)</h2>{{template "buttons" "Vouched Browser Tabs (WebAssembly)"}}</div>
+        <div class="titlebar"><img src="/img/icons/gpu-chip-24.png" width="24" height="24" alt=""><h2 id="browser-nodes-title">Vouched Browser Tabs (WebAssembly)</h2>{{template "buttons" "Vouched Browser Tabs (WebAssembly)"}}</div>
         <div class="window-body">
           <div class="pad">
             <p class="lede">Ephemeral browser tabs running small WebAssembly or on-device models, each admitted with a peer-vouched key or box owner key. Kept separate from dedicated boxes and default chat routing.</p>
-            <p id="dash-bn-empty" class="empty shelf"><img class="pet" src="/img/figures/computer-mac-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</span></p>
+            <p id="dash-bn-empty" class="empty shelf well picture"><img class="pet" src="/img/figures/computer-mac-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</span></p>
             <div id="dash-bn-list" class="bn-grid"></div>
             <p><a class="btn sm" href="/browser-node">Open BrowserNode.exe</a></p>
           </div>
@@ -225,7 +225,7 @@
       <img class="pet later far" src="/img/showcase/cast-frog.webp" width="96" height="84" alt="" loading="lazy">
     </div>
     <section id="usage-ledger" class="window" aria-labelledby="ledger-title">
-      <div class="titlebar"><h2 id="ledger-title">Ledger</h2>{{template "buttons" "Ledger"}}</div>
+      <div class="titlebar"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><h2 id="ledger-title">Ledger</h2>{{template "buttons" "Ledger"}}</div>
       <div class="window-body tabbed">
         <div class="tools">
           <div class="tabs" role="group" aria-label="Show" data-tabs="book">
@@ -275,6 +275,7 @@
 
 <dialog id="vouch-window" class="win on-top vouch-window" aria-labelledby="vouch-title">
   <div class="bar">
+    <img src="/img/icons/shield-check-24.png" width="24" height="24" alt="">
     <h2 id="vouch-title">Vouch for a key or a box</h2>
     <span class="title-buttons">
       <button type="button" class="tb-close" id="vouch-close" aria-label="Close Vouch for a key or a box"><span></span></button>
@@ -315,9 +316,9 @@
 </dialog>
 
 <template id="card-template">
-  <article class="card">
+  <article class="card well">
     <header class="card-head">
-      <div class="card-stage" data-f="stage" aria-hidden="true"></div>
+      <div class="card-stage well picture" data-f="stage" aria-hidden="true"></div>
       <div class="card-titles">
         <h3 class="card-title"><a data-f="profile"><bdi data-f="title"></bdi></a> <span class="src">declared</span></h3>
         <p class="card-box" data-f="box"></p>
@@ -345,7 +346,7 @@
       <div class="wide"><dt>Models <span class="src">detected</span></dt><dd><ul class="models" data-f="models"></ul></dd></div>
       <div><dt>Served <span class="src">ledger</span></dt><dd data-f="served"></dd></div>
       <div><dt>Queue</dt><dd data-f="queue"></dd></div>
-      <div class="wide"><dt>API address</dt><dd class="copyable"><code class="code" data-f="address"></code><button type="button" class="btn sm copy" data-f="copy">Copy</button></dd></div>
+      <div class="wide"><dt>API address</dt><dd class="copyable"><code class="code well" data-f="address"></code><button type="button" class="btn sm copy" data-f="copy">Copy</button></dd></div>
     </dl>
     <form class="try" data-f="try" novalidate>
       <h4>Try it</h4>

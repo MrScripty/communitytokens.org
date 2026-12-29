@@ -114,7 +114,7 @@ and the image stays away. */}}
   <p class="menu-side" aria-hidden="true"><span>Community Tokens</span></p>
   <div>
     <ul>
-      {{range $i, $p := .MenuPlaces}}<li{{if .Line}} class="first-of"{{end}}><a href="{{.Address}}"{{if not $i}} autofocus{{end}}{{if eq .Address $.Path}} aria-current="page"{{end}}>{{with .Picture}}<img src="{{.}}" width="24" height="24" alt="">{{end}}{{if .Second}}<span>{{.Name}}<small>{{.Second}}</small></span>{{else}}{{.Name}}{{end}}</a></li>
+      {{range $i, $p := .MenuPlaces}}<li{{if .Line}} class="first-of"{{end}}><a href="{{.Address}}"{{if not $i}} autofocus{{end}}{{if eq .Address $.Path}} aria-current="page"{{end}}><img src="{{.Picture}}" width="24" height="24" alt="" loading="lazy">{{if .Second}}<span>{{.Name}}<small>{{.Second}}</small></span>{{else}}{{.Name}}{{end}}</a></li>
       {{end}}
     </ul>
     {{template "calm"}}

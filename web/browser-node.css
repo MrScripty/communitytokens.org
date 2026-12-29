@@ -101,7 +101,8 @@
   padding: 0.3rem 0.6rem 0.4rem;
   background: #fff;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font-size: 1rem;
   line-height: 1.35;
 }
@@ -131,8 +132,6 @@
   min-width: 0;
   padding: 0.7rem 0.8rem 0.85rem;
   background: var(--light);
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
   scroll-margin-top: 1rem;
 }
 
@@ -284,8 +283,6 @@
   min-width: 0;
   padding: 0.7rem 0.6rem 0;
   background: linear-gradient(transparent calc(100% - 10px), #7a6a92 0 calc(100% - 7px), #403451 0), url("/img/papers/attic.webp") 0 0 / 64px 64px #17303a;
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
   image-rendering: pixelated;
 }
 
@@ -313,7 +310,8 @@ progress {
   appearance: none;
   background: #fff;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
 }
 
 progress::-webkit-progress-bar {
@@ -400,8 +398,6 @@ progress:indeterminate::-moz-progress-bar {
   margin-top: 0.2rem;
   padding: 0.25rem 0.5rem;
   background: #fff;
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
 }
 
 /* one line is kept for what the gateway says, so the page stays where it is */
@@ -756,12 +752,15 @@ progress:indeterminate::-moz-progress-bar {
     gap: 0;
     background: #fff;
     border: 2px solid;
-    border-color: #808080 #fff #fff #808080;
+    border-color: var(--sunk);
+    box-shadow: var(--well);
   }
 
   .caps > div {
+    background: none;
     border: 0;
     border-bottom: 1px solid #d4d4d4;
+    box-shadow: none;
   }
 
   .haul .pc {

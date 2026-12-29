@@ -216,7 +216,7 @@
   background: var(--grey);
   border: 2px solid;
   border-color: #fff #404040 #404040 #fff;
-  outline: 1px solid #808080;
+  border-image: url("/img/edge-thin.svg") 2;
   font-size: 1.0625rem;
 }
 
@@ -235,7 +235,7 @@
 
 .pinned.chosen .cue {
   background: var(--lime);
-  border-color: var(--lime-dark) #d9ffd0 #d9ffd0 var(--lime-dark);
+  border-image-source: url("/img/edge-thin-down.svg");
 }
 
 /* ---- The few that stand in front: each under a lamp of its own ---- */

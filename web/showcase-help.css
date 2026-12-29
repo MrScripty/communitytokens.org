@@ -119,13 +119,7 @@
   min-height: 13rem;
   margin-top: 0.4rem;
   padding: 0.6rem 0.8rem;
-  background: #fff;
-  color: #000;
-  border: 3px solid;
-  border-color: #808080 #fff #fff #808080;
-  border-radius: 0;
-  font: 1.0625rem/1.45 var(--body);
-  resize: vertical;
+  font-size: 1.0625rem;
 }
 
 .help-letter .guard {

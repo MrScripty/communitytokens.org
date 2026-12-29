@@ -113,7 +113,7 @@
 }
 
 .crumbs .btn {
-  min-height: 2.6rem;
+  min-height: 2.75rem;
   padding: 0.2rem 1rem 0.3rem;
   font-size: 1.125rem;
 }
@@ -225,7 +225,7 @@
 }
 
 .plate .acts [data-play-here] {
-  min-height: 2.6rem;
+  min-height: 2.75rem;
   padding-block: 0.2rem 0.3rem;
   font-size: 1.125rem;
 }
@@ -235,7 +235,8 @@
   display: grid;
   grid-template-columns: repeat(3, auto);
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
 }
 
 .traits div {
@@ -264,7 +265,8 @@
   background: var(--paper);
   color: #000;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font-size: 1rem;
   line-height: 1.45;
 }
@@ -334,6 +336,7 @@
   color: #000;
   border: 3px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
   box-shadow: 0 0 0 1px #05061a;
 }
 
@@ -376,6 +379,7 @@
   padding: 0 0.75rem 0.1rem;
   border: 2px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
   font: 500 1.0625rem/1 var(--pixel);
   white-space: nowrap;
 }
@@ -387,6 +391,7 @@
 .clockset input:checked + span {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-thin-down.svg");
 }
 
 .clockset input:focus-visible + span {

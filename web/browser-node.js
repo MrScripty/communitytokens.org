@@ -1142,6 +1142,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const title = el("h3");
     const own = el("span", "own", "This tab");
     const bar = el("div", "bar");
+    const icon = Object.assign(el("img"), { src: "/img/showcase/mac-on.svg", width: 22, height: 20, alt: "" });
     const state = el("span", "mark");
     const lines = [el("p"), el("p"), el("p")];
     const pad = el("div", "pad");
@@ -1152,7 +1153,7 @@ document.addEventListener("DOMContentLoaded", () => {
     view.setAttribute("aria-hidden", "true");
     view.append(el("i"));
     title.append(name);
-    bar.append(title);
+    bar.append(icon, title);
     pad.append(el("p"), ...lines);
     pad.firstChild.append(state);
     win.append(bar, pad);

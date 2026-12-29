@@ -604,6 +604,12 @@ func TestControlRoomOnALaptop(t *testing.T) {
 	if got := eval[float64](p, "the console", `(() => { const c = document.querySelector("#live-console"); return c.scrollHeight - c.scrollTop - c.clientHeight; })()`); got > 1 {
 		t.Errorf("when the figures took a second row the console was left %.0f px from its end", got)
 	}
+	for _, w := range []int64{1310, 1366, 1440, 1536, 1920} {
+		p.do("a width", chromedp.EmulateViewport(w, 900))
+		if got := eval[[]string](p, "titles", `[...document.querySelectorAll(".consoles .titlebar")].filter((b) => b.querySelector("h2").getClientRects().length && b.querySelector("h2").offsetHeight > 1.6 * parseFloat(getComputedStyle(b.querySelector("h2")).fontSize)).map((b) => b.textContent.trim())`); len(got) > 0 {
+			t.Errorf("at %d px the titles %q take a second line", w, got)
+		}
+	}
 	p.finish(&site{port: f.port})
 }
 

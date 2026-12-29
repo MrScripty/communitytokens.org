@@ -13,9 +13,9 @@
     </div>
     <div class="scores">
       <section class="window lb-hall" id="hall-window" aria-labelledby="hall-title">
-        <div class="titlebar"><h2 id="hall-title">Hall of Fame</h2>{{template "buttons" "Hall of Fame"}}</div>
+        <div class="titlebar"><img src="/img/icons/laurel-24.png" width="24" height="24" alt=""><h2 id="hall-title">Hall of Fame</h2>{{template "buttons" "Hall of Fame"}}</div>
         <div class="window-body">
-          <div class="lb-screen">
+          <div class="lb-screen well">
             <h3 class="lb-sub" id="hall-name">Founding Players</h3>
             <p class="lb-order">In the order they joined</p>
             <div id="next-player" class="lb-next"><p>There is room for your computer.</p><a class="btn go sm" href="/#share-your-computer">Share yours</a></div>
@@ -31,10 +31,10 @@
       </section>
       <div class="side">
         <section class="window lb-top" id="contrib-window" aria-labelledby="contrib-title">
-          <div class="titlebar"><h2 id="contrib-title">Top Contributors</h2>{{template "buttons" "Top Contributors"}}</div>
+          <div class="titlebar"><img src="/img/icons/heartbeat-monitor-24.png" width="24" height="24" alt=""><h2 id="contrib-title">Top Contributors</h2>{{template "buttons" "Top Contributors"}}</div>
           <div class="window-body">
             <p class="lede">The ten boxes that answered the most calls for consumers, then served the most tokens. A producer's own calls are not counted. Refreshed every 5 seconds.</p>
-            <div class="lb-screen">
+            <div class="lb-screen well">
               <table class="lb scoring" role="table" aria-labelledby="contrib-title">
                 <thead role="rowgroup" hidden><tr role="row"><th scope="col" role="columnheader">Rank</th><th scope="col" role="columnheader">Player</th><th scope="col" role="columnheader" class="num">Calls</th><th scope="col" role="columnheader" class="num">Tokens</th><th scope="col" role="columnheader" class="num">Hours</th></tr></thead>
                 <tbody id="contrib-rows" class="lb-rows" role="rowgroup"></tbody>
@@ -46,7 +46,7 @@
           </div>
         </section>
         <section class="window lb-notice" id="new-player" aria-labelledby="new-player-title">
-          <div class="titlebar"><h2 id="new-player-title">New Player Detected</h2>{{template "buttons" "New Player Detected"}}</div>
+          <div class="titlebar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><h2 id="new-player-title">New Player Detected</h2>{{template "buttons" "New Player Detected"}}</div>
           <div class="window-body pad ask">
             <span class="newcomer" aria-hidden="true"><img class="pet" src="/img/figures/computer-pc.webp" width="768" height="84" alt=""></span>
             <div>
@@ -82,7 +82,7 @@
   </div>
   <div class="desk">
     <section class="window" id="join-window" aria-labelledby="join-title">
-      <div class="titlebar"><h2 id="join-title">Insert compute to join</h2>{{template "buttons" "Insert compute to join"}}</div>
+      <div class="titlebar"><img src="/img/icons/server-stack-24.png" width="24" height="24" alt=""><h2 id="join-title">Insert compute to join</h2>{{template "buttons" "Insert compute to join"}}</div>
       <div class="window-body pad">
         <p>Your community needs you.</p>
         <div class="acts"><a class="btn go" href="/#share-your-computer">Share your computer</a><a class="btn" href="/#get-an-api-key">Get an API key</a></div>

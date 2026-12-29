@@ -45,8 +45,6 @@ main {
   min-height: 15rem;
   padding: 1rem 1rem 14px;
   background: linear-gradient(0deg, #403451 11px, #6a5a80 11px 14px, transparent 14px), url("/img/tower/racks.webp") 50% 100% / 264px 224px;
-  border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
   image-rendering: pixelated;
 }
 
@@ -313,8 +311,6 @@ main {
   margin: 7px 7px 0;
   overflow: hidden;
   background: var(--map-night) radial-gradient(28rem 18rem at 50% 45%, #0a1040, #04061f);
-  border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
 }
 
 /* the gateway's name keeps the links behind it at a distance */
@@ -416,12 +412,6 @@ main {
 
 .net-controls .btn.sq {
   font: 700 1.125rem/1 var(--title);
-}
-
-.net-controls .btn[aria-disabled="true"] {
-  background: #b0b0b0;
-  border-color: #8a8a8a;
-  color: #4a4a4a;
 }
 
 .net-controls .btn svg {
@@ -607,6 +597,17 @@ main {
   flex-direction: column;
   gap: 14px;
   min-height: 0;
+}
+
+/* a narrow window keeps its title on one line beside its picture */
+.side .titlebar {
+  gap: 0.35rem;
+  padding-inline: 0.35rem 0.25rem;
+  letter-spacing: -0.03em;
+}
+
+.side .titlebar h2 {
+  font-size: 1rem;
 }
 
 #throughput-window {
@@ -825,8 +826,6 @@ main {
   min-width: 0;
   padding: 0.8rem 0.9rem 0.95rem;
   background: var(--light);
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
   scroll-margin-top: 0.75rem;
 }
 
@@ -850,8 +849,6 @@ main {
   padding: 0 4px 6px;
   overflow: hidden;
   background: linear-gradient(transparent 88px, #6a5a80 88px 90px, #403451 90px), url("/img/tower/racks.webp") 0 0 / 264px 224px;
-  border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
   image-rendering: pixelated;
 }
 
@@ -947,7 +944,8 @@ main {
 
 .card .facts {
   padding-top: 0.8rem;
-  border-top: 2px groove #fff;
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
 }
 
 .card :is(.badge-row, .sticker-row) img {
@@ -969,8 +967,6 @@ main {
   padding: 0.25rem 0.4rem;
   font-size: 1.125rem;
   background: #fff;
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
 }
 
 .copy {
@@ -981,7 +977,8 @@ main {
   display: grid;
   gap: 0.6rem;
   padding-top: 0.7rem;
-  border-top: 2px groove #fff;
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
 }
 
 .try h4 {
@@ -1223,7 +1220,8 @@ main {
 .mine {
   justify-items: start;
   padding-top: 0.9rem;
-  border-top: 2px groove #fff;
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
 }
 
 .mine h3 {

@@ -339,6 +339,7 @@ func TestBrowserNodeOddTabs(t *testing.T) {
 		window.fetch = (u, o) => String(u).endsWith("/api/browser-nodes") ? Promise.resolve(new Response(JSON.stringify(list), { headers: { "Content-Type": "application/json" } })) : ask(u, o);
 	})()`)
 	openShowcase(p.tab, s.origin+"/browser-node")
+	p.want("a picture before each name, as every title bar has", `[...document.querySelectorAll("#bn-pool-list .bar")].map((b) => b.firstElementChild.naturalWidth > 0 && b.firstElementChild.alt === "").join()`, "true,true,true")
 	p.want("the names", `[...document.querySelectorAll("#bn-pool-list h3 bdi")].map((b) => b.textContent).join()`, "tab-blank,"+strings.Repeat("W", 64)+",Turned")
 	p.want("the figure after a name that turns the writing", `(() => {
 		const line = document.querySelector('[data-tab="tab-turned"] .pad p:last-child').firstChild, r = document.createRange();

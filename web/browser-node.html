@@ -10,12 +10,12 @@
       <img class="pet late" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="">
     </div>
     <section class="window node" id="bn-setup-window" aria-labelledby="bn-setup-title">
-      <div class="titlebar"><h2 id="bn-setup-title">BrowserNode.exe<span class="tail"> - Local WebGPU &amp; WebAssembly Worker</span></h2>{{template "buttons" "BrowserNode.exe - Local WebGPU & WebAssembly Worker"}}</div>
+      <div class="titlebar"><img src="/img/icons/gpu-chip-24.png" width="24" height="24" alt=""><h2 id="bn-setup-title">BrowserNode.exe<span class="tail"> - Local WebGPU &amp; WebAssembly Worker</span></h2>{{template "buttons" "BrowserNode.exe - Local WebGPU & WebAssembly Worker"}}</div>
       <div class="window-body">
         <p class="lede">Load a small AI model into this browser tab and ask it something. It runs on your own device: what you ask stays here, and you need no account.</p>
         <div class="steps">
 
-          <section class="step" id="bn-load-step" aria-labelledby="bn-load-title">
+          <section class="step well" id="bn-load-step" aria-labelledby="bn-load-title">
             <h3 id="bn-load-title"><b>1.</b> <span>Choose and load a local model</span></h3>
             <p class="visually-hidden">This step is done.</p>
             <noscript><p class="bad">BrowserNode.exe needs JavaScript.</p></noscript>
@@ -55,7 +55,7 @@
             <!-- While a model loads this stands in place of the list. -->
             <div class="wait" id="bn-wait" hidden>
               <p class="label" id="bn-wait-title"></p>
-              <div class="haul">
+              <div class="haul well picture">
                 <img class="pet" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
                 <progress id="bn-bar" max="1" aria-label="How much of this part has loaded"></progress>
                 <i class="pc sign-mac" aria-hidden="true"></i>
@@ -80,7 +80,7 @@
             <p class="hint best">Best in desktop Chrome, Edge or Brave (full WebGPU support for 3B to 9B models); phones and Safari work best with the 360M to 1.7B models or the CPU WebAssembly fallback.</p>
           </section>
 
-          <section class="step" id="bn-test-step" aria-labelledby="bn-test-title">
+          <section class="step well" id="bn-test-step" aria-labelledby="bn-test-title">
             <h3 id="bn-test-title"><b>2.</b> <span>Test locally in this tab (private, key optional)</span></h3>
             <p class="visually-hidden">This step is done.</p>
             <p class="hint">Anyone can test locally without a key.</p>
@@ -89,7 +89,7 @@
             <pre class="console out" id="bn-test-out" aria-live="polite">Load a model first to generate tokens locally in this browser tab.</pre>
           </section>
 
-          <section class="step" id="bn-share-step" aria-labelledby="bn-share-title">
+          <section class="step well" id="bn-share-step" aria-labelledby="bn-share-title">
             <h3 id="bn-share-title"><b>3.</b> <span>Share this tab as a Vouched Browser Node</span></h3>
             <p class="visually-hidden">This step is done.</p>
             <p class="hint">Let others use the model in this tab for as long as it stays open.</p>
@@ -103,16 +103,16 @@
               <span class="mark off" id="bn-share-pill">LOCAL ONLY</span>
             </div>
             <p id="bn-share-status" role="status"></p>
-            <p class="hint" id="bn-endpoint-line" hidden>OpenAI API base: <code id="bn-endpoint"></code></p>
+            <p class="hint" id="bn-endpoint-line" hidden>OpenAI API base: <code id="bn-endpoint" class="well"></code></p>
           </section>
 
-          <section class="step" id="bn-log-step" aria-labelledby="bn-log-title">
+          <section class="step well" id="bn-log-step" aria-labelledby="bn-log-title">
             <h3 class="label" id="bn-log-title">Session activity (metadata only; prompts stay private)</h3>
             <ol class="console log" id="bn-log" role="list" tabindex="0" aria-labelledby="bn-log-title"></ol>
           </section>
 
           <!-- For whoever wants to know what is under the hood. -->
-          <section class="step" id="bn-able" aria-labelledby="bn-able-title">
+          <section class="step well" id="bn-able" aria-labelledby="bn-able-title">
             <h3 class="label" id="bn-able-title">What this browser can do</h3>
             <p class="hint">Run a local AI model right inside this browser tab using WebGPU and WebAssembly.</p>
             <dl class="caps" id="bn-caps">

@@ -139,7 +139,7 @@ func TestFrame(t *testing.T) {
 }
 
 // TestFramePlaces: the head has every place but the page's own, and the Start menu has them all, each with
-// its picture and with a line above each group. Two pages keep the menu that people know, for now.
+// its picture and with a line above each group. Two pages leave two of them out, for now.
 func TestFramePlaces(t *testing.T) {
 	names := func(list []place) string {
 		var out []string
@@ -171,8 +171,13 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	short := Frame{ShortMenu: true}.MenuPlaces()
-	if len(short) != 12 || short[11].Second == "" || short[3].Name != "Dashboard" || short[0].Picture != "" || short[3].Line {
-		t.Errorf("the short menu is %+v", short)
+	if got, want := names(short), "Home, How it works, Share your computer, Dashboard, Messenger, Showcase, Badges, Leaderboard, Heroes, Security, Support Public AI, Message the Sysop"; got != want {
+		t.Errorf("the short menu has %s, want %s", got, want)
+	}
+	for _, p := range short {
+		if !slices.Contains(all, p) {
+			t.Errorf("the short menu has %+v, which differs from the line of the whole menu", p)
+		}
 	}
 	for path, want := range map[string]string{"/security": "/", "/showcase": "/", "/showcase/": "/showcase", "/": "/"} {
 		if got := (Frame{Path: path}).Up(); got != want {

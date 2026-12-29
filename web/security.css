@@ -153,7 +153,8 @@
   background: var(--paper);
   color: #14121c;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
 }
 
 .paper > * {
