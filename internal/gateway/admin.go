@@ -51,6 +51,11 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   gateway-place "PLACE" LAT LON  declare where the gateway is, for the dashboard's map: a text of 1 to 64 characters, then degrees north and degrees east
   gateway-place --clear    declare no place; the map then draws the gateway beside it
   disable-key ID           disable a key, by id or by the label the ledger shows
+  enable-key ID            enable a disabled key again, by id or label; a box's retired owner key stays disabled
+  key-info ID              print a key's id, label, owner box, times, disabled flag, counting vouches and ledger rows
+                           by box and status, by id or label; it prints no hash, address, note or secret
+  top-keys [DAYS]          rank the 20 keys with the most ledger rows over DAYS UTC days, today included (default 7);
+                           a unified call that fails over writes a row for each box it tried
   disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden and its open invites end
   box-off NAME             switch a box off: its agent is dropped within 15 s and refused with 503 until box-on; its card shows offline and its ledger rows stay
   box-on NAME              switch a box back on: a running agent connects again at its next try, within 30 s
@@ -787,6 +792,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		return adminPerformance(ctx, st, rest, out, now())
 	case "timings":
 		return adminTimings(ctx, st, rest, out, now())
+	case "enable-key", "key-info", "top-keys":
+		return adminKeys(ctx, st, cmd, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
 		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals",
 		"gateway-invite", "gateway-invites", "withdraw-gateway-invite", "gateway-url", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":

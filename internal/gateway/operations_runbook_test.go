@@ -56,8 +56,11 @@ func TestOperationsRunbooks(t *testing.T) {
 			"authorize-security-group-ingress", "revoke-security-group-ingress", "deploy/deploy.sh --status",
 		},
 		"A key that floods the boxes": {
-			"/api/ledger", "deploy/admin.sh disable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
+			"/api/ledger", "deploy/admin.sh top-keys", "deploy/admin.sh key-info", "deploy/admin.sh disable-key", "deploy/admin.sh enable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
 			"deploy/admin.sh pause-keys off", "--vouched-only",
+		},
+		"Reading and enabling keys": {
+			"deploy/admin.sh key-info ID", "deploy/admin.sh top-keys [DAYS]", "deploy/admin.sh disable-key ID", "deploy/admin.sh enable-key ID", "rotate-owner-key",
 		},
 		"Counting visits": {
 			"deploy/admin.sh analytics-id G-", "deploy/admin.sh analytics-id off", "--target frankfurt", "Measurement ID",

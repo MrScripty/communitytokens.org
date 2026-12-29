@@ -253,6 +253,32 @@ the ledger rows, ct-agent stops at its next connect with "the operator has
 disabled NAME", and no command undoes it. `box-off` and `box-on` refuse a
 disabled box. The decision is ADR 0036.
 
+## Reading and enabling keys
+
+`key-info`, `disable-key` and `enable-key` take a key by its id or by the
+6-character label the ledger shows. A label that several keys share is refused,
+and the refusal names their ids.
+
+```
+deploy/admin.sh key-info ID
+deploy/admin.sh top-keys [DAYS]
+deploy/admin.sh disable-key ID
+deploy/admin.sh enable-key ID
+```
+
+- `key-info` prints the key's id, label, owner box, creation and expiry times,
+  disabled flag, the vouches that count for it, and its ledger rows by box and
+  status. It prints no hash, address, note or secret, and changes no row.
+- `top-keys` ranks the 20 keys with the most ledger rows over DAYS UTC days,
+  today included (7 by default), and counts the rest on one line. It changes
+  no row. The count is of ledger rows: a unified call that fails over writes a
+  row for each box it tried, and counts once against the key's limit.
+- `enable-key` clears the disabled flag, and the key works again from its next
+  call. A messenger key whose 24 hours are over still gets 401. It refuses the
+  owner key of a box that `rotate-owner-key` gave a new one, since that key
+  would hold the box's owner rights again (ADR 0047). A released box's former
+  owner key holds no box, and enables as a consumer key.
+
 ## Owners' invites
 
 The owner of a box makes invites with their owner key, at YourBox.exe on the
@@ -358,7 +384,7 @@ A line can hold the title of a showcase page, in the words of whoever published 
 When a title does not belong on the front page, disable the publisher's key
 (`disable-key ID`) or take back its vouch (`revoke-vouch key ID`). Its titles leave
 the lines within a minute, and the boxes they named stay. The page itself stays on
-the showcase.
+the showcase. `enable-key ID` or a new vouch lets the titles show again.
 
 To see what the front page is told, read `https://communitytokens.org/api/heroes`:
 the day, its hero, and each computer's kind and line. The hero changes at
@@ -429,7 +455,11 @@ curl -fsS 'https://communitytokens.org/api/ledger?limit=500' |
 Calls refused with 401, 403 or 429 "rate limit" leave no row. A call that a full
 box turns away, 429 "box busy", has one.
 
-**Stop that key.** Check the label first: this command has no undo.
+`deploy/admin.sh top-keys 1` counts every row of the UTC day by key, past those
+500, and `deploy/admin.sh key-info LABEL` shows which box a key owns and which
+boxes it called.
+
+**Stop that key.** Check the label first.
 
 ```
 deploy/admin.sh disable-key LABEL
@@ -439,13 +469,16 @@ deploy/admin.sh disable-key LABEL
   queue finish.
 - When two keys share a label, it disables neither and lists their ids. Give it
   the id.
-- Someone disabled by mistake gets a new key on the site, once `pause-keys` is
-  off. Vouches stay with the old key.
+- `deploy/admin.sh enable-key LABEL` undoes it. The key works again from its next
+  call and still has its vouches, and the calls it made before still count toward
+  its limits.
 - A box whose owner key is disabled stays online, and the vouches it gave stop
-  counting. The invites its owner has out bring nobody.
-  `deploy/admin.sh rotate-owner-key NAME` prints a new owner key once, and those
-  vouches count again. It ends the open invites for good, since whoever had the
-  old key may have made some.
+  counting. The invites its owner has out bring nobody. `enable-key` brings both
+  back. When someone else has the owner key,
+  `deploy/admin.sh rotate-owner-key NAME` prints a new one once, and those
+  vouches count again. The old key stays off, and `enable-key` refuses it. The
+  rotation ends the open invites for good, since whoever had the old key may
+  have made some.
 
 **Lower the limit for everyone**, when the flood comes from many keys. Write
 down the figures in force first:
@@ -614,9 +647,10 @@ deploy/admin.sh disable-key LABEL
 deploy/admin.sh showcase-decline-key LABEL "REASON"
 ```
 
-`disable-key` has no undo, and it stops the key's calls to the boxes too. A
-disabled key can no longer read the reason, and the answer says so. It also names
-the key's live entries, which stay until `showcase-remove`.
+`disable-key` stops the key's calls to the boxes too. A disabled key can no
+longer read the reason, and the answer to `showcase-decline-key` says so. It also
+names the key's live entries, which stay until `showcase-remove`. `enable-key LABEL`
+turns the key back on, and what was declined stays declined.
 
 **Once a month, look over the live addresses.** A site can change after it was
 approved. This lists each name, its address, its trailer and its shop, and the
@@ -878,7 +912,7 @@ switch applies on the next call, with no restart.
 | `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. A plugin with hosts runs on bound nodes alone. |
 | `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. A key with no vouch that counts, and no enabled box of its own, is refused. |
 | `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. A node with no vouch that counts gets no call. |
-| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. |
+| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. `enable-key ID` clears the mark. |
 
 Setting up a node:
 
@@ -1103,8 +1137,8 @@ be newer than last night's.
 6. Go over what the copy does not know:
    - Calls, keys and enrollments made since are gone. Those keys get 401, and
      those boxes enroll again.
-   - A key, box, node or plugin disabled since is enabled again, and a revoked
-     vouch counts again. Repeat each with `deploy/admin.sh`.
+   - A key, box, node or plugin disabled since is enabled again, one enabled since
+     is disabled again, and a revoked vouch counts again. Repeat each with `deploy/admin.sh`.
    - An invite used since can be used once more, and an owner's invite that was
      taken back or void since is open again. Repeat `invites-off` and
      `void-invites` for a box you had stopped.

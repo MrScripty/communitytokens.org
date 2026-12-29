@@ -55,12 +55,13 @@ review.
   days. It is `cts_`, a MAC, its end, a random name for the browser and the box's
   name. The MAC's key is the stored hash of the box's owner key, so the gateway
   stores no pass and checks one with two reads by primary key and no write.
-- **It goes with the box.** A status belongs to the owner key that turned it on. A
-  new owner key, a released name, a disabled box and a disabled key end the
+- **It goes with the box.** A status belongs to the owner key that turned it on.
+  A new owner key, a released name, a disabled box and a disabled key end the
   status and the pass. The status of a disabled key can show until the next
-  renewal, or for three minutes when no page renews. A box switched off by the
-  steward keeps its card, so its owner can still show. The public list leaves test
-  boxes out, and their owners with them.
+  renewal, or for three minutes when no page renews. A pass works again when its
+  key is enabled again (ADR 0047). A box switched off by the steward keeps its
+  card, so its owner can still show. The public list leaves test boxes out, and
+  their owners with them.
 - **Where it shows.** The card, the Hero Profile and the dashboard's People online
   window, which reads the same list of cards. The status is read on every request,
   outside the two-second cache of the cards' totals, so a stop shows at the next
