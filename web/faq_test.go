@@ -232,21 +232,24 @@ func TestFAQWords(t *testing.T) {
 // TestFAQQuotes: where the page tells somebody to look for words in quotation marks, those words stand on the page, in the
 // answer or in the program that it speaks of. Whoever renames a button there changes the answer with it.
 func TestFAQQuotes(t *testing.T) {
-	where := map[string]string{
-		"Accept & Start Chatting":                      "web/chat/messenger.html",
-		"Remember this 24-hour session on this device": "web/chat/messenger.html",
-		"Box":                              "web/chat/messenger.html",
-		"Served by":                        "web/chat/messenger.js",
-		"Waiting for a box to come online": "web/chat/messenger.js",
-		"Community Tokens served":          "web/index.html",
-		"Share your computer":              "web/index.html",
-		"Costs money":                      "web/showcase-parts.html",
-		"Sent one already?":                "web/showcase-add.html",
-		"Report it by email":               "web/entry.html",
-		"This code has expired":            "web/app.js",
-		"This name is taken":               "web/index.html",
-		"invalid invite":                   "internal/gateway/enroll.go",
-		"rate limit":                       "internal/gateway/proxy.go",
+	where := map[string]string{} // the words, and the file that has them
+	for _, f := range []struct {
+		file  string
+		words []string
+	}{
+		{"web/chat/messenger.html", []string{"Accept & Start Chatting", "Remember this 24-hour session on this device", "Box"}},
+		{"web/chat/messenger.js", []string{"Served by", "Waiting for a box to come online"}},
+		{"web/index.html", []string{"Community Tokens served", "Share your computer", "This name is taken"}},
+		{"web/showcase-parts.html", []string{"Costs money"}},
+		{"web/showcase-add.html", []string{"Sent one already?"}},
+		{"web/entry.html", []string{"Report it by email"}},
+		{"web/app.js", []string{"This code has expired"}},
+		{"internal/gateway/enroll.go", []string{"invalid invite"}},
+		{"internal/gateway/proxy.go", []string{"rate limit"}},
+	} {
+		for _, words := range f.words {
+			where[words] = f.file
+		}
 	}
 	page, _ := faqQuestions(t)
 	seen := map[string]bool{}
@@ -264,7 +267,7 @@ func TestFAQQuotes(t *testing.T) {
 			t.Errorf("the FAQ quotes %q, and this test does not know from where", words)
 			continue
 		}
-		b, err := os.ReadFile(path.Join("..", file))
+		b, err := fs.ReadFile(os.DirFS(".."), file)
 		if err != nil {
 			t.Error(err)
 		} else if !strings.Contains(html.UnescapeString(squash(strings.ReplaceAll(string(b), "<br>", ""))), words) {
