@@ -1,138 +1,75 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Badges · Community Tokens</title>
-<meta name="description" content="The badges a producer's box can hold, how each one is awarded, the code that shows one on another site, and the pixel icons they draw.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/badges.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the badges</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+<main id="main">
 
-<div class="page">
-
-<header class="window site-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <h1 class="wordmark">Badges</h1>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<section class="floor gallery" aria-labelledby="badges-sign">
+  <div class="desk">
+    <div class="lintel">
+      <h1 class="neon" id="badges-sign">Badges</h1>
+      <p class="plate">Badges mark what a producer's box has done, as the gateway records it. The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others. A box's own key is the owner key its producer got at enrollment.</p>
+      <img class="pet far" src="/img/showcase/cast-raccoon.webp" width="96" height="84" alt="">
     </div>
-    <a class="donate-head" href="/donate" aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
-        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
-      </picture>
-    </a>
-    <nav class="menubar-wrap" aria-label="Pages">
-      <ul class="menubar">
-        <li><a href="/">Home</a></li>
-        <li><a href="/#how-it-works">How it works</a></li>
-        <li><a href="/#share-your-computer">Compute provider</a></li>
-        <li><a href="/#get-an-api-key">AI user</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="/messenger">Messenger</a></li>
-        <li><a href="/showcase">Showcase</a></li>
-        <li><a href="/badges" aria-current="page">Badges</a></li>
-        <li><a href="/leaderboard">Leaderboard</a></li>
-        <li><a href="/hero">Heroes</a></li>
-        <li><a href="/donate">Support</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
 
-<main id="main" class="page-main">
+    <section class="window" id="first-day" aria-labelledby="first-day-title">
+      <div class="titlebar"><h2 id="first-day-title">Your first day</h2>{{template "buttons" "Your first day"}}</div>
+      <div class="window-body">
+        <div class="counter">
+          <p>These are for your first day. The gateway awards them by itself.</p>
+          <div class="acts"><a class="btn go" href="/#share-your-computer">Share your computer</a><a class="btn" href="/#how-it-works">How it works</a></div>
+        </div>
+        <noscript><p class="trouble">The badges need JavaScript.</p></noscript>
+        <div class="trouble"><p id="badges-error" class="message" role="status"></p><button type="button" class="btn sm" data-again="badges" hidden>Try again</button></div>
+        <div class="case grand needs-js" id="first-case"><p class="case-note">Waiting for the badges.</p></div>
+      </div>
+    </section>
 
-<section id="badges-window" class="window" aria-labelledby="badges-title">
-  <div class="titlebar">
-    <h2 id="badges-title">Badges</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Badges"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Badges"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Badges"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">Badges mark what a producer's box has done, as the gateway records it. The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others. A box's own key is the owner key its producer got at enrollment.</p>
-    <p id="embed-for" class="keyline"></p>
-    <p id="badges-error" class="message" role="status"></p>
-    <div id="badge-list" class="badge-list"></div>
+    <div class="beside">
+      <div class="cases">
+        <section class="window" id="badges-window" aria-labelledby="badges-title">
+          <div class="titlebar"><h2 id="badges-title">Rule badges</h2>{{template "buttons" "Rule badges"}}</div>
+          <div class="window-body">
+            <div class="case needs-js" id="badge-list"><p class="case-note">Waiting for the badges.</p></div>
+          </div>
+        </section>
+        <section class="window" id="group-admin" aria-labelledby="foundation-title">
+          <div class="titlebar"><h2 id="foundation-title">Foundation badges</h2>{{template "buttons" "Foundation badges"}}</div>
+          <div class="window-body">
+            <div class="case wine needs-js" id="foundation-list"><p class="case-note">Waiting for the badges.</p></div>
+          </div>
+        </section>
+        <section class="window" id="stickers-window" aria-labelledby="stickers-title">
+          <div class="titlebar"><h2 id="stickers-title">Modality stickers</h2>{{template "buttons" "Modality stickers"}}</div>
+          <div class="window-body">
+            <p class="lede says">Live capability stickers show at a glance what a box can handle right now: text chat, image generation, audio speech and transcription, or video. Each sticker follows the endpoints the box's agent advertises.</p>
+            <div class="trouble"><p id="stickers-error" class="message" role="status"></p><button type="button" class="btn sm" data-again="stickers" hidden>Try again</button></div>
+            <ul class="backing needs-js" id="sticker-list" role="list"><li class="case-note">Waiting for the stickers.</li></ul>
+          </div>
+        </section>
+      </div>
+      <section class="window holder" id="holder" aria-labelledby="holder-title" hidden>
+        <div class="titlebar"><h2 id="holder-title">Code for your site</h2>{{template "buttons" "Code for your site"}}</div>
+        <div class="window-body pad">
+          <div id="held" class="held"></div>
+          <p id="embed-for" class="embed-for"></p>
+        </div>
+      </section>
+    </div>
   </div>
 </section>
 
-<section id="stickers-window" class="window" aria-labelledby="stickers-title">
-  <div class="titlebar">
-    <h2 id="stickers-title">Modality stickers</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Modality stickers"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Modality stickers"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Modality stickers"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">Live capability stickers show at a glance what a box can handle right now: text chat, image generation, audio speech and transcription, or video. Each sticker follows the endpoints the box's agent advertises.</p>
-    <p id="stickers-error" class="message" role="status"></p>
-    <div id="sticker-list" class="sticker-list"></div>
-  </div>
-</section>
-
-<section id="icons-window" class="window" aria-labelledby="icons-title">
-  <div class="titlebar">
-    <h2 id="icons-title">Icon library</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Icon library"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Icon library"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Icon library"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.</p>
-    <p id="icons-error" class="message" role="status"></p>
-    <div id="icon-groups" class="icon-groups"></div>
+<section class="floor workshop" aria-labelledby="icons-sign">
+  <div class="desk">
+    <div class="lintel">
+      <h2 class="sign" id="icons-sign">The icon drawer</h2>
+      <img class="pet far late" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
+    </div>
+    <section class="window" id="icons-window" aria-labelledby="icons-title">
+      <div class="titlebar"><h2 id="icons-title">Icon library</h2>{{template "buttons" "Icon library"}}</div>
+      <div class="window-body">
+        <p class="lede says">The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.</p>
+        <div class="trouble"><p id="icons-error" class="message" role="status"></p><button type="button" class="btn sm" data-again="icons" hidden>Try again</button></div>
+        <div id="icon-groups" class="drawer needs-js"><p class="case-note">Waiting for the icons.</p></div>
+      </div>
+    </section>
   </div>
 </section>
 
 </main>
-
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
-
-</div>
-</body>
-</html>

@@ -148,7 +148,7 @@ func TestNothingPastTheRightEdge(t *testing.T) {
 		}
 		const must = ["header a.donate-head", "header .tagline", ".menubar a", ".begin a.btn", ".door [data-open]"];
 		for (const sel of must) for (const e of document.querySelectorAll(sel)) {
-			if (document.querySelector(".headbar") && e.matches("header a.donate-head, header .tagline") && !e.checkVisibility()) continue; // a phone has them in the Start menu and the foot
+			if (document.querySelector(".headbar, header.top") && e.matches("header a.donate-head, header .tagline") && !e.checkVisibility()) continue; // a phone has them in the Start menu and the foot
 			const r = e.getBoundingClientRect();
 			if (r.width === 0 || r.left < -1 || r.right > W + 1) out.push(sel + " not inside: " + Math.round(r.left) + ".." + Math.round(r.right));
 		}

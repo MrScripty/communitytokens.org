@@ -181,3 +181,15 @@ Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/
 - The embed code links to `/dashboard#<name>`, the address that reaches the card, where the plan wrote `#box-<name>`.
 - Wallet, coin and chain icons and the personal name badges wait for #1, #6 and #27.
 - GPU Contributor's layout. "Contributor" is 63 pixels wide in the label font, and the column beside the 24-pixel icon holds 57. The composer sets that line across the badge under the graphics card and lifts the card to the top of the face; the other six badges set both lines beside the icon. A label whose lines fit the column would match the rest.
+
+## The page in the frame
+
+Added 28 December 2026. `/badges` stands in the frame of all pages (ADR 0082), in the look that Sev approved that day.
+
+- **Your first day.** A case of its own holds what a computer can have on the day it joins: Genesis Member, Compute Provider and GPU Contributor, each with what its owner does for it, beside the way to the form.
+- **The last day.** `/api/badges` gives Genesis Member two more fields, from its rule: `last_day`, such as 2026-12-31, and `over` once that day has passed in Vancouver. From then on the badge lies on a shelf with the words "Its last day was 31 December 2026".
+- **Shelves.** The other rule badges lie on four shelves: Kinds of work, Steady work, Strong machines, Good company. `TestBadgeShelves` holds each rule badge to one place, and a badge that the page lacks shows on a last shelf.
+- **One window for the code.** A press on a badge shows its embed code in "Code for your site": beside the cases on a screen over 1100 px, and under the badge on a smaller one and in the case in front. `/badges#<id>` picks that badge or sticker, and `?box=` puts the box's name in the code, as before.
+- **The cases are parts.** `web/cases.css` and `web/cases.js` draw a case, its shelves and a badge on its cushion for any page in the frame. The tiles, the cushions and the star are in `web/img/cases/`.
+- **Pictures wait.** Each picture below the first case loads as somebody comes near.
+- **Three answers, three messages.** Badges, stickers and icons load apart. Each says while it waits, and after a failure says why and has a button to try again.

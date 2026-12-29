@@ -1,0 +1,445 @@
+/* The badges page: a papered gallery with the cases of badges, the window with the code of the picked one, the
+   stickers on their sheet, and the drawer of icons. The cases themselves are in cases.css, which stands before it. */
+
+.gallery {
+  --wall: url("/img/cases/paper.webp");
+  --wall-size: 96px 96px;
+  --wall-colour: #33101f;
+}
+
+.gallery .lintel {
+  gap: 1.8rem;
+}
+
+/* a brass plate on the wall */
+.plate {
+  max-width: 44rem;
+  margin-bottom: 1rem;
+  padding: 0.55rem 0.9rem 0.65rem;
+  background: #dcb35a linear-gradient(#f0cf7c, #d3a548);
+  color: #241500;
+  border: 2px solid;
+  border-color: #fff0c0 #7a5410 #7a5410 #fff0c0;
+  outline: 2px solid #1a0a10;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.counter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1.5rem;
+  padding: 0.65rem 0.75rem 0.3rem 1rem;
+  font-size: 1.0625rem;
+  line-height: 1.4;
+}
+
+.counter .acts {
+  flex: none;
+}
+
+.says {
+  padding: 0.65rem 1rem 0.3rem;
+}
+
+.trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  padding: 0.6rem 1rem;
+}
+
+.trouble:not(p):has(> p:empty) {
+  display: none;
+}
+
+#badge-list {
+  padding-top: 12px;
+}
+
+/* ---- The cases, and the code at their side ---- */
+
+.beside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 1.2rem;
+  margin-top: 1.8rem;
+}
+
+.beside:has(> .holder:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) 23rem;
+}
+
+.cases {
+  display: grid;
+  gap: 1.8rem;
+  min-width: 0;
+}
+
+/* the page keeps its own place when the code moves from badge to badge */
+.gallery .window {
+  overflow-anchor: none;
+}
+
+.group-emblem {
+  width: 120px;
+  height: 130px;
+  margin: 0.4rem auto 1rem;
+  image-rendering: auto;
+}
+
+.beside > .holder:not(.is-max) {
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - var(--task) - 2rem);
+}
+
+.beside > .holder > .window-body {
+  min-height: 0;
+  overflow: auto;
+}
+
+.velvet > .holder,
+.backing > .holder {
+  grid-column: 1 / -1;
+}
+
+.held,
+.held-words {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.held-badge {
+  --s: 3;
+  display: grid;
+  place-items: center;
+  padding: 1.6rem 0.5rem;
+  background: url("/img/showcase/woodlight.webp") 50% 50% / 420px 180px no-repeat, url("/img/cases/velvet.webp") 0 0 / 64px 64px #141238;
+  border: 6px solid;
+  border-color: #f3d68a #a87a24 #8a6118 #dcb458;
+  image-rendering: pixelated;
+}
+
+.held h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.7rem;
+  font-size: 1.5rem;
+}
+
+.held p,
+.embed-for {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.held .code {
+  display: block;
+  padding: 0.6rem 0.75rem;
+  background: #000;
+  color: #b8ffa8;
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+  font: 1.25rem/1.2 var(--term);
+  overflow-wrap: anywhere;
+}
+
+.held mark {
+  background: #ffe66b;
+  color: #000;
+}
+
+.embed-for {
+  margin-top: 0.75rem;
+}
+
+.embed-for .btn {
+  display: flex;
+  margin-top: 0.6rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Stickers on their glossy sheet ---- */
+
+.backing {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row dense;
+  gap: 1.1rem 1rem;
+  margin: 8px;
+  padding: 1.1rem;
+  background: repeating-linear-gradient(135deg, #e9ecf8 0 14px, #dfe3f4 14px 28px);
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+}
+
+.backing .case-note {
+  grid-column: 1 / -1;
+}
+
+.backing .cushion {
+  min-height: 0;
+  padding: 0.4rem 0 0.2rem;
+  background: none;
+}
+
+.backing .cushion::after {
+  content: none;
+}
+
+.backing .gem {
+  padding: calc(3px * var(--s));
+  background: #fff;
+  filter: drop-shadow(3px 3px 0 rgb(20 20 60 / 0.35));
+}
+
+.backing .badge-kind {
+  margin: 0.1rem 0 0.35rem;
+}
+
+/* ---- The drawer of icons: a printer's case in wood ---- */
+
+.workshop {
+  --wall: url("/img/showcase/wall.webp");
+  --wall-size: 480px 192px;
+  --wall-colour: #0b1a70;
+  --shade: rgb(5 6 26 / 0.35);
+}
+
+.drawer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px;
+  padding: 10px;
+  background: #5a3a1c url("/img/showcase/board.webp") 0 0 / auto 152px;
+  border: 4px solid;
+  border-color: #c98a48 #4a2a10 #4a2a10 #c98a48;
+  image-rendering: pixelated;
+}
+
+.drawer .case-note {
+  flex: 1;
+  background: #2a1508;
+  color: #fff;
+}
+
+.icon-group {
+  --n: 6;
+  flex: var(--n) 1 calc(var(--n) * 11.5rem);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.icon-group[data-n="1"] {
+  --n: 1;
+}
+
+.icon-group[data-n="2"] {
+  --n: 2;
+}
+
+.icon-group[data-n="3"] {
+  --n: 3;
+}
+
+.icon-group[data-n="4"] {
+  --n: 4;
+}
+
+.icon-group[data-n="5"] {
+  --n: 5;
+}
+
+.icon-group h3 {
+  align-self: flex-start;
+  margin-bottom: -2px;
+  padding: 0.2rem 0.8rem 0.3rem;
+  background: #f0cf7c;
+  color: #241500;
+  border: 2px solid #1a0a10;
+  font-size: 1.1875rem;
+}
+
+.icon-list {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background: #2a1508;
+}
+
+.icon-list li {
+  padding: 0 0.6rem 0.6rem;
+  background: var(--paper);
+  color: #000;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.icon-id {
+  margin-top: 0.3rem;
+  color: #4a3a20;
+  font: 1.1875rem/1 var(--term);
+}
+
+.bin {
+  display: grid;
+  place-content: center;
+  margin: 0 -0.6rem 0.6rem;
+  padding: 0.8rem 0;
+  background: #1a1840;
+  box-shadow: inset 0 8px 0 rgb(0 0 10 / 0.4);
+}
+
+.bin img {
+  width: 96px;
+  height: 96px;
+  max-width: none;
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 701px) {
+  /* under a badge the code has room for the picture at its side */
+  .pinned + .holder .held {
+    grid-template-columns: 21rem minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+  }
+}
+
+@media (max-width: 1360px) {
+  .beside:has(> .holder:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) 21rem;
+  }
+}
+
+@media (max-width: 1100px) {
+  .beside:has(> .holder:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* the plate hangs under the sign */
+@media (max-width: 900px) {
+  .gallery .lintel {
+    flex-wrap: wrap;
+    gap: 0 0.75rem;
+    padding: 72px 0.5rem 0;
+  }
+
+  .gallery .plate {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .gallery .lintel {
+    padding-top: 90px;
+  }
+
+  .counter {
+    display: grid;
+    padding: 0.7rem 0.6rem 0.4rem;
+  }
+
+  .counter .acts {
+    gap: 0.4rem;
+  }
+
+  .counter .btn {
+    flex: 1 1 auto;
+    padding-inline: 0.4rem;
+    font-size: 1.0625rem;
+  }
+
+  .beside {
+    margin-top: 1.2rem;
+  }
+
+  .cases {
+    gap: 1.2rem;
+  }
+
+  .backing {
+    grid-template-columns: minmax(0, 1fr);
+    margin: 4px;
+    padding: 0.8rem 0.6rem;
+  }
+
+  .workshop .lintel .sign {
+    white-space: normal;
+  }
+
+  .drawer {
+    display: block;
+    margin: 4px;
+    padding: 6px;
+  }
+
+  .icon-group + .icon-group {
+    margin-top: 8px;
+  }
+
+  .icon-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .icon-list li {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    align-content: start;
+    column-gap: 0.8rem;
+    padding: 0 0.6rem 0 0;
+  }
+
+  .bin {
+    grid-row: span 2;
+    margin: 0;
+    padding: 0.5rem 0;
+  }
+
+  .icon-alt {
+    align-self: end;
+    padding-top: 0.5rem;
+  }
+
+  .icon-id {
+    padding-bottom: 0.5rem;
+  }
+}
+
+/* On a phone the badge and its words stand right above the code. */
+@media (max-width: 700px) {
+  .held-badge,
+  .held-words > p {
+    display: none;
+  }
+}
+
+/* The sign and the robot stand side by side on the smallest phone. */
+@media (max-width: 374px) {
+  .workshop .lintel {
+    gap: 0;
+    padding-inline: 0;
+  }
+}
+
+/* The names in the taskbar are whole on a laptop at 200 % too. */
+@media (min-width: 701px) and (max-width: 780px) {
+  .task .parts .btn {
+    padding-inline: 0.35rem;
+  }
+}
